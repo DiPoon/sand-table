@@ -48,7 +48,7 @@ fn doing(view: &View, d: &Division) -> impl PartialEq + std::fmt::Debug + use<> 
 /// 다섯 번 되풀이해도 같다.
 #[test]
 fn a_restart_moves_nobody() {
-    let mut late = 0;
+    let (mut late, mut reasons, mut unlike) = (0, 0, 0);
     let (mut restarts, mut walking, mut by_hand, mut fields) = (0, 0, 0, 0);
     // 36과 116은 이 틱에 이미 정한 것에서 한 번 더 정하면 답이 달라지는 판, 32는 가던 곳은 그대로이고 길만 바뀌는 판이다.
     // 32와 116은 뒤쪽 틱에서, 맡긴 지 오래된 계획의 묵은 표시도 본다.
@@ -89,6 +89,8 @@ fn a_restart_moves_nobody() {
                 let old = kept[index].as_ref();
                 let mut again = Staff::restart(map.clone(), faction, view, &pending, old);
                 assert_eq!(moves(&again.commands()), Vec::<&Basic>::new(), "{what}");
+                let waits = |s: &mut Staff| s.armies().map(|a| a.wait).collect::<Vec<_>>();
+                reasons += usize::from(waits(&mut again) != waits(&mut staff));
                 for _ in 0..5 {
                     again = restarted(&map, faction, view, &pending, &mut again);
                     let given = again.commands();
@@ -123,6 +125,14 @@ fn a_restart_moves_nobody() {
                 let (view, map) = (&game.views[index], map.clone());
                 let mut unseen =
                     Staff::restart(map, factions[index], view, &[], Some(&given[index]));
+                let waits = |s: &mut Staff| s.armies().map(|a| a.wait).collect::<Vec<_>>();
+                // 보일 까닭이 있으면 그것을 보인다. 막 미룬 군단이 "일부 진행"으로 보이는 것은 세지 않는다.
+                let shown = waits(&mut unseen)
+                    .into_iter()
+                    .zip(waits(&mut staff.clone()));
+                unlike += shown
+                    .filter(|(now, then)| then.is_some() && now != then)
+                    .count();
                 if moves(&staff.clone().commands()).is_empty() {
                     let tick = game.state.tick;
                     let given = unseen.commands();
@@ -152,9 +162,10 @@ fn a_restart_moves_nobody() {
         }
     }
     println!(
-        "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late} late"
+        "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late} late, {reasons} reasons, {unlike} unlike"
     );
     assert!(late <= 20 && restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
+    assert!(reasons <= 5 && unlike <= 20);
 }
 
 /// 군단의 사단 하나를 직접 보낸 것만 잃었으면, 돌아와도 그 군단의 다른 사단은 그대로다.
@@ -414,7 +425,10 @@ fn a_later_order_that_never_arrived_is_told_from_the_one_before_it() {
         (&[3, 3, 3, 3], &[11], &[3, 19, 27]),
     ];
     let cells = |cells: &[usize]| cells.iter().copied().map(p).collect::<Vec<_>>();
-    for ((stood, one, other), arrived) in wide.into_iter().flat_map(|w| [0, 1, 2].map(|n| (w, n))) {
+    let cases = [(0, false), (1, false), (2, false), (1, true), (2, true)];
+    for ((stood, one, other), (arrived, applied)) in
+        wide.into_iter().flat_map(|w| cases.map(|c| (w, c)))
+    {
         let (mut game, army) = Away::new(8, 4, 4, stood);
         game.start(army, Task::Occupy(cells(one)));
         let first = game.staff.commands();
@@ -429,7 +443,13 @@ fn a_later_order_that_never_arrived_is_told_from_the_one_before_it() {
         let plans = game.staff.plans();
         let second = game.staff.commands();
         assert!(!moves(&first).is_empty() && !moves(&second).is_empty());
-        let pending = [first, second][..arrived].concat();
+        let mut pending = [first, second][..arrived].concat();
+        if applied {
+            let faction = Away::us();
+            let all = core::mem::take(&mut pending).into_iter();
+            let all: Vec<_> = all.map(|order| Command { faction, order }).collect();
+            game.engine.step(&mut game.state, &all);
+        }
         let map = Map::of(game.engine.world());
         let view = game.view();
         game.staff = Staff::restart(map, Away::us(), &view, &pending, Some(&plans));
@@ -486,6 +506,58 @@ fn a_withdrawal_that_never_arrived_is_given_again() {
     let map = Map::of(game.engine.world());
     let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
     assert_eq!(again.commands(), expected);
+}
+
+/// 싸우던 군단을 멈춘 것이 닿지 않았으면, 돌아온 틱에 바로 다시 물러난다.
+#[test]
+fn a_corps_called_off_in_vain_is_called_off_again() {
+    let mut world = grid(8, 1, 2, 0);
+    let army = add_army(&mut world, Away::US, "A");
+    add_division(&mut world, Away::US, 3, Some(army));
+    add_division(&mut world, 1, 4, None);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    for (index, province) in state.provinces.iter_mut().enumerate() {
+        province.controller = Some(FactionId::from_index(usize::from(index >= 4)));
+    }
+    let staff = Staff::new(Map::of(engine.world()), Away::us());
+    let mut game = Away {
+        engine,
+        state,
+        staff,
+    };
+    let view = game.view();
+    game.staff.observe(&view);
+    game.start(army, Task::Occupy(vec![p(4)]));
+    while game.staff.divisions()[0].entered_from.is_none() {
+        assert!(game.state.tick < 300);
+        game.run(1);
+    }
+    for order in [Order::Stop { army }, Order::Cancel { army }] {
+        let mut staff = game.staff.clone();
+        staff.order(&order).unwrap();
+        let plans = staff.plans();
+        let expected = staff.commands();
+        assert!(!expected.is_empty());
+        let map = Map::of(game.engine.world());
+        let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
+        assert_eq!(again.commands(), expected, "{order:?}");
+    }
+}
+
+/// 전선의 군단을 후방으로 모은 것이 닿지 않았으면 우리 땅으로 간다. 적지를 거쳐 가지 않는다.
+#[test]
+fn a_rally_that_never_arrived_goes_by_our_own_land() {
+    let (mut game, army) = Away::new(8, 4, 4, &[3, 11]);
+    let destination = p(0);
+    let order = Order::MoveArmy { army, destination };
+    game.staff.order(&order).unwrap();
+    let plans = game.staff.plans();
+    let expected = game.staff.commands();
+    assert_eq!(moves(&expected).len(), 2);
+    let map = Map::of(game.engine.world());
+    let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
+    assert_eq!(moves(&again.commands()), moves(&expected));
 }
 
 /// 나눠 준 이동이 적용된 것을 보지 못하고 끊겼어도, 돌아오면 가던 자리로 마저 간다.

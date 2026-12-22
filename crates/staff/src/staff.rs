@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
 use view::View;
 
-use crate::army::Army;
+use crate::army::{self, Army, Wait};
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
@@ -122,7 +122,7 @@ impl Staff {
         // 끊기기 전의 참모가 이 틱에 이미 정했을 수 있다. 그 결과에서 한 번 더 정하면 다른 답이 나오기도 한다. 닿지 않은 것도 달라진 땅도
         // 없으면 새로 낼 까닭이 없으므로, 다음 뷰에서 정한다.
         if settled && !staff.due().is_empty() {
-            staff.decided = Some(staff.desk.clone());
+            staff.put_off();
         }
         staff
     }
@@ -318,6 +318,22 @@ impl Staff {
             desk.decide(&self.map, buffers);
             self.decided = Some(desk);
         }
+    }
+
+    /// 이번에 정한 이동을 거두고 다음 뷰에서 다시 정하게 한다. 화면에 보일 대기의 까닭과 구간은 그대로 쓴다.
+    fn put_off(&mut self) {
+        let Some(decided) = &mut self.decided else {
+            return;
+        };
+        let decisions = decided.divisions.iter().zip(&self.desk.divisions);
+        let moved = decisions.filter(|(new, old)| new.path != old.path);
+        let owners = moved.filter_map(|(new, _)| army::effective(&decided.armies, new.corps?));
+        let owners: Vec<_> = owners.collect();
+        for owner in owners {
+            // 까닭이 없으면 다 정한 조직으로 보고 다시 정하지 않는다.
+            decided.armies[owner].wait.get_or_insert(Wait::Partial);
+        }
+        decided.divisions.clone_from(&self.desk.divisions);
     }
 
     fn latest(&mut self) -> &Desk {

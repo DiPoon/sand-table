@@ -87,15 +87,12 @@ impl Plans {
         Some(&self.marches[at.ok()?].goals)
     }
 
-    /// 이 사단에게 마지막으로 낸 명령이 서버에 닿지 않았는가. 돌아와 보니 `end`로 가고 있고, 그것이 기다리는 명령이면 `pending`이다.
-    pub(crate) fn unheard(&self, id: DivisionId, end: ProvinceId, pending: bool) -> bool {
+    /// 이 사단에게 마지막으로 낸 명령을 잃었는가. `end`는 돌아와 보니 가고 있는 곳이다. 기다리는 명령까지 얹은 것이다.
+    pub(crate) fn unheard(&self, id: DivisionId, end: ProvinceId) -> bool {
         let at = self.waiting.binary_search_by_key(&id, |w| w.division);
         at.is_ok_and(|at| {
             let Waiting { seen, before, .. } = self.waiting[at];
-            match pending {
-                true => before == Some(end),
-                false => seen == Some(end),
-            }
+            [seen, before].contains(&Some(end))
         })
     }
 

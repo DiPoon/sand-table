@@ -133,24 +133,23 @@ pub(crate) fn resume(
             continue;
         };
         let end = d.path.back().copied().unwrap_or(d.location);
-        let unheard = !d.retreating && plans.unheard(d.id, end, marches.contains_key(&d.id));
+        let unheard = !d.retreating && plans.unheard(d.id, end);
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
         if by_hand == Some(Way::CutShort) {
             cut_short.push(d.id);
         }
         if d.assignment != Assignment::Manual {
-            desk.recognize(map, pathfinder, d);
+            desk.recognize(map, pathfinder, d, unheard);
         }
-        if unheard {
+        // 직접 보낸 이동만 잃었으면 남은 길까지만 가고, 군단의 다른 사단은 그대로 둔다.
+        if unheard && goals.is_none() {
+            settled = false;
             if let Some(corps) = d.corps {
                 // 자리를 나눠 준 명령이 닿지 않았다. 그대로 두면 작전은 실행 중인데 사단은 선 자리를 제 자리로 안다.
-                // 직접 보낸 이동만 잃었으면 군단의 다른 사단은 그대로 둔다.
-                let by_corps = d.assignment != Assignment::Manual;
-                let owner = army::effective(&desk.armies, corps).filter(|_| by_corps);
+                let owner = army::effective(&desk.armies, corps);
                 again.extend(owner.map(|i| desk.armies[i].id));
-            } else if goals.is_none() {
-                settled = false;
+            } else {
                 d.stop(); // 직접 멈춘 명령이 닿지 않았다. 싸우던 칸에서 물러나는 것은 그대로다
             }
         }
@@ -258,11 +257,11 @@ impl Desk {
     }
 
     /// 직접 받은 이동이 아닌 사단이 무엇을 하고 있었는지, 군단의 작전과 길의 끝에서 읽는다.
-    fn recognize(&self, map: &Map, pathfinder: &mut Pathfinder, d: &mut Division) {
+    fn recognize(&self, map: &Map, pathfinder: &mut Pathfinder, d: &mut Division, unheard: bool) {
         let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
         let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
         if let Some(to) = owner.and_then(|owner| owner.destination) {
-            if self.rallies(map, pathfinder, d, to) || d.retreating {
+            if self.rallies(map, pathfinder, d, to, unheard) || d.retreating {
                 return;
             }
         } else if d.retreating {
@@ -293,13 +292,14 @@ impl Desk {
     /// 군단이 `to`에 모이는 중이다. 갈 길이 없으면 거짓이다.
     ///
     /// 길이 집결지까지 있으면 가는 중이고, 못 미치면 군단의 문턱까지 쉬는 중이다. 서버에는 적지 앞까지의 길만 주기 때문이다
-    /// ([`Desk::route`]).
+    /// ([`Desk::route`]). 집결의 명령을 잃었으면(`unheard`) 서버의 길은 집결지와 상관이 없다.
     fn rallies(
         &self,
         map: &Map,
         pathfinder: &mut Pathfinder,
         d: &mut Division,
         to: ProvinceId,
+        unheard: bool,
     ) -> bool {
         if d.retreating {
             (d.assignment, d.post) = (Assignment::Recovering, Some(to));
@@ -312,7 +312,7 @@ impl Desk {
             let Some(mut rest) = pathfinder.find_direct(map, ours, end, to) else {
                 return false;
             };
-            if given < MAX_PATH && rest.front().is_some_and(|&p| self.ours(p)) {
+            if !unheard && given < MAX_PATH && rest.front().is_some_and(|&p| self.ours(p)) {
                 // 아군 칸에서 멈춘 까닭은 다음 칸이 적지라는 것이다. 다시 찾은 길이 아군 땅으로 돌아가면 그 길이 아니다.
                 let beyond = map.roads(end).iter().filter(|r| r.passable());
                 let beyond = beyond.map(|r| r.to).filter(|&p| !self.ours(p));
