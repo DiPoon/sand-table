@@ -320,3 +320,35 @@ test("a click counts after a drag that the browser took away", async ({ page }) 
     await expect(page.locator(".pause")).toHaveAttribute("data-paused", paused!);
   });
 });
+
+test("with a corps picked, a row and the button drag the divisions of others", async ({ page }) => {
+  await back(page);
+  await bothWays(page, async () => {
+    const { province, ids } = await stack(page, 2);
+    const corps = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
+    const home = await corpsOf(page, ids);
+    // The first is of another corps, and so are most of the rest.
+    const [picked] = corps.filter((c) => c !== home[0]).sort((a, b) => home.filter((c) => c === a).length - home.filter((c) => c === b).length);
+    const pick = async () => {
+      await page.keyboard.press("Escape");
+      await card(page, picked).click();
+      // As a click on its land does: the corps stays picked.
+      await page.evaluate((id) => {
+        const g = window.sandtable as unknown as { hl: { province: number }; updatePanel(): void };
+        g.hl.province = id;
+        g.updatePanel();
+      }, province);
+      expect(await page.evaluate(() => (window.sandtable as unknown as { army: number }).army)).toBe(picked);
+    };
+    await pick();
+    expect(await dragTo(page, await row(page, ids[0]), picked)).toEqual([ids[0]]);
+    await expect.poll(() => corpsOf(page, [ids[0]])).toEqual([picked]);
+    await expect(page.locator(".pick-here")).toBeVisible(); // the province stays open
+    await pick();
+    // One of them is of the picked corps by now, the others are not.
+    expect(new Set(await corpsOf(page, ids)).size).toBeGreaterThan(1);
+    const to = corps.find((c) => c !== picked)!;
+    expect(await dragTo(page, ".pick-here", to)).toEqual([...ids].sort((a, b) => a - b));
+    await expect.poll(() => corpsOf(page, ids)).toEqual(ids.map(() => to));
+  });
+});

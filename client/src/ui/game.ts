@@ -1460,12 +1460,7 @@ export class Game {
   private toggle(ids: number[], keepList = false) {
     const own = ids.filter((id) => this.store.division(id)?.own);
     if (!own.length) return;
-    const listed = own.every((id) => this.panel.lists(id)) ? this.listed : [];
-    if (this.army) {
-      const { province } = this.hl;
-      this.selectArmy(0, listed);
-      this.hl.province = province;
-    } else if (!listed.length) this.unlist();
+    this.leaveCorps(own);
     const all = own.every((id) => this.selected.has(id));
     for (const id of own) {
       if (all) this.selected.delete(id);
@@ -1483,9 +1478,22 @@ export class Game {
     this.updateArmies(); // the card of those in no corps
   }
 
-  /** Selects these divisions from the list of a corps, which stays. */
+  /**
+   * From the corps that is picked to divisions. Its list stays only if it shows them all: one that does not would take
+   * them out of the selection. The province that is open stays open.
+   */
+  private leaveCorps(ids: number[]) {
+    const listed = ids.every((id) => this.panel.lists(id)) ? this.listed : [];
+    if (this.army) {
+      const { province } = this.hl;
+      this.selectArmy(0, listed);
+      this.hl.province = province;
+    } else if (!listed.length) this.unlist();
+  }
+
+  /** Selects these divisions, from the list of a corps, which stays, or from the panel of a province. */
   private pick(ids: number[]) {
-    if (this.army) this.selectArmy(0, this.listed);
+    this.leaveCorps(ids);
     this.selected.clear();
     for (const id of ids) if (this.store.division(id)?.own) this.selected.add(id);
     this.updatePanel();
