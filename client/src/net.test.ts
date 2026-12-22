@@ -409,6 +409,79 @@ describe("Session with the staff", () => {
     expect(sites()).toEqual([8, 7]);
   });
 
+  it("keeps to what the player built while the staff is behind: it is seen when the staff saw it, not when it came in", () => {
+    const build = (level: number, ...provinces: number[]) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces, level } } });
+    const ws = connect();
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingArmyCommands: [build(2, 7)] } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    delta(ws, 6n); // the staff is still loading
+    staff.answer();
+    staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8)] });
+    const sites = () => sent(ws).map(({ cmd }) => cmd.case === "build" && cmd.value.provinces[0]);
+    expect(sites()).toEqual([8]);
+    staff.answer({ plan: {}, commands: [build(3, 7)] }); // the view that shows it
+    expect(sites()).toEqual([8, 7]);
+    // The same with what is built on this very page.
+    session.command(build(2, 9).cmd);
+    const { clientSeq } = sent(ws).at(-1)!;
+    delta(ws, 7n);
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 8n } } });
+    delta(ws, 8n);
+    staff.answer({}); // it was told that the first does not come
+    staff.answer({ plan: {}, commands: [build(1, 9)] });
+    expect(sites()).toEqual([8, 7, 9]); // the player's alone
+    staff.answer({ plan: {}, commands: [build(3, 9)] });
+    expect(sites()).toEqual([8, 7, 9, 9]);
+  });
+
+  it("knows the results of the staff's orders however far behind the staff is", () => {
+    const raise = { cmd: { case: "raise" as const, value: { province: 1, unitType: 1, armyId: 1, count: 1 } } };
+    const ws = connect();
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    delta(ws, 7n);
+    staff.answer({ plan: {}, commands: [raise, raise] });
+    const [taken, refused] = sent(ws).map((c) => c.clientSeq);
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: taken, status: CommandStatus.ACCEPTED, applyTick: 8n } } });
+    delta(ws, 8n);
+    staff.answer({ plan: {} }); // that of tick 7
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: refused, status: CommandStatus.REJECTED, reason: RejectReason.NO_HUB } } });
+    expect(results, "nothing the player asked for").toEqual([]);
+    const last = staff.asked.at(-1)!;
+    expect(fromBinary(StaffOrderSchema, last.order!).order.case).toBe("droppedCommand");
+  });
+
+  it("sends nothing into the next match that the staff gave for the last one", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    session.order(start);
+    session.order({ case: "dissolveCorps", value: { armyId: 1 } });
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m2" } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 1n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
+    staff.answer({ plan: {}, commands: [march(1)], memory: new Uint8Array([1]) });
+    staff.answer({ refusal: 0, plan: {}, commands: [march(1)] });
+    staff.answer({ refusal: 0, plan: {}, commands: [march(1)] });
+    expect(sent(ws)).toEqual([]);
+    staff.answer();
+    staff.answer({ plan: {}, commands: [march(1)] });
+    expect(sent(ws)).toHaveLength(1);
+    expect(store.tick).toBe(1);
+  });
+
+  it("sends nothing with the next connection that the staff gave when it was told something on the last one", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    session.command({ case: "cancelWorks", value: { workIds: [4] } }); // the staff is told
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const next = FakeSocket.all.at(-1)!;
+    next.open();
+    staff.answer({ commands: [march(1)] });
+    expect(sent(next)).toEqual([]);
+  });
+
   it("tells the staff what the player cancels, with the order and with its answer, before the view that shows it gone", () => {
     const ws = connect();
     enter(ws, RUNNING);

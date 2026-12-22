@@ -209,7 +209,7 @@ export class Line implements LinePort {
     const key = this.planKey;
     this.staff.ask({ order: bytes }, (answer) => {
       const refused = answer.refusal || answer.error;
-      if (ws !== this.ws) {
+      if (this.past(ws, key)) {
         this.keep(answer, key);
         if (posts && !refused) this.tell({ kind: "unsent", seq });
         return;
@@ -243,8 +243,20 @@ export class Line implements LinePort {
 
   /** Tells the staff what it cannot see in a view. Nobody waits for its word. */
   private inform(order: StaffOrder["order"]) {
+    const { ws } = this;
     const key = this.planKey;
-    this.staff.ask({ order: toBinary(StaffOrderSchema, create(StaffOrderSchema, { order })) }, (answer) => void this.take(answer, key));
+    this.staff.ask({ order: toBinary(StaffOrderSchema, create(StaffOrderSchema, { order })) }, (answer) => {
+      if (this.past(ws, key)) this.keep(answer, key);
+      else this.take(answer, key);
+    });
+  }
+
+  /**
+   * Whether the connection or the match that the staff was asked in is over. It may answer late: while it loads, or on a
+   * large map. What it gives then is about what was, and goes nowhere.
+   */
+  private past(ws: WebSocket | null, key: string): boolean {
+    return ws !== this.ws || key !== this.planKey;
   }
 
   /** Tells the staff that something it ordered does not come: it would take the player's own for it later. */
@@ -297,7 +309,7 @@ export class Line implements LinePort {
   }
 
   /**
-   * An answer that came for a connection that is gone. The staff took it as said: what it saved
+   * An answer that came for a connection or a match that is gone. The staff took it as said: what it saved
    * stands. A change of corps it gave out is not sent any more. The marches of corps it gives again
    * with the next view; a direct order goes as far as the server had it (docs/operations.md §8).
    */
@@ -411,9 +423,6 @@ export class Line implements LinePort {
       this.cancels.clear(); // what the server still has to apply comes with the welcome, and the staff reads that
     }
     // A view that skips one is not handed on: the staff would follow a view that went wrong.
-    if (msg.case === "snapshot" || msg.case === "delta") {
-      for (const [seq, { applied }] of this.byHand) if (applied >= 0 && Number(msg.value.tick) >= applied) this.byHand.delete(seq);
-    }
     if (msg.case === "snapshot") {
       this.fed = Number(msg.value.tick);
       for (const [seq, built] of this.byHand) if (seq < 0) built.applied = this.fed + 1;
@@ -433,6 +442,15 @@ export class Line implements LinePort {
     }
     this.staff.ask({ message: bytes, memory }, (answer) => {
       if (ws !== this.ws) return this.keep(answer, key);
+      if (this.past(ws, key)) {
+        // The next match is open already. The page is still to be told how this one went.
+        this.keep(answer, key);
+        return this.show(bytes, at, msg.case !== "matchStatus", answer.plan, clock() - at);
+      }
+      // From the view on that has it the staff knows what the player built. Views that came in since are still to be answered.
+      if (msg.case === "snapshot" || msg.case === "delta") {
+        for (const [seq, { applied }] of this.byHand) if (applied >= 0 && Number(msg.value.tick) >= applied) this.byHand.delete(seq);
+      }
       const { plan } = this.take(answer, key);
       if (ws !== this.ws) return; // the staff failed, and all of it comes again
       if (msg.case === "delta") {
