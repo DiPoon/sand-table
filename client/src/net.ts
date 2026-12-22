@@ -202,6 +202,8 @@ export class Session {
       storage: SessionStorageLike;
       retryMs?: number;
       memory?: PlanMemory;
+      /** Whether a match without a saved plan starts with its production list switched on. */
+      producing?: boolean;
       line?: LineMaker;
     },
     private readonly events: SessionEvents = {},
@@ -211,8 +213,8 @@ export class Session {
 
   start() {
     this.stopped = false;
-    const { url, retryMs, memory } = this.opts;
-    this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], retryMs });
+    const { url, retryMs, memory, producing } = this.opts;
+    this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], producing, retryMs });
   }
 
   /**

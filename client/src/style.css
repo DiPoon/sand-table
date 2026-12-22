@@ -948,6 +948,102 @@ input {
   background: rgba(12, 15, 19, 0.55);
 }
 
+/* ---- The first match, followed along ---- */
+
+/* Under the buttons of the map, at its edge: the fighting is in the middle. */
+.guide {
+  position: absolute;
+  top: 54px;
+  left: 12px;
+  width: min(340px, calc(100% - 24px));
+  padding: 10px 14px 12px;
+  background: rgba(35, 42, 50, 0.97);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+/* Beside the list of the economy map. */
+.works:not([hidden]) ~ .guide {
+  left: 324px;
+}
+.guide[hidden] {
+  display: none;
+}
+.guide-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.guide-count {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.guide-close {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.guide-parts {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: part;
+}
+.guide-parts li {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--muted);
+  border-bottom: 3px solid var(--line);
+  counter-increment: part;
+}
+.guide-parts li::before {
+  content: counter(part) ". ";
+}
+.guide-parts li.did {
+  color: var(--text);
+  border-color: var(--ok);
+}
+.guide-parts li.now {
+  color: var(--text);
+  font-weight: 700;
+  border-color: var(--accent);
+}
+.guide-text {
+  margin: 0;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.guide-text .swatch {
+  margin-right: 6px;
+}
+
+/* What to press next: the map is asked for a click by its edge. */
+.army.asked,
+.game[data-guide="target"] canvas.map,
+.game[data-guide="tool"] .tool[data-tool="destroy"],
+.game[data-guide="run"] .run .attack,
+.game[data-guide="clear"] .run .cancel {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+  animation: asked 1.2s ease-in-out infinite alternate;
+}
+@keyframes asked {
+  to {
+    outline-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .army.asked,
+  .game[data-guide] :is(canvas.map, .army-actions button) {
+    animation: none;
+  }
+}
+
 /* A question before something that cannot be taken back */
 .confirm::backdrop {
   background: rgba(12, 15, 19, 0.55);
@@ -1122,7 +1218,8 @@ button.danger {
 .lobby-players li.opponent .name {
   margin-right: auto;
 }
-.lobby-fill {
+.lobby-fill,
+.lobby-guide {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1139,6 +1236,7 @@ button.danger {
 }
 
 .lobby-fill[hidden],
+.lobby-guide[hidden],
 .lobby-limit[hidden] {
   display: none;
 }

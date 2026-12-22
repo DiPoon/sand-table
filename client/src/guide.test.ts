@@ -1,0 +1,180 @@
+import { describe, expect, it } from "vitest";
+import { MissionKind, Stance, Wait, Ending } from "./gen/sandtable/v1/staff_pb";
+import { Guide, type Scene, teaches } from "./guide";
+import type { Army, Mission, StaticInfo } from "./store";
+
+const mission = (kind: MissionKind): Mission => ({ kind, targets: [1], territory: [], borders: [], nations: [2], everyone: false });
+
+/** A corps with these orders. */
+function corps(id: number, orders: MissionKind[] = [], more: Partial<Army> = {}): Army {
+  return {
+    id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: orders.map(mission), orderIds: orders.map((_, i) => BigInt(i + 1)),
+    lastOrderId: BigInt(orders.length), running: false, wait: Wait.UNSPECIFIED, field: false, dissolved: false, founded: 0, place: id, parent: 0,
+    waypoints: [], pins: [], sectors: [], sweepLost: false, resumes: false, gathered: false, endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
+  };
+}
+
+function shelf(full = false) {
+  const kept = new Map<string, string>();
+  return {
+    kept,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (full) throw new Error("full");
+      kept.set(key, value);
+    },
+    removeItem: (key: string) => void kept.delete(key),
+  };
+}
+
+const { MAINLAND, POCKET, SWEEP, OCCUPY, FRONT, BREACHED } = MissionKind;
+
+/** Two corps of ten divisions, none of them selected, but for what is told. */
+const scene = (armies: Army[], more: Partial<Scene> = {}): Scene => ({ armies, manned: new Set([1, 2]), army: 0, tool: null, ...more });
+const step = (guide: Guide, s: Scene) => guide.next(s)?.step;
+const sent = (guide: Guide, s: Scene) => {
+  const { sent, all } = guide.next(s)!;
+  return [sent, all];
+};
+
+describe("a first match", () => {
+  it("goes on when the player has done what was asked, for one corps after the other", () => {
+    const guide = new Guide(shelf());
+    expect(step(guide, scene([corps(1), corps(2)]))).toEqual({ kind: "pick", corps: [1, 2] });
+    expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "tool" });
+    expect(step(guide, scene([corps(1), corps(2)], { army: 1, tool: "front" }))).toEqual({ kind: "tool" });
+    expect(step(guide, scene([corps(1), corps(2)], { army: 1, tool: "destroy" }))).toEqual({ kind: "target" });
+    const ordered = scene([corps(1, [MAINLAND]), corps(2)], { army: 1, tool: "destroy" });
+    expect(step(guide, ordered)).toEqual({ kind: "run" });
+    expect(sent(guide, ordered)).toEqual([0, 2]);
+    const under = corps(1, [MAINLAND], { running: true });
+    const first = scene([under, corps(2)], { army: 1, tool: "destroy" });
+    expect(step(guide, first)).toEqual({ kind: "pick", corps: [2] });
+    expect(sent(guide, first)).toEqual([1, 2]);
+    expect(step(guide, scene([under, corps(2)], { army: 2 }))).toEqual({ kind: "tool" });
+    expect(step(guide, scene([under, corps(2, [POCKET], { running: true })], { army: 2 }))).toEqual({ kind: "done" });
+  });
+
+  it("goes back with the player: another corps picked, the selection or the order let go", () => {
+    const guide = new Guide(shelf());
+    expect(step(guide, scene([corps(1, [MAINLAND]), corps(2)], { army: 1 }))).toEqual({ kind: "run" });
+    expect(step(guide, scene([corps(1, [MAINLAND]), corps(2)]))).toEqual({ kind: "pick", corps: [1, 2] });
+    expect(step(guide, scene([corps(1, [MAINLAND]), corps(2)], { army: 2 }))).toEqual({ kind: "tool" });
+    expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "tool" });
+  });
+
+  it("says when an order stands in the way: nothing can follow it", () => {
+    const guide = new Guide(shelf());
+    // 섬멸 on the own land gives a sweep.
+    for (const kind of [SWEEP, OCCUPY, BREACHED]) {
+      const s = scene([corps(1, [kind], { running: true }), corps(2)], { army: 1, tool: "destroy" });
+      expect(guide.next(s)).toEqual({ step: { kind: "clear", mission: kind }, sent: 0, all: 2 });
+    }
+    // A front can be followed.
+    expect(step(guide, scene([corps(1, [FRONT], { running: true }), corps(2)], { army: 1, tool: "destroy" }))).toEqual({ kind: "target" });
+    expect(sent(guide, scene([corps(1, [FRONT, MAINLAND], { running: true }), corps(2)], { army: 1 }))).toEqual([1, 2]);
+  });
+
+  it("asks a corps once: not again when it is done, or stopped", () => {
+    const guide = new Guide(shelf());
+    guide.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)]));
+    expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "pick", corps: [2] });
+    guide.startOver();
+    expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "tool" });
+  });
+
+  it("counts the corps that have divisions, and those that go with their field army", () => {
+    const guide = new Guide(shelf());
+    expect(guide.next(scene([corps(1)], { manned: new Set([0]) }))).toBeNull();
+    expect(step(guide, scene([corps(1), corps(2), corps(3)]))).toEqual({ kind: "pick", corps: [1, 2] });
+    const field = (orders: MissionKind[], running: boolean) => corps(-1, orders, { field: true, running });
+    const under = (f: Army) => [corps(1, [], { parent: -1 }), corps(2), f];
+    expect(step(guide, scene(under(field([MAINLAND], false)), { army: -1 }))).toEqual({ kind: "run" });
+    const running = scene(under(field([MAINLAND], true)), { army: -1 });
+    expect(step(guide, running)).toEqual({ kind: "pick", corps: [2] });
+    expect(sent(guide, running)).toEqual([1, 2]);
+    // One with orders of its own does not take part in those of its field army.
+    const own = new Guide(shelf());
+    expect(step(own, scene([corps(1, [OCCUPY], { parent: -1 }), field([MAINLAND], true)], { manned: new Set([1]) }))).toEqual({ kind: "pick", corps: [1] });
+  });
+});
+
+it("is about one enemy: with several there is no telling whom to go for", () => {
+  const nations = (n: number) => ({ factions: Array.from({ length: n }) as StaticInfo["factions"] });
+  expect([2, 3, 10].map((n) => teaches(nations(n)))).toEqual([true, false, false]);
+});
+
+describe("being led", () => {
+  const all = scene([corps(1, [MAINLAND], { running: true }), corps(2, [MAINLAND], { running: true })]);
+
+  it("is for who has not been through it, and can be skipped at any time and asked for again", () => {
+    const storage = shelf();
+    const guide = new Guide(storage);
+    expect(guide.on).toBe(true);
+    guide.follow(false);
+    expect(guide.next(scene([corps(1)]))).toBeNull();
+    expect(new Guide(storage).on).toBe(false);
+    guide.follow(true);
+    expect([guide.on, new Guide(storage).on, storage.kept.size]).toEqual([true, true, 0]);
+  });
+
+  it("ends when every corps has set out, and says so until it is closed or the next match", () => {
+    const storage = shelf();
+    const guide = new Guide(storage);
+    expect(step(guide, all)).toEqual({ kind: "done" });
+    expect(new Guide(storage).on).toBe(false);
+    // A corps founded later does not bring it back.
+    expect(step(guide, scene([...all.armies, corps(3)], { manned: new Set([1, 2, 3]) }))).toEqual({ kind: "done" });
+    guide.startOver();
+    expect([guide.on, guide.next(all)]).toEqual([false, null]);
+    guide.follow(true);
+    expect(step(guide, scene([corps(1), corps(2)]))).toEqual({ kind: "pick", corps: [1, 2] });
+  });
+
+  it("has the match wait against the computer, from the start until every corps is ready, or until it is skipped", () => {
+    const begun = scene([corps(1), corps(2)]);
+    const half = scene([corps(1, [MAINLAND], { running: true }), corps(2)]);
+    const guide = new Guide(shelf());
+    const hold = (s: Scene, paused: boolean, alone = true) => guide.hold(guide.next(s), { alone, paused });
+    expect(hold(begun, false)).toBe(true);
+    expect([hold(begun, true), hold(half, true)]).toEqual([null, null]);
+    expect([hold(all, true), hold(all, false), hold(all, true)], "once").toEqual([false, null, null]);
+
+    // Skipped: it goes on at once.
+    guide.startOver();
+    guide.follow(true);
+    expect(hold(begun, false)).toBe(true);
+    guide.follow(false);
+    expect(hold(begun, true)).toBe(false);
+
+    // The player lets it go on earlier: it is not stopped again, and what the player pauses later stays so but for the end.
+    guide.startOver();
+    guide.follow(true);
+    expect(hold(begun, false)).toBe(true);
+    expect([hold(begun, false), hold(half, false), hold(all, false)]).toEqual([null, null, null]);
+    expect(hold(all, true)).toBeNull();
+  });
+
+  it("lets nobody else wait, and does not stop a match that is under way", () => {
+    const begun = scene([corps(1), corps(2)]);
+    const friend = new Guide(shelf());
+    expect(friend.hold(friend.next(begun), { alone: false, paused: false })).toBeNull();
+    const guide = new Guide(shelf());
+    const half = guide.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)]));
+    expect(guide.hold(half, { alone: true, paused: false })).toBeNull();
+    // After a reload in the middle it stands still already, and goes on at the end.
+    const again = new Guide(shelf());
+    expect(again.hold(again.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)])), { alone: true, paused: true })).toBeNull();
+    expect(again.hold(again.next(all), { alone: true, paused: true })).toBe(false);
+  });
+
+  it("goes on in the next match if it was not done with, and without room to write", () => {
+    const guide = new Guide(shelf(true));
+    guide.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)]));
+    guide.startOver();
+    expect(guide.on).toBe(true);
+    expect(sent(guide, scene([corps(1), corps(2)]))).toEqual([0, 2]);
+    guide.follow(false);
+    expect(guide.on).toBe(false);
+  });
+});

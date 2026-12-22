@@ -475,6 +475,52 @@ fn after(then: &[Then]) -> u32 {
     standings.iter().map(|s| s.given_up).sum()
 }
 
+/// 새 판은 자동 생산 목록을 켠 채로 시작한다(`client/src/staff-desk.ts`의 `switchOn`): 첫 뷰가 오기 전, `Welcome` 바로
+/// 다음에 켠다. 대기실에서 낸 보내기는 접속의 줄이 참모에게 돌려준다(`client/src/line.ts`). 판이 시작하면 플레이어가 아무것도
+/// 하지 않아도 짓고, 서버가 거부하는 것은 없다.
+#[test]
+fn a_list_switched_on_before_the_first_view_works_once_the_match_starts() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&data, "duel").unwrap();
+    let mut room = open(world.clone(), None);
+    let faction = world.factions[0].key.clone();
+    let mut player = Player::join(&mut room, 1, &faction, &world);
+    let welcome = player.next_message().unwrap();
+    assert!(!player.receive(&welcome));
+    let list = |player: &mut Player| {
+        let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+        plan.production.unwrap().list.unwrap()
+    };
+    let mut on = list(&mut player);
+    assert!(on.lines.iter().any(|line| !line.on));
+    on.lines.iter_mut().for_each(|line| line.on = true);
+    let order = pb::staff_order::Order::SetProduction(pb::SetProduction {
+        list: Some(on.clone()),
+    });
+    let order = pb::StaffOrder { order: Some(order) };
+    player.session.order(&order.encode_to_vec()).unwrap();
+
+    assert!(player.catch_up(), "대기실의 뷰");
+    let commands = player.session.commands();
+    let commands = pb::StaffCommands::decode(&commands[..]).unwrap().commands;
+    for command in commands {
+        let order = order_from_message(&command).unwrap();
+        assert!(order.ships(), "{order:?}");
+        player.order(&Order::Dropped(order)).unwrap();
+    }
+    room.handle(Event::Start { client: player.id });
+    room.settle();
+    while room.state().factions[0].works.is_empty() {
+        assert!(room.state().tick < 100);
+        player.catch_up();
+        player.send(&mut room);
+        room.tick().unwrap();
+    }
+    player.catch_up();
+    assert_eq!(player.refused, 0);
+    assert_eq!(list(&mut player), on);
+}
+
 /// 취소를 내고, 답을 듣고, 그 틱이 지나고, 저장하고, 새로고침하는 것이 어떤 차례로 일어나도 취소한 사단은 취소한 것으로
 /// 안다. 모르면 다 만든 것으로 보고 같은 사단을 또 만든다.
 #[test]

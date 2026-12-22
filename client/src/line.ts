@@ -32,6 +32,8 @@ export interface Begin {
   token: string;
   /** What the browser keeps of the plans of matches, by key (memory.ts). */
   kept: [string, Uint8Array][];
+  /** Whether a match without a saved plan starts with its production list switched on. */
+  producing?: boolean;
   retryMs?: number;
 }
 
@@ -453,11 +455,13 @@ export class Line implements LinePort {
     }
     const key = this.planKey;
     let memory: Uint8Array | undefined;
+    let producing: boolean | undefined;
     if (msg.case === "welcome" && key !== this.given) {
       this.given = key;
       memory = this.kept.get(key);
+      producing = this.begin?.producing;
     }
-    this.staff.ask({ message: bytes, memory }, (answer) => {
+    this.staff.ask({ message: bytes, memory, producing }, (answer) => {
       if (ws !== this.ws) return this.keep(answer, key);
       if (this.past(ws, key)) {
         // The next match is open already. The page is still to be told how this one went.

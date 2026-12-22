@@ -15,7 +15,8 @@ import { defineConfig } from "@playwright/test";
 // on 8109 and 8110 for the production list, on 8112 for fronts in pieces and the painting tools,
 // on 8116 for reading and drawing the map, on 8117 for what the pointer shows of an order, on 8120
 // for opponents and on 8140 for what corps and notices say, the symmetric map on 8121 for
-// opponents, the sample map on 8141 for what follows a match, and Europe on 8131 for where new divisions go
+// opponents and on 8122 for the first match of a player, the sample map on 8141 for what follows a
+// match, and Europe on 8131 for where new divisions go
 // on 8132 and 8133 for corps that are dissolved, and on 8134 for what is let go when a page joins again),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
@@ -24,6 +25,67 @@ const external = process.env.SANDTABLE_URL;
 const FAST = "1000,500,250,100,20";
 /** Nations nobody takes are led by opponents, as on a server started plainly. Elsewhere they stay empty: those checks play alone. */
 const OPPONENTS = "opponents";
+
+// The sample map on 8091 for play, the generated map on 8092 for the map checks,
+// Europe on 8105 for the list of divisions (roster.spec.ts), the generated map
+// on 8094 for the operations (operations.spec.ts plays a match there), the
+// lifeline map on 8095 and 8096 for the economy (economy.spec.ts plays a match on
+// each), the generated map on 8097 for the
+// drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
+// 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
+// building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
+// map on 8102 (duel.spec.ts), 8103 (news.spec.ts) and 8106 (staff.spec.ts), and the sample map on 8104 (cut-off.spec.ts)
+// and 8111 (roster-walk.spec.ts), and Europe on 8107 (nations.spec.ts), 8108 (defeat.spec.ts),
+// 8109 and 8110 (production.spec.ts), 8112 (fronts.spec.ts), 8116 (europe-map.spec.ts), 8117
+// (preview.spec.ts) and 8140 (orders-notices.spec.ts), and the sample map on 8141
+// (next-match.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric map on 8121,
+// guide.spec.ts on the symmetric map on 8122.
+// supply.spec.ts plays on the lifeline map on 8130, and receive.spec.ts on Europe on 8131,
+// dissolve.spec.ts on 8132, dissolve-two.spec.ts on 8133
+// and rejoin.spec.ts on 8134.
+const SERVERS: [scenario: string, port: number, speeds?: string, opponents?: string][] = [
+  ["sample", 8091],
+  ["generated", 8092],
+  ["europe", 8105],
+  ["generated", 8094],
+  ["lifeline", 8095],
+  ["lifeline", 8096],
+  ["generated", 8097],
+  ["sample", 8098],
+  ["lifeline", 8099],
+  ["lifeline", 8100],
+  ["lifeline", 8101],
+  ["duel", 8102, FAST],
+  ["duel", 8103, FAST],
+  ["duel", 8106, FAST],
+  ["sample", 8104],
+  ["europe", 8107, FAST],
+  ["europe", 8108, FAST],
+  ["sample", 8111],
+  ["europe", 8109, FAST],
+  ["europe", 8110, FAST],
+  ["europe", 8112, FAST],
+  ["europe", 8116, FAST],
+  ["europe", 8117, FAST],
+  ["europe", 8120, FAST, OPPONENTS],
+  ["duel", 8121, FAST, OPPONENTS],
+  ["duel", 8122, FAST, OPPONENTS],
+  ["lifeline", 8130, FAST],
+  ["europe", 8131, FAST],
+  ["europe", 8132, FAST],
+  ["europe", 8133, FAST],
+  ["europe", 8134, FAST],
+  ["europe", 8140, FAST],
+  ["sample", 8141],
+];
+
+/**
+ * A browser that knows the game: it is not led through the match, and builds nothing by itself, so that each check starts from
+ * what it orders. guide.spec.ts starts as everyone does.
+ */
+const localStorage = [{ name: "sandtable.guide", value: "off" }, { name: "sandtable.production", value: "off" }];
+const origins = (external ? [new URL(external).origin] : SERVERS.map(([, port]) => `http://127.0.0.1:${port}`))
+  .map((origin) => ({ origin, localStorage }));
 
 export default defineConfig({
   testDir: "e2e",
@@ -36,59 +98,11 @@ export default defineConfig({
     baseURL: external ?? "http://127.0.0.1:8091",
     viewport: { width: 1100, height: 760 },
     screenshot: "only-on-failure",
+    storageState: { cookies: [], origins },
   },
-  // The sample map on 8091 for play, the generated map on 8092 for the map checks,
-  // Europe on 8105 for the list of divisions (roster.spec.ts), the generated map
-  // on 8094 for the operations (operations.spec.ts plays a match there), the
-  // lifeline map on 8095 and 8096 for the economy (economy.spec.ts plays a match on
-  // each), the generated map on 8097 for the
-  // drawing tools, the sample map on 8098 for battles (engage.spec.ts), and the lifeline map on
-  // 8099 for corps, queued moves and field armies (formation.spec.ts) and on 8100 for
-  // building and new divisions (building.spec.ts), on 8101 (live.spec.ts), and the symmetric
-  // map on 8102 (duel.spec.ts), 8103 (news.spec.ts) and 8106 (staff.spec.ts), and the sample map on 8104 (cut-off.spec.ts)
-  // and 8111 (roster-walk.spec.ts), and Europe on 8107 (nations.spec.ts), 8108 (defeat.spec.ts),
-  // 8109 and 8110 (production.spec.ts), 8112 (fronts.spec.ts), 8116 (europe-map.spec.ts), 8117
-  // (preview.spec.ts) and 8140 (orders-notices.spec.ts), and the sample map on 8141
-  // (next-match.spec.ts). opponents.spec.ts plays on Europe on 8120 and on the symmetric map on 8121.
-  // supply.spec.ts plays on the lifeline map on 8130, and receive.spec.ts on Europe on 8131,
-  // dissolve.spec.ts on 8132, dissolve-two.spec.ts on 8133
-  // and rejoin.spec.ts on 8134.
   webServer: external
     ? undefined
-    : [
-        ["sample", 8091],
-        ["generated", 8092],
-        ["europe", 8105],
-        ["generated", 8094],
-        ["lifeline", 8095],
-        ["lifeline", 8096],
-        ["generated", 8097],
-        ["sample", 8098],
-        ["lifeline", 8099],
-        ["lifeline", 8100],
-        ["lifeline", 8101],
-        ["duel", 8102, FAST],
-        ["duel", 8103, FAST],
-        ["duel", 8106, FAST],
-        ["sample", 8104],
-        ["europe", 8107, FAST],
-        ["europe", 8108, FAST],
-        ["sample", 8111],
-        ["europe", 8109, FAST],
-        ["europe", 8110, FAST],
-        ["europe", 8112, FAST],
-        ["europe", 8116, FAST],
-        ["europe", 8117, FAST],
-        ["europe", 8120, FAST, OPPONENTS],
-        ["duel", 8121, FAST, OPPONENTS],
-        ["lifeline", 8130, FAST],
-        ["europe", 8131, FAST],
-        ["europe", 8132, FAST],
-        ["europe", 8133, FAST],
-        ["europe", 8134, FAST],
-        ["europe", 8140, FAST],
-        ["sample", 8141],
-      ].map(([scenario, port, speeds, opponents]) => ({
+    : SERVERS.map(([scenario, port, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
         cwd: "..",

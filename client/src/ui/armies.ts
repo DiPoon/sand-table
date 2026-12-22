@@ -42,6 +42,7 @@ interface ArmyBarState {
   plans: Army[];
   picked: ReadonlySet<number>;
   loose: boolean; // the divisions in no corps are listed
+  asked: readonly number[]; // the corps one of which is to be picked next, in a match that is followed along (guide.ts)
 }
 
 /** Why a corps that is to receive new divisions gets none, as long as the player does nothing about it. */
@@ -343,6 +344,7 @@ export class ArmyBar {
       box.classList.toggle("picked", picked.has(army.id));
       card.setAttribute("aria-pressed", String(selected || picked.has(army.id)));
       card.classList.toggle("waiting", army !== store.army(army.id));
+      card.classList.toggle("asked", state.asked.includes(army.id));
       card.replaceChildren();
       card.title = army.name;
       const name = el("span", "army-name", card);

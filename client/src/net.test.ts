@@ -269,7 +269,7 @@ describe("Session with the staff", () => {
   let results: Pick<CommandResult, "clientSeq" | "status" | "reason">[];
   let trouble: string[];
 
-  function connect() {
+  function connect(producing?: boolean) {
     store = new Store();
     staff = new FakeStaff();
     results = [];
@@ -278,7 +278,7 @@ describe("Session with the staff", () => {
       store,
       join,
       {
-        url: "ws://x/ws", storage, memory: new PlanMemory(storage),
+        url: "ws://x/ws", storage, memory: new PlanMemory(storage), producing,
         line: here(staff, (u) => new FakeSocket(u) as unknown as WebSocket),
       },
       { commandResult: ({ clientSeq, status, reason }) => results.push({ clientSeq, status, reason }), staff: (w) => trouble.push(w) },
@@ -599,6 +599,22 @@ describe("Session with the staff", () => {
     vi.advanceTimersByTime(2000);
     enter(FakeSocket.all.at(-1)!, RUNNING, "m2");
     expect(staff.asked.at(-2)!.memory).toBeUndefined();
+  });
+
+  it("asks for a production list that is switched on where a plan starts, and only when it was told to", () => {
+    const producing = () => staff.asked.map((r) => r.producing);
+    enter(connect(), RUNNING);
+    expect(producing()).toEqual([undefined, undefined]);
+    session.stop();
+    const ws = connect(true);
+    enter(ws, RUNNING);
+    // A rematch has a plan of its own. After a lost connection the staff still has the one it had.
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, static: staticData, matchKey: "m2" } } });
+    staff.answer();
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    enter(FakeSocket.all.at(-1)!, RUNNING, "m2");
+    expect(producing()).toEqual([true, undefined, true, undefined, undefined]);
   });
 
   it("keeps quiet about marches the server refuses when applying them too, and tells the console when it is odd", () => {

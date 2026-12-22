@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fromBinary } from "@bufbuild/protobuf";
 import { describe, expect, it, vi } from "vitest";
-import { StaffCommandsSchema } from "./gen/sandtable/v1/staff_pb";
+import { StaffCommandsSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { Staff, staffLoader } from "./staff";
 import { type Answer, answer, StaffDesk } from "./staff-desk";
 
@@ -143,4 +143,20 @@ it("says that a saved plan was of no use, empty or damaged", async () => {
     expect(answer(await Staff.load(wasm), { message: welcome.bytes, memory }).forgotten).toBeTruthy();
   }
   expect(answer(await Staff.load(wasm), { message: welcome.bytes }).forgotten).toBeUndefined();
+});
+
+it("switches the production list on for a plan that starts empty, and leaves a saved one as it is", async () => {
+  const { bytes: message } = calls().find((c) => c.kind === "receive")!;
+  const asked = async (memory?: Uint8Array, producing = true) => {
+    const staff = await Staff.load(wasm);
+    answer(staff, { message, memory, producing });
+    return { staff, list: fromBinary(StaffPlanSchema, staff.plan()).production!.list! };
+  };
+  const off = await asked(undefined, false);
+  expect(off.list.lines.filter((line) => !line.on)).toHaveLength(6);
+  // Only that: the order of the lines and their goals are the standard ones.
+  const on = { ...off.list, lines: off.list.lines.map((line) => ({ ...line, on: true })) };
+  expect((await asked()).list).toEqual(on);
+  expect((await asked(off.staff.save())).list).toEqual(off.list);
+  expect((await asked(new Uint8Array([1, 2, 3]))).list).toEqual(on);
 });
