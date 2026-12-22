@@ -124,8 +124,8 @@ pub enum Outgoing {
         status: Status,
         /// 어느 판인가. 새 판이 열리면 바뀌고, 다시 접속하거나 복구한 같은 판에서는 그대로다.
         match_key: String,
-        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령. 사단 이동은 빠진다.
-        pending_army_commands: Vec<sim::Order>,
+        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령 전부. 접수한 차례다.
+        pending_commands: Vec<sim::Order>,
     },
     /// 보이는 것 전체. 접속 직후에 한 번.
     Snapshot(View),

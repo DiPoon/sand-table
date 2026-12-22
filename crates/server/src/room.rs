@@ -104,6 +104,16 @@ pub enum Event {
         /// 명령의 내용.
         order: Option<Order>,
     },
+    /// 이름이 `match_key`인 판을 두고 한 말. 사람의 세션은 `Join`과 `Leave`와 `Kick` 말고는 모두 여기에 담아 보낸다.
+    ///
+    /// 새 판은 같은 연결 위에서 열리므로, 앞 판을 보고 보낸 것이 새 판에 닿을 수 있다. 군단과 일의 번호는 판마다 처음부터
+    /// 세므로 그대로 받으면 새 판의 다른 것에 적용된다.
+    Said {
+        /// 보낸 쪽이 보던 판([`Outgoing::Welcome`]의 `match_key`).
+        match_key: String,
+        /// 한 말.
+        event: Box<Event>,
+    },
     /// 시작한다. 호스트만.
     Start {
         /// 접속.
@@ -794,6 +804,13 @@ impl Room {
                     self.drop_player(index);
                 }
             }
+            Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
+            Event::Said { event, .. } => {
+                // 다른 판의 이야기다. 명령에는 까닭을 답하고, 나머지는 답이 없는 메시지라 버린다.
+                if let Event::Command { client, seq, .. } = *event {
+                    self.answer(client, seq, Err(RejectReason::Stale), self.state.tick + 1);
+                }
+            }
             Event::Command { client, seq, order } => self.command(client, seq, order),
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
@@ -944,13 +961,11 @@ impl Room {
             token,
             status: self.status(),
             match_key: self.match_key.clone(),
-            pending_army_commands: self
+            pending_commands: self
                 .queue
                 .iter()
                 .map(|q| &q.command)
                 .filter(|c| c.faction == faction)
-                // 화면이 미리 적용해 보이는 명령만이다. 항복은 틱에 적용되면 판의 상태로 온다.
-                .filter(|c| c.order.organizes() || c.order.plans_works())
                 .map(|c| c.order.clone())
                 .collect(),
         };

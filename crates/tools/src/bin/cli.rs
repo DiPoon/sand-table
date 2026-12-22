@@ -52,6 +52,7 @@ struct Options {
 /// 받은 것으로 아는 판의 모습.
 #[derive(Default)]
 struct Client {
+    match_key: String,
     static_data: pb::StaticData,
     faction: Option<FactionId>,
     view: Option<View>,
@@ -171,6 +172,7 @@ impl Client {
         use pb::server_message::Msg;
         match message.msg {
             Some(Msg::Welcome(welcome)) => {
+                self.match_key = welcome.match_key;
                 self.static_data = welcome.r#static.unwrap_or_default();
                 self.faction = u8::try_from(welcome.faction_id)
                     .ok()
@@ -298,8 +300,13 @@ impl Client {
     }
 }
 
-fn client_message(msg: pb::client_message::Msg) -> Message {
-    let bytes = pb::ClientMessage { msg: Some(msg) }.encode_to_vec();
+/// 보고 있는 판(`match_key`)을 두고 하는 말. `Hello`에는 판의 이름이 없다.
+fn client_message(msg: pb::client_message::Msg, match_key: &str) -> Message {
+    let bytes = pb::ClientMessage {
+        msg: Some(msg),
+        match_key: match_key.into(),
+    }
+    .encode_to_vec();
     Message::Binary(bytes.into())
 }
 
@@ -312,13 +319,16 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("connecting to {}", options.url))?;
     let (mut sender, mut receiver) = socket.split();
     sender
-        .send(client_message(Msg::Hello(pb::Hello {
-            protocol_version: proto::PROTOCOL_VERSION,
-            match_id: options.match_id,
-            faction: options.faction,
-            player_name: options.name,
-            session_token: options.token,
-        })))
+        .send(client_message(
+            Msg::Hello(pb::Hello {
+                protocol_version: proto::PROTOCOL_VERSION,
+                match_id: options.match_id,
+                faction: options.faction,
+                player_name: options.name,
+                session_token: options.token,
+            }),
+            "",
+        ))
         .await?;
 
     // 받기는 따로 돈다. 입력을 기다리는 동안에도 받은 것을 찍는다. 두 쪽이 같은 `Client`를
@@ -403,8 +413,12 @@ async fn main() -> anyhow::Result<()> {
                 continue;
             }
         };
+        let match_key = {
+            let client = client.lock().expect("찍는 도중에 멈춘 적이 없다");
+            client.match_key.clone()
+        };
         for message in messages {
-            if let Err(e) = sender.send(client_message(message)).await {
+            if let Err(e) = sender.send(client_message(message, &match_key)).await {
                 println!("send failed: {e}");
             }
         }

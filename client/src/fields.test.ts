@@ -212,7 +212,7 @@ describe("the check of the fields", () => {
   });
 
   it("names what is left out of a message in a message, and enums", () => {
-    const missing = unnoticed(WelcomeSchema, (m: Welcome) => [m.status!.paused, m.status!.players, m.pendingArmyCommands]);
+    const missing = unnoticed(WelcomeSchema, (m: Welcome) => [m.status!.paused, m.status!.players, m.pendingCommands]);
     expect(missing.filter((path) => !path.startsWith("Welcome.static."))).toEqual([
       "Welcome.factionId",
       "Welcome.sessionToken",

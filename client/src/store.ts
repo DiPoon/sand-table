@@ -789,7 +789,7 @@ export class Store {
   readonly plans = new Plans(this);
   /** Construction and new divisions, with the orders outstanding. */
   readonly building = new Works(this);
-  private pendingArmyCommands: Command[] = [];
+  private pendingCommands: Command[] = [];
   /** Every railway, in (a, b) order. */
   rails: Rail[] = [];
   /** What the player's products do on the way, ascending ID. */
@@ -853,7 +853,7 @@ export class Store {
     this.token = w.sessionToken;
     this.matchKey = w.matchKey;
     this.status = w.status ? statusFrom(w.status) : null;
-    this.pendingArmyCommands = w.pendingArmyCommands;
+    this.pendingCommands = w.pendingCommands;
     // The old view stays drawn until the snapshot that always follows replaces it.
     this.emit("welcome");
   }
@@ -948,9 +948,9 @@ export class Store {
     this.layPlan();
     this.scores = s.scores.map(products);
     this.plans.joined();
-    this.plans.restore(this.pendingArmyCommands, this.tick);
-    this.building.restore(this.pendingArmyCommands, this.tick);
-    this.pendingArmyCommands = [];
+    this.plans.restore(this.pendingCommands, this.tick);
+    this.building.restore(this.pendingCommands, this.tick);
+    this.pendingCommands = [];
     this.lastRemoved = [];
     this.emit("snapshot");
   }

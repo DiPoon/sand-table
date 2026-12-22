@@ -410,7 +410,7 @@ describe("Session with the staff", () => {
     const ws = connect();
     ws.open();
     const build = (level: number, ...provinces: number[]) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces, level } } });
-    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingArmyCommands: [build(3, 7)] } } });
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingCommands: [build(3, 7)] } } });
     ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
     staff.answer();
     staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8)] });
@@ -422,11 +422,24 @@ describe("Session with the staff", () => {
     expect(sites()).toEqual([8, 7]);
   });
 
+  it("does not take what the list ordered before it joined again for the player's", () => {
+    const ws = connect();
+    ws.open();
+    const build = (level: number, byList?: { mark: number }) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces: [7], level, byList } } });
+    const rail = (byList?: { mark: number }) => ({ cmd: { case: "buildRail" as const, value: { route: [1, 2], level: 1, byList } } });
+    const pendingCommands = [build(1, { mark: 7 }), rail({ mark: 5 })];
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingCommands } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    staff.answer();
+    staff.answer({ plan: {}, commands: [build(2, { mark: 7 }), rail({ mark: 5 })] });
+    expect(sent(ws)).toHaveLength(2);
+  });
+
   it("keeps to what the player built while the staff is behind: it is seen when the staff saw it, not when it came in", () => {
     const build = (level: number, ...provinces: number[]) => ({ cmd: { case: "build" as const, value: { facility: Facility.FACTORY, provinces, level } } });
     const ws = connect();
     ws.open();
-    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingArmyCommands: [build(2, 7)] } } });
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1", pendingCommands: [build(2, 7)] } } });
     ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
     delta(ws, 6n); // the staff is still loading
     staff.answer();
@@ -1053,6 +1066,10 @@ describe("a page behind when the next match opens on the same connection", () =>
     all();
     expect(staff.waits).toBe(orders.length + 1); // and that of the cancel
     expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual([...commands.map(() => "command"), ...controls.map((c) => c.case)]);
+    // Each says of which match it is: the next may open before it gets to the server.
+    expect(new Set(ws.sent.slice(before).map((m) => m.matchKey))).toEqual(new Set(["m2"]));
+    staff.answer({ plan: {}, commands: [{ cmd: { case: "marchDivision", value: { divisionId: 1, path: [1] } } }] });
+    expect(ws.sent.at(-1)).toMatchObject({ msg: { case: "command" }, matchKey: "m2" });
     deliver();
     expect(refused).toHaveLength(seqs.length + controls.length);
     void session.stop();

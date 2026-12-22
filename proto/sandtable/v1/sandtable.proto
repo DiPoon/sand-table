@@ -19,6 +19,9 @@ message ClientMessage {
     SetOpponents set_opponents = 7;
     SetTimeLimit set_time_limit = 8;
   }
+  // The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
+  // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+  string match_key = 10;
 }
 
 message Hello {
@@ -218,7 +221,7 @@ message Welcome {
   string session_token = 2;
   StaticData static = 3;
   MatchStatus status = 4;
-  repeated Command pending_army_commands = 5; // Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts, sends and the surrender.
+  repeated Command pending_commands = 5; // Own accepted commands for the next tick, which the view does not show yet, in receipt order. No client_seq.
   string match_key = 6; // opaque; another value = another match (a rematch), not the same one sent again
 }
 

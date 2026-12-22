@@ -4,6 +4,10 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
+    /// The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
+    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+    #[prost(string, tag="10")]
+    pub match_key: ::prost::alloc::string::String,
     #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
@@ -322,9 +326,9 @@ pub struct Welcome {
     pub r#static: ::core::option::Option<StaticData>,
     #[prost(message, optional, tag="4")]
     pub status: ::core::option::Option<MatchStatus>,
-    /// Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts, sends and the surrender.
+    /// Own accepted commands for the next tick, which the view does not show yet, in receipt order. No client_seq.
     #[prost(message, repeated, tag="5")]
-    pub pending_army_commands: ::prost::alloc::vec::Vec<Command>,
+    pub pending_commands: ::prost::alloc::vec::Vec<Command>,
     /// opaque; another value = another match (a rematch), not the same one sent again
     #[prost(string, tag="6")]
     pub match_key: ::prost::alloc::string::String,

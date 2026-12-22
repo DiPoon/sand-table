@@ -40,7 +40,7 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
         dir,
         hash_interval: 2,
         snapshot_interval: 4,
-        speeds: vec![Duration::from_secs(3600)],
+        speeds: vec![Duration::from_secs(3600); 2],
     })
     .unwrap()
 }
@@ -823,6 +823,69 @@ fn surrender_is_a_command() {
     assert_eq!(status.defeats, [(azure, defeat)]);
     let winner = status.result.unwrap().outcome.winner;
     assert_eq!(winner, FactionId::new(CRIMSON));
+}
+
+/// 앞 판을 두고 한 말과 어느 판인지 밝히지 않은 말은 아무것도 바꾸지 않는다. 명령에는 까닭을 답한다. 같은 말도 이 판의 이름으로
+/// 하면 듣는다.
+#[test]
+fn what_is_said_of_another_match_changes_nothing() {
+    let mut room = timed_room(None, Some(3));
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    let (_, this) = welcome(&a.drain().0);
+    let client = a.id;
+    // 말마다, 그 말을 들을 단계로 가 있게 한다. 앞의 말이 뒤의 말의 단계를 만든다.
+    type Say = fn(ClientId) -> Event;
+    let said: [(&str, Say); 7] = [
+        ("limit", |client| Event::SetTimeLimit { client, ticks: 5 }),
+        ("fill", |client| Event::SetOpponents { client, fill: true }),
+        ("speed", |client| Event::SetSpeed { client, speed: 1 }),
+        ("start", |client| Event::Start { client }),
+        ("pause", |client| Event::SetPause {
+            client,
+            paused: true,
+        }),
+        ("surrender", |client| Event::Command {
+            client,
+            seq: 1,
+            order: Some(Order::Surrender),
+        }),
+        ("rematch", |client| Event::Rematch { client }),
+    ];
+    let say = |room: &mut Room, match_key: &str, event: Event| {
+        room.handle(Event::Said {
+            match_key: match_key.into(),
+            event: Box::new(event),
+        });
+        room.settle();
+    };
+    for (what, event) in said {
+        if what == "rematch" {
+            while room.info().borrow().phase != Phase::Ended {
+                room.tick().unwrap();
+                room.settle();
+            }
+        }
+        a.drain();
+        for match_key in ["", "the last one"] {
+            say(&mut room, match_key, event(client));
+            let (heard, _) = a.drain();
+            let stale = Outgoing::CommandResult {
+                seq: 1,
+                result: Err(RejectReason::Stale),
+                apply_tick: room.state().tick + 1,
+            };
+            let answer = if what == "surrender" {
+                vec![stale]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(heard, answer, "{what} of {match_key:?}");
+            assert!(!room.rematch_wanted());
+        }
+        say(&mut room, &this, event(client));
+        let heard = !a.drain().0.is_empty() || room.rematch_wanted();
+        assert!(heard, "{what}");
+    }
 }
 
 /// 끝난 판의 호스트가 새 판을 연다. 진영을 잡은 채로 처음부터 받고, 끝난 판의 기록은 옆에 남는다.

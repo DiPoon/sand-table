@@ -301,7 +301,7 @@ describe("Store", () => {
     store.plans.sent(1, { case: "cancelOrders", value: { armyId: 2 } });
     store.welcome(wire(WelcomeSchema, {
       factionId: welcome.factionId, static: welcome.static, status: { paused: true, tick: 20n },
-      pendingArmyCommands: [
+      pendingCommands: [
         { cmd: { case: "setCommander", value: { armyId, commander: 3 } } },
         { cmd: { case: "assignDivisions", value: { divisionIds: [1], armyId: 2 } } },
         { cmd: { case: "assignDivisions", value: { divisionIds: [5], newCorps: true } } },

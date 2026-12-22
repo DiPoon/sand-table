@@ -18,14 +18,14 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
             token,
             status,
             match_key,
-            pending_army_commands,
+            pending_commands,
         } => Msg::Welcome(pb::Welcome {
             faction_id: u32::from(faction.get()),
             session_token: token.clone(),
             r#static: Some(static_data.clone()),
             status: Some(status_message(status)),
             match_key: match_key.clone(),
-            pending_army_commands: pending_army_commands
+            pending_commands: pending_commands
                 .iter()
                 .map(|order| pb::Command {
                     client_seq: 0,

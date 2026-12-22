@@ -149,6 +149,7 @@ async fn get(addr: SocketAddr, path: &str) -> HttpResponse {
 struct Player {
     socket: Socket,
     token: String,
+    match_key: String,
     faction: u32,
     static_data: Option<pb::StaticData>,
     pending: Vec<pb::Command>,
@@ -161,11 +162,19 @@ struct Player {
     closed: bool,
 }
 
-fn client_message(msg: pb::client_message::Msg) -> Message {
-    Message::Binary(pb::ClientMessage { msg: Some(msg) }.encode_to_vec().into())
+/// 판의 이름은 [`Player::send`]가 채운다.
+fn client_message(msg: pb::client_message::Msg) -> pb::ClientMessage {
+    pb::ClientMessage {
+        msg: Some(msg),
+        match_key: String::new(),
+    }
 }
 
-fn order(seq: u32, order: &sim::Order) -> Message {
+fn binary(message: &pb::ClientMessage) -> Message {
+    Message::Binary(message.encode_to_vec().into())
+}
+
+fn order(seq: u32, order: &sim::Order) -> pb::ClientMessage {
     client_message(pb::client_message::Msg::Command(pb::Command {
         client_seq: seq,
         cmd: Some(proto::convert::order_message(order)),
@@ -173,7 +182,7 @@ fn order(seq: u32, order: &sim::Order) -> Message {
 }
 
 /// 사단을 이웃한 칸으로 보낸다.
-fn march(seq: u32, division: u32, to: u32) -> Message {
+fn march(seq: u32, division: u32, to: u32) -> pb::ClientMessage {
     let order = sim::Order::March {
         division: sim::DivisionId(division),
         path: vec![sim::ProvinceId(to)],
@@ -193,12 +202,15 @@ impl Player {
             session_token: token.into(),
         };
         socket
-            .send(client_message(pb::client_message::Msg::Hello(hello)))
+            .send(binary(&client_message(pb::client_message::Msg::Hello(
+                hello,
+            ))))
             .await
             .unwrap();
         Player {
             socket,
             token: String::new(),
+            match_key: String::new(),
             faction: 0,
             static_data: None,
             pending: Vec::new(),
@@ -211,8 +223,18 @@ impl Player {
         }
     }
 
-    async fn send(&mut self, message: Message) {
-        self.socket.send(message).await.unwrap();
+    /// 지금 보는 판을 두고 말한다.
+    async fn send(&mut self, message: pb::ClientMessage) {
+        let match_key = self.match_key.clone();
+        self.send_about(match_key, message).await;
+    }
+
+    async fn send_about(&mut self, match_key: String, message: pb::ClientMessage) {
+        let message = pb::ClientMessage {
+            match_key,
+            ..message
+        };
+        self.socket.send(binary(&message)).await.unwrap();
     }
 
     /// `done`이 참이 될 때까지 받는다.
@@ -240,9 +262,10 @@ impl Player {
         match message.msg.unwrap() {
             Msg::Welcome(welcome) => {
                 self.token = welcome.session_token;
+                self.match_key = welcome.match_key;
                 self.faction = welcome.faction_id;
                 self.static_data = welcome.r#static;
-                self.pending = welcome.pending_army_commands;
+                self.pending = welcome.pending_commands;
                 self.status = welcome.status;
             }
             Msg::Snapshot(snapshot) => self.view = Some(view_from_message(&snapshot).unwrap()),
@@ -597,12 +620,12 @@ async fn corps_over_the_wire() {
     let halt = Order::Halt {
         division: DivisionId(4),
     };
-    // 이동과 보내기는 참모가 새 뷰에서 다시 정하므로, 다시 접속한 쪽에 알리지 않는다.
     let ship = Order::Send {
         path: vec![sim::ProvinceId(edge.a), sim::ProvinceId(edge.b)],
         amount: 1000,
     };
-    for (seq, o) in (3..).zip(kept.iter().chain([&halt, &ship])) {
+    let kept = [&kept[..], &[halt, ship]].concat();
+    for (seq, o) in (3..).zip(&kept) {
         a.send(order(seq, o)).await;
         let result = a.result(seq).await;
         assert_eq!(result.status(), pb::CommandStatus::Accepted, "{o:?}");
@@ -672,7 +695,7 @@ async fn a_message_that_cannot_be_read_ends_the_connection() {
     let mut a = Player::dial(&server.url(), "azure", "").await;
     a.pump("snapshot", |p| p.view.is_some()).await;
     // 들어온 뒤에 텍스트 프레임은 ClientMessage가 아니다.
-    a.send(Message::Text("hello?".into())).await;
+    a.socket.send(Message::Text("hello?".into())).await.unwrap();
     a.pump("BAD_MESSAGE", |p| p.closed).await;
     assert_eq!(a.errors, [(pb::ErrorCode::BadMessage, true)]);
     // 진영이 다시 빈다. 방은 연결을 끊은 뒤 일을 마칠 때 요약을 올리므로, 끊긴 것을 본
@@ -697,13 +720,13 @@ async fn refusals_before_joining() {
     let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
     let url = server.url();
     let hello = |version, match_id: &str| {
-        client_message(pb::client_message::Msg::Hello(pb::Hello {
+        binary(&client_message(pb::client_message::Msg::Hello(pb::Hello {
             protocol_version: version,
             match_id: match_id.into(),
             faction: "azure".into(),
             player_name: "x".into(),
             session_token: String::new(),
-        }))
+        })))
     };
     let cases = [
         (hello(4, "m"), pb::ErrorCode::UnsupportedVersion),
@@ -718,7 +741,9 @@ async fn refusals_before_joining() {
             pb::ErrorCode::UnknownMatch,
         ),
         (
-            client_message(pb::client_message::Msg::StartMatch(pb::StartMatch {})),
+            binary(&client_message(pb::client_message::Msg::StartMatch(
+                pb::StartMatch {},
+            ))),
             pb::ErrorCode::NotJoined,
         ),
         (
@@ -733,6 +758,7 @@ async fn refusals_before_joining() {
         let mut player = Player {
             socket,
             token: String::new(),
+            match_key: String::new(),
             faction: 0,
             static_data: None,
             pending: Vec::new(),
@@ -743,7 +769,7 @@ async fn refusals_before_joining() {
             battles: BTreeSet::new(),
             closed: false,
         };
-        player.send(first).await;
+        player.socket.send(first).await.unwrap();
         player.pump("the refusal", |p| p.closed).await;
         assert_eq!(player.errors, [(code, true)]);
     }
@@ -852,6 +878,7 @@ async fn a_surrender_and_a_rematch_over_the_wire() {
         assert_eq!(makes, [true, false], "진 진영에는 땅이 없다");
     }
 
+    let last = a.match_key.clone();
     a.send(client_message(Msg::Rematch(pb::Rematch {}))).await;
     for player in [&mut a, &mut b] {
         player
@@ -864,5 +891,8 @@ async fn a_surrender_and_a_rematch_over_the_wire() {
     a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
         .await;
     b.pump("the new match runs", |p| p.tick() > 3).await;
+    // 앞 판을 보고 누른 항복이 새 판이 시작된 뒤에 닿는다.
+    b.send_about(last, order(2, &sim::Order::Surrender)).await;
+    assert_eq!(b.result(2).await.reason(), pb::RejectReason::Stale);
     server.stop_room().await;
 }

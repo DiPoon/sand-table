@@ -193,7 +193,11 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
             // 두 번째 `Hello`는 무시한다(옛 Go 서버와 같다). `read_message`가 빈 메시지는 거른다.
             Some(Msg::Hello(_)) | None => continue,
         };
-        if !hosted.handle.send(event).await {
+        let said = Event::Said {
+            match_key: message.match_key,
+            event: Box::new(event),
+        };
+        if !hosted.handle.send(said).await {
             return; // 방이 멈췄다
         }
     }

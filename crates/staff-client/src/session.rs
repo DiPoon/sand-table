@@ -95,7 +95,7 @@ impl Session {
             .filter(|f| f.index() < map.factions)
             .ok_or(Error::Order("unknown faction"))?;
         let key = (welcome.match_key.clone(), faction);
-        let pending = welcome.pending_army_commands.iter();
+        let pending = welcome.pending_commands.iter();
         let pending = Some(pending.filter_map(order_from_message).collect());
         match &mut self.game {
             Some(game) if game.key == key && game.map == map => {

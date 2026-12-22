@@ -130,6 +130,9 @@ function sites(cmd: Command["cmd"]): string[] {
   return route.slice(1).map((b, i) => `rail:${Math.min(route[i], b)}:${Math.max(route[i], b)}`);
 }
 
+/** Whether the production list ordered this, and not the player. */
+const listed = (cmd: Command["cmd"]) => (cmd.case === "build" || cmd.case === "buildRail") && cmd.value.byList !== undefined;
+
 /** A staff that fails again so soon after a new start will not do better the next time. */
 const STAFF_TRIAL_MS = 10_000;
 
@@ -287,7 +290,7 @@ export class Line implements LinePort {
 
   private sendMsg(msg: ClientMsg): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(encodeClient(msg));
+    this.ws.send(encodeClient(msg, this.match));
     return true;
   }
 
@@ -433,8 +436,8 @@ export class Line implements LinePort {
       this.works.clear();
       this.byHand.clear();
       // What the server took and has yet to apply: the next view does not show it either. It has no number any more.
-      msg.value.pendingArmyCommands.forEach(({ cmd }, i) => {
-        const built = sites(cmd);
+      msg.value.pendingCommands.forEach(({ cmd }, i) => {
+        const built = listed(cmd) ? [] : sites(cmd);
         if (built.length) this.byHand.set(-1 - i, { sites: built, applied: -1 });
       });
       this.cancels.clear(); // what the server still has to apply comes with the welcome, and the staff reads that

@@ -204,6 +204,7 @@ mod tests {
                 client_seq: u32::MAX,
                 cmd: Some(proto::convert::order_message(&order)),
             })),
+            match_key: "0".repeat(32),
         };
         assert!(msg.encoded_len() > read_limit(100));
         assert!(msg.encoded_len() <= read_limit(50_000));

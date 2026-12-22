@@ -60,9 +60,10 @@ export function note(times: number[], ms: number) {
   if (times.length > MEASURED) times.splice(0, times.length - MEASURED);
 }
 
-export function encodeClient(msg: ClientMsg): Uint8Array<ArrayBuffer> {
+/** `matchKey`: the match it is said about. The server takes nothing about another, and only a hello without. */
+export function encodeClient(msg: ClientMsg, matchKey = ""): Uint8Array<ArrayBuffer> {
   // toBinary always allocates a fresh ArrayBuffer.
-  return toBinary(ClientMessageSchema, create(ClientMessageSchema, { msg })) as Uint8Array<ArrayBuffer>;
+  return toBinary(ClientMessageSchema, create(ClientMessageSchema, { msg, matchKey })) as Uint8Array<ArrayBuffer>;
 }
 
 export function decodeServer(data: ArrayBuffer | Uint8Array): ServerMessage {
@@ -246,7 +247,7 @@ export class Session {
   /** Sends a message of the player, numbered. If the line finds it cannot send it after all, it is refused. */
   private post(msg: ClientMsg, seq: number): boolean {
     if (!this.wired || this.stopped || !this.seen) return false;
-    this.line.send(encodeClient(msg), seq, this.seen);
+    this.line.send(encodeClient(msg, this.seen.match), seq, this.seen);
     return true;
   }
 
