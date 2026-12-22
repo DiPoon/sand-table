@@ -16,7 +16,7 @@
 //!
 //! 1. [`message`]: 방이 세션에 보내는 메시지와 오류 코드.
 //! 2. [`room`]: 방 하나. 명령 큐, 대기실, 틱, 참가자에게 보내기.
-//! 3. [`storage`]: 방의 명령 로그와 스냅샷, 복구.
+//! 3. [`storage`]: 방의 명령 로그와 스냅샷, 복구. [`shelf`]: 참가자가 맡겨 둔 계획.
 //! 4. [`room_loop`]: 방의 태스크. 언제 틱을 돌리는가, 디스크를 어떻게 기다리는가.
 //! 5. [`session`]: WebSocket 접속 하나. [`seat`]: 사람이 없는 나라에 앉는 상대.
 //!    [`sight`]: 그 상대에게 보이는 판.
@@ -30,6 +30,7 @@ pub mod room;
 pub mod room_loop;
 pub mod seat;
 pub mod session;
+pub mod shelf;
 pub mod sight;
 pub mod storage;
 pub mod wire;

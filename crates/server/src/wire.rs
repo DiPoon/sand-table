@@ -19,6 +19,7 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
             status,
             match_key,
             pending_commands,
+            kept_plans,
         } => Msg::Welcome(pb::Welcome {
             faction_id: u32::from(faction.get()),
             session_token: token.clone(),
@@ -32,6 +33,10 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
                     cmd: Some(proto::convert::order_message(order)),
                 })
                 .collect(),
+            kept_plans: kept_plans.as_ref().map(|kept| pb::KeepPlans {
+                serial: kept.serial,
+                plans: kept.plans.to_vec(),
+            }),
         }),
         Outgoing::Snapshot(view) => Msg::Snapshot(snapshot_message(view)),
         Outgoing::Delta(delta) => Msg::Delta(delta_message(delta)),

@@ -19,12 +19,13 @@ use serde::{Deserialize, Serialize};
 use tower_http::services::ServeDir;
 
 use crate::room::ClientId;
+use crate::room::MOST_KEPT;
 use crate::room_loop::RoomHandle;
 use crate::session;
 
 /// 가장 큰 지도의 전체를 한 번에 칠할 수 있게 한다. 프로빈스 ID 하나는 최대
 /// 5바이트의 varint다. 작은 지도에서는 기존 한도를 유지한다.
-fn read_limit(provinces: usize) -> usize {
+pub(crate) fn read_limit(provinces: usize) -> usize {
     (64 << 10).max(provinces.saturating_mul(5).saturating_add(64))
 }
 
@@ -85,7 +86,8 @@ async fn websocket(ws: WebSocketUpgrade, State(server): State<Arc<Server>>) -> R
         .map(|room| room.static_data.provinces.len())
         .max()
         .unwrap_or_default();
-    let limit = read_limit(provinces);
+    // 맡기는 계획은 다른 메시지보다 클 수 있다. 나머지는 세션이 `read_limit`까지만 받는다.
+    let limit = read_limit(provinces).max(MOST_KEPT + 128);
     ws.max_message_size(limit)
         .max_frame_size(limit)
         .on_upgrade(move |socket| session::run(socket, server))

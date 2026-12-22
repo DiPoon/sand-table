@@ -8,7 +8,7 @@ pub struct ClientMessage {
     /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -31,7 +31,21 @@ pub mod client_message {
         SetOpponents(super::SetOpponents),
         #[prost(message, tag="8")]
         SetTimeLimit(super::SetTimeLimit),
+        #[prost(message, tag="9")]
+        KeepPlans(super::KeepPlans),
     }
+}
+/// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
+/// one of each faction for as long as the match, and cannot read it. It gives no answer: one that did not arrive shows in the
+/// serial of the next Welcome.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KeepPlans {
+    /// chosen by the client, higher each time
+    #[prost(uint32, tag="1")]
+    pub serial: u32,
+    /// at most 256 KiB; empty = start from none
+    #[prost(bytes="vec", tag="2")]
+    pub plans: ::prost::alloc::vec::Vec<u8>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Hello {
@@ -332,6 +346,9 @@ pub struct Welcome {
     /// opaque; another value = another match (a rematch), not the same one sent again
     #[prost(string, tag="6")]
     pub match_key: ::prost::alloc::string::String,
+    /// the last ones kept for this faction in this match; missing if there are none
+    #[prost(message, optional, tag="7")]
+    pub kept_plans: ::core::option::Option<KeepPlans>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaticData {

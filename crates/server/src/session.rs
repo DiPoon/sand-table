@@ -19,12 +19,13 @@ use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use proto::convert::order_from_message;
 use proto::pb;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::time::timeout;
 
-use crate::http::{Hosted, Server};
+use crate::http::{Hosted, Server, read_limit};
 use crate::message::{ErrorCode, ErrorMessage, Outgoing};
-use crate::room::{ClientId, Event, OUTBOX_CAPACITY};
+use crate::room::{ClientId, Event, MOST_KEPT, OUTBOX_CAPACITY};
+use crate::shelf::Kept;
 use crate::wire::{error_message, server_message};
 
 /// 첫 메시지(`Hello`)를 기다리는 시간.
@@ -54,7 +55,7 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
     let (mut sender, mut receiver) = socket.split();
 
     let first = match timeout(HELLO_TIMEOUT, read_message(&mut receiver)).await {
-        Ok(Ok(message)) => message,
+        Ok(Ok((message, _))) => message,
         Ok(Err(ReadError::Bad)) => {
             return refuse(&mut sender, ErrorCode::BadMessage, "malformed message").await;
         }
@@ -132,8 +133,8 @@ async fn refuse(sender: &mut Sender, code: ErrorCode, message: &str) {
     let _ = timeout(WRITE_TIMEOUT, sender.send(Message::Close(Some(close)))).await;
 }
 
-/// 메시지 하나를 읽는다. ping과 pong은 건너뛴다(pong은 라이브러리가 알아서 보낸다).
-async fn read_message(receiver: &mut Receiver) -> Result<pb::ClientMessage, ReadError> {
+/// 메시지 하나와 그 크기(바이트)를 읽는다. ping과 pong은 건너뛴다(pong은 라이브러리가 알아서 보낸다).
+async fn read_message(receiver: &mut Receiver) -> Result<(pb::ClientMessage, usize), ReadError> {
     loop {
         let frame = match timeout(READ_TIMEOUT, receiver.next()).await {
             Ok(Some(Ok(frame))) => frame,
@@ -142,9 +143,10 @@ async fn read_message(receiver: &mut Receiver) -> Result<pb::ClientMessage, Read
         };
         match frame {
             Message::Binary(bytes) => {
+                let size = bytes.len();
                 let message = pb::ClientMessage::decode(bytes).map_err(|_| ReadError::Bad)?;
                 return if message.msg.is_some() {
-                    Ok(message)
+                    Ok((message, size))
                 } else {
                     Err(ReadError::Bad)
                 };
@@ -160,8 +162,21 @@ async fn read_message(receiver: &mut Receiver) -> Result<pb::ClientMessage, Read
 /// 오면 끝난다. 후자는 `BAD_MESSAGE`로 쫓아내 달라고 방에 보낸 뒤 끝난다.
 async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
     use pb::client_message::Msg;
+    let most = read_limit(hosted.static_data.provinces.len());
+    // 방이 앞의 계획을 맡을 때까지 다음 것을 보내지 않는다. 방에 쌓이는 것은 접속마다 하나까지다.
+    let slots = Arc::new(Semaphore::new(1));
     loop {
         let message = match read_message(&mut receiver).await {
+            // 너무 큰 것은 읽을 수 없는 것과 같이 다룬다.
+            Ok((message, size)) => match &message.msg {
+                Some(Msg::KeepPlans(keep)) if keep.plans.len() <= MOST_KEPT => Ok(message),
+                Some(Msg::KeepPlans(_)) => Err(ReadError::Bad),
+                _ if size <= most => Ok(message),
+                _ => Err(ReadError::Bad),
+            },
+            Err(e) => Err(e),
+        };
+        let message = match message {
             Ok(message) => message,
             Err(ReadError::Closed) => return,
             Err(ReadError::Bad) => {
@@ -189,6 +204,15 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
             Some(Msg::Rematch(_)) => Event::Rematch { client },
             Some(Msg::SetTimeLimit(pb::SetTimeLimit { ticks })) => {
                 Event::SetTimeLimit { client, ticks }
+            }
+            Some(Msg::KeepPlans(pb::KeepPlans { serial, plans })) => {
+                let slot = Arc::clone(&slots).acquire_owned().await;
+                let plans = plans.into();
+                Event::Keep {
+                    client,
+                    kept: Kept { serial, plans },
+                    slot: Some(slot.expect("닫지 않는 세마포어다")),
+                }
             }
             // 두 번째 `Hello`는 무시한다(옛 Go 서버와 같다). `read_message`가 빈 메시지는 거른다.
             Some(Msg::Hello(_)) | None => continue,

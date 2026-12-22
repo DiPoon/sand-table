@@ -245,6 +245,11 @@ impl Storage {
         }
     }
 
+    /// 방의 디렉토리.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// 끝난 판의 디렉토리를 옆으로 옮기고, 같은 시나리오의 새 판을 시드 `seed`로 시작한다
     /// (persistence.md §5). `state`는 끝난 상태다.
     ///

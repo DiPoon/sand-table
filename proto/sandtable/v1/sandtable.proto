@@ -18,10 +18,19 @@ message ClientMessage {
     Rematch rematch = 6;
     SetOpponents set_opponents = 7;
     SetTimeLimit set_time_limit = 8;
+    KeepPlans keep_plans = 9;
   }
   // The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
   // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
   string match_key = 10;
+}
+
+// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
+// one of each faction for as long as the match, and cannot read it. It gives no answer: one that did not arrive shows in the
+// serial of the next Welcome.
+message KeepPlans {
+  uint32 serial = 1; // chosen by the client, higher each time
+  bytes plans = 2;   // at most 256 KiB; empty = start from none
 }
 
 message Hello {
@@ -223,6 +232,7 @@ message Welcome {
   MatchStatus status = 4;
   repeated Command pending_commands = 5; // Own accepted commands for the next tick, which the view does not show yet, in receipt order. No client_seq.
   string match_key = 6; // opaque; another value = another match (a rematch), not the same one sent again
+  KeepPlans kept_plans = 7; // the last ones kept for this faction in this match; missing if there are none
 }
 
 message StaticData {

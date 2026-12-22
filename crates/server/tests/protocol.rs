@@ -15,7 +15,7 @@ use prost::Message as _;
 use proto::convert::{delta_from_message, static_data, view_from_message};
 use proto::pb;
 use server::http::{FactionInfo, Hosted, MatchInfo, Server, router};
-use server::room::{Room, RoomConfig};
+use server::room::{MOST_KEPT, Room, RoomConfig};
 use server::room_loop::{self, Stopped};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -153,6 +153,7 @@ struct Player {
     faction: u32,
     static_data: Option<pb::StaticData>,
     pending: Vec<pb::Command>,
+    kept: Option<pb::KeepPlans>,
     view: Option<View>,
     status: Option<pb::MatchStatus>,
     results: BTreeMap<u32, pb::CommandResult>,
@@ -214,6 +215,7 @@ impl Player {
             faction: 0,
             static_data: None,
             pending: Vec::new(),
+            kept: None,
             view: None,
             status: None,
             results: BTreeMap::new(),
@@ -266,6 +268,7 @@ impl Player {
                 self.faction = welcome.faction_id;
                 self.static_data = welcome.r#static;
                 self.pending = welcome.pending_commands;
+                self.kept = welcome.kept_plans;
                 self.status = welcome.status;
             }
             Msg::Snapshot(snapshot) => self.view = Some(view_from_message(&snapshot).unwrap()),
@@ -715,6 +718,46 @@ async fn a_message_that_cannot_be_read_ends_the_connection() {
 }
 
 /// `Hello` 전의 거부: 버전, 방, 첫 메시지.
+fn keep(serial: u32, size: usize) -> pb::ClientMessage {
+    let plans = vec![7; size];
+    client_message(pb::client_message::Msg::KeepPlans(pb::KeepPlans {
+        serial,
+        plans,
+    }))
+}
+
+/// 정한 것을 맡기고 돌려받는다. 상한까지는 받고, 넘으면 끊는다. 다른 메시지의 상한은 그대로다.
+#[tokio::test(flavor = "multi_thread")]
+async fn plans_are_kept_over_the_wire() {
+    let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    a.pump("the snapshot", |p| p.view.is_some()).await;
+    assert_eq!(a.kept, None);
+    a.send(keep(1, MOST_KEPT)).await;
+    a.send_about("another match".into(), keep(2, 1)).await;
+    a.send(keep(3, MOST_KEPT + 1)).await;
+    a.pump("the end", |p| p.closed).await;
+    assert_eq!(a.errors, [(pb::ErrorCode::BadMessage, true)]);
+
+    let mut b = Player::dial(&server.url(), "azure", &a.token).await;
+    b.pump("the snapshot", |p| p.view.is_some()).await;
+    let kept = b.kept.take().unwrap();
+    assert_eq!((kept.serial, kept.plans), (1, vec![7; MOST_KEPT]));
+    let route = vec![sim::ProvinceId(1_000_000); 30_000];
+    let by = None;
+    b.send(order(
+        1,
+        &sim::Order::BuildRail {
+            route,
+            level: 1,
+            by,
+        },
+    ))
+    .await;
+    b.pump("the end", |p| p.closed).await;
+    assert_eq!(b.errors, [(pb::ErrorCode::BadMessage, true)]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals_before_joining() {
     let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
@@ -762,6 +805,7 @@ async fn refusals_before_joining() {
             faction: 0,
             static_data: None,
             pending: Vec::new(),
+            kept: None,
             view: None,
             status: None,
             results: BTreeMap::new(),

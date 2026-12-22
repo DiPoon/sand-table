@@ -15,6 +15,7 @@ use persist::{
 };
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
+use server::shelf::Kept;
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
@@ -979,6 +980,104 @@ fn the_host_opens_a_new_match() {
     room.rematch().unwrap();
     assert!(kept.join("0002").join(LOG_FILE).exists());
     assert_eq!(room.state().seed, 3);
+}
+
+/// 계획을 맡긴다.
+fn keep(room: &mut Room, client: &Client, serial: u32, plans: &[u8]) {
+    room.handle(Event::Keep {
+        client: client.id,
+        kept: Kept {
+            serial,
+            plans: plans.into(),
+        },
+        slot: None,
+    });
+}
+
+/// 접속하며 돌려받은 계획의 번호와 내용.
+fn kept(client: &mut Client) -> Option<(u32, Vec<u8>)> {
+    match &client.drain().0[0] {
+        Outgoing::Welcome { kept_plans, .. } => {
+            kept_plans.as_ref().map(|k| (k.serial, k.plans.to_vec()))
+        }
+        other => panic!("the first message is {other:?}"),
+    }
+}
+
+/// 맡긴 계획은 그 나라에 다시 앉는 접속만 돌려받는다. 자리에서 밀려난 접속이 뒤늦게 맡긴 것은 버린다.
+#[test]
+fn what_was_kept_goes_to_whoever_takes_the_seat_again() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    let (messages, _) = a.drain();
+    let (token, _) = welcome(&messages);
+    let mut b = join(&mut room, 2, "crimson", "", 256);
+    assert_eq!(kept(&mut b), None);
+    keep(&mut room, &a, 1, b"first");
+    keep(&mut room, &a, 2, b"second");
+
+    let mut again = join(&mut room, 3, "azure", &token, 256);
+    assert_eq!(kept(&mut again), Some((2, b"second".to_vec())));
+    keep(&mut room, &a, 3, b"late");
+    room.handle(Event::Leave { client: again.id });
+    room.settle();
+    let mut other = join(&mut room, 4, "azure", "", 256);
+    assert_eq!(kept(&mut other), Some((2, b"second".to_vec())));
+
+    room.handle(Event::Leave { client: b.id });
+    let mut b = join(&mut room, 5, "crimson", "", 256);
+    assert_eq!(kept(&mut b), None, "상대의 것은 보이지 않는다");
+}
+
+/// 서버를 껐다 켜도 남는다. 새 판은 비어 있고, 끝난 판의 것은 그 판과 함께 옮겨진다.
+#[test]
+fn what_was_kept_stays_with_its_match() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let open = || timed_room(Some(dir.clone()), Some(2));
+    // 앞의 것을 쓰고 쉬는 동안에 온 것도, 닫을 때 마저 쓴다.
+    let twice = |room: &mut Room, a: &Client, serial, plans: &[u8]| {
+        keep(room, a, serial - 1, b"before");
+        std::thread::sleep(Duration::from_millis(30));
+        keep(room, a, serial, plans);
+    };
+    let mut room = open();
+    let a = run_ticks(&mut room, 1);
+    twice(&mut room, &a, 7, b"plans");
+    room.shutdown().unwrap();
+
+    let mut room = open();
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    assert_eq!(kept(&mut a), Some((7, b"plans".to_vec())));
+    room.tick().unwrap();
+    twice(&mut room, &a, 9, b"last");
+    room.handle(Event::Rematch { client: a.id });
+    room.rematch().unwrap();
+    let (messages, _) = a.drain();
+    let opened = messages.iter().rev().find_map(|m| match m {
+        Outgoing::Welcome { kept_plans, .. } => Some(kept_plans.clone()),
+        _ => None,
+    });
+    assert_eq!(opened, Some(None), "새 판은 비어 있다");
+    keep(&mut room, &a, 1, b"new");
+    room.shutdown().unwrap();
+
+    let finished = home.path().join("m.finished/0001/plans/1");
+    let bytes = std::fs::read(&finished).unwrap();
+    assert!(bytes.ends_with(b"last"));
+    let current = dir.join("plans/1");
+    assert!(std::fs::read(&current).unwrap().ends_with(b"new"));
+
+    // 다른 판의 것이나 망가진 것은 없는 것과 같다. 그래도 방은 열린다.
+    let mut torn = std::fs::read(&current).unwrap();
+    *torn.last_mut().unwrap() ^= 1;
+    for wrong in [&bytes[..], &torn, b"", &[0; 40]] {
+        std::fs::write(&current, wrong).unwrap();
+        let mut room = open();
+        let mut a = join(&mut room, 1, "azure", "", 256);
+        assert_eq!(kept(&mut a), None);
+        room.shutdown().unwrap();
+    }
 }
 
 /// 새 판을 열다가 어느 순간에 꺼져도, 다시 켜면 끝난 판이거나 온전한 새 판이다.

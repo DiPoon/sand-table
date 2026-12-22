@@ -6,6 +6,8 @@
 use sim::{Defeat, FactionId, Outcome, RejectReason};
 use view::{Delta, View};
 
+use crate::shelf::Kept;
+
 /// 방의 단계(tick.md §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -126,6 +128,8 @@ pub enum Outgoing {
         match_key: String,
         /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령 전부. 접수한 차례다.
         pending_commands: Vec<sim::Order>,
+        /// 이 판에서 이 진영이 마지막으로 맡긴 계획.
+        kept_plans: Option<Kept>,
     },
     /// 보이는 것 전체. 접속 직후에 한 번.
     Snapshot(View),

@@ -17,11 +17,12 @@ use persist::{Header, LimitFrom, PersistError};
 use sim::{
     Command, Defeat, Engine, FactionId, Order, Planned, RejectReason, SIM_VERSION, State, World,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use view::{Delta, View};
 
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 use crate::seat::News;
+use crate::shelf::{Kept, Shelf};
 use crate::sight::Sight;
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
@@ -38,6 +39,9 @@ const MOST_UNREAD: usize = 256;
 /// 명령의 결과는 느린지를 가리는 데 세지 않는다. 명령마다 하나씩이라, 큰 군에 작전을 걸면 잘 읽고 있는 세션에도
 /// 한순간에 수백, 수천 개가 쌓인다. 다만 쏟아붓기만 하고 읽지 않는 세션이 메모리를 끝없이 쓰지 못하게 묶는다.
 pub const OUTBOX_CAPACITY: usize = 16_384;
+
+/// 맡아 두는 계획 하나의 가장 큰 크기(protocol.md §8). 이보다 큰 것을 보내면 끊는다.
+pub const MOST_KEPT: usize = 256 << 10;
 
 /// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.
 const STATS_EVERY: u32 = 500;
@@ -113,6 +117,15 @@ pub enum Event {
         match_key: String,
         /// 한 말.
         event: Box<Event>,
+    },
+    /// 정한 것을 맡긴다. 서버는 읽지 않고, 이 진영에 다시 접속하면 돌려준다.
+    Keep {
+        /// 접속.
+        client: ClientId,
+        /// 맡기는 것.
+        kept: Kept,
+        /// 방이 이 일을 끝내면 버려지는 표. 세션은 이것이 돌아와야 다음 것을 보내므로, 큰 것을 쏟아부어도 방에 쌓이지 않는다.
+        slot: Option<OwnedSemaphorePermit>,
     },
     /// 시작한다. 호스트만.
     Start {
@@ -265,6 +278,10 @@ pub struct Room {
     engine: Engine,
     state: State,
     storage: Option<Storage>,
+    /// 진영마다 맡아 둔 계획. 자리를 비워도 이 판이 있는 동안 남는다.
+    kept: Vec<Option<Kept>>,
+    /// 그것을 파일에 적는 곳. 영속성을 끈 판에는 없다.
+    shelf: Option<Shelf>,
     /// 어느 판인가([`match_key`]).
     match_key: String,
     speeds: Vec<Duration>,
@@ -363,6 +380,7 @@ impl Room {
         };
         log_recovery(&id, &state, &notes);
         let match_key = match_key(storage.as_ref())?;
+        let (shelf, kept) = open_shelf(storage.as_ref(), &match_key, factions);
         policies.resize(factions, Policy::default());
 
         // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
@@ -388,6 +406,8 @@ impl Room {
             engine,
             state,
             storage,
+            kept,
+            shelf,
             match_key,
             speeds,
             phase: match (over, resumed) {
@@ -639,6 +659,7 @@ impl Room {
         self.seats.fill_with(|| None);
         self.status_dirty = false;
         self.publish_info();
+        self.shelf = None; // 남은 것을 다 적는다
         match self.storage.take() {
             Some(storage) => storage.shutdown(&self.state),
             None => Ok(()),
@@ -812,6 +833,10 @@ impl Room {
                 }
             }
             Event::Command { client, seq, order } => self.command(client, seq, order),
+            Event::Keep { client, kept, slot } => {
+                self.keep(client, kept);
+                drop(slot);
+            }
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
@@ -915,6 +940,17 @@ impl Room {
         self.status_dirty = true;
     }
 
+    /// 이 접속이 앉은 진영의 계획을 맡아 둔다. 앞의 것은 버린다.
+    fn keep(&mut self, client: ClientId, kept: Kept) {
+        let Some(index) = self.joined(client) else {
+            return;
+        };
+        if let Some(shelf) = &self.shelf {
+            shelf.put(FactionId::from_index(index), kept.clone());
+        }
+        self.kept[index] = Some(kept);
+    }
+
     /// 상대가 맡았지만 아직(또는 이제) 아무도 앉지 않은 나라와 그 방침. 도는 판의 지지 않은 나라만이다.
     pub fn vacant_seats(&self) -> Vec<(FactionId, Policy)> {
         if self.phase != Phase::Running {
@@ -968,6 +1004,7 @@ impl Room {
                 .filter(|c| c.faction == faction)
                 .map(|c| c.order.clone())
                 .collect(),
+            kept_plans: self.kept[index].clone(),
         };
         self.send(index, welcome);
         self.send(index, Outgoing::Snapshot(view));
@@ -986,11 +1023,14 @@ impl Room {
     pub fn rematch(&mut self) -> Result<(), PersistError> {
         self.rematch_wanted = false;
         let seed = self.state.seed.wrapping_add(1);
+        self.shelf = None; // 남은 것을 다 적은 다음에 판의 디렉토리를 옮긴다
         if let Some(storage) = self.storage.take() {
             self.storage = Some(storage.restart(&self.state, seed)?);
         }
         self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
+        let factions = self.kept.len();
+        (self.shelf, self.kept) = open_shelf(self.storage.as_ref(), &self.match_key, factions);
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
         self.paused = false;
@@ -1223,6 +1263,21 @@ impl Room {
             apply_tick,
         };
         self.send_to_client(client, message);
+    }
+}
+
+/// 이 판에서 맡아 둔 계획과, 그것을 적을 곳.
+fn open_shelf(
+    storage: Option<&Storage>,
+    match_key: &str,
+    factions: usize,
+) -> (Option<Shelf>, Vec<Option<Kept>>) {
+    match storage {
+        Some(storage) => {
+            let (shelf, kept) = Shelf::open(storage.dir(), match_key, factions);
+            (Some(shelf), kept)
+        }
+        None => (None, vec![None; factions]),
     }
 }
 
