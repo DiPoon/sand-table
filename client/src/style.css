@@ -266,6 +266,7 @@ dd.rail-cut {
 
 .divlist li.own {
   cursor: pointer;
+  user-select: none; /* a drag that selects the text makes the browser take the next one for its own */
 }
 
 .divlist li.own:hover,

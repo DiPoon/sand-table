@@ -9,6 +9,8 @@ export interface Drag {
   begin(): string;
   /** The corps on whose card the divisions can be let go there, if the pointer is on one. */
   accepts(corps: number): boolean;
+  /** The drag has ended by letting go, wherever that was. Not called when the browser took the pointer away. */
+  released?(): void;
   drop(corps: number): void;
 }
 
@@ -49,6 +51,7 @@ export function drag(press: PointerEvent, drag: Drag) {
   window.addEventListener("pointerup", (e) => {
     if (e.pointerId !== pointerId) return;
     const corps = ghost && cardAt(e, drag.accepts)?.dataset.army;
+    if (ghost) drag.released?.();
     end();
     if (corps) drag.drop(Number(corps));
   }, { signal });

@@ -239,16 +239,16 @@ export class InfoPanel {
       drag(press, {
         begin: () => {
           if (!ids.every((id) => this.selected.has(id))) this.actions.pick(ids);
-          // Let go on the row it came from, it is no click.
-          window.addEventListener("pointerup", () => {
-            const over = new AbortController();
-            window.addEventListener("click", (click) => click.stopPropagation(), { capture: true, signal: over.signal });
-            setTimeout(() => over.abort());
-          }, { once: true });
           const all = [...this.selected];
           return all.length > 1 ? S.armyDivisions(all.length) : store.division(ids[0])?.name ?? "";
         },
         accepts: (corps) => [...this.selected].some((id) => store.plans.corpsOf(store.division(id)!) !== corps),
+        released: () => {
+          // Let go on the row it came from, it is no click.
+          const over = new AbortController();
+          window.addEventListener("click", (click) => click.stopPropagation(), { capture: true, signal: over.signal });
+          setTimeout(() => over.abort());
+        },
         drop: (corps) => this.actions.assign(corps),
       });
     });
