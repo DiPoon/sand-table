@@ -122,7 +122,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(13);
+    expect(h.protocolVersion).toBe(14);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -214,6 +214,19 @@ describe("Session", () => {
     const cmds = ws.sent.slice(1).map((m) => (m.msg.case === "command" ? m.msg.value : null));
     expect(cmds.map((c) => c?.clientSeq)).toEqual([2, 3]);
     expect(cmds[1]?.cmd).toEqual({ case: "haltDivision", value: expect.objectContaining({ divisionId: 4 }) });
+  });
+
+  it("says when the corps of a command was founded", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }], armies: [{ id: 2, place: 2, founded: 4n }] } } });
+    const at = (cmd: { value?: unknown } | undefined) => (cmd?.value as { armyFounded: bigint }).armyFounded;
+    session.command({ case: "setCommander", value: { armyId: 2, commander: 1 } });
+    session.command({ case: "raise", value: { province: 0, unitType: 0, armyId: 2, count: 1 } });
+    session.command({ case: "raise", value: { province: 0, unitType: 0, armyId: 0, count: 1 } });
+    const cmds = ws.sent.slice(1).map((m) => (m.msg.case === "command" ? m.msg.value.cmd : undefined));
+    expect(cmds.map(at)).toEqual([4n, 4n, 0n]);
   });
 
   it("does not send while disconnected", () => {

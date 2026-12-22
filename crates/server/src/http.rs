@@ -197,6 +197,7 @@ mod tests {
             facility: sim::Build::Factory,
             provinces: (25_000..50_000).map(sim::ProvinceId).collect(),
             level: 1,
+            by: None,
         };
         let msg = pb::ClientMessage {
             msg: Some(pb::client_message::Msg::Command(pb::Command {

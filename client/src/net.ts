@@ -25,7 +25,7 @@ import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
@@ -271,6 +271,17 @@ export class Session {
   }
 
   /**
+   * Says of a corps in a command when it was founded, as the page shows it: its number may be another's by the time the
+   * server hears of it.
+   */
+  private dated<T extends StaffCmd | CommandCmd>(cmd: T): T {
+    if (cmd.case !== "assignDivisions" && cmd.case !== "dissolveCorps" && cmd.case !== "raise" && cmd.case !== "setCommander") return cmd;
+    const armyId = cmd.value.armyId ?? 0;
+    const founded = armyId ? this.store.army(armyId)?.founded : undefined;
+    return founded ? { ...cmd, value: { ...cmd.value, armyFounded: BigInt(founded) } } : cmd;
+  }
+
+  /**
    * Gives the staff an order of the player, a change of the plan. Returns its number, or 0 without
    * a connection or a staff. What became of it comes as a commandResult, like that of a command.
    */
@@ -283,7 +294,7 @@ export class Session {
       queueMicrotask(() => this.given(seq, CommandStatus.REJECTED, closed));
       return seq;
     }
-    const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
+    const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order: this.dated(order) }));
     this.line.order(seq, bytes, reshapes(order.case), seen);
     return seq;
   }
@@ -302,7 +313,7 @@ export class Session {
 
   /** Sends one command with the next client_seq. Returns the seq, or 0 if not sent. */
   command(cmd: CommandCmd, seq = ++this.seq): number {
-    return this.post({ case: "command", value: { clientSeq: seq, cmd } }, seq) ? seq : 0;
+    return this.post({ case: "command", value: { clientSeq: seq, cmd: this.dated(cmd) } }, seq) ? seq : 0;
   }
 
   /** What the line tells, in the order it happened there. */

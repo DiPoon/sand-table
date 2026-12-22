@@ -251,7 +251,9 @@ fn add_work(state: &mut State, id: u32, job: Job) {
     state.factions[0].works.push(Work {
         id: sim::WorkId(id),
         job,
-        paused: false,
+        by: None,
+        touched: false,
+        hold: sim::Hold::None,
         received: 0,
     });
 }
@@ -358,7 +360,9 @@ fn a_corps_the_scenario_gives_without_a_name_passes() {
     assert_eq!(read.check(engine.world()), Ok(()));
     let dissolve = Command {
         faction: FactionId::from_index(0),
-        order: sim::Order::DissolveCorps { army },
+        order: sim::Order::DissolveCorps {
+            army: army.since(0),
+        },
     };
     engine.step(&mut state, &[dissolve]);
     assert!(state.army(army).unwrap().vacant);

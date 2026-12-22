@@ -323,10 +323,12 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
         unit_type: sim::UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     };
     let hold = Order::PauseWorks {
         works: vec![WorkId(1)],
         paused: true,
+        by: None,
     };
     let unknown = Err(RejectReason::UnknownWork);
     assert_eq!(send(&mut room, &mut a, hold.clone()), unknown);
@@ -351,6 +353,7 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     assert_eq!(send(&mut room, &mut a, recall), Ok(()));
     let cancel = |id| Order::CancelWorks {
         works: vec![WorkId(id)],
+        by: None,
     };
     assert_eq!(send(&mut room, &mut a, cancel(1)), Ok(()));
     room.tick().unwrap();
@@ -362,6 +365,7 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     let build = Order::BuildRail {
         route: vec![at, next],
         level: level + 1,
+        by: None,
     };
     assert_eq!(send(&mut room, &mut a, build), Ok(()));
     room.tick().unwrap();
@@ -416,7 +420,10 @@ fn refused_commands_count_towards_a_limit_of_their_own() {
     let mut b = join(&mut room, 2, "f2", "", 100_000);
     room.handle(Event::Start { client: a.id });
     room.settle();
-    let nothing = Order::CancelWorks { works: Vec::new() };
+    let nothing = Order::CancelWorks {
+        works: Vec::new(),
+        by: None,
+    };
     for n in 0..512 {
         let refused = send(&mut room, &mut a, nothing.clone());
         assert!(refused.is_err(), "{n}");

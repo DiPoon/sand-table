@@ -406,7 +406,7 @@ impl Production {
         for (&at, troops) in troops.iter().filter(|t| t.1.want(map) > 0) {
             reserves.insert(at, troops.want(map));
         }
-        for work in view.faction.works.iter().filter(|w| !w.paused) {
+        for work in view.faction.works.iter().filter(|w| !w.paused()) {
             let want = work_want(map, &work.job, remaining(map, view, &work.job));
             let (a, b) = work.job.sites();
             let ends = || [Some(a), b].into_iter().flatten();
@@ -595,7 +595,7 @@ impl Production {
     ) {
         let held = self.held.iter().find(|h| h.id == work.id);
         let turn = held.is_some_and(|h| h.cause == Cause::Turn);
-        if self.is_withdrawn(work.id) || (work.paused && !turn) {
+        if self.is_withdrawn(work.id) || (work.paused() && !turn) {
             return; // 플레이어가 멈췄거나, 재고를 채우는 동안 멈춰 뒀다
         }
         let cost = remaining(s.map, s.view, &work.job);
@@ -629,7 +629,7 @@ impl Production {
         if turn && served.got >= enough {
             resume.push(work.id);
         } else if held.is_none()
-            && !work.paused
+            && !work.paused()
             && self.engaged
             && served.got == 0
             && (above || stock >= LOT)
@@ -692,7 +692,8 @@ impl Production {
         for (mut works, paused) in [(pause, true), (going, false)] {
             if !works.is_empty() {
                 works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
-                out.push(Order::PauseWorks { works, paused });
+                let by = Some(Cause::Turn.mark());
+                out.push(Order::PauseWorks { works, paused, by });
             }
         }
     }

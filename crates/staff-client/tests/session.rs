@@ -431,6 +431,7 @@ fn after(then: &[Then]) -> u32 {
     let works = vec![work];
     let cancel = || sim::Order::CancelWorks {
         works: works.clone(),
+        by: None,
     };
     let tell = |player: &mut Player, stage| {
         let works = works.clone();
@@ -675,7 +676,7 @@ fn a_division_whose_transfer_never_arrived_does_not_follow_the_other_corps() {
             let [a, b] = game.corps;
             let transfer = Order::Assign {
                 divisions: vec![DivisionId(1)],
-                to: Membership::Corps(b),
+                to: Membership::Corps(b.since(0)),
             };
             game.regroup(&transfer, sent);
             let tick = game.room.state().tick;
@@ -707,7 +708,7 @@ fn a_corps_whose_dissolution_never_arrived_still_takes_orders() {
         for sent in [Sent::Lost, Sent::Accepted] {
             let mut game = TwoCorps::new();
             let [_, b] = game.corps;
-            game.regroup(&Order::DissolveCorps { army: b }, sent);
+            game.regroup(&Order::DissolveCorps { army: b.since(0) }, sent);
             game.join_again(again);
             let there = sent == Sent::Lost;
             let shown = game.plan().armies.iter().any(|a| a.id == b.0);
@@ -796,9 +797,10 @@ fn what_another_browser_regrouped_is_known_from_the_welcome() {
         game.player.order(&receive).unwrap();
         let transfer = sim::Order::Assign {
             divisions: vec![DivisionId(1)],
-            to: Membership::Corps(b),
+            to: Membership::Corps(b.since(0)),
         };
-        for (seq, order) in (500..).zip([transfer, sim::Order::DissolveCorps { army: a }]) {
+        for (seq, order) in (500..).zip([transfer, sim::Order::DissolveCorps { army: a.since(0) }])
+        {
             let client = game.player.id;
             let order = Some(order);
             game.room.handle(Event::Command { client, seq, order });

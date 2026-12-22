@@ -131,6 +131,9 @@ function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown, from?: T): str
   return missing;
 }
 
+/** Who ordered a work and who holds it is for the staff. The screen knows whether it is held (store.test.ts), and the rest from the plan. */
+const forStaff = (path: string) => /\.works\[\d\]\.(byList\..*|touched|hold|holdMark)$/.test(path);
+
 describe("the store takes every field of", () => {
   it("a welcome, with the static data and the status", () => {
     const take = (m: Welcome) => {
@@ -153,7 +156,7 @@ describe("the store takes every field of", () => {
       store.snapshot(m);
       return store;
     };
-    expect(unnoticed(SnapshotSchema, take)).toEqual([]);
+    expect(unnoticed(SnapshotSchema, take).filter((path) => !forStaff(path))).toEqual([]);
   });
 
   it("a delta, with its provinces, divisions and removals", () => {
@@ -167,7 +170,7 @@ describe("the store takes every field of", () => {
       store.delta(m);
       return store;
     };
-    expect(unnoticed(DeltaSchema, take)).toEqual([]);
+    expect(unnoticed(DeltaSchema, take).filter((path) => !forStaff(path))).toEqual([]);
   });
 
   it("the plan of the staff, with its armies, divisions and production", () => {

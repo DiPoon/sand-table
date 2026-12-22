@@ -6,8 +6,8 @@ mod common;
 use common::{Game, line, p, side};
 use sim::testkit::{add_army, add_division, add_rail, grid, idle_factories, order_to};
 use sim::{
-    ArmyId, Build, Command, DefeatCause, Job, MAX_WORKS, Order, PRODUCT, ProvinceId, RejectReason,
-    SplitMix64, State, Structure, UnitTypeId, WorkId, World,
+    ArmyId, Build, ByList, Command, DefeatCause, Hold, Job, MAX_WORKS, Order, PRODUCT, ProvinceId,
+    RejectReason, SplitMix64, State, Structure, UnitTypeId, WorkId, World,
 };
 
 /// 칸 0의 허브에 재고가 가득한 한 줄. 다른 칸에는 저마다 500씩 있다.
@@ -72,6 +72,7 @@ fn build(facility: Build, at: &[usize], level: u8) -> Order {
         facility,
         provinces: at.iter().map(|&i| p(i)).collect(),
         level,
+        by: None,
     }
 }
 
@@ -83,6 +84,7 @@ fn rail(route: &[usize], level: u8) -> Order {
     Order::BuildRail {
         route: route.iter().map(|&i| p(i)).collect(),
         level,
+        by: None,
     }
 }
 
@@ -90,8 +92,9 @@ fn raise(at: usize, army: Option<ArmyId>, count: u8) -> Order {
     Order::Raise {
         at: p(at),
         unit_type: UnitTypeId(0),
-        army,
+        army: army.map(|id| id.since(0)),
         count,
+        by: None,
     }
 }
 
@@ -111,6 +114,7 @@ fn demolish_rail(route: &[usize]) -> Order {
 fn cancel(work: u32) -> Order {
     Order::CancelWorks {
         works: vec![WorkId(work)],
+        by: None,
     }
 }
 
@@ -118,6 +122,7 @@ fn pause(work: u32, paused: bool) -> Order {
     Order::PauseWorks {
         works: vec![WorkId(work)],
         paused,
+        by: None,
     }
 }
 
@@ -385,6 +390,7 @@ fn construction_orders_are_checked() {
         (
             Order::CancelWorks {
                 works: vec![WorkId(1); MAX_WORKS + 1],
+                by: None,
             },
             RejectReason::Malformed,
         ),
@@ -393,12 +399,14 @@ fn construction_orders_are_checked() {
             Order::PauseWorks {
                 works: vec![WorkId(2), WorkId(1)],
                 paused: true,
+                by: None,
             },
             RejectReason::Malformed,
         ),
         (
             Order::CancelWorks {
                 works: vec![WorkId(1), WorkId(1)],
+                by: None,
             },
             RejectReason::Malformed,
         ),
@@ -739,6 +747,7 @@ fn raising_orders_are_checked() {
         unit_type: UnitTypeId(9),
         army: None,
         count: 1,
+        by: None,
     };
     let cases = [
         (raise(1, None, 1), RejectReason::NoHub),
@@ -859,7 +868,7 @@ fn random_economies_hold_together() {
         ends.push(g.state.hash().to_string()[..8].to_owned());
     }
     let expected = [
-        "0df9577f", "98b22002", "3d5fb924", "f1689494", "410b5578", "03b9a6d9",
+        "bb1d8c8e", "7d42214f", "fc58e925", "1fcf2046", "43a69273", "14830f02",
     ];
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");
     assert_eq!(ends, expected);
@@ -879,6 +888,7 @@ fn the_sites_of_a_tick_are_limited_refused_or_not() {
             facility,
             provinces: sites.clone(),
             level,
+            by: None,
         },
     };
     let mut planned = sim::Planned::default();
@@ -904,6 +914,7 @@ fn the_sites_of_a_tick_are_limited_refused_or_not() {
             facility,
             provinces,
             level,
+            by: None,
         };
         assert_eq!(give(&mut g, 0, &[order]), [RejectReason::Malformed]);
     }
@@ -929,4 +940,142 @@ fn one_at_a_time_is_the_same_as_all_at_once() {
     let once = after(59);
     assert_eq!((once[1].len(), once[2].len()), (59, 118));
     assert_eq!(after(1), once);
+}
+
+// ---- 누가 시켰고 누가 멈췄는가
+
+/// 자동 생산 목록이 낸 명령으로 만든다.
+fn by_list(mut order: Order, mark: u32) -> Order {
+    match &mut order {
+        Order::Build { by, .. }
+        | Order::BuildRail { by, .. }
+        | Order::Raise { by, .. }
+        | Order::PauseWorks { by, .. }
+        | Order::CancelWorks { by, .. } => {
+            let aim = [Some(ProvinceId(mark)), None];
+            *by = Some(ByList { mark, aim });
+        }
+        other => panic!("목록이 내지 않는 명령이다: {other:?}"),
+    }
+    order
+}
+
+/// 일 하나: 시킨 줄, 손댔는가, 멈춤.
+fn origin(g: &Game, work: u32) -> (Option<u32>, bool, Hold) {
+    let mut works = g.state.factions[0].works.iter();
+    let work = works.find(|w| w.id == WorkId(work)).unwrap();
+    (work.by.map(|by| by.mark), work.touched, work.hold)
+}
+
+/// 목록이 낸 명령이 만든 일에는 표지가 그대로 남고, 손으로 낸 것에는 없다. 똑같은 둘이 한 틱에 와도 가려진다.
+#[test]
+fn a_work_remembers_whether_the_list_ordered_it() {
+    let mut g = rich("0001");
+    let same = raise(0, None, 1);
+    g.order(vec![
+        by_list(same.clone(), 9),
+        same,
+        by_list(rail(&[1, 2], 1), 5),
+    ]);
+    let works = &g.state.factions[0].works;
+    let aim = [Some(p(9)), None];
+    assert_eq!(works[0].by, Some(ByList { mark: 9, aim }));
+    assert_eq!(works[1].by, None);
+    assert_eq!(works[2].by.unwrap().mark, 5);
+    assert!(works.iter().all(|w| !w.touched && w.hold == Hold::None));
+}
+
+/// 멈추고 잇는 모든 짝. 플레이어가 정한 것은 목록이 바꾸지 않는다.
+#[test]
+fn the_list_does_not_undo_what_the_player_held_or_let_go() {
+    use Hold::{ByHand, LetGo, None as Free};
+    // (먼저 낸 것들, 그다음의 멈춤). 낸 것은 (목록의 것인가, 멈추는가)다.
+    let (hand, list) = (false, true);
+    let cases: [(&[(bool, bool)], Hold); 10] = [
+        (&[], Free),
+        (&[(list, true)], Hold::ByList(2)),
+        (&[(list, true), (list, false)], Free),
+        (&[(list, false)], Free),
+        (&[(hand, true)], ByHand),
+        (&[(hand, true), (list, false)], ByHand),
+        (&[(hand, true), (list, true)], ByHand),
+        (&[(list, true), (hand, true), (list, false)], ByHand),
+        (&[(list, true), (hand, false), (list, true)], LetGo),
+        (&[(hand, false), (list, true)], LetGo),
+    ];
+    for ordered_by_list in [false, true] {
+        for (steps, hold) in cases {
+            let mut g = rich("0001");
+            let order = raise(0, None, 1);
+            g.order(vec![if ordered_by_list {
+                by_list(order, 9)
+            } else {
+                order
+            }]);
+            for &(by, paused) in steps {
+                let order = pause(1, paused);
+                g.order(vec![if by { by_list(order, 2) } else { order }]);
+            }
+            let touched = steps.iter().any(|s| s.0 == hand);
+            let line = ordered_by_list.then_some(9);
+            assert_eq!(origin(&g, 1), (line, touched, hold), "{steps:?}");
+            let paused = matches!(hold, ByHand | Hold::ByList(_));
+            assert_eq!(received(&g)[0] == 0, paused, "{steps:?}");
+        }
+    }
+}
+
+/// 목록은 손으로 시킨 일과 손댄 일을 거두지 못한다. 제 일은 거둔다. 손으로는 무엇이든 거둔다.
+#[test]
+fn the_list_takes_back_only_what_is_still_its_own() {
+    let mut g = rich("0001");
+    let raise = || raise(0, None, 1);
+    g.order(vec![raise(), by_list(raise(), 9), by_list(raise(), 9)]);
+    g.order(vec![pause(3, false)]);
+    let all = |by| Order::CancelWorks {
+        works: [1, 2, 3].map(WorkId).into(),
+        by,
+    };
+    g.order(vec![by_list(all(None), 9)]);
+    let left = |g: &Game| -> Vec<u32> {
+        let works = g.state.factions[0].works.iter();
+        works.map(|w| w.id.0).collect()
+    };
+    assert_eq!(left(&g), [1, 3]);
+    g.order(vec![all(None)]);
+    assert_eq!(left(&g), []);
+}
+
+/// 목록이 짓게 한 것은 손의 일과 손댄 일의 목표를 바꾸지 못하고, 철거를 거두지 못한다. 할 것이 없으면 거부된다.
+#[test]
+fn the_list_does_not_build_over_what_the_player_wants_there() {
+    let mut g = rich("0001");
+    g.order(vec![factory(0, 2)]);
+    let raised = |level| by_list(factory(0, level), 8);
+    assert_eq!(give(&mut g, 0, &[raised(5)]), [RejectReason::MaxLevel]);
+    assert_eq!(jobs(&g), [Job::Factory { at: p(0), level: 2 }]);
+
+    // 제 일의 목표는 올린다. 플레이어가 올리면 그때부터 플레이어의 것이고, 처음의 표지는 남는다.
+    let mut g = rich("0001");
+    g.order(vec![raised(2)]);
+    g.order(vec![raised(3)]);
+    assert_eq!(origin(&g, 1), (Some(8), false, Hold::None));
+    g.order(vec![factory(0, 3)]); // 바뀌는 것이 없으면 손댄 것이 아니다
+    assert_eq!(origin(&g, 1), (Some(8), false, Hold::None));
+    g.order(vec![factory(0, 4)]);
+    assert_eq!(origin(&g, 1), (Some(8), true, Hold::None));
+    assert_eq!(give(&mut g, 0, &[raised(5)]), [RejectReason::MaxLevel]);
+    assert_eq!(jobs(&g), [Job::Factory { at: p(0), level: 4 }]);
+
+    // 철거하는 것을 도로 짓지 않는다. 함께 적은 다른 칸에는 짓는다.
+    let mut world = line("0001");
+    world.provinces[1].factory = 1;
+    world.provinces[0].hub = 5;
+    let mut g = fill(world);
+    g.order(vec![demolish(Build::Factory, &[1])]);
+    g.order(vec![by_list(build(Build::Factory, &[1, 2], 2), 8)]);
+    assert!(matches!(jobs(&g)[0], Job::Demolish { .. }));
+    assert_eq!(jobs(&g)[1..], [Job::Factory { at: p(2), level: 2 }]);
+    g.order(vec![build(Build::Factory, &[1], 2)]);
+    assert!(!jobs(&g).iter().any(|j| matches!(j, Job::Demolish { .. })));
 }

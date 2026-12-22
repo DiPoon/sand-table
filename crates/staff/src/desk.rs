@@ -7,7 +7,7 @@ use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DivisionId, FactionId, MAX_PATH, ProvinceId};
+use sim::{ArmyId, CorpsRef, DivisionId, FactionId, MAX_PATH, ProvinceId};
 use view::View;
 
 use crate::army::{self, Army, Wait};
@@ -93,6 +93,11 @@ impl Desk {
 
     pub(crate) fn ours(&self, p: ProvinceId) -> bool {
         self.control[p.index()] == Some(self.faction)
+    }
+
+    /// 명령이 이 군단을 가리키는 법.
+    pub(crate) fn named(&self, id: ArmyId) -> CorpsRef {
+        army::find(&self.armies, id).map_or(id.since(0), |i| self.armies[i].named())
     }
 
     pub(crate) fn find_division(&self, id: DivisionId) -> Option<usize> {
@@ -229,7 +234,7 @@ impl Desk {
             match order {
                 sim::Order::Assign { divisions, to } => drop(self.assign(divisions, *to)),
                 &sim::Order::DissolveCorps { army } if self.dissolve(army).is_ok() => {
-                    gone.push(army);
+                    gone.push(army.id);
                 }
                 _ => {}
             }

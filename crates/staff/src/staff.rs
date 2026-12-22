@@ -91,7 +91,7 @@ impl Staff {
         self.see(view, Some(pending));
         // 뷰에 없는 일의 까닭은 그때까지 알던 것으로 정했다. 거기 있는 일은 서버의 말이 맞다: 낸 취소가 닿지 않았을 수 있다.
         let works = pending.iter().filter_map(|order| match order {
-            sim::Order::CancelWorks { works } => Some(works),
+            sim::Order::CancelWorks { works, .. } => Some(works),
             _ => None,
         });
         self.production.cancelled = works.flatten().map(|&id| (id, true)).collect();
@@ -224,7 +224,7 @@ impl Staff {
             });
         }
         if let &Order::DissolveCorps { army } = order {
-            self.production.forget_corps(army);
+            self.production.forget_corps(army.id);
             self.postings.push(sim::Order::DissolveCorps { army });
         }
         self.decided = None;

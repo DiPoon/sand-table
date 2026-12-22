@@ -441,7 +441,8 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         Order::Assign {
             to: Membership::Corps(army),
             ..
-        } => id(army),
+        }
+        | Order::DissolveCorps { army } => id(&mut army.id),
         Order::Move { .. }
         | Order::MoveNext { .. }
         | Order::Recall { .. }
@@ -474,7 +475,6 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         | Order::DisbandField { army }
         | Order::Favor { army, .. }
         | Order::Receive { army, .. }
-        | Order::DissolveCorps { army }
         | Order::SetStance { army, .. } => id(army),
     }
     order

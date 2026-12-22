@@ -6,7 +6,7 @@
 use alloc::{format, vec::Vec};
 
 use crate::command::{Membership, Order, RejectReason as Reject};
-use crate::id::{ArmyId, DivisionId, FactionId};
+use crate::id::{ArmyId, CorpsRef, DivisionId, FactionId};
 use crate::state::{Army, Division, State};
 use crate::works::Job;
 use crate::world::World;
@@ -44,7 +44,7 @@ pub(crate) fn check(
                 Membership::New => vacancy(world, armies, faction)
                     .map(|_| ())
                     .ok_or(Reject::CorpsFull),
-                Membership::Corps(id) => known(armies, *id, faction, now),
+                Membership::Corps(corps) => known(armies, *corps, faction, now),
             }
         }
         Order::SetCommander { army, commander } => {
@@ -77,17 +77,18 @@ pub(crate) fn own(armies: &[Army], id: ArmyId, faction: FactionId) -> Result<usi
         .ok_or(Reject::NotYourArmy)
 }
 
-/// 진영이 `now`틱에 가리킬 수 있는 군단인가. 그 틱에 생긴 군단은 아직 번호를 알린 적이 없다. 해체한 자리를 바로 다시 쓸 수
-/// 있으므로, 앞의 군단을 가리킨 명령이 새 군단에 닿지 않게 한다.
+/// 진영이 `now`틱에 가리킬 수 있는 군단인가. 해체한 자리를 다시 쓰므로 번호가 같아도 만든 틱이 다르면 다른 군단이다.
+/// 그 틱에 생긴 군단은 아직 알린 적이 없어 가리킬 수 없다. 그래서 한 틱에 같은 번호의 군단이 둘 생기지도 않는다.
 pub(crate) fn known(
     armies: &[Army],
-    id: ArmyId,
+    corps: CorpsRef,
     faction: FactionId,
     now: u64,
 ) -> Result<(), Reject> {
-    let index = own(armies, id, faction)?;
-    let told = armies[index].founded < now;
-    told.then_some(()).ok_or(Reject::NotYourArmy)
+    let index = own(armies, corps.id, faction)?;
+    let founded = armies[index].founded;
+    let same = founded == corps.founded && founded < now;
+    same.then_some(()).ok_or(Reject::Stale)
 }
 
 /// [`check`]를 통과한 명령을 군단 목록에 적용한다. 새 군단을 만들었으면 그 번호를 돌려준다. 사단의 소속은
@@ -105,7 +106,7 @@ pub(crate) fn enact(
             ..
         } => found(world, armies, faction, now),
         Order::DissolveCorps { army } => {
-            let index = own(armies, *army, faction).ok()?;
+            let index = own(armies, army.id, faction).ok()?;
             armies[index] = Army::empty_slot(world, index);
             None
         }
@@ -116,7 +117,7 @@ pub(crate) fn enact(
                     other.commander = other.commander.filter(|&now| now != c);
                 }
             }
-            let army = army.index().and_then(|index| armies.get_mut(index));
+            let army = army.id.index().and_then(|index| armies.get_mut(index));
             if let Some(army) = army {
                 army.commander = commander;
             }
@@ -165,18 +166,18 @@ pub(crate) fn apply(world: &World, state: &mut State, faction: FactionId, order:
     let founded = enact(world, &mut state.armies, faction, order, state.tick);
     if let Order::DissolveCorps { army } = order {
         for division in state.divisions.iter_mut() {
-            division.army = division.army.filter(|a| a != army);
+            division.army = division.army.filter(|&a| a != army.id);
         }
         for work in &mut state.factions[faction.index()].works {
             if let Job::Raise { army: into, .. } = &mut work.job {
-                *into = into.filter(|a| a != army);
+                *into = into.filter(|&a| a != army.id);
             }
         }
     }
     if let Order::Assign { divisions, to } = order {
         let corps = match to {
             Membership::Independent => None,
-            Membership::Corps(id) => Some(*id),
+            Membership::Corps(corps) => Some(corps.id),
             Membership::New => founded,
         };
         for &id in divisions {

@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{ArmyId, Build, FactionId, Job, Order, ProvinceId, UnitTypeId, Work, WorkId};
+use sim::{ArmyId, Build, ByList, FactionId, Job, Order, ProvinceId, UnitTypeId, Work, WorkId};
 use view::View;
 
 use super::books::{Books, remaining};
@@ -196,7 +196,7 @@ impl Production {
         let tick = view.tick;
         let tasks = judgement.tasks;
         self.put_ahead();
-        out.extend(orders(&tasks));
+        out.extend(tasks.iter().map(|&(line, task)| order(desk, line, task)));
         let asked = tasks.into_iter();
         self.asked
             .extend(asked.map(|(line, task)| Asked { line, task, tick }));
@@ -256,8 +256,8 @@ impl Production {
             let guarded = judgement.guarded;
             let short = guarded && pool.is_some_and(|p| judgement.short[p]);
             let running = match stage {
-                None if turn => true,         // 위의 줄을 기다린다. 곧 이어 한다
-                None if work.paused => false, // 플레이어가 멈췄다
+                None if turn => true,           // 위의 줄을 기다린다. 곧 이어 한다
+                None if work.paused() => false, // 플레이어가 멈췄다
                 None if short => {
                     pause.push(id);
                     false
@@ -298,7 +298,8 @@ impl Production {
         for (mut works, paused) in [(pause, true), (resume, false)] {
             if !works.is_empty() {
                 works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
-                out.push(Order::PauseWorks { works, paused });
+                let by = Some(Cause::Stock.mark());
+                out.push(Order::PauseWorks { works, paused, by });
             }
         }
         any
@@ -317,7 +318,7 @@ impl Production {
         }
         let below: Vec<Line> = below.collect();
         let loose = |w: &&Work| {
-            !w.paused
+            !w.paused()
                 && below.contains(&self.line_of(w.id))
                 && !self.held.iter().any(|h| h.id == w.id)
         };
@@ -380,7 +381,11 @@ impl Production {
         }
         if !works.is_empty() {
             works.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
-            out.push(Order::CancelWorks { works });
+            let by = Some(ByList {
+                mark: 0,
+                aim: [None; 2],
+            });
+            out.push(Order::CancelWorks { works, by });
         }
     }
 
@@ -1263,17 +1268,23 @@ pub(super) fn job(task: Task) -> Job {
     }
 }
 
-/// 시킬 일을 서버의 명령으로.
-fn orders(tasks: &[(Line, Task)]) -> impl Iterator<Item = Order> {
-    tasks.iter().map(|&(_, task)| match task {
+/// 시킬 일 하나를 서버의 명령으로. 어느 줄이 시켰는지 표지를 붙인다.
+fn order(desk: &Desk, line: Line, task: Task) -> Order {
+    let by = Some(ByList {
+        mark: line.mark(),
+        aim: [None; 2],
+    });
+    match task {
         Task::Factory { at, level } => Order::Build {
             facility: Build::Factory,
             provinces: vec![at],
             level,
+            by,
         },
         Task::Rail { a, b, level } => Order::BuildRail {
             route: vec![a, b],
             level,
+            by,
         },
         Task::Raise {
             at,
@@ -1282,10 +1293,11 @@ fn orders(tasks: &[(Line, Task)]) -> impl Iterator<Item = Order> {
         } => Order::Raise {
             at,
             unit_type,
-            army: corps,
+            army: corps.map(|id| desk.named(id)),
             count: 1,
+            by,
         },
-    })
+    }
 }
 
 #[cfg(test)]

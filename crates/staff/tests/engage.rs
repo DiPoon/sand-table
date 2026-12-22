@@ -1157,7 +1157,7 @@ fn random_orders(rng: &mut SplitMix64, world: &World, state: &State) -> Vec<Comm
             let to = match roll(6) {
                 0 => Membership::Independent,
                 1 if corps.len() < common::table::Army::MAX_CORPS => Membership::New,
-                _ => Membership::Corps(corps[roll(corps.len())]),
+                _ => Membership::Corps(corps[roll(corps.len())].since(0)),
             };
             let divisions = vec![d.id];
             out.push(Command {

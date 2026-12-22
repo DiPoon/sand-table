@@ -133,6 +133,23 @@ impl ArmyId {
     pub fn index(self) -> Option<usize> {
         index_from_u32(self.0).checked_sub(1)
     }
+
+    /// 이 번호의 군단 가운데 `founded`틱에 만든 것.
+    pub fn since(self, founded: u64) -> CorpsRef {
+        CorpsRef { id: self, founded }
+    }
+}
+
+/// 명령이 가리키는 군단: 번호와 만든 틱.
+///
+/// 해체한 군단의 번호는 다음에 만드는 군단이 다시 쓴다. 번호만 적으면 옛 군단을 보고 낸 명령이 늦게 닿아 새 군단에
+/// 적용될 수 있다. 만든 틱까지 같아야 같은 군단이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CorpsRef {
+    /// 번호.
+    pub id: ArmyId,
+    /// 만든 틱([`crate::Army::founded`]). 시나리오가 준 군단은 0이다.
+    pub founded: u64,
 }
 
 /// 지휘관 번호. `World::commanders`의 키의 사전순으로 1부터 붙인다.

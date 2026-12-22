@@ -29,7 +29,7 @@ fn p(index: usize) -> ProvinceId {
 
 fn cancelled(order: &Basic) -> Option<Vec<WorkId>> {
     match order {
-        Basic::CancelWorks { works } => Some(works.clone()),
+        Basic::CancelWorks { works, .. } => Some(works.clone()),
         _ => None,
     }
 }
@@ -444,8 +444,9 @@ fn a_division_raised_by_hand_for_the_corps_counts() {
     game.step(vec![Basic::Raise {
         at: p(1),
         unit_type: UnitTypeId(0),
-        army: Some(army),
+        army: Some(army.since(0)),
         count: 1,
+        by: None,
     }]);
     game.turn_on(&[Line::Front]);
     game.run(JUDGE_EVERY + 2);
@@ -628,8 +629,9 @@ fn a_division_being_raised_counts_only_for_provinces_it_can_reach() {
     game.step(vec![Basic::Raise {
         at: p(0),
         unit_type: UnitTypeId(0),
-        army: Some(army),
+        army: Some(army.since(0)),
         count: 1,
+        by: None,
     }]);
     game.turn_on(&[Line::Front]);
     game.hold_front(army, 2);
@@ -718,7 +720,7 @@ fn a_field_army_on_two_lands_fills_both() {
         .log
         .iter()
         .filter_map(|(_, o)| match o {
-            Basic::Raise { at, army, .. } => Some((at.index() % 6 > 2, army.unwrap())),
+            Basic::Raise { at, army, .. } => Some((at.index() % 6 > 2, army.unwrap().id)),
             _ => None,
         })
         .collect();
@@ -819,8 +821,9 @@ fn a_division_raised_by_another_line_does_not_fill_the_front_before_it_is_there(
     let raise = Basic::Raise {
         at: p(11),
         unit_type: UnitTypeId(0),
-        army: Some(corps[0]),
+        army: Some(corps[0].since(0)),
         count: 2,
+        by: None,
     };
     game.step(vec![raise]);
     game.turn_on(&[Line::Front, Line::Raise]);
@@ -1261,7 +1264,7 @@ fn a_cancelled_shortcut_is_not_replaced_by_another_way() {
     game.run(FULL_FOR + 2 * JUDGE_EVERY);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     assert_eq!(works.len(), 4);
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     game.run(40);
     let built = |g: &Match| {
         g.state
@@ -1334,7 +1337,7 @@ fn what_cannot_get_out_of_a_full_hub_is_given_a_wider_railway() {
     brim(&mut game, &[5], FULL_FOR + 3 * JUDGE_EVERY);
     assert_eq!(relief(&game), [0, 1, 2, 3, 4].map(|a| (a, a + 1, 2)));
     let works = game.works().iter().map(|w| w.id).collect();
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     brim(&mut game, &[5], FULL_FOR + 12 * JUDGE_EVERY);
     assert_eq!(relief(&game), []);
     assert_eq!(game.staff.given_up(Line::Rails), 1);
@@ -1348,7 +1351,7 @@ fn a_cancelled_relief_is_not_laid_again_from_its_other_end() {
     game.run(FULL_FOR + 2 * JUDGE_EVERY);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     assert!(!works.is_empty());
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     let full = game
         .world()
         .rules
@@ -1376,7 +1379,7 @@ fn what_cannot_get_out_is_not_led_to_a_hub_the_player_keeps_apart() {
     game.run(3);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     assert!(!works.is_empty());
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     game.turn_on(&[Line::Connect, Line::Rails]);
     for _ in 0..FULL_FOR + 12 * JUDGE_EVERY {
         game.state.provinces[1].stock = 9000 * PRODUCT;
@@ -1403,6 +1406,7 @@ fn a_site_with_nothing_at_all_gets_even_a_little() {
         facility: Build::Factory,
         provinces: vec![p(2)],
         level: 1,
+        by: None,
     }]);
     game.until("it gets some", 40, |g| g.works()[0].received > 0);
 }
@@ -1515,7 +1519,11 @@ fn raising_that_waited_goes_on_at_a_small_hub() {
     for _ in 0..60 {
         hold(&mut game, 900);
     }
-    assert!(game.works().iter().any(|w| w.paused), "{:?}", game.works());
+    assert!(
+        game.works().iter().any(|w| w.paused()),
+        "{:?}",
+        game.works()
+    );
     for _ in 0..30 {
         hold(&mut game, 2400); // 목표를 떼면 900이 남는다
     }
@@ -1665,7 +1673,7 @@ fn a_cancelled_relief_keeps_no_other_hub_from_its_own() {
         "{left:?}"
     );
     let works = game.works().iter().map(|w| w.id).collect();
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     // 왼쪽은 이제 찼고, 오른쪽에서 생산품을 쓴다.
     for _ in 0..FULL_FOR + 16 * JUDGE_EVERY {
         game.state.provinces[0].stock = full;
@@ -1697,7 +1705,7 @@ fn a_shortcut_does_not_join_a_hub_the_player_keeps_apart() {
         game.run(3);
         let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
         assert!(!works.is_empty());
-        game.step(vec![Basic::CancelWorks { works }]);
+        game.step(vec![Basic::CancelWorks { works, by: None }]);
         game.turn_on(&[Line::Connect, Line::Rails]);
         game.run(FULL_FOR + 12 * JUDGE_EVERY);
         let mut joined = vec![(1, 2), (2, 8)];
@@ -1821,7 +1829,7 @@ fn a_link_the_player_cancelled_is_not_laid_again_nor_round_it() {
     game.run(3);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     assert_eq!(works.len(), 4);
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     game.run(60);
     assert_eq!(game.works(), []);
     assert_eq!(game.staff.given_up(Line::Connect), 1);
@@ -2033,6 +2041,7 @@ fn factories_below_the_stock_do_not_drain_the_hubs() {
         facility: Build::Factory,
         provinces: vec![p(0), p(1), p(4)],
         level: 5,
+        by: None,
     }]);
     assert!(spends_nothing_below(&mut game, 900) > 5);
 }
@@ -2058,7 +2067,7 @@ fn a_cancelled_link_is_remembered_when_one_of_its_hubs_is_lost() {
     game.run(3);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     assert_eq!(works.len(), 4);
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     game.run(2);
     assert_eq!(game.staff.given_up(Line::Connect), 1);
     game.state.provinces[0].controller = Some(FactionId::from_index(1));
@@ -2081,7 +2090,7 @@ fn a_cancelled_edge_is_not_taken_for_a_railway() {
     game.run(3);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     assert_eq!(works.len(), 12);
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     game.run(60);
     assert_eq!(game.works(), []);
     assert!(game.state.rails.iter().all(|r| r.level == 0), "laid again");
@@ -2106,10 +2115,14 @@ fn a_cancelled_edge_is_not_taken_for_a_railway() {
     game.step(vec![Basic::BuildRail {
         route: vec![p(2), p(3)],
         level: 1,
+        by: None,
     }]);
     let mine = game.works().iter().find(|w| w.job.sites().0 == p(2));
     let mine = mine.unwrap().id;
-    game.step(vec![Basic::CancelWorks { works: vec![mine] }]);
+    game.step(vec![Basic::CancelWorks {
+        works: vec![mine],
+        by: None,
+    }]);
     list.works = 12;
     game.give(&list);
     game.until("joined another way", 900, |g| {
@@ -2127,14 +2140,18 @@ fn a_new_railway_the_player_cancelled_stays_cancelled_whatever_its_goal() {
     let route: Vec<_> = (0..5).map(p).collect();
     for level in [1, 2] {
         let route = route.clone();
-        game.step(vec![Basic::BuildRail { route, level }]);
+        game.step(vec![Basic::BuildRail {
+            route,
+            level,
+            by: None,
+        }]);
     }
     game.turn_on(&[Line::Connect]);
     game.run(2);
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
     assert_eq!(works.len(), 4);
     assert!(game.auto(Line::Connect).is_empty());
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     game.run(60);
     assert_eq!(game.works(), []);
     assert!((0..4).all(|a| game.level(a, a + 1) == 0), "laid again");
@@ -2283,10 +2300,11 @@ fn works_below_are_paused_while_the_stock_fills_and_go_on_afterwards() {
         facility: Build::Factory,
         provinces: vec![p(10)],
         level: 1,
+        by: None,
     }]);
     game.give(&list);
     game.run(3);
-    assert!(game.works()[0].paused);
+    assert!(game.works()[0].paused());
     let held: Vec<_> = game.staff.held_works().collect();
     assert_eq!(held, [game.works()[0].id]);
     game.until("the factory is built", 1500, |g| {
@@ -2308,6 +2326,7 @@ fn one_below_the_stock() -> (Match, WorkId) {
         facility: Build::Factory,
         provinces: vec![p(10)],
         level: 1,
+        by: None,
     }]);
     let id = game.works()[0].id;
     game.until("it is about to be paused", 10, |g| {
@@ -2340,16 +2359,18 @@ fn what_the_player_lets_go_on_is_not_paused_again() {
         facility: Build::Factory,
         provinces: vec![p(10)],
         level: 1,
+        by: None,
     }]);
     game.run(JUDGE_EVERY + 2);
     let id = game.works()[0].id;
-    assert!(game.works()[0].paused);
+    assert!(game.works()[0].paused());
     game.step(vec![Basic::PauseWorks {
         works: vec![id],
         paused: false,
+        by: None,
     }]);
     game.run(20);
-    assert!(!game.works()[0].paused && game.works()[0].received > 0);
+    assert!(!game.works()[0].paused() && game.works()[0].received > 0);
 }
 
 #[test]
@@ -2507,6 +2528,7 @@ fn works_of_the_list_are_told_apart_from_those_ordered_by_hand() {
         facility: Build::Hub,
         provinces: vec![p(10)],
         level: 1,
+        by: None,
     }]);
     game.run(JUDGE_EVERY + 2);
     let own = game.staff.auto_works().len();
@@ -2531,7 +2553,10 @@ fn what_the_player_cancelled_is_not_ordered_again_until_the_line_is_switched_on_
         .collect();
     assert!(!sites.is_empty());
     let more: Vec<_> = sites.clone();
-    game.step(vec![Basic::CancelWorks { works: cancelled }]);
+    game.step(vec![Basic::CancelWorks {
+        works: cancelled,
+        by: None,
+    }]);
     game.run(100);
     for work in game.works() {
         assert!(!matches!(work.job, Job::Raise { .. }), "{work:?}");
@@ -2561,13 +2586,15 @@ fn a_work_touched_first_or_ordered_by_hand_is_not_ordered_again_either() {
             let raise = Basic::Raise {
                 at: p(1),
                 unit_type: UnitTypeId(0),
-                army: Some(army),
+                army: Some(army.since(0)),
                 count: 3,
+                by: None,
             };
             let build = Basic::Build {
                 facility: Build::Factory,
                 provinces: vec![p(1), p(9)],
                 level: 1,
+                by: None,
             };
             game.step(vec![raise, build]);
         }
@@ -2583,13 +2610,14 @@ fn a_work_touched_first_or_ordered_by_hand_is_not_ordered_again_either() {
             "pause" => game.step(vec![Basic::PauseWorks {
                 works: works.clone(),
                 paused: true,
+                by: None,
             }]),
             "take" => game.order(Order::TakeWorks {
                 works: works.clone(),
             }),
             _ => {}
         }
-        game.step(vec![Basic::CancelWorks { works }]);
+        game.step(vec![Basic::CancelWorks { works, by: None }]);
         game.run(40);
         let again: Vec<_> = game.works().iter().filter(picked).collect();
         assert!(again.is_empty(), "{touch}: {again:?}");
@@ -2630,11 +2658,13 @@ fn a_work_the_player_touches_becomes_the_players() {
             "pause" => vec![Basic::PauseWorks {
                 works: vec![id],
                 paused: true,
+                by: None,
             }],
             "goal" => vec![Basic::Build {
                 facility: Build::Factory,
                 provinces: vec![at],
                 level: 3,
+                by: None,
             }],
             _ => {
                 game.order(Order::TakeWorks { works: vec![id] });
@@ -2647,7 +2677,11 @@ fn a_work_the_player_touches_becomes_the_players() {
         assert!(own.iter().all(|w| w.id != id), "{touch}");
         game.run(30);
         let work = game.works().iter().find(|w| w.id == id);
-        assert_eq!(work.is_some_and(|w| w.paused), touch == "pause", "{touch}");
+        assert_eq!(
+            work.is_some_and(|w| w.paused()),
+            touch == "pause",
+            "{touch}"
+        );
     }
 }
 
@@ -2683,7 +2717,10 @@ fn only_the_line_that_ordered_a_division_gives_the_corps_up() {
     game.run(JUDGE_EVERY + 2);
     let id = game.auto(Line::Raise)[0].id;
     game.order(Order::TakeWorks { works: vec![id] });
-    game.step(vec![Basic::CancelWorks { works: vec![id] }]);
+    game.step(vec![Basic::CancelWorks {
+        works: vec![id],
+        by: None,
+    }]);
     game.run(2);
     assert_eq!(game.staff.given_up(Line::Raise), 1);
     assert_eq!(game.staff.given_up(Line::Front), 0);
@@ -2728,7 +2765,7 @@ fn a_division_cancelled_at_any_tick_is_not_raised_again() {
         game.run(at - game.state.tick);
         let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
         assert_eq!(works.len(), 1, "{at}");
-        game.step(vec![Basic::CancelWorks { works }]);
+        game.step(vec![Basic::CancelWorks { works, by: None }]);
         game.run(40);
         let left = (raised_at(&game).len(), game.troops(ArmyId(1)));
         assert_eq!(left, (1, 1), "cancelled at {at}, done at {done}");
@@ -2824,6 +2861,7 @@ fn of_several_cancelled_what_was_done_before_is_done() {
     assert_eq!(game.staff.given_up(Line::Raise), 0);
     game.step(vec![Basic::CancelWorks {
         works: works[1..].to_vec(),
+        by: None,
     }]);
     assert_eq!(game.staff.given_up(Line::Raise), 1);
     let troops = [ArmyId(1), late].map(|army| game.troops(army));
@@ -3069,6 +3107,7 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
             let by_hand = match tick {
                 20 => vec![Basic::CancelWorks {
                     works: vec![game.works()[0].id],
+                    by: None,
                 }],
                 _ => Vec::new(),
             };
@@ -3106,10 +3145,11 @@ fn a_work_held_for_the_stock_goes_on_only_with_the_memory() {
             facility: Build::Factory,
             provinces: vec![p(10)],
             level: 1,
+            by: None,
         }]);
         game.give(&list);
         game.run(3);
-        assert!(game.works()[0].paused);
+        assert!(game.works()[0].paused());
         let map = Map::of(game.world());
         game.staff = match memory {
             true => Staff::load(map, us(), &game.staff.save()).unwrap(),
@@ -3137,6 +3177,7 @@ fn a_reloaded_staff_remembers_what_its_railways_were_for() {
             let by_hand = match tick {
                 34 => vec![Basic::CancelWorks {
                     works: game.works().iter().map(|w| w.id).collect(),
+                    by: None,
                 }],
                 _ => Vec::new(),
             };
@@ -3301,6 +3342,7 @@ fn what_many_of_the_costliest_divisions_lack_does_not_overflow() {
             facility: Build::Hub,
             provinces: vec![p(0)],
             level: 1,
+            by: None,
         };
         game.step(if building { vec![hub] } else { vec![] });
         game.run(8); // 보급을 다시 따질 때까지
@@ -3337,7 +3379,7 @@ fn chosen(world: World, receive: &[ArmyId]) -> Match {
 /// 이 군단에 넣으려고 만들게 시킨 칸. 왼쪽 땅이면 참이다([`split`]).
 fn raised_for(game: &Match, corps: Option<ArmyId>) -> Vec<bool> {
     let raises = game.log.iter().filter_map(|(_, o)| match o {
-        Basic::Raise { at, army, .. } if *army == corps => Some(at.index() % 6 < 2),
+        Basic::Raise { at, army, .. } if army.map(|c| c.id) == corps => Some(at.index() % 6 < 2),
         _ => None,
     });
     raises.collect()
@@ -3566,7 +3608,7 @@ fn with_no_corps_to_receive_them_divisions_stay_in_none() {
 
     // 취소하면 더 만들지 않고, 받을 군단을 고르면 거기에 만든다.
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     let before = raised_for(&game, None).len();
     game.run(300);
     assert_eq!(raised_for(&game, None).len(), before);
@@ -3578,7 +3620,7 @@ fn with_no_corps_to_receive_them_divisions_stay_in_none() {
 
     // 군단의 것을 취소해도 그 군단에는 더 만들지 않고, 받기를 껐다 켜면 잊는다.
     let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
-    game.step(vec![Basic::CancelWorks { works }]);
+    game.step(vec![Basic::CancelWorks { works, by: None }]);
     game.run(20);
     assert_eq!(receives(&game, army), Progress::GivenUp);
     game.order(Order::Receive { army, on: false });
@@ -3637,7 +3679,9 @@ fn a_dissolved_corps_leaves_its_field_army_and_all_that_was_set_for_it() {
     let sectors: BTreeSet<_> = field.sectors.iter().map(|s| s.1).collect();
     assert_eq!(sectors, BTreeSet::from([kept, gone]));
 
-    game.order(Order::DissolveCorps { army: gone });
+    game.order(Order::DissolveCorps {
+        army: gone.since(0),
+    });
     // 서버가 해체하기 전이라도 계획에는 바로 보인다. 판이 멈춰 있을 수 있다.
     assert!(game.staff.armies().all(|a| a.id != gone));
     let waiting = game.staff.armies().find(|a| a.field).unwrap().clone();
@@ -3660,15 +3704,21 @@ fn a_dissolved_corps_leaves_its_field_army_and_all_that_was_set_for_it() {
     assert_eq!(loose.len(), 2);
     assert!(loose.iter().all(|d| d.post.is_none() && d.path.is_empty()));
     // 야전군의 마지막 군단을 해체해도 된다. 야전군은 남는다.
-    game.order(Order::DissolveCorps { army: kept });
+    game.order(Order::DissolveCorps {
+        army: kept.since(0),
+    });
     game.run(10);
     assert_eq!(
         game.staff.armies().map(|a| a.field).collect::<Vec<_>>(),
         [true]
     );
-    let unknown = Order::DissolveCorps { army: kept };
+    let unknown = Order::DissolveCorps {
+        army: kept.since(0),
+    };
     assert!(game.staff.order(&unknown).is_err());
-    let field = Order::DissolveCorps { army: field.id };
+    let field = Order::DissolveCorps {
+        army: field.id.since(0),
+    };
     assert!(game.staff.order(&field).is_err());
 }
 
@@ -3687,7 +3737,7 @@ fn a_new_corps_of_the_same_number_has_nothing_of_the_old_one() {
         assert!(self::army(&mut game, old).running);
         let first = game.state.divisions[0].id;
         if seen {
-            game.order(Order::DissolveCorps { army: old });
+            game.order(Order::DissolveCorps { army: old.since(0) });
             game.order(Order::Assign {
                 divisions: vec![first],
                 to: Membership::New,
@@ -3700,7 +3750,7 @@ fn a_new_corps_of_the_same_number_has_nothing_of_the_old_one() {
                 divisions: vec![first],
                 to: Membership::New,
             };
-            game.step(vec![Basic::DissolveCorps { army: old }, again]);
+            game.step(vec![Basic::DissolveCorps { army: old.since(0) }, again]);
             game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
             game.look();
         }
@@ -3730,11 +3780,15 @@ fn divisions_on_the_march_go_on_after_their_corps_is_dissolved() {
                 .collect()
         };
         assert_eq!(paths(&game), [(Some(p(5)), true); 2]);
-        let gone = Basic::DissolveCorps { army };
+        let gone = Basic::DissolveCorps {
+            army: army.since(0),
+        };
         let first = game.state.divisions[0].id;
         match case {
             0 => {
-                game.order(Order::DissolveCorps { army });
+                game.order(Order::DissolveCorps {
+                    army: army.since(0),
+                });
                 game.run(1);
             }
             1 => game.step(vec![gone]),
@@ -3767,7 +3821,9 @@ fn a_corps_dissolved_out_of_sight_is_gone_from_its_field_army() {
     hold_as_field(&mut game, &corps, p(2));
     game.run(5);
     let saved = game.staff.save();
-    game.step(vec![Basic::DissolveCorps { army: corps[1] }]);
+    game.step(vec![Basic::DissolveCorps {
+        army: corps[1].since(0),
+    }]);
     game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
     game.look();
     let field = game.staff.armies().find(|a| a.field).unwrap().clone();
@@ -3784,7 +3840,9 @@ fn what_is_raised_for_a_dissolved_corps_is_still_the_work_of_the_list() {
     });
     game.run(2);
     let before: Vec<_> = game.auto(Line::Raise).iter().map(|w| w.id).collect();
-    game.order(Order::DissolveCorps { army: corps[0] });
+    game.order(Order::DissolveCorps {
+        army: corps[0].since(0),
+    });
     game.run(2);
     let now: Vec<_> = game.auto(Line::Raise).iter().map(|w| w.id).collect();
     assert!(
@@ -3823,7 +3881,9 @@ fn a_tenth_corps_needs_one_to_be_dissolved() {
         to: Membership::New,
     };
     assert!(game.staff.order(&new).is_err());
-    game.order(Order::DissolveCorps { army: corps[4] });
+    game.order(Order::DissolveCorps {
+        army: corps[4].since(0),
+    });
     game.order(new);
     game.run(1);
     assert_eq!(game.state.divisions.last().unwrap().army, Some(corps[4]));
@@ -3875,12 +3935,14 @@ fn what_was_cancelled_for_a_dissolved_corps_does_not_stay_with_the_next_of_its_n
             !g.auto(Line::Front).is_empty()
         });
         let works: Vec<_> = game.auto(Line::Front).iter().map(|w| w.id).collect();
-        let dissolve = Basic::DissolveCorps { army };
+        let dissolve = Basic::DissolveCorps {
+            army: army.since(0),
+        };
         if later {
-            game.step(vec![Basic::CancelWorks { works }]);
+            game.step(vec![Basic::CancelWorks { works, by: None }]);
             game.step(vec![dissolve]);
         } else {
-            game.step(vec![Basic::CancelWorks { works }, dissolve]);
+            game.step(vec![Basic::CancelWorks { works, by: None }, dissolve]);
         }
         game.run(wait);
         assert!(game.state.army(army).is_none_or(|a| a.vacant));
@@ -3955,8 +4017,11 @@ fn a_raise_asked_for_a_corps_dissolved_in_the_same_tick_is_still_the_lists() {
         unit_type: UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     };
-    let dissolve = Basic::DissolveCorps { army: corps[0] };
+    let dissolve = Basic::DissolveCorps {
+        army: corps[0].since(0),
+    };
     game.step_around(vec![by_hand], vec![dissolve]);
     let works = game.works();
     let raises = works
@@ -3983,6 +4048,7 @@ fn a_raise_asked_for_a_corps_dissolved_in_the_same_tick_is_still_the_lists() {
         unit_type: UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     };
     game.step_around(vec![by_hand], Vec::new());
     let ours = game.auto(Line::Raise);
@@ -4027,7 +4093,9 @@ fn what_is_raised_by_hand_for_a_new_corps_is_not_what_was_asked_for_the_old_one(
                 assert_eq!(result.rejections, []);
             };
             if replaced {
-                act(vec![Basic::DissolveCorps { army: corps[0] }]);
+                act(vec![Basic::DissolveCorps {
+                    army: corps[0].since(0),
+                }]);
                 act(vec![Basic::Assign {
                     divisions: vec![sim::DivisionId(1)],
                     to: Membership::New,
@@ -4039,7 +4107,12 @@ fn what_is_raised_by_hand_for_a_new_corps_is_not_what_was_asked_for_the_old_one(
             for _ in 3..seen {
                 act(Vec::new());
             }
-            act(vec![lost[0].clone()]);
+            let mut again = lost[0].clone();
+            if let Basic::Raise { army, by, .. } = &mut again {
+                *army = army.map(|a| a.id.since(if replaced { start + 2 } else { 0 }));
+                *by = None;
+            }
+            act(vec![again]);
             assert_eq!(game.state.tick, start + seen);
             assert_eq!(game.state.divisions[0].army, Some(corps[0]));
             game.staff = Staff::load(Map::of(game.world()), us(), &saved).unwrap();
@@ -4145,7 +4218,7 @@ fn a_link_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
         game.rejoin(if arrived { &given } else { &[] });
         game.step(given.clone());
         let works = game.works().iter().map(|w| w.id).collect();
-        game.step(vec![Basic::CancelWorks { works }]);
+        game.step(vec![Basic::CancelWorks { works, by: None }]);
         let skipped = if arrived { 1 } else { given.len() };
         assert_eq!(game.staff.given_up(Line::Connect), skipped, "{arrived}");
     }
@@ -4167,7 +4240,7 @@ fn a_relief_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
         game.rejoin(if arrived { &given } else { &[] });
         game.step(given.clone());
         let works = game.works().iter().map(|w| w.id).collect();
-        game.step(vec![Basic::CancelWorks { works }]);
+        game.step(vec![Basic::CancelWorks { works, by: None }]);
         let skipped = if arrived { 1 } else { given.len() };
         assert_eq!(game.staff.given_up(Line::Rails), skipped, "{arrived}");
     }
@@ -4223,15 +4296,21 @@ fn a_pause_that_never_arrived_is_not_taken_for_the_players() {
         let paused = Basic::PauseWorks {
             works: vec![id],
             paused: true,
+            by: None,
         };
-        assert_eq!(pause, std::slice::from_ref(&paused));
+        assert!(
+            matches!(&pause[..], [Basic::PauseWorks { works, paused: true, by: Some(_) }] if *works == [id])
+        );
         game.rejoin(if arrived { &pause } else { &[] });
         assert_eq!(game.staff.held_works().count(), usize::from(arrived));
-        game.step(vec![paused]);
-        assert!(game.works()[0].paused);
+        game.step(if arrived { pause } else { vec![paused] });
+        assert!(game.works()[0].paused());
         fill(&mut game);
         game.run(30);
-        assert_eq!(game.works().is_empty() || !game.works()[0].paused, arrived);
+        assert_eq!(
+            game.works().is_empty() || !game.works()[0].paused(),
+            arrived
+        );
     }
 }
 
@@ -4240,21 +4319,19 @@ fn a_pause_that_never_arrived_is_not_taken_for_the_players() {
 fn a_work_told_to_go_on_in_vain_is_told_again() {
     let (mut game, id) = one_below_the_stock();
     game.run(1);
-    assert!(game.works()[0].paused);
+    assert!(game.works()[0].paused());
     fill(&mut game);
     game.look();
-    let go = Basic::PauseWorks {
-        works: vec![id],
-        paused: false,
-    };
+    let goes = |orders: Vec<Basic>| matches!(&orders[..], [Basic::PauseWorks { works, paused: false, by: Some(_) }] if *works == [id]);
     game.until("it is about to go on", 10, |g| {
-        g.staff.clone().commands().contains(&go)
+        let given = g.staff.clone().commands().into_iter();
+        goes(given.filter(Basic::plans_works).collect())
     });
-    assert_eq!(game.lose(), [go]);
+    assert!(goes(game.lose()));
     game.rejoin(&[]);
     game.run(JUDGE_EVERY + 1);
     let work = game.works().iter().find(|w| w.id == id);
-    assert!(work.is_none_or(|w| !w.paused), "{work:?}");
+    assert!(work.is_none_or(|w| !w.paused()), "{work:?}");
 }
 
 /// 목록이 거두라고 낸 것이 닿지 않았으면 그 일은 하던 대로 간다. 그 뒤에 플레이어가 취소하면 플레이어가 취소한 것이다.
@@ -4286,7 +4363,10 @@ fn a_division_taken_back_in_vain_is_still_there() {
         let withdrawn = game.staff.standing(Line::Raise).withdrawn;
         assert_eq!(withdrawn, usize::from(arrived));
         if !arrived {
-            game.step(vec![Basic::CancelWorks { works: lost }]);
+            game.step(vec![Basic::CancelWorks {
+                works: lost,
+                by: None,
+            }]);
             assert_eq!(game.staff.given_up(Line::Raise), 1);
         }
     }
@@ -4487,7 +4567,7 @@ fn one_of_two_ordered_at_once_elsewhere_is_not_the_one_that_was_lost() {
                     let work = game.works().iter().find(|w| w.id == *id);
                     let work =
                         work.unwrap_or_else(|| panic!("{what}: gone at {}", game.state.tick));
-                    assert!(!work.paused, "{what}: paused at {}", game.state.tick);
+                    assert!(!work.paused(), "{what}: paused at {}", game.state.tick);
                 }
             }
         }
@@ -4538,8 +4618,9 @@ fn divisions_ordered_elsewhere_and_not_yet_begun_count_for_the_corps() {
             waiting.push(Basic::Raise {
                 at,
                 unit_type,
-                army: Some(army),
+                army: Some(army.since(0)),
                 count: by_hand,
+                by: None,
             });
             game.engine.step(&mut game.state, &[]);
             if applied {
@@ -4582,6 +4663,7 @@ fn nothing_is_ordered_by_a_view_that_lacks_what_the_server_took() {
                 facility: Build::Factory,
                 provinces: vec![at],
                 level: 2,
+                by: None,
             };
             let free = (0..32).map(p).find(|at| {
                 let province = &game.state.provinces[at.index()];
@@ -4601,18 +4683,24 @@ fn nothing_is_ordered_by_a_view_that_lacks_what_the_server_took() {
                 "rail" => vec![Basic::BuildRail {
                     route: vec![p(0), p(1)],
                     level: 2,
+                    by: None,
                 }],
                 "raise" => vec![Basic::Raise {
                     at: hub.unwrap(),
                     unit_type: UnitTypeId(0),
                     army: None,
                     count: 2,
+                    by: None,
                 }],
                 "pause" => vec![Basic::PauseWorks {
                     works: vec![work],
                     paused: true,
+                    by: None,
                 }],
-                "cancel" => vec![Basic::CancelWorks { works: vec![work] }],
+                "cancel" => vec![Basic::CancelWorks {
+                    works: vec![work],
+                    by: None,
+                }],
                 "demolish" => vec![Basic::Demolish {
                     facility: Build::Factory,
                     provinces: vec![built.unwrap()],
@@ -4640,7 +4728,7 @@ fn nothing_is_ordered_by_a_view_that_lacks_what_the_server_took() {
                 game.step(waiting);
             }
             game.run(60);
-            let works = game.works().iter().map(|w| (w.job.clone(), w.paused));
+            let works = game.works().iter().map(|w| (w.job.clone(), w.paused()));
             let works: Vec<_> = works.collect();
             (
                 works,

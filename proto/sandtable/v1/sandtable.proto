@@ -74,11 +74,13 @@ message AssignDivisions {
   repeated uint32 division_ids = 1;
   uint32 army_id = 2; // corps to join, 0 = none
   bool new_corps = 3; // found a corps for them instead; army_id must be 0
+  uint64 army_founded = 4; // as in ArmyView: the number of a corps that was dissolved is used again
 }
 
 // Its divisions, and those being raised for it, stay in no corps. The next corps founded takes its place.
 message DissolveCorps {
   uint32 army_id = 1;
+  uint64 army_founded = 2;
 }
 
 enum Facility {
@@ -87,18 +89,28 @@ enum Facility {
   FACILITY_HUB = 2;
 }
 
+// Set on what the production list of the player orders by itself. The server does not know what it means:
+// it writes it down with the work and shows it to the same faction again, and lets the list change
+// only works of its own that the player has left alone (docs/economy.md §2).
+message ByList {
+  uint32 mark = 1; // the line that orders it, or why it pauses
+  repeated uint32 aim = 2; // provinces a railway is for; at most 2
+}
+
 // Build or extend a facility up to a level in each of the provinces. Those the
 // player does not control are skipped.
 message Build {
   Facility facility = 1;
   repeated uint32 provinces = 2;
   uint32 level = 3;
+  ByList by_list = 4;
 }
 
 // Lay or extend a railway up to a level along neighbouring provinces.
 message BuildRail {
   repeated uint32 route = 1;
   uint32 level = 2;
+  ByList by_list = 3;
 }
 
 // Raise divisions in a province with an operating hub of the player.
@@ -107,18 +119,22 @@ message Raise {
   uint32 unit_type = 2;
   uint32 army_id = 3; // corps they join, 0 = none
   uint32 count = 4;
+  uint64 army_founded = 5;
+  ByList by_list = 6;
 }
 
 // IDs go up, none of them twice. Those that are gone are skipped.
 message PauseWorks {
   repeated uint32 work_ids = 1;
   bool paused = 2;
+  ByList by_list = 3;
 }
 
 // What was spent on a facility stays in it, what was spent on a division is lost. The IDs are as in
 // PauseWorks.
 message CancelWorks {
   repeated uint32 work_ids = 1;
+  ByList by_list = 2;
 }
 
 // Tear down a facility in each of the provinces, one level after another. It takes time and no
@@ -155,6 +171,7 @@ message Surrender {}
 message SetCommander {
   uint32 army_id = 1;
   uint32 commander = 2; // commander ID, 0 = none
+  uint64 army_founded = 3;
 }
 
 message StartMatch {}
@@ -462,9 +479,21 @@ message Work {
   uint32 unit_type = 6;
   uint32 army = 7; // corps the division joins, 0 = none
   int64 progress = 8; // spent on the division; ticks spent on the level that is torn down
-  bool paused = 9;
+  reserved 9; // v13 paused
   int64 received = 10; // in the last tick
   reserved 11; // v11 shortage
+  ByList by_list = 12; // missing: the player ordered it
+  bool touched = 13; // the player has paused it, let it go on or changed its level since
+  WorkHold hold = 14;
+  uint32 hold_mark = 15; // of the list, if that holds it
+}
+
+// Who has paused a work or let it go on.
+enum WorkHold {
+  WORK_HOLD_UNSPECIFIED = 0; // nobody
+  WORK_HOLD_BY_HAND = 1; // the player paused it
+  WORK_HOLD_BY_LIST = 2; // the production list paused it
+  WORK_HOLD_LET_GO = 3; // the player let it go on: the list does not pause it again
 }
 
 enum RemoveReason {
@@ -529,6 +558,7 @@ enum RejectReason {
   REJECT_REASON_MATCH_OVER = 27;
   REJECT_REASON_SENDS_FULL = 28;
   REJECT_REASON_UNKNOWN_SEND = 29;
+  REJECT_REASON_STALE = 30; // it was said about another corps with this number, or another match
 }
 
 message CommandResult {

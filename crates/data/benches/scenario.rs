@@ -268,6 +268,7 @@ fn orders(
             facility,
             provinces,
             level,
+            by: None,
         }]
     };
     let orders = match shape {
@@ -296,6 +297,7 @@ fn orders(
             let lay = |(a, b)| Order::BuildRail {
                 route: vec![a, b],
                 level: 5,
+                by: None,
             };
             let edges: Vec<_> = edges.collect();
             pick(&edges, works, spread).into_iter().map(lay).collect()
@@ -307,6 +309,7 @@ fn orders(
                 unit_type: UnitTypeId(0),
                 army: None,
                 count: 1,
+                by: None,
             };
             (0..works).map(raise).collect()
         }

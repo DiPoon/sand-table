@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{ArmyId, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
+use sim::{ArmyId, CorpsRef, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
 use staff::{Army, Line, Map, Mission, Order, ProductionList, Staff, Task};
 use view::View;
 
@@ -23,11 +23,20 @@ use crate::tuning;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Corps {
     pub id: ArmyId,
+    /// 만든 틱.
+    pub founded: u64,
     pub divisions: Vec<DivisionId>,
     /// 사단이 가장 많이 있는 이어진 우리 땅. 우리 땅에 있는 사단이 없으면 없다.
     pub piece: Option<usize>,
     /// 이번에 사단을 옮기라고 했다. 크기와 힘이 곧 달라지므로 다음에 따질 때까지 새로 치러 보내지 않는다.
     pub moving: bool,
+}
+
+impl Corps {
+    /// 명령이 이 군단을 가리키는 법.
+    fn named(&self) -> CorpsRef {
+        self.id.since(self.founded)
+    }
 }
 
 /// 서버에 있는 군단마다 하나씩. 번호 순이다.
@@ -38,6 +47,7 @@ pub(crate) fn corps(ground: &Ground) -> Vec<Corps> {
         .iter()
         .map(|a| Corps {
             id: a.id,
+            founded: a.founded,
             divisions: Vec::new(),
             piece: None,
             moving: false,
@@ -98,7 +108,7 @@ pub(crate) fn assign(staff: &mut Staff, id: ArmyId, task: Task) -> Option<u64> {
 /// 사단을 새로 넣을 수 있는 자리: 비어 있는 군단을 먼저 쓰고, 없으면 새 군단을 만든다. 군단은 사단을 다 잃어도
 /// 남고 아홉까지라, 빈 것을 두고 새로 만들면 자리가 떨어진다.
 struct Slots {
-    empty: Vec<ArmyId>,
+    empty: Vec<CorpsRef>,
     new: usize,
 }
 
@@ -147,8 +157,8 @@ fn transfer(
             own.any(|d| divisions.contains(d))
         });
         moved.extend(from.map(|c| c.id));
-        if let Membership::Corps(id) = to {
-            moved.push(id);
+        if let Membership::Corps(corps) = to {
+            moved.push(corps.id);
         }
         press(staff, Order::Assign { divisions, to });
     };
@@ -156,7 +166,7 @@ fn transfer(
     let mut slots = Slots {
         empty: idle()
             .filter(|c| c.divisions.is_empty())
-            .map(|c| c.id)
+            .map(Corps::named)
             .collect(),
         new: Army::MAX_CORPS.saturating_sub(corps.len()),
     };
@@ -183,10 +193,10 @@ fn transfer(
         for divisions in loose.chunks(tuning::CORPS_SIZE) {
             let room = smallest.filter(|c| !busy(c.id) && c.divisions.len() < tuning::CORPS_MOST);
             let to = room
-                .map(|c| Membership::Corps(c.id))
+                .map(|c| Membership::Corps(c.named()))
                 .or_else(|| slots.take())
                 // 자리가 다 찼다. 이 땅의 가장 작은 군단에라도 넣는다.
-                .or(smallest.map(|c| Membership::Corps(c.id)));
+                .or(smallest.map(|c| Membership::Corps(c.named())));
             if let Some(to) = to {
                 placed = true;
                 send(divisions.to_vec(), to);
@@ -218,7 +228,7 @@ fn transfer(
         };
         let (most, least) = (large.divisions.len(), small.divisions.len());
         if most > 2 * least + 2 {
-            let to = Membership::Corps(small.id);
+            let to = Membership::Corps(small.named());
             send(part(large, (most - least) / 2), to);
         }
     }
@@ -347,9 +357,9 @@ pub(crate) fn first_division(
     });
     if let Some((work, at)) = coming {
         let elsewhere = best.is_some_and(|(made, ..)| made > 0);
-        let stuck = work.received == 0 && !work.paused && made(at) == 0 && elsewhere;
+        let stuck = work.received == 0 && !work.paused() && made(at) == 0 && elsewhere;
         let works = vec![work.id];
-        return stuck.then_some(sim::Order::CancelWorks { works });
+        return stuck.then_some(sim::Order::CancelWorks { works, by: None });
     }
     let (_, _, Reverse(at)) = best?;
     Some(sim::Order::Raise {
@@ -357,6 +367,7 @@ pub(crate) fn first_division(
         unit_type,
         army: None,
         count: 1,
+        by: None,
     })
 }
 

@@ -76,14 +76,15 @@ pub use corps::place;
 pub use engine::{Engine, Planned};
 pub use front::line_up;
 pub use id::{
-    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, SendId, TerrainId, UnitTypeId, WorkId,
+    ArmyId, CommanderId, CorpsRef, DivisionId, FactionId, ProvinceId, SendId, TerrainId,
+    UnitTypeId, WorkId,
 };
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use sends::{Send, Sends};
 pub use state::{Army, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, State};
 pub use verdict::{Defeat, DefeatCause, Outcome};
-pub use works::{Job, MAX_WORKS, Structure, Work};
+pub use works::{ByList, Hold, Job, MAX_WORKS, Structure, Work};
 pub use world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
     ModeThreshold, OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType, World,
@@ -110,4 +111,6 @@ pub use world::{
 /// 12에서 집결과 허브의 분배, 받는 차례가 없어졌다: 생산품은 칸에 쌓이고, 걸어 둔 보내기가 정해 준 길로
 /// 옮긴다. 조직력은 선 칸에 재고가 있어야 온전히 돌아오고, 시설을 철거할 수 있다(economy.md).
 /// 13에서 군단을 해체할 수 있게 됐고(rules.md §9.1), 판 중에 만든 군단과 사단의 이름이 한글이 됐다.
-pub const SIM_VERSION: u32 = 13;
+/// 14에서 일에 누가 시켰고 누가 멈췄는지를 적고, 자동 생산 목록의 명령은 손의 일을 건너뛴다(economy.md §2). 군단을
+/// 가리키는 명령은 그 군단을 만든 틱도 적는다.
+pub const SIM_VERSION: u32 = 14;

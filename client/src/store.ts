@@ -22,7 +22,7 @@ import type {
   Welcome,
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { Halt, type MatchPhase, RemoveReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, type MatchPhase, RemoveReason, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import {
   type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
   type TaskKind, Wait,
@@ -659,7 +659,7 @@ function workFrom(w: WorkMessage): Work {
     unitType: w.unitType,
     army: w.army,
     progress: tearsDown(w.kind) ? Number(w.progress) : products(w.progress),
-    paused: w.paused,
+    paused: w.hold === WorkHold.BY_HAND || w.hold === WorkHold.BY_LIST,
     received: products(w.received),
     lack: Lack.UNSPECIFIED,
   };

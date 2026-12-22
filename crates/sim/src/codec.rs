@@ -20,12 +20,12 @@ use sha2::{Digest, Sha256};
 
 use crate::command::{Build, Command, Membership, Order};
 use crate::id::{
-    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, SendId, UnitTypeId, WorkId,
+    ArmyId, CommanderId, CorpsRef, DivisionId, FactionId, ProvinceId, SendId, UnitTypeId, WorkId,
 };
 use crate::sends::{Send, Sends};
 use crate::state::{Army, Division, Entry, FactionState, ProvinceState, Rail, Role, State};
 use crate::verdict::{Defeat, DefeatCause};
-use crate::works::{Job, Structure, Work};
+use crate::works::{ByList, Hold, Job, Structure, Work};
 use crate::world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
     ModeThreshold, OperationRules, Province, River, Rules, Terrain, UnitType, World,
@@ -45,7 +45,8 @@ use crate::world::{
 /// 11에서 수도와 승점이 빠지고, 항복의 기준과, 진 진영의 남은 땅이 어디로 갔는지가 들어왔다.
 /// 12에서 집결과 분배의 상수, 허브가 쓴 분배 능력, 철도의 흐름, 사단과 일의 까닭, 받는 차례가 빠지고,
 /// 걸어 둔 보내기와 철거하는 일, 보통 칸과 길의 상수가 들어왔다(economy.md).
-const FORMAT: u32 = 13;
+/// 14에서 일에 누가 시켰고 누가 멈췄는지가, 명령에 목록의 표지와 군단을 만든 틱이 들어왔다.
+const FORMAT: u32 = 14;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -591,12 +592,14 @@ impl Send {
 }
 
 impl Work {
-    /// 번호, 종류, 본문, 멈춤, 받은 양.
+    /// 번호, 종류, 본문, 시킨 이, 손댔는가, 멈춤, 받은 양.
     pub fn encode(&self, e: &mut Encoder) {
         let Work {
             id,
             job,
-            paused,
+            by,
+            touched,
+            hold,
             received,
         } = self;
         e.u32(id.0);
@@ -643,7 +646,16 @@ impl Work {
                 e.i64(ticks);
             }
         }
-        e.bool(*paused);
+        encode_by(e, *by);
+        e.bool(*touched);
+        let (hold, mark) = match *hold {
+            Hold::None => (0, 0),
+            Hold::ByHand => (1, 0),
+            Hold::ByList(mark) => (2, mark),
+            Hold::LetGo => (3, 0),
+        };
+        e.u8(hold);
+        e.u32(mark);
         e.i64(*received);
     }
 
@@ -684,10 +696,55 @@ impl Work {
                 }
                 _ => return Err(DecodeError::Invalid("work kind")),
             },
-            paused: d.bool()?,
+            by: decode_by(d)?,
+            touched: d.bool()?,
+            hold: match (d.u8()?, d.u32()?) {
+                (0, 0) => Hold::None,
+                (1, 0) => Hold::ByHand,
+                (2, mark) => Hold::ByList(mark),
+                (3, 0) => Hold::LetGo,
+                _ => return Err(DecodeError::Invalid("work hold")),
+            },
             received: d.i64()?,
         })
     }
+}
+
+/// 목록의 표지: 있는가, 있으면 표지와 칸 둘(있는가, 번호).
+fn encode_by(e: &mut Encoder, by: Option<ByList>) {
+    e.bool(by.is_some());
+    if let Some(ByList { mark, aim }) = by {
+        e.u32(mark);
+        for at in aim {
+            e.bool(at.is_some());
+            e.u32(at.map_or(0, |p| p.0));
+        }
+    }
+}
+
+fn decode_by(d: &mut Decoder<'_>) -> Result<Option<ByList>, DecodeError> {
+    if !d.bool()? {
+        return Ok(None);
+    }
+    let mark = d.u32()?;
+    let mut aim = [None; 2];
+    for at in &mut aim {
+        *at = match (d.bool()?, d.u32()?) {
+            (true, at) => Some(ProvinceId(at)),
+            (false, 0) => None,
+            (false, _) => return Err(DecodeError::Invalid("aim of a list")),
+        };
+    }
+    Ok(Some(ByList { mark, aim }))
+}
+
+fn encode_corps(e: &mut Encoder, corps: CorpsRef) {
+    e.u32(corps.id.0);
+    e.u64(corps.founded);
+}
+
+fn decode_corps(d: &mut Decoder<'_>) -> Result<CorpsRef, DecodeError> {
+    Ok(ArmyId(d.u32()?).since(d.u64()?))
 }
 
 fn facility_code(facility: Build) -> u8 {
@@ -844,9 +901,9 @@ impl Command {
         encoder.u8(faction.get());
         encoder.u8(order.kind());
         match order {
-            Order::DissolveCorps { army } => encoder.u32(army.0),
+            Order::DissolveCorps { army } => encode_corps(encoder, *army),
             Order::SetCommander { army, commander } => {
-                encoder.u32(army.0);
+                encode_corps(encoder, *army);
                 encoder.u16(commander_code(*commander));
             }
             Order::Assign { divisions, to } => {
@@ -855,42 +912,51 @@ impl Command {
                     encoder.u32(division.0);
                 }
                 let (kind, army) = match to {
-                    Membership::Independent => (0, 0),
-                    Membership::Corps(army) => (1, army.0),
-                    Membership::New => (2, 0),
+                    Membership::Independent => (0, ArmyId(0).since(0)),
+                    Membership::Corps(corps) => (1, *corps),
+                    Membership::New => (2, ArmyId(0).since(0)),
                 };
                 encoder.u8(kind);
-                encoder.u32(army);
+                encode_corps(encoder, army);
             }
             Order::Build {
                 facility,
                 provinces,
                 level,
+                by,
             } => {
                 encoder.u8(facility_code(*facility));
                 encode_line(encoder, provinces);
                 encoder.u8(*level);
+                encode_by(encoder, *by);
             }
-            Order::BuildRail { route, level } => {
+            Order::BuildRail { route, level, by } => {
                 encode_line(encoder, route);
                 encoder.u8(*level);
+                encode_by(encoder, *by);
             }
             Order::Raise {
                 at,
                 unit_type,
                 army,
                 count,
+                by,
             } => {
                 encoder.u32(at.0);
                 encoder.u16(unit_type.0);
-                encoder.u32(army_code(*army));
+                encode_corps(encoder, army.unwrap_or(ArmyId(0).since(0)));
                 encoder.u8(*count);
+                encode_by(encoder, *by);
             }
-            Order::PauseWorks { works, paused } => {
+            Order::PauseWorks { works, paused, by } => {
                 encode_works(encoder, works);
                 encoder.bool(*paused);
+                encode_by(encoder, *by);
             }
-            Order::CancelWorks { works } => encode_works(encoder, works),
+            Order::CancelWorks { works, by } => {
+                encode_works(encoder, works);
+                encode_by(encoder, *by);
+            }
             Order::Demolish {
                 facility,
                 provinces,
@@ -928,17 +994,17 @@ impl Command {
         let faction = FactionId::new(d.u8()?).ok_or(DecodeError::Invalid("command faction"))?;
         let order = match d.u8()? {
             4 => Order::SetCommander {
-                army: ArmyId(d.u32()?),
+                army: decode_corps(d)?,
                 commander: CommanderId::new(d.u16()?),
             },
             13 => Order::Assign {
                 divisions: (0..d.read_len(4)?)
                     .map(|_| Ok(DivisionId(d.u32()?)))
                     .collect::<Result<_, DecodeError>>()?,
-                to: match (d.u8()?, d.u32()?) {
-                    (0, 0) => Membership::Independent,
-                    (1, army) => Membership::Corps(ArmyId(army)),
-                    (2, 0) => Membership::New,
+                to: match (d.u8()?, decode_corps(d)?) {
+                    (0, none) if none == ArmyId(0).since(0) => Membership::Independent,
+                    (1, corps) => Membership::Corps(corps),
+                    (2, none) if none == ArmyId(0).since(0) => Membership::New,
                     _ => return Err(DecodeError::Invalid("membership")),
                 },
             },
@@ -946,26 +1012,37 @@ impl Command {
                 facility: decode_facility(d.u8()?)?,
                 provinces: decode_line(d)?,
                 level: d.u8()?,
+                by: decode_by(d)?,
             },
             17 => Order::BuildRail {
                 route: decode_line(d)?,
                 level: d.u8()?,
+                by: decode_by(d)?,
             },
             30 => Order::DissolveCorps {
-                army: ArmyId(d.u32()?),
+                army: decode_corps(d)?,
             },
             18 => Order::Raise {
                 at: ProvinceId(d.u32()?),
                 unit_type: UnitTypeId(d.u16()?),
-                army: decode_army(d.u32()?),
+                army: match decode_corps(d)? {
+                    CorpsRef {
+                        id: ArmyId(0),
+                        founded: 0,
+                    } => None,
+                    corps => Some(corps),
+                },
                 count: d.u8()?,
+                by: decode_by(d)?,
             },
             19 => Order::PauseWorks {
                 works: decode_works(d)?,
                 paused: d.bool()?,
+                by: decode_by(d)?,
             },
             20 => Order::CancelWorks {
                 works: decode_works(d)?,
+                by: decode_by(d)?,
             },
             23 => Order::Surrender,
             24 => Order::March {

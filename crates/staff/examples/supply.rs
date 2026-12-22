@@ -568,7 +568,7 @@ fn main() {
                     let lack = staff.lacking_works().iter().find(|l| l.0 == own.id);
                     let Some(work) = work else { continue };
                     let entry = seen
-                        .entry((lack.map(|l| l.1), work.paused))
+                        .entry((lack.map(|l| l.1), work.paused()))
                         .or_insert((0, 0));
                     *entry = (entry.0 + 1, entry.1 + work.received / PRODUCT);
                 }

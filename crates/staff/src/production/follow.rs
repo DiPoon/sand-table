@@ -55,7 +55,7 @@ impl Production {
             let turn = held
                 .iter()
                 .any(|h| h.id == own.id && h.cause == Cause::Turn);
-            if work.received > 0 || (work.paused && !turn) {
+            if work.received > 0 || (work.paused() && !turn) {
                 own.fed = view.tick;
             }
             // 거두라고 시킨 것이 닿지 않았으면 하던 대로 한다.
@@ -64,7 +64,7 @@ impl Production {
                 .filter(|&tick| view.tick < tick.saturating_add(LATE));
             let hold = held.iter().find(|h| h.id == own.id).map(|h| h.stage);
             let by_hand = !own.task.is(&work.job)
-                || (work.paused && hold.is_none())
+                || (work.paused() && hold.is_none())
                 || hold == Some(Stage::Freed);
             if by_hand {
                 touched.push((own.id, own.line));
@@ -194,13 +194,13 @@ impl Production {
                 return false;
             };
             match held.stage {
-                Stage::Pausing(_) if work.paused => held.stage = Stage::Paused,
+                Stage::Pausing(_) if work.paused() => held.stage = Stage::Paused,
                 Stage::Pausing(tick) => return !late(tick),
-                Stage::Paused if !work.paused => held.stage = Stage::Freed,
-                Stage::Resuming(_) if !work.paused => return false,
+                Stage::Paused if !work.paused() => held.stage = Stage::Freed,
+                Stage::Resuming(_) if !work.paused() => return false,
                 Stage::Resuming(tick) if late(tick) => held.stage = Stage::Paused,
                 // 플레이어가 다시 멈췄다. 이제 재고와 상관없이 멈춰 있다.
-                Stage::Freed if work.paused => return false,
+                Stage::Freed if work.paused() => return false,
                 Stage::Paused | Stage::Resuming(_) | Stage::Freed => {}
             }
             true
@@ -226,6 +226,7 @@ impl Production {
                 out.push(Order::PauseWorks {
                     works: Vec::from([id]),
                     paused: false,
+                    by: None,
                 });
             }
         }
@@ -309,10 +310,10 @@ impl Production {
         // 접수된 것까지 적용하면 멈춰 있을 일인가.
         let will_pause = |id: WorkId| {
             let last = accepted.iter().rev().find_map(|o| match o {
-                Order::PauseWorks { works, paused } if works.contains(&id) => Some(*paused),
+                Order::PauseWorks { works, paused, .. } if works.contains(&id) => Some(*paused),
                 _ => None,
             });
-            last.or(find_work(view, id).map(|w| w.paused))
+            last.or(find_work(view, id).map(Work::paused))
         };
         self.held.retain_mut(|held| match held.stage {
             Stage::Pausing(_) => will_pause(held.id) == Some(true),
@@ -323,7 +324,8 @@ impl Production {
             _ => true,
         });
         let cancels = |id: WorkId| {
-            let of = |o: &Order| matches!(o, Order::CancelWorks { works } if works.contains(&id));
+            let of =
+                |o: &Order| matches!(o, Order::CancelWorks { works, .. } if works.contains(&id));
             accepted.iter().any(of)
         };
         for own in &mut self.own {
@@ -370,11 +372,12 @@ fn tasks(order: &Order) -> Vec<Task> {
             unit_type,
             army,
             count,
+            ..
         } => {
             let task = Task::Raise {
                 at,
                 unit_type,
-                corps: army,
+                corps: army.map(|corps| corps.id),
             };
             vec![task; usize::from(count)]
         }
@@ -382,11 +385,12 @@ fn tasks(order: &Order) -> Vec<Task> {
             facility: Build::Factory,
             provinces,
             level,
+            ..
         } => {
             let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
             provinces.iter().map(task).collect()
         }
-        Order::BuildRail { route, level } => {
+        Order::BuildRail { route, level, .. } => {
             let task = |pair: &[ProvinceId]| Task::Rail {
                 a: pair[0].min(pair[1]),
                 b: pair[0].max(pair[1]),

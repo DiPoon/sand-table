@@ -823,6 +823,7 @@ export const S = {
     [RejectReason.WORKS_FULL]: "벌여 둔 일이 너무 많습니다",
     [RejectReason.SENDS_FULL]: "걸어 둔 보내기가 너무 많습니다",
     [RejectReason.UNKNOWN_SEND]: "그 보내기가 이미 없습니다",
+    [RejectReason.STALE]: "그사이 판이나 군단이 바뀌어 적용하지 않았습니다",
     [RejectReason.MATCH_OVER]: "판이 끝났거나 이미 졌습니다",
   } as Record<RejectReason, string>,
   error: {

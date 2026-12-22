@@ -425,6 +425,7 @@ fn a_work_that_waits_for_the_lines_above_steps_aside_after_a_day() {
         unit_type: sim::UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     }]);
     game.set_stock(1, 0);
     game.run(12);
@@ -508,6 +509,7 @@ fn a_railway_halted_by_a_battle_holds_nothing_back() {
     game.step(vec![Basic::BuildRail {
         route: vec![p(7), p(16)],
         level: 2,
+        by: None,
     }]);
     let tick = game.state.tick;
     let raider = &mut game.state.divisions[2];
@@ -632,6 +634,7 @@ fn urgent_needs_have_room_among_the_sends_of_a_faction() {
         facility: Build::Factory,
         provinces: sites,
         level: 3,
+        by: None,
     }]);
     game.run(30);
     assert!(game.state.sends[0].list.len() <= 6, "{:?}", game.sends());
@@ -795,6 +798,7 @@ fn recovery_has_the_rest_of_a_segment() {
         facility: Build::Factory,
         provinces: vec![p(3)],
         level: 3,
+        by: None,
     }]);
     game.set_stock(3, 0);
     game.hurt(2, 9000);
@@ -1248,6 +1252,7 @@ fn factories_that_wait_do_not_keep_a_work_from_its_products() {
         unit_type: UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     });
     game.step(works.to_vec());
     let all_coming = |g: &Match| {
@@ -1278,6 +1283,7 @@ fn works_do_not_keep_the_factories_from_their_share() {
         facility: Build::Factory,
         provinces: sites.map(p).collect(),
         level: 1,
+        by: None,
     }]);
     game.run(8);
     let to_sites = game.sends().len();
@@ -1522,6 +1528,7 @@ fn a_full_factory_that_keeps_its_stock_for_a_work_says_so() {
         facility: Build::Factory,
         provinces: vec![p(0)],
         level: 3,
+        by: None,
     }]);
     let (mut full, mut told) = (0, 0);
     for _ in 0..36 {

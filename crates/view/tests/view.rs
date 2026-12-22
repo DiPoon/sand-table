@@ -142,7 +142,10 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
             let (f, step) = (tick / 5 % ids.len(), tick % 5);
             let own = |d: &&sim::Division| d.faction == ids[f];
             let first = state.divisions.iter().find(own).unwrap();
-            let orders = match (step, first.army) {
+            let army = first
+                .army
+                .map(|id| id.since(state.army(id).unwrap().founded));
+            let orders = match (step, army) {
                 (0, _) if tick < 60 => vec![Order::Assign {
                     divisions: vec![first.id],
                     to: Membership::New,
@@ -163,7 +166,7 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
             };
             let left = orders.iter().find_map(|o| match o {
                 Order::DissolveCorps { army } => {
-                    let known = last[f].armies.iter().find(|a| a.id == *army);
+                    let known = last[f].armies.iter().find(|a| a.id == army.id);
                     known.map(|a| a.place)
                 }
                 _ => None,
@@ -484,16 +487,19 @@ fn construction_is_private_until_it_is_done() {
             facility: Build::Factory,
             provinces: vec![p(1)],
             level: 1,
+            by: None,
         },
         Order::BuildRail {
             route: vec![p(0), p(1)],
             level: 1,
+            by: None,
         },
         Order::Raise {
             at: p(0),
             unit_type: UnitTypeId(0),
             army: None,
             count: 1,
+            by: None,
         },
     ]
     .map(order);
@@ -631,6 +637,7 @@ fn only_the_total_output_of_the_others_is_public() {
                 facility: Build::Factory,
                 provinces: vec![ProvinceId(3)],
                 level: 5,
+                by: None,
             },
         };
         assert!(engine.step(&mut state, &[]).rejections.is_empty());

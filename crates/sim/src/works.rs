@@ -36,10 +36,61 @@ pub struct Work {
     pub id: WorkId,
     /// 무엇을 하는가.
     pub job: Job,
-    /// 플레이어가 멈춰 두었는가. 멈춘 일은 생산품을 받지 않는다.
-    pub paused: bool,
+    /// 자동 생산 목록이 시켰으면 그 표지. 손으로 시킨 일이면 없다.
+    pub by: Option<ByList>,
+    /// 시킨 뒤에 플레이어가 멈추거나, 이어 하게 하거나, 목표를 바꿨는가. 목록은 그런 일을 더 고치지 않는다.
+    pub touched: bool,
+    /// 누가 멈춰 두었거나 이어 하게 했는가.
+    pub hold: Hold,
     /// 마지막 경제 단계에서 받은 생산품(1,000분의 1 단위).
     pub received: i64,
+}
+
+impl Work {
+    /// 멈춰 있는가. 멈춘 일은 생산품을 받지 않는다.
+    pub fn paused(&self) -> bool {
+        self.hold.paused()
+    }
+
+    /// 목록이 시켰고 플레이어가 손대지 않은 일인가. 목록은 이런 일만 고치고 거둔다.
+    pub fn of_list(&self) -> bool {
+        self.by.is_some() && !self.touched
+    }
+}
+
+/// 자동 생산 목록(economy.md §12)이 낸 명령에 붙는 표지.
+///
+/// 목록은 참모의 것이고 서버는 그 뜻을 모른다. 목록이 시킨 일과 손으로 시킨 일을 나중에도 가릴 수 있게 일에 옮겨 적고,
+/// 그 진영의 뷰에 그대로 실어 줄 뿐이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByList {
+    /// 목록의 어느 줄이 시켰는가. 멈추는 명령이면 멈춘 까닭이다.
+    pub mark: u32,
+    /// 철도로 무엇을 이으려는가. 참모가 읽는 칸 번호다.
+    pub aim: [Option<ProvinceId>; 2],
+}
+
+/// 일을 누가 멈춰 두었거나 이어 하게 했는가.
+///
+/// 목록이 멈춘 것은 목록이 잇는다. 플레이어가 멈추거나 잇게 한 것은 목록이 바꾸지 않는다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Hold {
+    /// 아무도. 하던 대로 한다.
+    #[default]
+    None,
+    /// 플레이어가 멈췄다.
+    ByHand,
+    /// 목록이 멈췄다. 까닭은 목록이 안다([`ByList::mark`]).
+    ByList(u32),
+    /// 플레이어가 이어 하게 했다. 목록이 다시 멈추지 않는다.
+    LetGo,
+}
+
+impl Hold {
+    /// 멈춰 있는가.
+    pub fn paused(self) -> bool {
+        matches!(self, Self::ByHand | Self::ByList(_))
+    }
 }
 
 /// 일의 내용. `level`은 목표 레벨이고, 한 레벨씩 짓는다.
@@ -241,7 +292,7 @@ pub(crate) fn progress(
                 true
             }
             Job::Demolish { what, ticks } => {
-                if work.paused || !open {
+                if work.hold.paused() || !open {
                     return true;
                 }
                 *ticks += 1;
@@ -416,17 +467,27 @@ pub(crate) fn check(
             facility,
             provinces,
             level,
-        } => build(
-            world, state, faction, &mut next, *facility, provinces, *level,
-        )?,
-        Order::BuildRail { route, level } => {
-            build_rail(world, state, faction, &mut next, route, *level)?;
+            by,
+        } => {
+            let goal = Goal {
+                level: *level,
+                by: *by,
+            };
+            build(world, state, faction, &mut next, *facility, provinces, goal)?;
+        }
+        Order::BuildRail { route, level, by } => {
+            let goal = Goal {
+                level: *level,
+                by: *by,
+            };
+            build_rail(world, state, faction, &mut next, route, goal)?;
         }
         Order::Raise {
             at,
             unit_type,
             army,
             count,
+            by,
         } => {
             if unit_type.index() >= world.unit_types.len()
                 || !(1..=MAX_RAISED_AT_ONCE).contains(count)
@@ -445,21 +506,23 @@ pub(crate) fn check(
                 let job = Job::Raise {
                     at: *at,
                     unit_type: *unit_type,
-                    army: *army,
+                    army: army.map(|corps| corps.id),
                     progress: 0,
                 };
-                start(&mut next, job)?;
+                start(&mut next, job, *by)?;
             }
         }
-        Order::PauseWorks { works, paused } => {
+        Order::PauseWorks { works, paused, by } => {
             let mut named = known(&next, works)?;
             for work in next.works.iter_mut().filter(|w| named.has(&w.id)) {
-                work.paused = *paused;
+                hold(work, *paused, *by);
             }
         }
-        Order::CancelWorks { works } => {
+        Order::CancelWorks { works, by } => {
             let mut named = known(&next, works)?;
-            next.works.retain(|w| !named.has(&w.id));
+            // 목록은 제 일만 거둔다.
+            let spared = |w: &Work| by.is_some() && !w.of_list();
+            next.works.retain(|w| !named.has(&w.id) || spared(w));
         }
         Order::Demolish {
             facility,
@@ -484,7 +547,22 @@ fn known<'a>(faction: &FactionState, works: &'a [WorkId]) -> Result<Among<'a, Wo
     any.then_some(named).ok_or(Reject::UnknownWork)
 }
 
-fn start(faction: &mut FactionState, job: Job) -> Result<(), Reject> {
+/// 일 하나를 멈추거나 이어 한다. 목록이 낸 것이면 플레이어가 멈추거나 이은 일은 그대로 둔다.
+fn hold(work: &mut Work, paused: bool, by: Option<ByList>) {
+    match (by, paused) {
+        (None, paused) => {
+            work.hold = if paused { Hold::ByHand } else { Hold::LetGo };
+            work.touched = true;
+        }
+        (Some(by), true) if matches!(work.hold, Hold::None | Hold::ByList(_)) => {
+            work.hold = Hold::ByList(by.mark);
+        }
+        (Some(_), false) if matches!(work.hold, Hold::ByList(_)) => work.hold = Hold::None,
+        (Some(_), _) => {}
+    }
+}
+
+fn start(faction: &mut FactionState, job: Job, by: Option<ByList>) -> Result<(), Reject> {
     if faction.works.len() >= MAX_WORKS {
         return Err(Reject::WorksFull);
     }
@@ -492,7 +570,9 @@ fn start(faction: &mut FactionState, job: Job) -> Result<(), Reject> {
     faction.works.push(Work {
         id: WorkId(faction.last_work),
         job,
-        paused: false,
+        by,
+        touched: false,
+        hold: Hold::None,
         received: 0,
     });
     Ok(())
@@ -530,8 +610,9 @@ impl Sites {
         faction: &mut FactionState,
         what: Structure,
         job: Job,
+        by: Option<ByList>,
     ) -> Result<(), Reject> {
-        start(faction, job)?;
+        start(faction, job, by)?;
         if let Some(sites) = &mut self.0 {
             sites.insert(what, WorkId(faction.last_work));
         }
@@ -546,17 +627,30 @@ impl Sites {
     }
 }
 
+/// 어느 레벨까지, 누가 짓게 하는가.
+#[derive(Clone, Copy)]
+struct Goal {
+    level: u8,
+    by: Option<ByList>,
+}
+
 /// 시설 하나를 목표 레벨까지 짓게 한다. 이미 짓고 있으면 목표만 바꾸고, 철거하고 있으면 그만둔다(지금이 목표
 /// 레벨이면 그것으로 끝이다). 할 것이 없으면 거짓이다.
+///
+/// 목록이 낸 것이면(`by`) 손으로 시켰거나 손댄 일과 철거는 그대로 둔다. 플레이어가 바란 것이 먼저다.
 fn raise_goal(
     state: &State,
     faction: &mut FactionState,
     sites: &mut Sites,
     job: Job,
-    goal: u8,
+    goal: Goal,
 ) -> Result<bool, Reject> {
+    let Goal { level: goal, by } = goal;
     let what = job.structure().expect("시설이다");
     let known = sites.find(faction, what);
+    if by.is_some() && known.is_some_and(|at| !faction.works[at].of_list()) {
+        return Ok(false);
+    }
     let level = facility(&state.provinces, &state.rails, what).0;
     if level >= goal {
         let razing = |&at: &usize| matches!(faction.works[at].job, Job::Demolish { .. });
@@ -566,13 +660,24 @@ fn raise_goal(
         }
         return Ok(razing.is_some());
     }
-    match known.map(|at| (at, faction.works[at].job.goal())) {
-        Some((_, Some(level))) => *level = goal,
-        Some((at, None)) => {
-            sites.remove(faction, what, at);
-            sites.start(faction, what, job)?;
+    let Some(at) = known else {
+        sites.start(faction, what, job, by)?;
+        return Ok(true);
+    };
+    let work = &mut faction.works[at];
+    match work.job.goal() {
+        Some(level) => {
+            let changed = *level != goal;
+            *level = goal;
+            match by {
+                Some(_) => work.by = by,
+                None => work.touched |= changed,
+            }
         }
-        None => sites.start(faction, what, job)?,
+        None => {
+            sites.remove(faction, what, at);
+            sites.start(faction, what, job, by)?;
+        }
     }
     Ok(true)
 }
@@ -584,8 +689,9 @@ fn build(
     next: &mut FactionState,
     facility: Build,
     provinces: &[ProvinceId],
-    level: u8,
+    goal: Goal,
 ) -> Result<(), Reject> {
+    let level = goal.level;
     let rules = &world.rules.economy;
     let table = match facility {
         Build::Factory => &rules.factory_build.cost,
@@ -614,7 +720,7 @@ fn build(
             Build::Factory => Job::Factory { at, level },
             Build::Hub => Job::Hub { at, level },
         };
-        any |= raise_goal(state, next, &mut known, job, level)?;
+        any |= raise_goal(state, next, &mut known, job, goal)?;
     }
     any.then_some(()).ok_or(Reject::MaxLevel)
 }
@@ -625,8 +731,9 @@ fn build_rail(
     faction: FactionId,
     next: &mut FactionState,
     route: &[ProvinceId],
-    level: u8,
+    goal: Goal,
 ) -> Result<(), Reject> {
+    let level = goal.level;
     let ours = |p: &ProvinceId| {
         let province = state.provinces.get(p.index());
         province.is_some_and(|s| s.controller == Some(faction))
@@ -650,7 +757,8 @@ fn build_rail(
     let mut known = Sites::of(next, route.len());
     for pair in route.windows(2) {
         let (a, b) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
-        any |= raise_goal(state, next, &mut known, Job::Rail { a, b, level }, level)?;
+        let job = Job::Rail { a, b, level };
+        any |= raise_goal(state, next, &mut known, job, goal)?;
     }
     any.then_some(()).ok_or(Reject::MaxLevel)
 }
@@ -727,6 +835,6 @@ fn raze(
         Some(at) => sites.remove(faction, what, at),
         None => {}
     }
-    sites.start(faction, what, Job::Demolish { what, ticks: 0 })?;
+    sites.start(faction, what, Job::Demolish { what, ticks: 0 }, None)?;
     Ok(true)
 }

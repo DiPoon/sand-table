@@ -128,10 +128,15 @@ impl Opponent {
     fn resume_orphans(&self, view: &View) -> Option<sim::Order> {
         let held = |id| self.staff.held_works().any(|h| h == id);
         let works = view.faction.works.iter();
-        let orphans = works.filter(|w| w.paused && !held(w.id)).map(|w| w.id);
+        let orphans = works.filter(|w| w.paused() && !held(w.id)).map(|w| w.id);
         let works: Vec<_> = orphans.collect();
+        // 목록의 이름으로 잇는다. 손으로 이은 것으로 적히면 새 참모가 다시 멈추지 못한다.
+        let by = Some(sim::ByList {
+            mark: 0,
+            aim: [None; 2],
+        });
         let paused = false;
-        (!works.is_empty()).then_some(sim::Order::PauseWorks { works, paused })
+        (!works.is_empty()).then_some(sim::Order::PauseWorks { works, paused, by })
     }
 
     /// 낸 명령을 서버가 거부했다. 짓기와 만들기와 보내기만 참모에게 알린다: 나머지는 참모가 다음 뷰에서

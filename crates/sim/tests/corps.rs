@@ -4,7 +4,7 @@ use sim::testkit::{
     Script, add_army, add_division, grid, order_to, sample_commanders, without_products,
 };
 use sim::{
-    Army, ArmyId, Command, CommanderId, DivisionId, Engine, FactionId, Membership, Order,
+    Army, ArmyId, Command, CommanderId, CorpsRef, DivisionId, Engine, FactionId, Membership, Order,
     ProvinceId, RejectReason, State, World,
 };
 
@@ -28,7 +28,7 @@ fn assign(divisions: &[u32], to: Membership) -> Order {
 
 fn seat(army: ArmyId, commander: u16) -> Order {
     Order::SetCommander {
-        army,
+        army: army.since(0),
         commander: CommanderId::new(commander),
     }
 }
@@ -59,6 +59,11 @@ impl Game {
         let mut engine = Engine::new(world);
         let state = engine.initial_state(7);
         Self { engine, state }
+    }
+
+    /// 군단 `id`를 가리키는 법. 지금 그 번호인 군단의 것이다.
+    fn named(&self, id: ArmyId) -> CorpsRef {
+        id.since(self.state.army(id).expect("군단").founded)
     }
 
     /// 진영 0의 명령으로 한 틱.
@@ -120,7 +125,7 @@ impl Game {
 #[test]
 fn a_transfer_leaves_the_march_the_fight_and_the_retreat_alone() {
     for to in [
-        Membership::Corps(B),
+        Membership::Corps(B.since(0)),
         Membership::Independent,
         Membership::New,
     ] {
@@ -139,7 +144,7 @@ fn a_transfer_leaves_the_march_the_fight_and_the_retreat_alone() {
                     g.until("the retreat", |s| s.divisions[0].retreating);
                 }
             }
-            g.step(&[assign(&[1], Membership::Corps(A))]);
+            g.step(&[assign(&[1], Membership::Corps(A.since(0)))]);
             plain.clone_from(&g.state);
             g.engine.step(&mut plain, &[]);
             g.step(&[assign(&[1], to)]);
@@ -182,7 +187,7 @@ fn new_corps_are_numbered_within_the_faction() {
     let empty = g.d(1).army.expect("군단");
     g.step(&[assign(&[1], Membership::Independent)]);
     assert!(!g.state.army(empty).expect("남는다").vacant);
-    g.step(&[assign(&[1, 2], Membership::Corps(empty))]);
+    g.step(&[assign(&[1, 2], Membership::Corps(g.named(empty)))]);
     assert_eq!(g.d(2).army, Some(empty));
 }
 
@@ -198,9 +203,9 @@ fn slots_of_the_other_faction_stay_vacant() {
     g.state = State::decode(&g.state.to_bytes()).expect("되읽는다");
     let not_yours = [RejectReason::NotYourArmy];
     for order in [
-        assign(&[1], Membership::Corps(vacant)),
+        assign(&[1], Membership::Corps(vacant.since(0))),
         seat(vacant, BOLD),
-        assign(&[1], Membership::Corps(ArmyId(4))),
+        assign(&[1], Membership::Corps(ArmyId(4).since(0))),
         seat(ArmyId(99), BOLD),
     ] {
         assert_eq!(g.try_step(0, &[order]), not_yours);
@@ -213,7 +218,7 @@ fn slots_of_the_other_faction_stay_vacant() {
 #[test]
 fn only_living_divisions_of_the_faction_are_moved() {
     let mut g = Game::new(line(&[(0, 0), (1, 7)]));
-    g.step(&[assign(&[99, 2, 1], Membership::Corps(B))]);
+    g.step(&[assign(&[99, 2, 1], Membership::Corps(B.since(0)))]);
     assert_eq!((g.d(1).army, g.d(2).army), (Some(B), None));
     let nobody = [RejectReason::NotYourDivision];
     assert_eq!(g.try_step(0, &[assign(&[2], Membership::New)]), nobody);
@@ -227,7 +232,7 @@ fn only_living_divisions_of_the_faction_are_moved() {
         2,
         "거부한 명령은 군단을 만들지 않는다"
     );
-    let theirs = g.try_step(1, &[assign(&[2], Membership::Corps(A))]);
+    let theirs = g.try_step(1, &[assign(&[2], Membership::Corps(A.since(0)))]);
     assert_eq!(theirs, [RejectReason::NotYourArmy]);
 }
 
@@ -249,9 +254,9 @@ fn pending_corps_count_toward_the_limit() {
     }
     let checked = g.engine.validate_pending(&g.state, &create, pending.iter());
     assert_eq!(checked, Err(RejectReason::CorpsFull));
-    let guess = give(assign(&[1], Membership::Corps(ArmyId(3))));
+    let guess = give(assign(&[1], Membership::Corps(ArmyId(3).since(0))));
     let checked = g.engine.validate_pending(&g.state, &guess, pending.iter());
-    assert_eq!(checked, Err(RejectReason::NotYourArmy));
+    assert_eq!(checked, Err(RejectReason::Stale));
 }
 
 /// 한 진영의 군단장은 한 군단에만 앉는다. 다른 군단에 앉히면 앞의 군단에서 빠진다. 상대가 앉힌
@@ -366,7 +371,9 @@ fn corps_without_commanders_change_nothing() {
 // ---- 해체 ----
 
 fn dissolve(army: ArmyId) -> Order {
-    Order::DissolveCorps { army }
+    Order::DissolveCorps {
+        army: army.since(0),
+    }
 }
 
 /// 진영의 군단: 번호와 이름. 빈 자리는 뺀다.
@@ -399,7 +406,7 @@ fn dissolving_a_corps_leaves_its_divisions_to_what_they_do() {
     assert_eq!(g.commander(B), Some(BOLD));
     let gone = [
         seat(A, STEADY),
-        assign(&[1], Membership::Corps(A)),
+        assign(&[1], Membership::Corps(A.since(0))),
         dissolve(A),
     ];
     assert_eq!(g.try_step(0, &gone), [RejectReason::NotYourArmy; 3]);
@@ -417,10 +424,11 @@ fn what_is_raised_for_a_dissolved_corps_ends_up_in_none() {
         unit_type: sim::UnitTypeId(0),
         army: Some(army),
         count: 1,
+        by: None,
     };
     let storage = g.engine.world().rules.economy.storage(5);
     g.state.provinces[0].stock = storage;
-    g.step(&[raise(A), raise(B)]);
+    g.step(&[raise(A.since(0)), raise(B.since(0))]);
     g.step(&[dissolve(A), assign(&[1], Membership::New)]);
     assert_eq!(g.d(1).army, Some(A), "새 군단이 그 번호를 받았다");
     let mut raised = Vec::new();
@@ -453,22 +461,31 @@ fn a_new_corps_takes_the_first_place_that_was_left() {
     assert_eq!(g.try_step(0, &[new(8)]), [RejectReason::CorpsFull]);
 
     let fifth = ArmyId(ids[4]);
-    g.step(&[dissolve(fifth), new(8)]);
+    let army = g.named(fifth);
+    g.step(&[Order::DissolveCorps { army }, new(8)]);
     assert_eq!(g.d(8).army, Some(fifth));
     assert_eq!(g.state.army(fifth).unwrap().founded, g.state.tick);
     assert_eq!(corps(&g.state, 0)[4].1, names[4]);
     assert_eq!(g.try_step(0, &[new(9)]), [RejectReason::CorpsFull]);
 
     // 시나리오가 준 군단의 자리와 그 뒤의 자리가 함께 비면 앞의 것부터다.
-    g.step(&[dissolve(fifth), dissolve(B)]);
+    let again = Order::DissolveCorps {
+        army: g.named(fifth),
+    };
+    assert_eq!(g.try_step(0, &[dissolve(fifth)]), [RejectReason::Stale]);
+    g.step(&[again, dissolve(B)]);
     g.step(&[new(1)]);
     assert_eq!(g.d(1).army, Some(B));
     assert_eq!(g.state.army(B).unwrap().name, "제2군단");
     g.step(&[new(2)]);
     assert_eq!(g.d(2).army, Some(fifth));
-    // 상대의 군단과 자리는 그대로다.
+    // 상대의 군단과 자리는 그대로다. 남의 군단은 만든 틱이 맞든 틀리든 같은 답이라, 언제 만들었는지 떠볼 수 없다.
     assert_eq!(corps(&g.state, 1), []);
-    assert_eq!(g.try_step(1, &[dissolve(A)]), [RejectReason::NotYourArmy]);
+    for founded in [0, 7] {
+        let army = B.since(founded);
+        let theirs = g.try_step(1, &[Order::DissolveCorps { army }]);
+        assert_eq!(theirs, [RejectReason::NotYourArmy]);
+    }
 }
 
 /// 한 틱에 해체하고 새로 만들면 같은 번호의 다른 군단이다. 앞의 군단을 가리키고 온 명령은 새 군단에 닿지 않는다. 접수할 때와
@@ -479,13 +496,14 @@ fn an_order_for_the_old_corps_does_not_reach_the_new_one_of_its_number() {
     let raise = Order::Raise {
         at: ProvinceId(0),
         unit_type: sim::UnitTypeId(0),
-        army: Some(A),
+        army: Some(A.since(0)),
         count: 1,
+        by: None,
     };
     let orders = [
         dissolve(A),
         assign(&[1], Membership::New),
-        assign(&[2], Membership::Corps(A)),
+        assign(&[2], Membership::Corps(A.since(0))),
         seat(A, BOLD),
         raise,
         dissolve(A),
@@ -501,16 +519,27 @@ fn an_order_for_the_old_corps_does_not_reach_the_new_one_of_its_number() {
         let want = if i < 2 {
             Ok(())
         } else {
-            Err(RejectReason::NotYourArmy)
+            Err(RejectReason::Stale)
         };
         assert_eq!(told, want, "{order:?}");
         if told.is_ok() {
             accepted.push(command);
         }
     }
-    assert_eq!(g.try_step(0, &orders), [RejectReason::NotYourArmy; 4]);
+    assert_eq!(g.try_step(0, &orders), [RejectReason::Stale; 4]);
     assert_eq!((g.d(1).army, g.d(2).army), (Some(A), None));
-    // 다음 틱부터는 새 군단의 번호다.
-    g.step(&[assign(&[2], Membership::Corps(A))]);
+    // 만든 틱을 맞춰 적어도, 만든 그 틱에는 아직 알린 적이 없어 가리키지 못한다.
+    let now = g.state.tick + 1;
+    let army = A.since(now);
+    let guess = [
+        Order::DissolveCorps { army: g.named(A) },
+        assign(&[1], Membership::New),
+        Order::DissolveCorps { army },
+    ];
+    assert_eq!(g.try_step(0, &guess), [RejectReason::Stale]);
+    // 늦게 닿아도 마찬가지다. 새 군단은 만든 틱까지 적어야 가리킨다.
+    let made = g.state.tick;
+    assert_eq!(g.try_step(0, &orders[2..]), [RejectReason::Stale; 4]);
+    g.step(&[assign(&[2], Membership::Corps(A.since(made)))]);
     assert_eq!(g.d(2).army, Some(A));
 }

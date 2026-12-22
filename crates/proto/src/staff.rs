@@ -11,7 +11,7 @@ use staff::{
     ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
 };
 
-use crate::convert::{WireError, ids, order_message, provinces};
+use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
 use crate::pb;
 
 // ---- 지도 ----
@@ -254,13 +254,14 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
             division_ids,
             army_id,
             new_corps,
+            army_founded,
         }) => Order::Assign {
             divisions: division_ids.iter().copied().map(DivisionId).collect(),
             to: match (*new_corps, *army_id) {
                 (true, 0) => Membership::New,
                 (true, _) => return None,
                 (false, 0) => Membership::Independent,
-                (false, army) => Membership::Corps(ArmyId(army)),
+                (false, army) => Membership::Corps(ArmyId(army).since(*army_founded)),
             },
         },
         Wire::SetStance(pb::SetStance { army_id, stance }) => Order::SetStance {
@@ -282,8 +283,11 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
             province: ProvinceId(*province),
             on: *on,
         },
-        Wire::DissolveCorps(pb::DissolveCorps { army_id }) => Order::DissolveCorps {
-            army: ArmyId(*army_id),
+        Wire::DissolveCorps(pb::DissolveCorps {
+            army_id,
+            army_founded,
+        }) => Order::DissolveCorps {
+            army: ArmyId(*army_id).since(*army_founded),
         },
         Wire::ReceiveDivisions(pb::ReceiveDivisions { army_id, on }) => Order::Receive {
             army: ArmyId(*army_id),
@@ -454,14 +458,9 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 province: province.0,
                 corps: number(corps),
             }),
-            Order::Assign { divisions, to } => Wire::AssignDivisions(pb::AssignDivisions {
-                division_ids: divisions.iter().map(|d| d.0).collect(),
-                army_id: match to {
-                    Membership::Corps(army) => army.0,
-                    Membership::Independent | Membership::New => 0,
-                },
-                new_corps: *to == Membership::New,
-            }),
+            Order::Assign { divisions, to } => {
+                Wire::AssignDivisions(assign_message(divisions, *to))
+            }
             Order::SetStance { army, stance } => Wire::SetStance(pb::SetStance {
                 army_id: army.0,
                 stance: i32::from(stance_message(*stance)),
@@ -476,9 +475,7 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 province: province.0,
                 on: *on,
             }),
-            Order::DissolveCorps { army } => {
-                Wire::DissolveCorps(pb::DissolveCorps { army_id: army.0 })
-            }
+            Order::DissolveCorps { army } => Wire::DissolveCorps(dissolve_message(*army)),
             Order::Receive { army, on } => Wire::ReceiveDivisions(pb::ReceiveDivisions {
                 army_id: army.0,
                 on: *on,
@@ -554,6 +551,7 @@ pub fn refusal_message(refusal: Refusal) -> pb::RejectReason {
         Refusal::UnknownProvince => Wire::UnknownProvince,
         Refusal::NoPath => Wire::NoPath,
         Refusal::NotYourArmy => Wire::NotYourArmy,
+        Refusal::Stale => Wire::Stale,
         Refusal::InvalidLine => Wire::InvalidLine,
         Refusal::InvalidTarget => Wire::InvalidTarget,
         Refusal::PlanFull => Wire::PlanFull,

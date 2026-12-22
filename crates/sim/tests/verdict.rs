@@ -276,6 +276,7 @@ fn the_last_tick_counts_what_was_finished() {
         facility: Build::Factory,
         provinces: vec![p(0)],
         level: 2,
+        by: None,
     };
     game.give(&[Command {
         faction: side(0),
@@ -391,6 +392,7 @@ fn unfinished_works_do_not_hold_off_defeat() {
             facility: Build::Factory,
             provinces: vec![p(0)],
             level: 1,
+            by: None,
         },
     };
     assert_eq!(game.give(&[build, raise(0, 0)]).rejections, []);
@@ -657,7 +659,7 @@ fn surrender_ends_the_match_at_once() {
             faction: side(0),
             order: Order::Assign {
                 divisions: vec![DivisionId(1)],
-                to: Membership::Corps(army),
+                to: Membership::Corps(army.since(0)),
             },
         },
         raise(0, 0),
@@ -713,6 +715,7 @@ fn raise(faction: usize, at: usize) -> Command {
             unit_type: UnitTypeId(0),
             army: None,
             count: 1,
+            by: None,
         },
     }
 }
@@ -836,6 +839,7 @@ fn a_hub_taken_with_another_enemy_inside_stands_still() {
             unit_type: UnitTypeId(0),
             army: None,
             count: 1,
+            by: None,
         },
     };
     let accept = |game: &Game| {

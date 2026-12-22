@@ -154,6 +154,7 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::MatchOver => pb::RejectReason::MatchOver,
         RejectReason::SendsFull => pb::RejectReason::SendsFull,
         RejectReason::UnknownSend => pb::RejectReason::UnknownSend,
+        RejectReason::Stale => pb::RejectReason::Stale,
     }
 }
 

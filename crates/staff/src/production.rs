@@ -16,7 +16,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{ArmyId, Job, ProvinceId, UnitTypeId, WorkId};
+use sim::{ArmyId, ByList, Job, ProvinceId, UnitTypeId, WorkId};
 use view::View;
 
 use crate::desk::Desk;
@@ -105,6 +105,11 @@ impl Line {
             Self::Factories => 7,
             Self::Raise => 8,
         }
+    }
+
+    /// 이 줄이 낸 명령에 붙는 표지([`ByList::mark`]). 0은 어느 줄의 것도 아니다.
+    pub(crate) fn mark(self) -> u32 {
+        u32::try_from(self.index() + 1).expect("줄은 아홉이다")
     }
 
     /// 켜고 끌 수 있는가. 사단의 회복에는 늘 보내고, 직접 시킨 일은 하나씩 거둔다: 셋은 차례만 정한다.
@@ -367,6 +372,20 @@ pub(crate) enum Cause {
     Stock,
     /// 그 칸의 재고가 위의 줄의 몫이라, 차례가 올 때까지.
     Turn,
+}
+
+impl Cause {
+    /// 멈추고 잇는 명령에 붙는 표지. 일에 남아([`sim::Hold::ByList`]), 왜 멈췄는지를 뷰에서 다시 안다.
+    pub(crate) fn mark(self) -> ByList {
+        let mark = match self {
+            Self::Stock => 1,
+            Self::Turn => 2,
+        };
+        ByList {
+            mark,
+            aim: [None; 2],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

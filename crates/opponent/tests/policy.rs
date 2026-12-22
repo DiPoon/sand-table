@@ -315,7 +315,7 @@ fn a_new_seat_resumes_what_the_last_one_had_paused() {
     let mut game = Match::new(world, &[DEFEND, DEFEND, DEFEND]);
     let paused = |game: &Match| -> Vec<_> {
         let works = game.state.factions[1].works.iter();
-        works.filter(|w| w.paused).map(|w| w.id).collect()
+        works.filter(|w| w.paused()).map(|w| w.id).collect()
     };
     let mut ticks = 0;
     while paused(&game).is_empty() {
@@ -1242,7 +1242,7 @@ fn works_paused_before_a_restart_go_on_after_it() {
     let mut game = Match::new(world, &[None, DEFEND, None]);
     let paused = |game: &Match| -> Vec<_> {
         let works = game.state.factions[1].works.iter();
-        works.filter(|w| w.paused).map(|w| w.id).collect()
+        works.filter(|w| w.paused()).map(|w| w.id).collect()
     };
     game.run(12);
     assert!(!game.state.factions[1].works.is_empty(), "짓고 있다");
@@ -1368,6 +1368,7 @@ fn a_first_division_that_stands_still_is_raised_elsewhere() {
             unit_type: sim::UnitTypeId(0),
             army: None,
             count: 1,
+            by: None,
         },
     };
     let begun = game.engine.step(&mut game.state, &[raise]);
@@ -1406,17 +1407,23 @@ fn a_first_division_is_cancelled_only_when_it_stands_still_for_want_of_a_factory
                 unit_type: sim::UnitTypeId(0),
                 army: None,
                 count: 1,
+                by: None,
             },
         };
         game.engine.step(&mut game.state, &[raise]);
         game.state.provinces[0].hub = home_hub;
         game.state.provinces[6].factory = island_factory;
         let work = &mut game.state.factions[0].works[0];
-        (work.received, work.paused) = (received, paused);
+        work.received = received;
+        work.hold = if paused {
+            sim::Hold::ByHand
+        } else {
+            sim::Hold::None
+        };
         let (id, view) = (work.id, game.view(0));
         let orders = game.opponents[0].as_mut().unwrap().turn(&view);
         let cancels =
-            |o: &sim::Order| matches!(o, sim::Order::CancelWorks { works } if *works == [id]);
+            |o: &sim::Order| matches!(o, sim::Order::CancelWorks { works, .. } if *works == [id]);
         let case = (received, paused, island_factory, home_hub);
         assert_eq!(orders.iter().any(cancels), cancelled, "{case:?}");
         let again = |o: &sim::Order| matches!(o, sim::Order::Raise { .. });

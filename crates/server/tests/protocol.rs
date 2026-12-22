@@ -559,7 +559,7 @@ async fn corps_over_the_wire() {
     assert_eq!(data.operations.as_ref().unwrap().thresholds[0].min_org, 900);
 
     let seat = |army| Order::SetCommander {
-        army: ArmyId(army),
+        army: ArmyId(army).since(0),
         commander: CommanderId::new(2),
     };
     a.send(order(1, &seat(1))).await;

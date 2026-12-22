@@ -115,7 +115,7 @@ fn work(world: &World, state: &mut State, embattled: &[bool]) -> bool {
                     continue;
                 }
                 work.received = 0;
-                if work.paused || !work.job.all_sites(open) {
+                if work.paused() || !work.job.all_sites(open) {
                     continue;
                 }
                 let need = works::need(world, &state.provinces, &state.rails, &work.job);

@@ -1,6 +1,6 @@
 //! 사람 대신 계획을 세우는 각본. 자기 뷰와 참모의 계획만 보고, 시드가 같으면 같은 명령을 낸다.
 
-use sim::{ArmyId, Build, Command, FactionId, Membership, ProvinceId, UnitTypeId, World};
+use sim::{Build, Command, FactionId, Membership, ProvinceId, UnitTypeId, World};
 use staff::{Army, Order, Staff, Stance, Task, Wait};
 use view::View;
 
@@ -224,7 +224,7 @@ impl Script {
                 let to = match self.dice.roll(5) {
                     0 => Membership::Independent,
                     1 => Membership::New,
-                    _ => Membership::Corps(id),
+                    _ => Membership::Corps(army.named()),
                 };
                 out.push(Order::Assign { divisions, to });
             }
@@ -256,7 +256,7 @@ impl Script {
             .filter(|&p| view.provinces[p].own.is_some() && view.provinces[p].hub > 0)
             .map(ProvinceId::from_index)
             .collect();
-        let corps: Vec<ArmyId> = view.armies.iter().map(|a| a.id).collect();
+        let corps: Vec<_> = view.armies.iter().map(|a| a.id.since(a.founded)).collect();
         let Some(&at) = self.dice.pick(&hubs) else {
             return Vec::new();
         };
@@ -265,6 +265,7 @@ impl Script {
                 facility: Build::Factory,
                 provinces: vec![at],
                 level: view.provinces[at.index()].factory + 1,
+                by: None,
             }
         } else {
             let unit = self.dice.roll(world.unit_types.len());
@@ -273,6 +274,7 @@ impl Script {
                 unit_type: UnitTypeId(u16::try_from(unit).unwrap()),
                 army: self.dice.pick(&corps).copied(),
                 count: 1,
+                by: None,
             }
         };
         vec![Command {

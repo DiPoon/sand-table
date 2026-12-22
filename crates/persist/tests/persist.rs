@@ -15,7 +15,7 @@ use persist::{
     Snapshot, load_latest_snapshot, new_log, read_header, read_log, read_snapshot, replay,
     set_aside_snapshots_after, snapshot_files, verify_dir, write_snapshot,
 };
-use sim::{Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
+use sim::{ByList, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
 
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
@@ -487,7 +487,10 @@ fn the_shortest_commands_read_back_alone() {
     let path = dir.path().join(LOG_FILE);
     let orders = [
         Order::CancelSends { sends: vec![] },
-        Order::CancelWorks { works: vec![] },
+        Order::CancelWorks {
+            works: vec![],
+            by: None,
+        },
         Order::Surrender,
     ];
     let written: Vec<_> = (1..)
@@ -517,6 +520,7 @@ fn a_record_too_large_to_read_is_not_written() {
     let before = fs::read(&path).unwrap();
     let order = Order::CancelWorks {
         works: vec![WorkId(1); (64 << 20) / 4],
+        by: None,
     };
     let command = Command {
         faction: FactionId::new(1).unwrap(),
@@ -553,6 +557,11 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
     let mut live = engine.initial_state(header.seed);
     let p = ProvinceId::from_index;
     let mut checkpoints = Vec::new();
+    // 자동 생산 목록이 낸 것이라는 표지도 로그와 스냅샷에 남는다.
+    let list = Some(ByList {
+        mark: 9,
+        aim: [Some(p(4)), None],
+    });
     for tick in 1..=180 {
         let go = |id, to| order_to(&map, &live, DivisionId(id), p(to)).unwrap();
         let assign = |id, to| Order::Assign {
@@ -562,15 +571,16 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
         let orders = match tick {
             1 => vec![
                 Order::SetCommander {
-                    army,
+                    army: army.since(0),
                     commander: CommanderId::new(1),
                 },
                 assign(1, Membership::New),
                 Order::Raise {
                     at: p(0),
                     unit_type: UnitTypeId(0),
-                    army: Some(army),
+                    army: Some(army.since(0)),
                     count: 1,
+                    by: list,
                 },
                 go(2, 15),
                 go(3, 25),
@@ -583,11 +593,17 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
                 facility: Build::Factory,
                 provinces: vec![p(1), p(2)],
                 level: 3,
+                by: list,
             }],
             // 해체한 자리에 같은 틱에 새 군단이 선다.
-            40 => vec![Order::DissolveCorps { army }, assign(2, Membership::New)],
+            40 => vec![
+                Order::DissolveCorps {
+                    army: army.since(0),
+                },
+                assign(2, Membership::New),
+            ],
             170 => vec![Order::SetCommander {
-                army,
+                army: army.since(40),
                 commander: None,
             }],
             _ => Vec::new(),
@@ -641,9 +657,9 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "5f7712edac484ec62cfcc504f2fc5813ed627cd15d7f639ad69a848c0d5a83f3",
-            "9250645845b4c14d051af63ee3e8724a672e1f4ab3e35bf736c0b74ff143983b",
-            "a6825d9984f480a4fd712528661436835f5b789bfcf04d0c42ff21f4e0560031",
+            "c5314bcf50d85b64221f54701b222861f42b7ebff5aaf53bd0ce36e51ae027dc",
+            "cd889c3e60d1a31a6dfc8d8a5ec036d803cf33fd38f133daccd3aace0bdd3fc7",
+            "d2b8ef76f6b681db90d48f31663beab72604232ea961efc44e3e0b00b32dd511",
         ]
     );
 }
