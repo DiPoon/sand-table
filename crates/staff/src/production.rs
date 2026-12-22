@@ -562,8 +562,9 @@ impl Production {
     /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따져 보낼 것을 정한다. 서버에 시킬 것은 `out`에
     /// 더한다. `desk`는 이 뷰까지 따라간 계획이다: 군단의 전선을 본다.
     ///
-    /// 다시 접속한 뒤의 첫 뷰면 `accepted`가 있다. 서버가 접수했고 아직 적용하지 않은 명령이다. 시킨 것 가운데 거기에도
-    /// 뷰에도 없는 것은 닿지 않은 것이므로, 따지기 전에 잊는다. 이 뷰에 아직 보이지 않는 것이 있으면 다음 뷰에서 따진다
+    /// 다시 접속한 뒤의 첫 뷰면 `accepted`가 있다. 서버가 접수했고 아직 적용하지 않은 명령이다. 시킨 것 가운데 거기에
+    /// 없는 것은 닿지 않았거나, 보지 못한 사이에 적용됐다. 어느 쪽인지 알 수 없으므로 따지기 전에 잊고, 뷰에 새로 보이는 일은
+    /// 플레이어의 것으로 둔다. 이 뷰에 아직 보이지 않는 것이 있으면 다음 뷰에서 따진다
     /// ([`Production::keep_accepted`]).
     pub(crate) fn observe(
         &mut self,
@@ -577,7 +578,10 @@ impl Production {
         let again = self.seen == Some(view.tick);
         if !again {
             let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
+            // 돌아온 뷰에 새로 보이는 일은 누가 시켰는지 모른다. 시킨 것과 잇지 않는다.
+            let asked = accepted.map(|_| core::mem::take(&mut self.asked));
             self.follow(map, desk.faction, view, elapsed);
+            self.asked.extend(asked.into_iter().flatten());
             self.supply.follow(view);
             self.seen = Some(view.tick);
         }

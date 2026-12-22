@@ -272,8 +272,11 @@ impl Production {
         }
     }
 
-    /// 다시 접속했다. 시켰고 아직 뷰에서 보지 못한 것 가운데 `accepted`에 있는 것만 남긴다. 나머지는 서버에 닿지 않았다. 남겨
-    /// 두면 플레이어가 똑같이 시킨 것을 목록의 것으로 알아보고, 그 뒤로 멈추거나 거둔다.
+    /// 다시 접속했다. 시켰고 아직 뷰에서 보지 못한 것 가운데 `accepted`에 똑같은 명령이 있는 것만 남긴다. 나머지는 접수됐다는
+    /// 근거가 없다. 남겨 두면 플레이어가 똑같이 시킨 것을 목록의 것으로 알아보고, 그 뒤로 멈추거나 거둔다.
+    ///
+    /// 명령은 통째로 견준다. 목록은 명령 하나에 일을 하나만 적으므로([`super::choose`]), 여럿을 한꺼번에 시킨 명령은 다른 브라우저의
+    /// 것이다.
     ///
     /// 보내기는 접수됐어도 `Welcome`에 오지 않으므로(protocol.md) 모두 잊는다.
     ///
@@ -281,17 +284,23 @@ impl Production {
     /// 창설과 짓기, 멈춤과 취소까지 모두 다음 뷰에 적용되어 보인다. 이 뷰로 따지면 그것이 없는 줄 알고 군단마다의 수를 넘겨
     /// 만들거나, 같은 자리에 낮은 레벨을 또 시킨다.
     pub(super) fn keep_accepted(&mut self, view: &View, accepted: &[Order]) -> bool {
-        let mut tasks: Vec<Task> = accepted.iter().flat_map(tasks).collect();
-        let before = self.asked.len();
+        let single = |order: &Order| <[Task; 1]>::try_from(tasks(order)).ok();
+        let mut alike: Vec<[Task; 1]> = accepted.iter().filter_map(single).collect();
+        let mut lost = Vec::new();
         self.asked.retain(|a| {
-            let at = tasks.iter().position(|task| *task == a.task);
-            at.map(|at| tasks.swap_remove(at)).is_some()
+            let at = alike.iter().position(|task| *task == [a.task]);
+            if at.map(|at| alike.swap_remove(at)).is_none() {
+                lost.push(a.task);
+            }
+            at.is_some()
         });
-        if self.asked.len() < before {
-            // 시킨 변마다 무엇을 이으려던 것인지 적어 둔 것도.
-            self.forget_links(view);
-            self.forget_reliefs(view);
-        }
+        // 시킨 변마다 무엇을 이으려던 것인지 적어 둔 것도.
+        let lost = |edge| {
+            let same = |task: &Task| matches!(*task, Task::Rail { a, b, .. } if (a, b) == edge);
+            lost.iter().any(same)
+        };
+        self.joining.retain(|&(edge, _)| !lost(edge));
+        self.relieving.retain(|&(edge, _)| !lost(edge));
         let sends = self.supply.asked.len();
         self.supply.asked.retain(|a| {
             let same = |o: &Order| matches!(o, Order::Send { path, amount } if (path, *amount) == (&a.path, a.amount));

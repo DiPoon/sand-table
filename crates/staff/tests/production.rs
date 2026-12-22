@@ -4359,30 +4359,138 @@ fn joining_again_every_tick_changes_nothing() {
     assert_eq!(kinds.len(), 8, "{kinds:?}");
 }
 
-/// 접수된 일을 보지 못한 채 돌아오면 23틱까지는 목록의 일로 알아보고, 24틱부터는 직접 시킨 일이다.
+/// 접수된 것을 `Welcome`에서 보면 목록의 일이다. 적용되는 것을 보지 못한 채 돌아왔으면, 얼마나 지났든 직접 시킨 일이다: 똑같은
+/// 것을 다른 브라우저에서 시켰을 수도 있는데 가릴 근거가 없다.
 #[test]
-fn what_was_ordered_is_known_again_for_less_than_a_day() {
-    for (away, known) in [(1, true), (23, true), (24, false), (25, false)] {
+fn what_was_applied_unseen_is_not_taken_for_the_lists() {
+    for (away, known) in [(0, true), (1, false), (23, false), (24, false)] {
         let mut game = Match::new(rich(1).0);
         game.turn_on(&[Line::Factories]);
         game.until("it is about to build", 10, |g| {
             let mut given = g.staff.clone().commands().into_iter();
             given.any(|o| o.plans_works())
         });
-        let given = game.lose().into_iter().map(|order| Command {
-            faction: us(),
-            order,
-        });
-        let given: Vec<_> = given.collect();
-        game.engine.step(&mut game.state, &given);
-        for _ in 1..away {
-            game.engine.step(&mut game.state, &[]);
+        let given = game.lose();
+        if known {
+            game.rejoin(&given);
+            game.step(given);
+        } else {
+            let commands = given.into_iter().map(|order| Command {
+                faction: us(),
+                order,
+            });
+            let commands: Vec<_> = commands.collect();
+            game.engine.step(&mut game.state, &commands);
+            for _ in 1..away {
+                game.engine.step(&mut game.state, &[]);
+            }
+            game.rejoin(&[]);
         }
-        game.rejoin(&[]);
         assert!(!game.works().is_empty(), "{away}");
         let ours = game.staff.auto_works().len();
         let expected = if known { game.works().len() } else { 0 };
         assert_eq!(ours, expected, "{away}");
+    }
+}
+
+/// 한 틱 늦게 닿아 서버에서 기다리는 동안 돌아오면, 틱이 흘렀어도 `Welcome`에 있으므로 목록의 일로 이어진다.
+#[test]
+fn what_arrived_late_and_waits_is_still_the_lists() {
+    let mut game = Match::new(rich(1).0);
+    game.turn_on(&[Line::Factories]);
+    game.until("it is about to build", 10, |g| {
+        let mut given = g.staff.clone().commands().into_iter();
+        given.any(|o| o.plans_works())
+    });
+    let given = game.lose();
+    game.engine.step(&mut game.state, &[]);
+    game.rejoin(&given);
+    game.step(given);
+    assert!(!game.works().is_empty());
+    assert_eq!(game.staff.auto_works().len(), game.works().len());
+}
+
+/// 다른 브라우저가 한 번에 시킨 둘 가운데 하나를, 닿지 않은 제 것으로 알지 않는다. 적용되기 전에 돌아와도, 적용된 뒤에 돌아와도,
+/// 먼저 돌아온 뒤에 시켜도 같다. 생산품이 막혀도 멈추거나 거두지 않는다. 제 것도 함께 접수됐으면 하나만 제 것이다.
+#[test]
+fn one_of_two_ordered_at_once_elsewhere_is_not_the_one_that_was_lost() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Back {
+        Before,
+        After,
+        First,
+        BothTaken,
+    }
+    for swapped in [false, true] {
+        for back in [Back::Before, Back::After, Back::First, Back::BothTaken] {
+            let what = format!("{back:?}, swapped {swapped}");
+            let (mut game, _) = far_corps(&[]);
+            crowd(&mut game);
+            let mut list = game.list(&[Line::Raise]);
+            list.per_corps = Some(4);
+            list.works = 1;
+            if swapped {
+                let raise = list.lines.iter().position(|l| l.0 == Line::Raise).unwrap();
+                let manual = list.lines.iter().position(|l| l.0 == Line::Manual).unwrap();
+                list.lines.swap(raise, manual);
+            }
+            game.give(&list);
+            game.state.provinces[8].stock = 9000 * PRODUCT;
+            game.look();
+            game.until("it is about to raise", 10, |g| {
+                let mut given = g.staff.clone().commands().into_iter();
+                given.any(|o| matches!(o, Basic::Raise { .. }))
+            });
+            let lost = game.lose();
+            let own = lost.iter().filter(|o| matches!(o, Basic::Raise { .. }));
+            let own: Vec<_> = own.cloned().collect();
+            let mut two = own[0].clone();
+            if let Basic::Raise { count, .. } = &mut two {
+                *count = 2;
+            }
+            let mut orders = vec![two];
+            if back == Back::BothTaken {
+                orders.insert(0, own[0].clone());
+            }
+            wound(&mut game);
+            match back {
+                Back::Before | Back::BothTaken => {
+                    game.rejoin(&orders);
+                    game.step(orders);
+                }
+                Back::After => {
+                    let commands = orders.into_iter().map(|order| Command {
+                        faction: us(),
+                        order,
+                    });
+                    let commands: Vec<_> = commands.collect();
+                    game.engine.step(&mut game.state, &commands);
+                    game.rejoin(&[]);
+                }
+                Back::First => {
+                    game.rejoin(&[]);
+                    game.step(orders);
+                }
+            }
+            let ours = |g: &Match| g.auto(Line::Raise).len();
+            assert_eq!(ours(&game), usize::from(back == Back::BothTaken), "{what}");
+            if back == Back::BothTaken {
+                assert_eq!(game.works().len(), 3, "{what}");
+                continue;
+            }
+            let by_hand: Vec<_> = game.works().iter().map(|w| w.id).collect();
+            assert_eq!(by_hand.len(), 2, "{what}");
+            for _ in 0..60 {
+                wound(&mut game);
+                game.run(1);
+                for id in &by_hand {
+                    let work = game.works().iter().find(|w| w.id == *id);
+                    let work =
+                        work.unwrap_or_else(|| panic!("{what}: gone at {}", game.state.tick));
+                    assert!(!work.paused, "{what}: paused at {}", game.state.tick);
+                }
+            }
+        }
     }
 }
 
