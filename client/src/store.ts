@@ -550,6 +550,8 @@ export interface Defeat {
 export interface Status {
   phase: MatchPhase;
   paused: boolean;
+  /** Paused by the server: every player had left, or was not heard from. */
+  unattended: boolean;
   speed: number;
   tick: number;
   hostFaction: number; // 0 = nobody connected
@@ -734,6 +736,7 @@ export function statusFrom(s: MatchStatus): Status {
   return {
     phase: s.phase,
     paused: s.paused,
+    unattended: s.unattended,
     speed: s.speed,
     tick: Number(s.tick),
     hostFaction: s.hostFaction,

@@ -222,8 +222,12 @@ message ServerMessage {
     CommandResult command_result = 4;
     MatchStatus match_status = 5;
     Error error = 6;
+    Alive alive = 7;
   }
 }
+
+// Still here: once a second. A client that hears nothing for longer has lost the server, though nobody closed the connection
+message Alive {}
 
 message Welcome {
   uint32 faction_id = 1;
@@ -605,6 +609,7 @@ message MatchStatus {
   bool fill_with_opponents = 9; // in the lobby: the start gives the factions nobody holds to opponents
   repeated uint32 opponents = 10; // factions led by an opponent, in order; never in players
   uint64 time_limit = 11; // the match ends with this tick, 0 = no limit
+  bool unattended = 12; // paused by the server: every player had left, or was not heard from
 }
 
 enum DefeatCause {

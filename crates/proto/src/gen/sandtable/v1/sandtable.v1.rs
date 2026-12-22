@@ -309,7 +309,7 @@ pub struct SetTimeLimit {
 
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ServerMessage {
-    #[prost(oneof="server_message::Msg", tags="1, 2, 3, 4, 5, 6")]
+    #[prost(oneof="server_message::Msg", tags="1, 2, 3, 4, 5, 6, 7")]
     pub msg: ::core::option::Option<server_message::Msg>,
 }
 /// Nested message and enum types in `ServerMessage`.
@@ -328,7 +328,13 @@ pub mod server_message {
         MatchStatus(super::MatchStatus),
         #[prost(message, tag="6")]
         Error(super::Error),
+        #[prost(message, tag="7")]
+        Alive(super::Alive),
     }
+}
+/// Still here: once a second. A client that hears nothing for longer has lost the server, though nobody closed the connection
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Alive {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Welcome {
@@ -880,6 +886,9 @@ pub struct MatchStatus {
     /// the match ends with this tick, 0 = no limit
     #[prost(uint64, tag="11")]
     pub time_limit: u64,
+    /// paused by the server: every player had left, or was not heard from
+    #[prost(bool, tag="12")]
+    pub unattended: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Defeat {

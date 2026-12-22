@@ -930,6 +930,10 @@ input {
 /* Under the one about the connection, which may come up as well. */
 .banner.staffless {
   top: 56px;
+}
+
+.banner.staffless,
+.banner.unattended {
   display: flex;
   align-items: center;
   gap: 12px;

@@ -106,6 +106,8 @@ export class Game {
   /** What is in hand, beside the pointer, while an occupation is painted. */
   private readonly held: HTMLElement;
   private readonly banner: HTMLElement;
+  /** That the server paused the match, as nobody was heard from. */
+  private readonly unattended: HTMLElement;
   /** Stays up while the match goes on without a staff. */
   private readonly staffless: HTMLElement;
   private conn: ConnState = "connecting";
@@ -289,6 +291,11 @@ export class Game {
     this.banner = el("div", "banner", wrap, S.reconnecting);
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
+    this.unattended = el("div", "banner unattended", wrap);
+    this.unattended.setAttribute("role", "status");
+    el("span", undefined, this.unattended, S.unattended);
+    el("button", "primary", this.unattended, S.resume).addEventListener("click", () => this.control({ case: "setPause", value: { paused: false } }));
+    this.unattended.hidden = true;
     this.staffless = el("div", "banner staffless", wrap);
     this.staffless.setAttribute("role", "status");
     el("span", undefined, this.staffless, S.staffDown);
@@ -1365,6 +1372,7 @@ export class Game {
     this.lobby.update(this.store, mine, this.result.behind);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
+    this.unattended.hidden = this.lost || !this.store.status?.unattended;
   }
 
   setMode(mode: MapMode) {

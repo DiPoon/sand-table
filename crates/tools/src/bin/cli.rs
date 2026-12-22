@@ -214,8 +214,9 @@ impl Client {
                     .ok()
                     .and_then(FactionId::new);
                 println!(
-                    "status: {phase} paused={} speed={} tick={} host={} players={}",
+                    "status: {phase} paused={} unattended={} speed={} tick={} host={} players={}",
                     status.paused,
+                    status.unattended,
                     status.speed,
                     status.tick,
                     self.faction(host),
@@ -227,7 +228,7 @@ impl Client {
                     pb::ErrorCode::try_from(error.code).map_or("UNKNOWN", |c| c.as_str_name());
                 println!("error: {code} {}", error.message);
             }
-            None => {}
+            Some(Msg::Alive(_)) | None => {}
         }
         Ok(())
     }

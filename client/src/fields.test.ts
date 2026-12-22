@@ -228,6 +228,7 @@ describe("the check of the fields", () => {
       "Welcome.status.opponents[0]",
       "Welcome.status.opponents[1]",
       "Welcome.status.timeLimit",
+      "Welcome.status.unattended",
       "Welcome.matchKey",
       "Welcome.keptPlans.serial",
       "Welcome.keptPlans.plans",

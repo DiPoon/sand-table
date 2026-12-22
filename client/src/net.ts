@@ -128,7 +128,7 @@ function loadDecided(storage: SessionStorageLike): Decided | null {
 export type ConnState = "connecting" | "open" | "closed";
 
 export interface SessionEvents {
-  /** Connection state changed. Only WebSocket events decide this: no deltas arrive while paused. */
+  /** Connection state changed. "closed" also when the server was silent for too long. */
   state?(s: ConnState): void;
   commandResult?(r: CommandResult): void;
   /** A non-fatal error; the connection stays open. */

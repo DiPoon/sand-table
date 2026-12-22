@@ -160,6 +160,8 @@ struct Player {
     /// 받은 오류: (코드, `fatal`). `fatal`이면 서버가 연결을 닫는다(protocol.md §3).
     errors: Vec<(pb::ErrorCode, bool)>,
     battles: BTreeSet<usize>,
+    /// 받은 `Alive`의 수.
+    alive: u32,
     closed: bool,
 }
 
@@ -221,6 +223,7 @@ impl Player {
             results: BTreeMap::new(),
             errors: Vec::new(),
             battles: BTreeSet::new(),
+            alive: 0,
             closed: false,
         }
     }
@@ -291,6 +294,7 @@ impl Player {
                 self.results.insert(result.client_seq, result);
             }
             Msg::MatchStatus(status) => self.status = Some(status),
+            Msg::Alive(_) => self.alive += 1,
             Msg::Error(error) => self
                 .errors
                 .push((pb::ErrorCode::try_from(error.code).unwrap(), error.fatal)),
@@ -758,6 +762,33 @@ async fn plans_are_kept_over_the_wire() {
     assert_eq!(b.errors, [(pb::ErrorCode::BadMessage, true)]);
 }
 
+/// 읽지 않는 접속은 ping에 답하지 않는다. 모두 그러면 판이 멈추고, 연결은 그대로다. 할 말이 없는 서버는 1초마다 살아 있다고 알린다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_match_pauses_when_no_answer_comes_and_the_server_says_it_is_alive() {
+    use pb::client_message::Msg;
+    let server = TestServer::start(config(None, vec![Duration::from_millis(50)]), None).await;
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    let mut b = Player::dial(&server.url(), "crimson", "").await;
+    a.pump("a joined", |p| p.view.is_some()).await;
+    b.pump("b joined", |p| p.view.is_some()).await;
+    a.pump("alive in the lobby", |p| p.alive >= 2).await;
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    b.pump("120 ticks", |p| p.tick() >= 120).await; // 6초쯤이다. 그동안 a는 읽지 않는다
+    let tick = async || server.match_info("m").await.1.unwrap().tick;
+    tokio::time::sleep(Duration::from_millis(6500)).await;
+    let stopped = tick().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(tick().await, stopped, "모두 조용하면 멈춘다");
+    let unattended = |p: &Player| p.status.as_ref().is_some_and(|s| s.paused && s.unattended);
+    a.pump("the cause", unattended).await;
+    a.send(client_message(Msg::SetPause(pb::SetPause {
+        paused: false,
+    })))
+    .await;
+    a.pump("on again", |p| p.tick() > stopped).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals_before_joining() {
     let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
@@ -811,6 +842,7 @@ async fn refusals_before_joining() {
             results: BTreeMap::new(),
             errors: Vec::new(),
             battles: BTreeSet::new(),
+            alive: 0,
             closed: false,
         };
         player.socket.send(first).await.unwrap();

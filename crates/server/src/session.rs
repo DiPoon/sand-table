@@ -20,7 +20,7 @@ use prost::Message as _;
 use proto::convert::order_from_message;
 use proto::pb;
 use tokio::sync::{Semaphore, mpsc, oneshot};
-use tokio::time::timeout;
+use tokio::time::{MissedTickBehavior, timeout};
 
 use crate::http::{Hosted, Server, read_limit};
 use crate::message::{ErrorCode, ErrorMessage, Outgoing};
@@ -32,8 +32,11 @@ use crate::wire::{error_message, server_message};
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// 메시지 하나를 쓰는 데 기다리는 시간. 넘으면 연결이 죽은 것으로 본다.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-/// 서버가 ping을 보내는 간격.
-const PING_INTERVAL: Duration = Duration::from_secs(20);
+/// 서버가 ping을 보내는 간격. 그때마다 `Alive`도 보낸다: 브라우저의 코드는 ping을 보지 못한다.
+const PING_INTERVAL: Duration = Duration::from_secs(1);
+/// 클라이언트에게서 이만큼 아무것도(pong 포함) 오지 않으면 조용하다고 방에 알린다. 끊지는 않는다: 느린 망에서 큰 스냅샷에
+/// ping이 밀려도 이만큼은 조용할 수 있다.
+const QUIET_AFTER: Duration = Duration::from_secs(5);
 /// 클라이언트에게서 아무것도(pong 포함) 오지 않으면 연결이 죽은 것으로 보는 시간.
 /// 브라우저는 ping마다 pong을 보내므로, 살아 있는 연결은 이보다 자주 무언가를 보낸다.
 const READ_TIMEOUT: Duration = Duration::from_secs(50);
@@ -54,7 +57,7 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
     // 읽는 쪽과 쓰는 쪽을 나눠 따로 쥔다. 둘이 동시에 기다릴 수 있다.
     let (mut sender, mut receiver) = socket.split();
 
-    let first = match timeout(HELLO_TIMEOUT, read_message(&mut receiver)).await {
+    let first = match timeout(HELLO_TIMEOUT, read_message(&mut receiver, None)).await {
         Ok(Ok((message, _))) => message,
         Ok(Err(ReadError::Bad)) => {
             return refuse(&mut sender, ErrorCode::BadMessage, "malformed message").await;
@@ -133,14 +136,39 @@ async fn refuse(sender: &mut Sender, code: ErrorCode, message: &str) {
     let _ = timeout(WRITE_TIMEOUT, sender.send(Message::Close(Some(close)))).await;
 }
 
-/// 메시지 하나와 그 크기(바이트)를 읽는다. ping과 pong은 건너뛴다(pong은 라이브러리가 알아서 보낸다).
-async fn read_message(receiver: &mut Receiver) -> Result<(pb::ClientMessage, usize), ReadError> {
+/// 프레임 하나를 기다린다. 그동안 조용하면 `seat`의 방에 알리고, 다시 소식이 오면 그것도 알린다.
+async fn next_frame(
+    receiver: &mut Receiver,
+    seat: Option<(&Hosted, ClientId)>,
+) -> Result<Message, ReadError> {
+    let tell = async |quiet| {
+        if let Some((hosted, client)) = seat {
+            hosted.handle.send(Event::Quiet { client, quiet }).await;
+        }
+    };
+    let frame = match timeout(QUIET_AFTER, receiver.next()).await {
+        Ok(frame) => frame,
+        Err(_) => {
+            tell(true).await;
+            let frame = timeout(READ_TIMEOUT - QUIET_AFTER, receiver.next()).await;
+            // 너무 오래 조용했으면 끊는다.
+            let frame = frame.map_err(|_| ReadError::Closed)?;
+            tell(false).await;
+            frame
+        }
+    };
+    // 끝났거나 오류다.
+    frame.and_then(Result::ok).ok_or(ReadError::Closed)
+}
+
+/// 메시지 하나와 그 크기(바이트)를 읽는다. ping과 pong은 건너뛴다(pong은 라이브러리가 알아서 보낸다). `seat`는 앉은
+/// 방과 접속이다. 앉기 전이면 `None`이다.
+async fn read_message(
+    receiver: &mut Receiver,
+    seat: Option<(&Hosted, ClientId)>,
+) -> Result<(pb::ClientMessage, usize), ReadError> {
     loop {
-        let frame = match timeout(READ_TIMEOUT, receiver.next()).await {
-            Ok(Some(Ok(frame))) => frame,
-            // 끝났거나, 오류이거나, 너무 오래 조용했다.
-            Ok(None | Some(Err(_))) | Err(_) => return Err(ReadError::Closed),
-        };
+        let frame = next_frame(receiver, seat).await?;
         match frame {
             Message::Binary(bytes) => {
                 let size = bytes.len();
@@ -166,7 +194,7 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
     // 방이 앞의 계획을 맡을 때까지 다음 것을 보내지 않는다. 방에 쌓이는 것은 접속마다 하나까지다.
     let slots = Arc::new(Semaphore::new(1));
     loop {
-        let message = match read_message(&mut receiver).await {
+        let message = match read_message(&mut receiver, Some((hosted, client))).await {
             // 너무 큰 것은 읽을 수 없는 것과 같이 다룬다.
             Ok((message, size)) => match &message.msg {
                 Some(Msg::KeepPlans(keep)) if keep.plans.len() <= MOST_KEPT => Ok(message),
@@ -236,6 +264,7 @@ async fn write_loop(
     static_data: Arc<pb::StaticData>,
 ) {
     let mut ping = tokio::time::interval(PING_INTERVAL);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay); // 쓰기가 밀렸다고 ping을 몰아 보내지 않는다
     ping.tick().await; // 첫 tick은 바로 온다. 첫 ping은 한 간격 뒤에 보낸다.
     loop {
         tokio::select! {
@@ -248,6 +277,10 @@ async fn write_loop(
             _ = ping.tick() => {
                 let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(Bytes::new()))).await;
                 if !matches!(sent, Ok(Ok(()))) {
+                    return;
+                }
+                let alive = pb::server_message::Msg::Alive(pb::Alive {});
+                if !write(&mut sender, &pb::ServerMessage { msg: Some(alive) }).await {
                     return;
                 }
             }

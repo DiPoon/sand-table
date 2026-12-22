@@ -1863,3 +1863,68 @@ fn a_log_that_is_refused_is_not_written_to() {
         );
     }
 }
+
+/// 앉은 사람이 모두 조용하면 판만 멈추고 까닭을 알린다. 한 사람이라도 소식이 있으면 흐른다. 저절로 다시 흐르지는 않는다.
+#[test]
+fn a_match_pauses_when_nobody_is_heard_from() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    let b = join(&mut room, 2, "crimson", "", 4096);
+    let quiet = |room: &mut Room, player: &Client, quiet| {
+        let client = player.id;
+        room.handle(Event::Quiet { client, quiet });
+        room.settle();
+    };
+    quiet(&mut room, &a, true);
+    quiet(&mut room, &b, true);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert!(!room.is_running(), "조용한 채로 시작하지도 않는다");
+    quiet(&mut room, &a, false);
+    let resume = |room: &mut Room, player: &Client| {
+        let client = player.id;
+        room.handle(Event::SetPause {
+            client,
+            paused: false,
+        });
+        room.settle();
+    };
+    resume(&mut room, &a);
+    assert!(room.is_running());
+    a.drain();
+
+    quiet(&mut room, &a, true);
+    assert!(!room.is_running());
+    quiet(&mut room, &a, false);
+    let causes = |player: &mut Client| {
+        let (messages, _) = player.drain();
+        let status = messages.into_iter().filter_map(|m| match m {
+            Outgoing::Status(status) => Some((status.paused, status.unattended)),
+            _ => None,
+        });
+        status.collect::<Vec<_>>()
+    };
+    assert_eq!(causes(&mut a), [(true, true)]);
+    assert!(!room.is_running(), "소식이 다시 와도 누를 때까지 멈춰 있다");
+    resume(&mut room, &a);
+    assert_eq!(causes(&mut a), [(false, false)]);
+
+    // 남은 사람이 조용한데 다른 사람이 나가도 멈춘다. 다시 앉은 접속은 조용하지 않다.
+    room.handle(Event::Leave { client: a.id });
+    room.settle();
+    assert!(!room.is_running());
+    let mut a = join(&mut room, 3, "azure", "", 4096);
+    assert_eq!(causes(&mut a), [(true, true)]);
+    resume(&mut room, &a);
+    assert!(room.is_running());
+    room.handle(Event::SetPause {
+        client: a.id,
+        paused: true,
+    });
+    room.settle();
+    assert_eq!(
+        causes(&mut a),
+        [(false, false), (true, false)],
+        "사람이 멈췄다"
+    );
+}

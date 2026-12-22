@@ -39,6 +39,8 @@ class FakeSocket {
   binaryType = "blob";
   sent: ClientMessage[] = [];
   closedWith: number | undefined;
+  /** The server says once a second that it is there. */
+  silent = false;
   onopen: (() => void) | null = null;
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   onclose: (() => void) | null = null;
@@ -55,6 +57,7 @@ class FakeSocket {
   // Test side.
   open() {
     this.readyState = 1;
+    setInterval(() => { if (!this.silent && this.readyState === 1) this.deliver({ msg: { case: "alive", value: {} } }); }, 1000);
     this.onopen?.();
   }
   deliver(init: Parameters<typeof create<typeof ServerMessageSchema>>[1]) {
@@ -162,13 +165,39 @@ describe("Session", () => {
     expect(store.tick).toBe(8);
   });
 
-  it("does not treat a quiet connection as dead", () => {
+  it("joins again when the server falls silent, though the socket says nothing", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ws = FakeSocket.all[0];
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "tok1", static: staticData } } });
+    ws.silent = true;
+    vi.advanceTimersByTime(60_000); // the first snapshot may be long in coming
+    expect(FakeSocket.all).toHaveLength(1);
+    ws.silent = false;
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
+    vi.advanceTimersByTime(60_000); // paused: no deltas for a minute
+    expect([FakeSocket.all.length, session.state, store.tick]).toEqual([1, "open", 5]);
+    ws.silent = true;
+    vi.advanceTimersByTime(4000);
+    expect(FakeSocket.all).toHaveLength(1);
+    vi.advanceTimersByTime(1000);
+    expect([FakeSocket.all.length, ws.closedWith, session.state]).toEqual([2, 1000, "connecting"]);
+    const next = FakeSocket.all[1];
+    next.open();
+    expect(hello(next).sessionToken).toBe("tok1");
+  });
+
+  it("does not blame the server when the page itself was frozen", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     welcomeAndSnapshot(ws, "tok1", 5n);
-    vi.advanceTimersByTime(60_000); // paused: no deltas for a minute
+    ws.silent = true;
+    vi.setSystemTime(Date.now() + 60_000); // no timer ran meanwhile
+    vi.advanceTimersByTime(4000);
     expect(FakeSocket.all).toHaveLength(1);
-    expect(session.state).toBe("open");
+    ws.deliver({ msg: { case: "delta", value: { tick: 6n } } }); // what had come meanwhile
+    vi.advanceTimersByTime(4000);
+    expect([FakeSocket.all.length, store.tick]).toEqual([1, 6]);
   });
 
   it("stops and forgets the session on a fatal error", () => {

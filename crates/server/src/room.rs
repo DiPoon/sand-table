@@ -99,6 +99,13 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 연결은 닫히지 않았는데 한동안 소식이 없거나(`quiet`), 다시 소식이 왔다.
+    Quiet {
+        /// 접속.
+        client: ClientId,
+        /// 조용한가.
+        quiet: bool,
+    },
     /// 명령. 해석할 수 없는 명령이면 `order`가 `None`이다.
     Command {
         /// 접속.
@@ -108,7 +115,8 @@ pub enum Event {
         /// 명령의 내용.
         order: Option<Order>,
     },
-    /// 이름이 `match_key`인 판을 두고 한 말. 사람의 세션은 `Join`과 `Leave`와 `Kick` 말고는 모두 여기에 담아 보낸다.
+    /// 이름이 `match_key`인 판을 두고 한 말. 사람의 세션은 `Join`과 `Leave`와 `Kick` 말고는 모두 여기에 담아 보낸다(`Quiet`도 아니다: 판을 두고
+    /// 한 말이 아니다).
     ///
     /// 새 판은 같은 연결 위에서 열리므로, 앞 판을 보고 보낸 것이 새 판에 닿을 수 있다. 군단과 일의 번호는 판마다 처음부터
     /// 세므로 그대로 받으면 새 판의 다른 것에 적용된다.
@@ -211,6 +219,8 @@ struct Player {
     /// 들어온 순서. 가장 작은 참가자가 호스트다.
     order: u64,
     token: String,
+    /// 한동안 소식이 없는가([`Event::Quiet`]).
+    quiet: bool,
     /// 마지막으로 보낸 뷰. 다음 틱의 델타는 이것과의 차이다.
     last_view: View,
     outbox: mpsc::Sender<Outgoing>,
@@ -288,6 +298,8 @@ pub struct Room {
 
     phase: Phase,
     paused: bool,
+    /// 멈춘 까닭이 지휘하는 사람이 없어서인가([`Status::unattended`]).
+    unattended: bool,
     speed: u32,
     /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
     players: Vec<Option<Player>>,
@@ -416,6 +428,7 @@ impl Room {
                 (false, false) => Phase::Lobby,
             },
             paused: resumed && !over,
+            unattended: resumed && !over,
             speed: 0,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
@@ -724,6 +737,7 @@ impl Room {
         Status {
             phase: self.phase,
             paused: self.paused,
+            unattended: self.unattended,
             speed: self.speed,
             tick: self.state.tick,
             host: self.host().map(|p| p.faction),
@@ -756,7 +770,7 @@ impl Room {
         factions.filter_map(|(index, f)| Some((FactionId::from_index(index), f.defeat?)))
     }
 
-    /// 일(메시지 하나나 틱 하나)을 마친다. 아무도 없는 진행 중인 판은 일시정지하고, 바뀐
+    /// 일(메시지 하나나 틱 하나)을 마친다. 진행 중인 판에 아무도 없거나 모두 조용하면 일시정지하고, 바뀐
     /// 상태를 모두에게 한 번 보낸다.
     ///
     /// 일하는 도중에는 "바뀌었다"고 표시만 한다. 참가자를 차례로 도는 중에 누가 끊기면 그
@@ -765,8 +779,10 @@ impl Room {
     pub fn settle(&mut self) {
         while self.status_dirty {
             self.status_dirty = false;
-            if self.host().is_none() && self.phase == Phase::Running {
+            if self.is_running() && self.players.iter().flatten().all(|p| p.quiet) {
                 self.paused = true;
+                self.unattended = true;
+                tracing::info!(room = %self.id, tick = self.state.tick, "paused: nobody is heard from");
             }
             // 먼저 올린다. 시작을 전해 들은 사람이 곧바로 물어도 대기실이라고 답하지 않게.
             self.publish_info();
@@ -830,6 +846,14 @@ impl Room {
                 // 다른 판의 이야기다. 명령에는 까닭을 답하고, 나머지는 답이 없는 메시지라 버린다.
                 if let Event::Command { client, seq, .. } = *event {
                     self.answer(client, seq, Err(RejectReason::Stale), self.state.tick + 1);
+                }
+            }
+            Event::Quiet { client, quiet } => {
+                if let Some(index) = self.player_index(client)
+                    && let Some(player) = &mut self.players[index]
+                {
+                    player.quiet = quiet;
+                    self.status_dirty |= quiet;
                 }
             }
             Event::Command { client, seq, order } => self.command(client, seq, order),
@@ -930,6 +954,7 @@ impl Room {
             faction,
             order,
             token: token.clone(),
+            quiet: false,
             last_view: view.clone(),
             outbox,
             sent: 0,
@@ -1034,6 +1059,7 @@ impl Room {
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
         self.paused = false;
+        self.unattended = false;
         self.speed = self.first_speed();
         self.queue.clear();
         self.queued_per_faction.fill(0);
@@ -1104,6 +1130,7 @@ impl Room {
             return;
         }
         self.paused = paused;
+        self.unattended = false;
         self.status_dirty = true;
     }
 

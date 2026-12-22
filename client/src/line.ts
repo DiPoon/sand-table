@@ -75,8 +75,7 @@ export interface LinePort {
 /** What a line tells the page, in the order it happened. */
 export type Told =
   /**
-   * The state of the connection: "open" once the match is joined. Only the socket decides it, not
-   * how long the server is quiet. `wired`: the socket is open, and a command can go.
+   * The state of the connection: "open" once the match is joined. `wired`: the socket is open, and a command can go.
    */
   | { kind: "state"; state: ConnState; wired: boolean; generation: number }
   /**
@@ -130,6 +129,13 @@ export type StaffNews = "broken" | "unstarted" | "forgotten" | "undone" | "short
 export const MOST_KEPT = 256 << 10;
 /** Plans in which only the ground changed, and nothing the player or the staff decided, are kept this often. */
 const KEEP_MS = 1000;
+
+/**
+ * The server says that it is there once a second. After this long without a word it is gone, though the socket does not know:
+ * the network went, or it is asleep.
+ */
+const SILENT_MS = 5000;
+const LISTEN_MS = 1000;
 
 /** Why a march of the staff may be refused in the normal run of things: its division broke, died, walked on, or the match ended. */
 const EXPECTED = new Set([
@@ -202,6 +208,10 @@ export class Line implements LinePort {
   /** When plans last went to the server. */
   private keptAt = -Infinity;
   private oversized = false;
+  /** Looks whether the server still speaks, from the first snapshot of a connection on: that may take long to come. */
+  private listening: ReturnType<typeof setInterval> | null = null;
+  /** When the server last said something. */
+  private heardAt = 0;
   private marches = 0;
   private readonly refused: Record<string, number> = {};
   private state: ConnState = "closed";
@@ -227,6 +237,7 @@ export class Line implements LinePort {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.dropLater();
+    this.hush();
     const ws = this.ws;
     this.ws = null;
     ws?.close(1000);
@@ -447,12 +458,34 @@ export class Line implements LinePort {
     this.tell({ kind: "state", state: s, wired: this.ws?.readyState === WebSocket.OPEN, generation: this.generation });
   }
 
+  /** Joins again once the server has been silent for too long. */
+  private listen() {
+    this.hush();
+    let looked = Date.now();
+    this.heardAt = looked;
+    this.listening = setInterval(() => {
+      const now = Date.now();
+      // Late itself: this thread was frozen, or busy, and what the server said meanwhile is still to be read.
+      if (now - looked > 2 * LISTEN_MS) this.heardAt = now;
+      looked = now;
+      if (now - this.heardAt < SILENT_MS) return;
+      console.warn("nothing heard from the server: joining again");
+      this.reconnectNow();
+    }, LISTEN_MS);
+  }
+
+  private hush() {
+    if (this.listening) clearInterval(this.listening);
+    this.listening = null;
+  }
+
   private connect() {
     const begin = this.begin;
     if (this.stopped || !begin) return;
     // Joined again before the retry was due: one socket at a time.
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.hush();
     this.fatalError = null;
     this.generation++;
     this.setState("connecting");
@@ -471,6 +504,7 @@ export class Line implements LinePort {
     ws.onmessage = (ev) => {
       if (ws !== this.ws || !(ev.data instanceof ArrayBuffer)) return;
       const at = clock();
+      this.heardAt = Date.now();
       let m: ServerMessage;
       try {
         m = decodeServer(ev.data);
@@ -484,6 +518,7 @@ export class Line implements LinePort {
     ws.onclose = () => {
       if (ws !== this.ws) return;
       this.ws = null;
+      this.hush();
       this.closed();
     };
     // onerror is always followed by onclose.
@@ -493,6 +528,8 @@ export class Line implements LinePort {
   private receive(m: ServerMessage, bytes: Uint8Array, at: number) {
     const { ws } = this;
     const { msg } = m;
+    if (msg.case === "alive") return;
+    if (msg.case === "snapshot" && !this.listening) this.listen();
     // These two are no news to the staff. The last error must be known before the connection closes.
     if (msg.case === "error") {
       if (msg.value.fatal) this.fatalError = msg.value; // the server closes the connection next

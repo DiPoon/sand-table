@@ -55,6 +55,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
     let Status {
         phase,
         paused,
+        unattended,
         speed,
         tick,
         host,
@@ -72,6 +73,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
             Phase::Ended => pb::MatchPhase::Ended,
         }),
         paused: *paused,
+        unattended: *unattended,
         speed: *speed,
         tick: *tick,
         host_faction: faction_number(*host),

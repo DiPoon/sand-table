@@ -84,6 +84,8 @@ pub struct Status {
     pub phase: Phase,
     /// 일시정지했는가.
     pub paused: bool,
+    /// 사람이 누른 것이 아니라, 지휘하는 사람이 모두 끊기거나 조용해서 서버가 멈췄는가. 멈춰 있을 때만 참이다.
+    pub unattended: bool,
     /// 배속(1부터).
     pub speed: u32,
     /// 지금 틱.
