@@ -30,6 +30,17 @@ pub struct Plans {
     pub(crate) wishes: Wishes,
 }
 
+/// 맡겨 둔 것과 지금의 계획이 얼마나 다른가([`Plans::since`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// 다시 맡길 것이 없다.
+    Nothing,
+    /// 전황을 따라 저절로 달라진 것뿐이다: 작전이 맡은 땅, 다 간 이동. 잃어도 돌아온 뷰로 고쳐지므로 늦게 맡겨도 된다.
+    Ground,
+    /// 정한 것이나, 작전이 끝나고 멈춘 것이 달라졌다.
+    Decisions,
+}
+
 /// 직접 받은 이동 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct March {
@@ -71,6 +82,41 @@ impl Plans {
     pub(crate) fn goals(&self, id: DivisionId) -> Option<&[ProvinceId]> {
         let at = self.marches.binary_search_by_key(&id, |m| m.division);
         Some(&self.marches[at.ok()?].goals)
+    }
+
+    /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다.
+    pub fn since(&self, kept: &Self) -> Change {
+        let same = |a: &Self, b: &Self| {
+            let Self {
+                tick: _,
+                armies,
+                left,
+                marches,
+                wishes,
+            } = a;
+            (armies, left, marches, wishes) == (&b.armies, &b.left, &b.marches, &b.wishes)
+        };
+        if same(self, kept) {
+            Change::Nothing
+        } else if same(&self.decisions(), &kept.decisions()) {
+            Change::Ground
+        } else {
+            Change::Decisions
+        }
+    }
+
+    /// 저절로 달라지는 것을 비운 것.
+    fn decisions(&self) -> Self {
+        let mut plans = self.clone();
+        for mission in plans.armies.iter_mut().flat_map(|army| &mut army.queue) {
+            mission.forget_ground();
+        }
+        plans.left.clear();
+        plans.marches.clear(); // 플레이어가 이동을 새로 정한 것은 부르는 쪽이 안다
+        for work in &mut plans.wishes.cancelled {
+            work.progress = 0;
+        }
+        plans
     }
 
     /// 바이트로 쓴다.

@@ -18,8 +18,7 @@ import {
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import type { LinePort, Seen, Told } from "./line";
-import type { PlanMemory } from "./memory";
+import type { Decided, LinePort, Seen, StaffNews, Told } from "./line";
 import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
@@ -114,6 +113,18 @@ export function clearSession(storage: SessionStorageLike) {
   storage.removeItem(STORAGE_KEY);
 }
 
+const DECIDED_KEY = "sandtable.decided";
+
+/** What the line had this tab remember of the player's last decision. */
+function loadDecided(storage: SessionStorageLike): Decided | null {
+  try {
+    const d = JSON.parse(storage.getItem(DECIDED_KEY) ?? "null") as Partial<Decided> | null;
+    return typeof d?.key === "string" && typeof d.serial === "number" ? { key: d.key, serial: d.serial } : null;
+  } catch {
+    return null;
+  }
+}
+
 export type ConnState = "connecting" | "open" | "closed";
 
 export interface SessionEvents {
@@ -122,8 +133,8 @@ export interface SessionEvents {
   commandResult?(r: CommandResult): void;
   /** A non-fatal error; the connection stays open. */
   error?(e: ServerError): void;
-  /** The staff stopped for good, or could not read what was saved of the match. */
-  staff?(what: "broken" | "unstarted" | "forgotten"): void;
+  /** Something about the staff or the plan that the player has to know. */
+  staff?(what: StaffNews, count?: number): void;
   /** The page could not keep up with the views, and joins again. The room may have paused the match. */
   behind?(): void;
   /** The server refused us for good (faction taken, unknown match, ...). The session has stopped. */
@@ -202,7 +213,6 @@ export class Session {
       url: string;
       storage: SessionStorageLike;
       retryMs?: number;
-      memory?: PlanMemory;
       line?: LineMaker;
     },
     private readonly events: SessionEvents = {},
@@ -212,8 +222,8 @@ export class Session {
 
   start() {
     this.stopped = false;
-    const { url, retryMs, memory } = this.opts;
-    this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], retryMs });
+    const { url, retryMs, storage } = this.opts;
+    this.line.start({ url, join: this.join, token: this.token(), decided: loadDecided(storage), retryMs });
   }
 
   /**
@@ -230,7 +240,6 @@ export class Session {
     });
     this.stopped = true;
     this.line.stop();
-    this.opts.memory?.flush();
     this.wired = false;
     this.setState("closed");
     return closed;
@@ -352,14 +361,11 @@ export class Session {
         if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
         break;
       case "staff":
-        if (t.what !== "forgotten") this.staffBroken = true;
-        this.events.staff?.(t.what);
+        if (t.what === "broken" || t.what === "unstarted") this.staffBroken = true;
+        this.events.staff?.(t.what, t.count);
         break;
-      case "save":
-        this.opts.memory?.save(t.key, t.memory);
-        break;
-      case "forget":
-        this.opts.memory?.forget(t.key);
+      case "decided":
+        this.opts.storage.setItem(DECIDED_KEY, JSON.stringify(t.decided));
         break;
       case "fatal":
         this.stopped = true;

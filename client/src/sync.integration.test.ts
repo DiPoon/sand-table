@@ -12,7 +12,6 @@ import { describe, expect, it } from "vitest";
 import { fromBinary } from "@bufbuild/protobuf";
 import { type CommandResult, MatchPhase, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
-import { PlanMemory, type PlanStorage } from "./memory";
 import { here } from "./line";
 import { encodeClient, PROTOCOL_VERSION, Session, type SessionStorageLike } from "./net";
 import { Staff } from "./staff";
@@ -21,14 +20,8 @@ import { type Division, Store } from "./store";
 
 const url = process.env.SANDTABLE_WS;
 
-class MemoryStorage implements SessionStorageLike, PlanStorage {
+class MemoryStorage implements SessionStorageLike {
   m = new Map<string, string>();
-  get length() {
-    return this.m.size;
-  }
-  key(i: number) {
-    return [...this.m.keys()][i] ?? null;
-  }
   getItem(k: string) {
     return this.m.get(k) ?? null;
   }
@@ -49,7 +42,7 @@ async function play(faction: string, storage: MemoryStorage) {
     store,
     { matchId: "default", faction, playerName: faction },
     {
-      url: url!, storage, memory: new PlanMemory(storage),
+      url: url!, storage,
       line: here({ ask: (request, done) => done(answer(staff, request)), restart: () => { throw new Error("the staff failed"); }, close: () => {} }),
     },
     { commandResult: (r) => { if (r.reason) refused.push(r); } },

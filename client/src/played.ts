@@ -1,7 +1,14 @@
 // Which matches this browser played, and for which faction: who opens a room whose match is over
 // sees the result only of a match of their own.
 
-import type { PlanStorage } from "./memory";
+/** What of localStorage is used here. */
+export interface LocalStorageLike {
+  readonly length: number;
+  key(i: number): string | null;
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
 
 /**
  * Each has a place of its own. Tabs of one browser play in the same room, and hear of what another
@@ -15,7 +22,7 @@ export class Played {
   /** What this page has marked, should there be no room to write it. */
   private readonly own = new Set<string>();
 
-  constructor(private readonly storage: PlanStorage, private readonly now: () => number = Date.now) {}
+  constructor(private readonly storage: LocalStorageLike, private readonly now: () => number = Date.now) {}
 
   has(matchKey: string, faction: number): boolean {
     const key = `${PREFIX}${matchKey}.${faction}`;
@@ -40,4 +47,10 @@ export class Played {
     known.sort((a, b) => age(b) - age(a));
     for (const at of known.slice(KEPT)) this.storage.removeItem(at);
   }
+}
+
+/** Removes the plans that this browser kept itself, before the server did. */
+export function dropOldPlans(storage: LocalStorageLike) {
+  const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
+  for (const key of keys) if (key?.startsWith("sandtable.plan.")) storage.removeItem(key);
 }

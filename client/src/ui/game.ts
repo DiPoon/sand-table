@@ -13,8 +13,7 @@ import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
 import { attachInput, letterOf } from "../input";
 import { fallsText } from "../outcome";
-import { PlanMemory } from "../memory";
-import { Played } from "../played";
+import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
@@ -296,16 +295,19 @@ export class Game {
     el("button", "primary", this.staffless, S.reload).addEventListener("click", () => location.reload());
     this.staffless.hidden = true;
 
-    const memory = new PlanMemory(localStorage);
+    dropOldPlans(localStorage);
     this.session = new Session(
       this.store,
       join,
-      { url: defaultURL(), storage: sessionStorage, memory },
+      { url: defaultURL(), storage: sessionStorage },
       {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
-        staff: (what) => {
+        staff: (what, count = 0) => {
           if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000);
+          if (what === "undone") return this.announce(S.planUndone, "error", 15_000);
+          if (what === "short") return this.announce(S.planShort(count), "error", 15_000);
+          if (what === "oversized") return this.announce(S.planOversized, "error", 15_000);
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.staffless.hidden = false;
           this.showPreview(); // the hint under a tool says what can still be done
@@ -315,8 +317,6 @@ export class Game {
         fatal: (e) => exits.fatal(e),
       },
     );
-    // A reload goes on from the plan as it was at the very end.
-    this.cleanup.push(memory.writeOnLeaving(window, document));
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
     this.painted.port1.onmessage = () => this.freed();
     this.cleanup.push(() => this.painted.port1.close());

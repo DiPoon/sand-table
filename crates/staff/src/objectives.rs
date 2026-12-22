@@ -83,6 +83,24 @@ pub enum Mission {
 }
 
 impl Mission {
+    /// 전황을 따라 달라지는 땅을 비운다. 무엇을 맡겼는지만 견줄 때 쓴다. 지역 점령의 땅은 플레이어가 고른 것이라 남는다.
+    pub(crate) fn forget_ground(&mut self) {
+        match self {
+            Self::Front { against, edges } => {
+                edges.clear();
+                if let Against::Land { area, .. } = against {
+                    area.clear();
+                }
+            }
+            Self::Sweep { territory, targets } => {
+                territory.clear();
+                targets.clear();
+            }
+            Self::Pocket { area, .. } | Self::Mainland { area, .. } => area.clear(),
+            Self::Occupy(_) | Self::Breached => {}
+        }
+    }
+
     /// 목표를 모두 확보한 뒤에도 계속 수행하는 임무인가.
     pub fn persistent(&self) -> bool {
         matches!(self, Self::Occupy(_) | Self::Sweep { .. })

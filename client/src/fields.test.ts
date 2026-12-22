@@ -145,6 +145,7 @@ describe("the store takes every field of", () => {
     const staffs = [
       ...["minAdvanceOrg", "visionRange"].map((f) => `Welcome.static.operations.${f}`),
       ...["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend", "maxRoute"].map((f) => `Welcome.static.economy.${f}`),
+      ...["serial", "plans"].map((f) => `Welcome.keptPlans.${f}`), // the number the line reads too
     ];
     const left = unnoticed(WelcomeSchema, take).filter((path) => !staffs.includes(path));
     expect(left).toEqual([]);
@@ -228,6 +229,8 @@ describe("the check of the fields", () => {
       "Welcome.status.opponents[1]",
       "Welcome.status.timeLimit",
       "Welcome.matchKey",
+      "Welcome.keptPlans.serial",
+      "Welcome.keptPlans.plans",
     ]);
   });
 });

@@ -15,8 +15,9 @@ interface Exports {
   order(): number;
   commands(): number;
   plan(): number;
-  save(): number;
-  restore(): number;
+  keep(): number;
+  forgotten(): number;
+  short(): number;
   chart(): number;
   designate(): number;
 }
@@ -51,15 +52,23 @@ export class Staff {
     return this.take(this.wasm.plan());
   }
 
-  /** The plan and what the staff remembers, to be kept for each match and faction. */
-  save(): Uint8Array {
-    return this.take(this.wasm.save());
+  /**
+   * The plans for the server to keep, if they are not what it gave with the Welcome or what this gave last. `decided`: more
+   * than the ground that the operations follow has changed.
+   */
+  keep(): { plans: Uint8Array; decided: boolean } | undefined {
+    const change = this.wasm.keep();
+    return change ? { plans: this.take(this.wasm.output_len()), decided: change === 2 } : undefined;
   }
 
-  /** Goes on from what save() gave. Call it after the Welcome and before the Snapshot. */
-  restore(memory: Uint8Array) {
-    this.put(memory);
-    this.check(this.wasm.restore());
+  /** Why the plans that came with the last Welcome could not be read, or "". Says it once. */
+  forgotten(): string {
+    return new TextDecoder().decode(this.take(this.wasm.forgotten()));
+  }
+
+  /** How many divisions sent somewhere go, since the last Snapshot, only as far as the server has their way. Says it once. */
+  short(): number {
+    return this.wasm.short();
   }
 
   /** Takes the map (StaticData) that designate() is about. It needs no connection. */
