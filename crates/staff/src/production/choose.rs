@@ -196,10 +196,25 @@ impl Production {
         let tick = view.tick;
         let tasks = judgement.tasks;
         self.put_ahead();
-        out.extend(tasks.iter().map(|&(line, task)| order(desk, line, task)));
+        let given = tasks.iter();
+        out.extend(given.map(|&(line, task)| order(desk, line, task, self.aim(line, task))));
         let asked = tasks.into_iter();
         self.asked
             .extend(asked.map(|(line, task)| Asked { line, task, tick }));
+    }
+
+    /// 이 철도로 무엇을 이으려는가. 일의 표지에 남아, 플레이어가 취소하면 무엇을 그만둘지 안다. 허브 잇기면 두 허브, 막힌
+    /// 철도 풀기면 더 나르게 될 칸이다. 막힌 칸 여럿이 한 변을 함께 쓰면 둘까지 적는다.
+    fn aim(&self, line: Line, task: Task) -> [Option<ProvinceId>; 2] {
+        let Task::Rail { a, b, .. } = task else {
+            return [None; 2];
+        };
+        if line == Line::Connect {
+            let link = self.joining.iter().find(|(edge, _)| *edge == (a, b));
+            return link.map_or([None; 2], |&(_, (from, to))| [Some(from), Some(to)]);
+        }
+        let mut ends = self.relieving.iter().filter(|r| r.0 == (a, b)).map(|r| r.1);
+        [ends.next(), ends.next()]
     }
 
     /// 줄 하나가 함께 벌일 수 있는 일의 수.
@@ -1269,10 +1284,10 @@ pub(super) fn job(task: Task) -> Job {
 }
 
 /// 시킬 일 하나를 서버의 명령으로. 어느 줄이 시켰는지 표지를 붙인다.
-fn order(desk: &Desk, line: Line, task: Task) -> Order {
+fn order(desk: &Desk, line: Line, task: Task, aim: [Option<ProvinceId>; 2]) -> Order {
     let by = Some(ByList {
         mark: line.mark(),
-        aim: [None; 2],
+        aim,
     });
     match task {
         Task::Factory { at, level } => Order::Build {

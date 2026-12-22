@@ -224,6 +224,22 @@ impl Match {
     }
 }
 
+/// 플레이어가 똑같은 것을 손으로 시킨다: 목록의 표지가 없다.
+fn by_hand(orders: &[Basic]) -> Vec<Basic> {
+    let mut orders = orders.to_vec();
+    for order in &mut orders {
+        if let Basic::Build { by, .. }
+        | Basic::BuildRail { by, .. }
+        | Basic::Raise { by, .. }
+        | Basic::PauseWorks { by, .. }
+        | Basic::CancelWorks { by, .. } = order
+        {
+            *by = None;
+        }
+    }
+    orders
+}
+
 /// 8 × 4 격자. 왼쪽 반이 우리 땅이고, 전선은 3, 11, 19, 27의 네 칸이다. 재고와 생산은 넉넉하다.
 /// 군단 하나에 사단 `troops`개.
 fn rich(troops: usize) -> (World, ArmyId) {
@@ -2346,6 +2362,33 @@ fn fill(game: &mut Match) {
     }
 }
 
+/// 플레이어가 멈추거나 다시 하게 한 일에는 목록이 헛된 명령을 내지 않는다. 서버가 건너뛰더라도 내지 않고, 화면에도 목록이 멈춘
+/// 것으로 보이지 않는다.
+#[test]
+fn the_list_says_nothing_to_a_work_the_player_has_paused_or_let_go_on() {
+    for paused in [true, false] {
+        let (mut game, id) = one_below_the_stock();
+        game.run(1);
+        assert_eq!(game.staff.held_works().collect::<Vec<_>>(), [id]);
+        game.step(vec![Basic::PauseWorks {
+            works: vec![id],
+            paused,
+            by: None,
+        }]);
+        let said = game.log.len();
+        for full in [false, true] {
+            if full {
+                fill(&mut game);
+            }
+            for _ in 0..2 * JUDGE_EVERY {
+                game.run(1);
+                assert_eq!(game.staff.held_works().count(), 0, "{paused} {full}");
+            }
+        }
+        assert_eq!(game.log[said..], [], "{paused}");
+    }
+}
+
 #[test]
 fn what_the_player_lets_go_on_is_not_paused_again() {
     let (mut world, _) = rich(1);
@@ -2612,9 +2655,12 @@ fn a_work_touched_first_or_ordered_by_hand_is_not_ordered_again_either() {
                 paused: true,
                 by: None,
             }]),
-            "take" => game.order(Order::TakeWorks {
-                works: works.clone(),
-            }),
+            "take" => {
+                game.order(Order::TakeWorks {
+                    works: works.clone(),
+                });
+                game.run(1);
+            }
             _ => {}
         }
         game.step(vec![Basic::CancelWorks { works, by: None }]);
@@ -2717,6 +2763,7 @@ fn only_the_line_that_ordered_a_division_gives_the_corps_up() {
     game.run(JUDGE_EVERY + 2);
     let id = game.auto(Line::Raise)[0].id;
     game.order(Order::TakeWorks { works: vec![id] });
+    game.run(1);
     game.step(vec![Basic::CancelWorks {
         works: vec![id],
         by: None,
@@ -2882,7 +2929,7 @@ fn an_order_that_was_dropped_is_not_found_in_what_the_player_orders() {
         game.order(Order::Dropped(order.clone()));
     }
     game.turn_on(&[]);
-    game.step(builds);
+    game.step(by_hand(&builds));
     game.run(2);
     assert!(!game.works().is_empty());
     assert_eq!(game.staff.auto_works(), []);
@@ -3128,11 +3175,9 @@ fn a_reloaded_staff_goes_on_with_the_same_list_and_the_same_works() {
     assert_eq!(straight, again);
 }
 
-/// 재고를 채우느라 멈춰 둔 것도 기억에 들어 있다: 새로고침한 참모가 재고가 찬 다음에 잇는다. 기억이 없는
-/// 참모(다른 브라우저)는 플레이어가 멈춘 것과 가릴 수 없으므로 손대지 않는다. 그때는 플레이어가 화면에서
-/// 다시 하게 한다.
+/// 재고를 채우느라 멈춰 둔 것은 일에 적혀 있다. 기억이 없는 참모도 목록이 멈춘 것을 알아보고, 재고가 찬 다음에 잇는다.
 #[test]
-fn a_work_held_for_the_stock_goes_on_only_with_the_memory() {
+fn a_work_held_for_the_stock_goes_on_even_without_the_memory() {
     let (mut world, _) = rich(1);
     world.initial_stock = 400;
     let built = |memory: bool| {
@@ -3162,7 +3207,7 @@ fn a_work_held_for_the_stock_goes_on_only_with_the_memory() {
         game.state.provinces[10].factory == 1
     };
     assert!(built(true));
-    assert!(!built(false));
+    assert!(built(false));
 }
 
 /// 철도의 두 줄이 기억하는 것(무엇을 풀고 이으려던 변인지, 취소한 길)도 새로고침을 견딘다.
@@ -3197,10 +3242,9 @@ fn a_reloaded_staff_remembers_what_its_railways_were_for() {
     assert_eq!(play(false), play(true));
 }
 
-/// 다른 브라우저로 들어오면 목록이 무엇을 시켰는지 모른다. 그 일들은 직접 시킨 일이 되고, 싸우는 사단의
-/// 회복보다 앞서지 않는다. 플레이어가 앞세운 것은 그대로다.
+/// 기억이 없는 참모도 어느 줄이 무엇을 시켰는지 일에서 읽는다. 플레이어가 손댄 것은 플레이어의 것이다.
 #[test]
-fn a_staff_without_its_memory_takes_no_old_places_for_the_players() {
+fn a_staff_without_its_memory_reads_whose_each_work_is() {
     let (world, army) = rich(1);
     let mut game = Match::new(world);
     game.turn_on(&[Line::Front, Line::Factories]);
@@ -3209,11 +3253,38 @@ fn a_staff_without_its_memory_takes_no_old_places_for_the_players() {
     let first = game.works()[0].id;
     game.order(Order::TakeWorks { works: vec![first] });
     game.run(1);
+    let own = |game: &Match| {
+        let own = game.staff.auto_works().iter();
+        own.map(|w| (w.id, w.line)).collect::<Vec<_>>()
+    };
+    let before = own(&game);
+    let lines: BTreeSet<_> = before.iter().map(|w| w.1).collect();
+    assert_eq!(lines.len(), 2, "{before:?}");
+    assert!(before.iter().all(|w| w.0 != first));
     game.staff = Staff::new(Map::of(game.world()), us());
     game.look();
-    game.turn_on(&[Line::Rails]);
-    game.run(4);
-    assert!(game.staff.auto_works().is_empty() && !game.works().is_empty());
+    assert_eq!(own(&game), before);
+}
+
+/// 철도로 무엇을 이으려던 것인지도 일에 적혀 있다. 기억이 없는 참모에서 취소해도 변마다가 아니라 그 길을 그만둔다.
+#[test]
+fn a_staff_without_its_memory_reads_what_a_railway_is_for() {
+    for line in [Line::Connect, Line::Rails] {
+        let mut game = match line {
+            Line::Connect => Match::new(strip(6, &[0, 5], &[])),
+            _ => detour(5, &round(5)),
+        };
+        game.turn_on(&[line]);
+        game.until("it is being laid", 60, |g| !g.works().is_empty());
+        let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+        assert!(works.len() > 1, "{line:?}");
+        game.staff = Staff::new(Map::of(game.world()), us());
+        game.look();
+        let list = game.list(&[line]);
+        game.give(&list);
+        game.step(vec![Basic::CancelWorks { works, by: None }]);
+        assert_eq!(game.staff.given_up(line), 1, "{line:?}");
+    }
 }
 
 /// 명령이 늦게 닿아도 같은 것을 두 번 시키지 않는다.
@@ -4168,7 +4239,7 @@ fn only_what_the_server_took_of_the_lists_orders_is_still_the_lists() {
                     .collect::<Vec<_>>()
             };
             if later == 0 || off {
-                game.step(lost.clone());
+                game.step(by_hand(&lost));
                 assert!(!game.works().is_empty(), "{what}");
                 let theirs = game.works().iter().filter(|w| !ids(&game).contains(&w.id));
                 assert_eq!(theirs.count(), game.works().len(), "{what}");
@@ -4179,10 +4250,11 @@ fn only_what_the_server_took_of_the_lists_orders_is_still_the_lists() {
             game.step(given.clone());
             assert_eq!(ids(&game).len(), game.works().len(), "{what}");
 
-            let (mut game, given) = begin();
-            game.rejoin(&given[..1]);
-            game.step(given.clone());
-            assert_eq!(game.staff.auto_works().len(), 1, "{what}");
+            let (mut game, mut given) = begin();
+            given.truncate(1);
+            game.rejoin(&given);
+            game.step([given.clone(), by_hand(&given)].concat());
+            assert!(!game.works().is_empty(), "{what}");
         }
     }
 }
@@ -4216,7 +4288,11 @@ fn a_link_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
         let given = game.lose();
         assert!(given.len() > 1);
         game.rejoin(if arrived { &given } else { &[] });
-        game.step(given.clone());
+        game.step(if arrived {
+            given.clone()
+        } else {
+            by_hand(&given)
+        });
         let works = game.works().iter().map(|w| w.id).collect();
         game.step(vec![Basic::CancelWorks { works, by: None }]);
         let skipped = if arrived { 1 } else { given.len() };
@@ -4238,7 +4314,11 @@ fn a_relief_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
         let given = game.lose();
         assert!(given.len() > 1, "{given:?}");
         game.rejoin(if arrived { &given } else { &[] });
-        game.step(given.clone());
+        game.step(if arrived {
+            given.clone()
+        } else {
+            by_hand(&given)
+        });
         let works = game.works().iter().map(|w| w.id).collect();
         game.step(vec![Basic::CancelWorks { works, by: None }]);
         let skipped = if arrived { 1 } else { given.len() };
@@ -4270,7 +4350,7 @@ fn a_division_ordered_by_hand_after_joining_again_is_never_taken_back() {
             game.rejoin(&[]);
         }
         wound(&mut game);
-        game.step(lost);
+        game.step(by_hand(&lost));
         let id = game.works()[0].id;
         for _ in 0..60 {
             wound(&mut game);
@@ -4439,19 +4519,21 @@ fn joining_again_every_tick_changes_nothing() {
     assert_eq!(kinds.len(), 8, "{kinds:?}");
 }
 
-/// 접수된 것을 `Welcome`에서 보면 목록의 일이다. 적용되는 것을 보지 못한 채 돌아왔으면, 얼마나 지났든 직접 시킨 일이다: 똑같은
-/// 것을 다른 브라우저에서 시켰을 수도 있는데 가릴 근거가 없다.
+/// 적용되는 것을 보지 못한 채 돌아와도, 얼마나 지났든 목록이 시킨 일은 목록의 것이고 손으로 시킨 똑같은 일은 플레이어의 것이다.
 #[test]
-fn what_was_applied_unseen_is_not_taken_for_the_lists() {
-    for (away, known) in [(0, true), (1, false), (23, false), (24, false)] {
+fn what_was_applied_unseen_is_told_apart_by_its_mark() {
+    let play = |away: u64, hand: bool| {
         let mut game = Match::new(rich(1).0);
         game.turn_on(&[Line::Factories]);
         game.until("it is about to build", 10, |g| {
             let mut given = g.staff.clone().commands().into_iter();
             given.any(|o| o.plans_works())
         });
-        let given = game.lose();
-        if known {
+        let mut given = game.lose();
+        if hand {
+            given = by_hand(&given);
+        }
+        if away == 0 {
             game.rejoin(&given);
             game.step(given);
         } else {
@@ -4468,8 +4550,12 @@ fn what_was_applied_unseen_is_not_taken_for_the_lists() {
         }
         assert!(!game.works().is_empty(), "{away}");
         let ours = game.staff.auto_works().len();
-        let expected = if known { game.works().len() } else { 0 };
-        assert_eq!(ours, expected, "{away}");
+        let expected = if hand { 0 } else { game.works().len() };
+        assert_eq!(ours, expected, "{away} {hand}");
+    };
+    for away in [0, 1, 23, 24] {
+        play(away, false);
+        play(away, true);
     }
 }
 
@@ -4528,6 +4614,7 @@ fn one_of_two_ordered_at_once_elsewhere_is_not_the_one_that_was_lost() {
             if let Basic::Raise { count, .. } = &mut two {
                 *count = 2;
             }
+            two = by_hand(&[two]).remove(0);
             let mut orders = vec![two];
             if back == Back::BothTaken {
                 orders.insert(0, own[0].clone());

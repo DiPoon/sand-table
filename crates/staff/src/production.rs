@@ -112,6 +112,10 @@ impl Line {
         u32::try_from(self.index() + 1).expect("줄은 아홉이다")
     }
 
+    fn of_mark(mark: u32) -> Option<Self> {
+        Self::STANDARD.into_iter().find(|line| line.mark() == mark)
+    }
+
     /// 켜고 끌 수 있는가. 사단의 회복에는 늘 보내고, 직접 시킨 일은 하나씩 거둔다: 셋은 차례만 정한다.
     pub fn switchable(self) -> bool {
         !matches!(self, Self::Fighting | Self::Resting | Self::Manual)
@@ -357,7 +361,7 @@ impl Idle {
     }
 }
 
-/// 목록이 멈춰 둔 일. 서버에는 플레이어가 멈춘 것과 똑같이 보이므로 따로 기억한다.
+/// 목록이 멈춰 둔 일. 뷰의 [`sim::Hold`]에, 냈지만 아직 보이지 않는 것을 얹었다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Held {
     pub id: WorkId,
@@ -385,6 +389,11 @@ impl Cause {
             mark,
             aim: [None; 2],
         }
+    }
+
+    fn of_mark(mark: u32) -> Option<Self> {
+        let all = [Self::Stock, Self::Turn];
+        all.into_iter().find(|cause| cause.mark().mark == mark)
     }
 }
 

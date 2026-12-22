@@ -1,6 +1,6 @@
 # 작업 계획: 서버가 맡아 두는 계획 (이슈 #87)
 
-> **상태: 계획.** 아직 만들지 않았다. 여기 적은 코드와 문서의 모습은 main `e3bff63`(버전 13)의 것이다.
+> **상태: 만들었다.** 여기 적은 "지금"은 만들기 전, main `e3bff63`(버전 13)의 모습이다.
 
 플레이어가 정한 것을 서버가 맡아 두고, 참모는 접속할 때마다 서버가 준 것만으로 새로 시작한다. 이 문서는 무엇을 맡기는지(표 넷), 어떻게 정했는지(정한 것 열하나), 메시지와 저장의 모양, 만드는 차례와 검사를 적는다.
 
@@ -316,10 +316,8 @@ message KeepPlans {
   bytes plans = 2;   // empty: forget them
 }
 
-message Command {
-  ...
-  ByList by_list = 42; // set: the player's production list ordered this, not the player
-}
+// Build, BuildRail, Raise, PauseWorks and CancelWorks each take a `ByList by_list`:
+// set when the player's production list ordered it, not the player.
 
 // The server only writes this down, and shows it to the same faction again.
 message ByList {
@@ -340,7 +338,7 @@ enum WorkHold { WORK_HOLD_UNSPECIFIED = 0; WORK_HOLD_BY_HAND = 1; WORK_HOLD_BY_L
 - 군단을 가리키는 네 명령에 `uint64 army_founded`를 더한다.
 - `Welcome.pending_army_commands`는 `pending_commands`로 이름을 바꾸고, 기다리는 명령을 모두 싣는다. `optional KeptPlans kept_plans`(번호와 바이트)를 더한다.
 - `ServerMessage`에 `PlansKept{serial}`와 `Alive{}`, `RejectReason`에 `STALE`을 더한다.
-- 코어: `Command`에 `by: Option<ByList>`, `Work`에 `by`, `touched`, `hold`. `hold`는 `enum`(없음, 손이 멈춤, 목록이 멈춤, 손이 이음)이고 옮겨 가는 규칙은 [§5](#5-표-2-참모가-내가-냈다고-기억하던-것-전부)대로다. 목록의 표지가 있는 멈춤과 잇기는 손이 멈췄거나 이은 일을 건너뛰고, 목록의 짓기와 거두기는 손의 일과 손댄 일을 건너뛴다.
+- 코어: 일에 대한 다섯 명령에 `by: Option<ByList>`, `Work`에 `by`, `touched`, `hold`. `hold`는 `enum`(없음, 손이 멈춤, 목록이 멈춤, 손이 이음)이고 옮겨 가는 규칙은 [§5](#5-표-2-참모가-내가-냈다고-기억하던-것-전부)대로다. 목록의 표지가 있는 멈춤과 잇기는 손이 멈췄거나 이은 일을 건너뛰고, 목록의 짓기와 거두기는 손의 일과 손댄 일을 건너뛴다.
 - 표지의 `mark`와 `aim`은 코어가 뜻을 모른다. 크기만 본다(`aim`은 둘까지).
 - 맡아 둔 것은 상태, 해시, 명령 로그에 넣지 않는다. 표지는 명령에 실려 로그에 남고 상태에 들어간다.
 - 자기 진영의 뷰에만 일이 실리므로 표지도 상대에게 가지 않는다. 맡아 둔 것은 그 자리에 앉은 접속의 `Welcome`에만 간다. **나라의 자리를 보고 주므로**, 플레이어가 나간 나라에 다른 사람이 앉으면 그 사람이 이어받는다. 계정이 없어 가릴 수 없고, 지금 군단과 일을 이어받는 것과 같다.
