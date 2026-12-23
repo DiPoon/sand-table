@@ -251,6 +251,31 @@ describe("the left button of the mouse where no tool draws", () => {
     expect(handlers.strokeCancel).toHaveBeenCalledOnce();
   });
 
+  it("ends a stroke, a click and a drag of the map when it goes up before another button", () => {
+    for (const other of [2, 4]) {
+      const { pointer, handlers } = drawing();
+      const mouse = { pointerType: "mouse" };
+      pointer("pointerdown", 1, 20, 0, { ...mouse, buttons: 1 });
+      pointer("pointermove", 1, 40, 0, { ...mouse, buttons: 1 });
+      pointer("pointermove", 1, 40, 2, { ...mouse, buttons: 1 | other });
+      pointer("pointermove", 1, 60, 0, { ...mouse, buttons: other });
+      pointer("pointerup", 1, 60, 2, { ...mouse, buttons: 0 });
+      expect(handlers.strokeEnd).toHaveBeenCalledExactlyOnceWith({ x: 50, y: 10 });
+      expect(handlers.strokeCancel).not.toHaveBeenCalled();
+    }
+    const { got, send, camera } = picking();
+    send("pointerdown", 20);
+    send("pointermove", 20, { buttons: 3 });
+    send("pointermove", 20, { buttons: 2 });
+    send("pointerup", 20, { buttons: 0 });
+    expect(got.filter((g) => g.startsWith("click"))).toEqual(["click 10,10 false"]);
+    send("pointerdown", 20, { button: 1, buttons: 4 });
+    send("pointermove", 60, { buttons: 4 });
+    send("pointermove", 60, { buttons: 2 });
+    send("pointermove", 90, { buttons: 2 });
+    expect(camera.x).toBe(-40);
+  });
+
   it("is dropped by the right button, which gives no order then, whenever the menu comes", () => {
     for (const late of [false, true]) {
       const { got, send } = picking();

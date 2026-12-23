@@ -120,9 +120,11 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= DRAG_THRESHOLD) press.still = false;
     if (!press || press.id === e.pointerId) at = local(e);
     if (press?.id === e.pointerId && e.pointerType === "mouse" && !(e.buttons & (press.button === 1 ? 4 : 1))) {
-      // The button went up where nobody saw it, or with another one still down.
-      dropped = press.picking && press.dragging && (e.buttons & 2) > 0;
-      cancel(e);
+      // With another one still down this is how a button goes up; with none, it did so where nobody saw it.
+      const rectangle = press.picking && press.dragging; // the other one has dropped it
+      dropped = rectangle && (e.buttons & 2) > 0;
+      if (e.buttons && !rectangle) up(e);
+      else cancel(e);
       return h.hover?.(local(e));
     }
     if (press?.id === e.pointerId && press.picking) return pick(e, press);
