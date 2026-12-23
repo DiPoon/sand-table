@@ -220,6 +220,7 @@ export class InfoPanel {
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
     if (d.raided) state.push(S.raiding);
+    if (d.own && store.isWeary(d)) state.push(S.weary);
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
     if (d.lack !== Lack.UNSPECIFIED) {
       // Red only where there is something to do about it.

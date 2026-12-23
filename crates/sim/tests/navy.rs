@@ -762,6 +762,29 @@ fn three_nations_at_sea_fight_the_same_whoever_is_numbered_first() {
     }
 }
 
+/// 조직력이 나아갈 만큼 없는 군함은 사단도 보급도 치지 못한다. 적 군함과는 싸운다.
+#[test]
+fn a_weary_warship_holds_nothing_up() {
+    for (org, holds) in [(149, false), (150, true)] {
+        // 군함의 조직력은 600까지다.
+        let mut g = Game::new(navy(&[(0, 2)], &[(1, 2)]));
+        g.set_org(2, org);
+        g.step();
+        assert_eq!(g.d(1).strength < 10_000, holds, "{org}");
+
+        let mut g = two_ports(&[(1, 3)]);
+        g.set_org(1, org);
+        g.order(vec![send(&ACROSS, 100)]);
+        assert_eq!(!sunk(&g, 0).is_empty(), holds, "{org}");
+        assert_eq!(g.d(1).raided, holds);
+
+        let mut g = Game::new(navy(&[], &[(0, 2), (1, 2)]));
+        g.set_org(1, org);
+        g.step();
+        assert!(g.d(2).strength < 4000, "{org}");
+    }
+}
+
 /// 바다를 사이에 둔 진영 0의 항구 1과 4. 진영 1은 섬 하나뿐이다. `ships`는 (진영, 칸)이다.
 fn two_ports(ships: &[(usize, usize)]) -> Game {
     let mut world = navy(&[], ships);

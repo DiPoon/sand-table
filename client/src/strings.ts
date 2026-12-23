@@ -283,6 +283,7 @@ export const S = {
   raiding: "지나가는 적의 보급을 가라앉히는 중",
   mending: (port: string) => `${port} 항구에서 고치는 중`,
   damaged: "항구 앞바다에서만 고칩니다",
+  weary: "조직력이 모자라 지나는 사단과 보급을 치지 못함 · 내 항구 앞바다에서 쉬어야 함",
   fleet: "함대",
   shipCount: (n: number) => `군함 ${n}척`,
   shipsSelected: (n: number) => `군함 ${n}척 선택`,

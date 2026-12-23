@@ -34,6 +34,7 @@ const map = mapOf({
     { a: 1, b: 2, distance: 20n }, { a: 2, b: 3, distance: 40n }, { a: 3, b: 4, distance: 40n }, { a: 4, b: 5, distance: 30n },
   ],
   factions: [{ key: "azure" }, { key: "crimson" }],
+  operations: { minAdvanceOrg: 250n, thresholds: [{}, {}, {}] },
   naval: { transportSpeed: 8n, laneCapacity: 240_000n, raid: 60_000n, routLoss: 500n },
 });
 
@@ -127,6 +128,11 @@ describe("what those at sea are doing", () => {
     expect(what(ship(1, 2, { strength: 40 }))).toBe("recovering");
     expect(portOf(store, store.divisions[0])).toBe(1);
     expect(what(ship(1, 2, { path: [3] }))).toBe("moving");
+  });
+
+  it("a warship too worn to hold anything up", () => {
+    start([ship(1, 3, { org: 24 }), ship(2, 3, { org: 25 }), ours(3, 3, { org: 0 })]);
+    expect(store.divisions.map((d) => store.isWeary(d))).toEqual([true, false, false]);
   });
 
   it("nobody attacks the sea by lying in it", () => {

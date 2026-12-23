@@ -153,6 +153,8 @@ export class StaticInfo {
   /** And those by ship: of a sea the seas and the shores beside it, of a shore the seas. */
   readonly lanes: number[][];
   readonly naval: NavalRules;
+  /** Permille of its organization below which a division goes no further into enemy land, and a warship holds nothing up. */
+  readonly minAdvanceOrg: number;
   private readonly laneIndex = new Map<number, number>(); // km
   private readonly edgeIndex = new Map<number, Edge>();
 
@@ -244,6 +246,7 @@ export class StaticInfo {
       this.lanes[b]?.push(a);
     }
     for (const list of [...this.neighbours, ...this.lanes]) list.sort((a, b) => a - b);
+    this.minAdvanceOrg = Number(s.operations?.minAdvanceOrg ?? 0n);
     this.naval = {
       transportSpeed: Number(s.naval?.transportSpeed ?? 0n),
       laneCapacity: products(s.naval?.laneCapacity ?? 0n),
@@ -1258,6 +1261,12 @@ export class Store {
 
   isShip(d: Division): boolean {
     return !!this.static?.unitTypes[d.type]?.naval;
+  }
+
+  /** Whether it is a warship too worn to strike the divisions and supplies that pass. It fights warships still. */
+  isWeary(d: Division): boolean {
+    const type = this.static?.unitTypes[d.type];
+    return !!type?.naval && d.org * 1000 < type.maxOrg * this.static!.minAdvanceOrg;
   }
 
   /** Whether warships of the player's are built and mended there: a hub of theirs by the sea. */

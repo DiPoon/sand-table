@@ -7,12 +7,15 @@
 //! 2. 배를 탄 다른 나라의 사단
 //! 3. 지나가는 다른 나라의 보급([`crate::sends`])
 //!
+//! 조직력이 나아갈 만큼([`combat::is_fit`])도 없는 군함은 1만 한다: 무너진 군함이 바다를 막으려면 항구에서 쉬고 와야 한다.
+//!
 //! **호위는 따로 둔 규칙이 아니다.** 내 군함이 한 칸에 있으면 적 군함에게는 칠 군함이 있으므로 2와 3까지 오지
 //! 않는다. 공격하는 쪽과 지키는 쪽의 구분이 없고, 한 칸에 몇 척이 있든 모두 친다.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use crate::combat;
 use crate::id::{FactionId, ProvinceId};
 use crate::occupancy::Occupancy;
 use crate::rng::{Purpose, Rng};
@@ -27,6 +30,8 @@ pub(crate) struct Waters {
     ships: BTreeMap<ProvinceId, Vec<(usize, FactionId)>>,
     /// 배를 탄 사단.
     troops: BTreeMap<ProvinceId, Vec<(usize, FactionId)>>,
+    /// 조직력이 모자라 사단과 보급을 치지 못하는 군함.
+    weary: BTreeSet<usize>,
 }
 
 impl Waters {
@@ -37,7 +42,11 @@ impl Waters {
             if !d.is_alive() || d.retreating || !world.is_sea(d.location) {
                 continue;
             }
-            let cells = match world.unit_type(d.unit_type).naval {
+            let naval = world.unit_type(d.unit_type).naval;
+            if naval && !combat::is_fit(world, d) {
+                waters.weary.insert(index);
+            }
+            let cells = match naval {
                 true => &mut waters.ships,
                 false => &mut waters.troops,
             };
@@ -57,12 +66,14 @@ impl Waters {
     /// 군함마다 칠 수 있는 부대들. 칠 부대가 없는 군함은 빈 목록이다. 군함의 칸 번호와 함께 돌려준다.
     pub(crate) fn targets(&self) -> impl Iterator<Item = (usize, Vec<usize>)> {
         self.ships.iter().flat_map(move |(&at, ships)| {
-            let targets = move |faction| match self.hostile_to(at, faction) {
-                true => foes(&self.ships, at, faction).collect(),
-                false => foes(&self.troops, at, faction).collect(),
-            };
-            let ships = ships.iter();
-            ships.map(move |&(ship, faction)| (ship, targets(faction)))
+            ships.iter().map(move |&(ship, faction)| {
+                let targets = match self.hostile_to(at, faction) {
+                    true => foes(&self.ships, at, faction).collect(),
+                    false if self.weary.contains(&ship) => Vec::new(),
+                    false => foes(&self.troops, at, faction).collect(),
+                };
+                (ship, targets)
+            })
         })
     }
 
@@ -132,8 +143,9 @@ pub(crate) struct Raiders {
 pub(crate) fn raiders(world: &World, state: &State) -> BTreeMap<ProvinceId, Raiders> {
     let rules = &world.rules;
     let mut raiders = BTreeMap::new();
-    for (ship, targets) in Waters::of(world, &state.divisions).targets() {
-        if !targets.is_empty() {
+    let waters = Waters::of(world, &state.divisions);
+    for (ship, targets) in waters.targets() {
+        if !targets.is_empty() || waters.weary.contains(&ship) {
             continue;
         }
         let d = &state.divisions[ship];

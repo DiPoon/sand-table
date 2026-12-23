@@ -144,7 +144,7 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     // order takes, and the last cities can fall together with the last divisions.
     expect([DefeatCause.OVERRUN, DefeatCause.DESTROYED]).toContain(fall.cause);
     if (fall.cause === DefeatCause.OVERRUN) expect(shares.at(-2)).toBeLessThan(45);
-    why = fall.cause === DefeatCause.OVERRUN ? "생산 시설을 거의 다 잃고 항복했습니다." : "사단과 생산 시설을 모두 잃었습니다.";
+    why = fall.cause === DefeatCause.OVERRUN ? "생산 시설을 거의 다 잃고 항복했습니다." : "땅에 선 사단과 생산 시설이 하나도 남지 않았습니다. 군함과 바다 위의 사단은 세지 않습니다.";
     expect(fall.left).toBeGreaterThan(0);
     console.log(`Poland fell at tick ${await page.evaluate(() => window.sandtable.store.tick)} with ${fall.left} of ${start.poland.land} provinces left`);
     for (const p of all) {

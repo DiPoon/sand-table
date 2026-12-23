@@ -45,12 +45,12 @@
 - id: warship
   name: 군함
   naval: true
-  max_strength: 4000
-  max_org: 600
-  attack: 100
+  max_strength: 8000
+  max_org: 1200
+  attack: 200
   defense: 200
   speed: 16
-  org_recovery: 6
+  org_recovery: 12
   width: 20
   reinforce_chance: 0
   raise_cost: 16000

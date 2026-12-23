@@ -309,7 +309,7 @@ export class Roster {
     write(state, [S.roster.doing[what], SHORT.has(what) && lackWord(store, d), direct && S.roster.direct].filter(Boolean).join(" · "));
     state.className = `doing ${what}`;
     const next = placeName(store.static, d.path[0]);
-    const why = what === "unfit" ? S.unfit(next) : what === "adrift" ? S.adrift : what === "damaged" ? S.damaged
+    const why = what === "unfit" ? S.unfit(next) : what === "adrift" ? S.adrift : store.isWeary(d) ? S.weary : what === "damaged" ? S.damaged
       : d.halt !== Halt.UNSPECIFIED && d.path.length ? S.halt[d.halt](next) : lackText(store, d);
     if (state.title !== why) state.title = why;
     write(place, `${kindOf(store, d.type)} · ${placeName(store.static, d.province)}`);
