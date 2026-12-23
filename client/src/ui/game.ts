@@ -424,6 +424,7 @@ export class Game {
         this.pending.clear(); // a reconnect: earlier results will not come
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = 0;
+        this.guide.rejoined();
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
         if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
@@ -531,6 +532,8 @@ export class Game {
       then: () => {
         this.surrender = this.session.command({ case: "surrender", value: {} });
         if (!this.surrender) this.toasts.show(S.conn.closed, "error");
+        // It is taken when the match goes on. That is up to the player, unless it stands still for the guide.
+        else if (this.guide.release(!!this.store.status?.paused) === false) this.pause(false);
         else if (this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
         this.updateChrome();
       },
@@ -1004,6 +1007,11 @@ export class Game {
     // Without a staff nobody is ready: the match is not to go on while the player cannot order anything.
     if (status?.phase !== MatchPhase.RUNNING || this.session.staffDown) return;
     const paused = this.guide.hold(followed, { computer: status.opponents.length > 0, paused: status.paused });
+    this.pause(paused);
+  }
+
+  /** What the guide wants of the match, if anything. */
+  private pause(paused: boolean | null) {
     if (paused !== null) this.control({ case: "setPause", value: { paused } });
   }
 

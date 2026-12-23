@@ -227,6 +227,22 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     await expect(guide(page)).toBeHidden();
     await expect(page.locator(".army.asked")).toHaveCount(0);
   });
+
+  await test.step("a surrender while the match waits for the player ends it", async () => {
+    const surrender = async () => {
+      await page.locator(".surrender").click();
+      await page.getByRole("button", { name: "항복합니다" }).click();
+      await expect(page.locator(".result h2")).toHaveText("패배");
+      await page.locator(".result .primary").click();
+    };
+    await surrender();
+    await offer(page).click();
+    await start(page);
+    await step(page, "pick");
+    await paused(page, true);
+    await surrender();
+    await expect(offer(page)).toBeChecked();
+  });
   await context.close();
 });
 

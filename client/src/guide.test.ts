@@ -153,6 +153,8 @@ describe("being led", () => {
     const guide = new Guide(storage);
     expect(step(guide, all)).toEqual({ kind: "done" });
     expect(new Guide(storage).on).toBe(false);
+    // One that is stopped after that does not make it say two things.
+    expect(sent(guide, scene([all.armies[0], corps(2, [MAINLAND])]))).toEqual([2, 2]);
     // A corps founded later does not bring it back.
     expect(step(guide, scene([...all.armies, corps(3)], { manned: new Set([1, 2, 3]) }))).toEqual({ kind: "done" });
     guide.startOver();
@@ -183,6 +185,38 @@ describe("being led", () => {
     expect(hold(begun, false)).toBe(true);
     expect([hold(begun, true), hold(begun, false), hold(half, false), hold(all, false)]).toEqual([null, null, null, null]);
     expect(hold(all, true)).toBeNull();
+  });
+
+  it("lets it go on for a surrender, and leaves alone what the player paused", () => {
+    const begun = scene([corps(1), corps(2)]);
+    const guide = new Guide(shelf());
+    const hold = (s: Scene, paused: boolean) => guide.hold(guide.next(s), { computer: true, paused });
+    expect([hold(begun, false), hold(begun, true), guide.release(true), guide.release(true)]).toEqual([true, null, false, null]);
+    expect(guide.on, "the next match is followed").toBe(true);
+    guide.startOver();
+    // Let go on by the player, and paused again: also for a surrender, or when it is skipped.
+    expect([hold(begun, false), hold(begun, true), hold(begun, false), hold(begun, true)]).toEqual([true, null, null, null]);
+    expect(guide.release(true)).toBeNull();
+    guide.follow(false);
+    expect(hold(begun, true)).toBeNull();
+    // A page that comes to a match under way, which is paused later.
+    const late = new Guide(shelf());
+    const half = scene([corps(1, [MAINLAND], { running: true }), corps(2)]);
+    expect([false, true].map((paused) => late.hold(late.next(half), { computer: true, paused }))).toEqual([null, null]);
+    expect(late.hold(late.next(all), { computer: true, paused: true })).toBeNull();
+  });
+
+  it("asks again for what was lost with the connection", () => {
+    const begun = scene([corps(1), corps(2)]);
+    const guide = new Guide(shelf());
+    const hold = (s: Scene, paused: boolean) => guide.hold(guide.next(s), { computer: true, paused });
+    expect(hold(begun, false)).toBe(true);
+    guide.rejoined();
+    expect([hold(begun, false), hold(begun, true)]).toEqual([true, null]);
+    guide.rejoined(); // nothing was on its way
+    expect([hold(begun, true), hold(all, true)]).toEqual([null, false]);
+    guide.rejoined();
+    expect([guide.stands(true), hold(all, true), hold(all, false), guide.stands(true)]).toEqual([true, false, null, true]);
   });
 
   it("lets go before the server has answered, and knows meanwhile what is to come", () => {

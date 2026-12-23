@@ -47,8 +47,8 @@ export interface Scene {
 /** Whether it destroys as soon as it starts: 섬멸 on land of the enemy, with nothing before it. On the own land it gives a sweep, which waits for an encirclement. */
 const destroys = ({ queue: [first] }: Army) => first?.kind === MissionKind.MAINLAND || first?.kind === MissionKind.POCKET;
 
-/** Whether it goes for the enemy now, not to a place it was sent to by hand. Nothing is remembered: one that is stopped is asked again. */
-const sentOut = (a: Army) => a.running && destroys(a) && a.destination === undefined;
+/** Whether it goes for the enemy now. One that gathers somewhere does not run. Nothing is remembered: one that is stopped is asked again. */
+const sentOut = (a: Army) => a.running && destroys(a);
 
 /** Only a match of two nations is followed along: there every corps goes for the other one. Among several that would be bad advice. */
 export const teaches = (st: Pick<StaticInfo, "factions">) => st.factions.length === 2;
@@ -87,19 +87,32 @@ export class Guide {
   /**
    * Whether to pause the match, or to let it go on, if either. One corps alone is too weak (docs/first-match-plan.md), so
    * against the computer the match stands still from the start until every corps is ready. A match with another person is left
-   * alone, also while that one is away. A player who lets it go on before that is not stopped again. One that stands still
-   * already goes on at the end as well: a reload leaves it so, as the server pauses a match that nobody is in.
+   * alone, also while that one is away. A player who lets it go on before that is not stopped again, and what they pause
+   * after that is theirs. One that stands still when the page comes to it goes on at the end as well: a reload leaves it so, as
+   * the server pauses a match that nobody is in.
    */
   hold(followed: Followed | null, { computer, paused }: { computer: boolean; paused: boolean }): boolean | null {
     if (this.asked === paused) this.asked = null;
     const reading = followed !== null && followed.step.kind !== "done";
-    if (this.holding === "not yet" && reading && computer && (paused || !followed.sent)) {
-      this.holding = "now";
-      return paused ? null : (this.asked = true);
+    if (this.holding === "not yet" && reading && computer) {
+      this.holding = paused || !followed.sent ? "now" : "over";
+      return this.holding === "now" && !paused ? (this.asked = true) : null;
     }
-    if (this.holding !== "now" || reading) return null;
+    if (this.holding === "now" && !this.stands(paused)) this.holding = "over"; // the player let it go on
+    return reading ? null : this.release(paused);
+  }
+
+  /** Has the match go on, if it stands still for the player to read. */
+  release(paused: boolean): boolean | null {
+    if (this.holding !== "now") return null;
     this.holding = "over";
     return this.stands(paused) ? (this.asked = false) : null;
+  }
+
+  /** The page joined again: what the server has not done of what was asked for, it never will. It is to be asked for again. */
+  rejoined() {
+    if (this.asked !== null) this.holding = this.asked ? "not yet" : "now";
+    this.asked = null;
   }
 
   /** Whether the match stands still once the server has done what `hold` asked for. */
@@ -122,7 +135,7 @@ export class Guide {
     if (this.finished || !left.length) {
       if (!this.finished) this.keep(false); // a reload does not start over
       this.finished = true;
-      return at({ kind: "done" });
+      return { step: { kind: "done" }, sent: all, all }; // also when the player stops one after that
     }
     const chosen = armies.find((a) => a.id === army);
     if (!chosen || !left.some((c) => c === chosen || led(c) === chosen)) {
