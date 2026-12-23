@@ -55,6 +55,7 @@ export default defineConfig({
   // supply.spec.ts plays on the lifeline map on 8130, and receive.spec.ts on Europe on 8131,
   // dissolve.spec.ts on 8132, dissolve-two.spec.ts on 8133
   // rejoin.spec.ts on 8134, and kept-plans.spec.ts on Europe on 8142 and on the symmetric map on 8143.
+  // replay.spec.ts on the symmetric map on 8144.
   webServer: external
     ? undefined
     : [
@@ -93,6 +94,7 @@ export default defineConfig({
         ["sample", 8141],
         ["europe", 8142, FAST],
         ["duel", 8143, FAST],
+        ["duel", 8144, FAST],
       ].map(([scenario, port, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,

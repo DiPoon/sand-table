@@ -187,7 +187,15 @@ describe("modifier keys on the map", () => {
       for (const key of ["e", "ArrowDown", " "]) expect(press("INPUT", key, { type: "text" }), key).toBe("");
       expect(press("INPUT", "ArrowDown", { type: "checkbox", ...arrow })).toBe("kept glides");
     }
+    const slider = { type: "range" };
+    for (const how of ["mouse", "Tab"] as const) {
+      by(how);
+      for (const key of ["e", " ", "Escape", "3"]) expect(press("INPUT", key, slider), key).toBe("map");
+    }
+    for (const key of ["ArrowLeft", "PageUp", "Home", "End"]) expect(press("INPUT", key, slider), key).toBe("");
     by("mouse");
+    expect(press("INPUT", "ArrowDown", { ...slider, ...arrow })).toBe("kept left glides");
+    expect(press("INPUT", "Home", slider)).toBe("kept left map");
     expect(press("SELECT", "ArrowDown", arrow)).toBe("kept left glides");
     expect(press("SELECT", "Home")).toBe("kept left map");
     for (const kind of ["SELECT", "BUTTON", "SUMMARY"]) expect(press(kind, " "), kind).toMatch(/left map$/);

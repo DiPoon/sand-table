@@ -60,12 +60,15 @@ function isOpen(list: HTMLElement): boolean {
   }
 }
 
-/** What has the focus: a place to write in, a list, or something that a key sets off. Rows are none of these. */
-function controlOf(e: HTMLElement | null): "text" | "list" | "button" | null {
+/** What has the focus: a place to write in, a list, a slider, or something that a key sets off. Rows are none of these. */
+function controlOf(e: HTMLElement | null): "text" | "list" | "slider" | "button" | null {
   if (!e) return null;
   if (e.tagName === "SELECT") return "list";
   if (e.tagName === "BUTTON" || e.tagName === "SUMMARY") return "button";
-  if (e.tagName === "INPUT") return (e as HTMLInputElement).type === "checkbox" ? "button" : "text";
+  if (e.tagName === "INPUT") {
+    const { type } = e as HTMLInputElement;
+    return type === "checkbox" ? "button" : type === "range" ? "slider" : "text";
+  }
   return e.tagName === "TEXTAREA" || e.isContentEditable ? "text" : null;
 }
 
@@ -268,7 +271,12 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     const unfolds = kind === "list" && e.altKey && /^Arrow(Up|Down)$/.test(e.key);
     if (unfolds || (kind === "list" && /^(Enter| |F4)$/.test(e.key))) glide.stop(); // what goes up meanwhile is not seen
     if (chord && !e.shiftKey && SPOILS.test(letterOf(e) || e.key) && !unfolds) e.preventDefault();
-    if (kind) {
+    if (kind === "slider" && /^(Arrow|Page|Home$|End$)/.test(e.key)) {
+      // Whoever came to it by Tab moves it. To the others the arrows are the map's, as always.
+      if (tabbed && !chord) return;
+      e.preventDefault();
+      t!.blur();
+    } else if (kind && kind !== "slider") {
       if (e.key === "Enter" || (e.key === " " && tabbed)) return; // works it
       // What the mouse was last used on keeps the focus, but none of the keys of the map. A closed
       // list would change its choice unseen: by the arrows, by a first letter, by Home and End.

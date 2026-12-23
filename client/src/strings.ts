@@ -174,6 +174,37 @@ export const S = {
     toMatch: "닫고 새 판으로",
   },
 
+  // A match that is over, watched again on the whole map
+  replay: {
+    open: "다시 보기",
+    openHint: "안개 없는 전체 지도에서 이 판을 처음부터 다시 봅니다",
+    title: "다시 보기",
+    checking: (percent: number) => `판을 다시 돌려 기록과 대조하고 있습니다 · ${percent}%`,
+    broken: "다시 돌린 판이 기록과 맞지 않아 보여 드릴 수 없습니다.",
+    unheard: "서버의 답이 없습니다. 다시 묻고 있습니다…",
+    first: "처음으로",
+    play: "재생",
+    pause: "멈춤",
+    playHint: "Space",
+    bar: "시간",
+    of: (now: string, end: string) => `${now} / ${end}`,
+    pace: "빠르기",
+    paces: ["6시간", "1일", "5일", "20일"],
+    paceHint: (what: string) => `1초에 ${what}씩 · + -`,
+    leave: "그만 보기",
+    leaveHint: "결과 화면으로 돌아갑니다",
+    nations: "나라",
+    pick: "칸을 누르면 그때 그 칸에 있는 사단이 보입니다",
+    cells: (name: string, others: number) => (others ? `${name} 외 ${others}칸` : name),
+    divisions: (n: number) => `사단 ${n}`,
+    empty: "사단이 없습니다",
+    condition: (strength: number, maxStrength: number, org: number, maxOrg: number) =>
+      `병력 ${strength.toLocaleString("ko-KR")}/${maxStrength.toLocaleString("ko-KR")} · 조직력 ${org}/${maxOrg}`,
+    retreating: "후퇴 중",
+    level: (what: string, level: number) => `${what} 레벨 ${level}`,
+    close: "닫기",
+  },
+
   // What went by at the bottom of the map
   log: {
     title: "지난 알림",

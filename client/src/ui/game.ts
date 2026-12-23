@@ -11,7 +11,7 @@ import {
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
-import { attachInput, letterOf } from "../input";
+import { attachInput, type InputHandlers, letterOf } from "../input";
 import { fallsText } from "../outcome";
 import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
@@ -29,6 +29,7 @@ import { Lobby } from "./lobby";
 import { NoticeLog } from "./log";
 import { Nations, percent } from "./nations";
 import { InfoPanel } from "./panel";
+import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
@@ -93,6 +94,10 @@ export class Game {
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
   private readonly result: ResultCard;
+  /** The match that is over, watched again: a screen of its own over this one, whose map has no input meanwhile. */
+  replay: ReplayScreen | null = null;
+  private readonly attach: () => () => void;
+  private detach: () => void;
   private readonly played = new Played(localStorage);
   private readonly nations: Nations;
   private readonly confirm: Confirm;
@@ -210,7 +215,7 @@ export class Game {
   private settle: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
-  constructor(container: HTMLElement, join: JoinInfo, exits: GameExits) {
+  constructor(container: HTMLElement, private readonly join: JoinInfo, exits: GameExits) {
     this.root = el("div", "game", container);
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
@@ -296,10 +301,11 @@ export class Game {
     this.lobby = new Lobby(wrap, {
       start: () => this.control({ case: "startMatch", value: {} }),
       next: rematch,
+      watch: () => this.watchAgain(),
       fill: (fill) => this.control({ case: "setOpponents", value: { fill } }),
       limit: (ticks) => this.control({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
     });
-    this.result = new ResultCard(wrap, rematch, () => this.updateChrome());
+    this.result = new ResultCard(wrap, rematch, () => this.watchAgain(), () => this.updateChrome());
     this.confirm = new Confirm(wrap);
     this.cleanup.push(() => this.confirm.close());
     this.banner = el("div", "banner", wrap, S.reconnecting);
@@ -347,42 +353,43 @@ export class Game {
     ro.observe(wrap);
     this.cleanup.push(() => ro.disconnect());
 
-    this.cleanup.push(
-      attachInput(this.canvas, this.cam, {
-        moved: () => {
-          if (this.cam.scale !== this.zoomed) this.zooming = performance.now() + ZOOM_MS;
-          this.zoomed = this.cam.scale;
-          this.requestDraw();
-        },
-        glide: (dx, dy) => {
-          if (!this.geo) return;
-          this.cam.glide(dx, dy, this.geo.bounds, this.renderer.width, this.renderer.height);
-          this.requestDraw();
-        },
-        // The tools that take a click leave the drag to the map.
-        picking: () => this.tool === null,
-        pickStart: () => this.setBox({ from: this.ground, to: this.cam.toScreen(this.ground) }),
-        pickMove: (p) => this.box && this.setBox({ ...this.box, to: p }),
-        pickEnd: (p, add) => this.pickBox(p, add),
-        pickCancel: () => this.setBox(null),
-        hover: (p) => this.setHover(p),
-        over: (x, y) => this.toasts.follow(x, y),
-        press: (p) => {
-          this.pressed = this.renderer.hit(p);
-          this.ground = this.cam.toWorld(p);
-          this.spot = p;
-        },
-        click: (p, add) => this.click(p, add),
-        rightClick: (p, shift) => this.order(p, shift),
-        key: (e) => this.key(e),
-        shift: (holding) => this.hold({ holding }),
-        drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
-        strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
-        strokeCancel: () => this.resetStroke(),
-        strokeMove: (p) => (this.buildTool ? this.siteMove(p) : this.strokeMove(p)),
-        strokeEnd: (p) => (this.buildTool ? this.siteEnd(p) : this.strokeEnd(p)),
-      }),
-    );
+    const handlers: InputHandlers = {
+      moved: () => {
+        if (this.cam.scale !== this.zoomed) this.zooming = performance.now() + ZOOM_MS;
+        this.zoomed = this.cam.scale;
+        this.requestDraw();
+      },
+      glide: (dx, dy) => {
+        if (!this.geo) return;
+        this.cam.glide(dx, dy, this.geo.bounds, this.renderer.width, this.renderer.height);
+        this.requestDraw();
+      },
+      // The tools that take a click leave the drag to the map.
+      picking: () => this.tool === null,
+      pickStart: () => this.setBox({ from: this.ground, to: this.cam.toScreen(this.ground) }),
+      pickMove: (p) => this.box && this.setBox({ ...this.box, to: p }),
+      pickEnd: (p, add) => this.pickBox(p, add),
+      pickCancel: () => this.setBox(null),
+      hover: (p) => this.setHover(p),
+      over: (x, y) => this.toasts.follow(x, y),
+      press: (p) => {
+        this.pressed = this.renderer.hit(p);
+        this.ground = this.cam.toWorld(p);
+        this.spot = p;
+      },
+      click: (p, add) => this.click(p, add),
+      rightClick: (p, shift) => this.order(p, shift),
+      key: (e) => this.key(e),
+      shift: (holding) => this.hold({ holding }),
+      drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
+      strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
+      strokeCancel: () => this.resetStroke(),
+      strokeMove: (p) => (this.buildTool ? this.siteMove(p) : this.strokeMove(p)),
+      strokeEnd: (p) => (this.buildTool ? this.siteEnd(p) : this.strokeEnd(p)),
+    };
+    this.attach = () => attachInput(this.canvas, this.cam, handlers);
+    this.detach = this.attach();
+    this.cleanup.push(() => this.detach());
 
     this.store.designator.start(staffLoader(), () => this.showPreview());
 
@@ -430,6 +437,8 @@ export class Game {
       this.followUp();
       this.alertChanges();
     }
+    // Another match is open, or this one was brought back from before its end.
+    if (this.replay && (this.store.matchKey !== this.replay.matchKey || this.store.status?.phase !== MatchPhase.ENDED)) this.replay.close();
     this.tellFallen();
     this.tellAim();
     this.confirm.update();
@@ -481,6 +490,23 @@ export class Game {
     this.armyNews = [];
     this.log.clear();
     this.toasts.show(S.end.newMatch);
+  }
+
+  /** Watches the match that is over again. The way back is the result, as it was left. */
+  private watchAgain() {
+    const { static: st, matchKey, status } = this.store;
+    if (this.replay || !st || !this.geo || status?.phase !== MatchPhase.ENDED) return;
+    this.detach();
+    this.hold({ holding: false }); // Shift may go up unseen
+    this.setHover(null);
+    this.replay = new ReplayScreen(this.root, st, this.geo, matchKey, {
+      who: () => ({ matchId: this.join.matchId, sessionToken: this.store.token }),
+      closed: () => {
+        this.replay = null;
+        this.detach = this.attach();
+        this.requestDraw();
+      },
+    });
   }
 
   private askSurrender() {
@@ -1943,7 +1969,7 @@ export class Game {
       this.painted.port2.postMessage(null);
     }
     // Battles blink; a slow timer is enough and costs nothing when there are none.
-    if (animating && !this.blink) {
+    if (animating && !this.blink && !this.replay) {
       this.blink = setTimeout(() => {
         this.blink = null;
         this.requestDraw();
@@ -1954,6 +1980,7 @@ export class Game {
   destroy() {
     this.session.stop();
     this.armyBar.dropDrag();
+    this.replay?.close();
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.resting) clearTimeout(this.resting);

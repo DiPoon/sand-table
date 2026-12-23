@@ -15,6 +15,7 @@ export class ResultCard {
   private readonly title: HTMLElement;
   private readonly body: HTMLElement;
   private readonly again: HTMLButtonElement;
+  private readonly watch: HTMLButtonElement;
   private readonly waiting: HTMLElement;
   private readonly fold: HTMLButtonElement;
   /** Says that the next match is open, above the result of the last one. */
@@ -28,7 +29,7 @@ export class ResultCard {
   private over = false;
 
   /** `closed`: the player is done with the result of a match that another has followed. */
-  constructor(parent: HTMLElement, again: () => void, private readonly closed: () => void) {
+  constructor(parent: HTMLElement, again: () => void, watch: () => void, private readonly closed: () => void) {
     this.root = el("section", "result", parent);
     this.root.hidden = true;
     this.next = el("p", "next-match", this.root);
@@ -38,10 +39,13 @@ export class ResultCard {
     this.waiting = el("p", "muted", this.root, S.end.waiting);
     const row = el("div", "result-buttons", this.root);
     this.fold = el("button", "", row);
+    this.watch = el("button", "watch", row, S.replay.open);
+    this.watch.title = S.replay.openHint;
+    this.watch.onclick = watch;
     this.again = el("button", "primary", row, S.end.again);
     this.again.title = S.end.againHint;
     this.close = el("button", "go-on", row);
-    this.fold.type = this.again.type = this.close.type = "button";
+    this.fold.type = this.watch.type = this.again.type = this.close.type = "button";
     this.again.onclick = () => {
       this.left = this.last?.matchKey ?? "";
       again();
@@ -88,6 +92,7 @@ export class ResultCard {
     this.close.textContent = begun ? S.end.toMatch : S.end.toLobby;
     this.root.hidden = false;
     this.fold.hidden = !!past;
+    this.watch.hidden = !!past || !ended; // who fell early waits for the others
     this.again.hidden = !!past || !ended || !store.isHost;
     this.waiting.hidden = !!past || !ended || store.isHost;
     if (past && this.body.hidden) this.open(true);

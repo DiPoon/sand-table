@@ -1,0 +1,181 @@
+import { create } from "@bufbuild/protobuf";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type ReplayFrame, ReplayFrameSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { fetchFrame, PACES, Replay } from "./replay";
+
+const END = 1200;
+type Answer = ReplayFrame | null | Error;
+const view = (tick: number, end = END) => create(ReplayFrameSchema, { end: BigInt(end), checked: BigInt(end), view: { tick: BigInt(tick) } });
+const checking = (checked: number) => create(ReplayFrameSchema, { end: BigInt(END), checked: BigInt(checked) });
+
+/** A server that answers when it is told to, and what it was asked. */
+function watched() {
+  const asked: number[] = [];
+  const waiting: ((a: Answer) => void)[] = [];
+  const shown: number[] = [];
+  let drawn = () => Promise.resolve();
+  const replay = new Replay({
+    ask: (tick) => {
+      asked.push(tick);
+      return new Promise((done, fail) => waiting.push((a) => (a instanceof Error ? fail(a) : done(a))));
+    },
+    show: (v) => {
+      shown.push(Number(v.tick));
+      return drawn();
+    },
+    changed: () => {},
+  });
+  const answer = async (a: Answer = view(asked.at(-1)!)) => {
+    waiting.shift()!(a);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  /** Answers at once all that is asked in the time. */
+  const run = async (ms: number) => {
+    for (let t = 0; t < ms; t += 10) {
+      while (waiting.length) await answer();
+      await vi.advanceTimersByTimeAsync(10);
+    }
+  };
+  return { replay, asked, waiting, shown, answer, run, slowly: (f: () => Promise<void>) => (drawn = f) };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("a match watched again", () => {
+  it("waits for the check, and starts at the beginning, standing still", async () => {
+    const { replay, asked, shown, answer } = watched();
+    await answer(checking(300));
+    expect(replay).toMatchObject({ state: "checking", checked: 300, end: END });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked).toEqual([0, 0]);
+    // All checked, but the picture is not there yet.
+    await answer(checking(END));
+    expect(replay.state).toBe("checking");
+    await vi.advanceTimersByTimeAsync(200);
+    await answer();
+    expect(replay).toMatchObject({ state: "ready", shown: 0, playing: false });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([asked, shown]).toEqual([[0, 0, 0], [0]]);
+  });
+
+  it("shows nothing of a match that is not the one of the record", async () => {
+    const { replay, asked, shown, answer } = watched();
+    await answer(create(ReplayFrameSchema, { end: BigInt(END), checked: 24n, broken: true }));
+    expect(replay.state).toBe("broken");
+    replay.play(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([asked.length, shown, replay.playing]).toEqual([1, [], false]);
+  });
+
+  it("asks for one moment at a time, and then for where the bar is by now", async () => {
+    const { replay, asked, waiting, shown, answer } = watched();
+    await answer();
+    await vi.advanceTimersByTimeAsync(100);
+    for (const tick of [100, 200, 300]) replay.seek(tick);
+    await vi.advanceTimersByTimeAsync(0);
+    for (const tick of [400, 500]) replay.seek(tick);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([asked, waiting.length]).toEqual([[0, 300], 1]);
+    await answer();
+    await vi.advanceTimersByTimeAsync(100);
+    await answer();
+    expect([asked, shown]).toEqual([[0, 300, 500], [0, 300, 500]]);
+    replay.seek(END + 50);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(asked.at(-1)).toBe(END);
+  });
+
+  it("asks ten times a second at the most, and not before the last picture is drawn", async () => {
+    const { replay, asked, run, slowly } = watched();
+    await run(200);
+    asked.length = 0;
+    for (let i = 1; i <= 100; i++) {
+      replay.seek(i);
+      await run(10);
+    }
+    expect(asked.length).toBeGreaterThan(5);
+    expect(asked.length).toBeLessThanOrEqual(11);
+    await run(200);
+    asked.length = 0;
+    slowly(() => new Promise((done) => setTimeout(done, 500)));
+    for (let i = 1; i <= 100; i++) {
+      replay.seek(100 + i);
+      await run(10);
+    }
+    expect(asked.length).toBeLessThanOrEqual(3);
+  });
+
+  it("plays at its pace to the end, and from there from the beginning", async () => {
+    const { replay, run } = watched();
+    await run(200);
+    // The slowest that is through in two minutes.
+    expect(PACES[replay.pace]).toBe(24);
+    replay.play(true);
+    await run(10_000);
+    expect(replay.shown).toBeGreaterThan(220);
+    expect(replay.shown).toBeLessThanOrEqual(240);
+    replay.setPace(3);
+    await run(4000);
+    expect(replay).toMatchObject({ playing: false, shown: END, target: END });
+    replay.play(true);
+    expect(replay.target).toBe(0);
+    replay.play(false);
+    await run(500);
+    expect(replay.shown).toBe(0);
+  });
+
+  it("does not play on under a hand on the bar", async () => {
+    const { replay, run } = watched();
+    await run(200);
+    replay.play(true);
+    replay.hold(true);
+    replay.seek(600);
+    await run(3000);
+    expect(replay.shown).toBe(600);
+    replay.hold(false);
+    await run(1000);
+    expect(replay.shown).toBeGreaterThan(610);
+    expect(replay.shown).toBeLessThanOrEqual(624);
+  });
+
+  it("asks again without an answer, and when the server checks anew", async () => {
+    const { replay, asked, answer } = watched();
+    await answer();
+    replay.seek(50);
+    await vi.advanceTimersByTimeAsync(100);
+    await answer(new Error("the server is away"));
+    expect(replay.unheard).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await answer(checking(10));
+    expect(replay).toMatchObject({ unheard: false, state: "checking", target: 50 });
+    await vi.advanceTimersByTimeAsync(200);
+    await answer(null); // a newer request took its place
+    expect(replay.unheard).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    await answer();
+    expect(replay).toMatchObject({ state: "ready", shown: 50 });
+    expect(asked).toEqual([0, 50, 50, 50, 50]);
+  });
+
+  it("asks nothing more once it is left", async () => {
+    const { replay, asked, shown, answer } = watched();
+    replay.stop();
+    await answer();
+    replay.seek(5);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([asked, shown]).toEqual([[0], []]);
+  });
+
+  it("tells a request that was overtaken from one that failed", async () => {
+    const viewer = { matchId: "default", matchKey: "k", sessionToken: "t" };
+    const answers = (status: number) => vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status })));
+    answers(409);
+    expect(await fetchFrame(viewer, 3)).toBeNull();
+    answers(403);
+    await expect(fetchFrame(viewer, 3)).rejects.toThrow("403");
+  });
+});
