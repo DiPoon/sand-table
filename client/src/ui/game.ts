@@ -17,7 +17,7 @@ import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
-import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
+import { armyColor, type Crossing, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
   type Army, type Change, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
@@ -33,7 +33,8 @@ import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
-import { sections } from "../roster";
+import { FLEET, sections } from "../roster";
+import { type SeaEvent, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
@@ -106,6 +107,8 @@ export class Game {
   private news: Happening[] = [];
   private readonly armyWatch = new ArmyWatch();
   private armyNews: ArmyEvent[] = [];
+  private readonly seaWatch = new SeaWatch();
+  private seaNews: SeaEvent[] = [];
   /** What was told before there was a view to tell the time by. */
   private untimed: (() => void)[] = [];
   private telling: ReturnType<typeof setTimeout> | null = null;
@@ -249,6 +252,10 @@ export class Game {
       loose: () => {
         if (this.buildTool) this.setBuildTool(null);
         this.selectArmy(0, [0]);
+      },
+      fleet: () => {
+        if (this.buildTool) this.setBuildTool(null);
+        this.selectArmy(0, [FLEET]);
       },
       group: () => this.group(),
       dissolve: () => this.askDissolve(),
@@ -427,8 +434,10 @@ export class Game {
         }
         this.matchKey = this.store.matchKey;
         this.watch.reset();
+        this.seaWatch.reset();
         for (const note of this.untimed.splice(0)) note();
       }
+      this.seaNews.push(...this.seaWatch.observe(this.store));
       this.tell(this.watch.observe(this.store));
     }
     if (c === "plan") this.tellRecalled(this.recalled.splice(0));
@@ -488,6 +497,7 @@ export class Game {
     this.armyWatch.reset();
     this.news = [];
     this.armyNews = [];
+    this.seaNews = [];
     this.log.clear();
     this.toasts.show(S.end.newMatch);
   }
@@ -544,16 +554,24 @@ export class Game {
   private tell(news: Happening[], armies: ArmyEvent[] = []) {
     this.news.push(...news);
     this.armyNews.push(...armies);
-    if ((!this.news.length && !this.armyNews.length) || this.telling) return;
+    if ((!this.news.length && !this.armyNews.length && !this.seaNews.length) || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
-      const { news, armyNews } = this;
+      const { news, armyNews, seaNews } = this;
       this.news = [];
+      this.seaNews = [];
       this.armyNews = [];
       // All of it goes with the match, or with the faction: the card says so.
       const { status, factionId } = this.store;
       if (status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId)) return;
       this.tellNews(news);
+      for (const { text, urgent, province, divisions } of seaNotices(seaNews, (p) => provinceName(this.store, p), whole)) {
+        this.announce(text, urgent ? "error" : "info", 8000, () => {
+          const ids = divisions.filter((id) => this.store.division(id)?.own);
+          this.showProvince(ids.length ? this.store.division(ids[0])!.province : province);
+          if (ids.length) this.pick(ids); // in hand, as the next thing is to send them somewhere
+        });
+      }
       for (const { text, urgent, armies } of armyNotices(armyNews)) {
         this.announce(text, urgent ? "error" : "info", 8000, () => this.showArmies(armies));
       }
@@ -944,6 +962,7 @@ export class Game {
       selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
       size: this.size, sector: this.sector, plans, picked: this.picked,
       loose: this.listed[0] === 0,
+      fleet: this.listed[0] === FLEET,
     });
     this.legend.replaceChildren();
     if (army) {
@@ -1015,11 +1034,16 @@ export class Game {
 
   /** Puts the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   private assign(corps: number | "new") {
-    const divisionIds = [...this.selected].sort((a, b) => a - b);
-    if (!divisionIds.length) return;
+    const divisionIds = this.troops().sort((a, b) => a - b);
+    if (!divisionIds.length) return this.selected.size ? this.toasts.show(S.noCorpsForShips) : undefined;
     const newCorps = corps === "new";
     const sent = this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId: newCorps ? 0 : corps, newCorps } });
     if (sent) this.assigned();
+  }
+
+  /** The selected divisions without the warships. */
+  private troops(): number[] {
+    return [...this.selected].filter((id) => !this.store.isShip(this.store.division(id)!));
   }
 
   /** What is moved out of a list is no longer picked: the next divisions go somewhere else. */
@@ -1042,7 +1066,9 @@ export class Game {
     }
     else if (!this.session.ready) this.unsent();
     else {
-      this.plans.joinLater(corps.place, [...this.selected]);
+      const troops = this.troops();
+      if (!troops.length) return this.toasts.show(S.noCorpsForShips);
+      this.plans.joinLater(corps.place, troops);
       this.assigned();
       this.updateArmies();
     }
@@ -1112,6 +1138,7 @@ export class Game {
     this.size = size;
     this.holding = holding;
     // Shift comes with every move of the pointer, and is used without the brush too.
+    if (!this.tool) return this.showPreview(); // with Shift an order goes on from the last one
     if (this.tool !== "occupy" || (before === this.erasing && !resized)) return;
     this.stroke?.take(this.erasing, size);
     this.updateArmies();
@@ -1351,10 +1378,12 @@ export class Game {
     const army = this.hl.armies.find((a) => a.id === this.army);
     let text = this.tool ? (this.erasing ? S.eraseHint : S.hintTool[this.tool])
       : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy
+      : this.selected.size && !this.troops().length ? S.hintFleet
       : this.selected.size ? (this.listedArmies().length ? `${S.hintDivision} · ${S.hintListed}` : S.hintDivision) : S.hintSelect;
     let invalid = false;
     let costly = false;
     this.hl.stroke = null;
+    this.hl.crossing = null;
     this.hl.site = null;
     this.hl.offered = this.buildTool === "raise" ? this.store.building.raisingHubs() : [];
     if (this.buildTool) ({ text, invalid, costly = false } = this.buildPreview());
@@ -1387,11 +1416,47 @@ export class Game {
         }
       }
     }
+    if (!this.tool && !this.buildTool && hover >= 0) {
+      const way = this.wayTo(hover);
+      if (way) ({ text, invalid = false, crossing: this.hl.crossing = null } = way);
+    }
     this.hint.classList.toggle("invalid", invalid);
     this.hint.classList.toggle("costly", costly);
     if (this.hint.textContent !== text) this.hint.textContent = text;
     this.showHeld();
     this.requestDraw();
+  }
+
+  /**
+   * What an order to go there would mean, if it is more than a walk: that there is no way, or where
+   * they get on and off a ship. Of several places the one with the most divisions tells, and with
+   * Shift the end of what is ordered so far.
+   */
+  private wayTo(dest: number): { text: string; invalid?: boolean; crossing?: Crossing } | null {
+    const st = this.store.static;
+    const ids = this.army ? sections(this.store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : this.troops();
+    if (!st || (!ids.length && !this.selected.size)) return null;
+    const none = { text: S.reject[RejectReason.NO_PATH], invalid: true };
+    if (!st.reachable(dest)) return none;
+    if (!ids.length) return st.isSea(dest) ? null : { text: S.shipsStay, invalid: true };
+    const at = this.crowded(ids);
+    const d = this.store.division(ids.find((id) => this.store.division(id)?.province === at) ?? 0);
+    if (!d) return null;
+    const from = (this.holding && !this.army && stopsOf(this.store, d, this.hl.pending).at(-1)) || at;
+    if (from === dest) return null;
+    const path = this.store.designator.route(this.store.provinces, this.store.factionId, d.type, from, dest);
+    if (path === undefined) return null; // nobody here can tell yet
+    if (!path) return none;
+    const first = path.findIndex((p) => st.isSea(p));
+    if (first < 0 && !st.isSea(from)) return null;
+    const boards = first < 0 || st.isSea(from) ? -1 : path[first - 1] ?? from;
+    const lands = path.find((p, i) => i >= Math.max(0, first) && !st.isSea(p)) ?? -1;
+    const ticks = st.ticks(d.type, from, path);
+    const name = (p: number) => provinceName(this.store, p);
+    const text = boards >= 0 && lands >= 0 ? S.crossingPreview(name(boards), name(lands), ticks)
+      : boards >= 0 ? S.boardingPreview(name(boards), ticks)
+      : lands >= 0 ? S.landingPreview(name(lands), ticks) : null;
+    return text ? { text, crossing: { from, path, boards, lands } } : null;
   }
 
   /** The painting tool in hand, beside the pointer. */
@@ -1657,13 +1722,17 @@ export class Game {
     const dest = this.aim(p);
     if (dest < 0) return;
     if (this.army) {
-      if (!this.store.static?.passable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
+      if (!this.store.static?.reachable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
       for (const armyId of this.commanded()) {
         this.sendToArmy({ case: "moveArmy", value: { armyId, destination: dest, append } });
       }
       return;
     }
-    for (const id of this.selected) {
+    // Warships cannot go ashore: of a mixed selection the divisions go alone.
+    const ashore = !!this.store.static?.passable(dest);
+    const going = ashore ? this.troops() : [...this.selected];
+    if (going.length < this.selected.size) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
+    for (const id of going) {
       const seq = this.session.move(id, dest, append);
       if (!seq) {
         this.unsent();
@@ -1822,8 +1891,8 @@ export class Game {
       this.panel.update(this.store, this.selected, this.hl.province, corps, this.listed);
       this.showPreview();
     }
-    // Once the last one has found a corps the list is over, not waiting for the next without one.
-    if (this.listed[0] === 0 && this.hl.province < 0 && !this.panel.listing) this.listed = [];
+    // Once the last one has found a corps, or gone down, the list is over, not waiting for the next.
+    if (this.listed[0] <= 0 && this.hl.province < 0 && !this.panel.listing) this.listed = [];
     this.showLegend();
   }
 

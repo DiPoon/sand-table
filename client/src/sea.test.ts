@@ -1,0 +1,238 @@
+// The sea as the page knows it: how far it is by ship, what its provinces are called, what is lost
+// there, what those on it are doing, and what the player is told of it.
+
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import { beforeEach, describe, expect, it } from "vitest";
+import { designatorOf, mapOf } from "./testkit";
+import {
+  type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, SnapshotSchema, WelcomeSchema,
+} from "./gen/sandtable/v1/sandtable_pb";
+import { shoreOf, placeName } from "./names";
+import { doing, FLEET, portOf, sections } from "./roster";
+import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
+import { Store } from "./store";
+import { S } from "./strings";
+
+const [INFANTRY, SHIP] = [0, 1];
+// West(0) - port(1) ~ near(2) ~ open(3) ~ far(4) ~ landing(5) - east(6), and a lake(7).
+const NAMES = ["서쪽", "나루", "", "", "", "", "동쪽", ""];
+const TERRAIN = [0, 0, 1, 1, 1, 0, 0, 2];
+
+const map = mapOf({
+  terrains: [
+    { key: "plains", moveCost: 1000n, passable: true },
+    { key: "sea", moveCost: 1000n, passable: false, sea: true },
+    { key: "lake", name: "호수", moveCost: 1000n, passable: false },
+  ],
+  unitTypes: [
+    { key: "infantry", speed: 4n, maxOrg: 100, maxStrength: 100, raiseCost: 50_000n, raisePace: 1000n },
+    { key: "warship", speed: 10n, maxOrg: 100, maxStrength: 100, raiseCost: 400_000n, raisePace: 1000n, naval: true },
+  ],
+  provinces: NAMES.map((name, i) => ({ key: `p${i}`, name, terrain: TERRAIN[i] })),
+  edges: [{ a: 0, b: 1, distance: 40n }, { a: 5, b: 6, distance: 40n }],
+  lanes: [
+    { a: 1, b: 2, distance: 20n }, { a: 2, b: 3, distance: 40n }, { a: 3, b: 4, distance: 40n }, { a: 4, b: 5, distance: 30n },
+  ],
+  factions: [{ key: "azure" }, { key: "crimson" }],
+  naval: { transportSpeed: 8n, laneCapacity: 240_000n, raid: 60_000n, routLoss: 500n },
+});
+
+type Troop = MessageInitShape<typeof DivisionViewSchema>;
+const ours = (id: number, province: number, more: Troop = {}): Troop =>
+  ({ id, faction: 1, own: true, type: INFANTRY, name: `${id}사단`, province, strength: 100, org: 100, ...more });
+const ship = (id: number, province: number, more: Troop = {}) => ours(id, province, { type: SHIP, name: `${id}함`, ...more });
+
+let store: Store;
+let tick: number;
+
+function start(divisions: Troop[], hub = 1) {
+  store = new Store();
+  store.welcome(create(WelcomeSchema, { factionId: 1, static: map }));
+  tick = 0;
+  store.snapshot(create(SnapshotSchema, {
+    provinces: NAMES.map((_, id) => ({
+      id, visible: true, controller: [1, 1, 0, 0, 0, 2, 2, 0][id], hub: id === 1 ? hub : 0,
+      own: id < 2 ? { stock: 5000n } : undefined,
+    })),
+    divisions,
+    faction: create(FactionViewSchema, {}),
+  }));
+}
+
+function next(delta: MessageInitShape<typeof Delta>) {
+  store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...delta }));
+}
+
+describe("a map with a sea", () => {
+  beforeEach(() => start([]));
+
+  it("is walked on land and sailed at sea", () => {
+    const st = store.static!;
+    expect([0, 3, 7].map((p) => [st.passable(p), st.isSea(p), st.reachable(p)])).toEqual([[true, false, true], [false, true, true], [false, false, false]]);
+    expect(st.lanes[2]).toEqual([1, 3]);
+    expect(st.neighbours[1]).toEqual([0]);
+    expect([0, 1, 2].map((p) => st.byTheSea(p))).toEqual([false, true, false]);
+    expect([st.distance(1, 2), st.laneLength(1, 2), st.stepCost(1, 2)]).toEqual([undefined, 20, 20_000]);
+  });
+
+  it("takes whole ticks for each step: on foot, by ship, and a warship at its own speed", () => {
+    const st = store.static!;
+    // 40/4, then 20, 40, 40 and 30 km at 8, then 40/4 again.
+    expect(st.ticks(INFANTRY, 0, [1, 2, 3, 4, 5, 6])).toBe(10 + 3 + 5 + 5 + 4 + 10);
+    expect(st.ticks(SHIP, 2, [3, 4])).toBe(8);
+  });
+
+  it("calls the sea after the nearest shore, one with a name first", () => {
+    const st = store.static!;
+    expect([1, 2, 3, 4, 5, 7].map((p) => placeName(st, p))).toEqual(["나루", "나루 앞바다", "먼바다", "p5 앞바다", "p5", "호수"]);
+    expect([2, 3].map((p) => shoreOf(st, p))).toEqual([1, -1]);
+    expect(placeName(st, 99)).toBe("#99");
+  });
+
+  it("has a port where a hub of the player's stands by the sea", () => {
+    expect([0, 1, 5].map((p) => store.isPort(p))).toEqual([false, true, false]);
+    start([], 0);
+    expect(store.isPort(1)).toBe(false);
+  });
+});
+
+it("the staff tells which way a division would go over the sea, and that a lake is out of reach", async () => {
+  start([]);
+  const designator = await designatorOf(map);
+  const way = (type: number, from: number, to: number) => designator.route(store.provinces, 1, type, from, to);
+  expect(way(INFANTRY, 0, 6)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(way(INFANTRY, 0, 1)).toEqual([1]);
+  expect(way(INFANTRY, 0, 7)).toBeNull();
+  expect(way(SHIP, 2, 4)).toEqual([3, 4]);
+  expect(way(SHIP, 2, 1)).toBeNull();
+});
+
+describe("what those at sea are doing", () => {
+  const what = (d: Troop) => {
+    start([d]);
+    return doing(store, store.divisions[0]).what;
+  };
+
+  it("of a division: it crosses, waits, or cannot land", () => {
+    expect(what(ours(1, 3, { path: [4, 5] }))).toBe("sailing");
+    expect(what(ours(1, 3, { org: 40 }))).toBe("adrift"); // nothing comes back at sea
+    expect(what(ours(1, 4, { path: [5], halt: Halt.ORGANIZATION }))).toBe("unfit");
+    expect(what(ours(1, 4, { retreating: true }))).toBe("retreating");
+    expect(what(ours(1, 5))).toBe("fighting"); // ashore on hostile ground
+  });
+
+  it("of a warship: it is mended off a port alone", () => {
+    expect(what(ship(1, 3))).toBe("holding");
+    expect(what(ship(1, 3, { strength: 40 }))).toBe("damaged");
+    expect(what(ship(1, 2, { strength: 40 }))).toBe("recovering");
+    expect(portOf(store, store.divisions[0])).toBe(1);
+    expect(what(ship(1, 2, { path: [3] }))).toBe("moving");
+  });
+
+  it("nobody attacks the sea by lying in it", () => {
+    start([ours(1, 3), ship(2, 3), ours(3, 5)]);
+    expect(store.divisions.map((d) => store.attacks(d))).toEqual([false, false, true]);
+  });
+
+  it("the fleet is listed by itself, and not among those in no corps", () => {
+    start([ours(1, 0), ship(2, 3), ship(3, 2)]);
+    const listed = (chosen: number[]) => sections(store, chosen).map((s) => [s.corps, s.divisions.map((d) => d.id)]);
+    expect(listed([0])).toEqual([[0, [1]]]);
+    expect(listed([FLEET])).toEqual([[FLEET, [2, 3]]]);
+    start([ours(1, 0)]);
+    expect(listed([FLEET])).toEqual([]);
+  });
+});
+
+/** A send from the port over the sea to the landing, and what was sunk of it, in products. */
+const lose = (lost: number, seen = true) => ({
+  sends: [{ id: 1, path: [0, 1, 2, 3, 4, 5, 6], left: 90_000n, moved: 10_000n, lost: BigInt(lost * 1000) }],
+  faction: create(FactionViewSchema, { sunk: lost && seen ? [{ province: 3, amount: BigInt(lost * 1000) }] : [] }),
+});
+
+describe("supplies sunk at sea", () => {
+  it("are counted for a day, where it happened and at the port they were bound for", () => {
+    start([]);
+    next(lose(4));
+    next(lose(2));
+    expect([store.lostAt(3), store.lostAt(2), store.lostTo(5), store.lostTo(6)]).toEqual([6, 0, 6, 0]);
+    expect(store.lostNow()).toEqual({ amount: 2, province: 3 });
+    for (let i = 0; i < 23; i++) next(lose(0));
+    expect([store.lostAt(3), store.lostTo(5)]).toEqual([2, 2]);
+    next(lose(0));
+    expect([store.lostAt(3), store.lostTo(5)]).toEqual([0, 0]);
+  });
+
+  it("are not counted again in a tick that tells nothing of them", () => {
+    start([]);
+    next(lose(4));
+    next({ finishedSends: [1], faction: create(FactionViewSchema, {}) });
+    expect([store.lostAt(3), store.lostTo(5)]).toEqual([4, 4]);
+  });
+
+  it("out of sight lead to the port they were bound for", () => {
+    start([]);
+    next(lose(4, false));
+    expect(store.lostNow()).toEqual({ amount: 4, province: 5 });
+  });
+});
+
+describe("news of the sea", () => {
+  let watch: SeaWatch;
+  const begin = (divisions: Troop[]) => {
+    start(divisions);
+    watch = new SeaWatch();
+    watch.observe(store);
+  };
+  const after = (delta: MessageInitShape<typeof Delta>) => {
+    next(delta);
+    return watch.observe(store);
+  };
+
+  it("tells of losses at once, and then what a day came to", () => {
+    begin([]);
+    expect(after(lose(4))).toEqual([{ kind: "sunk", amount: 4, province: 3 }]);
+    for (let i = 0; i < 23; i++) expect(after(lose(1))).toEqual([]);
+    expect(after(lose(1))).toEqual([{ kind: "sunk", amount: 24, province: 3 }]);
+  });
+
+  it("tells of a division under fire at sea once a day, and not of one that fights ashore", () => {
+    begin([ours(1, 3, { path: [4] }), ours(2, 5), ship(3, 3)]);
+    const hit = (strength: number) => after({ divisions: [ours(1, 3, { path: [4], strength }), ours(2, 5, { strength }), ship(3, 3, { strength })] });
+    expect(hit(90)).toEqual([{ kind: "struck", name: "1사단", division: 1, province: 3 }]);
+    expect(hit(80)).toEqual([]);
+  });
+
+  it("does not take what a rout costs for fire", () => {
+    begin([ours(1, 5, { retreating: true, path: [4] })]);
+    expect(after({ divisions: [ours(1, 4, { strength: 50 })] })).toEqual([{ kind: "driven", name: "1사단", division: 1, province: 4 }]);
+  });
+
+  it("tells of one that cannot land, at the shore it was to land on", () => {
+    begin([ours(1, 4, { path: [5] })]);
+    const stuck = { divisions: [ours(1, 4, { path: [5], halt: Halt.ORGANIZATION })] };
+    expect(after(stuck)).toEqual([{ kind: "unfit", name: "1사단", division: 1, province: 5 }]);
+    expect(after(stuck)).toEqual([]);
+  });
+
+  it("tells of enemies that come ashore on the player's land, and not of those that go home", () => {
+    const enemy = (id: number, province: number) => ours(id, province, { faction: 2, own: false });
+    begin([enemy(1, 2), enemy(2, 2), enemy(3, 4), enemy(4, 0)]);
+    expect(after({ divisions: [enemy(1, 1), enemy(2, 1), enemy(3, 5), enemy(4, 1)] })).toEqual([{ kind: "landed", divisions: 2, province: 1 }]);
+  });
+
+  it("puts all of a kind in one line, that leads to them", () => {
+    const events: SeaEvent[] = [
+      { kind: "sunk", amount: 4, province: 3 },
+      { kind: "struck", name: "1사단", division: 1, province: 3 },
+      { kind: "struck", name: "2사단", division: 2, province: 4 },
+      { kind: "landed", divisions: 2, province: 1 },
+      { kind: "landed", divisions: 1, province: 0 },
+    ];
+    const lines = seaNotices(events, (p) => `P${p}`, String);
+    expect(lines.map(({ province, divisions }) => [province, divisions])).toEqual([[1, []], [3, [1, 2]], [3, []]]);
+    expect(lines[0].text).toBe(S.seaNews.landed(3, "P1"));
+    expect(lines[1].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
+    expect(lines[2].text).toBe(S.seaNews.sunk("4", "P3"));
+  });
+});

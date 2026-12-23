@@ -5,6 +5,7 @@
 
 import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
+import { placeName } from "../names";
 import { type ProductionList, type Store, switchable, tearsDown, type Work } from "../store";
 import { S } from "../strings";
 import { type BuildTool, type Job, moved, type Row, standard, switched, type WorksCommand } from "../works";
@@ -62,10 +63,7 @@ const setText = (e: HTMLElement, text: string) => {
   if (e.textContent !== text) e.textContent = text;
 };
 
-export const provinceName = (store: Store, id: number) => {
-  const p = store.static?.provinces[id];
-  return p ? p.name || p.key : `#${id}`;
-};
+export const provinceName = (store: Store, id: number) => placeName(store.static, id);
 
 /** What a work is and where, for the list and the panel of its province. */
 export function jobName(store: Store, job: Job): string {
@@ -86,6 +84,7 @@ export function jobName(store: Store, job: Job): string {
       return S.work.demolish(S.railTo(provinceName(store, w.other)));
     default: {
       const type = store.static!.unitTypes[w.unitType];
+      if (type?.naval) return S.work.shipJob(type.name || type.key, at);
       const army = w.army ? store.army(w.army)?.name : undefined;
       return S.work.raise(type?.name || type?.key || "?", at, army ?? S.noArmy);
     }
@@ -356,7 +355,7 @@ export class WorksPanel {
       return (list) => stock(list.stock);
     }
     if (kind === ProductionKind.RAISE) {
-      const types = this.store!.static!.unitTypes.map((u, i): [string, string] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost))]);
+      const types = this.store!.static!.unitTypes.flatMap((u, i): [string, string][] => (u.naval ? [] : [[String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost))]]));
       const type = choose(S.line.raiseType, types, (raiseType) => ({ raiseType }));
       const counts = [0, 3, 5, 8, 10, 12, 15, 20, 30].map((n): [string, string] => [String(n), n ? S.line.upTo(n) : S.line.noEnd]);
       const perCorps = choose(S.line.perCorps, counts, (perCorps) => ({ perCorps }));

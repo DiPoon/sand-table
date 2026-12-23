@@ -124,7 +124,7 @@ export function fullText(store: Store, province: number): string {
  */
 export function urgent(store: Store, d: Division): boolean {
   const worn = d.strength < WORN * (store.static?.unitTypes[d.type]?.maxStrength ?? 0);
-  return d.lack === Lack.CUT || (worn && (d.lack === Lack.EMPTY || d.lack === Lack.NARROW));
+  return d.lack === Lack.CUT || (worn && (d.lack === Lack.EMPTY || d.lack === Lack.NARROW || d.lack === Lack.RAIDED));
 }
 
 /** Own divisions in a province by why they go short, the most first. */

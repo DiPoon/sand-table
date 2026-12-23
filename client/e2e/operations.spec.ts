@@ -182,7 +182,7 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
           const here = [...open].reduce((a, b) => (cost.get(b)! < cost.get(a)! ? b : a));
           open.delete(here);
           for (const next of st!.neighbours[here]) {
-            const step = st!.passable(next) ? st!.edgeCost(here, next) : undefined;
+            const step = st!.passable(next) ? st!.stepCost(here, next) : undefined;
             if (step === undefined || cost.get(here)! + step >= (cost.get(next) ?? Infinity)) continue;
             cost.set(next, cost.get(here)! + step);
             previous.set(next, here);

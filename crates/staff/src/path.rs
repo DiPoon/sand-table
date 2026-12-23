@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::ProvinceId;
+use sim::{ProvinceId, UnitTypeId};
 
 use crate::map::{Map, UnitType};
 
@@ -88,6 +88,20 @@ pub(crate) fn connected(map: &Map, naval: bool, from: ProvinceId, to: ProvinceId
         }
     }
     false
+}
+
+/// 직접 이동(우클릭)을 지금 시키면 갈 길([`Pathfinder::find_direct`]). `from`은 빼고 `to`는 넣는다. 화면이 명령을 내기 전에
+/// 어디서 배를 타고 어디에 내리는지 보일 때 쓴다. 갈 수 없으면 `None`이다.
+pub fn route(
+    map: &Map,
+    unit: UnitTypeId,
+    ours: impl Fn(ProvinceId) -> bool,
+    from: ProvinceId,
+    to: ProvinceId,
+) -> Option<Vec<ProvinceId>> {
+    let unit = map.unit_type(unit);
+    let path = Pathfinder::new(map.provinces.len()).find_direct(map, unit, ours, from, to)?;
+    Some(path.into())
 }
 
 impl Pathfinder {

@@ -36,7 +36,7 @@ describe("what is news", () => {
     // Province 0 has a factory and a hub, 1 has nothing to lose.
     store.provinces = store.provinces.map((p) => ({ ...p, controller: 2, own: undefined }));
     expect(watch.observe(store)).toEqual([
-      { kind: "lost", name: "1th", province: 1 },
+      { kind: "lost", name: "1th", province: 1, ship: false },
       { kind: "taken", factory: true, hub: true, province: 0 },
     ]);
     expect(watch.observe(store)).toEqual([]);
@@ -129,7 +129,7 @@ describe("what is news", () => {
     store.rails = [{ a: 0, b: 1, level: 1, flow: 0, work: 0 }, { a: 1, b: 2, level: 1 }];
     const raised = (id: number) => ({ ...division(id), province: 5, type: 0, army: 4 }) as Division;
     store.divisions = [division(1), raised(5), raised(6)]; // one of them is the list's, the other the player's
-    expect(watch.observe(store)).toEqual([{ kind: "raised", name: "6th", province: 5 }]);
+    expect(watch.observe(store)).toEqual([{ kind: "raised", name: "6th", province: 5, ship: false }]);
   });
 
   it("is a new division, a level more, and nothing of the first view", () => {
@@ -141,7 +141,7 @@ describe("what is news", () => {
     store.provinces = store.provinces.map((p, i) => ({ ...p, factory: i === 1 ? 1 : p.factory, hub: i === 2 ? 2 : p.hub }));
     store.rails = [{ a: 0, b: 1, level: 1, flow: 0, work: 0 }, { a: 1, b: 2, level: 2 }];
     expect(watch.observe(store)).toEqual([
-      { kind: "raised", name: "5th", province: 5 },
+      { kind: "raised", name: "5th", province: 5, ship: false },
       { kind: "built", facility: WorkKind.FACTORY, level: 1, province: 1 },
       { kind: "built", facility: WorkKind.RAIL, level: 1, province: 0 },
     ]);
@@ -177,13 +177,13 @@ describe("what is news", () => {
 
 it("one line tells everything at once and leads to the first place", () => {
   const name = (p: number) => `P${p}`;
-  const raised = (id: number): Happening => ({ kind: "raised", name: `${id}th`, province: id });
+  const raised = (id: number): Happening => ({ kind: "raised", name: `${id}th`, province: id, ship: false });
   const built = (facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL, province: number): Happening => ({ kind: "built", facility, level: 2, province });
   expect(bundle([raised(3)], name)).toEqual({ text: "3th 창설 완료", province: 3 });
   expect(bundle([built(WorkKind.HUB, 7)], name)).toEqual({ text: "P7 보급 허브 레벨 2 완공", province: 7 });
   expect(bundle([built(WorkKind.FACTORY, 4), raised(3), raised(5), built(WorkKind.HUB, 6), built(WorkKind.RAIL, 1), built(WorkKind.RAIL, 2), { kind: "empty" }], name))
     .toEqual({ text: "사단 2개 창설 완료 · 시설 2곳 완공 · 철도 2구간 완공 · 허브의 재고가 바닥났습니다", province: 3 });
-  const lost = (id: number): Happening => ({ kind: "lost", name: `${id}th`, province: id });
+  const lost = (id: number): Happening => ({ kind: "lost", name: `${id}th`, province: id, ship: false });
   const taken = (province: number, factory: boolean, hub: boolean): Happening => ({ kind: "taken", factory, hub, province });
   expect(bundle([raised(3), taken(8, true, true), lost(2)], name))
     .toEqual({ text: "2th 소멸 · P8의 생산 시설·보급 허브 빼앗김 · 3th 창설 완료", province: 2 });

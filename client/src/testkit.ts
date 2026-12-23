@@ -14,6 +14,7 @@ const wasm = readFileSync(join(import.meta.dirname, "staff.wasm"));
 export function mapOf(init: MessageInitShape<typeof StaticDataSchema>): StaticData {
   const rules: MessageInitShape<typeof StaticDataSchema> = {
     dataHash: new Uint8Array(32),
+    naval: { transportSpeed: 8n, laneCapacity: 1n },
     economy: { factoryPace: 1n, hubPace: 1n, railPace: 1n },
     operations: { thresholds: [{ minOrg: 0n }, { minOrg: 0n }, { minOrg: 0n }] },
   };

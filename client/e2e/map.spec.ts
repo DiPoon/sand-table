@@ -116,7 +116,7 @@ test("map modes switch and a province shows its facilities", async ({ page, requ
   await expect(page.locator(".panel")).not.toContainText(/승점|수도/); // there are none
 });
 
-test("an unnamed sea cell is called by its terrain, not an internal key", async ({ page, request }) => {
+test("an unnamed sea cell is called by the shore it lies off, or by its terrain, not by an internal key", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("sailor");
@@ -138,9 +138,7 @@ test("an unnamed sea cell is called by its terrain, not an internal key", async 
   });
   expect(at).not.toBeNull();
   await page.mouse.click(at!.x, at!.y);
-  await expect(page.locator(".panel h2")).toHaveText("바다");
-  // Water is never in sight on a generated map, and has nothing to hide.
-  await expect(page.locator(".panel")).not.toContainText("시야 밖");
+  await expect(page.locator(".panel h2")).toHaveText(/^(바다|.+ 앞바다)$/);
 });
 
 test("zoomed in, only provinces near the screen are labelled and marked", async ({ page, request }) => {

@@ -150,6 +150,89 @@ fn the_answer_is_what_the_staff_takes_on() {
     assert_eq!(kinds.len(), 5, "{kinds:?}");
 }
 
+/// 길을 물을 때 넣는 바이트.
+fn way(control: &[u8], us: u8, unit: u16, from: ProvinceId, to: ProvinceId) -> Vec<u8> {
+    let mut bytes = vec![us, u8::try_from(unit).unwrap()];
+    bytes.extend(from.0.to_le_bytes());
+    bytes.extend(to.0.to_le_bytes());
+    bytes.extend(control);
+    bytes
+}
+
+fn cells(answer: &[u8]) -> Vec<ProvinceId> {
+    let (cells, rest) = answer.as_chunks();
+    assert!(rest.is_empty());
+    cells
+        .iter()
+        .map(|&cell| ProvinceId(u32::from_le_bytes(cell)))
+        .collect()
+}
+
+/// 유럽의 사단과 군함을 여기저기로 보낼 때, 미리 물은 길이 명령을 받은 참모가 정한 길과 같다. 거부하는 곳에서는 비어 있다.
+#[test]
+fn the_way_is_the_one_the_staff_takes() {
+    let world = world("europe");
+    let map = Map::of(&world);
+    let designator = Designator::new(&static_data(&world).encode_to_vec()).unwrap();
+    let state = sim::Engine::new(world.clone()).initial_state(1);
+    // 걷기만 하는 길, 배를 타는 길, 군함의 길, 갈 수 없는 곳.
+    let mut kinds = [0; 4];
+    for us in (0..world.factions.len()).map(FactionId::from_index) {
+        let view = View::build(&world, &state, us);
+        let control = view.provinces.iter();
+        let control: Vec<u8> = control
+            .map(|p| p.controller.map_or(0, FactionId::get))
+            .collect();
+        for ship in [false, true] {
+            let mut own = view.divisions.iter().filter(|d| d.faction == us);
+            let d = own.find(|d| world.unit_type(d.unit_type).naval == ship);
+            let Some(d) = d else { continue };
+            for to in (us.index()..world.provinces.len()).step_by(149) {
+                let to = ProvinceId::from_index(to);
+                let bytes = way(&control, us.get(), d.unit_type.0, d.province, to);
+                let answer = cells(&designator.route(&bytes).unwrap());
+                let mut staff = Staff::new(map.clone(), us);
+                staff.observe(&view);
+                let order = Order::Move {
+                    division: d.id,
+                    destination: to,
+                };
+                let taken = staff.order(&order).is_ok();
+                let known = staff.divisions().iter().find(|known| known.id == d.id);
+                let path = known.unwrap().path.iter().copied();
+                let path: Vec<_> = path.filter(|_| taken).collect();
+                assert_eq!(answer, path, "{us:?} {:?} -> {to:?}", d.name);
+                let sails = answer.iter().any(|&p| world.is_sea(p));
+                kinds[match (ship, answer.is_empty(), sails) {
+                    (_, true, _) => 3,
+                    (true, ..) => 2,
+                    (false, _, true) => 1,
+                    _ => 0,
+                }] += 1;
+            }
+        }
+    }
+    assert!(kinds.iter().all(|&n| n > 10), "{kinds:?}");
+}
+
+/// 다른 지도의 전황을 물으면 오류이고, 그 뒤로도 쓸 수 있다.
+#[test]
+fn a_way_on_another_map_is_an_error() {
+    let world = world("sample");
+    let designator = Designator::new(&static_data(&world).encode_to_vec()).unwrap();
+    let control = vec![1; world.provinces.len()];
+    let ask = |control: &[u8], us, unit, to| {
+        designator.route(&way(control, us, unit, ProvinceId(0), ProvinceId(to)))
+    };
+    assert!(designator.route(&[]).is_err());
+    assert!(designator.route(&[1, 0, 0]).is_err());
+    assert!(ask(&control[1..], 1, 0, 1).is_err());
+    assert!(ask(&control, 0, 0, 1).is_err(), "진영 없이");
+    assert!(ask(&control, 1, 99, 1).is_err(), "없는 유닛 타입");
+    assert!(ask(&control, 1, 0, 99).is_err(), "없는 칸");
+    assert_eq!(cells(&ask(&control, 1, 0, 1).unwrap()), [ProvinceId(1)]);
+}
+
 /// 다른 지도의 전황이나 망가진 바이트는 오류이고, 뜻이 없는 지정은 빈 답이다. 그 뒤로도 쓸 수 있다.
 #[test]
 fn bytes_that_do_not_fit_are_errors() {

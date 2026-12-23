@@ -450,7 +450,7 @@ export class Works {
       factory: { cost: economy.factoryCost[0] ?? 0, output: economy.factoryOutput[0] ?? 0, pace: economy.factoryPace },
       hub: { cost: economy.hubCost[0] ?? 0, storage: (economy.hubStorage[0] ?? 0) - economy.cellStorage },
       rail: { cost: economy.railCost[0] ?? 0, capacity: (economy.railCapacity[0] ?? 0) - economy.roadCapacity },
-      raise: { cost: Math.min(...unitTypes.map((u) => u.raiseCost)) },
+      raise: { cost: Math.min(...unitTypes.filter((u) => !u.naval).map((u) => u.raiseCost)) },
     };
   }
 

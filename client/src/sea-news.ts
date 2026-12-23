@@ -1,0 +1,103 @@
+// What happens at sea on its own and the player should hear of: supplies are sunk, a crossing is shot
+// at, a division was driven into the water or cannot land, an enemy came ashore. Compares each view
+// with the one before. Knows the store, not the DOM.
+
+import { Halt } from "./gen/sandtable/v1/sandtable_pb";
+import { type Division, RAIL_DAY, type Store } from "./store";
+import { S } from "./strings";
+
+export type SeaEvent =
+  | { kind: "sunk"; amount: number; province: number }
+  // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
+  | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
+  | { kind: "landed"; divisions: number; province: number };
+
+/** The same thing is not told again for so many ticks after it was. */
+const QUIET = RAIL_DAY;
+
+interface Seen {
+  strength: number;
+  retreating: boolean;
+  unfit: boolean;
+  afloat: boolean;
+}
+
+export class SeaWatch {
+  private seen: Map<number, Seen> | null = null;
+  private ours: boolean[] = [];
+  /** What was lost since that was last told. */
+  private lost = 0;
+  /** When each thing was last told, by what it is about. */
+  private told = new Map<string, number>();
+
+  /** Starts over from a view that is not the next one: what it shows is no news. */
+  reset() {
+    this.seen = null;
+    this.lost = 0;
+    this.told.clear();
+  }
+
+  observe(store: Store): SeaEvent[] {
+    const { seen: last, ours } = this;
+    const unfit = (d: Division) => d.halt === Halt.ORGANIZATION && store.afloat(d);
+    this.seen = new Map(store.divisions.map((d) => [d.id, { strength: d.strength, retreating: d.retreating, unfit: unfit(d), afloat: store.afloat(d) }]));
+    this.ours = store.provinces.map((p) => !!p.own);
+    if (!last) return [];
+    const news: SeaEvent[] = [];
+    const due = (key: string) => {
+      const at = this.told.get(key);
+      if (at !== undefined && store.tick - at < QUIET) return false;
+      this.told.set(key, store.tick);
+      return true;
+    };
+    const { amount, province } = store.lostNow();
+    this.lost += amount;
+    // The first loss at once, and then what a day came to.
+    if (amount > 0 && due("sunk")) {
+      news.push({ kind: "sunk", amount: this.lost, province });
+      this.lost = 0;
+    }
+    const landings = new Map<number, number>();
+    for (const d of store.divisions) {
+      const before = last.get(d.id);
+      if (!before || store.isShip(d)) continue;
+      const { name, id: division, province } = d;
+      if (!d.own) {
+        if (before.afloat && !store.afloat(d) && ours[province]) landings.set(province, (landings.get(province) ?? 0) + 1);
+        continue;
+      }
+      if (!store.afloat(d)) continue;
+      // Nothing but warships takes strength from a division at sea.
+      if (before.afloat && d.strength < before.strength && due(`struck ${division}`)) news.push({ kind: "struck", name, division, province });
+      if (before.retreating && !d.retreating && !d.path.length) news.push({ kind: "driven", name, division, province });
+      if (unfit(d) && !before.unfit && due(`unfit ${division}`)) news.push({ kind: "unfit", name, division, province: d.path[0] ?? province });
+    }
+    for (const [province, divisions] of landings) if (due(`landed ${province}`)) news.push({ kind: "landed", divisions, province });
+    return news;
+  }
+}
+
+/** One line for each kind of thing that happened, and where it leads: the first place, or the divisions it is about. */
+export function seaNotices(
+  events: readonly SeaEvent[], nameOf: (province: number) => string, amountOf: (products: number) => string,
+): { text: string; urgent: boolean; province: number; divisions: number[] }[] {
+  const out: { text: string; urgent: boolean; province: number; divisions: number[] }[] = [];
+  const landed = events.filter((e) => e.kind === "landed");
+  if (landed.length) {
+    const { province } = landed[0];
+    out.push({ text: S.seaNews.landed(landed.reduce((n, e) => n + e.divisions, 0), nameOf(province)), urgent: true, province, divisions: [] });
+  }
+  for (const kind of ["driven", "unfit", "struck"] as const) {
+    const about = events.flatMap((e) => (e.kind === kind ? [e] : []));
+    if (!about.length) continue;
+    const [{ name, province }] = about;
+    const divisions = [...new Set(about.map((e) => e.division))];
+    out.push({ text: S.seaNews[kind](S.seaNews.several(name, divisions.length), nameOf(province)), urgent: true, province, divisions });
+  }
+  const sunk = events.filter((e) => e.kind === "sunk");
+  if (sunk.length) {
+    const amount = sunk.reduce((n, e) => n + e.amount, 0);
+    out.push({ text: S.seaNews.sunk(amountOf(Math.max(1, amount)), nameOf(sunk[0].province)), urgent: true, province: sunk[0].province, divisions: [] });
+  }
+  return out;
+}

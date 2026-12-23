@@ -101,7 +101,7 @@ describe("Store", () => {
     expect(st.terrains[0].moveCost).toBe(1000);
     expect(st.factions.map((f) => f.id)).toEqual([1, 2]);
     expect(st.distance(1, 0)).toBe(40);
-    expect(st.edgeCost(0, 1)).toBe(40000);
+    expect(st.stepCost(0, 1)).toBe(40000);
     expect(st.distance(0, 2)).toBeUndefined();
     expect(store.factionId).toBe(1);
     expect(store.status?.tick).toBe(10);
@@ -130,20 +130,20 @@ describe("Store", () => {
 
   it("tells what went along each way, with a railway or without", () => {
     expect(store.segments).toEqual([
-      { a: 1, b: 2, flow: -35, capacity: 120, railway: true },
-      { a: 0, b: 1, flow: -60, capacity: 60, railway: true },
+      { a: 1, b: 2, flow: -35, capacity: 120, railway: true, sea: false },
+      { a: 0, b: 1, flow: -60, capacity: 60, railway: true, sea: false },
     ]);
     store.rails = store.rails.slice(1);
     store.delta(wire(DeltaSchema, { tick: 11n, sends: [{ id: 3, left: 4000n, moved: 1000n }, { id: 4, left: 900n, moved: 9000n }] }));
-    expect(store.segments[1]).toEqual({ a: 0, b: 1, flow: 10, capacity: 20, railway: false });
+    expect(store.segments[1]).toEqual({ a: 0, b: 1, flow: 10, capacity: 20, railway: false, sea: false });
     // What does not move takes no room.
     store.delta(wire(DeltaSchema, { tick: 12n, sends: [{ id: 3, left: 4000n }, { id: 4, left: 900n }] }));
     expect(store.segments).toEqual([]);
   });
 
   it("adds up what comes to a province and leaves it, by where it comes from and goes", () => {
-    expect(store.traffic(0)).toEqual({ coming: [{ other: 2, moved: 35, left: 5 }], going: [{ other: 1, moved: 25, left: 2 }] });
-    expect(store.traffic(1)).toEqual({ coming: [{ other: 0, moved: 25, left: 2 }], going: [] }); // what passes through is not its own
+    expect(store.traffic(0)).toEqual({ coming: [{ other: 2, moved: 35, left: 5, lost: 0 }], going: [{ other: 1, moved: 25, left: 2, lost: 0 }] });
+    expect(store.traffic(1)).toEqual({ coming: [{ other: 0, moved: 25, left: 2, lost: 0 }], going: [] }); // what passes through is not its own
   });
 
   it("finds the factories that stand still for want of room", () => {
@@ -221,7 +221,7 @@ describe("Store", () => {
   it("follows what is on the way from delta to delta", () => {
     const flow = () => store.rails[0].flow;
     store.delta(wire(DeltaSchema, { tick: 11n, sends: [{ id: 3, left: 1000n, moved: 4000n }, { id: 7, path: [1, 0], left: 9000n, moved: 1000n }], finishedSends: [4, 6] }));
-    expect(store.sends).toEqual([{ id: 3, path: [2, 1, 0], left: 1, moved: 4 }, { id: 7, path: [1, 0], left: 9, moved: 1 }]);
+    expect(store.sends).toEqual([{ id: 3, path: [2, 1, 0], left: 1, moved: 4, lost: 0 }, { id: 7, path: [1, 0], left: 9, moved: 1, lost: 0 }]);
     expect(flow()).toBe(-5);
     store.delta(wire(DeltaSchema, { tick: 12n, sends: [{ id: 3, left: 1000n }], finishedSends: [7] }));
     expect(flow()).toBe(0);
@@ -456,7 +456,7 @@ describe("Store", () => {
 });
 
 describe("Store.inFog", () => {
-  it("is true for land out of sight, never for water", () => {
+  it("is true for land and sea out of sight, never for a lake", () => {
     const store = new Store();
     store.welcome(
       wire(WelcomeSchema, {
@@ -464,12 +464,14 @@ describe("Store.inFog", () => {
         static: {
           terrains: [
             { key: "plains", moveCost: 1000n, passable: true },
-            { key: "sea", passable: false },
+            { key: "lake", passable: false },
+            { key: "sea", passable: false, sea: true },
           ],
           provinces: [
             { key: "seen", terrain: 0 },
             { key: "hidden", terrain: 0 },
             { key: "water", terrain: 1 }, // never visible: no edge reaches it
+            { key: "strait", terrain: 2 },
           ],
           factions: [{ key: "azure" }],
         },
@@ -481,10 +483,11 @@ describe("Store.inFog", () => {
           { id: 0, controller: 1, visible: true },
           { id: 1, visible: false },
           { id: 2, visible: false },
+          { id: 3, visible: false },
         ],
       }),
     );
-    expect([0, 1, 2].map((i) => store.inFog(i))).toEqual([false, true, false]);
+    expect([0, 1, 2, 3].map((i) => store.inFog(i))).toEqual([false, true, false, true]);
     expect(store.inFog(99)).toBe(false);
   });
 });

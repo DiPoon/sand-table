@@ -2,8 +2,10 @@
 
 import { nationNames } from "../area";
 import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
+import { placeName } from "../names";
 import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
+import { FLEET, groupOf } from "../roster";
 import type { Army, Mission, Store } from "../store";
 import { directlyLed, standing } from "../standing";
 import { missionName, S } from "../strings";
@@ -14,6 +16,7 @@ export interface ArmyActions {
   select(army: number, add: boolean): void;
   /** List the divisions that are in no corps. */
   loose(): void;
+  fleet(): void;
   /** Make a field army of the picked corps, or of the selected one. */
   group(): void;
   /** Dissolve the picked corps, or the selected one. */
@@ -42,6 +45,7 @@ interface ArmyBarState {
   plans: Army[];
   picked: ReadonlySet<number>;
   loose: boolean; // the divisions in no corps are listed
+  fleet: boolean; // or the warships
 }
 
 /** Why a corps that is to receive new divisions gets none, as long as the player does nothing about it. */
@@ -118,6 +122,7 @@ export class ArmyBar {
   private readonly ghost: HTMLElement;
   /** The divisions in no corps, after the cards. */
   private readonly loose: HTMLElement;
+  private readonly fleet: HTMLElement;
   private drag: { corps: number; x: number; y: number; id: number; ghost?: HTMLElement } | null = null;
   private dragged = false; // the click that ends a drag selects nothing
   private latest: Army[] = [];
@@ -139,6 +144,9 @@ export class ArmyBar {
     this.loose.dataset.army = "0";
     this.loose.title = S.roster.looseHint;
     this.loose.onclick = () => actions.loose();
+    this.fleet = button(this.cards, "army fleet");
+    this.fleet.title = S.roster.fleetHint;
+    this.fleet.onclick = () => actions.fleet();
     this.cards.addEventListener("wheel", (e) => {
       if (this.cards.scrollWidth <= this.cards.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
@@ -320,7 +328,7 @@ export class ArmyBar {
         b.onpointercancel = (e) => this.endDrag(e, false);
       }
     }
-    this.cards.append(this.loose);
+    this.cards.append(this.loose, this.fleet);
   }
 
   private showCards(store: Store, state: ArmyBarState) {
@@ -329,7 +337,7 @@ export class ArmyBar {
     const troops = new Map<number, number>();
     for (const d of store.divisions) {
       if (!d.own) continue;
-      const corps = store.plans.corpsOf(d);
+      const corps = groupOf(store, d);
       troops.set(corps, (troops.get(corps) ?? 0) + 1);
     }
     for (const army of plans) {
@@ -385,7 +393,7 @@ export class ArmyBar {
     const founding = store.plans.lineup().flatMap(({ id, place }) => (id < 0 ? [place] : []));
     this.ghost.remove();
     if (founding.length) {
-      const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 ? k : 0), 0);
+      const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 && corps !== FLEET ? k : 0), 0);
       this.ghost.replaceChildren();
       const name = el("span", "army-name", this.ghost);
       el("kbd", "army-number", name, spans(founding));
@@ -393,13 +401,17 @@ export class ArmyBar {
       el("span", "army-line", this.ghost, S.armyDivisions(count));
       this.loose.before(this.ghost);
     }
-    const loose = troops.get(0) ?? 0;
-    this.loose.hidden = !loose;
-    this.loose.setAttribute("aria-pressed", String(state.loose));
-    this.loose.classList.toggle("picked", state.loose);
-    this.loose.replaceChildren();
-    el("span", "army-name", this.loose, S.noArmy);
-    el("span", "army-line", this.loose, S.armyDivisions(loose));
+    const card = (box: HTMLElement, count: number, picked: boolean, name: string, line: string) => {
+      box.hidden = !count;
+      box.setAttribute("aria-pressed", String(picked));
+      box.classList.toggle("picked", picked);
+      box.replaceChildren();
+      el("span", "army-name", box, name);
+      el("span", "army-line", box, line);
+    };
+    const [loose, ships] = [troops.get(0) ?? 0, troops.get(FLEET) ?? 0];
+    card(this.loose, loose, state.loose, S.noArmy, S.armyDivisions(loose));
+    card(this.fleet, ships, state.fleet, S.fleet, S.shipCount(ships));
   }
 
   update(store: Store, state: ArmyBarState) {
@@ -512,9 +524,8 @@ export class ArmyBar {
     }
     const line = el("span", "summary-line", this.summary);
     if (destination !== undefined) {
-      const p = store.static!.provinces[destination];
-      const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
-      el("span", "destination", line, S.standing.gathering + " · " + (p.name || p.key) + rest);
+      const stops = [destination, ...army.waypoints].map((p) => placeName(store.static, p));
+      el("span", "destination", line, S.standing.gathering + " · " + stops.join(" → "));
       if (army.waypoints.length) el("span", "waypoints", line, S.stops(army.waypoints.length, MAX_WAYPOINTS));
       if (!queue.length && army.parent) el("span", "muted", line, army.resumes ? S.rejoins : S.stays);
     }

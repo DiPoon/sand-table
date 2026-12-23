@@ -37,7 +37,7 @@ const painted = ({ provinces }: Task): Mission =>
 const AGAIN_MS = 2000;
 
 /**
- * Asks the staff what an order would take on. It holds the map only: the control and the factories
+ * Asks the staff what an order would take on, and which way a division would go. It holds the map only: the control and the factories
  * go along with every question, so that no answer can be about an earlier view.
  */
 export class Designator {
@@ -140,6 +140,27 @@ export class Designator {
     const answer = this.ask((staff) => staff.designate(question));
     if (answer === undefined) return unasked; // it stopped on this very question
     return answer && (answer.length ? missionFrom(fromBinary(MissionSchema, answer)) : null);
+  }
+
+  /**
+   * The way of a unit of this type that is ordered from one province to another now, without the
+   * first. Null where it cannot go, and undefined while the staff is not there to tell.
+   */
+  route(provinces: readonly Pick<ProvinceState, "controller">[], faction: number, type: number, from: number, to: number): number[] | null | undefined {
+    if (!this.staff) this.fetch();
+    if (!this.staff || !this.cells) return undefined;
+    if (!faction || provinces.length !== this.cells || from < 0 || to < 0) return null;
+    const question = new Uint8Array(10 + this.cells);
+    const head = new DataView(question.buffer);
+    head.setUint8(0, faction);
+    head.setUint8(1, type);
+    head.setUint32(2, from, true);
+    head.setUint32(6, to, true);
+    for (let i = 0; i < this.cells; i++) question[10 + i] = provinces[i].controller;
+    const answer = this.ask((staff) => staff.route(question));
+    if (!answer) return undefined;
+    const path = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
+    return answer.length ? Array.from({ length: answer.length / 4 }, (_, i) => path.getUint32(4 * i, true)) : null;
   }
 }
 

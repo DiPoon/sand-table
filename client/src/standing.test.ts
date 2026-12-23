@@ -21,7 +21,7 @@ const army = (id: number, more: Partial<Army> = {}): Army => ({
 });
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `${id}`, province: 1, strength: 100, org: 100, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, army: 1, post: 1,
+  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, raided: false, army: 1, post: 1,
   halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 function makeStore(divisions: Division[], armies: Army[]) {

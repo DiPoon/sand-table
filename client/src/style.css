@@ -1691,7 +1691,9 @@ canvas.drawing ~ .panel.listing {
   color: #ff8a72;
 }
 .roster-list .doing.retreating,
-.roster-list .doing.stranded {
+.roster-list .doing.stranded,
+.roster-list .doing.unfit,
+.roster-list .doing.adrift {
   color: #ff9d6b;
 }
 .roster-list .minibars {
@@ -2207,8 +2209,13 @@ canvas.map.drawing {
   border-radius: 6px;
   color: var(--muted);
 }
-.army.loose {
+.army.loose,
+.army.fleet {
   --army: var(--muted);
+}
+/* Two short lines: the room beside the cards is for the tools. */
+.army.fleet {
+  min-width: 0;
 }
 .army.drop {
   border-color: var(--accent);

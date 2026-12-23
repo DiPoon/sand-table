@@ -19,7 +19,7 @@ const selected = (page: Page) => page.evaluate(() => [...window.sandtable.select
 /** How many divisions each corps has, and how many are in none. */
 const sizes = (page: Page) => page.evaluate(() => {
   const s = window.sandtable.store;
-  const own = s.divisions.filter((d) => d.own);
+  const own = s.divisions.filter((d) => d.own && !s.isShip(d));
   return { corps: s.corps().map((a) => own.filter((d) => d.army === a.id).length), loose: own.filter((d) => !d.army).length };
 });
 /** The land that each province of the player is on: what can be walked to over own land. */
@@ -41,7 +41,7 @@ const lands = `(() => {
 const crowded = (page: Page) => page.evaluate(() => {
   const s = window.sandtable.store;
   const at = new Map<number, number[]>();
-  for (const d of s.divisions) if (d.own && !d.army) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
+  for (const d of s.divisions) if (d.own && !d.army && !s.isShip(d)) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
   const [province, ids] = [...at].sort((a, b) => b[1].length - a[1].length)[0];
   return { province, ids };
 });
@@ -113,7 +113,8 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
     await page.waitForFunction(() => {
       const at = new Map<number, number>();
-      for (const d of window.sandtable.store.divisions) if (d.own && !d.army) at.set(d.province, (at.get(d.province) ?? 0) + 1);
+      const s = window.sandtable.store;
+      for (const d of s.divisions) if (d.own && !d.army && !s.isShip(d)) at.set(d.province, (at.get(d.province) ?? 0) + 1);
       return Math.max(...at.values()) >= 2 && at.size >= 2;
     }, null, { timeout: 120_000 });
     const now = await sizes(page);
@@ -193,7 +194,7 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     const [a, b] = await page.evaluate(() => {
       // Two provinces with own divisions, whose counters leave some of the land free.
       const g = window.sandtable, s = g.store;
-      const own = [...new Set(s.divisions.filter((d) => d.own).map((d) => d.province))];
+      const own = [...new Set(s.divisions.filter((d) => d.own && !s.isShip(d)).map((d) => d.province))];
       return own.slice(0, 2).map((p) => [p, s.divisionsIn(p).filter((d) => d.own).map((d) => d.id)] as const);
     });
     await open(page, a[0]);

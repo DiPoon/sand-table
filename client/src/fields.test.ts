@@ -208,7 +208,7 @@ describe("the check of the fields", () => {
       "Snapshot.divisions[1].path[1]",
       "Snapshot.scores[0]",
       "Snapshot.scores[1]",
-      ...[0, 1].flatMap((i) => ["id", "path[0]", "path[1]", "left", "moved"].map((f) => `Snapshot.sends[${i}].${f}`)),
+      ...[0, 1].flatMap((i) => ["id", "path[0]", "path[1]", "left", "moved", "lost"].map((f) => `Snapshot.sends[${i}].${f}`)),
     ]);
   });
 

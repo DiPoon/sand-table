@@ -37,7 +37,8 @@ export interface Terrain {
   moveCost: number; // permille
   defenseBonus: number;
   combatWidth: number;
-  passable: boolean;
+  passable: boolean; // on foot
+  sea: boolean;
 }
 
 export interface UnitType {
@@ -53,6 +54,7 @@ export interface UnitType {
   reinforceChance: number;
   raiseCost: number; // products
   raisePace: number; // the most a division being raised takes in a tick
+  naval: boolean; // a warship
 }
 
 export interface Province {
@@ -76,6 +78,12 @@ export interface Edge {
   b: number;
   distance: number; // km
   river: number; // along the shared border: RIVER_NONE, RIVER_SMALL or RIVER_LARGE
+}
+
+/** At sea. Whatever sails belongs to a faction, and the sea to none (docs/rules.md section 11). */
+export interface NavalRules {
+  transportSpeed: number; // km per tick of any division at sea, getting on and off too
+  laneCapacity: number; // products along one lane in a tick, for each faction
 }
 
 /** What each level of a facility is worth (index = level - 1), in products. Per tick, except storage. */
@@ -140,8 +148,12 @@ export class StaticInfo {
   readonly factions: Faction[];
   readonly economy: EconomyRules;
   readonly commanders: Commander[];
-  /** Neighbours of each province, in ID order. */
+  /** Neighbours of each province on foot, in ID order. */
   readonly neighbours: number[][];
+  /** And those by ship: of a sea the seas and the shores beside it, of a shore the seas. */
+  readonly lanes: number[][];
+  readonly naval: NavalRules;
+  private readonly laneIndex = new Map<number, number>(); // km
   private readonly edgeIndex = new Map<number, Edge>();
 
   constructor(s: StaticData) {
@@ -157,6 +169,7 @@ export class StaticInfo {
       defenseBonus: Number(t.defenseBonus),
       combatWidth: Number(t.combatWidth),
       passable: t.passable,
+      sea: t.sea,
     }));
     this.unitTypes = s.unitTypes.map((u) => ({
       key: u.key,
@@ -171,6 +184,7 @@ export class StaticInfo {
       reinforceChance: Number(u.reinforceChance),
       raiseCost: products(u.raiseCost),
       raisePace: products(u.raisePace),
+      naval: u.naval,
     }));
     this.provinces = s.provinces.map((p, i) => ({
       id: i,
@@ -223,7 +237,17 @@ export class StaticInfo {
       this.neighbours[e.a]?.push(e.b);
       this.neighbours[e.b]?.push(e.a);
     }
-    for (const list of this.neighbours) list.sort((a, b) => a - b);
+    this.lanes = this.provinces.map(() => []);
+    for (const { a, b, distance } of s.lanes) {
+      this.laneIndex.set(edgeKey(a, b, this.provinces.length), Number(distance));
+      this.lanes[a]?.push(b);
+      this.lanes[b]?.push(a);
+    }
+    for (const list of [...this.neighbours, ...this.lanes]) list.sort((a, b) => a - b);
+    this.naval = {
+      transportSpeed: Number(s.naval?.transportSpeed ?? 0n),
+      laneCapacity: products(s.naval?.laneCapacity ?? 0n),
+    };
   }
 
   /** The edge between two adjacent provinces, either way round. */
@@ -236,9 +260,14 @@ export class StaticInfo {
     return this.edge(a, b)?.distance;
   }
 
-  /** Cost of the edge a→b as the server computes it: distance × move_cost of b. */
-  edgeCost(a: number, b: number): number | undefined {
-    const d = this.distance(a, b);
+  /** The same for two that a ship goes between. */
+  laneLength(a: number, b: number): number | undefined {
+    return this.laneIndex.get(edgeKey(a, b, this.provinces.length));
+  }
+
+  /** Cost of the step a→b, on foot or by ship, as the server computes it: distance × move_cost of b. */
+  stepCost(a: number, b: number): number | undefined {
+    const d = this.distance(a, b) ?? this.laneLength(a, b);
     const t = this.terrains[this.provinces[b]?.terrain ?? -1];
     if (d === undefined || !t) return undefined;
     return d * t.moveCost;
@@ -252,9 +281,40 @@ export class StaticInfo {
     return id >= 1 ? this.commanders[id - 1] : undefined;
   }
 
+  /** Whether divisions walk there. */
   passable(province: number): boolean {
     const p = this.provinces[province];
     return !!p && this.terrains[p.terrain]?.passable !== false;
+  }
+
+  isSea(province: number): boolean {
+    return !!this.terrains[this.provinces[province]?.terrain ?? -1]?.sea;
+  }
+
+  /** Whether something of a faction can be there: land or sea, but no lake. */
+  reachable(province: number): boolean {
+    return this.passable(province) || this.isSea(province);
+  }
+
+  /** Whether ships come to this land. The coast of a map also ends at its edge, where there is nothing. */
+  byTheSea(province: number): boolean {
+    return !this.isSea(province) && (this.lanes[province]?.length ?? 0) > 0;
+  }
+
+  /**
+   * Ticks that a unit takes along a way that begins at `from`, getting on and off included. A step
+   * always takes whole ticks.
+   */
+  ticks(type: number, from: number, path: readonly number[]): number {
+    const unit = this.unitTypes[type];
+    let ticks = 0;
+    for (const to of path) {
+      const ship = this.distance(from, to) === undefined;
+      const speed = ship && !unit?.naval ? this.naval.transportSpeed : (unit?.speed ?? 0);
+      ticks += Math.ceil((this.stepCost(from, to) ?? 0) / Math.max(1, speed * 1000));
+      from = to;
+    }
+    return ticks;
   }
 }
 
@@ -339,9 +399,10 @@ export interface Send {
   path: number[]; // from the province they leave to the one that gets them
   left: number; // still to go
   moved: number; // in the last tick
+  lost: number; // of what moved, sunk on the way
 }
 
-/** Two neighbouring provinces that products went between in the last tick, with a railway or without. */
+/** Two neighbouring provinces that products went between in the last tick, with a railway or without, or over the sea. */
 export interface Segment {
   a: number; // a < b
   b: number;
@@ -349,6 +410,7 @@ export interface Segment {
   flow: number;
   capacity: number;
   railway: boolean;
+  sea: boolean;
 }
 
 /** What is on the way between a province and another one, all its sends together. */
@@ -356,6 +418,7 @@ export interface Traffic {
   other: number;
   moved: number; // in the last tick
   left: number; // still to go
+  lost: number; // sunk in the last tick
 }
 
 /** A facility being built or torn down, or a division being raised. */
@@ -475,6 +538,7 @@ export interface Division {
   progress: number; // towards path[0]
   lack: Lack; // why it does not get all the products it needs
   received: number; // products in the last tick
+  raided: boolean; // a warship that sank supplies of an enemy in the last tick
   army: number; // army ID, 0 = none
   post: number; // province its corps gave it to hold or reach, -1 = none
   halt: Halt; // why it has not set out on its path
@@ -612,6 +676,7 @@ function divisionFrom(d: DivisionView): Division {
     waypoints: [],
     lack: Lack.UNSPECIFIED,
     received: products(d.received),
+    raided: d.raided,
     army: d.army,
     post: -1,
     enteredFrom: d.enteredFrom ?? -1,
@@ -799,6 +864,8 @@ export class Store {
   sends: Send[] = [];
   /** Where they went along in the last tick, in no order. */
   segments: Segment[] = [];
+  /** What was lost at sea in the last day, a tick each: where, and on the way to which port. In products. */
+  private losses: { sunk: Map<number, number>; bound: Map<number, number> }[] = [];
   /** What each railway carried in the last day, by its edge. */
   private uses = new Map<number, RailUse>();
   /** What the factories of each faction that run make now, in the order of their IDs: the time-out decides by it. Empty without a time limit. */
@@ -825,6 +892,41 @@ export class Store {
   private takeFaction(f: FactionView | undefined) {
     this.books = booksFrom(f);
     this.works = (f?.works ?? []).map(workFrom);
+    this.sunk = (f?.sunk ?? []).map(({ province, amount }) => ({ province, amount: products(amount) }));
+  }
+
+  /** What the player lost in each sea province in the last tick, where it is seen. */
+  private sunk: { province: number; amount: number }[] = [];
+
+  /** Adds the last tick to the losses of the day. */
+  private countLosses() {
+    const bound = new Map<number, number>();
+    for (const { path, lost } of this.sends) {
+      if (lost <= 0) continue;
+      let last = path.length - 1; // the port where it leaves the water
+      while (last > 0 && !this.static?.isSea(path[last - 1])) last--;
+      const to = path[last];
+      bound.set(to, (bound.get(to) ?? 0) + lost);
+    }
+    this.losses.push({ sunk: new Map(this.sunk.map(({ province, amount }) => [province, amount])), bound });
+    if (this.losses.length > RAIL_DAY) this.losses.shift();
+  }
+
+  /** Supplies of the player's that were sunk in a sea province in the last day. */
+  lostAt(sea: number): number {
+    return this.losses.reduce((n, { sunk }) => n + (sunk.get(sea) ?? 0), 0);
+  }
+
+  /** And those that were on their way to a port. */
+  lostTo(port: number): number {
+    return this.losses.reduce((n, { bound }) => n + (bound.get(port) ?? 0), 0);
+  }
+
+  /** All that was lost at sea in the last tick, and where most of it: in a sea that is seen, or else before the port it was meant for. */
+  lostNow(): { amount: number; province: number } {
+    const { sunk, bound } = this.losses.at(-1) ?? { sunk: new Map(), bound: new Map() };
+    const most = [...(sunk.size ? sunk : bound)].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
+    return { amount: [...bound.values()].reduce((n, x) => n + x, 0), province: most?.[0] ?? -1 };
   }
 
   private emit(c: Change) {
@@ -905,7 +1007,7 @@ export class Store {
         const [a, b] = [path[i - 1], path[i]];
         const key = edgeKey(a, b, n);
         let at = carried.get(key);
-        if (!at) carried.set(key, (at = { a: Math.min(a, b), b: Math.max(a, b), flow: 0, capacity: 0, railway: false }));
+        if (!at) carried.set(key, (at = { a: Math.min(a, b), b: Math.max(a, b), flow: 0, capacity: 0, railway: false, sea: this.static?.laneLength(a, b) !== undefined }));
         // Its size for now: the sign only says which way more went.
         at.capacity += moved;
         at.flow += a < b ? moved : -moved;
@@ -915,7 +1017,7 @@ export class Store {
     const ways = [...carried.values()];
     for (const at of ways) {
       at.flow = at.flow < 0 ? -at.capacity : at.capacity;
-      at.capacity = road;
+      at.capacity = at.sea ? this.static!.naval.laneCapacity : road;
     }
     for (const r of this.rails) {
       const at = carried.get(edgeKey(r.a, r.b, n));
@@ -942,11 +1044,13 @@ export class Store {
     this.divisions = s.divisions.map(divisionFrom).sort((a, b) => a.id - b.id);
     this.corpsViews = s.armies.map(corpsFrom).sort((a, b) => a.id - b.id);
     this.rails = s.rails.map(railFrom);
-    this.sends = s.sends.map(({ id, path, left, moved }) => ({ id, path: [...path], left: products(left), moved: products(moved) }));
+    this.sends = s.sends.map(({ id, path, left, moved, lost }) => ({ id, path: [...path], left: products(left), moved: products(moved), lost: products(lost) }));
     this.tick = Number(s.tick);
     this.uses.clear();
     this.layFlows();
     this.takeFaction(s.faction);
+    this.losses = [];
+    this.countLosses();
     this.plan = plan;
     this.layPlan();
     this.scores = s.scores.map(products);
@@ -1003,14 +1107,15 @@ export class Store {
     }
     for (const x of d.sends) {
       const known = this.sends.find((y) => y.id === x.id);
-      const [left, moved] = [products(x.left), products(x.moved)];
+      const now = { left: products(x.left), moved: products(x.moved), lost: products(x.lost) };
       // The way comes once, with the first word of it.
-      if (known) Object.assign(known, { left, moved });
-      else this.sends.push({ id: x.id, path: [...x.path], left, moved });
+      if (known) Object.assign(known, now);
+      else this.sends.push({ id: x.id, path: [...x.path], ...now });
     }
     this.layFlows();
     // Present only when it changed; a missing message means "unchanged", not zero.
     if (d.faction) this.takeFaction(d.faction);
+    this.countLosses();
     this.plan = plan;
     this.layPlan();
     if (d.scores.length) this.scores = d.scores.map(products);
@@ -1057,17 +1162,13 @@ export class Store {
   }
 
   /**
-   * Whether a province is out of sight. Only land can be: no division can be
-   * on water, so it has nothing to hide and is never covered, whatever the
-   * server's view says. (The server marks a lake with edges, as on the sample
-   * map, visible or not; water on generated maps, which no edge reaches, never
-   * visible.)
+   * Whether a province is out of sight. A lake never is: nothing can be on it, so it has nothing to
+   * hide, whatever the server's view says. The sea is like land: warships lie there unseen.
    */
   inFog(province: number): boolean {
     const view = this.provinces[province];
-    const p = this.static?.provinces[province];
-    if (!view || !p) return false;
-    return !view.visible && this.static!.terrains[p.terrain]?.passable !== false;
+    if (!view || !this.static?.provinces[province]) return false;
+    return !view.visible && this.static.reachable(province);
   }
 
   /** What a province can hold, in products. */
@@ -1090,10 +1191,10 @@ export class Store {
   traffic(province: number): { coming: Traffic[]; going: Traffic[] } {
     const sum = (end: (path: number[]) => number, other: (path: number[]) => number) => {
       const by = new Map<number, Traffic>();
-      for (const { path, moved, left } of this.sends) {
+      for (const { path, moved, left, lost } of this.sends) {
         if (end(path) !== province) continue;
-        const at = by.get(other(path)) ?? { other: other(path), moved: 0, left: 0 };
-        by.set(at.other, { other: at.other, moved: at.moved + moved, left: at.left + left });
+        const at = by.get(other(path)) ?? { other: other(path), moved: 0, left: 0, lost: 0 };
+        by.set(at.other, { other: at.other, moved: at.moved + moved, left: at.left + left, lost: at.lost + lost });
       }
       return [...by.values()].sort((x, y) => y.moved - x.moved || y.left - x.left || x.other - y.other);
     };
@@ -1143,10 +1244,25 @@ export class Store {
   /**
    * Whether a division attacks the province it is in. It walks in and fights
    * there, and takes control only when no defender is left, so a division in a
-   * province its faction does not hold is an attacker unless it is retreating.
+   * province its faction does not hold is an attacker unless it is retreating. Nobody holds the sea.
    */
   attacks(d: Division): boolean {
     const p = this.provinces[d.province];
-    return !!p && !d.retreating && p.controller !== d.faction;
+    return !!p && !d.retreating && p.controller !== d.faction && !this.static?.isSea(d.province);
+  }
+
+  /** Whether it is on the water. Warships always are. */
+  afloat(d: Division): boolean {
+    return !!this.static?.isSea(d.province);
+  }
+
+  isShip(d: Division): boolean {
+    return !!this.static?.unitTypes[d.type]?.naval;
+  }
+
+  /** Whether warships of the player's are built and mended there: a hub of theirs by the sea. */
+  isPort(province: number): boolean {
+    const p = this.provinces[province];
+    return !!p?.own && p.hub > 0 && !!this.static?.byTheSea(province);
   }
 }

@@ -36,6 +36,7 @@ export class SiteControls {
   private readonly army: HTMLSelectElement;
   private readonly count: HTMLSelectElement;
   private readonly raise: HTMLButtonElement;
+  private readonly ship: HTMLButtonElement;
   private readonly elsewhere: HTMLElement;
   private readonly rally: HTMLButtonElement;
   private readonly razing: HTMLDetailsElement;
@@ -78,6 +79,8 @@ export class SiteControls {
     options(this.count, [1, 2, 3, 5].map((n) => [String(n), String(n)]));
     this.raise = button(last, "raise-button");
     this.raise.textContent = S.work.raiseButton;
+    this.ship = button(this.root, "raise-ship");
+    this.ship.title = S.work.shipHint;
     this.elsewhere = el("p", "raise-elsewhere muted", this.root, S.work.raiseElsewhere);
     this.razing = el("details", "site-raze", this.root);
     const summary = el("summary", "", this.razing, S.work.raze);
@@ -119,10 +122,21 @@ export class SiteControls {
       b.onclick = () => this.actions.works(building.extend(kinds[key], [province]).cmds);
     }
     this.form.hidden = view.hub <= 0;
+    // Warships are built in a port alone, for no corps: there is nothing to choose.
+    const naval = st.unitTypes.findIndex((u) => u.naval);
+    this.ship.hidden = naval < 0 || !store.isPort(province);
+    if (!this.ship.hidden) {
+      const text = S.work.ship(whole(st.unitTypes[naval].raiseCost));
+      if (this.ship.textContent !== text) this.ship.textContent = text;
+      this.ship.disabled = view.inBattle;
+      this.ship.title = view.inBattle ? S.work.halted : S.work.shipHint;
+      this.ship.onclick = () => this.actions.works([{ case: "raise", value: { province, unitType: naval, armyId: 0, count: 1 } }]);
+    }
     this.elsewhere.hidden = !this.form.hidden;
     if (this.form.hidden) return;
     options(this.type, st.unitTypes
       .map((u, i): [string, string, number] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost)), i])
+      .filter(([, , i]) => !st.unitTypes[i].naval)
       .sort((a, b) => Number(st.unitTypes[b[2]].key === "infantry") - Number(st.unitTypes[a[2]].key === "infantry") || a[2] - b[2])
       .map(([id, text]) => [id, text]));
     const choose = (id: number) => {

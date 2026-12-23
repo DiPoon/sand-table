@@ -257,7 +257,7 @@ describe("progress", () => {
   );
   const div = (d: Partial<Division>): Division => ({
     id: 1, faction: 1, type: 0, name: "", province: 0, strength: 1, org: 1, retreating: false,
-    own: true, path: [1], waypoints: [], progress: 0, army: 0, post: -1, lack: 0, received: 0, halt: 0, enteredFrom: -1,
+    own: true, path: [1], waypoints: [], progress: 0, army: 0, post: -1, lack: 0, received: 0, raided: false, halt: 0, enteredFrom: -1,
     walk: { path: [1], progress: 0, halt: 0 }, ...d,
   });
 

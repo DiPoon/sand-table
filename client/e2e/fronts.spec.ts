@@ -1,7 +1,7 @@
 // Fronts in pieces and the painting tools, on the map of Europe while the match
 // runs (issues #66, #67, #70). Lakes cut the Nordic border with the Soviets in
-// four; one click on Soviet land takes it all, one on our own the German border
-// too. The brush adds to the occupation that stands last, and Shift, E, [ and ]
+// four; one click on Soviet land takes it all, and so does one on our own;
+// the German border is over the sea. The brush adds to the occupation that stands last, and Shift, E, [ and ]
 // change what is in hand in the middle of a stroke.
 // Screenshots go to test-results/screens.
 
@@ -41,7 +41,7 @@ test("a front takes every piece of the border, and painting changes tools on the
   await page.locator(".speed", { hasText: "5" }).click();
   if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
 
-  const { soviet, germany, moscow, stockholm, west, armies } = await page.evaluate(() => {
+  const { soviet, moscow, stockholm, kolding, west, armies } = await page.evaluate(() => {
     const s = window.sandtable.store;
     const st = s.static!;
     const named = (name: string) => st.provinces.find((p) => p.name === name)!.id;
@@ -64,7 +64,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     };
     const west = st.provinces.map((p) => (inland(p.id) ? row(p.id) : null)).find((line) => line !== null)!;
     return {
-      soviet: of("soviet"), germany: of("germany"), moscow: named("모스크바"), stockholm: named("스톡홀름"), west,
+      soviet: of("soviet"), moscow: named("모스크바"), stockholm: named("스톡홀름"), kolding: named("콜링"), west,
       armies: s.corps().map((a) => a.id),
     };
   });
@@ -92,18 +92,21 @@ test("a front takes every piece of the border, and painting changes tools on the
     await shot(page, "66-soviet");
   });
 
-  await test.step("one on our own land takes the German border too", async () => {
+  await test.step("one on our own land takes all of its borders, and not those of our land over the sea", async () => {
     await page.keyboard.press("2");
     await page.keyboard.press("f");
+    await focus(page, kolding);
+    await pointAt(page, kolding);
+    await expect(page.locator(".hint")).toContainText("전체 국경 전선 · 경계 2개");
     await focus(page, stockholm);
     await pointAt(page, stockholm);
-    await expect(page.locator(".hint")).toContainText("전체 국경 전선 · 경계 28개");
+    await expect(page.locator(".hint")).toContainText("전체 국경 전선 · 경계 26개");
     await shot(page, "66-whole-preview");
     await clickCell(page, stockholm);
     const army = await applied(page, second);
     expect(army.queue[0].everyone).toBe(true);
-    expect(army.queue[0].borders).toHaveLength(28);
-    expect((await owners(army.queue[0].borders.map((b) => b.hostile))).sort()).toEqual([germany, soviet].sort());
+    expect(army.queue[0].borders).toHaveLength(26);
+    expect(await owners(army.queue[0].borders.map((b) => b.hostile))).toEqual([soviet]);
     // Editing it takes the other kind by the same rule, and back.
     await page.locator(".queue .edit").first().click();
     await focus(page, moscow);
@@ -136,13 +139,28 @@ test("a front takes every piece of the border, and painting changes tools on the
     await expect.poll(uncovered).toBe(0);
   });
 
+  // The second corps stands in Jutland, and no road leads from there to the Soviets: half of the first makes one that does.
+  const third = await test.step("half of the corps makes another one", async () => {
+    await page.evaluate((id) => {
+      const g = window.sandtable;
+      const half = g.store.divisions.filter((d) => d.own && d.army === id).slice(0, 4);
+      g.selected.clear();
+      for (const d of half) g.selected.add(d.id);
+      (g as unknown as { updatePanel(): void }).updatePanel();
+    }, first);
+    await page.keyboard.press("Control+3");
+    await page.waitForFunction(() => window.sandtable.store.corps().length === 3);
+    await page.keyboard.press("Escape");
+    return page.evaluate(() => window.sandtable.store.corps()[2].id);
+  });
+
   await test.step("a field army shares the pieces among its corps", async () => {
     await page.keyboard.press("1");
     await page.locator("button.cancel").click();
-    await page.locator(`.army[data-army="${second}"]`).click({ modifiers: ["Control"] });
+    await page.locator(`.army[data-army="${third}"]`).click({ modifiers: ["Control"] });
     await page.locator("button.create-field").click();
     const field = await page.waitForFunction(() => window.sandtable.store.armies.find((a) => a.field)?.id).then((h) => h.jsonValue());
-    await page.waitForFunction((f) => window.sandtable.store.corps().every((c) => c.parent === f), field);
+    await page.waitForFunction((f) => window.sandtable.store.corps().filter((c) => c.parent === f).length === 2, field);
     await page.locator(".army.field-army").click();
     await page.keyboard.press("f");
     await focus(page, moscow);
@@ -152,7 +170,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.waitForFunction((f) => window.sandtable.store.army(f!)!.sectors.length > 0, field);
     const army = (await applied(page, field!))!;
     expect(army.sectors).toHaveLength(14);
-    expect(new Set(army.sectors.map((s) => s.corps))).toEqual(new Set([first, second]));
+    expect(new Set(army.sectors.map((s) => s.corps))).toEqual(new Set([first, third]));
     await focus(page, army.sectors[0].province);
     await shot(page, "66-field");
     await page.locator("button.disband-field").click();
@@ -160,36 +178,36 @@ test("a front takes every piece of the border, and painting changes tools on the
   });
 
   await test.step("two corps told the whole border each make way for the other, and show the same gaps", async () => {
-    for (const key of ["1", "2"]) {
+    for (const key of ["1", "3"]) {
       await page.keyboard.press(key);
       await page.keyboard.press("f");
       await focus(page, stockholm);
       await clickCell(page, stockholm);
-      await applied(page, armies[Number(key) - 1]);
+      await applied(page, key === "1" ? first : third);
       await page.locator(".attack").click();
       await page.keyboard.press("Escape");
     }
-    // Sixteen divisions on fifteen provinces: none is left out, and only one has two.
+    // Eight divisions on more provinces than that: no two of them on one.
     const posts = () => page.evaluate(([one, two]) => {
       const s = window.sandtable.store;
       const cells = new Set(s.army(one)!.queue[0].borders.map((b) => b.friendly));
       const posts = s.divisions.filter((d) => d.own && (d.army === one || d.army === two)).map((d) => d.post);
       return { cells: cells.size, divisions: posts.length, held: new Set(posts.filter((p) => cells.has(p))).size };
-    }, [first, second]);
-    await expect.poll(posts).toEqual({ cells: 15, divisions: 16, held: 15 });
+    }, [first, third]);
+    await expect.poll(posts).toEqual({ cells: 14, divisions: 8, held: 8 });
     const gaps = async (key: string) => {
       await page.keyboard.press(key);
       return page.locator(".task-status").first().textContent();
     };
     await pause(page);
-    expect(await gaps("2")).toBe(await gaps("1"));
+    expect(await gaps("3")).toBe(await gaps("1"));
     await focus(page, west[2]);
     await shot(page, "66-two-corps");
-    for (const key of ["1", "2"]) {
+    for (const key of ["1", "3"]) {
       await page.keyboard.press(key);
       await page.locator("button.cancel").click();
     }
-    await expect.poll(async () => (await applied(page, second)).queue.length).toBe(0);
+    await expect.poll(async () => (await applied(page, third)).queue.length).toBe(0);
     await resume(page);
   });
 
