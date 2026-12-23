@@ -174,7 +174,7 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
-    /// 끝난 판의 한때를 안개 없이 보여 달라([`Film`]). WebSocket이 아니라 HTTP로 온다.
+    /// 끝난 판의 한때를 안개 없이 보여 달라(`Film`). WebSocket이 아니라 HTTP로 온다.
     Watch {
         /// 청하는 사람의 토큰([`Outgoing::Welcome`]의 `token`).
         token: String,
