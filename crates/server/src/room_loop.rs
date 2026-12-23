@@ -120,6 +120,8 @@ async fn run(
                     tokio::task::block_in_place(|| room.rematch())
                 } else if room.limit_unsaved() {
                     tokio::task::block_in_place(|| room.save_time_limit())
+                } else if room.stop_wanted() {
+                    tokio::task::block_in_place(|| room.stop())
                 } else {
                     Ok(())
                 };

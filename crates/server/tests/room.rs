@@ -951,7 +951,7 @@ fn the_host_opens_a_new_match() {
         assert_ne!(match_key, first.1, "새 판이다");
         let [
             Outgoing::Welcome { status, .. },
-            Outgoing::Snapshot(view),
+            Outgoing::Snapshot { view, .. },
             ..,
         ] = &messages[..]
         else {
@@ -1451,7 +1451,7 @@ fn the_host_picks_the_time_limit_in_the_lobby() {
     limit(&mut room, &a, 3);
     for client in [&mut a, &mut b] {
         let (messages, _) = client.drain();
-        let [Outgoing::Snapshot(view), Outgoing::Status(status)] = &messages[..] else {
+        let [Outgoing::Snapshot { view, .. }, Outgoing::Status(status)] = &messages[..] else {
             panic!("{messages:?}")
         };
         assert_eq!(view.scores.len(), 2);
@@ -1460,7 +1460,7 @@ fn the_host_picks_the_time_limit_in_the_lobby() {
     }
     limit(&mut room, &a, 0);
     let (messages, _) = b.drain();
-    let Outgoing::Snapshot(view) = &messages[0] else {
+    let Outgoing::Snapshot { view, .. } = &messages[0] else {
         panic!("{messages:?}")
     };
     assert!(view.scores.is_empty(), "제한이 없으면 견줄 것이 없다");

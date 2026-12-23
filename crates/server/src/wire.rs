@@ -39,7 +39,10 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
                 plans: kept.plans.to_vec(),
             }),
         }),
-        Outgoing::Snapshot(view) => Msg::Snapshot(snapshot_message(view)),
+        Outgoing::Snapshot { view, whole } => Msg::Snapshot(pb::Snapshot {
+            whole: *whole,
+            ..snapshot_message(view)
+        }),
         Outgoing::Delta(delta) => Msg::Delta(delta_message(delta)),
         Outgoing::CommandResult {
             seq,
@@ -125,9 +128,11 @@ fn result_message(result: &MatchResult) -> pb::MatchResult {
     let MatchResult {
         outcome: sim::Outcome { winner, output },
         lost,
+        stopped,
     } = result;
     pb::MatchResult {
         winner: faction_number(*winner),
+        stopped: *stopped,
         factions: output
             .iter()
             .zip(lost)

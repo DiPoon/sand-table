@@ -174,6 +174,11 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 상대만 남은 판을 여기서 끝낸다. 호스트만, 전체가 보이는 판에서만([`Room::stop`]).
+    Stop {
+        /// 접속.
+        client: ClientId,
+    },
     /// 끝난 판의 한때를 안개 없이 보여 달라(`Film`). WebSocket이 아니라 HTTP로 온다.
     Watch {
         /// 청하는 사람의 토큰([`Outgoing::Welcome`]의 `token`).
@@ -327,6 +332,11 @@ pub struct Room {
     /// 진영마다 상대가 맡았는가. 시작할 때 정해지고 그 판이 끝날 때까지 그대로다. 앉힌 상대가 거듭 죽은
     /// 나라([`MOST_SEATINGS`])만 빠진다.
     led: Vec<bool>,
+    /// 사람이 더 할 것이 없어 앉은 사람 모두에게 전체 지도를 보이는가. 한 번 켜지면 새 판을 열 때까지 그대로다.
+    /// 켜는 곳은 [`Room::reveal`]이다.
+    revealed: bool,
+    /// 이 판의 제한 시간. 호스트가 도중에 끝낸 판에서는 엔진의 세계에 있는 것(끝낸 틱)과 다르다.
+    limit: Option<u64>,
     /// 진영마다 앉아 있는 상대. 사람의 자리([`Room::players`])와 따로다: 호스트도, 참가자의 목록도, 판을
     /// 멈출지도 여기를 보지 않는다.
     seats: Vec<Option<Seated>>,
@@ -345,6 +355,8 @@ pub struct Room {
     status_dirty: bool,
     /// 호스트가 새 판을 청했다. 디스크를 쓰는 일이라 루프가 [`Room::rematch`]를 따로 부른다.
     rematch_wanted: bool,
+    /// 호스트가 판을 끝냈다. 위와 같이 루프가 [`Room::stop`]을 부른다.
+    stop_wanted: bool,
     /// 고른 제한 시간을 아직 적지 않았다. 위와 같이 루프가 [`Room::save_time_limit`]을 부른다.
     limit_unsaved: bool,
     info: watch::Sender<Info>,
@@ -407,6 +419,10 @@ impl Room {
             }
         };
         log_recovery(&id, &state, &notes);
+        let limit = match &storage {
+            Some(_) => notes.limit,
+            None => engine.world().time_limit,
+        };
         let match_key = match_key(storage.as_ref())?;
         let (shelf, kept) = open_shelf(storage.as_ref(), &match_key, factions);
         policies.resize(factions, Policy::default());
@@ -453,6 +469,8 @@ impl Room {
             policies,
             fill,
             led,
+            revealed: false,
+            limit,
             seats: (0..factions).map(|_| None).collect(),
             seatings: vec![0; factions],
             scene: None,
@@ -462,11 +480,17 @@ impl Room {
             planned: vec![Planned::default(); factions],
             status_dirty: false,
             rematch_wanted: false,
+            stop_wanted: false,
             limit_unsaved: false,
             info,
             stats: TickStats::default(),
         };
         room.speed = room.first_speed();
+        if room.stopped() {
+            room.revealed = true; // 전체를 보다가 끝낸 판이다
+        } else if resumed && !over && room.only_opponents_left() {
+            room.reveal()?;
+        }
         room.publish_info();
         Ok(room)
     }
@@ -573,6 +597,9 @@ impl Room {
         }
         let synced = Instant::now();
         self.send_deltas(&result.deaths);
+        if !over && !self.revealed && self.only_opponents_left() {
+            self.reveal()?;
+        }
         self.show_opponents();
         self.give_up_seats()?;
         self.record_timing(started, stepped, synced);
@@ -582,13 +609,66 @@ impl Room {
     /// 참가자마다 새 뷰를 만들어 직전에 보낸 뷰와의 델타를 보낸다.
     fn send_deltas(&mut self, deaths: &[sim::Death]) {
         for index in 0..self.players.len() {
+            if self.players[index].is_none() {
+                continue;
+            }
+            let current = self.view_for(FactionId::from_index(index));
             let Some(player) = &mut self.players[index] else {
                 continue;
             };
-            let current = View::build(self.engine.world(), &self.state, player.faction);
             let delta = Delta::between(&player.last_view, &current, deaths);
             player.last_view = current;
             self.send(index, Outgoing::Delta(delta));
+        }
+    }
+
+    /// 앉은 사람에게 보낼 이번 틱의 뷰. **흐르는 판에서 안개 없는 지도로 가는 문은 이것 하나다.** 사람에게 가는 뷰는
+    /// 모두 여기서 만든다.
+    fn view_for(&self, faction: FactionId) -> View {
+        let world = self.engine.world();
+        if !self.revealed {
+            return View::build(world, &self.state, faction);
+        }
+        let mut view = View::whole(&self.state);
+        if self.limit.is_some() {
+            view.scores = self.state.output(world); // 전부터 모두에게 보이던 것이다
+        }
+        view
+    }
+
+    /// 지지 않은 나라가 모두 상대가 맡은 나라인가. 사람이 앉았거나 앉을 수 있는 나라가 하나라도 남아 있으면 거짓이다.
+    fn only_opponents_left(&self) -> bool {
+        let mut factions = self.state.factions.iter().zip(&self.led);
+        factions.all(|(faction, &led)| led || faction.defeat.is_some())
+    }
+
+    /// 이제부터 앉은 사람 모두에게 전체 지도를 보인다(rules.md §10.3).
+    ///
+    /// 보이기 **전에** 이 틱을 디스크에 내린다. 복구는 로그의 마지막 레코드까지라, 그러지 않으면 서버가 갑자기 꺼졌을 때
+    /// 마지막 사람이 지기 전으로 되감기고, 전체를 본 사람이 다시 판에 들어온다.
+    fn reveal(&mut self) -> Result<(), PersistError> {
+        if let Some(storage) = &mut self.storage {
+            storage.seal(&self.state)?;
+        }
+        self.revealed = true;
+        tracing::info!(room = %self.id, tick = self.state.tick, "only opponents are left: everybody sees the whole map");
+        self.send_snapshots();
+        Ok(())
+    }
+
+    /// 앉은 사람마다 지금 보이는 것을 처음부터 다시 보낸다.
+    fn send_snapshots(&mut self) {
+        for index in 0..self.players.len() {
+            if self.players[index].is_none() {
+                continue;
+            }
+            let view = self.view_for(FactionId::from_index(index));
+            let Some(player) = &mut self.players[index] else {
+                continue;
+            };
+            player.last_view = view.clone();
+            let whole = self.revealed;
+            self.send(index, Outgoing::Snapshot { view, whole });
         }
     }
 
@@ -619,7 +699,12 @@ impl Room {
 
     /// 상대가 거듭 죽어 더 앉히지 않는 나라는 상대가 맡은 것이 아니다. 아무도 움직이지 않는 나라를 상대가 맡고
     /// 있다고 보이지 않게 하고, 사람이 들어올 수 있게 한다. 껐다 켜도 그렇다.
+    ///
+    /// 전체를 보이는 판에서는 비우지 않는다. 전체를 본 사람이 거기 앉을 수 있기 때문이다. 그 나라는 움직이지 않는 채로 남는다.
     fn give_up_seats(&mut self) -> Result<(), PersistError> {
+        if self.revealed {
+            return Ok(());
+        }
         for index in 0..self.led.len() {
             let spent = self.seatings[index] >= MOST_SEATINGS;
             if !(self.led[index] && spent && self.seats[index].is_none()) {
@@ -783,8 +868,9 @@ impl Room {
                 .map(|outcome| MatchResult {
                     outcome,
                     lost: self.state.factions.iter().map(|f| f.lost).collect(),
+                    stopped: self.stopped(),
                 }),
-            time_limit: self.engine.world().time_limit,
+            time_limit: self.limit,
         }
     }
 
@@ -899,6 +985,10 @@ impl Room {
             Event::Rematch { client } => {
                 self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
             }
+            Event::Stop { client } => {
+                self.stop_wanted =
+                    self.as_host(client).is_some() && self.phase == Phase::Running && self.revealed;
+            }
             Event::Watch {
                 token,
                 match_key,
@@ -975,7 +1065,7 @@ impl Room {
         });
 
         let faction = FactionId::from_index(index);
-        let view = View::build(self.engine.world(), &self.state, faction);
+        let view = self.view_for(faction);
         let token = new_token();
         tracing::info!(name = %name, faction = faction_key, "player joined");
         self.players[index] = Some(Player {
@@ -1006,7 +1096,7 @@ impl Room {
         self.kept[index] = Some(kept);
     }
 
-    /// 끝난 판을 다시 보게 한다. **안개 없는 지도로 가는 문은 이것 하나다.** 판이 끝났고, 지금 이 판에 앉아 있는 사람이
+    /// 끝난 판을 다시 보게 한다. **끝난 판의 안개 없는 지도로 가는 문은 이것 하나다.** 판이 끝났고, 지금 이 판에 앉아 있는 사람이
     /// 이 판을 두고 청했을 때만 연다. 진 사람도 앉아 있으면 본다.
     fn watch(&mut self, token: &str, match_key: &str, tick: u64, reply: oneshot::Sender<Watched>) {
         let mut seated = self.players.iter().flatten();
@@ -1017,8 +1107,11 @@ impl Room {
             return;
         };
         let film = self.film.get_or_insert_with(|| {
+            // 호스트가 끝낸 판도 원래의 제한 시간으로 돌린다. 어디서 끝났는지는 기록과 `end`가 안다.
+            let mut world = self.engine.world().clone();
+            world.time_limit = self.limit;
             Film::start(Reel {
-                world: self.engine.world().clone(),
+                world,
                 source: match &self.storage {
                     Some(storage) => Source::File(storage.log_path()),
                     None => Source::Memory(std::mem::take(&mut self.tape)),
@@ -1038,7 +1131,9 @@ impl Room {
         }
         let vacant = |f: &FactionId| {
             let index = f.index();
-            self.seats[index].is_none() && self.state.factions[index].defeat.is_none()
+            self.seats[index].is_none()
+                && self.state.factions[index].defeat.is_none()
+                && self.seatings[index] < MOST_SEATINGS
         };
         let seats = self.opponents().filter(vacant);
         seats.map(|f| (f, self.policies[f.index()])).collect()
@@ -1087,7 +1182,48 @@ impl Room {
             kept_plans: self.kept[index].clone(),
         };
         self.send(index, welcome);
-        self.send(index, Outgoing::Snapshot(view));
+        let whole = self.revealed;
+        self.send(index, Outgoing::Snapshot { view, whole });
+    }
+
+    /// 호스트가 상대만 남은 판을 끝냈는가. 참이면 [`Room::stop`]을 부른다.
+    pub fn stop_wanted(&self) -> bool {
+        self.stop_wanted
+    }
+
+    /// 판을 지금 틱에서 끝낸다. 제한 시간을 지금 틱으로 당기는 것이라, 이기는 쪽은 제한 시간이 다 됐을 때와 같다
+    /// (rules.md §10.3).
+    ///
+    /// 디스크에 쓰므로 [`Room::tick`]처럼 부른다. 실패하면 방을 멈춰야 한다.
+    pub fn stop(&mut self) -> Result<(), PersistError> {
+        self.stop_wanted = false;
+        if let Some(storage) = &mut self.storage {
+            storage.stop(&self.state, self.limit)?;
+        }
+        persist::stop_now(&mut self.engine, &self.state);
+        self.phase = Phase::Ended;
+        self.paused = false;
+        self.unattended = false;
+        self.queue.clear(); // 상대가 다음 틱에 하려던 것이다
+        self.seats.fill_with(|| None);
+        self.status_dirty = true;
+        tracing::info!(room = %self.id, tick = self.state.tick, "the host ended the match");
+        Ok(())
+    }
+
+    /// 호스트가 도중에 끝낸 판인가.
+    fn stopped(&self) -> bool {
+        self.engine.world().time_limit != self.limit
+    }
+
+    /// 이 판의 제한 시간을 바꾼다.
+    fn put_time_limit(&mut self, limit: Option<u64>) {
+        let mut world = self.engine.world().clone();
+        world.time_limit = limit;
+        self.engine = Engine::new(world);
+        self.limit = limit;
+        // 앞 판의 상대에게 보이던 판의 데이터다. 남겨 두면 새 판의 상대가 옛 제한 시간으로 본다.
+        self.scene = None;
     }
 
     /// 호스트가 새 판을 청했는가. 참이면 [`Room::rematch`]를 부른다.
@@ -1109,6 +1245,9 @@ impl Room {
         if let Some(storage) = self.storage.take() {
             self.storage = Some(storage.restart(&self.state, seed)?);
         }
+        if self.stopped() {
+            self.put_time_limit(self.limit); // 당긴 것은 앞 판의 것이다
+        }
         self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
         let factions = self.kept.len();
@@ -1123,15 +1262,19 @@ impl Room {
         self.tried_per_faction.fill(0);
         self.planned.fill(Planned::default());
         self.led.fill(false);
+        self.revealed = false;
         self.seats.fill_with(|| None);
         self.seatings.fill(0);
         self.stats = TickStats::default();
         tracing::info!(room = %self.id, seed, "a new match opened");
         for index in 0..self.players.len() {
+            if self.players[index].is_none() {
+                continue;
+            }
+            let view = self.view_for(FactionId::from_index(index));
             let Some(player) = &mut self.players[index] else {
                 continue;
             };
-            let view = View::build(self.engine.world(), &self.state, player.faction);
             player.last_view = view.clone();
             let token = player.token.clone();
             self.welcome(index, token, view);
@@ -1234,28 +1377,17 @@ impl Room {
             return;
         }
         let limit = (ticks != 0).then_some(ticks);
-        if self.phase != Phase::Lobby || limit == self.engine.world().time_limit {
+        if self.phase != Phase::Lobby || limit == self.limit {
             return;
         }
         // 배속을 고르지 않았으면 판의 길이에 맞는 것으로 함께 바꾼다.
         let untouched = self.speed == self.first_speed();
-        let mut world = self.engine.world().clone();
-        world.time_limit = limit;
-        self.engine = Engine::new(world);
-        // 앞 판의 상대에게 보이던 판의 데이터다. 남겨 두면 새 판의 상대가 옛 제한 시간으로 본다.
-        self.scene = None;
+        self.put_time_limit(limit);
         self.limit_unsaved = true;
         if untouched {
             self.speed = self.first_speed();
         }
-        for index in 0..self.players.len() {
-            let Some(player) = &mut self.players[index] else {
-                continue;
-            };
-            let view = View::build(self.engine.world(), &self.state, player.faction);
-            player.last_view = view.clone();
-            self.send(index, Outgoing::Snapshot(view));
-        }
+        self.send_snapshots();
         self.status_dirty = true;
     }
 
@@ -1271,7 +1403,7 @@ impl Room {
     pub fn save_time_limit(&mut self) -> Result<(), PersistError> {
         self.limit_unsaved = false;
         match &self.storage {
-            Some(storage) => storage.save_time_limit(self.engine.world().time_limit),
+            Some(storage) => storage.save_time_limit(self.limit),
             None => Ok(()),
         }
     }
