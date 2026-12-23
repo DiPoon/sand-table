@@ -53,8 +53,8 @@ pub struct FactionView {
     pub wasted: i64,
     /// 짓고 만들고 철거하는 일. 번호 순.
     pub works: Vec<Work>,
-    /// 지난 틱에 보급을 잃은 바다 칸과 거기서 잃은 양. 칸 번호 순. **시야 안의 칸만 싣는다**: 보이지 않는 칸을 알리면
-    /// 거기 적의 군함이 있다는 것이 새어 나간다. 잃은 양 모두는 보내기의 `lost`에 있다.
+    /// 지난 틱에 보급을 잃은 바다 칸과 거기서 잃은 양. 칸 번호 순. 시야 밖의 칸도 싣는다: 거기 있던
+    /// 내 보급이 겪은 일이다. 누가, 몇 척이 쳤는지는 싣지 않고, 그 칸이 보이게 되는 것도 아니다.
     pub sunk: Vec<Loss>,
 }
 
@@ -270,11 +270,7 @@ impl View {
                 mustered: *mustered,
                 wasted: *wasted,
                 works: works.clone(),
-                sunk: sunk
-                    .iter()
-                    .filter(|l| seen[l.at.index()])
-                    .copied()
-                    .collect(),
+                sunk: sunk.clone(),
             },
             sends: state.sends[faction.index()].list.clone(),
             scores: match world.time_limit {

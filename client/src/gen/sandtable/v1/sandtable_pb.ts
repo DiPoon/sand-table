@@ -2065,7 +2065,7 @@ export type FactionView = Message<"sandtable.v1.FactionView"> & {
   works: Work[];
 
   /**
-   * products lost at sea in the last tick, only in provinces that are visible
+   * products lost at sea in the last tick, also in provinces out of sight; who sank them is not told
    *
    * @generated from field: repeated sandtable.v1.Loss sunk = 10;
    */

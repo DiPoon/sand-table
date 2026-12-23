@@ -779,7 +779,7 @@ pub struct FactionView {
     /// in the order of their IDs
     #[prost(message, repeated, tag="8")]
     pub works: ::prost::alloc::vec::Vec<Work>,
-    /// products lost at sea in the last tick, only in provinces that are visible
+    /// products lost at sea in the last tick, also in provinces out of sight; who sank them is not told
     #[prost(message, repeated, tag="10")]
     pub sunk: ::prost::alloc::vec::Vec<Loss>,
 }

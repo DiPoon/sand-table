@@ -456,9 +456,10 @@ fn what_sails_out_of_sight_leaves_no_trace() {
     panic!("바다로 나가지 않았다");
 }
 
-/// 바다에서 잃은 보급은 양을 늘 알고, 어디서 잃었는지는 그 칸이 보일 때만 안다. 친 쪽은 쳤다는 것만 안다.
+/// 바다에서 잃은 보급은 어디서 얼마나 잃었는지를 보이지 않는 칸이라도 안다. 누가, 몇 척이 쳤는지는 모르고, 그 칸이 보이게 되지도
+/// 않는다. 친 쪽은 쳤다는 것만 안다.
 #[test]
-fn where_supplies_were_lost_is_known_only_in_sight() {
+fn where_supplies_were_lost_is_known_and_not_to_whom() {
     let mut world = channel();
     // 5도 진영 0의 항구다. 진영 1은 땅이 없어도 군함은 있다.
     world.initial_control[5] = Some(FactionId::from_index(0));
@@ -490,7 +491,22 @@ fn where_supplies_were_lost_is_known_only_in_sight() {
     let ours = View::build(engine.world(), &state, ids[0]);
     // 2는 앞바다라 보이고 3은 보이지 않는다.
     assert!(ours.provinces[2].visible && !ours.provinces[3].visible);
-    assert_eq!(ours.faction.sunk, sunk[..1]);
+    assert_eq!(ours.faction.sunk, *sunk);
+    let shown: Vec<_> = ours.divisions.iter().map(|d| d.province).collect();
+    assert_eq!(
+        shown,
+        [ProvinceId(2)],
+        "보이지 않는 칸의 군함은 싣지 않는다"
+    );
+    // 보이지 않는 칸을 친 것이 몇 척이든, 누구든, 잃은 양이 같으면 뷰가 같다.
+    let mut other = state.clone();
+    let unseen = other.divisions.iter().position(|d| d.location.0 == 3);
+    let mut more = other.divisions[unseen.unwrap()].clone();
+    more.id = sim::DivisionId(77);
+    (more.strength, more.org) = (1, 1);
+    other.divisions[unseen.unwrap()].strength -= 100;
+    other.divisions.push(more);
+    assert!(View::build(engine.world(), &other, ids[0]) == ours);
     assert_eq!(ours.sends[0].lost, sunk[0].amount + sunk[1].amount);
     assert!(ours.divisions.iter().all(|d| d.own.is_none()));
     let theirs = View::build(engine.world(), &state, ids[1]);

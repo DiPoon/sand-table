@@ -184,7 +184,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `SendView` (자기 것만) | 걸어 둔 보내기의 `id`, `path[]`, `left`(아직 보내지 않은 양), `moved`(지난 틱에 옮긴 양), `lost`(그 가운데 바다에서 잃은 양). 구간마다 지나는 양은 화면이 이것에서 센다 |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
 | `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `received`(지난 틱에 회복에 쓴 생산품), `army`(0 = 없음), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸), `raided`(군함이 지난 틱에 적의 보급을 쳤는가) |
-| `FactionView` (자기 진영만) | 지난 틱의 `potential`(모두 돌 때의 생산량), `made`(만든 양), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(칸이 가득 차 만들지 못한 양), `sunk[]`(바다 칸마다 잃은 보급. 그 칸이 보일 때만), 그리고 `works[]`(짓고 만들고 철거하는 일. 처음 시킨 목록의 표지 `by_list`, 그 뒤 손을 댔는가 `touched`, 누가 멈췄거나 잇게 했는가 `hold`가 있다) |
+| `FactionView` (자기 진영만) | 지난 틱의 `potential`(모두 돌 때의 생산량), `made`(만든 양), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(칸이 가득 차 만들지 못한 양), `sunk[]`(바다 칸마다 잃은 보급. 시야 밖의 칸도), 그리고 `works[]`(짓고 만들고 철거하는 일. 처음 시킨 목록의 표지 `by_list`, 그 뒤 손을 댔는가 `touched`, 누가 멈췄거나 잇게 했는가 `hold`가 있다) |
 | `ArmyView` (자기 진영만) | 군단의 `id`, `name`, `commander`, `founded`(만든 틱), `place`(진영 안에서 몇째 자리인가, 1부터). 빈 자리는 보내지 않는다. 해체한 군단의 번호를 새 군단이 다시 쓰므로, 같은 군단인지는 `founded`까지 보아야 안다 |
 
 - 공격 측은 따로 싣지 않는다. 후퇴 중이 아닌데 `province`의 `controller`가 자기 `faction`이 아닌 사단이 그 칸의 공격 측이다.

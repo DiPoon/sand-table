@@ -481,7 +481,7 @@ message FactionView {
   int64 built = 6; // spent on facilities
   int64 mustered = 7; // spent on new divisions
   repeated Work works = 8; // in the order of their IDs
-  repeated Loss sunk = 10; // products lost at sea in the last tick, only in provinces that are visible
+  repeated Loss sunk = 10; // products lost at sea in the last tick, also in provinces out of sight; who sank them is not told
   reserved 9; // v11 order of supply
 }
 
