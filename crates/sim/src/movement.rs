@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 
 use crate::combat;
 use crate::id::ProvinceId;
+use crate::naval::Waters;
 use crate::occupancy::Occupancy;
 use crate::precedence::{self, Claims};
 use crate::retreat;
@@ -35,9 +36,10 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) -
         ..
     } = state;
 
+    let waters = Waters::of(world, divisions);
     // 물러날 곳은 아무도 움직이기 전의 전황으로 모두 정한다.
     for division in divisions.iter_mut().filter(|d| d.is_alive()) {
-        check_retreat(world, provinces, occupancy, division);
+        check_retreat(world, provinces, occupancy, &waters, division);
     }
     let waiting = waiting(world, *seed, *tick, provinces, divisions);
 
@@ -52,9 +54,10 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) -
         let step = world
             .step(division.location, next)
             .expect("경로는 이웃한, 갈 수 있는 프로빈스로만 이어진다");
-        let speed = match step.by_ship {
+        let unit = world.unit_type(division.unit_type);
+        let speed = match step.by_ship && !unit.naval {
             true => world.rules.naval.transport_speed,
-            false => world.unit_type(division.unit_type).speed,
+            false => unit.speed,
         };
         division.progress = (division.progress + speed * 1000).min(step.cost);
         if division.progress == step.cost {
@@ -70,13 +73,14 @@ fn check_retreat(
     world: &World,
     provinces: &[ProvinceState],
     occupancy: &mut Occupancy,
+    waters: &Waters,
     division: &mut Division,
 ) {
     let safe = |p| retreat::is_safe(world, provinces, occupancy, division, p);
     if !division.retreating || division.next_province().is_some_and(safe) {
         return;
     }
-    match retreat::target(world, provinces, occupancy, division) {
+    match retreat::target(world, provinces, occupancy, waters, division) {
         Some(refuge) => retreat::set_out(world, occupancy, division, refuge),
         None => occupancy.kill(division),
     }

@@ -57,6 +57,7 @@ mod corps;
 mod economy;
 mod front;
 mod movement;
+mod naval;
 mod occupancy;
 mod occupation;
 mod precedence;

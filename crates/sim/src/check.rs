@@ -86,8 +86,10 @@ fn check_works(
                     progress,
                 } => {
                     let unit = world.unit_types.get(unit_type.index());
+                    let ship = unit.is_some_and(|u| u.naval);
                     state.provinces[at.index()].hub > 0
                         && unit.is_some_and(|u| (0..u.raise_cost).contains(&progress))
+                        && (!ship || (army.is_none() && world.by_the_sea(at)))
                         && army.is_none_or(|a| {
                             state
                                 .army(a)
@@ -331,6 +333,16 @@ impl State {
             }
             if !division.is_alive() || division.strength > max {
                 return fail("division strength");
+            }
+            // 군함은 바다를 떠나지 않고, 군단에 들지 않는다.
+            let ship = world.unit_type(division.unit_type).naval;
+            let at_sea = |p: ProvinceId| known_province(p) && world.is_sea(p);
+            if ship
+                && (division.army.is_some()
+                    || !at_sea(division.location)
+                    || !division.path.iter().all(|&p| at_sea(p)))
+            {
+                return fail("warship");
             }
             if let Some(army) = division.army {
                 let fits = self

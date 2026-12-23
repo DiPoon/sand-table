@@ -349,6 +349,113 @@ fn only_the_owner_sees_who_waits_and_where_an_attacker_came_from() {
     assert_eq!((seen.province, seen.own), (ProvinceId(2), None));
 }
 
+/// 좁은 바다. 0과 1이 진영 0의 땅, 2~4가 바다, 5가 진영 1의 땅이다. 군함은 유닛 타입 1이다.
+fn channel() -> World {
+    let mut world = grid(6, 1, 2, 0);
+    for province in &mut world.provinces {
+        province.edges.clear();
+        province.hub = 0;
+        province.factory = 0;
+    }
+    world.provinces[0].edges.push(sim::testkit::edge(1));
+    world.provinces[1].edges.push(sim::testkit::edge(0));
+    for at in 2..5 {
+        sim::testkit::flood(&mut world, at, &[at - 1, at + 1]);
+    }
+    sim::testkit::idle_factories(&mut world, &[0, 5]);
+    world.unit_types.push(sim::testkit::warship());
+    world
+}
+
+/// 바다도 한 칸까지만 보인다: 해안에서 앞바다가, 배에서 이웃한 바다와 해안이 보인다.
+#[test]
+fn the_sea_is_seen_one_cell_from_a_shore_or_a_ship() {
+    let mut world = channel();
+    for (faction, at) in [(0, 1), (0, 2), (1, 4)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(u16::from(at != 1));
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let seen = |state: &State, f: usize| -> Vec<usize> {
+        let view = View::build(engine.world(), state, ids[f]);
+        (0..6).filter(|&i| view.provinces[i].visible).collect()
+    };
+    assert_eq!(seen(&state, 0), [0, 1, 2, 3]);
+    assert_eq!(seen(&state, 1), [3, 4, 5]);
+    state.divisions.remove(1);
+    assert_eq!(seen(&state, 0), [0, 1, 2]);
+}
+
+/// 시야 밖의 군함과 배를 탄 사단은 있든 없든, 무엇을 하든 뷰와 델타와 거부 사유가 같다.
+#[test]
+fn what_sails_out_of_sight_leaves_no_trace() {
+    let mut world = channel();
+    sim::testkit::add_division(&mut world, 0, 1, None);
+    world.provinces[1].hub = 1;
+    let quiet = Engine::new(world.clone());
+    // 앞바다(2)는 보이고 그 너머(3, 4)는 보이지 않는다.
+    for (unit, at) in [(1, 3), (1, 4), (0, 3)] {
+        sim::testkit::add_division(&mut world, 1, at, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(unit);
+    }
+    let ids = factions(&world);
+    let mut engines = [quiet, Engine::new(world)];
+    let mut states = [0, 1].map(|i| engines[i].initial_state(1));
+    let order = |faction, order| Command { faction, order };
+    let raise = Order::Raise {
+        at: ProvinceId(1),
+        unit_type: UnitTypeId(1),
+        army: None,
+        count: 1,
+        by: None,
+    };
+    let across = Order::March {
+        division: DivisionId(1),
+        path: [2, 3, 4, 5].map(ProvinceId).to_vec(),
+        afresh: false,
+    };
+    let patrol = |id, to| Order::March {
+        division: DivisionId(id),
+        path: vec![ProvinceId(to)],
+        afresh: false,
+    };
+    let mut last: [Option<View>; 2] = [None, None];
+    for tick in 0..12 {
+        let mut reports = Vec::new();
+        for i in 0..2 {
+            let mut commands = Vec::new();
+            if tick == 5 {
+                commands.push(order(ids[0], raise.clone()));
+                commands.push(order(ids[0], across.clone()));
+            }
+            if i == 1 && tick == 1 {
+                commands.push(order(ids[1], patrol(2, 4)));
+                commands.push(order(ids[1], patrol(3, 3)));
+            }
+            let state = &mut states[i];
+            let result = engines[i].step(state, &commands);
+            let view = View::build(engines[i].world(), state, ids[0]);
+            let delta = last[i]
+                .as_ref()
+                .map(|before| Delta::between(before, &view, &result.deaths));
+            let refused: Vec<_> = result.rejections.iter().map(|r| r.reason).collect();
+            reports.push((delta, refused));
+            last[i] = Some(view);
+        }
+        // 사단이 앞바다에 닿으면(틱 11) 그 너머가 보인다.
+        if states[0].divisions[0].location == ProvinceId(1) {
+            assert!(reports[0] == reports[1], "tick {tick}");
+            assert!(last[0] == last[1], "tick {tick}");
+        } else {
+            assert!(last[0] != last[1], "바다 위에서도 보이지 않는다");
+            return;
+        }
+    }
+    panic!("바다로 나가지 않았다");
+}
+
 /// 지키던 쪽이 물러나고 공격하던 둘이 남은 틱에도, 그 둘에게 교전 중인 칸으로 보인다.
 #[test]
 fn a_province_taken_with_another_enemy_inside_is_in_battle() {

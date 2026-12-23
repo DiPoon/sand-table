@@ -1,0 +1,166 @@
+//! 바다의 규칙(rules.md §11): 군함이 무엇을 치고, 어디서 고치고, 어디로 물러나는가.
+//!
+//! 군함은 사단과 같은 자료형([`Division`])이고 유닛 타입이 [`naval`](crate::UnitType::naval)이다. 늘 바다 칸에
+//! 있다. 군함은 틱마다 한 번, 같은 칸에서 다음을 차례로 찾아 있는 것 하나를 친다.
+//!
+//! 1. 다른 나라의 군함
+//! 2. 배를 탄 다른 나라의 사단
+//! 3. 지나가는 다른 나라의 보급([`crate::sends`])
+//!
+//! **호위는 따로 둔 규칙이 아니다.** 내 군함이 한 칸에 있으면 적 군함에게는 칠 군함이 있으므로 2와 3까지 오지
+//! 않는다. 공격하는 쪽과 지키는 쪽의 구분이 없고, 한 칸에 몇 척이 있든 모두 친다.
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use crate::id::{FactionId, ProvinceId};
+use crate::occupancy::Occupancy;
+use crate::state::{Division, ProvinceState};
+use crate::world::World;
+
+/// 바다 칸마다 거기 있는 부대(사단 목록의 칸 번호, 진영). 후퇴 중인 군함은 치지도 맞지도 않으므로 세지 않는다.
+///
+/// 저장하지 않는 파생 값이다. 부대가 움직인 뒤에는 다시 센다.
+#[derive(Default)]
+pub(crate) struct Waters {
+    ships: BTreeMap<ProvinceId, Vec<(usize, FactionId)>>,
+    /// 배를 탄 사단.
+    troops: BTreeMap<ProvinceId, Vec<(usize, FactionId)>>,
+}
+
+impl Waters {
+    /// 지금의 부대를 센다.
+    pub(crate) fn of(world: &World, divisions: &[Division]) -> Self {
+        let mut waters = Self::default();
+        for (index, d) in divisions.iter().enumerate() {
+            if !d.is_alive() || d.retreating || !world.is_sea(d.location) {
+                continue;
+            }
+            let cells = match world.unit_type(d.unit_type).naval {
+                true => &mut waters.ships,
+                false => &mut waters.troops,
+            };
+            cells
+                .entry(d.location)
+                .or_default()
+                .push((index, d.faction));
+        }
+        waters
+    }
+
+    /// 칸에 `faction`과 적대인 군함이 있는가.
+    pub(crate) fn hostile_to(&self, at: ProvinceId, faction: FactionId) -> bool {
+        foes(&self.ships, at, faction).next().is_some()
+    }
+
+    /// 군함마다 칠 수 있는 부대들. 칠 부대가 없는 군함은 빈 목록이다. 군함의 칸 번호와 함께 돌려준다.
+    pub(crate) fn targets(&self) -> impl Iterator<Item = (usize, Vec<usize>)> {
+        self.ships.iter().flat_map(move |(&at, ships)| {
+            let targets = move |faction| match self.hostile_to(at, faction) {
+                true => foes(&self.ships, at, faction).collect(),
+                false => foes(&self.troops, at, faction).collect(),
+            };
+            let ships = ships.iter();
+            ships.map(move |&(ship, faction)| (ship, targets(faction)))
+        })
+    }
+
+    /// `from`과 이웃한 바다 가운데 `faction`의 부대가 나갈 곳. 적 군함이 없는 곳이 먼저이고, 그다음은 비용, 번호
+    /// 순이다. 모두 막혔어도 가장 가까운 곳으로 나간다. 이웃한 바다가 없으면 `None`이다.
+    pub(crate) fn way_out(
+        &self,
+        world: &World,
+        from: ProvinceId,
+        faction: FactionId,
+    ) -> Option<ProvinceId> {
+        let lanes = world.province(from).lanes.iter();
+        lanes
+            .filter(|lane| world.is_sea(lane.to))
+            .map(|lane| {
+                let blocked = self.hostile_to(lane.to, faction);
+                (blocked, world.lane_cost(lane), lane.to)
+            })
+            .min()
+            .map(|(_, _, to)| to)
+    }
+
+    /// 군함이 고치고 쉬는 항구: 선 바다에 맞닿은, 교전이 없는 자기 허브. 여럿이면 재고가 가장 많은 곳, 같으면 번호가
+    /// 작은 곳이다. 적 군함과 같은 칸에 있는 동안에는 없다.
+    pub(crate) fn port(
+        &self,
+        world: &World,
+        provinces: &[ProvinceState],
+        occupancy: &Occupancy,
+        ship: &Division,
+    ) -> Option<ProvinceId> {
+        if self.hostile_to(ship.location, ship.faction) {
+            return None;
+        }
+        let shores = world.province(ship.location).lanes.iter().map(|l| l.to);
+        shores
+            .filter(|&p| {
+                let port = &provinces[p.index()];
+                port.hub > 0
+                    && port.controller == Some(ship.faction)
+                    && !occupancy.hostile_to(p, ship.faction)
+            })
+            .max_by_key(|&p| (provinces[p.index()].stock, core::cmp::Reverse(p)))
+    }
+}
+
+/// 칸에 있는 부대 가운데 `faction`의 것이 아닌 것.
+fn foes(
+    cells: &BTreeMap<ProvinceId, Vec<(usize, FactionId)>>,
+    at: ProvinceId,
+    faction: FactionId,
+) -> impl Iterator<Item = usize> {
+    let here = cells.get(&at).into_iter().flatten();
+    here.filter(move |&&(_, f)| f != faction).map(|&(i, _)| i)
+}
+
+/// 부대가 병력과 조직력을 되찾을 때 쓰는 재고가 있는 칸. 사단이면 선 칸, 군함이면 항구다. 없으면 `None`이다.
+pub(crate) fn depot(
+    world: &World,
+    provinces: &[ProvinceState],
+    occupancy: &Occupancy,
+    waters: &Waters,
+    division: &Division,
+) -> Option<ProvinceId> {
+    if world.unit_type(division.unit_type).naval {
+        return waters.port(world, provinces, occupancy, division);
+    }
+    let home = provinces[division.location.index()].controller == Some(division.faction);
+    home.then_some(division.location)
+}
+
+/// 조직력이 바닥난 군함이 적 군함과 같은 칸에 있으면 이웃한 바다로 물러난다([`Waters::way_out`]). 물러나는 동안에는
+/// 치지도 맞지도 않는다. 군함은 물러날 곳이 없어서 사라지지는 않는다.
+///
+/// 함께 무너진 군함을 모두 뺀 다음에 갈 곳을 고른다. 그래서 번호가 결과에 닿지 않는다.
+pub(crate) fn break_off(world: &World, occupancy: &mut Occupancy, divisions: &mut [Division]) {
+    let waters = Waters::of(world, divisions);
+    let ships = waters.ships.values().flatten();
+    let broken: Vec<usize> = ships
+        .map(|&(ship, _)| ship)
+        .filter(|&ship| {
+            let d = &divisions[ship];
+            d.org <= 0 && waters.hostile_to(d.location, d.faction)
+        })
+        .filter(|&ship| {
+            let lanes = &world.province(divisions[ship].location).lanes;
+            lanes.iter().any(|lane| world.is_sea(lane.to))
+        })
+        .collect();
+    for &ship in &broken {
+        let d = &mut divisions[ship];
+        occupancy.leave(d.location, d.faction);
+        d.retreating = true;
+    }
+    let waters = Waters::of(world, divisions);
+    for &ship in &broken {
+        let d = &mut divisions[ship];
+        let to = waters.way_out(world, d.location, d.faction);
+        d.progress = 0;
+        d.path = to.into_iter().collect();
+    }
+}

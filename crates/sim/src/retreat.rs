@@ -4,6 +4,7 @@
 //! 잃어 다시 고를 때 쓴다.
 
 use crate::id::ProvinceId;
+use crate::naval::Waters;
 use crate::occupancy::Occupancy;
 use crate::state::{Division, ProvinceState};
 use crate::world::World;
@@ -21,7 +22,7 @@ pub(crate) struct Refuge {
 ///
 /// 1. 적 칸에 들어가 싸우던 사단이 떠나온 칸(`division.entry`).
 /// 2. 이웃한 아군 땅. 간선 비용이 가장 작은 곳, 같으면 번호가 작은 곳.
-/// 3. 이웃한 바다. 적의 군함이 없는 곳, 비용, 번호의 순서다.
+/// 3. 이웃한 바다([`Waters::way_out`]).
 ///
 /// 셋 다 없으면 `None`이고, 그러면 후퇴하려던 사단은 포위되어 소멸한다. 1과 2는 물러날 수 있는 곳
 /// ([`is_safe`])이어야 한다. 3으로 가는 사단은 선 칸이 아군 항구가 아니면 병력을 잃는다.
@@ -29,6 +30,7 @@ pub(crate) fn target(
     world: &World,
     provinces: &[ProvinceState],
     occupancy: &Occupancy,
+    waters: &Waters,
     division: &Division,
 ) -> Option<Refuge> {
     let here = division.location;
@@ -49,12 +51,8 @@ pub(crate) fn target(
     }
     let port = &provinces[here.index()];
     let port = port.hub > 0 && port.controller == Some(division.faction);
-    let lanes = world.province(here).lanes.iter();
-    let sea = lanes
-        .filter(|lane| world.is_sea(lane.to))
-        .map(|lane| (world.lane_cost(lane), lane.to))
-        .min();
-    sea.map(|(_, to)| Refuge { to, rout: !port })
+    let sea = waters.way_out(world, here, division.faction);
+    sea.map(|to| Refuge { to, rout: !port })
 }
 
 /// 물러나는 사단의 길을 정한다. 하던 이동은 거두고, 그 칸까지 처음부터 간다. 바다로 쫓겨나는 사단은 여기서 병력을 잃는다.

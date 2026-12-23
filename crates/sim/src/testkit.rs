@@ -160,6 +160,25 @@ pub fn infantry() -> UnitType {
     }
 }
 
+/// 샘플 데이터의 군함.
+pub fn warship() -> UnitType {
+    UnitType {
+        key: String::from("warship"),
+        name: String::from("Warship"),
+        max_strength: 4000,
+        max_org: 600,
+        attack: 100,
+        defense: 200,
+        speed: 16,
+        org_recovery: 6,
+        width: 20,
+        reinforce_chance: 0,
+        raise_cost: 16_000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
+        naval: true,
+    }
+}
+
 /// 평지.
 pub fn plains() -> Terrain {
     Terrain {

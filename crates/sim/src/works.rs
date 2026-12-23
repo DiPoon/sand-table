@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
 use crate::id::{Among, ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
+use crate::naval::Waters;
 use crate::state::{Division, FactionState, ProvinceState, Rail, State};
 use crate::world::{BuildRules, EconomyRules, World};
 
@@ -370,8 +371,10 @@ pub(crate) fn release_lost(provinces: &[ProvinceState], factions: &mut [FactionS
 }
 
 /// 다 만든 사단을 내보낸다. 병력은 가득 차 있고 조직력은 0이다. 틱의 맨 끝에 하므로 나온 틱에는
-/// 싸우지도 회복하지도 않는다.
+/// 싸우지도 회복하지도 않는다. 군함은 그 항구의 앞바다에 나온다.
 pub(crate) fn muster(world: &World, state: &mut State) {
+    // 이 틱에 함께 나오는 군함은 서로의 자리에 닿지 않는다.
+    let waters = Waters::of(world, &state.divisions);
     for index in 0..state.factions.len() {
         let faction = FactionId::from_index(index);
         let mut ready = Vec::new();
@@ -392,6 +395,9 @@ pub(crate) fn muster(world: &World, state: &mut State) {
             !done
         });
         for (at, unit_type, army) in ready {
+            let ship = world.unit_type(unit_type).naval;
+            let sea = ship.then(|| waters.way_out(world, at, faction)).flatten();
+            let at = sea.unwrap_or(at);
             let division = recruit(
                 world,
                 &mut state.factions[index],
@@ -424,11 +430,15 @@ fn recruit(
         .filter(|d| d.faction == faction && d.unit_type == unit_type)
         .count();
     let number = given + usize::try_from(*raised).expect("u32는 usize에 들어간다");
+    let name = match unit.naval {
+        true => alloc::format!("{} {number}호", unit.name),
+        false => alloc::format!("제{number}{}사단", unit.name),
+    };
     Division {
         id,
         faction,
         unit_type,
-        name: alloc::format!("제{number}{}사단", unit.name),
+        name,
         location: at,
         strength: unit.max_strength,
         org: 0,
@@ -495,12 +505,20 @@ pub(crate) fn check(
             {
                 return Err(Reject::Malformed);
             }
+            // 군함은 군단에 들지 않는다.
+            let ship = world.unit_type(*unit_type).naval;
+            if ship && army.is_some() {
+                return Err(Reject::Malformed);
+            }
             // 교전은 화면과 같은 것([`State::embattled`])을 본다. 접수할 때와 적용할 때가 같다.
             let operating = state.provinces.get(at.index()).is_some_and(|p| {
                 p.controller == Some(faction) && p.hub > 0 && !state.is_embattled(*at)
             });
             if !operating {
                 return Err(Reject::NoHub);
+            }
+            if ship && !world.by_the_sea(*at) {
+                return Err(Reject::NoPort);
             }
             // 군단이 있는지는 부르는 쪽이 본다([`corps::known`]): 같은 틱에 먼저 접수한 해체까지 센다.
             for _ in 0..*count {

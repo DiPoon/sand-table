@@ -653,6 +653,7 @@ fn reasons_agree_with_the_schema() {
         R::MaxLevel,
         R::InvalidRoute,
         R::NoHub,
+        R::NoPort,
         R::UnknownWork,
         R::WorksFull,
         R::MatchOver,

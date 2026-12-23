@@ -63,7 +63,7 @@
 | `Send::lost: i64` | 지난 틱에 옮기다 바다에서 잃은 양 |
 | `FactionState::sunk: Vec<Loss { at, amount }>` | 지난 틱에 칸마다 잃은 양. 장부의 다른 값처럼 틱마다 비운다 |
 
-칸의 `in_battle`은 바다에서는 "서로 치는 군함이 있다"는 표시다.
+칸의 `in_battle`은 다음 틱의 육지 전투가 새 전투인지를 가르는 표시라 바다에서는 늘 꺼져 있다. 뷰의 `in_battle`은 다른 나라의 부대가 함께 있는가를 그때그때 본다.
 
 버전은 한 번만 올린다: `SIM_VERSION` 15, `sim`의 `FORMAT` 15, `PROTOCOL_VERSION` 15, 참모의 `FORMAT` 11.
 

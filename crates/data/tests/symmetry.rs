@@ -310,3 +310,123 @@ fn nothing_in_the_engine_favours_a_side() {
     assert!(duels > 10, "전투가 {duels}번뿐이다");
     assert!(moved > 1000, "보내기가 {moved}번만 옮겼다");
 }
+
+/// 진영 0의 해안에서 바다를 돌아 맞은편 해안까지 가는 가장 짧은 바닷길. 양 끝은 땅이고 그 사이는 모두 바다다.
+/// 짝지은 길은 이것을 돌려 놓은 것이다.
+fn round_trip(world: &World, mirror: &Mirror) -> Vec<ProvinceId> {
+    let ids = (0..world.provinces.len()).map(ProvinceId::from_index);
+    let shores =
+        ids.filter(|&p| world.by_the_sea(p) && world.initial_control[p.index()] == Some(side(0)));
+    let route = |shore: ProvinceId| {
+        let goal = mirror.p(shore);
+        let mut came = BTreeMap::from([(shore, shore)]);
+        let mut ring = vec![shore];
+        while !came.contains_key(&goal) && !ring.is_empty() {
+            let mut wider = Vec::new();
+            for here in ring {
+                for to in world.province(here).lanes.iter().map(|lane| lane.to) {
+                    if (world.is_sea(to) || to == goal) && !came.contains_key(&to) {
+                        came.insert(to, here);
+                        wider.push(to);
+                    }
+                }
+            }
+            ring = wider;
+        }
+        let mut route = vec![goal];
+        while route[route.len() - 1] != shore {
+            route.push(*came.get(&route[route.len() - 1])?);
+        }
+        route.reverse();
+        Some(route)
+    };
+    let routes = shores.filter_map(route);
+    routes.min_by_key(|r| (r.len(), r[0])).unwrap()
+}
+
+/// 군함을 누구의 길목에 세우는가.
+#[derive(Clone, Copy)]
+enum Whose {
+    /// 자기 사단이 건너는 길. 호위다.
+    Ours,
+    /// 상대의 사단이 건너는 길.
+    Theirs,
+}
+
+/// 양쪽이 맞은편 해안으로 함께 건너간다. `posts`마다 양쪽이 군함을 하나씩, 그 길의 몇째 바다에 둔다. 끝까지 상태가 돌려 놓은 것과 같아야 한다.
+///
+/// 돌려주는 값은 (군함끼리 싸운 칸의 수, 바다에서 맞은 사단의 수)를 틱마다 더한 것이다.
+fn cross(posts: &[(Whose, usize)]) -> (usize, usize) {
+    let mut world = duel();
+    let middle = (world.rules.roll_min + world.rules.roll_max) / 2;
+    (world.rules.roll_min, world.rules.roll_max) = (middle, middle);
+    // 땅의 부대는 두지 않는다. 시설이 있어 아무도 지지 않는다.
+    world.initial_divisions.clear();
+    let mirror = Mirror::of(&world);
+    let route = round_trip(&world, &mirror);
+    let sea = &route[1..route.len() - 1];
+    let post = |&(whose, n): &(Whose, usize)| match whose {
+        Whose::Ours => sea[n],
+        Whose::Theirs => mirror.p(sea[n]),
+    };
+    let warship = world.unit_types.iter().position(|u| u.naval).unwrap();
+    let mut add = |f: usize, unit: usize, name: String, at: ProvinceId| {
+        world.initial_divisions.push(sim::InitialDivision {
+            faction: side(f),
+            unit_type: sim::UnitTypeId(u16::try_from(unit).unwrap()),
+            name,
+            location: at,
+            army: None,
+        });
+    };
+    for f in [0, 1] {
+        let place = |p: ProvinceId| if f == 0 { p } else { mirror.p(p) };
+        add(f, 1, "troops".into(), place(route[0]));
+        for (i, n) in posts.iter().enumerate() {
+            add(f, warship, format!("ship {i}"), place(post(n)));
+        }
+    }
+    let mut engine = Engine::new(world.clone());
+    let mut state = engine.initial_state(1);
+    let march = Order::March {
+        division: state.divisions[0].id,
+        path: route[1..].to_vec(),
+        afresh: false,
+    };
+    let orders = [march.clone(), mirror.order(&state, &march)];
+    let mut commands: Vec<_> = (0..2)
+        .zip(orders)
+        .map(|(f, order)| Command {
+            faction: side(f),
+            order,
+        })
+        .collect();
+    let (mut fights, mut hit) = (0, 0);
+    for tick in 1..=600 {
+        let result = engine.step(&mut state, &commands);
+        assert_eq!(result.rejections, []);
+        commands.clear();
+        assert_eq!(skew(&mirror, &state), None, "tick {tick}");
+        let ids = (0..world.provinces.len()).map(ProvinceId::from_index);
+        let embattled = state.embattled();
+        fights += ids
+            .filter(|&p| world.is_sea(p) && embattled[p.index()])
+            .count();
+        let troops = state.divisions.iter().filter(|d| d.name == "troops");
+        hit += troops.filter(|d| d.org < 500).count();
+    }
+    (fights, hit)
+}
+
+/// 건너기, 바다에서 맞기, 군함끼리의 싸움도 어느 진영을 편들지 않는다.
+#[test]
+fn nothing_at_sea_favours_a_side() {
+    // 군함 없이 건너간다. 바다에서 스쳐 지나갈 뿐이다.
+    assert_eq!(cross(&[]).1, 0);
+    // 상대가 건너는 길을 지킨다.
+    let (_, hit) = cross(&[(Whose::Theirs, 2)]);
+    assert!(hit > 0, "아무도 맞지 않았다");
+    // 호위도 붙인다. 군함끼리 싸운다.
+    let (fights, _) = cross(&[(Whose::Theirs, 2), (Whose::Ours, 2)]);
+    assert!(fights > 5, "{fights}");
+}

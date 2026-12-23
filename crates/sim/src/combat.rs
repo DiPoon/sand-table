@@ -13,6 +13,8 @@
 //! 4. 조직력이 바닥난 사단을 어느 쪽이든 후퇴시키고, 이어지는 전투를 표시한다. 방어 측이
 //!    사라진 칸의 주인을 바꾸는 일은 그다음에 [`crate::occupation`]이 한다.
 //!
+//! 군함도 같은 때에 친다([`crate::naval`]): 걸음 2에서 같은 상태를 읽어 피해를 모으고, 걸음 3과 4를 함께 한다.
+//!
 //! 이 파일 안에서 사단은 `state.divisions`의 칸 번호(`usize`)로 가리킨다. 소멸한 사단을
 //! 목록에서 빼는 일은 틱이 끝날 때 하므로, 틱 안에서는 칸 번호가 바뀌지 않는다.
 //! 참조(`&Division`)를 모아 두지 않는 이유는, 나중에 같은 사단을 고쳐야(`&mut`) 하는데
@@ -23,6 +25,7 @@ use alloc::vec::Vec;
 
 use crate::corps::Leadership;
 use crate::id::ProvinceId;
+use crate::naval::{self, Waters};
 use crate::occupancy::Occupancy;
 use crate::retreat;
 use crate::rng::{Purpose, Rng};
@@ -143,7 +146,22 @@ pub(crate) fn run(
     find_battles(scratch, provinces, divisions);
     choose_fronts(world, round, scratch, provinces, divisions);
     compute_damage(world, round, scratch, divisions, leadership);
+    for (ship, targets) in Waters::of(world, divisions).targets() {
+        if !targets.is_empty() {
+            let hit = strike(
+                world,
+                round,
+                divisions,
+                leadership,
+                ship,
+                &targets,
+                Blow::AtSea,
+            );
+            scratch.damage[hit.target].add(&hit);
+        }
+    }
     apply_damage(scratch, occupancy, divisions);
+    naval::break_off(world, occupancy, divisions);
     break_and_retreat(world, occupancy, provinces, divisions);
     mark_ongoing_battles(scratch, provinces, divisions);
 }
@@ -339,6 +357,8 @@ enum Blow {
     Attack { terrain_bonus: i64 },
     /// 방어 전선의 사단이 공격 전선을 되받아친다. 보정이 없다.
     Return,
+    /// 군함이 바다에서 친다. 보정이 없고, 배를 탄 사단은 방어력도 쓰지 못한다.
+    AtSea,
 }
 
 /// 사단 `attacker`가 `targets` 가운데 하나를 친다(rules.md §2의 식). 각 줄은 곱한 뒤
@@ -372,11 +392,13 @@ fn strike(
             let defense_bonus = leadership.of(&divisions[target]).defense;
             (power, defense_bonus, terrain_bonus)
         }
-        Blow::Return => (power, 0, 0),
+        Blow::Return | Blow::AtSea => (power, 0, 0),
     };
 
     let target_unit = world.unit_type(divisions[target].unit_type);
-    let reduction = (target_unit.defense + terrain_bonus + defense_bonus).min(rules.max_reduction);
+    let exposed = matches!(blow, Blow::AtSea) && !target_unit.naval;
+    let defense = if exposed { 0 } else { target_unit.defense };
+    let reduction = (defense + terrain_bonus + defense_bonus).min(rules.max_reduction);
     let damage = power * (1000 - reduction) / 1000;
 
     Hit {
@@ -426,9 +448,10 @@ fn break_and_retreat(
         d.retreating = true;
         d.role = None;
     }
+    let waters = Waters::of(world, divisions);
     for &i in &broken {
         let division = &mut divisions[i];
-        match retreat::target(world, provinces, occupancy, division) {
+        match retreat::target(world, provinces, occupancy, &waters, division) {
             Some(refuge) => retreat::set_out(world, occupancy, division, refuge),
             None => occupancy.kill(division),
         }

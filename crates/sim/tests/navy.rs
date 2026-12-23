@@ -6,8 +6,11 @@
 mod common;
 
 use common::{Game, p, side, world};
-use sim::testkit::{add_division, armor, flood, idle_factories};
-use sim::{DefeatCause, Order, RejectReason, UnitTypeId, World};
+use sim::testkit::{add_division, armor, faction, flood, idle_factories, warship};
+use sim::{
+    Command, DefeatCause, Division, FactionId, Membership, Order, PRODUCT, RejectReason,
+    UnitTypeId, World,
+};
 
 /// 좁은 바다. 칸 0과 1이 진영 0의 땅, 2와 3이 바다, 4와 5가 진영 1의 땅이다. 이웃한 번호끼리 이어져 있고,
 /// 바닷길 하나는 40km라 다섯 틱이다. 아무도 저절로 지지 않게 양쪽의 안쪽 칸에 시설을 둔다.
@@ -297,4 +300,382 @@ fn a_division_can_halt_at_sea() {
     g.order(vec![Order::Halt { division }]);
     g.wait(20);
     assert_eq!(g.d(1).location, p(2));
+}
+
+/// [`channel`]에 군함을 만들 수 있게 한 것. 군함은 유닛 타입 1이다.
+fn navy(troops: &[(usize, usize)], ships: &[(usize, usize)]) -> World {
+    let mut world = channel();
+    world.unit_types.push(warship());
+    for &(side, at) in troops {
+        add_division(&mut world, side, at, None);
+    }
+    for &(side, at) in ships {
+        add_ship(&mut world, side, at);
+    }
+    world
+}
+
+fn add_ship(world: &mut World, side: usize, at: usize) {
+    add_division(world, side, at, None);
+    world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+}
+
+fn raise_ship(at: usize, army: Option<sim::CorpsRef>) -> Order {
+    Order::Raise {
+        at: p(at),
+        unit_type: UnitTypeId(1),
+        army,
+        count: 1,
+        by: None,
+    }
+}
+
+fn give(g: &mut Game, order: Order) -> Vec<RejectReason> {
+    g.give(&[Command {
+        faction: side(0),
+        order,
+    }])
+}
+
+/// 항구에서 군함을 만들면 다 된 틱에 그 앞바다에 나온다.
+#[test]
+fn a_warship_is_built_in_a_port_and_comes_out_at_sea() {
+    let mut world = navy(&[], &[(0, 2)]);
+    world.provinces[1].hub = 5;
+    world.unit_types[1].raise_cost = 300 * PRODUCT;
+    let mut g = Game::new(world);
+    g.set_stock(1, 1000);
+    g.order(vec![raise_ship(1, None)]);
+    g.wait(2);
+    let ship = g.state.divisions.last().unwrap();
+    assert_eq!((ship.location, ship.faction), (p(2), side(0)));
+    assert_eq!((ship.name.as_str(), ship.org), ("Warship 2호", 0));
+    assert_eq!((ship.strength, ship.army), (4000, None));
+}
+
+/// 앞바다가 여럿이면 적 군함이 없는 쪽으로 나온다. 모두 막혔어도 나온다.
+#[test]
+fn a_new_warship_avoids_a_blockade_if_it_can() {
+    for (blockaded, expected) in [(vec![], 2), (vec![2], 6), (vec![2, 6], 2)] {
+        let mut world = navy(&[], &[]);
+        world.provinces.push(sim::testkit::province("bay".into()));
+        world.initial_control.push(None);
+        flood(&mut world, 6, &[1]);
+        for at in blockaded {
+            add_ship(&mut world, 1, at);
+        }
+        world.provinces[1].hub = 1;
+        world.unit_types[1].raise_cost = 100 * PRODUCT;
+        let mut g = Game::new(world);
+        g.set_stock(1, 1000);
+        g.order(vec![raise_ship(1, None)]);
+        assert_eq!(g.state.divisions.last().unwrap().location, p(expected));
+    }
+}
+
+/// 군함은 항구에서만 만들고, 군단에 들지 않는다.
+#[test]
+fn warships_need_a_port_and_no_corps() {
+    let mut world = navy(&[(0, 1)], &[(0, 2)]);
+    world.provinces[0].hub = 1;
+    let mut g = Game::new(world);
+    // 0은 바다에 닿지 않은 허브이고, 1은 허브가 없는 해안이다.
+    assert_eq!(give(&mut g, raise_ship(0, None)), [RejectReason::NoPort]);
+    assert_eq!(give(&mut g, raise_ship(1, None)), [RejectReason::NoHub]);
+    let found = |divisions: &[u32]| Order::Assign {
+        divisions: divisions.iter().map(|&d| sim::DivisionId(d)).collect(),
+        to: Membership::New,
+    };
+    assert_eq!(
+        give(&mut g, found(&[2])),
+        [RejectReason::NotYourDivision],
+        "군함만으로 군단을 만들었다"
+    );
+    assert_eq!(give(&mut g, found(&[1, 2])), []);
+    assert!(g.d(1).army.is_some() && g.d(2).army.is_none());
+    let corps = g.d(1).army.unwrap().since(g.state.armies[0].founded);
+    g.state.provinces[1].hub = 1;
+    let order = raise_ship(1, Some(corps));
+    assert_eq!(give(&mut g, order), [RejectReason::Malformed]);
+    assert_eq!(give(&mut g, raise_ship(1, None)), []);
+}
+
+/// 군함은 바다만 다닌다. 제 빠르기로 간다.
+#[test]
+fn warships_keep_to_the_sea() {
+    let mut g = Game::new(navy(&[], &[(0, 2)]));
+    for path in [vec![1], vec![3, 4]] {
+        let order = g.march(1, &path);
+        assert_eq!(give(&mut g, order), [RejectReason::InvalidRoute]);
+    }
+    g.order(vec![g.march(1, &[3])]);
+    // 40km를 한 틱에 16km로 간다.
+    g.wait(1);
+    assert_eq!(g.d(1).location, p(2));
+    g.step();
+    assert_eq!(g.d(1).location, p(3));
+    assert_eq!(g.state.controller(p(3)), None);
+}
+
+/// 마주친 군함은 서로 친다. 진 쪽은 이웃한 바다로 물러나고, 물러나는 동안에는 치지도 맞지도 않는다.
+#[test]
+fn warships_that_meet_fight_until_one_breaks_off() {
+    let mut g = Game::new(navy(&[], &[(0, 2), (1, 2), (1, 2)]));
+    g.step();
+    for id in [1, 2, 3] {
+        assert!(!g.d(id).retreating);
+    }
+    let org = |g: &Game| [1, 2, 3].map(|id| g.d(id).org);
+    let [mine, a, b] = org(&g);
+    assert!(mine < 600, "맞지 않았다");
+    assert!((a < 600) != (b < 600), "한 번에 하나만 친다");
+    assert!(g.state.is_embattled(p(2)));
+    g.until("one breaks off", |g| g.d(1).retreating);
+    assert_eq!(g.d(1).path, [p(3)]);
+    let (left, theirs) = (g.d(1).strength, org(&g));
+    g.wait(2);
+    assert_eq!((g.d(1).location, g.d(1).retreating), (p(2), true));
+    assert_eq!(g.d(1).strength, left);
+    assert_eq!(org(&g)[1..], theirs[1..]);
+    assert!(!g.state.is_embattled(p(2)));
+    g.step();
+    assert_eq!((g.d(1).location, g.d(1).retreating), (p(3), false));
+}
+
+/// 물러날 바다가 모두 막혔어도 군함은 사라지지 않고 그리로 간다. 물러날 바다가 아예 없으면 그 자리에서 싸운다.
+#[test]
+fn a_cornered_warship_is_not_lost_for_want_of_a_way_out() {
+    let mut g = Game::new(navy(&[], &[(0, 2), (1, 2), (1, 3)]));
+    g.until("one breaks off", |g| g.d(1).retreating || g.d(2).retreating);
+    let first = if g.d(1).retreating { 1 } else { 2 };
+    assert_eq!(g.d(first).path, [p(3)]);
+
+    let mut world = navy(&[], &[(0, 3), (1, 3)]);
+    flood_alone(&mut world);
+    let mut g = Game::new(world);
+    g.wait(20);
+    assert!(
+        g.state
+            .divisions
+            .iter()
+            .all(|d| !d.retreating && d.org < 100)
+    );
+    assert_eq!(g.state.divisions.len(), 2);
+    g.until("one is sunk", |g| !g.alive(1) || !g.alive(2));
+}
+
+/// 칸 3을 다른 바다와 이어지지 않게 한다.
+fn flood_alone(world: &mut World) {
+    world.provinces[3].lanes.retain(|l| l.to != p(2));
+    world.provinces[2].lanes.retain(|l| l.to != p(3));
+}
+
+/// 적 군함이 있는 바다를 건너는 사단은 맞으면서도 계속 가고, 되받아치지 못한다. 병력이 다하면 사라진다.
+#[test]
+fn a_crossing_without_an_escort_is_shot_at() {
+    let mut g = Game::new(navy(&[(0, 1)], &[(1, 3)]));
+    g.order(vec![g.march(1, &[2, 3, 4])]);
+    g.until("in range", |g| g.d(1).location == p(3));
+    let (org, strength) = (g.d(1).org, g.d(1).strength);
+    assert!(org < 1000 && strength < 10_000);
+    // 방어력 없이 맞는다. 군함 하나의 한 틱은 공격력 100에 굴림 0.8~1.2배다.
+    assert!((80..=120).contains(&(1000 - org)), "{org}");
+    g.wait(3);
+    assert!(g.d(1).progress > 0 && !g.d(1).retreating);
+    assert_eq!((g.d(2).org, g.d(2).strength), (600, 4000));
+    g.set_org(1, 1);
+    g.order(vec![g.march(1, &[2, 1])]);
+    let index = g.state.division_index(sim::DivisionId(1)).unwrap();
+    g.state.divisions[index].org = 0;
+    g.step();
+    assert!(!g.d(1).retreating, "바다에서 물러났다");
+    g.state.divisions[index].strength = 1;
+    g.step();
+    assert!(!g.alive(1));
+    // 싸울 사단이 없어진 군함은 그대로 서 있다.
+    assert_eq!(g.state.divisions[0].location, p(3));
+}
+
+/// 내 군함이 함께 있는 칸에서는 사단이 맞지 않는다. 군함이 물러나면 그때부터 맞는다.
+#[test]
+fn an_escort_takes_the_blows() {
+    let mut g = Game::new(navy(&[(0, 3)], &[(0, 3), (1, 3), (1, 3)]));
+    g.step();
+    assert!(g.d(2).org < 600 && !g.d(2).retreating);
+    while !g.d(2).retreating {
+        assert_eq!((g.d(1).org, g.d(1).strength), (1000, 10_000));
+        g.step();
+    }
+    g.step();
+    assert!(g.d(1).org < 1000);
+}
+
+/// 군함은 해안의 사단을 치지 않고, 해안의 사단도 군함을 치지 않는다.
+#[test]
+fn warships_and_the_shore_leave_each_other_alone() {
+    let mut g = Game::new(navy(&[(0, 1)], &[(1, 2)]));
+    g.wait(10);
+    assert_eq!((g.d(1).org, g.d(2).org), (1000, 600));
+    assert!(!g.state.is_embattled(p(2)) && !g.state.is_embattled(p(1)));
+}
+
+/// 군함은 제 항구의 앞바다에서만, 그 항구의 재고로 고친다. 적 군함과 함께 있으면 고치지 못한다.
+#[test]
+fn warships_are_repaired_off_their_own_port() {
+    let hurt = |g: &mut Game, id: u32| {
+        let index = g.state.division_index(sim::DivisionId(id)).unwrap();
+        g.state.divisions[index].strength = 3000;
+        g.state.divisions[index].org = 100;
+    };
+    let facts = |g: &Game, id: u32| (g.d(id).strength, g.d(id).org);
+    let world = || {
+        let mut world = navy(&[], &[(0, 2), (0, 3)]);
+        world.provinces[1].hub = 1;
+        world
+    };
+    let mut g = Game::new(world());
+    hurt(&mut g, 1);
+    hurt(&mut g, 2);
+    // 재고가 없어도 항구 앞에서는 조직력이 조금씩 돌아온다. 먼바다에서는 그러지 않는다.
+    g.wait(4);
+    assert_eq!((facts(&g, 1), facts(&g, 2)), ((3000, 106), (3000, 100)));
+    g.set_stock(1, 500);
+    g.step();
+    assert_eq!((facts(&g, 1), facts(&g, 2)), ((3500, 107), (3000, 100)));
+    g.set_stock(1, 2000);
+    g.step();
+    assert_eq!((facts(&g, 1), facts(&g, 2)), ((4000, 113), (3000, 100)));
+    assert!(g.d(1).received > 500 * PRODUCT);
+
+    // 남의 항구 앞에서는 고치지 못한다.
+    let mut g = Game::new(world());
+    g.state.provinces[1].controller = Some(side(1));
+    g.set_stock(1, 2000);
+    hurt(&mut g, 1);
+    g.wait(4);
+    assert_eq!(facts(&g, 1), (3000, 100));
+
+    let mut world = world();
+    add_ship(&mut world, 1, 2);
+    let mut g = Game::new(world);
+    g.set_stock(1, 2000);
+    hurt(&mut g, 1);
+    g.step();
+    assert!(g.d(1).strength < 3000 && g.d(1).org < 100);
+}
+
+/// 맞닿은 항구가 여럿이면 재고가 가장 많은 곳에서 고친다. 허브가 아닌 해안과 적이 들어온 항구에서는 고치지 못한다.
+#[test]
+fn a_warship_uses_the_fullest_open_port() {
+    let mut world = navy(&[(1, 4)], &[(0, 2)]);
+    for hub in [1, 1, 0] {
+        let mut shore = sim::testkit::province(format!("shore{hub}"));
+        shore.hub = hub;
+        world.provinces.push(shore);
+        world.initial_control.push(Some(side(0)));
+    }
+    flood(&mut world, 2, &[1, 3, 6, 7, 8]);
+    world.provinces[1].hub = 1;
+    let mut g = Game::new(world);
+    for (at, stock) in [(1, 100), (6, 300), (7, 200), (8, 400)] {
+        g.set_stock(at, stock);
+    }
+    g.state.divisions[1].strength = 1000;
+    let stocks = |g: &Game| [1, 6, 7, 8].map(|at| g.stock(at));
+    g.step();
+    assert_eq!((g.d(2).strength, stocks(&g)), (1300, [100, 0, 200, 400]));
+    // 7에 적이 들어오고 지키는 사단이 있으면 그 항구는 쓰지 못한다.
+    let mut guard = g.state.divisions[1].clone();
+    guard.unit_type = UnitTypeId(0);
+    guard.location = p(7);
+    guard.strength = 10_000;
+    g.state.divisions[0].location = p(7);
+    g.state.divisions[0].entry = Some(sim::Entry {
+        from: p(2),
+        tick: 0,
+    });
+    g.state.divisions.push(guard);
+    g.state.divisions[2].id = sim::DivisionId(3);
+    g.state.factions[0].raised[0] = 1;
+    g.step();
+    assert_eq!((g.d(2).strength, stocks(&g)), (1400, [0, 0, 200, 400]));
+}
+
+/// 한 항구에 사단과 군함이 함께 있고 재고가 모자라면, 잃은 만큼에 비례해 나눈다.
+#[test]
+fn a_port_shares_its_stock_between_troops_and_ships() {
+    let mut world = navy(&[(0, 1)], &[(0, 2)]);
+    world.provinces[1].hub = 1;
+    let mut g = Game::new(world);
+    g.state.divisions[0].strength = 7000;
+    g.state.divisions[1].strength = 3000;
+    g.set_stock(1, 400);
+    g.step();
+    assert_eq!((g.d(1).strength, g.d(2).strength), (7300, 3100));
+}
+
+/// 군함만 남은 나라는 진다. 군함도 함께 사라진다.
+#[test]
+fn warships_do_not_keep_a_nation_alive() {
+    let mut world = navy(&[(0, 1), (1, 4), (1, 4), (1, 4)], &[(0, 2), (0, 2)]);
+    world.provinces[0].factory = 0;
+    let mut g = Game::new(world);
+    let index = g.state.division_index(sim::DivisionId(1)).unwrap();
+    g.state.divisions.remove(index);
+    // 칸 0을 진영 1에게 준다. 땅을 잃은 틱에 지는 조건을 본다.
+    g.state.divisions[0].location = p(1);
+    g.state.divisions[0].entry = Some(sim::Entry {
+        from: p(0),
+        tick: 0,
+    });
+    g.step();
+    assert!(g.state.factions[0].defeat.is_some());
+    assert!(g.state.divisions.iter().all(|d| d.faction == side(1)));
+}
+
+/// 세 나라가 한 바다에서 만나도 진영의 번호가 결과에 닿지 않는다. 같은 부대에 진영의 번호만 바꿔 끼우면 부대마다
+/// 같은 일을 겪는다.
+#[test]
+fn three_nations_at_sea_fight_the_same_whoever_is_numbered_first() {
+    let play = |nations: [usize; 3]| {
+        let mut world = navy(&[], &[]);
+        world.factions.push(faction("c".into(), "C".into()));
+        for unit in &mut world.unit_types {
+            unit.max_strength = 300; // 금세 가라앉게
+        }
+        for at in 6..9 {
+            // 저마다 시설이 있는 땅 하나씩.
+            let mut home = sim::testkit::province(format!("home{at}"));
+            home.factory = 1;
+            world.provinces.push(home);
+            let owner = FactionId::from_index(nations[at - 6]);
+            world.initial_control.push(Some(owner));
+        }
+        for at in [0, 1, 4, 5] {
+            world.initial_control[at] = None;
+        }
+        for (n, at) in [(0, 2), (0, 2), (1, 2), (2, 2), (2, 3), (1, 3), (1, 2)] {
+            add_ship(&mut world, nations[n], at);
+        }
+        for (n, at) in [(0, 2), (1, 3), (2, 2)] {
+            add_division(&mut world, nations[n], at, None);
+        }
+        let mut g = Game::new(world);
+        let mut story = Vec::new();
+        for _ in 0..120 {
+            g.step();
+            let facts = |d: &Division| {
+                let path: Vec<_> = d.path.iter().copied().collect();
+                (d.id, d.location, d.strength, d.org, d.retreating, path)
+            };
+            story.push(g.state.divisions.iter().map(facts).collect::<Vec<_>>());
+        }
+        story
+    };
+    let first = play([0, 1, 2]);
+    let last = first.last().unwrap();
+    assert!(last.len() < 10, "아무도 가라앉지 않았다");
+    for nations in [[1, 2, 0], [2, 0, 1], [1, 0, 2], [0, 2, 1], [2, 1, 0]] {
+        assert!(play(nations) == first, "{nations:?}");
+    }
 }

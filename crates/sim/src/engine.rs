@@ -363,9 +363,15 @@ impl Engine {
         if path.iter().any(|p| p.index() >= self.world.provinces.len()) {
             return Err(RejectReason::UnknownProvince);
         }
-        let mut here = state.divisions[index].location;
+        let Division {
+            location: mut here,
+            unit_type,
+            ..
+        } = state.divisions[index];
+        let ship = self.world.unit_type(unit_type).naval;
         for &next in path {
-            if self.world.step(here, next).is_none() {
+            // 군함은 바다를 떠나지 않는다.
+            if self.world.step(here, next).is_none() || (ship && !self.world.is_sea(next)) {
                 return Err(RejectReason::InvalidRoute);
             }
             here = next;
@@ -446,7 +452,7 @@ impl Engine {
         taken |= occupation::run(&self.world, state, &self.occupancy);
 
         // 2.6 조직력 회복
-        recovery::run(&self.world, state);
+        recovery::run(&self.world, state, &self.occupancy);
 
         remove_dead(state, &mut result.deaths);
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
