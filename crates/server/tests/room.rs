@@ -1794,6 +1794,23 @@ fn a_locked_match_is_refused_before_anything_is_touched() {
     assert_eq!(room.state().tick, 2);
     assert_eq!(log_bytes(&dir), whole, "쓰다 만 끝을 잘랐다");
     assert!(!ahead.exists(), "앞선 스냅샷을 치웠다");
+    drop(room);
+
+    // 바꾸지 않아도, 읽은 다음에 잠그면 늦다. 읽으면 다른 오류가 나는 판에서도 까닭은 잠금이다.
+    let spoiled = |what: &str| {
+        refused(what);
+        let error = open_named("m", Some(dir.clone())).err().expect(what);
+        assert!(
+            !error.to_string().contains("another server"),
+            "{what}: {error}"
+        );
+    };
+    std::fs::write(dir.join(LOG_FILE), b"not a log at all, only words").unwrap();
+    spoiled("a log that cannot be read");
+    std::fs::write(dir.join(LOG_FILE), &whole).unwrap();
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join("notes.txt"), b"mine").unwrap();
+    spoiled("something else in the place of the next match");
 }
 
 /// 새 판을 여는 동안에도 잠금을 놓지 않는다. 놓았다가 다시 잡으면 그 사이에 다른 서버가 연다.
