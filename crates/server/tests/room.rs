@@ -218,16 +218,16 @@ fn a_client_that_never_reads_its_answers_is_dropped_alone() {
     assert_eq!(room.state().tick, tick + 1);
 }
 
-/// 메시지가 닿는 순간에 깨어나, 그때 방이 올려 둔 국면을 적는다.
+/// 메시지가 닿거나 큐가 닫히는 순간에 깨어나, 그때 방이 올려 둔 요약을 적는다.
 struct AsksAtOnce {
     info: watch::Receiver<Info>,
-    heard: Mutex<Vec<Phase>>,
+    heard: Mutex<Vec<Info>>,
 }
 
 impl Wake for AsksAtOnce {
     fn wake(self: Arc<Self>) {
-        let phase = self.info.borrow().phase;
-        self.heard.lock().unwrap().push(phase);
+        let info = self.info.borrow().clone();
+        self.heard.lock().unwrap().push(info);
     }
 }
 
@@ -247,7 +247,29 @@ fn what_anybody_can_ask_is_new_before_the_players_are_told() {
     room.handle(Event::Start { client: a.id });
     room.settle();
     assert_eq!(last_status(&a.drain().0).phase, Phase::Running);
-    assert_eq!(*asks.heard.lock().unwrap(), [Phase::Running]);
+    let heard = asks.heard.lock().unwrap();
+    let phases: Vec<Phase> = heard.iter().map(|info| info.phase).collect();
+    assert_eq!(phases, [Phase::Running]);
+}
+
+/// 나간 사람의 접속은 송신 큐가 닫혀야 닫힌다. 그것을 보고 곧바로 `GET /api/match`로 물어도, 방금 나온
+/// 나라가 잡혀 있다고 답하지 않는다.
+#[test]
+fn a_faction_is_free_before_the_connection_of_who_left_closes() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    a.drain();
+    let asks = Arc::new(AsksAtOnce {
+        info: room.info(),
+        heard: Mutex::default(),
+    });
+    let waker = Waker::from(Arc::clone(&asks));
+    let nothing_yet = a.queue.poll_recv(&mut Context::from_waker(&waker));
+    assert!(nothing_yet.is_pending());
+    room.handle(Event::Leave { client: a.id });
+    let heard = asks.heard.lock().unwrap();
+    let holders: Vec<_> = heard.iter().map(|info| &info.factions[0].player).collect();
+    assert_eq!(holders, [&None]);
 }
 
 #[test]

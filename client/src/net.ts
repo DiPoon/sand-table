@@ -167,7 +167,9 @@ export const threaded: LineMaker = (tell) =>
 export class Session {
   private readonly line: LinePort;
   private stopped = false;
-  /** Set by stop(): called when the line has closed the connection. */
+  /** Set by stop(): kept when the connection is closed. */
+  private stopping: Promise<void> | null = null;
+  /** Set by stop(): called when the line says that the connection is closed. */
   private closed = () => {};
   private fatalError: ServerError | null = null;
   private seq = 0;
@@ -211,16 +213,19 @@ export class Session {
 
   start() {
     this.stopped = false;
+    this.stopping = null;
     const { url, retryMs, memory } = this.opts;
     this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], retryMs });
   }
 
   /**
-   * Closes the connection and stops reconnecting. The line does so in its own thread: the promise
-   * is kept once it has asked the socket to close, or after `STOP_MS` should it not say so.
+   * Closes the connection and stops reconnecting. The promise is kept once the connection is closed,
+   * which the server does after it has freed the faction, or after `STOP_MS` should that not be heard.
+   * The line is told once: leaving stops the session, and so does the screen as it goes.
    */
   stop(): Promise<void> {
-    const closed = this.state === "closed" ? Promise.resolve() : new Promise<void>((done) => {
+    if (this.stopping) return this.stopping;
+    this.stopping = new Promise<void>((done) => {
       const timer = setTimeout(done, STOP_MS);
       this.closed = () => {
         clearTimeout(timer);
@@ -232,7 +237,7 @@ export class Session {
     this.opts.memory?.flush();
     this.wired = false;
     this.setState("closed");
-    return closed;
+    return this.stopping;
   }
 
   /**
@@ -308,7 +313,7 @@ export class Session {
   /** What the line tells, in the order it happened there. */
   private told(t: Told) {
     if (this.stopped) {
-      if (t.kind === "state" && t.state === "closed") this.closed();
+      if (t.kind === "stopped") this.closed();
       return;
     }
     switch (t.kind) {
