@@ -190,7 +190,7 @@ test("a match that is over is watched again, without fog", async ({ context }) =
     expect((await camera(a)).x).toBeLessThan(before.x);
     await a.getByRole("button", { name: "그만 보기" }).click();
     await expect(a.locator(".replay")).toHaveCount(0);
-    await expect(open(a)).toBeFocused();
+    await expect(open(a), "it was the mouse").not.toBeFocused();
     await expect(a.locator(".result h2")).toHaveText("승리");
     expect(await game(), "nothing done there reached the game").toEqual(left);
     await dragMap();
@@ -232,17 +232,39 @@ test("who comes after the end watches it from the lobby, and without an answer i
   await drawn(late, 0);
   await theirs.setOffline(true);
   await drag(late, 0.5);
-  await expect(late.locator(".replay-message")).toContainText("서버의 답이 없습니다");
+  const unheard = late.locator(".replay-message:visible", { hasText: "받지 못했습니다" });
+  const time = late.locator(".replay-time");
+  const start = /^1일차 00시 \//;
+  await expect(unheard).toBeVisible();
+  await expect(time, "the moment of the map").toHaveText(start);
   await theirs.setOffline(false);
   await drawn(late);
-  await expect(late.locator(".replay-message")).toBeHidden();
-  expect(await late.evaluate(() => window.sandtable.replay!.store.tick)).toBeGreaterThan(0);
+  await expect(unheard).toHaveCount(0);
+  await expect(time).not.toHaveText(start);
+  await late.locator(".replay .first").click();
+  await drawn(late, 0);
+
+  // Nor does it wait for ever for an answer that hangs.
+  let hung = 0;
+  await late.route("**/api/replay", () => void hung++);
+  await drag(late, 0.5);
+  await expect(unheard).toBeVisible({ timeout: 8000 });
+  await expect(time).toHaveText(start);
+  expect(hung).toBeGreaterThan(0);
+  await late.unroute("**/api/replay");
+  await drawn(late);
+  await expect(unheard).toHaveCount(0);
+  await expect(time).not.toHaveText(start);
 
   // A match that does not come out as its record says is not shown.
-  await late.getByRole("button", { name: "그만 보기" }).click();
+  await late.getByRole("button", { name: "그만 보기" }).press("Enter");
+  await expect(late.locator(".lobby .watch"), "whoever works it by the keyboard goes on from there").toBeFocused();
   await late.route("**/api/replay", (route) => route.fulfill({ contentType: "application/x-protobuf", body: Buffer.from([0x08, 0x0a, 0x10, 0x05, 0x18, 0x01]) }));
   await late.locator(".lobby .watch").click();
-  await expect(late.locator(".replay-message")).toContainText("기록과 맞지 않아");
+  await expect(late.locator(".replay-message:visible", { hasText: "기록과 맞지 않아" })).toBeVisible();
+  // Nobody knows who stood there: it does not say that nobody did.
+  await late.mouse.click(720, 200);
+  await expect(late.locator(".replay-panel")).toBeHidden();
   await expect(late.getByRole("slider", { name: "시간" })).toBeDisabled();
   await shot(late, "4-broken");
   await late.getByRole("button", { name: "그만 보기" }).click();

@@ -181,7 +181,7 @@ export const S = {
     title: "다시 보기",
     checking: (percent: number) => `판을 다시 돌려 기록과 대조하고 있습니다 · ${percent}%`,
     broken: "다시 돌린 판이 기록과 맞지 않아 보여 드릴 수 없습니다.",
-    unheard: "서버의 답이 없습니다. 다시 묻고 있습니다…",
+    unheard: "그때의 모습을 받지 못했습니다. 다시 청하고 있습니다…",
     first: "처음으로",
     play: "재생",
     pause: "멈춤",

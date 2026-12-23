@@ -2529,7 +2529,7 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   border-top: 1px solid var(--line);
 }
 .replay-bar input[type="range"] {
-  flex: 1 1 260px;
+  flex: 1 1 140px;
   min-width: 0;
   height: 28px;
   margin: 0;

@@ -501,11 +501,11 @@ export class Game {
     this.setHover(null);
     this.replay = new ReplayScreen(this.root, st, this.geo, matchKey, {
       who: () => ({ matchId: this.join.matchId, sessionToken: this.store.token }),
-      closed: () => {
+      closed: (byKey) => {
         this.replay = null;
         this.detach = this.attach();
         // Whoever came by Tab goes on from where they were.
-        [...this.root.querySelectorAll<HTMLElement>(".watch")].find((b) => b.offsetParent)?.focus();
+        if (byKey) [...this.root.querySelectorAll<HTMLElement>(".watch")].find((b) => b.offsetParent)?.focus();
         this.requestDraw();
       },
     });

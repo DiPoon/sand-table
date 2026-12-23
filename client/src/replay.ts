@@ -14,6 +14,8 @@ const EVERY_MS = 100;
 const CHECK_MS = 200;
 /** After this it is asked again when it gave no answer. */
 const RETRY_MS = 1000;
+/** An answer of which nothing comes for this long will not come: the connection hangs. A slow one goes on for as long as it takes. */
+export const STALL_MS = 5000;
 /** While it plays at a pace of less than a tick each time. */
 const SOON_MS = 30;
 /** A page that was busy for longer does not make up for it in one jump: it plays slower. */
@@ -29,10 +31,28 @@ export interface Viewer {
 /** The frame at a tick, or null if a newer request took the place of this one. Throws without an answer. */
 export async function fetchFrame(viewer: Viewer, tick: number, signal?: AbortSignal): Promise<ReplayFrame | null> {
   const body = toBinary(ReplayRequestSchema, create(ReplayRequestSchema, { ...viewer, tick: BigInt(tick) })) as Uint8Array<ArrayBuffer>;
-  const r = await fetch("/api/replay", { method: "POST", body, signal, cache: "no-store" });
-  if (r.status === 409) return null;
-  if (!r.ok) throw new Error(`POST /api/replay: ${r.status}`);
-  return fromBinary(ReplayFrameSchema, new Uint8Array(await r.arrayBuffer()));
+  const stalled = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stalled.abort(new Error(`POST /api/replay: nothing for ${STALL_MS} ms`)), STALL_MS);
+  };
+  heard();
+  try {
+    const either = signal ? AbortSignal.any([signal, stalled.signal]) : stalled.signal;
+    const r = await fetch("/api/replay", { method: "POST", body, signal: either, cache: "no-store" });
+    if (r.status === 409) return null;
+    if (!r.ok || !r.body) throw new Error(`POST /api/replay: ${r.status}`);
+    const watched = r.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(chunk, to) {
+        heard();
+        to.enqueue(chunk);
+      },
+    }), { signal: either });
+    return fromBinary(ReplayFrameSchema, new Uint8Array(await new Response(watched).arrayBuffer()));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface ReplayEvents {
@@ -65,7 +85,8 @@ export class Replay {
   private held = false;
   /** Where it is while it plays, between two ticks. */
   private at = 0;
-  private opened = false;
+  /** The pace is chosen: by the player, or for them once the length of the match is known. */
+  private paced = false;
   private last = 0;
   private stopped = false;
   private wake: (() => void) | null = null;
@@ -98,6 +119,7 @@ export class Replay {
   }
 
   setPace(pace: number) {
+    this.paced = true;
     this.pace = Math.max(0, Math.min(PACES.length - 1, pace));
     this.woken();
   }
@@ -132,10 +154,10 @@ export class Replay {
         await sleep(frame === null ? EVERY_MS : RETRY_MS);
       } else if (frame.view) {
         this.state = "ready";
-        if (!this.opened) {
-          this.opened = true;
-          const paced = PACES.findIndex((pace) => this.end / pace <= LENGTH_S);
-          this.pace = paced < 0 ? PACES.length - 1 : paced;
+        if (!this.paced) {
+          this.paced = true;
+          const enough = PACES.findIndex((pace) => this.end / pace <= LENGTH_S);
+          this.pace = enough < 0 ? PACES.length - 1 : enough;
         }
         this.shown = Number(frame.view.tick);
         this.events.changed();

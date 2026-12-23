@@ -437,6 +437,25 @@ mod tests {
         assert!(check(reel(), &shared).unwrap().is_none());
     }
 
+    /// 한 사람이 쉴 새 없이 청해도 다음 사람의 차례가 온다.
+    #[test]
+    fn viewers_take_turns() {
+        let shared = Shared::default();
+        let viewers = [0, 1, 2].map(FactionId::from_index);
+        let mut last = None;
+        let mut order = Vec::new();
+        for _ in 0..6 {
+            for viewer in viewers {
+                let (reply, _) = oneshot::channel();
+                shared.desk().asks.insert(viewer, Ask { tick: 0, reply });
+            }
+            let (viewer, _) = wait(&shared, last).unwrap();
+            order.push(viewer);
+            last = Some(viewer);
+        }
+        assert_eq!(order, [viewers, viewers].concat());
+    }
+
     /// 스레드가 뜻밖에 끝나도 청이 끝없이 기다리지 않는다.
     #[test]
     fn a_film_whose_thread_is_gone_still_answers() {

@@ -1,7 +1,7 @@
-import { create } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ReplayFrame, ReplayFrameSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { fetchFrame, PACES, Replay } from "./replay";
+import { fetchFrame, PACES, Replay, STALL_MS } from "./replay";
 
 const END = 1200;
 type Answer = ReplayFrame | null | Error;
@@ -199,6 +199,46 @@ describe("a match watched again", () => {
     replay.seek(5);
     await vi.advanceTimersByTimeAsync(5000);
     expect([asked, shown]).toEqual([[0], []]);
+  });
+
+  it("keeps the pace that the player chose during the check", async () => {
+    const { replay, run, answer } = watched();
+    await answer(checking(300));
+    replay.setPace(2);
+    await run(500);
+    expect(replay).toMatchObject({ state: "ready", pace: 2 });
+  });
+
+  it("gives up an answer of which nothing more comes, and not one that is slow", async () => {
+    const viewer = { matchId: "default", matchKey: "k", sessionToken: "t" };
+    const bytes = toBinary(ReplayFrameSchema, view(7));
+    const outcome = async (respond: (signal: AbortSignal) => Promise<Response>) => {
+      vi.stubGlobal("fetch", vi.fn((_: string, { signal }: { signal: AbortSignal }) => respond(signal)));
+      let result: string | undefined;
+      fetchFrame(viewer, 7).then((f) => (result = `tick ${f!.view!.tick}`), () => (result = "given up"));
+      return async (ms: number) => {
+        await vi.advanceTimersByTimeAsync(ms);
+        return result;
+      };
+    };
+    const hangs = await outcome((signal) => new Promise((_, fail) => signal.addEventListener("abort", () => fail(signal.reason))));
+    expect(await hangs(STALL_MS - 100)).toBeUndefined();
+    expect(await hangs(200)).toBe("given up");
+    /** A byte every so often, and all the rest never when it `stops`. */
+    const trickles = (every: number, stops: number) => outcome(async () => new Response(new ReadableStream({
+      async pull(to) {
+        const at = (this as { at?: number }).at ?? 0;
+        if (at === stops) return new Promise(() => {});
+        if (at === bytes.length) return to.close();
+        await new Promise((done) => setTimeout(done, every));
+        to.enqueue(bytes.slice(at, at + 1));
+        (this as { at?: number }).at = at + 1;
+      },
+    })));
+    const slow = await trickles(STALL_MS - 1000, Infinity);
+    expect(await slow(STALL_MS * bytes.length)).toBe("tick 7");
+    const stuck = await trickles(10, 3);
+    expect(await stuck(STALL_MS + 100)).toBe("given up");
   });
 
   it("tells a request that was overtaken from one that failed", async () => {

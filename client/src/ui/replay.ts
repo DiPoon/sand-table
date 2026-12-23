@@ -59,7 +59,7 @@ export class ReplayScreen {
     private readonly st: StaticInfo,
     private readonly geo: MapGeometry,
     readonly matchKey: string,
-    private readonly game: { who(): Omit<Viewer, "matchKey">; closed(): void },
+    private readonly game: { who(): Omit<Viewer, "matchKey">; closed(byKey: boolean): void },
   ) {
     this.store.static = st;
     this.under = ([...parent.children] as HTMLElement[]).filter((e) => !e.inert);
@@ -71,7 +71,7 @@ export class ReplayScreen {
     this.renderer = new Renderer(this.canvas, () => this.requestDraw());
     this.renderer.setMap(geo, st);
 
-    const button = (cls: string, parent: HTMLElement, text: string, title: string, click: () => void) => {
+    const button = (cls: string, parent: HTMLElement, text: string, title: string, click: (e: MouseEvent) => void) => {
       const b = el("button", cls, parent, text);
       b.type = "button";
       b.title = title;
@@ -126,7 +126,7 @@ export class ReplayScreen {
       const what = S.replay.paces[i];
       this.paceButtons.push(button("", paces, what, S.replay.paceHint(what), () => this.replay.setPace(i)));
     });
-    button("primary leave-replay", row, S.replay.leave, S.replay.leaveHint, () => this.close());
+    button("primary leave-replay", row, S.replay.leave, S.replay.leaveHint, (e) => this.close(e.detail === 0));
 
     this.replay = new Replay({
       ask: (tick) => fetchFrame({ ...game.who(), matchKey }, tick, this.stopped.signal),
@@ -158,8 +158,8 @@ export class ReplayScreen {
     );
   }
 
-  /** Back to the game. */
-  close() {
+  /** Back to the game. `byKey`: whoever leaves works the page by the keyboard. */
+  close(byKey = false) {
     if (this.stopped.signal.aborted) return;
     this.stopped.abort();
     this.replay.stop();
@@ -168,7 +168,7 @@ export class ReplayScreen {
     if (this.timer) clearTimeout(this.timer);
     this.root.remove();
     for (const e of this.under) e.inert = false;
-    this.game.closed();
+    this.game.closed(byKey);
   }
 
   /** Whether what is asked for is on the screen, for tests. */
@@ -220,7 +220,7 @@ export class ReplayScreen {
   }
 
   private update() {
-    const { state, end, checked, target, unheard, playing, pace } = this.replay;
+    const { state, end, checked, target, shown, unheard, playing, pace } = this.replay;
     const ready = state === "ready";
     this.message.hidden = ready && !unheard;
     this.message.textContent = unheard ? S.replay.unheard : state === "broken" ? S.replay.broken
@@ -230,9 +230,9 @@ export class ReplayScreen {
     if (!this.held) this.slider.value = String(target);
     this.playButton.textContent = playing ? S.replay.pause : S.replay.play;
     this.playButton.classList.toggle("active", playing);
-    const now = ready ? S.replay.of(clock(target), clock(end)) : "";
-    this.time.textContent = now;
-    this.slider.setAttribute("aria-valuetext", now);
+    // The moment of the map, not that of the bar: an answer may take long.
+    this.time.textContent = ready ? S.replay.of(clock(shown), clock(end)) : "";
+    this.slider.setAttribute("aria-valuetext", ready ? S.replay.of(clock(target), clock(end)) : "");
     this.paceButtons.forEach((b, i) => {
       b.classList.toggle("active", i === pace);
       b.setAttribute("aria-pressed", String(i === pace));
@@ -242,6 +242,7 @@ export class ReplayScreen {
   // ---- What stands where ----
 
   private cellsAt(p: Point): number[] {
+    if (this.replay.shown < 0) return []; // nothing is known yet of who stands there
     const hit = this.renderer.hit(p);
     // From far a marker stands for the divisions of the provinces around it.
     if (hit && "stack" in hit) {
