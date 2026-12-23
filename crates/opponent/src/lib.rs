@@ -109,18 +109,20 @@ impl Opponent {
     /// 된다.
     pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {
         self.staff.observe(view);
-        let judged = self.general.decide(&self.map, view, &mut self.staff);
+        let due = self.general.is_due(view);
+        let ground = due.then(|| ground::Ground::new(&self.map, view, self.us));
+        if let Some(ground) = &ground {
+            self.general.judge(ground, &mut self.staff);
+        }
         let mut orders = self.staff.commands();
-        if judged {
+        if let Some(ground) = &ground {
             orders.extend(organize::first_division(
                 &self.map,
                 view,
                 self.us,
                 self.staff.production().raise,
             ));
-            orders.extend(navy::Navy::build(&ground::Ground::new(
-                &self.map, view, self.us,
-            )));
+            orders.extend(navy::Navy::build(ground));
         }
         orders
     }

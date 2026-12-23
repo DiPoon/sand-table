@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use sim::{ArmyId, FactionId, ProvinceId};
-use staff::{Map, Order, Staff};
+use staff::{Order, Staff};
 use view::View;
 
 use crate::ground::Ground;
@@ -91,28 +91,25 @@ impl General {
         self.navy.landing.as_ref()
     }
 
-    /// 새 뷰를 본 참모에게 지시한다. 따질 때가 아니면 아무것도 하지 않고 거짓이다.
-    pub fn decide(&mut self, map: &Map, view: &View, staff: &mut Staff) -> bool {
-        let due = match self.judged {
+    /// 이 뷰에서 따질 때인가.
+    pub fn is_due(&self, view: &View) -> bool {
+        match self.judged {
             None => true,
             // 따질 틱을 지났는가로 본다: 늦은 상대는 틱을 건너뛰어 보므로 꼭 그 틱을 보지 못할 수 있다.
             Some(judged) => {
                 let turn = |tick: u64| (tick + u64::from(self.us.get())) / tuning::JUDGE_EVERY;
                 turn(view.tick) != turn(judged)
             }
-        };
-        if !due {
-            return false;
         }
-        if self.judged.is_none() {
-            self.rest = view.tick + tuning::SETTLE;
-        }
-        self.judged = Some(view.tick);
-        self.judge(&Ground::new(map, view, self.us), staff);
-        true
     }
 
-    fn judge(&mut self, ground: &Ground, staff: &mut Staff) {
+    /// 한 번 따져 참모에게 지시한다.
+    pub(crate) fn judge(&mut self, ground: &Ground, staff: &mut Staff) {
+        let tick = ground.view.tick;
+        if self.judged.is_none() {
+            self.rest = tick + tuning::SETTLE;
+        }
+        self.judged = Some(tick);
         let control: Vec<_> = ground.view.provinces.iter().map(|p| p.controller).collect();
         let before = core::mem::replace(&mut self.control, control);
         self.note_losses(ground, &before);

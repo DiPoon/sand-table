@@ -102,18 +102,33 @@ fn sea_hops(ground: &Ground, seeds: impl IntoIterator<Item = ProvinceId>) -> Vec
     hops
 }
 
+/// 이 해안에서 배로 다른 나라의 해안에 닿는가. 닿는 대로 그친다.
+fn is_shared(ground: &Ground, port: ProvinceId) -> bool {
+    let mut seen = vec![false; ground.view.provinces.len()];
+    let mut queue: VecDeque<_> = ground.lanes(port).collect();
+    while let Some(sea) = queue.pop_front() {
+        if core::mem::replace(&mut seen[sea.index()], true) {
+            continue;
+        }
+        for q in ground.lanes(sea) {
+            if ground.sea(q) {
+                queue.push_back(q);
+            } else if ground.owner(q).is_some_and(|f| f != ground.us) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// 우리 항구. 다른 나라의 해안이 없는 바다(카스피해처럼 막힌 바다)에만 닿은 항구는 뺀다: 배로 올 적도, 배로 갈 적지도 없다.
 /// 값진 것부터다. 공장이 클수록, 그리고 그 땅에 하나뿐인 항구일수록 값지다: 하나뿐인 항구를 잃으면 바다 건너의
 /// 보급이 끊긴다.
 fn ports(ground: &Ground) -> Vec<Port> {
     let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
-    let foreign = cells
-        .clone()
-        .filter(|&p| ground.owner(p).is_some_and(|f| f != ground.us));
-    let shared = sea_hops(ground, foreign.flat_map(|p| ground.lanes(p)));
     let ours: Vec<_> = cells
         .filter(|&p| ground.ours(p) && ground.is_port(p))
-        .filter(|&p| ground.lanes(p).any(|sea| shared[sea.index()].is_some()))
+        .filter(|&p| is_shared(ground, p))
         .collect();
     let mut ports: Vec<_> = ours
         .iter()
@@ -393,6 +408,9 @@ impl Navy {
             }
         }
         for (at, count) in self.stations(ground, ports, policy, free.len()) {
+            if free.is_empty() {
+                break; // 자리는 배보다 훨씬 많다
+            }
             let hops = sea_hops(ground, [at]);
             for _ in 0..count {
                 let near = free.iter().enumerate();
