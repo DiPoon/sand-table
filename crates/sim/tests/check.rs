@@ -284,7 +284,7 @@ fn what_cannot_be_at_sea_is_refused() {
         amount,
     };
     type Spoil<'a> = &'a dyn Fn(&mut State);
-    let cases: [(&str, Spoil); 20] = [
+    let cases: [(&str, Spoil); 22] = [
         ("", &|s| s.divisions[0].path.push_back(ProvinceId(2))),
         ("", &|s| s.divisions[0].raided = true),
         ("", &|s| s.factions[0].sunk = vec![loss(1, 5), loss(2, 5)]),
@@ -299,6 +299,8 @@ fn what_cannot_be_at_sea_is_refused() {
             s.divisions[0].path.push_back(ProvinceId(0));
         }),
         ("raider", &|s| s.divisions[1].raided = true),
+        ("sea province", &|s| s.provinces[1].in_battle = true),
+        ("sea province", &|s| s.provinces[1].hub_work = 1),
         ("losses at sea", &|s| s.factions[0].sunk = vec![loss(0, 5)]),
         ("losses at sea", &|s| s.factions[0].sunk = vec![loss(9, 5)]),
         ("losses at sea", &|s| s.factions[0].sunk = vec![loss(1, 0)]),

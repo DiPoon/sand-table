@@ -114,7 +114,7 @@ pub(crate) fn divisions(map: &mut Map) {
     }
 }
 
-/// 진영마다 가장 큰 항구의 앞바다에 군함을 [`SHIPS_EACH`]척 놓는다. 항구(바다에 닿은 허브)가 없는 진영이 하나라도
+/// 진영마다 가장 큰 항구의 앞바다에 군함을 [`SHIPS_EACH`]척 놓는다. 항구(다른 바다로 이어지는 바다에 닿은 허브)가 없는 진영이 하나라도
 /// 있으면 아무도 받지 않는다. 처음의 조건이 같아야 하기 때문이다.
 pub(crate) fn ships(map: &mut Map) {
     let ports: Option<Vec<usize>> = (0..map.factions.len())
@@ -122,9 +122,7 @@ pub(crate) fn ships(map: &mut Map) {
             let own = map
                 .land_provinces()
                 .filter(|&p| map.faction_of(p) == Some(f) && map.provinces[p].hub > 0);
-            first_max_by_key(own.filter(|&p| map.provinces[p].coast), |p| {
-                map.provinces[p].hub
-            })
+            first_max_by_key(own.filter(|&p| map.is_harbor(p)), |p| map.provinces[p].hub)
         })
         .collect();
     for (faction, port) in ports.unwrap_or_default().into_iter().enumerate() {

@@ -164,6 +164,9 @@ impl State {
                 && (province.controller.is_some()
                     || province.factory > 0
                     || province.hub > 0
+                    || province.factory_work > 0
+                    || province.hub_work > 0
+                    || province.in_battle
                     || province.stock > 0)
             {
                 return fail("sea province");
