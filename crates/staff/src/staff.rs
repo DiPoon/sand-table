@@ -108,7 +108,8 @@ impl Staff {
         } = resumed;
         (staff.desk, staff.cut_short) = (desk, cut_short);
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
-        staff.desk.draw_sectors(&staff.map, buffers);
+        let divided = plans.map_or(&[][..], |plans| &plans.divided);
+        staff.desk.draw_sectors(&staff.map, buffers, divided);
         let (ground, desk) = ((&staff.map, &staff.segments), &staff.desk);
         staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
         // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.

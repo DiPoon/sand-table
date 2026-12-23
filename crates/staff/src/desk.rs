@@ -686,11 +686,17 @@ impl Desk {
         (0..self.divisions.len()).filter(move |&i| follows(&self.divisions[i]))
     }
 
-    /// 야전군이 나눈 구간을 지금 선 사단들로 다시 그린다. 사단의 자리는 그대로다. 다시 접속했을 때 쓴다.
-    pub(crate) fn draw_sectors(&mut self, map: &Map, (pathfinder, pairs, costs): Buffers<'_>) {
+    /// 야전군이 나눈 구간을 지금 선 사단들로 다시 그린다. 사단의 자리는 그대로다. 다시 접속했을 때 쓴다. `divided`는 멈춰 둔 야전군
+    /// 가운데 구간이 있던 것이다.
+    pub(crate) fn draw_sectors(
+        &mut self,
+        map: &Map,
+        (pathfinder, pairs, costs): Buffers<'_>,
+        divided: &[ArmyId],
+    ) {
         for index in 0..self.armies.len() {
             let army = &self.armies[index];
-            let shared = army.running || army.wait == Some(Wait::Paused);
+            let shared = army.running || divided.contains(&army.id);
             if !army.field || !shared || army.destination.is_some() {
                 continue;
             }

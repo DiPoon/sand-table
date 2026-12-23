@@ -849,7 +849,13 @@ describe("Session with the staff", () => {
       staff.answer({ refusal: 0, plan: {}, keep: kept(2) }); // on its way
       expect(rejoin(reload, 1)).toEqual(["undone"]);
       session.command({ case: "cancelWorks", value: { workIds: [4] } });
-      expect(rejoin(reload, 1), "a work cancelled").toEqual(["undone"]);
+      // The page that sent it hears of the command itself. A new one knows only that something is missing.
+      expect(rejoin(reload, 1), "a work cancelled").toEqual(reload ? ["undone"] : []);
+      session.order({ case: "dissolveCorps", value: { armyId: 1 } });
+      expect(rejoin(reload, 1), "a corps dissolved").toEqual(reload ? ["undone"] : []);
+      session.order(start);
+      session.command({ case: "cancelWorks", value: { workIds: [4] } });
+      expect(rejoin(reload, 1), "and a decision before it").toEqual(["undone"]);
       // What came to nothing is not missed.
       session.order(start);
       session.order(start);
@@ -905,7 +911,15 @@ describe("Session with the staff", () => {
     session.command(pause(1));
     session.command({ case: "cancelWorks", value: { workIds: [4] } });
     staff.answer({ refusal: 0, plan: {}, keep: kept(1) });
-    expect(rejoin(), "both are told").toEqual(["undone", "unheard 2"]);
+    expect(rejoin(), "one word for one loss").toEqual(["unheard 2"]);
+    session.order({ case: "dissolveCorps", value: { armyId: 1 } });
+    staff.answer({ refusal: 0, plan: {}, commands: [dissolve(1)], keep: kept(1) });
+    expect(rejoin(), "a corps dissolved").toEqual(["unheard 1"]);
+    session.order({ case: "dissolveCorps", value: { armyId: 1 } });
+    staff.answer({ refusal: 0, plan: {}, commands: [dissolve(1)], keep: kept(1) });
+    session.order(start);
+    staff.answer({ refusal: 0, plan: {}, keep: kept(2) });
+    expect(rejoin(), "two losses").toEqual(["undone", "unheard 1"]);
     session.command(pause(1));
     expect(rejoin([], "m2"), "another match").toEqual([]);
     // The connection goes again before the snapshot.

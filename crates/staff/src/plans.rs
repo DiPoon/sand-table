@@ -27,6 +27,9 @@ pub struct Plans {
     /// 소탕을 맡겼으면, 칸마다의 주인을 한데 줄인 값([`owners`]). 소탕은 어느 땅이 상대의 본토인지에 달렸고, 참모는 그것을 땅의
     /// 주인이 바뀔 때만 다시 가린다. 그사이에 공장만 늘거나 줄었으면 대상이 그대로여야 하므로, 주인이 바뀌었는지를 이것으로 안다.
     pub(crate) owners: Option<Hash>,
+    /// 멈춰 둔 야전군 가운데 구간이 나뉘어 있는 것. 멈춘 동안에는 다시 나누지 않으므로, 군단이 따로 움직이다 나중에 합류한
+    /// 야전군에는 구간이 없다. 구간 자체는 맡기지 않는다.
+    pub(crate) divided: Vec<ArmyId>,
     /// 직접 보낸 사단. 번호 순이다.
     pub(crate) marches: Vec<March>,
     /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단. 번호 순이다.
@@ -74,11 +77,15 @@ impl Plans {
                 goals,
             })
         });
+        let paused = |a: &&Army| a.field && a.wait == Some(Wait::Paused);
+        let divided = desk.armies.iter().filter(paused);
+        let divided = divided.filter(|a| !a.sectors.is_empty());
         Self {
             tick: desk.tick.unwrap_or(0),
             armies: armies.collect(),
             left: left_to_take(desk),
             owners: owners(desk),
+            divided: divided.map(|a| a.id).collect(),
             marches: marches.collect(),
             waiting: Vec::new(),
             wishes,
@@ -110,12 +117,15 @@ impl Plans {
                 armies,
                 left,
                 owners,
+                divided,
                 marches,
                 waiting: _,
                 wishes,
             } = a;
-            (armies, left, owners, marches, wishes)
-                == (&b.armies, &b.left, &b.owners, &b.marches, &b.wishes)
+            (armies, left, owners, divided, marches, wishes)
+                == (
+                    &b.armies, &b.left, &b.owners, &b.divided, &b.marches, &b.wishes,
+                )
         };
         let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
         if same(self, kept) && !applied {
@@ -135,6 +145,7 @@ impl Plans {
         }
         plans.left.clear();
         plans.owners = None;
+        plans.divided.clear();
         plans.marches.clear(); // 플레이어가 이동을 새로 정한 것은 부르는 쪽이 안다
         for work in &mut plans.wishes.cancelled {
             work.progress = 0;

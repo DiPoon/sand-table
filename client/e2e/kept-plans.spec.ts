@@ -176,7 +176,7 @@ test("the plan is the same after a reload and in another browser, and what never
       expect(await serverTick(EUROPE)).toBe(stopped);
       relay.release();
       const why = home.locator(".banner.unattended");
-      await expect(why).toContainText("연결이 끊겨 서버가 판을 멈췄습니다", { timeout: 15_000 });
+      await expect(why).toContainText("자리를 비운 동안 판을 멈췄습니다", { timeout: 15_000 });
       await expect.poll(() => tick(home)).toBe(stopped);
       await why.getByRole("button", { name: "재개" }).click();
       await expect(why).toBeHidden();

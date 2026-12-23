@@ -118,7 +118,11 @@ fn a_restart_moves_nobody() {
                     let now: Vec<_> = again.divisions().iter().map(|d| doing(view, d)).collect();
                     assert_eq!(now, then, "{what}");
                     assert!(again.cut_short().is_empty(), "{what}");
-                    // 멈춰 둔 야전군이 보이는 구간은 멈춘 때의 것일 수도 있다.
+                    // 멈춰 둔 야전군이 보이는 구간은 멈춘 때의 것일 수도 있다. 그래도 없던 구간이 생기지는 않는다.
+                    let drawn = |s: &mut Staff| -> Vec<_> {
+                        s.armies().map(|a| !a.sectors.is_empty()).collect()
+                    };
+                    assert_eq!(drawn(&mut again), drawn(&mut staff), "{what}");
                     let sectors = |s: &mut Staff| -> Vec<_> {
                         let running = s.armies().filter(|a| a.running);
                         running.map(|a| a.sectors.clone()).collect()

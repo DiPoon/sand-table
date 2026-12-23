@@ -936,6 +936,12 @@ input {
   font-weight: 500;
 }
 
+/* Nothing went wrong: it only says why the match stands still. */
+.banner.unattended {
+  background: rgba(21, 25, 30, 0.95);
+  border-color: var(--line);
+}
+
 .banner[hidden],
 .lobby[hidden] {
   display: none;
