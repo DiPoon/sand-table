@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 14다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 맡아 두는 계획의 상한(256 KiB)에 봉투의 몫을 더한 것과 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 15다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 맡아 두는 계획의 상한(256 KiB)에 봉투의 몫을 더한 것과 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
 
 ## 2. 접속 흐름
 
@@ -44,6 +44,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `SetOpponents` | `fill` | 시작할 때 빈 진영을 [상대](opponents.md)가 맡을지 고른다. 호스트만, `LOBBY`에서만 |
 | `SetTimeLimit` | `ticks` | 이 판의 제한 시간(틱, 0은 없음, 1,000,000까지). 호스트만, `LOBBY`에서만. 다음에 여는 새 판도 이 값으로 시작한다. 모두가 새 `Snapshot`을 받는다: 제한 시간이 있는 판에서만 `scores`가 있기 때문이다 |
 | `KeepPlans` | `serial`, `plans` | 플레이어가 정한 것을 맡긴다. 서버는 읽지 않고, 진영마다 마지막 것 하나를 두었다가 다음 `Welcome`에 그대로 싣는다. 256 KiB까지이고, 넘으면 해석할 수 없는 메시지처럼 접속을 끊는다(기본 클라이언트는 보내지 않고 플레이어에게 알린다). `plans`가 비면 비운다. 답은 없다: 닿지 않은 것은 다음 `Welcome`의 `serial`이 작은 것으로 안다([operations.md §8](operations.md#8-화면과-저장)) |
+| `EndMatch` | | 상대만 남은 판을 지금 틱에서 끝낸다([rules.md §10.3](rules.md#103-판이-끝나는-때)). 호스트만, 전체가 보이는(`Snapshot.whole`) `RUNNING`에서만. 멈춘 판에서도 된다. 그 밖의 때에는 버린다 |
 | `Rematch` | | 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만, `ENDED`에서만. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
 
 **`Hello`를 뺀 모든 메시지에 `match_key`를 싣는다**(봉투 `ClientMessage`의 필드. `Welcome.match_key`의 값). 새 판은 같은 접속에서 열리므로, 늦게 닿은 앞 판의 말이 새 판에 적용되지 않게 한다. 지금의 판이 아니거나 비어 있으면 명령은 `STALE`로 거부하고, 다른 것은 버린다.
@@ -53,10 +54,10 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 메시지 | 필드 | 언제 |
 |---|---|---|
 | `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_commands`, `match_key`, `kept_plans`(없을 수 있다) | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 참모가 쓰는 예약 한도 `max_queued`, 시나리오의 제한 시간 `time_limit`(틱, 0은 없음. 이 판의 것은 `MatchStatus`에 있다), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
-| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]` | `Welcome` 직후 1회, 그리고 대기실에서 제한 시간이 바뀌었을 때. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다 지금 가진 생산 시설의 생산량 합(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
+| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]`, `whole` | `Welcome` 직후 1회, 대기실에서 제한 시간이 바뀌었을 때, 그리고 상대만 남았을 때. `whole`이 참이면 안개 없는 전체 지도이고([state.md §6](state.md#6-뷰-플레이어에게-보이는-상태)), 다음 `Snapshot`까지의 `Delta`도 그렇다. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다 지금 가진 생산 시설의 생산량 합(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `dissolved_armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `unattended` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `unattended`는 사람이 모두 나갔거나 조용해서 서버가 멈춘 판인가(껐다 켠 판도 그렇다. 재개하면 풀린다), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `unattended` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `unattended`는 사람이 모두 나갔거나 조용해서 서버가 멈춘 판인가(껐다 켠 판도 그렇다. 재개하면 풀린다), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수, 호스트가 끝냈는가(`stopped`). 호스트가 끝낸 판에서도 `time_limit`은 대기실에서 고른 값이다 |
 | `Alive` | | 1초마다. 줄은 5초 동안 아무것도 오지 않으면 다시 접속한다 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
@@ -205,7 +206,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 ## 6. 방 제어
 
 - `StartMatch`, `SetPause`, `SetSpeed`, `SetOpponents`, `SetTimeLimit`, `Rematch`는 시뮬레이션 명령이 아니다. 즉시 적용되고 로그에 남지 않는다. `LOBBY` 단계에서 `SetPause`는 무시한다.
-- 적용되면 `MatchStatus`를 방 전체에 보낸다. 범위 밖 배속은 `Error{INVALID_SPEED}`, 범위 밖 제한 시간은 `Error{INVALID_TIME_LIMIT}`, 호스트가 아닌 사람의 시작/배속/제한 시간 요청은 `Error{NOT_HOST}` (모두 연결 유지).
+- `EndMatch`도 즉시 적용되지만 로그에 남는다: `LIMIT` 레코드 하나다([persistence.md §3](persistence.md#3-명령-로그)).
+- 적용되면 `MatchStatus`를 방 전체에 보낸다. 범위 밖 배속은 `Error{INVALID_SPEED}`, 범위 밖 제한 시간은 `Error{INVALID_TIME_LIMIT}`, 호스트가 아닌 사람의 시작/배속/제한 시간/끝내기 요청은 `Error{NOT_HOST}` (모두 연결 유지).
 
 ## 7. 오류와 연결 관리
 

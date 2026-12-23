@@ -160,8 +160,8 @@ export class TopBar {
     this.remaining.textContent = ended ? (played ? whyEnded(store) : "") : span(limit - tick);
     this.remaining.classList.toggle("short", !ended && limit - tick <= LAST_DAYS);
 
-    // The own faction's products, once joined.
-    this.economy.hidden = !store.joined;
+    // The own faction's products, once joined. The whole map comes without them.
+    this.economy.hidden = !store.joined || store.whole;
     const { stock, storage } = store.stockpile();
     const { potential, made, repaired, built, mustered, wasted } = store.books;
     const elsewhere = store.provinces.reduce((n, p) => n + (p.own && p.hub <= 0 ? p.own.stock : 0), 0);

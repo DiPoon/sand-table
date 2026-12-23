@@ -133,6 +133,7 @@ export const S = {
   ended: "끝남",
   endedBy: {
     time: "시간이 다 됨",
+    stopped: "호스트가 끝냄",
     last: (name: string) => `${name}만 남음`,
     nobody: "남은 나라 없음",
   },
@@ -143,6 +144,21 @@ export const S = {
   surrenderYes: "항복합니다",
   surrenderLater: "항복했습니다. 멈춘 판이 다시 흐르면 적용됩니다",
   surrenderNo: "계속 싸웁니다",
+
+  /** Only opponents are left in the match: everybody sees the whole map, and the host may end it. */
+  watch: {
+    left: "상대(컴퓨터)만 남았습니다",
+    wait: "호스트가 여기서 끝낼 수 있습니다",
+    news: (host: boolean) =>
+      `상대(컴퓨터)만 남아 이제 전체 지도가 보입니다. 판은 계속 흐릅니다.${host ? " 아래의 여기서 끝내기로 끝낼 수 있습니다." : ""}`,
+    pick: "칸을 누르면 그 칸에 있는 사단이 보입니다",
+    end: "여기서 끝내기",
+    endHint: "판을 지금 끝내고 결과를 봅니다. 한 번 더 묻습니다",
+    ask: "여기서 끝내시겠습니까?",
+    text: "되돌릴 수 없습니다. 남은 나라 가운데 가진 생산 시설의 생산이 가장 많은 쪽이 이깁니다.",
+    yes: "끝냅니다",
+    no: "더 지켜봅니다",
+  },
 
   // How far the nations are from surrendering
   nations: {
@@ -166,6 +182,8 @@ export const S = {
     /** Some fell before the end: they are not among those compared. */
     timeLeft: "시간이 다 됐습니다. 남은 진영 가운데 가진 생산 시설의 생산이 많은 쪽이 이깁니다.",
     timeDraw: "시간이 다 됐습니다. 가진 생산 시설의 생산이 같습니다.",
+    stopped: "호스트가 판을 끝냈습니다. 남은 진영 가운데 가진 생산 시설의 생산이 많은 쪽이 이깁니다.",
+    stoppedDraw: "호스트가 판을 끝냈습니다. 남은 진영 가운데 가진 생산 시설의 생산이 가장 많은 쪽이 둘 이상입니다.",
     last: (name: string) => `${name}만 남았습니다.`,
     nobody: "남은 진영이 없습니다.",
     playOn: "나머지 진영이 판을 이어 갑니다.",

@@ -27,6 +27,8 @@ export class ResultCard {
   private left = "";
   private shown: unknown = null; // the status the card was made from
   private over = false;
+  /** The map behind it shows everything now: the card must not lie over it. */
+  private whole = false;
 
   /** `closed`: the player is done with the result of a match that another has followed. */
   constructor(parent: HTMLElement, again: () => void, watch: () => void, private readonly closed: () => void) {
@@ -96,9 +98,11 @@ export class ResultCard {
     this.again.hidden = !!past || !ended || !store.isHost;
     this.waiting.hidden = !!past || !ended || store.isHost;
     if (past && this.body.hidden) this.open(true);
+    if (store.whole && !this.whole && !ended) this.open(false);
+    this.whole = store.whole;
     if (status === this.shown) return;
     // Folded away by a player who was out early, it opens again for the result.
-    if (!this.shown || ended !== this.over) this.open(true);
+    if (!this.shown || ended !== this.over) this.open(ended || !store.whole);
     this.over = ended;
     this.shown = status;
     const { result } = status;

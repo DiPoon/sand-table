@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use persist::{LOG_FILE, Record, read_log, verify_dir};
@@ -16,9 +17,18 @@ use sim::{FactionId, Order, World};
 use tokio::sync::{mpsc, oneshot};
 use view::View;
 
-fn world(scenario: &str, time_limit: Option<u64>) -> World {
+fn load(scenario: &str) -> World {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let mut world = data::load(&data, scenario).unwrap();
+    data::load(&data, scenario).unwrap()
+}
+
+fn world(scenario: &str, time_limit: Option<u64>) -> World {
+    // 검사마다 여러 번 여는데 유럽을 읽는 데 오래 걸린다. 한 번 읽어 복제한다.
+    static EUROPE: LazyLock<World> = LazyLock::new(|| load("europe"));
+    let mut world = match scenario {
+        "europe" => EUROPE.clone(),
+        other => load(other),
+    };
     world.time_limit = time_limit;
     world
 }

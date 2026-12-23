@@ -570,6 +570,8 @@ export interface Status {
 export interface MatchResult {
   winner: number; // faction ID, 0 = draw
   factions: { factionId: number; output: number; lost: number }[]; // products per tick; divisions
+  /** The host ended it, before time was up. */
+  stopped: boolean;
 }
 
 /** "plan" is a change of the plan alone, after an order of the player. */
@@ -747,6 +749,7 @@ export function statusFrom(s: MatchStatus): Status {
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {
       winner: s.result.winner,
+      stopped: s.result.stopped,
       factions: s.result.factions.map((f) => ({ factionId: f.factionId, output: products(f.output), lost: f.lost })),
     },
   };
@@ -803,6 +806,8 @@ export class Store {
   private uses = new Map<number, RailUse>();
   /** What the factories of each faction that run make now, in the order of their IDs: the time-out decides by it. Empty without a time limit. */
   scores: number[] = [];
+  /** The view is the whole map without fog, and nobody's own: only opponents are left in the match, or were when it ended. */
+  whole = false;
   /** What the player's own faction made and spent in the last tick. */
   books: Books = booksFrom(undefined);
   /** What the player's faction builds and raises, by ID. */
@@ -944,6 +949,7 @@ export class Store {
     this.rails = s.rails.map(railFrom);
     this.sends = s.sends.map(({ id, path, left, moved }) => ({ id, path: [...path], left: products(left), moved: products(moved) }));
     this.tick = Number(s.tick);
+    this.whole = s.whole;
     this.uses.clear();
     this.layFlows();
     this.takeFaction(s.faction);

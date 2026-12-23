@@ -2629,6 +2629,22 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
+/* Only opponents are left in the match: below the map of the game, in the place of the corps. */
+.watch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.watch-bar[hidden],
+.watch-bar [hidden],
+.replay-nations[hidden] {
+  display: none;
+}
 .replay-bar input[type="range"] {
   flex: 1 1 140px;
   min-width: 0;

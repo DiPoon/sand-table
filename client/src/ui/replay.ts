@@ -5,12 +5,12 @@
 import { type Snapshot } from "../gen/sandtable/v1/sandtable_pb";
 import { Camera, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
-import { factionColor, type Highlight, type MapMode, Renderer } from "../render";
+import { type Highlight, type MapMode, Renderer } from "../render";
 import { fetchFrame, PACES, Replay, type Viewer } from "../replay";
-import { type Division, type StaticInfo, Store } from "../store";
+import { type StaticInfo, Store } from "../store";
 import { clock, S } from "../strings";
-import { el, swatch } from "./dom";
-import { provinceName } from "./works";
+import { CellsPanel, cellsAt, nationsList } from "./cells";
+import { el } from "./dom";
 
 /** While the wheel turns, and this long after, the map is stretched rather than painted anew (as in game.ts). */
 const ZOOM_MS = 150;
@@ -24,9 +24,7 @@ export class ReplayScreen {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: Renderer;
   private readonly message: HTMLElement;
-  private readonly panel: HTMLElement;
-  private readonly panelTitle: HTMLElement;
-  private readonly panelBody: HTMLElement;
+  private readonly cells: CellsPanel;
   private readonly slider: HTMLInputElement;
   private readonly playButton: HTMLButtonElement;
   private readonly time: HTMLElement;
@@ -37,8 +35,6 @@ export class ReplayScreen {
     province: -1, hover: -1, selected: new Set(), pending: [], rings: new Set(), site: null, offered: [], loose: false,
     mode: "political", armies: [], army: 0, picked: new Set(), stroke: null,
   };
-  /** The provinces whose divisions are listed: one, or those under a marker of divisions that stand together. */
-  private cells: readonly number[] = [];
   /** What was under the button when it went down: the map may have moved on by the time it is up. */
   private pressed: readonly number[] = [];
   /** Under this screen, and out of reach meanwhile. */
@@ -56,7 +52,7 @@ export class ReplayScreen {
 
   constructor(
     parent: HTMLElement,
-    private readonly st: StaticInfo,
+    st: StaticInfo,
     private readonly geo: MapGeometry,
     readonly matchKey: string,
     private readonly game: { who(): Omit<Viewer, "matchKey">; closed(byKey: boolean): void },
@@ -89,21 +85,10 @@ export class ReplayScreen {
       b.dataset.mode = mode;
       this.modeButtons.set(mode, b);
     }
-    const nations = el("ul", "replay-nations", wrap);
-    nations.setAttribute("aria-label", S.replay.nations);
-    for (const f of st.factions) {
-      const li = el("li", "", nations);
-      swatch(factionColor(f.id), li);
-      li.append(f.name || f.key);
-    }
+    nationsList(wrap, st);
     el("div", "hint", wrap, S.replay.pick);
 
-    this.panel = el("aside", "panel replay-panel", wrap);
-    this.panel.hidden = true;
-    const head = el("div", "replay-head", this.panel);
-    this.panelTitle = el("h2", "", head);
-    button("close", head, "×", S.replay.close, () => this.pick([])).setAttribute("aria-label", S.replay.close);
-    this.panelBody = el("div", "panel-body", this.panel);
+    this.cells = new CellsPanel(wrap, this.hl, () => this.pick([]));
 
     this.message = el("div", "replay-message", wrap);
     this.message.setAttribute("role", "status");
@@ -187,7 +172,7 @@ export class ReplayScreen {
 
   private show(view: Snapshot): Promise<void> {
     this.store.snapshot(view);
-    this.fill();
+    this.cells.fill(this.store);
     return new Promise((done) => {
       this.drawnThen.push(done);
       this.requestDraw();
@@ -243,74 +228,12 @@ export class ReplayScreen {
 
   private cellsAt(p: Point): number[] {
     if (this.replay.shown < 0) return []; // nothing is known yet of who stands there
-    const hit = this.renderer.hit(p);
-    // From far a marker stands for the divisions of the provinces around it.
-    if (hit && "stack" in hit) {
-      const cells = new Map<number, number>();
-      for (const id of hit.stack) {
-        const at = this.store.division(id)?.province;
-        if (at === undefined) continue; // gone since the map was drawn
-        cells.set(at, (cells.get(at) ?? 0) + 1);
-      }
-      return [...cells].sort(([a, n], [b, m]) => m - n || a - b).map(([at]) => at);
-    }
-    const at = this.geo.find(this.cam.toWorld(p));
-    return at >= 0 ? [at] : [];
+    return cellsAt(p, this.renderer, this.cam, this.geo, this.store);
   }
 
   private pick(cells: readonly number[]) {
-    this.cells = cells;
-    this.hl.province = cells.length === 1 ? cells[0] : -1;
-    this.hl.listed = cells.length > 1 ? cells : [];
-    this.panelBody.scrollTop = 0;
-    this.fill();
+    this.cells.pick(cells, this.store);
     this.requestDraw();
-  }
-
-  /** Lists the divisions of the chosen provinces as they stand now, by nation. The provinces stay chosen while time moves. */
-  private fill() {
-    const { cells, store, st } = this;
-    this.panel.hidden = !cells.length;
-    if (!cells.length) return;
-    this.panelTitle.textContent = S.replay.cells(provinceName(store, cells[0]), cells.length - 1);
-    const { scrollTop } = this.panelBody;
-    this.panelBody.replaceChildren();
-    if (cells.length === 1) {
-      const p = store.provinces[cells[0]];
-      const owner = st.faction(p?.controller ?? 0);
-      const line = el("p", "replay-owner", this.panelBody);
-      if (owner) {
-        swatch(factionColor(owner.id), line);
-        line.append(owner.name || owner.key);
-      }
-      const facts = [p?.factory && S.replay.level(S.factory, p.factory), p?.hub && S.replay.level(S.supplyHub, p.hub)];
-      for (const fact of facts) if (fact) el("span", "muted", line, fact);
-    }
-    const chosen = new Set(cells);
-    const by = new Map<number, Division[]>();
-    for (const d of store.divisions) {
-      if (!chosen.has(d.province)) continue;
-      const list = by.get(d.faction);
-      if (list) list.push(d);
-      else by.set(d.faction, [d]);
-    }
-    if (!by.size) el("p", "muted", this.panelBody, S.replay.empty);
-    for (const [id, list] of [...by].sort(([a, x], [b, y]) => y.length - x.length || a - b)) {
-      const faction = st.faction(id);
-      const title = el("h3", "", this.panelBody);
-      title.dataset.faction = faction?.key;
-      swatch(factionColor(id), title);
-      title.append(`${faction?.name || faction?.key} · ${S.replay.divisions(list.length)}`);
-      const rows = el("ul", "replay-divisions", this.panelBody);
-      for (const d of list) {
-        const li = el("li", "", rows);
-        const type = st.unitTypes[d.type];
-        el("span", "name", li, d.name);
-        el("span", "muted", li, [type?.name || type?.key, d.retreating && S.replay.retreating].filter(Boolean).join(" · "));
-        el("span", "state", li, S.replay.condition(d.strength, type?.maxStrength ?? 0, d.org, type?.maxOrg ?? 0));
-      }
-    }
-    this.panelBody.scrollTop = scrollTop;
   }
 
   private hover(p: Point | null) {
