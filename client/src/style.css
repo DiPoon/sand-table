@@ -2640,11 +2640,16 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
-/* The map is what there is to see: the card lies over it in one row, and the notices over the names of the nations. */
+/* The map is what there is to see: the card lies over it in one row under the banner, and the notices over the names of the nations. */
+.game.whole .banner {
+  width: max-content;
+  max-width: calc(100% - 24px);
+}
 .game.whole .result.folded:not([hidden]) {
   display: flex;
   align-items: center;
   gap: 16px;
+  top: 76px;
   width: auto;
   padding: 8px 14px;
 }
