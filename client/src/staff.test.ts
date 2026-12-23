@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it, vi } from "vitest";
 import { KeepPlansSchema, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { StaffCommandsSchema } from "./gen/sandtable/v1/staff_pb";
+import { StaffCommandsSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { Staff, staffLoader } from "./staff";
 import { type Answer, answer, StaffDesk } from "./staff-desk";
 
@@ -148,4 +148,21 @@ it("says that the plans the server kept were of no use, but not of a match witho
     const { forgotten } = answer(await Staff.load(wasm), { message: toBinary(ServerMessageSchema, message) });
     expect(forgotten !== undefined, `${plans}`).toBe(useless);
   }
+});
+
+it("switches on every line of the production list where the plans begin, nothing else, and gives that to keep", async () => {
+  const [welcome, snapshot] = calls().filter((c) => c.kind === "receive").map((c) => c.bytes);
+  const joined = async (begins: boolean) => {
+    const staff = await Staff.load(wasm);
+    answer(staff, { message: welcome });
+    const given = answer(staff, { message: snapshot, begins });
+    return { given, plan: fromBinary(StaffPlanSchema, given.plan!) };
+  };
+  const [plain, begun] = [await joined(false), await joined(true)];
+  const off = plain.plan.production!.list!;
+  expect(off.lines.filter((line) => !line.on)).toHaveLength(6);
+  // The order of the lines and their goals are the standard ones.
+  expect(begun.plan.production!.list).toEqual({ ...off, lines: off.lines.map((line) => ({ ...line, on: true })) });
+  expect(begun.given.commands).toEqual(plain.given.commands);
+  expect([plain.given.keep, begun.given.keep?.decided]).toEqual([undefined, true]);
 });

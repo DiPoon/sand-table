@@ -11,6 +11,7 @@ import {
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
+import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
 import { fallsText } from "../outcome";
 import { dropOldPlans, Played } from "../played";
@@ -25,6 +26,7 @@ import { clock, missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
+import { GuideCard } from "./guide";
 import { Lobby } from "./lobby";
 import { NoticeLog } from "./log";
 import { Nations, percent } from "./nations";
@@ -93,6 +95,8 @@ export class Game {
   private readonly panel: InfoPanel;
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
+  private readonly guide = new Guide(localStorage);
+  private readonly guideCard: GuideCard;
   private readonly result: ResultCard;
   /** The match that is over, watched again: a screen of its own over this one, whose map has no input meanwhile. */
   replay: ReplayScreen | null = null;
@@ -296,6 +300,7 @@ export class Game {
     this.setMode("political");
     this.log = new NoticeLog(bar, wrap);
     this.toasts = new Toasts(wrap);
+    this.guideCard = new GuideCard(wrap, () => this.followAlong(false));
     this.nations = new Nations(wrap, () => this.showNations(false));
     const rematch = () => this.control({ case: "rematch", value: {} });
     this.lobby = new Lobby(wrap, {
@@ -304,6 +309,7 @@ export class Game {
       watch: () => this.watchAgain(),
       fill: (fill) => this.control({ case: "setOpponents", value: { fill } }),
       limit: (ticks) => this.control({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
+      guide: (on) => this.followAlong(on),
     });
     this.result = new ResultCard(wrap, rematch, () => this.watchAgain(), () => this.updateChrome());
     this.confirm = new Confirm(wrap);
@@ -486,6 +492,7 @@ export class Game {
     this.confirm.close();
     this.queued.clear();
     this.armyWatch.reset();
+    this.guide.startOver();
     this.news = [];
     this.armyNews = [];
     this.log.clear();
@@ -940,10 +947,16 @@ export class Game {
     this.hl.army = this.army;
     this.hl.armies = plans;
     this.hl.picked = this.picked;
+    const followed = this.followed(plans);
+    this.waitFor(followed);
+    const asks = followed?.step.kind ?? "";
+    if (this.root.dataset.guide !== asks) this.root.dataset.guide = asks;
+    this.guideCard.update(this.store, followed);
     this.armyBar.update(this.store, {
       selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
       size: this.size, sector: this.sector, plans, picked: this.picked,
       loose: this.listed[0] === 0,
+      asked: followed?.step.kind === "pick" ? followed.step.corps : [],
     });
     this.legend.replaceChildren();
     if (army) {
@@ -973,6 +986,31 @@ export class Game {
       this.fitted = null;
       this.layout();
     }
+  }
+
+  /** What a player who is led through the match does next. The bar lights up what to press (style.css). */
+  private followed(armies: Army[]): Followed | null {
+    const { status, factionId, divisions, static: st } = this.store;
+    if (!st || !teaches(st)) return null;
+    // Nobody to give orders, or nobody to take them.
+    if (status?.phase !== MatchPhase.RUNNING || status.defeats.some((d) => d.factionId === factionId) || this.session.staffDown) return null;
+    const manned = new Set(divisions.filter((d) => d.own).map((d) => this.plans.corpsOf(d)));
+    return this.guide.next({ armies, manned, army: this.picked.size > 1 ? 0 : this.army, tool: this.tool });
+  }
+
+  /** Someone who plays against the computer and reads what to do is waited for (guide.ts). */
+  private waitFor(followed: Followed | null) {
+    const { status } = this.store;
+    if (status?.phase !== MatchPhase.RUNNING) return;
+    const paused = this.guide.hold(followed, { alone: status.players.length === 1, paused: status.paused });
+    if (paused !== null) this.control({ case: "setPause", value: { paused } });
+  }
+
+  /** Leads this player through the match, or no longer. */
+  private followAlong(on: boolean) {
+    this.guide.follow(on);
+    this.updateChrome();
+    this.updateArmies();
   }
 
   selectArmy(army: number, listed: readonly number[] = army ? [army] : []) {
@@ -1430,7 +1468,7 @@ export class Game {
     const mine = this.played.has(matchKey, factionId);
     this.topbar.update(this.store, this.conn, this.surrender > 0, mine);
     this.result.update(this.store, mine);
-    this.lobby.update(this.store, mine, this.result.behind);
+    this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
     this.unattended.hidden = this.lost || !this.store.status?.unattended;

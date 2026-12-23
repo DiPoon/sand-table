@@ -2,12 +2,16 @@
 // of the player. The thread of the staff (staff-worker.ts) runs it apart from the drawing; tests run
 // it in place.
 
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { StaffOrderSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import type { Staff } from "./staff";
 import type { StaffPort } from "./staff-link";
 
 export interface Request {
   /** A ServerMessage, as it came. */
   message?: Uint8Array;
+  /** With a Snapshot: the server keeps no plans of this match yet. They begin with the production list switched on. */
+  begins?: boolean;
   /** A StaffOrder of the player. */
   order?: Uint8Array;
 }
@@ -31,11 +35,24 @@ export interface Answer {
   unstarted?: boolean;
 }
 
+/**
+ * Switches on every line of the production list (docs/economy.md section 12); their order and goals stay. The plans differ from
+ * the first ones by that, so they go to the server at once, and a page that comes back finds the list as the player left it.
+ */
+function switchOn(staff: Staff) {
+  const list = fromBinary(StaffPlanSchema, staff.plan()).production?.list;
+  if (!list) return;
+  for (const line of list.lines) line.on = true;
+  const refusal = staff.order(toBinary(StaffOrderSchema, create(StaffOrderSchema, { order: { case: "setProduction", value: { list } } })));
+  if (refusal) console.warn("the production list could not be switched on:", refusal);
+}
+
 export function answer(staff: Staff, request: Request): Answer {
   const out: Answer = {};
   let changed = false;
   if (request.message) {
     changed = staff.receive(request.message);
+    if (request.begins) switchOn(staff);
     out.forgotten = staff.forgotten() || undefined;
     out.short = staff.short() || undefined;
   }

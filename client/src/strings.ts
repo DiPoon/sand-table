@@ -73,6 +73,30 @@ export const S = {
   fillWithOpponents: "빈 나라는 상대가 맡는다",
   fillWithOpponentsHint: "시작할 때 비어 있는 나라를 컴퓨터가 이끕니다. 시작한 뒤에는 바꿀 수 없고, 상대가 맡은 나라에는 들어갈 수 없습니다.",
   start: "시작",
+  // The first match, followed along (guide.ts). The names and keys are those of the buttons.
+  guide: {
+    title: "첫 판 따라 하기",
+    offerHint: "판이 시작되면 무엇을 누를지 한 단계씩 알려 줍니다. 이 브라우저에서만 보이고, 언제든 건너뛸 수 있습니다.",
+    parts: ["군단 고르기", "섬멸 찍기", "작전 실행"],
+    count: (sent: number, all: number) => `준비한 군단 ${sent}/${all}`,
+    pick: "군단은 사단 여럿을 묶은 부대이고, 명령은 군단에 내립니다. 화면 아래에서 빛나는 카드 하나를 클릭하세요.",
+    /** After that: whether the match waits for the player. */
+    waits: "판은 멈춰 있으니 천천히 하세요.",
+    runs: "천천히 읽으려면 Space로 판을 멈출 수 있습니다.",
+    pickNext: "이 군단은 됐습니다. 군단 하나로는 힘이 모자라니 나머지도 똑같이 하세요. 아래에서 빛나는 카드를 클릭하세요.",
+    tool: (): string => `섬멸은 적의 땅으로 쳐들어가 그곳의 사단을 없애라는 명령입니다. 아래의 “${S.tool.destroy}”(${S.toolKeys.destroy})을 누르세요.`,
+    target: (enemy: string) => `지도에서 ${enemy}의 땅을 클릭하세요. 어디를 클릭해도 거기서 이어진 땅 전체가 목표가 됩니다. 지도는 방향키나 WASD로 움직입니다.`,
+    clear: (mission: MissionKind): string => (mission === MissionKind.SWEEP
+      ? "내 땅을 클릭해서 섬멸이 아니라 소탕이 됐습니다. 소탕은 적을 에워싼 다음에 씁니다."
+      : `이 군단의 “${S.mission[mission]}” 뒤에는 섬멸을 둘 수 없습니다.`)
+      + ` “${S.cancelOrders}”(${S.runKeys.cancel})로 지우고 적의 땅에 섬멸을 찍으세요.`,
+    run: (): string => `아직은 적어 두기만 한 명령입니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
+    done: "모든 군단이 싸우러 갑니다. 길을 찾고 싸우고 회복하는 것은 군단이 알아서 하고, 남는 생산품도 저절로 쓰입니다. 명령은 언제든 바꿀 수 있습니다.",
+    aim: "시간이 끝날 때 위에 보이는 생산이 많은 쪽이 이깁니다.",
+    paused: "지금은 판이 멈춰 있습니다. Space로 다시 시작하세요.",
+    skip: "건너뛰기",
+    close: "닫기",
+  },
   // For one who comes to a match of others that is over
   lobbyOver: "끝난 판입니다.",
   lobbyOverHost: "새 판을 열면 대기실에서 시작합니다.",

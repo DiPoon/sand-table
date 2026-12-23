@@ -209,6 +209,8 @@ export class Line implements LinePort {
   private readonly quiet = new Map<number, { applied: number; what: string }>();
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
   private fed = -1;
+  /** The server keeps no plans of this match yet, so the next snapshot begins them: the first time in it, not a return to it. */
+  private begins = false;
   /** The match has not started: the server takes no sends. */
   private lobby = false;
   /** The match stands still: paused, not started or over. */
@@ -633,6 +635,7 @@ export class Line implements LinePort {
         this.expect(WELCOMED_MS);
       }
       this.joined(msg.value.keptPlans?.serial ?? 0, msg.value.pendingCommands);
+      this.begins = !msg.value.keptPlans; // emptied or unreadable ones are there all the same
       this.follow(msg.value.status);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
@@ -662,7 +665,9 @@ export class Line implements LinePort {
       for (const [seq, { applied }] of this.unheard) if (applied >= 0 && this.fed >= applied) this.unheard.delete(seq);
     }
     const { key } = this;
-    this.staff.ask({ message: bytes }, (answer) => {
+    const begins = msg.case === "snapshot" && this.begins;
+    if (begins) this.begins = false;
+    this.staff.ask({ message: bytes, begins }, (answer) => {
       if (ws !== this.ws) return;
       if (this.past(ws, key)) {
         // The next match is open already. The page is still to be told how this one went.
