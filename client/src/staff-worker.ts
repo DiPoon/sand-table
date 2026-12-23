@@ -15,10 +15,10 @@ const scope = self as unknown as {
 
 const line = new Line(
   new StaffDesk(staffLoader()),
-  (told) => scope.postMessage(told, handed(told)),
+  (told) => {
+    scope.postMessage(told, handed(told));
+    if (told.kind === "stopped") scope.close(); // not before: the thread hears no more of its socket then
+  },
 );
 
-scope.onmessage = ({ data }) => {
-  pass(line, data);
-  if ("stop" in data) scope.close();
-};
+scope.onmessage = ({ data }) => pass(line, data);

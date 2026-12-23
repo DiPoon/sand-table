@@ -12,9 +12,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use persist::{
-    CommandLog, Header, LOG_FILE, LimitFrom, NewLog, PersistError, Record, SNAPSHOT_DIR, Snapshot,
-    create_dir, load_latest_snapshot, new_log, replay, set_aside_snapshots_after,
-    settle_time_limit, sync_dir, sync_parent, write_snapshot, write_time_limit,
+    CommandLog, Header, LOG_FILE, LimitFrom, MatchLock, NewLog, PersistError, Record, SNAPSHOT_DIR,
+    Snapshot, create_dir, load_latest_snapshot, new_log, replay, set_aside_snapshots_after,
+    settle_time_limit, snapshot_files, sync_dir, sync_parent, write_snapshot, write_time_limit,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -95,6 +95,8 @@ pub struct Storage {
     /// 스냅샷을 디스크에 쓰는 스레드와 그 스레드로 가는 채널.
     snapshots: SyncSender<Snapshot>,
     writer: JoinHandle<()>,
+    /// 이 판을 여는 서버가 하나뿐이게 하는 잠금.
+    lock: MatchLock,
 }
 
 impl Storage {
@@ -110,6 +112,9 @@ impl Storage {
         hash_interval: u64,
         snapshot_interval: u64,
     ) -> Result<(Storage, State, RecoveryNotes), OpenError> {
+        // 무엇이든 읽거나 치우기 전에 잠근다. 다른 서버가 쓰고 있는 로그를 읽으면, 읽은 다음에 그 서버가
+        // 덧붙인 것을 망가진 끝으로 알고 자르게 된다.
+        let lock = MatchLock::take(dir)?;
         // 새 판을 열다가 꺼졌으면([`Storage::restart`]) 미리 써 둔 로그가 남아 있다. 끝난 판을
         // 이미 옮겼으면 그것이 이 방의 판이고, 아직이거나 쓰다 만 것이면 버린다.
         let next = next_dir(dir);
@@ -137,6 +142,15 @@ impl Storage {
             }
             Ok::<_, PersistError>(from)
         };
+
+        // 첫 로그의 헤더를 쓰다가 꺼졌으면 빈 로그가 남는다. 잃을 것이 없으니 치우고 새로 만든다. 스냅샷이 있으면
+        // 돌던 판의 로그가 비워진 것이다. 그때는 아래에서 거부한다.
+        if exists(&log_path)?
+            && snapshot_files(&snapshot_dir).is_empty()
+            && new_log(&log_path, &header)? == Some(NewLog::Torn)
+        {
+            std::fs::remove_file(&log_path).map_err(io(&log_path))?;
+        }
 
         // 정말 없을 때만 새로 만들고, 볼 수 없으면 그 오류로 멈춘다(옛 Go 서버와 같다).
         let (log, header, state, last_hash, last_snapshot, limit_recorded) = if exists(&log_path)? {
@@ -198,6 +212,8 @@ impl Storage {
             )
         } else {
             notes.limit_from = set_limit(&[], engine)?;
+            // 로그만 지운 자리에는 지난 판의 스냅샷이 남아 있다. 그대로 두면 새 판이 그 틱을 지난 뒤에 골라진다.
+            notes.set_aside = set_aside_snapshots_after(&snapshot_dir, 0)?;
             let log = CommandLog::create(&log_path, &header)?;
             let state = engine.initial_state(header.seed);
             (log, header, state, 0, 0, false)
@@ -207,7 +223,7 @@ impl Storage {
             last_hash,
             last_snapshot,
             limit_recorded,
-            ..Storage::start(dir, log, header, hash_interval, snapshot_interval)
+            ..Storage::start(dir, lock, log, header, hash_interval, snapshot_interval)
         };
         Ok((storage, state, notes))
     }
@@ -215,6 +231,7 @@ impl Storage {
     /// 빈 로그에서 시작한다. 스냅샷을 쓰는 스레드를 띄운다.
     fn start(
         dir: &Path,
+        lock: MatchLock,
         log: CommandLog,
         header: Header,
         hash_interval: u64,
@@ -242,6 +259,7 @@ impl Storage {
             last_snapshot: 0,
             snapshots,
             writer,
+            lock,
         }
     }
 
@@ -267,7 +285,8 @@ impl Storage {
             ..self.header.clone()
         };
         let (hash_interval, snapshot_interval) = (self.hash_interval, self.snapshot_interval);
-        self.shutdown(state)?; // 파일을 모두 닫는다. 윈도우는 열린 파일이 있으면 옮기지 못한다.
+        // 파일을 모두 닫는다. 윈도우는 열린 파일이 있으면 옮기지 못한다. 잠금은 놓지 않고 새 판이 이어받는다.
+        let lock = self.close(state)?;
         let next = next_dir(&dir);
         if look_at_next(&next, &header)?.is_some() {
             remove_next(&next)?;
@@ -280,6 +299,7 @@ impl Storage {
         let log = CommandLog::open(&dir.join(LOG_FILE))?.log;
         Ok(Storage::start(
             &dir,
+            lock,
             log,
             header,
             hash_interval,
@@ -418,21 +438,28 @@ impl Storage {
     }
 
     /// 정상 종료: 마지막 틱을 남기고([`Storage::seal`]), 스냅샷이 다 쓰이기를 기다린 뒤 로그를
-    /// `fsync`한다.
-    pub fn shutdown(mut self, state: &State) -> Result<(), PersistError> {
+    /// `fsync`한다. 판의 잠금은 그다음에 풀린다.
+    pub fn shutdown(self, state: &State) -> Result<(), PersistError> {
+        self.close(state).map(drop)
+    }
+
+    /// 로그와 스냅샷을 다 쓰고 닫는다. 아직 쥐고 있는 잠금을 돌려준다.
+    fn close(mut self, state: &State) -> Result<MatchLock, PersistError> {
         let result = self.seal(state);
         // 채널을 닫으면 쓰는 스레드가 남은 스냅샷을 다 쓰고 끝난다.
         let Storage {
             mut log,
             snapshots,
             writer,
+            lock,
             ..
         } = self;
         drop(snapshots);
         if writer.join().is_err() {
             tracing::error!("the snapshot writer panicked");
         }
-        result.and(log.sync())
+        result.and(log.sync())?;
+        Ok(lock)
     }
 }
 

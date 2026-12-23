@@ -191,7 +191,7 @@ make -C .. client-sync                         # 같은 대조(와 참모가 다
 
 ### CI
 
-PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR에 다시 push하면 앞의 실행은 취소하고, `main`에서는 커밋마다 끝까지 돌린다. 설정은 `.github/workflows/ci.yml` 하나이고, 로컬에서 돌리는 것과 같은 명령을 쓴다.
+PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR이나 시험용 브랜치에 다시 push하면 앞의 실행은 취소하고, `main`에서는 커밋마다 끝까지 돌린다. 설정은 `.github/workflows/ci.yml` 하나이고, 로컬에서 돌리는 것과 같은 명령을 쓴다.
 
 | 작업 | 어디서 | 하는 일 |
 |---|---|---|

@@ -13,7 +13,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { MOST_KEPT, here, Line, LINE_SEQ, type Told } from "./line";
-import { BEHIND_MS, loadSession, Session, type SessionStorageLike } from "./net";
+import { BEHIND_MS, loadSession, Session, type SessionStorageLike, STOP_MS } from "./net";
 import type { ArmyOrder } from "./ops";
 import type { Answer, Request } from "./staff-desk";
 import { NO_STAFF, type StaffPort } from "./staff-link";
@@ -1477,7 +1477,7 @@ describe("a page behind when the next match opens on the same connection", () =>
 });
 
 describe("leaving a match", () => {
-  it("is done when the line has closed the connection, or after a while if it does not say so", async () => {
+  it("is done when the connection is closed, not when it is asked to, or after a while if that is not heard", async () => {
     vi.useFakeTimers();
     for (const answers of [true, false]) {
       FakeSocket.all = [];
@@ -1498,8 +1498,15 @@ describe("leaving a match", () => {
       void session.stop().then(() => (left = true));
       await vi.advanceTimersByTimeAsync(100);
       expect([session.state, FakeSocket.all[0].closedWith, left]).toEqual(["closed", 1000, false]);
-      if (answers) for (const t of queue.splice(0)) page(t);
-      await vi.advanceTimersByTimeAsync(answers ? 0 : 1000);
+      // The screen that goes stops the session again: that changes nothing.
+      void session.stop();
+      for (const t of queue.splice(0)) page(t);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(left, "the server has not closed its end").toBe(false);
+      if (answers) FakeSocket.all[0].drop();
+      expect(queue).toEqual(answers ? [{ kind: "stopped" }] : []);
+      for (const t of queue.splice(0)) page(t);
+      await vi.advanceTimersByTimeAsync(answers ? 0 : STOP_MS);
       expect(left).toBe(true);
     }
     vi.useRealTimers();

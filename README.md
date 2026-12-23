@@ -89,7 +89,7 @@ make test                  # 서버: 형식, 린트, 결정론, 규칙, 영속�
 cd client && npm test      # 클라이언트: 스냅샷/델타 적용, 빠뜨린 필드, 좌표 계산, 재접속
 ```
 
-PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같은 테스트를 돌립니다. 서버 테스트는 Linux x64, Linux arm64, Windows에서, 클라이언트 테스트와 브라우저 종단 테스트는 Linux에서 돕니다.
+PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같은 테스트를 돌립니다. 서버 테스트는 Linux x64, Linux arm64, Windows에서, 클라이언트 테스트와 브라우저 종단 테스트는 Linux에서 돕니다.
 
 터미널 클라이언트, 리플레이 검증, 개발 서버, 브라우저 종단 테스트는 [docs/README.md](docs/README.md#실행)에 있습니다.
 

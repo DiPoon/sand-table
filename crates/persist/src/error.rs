@@ -30,6 +30,32 @@ pub enum PersistError {
         source: io::Error,
     },
 
+    /// 다른 서버가 이 판을 열어 두었다([`crate::MatchLock`]).
+    #[error(
+        "{dir}: another server has this match open ({lock} is locked). This one has not touched \
+         the match. Go on with that server or stop it first; for a match of its own, start this \
+         one with another --match or --state-dir"
+    )]
+    InUse {
+        /// 판의 디렉토리.
+        dir: PathBuf,
+        /// 잠금 파일.
+        lock: PathBuf,
+    },
+
+    /// 판을 잠글 수 없다. 잠그지 않고 열면 서버 둘이 같은 로그를 망가뜨릴 수 있다.
+    #[error(
+        "{path}: cannot lock this file, so a second server could open the same match and ruin its \
+         record: {source}. If its file system has no file locks, keep the match records on \
+         another disk"
+    )]
+    Lock {
+        /// 잠금 파일.
+        path: PathBuf,
+        /// 운영체제가 알린 오류.
+        source: io::Error,
+    },
+
     /// 판의 제한 시간을 적어 둔 파일을 읽을 수 없다. 짐작해서 돌리면 판이 다른 틱에 끝난다.
     #[error("{0}: not a number of ticks; write the time limit of this match there, 0 for none")]
     TimeLimit(PathBuf),
