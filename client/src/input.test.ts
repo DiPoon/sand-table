@@ -178,8 +178,8 @@ describe("the left button of the mouse where no tool draws", () => {
     attachInput(canvas as unknown as HTMLCanvasElement, camera, {
       moved: () => {}, picking: () => on,
       press: (p) => got.push(`press ${at(p)}`), click: (p, add) => got.push(`click ${at(p)} ${add}`), rightClick: () => got.push("order"),
-      pickStart: (p) => got.push(`start ${at(p)}`), pickMove: (p) => got.push(`move ${at(p)}`),
-      pickEnd: (p, add) => got.push(`end ${at(p)} ${add}`), pickCancel: () => got.push("cancel"),
+      pickStart: () => got.push("start"), pickMove: (p) => got.push(`move ${at(p)}`),
+      pickEnd: (p, add) => got.push(`end ${at(p)} ${add}`), pickCancel: () => got.push("cancel"), hover: (p) => p && got.push(`hover ${at(p)}`),
     });
     const send = (type: string, x: number, more: object = {}) => canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
       pointerId: 1, pointerType: "mouse", clientX: x, clientY: 30, button: 0, buttons: 1, shiftKey: false, ctrlKey: false, metaKey: false, ...more,
@@ -187,7 +187,7 @@ describe("the left button of the mouse where no tool draws", () => {
     return { got, send, camera };
   }
 
-  it("starts where the button went down, once the pointer is off that spot, and does not pan", () => {
+  it("starts once the pointer is off that spot, and does not pan", () => {
     const { got, send, camera } = picking();
     send("pointerdown", 20);
     send("pointermove", 23);
@@ -195,7 +195,7 @@ describe("the left button of the mouse where no tool draws", () => {
     send("pointermove", 24);
     send("pointermove", 60);
     send("pointerup", 70, { buttons: 0 });
-    expect(got).toEqual(["press 10,10", "start 10,10", "move 14,10", "move 50,10", "end 60,10 false"]);
+    expect(got).toEqual(["press 10,10", "start", "move 14,10", "move 50,10", "end 60,10 false"]);
     expect(camera.x).toBe(0);
   });
 
@@ -220,7 +220,17 @@ describe("the left button of the mouse where no tool draws", () => {
     send("pointerdown", 20);
     send("pointermove", 60);
     send("pointermove", 70, { buttons: 0 });
-    expect(got.at(-1)).toBe("cancel");
+    expect(got.slice(-2), "and the pointer points again").toEqual(["cancel", "hover 60,10"]);
+    // The next press counts, whether the pointer was seen before it or not.
+    for (const seen of [true, false]) {
+      send("pointerdown", 20);
+      send("pointermove", 60);
+      if (seen) send("pointermove", 70, { buttons: 0 });
+      send("pointerdown", 30);
+      expect(got.at(seen ? -3 : -2)).toBe("cancel");
+      send("pointerup", 30, { buttons: 0 });
+      expect(got.at(-1)).toBe("click 20,10 false");
+    }
   });
 
   it("is dropped by the right button, which gives no order then, whenever the menu comes", () => {

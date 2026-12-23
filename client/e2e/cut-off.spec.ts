@@ -1,8 +1,8 @@
-// The S key on a division that fights in enemy land and has lost its way out,
+// The X key on a division that fights in enemy land and has lost its way out,
 // while the match runs. On the sample map the 2nd Infantry attacks Jadewater out
 // of Fallowfield, the only province of its side next to it, and the enemy walks
 // into Fallowfield behind it. Played twice: the player sends the division, and
-// in the next match its corps does. S takes back what was ordered to the division
+// in the next match its corps does. X takes back what was ordered to the division
 // itself and gives it back to its corps (docs/operations.md section 5.6): it never
 // leaves an order of its own behind.
 import { fromBinary } from "@bufbuild/protobuf";
@@ -170,7 +170,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await resume(page);
   await ticks(2);
   expect(await look()).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
-  // Once a tick has passed, S again changes nothing: the fight is still its corps'.
+  // Once a tick has passed, X again changes nothing: the fight is still its corps'.
   await page.keyboard.press("x");
   await ticks(2);
   expect(await look()).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });

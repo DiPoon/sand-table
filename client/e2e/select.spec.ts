@@ -508,6 +508,16 @@ test("the edge of the screen moves the map when the page fills it, and only then
   await page.evaluate(() => document.documentElement.requestFullscreen());
   await page.waitForFunction(() => document.fullscreenElement && innerWidth > 0);
   for (const [x, y, dx, dy] of edges) expect(await rest(x, y), `on the whole screen ${x},${y}`).toEqual([dx, dy]);
+  // A hand that drags the map to the edge moves it itself.
+  const at = await camera();
+  await page.mouse.move(640, 400);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(VIEW.width - 1, 400, { steps: 4 });
+  await page.waitForTimeout(200);
+  expect((await moved(at)).x).toBeCloseTo(VIEW.width - 641, 0);
+  await page.mouse.move(640, 400, { steps: 4 });
+  await page.mouse.up({ button: "middle" });
+  await look((await crowded())[0], 60);
   // A rectangle grows over the land that comes into view, from where it was begun.
   const [a] = await bare();
   const from = await page.evaluate(({ x, y }) => {
@@ -526,11 +536,136 @@ test("the edge of the screen moves the map when the page fills it, and only then
     return { x: s.x + map.x, y: s.y + map.y };
   }, from);
   expect(start.x).toBeLessThan(a.x - 50);
-  const want = ownIn(await marks(), { x: Math.max(0, start.x), y: start.y }, { x: 900, y: 500 });
+  const want = ownIn(await marks(), start, { x: 900, y: 500 });
   await page.mouse.up();
   expect(want.length).toBeGreaterThan(0);
   expect(await selected()).toEqual(want);
   await page.evaluate(() => document.exitFullscreen());
+});
+
+test("a rectangle holds on to the land where it began, and takes what is out of sight by then", async () => {
+  await look((await crowded())[0], 60);
+  const map = (await page.locator("canvas.map").boundingBox())!;
+  const ground = (p: Point) => page.evaluate(({ x, y }) => window.sandtable.cam.toWorld({ x, y }), { x: p.x - map.x, y: p.y - map.y });
+  const onScreen = async (p: Point) => {
+    const s = await page.evaluate((p) => window.sandtable.cam.toScreen(p), p);
+    return { x: s.x + map.x, y: s.y + map.y };
+  };
+  const first = (await marks()).filter((m) => m.own.length && m.x > map.x + 20 && m.x < map.x + 400 && m.y > map.y + 60 && m.y < 600);
+  expect(first.length).toBeGreaterThan(0);
+  const a = (await bare()).filter((p) => p.x < Math.min(...first.map((m) => m.x)) + 150).sort((p, q) => p.y - q.y || p.x - q.x)[0];
+  const b = { x: 760, y: 620 };
+  const from = await ground(a);
+  const early = ownIn(await marks(), a, b);
+  expect(early.length).toBeGreaterThan(3);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 4 });
+  await page.keyboard.down("d");
+  await page.waitForFunction((x) => window.sandtable.cam.toScreen({ x, y: 0 }).x < -500, from.x);
+  await page.keyboard.up("d");
+  await redrawn(page);
+  const want = ownIn(await marks(), await onScreen(from), b);
+  expect(want).toEqual(expect.arrayContaining(early));
+  expect((await rectangle().boundingBox())!.x, "what is drawn ends with the map").toBeGreaterThanOrEqual(map.x - 0.5);
+  await page.mouse.up();
+  expect(await selected()).toEqual(want);
+
+  // The wheel under a pointer that rests takes the rectangle along.
+  await page.keyboard.press("Escape");
+  await look((await crowded())[0], 60);
+  const [c, d] = await corners((within) => within.some((m) => m.own.length));
+  const began = await ground(c);
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(d.x, d.y, { steps: 4 });
+  const scale = (await camera()).scale;
+  await page.mouse.wheel(0, -150);
+  await expect.poll(async () => (await camera()).scale).toBeGreaterThan(scale);
+  await redrawn(page);
+  const box = (await rectangle().boundingBox())!;
+  expect(Math.abs(box.x - (await onScreen(began)).x)).toBeLessThan(2);
+  expect(Math.abs(box.y - (await onScreen(began)).y)).toBeLessThan(2);
+  expect(Math.abs(box.x - c.x)).toBeGreaterThan(5);
+  // Let go just after the map moved, before it is drawn: what is there now, not what was.
+  const there = await page.evaluate(() => {
+    const g = window.sandtable;
+    g.cam.pan(-4000, 0);
+    const canvas = document.querySelector("canvas.map")!;
+    const { x, y } = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, pointerType: "mouse", clientX: x + 700, clientY: y + 400, bubbles: true }));
+    return [...g.selected].sort((a, b) => a - b);
+  });
+  await page.mouse.up();
+  await redrawn(page);
+  expect(there).toEqual(ownIn(await marks(), await onScreen(began), { x: map.x + 700, y: map.y + 400 }));
+});
+
+test("a press means the land it was on, also while the keys move the map", async () => {
+  await look((await crowded())[0], 60);
+  const map = (await page.locator("canvas.map").boundingBox())!;
+  const p = (await bare()).filter((q) => q.x > 300 && q.x < 700 && q.y > 250 && q.y < 500)[0];
+  await page.evaluate(() => {
+    const w = window as unknown as { on: Point; cell: number };
+    document.querySelector("canvas.map")!.addEventListener("pointerdown", (e) => {
+      const { clientX, clientY } = e as PointerEvent;
+      const r = document.querySelector("canvas.map")!.getBoundingClientRect();
+      w.on = window.sandtable.cam.toWorld({ x: clientX - r.x, y: clientY - r.y });
+      w.cell = window.sandtable.probe(clientX, clientY).province;
+    });
+  });
+  const seen = () => page.evaluate(() => {
+    const { on, cell } = window as unknown as { on: Point; cell: number };
+    return { on, cell };
+  });
+  await page.mouse.move(p.x, p.y);
+  await page.keyboard.down("d");
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+  await page.keyboard.up("d");
+  const { cell } = await seen();
+  expect(await page.evaluate(() => window.sandtable["hl"].province)).toBe(cell);
+  expect(await page.evaluate(({ x, y }) => window.sandtable.probe(x, y).province, p), "it is elsewhere by now").not.toBe(cell);
+
+  await look((await crowded())[0], 60);
+  await page.keyboard.down("d");
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  await page.keyboard.up("d");
+  await page.mouse.move(p.x + 60, p.y + 60, { steps: 3 });
+  await redrawn(page);
+  const { on } = await seen();
+  const at = await page.evaluate((on) => window.sandtable.cam.toScreen(on), on);
+  const box = (await rectangle().boundingBox())!;
+  expect(Math.abs(box.x - Math.max(map.x, at.x + map.x))).toBeLessThan(2);
+  expect(at.x + map.x).toBeLessThan(p.x - 50);
+  await page.mouse.up();
+});
+
+test("a tool taken in hand drops the rectangle, and shows the land that goes by under a pointer that rests", async () => {
+  await page.keyboard.press("1");
+  await fitted(page);
+  await look((await crowded())[0], 60);
+  const [a, b] = await corners((within) => within.some((m) => m.own.length));
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 3 });
+  await expect(rectangle()).toBeVisible();
+  await page.keyboard.press("f");
+  await expect(rectangle()).toBeHidden();
+  await page.mouse.up();
+  expect(await selected()).toEqual([]);
+  expect(await page.evaluate(() => window.sandtable.tool)).toBe("front");
+  expect(await page.evaluate(() => window.sandtable.army)).toBeGreaterThan(0);
+
+  await page.mouse.move(b.x + 1, b.y);
+  const under = () => page.evaluate(({ x, y }) => [window.sandtable["hl"].hover, window.sandtable.probe(x, y).province], { x: b.x + 1, y: b.y });
+  const [before] = await under();
+  await page.keyboard.press("d", { delay: 250 });
+  const [hover, cell] = await under();
+  expect(cell).not.toBe(before);
+  expect(hover).toBe(cell);
 });
 
 test("in a running match the rectangle stays, and takes what stands in it when it is let go", async () => {

@@ -309,7 +309,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     await expect(held).toBeHidden();
   });
 
-  await test.step("V starts, C stops, S takes back all; Shift+S does from the list of divisions", async () => {
+  await test.step("V starts, C stops, X takes back all; Shift+X does from the list of divisions", async () => {
     const now = () => applied(page, first);
     for (const [name, key] of [["attack", "V"], ["stop", "C"], ["cancel", "X"]]) {
       await expect(page.locator(`.run .${name} kbd`)).toHaveText(key);

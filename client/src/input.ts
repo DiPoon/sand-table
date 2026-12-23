@@ -28,8 +28,8 @@ export interface InputHandlers {
   drawing?(): boolean;
   /** Whether a left drag of the mouse picks with a rectangle. Otherwise it pans, as a finger always does. */
   picking?(): boolean;
-  /** The rectangle: it starts where the button went down, once the pointer has moved off, and ends. `add` is with Shift, Ctrl or Cmd. */
-  pickStart?(p: Point): void;
+  /** The rectangle: it starts where `press` was, once the pointer has moved off, and ends. `add` is with Shift, Ctrl or Cmd. */
+  pickStart?(): void;
   pickMove?(p: Point): void;
   pickEnd?(p: Point, add: boolean): void;
   pickCancel?(): void;
@@ -102,6 +102,8 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   const down = (e: PointerEvent) => {
     h.shift?.(e.shiftKey);
     dropped = false;
+    // A button goes down alone: the one before went up unseen.
+    if (press?.picking && press.id === e.pointerId) cancel(e);
     if (press || (e.button !== 0 && e.button !== 1)) return;
     if (e.button === 1) e.preventDefault(); // no autoscroll
     const drawing = e.button === 0 && (h.drawing?.() ?? false);
@@ -141,15 +143,20 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   };
 
   const pick = (e: PointerEvent, p: Press) => {
+    if (!(e.buttons & 1)) {
+      // The left button went up where nobody saw it, or with another one still down.
+      dropped = p.dragging && (e.buttons & 2) > 0;
+      cancel(e);
+      return h.hover?.(local(e));
+    }
     if (!p.dragging) {
       if (p.still) return;
       p.dragging = true;
-      const r = canvas.getBoundingClientRect();
-      h.pickStart?.({ x: p.x - r.left, y: p.y - r.top });
+      h.pickStart?.();
     }
-    // The left button went up where nobody saw it, or another one went down on top of it.
     if (e.buttons === 1) h.pickMove?.(local(e));
     else {
+      // Another one went down on top of it.
       dropped = (e.buttons & 2) > 0;
       h.pickCancel?.();
     }

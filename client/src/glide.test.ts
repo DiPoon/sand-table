@@ -65,6 +65,8 @@ describe("moving the map by keys", () => {
     expect(two.x).toBeCloseTo(-two.y, 6);
     expect(Math.hypot(two.x, two.y)).toBeCloseTo(-one, 6);
     expect(run("w", "ArrowUp").y).toBeCloseTo(one, 6);
+    const three = run("w", "ArrowUp", "d");
+    expect(three.x).toBeCloseTo(-three.y, 6);
     expect(run("a", "d")).toEqual({ x: 0, y: 0 });
     expect(run("a", "ArrowRight", "s").x).toBe(0);
   });
@@ -134,5 +136,11 @@ describe("the camera as it glides", () => {
     expect(cam.x).toBe(x);
     cam.glide(10, 0, map, 200, 100);
     expect(cam.x).toBe(x + 5);
+    cam.pan(-4000, 0);
+    const far = cam.x;
+    cam.glide(10, 0, map, 200, 100);
+    expect(cam.x).toBe(far);
+    cam.glide(-10, 0, map, 200, 100);
+    expect(cam.x).toBe(far - 5);
   });
 });

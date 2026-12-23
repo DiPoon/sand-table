@@ -190,6 +190,8 @@ export class Game {
   private blink: ReturnType<typeof setTimeout> | null = null;
   /** What was under the pointer when the button went down: while the match runs it can walk on before the button is up. */
   private pressed: Hit | null | undefined;
+  /** The land that was there: the keys can move the map before the button is up. */
+  private ground: Point = { x: 0, y: 0 };
   /** The rectangle that picks divisions: where it began, on the map, and the pointer, on the screen. */
   private box: { from: Point; to: Point } | null = null;
   private readonly marquee: HTMLElement;
@@ -354,7 +356,7 @@ export class Game {
         },
         // The tools that take a click leave the drag to the map.
         picking: () => this.tool === null,
-        pickStart: (p) => this.setBox({ from: this.cam.toWorld(p), to: p }),
+        pickStart: () => this.setBox({ from: this.ground, to: this.cam.toScreen(this.ground) }),
         pickMove: (p) => this.box && this.setBox({ ...this.box, to: p }),
         pickEnd: (p, add) => this.pickBox(p, add),
         pickCancel: () => this.setBox(null),
@@ -362,6 +364,7 @@ export class Game {
         over: (x, y) => this.toasts.follow(x, y),
         press: (p) => {
           this.pressed = this.renderer.hit(p);
+          this.ground = this.cam.toWorld(p);
         },
         click: (p, add) => this.click(p, add),
         rightClick: (p, shift) => this.order(p, shift),
@@ -569,7 +572,6 @@ export class Game {
     this.site = null;
     this.railFrom = -1;
     if (tool) {
-      this.setBox(null);
       this.clearSelection();
       this.hl.province = -1;
       this.updatePanel();
@@ -1433,7 +1435,7 @@ export class Game {
     if (!this.geo) return;
     this.raiseInto = 0;
     if (this.army && this.tool) {
-      const province = this.geo.find(this.cam.toWorld(p));
+      const province = this.geo.find(this.ground);
       if (province < 0) return;
       this.hl.hover = -1;
       if (this.tool === "sector") {
@@ -1470,10 +1472,10 @@ export class Game {
       this.selected.clear();
       this.hl.province = hit.overflow;
     } else if (add && this.selected.size) {
-      return this.toggle(this.ownIn(this.aim(p, hit))); // with those of the provinces picked before
+      return this.toggle(this.ownIn(this.aim(p, hit, this.ground))); // with those of the provinces picked before
     } else {
       this.selected.clear();
-      this.hl.province = this.aim(p, hit);
+      this.hl.province = this.aim(p, hit, this.ground);
     }
     this.updatePanel();
     this.showPreview();
@@ -1484,20 +1486,26 @@ export class Game {
     this.box = box;
     this.marquee.hidden = !box;
     if (!box) return;
+    const { width, height } = this.renderer;
+    const on = (at: number, size: number) => Math.max(0, Math.min(size, at));
     const { x0, y0, x1, y1 } = this.boxed(box);
-    Object.assign(this.marquee.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+    const [left, top, right, bottom] = [on(x0, width), on(y0, height), on(x1, width), on(y1, height)];
+    Object.assign(this.marquee.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
   }
 
-  /** What the rectangle covers of the map that is in sight. */
+  /**
+   * What the rectangle covers, on the screen. The pointer reaches as far as the map in sight; where
+   * it began can be out of sight by now, and what was passed on the way is in it all the same.
+   */
   private boxed({ from, to }: { from: Point; to: Point }): Rect {
     const a = this.cam.toScreen(from);
     const on = (at: number, size: number) => Math.max(0, Math.min(size, at));
     const { width, height } = this.renderer;
-    const [x, y] = [[on(a.x, width), on(to.x, width)], [on(a.y, height), on(to.y, height)]];
-    return { x0: Math.min(...x), y0: Math.min(...y), x1: Math.max(...x), y1: Math.max(...y) };
+    const b = { x: on(to.x, width), y: on(to.y, height) };
+    return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
   }
 
-  /** Selects the own divisions in the rectangle, or adds them to those selected. With none it lets go of those, as a click on bare land does. */
+  /** Selects the own divisions in the rectangle, or adds them to those selected. With none it lets go of those, as a click on bare land does; a corps in hand stays. */
   private pickBox(p: Point, add: boolean) {
     if (!this.box) return; // dropped on the way
     const within = this.boxed({ ...this.box, to: p });
@@ -1624,8 +1632,8 @@ export class Game {
    * and may have made way for another one: it stands for the province where most of its divisions
    * are. With a tool in hand it is the cell under the pointer, as the preview shows.
    */
-  private aim(p: Point, hit = this.renderer.hit(p)): number {
-    return !this.tool && !this.buildTool && hit && "stack" in hit ? this.crowded(hit.stack) : this.geo!.find(this.cam.toWorld(p));
+  private aim(p: Point, hit = this.renderer.hit(p), ground = this.cam.toWorld(p)): number {
+    return !this.tool && !this.buildTool && hit && "stack" in hit ? this.crowded(hit.stack) : this.geo!.find(ground);
   }
 
   /** The province with the most of these divisions, the first of those with as many. */

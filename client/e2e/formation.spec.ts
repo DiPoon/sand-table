@@ -195,7 +195,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[0]);
     await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[1]);
     await pause(a);
-    // A plain right click replaces the queue, and S drops all of it.
+    // A plain right click replaces the queue, and X drops all of it.
     await rightClick(a, "a05");
     await rightClick(a, "a04", true);
     await rightClick(a, "c05");
@@ -224,7 +224,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await pause(a);
   });
 
-  await test.step("S takes back the orders of the selected army, and says so when there are none", async () => {
+  await test.step("X takes back the orders of the selected army, and says so when there are none", async () => {
     await a.keyboard.press("2");
     await rightClick(a, "b05");
     await rightClick(a, "b03", true);
@@ -309,7 +309,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await expect(a.getByLabel("군단 배치")).toBeVisible();
   });
 
-  await test.step("an order refused for several divisions is told once, and S takes back all of it while paused", async () => {
+  await test.step("an order refused for several divisions is told once, and X takes back all of it while paused", async () => {
     await clickDivision(a, "1st Infantry");
     await clickDivision(a, "1st Breakthrough", ["Control"]);
     await rightClick(a, "a05");
