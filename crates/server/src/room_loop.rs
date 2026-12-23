@@ -48,6 +48,12 @@ pub struct RoomHandle {
 }
 
 impl RoomHandle {
+    /// 방 없이 만든 통로. 테스트가 방 노릇을 한다.
+    #[cfg(test)]
+    pub(crate) fn to(inbox: mpsc::Sender<Event>, info: watch::Receiver<Info>) -> RoomHandle {
+        RoomHandle { inbox, info }
+    }
+
     /// 방에 일을 보낸다. 방이 이미 멈췄으면 거짓이다.
     pub async fn send(&self, event: Event) -> bool {
         self.inbox.send(event).await.is_ok()

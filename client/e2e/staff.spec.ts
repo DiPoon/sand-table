@@ -277,7 +277,11 @@ test("the plan stays in the browser and survives it, and the server gets marches
       document.querySelector<HTMLButtonElement>("button.leave")!.click();
       return s.static!.faction(s.factionId)!.key;
     });
-    const { factions } = await (await first).json() as { factions: { key: string; taken: boolean }[] };
+    const left = Date.now();
+    const answer = await first;
+    // Asked because the connection was closed, not because the page gave up waiting for that (STOP_MS in net.ts).
+    expect(Date.now() - left).toBeLessThan(5000);
+    const { factions } = await answer.json() as { factions: { key: string; taken: boolean }[] };
     expect(factions.find((f) => f.key === mine)?.taken).toBe(false);
   });
 });

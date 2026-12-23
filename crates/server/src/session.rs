@@ -98,18 +98,24 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
 
     let writing = write_loop(sender, queue, drop_reason, Arc::clone(&hosted.static_data));
     tokio::pin!(writing);
-    tokio::select! {
+    let (socket, mut queue) = tokio::select! {
         () = read_loop(receiver, hosted, client) => {
             // 클라이언트가 닫았거나 쫓겨났다. 방이 자리를 비우면 송신 큐가 닫히고, 쓰기는
             // 남은 것(쫓아낸 이유)을 쓴 뒤 끝난다.
             hosted.handle.send(Event::Leave { client }).await;
-            writing.await;
+            writing.await
         }
-        () = &mut writing => {
+        rest = &mut writing => {
             // 방이 이 접속을 끝냈거나 연결이 끊겼다. 읽기는 여기서 멈춘다(퓨처를 버린다).
             hosted.handle.send(Event::Leave { client }).await;
+            rest
         }
-    }
+    };
+    // 클라이언트가 닫은 연결에는 더 쓸 수 없어, 보낼 것이 남아 있으면 쓰기가 먼저 끝난다. 그래도 방이 자리를
+    // 비울 때까지(큐가 닫힐 때까지) 연결을 놓지 않는다. 연결이 닫힌 것을 본 클라이언트가 곧바로 물으면 그 자리는
+    // 비어 있어야 한다(protocol.md §8).
+    while queue.recv().await.is_some() {}
+    drop(socket);
 }
 
 /// `Hello` 전의 거부: 오류를 보내고 연결을 닫는다.
@@ -201,12 +207,14 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
 
 /// 송신 큐의 메시지를 연결에 쓴다. 큐가 닫히면(방이 이 접속을 끝냈으면) 남은 것을 다 쓰고,
 /// 방이 큐 밖으로 알린 이유(느린 클라이언트)가 있으면 그것까지 쓴 뒤 연결을 닫는다.
+///
+/// 연결의 쓰는 쪽과 큐를 돌려준다. 쓰는 쪽을 버리면 연결이 끊기므로, 언제 버릴지는 부르는 쪽이 정한다.
 async fn write_loop(
     mut sender: Sender,
     mut queue: mpsc::Receiver<Outgoing>,
     mut drop_reason: oneshot::Receiver<ErrorMessage>,
     static_data: Arc<pb::StaticData>,
-) {
+) -> (Sender, mpsc::Receiver<Outgoing>) {
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.tick().await; // 첫 tick은 바로 온다. 첫 ping은 한 간격 뒤에 보낸다.
     loop {
@@ -214,13 +222,13 @@ async fn write_loop(
             message = queue.recv() => {
                 let Some(message) = message else { break };
                 if !write(&mut sender, &server_message(&message, &static_data)).await {
-                    return; // 연결이 죽었다
+                    return (sender, queue); // 연결이 죽었다
                 }
             }
             _ = ping.tick() => {
                 let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(Bytes::new()))).await;
                 if !matches!(sent, Ok(Ok(()))) {
-                    return;
+                    return (sender, queue);
                 }
             }
         }
@@ -233,6 +241,7 @@ async fn write_loop(
         write(&mut sender, &message).await;
     }
     let _ = timeout(WRITE_TIMEOUT, sender.send(Message::Close(None))).await;
+    (sender, queue)
 }
 
 /// 와이어 메시지 하나를 바이너리 프레임 하나로 쓴다. 쓰지 못했으면(연결이 죽었거나 시간이
@@ -241,4 +250,71 @@ async fn write(sender: &mut Sender, message: &pb::ServerMessage) -> bool {
     let bytes = message.encode_to_vec();
     let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Binary(bytes.into()))).await;
     matches!(sent, Ok(Ok(())))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use tokio::net::TcpListener;
+    use tokio::sync::watch;
+    use tokio_tungstenite::tungstenite;
+
+    use super::*;
+    use crate::message::Phase;
+    use crate::room::Info;
+    use crate::room_loop::RoomHandle;
+
+    /// 클라이언트가 닫은 뒤에 보낼 것이 남아 있어도, 방이 자리를 비우기 전에는 연결이 끊기지 않는다.
+    #[tokio::test]
+    async fn the_connection_of_who_left_outlives_their_place() {
+        // 방 대신 테스트가 일을 받는다.
+        let (inbox, mut events) = mpsc::channel(8);
+        let (_, info) = watch::channel(Info {
+            phase: Phase::Lobby,
+            tick: 0,
+            factions: Vec::new(),
+        });
+        let hosted = Hosted {
+            handle: RoomHandle::to(inbox, info),
+            static_data: Arc::default(),
+        };
+        let server = Arc::new(Server::new(BTreeMap::from([("m".to_string(), hosted)])));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, crate::http::router(server, None)).await });
+
+        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let hello = pb::ClientMessage {
+            msg: Some(pb::client_message::Msg::Hello(pb::Hello {
+                protocol_version: proto::PROTOCOL_VERSION,
+                match_id: "m".into(),
+                ..Default::default()
+            })),
+        };
+        let hello = tungstenite::Message::Binary(hello.encode_to_vec().into());
+        socket.send(hello).await.unwrap();
+        let Some(Event::Join { outbox, .. }) = events.recv().await else {
+            panic!("the first event is the join");
+        };
+        socket.close(None).await.unwrap();
+        assert!(matches!(events.recv().await, Some(Event::Leave { .. })));
+
+        // 방은 아직 앞선 일을 하고 있고, 그 결과를 이 참가자에게 보낸다.
+        let late = ErrorMessage {
+            code: ErrorCode::BadMessage,
+            message: String::new(),
+            fatal: false,
+        };
+        outbox.try_send(Outgoing::Error(late)).unwrap();
+        let end = async { while let Some(Ok(_)) = socket.next().await {} };
+        tokio::pin!(end);
+        let early = timeout(Duration::from_millis(300), &mut end).await;
+        assert!(
+            early.is_err(),
+            "the connection ended before the place was free"
+        );
+        drop(outbox); // 자리를 비운다
+        timeout(Duration::from_secs(20), end).await.unwrap();
+    }
 }
