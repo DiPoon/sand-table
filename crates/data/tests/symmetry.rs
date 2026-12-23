@@ -430,3 +430,65 @@ fn nothing_at_sea_favours_a_side() {
     let (fights, _) = cross(&[(Whose::Theirs, 2), (Whose::Ours, 2)]);
     assert!(fights > 5, "{fights}");
 }
+
+/// 서로의 바다 보급을 치는 것도 그렇다.
+#[test]
+fn raiding_supplies_favours_no_side() {
+    let mut world = duel();
+    let middle = (world.rules.roll_min + world.rules.roll_max) / 2;
+    (world.rules.roll_min, world.rules.roll_max) = (middle, middle);
+    world.initial_divisions.clear();
+    let mirror = Mirror::of(&world);
+    // 진영 0의 이웃하지 않은 두 해안과, 둘에 함께 닿은 바다 하나를 지나는 길.
+    let ours =
+        |p: ProvinceId| world.by_the_sea(p) && world.initial_control[p.index()] == Some(side(0));
+    let mut paths = (0..world.provinces.len())
+        .map(ProvinceId::from_index)
+        .filter(|&p| world.is_sea(p) && mirror.p(p) != p)
+        .filter_map(|sea| {
+            let mut shores = world.province(sea).lanes.iter().map(|l| l.to);
+            let from = shores.find(|&p| ours(p))?;
+            let to = shores.find(|&p| ours(p) && world.edge(from, p).is_none())?;
+            Some([from, sea, to])
+        });
+    let path = paths.next().unwrap();
+    for port in [path[0], path[2]] {
+        for at in [port, mirror.p(port)] {
+            world.provinces[at.index()].hub = 2;
+        }
+    }
+    let warship = world.unit_types.iter().position(|u| u.naval).unwrap();
+    for f in [0, 1] {
+        world.initial_divisions.push(sim::InitialDivision {
+            faction: side(f),
+            unit_type: sim::UnitTypeId(u16::try_from(warship).unwrap()),
+            name: "raider".into(),
+            // 상대의 길에 있다.
+            location: if f == 0 { mirror.p(path[1]) } else { path[1] },
+            army: None,
+        });
+    }
+    let mut engine = Engine::new(world.clone());
+    let mut state = engine.initial_state(1);
+    let send = Order::Send {
+        path: path.to_vec(),
+        amount: 5000 * sim::PRODUCT,
+    };
+    let commands: Vec<_> = (0..2)
+        .zip([send.clone(), mirror.order(&state, &send)])
+        .map(|(f, order)| Command {
+            faction: side(f),
+            order,
+        })
+        .collect();
+    assert_eq!(engine.step(&mut state, &commands).rejections, []);
+    let mut lost = [0, 0];
+    for tick in 2..60 {
+        assert_eq!(skew(&mirror, &state), None, "tick {tick}");
+        for (sum, book) in lost.iter_mut().zip(&state.factions) {
+            *sum += book.sunk.iter().map(|loss| loss.amount).sum::<i64>();
+        }
+        engine.step(&mut state, &[]);
+    }
+    assert!(lost[0] > 0 && lost[0] == lost[1], "{lost:?}");
+}

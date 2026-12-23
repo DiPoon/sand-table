@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Game, p, side, world};
+use common::{Game, p, send, side, world};
 use sim::testkit::{add_division, armor, faction, flood, idle_factories, warship};
 use sim::{
     Command, DefeatCause, Division, FactionId, Membership, Order, PRODUCT, RejectReason,
@@ -678,4 +678,203 @@ fn three_nations_at_sea_fight_the_same_whoever_is_numbered_first() {
     for nations in [[1, 2, 0], [2, 0, 1], [1, 0, 2], [0, 2, 1], [2, 1, 0]] {
         assert!(play(nations) == first, "{nations:?}");
     }
+}
+
+/// 바다를 사이에 둔 진영 0의 항구 1과 4. 진영 1은 섬 하나뿐이다. `ships`는 (진영, 칸)이다.
+fn two_ports(ships: &[(usize, usize)]) -> Game {
+    let mut world = navy(&[], ships);
+    world.initial_control[4] = Some(side(0));
+    world.provinces[5].edges.clear();
+    world.provinces[4].edges.clear();
+    world.provinces[1].hub = 1;
+    world.provinces[4].hub = 1;
+    let mut g = Game::new(world);
+    g.set_stock(1, 3000);
+    g
+}
+
+const ACROSS: [usize; 4] = [1, 2, 3, 4];
+
+/// 진영 0이 지난 틱에 바다 칸마다 잃은 양(생산품 1,000분의 1).
+fn sunk(g: &Game, faction: usize) -> Vec<(usize, i64)> {
+    let sunk = g.state.factions[faction].sunk.iter();
+    sunk.map(|loss| (loss.at.index(), loss.amount)).collect()
+}
+
+/// 보급은 내 항구에서 내 항구로 바다를 건넌다. 바닷길의 폭까지다.
+#[test]
+fn supplies_cross_the_sea_between_ports() {
+    let mut g = two_ports(&[]);
+    g.order(vec![send(&ACROSS, 500)]);
+    assert_eq!((g.stock(4), g.moved()), (240, vec![240]));
+    g.wait(2);
+    assert_eq!((g.stock(1), g.stock(4)), (2500, 500));
+}
+
+/// 항구가 아닌 해안에는 싣지도 내리지도 못한다. 거부하지는 않고, 열릴 때까지 기다린다.
+#[test]
+fn supplies_wait_for_a_port_at_both_ends() {
+    for closed in [1, 4] {
+        let mut g = two_ports(&[]);
+        g.state.provinces[closed].hub = 0;
+        g.set_stock(1, 100);
+        g.order(vec![send(&ACROSS, 50)]);
+        g.wait(3);
+        assert_eq!((g.stock(1), g.stock(4)), (100, 0));
+        g.state.provinces[closed].hub = 1;
+        g.step();
+        assert_eq!((g.stock(1), g.stock(4)), (50, 50));
+    }
+}
+
+/// 바다에 쌓아 두거나, 바다에서 꺼내거나, 바다를 건너뛰는 보내기는 받지 않는다.
+#[test]
+fn a_send_must_go_from_shore_to_shore() {
+    let mut g = two_ports(&[]);
+    for path in [&[1, 2][..], &[2, 3, 4], &[1, 4], &[1, 3, 4]] {
+        assert_eq!(give(&mut g, send(path, 10)), [RejectReason::InvalidRoute]);
+    }
+}
+
+/// 적 군함이 있는 바다를 지나는 보급은 그 칸에서 깎인다. 나머지는 닿는다.
+#[test]
+fn a_warship_sinks_supplies_that_pass() {
+    let mut g = two_ports(&[(1, 3)]);
+    g.order(vec![send(&ACROSS, 2000)]);
+    let lost = g.state.sends[0].list[0].lost;
+    // 온전한 군함 하나가 60에 굴림 0.8~1.2배다.
+    assert!((48_000..=72_000).contains(&lost), "{lost}");
+    assert_eq!(sunk(&g, 0), [(3, lost)]);
+    assert_eq!(g.state.provinces[4].stock, 240 * PRODUCT - lost);
+    assert!(g.d(1).raided);
+    // 병력이 절반이면 치는 양도 절반이다.
+    g.state.divisions[0].strength = 2000;
+    g.step();
+    let half = g.state.sends[0].list[0].lost;
+    assert!((24_000..=36_000).contains(&half), "{half}");
+    // 지나가는 것이 없으면 친 것도 없다.
+    g.wait(20);
+    assert!(!g.d(1).raided && sunk(&g, 0).is_empty());
+}
+
+/// 내 군함이 함께 있으면 보급이 안 맞는다. 배를 탄 사단이 함께 있어도 군함은 그쪽을 친다.
+#[test]
+fn supplies_pass_under_an_escort() {
+    let mut g = two_ports(&[(1, 3), (0, 3)]);
+    g.order(vec![send(&ACROSS, 200)]);
+    assert_eq!((g.stock(4), sunk(&g, 0)), (200, vec![]));
+    assert!(!g.d(1).raided && g.d(2).org < 600);
+    // 물러나는 군함은 지키지 못한다.
+    g.state.divisions[1].retreating = true;
+    g.state.divisions[1].path = [p(2)].into();
+    g.order(vec![send(&ACROSS, 200)]);
+    assert!(!sunk(&g, 0).is_empty());
+
+    let mut world = navy(&[(0, 3)], &[(1, 3)]);
+    world.initial_control[4] = Some(side(0));
+    (world.provinces[1].hub, world.provinces[4].hub) = (1, 1);
+    let mut g = Game::new(world);
+    g.set_stock(1, 1000);
+    g.order(vec![send(&ACROSS, 200)]);
+    assert_eq!(g.stock(4), 200);
+    assert!(g.d(1).org < 1000);
+}
+
+/// 제 군함은 제 보급을 치지 않는다.
+#[test]
+fn a_warship_leaves_its_own_supplies_alone() {
+    let mut g = two_ports(&[(0, 2), (0, 3)]);
+    g.order(vec![send(&ACROSS, 200)]);
+    assert_eq!((g.stock(4), g.d(1).raided), (200, false));
+}
+
+/// 지나는 것보다 많이 칠 수 있으면 모두 사라지고, 앞의 바다에서 잃은 것을 뒤의 바다에서 또 잃지는 않는다.
+#[test]
+fn a_blockade_sinks_no_more_than_passes() {
+    let mut g = two_ports(&[(1, 2), (1, 3), (1, 3)]);
+    g.order(vec![send(&ACROSS, 30)]);
+    assert_eq!((g.stock(1), g.stock(4)), (2970, 0));
+    assert_eq!(sunk(&g, 0), [(2, 30 * PRODUCT)]);
+    // 아무것도 닿지 않은 바다의 군함은 친 것이 없다.
+    assert_eq!([1, 2, 3].map(|id| g.d(id).raided), [true, false, false]);
+}
+
+/// 한 칸을 지나는 보내기들은 지나는 양에 비례해 잃는다. 걸린 차례도 나라의 번호도 상관이 없고, 바닷길의 폭은
+/// 나라마다 따로다.
+#[test]
+fn losses_are_shared_in_proportion() {
+    let play = |nations: [usize; 3]| {
+        let mut world = navy(&[], &[(nations[2], 3)]);
+        world.factions.push(faction("c".into(), "C".into()));
+        world.provinces[4].edges.clear();
+        world.provinces[5].edges.clear();
+        for at in 6..10 {
+            world
+                .provinces
+                .push(sim::testkit::province(format!("c{at}")));
+            world.initial_control.push(None);
+        }
+        // 진영 a는 1에서 4로, 진영 b는 6에서 7로 보낸다. 둘 다 바다 2와 3을 지난다. 군함의
+        // 주인도 3을 지나 8에서 9로 보낸다.
+        flood(&mut world, 2, &[1, 3, 6]);
+        flood(&mut world, 3, &[2, 4, 7, 8, 9]);
+        for (at, n) in [
+            (0, 0),
+            (1, 0),
+            (4, 0),
+            (5, 1),
+            (6, 1),
+            (7, 1),
+            (8, 2),
+            (9, 2),
+        ] {
+            world.initial_control[at] = Some(side(nations[n]));
+            world.provinces[at].hub = 1;
+        }
+        world.provinces[8].factory = 1;
+        let mut g = Game::new(world);
+        g.set_stock(1, 3000);
+        g.set_stock(6, 3000);
+        g.set_stock(8, 1000);
+        let command = |n: usize, order| Command {
+            faction: side(nations[n]),
+            order,
+        };
+        let commands = [
+            command(0, send(&ACROSS, 60)),
+            command(0, send(&ACROSS, 180)),
+            command(1, send(&[6, 2, 3, 7], 120)),
+            command(2, send(&[8, 3, 9], 100)),
+        ];
+        assert_eq!(g.give(&commands), []);
+        assert_eq!(g.stock(9), 100, "제 보급을 쳤다");
+        let of = |n: usize| {
+            let list = g.state.sends[nations[n]].list.iter();
+            list.map(|s| (s.moved, s.lost)).collect::<Vec<_>>()
+        };
+        (of(0), of(1), sunk(&g, nations[0]), sunk(&g, nations[1]))
+    };
+    let first = play([0, 1, 2]);
+    let (a, b, ..) = &first;
+    // 240이 폭의 전부인데 다른 나라의 120도 그대로 지난다.
+    assert_eq!([a[0].0, a[1].0, b[0].0], [60_000, 180_000, 120_000]);
+    let unit = a[0].1;
+    assert!(unit > 5000, "{unit}");
+    assert!((a[1].1 - 3 * unit).abs() <= 3 && (b[0].1 - 2 * unit).abs() <= 2);
+    for nations in [[1, 0, 2], [2, 1, 0], [1, 2, 0]] {
+        assert_eq!(play(nations), first, "{nations:?}");
+    }
+}
+
+/// 바다로 온 것은 같은 틱에 다시 떠나지 못한다. 맞고 남은 만큼만 있기 때문이다. 받는 항구가 넘치지도 않는다.
+#[test]
+fn what_is_afloat_cannot_be_sent_on_or_overfill_the_port() {
+    let mut g = two_ports(&[]);
+    g.set_stock(4, 2900);
+    g.order(vec![send(&ACROSS, 80), send(&ACROSS, 80)]);
+    assert_eq!((g.stock(4), g.moved()), (3000, vec![80, 20]));
+
+    let mut g = two_ports(&[(1, 2), (1, 2), (1, 2)]);
+    g.order(vec![send(&ACROSS, 100), send(&[4, 3, 2, 1], 100)]);
+    assert_eq!((g.stock(4), g.moved()), (0, vec![100, 0]));
 }

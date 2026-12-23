@@ -15,7 +15,8 @@ use alloc::vec::Vec;
 
 use crate::id::{FactionId, ProvinceId};
 use crate::occupancy::Occupancy;
-use crate::state::{Division, ProvinceState};
+use crate::rng::{Purpose, Rng};
+use crate::state::{Division, ProvinceState, State};
 use crate::world::World;
 
 /// 바다 칸마다 거기 있는 부대(사단 목록의 칸 번호, 진영). 후퇴 중인 군함은 치지도 맞지도 않으므로 세지 않는다.
@@ -116,6 +117,39 @@ fn foes(
 ) -> impl Iterator<Item = usize> {
     let here = cells.get(&at).into_iter().flatten();
     here.filter(move |&&(_, f)| f != faction).map(|&(i, _)| i)
+}
+
+/// 한 바다 칸에서 보급을 치는 군함들. 서로 다른 나라의 군함이 함께 있으면 서로를 치므로, 모두 한 나라의 것이다.
+pub(crate) struct Raiders {
+    pub faction: FactionId,
+    /// 사단 목록의 칸 번호.
+    pub ships: Vec<usize>,
+    /// 이번 틱에 모두가 가라앉힐 수 있는 양(1,000분의 1 단위).
+    pub power: i64,
+}
+
+/// 칠 부대가 없어 지나가는 보급을 치는 군함들을 바다 칸마다 모은다.
+pub(crate) fn raiders(world: &World, state: &State) -> BTreeMap<ProvinceId, Raiders> {
+    let rules = &world.rules;
+    let mut raiders = BTreeMap::new();
+    for (ship, targets) in Waters::of(world, &state.divisions).targets() {
+        if !targets.is_empty() {
+            continue;
+        }
+        let d = &state.divisions[ship];
+        let mut rng = Rng::new(state.seed, state.tick, Purpose::Raid, d.id.0);
+        let roll = rules.roll_min + rng.below(rules.roll_max - rules.roll_min + 1);
+        let full = i64::from(world.unit_type(d.unit_type).max_strength);
+        let power = rules.naval.raid * i64::from(d.strength) / full * roll / 1000;
+        let here = raiders.entry(d.location).or_insert_with(|| Raiders {
+            faction: d.faction,
+            ships: Vec::new(),
+            power: 0,
+        });
+        here.ships.push(ship);
+        here.power += power;
+    }
+    raiders
 }
 
 /// 부대가 병력과 조직력을 되찾을 때 쓰는 재고가 있는 칸. 사단이면 선 칸, 군함이면 항구다. 없으면 `None`이다.

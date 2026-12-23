@@ -456,6 +456,50 @@ fn what_sails_out_of_sight_leaves_no_trace() {
     panic!("바다로 나가지 않았다");
 }
 
+/// 바다에서 잃은 보급은 양을 늘 알고, 어디서 잃었는지는 그 칸이 보일 때만 안다. 친 쪽은 쳤다는 것만 안다.
+#[test]
+fn where_supplies_were_lost_is_known_only_in_sight() {
+    let mut world = channel();
+    // 5도 진영 0의 항구다. 진영 1은 땅이 없어도 군함은 있다.
+    world.initial_control[5] = Some(FactionId::from_index(0));
+    world.provinces.push(sim::testkit::province("home".into()));
+    world.provinces[6].factory = 1;
+    world.initial_control.push(Some(FactionId::from_index(1)));
+    (world.provinces[1].hub, world.provinces[5].hub) = (1, 1);
+    sim::testkit::add_division(&mut world, 1, 2, None);
+    sim::testkit::add_division(&mut world, 1, 3, None);
+    for ship in &mut world.initial_divisions {
+        ship.unit_type = UnitTypeId(1);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    state.provinces[1].stock = 1000 * sim::PRODUCT;
+    let send = Command {
+        faction: ids[0],
+        order: Order::Send {
+            path: [1, 2, 3, 4, 5].map(ProvinceId).to_vec(),
+            amount: 200 * sim::PRODUCT,
+        },
+    };
+    let result = engine.step(&mut state, &[send]);
+    assert_eq!(result.rejections, []);
+    let sunk = &state.factions[0].sunk;
+    let at: Vec<_> = sunk.iter().map(|loss| loss.at.0).collect();
+    assert_eq!(at, [2, 3]);
+    let ours = View::build(engine.world(), &state, ids[0]);
+    // 2는 앞바다라 보이고 3은 보이지 않는다.
+    assert!(ours.provinces[2].visible && !ours.provinces[3].visible);
+    assert_eq!(ours.faction.sunk, sunk[..1]);
+    assert_eq!(ours.sends[0].lost, sunk[0].amount + sunk[1].amount);
+    assert!(ours.divisions.iter().all(|d| d.own.is_none()));
+    let theirs = View::build(engine.world(), &state, ids[1]);
+    let raided = |d: &DivisionView| d.own.as_ref().map(|own| own.raided);
+    let raided: Vec<_> = theirs.divisions.iter().map(raided).collect();
+    assert_eq!(raided, [Some(true), Some(true)]);
+    assert!(theirs.sends.is_empty() && theirs.faction.sunk.is_empty());
+}
+
 /// 지키던 쪽이 물러나고 공격하던 둘이 남은 틱에도, 그 둘에게 교전 중인 칸으로 보인다.
 #[test]
 fn a_province_taken_with_another_enemy_inside_is_in_battle() {
