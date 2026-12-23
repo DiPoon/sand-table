@@ -629,6 +629,72 @@ describe("Session with the staff", () => {
     expect(results).toEqual([{ clientSeq: seq, status: CommandStatus.REJECTED, reason: RejectReason.CORPS_FULL }]);
   });
 
+  describe("what the server refuses late", () => {
+    const { REJECTED, ACCEPTED } = CommandStatus;
+    // Every command that goes by the numbers of the line.
+    const ofStaff = [
+      march(1).cmd,
+      { case: "haltDivision", value: { divisionId: 1 } },
+      { case: "send", value: { path: [0, 1], amount: 1n } },
+      { case: "cancelSends", value: { sendIds: [1] } },
+      { case: "build", value: { facility: Facility.FACTORY, provinces: [3], level: 1, byList: {} } },
+      { case: "buildRail", value: { route: [3, 4], level: 1, byList: {} } },
+      { case: "raise", value: { province: 0, count: 1 } },
+      { case: "demolish", value: { facility: Facility.HUB, provinces: [5], level: 0 } },
+      { case: "pauseWorks", value: { workIds: [1], paused: true } },
+      { case: "cancelWorks", value: { workIds: [2] } },
+    ].map((cmd) => ({ cmd: cmd as ReturnType<typeof march>["cmd"] }));
+    const welcome = (ws: FakeSocket, status: object, matchKey: string) => {
+      ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status, matchKey } } });
+      ws.deliver({ msg: { case: "snapshot", value: { tick: 1n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
+      while (staff.waits) staff.answer({ plan: {} });
+    };
+    const again = () => {
+      vi.advanceTimersByTime(3000);
+      const ws = FakeSocket.all.at(-1)!;
+      ws.open();
+      welcome(ws, RUNNING, "m1");
+      return ws;
+    };
+    // What happens between the commands and their results, and the connection that brings those.
+    const moments: [string, (ws: FakeSocket) => FakeSocket | void][] = [
+      ["in the same match", () => {}],
+      ["in a match that ended", (ws) => ws.deliver({ msg: { case: "matchStatus", value: { phase: MatchPhase.ENDED } } })],
+      ["in the lobby of the next match", (ws) => welcome(ws, { phase: MatchPhase.LOBBY }, "m2")],
+      ["in the next match once it runs", (ws) => welcome(ws, RUNNING, "m2")],
+      ["after joining again", (ws) => { ws.drop(); return again(); }],
+      ["after the staff started over", (ws) => { delta(ws, 7n); staff.answer({ error: "boom" }); return again(); }],
+    ];
+    it.each(moments)("tells only of what the player ordered, once each: %s", (_, meanwhile) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let ws = connect();
+      enter(ws, RUNNING);
+      delta(ws, 6n);
+      staff.answer({ plan: {}, commands: ofStaff });
+      const quiet = sent(ws).map((c) => c.clientSeq);
+      expect(quiet).toHaveLength(ofStaff.length);
+      // The first was taken, and is refused in its tick.
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq: quiet[0], status: ACCEPTED, applyTick: 7n } } });
+      const own = [
+        session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } }),
+        session.order({ case: "dissolveCorps", value: { armyId: 1 } }),
+        session.command({ case: "build", value: { facility: Facility.FACTORY, provinces: [0], level: 1 } } as Parameters<Session["command"]>[0]),
+        session.command({ case: "surrender", value: {} } as Parameters<Session["command"]>[0]),
+      ];
+      staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] });
+      staff.answer({ refusal: 0, plan: {}, commands: [dissolve(1)] });
+      expect(sent(ws).slice(quiet.length).map((c) => c.clientSeq).sort()).toEqual([...own].sort());
+      results.length = 0;
+      ws = meanwhile(ws) ?? ws;
+      warned.mockClear();
+      for (const clientSeq of [...quiet, ...own]) {
+        ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: REJECTED, reason: RejectReason.STALE } } });
+      }
+      expect(results.map((r) => r.clientSeq)).toEqual(own);
+    });
+  });
+
   it("has the server keep the plans before the marches go, but after a change of corps", () => {
     const ws = connect();
     enter(ws, RUNNING);
@@ -914,15 +980,16 @@ describe("Session with the staff", () => {
     result(b, CommandStatus.REJECTED, RejectReason.UNKNOWN_PROVINCE);
     expect(results).toEqual([]);
     expect(warn.mock.calls).toEqual([["an order of the staff was refused: marchDivision, UNKNOWN_PROVINCE"]]);
-    // Once the tick has passed, the numbers are nobody's: a late word on them is told.
+    // Once the tick has passed, the line has forgotten the number, and a word on it goes nowhere. It is still not the player's.
     delta(ws, 7n);
     staff.answer({ plan: {}, commands: [march(3)] });
     const [c] = sent(ws).map((x) => x.clientSeq).slice(2);
     result(c, CommandStatus.ACCEPTED);
     delta(ws, 8n);
     staff.answer({ plan: {} });
-    result(c, CommandStatus.REJECTED, RejectReason.MATCH_OVER);
-    expect(results).toEqual([{ clientSeq: c, status: CommandStatus.REJECTED, reason: RejectReason.MATCH_OVER }]);
+    result(c, CommandStatus.REJECTED, RejectReason.UNKNOWN_PROVINCE);
+    expect(results).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("does not send a change of corps the staff gave while the connection went, and tells of it", () => {

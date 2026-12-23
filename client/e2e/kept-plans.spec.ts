@@ -31,6 +31,7 @@ const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
 /** The tick of the match, asked of the server itself. */
 const serverTick = async (port: number) => ((await (await fetch(`http://127.0.0.1:${port}/api/match?id=default`)).json()) as { tick: number }).tick;
 const toast = (page: Page, text: string) => page.locator(".toast", { hasText: text });
+const STALE = "명령 거부: 그사이 판이나 군단이 바뀌어 적용하지 않았습니다";
 const UNDONE = "마지막에 정한 것이 서버에 닿지 않아 되돌아갔습니다";
 
 /** Gives the staff orders, and waits for its answer to all of them. */
@@ -210,7 +211,20 @@ test("an order to the last match does nothing in the next one, however late it c
     await expect(guest.locator(".lobby")).toBeHidden();
     const corps = await guest.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
     const { key } = await guest.evaluate(() => ({ key: window.sandtable.store.matchKey }));
+    // Every refusal that is shown, also those gone again by the time they are counted.
+    await guest.evaluate(() => {
+      const told: string[] = ((window as unknown as { told: string[] }).told = []);
+      new MutationObserver((changes) => {
+        for (const node of changes.flatMap((c) => [...c.addedNodes])) {
+          const text = node instanceof HTMLElement && node.classList.contains("toast") ? node.textContent ?? "" : "";
+          if (text.startsWith("명령 거부")) told.push(text);
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    });
     relay.delayUp(8000);
+    // Fast enough for the staff to give orders of its own meanwhile.
+    await host.locator(".speed", { hasText: "5" }).click();
+    await guest.waitForFunction((t) => window.sandtable.store.tick > t, (await tick(guest)) + 60);
     await guest.locator(`.army-cards .army[data-army="${corps[0]}"]`).click();
     await guest.locator(".corps-tools .dissolve").click();
     await guest.locator("dialog.confirm").getByRole("button", { name: "군단 해체" }).click();
@@ -219,9 +233,10 @@ test("an order to the last match does nothing in the next one, however late it c
     await host.locator(".result .primary").click();
     await begin(host);
     await guest.waitForFunction((was) => window.sandtable.store.matchKey !== was && window.sandtable.store.tick > 0, key);
-    await expect(toast(guest, "그사이 판이나 군단이 바뀌어 적용하지 않았습니다")).toBeVisible({ timeout: 20_000 });
-    const at = await tick(guest);
-    await guest.waitForFunction((t) => window.sandtable.store.tick >= t, at + 3);
+    await expect(toast(guest, STALE).first()).toBeVisible({ timeout: 20_000 });
+    // What the staff gave for the last match comes late as well. Until the last of it is here:
+    await guest.waitForTimeout(8000);
+    expect(await guest.evaluate(() => (window as unknown as { told: string[] }).told), "one for the click, none for the staff").toEqual([STALE]);
     expect(await guest.evaluate(() => window.sandtable.store.corps().map((a) => a.id))).toEqual(corps);
   } finally {
     await host.context().close();

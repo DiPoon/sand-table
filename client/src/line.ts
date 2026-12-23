@@ -689,8 +689,9 @@ export class Line implements LinePort {
       const stage = r.status === CommandStatus.ACCEPTED ? CancelStage.ACCEPTED : CancelStage.REFUSED;
       this.inform({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage, applyTick: r.applyTick }) });
     }
+    if (r.clientSeq <= LINE_SEQ) return this.show(bytes, at); // the player's own
     const asked = this.quiet.get(r.clientSeq);
-    if (!asked) return this.show(bytes, at);
+    if (!asked) return; // given in the last match, and this one opened before it got to the server
     if (r.status === CommandStatus.ACCEPTED) {
       asked.applied = Number(r.applyTick);
       return;
