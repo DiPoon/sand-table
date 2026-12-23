@@ -1457,10 +1457,12 @@ export class Game {
     const name = (p: number) => provinceName(this.store, p);
     // Off the ship at a shore of another they need what it takes to attack, and at sea it does not come back.
     const hostile = lands >= 0 && this.store.provinces[lands]?.controller !== this.store.factionId;
-    if (hostile && this.store.isSpent(d)) return { text: S.tooSpent(name(lands)), invalid: true, crossing: { from, path, boards, lands } };
+    const spent = hostile ? ids.filter((id) => this.store.isSpent(this.store.division(id)!)).length : 0;
+    if (spent && spent === ids.length) return { text: S.tooSpent(name(lands)), invalid: true, crossing: { from, path, boards, lands } };
     const landed = lands < 0 ? ticks : st.ticks(d.type, from, path.slice(0, path.indexOf(lands) + 1));
     const rest = lands >= 0 && lands !== dest ? S.onwards(name(dest), ticks) : "";
-    const stay = this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : ` · ${S.shipsStayBehind}`;
+    const unfit = spent ? S.someSpent(spent) : "";
+    const stay = unfit + (this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : ` · ${S.shipsStayBehind}`);
     const text = fleet ? S.sailingPreview(name(dest), ticks) : boards >= 0 && lands >= 0 ? S.crossingPreview(name(boards), name(lands), landed) + rest + stay
       : boards >= 0 ? S.boardingPreview(name(boards), ticks)
       : lands >= 0 ? S.landingPreview(name(lands), landed) + rest + stay : null;

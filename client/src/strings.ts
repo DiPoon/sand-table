@@ -241,7 +241,7 @@ export const S = {
   seaNews: {
     sunk: (amount: string, at: string) => `바다에서 잃은 보급 ${amount} · ${at} · 내 군함이 함께 있으면 맞지 않습니다`,
     sunkUnseen: (amount: string, port: string) => `바다에서 잃은 보급 ${amount} · ${port} 항구로 가던 길의 보이지 않는 바다 · 군함을 그 길에 세우면 보이고, 함께 있으면 맞지 않습니다`,
-    shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 그 바다에 내 군함을 함께 세우거나 적 군함을 몰아내면 하루 안에 다시 보냅니다`,
+    shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 그 바닷길에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다. 길에 보이지 않는 바다가 있으면 하루 넘게 걸립니다`,
     struck: (who: string, at: string) => `${who}이(가) ${at}에서 적 군함에 맞고 있습니다`,
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
     unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
@@ -295,6 +295,7 @@ export const S = {
   crossingPreview: (from: string, to: string, ticks: number) => `${from}에서 배를 타고 ${to}에 내림 · ${span(ticks)}`,
   /** Where it goes on to once it is off the ship. */
   onwards: (to: string, ticks: number) => ` · ${to}까지 ${span(ticks)}`,
+  someSpent: (n: number) => ` · 조직력이 모자란 사단 ${n}개는 내리지 못함`,
   tooSpent: (name: string) => `조직력이 모자라 ${name}에 내리지 못함 · 내 해안에서 쉬어야 함`,
   boardingPreview: (from: string, ticks: number) => `${from}에서 배를 타고 바다로 · ${span(ticks)}`,
   landingPreview: (to: string, ticks: number) => `${to}에 내림 · ${span(ticks)}`,
@@ -389,7 +390,7 @@ export const S = {
     [Lack.FIGHTING]: "교전 중이라 들어오지 못함 · 이 칸에 쌓인 것만 씀",
     [Lack.COMING]: "보급이 오는 중",
     [Lack.WAITING]: "차례를 기다림 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르는 중",
-    [Lack.RAIDED]: "바닷길 막힘 · 적 군함이 지나는 보급을 가라앉힘 · 그 바다에 내 군함을 함께 세우거나 적을 몰아내면 하루 안에 다시 옴",
+    [Lack.RAIDED]: "바닷길 막힘 · 적 군함이 지나는 보급을 가라앉힘 · 그 바닷길에 내 군함을 세우거나 적을 몰아내면 다시 옴 · 길에 보이지 않는 바다가 있으면 하루 넘게 걸림",
   } satisfies Record<Lack, string>,
   /** Of a warship: it takes from the port it lies off. */
   lackPort: (port: string) => `${port} 항구에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,

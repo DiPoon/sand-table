@@ -926,11 +926,20 @@ export class Store {
     return this.losses.reduce((n, { bound }) => n + (bound.get(port) ?? 0), 0);
   }
 
-  /** All that was lost at sea in the last tick, and where most of it: in a sea that is seen, or else before the port it was meant for. */
-  lostNow(): { amount: number; province: number; seen: boolean } {
-    const { sunk, bound } = this.losses.at(-1) ?? { sunk: new Map(), bound: new Map() };
-    const most = [...(sunk.size ? sunk : bound)].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
-    return { amount: [...bound.values()].reduce((n, x) => n + x, 0), province: most?.[0] ?? -1, seen: sunk.size > 0 };
+  /**
+   * What was lost at sea in the last tick: in the seas that are seen, and in the others. Each with where most of it
+   * was: the sea, or out of sight the port it was meant for.
+   */
+  lostNow(): { amount: number; province: number; seen: boolean }[] {
+    const { sunk, bound } = this.losses.at(-1) ?? { sunk: new Map<number, number>(), bound: new Map<number, number>() };
+    const sum = (m: Map<number, number>) => [...m.values()].reduce((n, x) => n + x, 0);
+    const most = (m: Map<number, number>) => [...m].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0]?.[0] ?? -1;
+    const seen = sum(sunk);
+    const unseen = sum(bound) - seen;
+    return [
+      ...(seen > 0 ? [{ amount: seen, province: most(sunk), seen: true }] : []),
+      ...(unseen > 0 ? [{ amount: unseen, province: most(bound), seen: false }] : []),
+    ];
   }
 
   private emit(c: Change) {

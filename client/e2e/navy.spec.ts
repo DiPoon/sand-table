@@ -136,11 +136,14 @@ test("warships and landings", async ({ page }) => {
       const { works, static: st } = window.sandtable.store;
       return works.filter((w) => w.kind === kind && st!.unitTypes[w.unitType].naval).map((w) => [w.province, w.army]);
     }, WorkKind.RAISE)).toEqual([[place.london, 0]]);
+    await shot(page, "port");
     // The list that raises on its own offers divisions only.
-    const offered = await page.locator(".works select option").allTextContents();
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    await expect(page.locator('.claim[data-line="raise"] select').first()).toBeAttached();
+    const offered = await page.locator('.claim[data-line="raise"] select').first().locator("option").allTextContents();
     expect(offered.filter((o) => o.includes("보병"))).not.toEqual([]);
     expect(offered.filter((o) => o.includes("군함"))).toEqual([]);
-    await shot(page, "port");
+    await page.locator('.mapmodes button[data-mode="political"]').click();
     // What was sunk stands at the port it was bound for and in the sea where it was.
     const lose = (port: number, sea: number) => page.evaluate(([port, sea]) => {
       const g = window.sandtable;

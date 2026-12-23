@@ -136,11 +136,11 @@ export class Roster {
     return this.listed.has(id);
   }
 
-  /** A press on a row that moves on becomes a drag of the selected divisions, or of that one if it is not among them. */
   private units(ids: readonly number[]): Division[] {
     return ids.flatMap((id) => this.store?.division(id) ?? []);
   }
 
+  /** A press on a row that moves on becomes a drag of the selected divisions, or of that one if it is not among them. */
   private down(e: PointerEvent) {
     this.dragged = false;
     const id = this.idAt(e);

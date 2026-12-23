@@ -199,7 +199,7 @@ describe("supplies sunk at sea", () => {
     next(lose(4));
     next(lose(2));
     expect([store.lostAt(3), store.lostAt(2), store.lostTo(5), store.lostTo(6)]).toEqual([6, 0, 6, 0]);
-    expect(store.lostNow()).toEqual({ amount: 2, province: 3, seen: true });
+    expect(store.lostNow()).toEqual([{ amount: 2, province: 3, seen: true }]);
     for (let i = 0; i < 23; i++) next(lose(0));
     expect([store.lostAt(3), store.lostTo(5)]).toEqual([2, 2]);
     next(lose(0));
@@ -216,7 +216,10 @@ describe("supplies sunk at sea", () => {
   it("out of sight lead to the port they were bound for", () => {
     start([]);
     next(lose(4, false));
-    expect(store.lostNow()).toEqual({ amount: 4, province: 5, seen: false });
+    expect(store.lostNow()).toEqual([{ amount: 4, province: 5, seen: false }]);
+    // Some in sight and some not: each is told for itself.
+    next({ ...lose(6), faction: create(FactionViewSchema, { sunk: [{ province: 3, amount: 2000n }] }) });
+    expect(store.lostNow()).toEqual([{ amount: 2, province: 3, seen: true }, { amount: 4, province: 5, seen: false }]);
   });
 });
 
@@ -257,6 +260,9 @@ describe("news of the sea", () => {
     expect(shut(1, 0)).toEqual([{ kind: "shut", province: 0 }]);
     for (let i = 0; i < 26; i++) expect(shut()).toEqual([]);
     expect(shut(1)).toEqual([{ kind: "shut", province: 1 }]);
+    // Joining again shows a port that was cut off before: no news.
+    watch.reset();
+    expect([shut(1), shut(1)]).toEqual([[], []]);
     expect(seaNotices([{ kind: "shut", province: 1 }], (p) => `P${p}`, String)[0]).toMatchObject({ text: S.seaNews.shut("P1"), province: 1 });
   });
 
