@@ -13,7 +13,7 @@ use crate::{LOG_FILE, SNAPSHOT_DIR};
 
 /// `record`가 `previous` 뒤에 올 수 있는지 본다. 틱은 줄어들지 않고, 한 틱의 `COMMANDS`는
 /// 많아야 하나이며 그 틱을 돌리기 전에 쓰므로 그 틱의 `HASH`보다 앞선다.
-fn check_order(previous: &Record, record: &Record) -> Result<(), PersistError> {
+pub(crate) fn check_order(previous: &Record, record: &Record) -> Result<(), PersistError> {
     let goes_back = record.tick() < previous.tick();
     let second_commands =
         matches!(record, Record::Commands { .. }) && record.tick() == previous.tick();
@@ -29,7 +29,7 @@ fn check_order(previous: &Record, record: &Record) -> Result<(), PersistError> {
 }
 
 /// `tick`으로 가는 길의 한 틱. 이미 끝난 판이면 더 갈 수 없다.
-fn advance(
+pub(crate) fn advance(
     engine: &mut Engine,
     state: &mut State,
     commands: &[Command],

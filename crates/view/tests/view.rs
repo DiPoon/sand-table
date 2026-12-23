@@ -686,3 +686,45 @@ fn only_the_total_output_of_the_others_is_public() {
         assert!(before.scores[1] > after.scores[1] && before.scores[0] == after.scores[0]);
     }
 }
+
+/// 전체의 뷰에는 모든 나라의 사단과 모든 전투가 있고, 어느 나라의 것이든 속사정은 없다.
+#[test]
+fn the_whole_view_shows_every_division_and_nobodys_own() {
+    let world = sample();
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(42);
+    let (mut battles, mut hidden) = (0, false);
+    for _ in 0..300 {
+        let mut commands = script.commands(engine.world(), &state, 30);
+        commands.extend(script.sends(engine.world(), &state, 2));
+        engine.step(&mut state, &commands);
+        let whole = View::whole(&state);
+        assert_eq!(whole.tick, state.tick);
+        let seen: Vec<_> = whole
+            .divisions
+            .iter()
+            .map(|d| (d.id, d.faction, d.province, d.strength, d.org))
+            .collect();
+        let there: Vec<_> = state
+            .divisions
+            .iter()
+            .map(|d| (d.id, d.faction, d.location, d.strength, d.org))
+            .collect();
+        assert_eq!(seen, there);
+        assert!(whole.divisions.iter().all(|d| d.own.is_none()));
+        assert!(whole.provinces.iter().all(|p| p.visible && p.own.is_none()));
+        let fights: Vec<bool> = whole.provinces.iter().map(|p| p.in_battle).collect();
+        assert_eq!(fights, state.embattled());
+        battles += fights.iter().filter(|&&f| f).count();
+        assert!(whole.rails.iter().all(|r| r.work.is_none() && r.level > 0));
+        assert!(whole.armies.is_empty() && whole.sends.is_empty() && whole.scores.is_empty());
+        assert!(whole.faction.works.is_empty() && whole.faction.made == 0);
+        // 한 나라의 눈으로는 다 보이지 않는 판에서 견줬다.
+        for faction in factions(engine.world()) {
+            let view = View::build(engine.world(), &state, faction);
+            hidden |= view.divisions.len() < whole.divisions.len();
+        }
+    }
+    assert!(battles > 0 && hidden);
+}

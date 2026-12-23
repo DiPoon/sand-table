@@ -20,9 +20,10 @@
 //! 2. [`log`]: 명령 로그. 헤더, 레코드, 쓰기, 읽기, 끝이 잘린 로그를 알아보는 법.
 //! 3. [`snapshot`]: 스냅샷 파일. 쓰기(임시 파일 → 이름 바꾸기), 읽기, 고르기.
 //! 4. [`mod@replay`]: 로그를 다시 돌려 해시를 대조한다. 복구와 `sandtable-replay`가 쓴다.
-//! 5. `dir`: 새로 만든 파일과 바꾼 이름이 디스크에 남게 디렉토리를 내린다.
-//! 6. `limit`: 판의 제한 시간. 로그의 것과, 대기실에서 고른 것을 적어 두는 파일.
-//! 7. [`PersistError`]: 실패의 종류.
+//! 5. [`tape`]: 메모리에 둔 기록. 끝난 판의 다시 보기가 쓴다.
+//! 6. `dir`: 새로 만든 파일과 바꾼 이름이 디스크에 남게 디렉토리를 내린다.
+//! 7. `limit`: 판의 제한 시간. 로그의 것과, 대기실에서 고른 것을 적어 두는 파일.
+//! 8. [`PersistError`]: 실패의 종류.
 
 mod dir;
 mod error;
@@ -31,6 +32,7 @@ mod limit;
 pub mod log;
 pub mod replay;
 pub mod snapshot;
+pub mod tape;
 
 pub use dir::{create_dir, sync_dir, sync_parent};
 pub use error::PersistError;
@@ -44,6 +46,7 @@ pub use snapshot::{
     Snapshot, load_latest_snapshot, read_snapshot, set_aside_snapshots_after, snapshot_files,
     write_snapshot,
 };
+pub use tape::Tape;
 
 /// 명령 로그의 파일 이름.
 pub const LOG_FILE: &str = "commands.log";

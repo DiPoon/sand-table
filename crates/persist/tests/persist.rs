@@ -12,7 +12,7 @@ use std::path::Path;
 use common::{HASH_EVERY, header, record, world};
 use persist::{
     CommandLog, Header, LOG_FILE, MAX_HEADER_LEN, NewLog, PersistError, Record, SNAPSHOT_DIR,
-    Snapshot, load_latest_snapshot, new_log, read_header, read_log, read_snapshot, replay,
+    Snapshot, Tape, load_latest_snapshot, new_log, read_header, read_log, read_snapshot, replay,
     set_aside_snapshots_after, snapshot_files, verify_dir, write_snapshot,
 };
 use sim::{ByList, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
@@ -700,4 +700,62 @@ fn records_after_the_end_are_refused() {
             );
         }
     }
+}
+
+/// 메모리의 기록은 파일에서 읽었든 한 틱씩 모았든 같은 판이고, 도중의 상태에서 이어도 같다.
+#[test]
+fn a_tape_plays_the_same_match_from_the_log_and_from_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let hashes = record(dir.path(), 200, &[]);
+    let path = dir.path().join(LOG_FILE);
+    let before = std::fs::read(&path).unwrap();
+    let from_file = Tape::read(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let mut gathered = Tape::default();
+    for record in read_log(&path).unwrap().records {
+        if let Record::Commands { tick, commands } = record {
+            gathered.push_commands(tick, &commands);
+        }
+    }
+    gathered.push_commands(201, &[]);
+    assert!(gathered.len() < from_file.len()); // 해시가 없다
+
+    let mut commands_only = Tape::read(&path).unwrap();
+    commands_only.keep_commands();
+    assert_eq!(commands_only.len(), gathered.len());
+
+    for tape in [&from_file, &gathered, &commands_only] {
+        let mut engine = Engine::new(world());
+        let mut state = engine.initial_state(42);
+        let mut next = 0;
+        let mut halfway = None;
+        for to in [1, 2, 50, 51, 120, 200] {
+            tape.play(&mut next, &mut engine, &mut state, to).unwrap();
+            assert_eq!((state.tick, state.hash()), (to, hash_at(&hashes, to)));
+            if to == 51 {
+                halfway = Some(state.clone());
+            }
+        }
+        assert_eq!(next, tape.len());
+        let mut state = halfway.unwrap();
+        let mut next = tape.after(&state);
+        tape.play(&mut next, &mut engine, &mut state, 177).unwrap();
+        assert_eq!(state.hash(), hash_at(&hashes, 177));
+    }
+}
+
+/// 해시가 맞지 않는 기록은 그 틱에서 멈춘다.
+#[test]
+fn a_tape_notices_a_divergence() {
+    let dir = tempfile::tempdir().unwrap();
+    record(dir.path(), 100, &[]);
+    let tape = Tape::read(&dir.path().join(LOG_FILE)).unwrap();
+    let mut engine = Engine::new(world());
+    let mut state = engine.initial_state(43); // 다른 시드
+    let played = tape.play(&mut 0, &mut engine, &mut state, 100);
+    assert!(matches!(
+        played,
+        Err(PersistError::Mismatch { tick: 24, .. })
+    ));
 }

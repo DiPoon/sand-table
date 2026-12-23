@@ -273,6 +273,77 @@ impl View {
         }
     }
 
+    /// 안개 없는 전체 지도: 모든 나라의 사단과 모든 칸의 전투. **끝난 판의 다시 보기에만 쓴다.** 흐르는 판에서 누구에게든
+    /// 보내면 시야가 뜻을 잃는다(state.md §6).
+    ///
+    /// 어느 나라의 뷰도 아니므로 자기 것에만 실리는 재고, 짓는 일, 길, 군단, 보내기, 장부는 모두 비어 있다.
+    pub fn whole(state: &State) -> View {
+        let provinces = state
+            .provinces
+            .iter()
+            .zip(state.embattled())
+            .map(|(province, embattled)| {
+                let sim::ProvinceState {
+                    controller,
+                    in_battle: _,
+                    factory,
+                    hub,
+                    factory_work: _, // 짓는 일과 재고는 다시 보기에서도 싣지 않는다
+                    hub_work: _,
+                    stock: _,
+                } = *province;
+                ProvinceView {
+                    controller,
+                    visible: true,
+                    in_battle: embattled,
+                    factory,
+                    hub,
+                    own: None,
+                }
+            })
+            .collect();
+        let rails = state
+            .rails
+            .iter()
+            .map(|rail| {
+                let &Rail {
+                    a,
+                    b,
+                    level,
+                    work: _,
+                } = rail;
+                RailView {
+                    a,
+                    b,
+                    level,
+                    work: None,
+                }
+            })
+            .filter(|rail| !rail.is_gone())
+            .collect();
+        let divisions = state.divisions.iter();
+        View {
+            tick: state.tick,
+            provinces,
+            rails,
+            divisions: divisions
+                .map(|d| DivisionView::of(d, None, false))
+                .collect(),
+            armies: Vec::new(),
+            faction: FactionView {
+                potential: 0,
+                made: 0,
+                repaired: 0,
+                built: 0,
+                mustered: 0,
+                wasted: 0,
+                works: Vec::new(),
+            },
+            sends: Vec::new(),
+            scores: Vec::new(),
+        }
+    }
+
     /// 번호로 사단을 찾는다. 없으면 `None`이다.
     pub fn division(&self, id: DivisionId) -> Option<&DivisionView> {
         let index = self.divisions.binary_search_by_key(&id, |d| d.id).ok()?;
