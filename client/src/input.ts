@@ -98,6 +98,9 @@ interface Press {
 
 const adds = (e: MouseEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
 
+/** The focus came by the Tab key, not by the mouse, and what has it is worked by the keyboard: whichever map has the input. */
+let tabbed = false;
+
 export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHandlers): () => void {
   let press: Press | null = null;
   /** Where the pointer was last seen over the map, or in a drag that began there. */
@@ -251,8 +254,6 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (!e.relatedTarget) glide.unpoint();
   };
 
-  /** The focus came by the Tab key, not by the mouse, and what has it is worked by the keyboard. */
-  let tabbed = false;
   const tab = (e: KeyboardEvent) => {
     if (e.key === "Tab") tabbed = true;
   };

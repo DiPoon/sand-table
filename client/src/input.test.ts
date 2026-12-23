@@ -148,7 +148,7 @@ describe("modifier keys on the map", () => {
   });
 
   it("takes its keys back from what the mouse was last used on, and leaves Space to who came by Tab", () => {
-    const { handlers } = drawing();
+    const { handlers, detach } = drawing();
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 0)); // no frame comes, so that each key moves the map by itself
     const glide = vi.fn();
     Object.assign(handlers, { glide });
@@ -204,6 +204,10 @@ describe("modifier keys on the map", () => {
     expect(press("SELECT", "ArrowDown", arrow), "it can still be unfolded from here").toBe("kept glides");
     for (const kind of ["SELECT", "BUTTON", "SUMMARY"]) expect(press(kind, " "), kind).toBe("");
     expect(press("INPUT", " ", { type: "checkbox" })).toBe("");
+    // The input goes to another map and back when a match is watched again: whoever came by Tab still did.
+    detach();
+    attachInput(new EventTarget() as unknown as HTMLCanvasElement, new Camera(), handlers);
+    expect(press("BUTTON", " ")).toBe("");
   });
 
   it("stops the map when a menu of the browser or a list may take what goes up, and not for an order", () => {

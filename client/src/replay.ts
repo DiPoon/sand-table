@@ -131,9 +131,7 @@ export class Replay {
         this.events.changed();
         await sleep(frame === null ? EVERY_MS : RETRY_MS);
       } else if (frame.view) {
-        if (this.state !== "ready") {
-          this.state = "ready";
-        }
+        this.state = "ready";
         if (!this.opened) {
           this.opened = true;
           const paced = PACES.findIndex((pace) => this.end / pace <= LENGTH_S);
