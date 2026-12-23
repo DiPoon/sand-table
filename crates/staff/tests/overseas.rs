@@ -332,6 +332,8 @@ fn a_lane_that_loses_too_much_rests_for_a_day() {
     }
     game.state.divisions.truncate(1);
     game.until("it flows again", 24, |g| !g.voyages().is_empty());
+    // 시험 삼아 보낸 것이 닿기까지는 아직 막힌 것으로 안다.
+    game.until("the trial arrives", 20, |g| g.lack(1) != Some(Lack::Raided));
     let before = game.strength(1);
     for _ in 0..30 {
         game.step();
@@ -342,6 +344,180 @@ fn a_lane_that_loses_too_much_rests_for_a_day() {
         );
     }
     assert!(game.strength(1) > before + 500);
+}
+
+/// 본토의 두 항구(0, 1)에서 섬의 하나뿐인 항구(5)로 보낼 수 있고, 섬에서 사단을 여럿 만든다. 칸 `at`에 적 군함 다섯이 선다.
+/// 섬에서 보이는 바다는 `vision`칸까지다.
+fn blockaded_island(at: usize, vision: i32) -> Match {
+    let mut world = island();
+    world.rules.vision_range = vision;
+    flood(&mut world, 2, &[0]);
+    world.provinces[0].hub = 2;
+    world.unit_types[0].raise_cost = 2000 * PRODUCT;
+    for _ in 0..5 {
+        add_division(&mut world, 1, at, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    }
+    add_division(&mut world, 0, 2, None); // 7번은 우리 군함
+    world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = 5000 * PRODUCT;
+    game.hurt(1, 1000);
+    let raise = Basic::Raise {
+        at: p(PORT),
+        unit_type: UnitTypeId(0),
+        army: None,
+        count: 3,
+        by: None,
+    };
+    let command = Command {
+        faction: side(0),
+        order: raise,
+    };
+    let result = game.engine.step(&mut game.state, &[command]);
+    assert_eq!(result.rejections, []);
+    game.look();
+    game
+}
+
+/// 막힌 항구로는 떠나는 항구를 바꿔 가며 다시 보내지 않는다. 막은 군함이 보이면 처음부터 보내지 않고, 보이지 않으면 하루에 조금만
+/// 보내 본다. 군함이 없어지거나 내 군함이 함께 서면 하루 안에 다시 흐른다.
+#[test]
+fn nothing_more_is_thrown_into_a_blockade() {
+    // 4는 섬의 앞바다라 한 칸만 봐도 보인다. 3은 제 칸만 보면 우리 군함이 가기 전에는 보이지 않는다.
+    for (at, vision, seen) in [(4, 1, true), (3, 0, false)] {
+        for escorted in [false, true] {
+            let mut game = blockaded_island(at, vision);
+            let view = View::build(game.engine.world(), &game.state, side(0));
+            assert_eq!(view.provinces[at].visible, seen);
+            let mut days = Vec::new();
+            for _ in 0..5 {
+                game.hurt(1, 1000);
+                let mut lost = 0;
+                for _ in 0..24 {
+                    game.step();
+                    let sunk = &game.state.factions[0].sunk;
+                    lost += sunk.iter().map(|loss| loss.amount).sum::<i64>();
+                }
+                days.push(lost / PRODUCT);
+            }
+            if seen {
+                assert_eq!(days, [0; 5]);
+            } else {
+                assert!((1..=700).contains(&days[0]), "{days:?}");
+                assert!(days[1..].iter().all(|&day| day <= 100), "{days:?}");
+                assert!(days[1..].iter().sum::<i64>() > 0, "{days:?}");
+            }
+            let raided = |g: &Match| g.lack(1) == Some(Lack::Raided);
+            game.until("it says so", 7, raided);
+            assert_eq!(game.staff.shut_ports(), [p(PORT)]);
+
+            if escorted {
+                let index = game.index(7);
+                game.state.divisions[index].location = p(at);
+            } else {
+                game.state.divisions.retain(|d| d.faction == side(0));
+            }
+            let before = game.state.provinces[PORT].stock + game.state.provinces[FRONT].stock;
+            let there = |g: &Match| g.state.provinces[PORT].stock + g.state.provinces[FRONT].stock;
+            let (mut ticks, mut flowed) = (0, 0);
+            while flowed < 8 {
+                if escorted {
+                    // 다섯을 상대로 버틴다.
+                    let index = game.index(7);
+                    let ship = &mut game.state.divisions[index];
+                    (ship.org, ship.strength) = (600, 4000);
+                }
+                game.step();
+                ticks += 1;
+                flowed += usize::from(there(&game) > before);
+                assert!(ticks <= 38, "{at} {escorted}: it does not flow again");
+            }
+            assert!(!raided(&game) && game.staff.shut_ports().is_empty());
+        }
+    }
+}
+
+/// 다시 접속해도 막힌 바다를 잊지 않는다. 몇 번을 새로고침해도 둘째 날부터는 조금만 잃는다.
+#[test]
+fn coming_back_does_not_forget_a_blockade() {
+    for every in [24, 12, 5] {
+        let mut game = blockaded_island(3, 0);
+        let mut days = [0; 5];
+        for tick in 0..120 {
+            if tick % 24 == 0 {
+                game.hurt(1, 1000);
+            }
+            game.step();
+            let sunk = &game.state.factions[0].sunk;
+            days[tick / 24] += sunk.iter().map(|loss| loss.amount).sum::<i64>() / PRODUCT;
+            if tick >= 24 && tick % every == 0 {
+                let map = Map::of(game.engine.world());
+                let kept = game.staff.plans().write(&map, side(0));
+                let kept = staff::Plans::read(&map, side(0), &kept).unwrap();
+                let view = View::build(game.engine.world(), &game.state, side(0));
+                game.staff = Staff::restart(map, side(0), &view, &[], Some(&kept));
+                assert_eq!(game.staff.shut_ports(), [p(PORT)], "{every} {tick}");
+            }
+        }
+        assert!(days[1..].iter().all(|&day| day <= 200), "{every}: {days:?}");
+        assert!(days[2..].iter().sum::<i64>() > 0, "{every}: {days:?}");
+    }
+}
+
+/// 막힌 항구가 여럿이어도 시험은 나라 전체에서 하나씩이다. 항구가 많다고 그만큼 더 잃지 않는다.
+#[test]
+fn many_blockaded_ports_do_not_multiply_the_losses() {
+    // 섬 여덟이 저마다 제 앞바다를 두고 본토의 앞바다 2에 이어진다. 앞바다마다 적 군함 둘이 서고, 섬에서는 보이지 않는다.
+    let mut world = grid(32, 1, 2, 0);
+    world.unit_types = vec![infantry(), warship()];
+    world.rules.vision_range = 0;
+    world.initial_stock = 0;
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        (province.factory, province.hub) = (0, 0);
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+        world.initial_control[index] = Some(side(usize::from(index == 31)));
+    }
+    let islands = [4, 7, 10, 13, 16, 19, 22, 25];
+    flood(&mut world, 2, &[1]);
+    for island in islands {
+        flood(&mut world, island - 1, &[2, island]);
+        world.provinces[island].hub = 2;
+    }
+    (world.provinces[0].factory, world.provinces[31].factory) = (10, 1);
+    world.provinces[HOME].hub = 2;
+    add_rail(&mut world, 0, HOME, 3);
+    for island in islands {
+        add_division(&mut world, 0, island, None);
+    }
+    for island in islands {
+        for _ in 0..2 {
+            add_division(&mut world, 1, island - 1, None);
+            world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        }
+    }
+    let mut game = Match::new(world);
+    let mut days = [0; 16];
+    for tick in 0..384 {
+        if tick % 24 == 0 {
+            (1..=8).for_each(|id| game.hurt(id, 1000));
+        }
+        if tick == 96 {
+            // 가장 먼 섬의 바다만 열린다.
+            game.state
+                .divisions
+                .retain(|d| d.faction == side(0) || d.location != p(24));
+        }
+        game.step();
+        let sunk = &game.state.factions[0].sunk;
+        days[tick / 24] += sunk.iter().map(|loss| loss.amount).sum::<i64>() / PRODUCT;
+    }
+    assert!(days[1..].iter().all(|&day| day <= 200), "{days:?}");
+    // 열린 곳은 차례가 와서 찾아낸다.
+    assert!(!game.staff.shut_ports().contains(&p(25)), "{days:?}");
+    assert!(game.staff.shut_ports().contains(&p(4)));
 }
 
 /// 조금 잃는 것은 견딘다. 바닷길을 가득 채워 보내면 군함 하나는 그 4분의 1까지만 가라앉힌다.
@@ -414,4 +590,77 @@ fn nothing_is_sent_over_a_closed_bay() {
         }
         assert_eq!(sailed, !closed);
     }
+}
+
+/// 보낼 수 있는 항구가 여럿이면 가까운 데서 보낸다. 번호가 작은 데서가 아니다.
+#[test]
+fn it_sends_from_the_nearest_port() {
+    let mut world = island();
+    flood(&mut world, 2, &[0]);
+    for (at, to) in [(0, 2), (2, 0)] {
+        let lanes = &mut world.provinces[at].lanes;
+        lanes.iter_mut().find(|l| l.to == p(to)).unwrap().distance = 90;
+    }
+    world.provinces[0].hub = 2;
+    let mut game = Match::new(world);
+    game.state.provinces[0].stock = 5000 * PRODUCT;
+    game.hurt(1, 9000);
+    game.look();
+    game.until("a ship leaves", 10, |g| !g.voyages().is_empty());
+    for path in game.voyages() {
+        assert_eq!(path.0, HOME);
+    }
+}
+
+/// 싸우고 있는 항구에서는 군함을 고치지 못한다. 배에 오르는 사단에게는 보내지 않는다. 떠난 항구에 보급이 와도 받지 못한다.
+#[test]
+fn what_cannot_be_reached_is_not_supplied() {
+    let mut world = island();
+    add_division(&mut world, 0, 4, None);
+    world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    add_division(&mut world, 1, 7, None);
+    for fought in [false, true] {
+        let mut game = Match::new(world.clone());
+        game.hurt(2, 1000);
+        if fought {
+            let index = game.index(3);
+            game.state.divisions[index].location = p(PORT);
+        }
+        game.look();
+        assert_eq!(game.lack(2).is_none(), fought, "{:?}", game.lack(2));
+    }
+    for boards in [false, true] {
+        let mut game = Match::new(world.clone());
+        game.hurt(1, 1000);
+        let index = game.index(1);
+        game.state.divisions[index].location = p(PORT);
+        if boards {
+            game.state.divisions[index].path = [p(4)].into();
+        }
+        game.look();
+        assert_eq!(game.lack(1).is_none(), boards, "{:?}", game.lack(1));
+    }
+}
+
+/// 받는 항구에 들어갈 만큼만 보낸다. 더 보내면 항구 앞에서 길을 막고 선다.
+#[test]
+fn no_more_is_sent_than_the_port_can_hold() {
+    let mut world = island();
+    let room = 300 * PRODUCT;
+    world.rules.economy.hub_storage[0] = room;
+    let mut game = Match::new(world);
+    game.hurt(1, 1000);
+    game.look();
+    let mut sailed = false;
+    for tick in 0..100 {
+        game.step();
+        let sends = game.state.sends[0].list.iter();
+        let coming: i64 = sends
+            .filter(|s| s.to() == p(PORT))
+            .map(|s| s.left + s.moved - s.lost)
+            .sum();
+        sailed |= coming > 0;
+        assert!(coming <= room, "tick {tick}: {coming}");
+    }
+    assert!(sailed);
 }

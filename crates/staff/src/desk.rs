@@ -18,7 +18,7 @@ use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::orders::attach;
 use crate::path::Pathfinder;
-use crate::placement::{Deployment, Pairs};
+use crate::placement::{self, Deployment, Pairs};
 use crate::share::{front_cells, held_front, overlaps};
 
 /// 지난 뷰까지에서 아는 판과 계획.
@@ -575,6 +575,7 @@ impl Desk {
                 }
             }
         }
+        let adrift = self.leave_out_adrift(map, &mut members);
         let shared = self.share_fronts(map, &changed, &mut members, (pathfinder, pairs, costs));
         for (index, members) in members.iter_mut().enumerate() {
             let army = &self.armies[index];
@@ -606,6 +607,76 @@ impl Desk {
             army.sectors = sectors;
             army.redeploy = false;
         }
+        self.tell_apart(map, &members, &adrift);
+    }
+
+    /// 바다에 선 사단을 작전의 배치에서 뺀다. 작전은 배를 타지 않으므로 줄 자리가 없다. 조직마다 뺀 사단이 있는가를 돌려준다.
+    fn leave_out_adrift(&self, map: &Map, members: &mut [Vec<usize>]) -> Vec<bool> {
+        let left_out = self.armies.iter().zip(members).map(|(army, members)| {
+            let all = members.len();
+            if army.destination.is_none() {
+                members.retain(|&i| !map.is_sea(self.divisions[i].location));
+            }
+            members.len() < all
+        });
+        left_out.collect()
+    }
+
+    /// 따라가지 못하는 사단이 있는 조직에 그 까닭([`Wait::Apart`])을 적는다. 더 급한 까닭은 그대로 둔다. 데려오거나 잃으면
+    /// 배치를 다시 정하면서 지워진다.
+    ///
+    /// 작전에서는 바다에 선 사단(`adrift`)과, 자리를 받은 사단들과 땅으로 이어지지 않은 곳에 하는 일 없이 있는 사단이다. 누구의
+    /// 땅인지는 보지 않는다: 같은 땅덩이에서 적에게 막힌 것은 싸워서 풀 일이다. 집결에서는 바다에서 조직력을 기다리는
+    /// 사단이다. 거기서는 돌아오지 않는다.
+    fn tell_apart(&mut self, map: &Map, members: &[Vec<usize>], adrift: &[bool]) {
+        for (index, troops) in members.iter().enumerate() {
+            let army = &self.armies[index];
+            if army.dissolved || !army.active() {
+                continue;
+            }
+            let apart = if army.destination.is_some() {
+                troops
+                    .iter()
+                    .any(|&i| self.stuck_at_sea(map, &self.divisions[i]))
+            } else {
+                adrift[index] || self.is_split(map, troops)
+            };
+            let wait = &mut self.armies[index].wait;
+            match (apart, *wait) {
+                (true, None | Some(Wait::Partial | Wait::Recovering)) => *wait = Some(Wait::Apart),
+                (true, Some(Wait::NoDivisions)) if adrift[index] => *wait = Some(Wait::Apart),
+                _ => {}
+            }
+        }
+    }
+
+    /// 바다에서, 돌아오지 않을 조직력을 기다리는가.
+    fn stuck_at_sea(&self, map: &Map, d: &Division) -> bool {
+        map.is_sea(d.location)
+            && (held_back(map, &self.control, self.faction, d)
+                || (d.assignment == Assignment::Recovering && d.post != Some(d.location)))
+    }
+
+    /// 일하는 사단이 하나도 없는 땅덩이에 하는 일 없는 사단이 있는가. 아무도 일하지 않으면 다른 까닭이 있다.
+    fn is_split(&self, map: &Map, troops: &[usize]) -> bool {
+        let idle = |i: usize| self.divisions[i].assignment == Assignment::Idle;
+        if !troops.iter().any(|&i| idle(i)) || troops.iter().all(|&i| idle(i)) {
+            return false;
+        }
+        let land = |p: ProvinceId| map.passable(p);
+        let Some(lands) = placement::lands(map, land, troops, &self.divisions) else {
+            return false;
+        };
+        let at_work: Vec<_> = troops
+            .iter()
+            .zip(&lands)
+            .filter(|(i, _)| !idle(**i))
+            .collect();
+        let deserted = |land: &usize| at_work.iter().all(|(_, busy)| *busy != land);
+        troops
+            .iter()
+            .zip(&lands)
+            .any(|(&i, land)| idle(i) && deserted(land))
     }
 
     /// 통제권·편성·명령이 그대로면 전선과 확보한 지역을 지키던 사단은 계속 그 자리로 간다. 출발 대기
@@ -619,7 +690,9 @@ impl Desk {
             Some(Mission::Front { .. } | Mission::Occupy(_))
         );
         let holding = |&i: &usize| self.divisions[i].assignment == Assignment::Hold;
-        let still = !army.redeploy && army.wait.is_none() && army.destination.is_none();
+        // 따라가지 못하는 사단이 있다는 것은 나머지의 자리와 상관이 없다.
+        let waits = army.wait.is_some_and(|wait| wait != Wait::Apart);
+        let still = !army.redeploy && !waits && army.destination.is_none();
         still && keeps && members.iter().all(holding)
     }
 
@@ -765,6 +838,7 @@ impl Desk {
 
     /// 적 칸에서 스스로 물러나는 사단의 길. 떠나온 칸이 아직 아군 땅이거나 바다면 그리로 가고, 빼앗겼으면
     /// 후퇴와 같은 규칙으로 고른다(rules.md §3). 갈 곳이 없으면 생길 때까지 그 자리에서 싸운다.
+    /// 떠나온 곳이 아닌 바다로는 스스로 나가지 않는다: 항구가 아니면 병력의 절반을 잃는다.
     fn withdraw(&mut self, map: &Map) {
         for i in 0..self.divisions.len() {
             let d = &self.divisions[i];

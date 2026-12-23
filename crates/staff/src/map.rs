@@ -142,6 +142,8 @@ pub struct Rules {
     pub transport_speed: i64,
     /// 바닷길 한 구간이 틱마다 나르는 양.
     pub lane_capacity: i64,
+    /// 온전한 군함 하나가 틱마다 가라앉히는 보급의 양.
+    pub raid: i64,
     /// 성향마다의 출발 문턱. 신중, 균형, 공격적의 순서다.
     pub modes: [ModeThreshold; 3],
 }
@@ -191,6 +193,7 @@ impl Map {
                 vision_range: world.rules.vision_range,
                 transport_speed: world.rules.naval.transport_speed,
                 lane_capacity: world.rules.naval.lane_capacity,
+                raid: world.rules.naval.raid,
                 modes: operations.modes,
             },
             economy: Economy {
@@ -258,13 +261,13 @@ impl Map {
         Some(lane.cost? * unit.speed)
     }
 
-    /// 바다인가.
     /// 허브를 놓으면 항구가 되는 땅인가: 다른 바다로 나갈 수 있는 바다에 닿아 있다([`World::is_harbor`]와 같다).
     pub fn is_harbor(&self, p: ProvinceId) -> bool {
         let leads_out = |sea: ProvinceId| self.lanes(sea).iter().any(|lane| self.is_sea(lane.to));
         !self.is_sea(p) && self.lanes(p).iter().any(|lane| leads_out(lane.to))
     }
 
+    /// 바다인가.
     pub(crate) fn is_sea(&self, p: ProvinceId) -> bool {
         self.provinces[p.index()].sea
     }

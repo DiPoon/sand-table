@@ -389,38 +389,9 @@ impl Deployment<'_> {
         sectors
     }
 
-    /// 떨어진 땅에 나뉘어 선 사단들이면 사단마다 선 땅의 번호. 모두 한 땅에 서 있으면 `None`이다.
-    ///
-    /// 땅은 우리 칸으로만 걸어서 이어진 것이다. 적의 칸에서 싸우는 사단은 선 땅이 없으므로 나뉘었는지를 따질 때 세지
-    /// 않고, 번호는 이웃한 우리 땅의 것을 준다. 그런 땅도 없으면 저 혼자다.
+    /// 우리 칸으로만 이어진 땅으로 가른 [`lands`].
     fn lands(&self, troops: &[usize], divisions: &[Division]) -> Option<Vec<usize>> {
-        let mut land: Vec<Option<usize>> = vec![None; self.control.len()];
-        let standing = troops.iter().map(|&i| divisions[i].location);
-        let mut count = 0;
-        for start in standing.filter(|&p| self.ours(p)) {
-            if land[start.index()].is_some() {
-                continue;
-            }
-            land[start.index()] = Some(count);
-            let mut queue = vec![start];
-            while let Some(here) = queue.pop() {
-                for road in self.map.roads(here) {
-                    let to = road.to;
-                    if road.passable() && self.ours(to) && land[to.index()].is_none() {
-                        land[to.index()] = Some(count);
-                        queue.push(to);
-                    }
-                }
-            }
-            count += 1;
-        }
-        let home = |(slot, &i): (usize, &usize)| {
-            let at = divisions[i].location;
-            let mut beside = self.map.roads(at).iter().filter(|road| road.passable());
-            let beside = || beside.find_map(|road| land[road.to.index()]);
-            land[at.index()].or_else(beside).unwrap_or(count + slot)
-        };
-        (count > 1).then(|| troops.iter().enumerate().map(home).collect())
+        lands(self.map, |p| self.ours(p), troops, divisions)
     }
 
     /// 줄의 칸마다 어느 군단(`groups`의 순번)의 몫인가. 닿는 군단이 같은 칸끼리 모아, 줄의 차례대로 그 군단들의 사단 수에
@@ -729,6 +700,45 @@ impl Deployment<'_> {
         division.post = Some(to);
         division.walk(path);
     }
+}
+
+/// 떨어진 땅에 나뉘어 선 사단들이면 사단마다 선 땅의 번호. 모두 한 땅에 서 있으면 `None`이다.
+///
+/// 땅은 `open`인 칸으로만 걸어서 이어진 것이다. 우리 칸으로 가를 때 적의 칸에서 싸우는 사단은 선 땅이 없으므로 나뉘었는지를 따질 때 세지
+/// 않고, 번호는 이웃한 우리 땅의 것을 준다. 그런 땅도 없으면 저 혼자다.
+pub(crate) fn lands(
+    map: &Map,
+    open: impl Fn(ProvinceId) -> bool,
+    troops: &[usize],
+    divisions: &[Division],
+) -> Option<Vec<usize>> {
+    let mut land: Vec<Option<usize>> = vec![None; map.provinces.len()];
+    let standing = troops.iter().map(|&i| divisions[i].location);
+    let mut count = 0;
+    for start in standing.filter(|&p| open(p)) {
+        if land[start.index()].is_some() {
+            continue;
+        }
+        land[start.index()] = Some(count);
+        let mut queue = vec![start];
+        while let Some(here) = queue.pop() {
+            for road in map.roads(here) {
+                let to = road.to;
+                if road.passable() && open(to) && land[to.index()].is_none() {
+                    land[to.index()] = Some(count);
+                    queue.push(to);
+                }
+            }
+        }
+        count += 1;
+    }
+    let home = |(slot, &i): (usize, &usize)| {
+        let at = divisions[i].location;
+        let mut beside = map.roads(at).iter().filter(|road| road.passable());
+        let beside = || beside.find_map(|road| land[road.to.index()]);
+        land[at.index()].or_else(beside).unwrap_or(count + slot)
+    };
+    (count > 1).then(|| troops.iter().enumerate().map(home).collect())
 }
 
 /// 칸의 집합을 이웃을 따라 줄 세운다([`sim::line_up`]).

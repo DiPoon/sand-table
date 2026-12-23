@@ -32,7 +32,7 @@ mod overseas;
 mod resume;
 mod supply;
 
-pub(crate) use resume::{Cancelled, Wishes};
+pub(crate) use resume::{Cancelled, ShutWater, Wishes};
 pub use supply::Lack;
 pub(crate) use supply::{AskedSend, Supply};
 
@@ -614,7 +614,7 @@ impl Production {
         }
         let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
         self.follow(map, desk.faction, view, elapsed);
-        self.supply.follow(map, view);
+        self.supply.follow(map, desk.faction, view);
         self.seen = Some(view.tick);
         self.weigh(map, segments, desk, view, out);
         self.measure(view);

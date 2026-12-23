@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 use sim::{ArmyId, DivisionId, ProvinceId, UnitTypeId};
 use view::{DivisionView, OwnDetails};
 
+use crate::map::Map;
+
 /// 사단이 지금 하는 일. 전술적 후퇴는 이 값보다 앞선다.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Assignment {
@@ -111,6 +113,15 @@ impl Division {
             self.progress = 0;
         }
         self.path = path;
+    }
+
+    /// 배를 타고 가던 길을 직접 받은 명령처럼 내릴 때까지 간다. 내리면 군단의 배치를 받는다.
+    pub(crate) fn finish_crossing(&mut self, map: &Map) {
+        self.post = None;
+        self.assignment = Assignment::Manual;
+        let landing = self.path.iter().position(|&p| !map.is_sea(p));
+        self.path
+            .truncate(landing.map_or(self.path.len(), |at| at + 1));
     }
 
     /// 조직에서 받은 자리를 지운다. 길은 그대로라 후퇴 중인 사단에도 쓴다.

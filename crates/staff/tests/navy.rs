@@ -8,7 +8,7 @@ mod common;
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, add_division, flood, grid, infantry, warship, without_products};
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, UnitTypeId, World};
-use staff::{Assignment, Order, ProductionList, Refusal, Wait};
+use staff::{Assignment, Order, ProductionList, Refusal, Stance, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
 const SHIP: UnitTypeId = UnitTypeId(1);
@@ -308,7 +308,8 @@ fn a_division_driven_back_to_sea_waits_for_orders() {
             g.set_org(1, 300);
             waits(&mut g);
             assert_eq!(g.d(1).assignment, Assignment::Recovering);
-            assert_eq!(g.state.army(A).unwrap().wait, Some(Wait::Recovering));
+            // 바다에서는 회복하지 못하므로, 화면에는 데려오라고 알린다.
+            assert_eq!(g.state.told(A), Some(Wait::Apart));
             // 껐다 켜도 같다.
             g.state = g.state.reloaded();
             waits(&mut g);
@@ -448,4 +449,250 @@ fn a_lost_shore_ends_the_queue() {
     g.wait(20);
     assert_eq!(g.d(1).location, p(0));
     assert!(g.d(1).waypoints.is_empty());
+}
+
+/// 작전 하나를 걸고 바로 실행한다.
+fn operate(g: &mut Game, army: ArmyId, task: Task) -> Vec<Refusal> {
+    let order_id = g.state.army(army).unwrap().last_order_id + 1;
+    let queue = Order::Queue {
+        army,
+        order_id,
+        task,
+    };
+    g.order(&[queue, Order::Start { army }])
+}
+
+/// 네 사단의 군단이 건너는 중이다. 앞의 둘(1, 2)은 해안 4를 땄고, 뒤의 둘(3, 4)은 바다 위에 있다.
+fn half_ashore() -> Game {
+    let mut world = chart(&["AAA~~BBBB"]);
+    add_army(&mut world, 1, "enemy");
+    add_army(&mut world, 0, "B");
+    for at in [2, 2, 1, 1] {
+        add_division(&mut world, 0, at, Some(A));
+    }
+    add_division(&mut world, 0, 0, Some(ArmyId(3))); // 집에 남은 다른 군단
+    let mut g = Game::of(world);
+    assert_eq!(g.order(&[gather(5)]), []);
+    g.until("the first two are ashore", |g| {
+        g.state.controller(p(5)) == Some(side(0)) && g.d(1).location == p(5)
+    });
+    for id in [3, 4] {
+        assert!([p(3), p(4)].contains(&g.d(id).location), "{id}");
+    }
+    g
+}
+
+/// 군단의 일부가 아직 바다에 있을 때 작전을 걸면, 그 사단은 내릴 때까지 가던 길을 가고 거기서 배치를 받는다.
+#[test]
+fn those_still_at_sea_land_before_they_join_the_operation() {
+    let tasks = [
+        Task::Front(p(5)),
+        Task::Front(p(6)),
+        Task::Occupy(vec![p(5), p(6), p(7)]),
+        Task::Destroy(p(7)),
+    ];
+    for task in tasks {
+        let mut g = half_ashore();
+        assert_eq!(operate(&mut g, A, task.clone()), [], "{task:?}");
+        for id in [3, 4] {
+            assert_eq!(g.path(id).last(), Some(&5), "{task:?}");
+        }
+        // 다시 접속해도 같다.
+        g.state = g.state.reloaded();
+        g.until("all are ashore", |g| {
+            [3, 4].iter().all(|&id| g.d(id).location.index() >= 5)
+        });
+        g.step();
+        for id in [3, 4] {
+            assert_ne!(g.d(id).assignment, Assignment::Manual, "{task:?}");
+        }
+        assert_ne!(g.state.told(A), Some(Wait::Apart), "{task:?}");
+    }
+}
+
+/// 따르던 야전군이 바뀌거나 없어져도 바다 한가운데에 서지 않는다. 플레이어가 명령을 거두면 그 자리에 선다.
+#[test]
+fn a_change_of_the_field_army_does_not_strand_a_crossing() {
+    for cancel in [false, true] {
+        let mut world = chart(&["AA~~BB"]);
+        add_division(&mut world, 0, 1, Some(A));
+        let mut g = Game::of(world);
+        assert_eq!(g.order(&[Order::CreateField { army: A }]), []);
+        let field = g.state.armies.iter().position(|a| a.field && !a.dissolved);
+        let (army, destination) = (ArmyId::from_index(field.unwrap()), p(5));
+        assert_eq!(g.order(&[Order::MoveArmy { army, destination }]), []);
+        g.until("it is at sea", |g| g.d(1).location == p(2));
+        let order = match cancel {
+            true => Order::Cancel { army },
+            false => Order::DisbandField { army },
+        };
+        assert_eq!(g.order(&[order]), []);
+        if cancel {
+            g.wait(60);
+            assert_eq!((g.d(1).location, g.path(1)), (p(2), vec![]));
+        } else {
+            g.until("it lands", |g| g.d(1).location == p(4));
+        }
+    }
+}
+
+/// 갈 길 없이 바다에 선 사단과 바다 건너에 남은 사단은 작전을 따라가지 못한다. 나머지는 하던 일을 하고, 군단이 그 까닭을
+/// 말한다. 데려오면 까닭은 없어진다.
+#[test]
+fn a_corps_tells_of_those_that_cannot_follow() {
+    // 3은 바다 4에 서 있고, 4는 떠나온 땅에 남아 있다.
+    for stray in [3, 4] {
+        let mut g = half_ashore();
+        let index = |g: &Game, id| g.state.division_index(DivisionId(id)).unwrap();
+        for id in [3, 4] {
+            assert_eq!(g.order(&[go(id, if id == stray { 4 } else { 5 })]), []);
+        }
+        g.until("they are there", |g| {
+            [3, 4]
+                .iter()
+                .all(|&id| g.path(id).is_empty() && g.d(id).entry.is_none())
+        });
+        if stray == 4 {
+            let at = index(&g, 4);
+            g.state.divisions[at].location = p(0);
+        }
+        let there = g.d(stray).location;
+        assert_eq!(operate(&mut g, A, Task::Front(p(5))), []);
+        let wait = |g: &Game| g.state.told(A);
+        for _ in 0..40 {
+            g.step();
+            assert_eq!((wait(&g), g.d(stray).location), (Some(Wait::Apart), there));
+            assert_eq!(g.d(1).assignment, Assignment::Hold);
+        }
+        g.state = g.state.reloaded();
+        g.step();
+        assert_eq!(wait(&g), Some(Wait::Apart));
+        assert_eq!(g.order(&[go(stray, 5)]), []);
+        assert_eq!(wait(&g), None, "it is on its way");
+        g.until("it follows", |g| g.d(stray).assignment == Assignment::Hold);
+        assert_eq!(wait(&g), None);
+    }
+}
+
+/// 배를 타고 있는 동안 플레이어가 할 수 있는 다른 것들: 어느 것도 사단을 바다에 세워 두지 않는다.
+#[test]
+fn nothing_the_player_does_meanwhile_strands_a_crossing() {
+    const B: ArmyId = ArmyId(3);
+    let named = |g: &Game, id: ArmyId| g.state.army(id).unwrap().named();
+    let field = |g: &Game| {
+        let at = g.state.armies.iter().position(|a| a.field && !a.dissolved);
+        ArmyId::from_index(at.unwrap())
+    };
+    let field_front = |g: &mut Game| {
+        g.order(&[Order::CreateField { army: B }]);
+        let army = field(g);
+        let task = Task::Front(p(5));
+        assert_eq!(operate(g, army, task), []);
+        army
+    };
+    type Act<'a> = &'a dyn Fn(&mut Game);
+    let acts: [(&str, Act); 16] = [
+        ("gather again", &|g| drop(g.order(&[gather(5)]))),
+        ("gather at home", &|g| drop(g.order(&[gather(0)]))),
+        ("gather further", &|g| drop(g.order(&[gather(6)]))),
+        ("and then on", &|g| {
+            drop(g.order(&[Order::MoveArmyNext {
+                army: A,
+                destination: p(6),
+            }]));
+        }),
+        ("one of them elsewhere", &|g| {
+            drop(g.order(&[go(3, 0), go(4, 6)]))
+        }),
+        ("one of them on", &|g| {
+            drop(g.order(&[then(3, 6), then(4, 6)]))
+        }),
+        ("recall", &|g| {
+            let recall = |id| Order::Recall {
+                division: DivisionId(id),
+            };
+            drop(g.order(&[recall(3), recall(4)]));
+        }),
+        ("stop the operation", &|g| {
+            drop(g.order(&[Order::Stop { army: A }]));
+        }),
+        ("another stance", &|g| {
+            let stance = Stance::Aggressive;
+            drop(g.order(&[Order::SetStance { army: A, stance }]));
+        }),
+        ("receive and favour", &|g| {
+            let receive = Order::Receive { army: A, on: true };
+            drop(g.order(&[receive, Order::Favor { army: A, on: true }]));
+        }),
+        ("into a field army that fights", &|g| {
+            let field = Some(field_front(g));
+            assert_eq!(g.order(&[Order::AttachCorps { army: A, field }]), []);
+        }),
+        ("operate, and into a field army", &|g| {
+            let field = Some(field_front(g));
+            assert_eq!(operate(g, A, Task::Occupy(vec![p(5), p(6)])), []);
+            assert_eq!(g.order(&[Order::AttachCorps { army: A, field }]), []);
+            assert_eq!(
+                g.order(&[Order::AttachCorps {
+                    army: A,
+                    field: None
+                }]),
+                []
+            );
+        }),
+        ("dissolve", &|g| {
+            let army = named(g, A);
+            assert_eq!(g.order(&[Order::DissolveCorps { army }]), []);
+        }),
+        ("into the other corps", &|g| {
+            let to = Membership::Corps(named(g, B));
+            let divisions = vec![DivisionId(3), DivisionId(4)];
+            assert_eq!(g.order(&[Order::Assign { divisions, to }]), []);
+        }),
+        ("another division joins", &|g| {
+            let to = Membership::Corps(named(g, A));
+            let divisions = vec![DivisionId(5)];
+            assert_eq!(g.order(&[Order::Assign { divisions, to }]), []);
+        }),
+        ("operate twice", &|g| {
+            assert_eq!(operate(g, A, Task::Occupy(vec![p(5), p(6)])), []);
+            assert_eq!(operate(g, A, Task::Destroy(p(7))), [Refusal::Persistent]);
+            let replace = Order::Replace {
+                army: A,
+                order_id: 1,
+                task: Task::Destroy(p(7)),
+            };
+            assert_eq!(g.order(&[replace]), []);
+        }),
+    ];
+    for (what, act) in acts {
+        for reload in [false, true] {
+            let mut g = half_ashore();
+            act(&mut g);
+            if reload {
+                g.state = g.state.reloaded();
+            }
+            g.until(what, |g| {
+                [3, 4]
+                    .iter()
+                    .all(|&id| ![3, 4].contains(&g.d(id).location.index()))
+            });
+        }
+    }
+}
+
+/// 배를 타는 데는 조직력이 들지 않는다. 내 땅으로 건너는 군단은 지쳐 있어도 해안에서 회복을 기다린다고 하지 않는다.
+#[test]
+fn a_tired_corps_boards_without_a_wait() {
+    let mut g = Game::new(&["AA~~AB"], &[1], &[]);
+    g.set_org(1, 1);
+    assert_eq!(g.order(&[gather(4)]), []);
+    for _ in 0..200 {
+        assert_eq!(g.state.told(A), None);
+        g.step();
+        if g.d(1).location == p(4) {
+            return;
+        }
+    }
+    panic!("it never crossed");
 }

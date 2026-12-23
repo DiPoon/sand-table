@@ -150,6 +150,8 @@ impl Plans {
         for work in &mut plans.wishes.cancelled {
             work.progress = 0;
         }
+        plans.wishes.shut.clear();
+        plans.wishes.failed = None;
         plans
     }
 

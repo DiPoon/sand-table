@@ -235,6 +235,8 @@ message SupplyPlan {
   // widened, or not looked at yet.
   repeated uint32 walled = 8;
   repeated uint32 unpaid = 9;
+  // Own ports that need supplies over the sea and get none: warships of an enemy close every way there.
+  repeated uint32 shut = 10;
 }
 
 message Lacking {
@@ -352,6 +354,7 @@ enum Wait {
   WAIT_PARTIAL = 6;
   WAIT_RECOVERING = 7;
   WAIT_NO_TARGETS = 8;
+  WAIT_APART = 9; // some are at sea or over it and cannot follow; the others go on
 }
 
 message ArmyPlan {

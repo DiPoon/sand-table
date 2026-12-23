@@ -15,7 +15,7 @@ use view::{DivisionView, View};
 
 use super::books::remaining;
 use super::choose::job;
-use super::overseas::Crossing;
+use super::overseas::{Trial, Water};
 use super::{Cause, Held, JUDGE_EVERY, LATE, Line, Production, Stage};
 use crate::map::Map;
 use crate::supply::{DAY, Homes, LEFT_FOR_URGENT, LOT, Net, Pool, Way, least};
@@ -102,8 +102,14 @@ pub(crate) struct Supply {
     pub walled: Vec<ProvinceId>,
     /// 길이 막은 곳 가운데, 더 나를 길은 찾았지만 값을 댈 재고가 모자라 아직 넓히지 못하는 곳. 번호 순.
     pub unpaid: Vec<ProvinceId>,
-    /// 바닷길마다 하루 동안 나른 것과 잃은 것. 맡겨 두지 않으므로 다시 접속하면 처음부터 센다.
-    pub crossings: Vec<Crossing>,
+    /// 바다 칸과 받는 항구마다 하루 동안 지나간 것과 잃은 것. 쉬고 있는 곳만 맡긴다([`super::resume::ShutWater`]).
+    pub waters: BTreeMap<ProvinceId, Water>,
+    /// 마지막으로 시험 삼아 보낸 것을 잃은 틱.
+    pub failed: Option<u64>,
+    /// 보이는 적 군함이 막고 선 바다 칸. 번호 순이고, 뷰마다 새로 본다.
+    pub blockaded: Vec<ProvinceId>,
+    /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순.
+    pub shut: Vec<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
     pub divisions: Vec<(DivisionId, Lack)>,
     /// 다 받지 못하는 일과 그 까닭. 번호 순.
@@ -178,7 +184,7 @@ pub(super) struct Shipping<'a, 'n> {
     /// 이어진 땅마다, 허브나 공장이 있는가.
     alive: BTreeSet<usize>,
     /// 새로 걸 것.
-    sends: Vec<(Vec<ProvinceId>, i64)>,
+    pub(super) sends: Vec<(Vec<ProvinceId>, i64)>,
     /// 서버의 한도까지 더 걸 수 있는 수. 덜 급한 것은 [`URGENT_ONLY`]분의 1을 남긴다.
     slots: usize,
     /// 이번에 따질 때 더 걸 수 있는 수.
@@ -195,6 +201,10 @@ pub(super) struct Shipping<'a, 'n> {
     pub(super) unmet: BTreeMap<Pool, i64>,
     /// 이번에 바다 건너에서 이어진 땅마다 보내기로 한 양.
     pub(super) crossed: BTreeMap<Pool, i64>,
+    /// 오는 바닷길이 모두 막힌 항구들.
+    pub(super) shut: BTreeSet<ProvinceId>,
+    /// 이번에 시험해 볼 바닷길.
+    pub(super) trial: Option<Trial>,
     /// 걸 것이 남았는데 이번에 걸 수 있는 수가 먼저 떨어졌는가.
     cut_short: Cell<bool>,
     narrow: Vec<(ProvinceId, Option<Line>)>,
@@ -207,8 +217,8 @@ pub(super) struct Shipping<'a, 'n> {
 
 impl Supply {
     /// 새 뷰에서, 걸어 둔 것이 보이는지 본다. 잃은 칸의 "먼저 모으기"는 거둔다.
-    pub(super) fn follow(&mut self, map: &Map, view: &View) {
-        self.follow_crossings(map, view);
+    pub(super) fn follow(&mut self, map: &Map, us: FactionId, view: &View) {
+        self.follow_waters(map, us, view);
         for send in view.sends.iter().filter(|s| s.id.0 > self.last_send) {
             let same = |a: &AskedSend| a.path == send.path;
             if let Some(at) = self.asked.iter().position(same) {
@@ -273,10 +283,17 @@ fn set<T: Ord>(list: &mut Vec<T>, item: T, on: bool) {
 }
 
 /// 부대가 재고를 받는 칸. 사단은 선 땅이고, 군함은 맞닿은 항구다: 서버의 규칙대로 싸움이 없는 자기 허브 가운데 재고가
-/// 가장 많은 곳이다(rules.md §11). 배를 탄 사단과 항구 앞이 아닌 군함은 받지 못한다.
+/// 가장 많은 곳이다(rules.md §11). 배를 탄 사단, 항구 앞이 아닌 군함, 적 군함과 같은 칸에 있는 군함은 받지 못한다.
 fn station(map: &Map, view: &View, d: &DivisionView) -> Option<ProvinceId> {
     if !map.unit_type(d.unit_type).naval {
         return (!map.is_sea(d.province)).then_some(d.province);
+    }
+    let foe = |o: &DivisionView| {
+        let ship = map.unit_type(o.unit_type).naval && !o.retreating;
+        ship && o.province == d.province && o.faction != d.faction
+    };
+    if view.divisions.iter().any(foe) {
+        return None;
     }
     let stock = |p: ProvinceId| {
         let port = &view.provinces[p.index()];
@@ -399,7 +416,7 @@ impl Production {
         let stale = |send: &&Send| {
             let (from, to) = (send.from(), send.to());
             let gone = |&p: &ProvinceId| province(p).own.is_none() && !map.is_sea(p);
-            let lost = send.path.iter().any(gone) || self.supply.is_shut(map, send);
+            let lost = send.path.iter().any(gone) || self.supply.is_shut(map, &send.path);
             // 받는 칸에서만 싸우고 있으면 끝나기를 기다린다.
             let blocked = send.path.iter().any(|&p| p != to && province(p).in_battle);
             let unwanted =
@@ -493,6 +510,8 @@ impl Production {
             passed: Vec::new(),
             unmet: BTreeMap::new(),
             crossed: BTreeMap::new(),
+            shut: BTreeSet::new(),
+            trial: None,
             cut_short: Cell::new(false),
             narrow: Vec::new(),
             short: BTreeMap::new(),
@@ -596,6 +615,7 @@ impl Production {
         }
         let cut_short = s.cut_short.get();
         self.supply.pent = s.pent();
+        self.supply.shut = core::mem::take(&mut s.shut).into_iter().collect();
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();
         self.supply.saving = core::mem::take(&mut s.saving);

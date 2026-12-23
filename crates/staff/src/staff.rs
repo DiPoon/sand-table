@@ -359,13 +359,16 @@ impl Staff {
     ///
     /// 서버는 이 사단에게 길이 남은 것을 모르므로 뷰의 `halt`에 나오지 않는다.
     pub fn resting(&mut self) -> Vec<DivisionId> {
-        let desk = self.latest();
+        self.decide();
+        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        // 배를 타는 데는 문턱이 없다.
+        let hostile = |p: ProvinceId| !desk.ours(p) && !self.map.is_sea(p);
         desk.divisions
             .iter()
             .filter(|d| {
                 d.assignment == Assignment::Recovering
                     && d.progress == 0
-                    && d.next_province().is_some_and(|p| !desk.ours(p))
+                    && d.next_province().is_some_and(hostile)
             })
             .map(|d| d.id)
             .collect()
@@ -429,6 +432,11 @@ impl Staff {
     /// 길이 막은 곳 가운데, 더 나를 길은 있지만 값을 댈 재고가 모자란 곳. 번호 순이다.
     pub fn unpaid(&self) -> &[ProvinceId] {
         &self.production.supply.unpaid
+    }
+
+    /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순이다.
+    pub fn shut_ports(&self) -> &[ProvinceId] {
+        &self.production.supply.shut
     }
 
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.

@@ -18,13 +18,14 @@ use crate::map::Map;
 use crate::objectives::{Against, Mission};
 use crate::plans::{March, Plans, Waiting};
 use crate::production::{
-    Cancelled, GivenUp, Line, ProductionList, RefusedLink, RefusedRelief, Task as Job, Wishes,
+    Cancelled, GivenUp, Line, ProductionList, RefusedLink, RefusedRelief, ShutWater, Task as Job,
+    Wishes,
 };
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 10;
+const FORMAT: u32 = 11;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -421,6 +422,8 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
         cancelled,
         rally,
         favored,
+        shut,
+        failed,
     } = wishes;
     write_all(e, lines, |e, &(line, on)| {
         write_line_of(e, line);
@@ -479,6 +482,13 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
     });
     write_line(e, rally);
     write_all(e, favored, |e, army| e.u32(army.0));
+    write_all(e, shut, |e, &ShutWater { at, trial, since }| {
+        e.u32(at.0);
+        e.bool(trial);
+        e.u64(since);
+    });
+    e.bool(failed.is_some());
+    e.u64(failed.unwrap_or(0));
 }
 
 fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
@@ -531,11 +541,23 @@ fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
         })?,
         rally: read_line(d, map)?,
         favored: read_all(d, 4, |d| Ok(ArmyId(d.u32()?)))?,
+        shut: read_all(d, 13, |d| {
+            Ok(ShutWater {
+                at: read_province(d, map)?,
+                trial: d.bool()?,
+                since: d.u64()?,
+            })
+        })?,
+        failed: {
+            let (some, tick) = (d.bool()?, d.u64()?);
+            some.then_some(tick)
+        },
     };
     let sound = wishes.list.sound(map)
         && wishes.receivers.is_sorted_by(|a, b| a < b)
         && wishes.rally.is_sorted_by(|a, b| a < b)
-        && wishes.favored.is_sorted_by(|a, b| a < b);
+        && wishes.favored.is_sorted_by(|a, b| a < b)
+        && wishes.shut.is_sorted_by(|a, b| a.at < b.at);
     sound
         .then_some(wishes)
         .ok_or(DecodeError::Invalid("production of the staff plans"))
@@ -791,13 +813,20 @@ mod tests {
             }]),
             rally: Vec::from([ProvinceId(1), ProvinceId(2)]),
             favored: Vec::from([ArmyId(1), ArmyId(2)]),
+            shut: Vec::from([(1, false), (2, true)].map(|(at, trial)| ShutWater {
+                at: ProvinceId(at),
+                trial,
+                since: 90,
+            })),
+            failed: Some(80),
         };
         assert_eq!(again(&map, &kept).unwrap(), kept);
-        let swaps: [fn(&mut Plans); 4] = [
+        let swaps: [fn(&mut Plans); 5] = [
             |p| p.marches.reverse(),
             |p| p.wishes.receivers.reverse(),
             |p| p.wishes.rally.reverse(),
             |p| p.wishes.favored.reverse(),
+            |p| p.wishes.shut.reverse(),
         ];
         for swap in swaps {
             let mut wrong = kept.clone();

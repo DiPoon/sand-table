@@ -132,6 +132,7 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
             vision_range: operations.vision_range,
             transport_speed: naval.transport_speed,
             lane_capacity: naval.lane_capacity,
+            raid: naval.raid,
             modes: modes
                 .try_into()
                 .map_err(|_| WireError("thresholds of the stances"))?,
@@ -647,6 +648,7 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
         saving: ids(staff.saving()),
         walled: ids(staff.walled()),
         unpaid: ids(staff.unpaid()),
+        shut: ids(staff.shut_ports()),
     }
 }
 
@@ -768,6 +770,7 @@ fn wait_message(wait: Option<Wait>) -> pb::Wait {
         Some(Wait::Partial) => pb::Wait::Partial,
         Some(Wait::Recovering) => pb::Wait::Recovering,
         Some(Wait::NoTargets) => pb::Wait::NoTargets,
+        Some(Wait::Apart) => pb::Wait::Apart,
     }
 }
 

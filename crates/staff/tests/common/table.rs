@@ -138,6 +138,12 @@ impl State {
         self.armies.get(id.index()?)
     }
 
+    /// 화면이 보는, 군단이 기다리는 까닭. [`Army::wait`]은 다음 틱에 할 일을 정하기 전의 것이다.
+    pub fn told(&self, corps: ArmyId) -> Option<staff::Wait> {
+        let mut staff = self.staffs[self.army(corps)?.faction.index()].clone();
+        staff.armies().find(|a| a.id == corps)?.wait
+    }
+
     pub fn controller(&self, p: ProvinceId) -> Option<FactionId> {
         self.provinces[p.index()].controller
     }
@@ -431,7 +437,10 @@ impl Engine {
         for command in &given {
             let basic = matches!(
                 command.order,
-                sim::Order::March { .. } | sim::Order::Halt { .. } | sim::Order::Assign { .. }
+                sim::Order::March { .. }
+                    | sim::Order::Halt { .. }
+                    | sim::Order::Assign { .. }
+                    | sim::Order::DissolveCorps { .. }
             ) || command.order.ships();
             assert!(basic, "not a basic order: {command:?}");
         }

@@ -7,7 +7,7 @@ use sim::{ArmyId, CorpsRef, DivisionId, Membership, ProvinceId};
 
 use crate::army::{self, AfterRally, Army, Wait, find};
 use crate::desk::Desk;
-use crate::division::Assignment;
+use crate::division::{Assignment, Division};
 use crate::lifecycle::finish_queue;
 use crate::map::Map;
 use crate::objectives::{self, Mission, Task};
@@ -38,7 +38,7 @@ impl Desk {
             _ => {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
-                self.adopt(armies, order);
+                self.adopt(map, armies, order);
                 Ok(())
             }
         }
@@ -228,13 +228,7 @@ impl Desk {
                 && d.next_province()
                     .is_some_and(|p| !self.ours(p) && !map.is_sea(p))
         };
-        let sailing = {
-            let d = &self.divisions[index];
-            let boarding = d.progress > 0 && d.next_province().is_some_and(|p| map.is_sea(p));
-            // 회복을 기다리는 사단은 배를 타고 있어도 갈 길이 없다.
-            let bound = !self.route(map, d).is_empty();
-            bound && (map.is_sea(d.location) || boarding)
-        };
+        let sailing = self.is_sailing(map, &self.divisions[index]);
         let d = &mut self.divisions[index];
         if d.corps == corps {
             return;
@@ -255,10 +249,7 @@ impl Desk {
             d.assignment = Assignment::Manual;
             d.path.truncate(usize::from(d.progress > 0));
         } else if sailing {
-            d.post = None;
-            d.assignment = Assignment::Manual;
-            let landing = d.path.iter().position(|&p| !map.is_sea(p));
-            d.path.truncate(landing.map_or(d.path.len(), |at| at + 1));
+            d.finish_crossing(map);
         } else if corps.is_none() {
             d.stop();
         } else {
@@ -268,6 +259,12 @@ impl Desk {
                 d.assignment = Assignment::Rally;
             }
         }
+    }
+
+    /// 배를 타고 있거나 막 타는 중이고, 갈 길이 남았는가. 회복을 기다리는 사단은 배를 타고 있어도 갈 길이 없다.
+    fn is_sailing(&self, map: &Map, d: &Division) -> bool {
+        let boarding = d.progress > 0 && d.next_province().is_some_and(|p| map.is_sea(p));
+        !d.retreating && (map.is_sea(d.location) || boarding) && !self.route(map, d).is_empty()
     }
 
     /// 우리 조직의 칸 번호.
@@ -509,9 +506,10 @@ impl Desk {
         Ok(())
     }
 
-    /// 고친 계획으로 바꾼다. 따르던 조직이 바뀐 사단은 하던 일을 거둔다. 사단이 직접 받은 길과 강제
-    /// 후퇴에는 손대지 않는다.
-    fn adopt(&mut self, armies: Vec<Army>, order: &Order) {
+    /// 고친 계획으로 바꾼다. 따르던 조직이 바뀐 사단은 하던 일을 거둔다. 배를 타고 있던 사단은 내릴 때까지 가던 길을 간
+    /// 다음에 배치를 받는다: 작전은 배를 타지 않으므로, 거두면 바다 한가운데에 선 채로 남는다. 플레이어가 명령을 거두면
+    /// ([`Order::Cancel`]) 그 자리에 선다. 사단이 직접 받은 길과 강제 후퇴에는 손대지 않는다.
+    fn adopt(&mut self, map: &Map, armies: Vec<Army>, order: &Order) {
         // 이 명령으로 새로 집결하기 시작하는 조직.
         let target = match order {
             Order::MoveArmy { army, .. } => Some(*army),
@@ -521,7 +519,10 @@ impl Desk {
                 .then_some(*army),
             _ => None,
         };
-        for d in &mut self.divisions {
+        let cancelled = matches!(order, Order::Cancel { .. });
+        let sails = |d: &Division| !cancelled && self.is_sailing(map, d);
+        let sailing: Vec<bool> = self.divisions.iter().map(sails).collect();
+        for (d, sailing) in self.divisions.iter_mut().zip(sailing) {
             let Some(corps) = d.corps else {
                 continue;
             };
@@ -553,6 +554,8 @@ impl Desk {
             {
                 if d.retreating {
                     d.forget();
+                } else if sailing {
+                    d.finish_crossing(map);
                 } else {
                     d.stop();
                 }
