@@ -250,6 +250,11 @@ impl Storage {
         &self.dir
     }
 
+    /// 명령 로그의 파일. 다시 보기가 읽는다.
+    pub(crate) fn log_path(&self) -> PathBuf {
+        self.dir.join(LOG_FILE)
+    }
+
     /// 끝난 판의 디렉토리를 옆으로 옮기고, 같은 시나리오의 새 판을 시드 `seed`로 시작한다
     /// (persistence.md §5). `state`는 끝난 상태다.
     ///

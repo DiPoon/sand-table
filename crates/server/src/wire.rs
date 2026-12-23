@@ -7,6 +7,7 @@ use proto::convert::{delta_message, faction_number, snapshot_message};
 use proto::pb;
 use sim::{Defeat, DefeatCause, FactionId, RejectReason};
 
+use crate::film::Watched;
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 
 /// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 판의 정적 데이터를 붙인다.
@@ -49,6 +50,22 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
         Outgoing::Error(error) => Msg::Error(error_message(error)),
     };
     pb::ServerMessage { msg: Some(msg) }
+}
+
+/// 다시 보기의 답(`POST /api/replay`)을 와이어 메시지로. 볼 수 없다는 답은 메시지가 아니라 HTTP의 상태 코드라 `None`이다.
+pub fn replay_frame(watched: &Watched) -> Option<pb::ReplayFrame> {
+    let (end, checked, broken, view) = match watched {
+        Watched::Refused => return None,
+        Watched::Checking { checked, end } => (*end, *checked, false, None),
+        Watched::Broken { end } => (*end, 0, true, None),
+        Watched::Shown { view, end } => (*end, *end, false, Some(snapshot_message(view))),
+    };
+    Some(pb::ReplayFrame {
+        end,
+        checked,
+        broken,
+        view,
+    })
 }
 
 fn status_message(status: &Status) -> pb::MatchStatus {

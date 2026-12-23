@@ -933,6 +933,39 @@ pub struct Error {
     #[prost(bool, tag="3")]
     pub fatal: bool,
 }
+// ---- Watching a finished match again (HTTP, POST /api/replay) ----
+
+/// Body of the request. The token goes here and not into the address, as addresses end up in logs.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReplayRequest {
+    #[prost(string, tag="1")]
+    pub match_id: ::prost::alloc::string::String,
+    /// Welcome.match_key
+    #[prost(string, tag="2")]
+    pub match_key: ::prost::alloc::string::String,
+    /// Welcome.session_token
+    #[prost(string, tag="3")]
+    pub session_token: ::prost::alloc::string::String,
+    /// past the end of the match: its last tick
+    #[prost(uint64, tag="4")]
+    pub tick: u64,
+}
+/// Body of the answer. Only who sits in a match that is over gets one.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReplayFrame {
+    /// the tick the match ended at
+    #[prost(uint64, tag="1")]
+    pub end: u64,
+    /// without a view: the server replays the match against its record, and has come this far
+    #[prost(uint64, tag="2")]
+    pub checked: u64,
+    /// the replay does not match the record: there is nothing to see
+    #[prost(bool, tag="3")]
+    pub broken: bool,
+    /// the whole map at that tick, without fog and without what is a faction's own
+    #[prost(message, optional, tag="4")]
+    pub view: ::core::option::Option<Snapshot>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Facility {

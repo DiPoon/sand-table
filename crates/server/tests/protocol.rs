@@ -82,7 +82,7 @@ impl TestServer {
     }
 }
 
-/// 아주 작은 HTTP/1.1 GET. 테스트가 보는 것은 상태 코드, 헤더 몇 개, 본문뿐이다.
+/// 아주 작은 HTTP/1.1 응답. 테스트가 보는 것은 상태 코드, 헤더 몇 개, 본문뿐이다.
 struct HttpResponse {
     status: u16,
     headers: Vec<(String, String)>,
@@ -107,10 +107,20 @@ impl HttpResponse {
 }
 
 async fn get(addr: SocketAddr, path: &str) -> HttpResponse {
+    request(addr, "GET", path, &[]).await
+}
+
+async fn request(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> HttpResponse {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).await.unwrap();
+    let length = body.len();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n"
+    );
+    stream
+        .write_all(&[head.as_bytes(), body].concat())
+        .await
+        .unwrap();
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).await.unwrap();
     let text = String::from_utf8_lossy(&raw).into_owned();
@@ -971,4 +981,83 @@ async fn a_surrender_and_a_rematch_over_the_wire() {
     b.send_about(last, order(2, &sim::Order::Surrender)).await;
     assert_eq!(b.result(2).await.reason(), pb::RejectReason::Stale);
     server.stop_room().await;
+}
+
+/// 이 참가자의 토큰으로 `tick`을 다시 보자고 청한다. (상태 코드, 답).
+async fn replay(server: &TestServer, player: &Player, tick: u64) -> (u16, pb::ReplayFrame) {
+    let asked = pb::ReplayRequest {
+        match_id: "m".into(),
+        match_key: player.match_key.clone(),
+        session_token: player.token.clone(),
+        tick,
+    };
+    let answer = request(server.addr, "POST", "/api/replay", &asked.encode_to_vec()).await;
+    let frame = match answer.status {
+        200 => pb::ReplayFrame::decode(&answer.bytes[..]).unwrap(),
+        _ => pb::ReplayFrame::default(),
+    };
+    (answer.status, frame)
+}
+
+/// 다시 보기는 판이 끝나야 열리고, 모든 나라의 사단이 있고, 어느 나라의 속사정도 없다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_match_is_watched_over_http() {
+    use pb::client_message::Msg;
+    let mut server = TestServer::start(config(None, vec![Duration::from_millis(2)]), None).await;
+    let url = server.url();
+    let mut a = Player::dial(&url, "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await;
+    let mut b = Player::dial(&url, "crimson", "").await;
+    b.pump("snapshot", |p| p.view.is_some()).await;
+    assert_eq!(replay(&server, &a, 0).await.0, 403);
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    b.pump("a few ticks", |p| p.tick() > 3).await;
+    assert_eq!(replay(&server, &a, 0).await.0, 403);
+    b.send(order(1, &sim::Order::Surrender)).await;
+    a.pump("the end", |p| p.phase() == pb::MatchPhase::Ended)
+        .await;
+
+    let end = a.tick();
+    let shown = loop {
+        let (status, frame) = replay(&server, &a, end - 1).await;
+        assert_eq!((status, frame.end, frame.broken), (200, end, false));
+        if frame.view.is_some() {
+            break frame;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    assert_eq!(shown.checked, end);
+    let view = shown.view.unwrap();
+    assert_eq!(view.tick, end - 1);
+    let mut owners: Vec<_> = view.divisions.iter().map(|d| d.faction).collect();
+    owners.sort_unstable();
+    assert_eq!(owners, [1, 1, 1, 1, 2, 2, 2, 2]);
+    assert!(view.provinces.iter().all(|p| p.visible));
+    let view = view_from_message(&view).unwrap();
+    assert!(view.divisions.iter().all(|d| d.own.is_none()));
+    assert!(view.provinces.iter().all(|p| p.own.is_none()));
+    assert!(view.armies.is_empty() && view.sends.is_empty());
+    // 진 사람도, 끝을 넘은 틱도.
+    let (status, frame) = replay(&server, &b, u64::MAX).await;
+    assert_eq!((status, frame.view.unwrap().tick), (200, end));
+
+    // 읽을 수 없는 청, 없는 방, 너무 큰 청.
+    let post = |body: Vec<u8>| async move {
+        request(server.addr, "POST", "/api/replay", &body)
+            .await
+            .status
+    };
+    assert_eq!(post(vec![0xff]).await, 400);
+    let nowhere = pb::ReplayRequest {
+        match_id: "nope".into(),
+        ..Default::default()
+    };
+    assert_eq!(post(nowhere.encode_to_vec()).await, 404);
+    assert_eq!(post(vec![0; 2000]).await, 413);
+    assert_eq!(get(server.addr, "/api/replay").await.status, 405);
+
+    // 방이 멈추면 청할 곳이 없다.
+    server.stop_room().await;
+    assert_eq!(replay(&server, &a, 0).await.0, 503);
 }

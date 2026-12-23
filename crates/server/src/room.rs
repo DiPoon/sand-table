@@ -13,13 +13,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use opponent::Policy;
-use persist::{Header, LimitFrom, PersistError};
+use persist::{Header, LimitFrom, PersistError, Tape};
 use sim::{
     Command, Defeat, Engine, FactionId, Order, Planned, RejectReason, SIM_VERSION, State, World,
 };
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use view::{Delta, View};
 
+use crate::film::{Ask, Film, Reel, Source, Watched};
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 use crate::seat::News;
 use crate::shelf::{Kept, Shelf};
@@ -173,6 +174,17 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 끝난 판의 한때를 안개 없이 보여 달라([`Film`]). WebSocket이 아니라 HTTP로 온다.
+    Watch {
+        /// 청하는 사람의 토큰([`Outgoing::Welcome`]의 `token`).
+        token: String,
+        /// 어느 판인가([`Outgoing::Welcome`]의 `match_key`).
+        match_key: String,
+        /// 볼 틱.
+        tick: u64,
+        /// 답할 곳.
+        reply: oneshot::Sender<Watched>,
+    },
     /// 치명적인 오류를 보내고 끊는다(해석할 수 없는 메시지를 보낸 세션).
     Kick {
         /// 접속.
@@ -288,6 +300,10 @@ pub struct Room {
     engine: Engine,
     state: State,
     storage: Option<Storage>,
+    /// 기록을 남기지 않는 판의 명령. 끝난 뒤에 다시 보는 데만 쓴다. 기록을 남기는 판은 로그에 있으므로 비어 있다.
+    tape: Tape,
+    /// 끝난 판을 다시 돌리는 스레드. 누가 처음 청할 때 띄운다.
+    film: Option<Film>,
     /// 진영마다 맡아 둔 계획. 자리를 비워도 이 판이 있는 동안 남는다.
     kept: Vec<Option<Kept>>,
     /// 그것을 파일에 적는 곳. 영속성을 끈 판에는 없다.
@@ -418,6 +434,8 @@ impl Room {
             engine,
             state,
             storage,
+            tape: Tape::default(),
+            film: None,
             kept,
             shelf,
             match_key,
@@ -518,6 +536,8 @@ impl Room {
             }
             let limit = self.engine.world().time_limit;
             storage.before_step(self.state.tick + 1, &commands, limit)?;
+        } else {
+            self.tape.push_commands(self.state.tick + 1, &commands);
         }
         let defeated = self.defeats().count();
         let result = self.engine.step(&mut self.state, &commands);
@@ -673,6 +693,7 @@ impl Room {
         self.status_dirty = false;
         self.publish_info();
         self.shelf = None; // 남은 것을 다 적는다
+        self.film = None; // 도중이어도 멈춘다
         match self.storage.take() {
             Some(storage) => storage.shutdown(&self.state),
             None => Ok(()),
@@ -875,6 +896,12 @@ impl Room {
             Event::Rematch { client } => {
                 self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
             }
+            Event::Watch {
+                token,
+                match_key,
+                tick,
+                reply,
+            } => self.watch(&token, &match_key, tick, reply),
             Event::Kick { client, error } => {
                 if let Some(index) = self.player_index(client) {
                     self.send(index, Outgoing::Error(error));
@@ -976,6 +1003,31 @@ impl Room {
         self.kept[index] = Some(kept);
     }
 
+    /// 끝난 판을 다시 보게 한다. **안개 없는 지도로 가는 문은 이것 하나다.** 판이 끝났고, 지금 이 판에 앉아 있는 사람이
+    /// 이 판을 두고 청했을 때만 연다. 진 사람도 앉아 있으면 본다.
+    fn watch(&mut self, token: &str, match_key: &str, tick: u64, reply: oneshot::Sender<Watched>) {
+        let mut seated = self.players.iter().flatten();
+        let viewer = seated.find(|p| p.token == token).map(|p| p.faction);
+        let (Phase::Ended, true, Some(viewer)) = (self.phase, match_key == self.match_key, viewer)
+        else {
+            let _ = reply.send(Watched::Refused);
+            return;
+        };
+        let film = self.film.get_or_insert_with(|| {
+            Film::start(Reel {
+                world: self.engine.world().clone(),
+                source: match &self.storage {
+                    Some(storage) => Source::File(storage.log_path()),
+                    None => Source::Memory(std::mem::take(&mut self.tape)),
+                },
+                seed: self.state.seed,
+                end: self.state.tick,
+                hash: self.state.hash(),
+            })
+        });
+        film.ask(viewer, Ask { tick, reply });
+    }
+
     /// 상대가 맡았지만 아직(또는 이제) 아무도 앉지 않은 나라와 그 방침. 도는 판의 지지 않은 나라만이다.
     pub fn vacant_seats(&self) -> Vec<(FactionId, Policy)> {
         if self.phase != Phase::Running {
@@ -1049,6 +1101,8 @@ impl Room {
         self.rematch_wanted = false;
         let seed = self.state.seed.wrapping_add(1);
         self.shelf = None; // 남은 것을 다 적은 다음에 판의 디렉토리를 옮긴다
+        self.film = None; // 로그를 읽고 있으면 옮길 수 없다. 도중이어도 멈춘다
+        self.tape = Tape::default();
         if let Some(storage) = self.storage.take() {
             self.storage = Some(storage.restart(&self.state, seed)?);
         }

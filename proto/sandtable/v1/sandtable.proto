@@ -660,3 +660,21 @@ message Error {
   string message = 2;
   bool fatal = 3;
 }
+
+// ---- Watching a finished match again (HTTP, POST /api/replay) ----
+
+// Body of the request. The token goes here and not into the address, as addresses end up in logs.
+message ReplayRequest {
+  string match_id = 1;
+  string match_key = 2; // Welcome.match_key
+  string session_token = 3; // Welcome.session_token
+  uint64 tick = 4; // past the end of the match: its last tick
+}
+
+// Body of the answer. Only who sits in a match that is over gets one.
+message ReplayFrame {
+  uint64 end = 1; // the tick the match ended at
+  uint64 checked = 2; // without a view: the server replays the match against its record, and has come this far
+  bool broken = 3; // the replay does not match the record: there is nothing to see
+  Snapshot view = 4; // the whole map at that tick, without fog and without what is a faction's own
+}
