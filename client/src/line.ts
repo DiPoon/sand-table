@@ -6,6 +6,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   MatchPhase,
+  type MatchStatus,
   ClientMessageSchema,
   type Command,
   CommandSchema,
@@ -69,6 +70,8 @@ export interface LinePort {
   send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
+  /** The page is going: what waits to be kept goes now. It may be too late for it to arrive. */
+  leave(): void;
   /** Closes the connection for good. */
   stop(): void;
 }
@@ -130,7 +133,7 @@ export type StaffNews = "broken" | "unstarted" | "forgotten" | "undone" | "short
 
 /** The plans that the server takes at most, in bytes. */
 export const MOST_KEPT = 256 << 10;
-/** Plans in which only the ground changed, and nothing the player or the staff decided, are kept this often. */
+/** Plans in which only the ground changed, and nothing the player or the staff decided, are kept this often while the match runs. */
 const KEEP_MS = 1000;
 
 /**
@@ -203,6 +206,8 @@ export class Line implements LinePort {
   private fed = -1;
   /** The match has not started: the server takes no sends. */
   private lobby = false;
+  /** The match stands still: paused, not started or over. */
+  private still = false;
   /** The match being played, as the last welcome named it. */
   private match = "";
   /** That match and the faction. */
@@ -214,7 +219,7 @@ export class Line implements LinePort {
   /** Decisions that the staff has yet to answer. */
   private readonly undecided = new Set<number>();
   /** Plans to keep in which only the ground changed, and when they go. */
-  private later: { plans: Uint8Array; timer: ReturnType<typeof setTimeout> } | null = null;
+  private later: { send: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
   /** When plans last went to the server. */
   private keptAt = -Infinity;
   private oversized = false;
@@ -332,7 +337,8 @@ export class Line implements LinePort {
 
   /**
    * Gives the server the plans to keep. What the player or the staff decided goes at once, the ground that the operations
-   * follow once a second.
+   * follow once a second. In a match that stands still that goes at once, too: a player may pause and reload in one go, and
+   * the staff that starts from older plans takes the ground for changed and sends the divisions anew.
    */
   private keep(plans: Uint8Array, now: boolean) {
     if (this.staffBroken) return;
@@ -349,8 +355,21 @@ export class Line implements LinePort {
       this.sendMsg({ case: "keepPlans", value: { serial: this.kept, plans } });
     };
     const wait = this.keptAt + KEEP_MS - Date.now();
-    if (now || wait <= 0) return send();
-    this.later = { plans, timer: setTimeout(send, wait) };
+    if (now || this.still || wait <= 0) return send();
+    this.later = { send, timer: setTimeout(send, wait) };
+  }
+
+  /** What waits to be kept goes now. */
+  leave() {
+    const { later } = this;
+    this.dropLater();
+    later?.send();
+  }
+
+  private follow(status: MatchStatus | undefined) {
+    this.lobby = status?.phase === MatchPhase.LOBBY;
+    this.still = status?.phase !== MatchPhase.RUNNING || status.paused;
+    if (this.still) this.leave();
   }
 
   private dropLater() {
@@ -585,9 +604,8 @@ export class Line implements LinePort {
       return this.show(bytes, at);
     }
     if (msg.case === "commandResult") return this.result(msg.value, bytes, at);
-    if (msg.case === "matchStatus") this.lobby = msg.value.phase === MatchPhase.LOBBY;
+    if (msg.case === "matchStatus") this.follow(msg.value);
     if (msg.case === "welcome") {
-      this.lobby = msg.value.status?.phase === MatchPhase.LOBBY;
       this.match = msg.value.matchKey;
       this.key = `${msg.value.matchKey}.${msg.value.factionId}`;
       if (!this.listening) {
@@ -595,6 +613,7 @@ export class Line implements LinePort {
         this.expect(WELCOMED_MS);
       }
       this.joined(msg.value.keptPlans?.serial ?? 0, msg.value.pendingCommands);
+      this.follow(msg.value.status);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
       this.works.clear();

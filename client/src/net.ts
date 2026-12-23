@@ -226,6 +226,11 @@ export class Session {
     this.line.start({ url, join: this.join, token: this.token(), decided: loadDecided(storage), retryMs });
   }
 
+  /** The page is going, or may be: what the line holds back goes to the server. */
+  leave() {
+    this.line.leave();
+  }
+
   /**
    * Closes the connection and stops reconnecting. The line does so in its own thread: the promise
    * is kept once it has asked the socket to close, or after `STOP_MS` should it not say so.

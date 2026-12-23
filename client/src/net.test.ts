@@ -708,6 +708,60 @@ describe("Session with the staff", () => {
     expect(said()).toEqual(["dissolveCorps", "marchDivision", "keepPlans"]);
   });
 
+  it("keeps the ground at once in a match that stands still, and when the page goes", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    const ground = (tick: number) => {
+      delta(ws, BigInt(tick));
+      staff.answer({ plan: {}, keep: kept(tick, false) });
+    };
+    const status = (value: object) => {
+      ws.deliver({ msg: { case: "matchStatus", value } });
+      staff.answer({});
+    };
+    const last = () => keeps(ws).map(([, plans]) => plans);
+    ground(6);
+    ground(7);
+    expect(last()).toEqual([6]);
+    // The page is told that the match is paused, and the player reloads in the same moment.
+    ws.deliver({ msg: { case: "matchStatus", value: PAUSED } });
+    expect(last()).toEqual([6, 7]);
+    staff.answer({});
+    // The staff may answer the last view only after that.
+    status(RUNNING);
+    ground(8);
+    delta(ws, 9n);
+    ws.deliver({ msg: { case: "matchStatus", value: PAUSED } });
+    expect(last()).toEqual([6, 7, 8]);
+    staff.answer({ plan: {}, keep: kept(9, false) });
+    expect(last()).toEqual([6, 7, 8, 9]);
+    staff.answer({});
+    // A match that is over stands still, too.
+    status(RUNNING);
+    ground(10);
+    status({ phase: MatchPhase.ENDED });
+    expect(last()).toEqual([6, 7, 8, 9, 10]);
+    status(RUNNING);
+    ground(11);
+    session.leave();
+    expect(last()).toEqual([6, 7, 8, 9, 10, 11]);
+    session.leave();
+    vi.advanceTimersByTime(3000);
+    expect(last(), "once each").toEqual([6, 7, 8, 9, 10, 11]);
+  });
+
+  it("does not give a new match what waited in the one before it", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    for (const tick of [6, 7]) {
+      delta(ws, BigInt(tick));
+      staff.answer({ plan: {}, keep: kept(tick, false) });
+    }
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: { phase: MatchPhase.LOBBY }, matchKey: "m2" } } });
+    vi.advanceTimersByTime(3000);
+    expect(keeps(ws)).toEqual([[0, 6]]);
+  });
+
   it("has the server keep what was decided at once, and the ground alone once a second", () => {
     const ws = connect();
     enter(ws, RUNNING);

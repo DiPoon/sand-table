@@ -25,6 +25,7 @@ export type Asked =
   | { order: [seq: number, order: Uint8Array, posts: boolean, seen: Seen] }
   | { send: [message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen] }
   | { reconnect: number }
+  | { leave: true }
   | { stop: true };
 
 /**
@@ -98,6 +99,10 @@ export class StaffThread implements LinePort {
     this.post({ reconnect: generation });
   }
 
+  leave() {
+    this.post({ leave: true });
+  }
+
   stop() {
     this.post({ stop: true });
   }
@@ -116,5 +121,6 @@ export function pass(line: LinePort, asked: Asked) {
   else if ("order" in asked) line.order(...asked.order);
   else if ("send" in asked) line.send(...asked.send);
   else if ("reconnect" in asked) line.reconnect(asked.reconnect);
+  else if ("leave" in asked) line.leave();
   else line.stop();
 }

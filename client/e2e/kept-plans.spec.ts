@@ -114,6 +114,24 @@ test("the plan is the same after a reload and in another browser, and what never
       await expect(toast(home, UNDONE)).toHaveCount(0);
     });
 
+    await test.step("paused and joined again in one go, nobody is sent anywhere else", async () => {
+      await home.locator(".speed", { hasText: "5" }).click(); // twenty ticks a second: the ground waits to be kept
+      for (const how of ["a reload", "a lost connection", "a reload", "a lost connection"]) {
+        await resume(home);
+        const at = await tick(home);
+        await home.waitForFunction((t) => window.sandtable.store.tick >= t, at + 9);
+        await pause(home);
+        const going = await ways(home);
+        if (how === "a reload") {
+          await home.reload();
+          await home.waitForFunction(() => window.sandtable?.store.joined);
+          await settled(home);
+        } else await rejoin(home);
+        expect(await ways(home), how).toEqual(going);
+      }
+      await home.locator(".speed", { hasText: "4" }).click();
+    });
+
     await test.step("another browser goes on from it, and this one from what was done there", async () => {
       const before = await plan(home);
       let there = before;

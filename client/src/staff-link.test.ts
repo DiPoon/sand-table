@@ -27,6 +27,7 @@ function recorder() {
     order: (seq) => calls.push(`order ${seq}`),
     send: (_, seq) => calls.push(`send ${seq}`),
     reconnect: () => calls.push("reconnect"),
+    leave: () => calls.push("leave"),
     stop: () => calls.push("stop"),
   };
   return { calls, line };
