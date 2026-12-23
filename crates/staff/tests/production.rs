@@ -11,7 +11,7 @@ use std::path::Path;
 
 use sim::testkit::{add_army, add_division, add_rail, armor, grid};
 use sim::{
-    ArmyId, Build, Command, Engine, FactionId, Job, Membership, Order as Basic, PRODUCT,
+    ArmyId, Build, ByList, Command, Engine, FactionId, Job, Membership, Order as Basic, PRODUCT,
     ProvinceId, State, UnitTypeId, Work, WorkId, World,
 };
 use staff::{
@@ -4293,6 +4293,60 @@ fn a_link_that_never_arrived_is_not_refused_when_the_player_cancels_a_rail() {
         game.step(vec![Basic::CancelWorks { works, by: None }]);
         let skipped = if arrived { 1 } else { given.len() };
         assert_eq!(game.staff.given_up(Line::Connect), skipped, "{arrived}");
+    }
+}
+
+/// 표지의 뜻은 참모만 알고 서버는 무엇이든 받는다. 누가 꾸민 표지가 붙은 일을 보거나 거두거나 이어받아도 참모는 멈추지 않는다.
+#[test]
+fn a_made_up_mark_never_stops_the_staff() {
+    let places = [
+        None,
+        Some(p(0)),
+        Some(p(5)),
+        Some(p(6)),
+        Some(ProvinceId(u32::MAX)),
+    ];
+    let ends = places
+        .iter()
+        .flat_map(|&a| places.iter().map(move |&b| [a, b]));
+    for aim in ends {
+        for mark in (0..=12).chain([u32::MAX]) {
+            for rejoins in [false, true] {
+                let mut game = Match::new(strip(6, &[0, 5], &[]));
+                game.turn_on(&Line::STANDARD);
+                let by = Some(ByList { mark, aim });
+                let rail = Basic::BuildRail {
+                    route: vec![p(2), p(3)],
+                    level: 1,
+                    by,
+                };
+                let factory = Basic::Build {
+                    facility: Build::Factory,
+                    provinces: vec![p(1)],
+                    level: 1,
+                    by,
+                };
+                game.step(vec![rail, factory]);
+                if rejoins {
+                    game.rejoin(&[]);
+                }
+                game.run(2);
+                // 같은 틱에 참모가 낸 것은 없어진 일을 가리킬 수 있으므로 취소만 닿게 한다.
+                let _ = game.lose();
+                let works: Vec<_> = game.works().iter().map(|w| w.id).collect();
+                let order = Basic::CancelWorks {
+                    works: works.clone(),
+                    by: None,
+                };
+                let faction = game.us;
+                game.engine
+                    .step(&mut game.state, &[Command { faction, order }]);
+                let stage = CancelStage::Accepted(game.state.tick - 1);
+                game.order(Order::Cancelled { works, stage });
+                game.look();
+                game.run(JUDGE_EVERY + 1);
+            }
+        }
     }
 }
 

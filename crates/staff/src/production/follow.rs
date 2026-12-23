@@ -7,7 +7,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sim::{Build, FactionId, Hold, Job, Order, ProvinceId, Structure, Work, WorkId};
+use sim::{Build, ByList, FactionId, Hold, Job, Order, ProvinceId, Structure, Work, WorkId};
 use view::{RailView, View};
 
 use super::{
@@ -158,7 +158,12 @@ impl Production {
             if let Some(index) = self.asked.iter().position(same) {
                 self.asked.remove(index);
             }
-            if let (Task::Rail { a, b, .. }, Some(by)) = (task, work.by) {
+            // 서버는 표지의 뜻을 모르고 받으므로, 지도에 없는 칸이 적혀 있을 수 있다.
+            let known = |by: &ByList| {
+                let mut ends = by.aim.iter().flatten();
+                ends.all(|p| p.index() < view.provinces.len())
+            };
+            if let (Task::Rail { a, b, .. }, Some(by)) = (task, work.by.filter(known)) {
                 self.note_aim((a, b), line, by.aim);
             }
             // 플레이어가 벌써 손댔으면 곧 이어서 옮겨 적는다.
