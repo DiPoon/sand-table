@@ -237,7 +237,7 @@ test("the production list starts switched on, and what is switched off stays off
   });
 
   await test.step("every line is on, and works though nobody opened the list", async () => {
-    await page.locator(".speed", { hasText: "4" }).click();
+    await other.locator(".speed", { hasText: "4" }).click(); // the host since the first reload
     await expect.poll(works, { timeout: 60_000 }).toBeGreaterThan(0);
     await economy();
     await on(6);
@@ -260,7 +260,6 @@ test("the production list starts switched on, and what is switched off stays off
     await other.locator(".surrender").click();
     await other.getByRole("button", { name: "항복합니다" }).click();
     await expect(page.locator(".result h2")).toHaveText("승리");
-    // The other one is the host since the reload.
     await other.locator(".result .primary").click();
     await start(other);
     await page.getByRole("button", { name: "닫고 새 판으로" }).click();
