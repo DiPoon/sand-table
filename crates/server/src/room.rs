@@ -667,8 +667,11 @@ impl Room {
 
     /// 참가자를 빼고 자리를 비운다. 송신 큐를 버리므로 세션은 남은 메시지를 다 보내고 닫는다.
     fn drop_player(&mut self, index: usize) {
-        if self.players[index].take().is_some() {
+        if let Some(left) = self.players[index].take() {
             self.status_dirty = true;
+            // 먼저 올린다. 접속이 닫힌 것을 본 사람이 곧바로 물어도 자리가 잡혔다고 답하지 않게.
+            self.publish_info();
+            drop(left);
         }
     }
 

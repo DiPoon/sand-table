@@ -224,6 +224,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `factions[]` | 진영 ID 순 (`factions[i]`의 ID는 `i + 1`). `taken`이면 들어갈 수 없다: 살아 있는 연결이 그 진영을 잡고 있거나(`player`는 그 이름) 상대가 맡았다(`opponent`가 참. 아니면 싣지 않는다) |
 
 - 없는 방이면 `404`.
+- 나간 사람의 진영은 서버가 그 접속을 닫기 **전에** 빈 것으로 바뀐다. 요청은 접속과 다른 연결로 가서 닫으라는 말을 앞지를 수 있으므로, 화면은 나갈 때 닫으라고 한 때가 아니라 접속이 닫힌 것을 확인한 때에 묻는다(답이 없으면 5초까지 기다린다).
 - 방은 일(메시지 하나나 틱 하나)을 마칠 때마다 이 요약을 새로 올려 두고, HTTP 처리기는 올라온 마지막 값을 읽는다(러스트 서버의 `Room::info`, watch 채널). 방이 멈춘 뒤에도 마지막 값을 답한다. 응답은 읽은 순간의 값이라, 그 사이에 누가 진영을 잡으면 `Hello`가 `FACTION_TAKEN`으로 거부될 수 있다.
 
 **`GET /api/map?id=<match>`** : 접속 전에 보여 줄 지도. 본문은 `Welcome.static`과 같은 `StaticData`이고 JSON이 아니라 protobuf다(`application/x-protobuf`, `no-store`). 나라를 고르는 화면이 나라의 자리(`provinces[].polygon`과 `start_controller`)와 크기(`factions[]`의 `start_provinces`, `start_factory_levels`, `start_divisions`)를 그린다.

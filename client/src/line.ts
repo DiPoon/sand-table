@@ -59,7 +59,7 @@ export interface LinePort {
   send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
-  /** Closes the connection for good. */
+  /** Closes the connection for good. The page is told "stopped" once it is closed. */
   stop(): void;
 }
 
@@ -106,7 +106,12 @@ export type Told =
   | { kind: "save"; key: string; memory: Uint8Array }
   | { kind: "forget"; key: string }
   /** The server refused us for good: the error it sent last says why. The line has stopped. */
-  | { kind: "fatal" };
+  | { kind: "fatal" }
+  /**
+   * The page stopped the line, and its connection is closed: the server has let the player go. The last thing told.
+   * A server that does not answer keeps it back until the browser gives the connection up.
+   */
+  | { kind: "stopped" };
 
 /** Why a march of the staff may be refused in the normal run of things: its division broke, died, walked on, or the match ended. */
 const EXPECTED = new Set([
@@ -195,9 +200,12 @@ export class Line implements LinePort {
     this.timer = null;
     const ws = this.ws;
     this.ws = null;
-    ws?.close(1000);
     this.staff.close();
-    this.setState("closed");
+    const stopped = () => this.tell({ kind: "stopped" });
+    if (!ws || ws.readyState === WebSocket.CLOSED) return stopped();
+    // The server closes its end after it has freed the faction. Only then is it true to ask who holds what.
+    ws.onclose = stopped;
+    ws.close(1000);
   }
 
   send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen) {
