@@ -289,13 +289,14 @@ export class Line implements LinePort {
     if (this.state !== "open" || !this.current(seen)) return this.tell({ kind: "unsent", seq });
     // A change of corps has to reach the server: once the socket is closing the staff is not to take it for done.
     if (posts && this.ws?.readyState !== WebSocket.OPEN) return this.tell({ kind: "unsent", seq });
-    this.decide({ order: bytes }, posts, (answer, past) => {
+    this.decide({ order: bytes }, (answer, past, serial) => {
       const refused = answer.refusal || answer.error;
       if (past) {
         if (posts && !refused) this.tell({ kind: "unsent", seq });
         return;
       }
       const { plan, unsent } = this.take(answer, posts && !refused ? seq : undefined);
+      if (unsent || this.unheard.has(seq)) this.excused.add(serial);
       // The plan has it, but the server never will: the view of the next connection puts that right.
       if (unsent) return this.tell({ kind: "unsent", seq });
       this.tell({ kind: "ordered", seq, refusal: refused ? (answer.refusal ?? 0) : undefined, posts, plan });
@@ -317,17 +318,16 @@ export class Line implements LinePort {
   /**
    * Asks the staff about a decision of the player. It is numbered at once: should the connection or the page go before the
    * server keeps it, the next welcome shows that it is missing. `past`: this answer is about a connection or a match gone.
-   * `sends`: it goes to the server as a command, too.
+   * One that then goes to the server as a command, too, is to be `excused` by its number.
    */
-  private decide(request: Request, sends: boolean, done: (answer: Answer, past: boolean) => void) {
+  private decide(request: Request, done: (answer: Answer, past: boolean, serial: number) => void) {
     const { ws, key } = this;
     const serial = (this.decided?.serial ?? 0) + 1;
     this.undecided.add(serial);
-    if (sends) this.excused.add(serial);
-    else this.excused.delete(serial);
+    this.excused.delete(serial);
     this.remember(serial);
     this.staff.ask(request, (answer) => {
-      if (this.past(ws, key)) return done(answer, true);
+      if (this.past(ws, key)) return done(answer, true, serial);
       this.undecided.delete(serial);
       if (answer.keep) {
         this.kept = serial;
@@ -336,7 +336,7 @@ export class Line implements LinePort {
         this.excused.add(serial);
         this.remember(Math.max(this.kept, ...this.undecided)); // refused, it changed nothing, or the staff failed: the page is told
       }
-      done(answer, false);
+      done(answer, false, serial);
     });
   }
 
@@ -405,9 +405,10 @@ export class Line implements LinePort {
     const { cmd } = msg.value;
     const { workIds } = msg.value.cmd.value;
     const { ws } = this;
-    this.decide({ order: news({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage: CancelStage.SENT }) }) }, true, (answer, past) => {
+    this.decide({ order: news({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage: CancelStage.SENT }) }) }, (answer, past, serial) => {
       if (!past) this.take(answer);
       if (past || ws !== this.ws || ws?.readyState !== WebSocket.OPEN) return this.tell({ kind: "unsent", seq });
+      this.excused.add(serial);
       this.cancels.set(seq, workIds);
       this.unheard.set(seq, { cmd, applied: -1 });
       ws.send(message);

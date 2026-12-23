@@ -49,7 +49,9 @@ fn doing(view: &View, d: &Division) -> impl PartialEq + std::fmt::Debug + use<> 
 /// 다섯 번 되풀이해도 같다.
 #[test]
 fn a_restart_moves_nobody() {
-    let (mut late, mut reasons, mut unlike) = (0, 0, 0);
+    // 다음 틱에 달라지는 이동: 공장이 그대로인 판, 공장이 바뀌는 판.
+    let mut late = [0, 0];
+    let (mut reasons, mut unlike) = (0, 0);
     let (mut restarts, mut walking, mut by_hand, mut fields) = (0, 0, 0, 0);
     // 36과 116은 이 틱에 이미 정한 것에서 한 번 더 정하면 답이 달라지는 판, 32는 가던 곳은 그대로이고 길만 바뀌는 판이다.
     // 32와 116은 뒤쪽 틱에서, 맡긴 지 오래된 계획의 묵은 표시도 본다.
@@ -180,15 +182,16 @@ fn a_restart_moves_nobody() {
                 for id in odd(&now, &then).into_iter().chain(odd(&then, &now)) {
                     let tick = game.state.tick;
                     assert!(gathers(id), "seed {seed}, tick {tick}, {id:?}");
-                    late += 1;
+                    late[usize::from(builds)] += 1;
                 }
             }
         }
     }
     println!(
-        "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late} late, {reasons} reasons, {unlike} unlike"
+        "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late:?} late, {reasons} reasons, {unlike} unlike"
     );
-    assert!(late <= 50 && restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
+    assert!(late[0] <= 20 && late[1] <= 30);
+    assert!(restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
     assert!(reasons <= 5 && unlike <= 20);
 }
 
@@ -404,23 +407,26 @@ fn a_pocket_that_was_relieved_out_of_sight_is_lost() {
 /// 포위한 땅이 이미 그 나라의 본토이면, 보지 못한 사이에 칸 하나를 되찾겼다고 포위가 풀린 것은 아니다.
 #[test]
 fn a_pocket_that_only_grew_out_of_sight_is_still_fought() {
-    let (mut game, army) = Away::new(9, 1, 5, &[1]);
-    // 3은 외딴 땅이고 본토는 5부터다. 맡은 뒤에 본토를 모두 얻어 3이 본토가 된다.
-    game.state.provinces[3].controller = Some(FactionId::from_index(1));
-    game.state.tick += 1;
-    let view = game.view();
-    game.staff.observe(&view);
-    game.start(army, Task::Destroy(p(3)));
-    for province in &mut game.state.provinces[5..9] {
-        province.controller = Some(FactionId::from_index(0));
+    // 남은 땅이 공장이 있어 더 큰 때와, 되찾긴 칸과 크기가 같은 때.
+    for factory in [1, 0] {
+        let (mut game, army) = Away::new(9, 1, 5, &[1]);
+        // 3은 외딴 땅이고 본토는 5부터다. 맡은 뒤에 본토를 모두 얻어 3이 본토가 된다.
+        game.state.provinces[3].controller = Some(FactionId::from_index(1));
+        game.state.tick += 1;
+        let view = game.view();
+        game.staff.observe(&view);
+        game.start(army, Task::Destroy(p(3)));
+        for province in &mut game.state.provinces[5..9] {
+            province.controller = Some(FactionId::from_index(0));
+        }
+        game.state.provinces[3].factory = factory;
+        game.run(1);
+        let (mut again, mut staff) = game.lose_sight(&[(2, 1)]);
+        let (given, expected) = (again.commands(), staff.commands());
+        assert_eq!(moves(&given), moves(&expected));
+        assert_eq!(operations(&mut again), operations(&mut staff));
+        assert!(again.armies().all(|a| a.running), "{factory}");
     }
-    game.state.provinces[3].factory = 1;
-    game.run(1);
-    let (mut again, mut staff) = game.lose_sight(&[(2, 1)]);
-    let (given, expected) = (again.commands(), staff.commands());
-    assert_eq!(moves(&given), moves(&expected));
-    assert_eq!(operations(&mut again), operations(&mut staff));
-    assert!(again.armies().all(|a| a.running));
 }
 
 /// 땅의 주인은 그대로이고 공장만 줄어 상대의 본토가 달라졌다. 끊기지 않은 참모는 소탕의 대상을 다시 구하지 않으므로, 멈춘 판에서

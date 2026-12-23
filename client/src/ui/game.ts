@@ -362,7 +362,9 @@ export class Game {
     // For screenshots and end-to-end checks.
     (window as unknown as { sandtable: unknown }).sandtable = this;
     this.updateChrome();
-    addEventListener("pagehide", () => this.session.leave());
+    const leave = () => this.session.leave();
+    addEventListener("pagehide", leave);
+    this.cleanup.push(() => removeEventListener("pagehide", leave));
     this.session.start();
   }
 

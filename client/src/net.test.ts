@@ -849,10 +849,9 @@ describe("Session with the staff", () => {
       staff.answer({ refusal: 0, plan: {}, keep: kept(2) }); // on its way
       expect(rejoin(reload, 1)).toEqual(["undone"]);
       session.command({ case: "cancelWorks", value: { workIds: [4] } });
-      // The page that sent it hears of the command itself. A new one knows only that something is missing.
-      expect(rejoin(reload, 1), "a work cancelled").toEqual(reload ? ["undone"] : []);
+      expect(rejoin(reload, 1), "a work cancelled").toEqual(["undone"]);
       session.order({ case: "dissolveCorps", value: { armyId: 1 } });
-      expect(rejoin(reload, 1), "a corps dissolved").toEqual(reload ? ["undone"] : []);
+      expect(rejoin(reload, 1), "a corps dissolved").toEqual(["undone"]);
       session.order(start);
       session.command({ case: "cancelWorks", value: { workIds: [4] } });
       expect(rejoin(reload, 1), "and a decision before it").toEqual(["undone"]);

@@ -812,6 +812,12 @@ mod tests {
     /// 않고, 다시 맡긴 것도 읽힌다.
     #[test]
     fn a_damaged_plan_at_work_never_brings_the_staff_down() {
+        damage(&[Task::Destroy(ProvinceId(4)), Task::Front(ProvinceId(4))]);
+        // 소탕이 있고 땅의 주인이 그대로면, 맡긴 대상을 다시 구하지 않고 그대로 쓴다.
+        damage(&[Task::Destroy(ProvinceId(0))]);
+    }
+
+    fn damage(tasks: &[Task]) {
         let mut world = grid(8, 4, 2, 1);
         world.initial_stock = 900;
         let army = add_army(&mut world, 0, "A");
@@ -827,8 +833,7 @@ mod tests {
             *on = true;
         }
         staff.order(&Order::SetProduction(list)).unwrap();
-        let tasks = [Task::Destroy(ProvinceId(4)), Task::Front(ProvinceId(4))];
-        for (order_id, task) in (1..).zip(tasks) {
+        for (order_id, task) in (1..).zip(tasks.iter().cloned()) {
             let order = Order::Queue {
                 army,
                 order_id,

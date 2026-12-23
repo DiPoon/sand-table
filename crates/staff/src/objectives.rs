@@ -249,7 +249,7 @@ pub(crate) fn resume(
             let outside = size(&mut area.iter().filter(|p| new(p)));
             let inside = size(&mut area.iter().filter(|p| !new(p)));
             let mainland = area.iter().any(|p| new(p) && ground.is_mainland(*p));
-            if nation.is_some() && mainland && outside >= inside {
+            if nation.is_some() && mainland && outside > inside {
                 *mission = Mission::Breached;
             }
         }
