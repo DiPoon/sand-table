@@ -1076,7 +1076,7 @@ export class Store {
     return p.hub > 0 ? (hubStorage[p.hub - 1] ?? 0) : cellStorage;
   }
 
-  /** Whether there is no room left. A factory there makes nothing, and does not count for the score. */
+  /** Whether there is no room left. A factory there makes nothing. */
   isFull(p: ProvinceState): boolean {
     return !!p.own && p.own.stock >= this.storage(p) - 0.0005;
   }

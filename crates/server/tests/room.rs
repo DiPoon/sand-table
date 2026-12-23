@@ -1436,7 +1436,7 @@ fn the_host_picks_the_time_limit_in_the_lobby() {
     let Outgoing::Snapshot(view) = &messages[0] else {
         panic!("{messages:?}")
     };
-    assert!(view.scores.is_empty(), "제한이 없으면 생산량은 비밀이다");
+    assert!(view.scores.is_empty(), "제한이 없으면 견줄 것이 없다");
     assert_eq!(last_status(&messages).speed, 1);
     // 호스트가 고른 배속은 건드리지 않는다.
     let client = a.id;

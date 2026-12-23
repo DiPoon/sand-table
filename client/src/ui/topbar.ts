@@ -97,16 +97,15 @@ export class TopBar {
     });
   }
 
-  /** What the running factories of every side make, the player's own first. */
+  /** What the factories of every side make, the player's own first. */
   private showScore(store: Store, hint: string) {
     const { scores, static: st } = store;
     this.score.hidden = !scores.length || !st;
     if (this.score.hidden) return;
-    const { sides, all, idle } = scoreline(store);
+    const { sides, all } = scoreline(store);
     const best = Math.max(...scores);
     const name = (id: number) => st!.faction(id)?.name || st!.faction(id)?.key || "?";
-    const more = idle ? S.scoreOf(whole(idle)) : "";
-    const key = sides.map((s) => s.id + s.text).join() + more;
+    const key = sides.map((s) => s.id + s.text).join();
     const title = S.scoreHint(all.map((s) => `${name(s.id)} ${s.text}`).join(", "), hint);
     if (title !== this.score.title) this.score.title = title;
     if (key === this.score.dataset.key) return;
@@ -118,7 +117,6 @@ export class TopBar {
       const value = el("span", "value", this.score, side.text);
       value.style.borderColor = factionColor(side.id);
       value.classList.toggle("leads", side.score === best);
-      if (!i && more) el("span", "idle", this.score, more);
     });
   }
 
@@ -172,7 +170,7 @@ export class TopBar {
     this.stockpile.classList.toggle("dry", runDry(store)); // as the news of it has it: what the hubs hold
     this.made.textContent = S.madeOf(whole(made), whole(potential));
     this.made.classList.toggle("wasting", wasted >= 1);
-    const hint = S.madeHint(whole(potential), whole(wasted));
+    const hint = S.madeHint(whole(made), whole(potential), whole(wasted));
     this.made.parentElement!.title = hint;
     // Where the output decides, it stands by the time that is left instead.
     this.made.parentElement!.hidden = store.scores.length > 0;

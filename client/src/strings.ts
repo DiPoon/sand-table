@@ -82,7 +82,7 @@ export const S = {
     title: "제한 시간",
     minutes: (n: number) => `${n.toLocaleString("ko-KR")}분`,
     none: "없음",
-    timed: "배속 2로 잰 길이입니다. 시간이 다 되면 돌고 있는 생산 시설의 생산이 많은 쪽이 이깁니다.",
+    timed: "배속 2로 잰 길이입니다. 시간이 다 되면 가진 생산 시설의 생산이 많은 쪽이 이깁니다.",
     endless: "항복하거나 무너질 때까지 합니다. 다른 나라의 생산은 보이지 않습니다.",
     hostOnly: "제한 시간은 호스트만 고릅니다",
   },
@@ -98,12 +98,10 @@ export const S = {
   players: "참가자",
   leave: "나가기",
   remaining: "남은 시간",
-  remainingHint: "시간이 다 되면 그 순간 돌고 있는 생산 시설의 생산이 많은 쪽이 이깁니다",
-  aim: "시간이 끝날 때 돌고 있는 생산 시설의 생산이 많은 쪽이 이깁니다. 교전 중이거나 칸이 가득 찬 시설은 세지 않습니다",
+  remainingHint: "시간이 다 되면 그 순간 가진 생산 시설의 생산이 많은 쪽이 이깁니다",
+  aim: "시간이 끝날 때 가진 생산 시설의 생산이 많은 쪽이 이깁니다. 멈춘 시설도 셉니다",
   scoreHint: (names: string, books: string) =>
-    `${names} — 돌고 있는 생산 시설이 한 시간에 만드는 양. 교전 중이거나 칸이 가득 찬 시설은 세지 않습니다. 시간이 다 되면 많은 쪽이 이깁니다 · ${books}`,
-  /** Beside the own score: what it would be with every factory running. */
-  scoreOf: (all: string) => `/${all}`,
+    `${names} — 가진 생산 시설이 모두 돌 때 한 시간에 만드는 양. 시간이 다 되면 많은 쪽이 이깁니다 · ${books}`,
   ended: "끝남",
   endedBy: {
     time: "시간이 다 됨",
@@ -136,16 +134,16 @@ export const S = {
     won: "승리",
     lost: "패배",
     draw: "무승부",
-    time: "시간이 다 됐습니다. 돌고 있는 생산 시설의 생산이 많은 쪽이 이깁니다.",
+    time: "시간이 다 됐습니다. 가진 생산 시설의 생산이 많은 쪽이 이깁니다.",
     /** Some fell before the end: they are not among those compared. */
-    timeLeft: "시간이 다 됐습니다. 남은 진영 가운데 돌고 있는 생산 시설의 생산이 많은 쪽이 이깁니다.",
-    timeDraw: "시간이 다 됐습니다. 돌고 있는 생산 시설의 생산이 같습니다.",
+    timeLeft: "시간이 다 됐습니다. 남은 진영 가운데 가진 생산 시설의 생산이 많은 쪽이 이깁니다.",
+    timeDraw: "시간이 다 됐습니다. 가진 생산 시설의 생산이 같습니다.",
     last: (name: string) => `${name}만 남았습니다.`,
     nobody: "남은 진영이 없습니다.",
     playOn: "나머지 진영이 판을 이어 갑니다.",
     faction: "진영",
     output: "생산",
-    outputHint: "끝난 순간 돌고 있던 생산 시설이 한 시간에 만드는 양",
+    outputHint: "끝난 순간 가진 생산 시설이 모두 돌 때 한 시간에 만드는 양",
     losses: "잃은 사단",
     defeat: {
       [DefeatCause.UNSPECIFIED]: "",
@@ -241,8 +239,8 @@ export const S = {
   stockpileHint: (hubs: string, storage: string, elsewhere: string) =>
     `모든 칸에 쌓인 생산품 · 허브에 ${hubs} / ${storage}, 다른 칸에 ${elsewhere} · 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 그 칸의 것을 쓴다`,
   madeOf: (made: string, potential: string) => (potential === "0" ? `+${made}` : `+${made} / ${potential}`),
-  madeHint: (potential: string, wasted: string) =>
-    `지난 한 시간에 만든 생산품 / 생산 시설이 모두 돌 때 만들 수 있는 양 ${potential} · 칸이 가득 차 만들지 못한 양 ${wasted}`,
+  madeHint: (made: string, potential: string, wasted: string) =>
+    `지난 한 시간에 만든 생산품 ${made} / 생산 시설이 모두 돌 때 만들 수 있는 양 ${potential} · 칸이 가득 차 만들지 못한 양 ${wasted}`,
   spentHint: (repaired: string, built: string, mustered: string) => `지난 한 시간에 쓴 생산품 · 사단 회복 ${repaired} · 건설 ${built} · 사단 창설 ${mustered}`,
   // The products of a province
   coming: "들어오는 것",

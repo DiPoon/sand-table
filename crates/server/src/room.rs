@@ -1159,7 +1159,7 @@ impl Room {
 
     /// 이 판의 제한 시간을 고른다. 대기실이 아니면 무시한다. 다음에 여는 새 판도 이 값으로 시작한다.
     ///
-    /// 제한 시간이 있는 판에서만 모두의 생산량을 보이므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
+    /// 제한 시간이 있는 판에서만 견줄 생산량을 실으므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
     /// 보낸다.
     fn set_time_limit(&mut self, client: ClientId, ticks: u64) {
         let Some(index) = self.as_host(client) else {

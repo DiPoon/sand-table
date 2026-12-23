@@ -60,15 +60,13 @@ export interface Side {
 
 /**
  * The score as the top bar shows it: the own side first, then the two that make the most, as more
- * would take a second row. `all` has everybody. `idle` is what the own side would make with every
- * factory running, where that is more: the player can do something about it.
+ * would take a second row. `all` has everybody.
  */
-export function scoreline({ scores, factionId, books }: Pick<Store, "scores" | "factionId" | "books">): { sides: Side[]; all: Side[]; idle: number } {
+export function scoreline({ scores, factionId }: Pick<Store, "scores" | "factionId">): { sides: Side[]; all: Side[] } {
   const texts = amounts(scores);
   const all = scores.map((score, i) => ({ id: i + 1, score, text: texts[i] }))
     .sort((a, b) => Number(b.id === factionId) - Number(a.id === factionId) || b.score - a.score);
-  const own = all[0]?.id === factionId ? all[0].score : Infinity;
-  return { sides: all.slice(0, 3), all, idle: books.potential >= own + 1 ? books.potential : 0 };
+  return { sides: all.slice(0, 3), all };
 }
 
 /** What each side makes, with the decimals that tell different amounts apart. */

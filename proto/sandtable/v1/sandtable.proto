@@ -445,8 +445,8 @@ message Snapshot {
   repeated ArmyView armies = 4;
   FactionView faction = 5; // always set
   repeated RailView rails = 6;
-  // What the running factories of every faction make, per tick in thousandths of a product, in the
-  // order of their IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+  // What the factories that every faction holds make when they run, per tick in thousandths of a product,
+  // in the order of their IDs: what time-out decides by. Empty in a match without a time limit.
   repeated int64 scores = 7;
   repeated SendView sends = 8; // the viewer's own, in the order of their IDs
 }
@@ -634,8 +634,8 @@ message MatchResult {
 
 message FactionResult {
   uint32 faction_id = 1;
-  // what its running factories made per tick at the end, thousandths of a product: what time-out
-  // decides by. A defeated faction has no land, so it makes nothing
+  // what the factories it held at the end make per tick when they run, thousandths of a product: what
+  // time-out decides by. A defeated faction has no land, so it has none
   int64 output = 2;
   uint32 lost = 3; // divisions destroyed
 }

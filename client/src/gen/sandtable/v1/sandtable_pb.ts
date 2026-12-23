@@ -1886,8 +1886,8 @@ export type Snapshot = Message<"sandtable.v1.Snapshot"> & {
   rails: RailView[];
 
   /**
-   * What the running factories of every faction make, per tick in thousandths of a product, in the
-   * order of their IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+   * What the factories that every faction holds make when they run, per tick in thousandths of a product,
+   * in the order of their IDs: what time-out decides by. Empty in a match without a time limit.
    *
    * @generated from field: repeated int64 scores = 7;
    */
@@ -2429,8 +2429,8 @@ export type FactionResult = Message<"sandtable.v1.FactionResult"> & {
   factionId: number;
 
   /**
-   * what its running factories made per tick at the end, thousandths of a product: what time-out
-   * decides by. A defeated faction has no land, so it makes nothing
+   * what the factories it held at the end make per tick when they run, thousandths of a product: what
+   * time-out decides by. A defeated faction has no land, so it has none
    *
    * @generated from field: int64 output = 2;
    */

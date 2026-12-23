@@ -607,7 +607,7 @@ fn the_corps_the_other_faction_founds_cannot_be_inferred_from_our_view() {
     }
 }
 
-/// 제한 시간이 있는 판에서는 진영마다의 돌고 있는 생산량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
+/// 제한 시간이 있는 판에서는 진영마다 가진 생산 시설의 생산량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
 /// 보내기와 장부와 벌인 일은 무엇으로 바꿔도 내 뷰가 그대로다. 제한 시간이 없으면 합계도 없다.
 #[test]
 fn only_the_total_output_of_the_others_is_public() {

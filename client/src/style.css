@@ -756,12 +756,8 @@ input {
 
 .remaining .value.short,
 .economy .value.dry,
-.economy .value.wasting,
-.score .idle {
+.economy .value.wasting {
   color: #ff8a55;
-}
-.score .idle {
-  font-size: 13px;
 }
 
 .score {
