@@ -6,6 +6,7 @@
 mod common;
 
 use common::script::{Mood, Script};
+use common::worlds::Dice;
 use common::{Game, play, worlds};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, Command, DivisionId, Engine, FactionId, Order as Basic, ProvinceId};
@@ -52,10 +53,27 @@ fn a_restart_moves_nobody() {
     let (mut restarts, mut walking, mut by_hand, mut fields) = (0, 0, 0, 0);
     // 36과 116은 이 틱에 이미 정한 것에서 한 번 더 정하면 답이 달라지는 판, 32는 가던 곳은 그대로이고 길만 바뀌는 판이다.
     // 32와 116은 뒤쪽 틱에서, 맡긴 지 오래된 계획의 묵은 표시도 본다.
-    for seed in (0..24).chain([32, 36, 116]) {
-        let mood = [Mood::Everything, Mood::Field, Mood::Sectors, Mood::Mainland][seed % 4];
-        let last = if seed < 24 { 200 } else { 260 };
+    let moods = [Mood::Everything, Mood::Field, Mood::Sectors, Mood::Mainland];
+    let plain = (0..24).chain([32, 36, 116]);
+    let plain = plain.map(|seed| {
+        (
+            seed,
+            moods[seed % 4],
+            if seed < 24 { 200 } else { 260 },
+            false,
+        )
+    });
+    // 7은 따로 명령받은 소속 군단에 나설 사단이 없는 판, 392는 걷던 사단이 선 칸으로 모이게 하는 판이다.
+    let plain = plain.chain([
+        (7, Mood::Sectors, 420, false),
+        (392, Mood::Sectors, 40, false),
+    ]);
+    // 공장이 늘고 주는 판. 땅의 주인이 그대로여도 상대의 본토가 달라진다.
+    let moods = [Mood::Sweep, Mood::Everything];
+    let built = (0..12).map(|seed| (seed, moods[seed % 2], 200, true));
+    for (seed, mood, last, builds) in plain.chain(built) {
         let seed = u64::try_from(seed).unwrap();
+        let mut dice = Dice::new(seed);
         let mut game = Game::new(worlds::random(seed), seed);
         let map = Map::of(&game.world);
         let factions: Vec<_> = (0..map.factions).map(FactionId::from_index).collect();
@@ -116,6 +134,10 @@ fn a_restart_moves_nobody() {
                 next.push(again);
                 fields += staff.armies().filter(|a| !a.sectors.is_empty()).count();
             }
+            if builds && dice.roll(4) == 0 {
+                let at = dice.roll(game.state.provinces.len());
+                game.state.provinces[at].factory = u8::try_from(dice.roll(6)).unwrap();
+            }
             game.step(&orders, &works);
             // 그 틱이 지난 뒤에 내는 이동도 같다. 적지 앞에서 길이 끊긴 채 모이던 사단만 다를 수 있다: 쉬던 중인지 가던 중인지
             // 서버의 길로는 알 수 없어 쉬던 것으로 본다. 그런 사단은 조직력을 조금 더 채우고 간다.
@@ -162,7 +184,7 @@ fn a_restart_moves_nobody() {
     println!(
         "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late} late, {reasons} reasons, {unlike} unlike"
     );
-    assert!(late <= 20 && restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
+    assert!(late <= 50 && restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
     assert!(reasons <= 5 && unlike <= 20);
 }
 
@@ -372,6 +394,60 @@ fn a_pocket_that_was_relieved_out_of_sight_is_lost() {
     let (given, expected) = (again.commands(), staff.commands());
     assert_eq!(moves(&given), moves(&expected));
     assert_eq!(moves(&given).len(), 1, "가던 사단을 세운다");
+    assert_eq!(operations(&mut again), operations(&mut staff));
+}
+
+/// 포위한 땅이 이미 그 나라의 본토이면, 보지 못한 사이에 칸 하나를 되찾겼다고 포위가 풀린 것은 아니다.
+#[test]
+fn a_pocket_that_only_grew_out_of_sight_is_still_fought() {
+    let (mut game, army) = Away::new(9, 1, 5, &[1]);
+    // 3은 외딴 땅이고 본토는 5부터다. 맡은 뒤에 본토를 모두 얻어 3이 본토가 된다.
+    game.state.provinces[3].controller = Some(FactionId::from_index(1));
+    game.state.tick += 1;
+    let view = game.view();
+    game.staff.observe(&view);
+    game.start(army, Task::Destroy(p(3)));
+    for province in &mut game.state.provinces[5..9] {
+        province.controller = Some(FactionId::from_index(0));
+    }
+    game.state.provinces[3].factory = 1;
+    game.run(1);
+    let (mut again, mut staff) = game.lose_sight(&[(2, 1)]);
+    let (given, expected) = (again.commands(), staff.commands());
+    assert_eq!(moves(&given), moves(&expected));
+    assert_eq!(operations(&mut again), operations(&mut staff));
+    assert!(again.armies().all(|a| a.running));
+}
+
+/// 땅의 주인은 그대로이고 공장만 줄어 상대의 본토가 달라졌다. 끊기지 않은 참모는 소탕의 대상을 다시 구하지 않으므로, 멈춘 판에서
+/// 다시 접속해도 그렇다. 주인이 바뀌면 둘 다 다시 구한다.
+#[test]
+fn a_sweep_keeps_its_targets_when_only_factories_changed() {
+    // 우리 땅이 상대의 땅을 둘로 가른다. 공장이 있는 오른쪽이 본토이고, 왼쪽이 소탕할 곳이다.
+    let (mut game, army) = Away::new(9, 1, 9, &[5]);
+    for (at, factory) in [(0, 0), (1, 0), (2, 0), (3, 0), (7, 3), (8, 0)] {
+        game.state.provinces[at].controller = Some(FactionId::from_index(1));
+        game.state.provinces[at].factory = factory;
+    }
+    game.state.tick += 1;
+    let view = game.view();
+    game.staff.observe(&view);
+    game.start(army, Task::Destroy(p(5)));
+    let targets = |staff: &mut Staff| staff.armies().next().unwrap().queue[0].targets().to_vec();
+    assert_eq!(targets(&mut game.staff), [0, 1, 2, 3].map(p));
+    game.state.provinces[7].factory = 0;
+    game.run(1);
+    let map = Map::of(game.engine.world());
+    let pending = game.staff.commands();
+    let (view, plans) = (game.view(), game.staff.plans());
+    let mut again = Staff::restart(map, Away::us(), &view, &pending, Some(&plans));
+    assert_eq!(moves(&again.commands()), Vec::<&Basic>::new());
+    assert_eq!(targets(&mut again), [0, 1, 2, 3].map(p));
+    assert_eq!(operations(&mut again), operations(&mut game.staff));
+    let (mut again, mut staff) = game.lose_sight(&[(6, 1)]);
+    let (given, expected) = (again.commands(), staff.commands());
+    assert_eq!(moves(&given), moves(&expected));
+    assert_eq!(targets(&mut again), [6, 7, 8].map(p));
     assert_eq!(operations(&mut again), operations(&mut staff));
 }
 

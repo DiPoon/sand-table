@@ -16,7 +16,7 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
-use crate::plans::{Plans, left_to_take};
+use crate::plans::{Plans, left_to_take, owners};
 use crate::share::front_cells;
 
 /// 돌아온 책상과, 그러면서 알게 된 것.
@@ -85,7 +85,12 @@ pub(crate) fn resume(
         armies.map(|a| (a.id, a.queue.first().cloned())).collect()
     };
     let before = current(&desk);
-    desk.resume_missions(map);
+    // 끊기지 않은 참모는 땅의 주인이 바뀔 때만 대상을 다시 구한다. 그대로인데 다시 구하면, 공장이 늘거나 줄어 상대의 본토가 달라진
+    // 만큼 소탕의 대상이 바뀐다.
+    let held = plans.and_then(|plans| plans.owners);
+    if held.is_none() || held != owners(&desk) {
+        desk.resume_missions(map);
+    }
     desk.advance_orders();
     for (old, now) in before.iter().zip(current(&desk)) {
         if *old != now {
@@ -159,9 +164,10 @@ pub(crate) fn resume(
     for i in 0..desk.armies.len() {
         let army = &desk.armies[i];
         let holds = army.running && army.destination.is_none();
-        // 야전군 안에서 따로 맡긴 작전을 실행하지 않고 있는 군단의 표시는 내려가지 않는다. 끊기지 않은 참모도 그 야전군의 자리를
-        // 틱마다 다시 나눈다.
-        let idle_child = army.parent.is_some() && army.independent() && !army.active();
+        // 야전군 안에서 따로 맡긴 작전을 실행하지 않고 있거나 나설 사단이 없는 군단의 표시는 내려가지 않는다. 끊기지 않은 참모도 그
+        // 야전군의 자리를 틱마다 다시 나눈다.
+        let idle = !army.active() || desk.troops(i).next().is_none();
+        let idle_child = army.parent.is_some() && army.independent() && idle;
         let changed = holds && (rewound || again.contains(&army.id));
         settled &= !changed;
         let redeploy = changed || idle_child;
@@ -172,6 +178,15 @@ pub(crate) fn resume(
         if partial {
             army.wait = Some(Wait::Partial);
         }
+    }
+    desk.advance_orders();
+    // 다 모였는지도 끊기지 않은 참모처럼 새 뷰에서만 새로 본다. 이미 본 뷰에서 또 보면, 그 뒤에 거둔 길과 바뀐 편성까지 얹혀 있어
+    // 집결이 한 틱 먼저 끝난다. 미룬 것은 다음 뷰가 오면 끝난다.
+    if plans.is_some_and(|plans| plans.tick != view.tick) {
+        desk.arrivals();
+    } else {
+        let gathering = desk.armies.iter().filter(|a| a.destination.is_some());
+        desk.gathering = gathering.map(|a| a.id).collect();
     }
     desk.settle();
     desk.mark_losses(map);

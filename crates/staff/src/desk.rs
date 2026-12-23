@@ -42,6 +42,8 @@ pub(crate) struct Desk {
     pub founding: u32,
     /// 새로 시작하며 이동을 다음 뷰로 미룬 조직. 달라진 것이 없어도 한 번 더 정한다.
     pub put_off: Vec<ArmyId>,
+    /// 이 뷰에서 다 모였는지를 이미 본 조직. 다시 접속했을 때만 있고, 다음 뷰까지 또 보지 않는다.
+    pub gathering: Vec<ArmyId>,
 }
 
 /// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.
@@ -91,6 +93,7 @@ impl Desk {
             armies: Vec::new(),
             founding: 0,
             put_off: Vec::new(),
+            gathering: Vec::new(),
         }
     }
 
@@ -120,6 +123,7 @@ impl Desk {
             .is_some_and(|tick| view.tick != tick.saturating_add(1));
         self.tick = Some(view.tick);
         self.founding = 0;
+        self.gathering.clear();
         self.see_factories(view);
         let gone = self.meet_corps(view);
         self.enemies.clear();
@@ -142,6 +146,8 @@ impl Desk {
         if before != self.control {
             self.retarget(map, &before);
         }
+        self.advance_orders();
+        self.arrivals();
         self.settle();
         self.mark_losses(map);
         self.divisions.retain(Division::is_alive);
@@ -491,6 +497,7 @@ impl Desk {
     pub(crate) fn decide(&mut self, map: &Map, buffers: Buffers<'_>) {
         self.start_next(map, buffers.0);
         self.advance_orders();
+        self.arrivals();
         self.deploy(map, buffers);
         self.put_off.clear();
         self.withdraw(map);

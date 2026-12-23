@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DecodeError, DivisionId, FactionId, ProvinceId};
+use sim::{ArmyId, DecodeError, DivisionId, FactionId, Hash, ProvinceId};
 
 use crate::army::{Army, Wait};
 use crate::desk::Desk;
@@ -24,6 +24,9 @@ pub struct Plans {
     /// 지역 점령이 지금의 작전인 조직마다, 아직 우리 것이 아닌 칸. 점령할 칸은 땅을 얻고 잃어도 그대로라, 그사이에 달라진 것이
     /// 있는지를 이것으로 안다.
     pub(crate) left: Vec<(ArmyId, Vec<ProvinceId>)>,
+    /// 소탕을 맡겼으면, 칸마다의 주인을 한데 줄인 값([`owners`]). 소탕은 어느 땅이 상대의 본토인지에 달렸고, 참모는 그것을 땅의
+    /// 주인이 바뀔 때만 다시 가린다. 그사이에 공장만 늘거나 줄었으면 대상이 그대로여야 하므로, 주인이 바뀌었는지를 이것으로 안다.
+    pub(crate) owners: Option<Hash>,
     /// 직접 보낸 사단. 번호 순이다.
     pub(crate) marches: Vec<March>,
     /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단. 번호 순이다.
@@ -75,6 +78,7 @@ impl Plans {
             tick: desk.tick.unwrap_or(0),
             armies: armies.collect(),
             left: left_to_take(desk),
+            owners: owners(desk),
             marches: marches.collect(),
             waiting: Vec::new(),
             wishes,
@@ -105,11 +109,13 @@ impl Plans {
                 tick: _,
                 armies,
                 left,
+                owners,
                 marches,
                 waiting: _,
                 wishes,
             } = a;
-            (armies, left, marches, wishes) == (&b.armies, &b.left, &b.marches, &b.wishes)
+            (armies, left, owners, marches, wishes)
+                == (&b.armies, &b.left, &b.owners, &b.marches, &b.wishes)
         };
         let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
         if same(self, kept) && !applied {
@@ -128,6 +134,7 @@ impl Plans {
             mission.forget_ground();
         }
         plans.left.clear();
+        plans.owners = None;
         plans.marches.clear(); // 플레이어가 이동을 새로 정한 것은 부르는 쪽이 안다
         for work in &mut plans.wishes.cancelled {
             work.progress = 0;
@@ -167,6 +174,14 @@ fn goals(d: &Division) -> Option<Vec<ProvinceId>> {
         .chain(d.waypoints.iter().copied())
         .collect();
     (!goals.is_empty()).then_some(goals)
+}
+
+/// 예약까지 어디든 소탕이 있으면, 칸마다의 주인을 한데 줄인 값. 주인이 하나라도 바뀌면 달라진다.
+pub(crate) fn owners(desk: &Desk) -> Option<Hash> {
+    let mut missions = desk.armies.iter().flat_map(|army| &army.queue);
+    missions.find(|mission| matches!(mission, Mission::Sweep { .. }))?;
+    let owners = desk.control.iter().map(|c| c.map_or(0, FactionId::get));
+    Some(Hash::of(&owners.collect::<Vec<u8>>()))
 }
 
 /// 지역 점령이 지금의 작전인 조직마다, 아직 우리 것이 아닌 칸.

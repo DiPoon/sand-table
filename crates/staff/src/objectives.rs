@@ -218,7 +218,8 @@ pub fn update(
 /// 바뀐 것이 없으면 그대로다.
 ///
 /// [`update`]와 다른 것은 하나다. 포위한 땅이 그 나라의 바깥 땅과 다시 이어졌는지를, 새로 이어진 땅에 본토가 있는지로 안다. 어느
-/// 칸이 전부터 그 나라의 것이었는지 모르기 때문이다. 본토에 닿지 않았으면 넓어진 땅을 계속 친다.
+/// 칸이 전부터 그 나라의 것이었는지 모르기 때문이다. 본토에 닿지 않았으면 넓어진 땅을 계속 친다. 맡던 땅이 어느새 본토가 되어 있으면
+/// 되찾긴 칸 하나도 본토이므로, 새로 이어진 땅이 맡던 땅에 못 미치면 풀린 것이 아니다: 바깥에 본토가 따로 있었다면 그만큼은 된다.
 pub(crate) fn resume(
     map: &Map,
     control: &[Option<FactionId>],
@@ -239,8 +240,16 @@ pub(crate) fn resume(
             let old = area.clone();
             ground.track(control, area, *nation, false, enemies);
             let new = |p: &ProvinceId| old.binary_search(p).is_err();
-            let joined = |p: &ProvinceId| new(p) && ground.is_mainland(*p);
-            if nation.is_some() && area.iter().any(joined) {
+            // 본토를 가리는 것과 같은 차례로 견준다.
+            let size = |cells: &mut dyn Iterator<Item = &ProvinceId>| {
+                cells.fold((0_u32, 0_usize), |(levels, count), p| {
+                    (levels + u32::from(factories[p.index()]), count + 1)
+                })
+            };
+            let outside = size(&mut area.iter().filter(|p| new(p)));
+            let inside = size(&mut area.iter().filter(|p| !new(p)));
+            let mainland = area.iter().any(|p| new(p) && ground.is_mainland(*p));
+            if nation.is_some() && mainland && outside >= inside {
                 *mission = Mission::Breached;
             }
         }

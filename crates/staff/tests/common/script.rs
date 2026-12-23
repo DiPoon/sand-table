@@ -17,6 +17,8 @@ pub enum Mood {
     Sectors,
     /// 작전의 종류와 조작을 모두 섞는다.
     Everything,
+    /// 우리 땅을 눌러 거는 소탕. 주변의 포위 지역을 계속 친다.
+    Sweep,
 }
 
 pub struct Script {
@@ -69,6 +71,7 @@ impl Script {
         let &(ours, hostile) = self.dice.pick(&border)?;
         match (self.mood, self.dice.roll(10)) {
             (Mood::Mainland | Mood::Field, _) => Some(Task::Destroy(hostile)),
+            (Mood::Sweep, _) => Some(Task::Destroy(ours)),
             (Mood::Sectors, 0..6) | (_, 0..2) => Some(Task::Front(ours)),
             (Mood::Sectors, _) | (_, 2..6) => {
                 let size = 1 + self.dice.roll(9);

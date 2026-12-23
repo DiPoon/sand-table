@@ -72,7 +72,7 @@ impl Desk {
         self.armies = armies;
     }
 
-    /// 마친 작전을 목록에서 빼고, 다 모인 집결을 끝내거나 다음 집결지로 보낸다.
+    /// 마친 작전을 목록에서 뺀다.
     pub(crate) fn advance_orders(&mut self) {
         let (control, faction) = (&self.control, Some(self.faction));
         // 예약한 전선의 차례가 온 조직이 맡는 칸. 겹친 전선도 함께 자리를 다시 정한다.
@@ -97,20 +97,20 @@ impl Desk {
             }
         }
         self.reopen(begun);
-        if self.armies.iter().any(|a| a.destination.is_some()) {
-            self.arrivals();
-        }
     }
 
     /// 군단부터 집결을 끝낸 다음 야전군의 가용 부대를 센다. 막 복귀한 군단도 포함한다.
     ///
     /// 다 모인 조직은 쌓아 둔 다음 집결지로 간다. 없으면 집결이 끝나고 하던 작전을 잇는다.
-    fn arrivals(&mut self) {
+    pub(crate) fn arrivals(&mut self) {
         // 야전군은 군단 뒤에 늘어서 있다.
         for i in 0..self.armies.len() {
             let Some(goal) = self.armies[i].destination else {
                 continue;
             };
+            if self.gathering.contains(&self.armies[i].id) {
+                continue;
+            }
             let follows = |armies: &[Army], d: &Division| {
                 d.corps.and_then(|corps| army::effective(armies, corps)) == Some(i)
             };
@@ -147,7 +147,6 @@ impl Desk {
     /// 종료 조건과, 맡은 자리와 남은 길이 아직 유효한지 확인한다. 맡은 자리를 잃은 사단은 멈추고,
     /// 적 칸에 있었으면 스스로 물러난다.
     pub(crate) fn settle(&mut self) {
-        self.advance_orders();
         for i in 0..self.divisions.len() {
             let d = &self.divisions[i];
             if d.off_duty() {

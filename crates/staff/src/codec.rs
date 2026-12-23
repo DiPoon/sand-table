@@ -33,6 +33,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         tick,
         armies,
         left,
+        owners,
         marches,
         waiting,
         wishes,
@@ -50,6 +51,10 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         e.u32(army.0);
         write_line(e, cells);
     });
+    e.bool(owners.is_some());
+    if let Some(owners) = owners {
+        e.hash(owners);
+    }
     write_all(&mut e, marches, |e, March { division, goals }| {
         e.u32(division.0);
         write_line(e, goals);
@@ -89,6 +94,7 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
         tick: d.u64()?,
         armies: read_all(&mut d, 1, |d| read_army(d, map, faction))?,
         left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
+        owners: d.bool()?.then(|| d.hash()).transpose()?,
         marches: read_all(&mut d, 8, |d| {
             Ok(March {
                 division: DivisionId(d.u32()?),
