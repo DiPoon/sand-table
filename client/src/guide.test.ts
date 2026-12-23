@@ -64,26 +64,34 @@ describe("a first match", () => {
     expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "tool" });
   });
 
-  it("says when an order stands in the way: nothing can follow it", () => {
+  it("has whatever comes before 섬멸 taken back: it may never end", () => {
     const guide = new Guide(shelf());
     // 섬멸 on the own land gives a sweep.
-    for (const kind of [SWEEP, OCCUPY, BREACHED]) {
-      const s = scene([corps(1, [kind], { running: true }), corps(2)], { army: 1, tool: "destroy" });
-      expect(guide.next(s)).toEqual({ step: { kind: "clear", mission: kind }, sent: 0, all: 2 });
+    for (const kind of [SWEEP, OCCUPY, BREACHED, FRONT]) {
+      for (const running of [false, true]) {
+        for (const queue of [[kind], [kind, MAINLAND]]) {
+          const s = scene([corps(1, queue, { running }), corps(2)], { army: 1, tool: "destroy" });
+          expect(guide.next(s)).toEqual({ step: { kind: "clear", mission: kind }, sent: 0, all: 2 });
+        }
+      }
     }
-    // A front can be followed.
-    expect(step(guide, scene([corps(1, [FRONT], { running: true }), corps(2)], { army: 1, tool: "destroy" }))).toEqual({ kind: "target" });
-    expect(sent(guide, scene([corps(1, [FRONT, MAINLAND], { running: true }), corps(2)], { army: 1 }))).toEqual([1, 2]);
+    // What comes after it does no harm.
+    expect(sent(guide, scene([corps(1, [MAINLAND, FRONT], { running: true }), corps(2)]))).toEqual([1, 2]);
   });
 
-  it("asks a corps once: not again when it is done, or stopped", () => {
+  it("counts a corps only while it goes for the enemy, or when it is done with that", () => {
     const guide = new Guide(shelf());
-    guide.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)]));
-    expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "pick", corps: [2] });
-    // Another one with its number is asked.
-    expect(step(guide, scene([corps(1, [], { founded: 9 }), corps(2)]))).toEqual({ kind: "pick", corps: [1, 2] });
-    guide.startOver();
-    expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "tool" });
+    const step1 = (a: Army) => guide.next(scene([a, corps(2)], { army: 1 }));
+    const goes = corps(1, [MAINLAND], { running: true });
+    expect(step1(goes)).toMatchObject({ step: { kind: "pick", corps: [2] }, sent: 1 });
+    // Stopped, taken back, or sent somewhere by hand since: it is asked again.
+    expect(step1({ ...goes, running: false, wait: Wait.PAUSED })).toMatchObject({ step: { kind: "run" }, sent: 0 });
+    expect(step1(corps(1))).toMatchObject({ step: { kind: "tool" }, sent: 0 });
+    expect(step1(corps(1, [], { wait: Wait.PAUSED }))).toMatchObject({ step: { kind: "tool" }, sent: 0 });
+    expect(step1({ ...goes, running: false, destination: 7 })).toMatchObject({ step: { kind: "run" }, sent: 0 });
+    // Done with it, unlike a front that ended.
+    expect(step1(corps(1, [], { ending: Ending.DESTROY }))).toMatchObject({ step: { kind: "pick", corps: [2] }, sent: 1 });
+    expect(step1(corps(1, [], { ending: Ending.FRONT }))).toMatchObject({ step: { kind: "tool" }, sent: 0 });
   });
 
   it("counts the corps that have divisions, and those that go with their field army", () => {
@@ -96,6 +104,10 @@ describe("a first match", () => {
     const running = scene(under(field([MAINLAND], true)), { army: -1 });
     expect(step(guide, running)).toEqual({ kind: "pick", corps: [2] });
     expect(sent(guide, running)).toEqual([1, 2]);
+    // With a front of its own it is picked itself: the orders of the field army are fine.
+    const apart = [corps(1, [FRONT], { parent: -1, running: true }), corps(2, [], { parent: -1 }), field([MAINLAND], true)];
+    expect(step(guide, scene(apart, { army: -1 }))).toEqual({ kind: "pick", corps: [1] });
+    expect(step(guide, scene(apart, { army: 1 }))).toEqual({ kind: "clear", mission: FRONT });
     // One with orders of its own does not take part in those of its field army.
     const own = new Guide(shelf());
     expect(step(own, scene([corps(1, [OCCUPY], { parent: -1 }), field([MAINLAND], true)], { manned: new Set([1]) }))).toEqual({ kind: "pick", corps: [1] });

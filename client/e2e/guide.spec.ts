@@ -5,6 +5,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
+import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { applied, fitted, redrawn } from "./army-match";
 import { rejoin } from "./two-browsers";
 
@@ -140,21 +141,55 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     await page.keyboard.press((await told(page)).key);
   });
 
+  await test.step("off the path and back: a front in the way is taken back, and a corps that was stopped is not ready", async () => {
+    const [f, c] = await page.evaluate(() => ["전선", "작전 중지"].map((name) =>
+      [...document.querySelectorAll(".army-actions button")].find((b) => b.textContent!.startsWith(name))!.querySelector("kbd")!.textContent!.toLowerCase()));
+    await page.keyboard.press(f);
+    await clickLand(page, false);
+    await step(page, "clear");
+    await page.keyboard.press("v");
+    await expect.poll(() => runs(page, 2)).toBe(true);
+    // 섬멸 behind it would wait for ever, and is not taken for done.
+    await page.keyboard.press("r");
+    await clickLand(page, false);
+    await page.keyboard.press("v");
+    await expect(count(page)).toHaveText("준비한 군단 1/3");
+    await step(page, "clear");
+    await expect(text(page)).toContainText("이 군단은 전선을 맡고 있습니다");
+    await shot(page, "front-first");
+    await (await told(page)).button.click();
+    await step(page, "tool");
+    await page.keyboard.press((await told(page)).key);
+    await clickLand(page, false);
+    await step(page, "run");
+    await page.keyboard.press((await told(page)).key);
+    await expect(count(page)).toHaveText("준비한 군단 2/3");
+    await page.keyboard.press(c);
+    await expect(count(page)).toHaveText("준비한 군단 1/3");
+    await step(page, "run");
+    await page.keyboard.press((await told(page)).key);
+    await expect(count(page)).toHaveText("준비한 군단 2/3");
+  });
+
   await test.step("with the keys it goes as well, and every corps fights", async () => {
     await paused(page, true);
-    for (const n of [2, 3]) {
-      await page.keyboard.press("Escape");
-      await page.keyboard.press("Escape");
-      await step(page, "pick");
-      await page.keyboard.press(String(n));
-      await step(page, "tool");
-      await page.keyboard.press((await told(page)).key);
-      await clickLand(page, false);
-      await step(page, "run");
-      await page.keyboard.press((await told(page)).key);
-      await expect(count(page)).toHaveText(`준비한 군단 ${n}/3`);
-    }
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await step(page, "pick");
+    await page.keyboard.press("3");
+    await step(page, "tool");
+    await page.keyboard.press((await told(page)).key);
+    await clickLand(page, false);
+    await step(page, "run");
+    await page.keyboard.press((await told(page)).key);
+    await expect(count(page)).toHaveText("준비한 군단 3/3");
     await step(page, "done");
+    // What the card says now is so: each goes for the enemy, with nothing before it.
+    const first = await page.evaluate(() => window.sandtable.store.corps().map((a) => {
+      const { queue, running, destination } = window.sandtable.store.army(a.id)!;
+      return { kind: queue[0]?.kind, running, destination };
+    }));
+    expect(first).toEqual(Array(3).fill({ kind: MissionKind.MAINLAND, running: true, destination: undefined }));
     await paused(page, false);
     await expect(text(page)).toContainText("생산이 많은 쪽이 이깁니다");
     await shot(page, "done");

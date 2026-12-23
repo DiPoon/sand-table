@@ -26,6 +26,8 @@ export async function join(page: Page, name: string, faction: string) {
  * The page takes no orders in the lobby, but by the first tick the list has ordered something. So this one goes past that.
  */
 export async function listOff(page: Page) {
+  // Nothing is built in a match that is over, and its staff takes no orders.
+  if (await page.evaluate((ended) => window.sandtable.store.status!.phase === ended, MatchPhase.ENDED)) return;
   const fixed = [ProductionKind.FIGHTING, ProductionKind.RESTING, ProductionKind.MANUAL];
   await page.evaluate(({ fixed, phase }) => {
     const g = window.sandtable as unknown as { store: Game["store"]; sendList(list: object): void };

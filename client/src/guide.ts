@@ -3,8 +3,7 @@
 // operation. Which of them comes next is read off the match itself, never counted: it goes on when
 // the player has done it, by whatever button or key, and back when the player took it back.
 
-import { persistent } from "./area";
-import { MissionKind } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind } from "./gen/sandtable/v1/staff_pb";
 import { independent, type Tool } from "./ops";
 import type { Army, StaticInfo } from "./store";
 
@@ -18,7 +17,7 @@ export type Step =
   | { kind: "tool" }
   /** Click land of the enemy with it. */
   | { kind: "target" }
-  /** The corps has an order that nothing can follow: take it back. */
+  /** The corps has an order that comes before, and may never end: take it back. */
   | { kind: "clear"; mission: MissionKind }
   /** Start what is ordered. */
   | { kind: "run" }
@@ -43,18 +42,16 @@ export interface Scene {
   tool: Tool | null;
 }
 
-/** What 섬멸 on land of the enemy gives. On the own land it gives a sweep, which waits for an encirclement. */
-const destroys = ({ queue }: Army) => queue.some(({ kind }) => kind === MissionKind.MAINLAND || kind === MissionKind.POCKET);
+/** Whether it destroys as soon as it starts: 섬멸 on land of the enemy, with nothing before it. On the own land it gives a sweep, which waits for an encirclement. */
+const destroys = ({ queue: [first] }: Army) => first?.kind === MissionKind.MAINLAND || first?.kind === MissionKind.POCKET;
 
-/** A corps, told from a later one with its number. */
-const named = ({ id, founded }: Army) => `${id} ${founded}`;
+/** Whether it goes for the enemy now, not to a place it was sent to by hand, or has done with that. Nothing is remembered: one that is stopped is asked again. */
+const sentOut = (a: Army) => (a.running && destroys(a) && a.destination === undefined) || (!a.queue.length && a.ending === Ending.DESTROY);
 
 /** Only a match of two nations is followed along: there every corps goes for the other one. Among several that would be bad advice. */
 export const teaches = (st: Pick<StaticInfo, "factions">) => st.factions.length === 2;
 
 export class Guide {
-  /** The corps that have set out in this match. One that is done with its order, or was stopped, is not asked for again. */
-  private readonly sent = new Set<string>();
   private following: boolean;
   private finished = false;
   /** The match stands still for the player to read, or has done so. */
@@ -77,9 +74,8 @@ export class Guide {
     this.keep(on);
   }
 
-  /** Another match: its corps have the numbers of the old ones. */
+  /** Another match. */
   startOver() {
-    this.sent.clear();
     if (this.finished) this.following = false;
     this.finished = false;
     this.holding = "not yet";
@@ -114,12 +110,9 @@ export class Guide {
     if (!this.following) return null;
     const corps = armies.filter((a) => !a.field && manned.has(a.id));
     if (!corps.length) return null;
-    for (const c of corps) {
-      // A corps without orders of its own goes by those of its field army.
-      const led = independent(c) ? c : (armies.find((a) => a.id === c.parent) ?? c);
-      if (led.running && destroys(led)) this.sent.add(named(c));
-    }
-    const left = corps.filter((c) => !this.sent.has(named(c)));
+    // A corps without orders of its own goes by those of its field army.
+    const led = (c: Army) => (independent(c) ? c : (armies.find((a) => a.id === c.parent) ?? c));
+    const left = corps.filter((c) => !sentOut(led(c)));
     const at = (step: Step): Followed => ({ step, sent: corps.length - left.length, all: corps.length });
     if (this.finished || !left.length) {
       if (!this.finished) this.keep(false); // a reload does not start over
@@ -127,12 +120,12 @@ export class Guide {
       return at({ kind: "done" });
     }
     const chosen = armies.find((a) => a.id === army);
-    if (!chosen || !left.some((c) => c === chosen || (chosen.field && c.parent === chosen.id))) {
+    if (!chosen || !left.some((c) => c === chosen || led(c) === chosen)) {
       return at({ kind: "pick", corps: left.map((c) => c.id) });
     }
     if (destroys(chosen)) return at({ kind: "run" });
-    const last = chosen.queue.at(-1);
-    if (last && (persistent(last) || last.kind === MissionKind.BREACHED)) return at({ kind: "clear", mission: last.kind });
+    // Whatever else comes first would have to end before it destroys anything, and a front or a sweep may never.
+    if (chosen.queue.length) return at({ kind: "clear", mission: chosen.queue[0].kind });
     return at({ kind: tool === "destroy" ? "target" : "tool" });
   }
 
