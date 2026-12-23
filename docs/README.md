@@ -233,6 +233,7 @@ PR과 `main`에 push할 때마다 GitHub Actions가 테스트를 돌린다. PR�
 | [ci-plan.md](ci-plan.md) | 작업 계획 — CI와 누락 방지 테스트 (구현 완료, 계획과 달라진 점은 문서 끝) |
 | [kept-plans-plan.md](kept-plans-plan.md) | 작업 계획 — 플레이어가 정한 것을 서버가 맡아 둔다 |
 | [replay-plan.md](replay-plan.md) | 작업 계획 — 끝난 판을 전체 지도에서 다시 보기 |
+| [navy-plan.md](navy-plan.md) | 작업 계획 — 바다, 군함, 상륙 |
 
 ## 확정된 결정
 

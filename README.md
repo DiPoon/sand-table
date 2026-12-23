@@ -134,6 +134,7 @@ PR과 `main`에서는 GitHub Actions([ci.yml](.github/workflows/ci.yml))가 같�
 | [ci-plan.md](docs/ci-plan.md) | 작업 계획: CI와 누락 방지 테스트 (구현 완료) |
 | [kept-plans-plan.md](docs/kept-plans-plan.md) | 작업 계획: 플레이어가 정한 것을 서버가 맡아 둔다 |
 | [replay-plan.md](docs/replay-plan.md) | 작업 계획: 끝난 판을 전체 지도에서 다시 보기 |
+| [navy-plan.md](docs/navy-plan.md) | 작업 계획: 바다, 군함, 상륙 |
 
 ## 원칙
 
