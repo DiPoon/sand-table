@@ -1,9 +1,11 @@
-// Mouse, touch and keyboard on the map: drag to pan, wheel to zoom, clicks
-// and shortcuts handed to the game as screen points and keys. While a drawing
-// tool is on, a left drag (or a one-finger drag) draws a line instead of
-// panning; a middle drag and the wheel still move the map.
+// Mouse, touch and keyboard on the map: a left drag of the mouse picks with a
+// rectangle, a middle drag and one finger pan, the wheel zooms, the arrow keys
+// and WASD move the map, and clicks and shortcuts are handed to the game as
+// screen points and keys. While a drawing tool is on, a left drag (or a
+// one-finger drag) draws a line instead; the rest still moves the map.
 
 import type { Camera, Point } from "./geometry";
+import { Glide, wayOf } from "./glide";
 
 export interface InputHandlers {
   /** The camera moved; redraw. */
@@ -22,8 +24,17 @@ export interface InputHandlers {
   key?(e: KeyboardEvent): void;
   /** Shift went down or up, wherever that was seen first: a key, or a pointer event after a key that went elsewhere. */
   shift?(down: boolean): void;
-  /** Whether a drawing tool is on: then a left drag draws instead of panning. */
+  /** Whether a drawing tool is on: then a left drag draws. */
   drawing?(): boolean;
+  /** Whether a left drag of the mouse picks with a rectangle. Otherwise it pans, as a finger always does. */
+  picking?(): boolean;
+  /** The rectangle: it starts where the button went down, once the pointer has moved off, and ends. `add` is with Shift, Ctrl or Cmd. */
+  pickStart?(p: Point): void;
+  pickMove?(p: Point): void;
+  pickEnd?(p: Point, add: boolean): void;
+  pickCancel?(): void;
+  /** The keys or the edge of the screen take the view so many pixels right and down. */
+  glide?(dx: number, dy: number): void;
   /** A drawing stroke: it starts where the button went down, moves, and ends. */
   strokeStart?(p: Point, shift: boolean): void;
   strokeMove?(p: Point): void;
@@ -51,8 +62,37 @@ function isOpen(list: HTMLElement): boolean {
 
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
 
+interface Press {
+  id: number;
+  x: number;
+  y: number;
+  button: number;
+  dragging: boolean;
+  drawing: boolean;
+  /** A drag picks. */
+  picking: boolean;
+  /** With Shift, Ctrl or Cmd down. */
+  add: boolean;
+  still: boolean;
+}
+
+const adds = (e: MouseEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
+
 export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHandlers): () => void {
-  let press: { id: number; x: number; y: number; button: number; dragging: boolean; drawing: boolean; still: boolean } | null = null;
+  let press: Press | null = null;
+  /** Where the pointer was last seen over the map, or in a drag that began there. */
+  let at: Point | null = null;
+  /** The right button has dropped a rectangle: the menu that it asks for is no order. */
+  let dropped = false;
+
+  const glide = new Glide((dx, dy) => {
+    h.glide?.(dx, dy);
+    // The land goes by under a pointer that rests.
+    if (!at) return;
+    if (press?.picking && press.dragging) h.pickMove?.(at);
+    else if (press?.drawing) h.strokeMove?.(at);
+    else if (!press) h.hover?.(at);
+  });
 
   const local = (e: MouseEvent): Point => {
     const r = canvas.getBoundingClientRect();
@@ -61,10 +101,13 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
 
   const down = (e: PointerEvent) => {
     h.shift?.(e.shiftKey);
+    dropped = false;
     if (press || (e.button !== 0 && e.button !== 1)) return;
     if (e.button === 1) e.preventDefault(); // no autoscroll
     const drawing = e.button === 0 && (h.drawing?.() ?? false);
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false, drawing, still: true };
+    const picking = e.button === 0 && !drawing && e.pointerType === "mouse" && (h.picking?.() ?? false);
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, dragging: false, drawing, picking, add: adds(e), still: true };
+    at = local(e);
     canvas.setPointerCapture(e.pointerId);
     if (drawing) h.strokeStart?.(local(e), e.shiftKey);
     else if (e.button === 0) h.press?.(local(e));
@@ -73,6 +116,8 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   const move = (e: PointerEvent) => {
     h.shift?.(e.shiftKey);
     if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= DRAG_THRESHOLD) press.still = false;
+    if (!press || press.id === e.pointerId) at = local(e);
+    if (press?.id === e.pointerId && press.picking) return pick(e, press);
     if (press && press.id === e.pointerId && press.drawing) {
       h.strokeMove?.(local(e));
       return;
@@ -95,6 +140,21 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     h.hover?.(local(e));
   };
 
+  const pick = (e: PointerEvent, p: Press) => {
+    if (!p.dragging) {
+      if (p.still) return;
+      p.dragging = true;
+      const r = canvas.getBoundingClientRect();
+      h.pickStart?.({ x: p.x - r.left, y: p.y - r.top });
+    }
+    // The left button went up where nobody saw it, or another one went down on top of it.
+    if (e.buttons === 1) h.pickMove?.(local(e));
+    else {
+      dropped = (e.buttons & 2) > 0;
+      h.pickCancel?.();
+    }
+  };
+
   const up = (e: PointerEvent) => {
     if (!press || press.id !== e.pointerId) return;
     const p = press;
@@ -105,18 +165,22 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (p.button === 0 && still && h.over?.(e.clientX, e.clientY)) {
       if (p.drawing) h.strokeCancel?.();
     } else if (p.drawing) h.strokeEnd?.(local(e));
-    else if (!p.dragging && p.button === 0) h.click?.(local(e), e.shiftKey || e.ctrlKey || e.metaKey);
+    else if (p.picking && p.dragging) h.pickEnd?.(local(e), p.add || adds(e));
+    else if (!p.dragging && p.button === 0) h.click?.(local(e), adds(e));
   };
 
   const cancel = (e: PointerEvent) => {
     if (press?.id !== e.pointerId) return;
     if (press.drawing) h.strokeCancel?.();
+    if (press.picking) h.pickCancel?.();
     press = null;
     canvas.style.cursor = "";
   };
 
   const leave = () => {
-    if (!press) h.hover?.(null);
+    if (press) return;
+    at = null;
+    h.hover?.(null);
   };
 
   const wheel = (e: WheelEvent) => {
@@ -129,14 +193,34 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
 
   const menu = (e: MouseEvent) => {
     e.preventDefault();
+    if (dropped || (press?.picking && press.dragging)) {
+      dropped = false;
+      return;
+    }
     h.rightClick?.(local(e), e.shiftKey);
   };
 
   // The key that goes up while another window has the focus is never seen.
   const keyup = (e: KeyboardEvent) => {
     if (e.key === "Shift") h.shift?.(false);
+    glide.release(e.code);
   };
-  const blur = () => h.shift?.(false);
+  const blur = () => {
+    h.shift?.(false);
+    glide.stop();
+    if (press?.picking) h.pickCancel?.();
+  };
+
+  // Anywhere on the page: the bars at the top and at the bottom are at the edge too.
+  const point = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse") return;
+    const busy = e.buttons !== 0 && !(press?.picking && press.dragging);
+    if (busy || (e.target as Element | null)?.closest?.("dialog")) glide.unpoint();
+    else glide.point(e.clientX, e.clientY);
+  };
+  const out = (e: PointerEvent) => {
+    if (!e.relatedTarget) glide.unpoint();
+  };
 
   const key = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
@@ -146,11 +230,16 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (t?.tagName === "SELECT" && !chord && !isOpen(t) && (letterOf(e) || /^([0-9+=_[\]-]|Escape)$/.test(e.key) || e.code.startsWith("Bracket"))) {
       t.blur();
       e.preventDefault(); // no choice by its first letter
-    } else if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    } else if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return glide.stop();
     // A focused button activates itself on Space and Enter.
     if (t?.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
+    if (e.key === "Meta") glide.stop(); // the Mac does not tell which keys go up meanwhile
     if (e.altKey || ((e.ctrlKey || e.metaKey) && !/^[1-9]$/.test(e.key))) return;
-    if (e.key === "Shift") h.shift?.(true);
+    const way = wayOf(letterOf(e) || e.key);
+    if (way && !chord) {
+      if (e.key.startsWith("Arrow")) e.preventDefault(); // a list that was clicked would scroll
+      glide.press(e.code, way);
+    } else if (e.key === "Shift") h.shift?.(true);
     else h.key?.(e);
   };
 
@@ -164,6 +253,8 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   window.addEventListener("keydown", key);
   window.addEventListener("keyup", keyup);
   window.addEventListener("blur", blur);
+  window.addEventListener("pointermove", point);
+  window.addEventListener("pointerout", out);
   return () => {
     canvas.removeEventListener("pointerdown", down);
     canvas.removeEventListener("pointermove", move);
@@ -175,5 +266,8 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", keyup);
     window.removeEventListener("blur", blur);
+    window.removeEventListener("pointermove", point);
+    window.removeEventListener("pointerout", out);
+    glide.stop();
   };
 }

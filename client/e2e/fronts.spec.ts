@@ -311,7 +311,7 @@ test("a front takes every piece of the border, and painting changes tools on the
 
   await test.step("V starts, C stops, S takes back all; Shift+S does from the list of divisions", async () => {
     const now = () => applied(page, first);
-    for (const [name, key] of [["attack", "V"], ["stop", "C"], ["cancel", "S"]]) {
+    for (const [name, key] of [["attack", "V"], ["stop", "C"], ["cancel", "X"]]) {
       await expect(page.locator(`.run .${name} kbd`)).toHaveText(key);
     }
     const front = async () => {
@@ -331,14 +331,14 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.keyboard.press("c");
     await expect.poll(async () => (await now()).running).toBe(false);
     expect((await now()).queue).toHaveLength(1);
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await expect.poll(async () => (await now()).queue.length).toBe(0);
     await front();
     await page.locator(".panel .roster [data-division]").first().click();
-    await expect(page.locator(".hint")).toContainText("Shift+S");
-    await page.keyboard.press("s"); // the division alone
+    await expect(page.locator(".hint")).toContainText("Shift+X");
+    await page.keyboard.press("x"); // the division alone
     expect((await now()).queue).toHaveLength(1);
-    await page.keyboard.press("Shift+S");
+    await page.keyboard.press("Shift+X");
     await expect.poll(async () => (await now()).queue.length).toBe(0);
     await expect(page.locator(".toast", { hasText: "명령을 모두 취소했습니다" })).toBeVisible();
     await shot(page, "70-cancel-from-list");

@@ -83,7 +83,7 @@ test("divisions fight inside the province they attack", async ({ page }) => {
 
   await test.step("it can be pulled out, and is under attack until it has left", async () => {
     await select(infantry);
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await advance(page, 2);
     expect(await look()).toMatchObject({ at: target, path: [home], battle: true, attacks: true });
     await expect(status).toContainText("Jadewater에서 물러나는 중");

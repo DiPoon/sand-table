@@ -63,7 +63,7 @@ async function give(page: Page, army: number, [key, tool, pick]: readonly [strin
 async function idle(page: Page, digit: string) {
   await page.keyboard.press("Escape");
   await page.keyboard.press(digit);
-  await page.keyboard.press("s");
+  await page.keyboard.press("x");
   const army = await page.evaluate(() => window.sandtable.army);
   expect((await applied(page, army)).queue).toEqual([]);
   return army;
@@ -155,7 +155,7 @@ test("the preview is what the staff takes on", async ({ page }) => {
     const at = await cellOf(page, "france", "factory");
     await page.keyboard.press("2");
     const army = await page.evaluate(() => window.sandtable.army);
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     expect((await applied(page, army)).queue).toEqual([]);
     await page.keyboard.press("r");
     await page.mouse.move(at.x + 3, at.y);
@@ -168,7 +168,7 @@ test("the preview is what the staff takes on", async ({ page }) => {
     // The brush goes on from stroke to stroke.
     await page.keyboard.press("Escape");
     await page.keyboard.press("2");
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     expect((await applied(page, army)).queue).toEqual([]);
     await page.keyboard.press("g");
     for (const dx of [0, 100]) {
@@ -182,7 +182,7 @@ test("the preview is what the staff takes on", async ({ page }) => {
     const { queue } = await applied(page, army);
     expect(queue).toHaveLength(1);
     expect(queue[0].targets.length).toBeGreaterThan(1);
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     expect((await applied(page, army)).queue).toEqual([]);
     await page.keyboard.press("r");
     await page.mouse.move(at.x, at.y);

@@ -73,15 +73,15 @@ test("what is held down survives the ticks", async ({ context }) => {
     await a.keyboard.press("Escape");
   });
 
-  await test.step("the map follows a drag", async () => {
+  await test.step("the map follows a drag with the middle button", async () => {
     const before = await spot(a, "b04");
     await a.mouse.move(640, 600);
-    await a.mouse.down();
+    await a.mouse.down({ button: "middle" });
     for (const x of [660, 680, 700]) {
       await ticks(a, 2);
       await a.mouse.move(x, 600);
     }
-    await a.mouse.up();
+    await a.mouse.up({ button: "middle" });
     expect((await spot(a, "b04")).x - before.x).toBeCloseTo(60, 0);
   });
 

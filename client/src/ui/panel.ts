@@ -72,7 +72,7 @@ export class InfoPanel {
     b.type = "button";
     b.title = S.cancelOrdersHint;
     el("span", "", b, S.cancelOrders);
-    el("kbd", "", b, "S");
+    el("kbd", "", b, S.runKeys.cancel);
     b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
     b.addEventListener("click", () => this.actions.cancelOrders());
     this.cancel = b;

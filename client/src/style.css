@@ -2046,6 +2046,18 @@ canvas.drawing ~ .panel.listing {
   color: #fff;
   border-left: 4px solid #ff766f;
 }
+/* Over the panels too, so that it shows where it ends. */
+.marquee {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid #fff6c8;
+  background: rgba(255, 246, 200, 0.14);
+  box-shadow: 0 0 0 1px rgba(15, 18, 24, 0.55);
+  pointer-events: none;
+}
+.marquee[hidden] {
+  display: none;
+}
 .held-tool {
   position: absolute;
   left: 0;

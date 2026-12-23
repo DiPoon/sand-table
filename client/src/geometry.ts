@@ -483,4 +483,18 @@ export class Camera {
     this.x -= dx / this.scale;
     this.y -= dy / this.scale;
   }
+
+  /**
+   * Takes the view of this size so many pixels right and down, but its middle not off the rectangle,
+   * or no further off it than it is: a key that is held down would lose the map.
+   */
+  glide(dx: number, dy: number, r: Rect, width: number, height: number) {
+    const along = (from: number, by: number, low: number, high: number) => {
+      const to = from + by;
+      return by > 0 ? Math.min(to, Math.max(from, high)) : Math.max(to, Math.min(from, low));
+    };
+    const [w, h] = [width / 2 / this.scale, height / 2 / this.scale];
+    this.x = along(this.x, dx / this.scale, r.x0 - w, r.x1 - w);
+    this.y = along(this.y, dy / this.scale, r.y0 - h, r.y1 - h);
+  }
 }

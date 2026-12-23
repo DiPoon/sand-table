@@ -164,3 +164,92 @@ describe("modifier keys on the map", () => {
     for (const key of ["ArrowDown", "Enter", "Tab", " "]) expect(press(key, false), key).toEqual({ left: false, seen: false });
   });
 });
+
+describe("the left button of the mouse where no tool draws", () => {
+  function picking(on = true) {
+    const got: string[] = [];
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    const canvas = Object.assign(new EventTarget(), {
+      style: { cursor: "" }, setPointerCapture: vi.fn(), releasePointerCapture: vi.fn(), getBoundingClientRect: () => ({ left: 10, top: 20 }),
+    });
+    const camera = new Camera();
+    const at = ({ x, y }: { x: number; y: number }) => `${x},${y}`;
+    attachInput(canvas as unknown as HTMLCanvasElement, camera, {
+      moved: () => {}, picking: () => on,
+      press: (p) => got.push(`press ${at(p)}`), click: (p, add) => got.push(`click ${at(p)} ${add}`), rightClick: () => got.push("order"),
+      pickStart: (p) => got.push(`start ${at(p)}`), pickMove: (p) => got.push(`move ${at(p)}`),
+      pickEnd: (p, add) => got.push(`end ${at(p)} ${add}`), pickCancel: () => got.push("cancel"),
+    });
+    const send = (type: string, x: number, more: object = {}) => canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+      pointerId: 1, pointerType: "mouse", clientX: x, clientY: 30, button: 0, buttons: 1, shiftKey: false, ctrlKey: false, metaKey: false, ...more,
+    }));
+    return { got, send, camera };
+  }
+
+  it("starts where the button went down, once the pointer is off that spot, and does not pan", () => {
+    const { got, send, camera } = picking();
+    send("pointerdown", 20);
+    send("pointermove", 23);
+    expect(got).toEqual(["press 10,10"]);
+    send("pointermove", 24);
+    send("pointermove", 60);
+    send("pointerup", 70, { buttons: 0 });
+    expect(got).toEqual(["press 10,10", "start 10,10", "move 14,10", "move 50,10", "end 60,10 false"]);
+    expect(camera.x).toBe(0);
+  });
+
+  it("adds with Shift, Ctrl or Cmd down at either end", () => {
+    for (const key of ["shiftKey", "ctrlKey", "metaKey"]) {
+      for (const end of ["pointerdown", "pointerup"]) {
+        const { got, send } = picking();
+        send("pointerdown", 20, end === "pointerdown" ? { [key]: true } : {});
+        send("pointermove", 60);
+        send("pointerup", 60, { buttons: 0, ...(end === "pointerup" && { [key]: true }) });
+        expect(got.at(-1), `${key} ${end}`).toBe("end 50,10 true");
+      }
+    }
+  });
+
+  it("is dropped when the browser takes the pointer, or the button went up unseen", () => {
+    const { got, send } = picking();
+    send("pointerdown", 20);
+    send("pointermove", 60);
+    send("pointercancel", 60);
+    expect(got.at(-1)).toBe("cancel");
+    send("pointerdown", 20);
+    send("pointermove", 60);
+    send("pointermove", 70, { buttons: 0 });
+    expect(got.at(-1)).toBe("cancel");
+  });
+
+  it("is dropped by the right button, which gives no order then, whenever the menu comes", () => {
+    for (const late of [false, true]) {
+      const { got, send } = picking();
+      send("pointerdown", 20);
+      send("pointermove", 60);
+      send("pointermove", 60, { button: 2, buttons: 3 });
+      expect(got.at(-1)).toBe("cancel");
+      if (!late) send("contextmenu", 60, { button: 2 });
+      send("pointermove", 60, { buttons: 2 });
+      send("pointerup", 60, { button: 2, buttons: 0 });
+      if (late) send("contextmenu", 60, { button: 2 });
+      expect(got).not.toContain("order");
+      // The next one is an order again.
+      send("pointerdown", 60, { button: 2, buttons: 2 });
+      send("contextmenu", 60, { button: 2 });
+      expect(got.at(-1)).toBe("order");
+    }
+  });
+
+  it("pans with a finger or a pen, and where a tool takes a click", () => {
+    for (const [on, pointerType] of [[true, "touch"], [true, "pen"], [false, "mouse"]] as const) {
+      const { got, send, camera } = picking(on);
+      send("pointerdown", 20, { pointerType });
+      send("pointermove", 60, { pointerType });
+      send("pointerup", 60, { pointerType, buttons: 0 });
+      expect(got, pointerType).toEqual(["press 10,10"]);
+      expect(camera.x).toBe(-40);
+    }
+  });
+});

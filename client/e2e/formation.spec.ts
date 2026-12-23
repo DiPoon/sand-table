@@ -203,7 +203,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     expect(await division()).toMatchObject({ waypoints: [] });
     expect((await division()).path.at(-1)).toBe(await provinceId(a, "c05"));
     await rightClick(a, "a05", true);
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
     expect(await division()).toMatchObject({ waypoints: [], path: [] });
   });
@@ -232,10 +232,10 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     const army = () => a.evaluate(() => window.sandtable.store.corps()[1]);
     expect((await army()).waypoints).toHaveLength(1);
     await expect(a.locator(".order-summary")).toContainText("이어 갈 곳 1 / 8");
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
     expect(await army()).toMatchObject({ destination: undefined, waypoints: [] });
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await expect(a.locator(".toast").last()).toHaveText("제2군단에 거둘 명령이 없습니다");
   });
 
@@ -253,7 +253,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await a.locator(".stop").click();
     await advance(a);
     expect(await running()).toEqual([false, false, false]);
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
   });
 
@@ -268,7 +268,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     const [b05, b04] = [await provinceId(a, "b05"), await provinceId(a, "b04")];
     expect(await goals()).toEqual([[undefined], [b05, b04], [b05, b04]]);
     await shot(a, "2-two-corps");
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
     expect(await goals()).toEqual([[undefined], [undefined], [undefined]]);
   });
@@ -319,7 +319,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     const queued = () => a.evaluate(() =>
       ["1st Infantry", "1st Breakthrough"].map((name) => window.sandtable.store.divisions.find((d) => d.name === name)!.waypoints.length));
     expect(await queued()).toEqual([8, 8]);
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await expect.poll(queued).toEqual([0, 0]);
     expect(await a.evaluate(() => (window.sandtable as any).hl.rings.size)).toBe(0);
     await advance(a);

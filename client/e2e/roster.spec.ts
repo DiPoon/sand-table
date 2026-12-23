@@ -323,7 +323,7 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     }, id);
     await clickCell(page, to, "right");
     await expect(row(page, id).locator(".doing")).toHaveText("이동 중 · 직접 명령");
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await expect(row(page, id).locator(".doing")).not.toContainText("직접 명령");
   });
 
