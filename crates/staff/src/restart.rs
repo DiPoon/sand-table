@@ -261,7 +261,10 @@ impl Desk {
         let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
         let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
         if let Some(to) = owner.and_then(|owner| owner.destination) {
-            if self.rallies(map, pathfinder, d, to, unheard) || d.retreating {
+            if unheard {
+                return; // 모으라는 명령을 잃었다. 서버의 길은 집결지와 상관이 없으므로 이 틱에 새로 찾는다
+            }
+            if self.rallies(map, pathfinder, d, to) || d.retreating {
                 return;
             }
         } else if d.retreating {
@@ -292,14 +295,13 @@ impl Desk {
     /// 군단이 `to`에 모이는 중이다. 갈 길이 없으면 거짓이다.
     ///
     /// 길이 집결지까지 있으면 가는 중이고, 못 미치면 군단의 문턱까지 쉬는 중이다. 서버에는 적지 앞까지의 길만 주기 때문이다
-    /// ([`Desk::route`]). 집결의 명령을 잃었으면(`unheard`) 서버의 길은 집결지와 상관이 없다.
+    /// ([`Desk::route`]).
     fn rallies(
         &self,
         map: &Map,
         pathfinder: &mut Pathfinder,
         d: &mut Division,
         to: ProvinceId,
-        unheard: bool,
     ) -> bool {
         if d.retreating {
             (d.assignment, d.post) = (Assignment::Recovering, Some(to));
@@ -312,7 +314,7 @@ impl Desk {
             let Some(mut rest) = pathfinder.find_direct(map, ours, end, to) else {
                 return false;
             };
-            if !unheard && given < MAX_PATH && rest.front().is_some_and(|&p| self.ours(p)) {
+            if given < MAX_PATH && rest.front().is_some_and(|&p| self.ours(p)) {
                 // 아군 칸에서 멈춘 까닭은 다음 칸이 적지라는 것이다. 다시 찾은 길이 아군 땅으로 돌아가면 그 길이 아니다.
                 let beyond = map.roads(end).iter().filter(|r| r.passable());
                 let beyond = beyond.map(|r| r.to).filter(|&p| !self.ours(p));

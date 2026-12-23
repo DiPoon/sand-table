@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
 use view::View;
 
-use crate::army::{self, Army, Wait};
+use crate::army::{self, Army};
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
@@ -330,8 +330,7 @@ impl Staff {
         let owners = moved.filter_map(|(new, _)| army::effective(&decided.armies, new.corps?));
         let owners: Vec<_> = owners.collect();
         for owner in owners {
-            // 까닭이 없으면 다 정한 조직으로 보고 다시 정하지 않는다.
-            decided.armies[owner].wait.get_or_insert(Wait::Partial);
+            decided.armies[owner].redeploy = true;
         }
         decided.divisions.clone_from(&self.desk.divisions);
     }

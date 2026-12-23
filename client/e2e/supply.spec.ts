@@ -68,9 +68,10 @@ test("products on their way, and what the player does about them", async ({ page
   await join(other, "bob", "crimson");
   await page.locator(".lobby button.primary").click();
   await expect(page.locator(".lobby")).toBeHidden();
-  await page.locator(".speed", { hasText: "5" }).click();
   for (const p of [page, other]) await p.locator('.mapmodes button[data-mode="economy"]').click();
   await page.locator(".works .fold").click(); // the rear lies under the list
+  // Not before: the first products come to b07 in the ticks 7 to 26 only, half a second at this speed.
+  await page.locator(".speed", { hasText: "5" }).click();
 
   await test.step("a province tells what comes, what leaves and what is used there", async () => {
     expect((await run(page, 60, `s.traffic(${await id(page, "b07")}).coming.some((t) => t.moved > 0)`)).ok).toBe(true);

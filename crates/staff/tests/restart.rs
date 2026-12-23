@@ -126,13 +126,11 @@ fn a_restart_moves_nobody() {
                 let mut unseen =
                     Staff::restart(map, factions[index], view, &[], Some(&given[index]));
                 let waits = |s: &mut Staff| s.armies().map(|a| a.wait).collect::<Vec<_>>();
-                // 보일 까닭이 있으면 그것을 보인다. 막 미룬 군단이 "일부 진행"으로 보이는 것은 세지 않는다.
+                // 이동을 다음 뷰로 미뤄도 기다리는 까닭은 바로 보인다.
                 let shown = waits(&mut unseen)
                     .into_iter()
                     .zip(waits(&mut staff.clone()));
-                unlike += shown
-                    .filter(|(now, then)| then.is_some() && now != then)
-                    .count();
+                unlike += shown.filter(|(now, then)| now != then).count();
                 if moves(&staff.clone().commands()).is_empty() {
                     let tick = game.state.tick;
                     let given = unseen.commands();
@@ -508,7 +506,7 @@ fn a_withdrawal_that_never_arrived_is_given_again() {
     assert_eq!(again.commands(), expected);
 }
 
-/// 싸우던 군단을 멈춘 것이 닿지 않았으면, 돌아온 틱에 바로 다시 물러난다.
+/// 싸우던 군단을 멈추거나 후방으로 모은 것이 닿지 않았으면, 돌아온 틱에 바로 다시 물러난다.
 #[test]
 fn a_corps_called_off_in_vain_is_called_off_again() {
     let mut world = grid(8, 1, 2, 0);
@@ -533,7 +531,9 @@ fn a_corps_called_off_in_vain_is_called_off_again() {
         assert!(game.state.tick < 300);
         game.run(1);
     }
-    for order in [Order::Stop { army }, Order::Cancel { army }] {
+    let destination = p(0);
+    let rally = Order::MoveArmy { army, destination };
+    for order in [Order::Stop { army }, Order::Cancel { army }, rally] {
         let mut staff = game.staff.clone();
         staff.order(&order).unwrap();
         let plans = staff.plans();
@@ -545,19 +545,25 @@ fn a_corps_called_off_in_vain_is_called_off_again() {
     }
 }
 
-/// 전선의 군단을 후방으로 모은 것이 닿지 않았으면 우리 땅으로 간다. 적지를 거쳐 가지 않는다.
+/// 전선의 군단을 후방으로 모은 것이 닿지 않았으면 지금 있는 칸에서 바로 간다. 적지를 거치지 않고, 걷던 곳을 들르지도 않는다.
 #[test]
-fn a_rally_that_never_arrived_goes_by_our_own_land() {
-    let (mut game, army) = Away::new(8, 4, 4, &[3, 11]);
-    let destination = p(0);
-    let order = Order::MoveArmy { army, destination };
-    game.staff.order(&order).unwrap();
-    let plans = game.staff.plans();
-    let expected = game.staff.commands();
-    assert_eq!(moves(&expected).len(), 2);
-    let map = Map::of(game.engine.world());
-    let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
-    assert_eq!(moves(&again.commands()), moves(&expected));
+fn a_rally_that_never_arrived_goes_straight_from_where_it_is() {
+    for heading in [None, Some(27), Some(4)] {
+        let (mut game, army) = Away::new(8, 4, 4, &[3, 11]);
+        if let Some(to) = heading {
+            game.start(army, Task::Occupy(vec![p(to)]));
+            game.run(2);
+        }
+        let destination = p(0);
+        let order = Order::MoveArmy { army, destination };
+        game.staff.order(&order).unwrap();
+        let plans = game.staff.plans();
+        let expected = game.staff.commands();
+        assert!(!moves(&expected).is_empty());
+        let map = Map::of(game.engine.world());
+        let mut again = Staff::restart(map, Away::us(), &game.view(), &[], Some(&plans));
+        assert_eq!(moves(&again.commands()), moves(&expected), "{heading:?}");
+    }
 }
 
 /// 나눠 준 이동이 적용된 것을 보지 못하고 끊겼어도, 돌아오면 가던 자리로 마저 간다.
