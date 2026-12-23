@@ -166,3 +166,24 @@ it("switches on every line of the production list where the plans begin, nothing
   expect(begun.given.commands).toEqual(plain.given.commands);
   expect([plain.given.keep, begun.given.keep?.decided]).toEqual([undefined, true]);
 });
+
+it("leaves the list off where what the server kept cannot be read, as after an update that changed its form", async () => {
+  const [welcome, snapshot] = calls().filter((c) => c.kind === "receive").map((c) => c.bytes);
+  const first = await Staff.load(wasm);
+  answer(first, { message: welcome });
+  const { plans } = answer(first, { message: snapshot, begins: true }).keep!;
+  const back = async (plans: Uint8Array<ArrayBuffer>) => {
+    const message = fromBinary(ServerMessageSchema, welcome);
+    if (message.msg.case !== "welcome") throw new Error("the first message is no welcome");
+    message.msg.value.keptPlans = create(KeepPlansSchema, { serial: 1, plans });
+    const staff = await Staff.load(wasm);
+    const { forgotten } = answer(staff, { message: toBinary(ServerMessageSchema, message) });
+    const { plan } = answer(staff, { message: snapshot, begins: false });
+    return { forgotten, on: fromBinary(StaffPlanSchema, plan!).production!.list!.lines.filter((line) => line.on).length };
+  };
+  expect(await back(new Uint8Array(plans))).toEqual({ forgotten: undefined, on: 9 });
+  // The number of the form comes after four bytes of a mark.
+  const older = new Uint8Array(plans);
+  new DataView(older.buffer).setUint32(4, new DataView(older.buffer).getUint32(4, true) - 1, true);
+  expect(await back(older)).toEqual({ forgotten: expect.stringContaining("format"), on: 3 });
+});
