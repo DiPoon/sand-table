@@ -35,6 +35,8 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         places.push(Place {
             passable: terrain(id)?.passable,
             roads: Vec::new(),
+            sea: terrain(id)?.sea,
+            lanes: Vec::new(),
         });
     }
     // 간선은 한 번만 실려 온다. 양쪽 칸에 하나씩 놓는다.
@@ -56,8 +58,23 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
                 });
         }
     }
+    for lane in &message.lanes {
+        for (from, to) in [(lane.a, lane.b), (lane.b, lane.a)] {
+            let cost = lane.distance.checked_mul(terrain(to)?.move_cost);
+            let cost = cost.filter(|&c| c > 0).ok_or(WireError("lane cost"))?;
+            let place = places.get_mut(index(from));
+            place
+                .ok_or(WireError("unknown province"))?
+                .lanes
+                .push(Road {
+                    to: ProvinceId(to),
+                    cost: Some(cost),
+                });
+        }
+    }
     for place in &mut places {
         place.roads.sort_unstable_by_key(|road| road.to);
+        place.lanes.sort_unstable_by_key(|lane| lane.to);
     }
     let mut unit_types = Vec::new();
     for unit in &message.unit_types {
@@ -67,7 +84,12 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         if unit.raise_cost <= 0 || unit.raise_pace <= 0 {
             return Err(WireError("unit type without a cost"));
         }
+        if unit.speed <= 0 {
+            return Err(WireError("unit type without a speed"));
+        }
         unit_types.push(UnitType {
+            naval: unit.naval,
+            speed: unit.speed,
             max_strength: unit.max_strength,
             max_org: unit.max_org,
             defense: unit.defense,
@@ -81,6 +103,10 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         .ok_or(WireError("static data without economy rules"))?;
     if economy.factory_pace <= 0 || economy.hub_pace <= 0 || economy.rail_pace <= 0 {
         return Err(WireError("building without a pace"));
+    }
+    let naval = (message.naval.as_ref()).ok_or(WireError("static data without naval rules"))?;
+    if naval.transport_speed <= 0 || naval.lane_capacity <= 0 {
+        return Err(WireError("a sea that nothing crosses"));
     }
     let modes: Vec<_> = operations
         .thresholds
@@ -104,6 +130,8 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
             max_queued: message.max_queued,
             min_advance_org: operations.min_advance_org,
             vision_range: operations.vision_range,
+            transport_speed: naval.transport_speed,
+            lane_capacity: naval.lane_capacity,
             modes: modes
                 .try_into()
                 .map_err(|_| WireError("thresholds of the stances"))?,
@@ -604,6 +632,7 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
             Lack::Fighting => pb::Lack::Fighting,
             Lack::Coming => pb::Lack::Coming,
             Lack::Waiting => pb::Lack::Waiting,
+            Lack::Raided => pb::Lack::Raided,
         }),
     };
     let divisions = staff.lacking_divisions().iter();

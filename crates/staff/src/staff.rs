@@ -296,7 +296,7 @@ impl Staff {
             .filter(|d| !d.retreating)
             .filter_map(|d| {
                 let (seen, progress) = self.marching.get(&d.id)?;
-                let route = desk.route(d);
+                let route = desk.route(&self.map, d);
                 // 자리를 잃었다가 같은 쪽으로 다시 나서는 사단은 걸음을 처음부터 걷는다. 서버는 첫 칸이
                 // 같으면 진행도를 이으므로 그러지 말라고 적는다.
                 let afresh = d.progress == 0

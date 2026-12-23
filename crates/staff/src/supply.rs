@@ -8,7 +8,7 @@
 //! 치까지만이고([`LEFT_FOR_URGENT`]), 남은 재고를 허브로 거두는 것은 4분의 3까지다. 서버는 먼저 건 것부터
 //! 나르므로, 그래야 늦게 생긴 급한 것이 하루가 가기 전에 지나간다. 길이 찼으면 다른 길이나 다른 칸을 찾는다.
 
-use alloc::collections::BinaryHeap;
+use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -106,6 +106,8 @@ pub(crate) struct Net<'a> {
     pub leaving: Vec<i64>,
     /// 구간마다, 하루 안에 더 지나갈 수 있는 양.
     room: Vec<i64>,
+    /// 배로 지나는 구간마다(번호가 작은 칸이 앞), 하루 안에 지나가기로 한 양. 나라마다 따로 세므로 우리 것만이다.
+    afloat: BTreeMap<(ProvinceId, ProvinceId), i64>,
     /// 구간마다의 철도의 레벨. 없거나 짓다 말았으면 0이다.
     rails: Vec<u8>,
     /// 남는 재고가 있는 칸으로 가는 길. 급한 것과 덜 급한 것이 남기는 자리가 달라 따로 둔다. 처음 물을 때 만든다.
@@ -162,6 +164,7 @@ impl<'a> Net<'a> {
             bound: vec![0; size],
             leaving: vec![0; size],
             room: rails.iter().map(|&r| economy.capacity(r) * DAY).collect(),
+            afloat: BTreeMap::new(),
             rails,
             open,
             pools,
@@ -183,7 +186,12 @@ impl<'a> Net<'a> {
         for send in sends {
             let from = send.from().index();
             let amount = send.left.min(net.free[from] + making[from]);
-            if amount <= 0 || !send.path.iter().all(|p| net.open[p.index()]) {
+            if amount <= 0
+                || !send
+                    .path
+                    .iter()
+                    .all(|&p| net.open[p.index()] || map.is_sea(p))
+            {
                 continue;
             }
             // 받는 칸이 차서 서 있는 것은 구간도 떠나는 칸의 재고도 쓰지 않는다. 자리가 나면 간다.
@@ -238,6 +246,7 @@ impl<'a> Net<'a> {
     fn carry(&mut self, path: &[ProvinceId], amount: i64) {
         for pair in path.windows(2) {
             let Some(segment) = self.segments.between(self.map, pair[0], pair[1]) else {
+                *self.afloat.entry(lane(pair)).or_default() += amount;
                 continue;
             };
             let before = self.fitting(segment);
@@ -357,10 +366,14 @@ impl<'a> Net<'a> {
 
     /// 길의 가장 좁은 구간에 더 걸 수 있는 양.
     pub(crate) fn room_along(&self, path: &[ProvinceId], left: i64) -> i64 {
-        let pairs = path.windows(2);
-        let segments = pairs.filter_map(|pair| self.segments.between(self.map, pair[0], pair[1]));
-        let rooms = segments.map(|segment| self.room_in(segment, left));
-        rooms.min().unwrap_or(0)
+        let room = |pair: &[ProvinceId]| match self.segments.between(self.map, pair[0], pair[1]) {
+            Some(segment) => self.room_in(segment, left),
+            None => {
+                let used = self.afloat.get(&lane(pair)).copied().unwrap_or(0);
+                self.map.rules.lane_capacity * (DAY - left) - used
+            }
+        };
+        path.windows(2).map(room).min().unwrap_or(0)
     }
 
     /// 재고가 [`LOT`]만큼은 남는 가장 가까운 다른 칸에서 `at`까지의 길.
@@ -461,6 +474,11 @@ impl<'a> Net<'a> {
         })
     }
 
+    /// 이어진 땅에 아직 쓸 곳을 정하지 않은 재고가 있는가.
+    pub(crate) fn has_spare(&self, pool: Pool) -> bool {
+        self.spare[pool] >= LOT
+    }
+
     /// 이 구간의 철도의 레벨.
     pub(crate) fn rail(&self, from: ProvinceId, to: ProvinceId) -> u8 {
         let segment = self.segments.between(self.map, from, to);
@@ -502,6 +520,11 @@ impl<'a> Net<'a> {
         }
         homes
     }
+}
+
+/// 뱃길 하나의 두 칸. 어느 쪽으로 지나든 같은 구간이다.
+fn lane(pair: &[ProvinceId]) -> (ProvinceId, ProvinceId) {
+    (pair[0].min(pair[1]), pair[0].max(pair[1]))
 }
 
 /// 열린 칸마다 가장 가까운 허브.

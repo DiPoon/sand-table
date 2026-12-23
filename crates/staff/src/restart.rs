@@ -110,7 +110,7 @@ pub(crate) fn resume(
         .iter()
         .filter_map(|d| Some((d, d.own.as_ref()?)));
     desk.divisions = own.map(|(d, own)| Division::seen(d, own)).collect();
-    gone.extend(desk.realign(view, pending));
+    gone.extend(desk.realign(map, view, pending));
     let marches = marches(pending);
     let mut cut_short = Vec::new();
     let mut settled = true;
@@ -255,13 +255,14 @@ impl Desk {
         to: ProvinceId,
     ) -> Option<Vec<ProvinceId>> {
         let ours = |p: ProvinceId| self.ours(p);
-        let whole = pathfinder.find_direct(map, ours, d.location, to)?;
-        let rest: Vec<_> = pathfinder.find_direct(map, ours, end, to)?.into();
+        let unit = map.unit_type(d.unit_type);
+        let whole = pathfinder.find_direct(map, unit, ours, d.location, to)?;
+        let rest: Vec<_> = pathfinder.find_direct(map, unit, ours, end, to)?.into();
         let cost = |path: &mut dyn Iterator<Item = ProvinceId>| -> Option<i64> {
             let mut at = d.location;
             let mut cost = 0;
             for next in path {
-                cost += map.roads(at).iter().find(|road| road.to == next)?.cost?;
+                cost += map.pace(unit, at, next)?;
                 at = next;
             }
             Some(cost)
@@ -326,7 +327,8 @@ impl Desk {
         let end = d.path.back().copied().unwrap_or(d.location);
         if end != to {
             let ours = |p: ProvinceId| self.ours(p);
-            let Some(mut rest) = pathfinder.find_direct(map, ours, end, to) else {
+            let unit = map.unit_type(d.unit_type);
+            let Some(mut rest) = pathfinder.find_direct(map, unit, ours, end, to) else {
                 return false;
             };
             if given < MAX_PATH && rest.front().is_some_and(|&p| self.ours(p)) {
@@ -336,7 +338,7 @@ impl Desk {
                 let through = beyond.filter_map(|p| {
                     let mut way = match p == to {
                         true => Default::default(),
-                        false => pathfinder.find_direct(map, ours, p, to)?,
+                        false => pathfinder.find_direct(map, unit, ours, p, to)?,
                     };
                     way.push_front(p);
                     Some(way)

@@ -249,6 +249,17 @@ fn bytes(hex: &str) -> Vec<u8> {
         .collect()
 }
 
+/// 바다를 모르는 참모의 지도. 바다를 건너지 못하던 때의 기록이다: 바다를 찍은 이동은 거부됐고 바다로 보급하지 않았다.
+/// 바다를 쓰는 참모는 `navy.rs`가 본다.
+fn land_only(world: &World) -> Map {
+    let mut map = Map::of(world);
+    for place in &mut map.provinces {
+        place.sea = false;
+        place.lanes.clear();
+    }
+    map
+}
+
 /// 기록한 명령을 참모에게 주고 판을 다시 돌린다. 틱마다의 값만 새로 적은 기록을 돌려준다.
 fn replay(file: &str, text: &str) -> String {
     let mut out = String::new();
@@ -261,7 +272,7 @@ fn replay(file: &str, text: &str) -> String {
     };
     let seed = seed.parse().unwrap();
     let world = world(name, seed);
-    let map = Map::of(&world);
+    let map = land_only(&world);
     let old = Old::of(&world);
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);

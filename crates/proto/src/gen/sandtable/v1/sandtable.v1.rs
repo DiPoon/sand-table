@@ -2118,6 +2118,8 @@ pub enum Lack {
     Coming = 5,
     /// not looked at this time: as many sends as may be are given already
     Waiting = 6,
+    /// it has to cross the sea, where warships sank too much of it: no more is sent for a day
+    Raided = 7,
 }
 impl Lack {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2133,6 +2135,7 @@ impl Lack {
             Self::Fighting => "LACK_FIGHTING",
             Self::Coming => "LACK_COMING",
             Self::Waiting => "LACK_WAITING",
+            Self::Raided => "LACK_RAIDED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2145,6 +2148,7 @@ impl Lack {
             "LACK_FIGHTING" => Some(Self::Fighting),
             "LACK_COMING" => Some(Self::Coming),
             "LACK_WAITING" => Some(Self::Waiting),
+            "LACK_RAIDED" => Some(Self::Raided),
             _ => None,
         }
     }

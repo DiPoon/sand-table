@@ -231,6 +231,7 @@ impl Deployment<'_> {
                 Default::default()
             } else if let Some(path) = self.pathfinder.find_direct(
                 self.map,
+                self.map.unit_type(d.unit_type),
                 |p| control[p.index()] == faction,
                 d.location,
                 to,

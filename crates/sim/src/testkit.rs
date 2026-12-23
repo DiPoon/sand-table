@@ -203,7 +203,7 @@ pub fn sea() -> Terrain {
     }
 }
 
-/// `at`을 바다로 바꾸고 `neighbours`와 40km 바닷길로 잇는다. 바다에는 주인이 없다. 바다 지형이 아직 없으면
+/// `at`을 바다로 바꾸고 `neighbours`와 40km 바닷길로 잇는다. 걸어서 드나들던 길은 없앤다. 바다에는 주인이 없다. 바다 지형이 아직 없으면
 /// 끝에 더한다.
 pub fn flood(world: &mut World, at: usize, neighbours: &[usize]) {
     let known = world.terrains.iter().position(|t| t.sea);
@@ -214,6 +214,12 @@ pub fn flood(world: &mut World, at: usize, neighbours: &[usize]) {
     let cell = &mut world.provinces[at];
     cell.terrain = TerrainId(u16::try_from(terrain).expect("지형은 몇뿐이다"));
     world.initial_control[at] = None;
+    let gone = ProvinceId::from_index(at);
+    for edge in core::mem::take(&mut world.provinces[at].edges) {
+        world.provinces[edge.to.index()]
+            .edges
+            .retain(|back| back.to != gone);
+    }
     for (a, b) in neighbours.iter().flat_map(|&n| [(at, n), (n, at)]) {
         let to = ProvinceId::from_index(b);
         let lanes = &mut world.provinces[a].lanes;

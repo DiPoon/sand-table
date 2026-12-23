@@ -94,7 +94,7 @@ impl Production {
             production.take(&plans.wishes);
         }
         production.follow(map, desk.faction, view, 0);
-        production.supply.follow(view);
+        production.supply.follow(map, view);
         production.seen = Some(view.tick);
         // 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아갔으면, 보이지 않는 일은 없어진 것이 아니라 아직 시키지 않은 것이다.
         if let Some(plans) = plans

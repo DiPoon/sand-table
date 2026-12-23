@@ -1,0 +1,451 @@
+//! 참모가 바다를 쓰는 법(operations.md §5.7): 우클릭의 길, 군단의 집결, 바다로 물러난 사단.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::table::{Command, Engine, State};
+use sim::testkit::{add_army, add_division, flood, grid, infantry, warship, without_products};
+use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, UnitTypeId, World};
+use staff::{Assignment, Order, ProductionList, Refusal, Wait};
+
+const A: ArmyId = ArmyId(1);
+const SHIP: UnitTypeId = UnitTypeId(1);
+
+fn p(id: usize) -> ProvinceId {
+    ProvinceId::from_index(id)
+}
+
+fn side(index: usize) -> FactionId {
+    FactionId::from_index(index)
+}
+
+/// 줄마다 한 글자가 한 칸이다: `A`는 진영 0의 땅, `B`는 진영 1의 땅, `~`는 바다. 위아래와 옆으로 이어지고, 칸 사이는
+/// 40km다. 번호는 왼쪽 위에서부터 줄을 따라 붙는다. 땅마다 시설이 있어 저절로 지는 나라가 없다.
+fn chart(rows: &[&str]) -> World {
+    let width = rows[0].len();
+    let mut world = grid(width, rows.len(), 2, 0);
+    without_products(&mut world);
+    world.unit_types = vec![infantry(), warship()];
+    let cells: Vec<char> = rows.iter().flat_map(|row| row.chars()).collect();
+    for (at, cell) in cells.iter().enumerate() {
+        world.provinces[at].hub = 0;
+        world.provinces[at].factory = 0;
+        world.initial_control[at] = match cell {
+            'A' => Some(side(0)),
+            'B' => Some(side(1)),
+            _ => None,
+        };
+    }
+    for at in (0..cells.len()).filter(|&at| cells[at] == '~') {
+        let (row, column) = (at / width, at % width);
+        let beside = |n: usize| (n / width).abs_diff(row) + (n % width).abs_diff(column) == 1;
+        let near: Vec<usize> = (0..cells.len()).filter(|&n| beside(n)).collect();
+        flood(&mut world, at, &near);
+    }
+    for nation in ['A', 'B'] {
+        // 안쪽의 칸이다. 해안을 잃었다고 지지 않는다.
+        let mut mine = (0..cells.len()).filter(|&at| cells[at] == nation);
+        let home = if nation == 'A' {
+            mine.next()
+        } else {
+            mine.next_back()
+        };
+        if let Some(home) = home {
+            world.provinces[home].factory = 1;
+        }
+    }
+    assert_eq!(add_army(&mut world, 0, "A"), A);
+    world
+}
+
+struct Game {
+    engine: Engine,
+    state: State,
+}
+
+impl Game {
+    /// 진영 0의 군단 A에 든 사단들과, 진영 1의 사단들. 차례대로 번호 1, 2, …를 받는다.
+    fn new(rows: &[&str], ours: &[usize], theirs: &[usize]) -> Self {
+        let mut world = chart(rows);
+        for &at in ours {
+            add_division(&mut world, 0, at, Some(A));
+        }
+        for &at in theirs {
+            add_division(&mut world, 1, at, None);
+        }
+        Self::of(world)
+    }
+
+    fn of(world: World) -> Self {
+        let mut engine = Engine::new(world);
+        let state = engine.initial_state(1);
+        Self { engine, state }
+    }
+
+    fn order(&mut self, orders: &[Order]) -> Vec<Refusal> {
+        let commands: Vec<_> = orders
+            .iter()
+            .map(|order| Command {
+                faction: side(0),
+                order: order.clone(),
+            })
+            .collect();
+        let result = self.engine.step(&mut self.state, &commands);
+        result.rejections.into_iter().map(|r| r.reason).collect()
+    }
+
+    fn step(&mut self) {
+        self.order(&[]);
+    }
+
+    fn wait(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            self.step();
+        }
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        for _ in 0..3000 {
+            if done(self) {
+                return;
+            }
+            self.step();
+        }
+        panic!("never: {what}");
+    }
+
+    fn d(&self, id: u32) -> &common::table::Division {
+        self.state.division(DivisionId(id)).unwrap()
+    }
+
+    fn path(&self, id: u32) -> Vec<usize> {
+        self.d(id).path.iter().map(|p| p.index()).collect()
+    }
+
+    fn set_org(&mut self, id: u32, org: i32) {
+        let index = self.state.division_index(DivisionId(id)).unwrap();
+        self.state.divisions[index].org = org;
+    }
+
+    /// 우클릭으로 `to`를 찍었을 때의 길.
+    fn way(rows: &[&str], from: usize, to: usize) -> Vec<usize> {
+        let mut g = Self::new(rows, &[from], &[]);
+        assert_eq!(g.order(&[go(1, to)]), []);
+        g.path(1)
+    }
+}
+
+fn go(division: u32, to: usize) -> Order {
+    Order::Move {
+        division: DivisionId(division),
+        destination: p(to),
+    }
+}
+
+fn then(division: u32, to: usize) -> Order {
+    Order::MoveNext {
+        division: DivisionId(division),
+        destination: p(to),
+    }
+}
+
+fn gather(to: usize) -> Order {
+    Order::MoveArmy {
+        army: A,
+        destination: p(to),
+    }
+}
+
+/// 바다 건너 땅을 찍으면 가까운 해안까지 걸어가 타고, 건너가서 내려 걷는다.
+#[test]
+fn a_right_click_across_the_sea_boards_and_lands() {
+    let mut g = Game::new(&["AA~~BB"], &[0], &[]);
+    g.order(&[go(1, 5)]);
+    assert_eq!(g.path(1), [1, 2, 3, 4, 5]);
+    g.until("it gets there", |g| g.d(1).location == p(5));
+    assert_eq!(g.state.controller(p(5)), Some(side(0)));
+}
+
+/// 내 땅으로만 걸어갈 수 있으면 멀어도 걷는다. 바다가 지름길이어도 타지 않는다.
+#[test]
+fn it_walks_wherever_its_own_ground_leads() {
+    let rows = ["A~A", "A~A", "AAA"];
+    assert_eq!(Game::way(&rows, 0, 2), [3, 6, 7, 8, 5, 2]);
+}
+
+/// 내 땅으로 가는데 내 땅만으로는 길이 없으면, 적지를 뚫기 전에 배로 간다.
+#[test]
+fn it_sails_to_its_own_ground_before_it_fights_through() {
+    assert_eq!(Game::way(&["A~A", "ABA"], 0, 2), [1, 2]);
+    // 뱃길이 없으면 전처럼 적지를 지난다.
+    assert_eq!(Game::way(&["ABA"], 0, 2), [1, 2]);
+    // 목적지가 내 해안에서 안쪽이면 내 해안에 내려 걷는다. 가까운 적의 해안에는 내리지 않는다.
+    let rows = ["A~BA", "B~BA", "A~AA"];
+    assert_eq!(Game::way(&rows, 0, 3), [1, 5, 9, 10, 11, 7, 3]);
+}
+
+/// 땅으로 이어진 적지에는 걸어서 간다. 배로 가려면 바다를 먼저 찍고 이어서 찍는다.
+#[test]
+fn it_walks_to_hostile_ground_unless_told_to_sail() {
+    let rows = ["A~B", "ABB"];
+    assert_eq!(Game::way(&rows, 0, 2), [3, 4, 5, 2]);
+    let mut g = Game::new(&rows, &[0], &[]);
+    assert_eq!(g.order(&[go(1, 1), then(1, 2)]), []);
+    assert_eq!(g.path(1), [1]);
+    g.until("it is on its way ashore", |g| g.d(1).location == p(1));
+    g.step();
+    assert_eq!(g.path(1), [2]);
+    g.until("it lands", |g| g.d(1).location == p(2));
+}
+
+/// 한 번 내리면 다시 타지 않고, 적의 해안에서는 타지 못한다.
+#[test]
+fn it_crosses_one_sea_and_boards_only_at_home() {
+    let mut g = Game::new(&["A~B~B"], &[0], &[]);
+    let refused = g.order(&[go(1, 4)]);
+    assert_eq!((refused, g.path(1)), (vec![Refusal::NoPath], vec![]));
+    // 내 해안까지 가는 땅길을 적이 막고 있으면 탈 곳이 없다.
+    let mut g = Game::new(&["AB~B"], &[0], &[]);
+    let refused = g.order(&[go(1, 3)]);
+    assert_eq!((refused, g.path(1)), (vec![Refusal::NoPath], vec![]));
+}
+
+/// 바다 칸을 찍으면 거기로 가서 선다. 적의 해안에서 멈추지 않는다.
+#[test]
+fn a_right_click_on_the_sea_stops_there() {
+    let mut g = Game::new(&["AA~~B"], &[0], &[]);
+    g.order(&[go(1, 3)]);
+    assert_eq!(g.path(1), [1, 2, 3]);
+    g.until("it is at sea", |g| g.d(1).location == p(3));
+    g.wait(30);
+    assert_eq!((g.d(1).location, g.path(1).len()), (p(3), 0));
+    // 거기서 내 땅으로도, 적의 땅으로도 간다.
+    g.order(&[go(1, 0)]);
+    assert_eq!(g.path(1), [2, 1, 0]);
+    g.order(&[go(1, 4)]);
+    assert_eq!(g.path(1), [4]);
+}
+
+/// 걷는 시간과 뱃길의 시간을 함께 본다. 보병은 걸음이 배의 절반이라 일찍 타고, 배보다 빠른 부대라면 해안을 따라 걷는다.
+#[test]
+fn it_takes_the_quickest_mix_of_roads_and_lanes() {
+    // 위는 해안을 따라 걷는 길, 아래는 일찍 타는 길. 건너편은 오른쪽 끝뿐이다.
+    let rows = ["AAAAA~B", "~~~~~~~"];
+    let way = |speed| {
+        let mut world = chart(&rows);
+        world.unit_types[0].speed = speed;
+        add_division(&mut world, 0, 0, Some(A));
+        let mut g = Game::of(world);
+        g.order(&[go(1, 6)]);
+        g.path(1)
+    };
+    assert_eq!(way(4), [7, 8, 9, 10, 11, 12, 5, 6]);
+    assert_eq!(way(20), [1, 2, 3, 4, 5, 6]);
+}
+
+/// 군함은 바다로만 다닌다. 땅을 찍으면 받지 않고, 군단에도 들지 않는다.
+#[test]
+fn a_warship_keeps_to_the_sea() {
+    let mut world = chart(&["A~~", "AA~", "BB~"]);
+    add_division(&mut world, 0, 1, None);
+    world.initial_divisions[0].unit_type = SHIP;
+    let mut g = Game::of(world);
+    assert_eq!(g.order(&[go(1, 7)]), [Refusal::NoPath]);
+    assert_eq!(g.order(&[go(1, 8), then(1, 1)]), []);
+    assert_eq!(g.path(1), [2, 5, 8]);
+    assert_eq!(g.order(&[then(1, 0)]), [Refusal::NoPath]);
+    let join = Order::Assign {
+        divisions: vec![DivisionId(1)],
+        to: Membership::New,
+    };
+    assert_eq!(g.order(&[join]), [Refusal::NotYourDivision]);
+    g.until("it is back", |g| {
+        g.d(1).location == p(1) && g.path(1).is_empty()
+    });
+}
+
+/// 군단의 집결도 사단의 우클릭과 같은 길로 건넌다. 바다 칸에도 모인다.
+#[test]
+fn a_corps_gathers_across_the_sea() {
+    let mut g = Game::new(&["AA~~BBB"], &[0, 1], &[]);
+    assert_eq!(g.order(&[gather(5)]), []);
+    assert_eq!(g.path(1), [1, 2, 3, 4, 5]);
+    assert_eq!(g.path(2), [2, 3, 4, 5]);
+    g.until("the corps is across", |g| {
+        g.d(1).location == p(5) && g.d(2).location == p(5)
+    });
+    let mut g = Game::new(&["AA~~BB"], &[0], &[]);
+    assert_eq!(g.order(&[gather(3)]), []);
+    g.until("the corps is at sea", |g| g.d(1).location == p(3));
+}
+
+/// 상륙하다 져서 떠나온 바다로 물러난 사단은 스스로 다시 나서지 않고, 명령을 기다린다.
+#[test]
+fn a_division_driven_back_to_sea_waits_for_orders() {
+    for corps in [false, true] {
+        let mut g = Game::new(&["A~BB"], &[0], &[2, 2, 2]);
+        g.order(&[if corps { gather(2) } else { go(1, 2) }]);
+        g.until("the landing", |g| {
+            g.d(1).entry.is_some_and(|e| e.from == p(1))
+        });
+        g.set_org(1, 1);
+        g.until("it is thrown back", |g| {
+            g.d(1).location == p(1) && !g.d(1).retreating && g.d(1).entry.is_none()
+        });
+        g.step();
+        g.set_org(1, 1000); // 바다에서는 되찾지 못하지만, 조직력 때문에 멈춘 것이 아님을 본다
+        let waits = |g: &mut Game| {
+            for _ in 0..60 {
+                g.step();
+                assert_eq!(g.d(1).location, p(1), "corps: {corps}");
+                assert_eq!(g.d(1).entry, None, "corps: {corps}");
+            }
+        };
+        if corps {
+            // 군단의 문턱 아래면 "회복을 기다린다".
+            g.set_org(1, 300);
+            waits(&mut g);
+            assert_eq!(g.d(1).assignment, Assignment::Recovering);
+            assert_eq!(g.state.army(A).unwrap().wait, Some(Wait::Recovering));
+            // 껐다 켜도 같다.
+            g.state = g.state.reloaded();
+            waits(&mut g);
+            assert_eq!(g.d(1).assignment, Assignment::Recovering);
+        } else {
+            waits(&mut g);
+            assert_eq!(g.d(1).assignment, Assignment::Idle);
+        }
+        // 불러들이면 온다.
+        assert_eq!(g.order(&[go(1, 0)]), []);
+        g.until("it comes home", |g| g.d(1).location == p(0));
+    }
+}
+
+/// 군단의 문턱을 기다리는 사단은 배를 타기 전의 해안에서 쉬고, 되찾은 다음에 건넌다. 바다로 나가면 되찾지 못한다.
+#[test]
+fn a_recovering_division_rests_before_it_boards() {
+    let mut g = Game::new(&["AA~BB"], &[0], &[3, 3, 3]);
+    g.order(&[gather(3)]);
+    g.until("the landing", |g| g.d(1).entry.is_some());
+    g.set_org(1, 1);
+    g.until("it is thrown back", |g| {
+        g.d(1).location == p(2) && !g.d(1).retreating && g.d(1).entry.is_none()
+    });
+    g.step();
+    assert_eq!(g.d(1).assignment, Assignment::Recovering);
+    // 안쪽의 내 땅으로 데려다 놓는다. 해안까지는 걷고, 거기서 쉰다.
+    let index = g.state.division_index(DivisionId(1)).unwrap();
+    g.state.divisions[index].location = p(0);
+    g.state.divisions[index].org = 1;
+    g.state.divisions.truncate(1);
+    g.until("it is on the shore", |g| g.d(1).location == p(1));
+    g.set_org(1, 100);
+    g.wait(5);
+    assert_eq!((g.d(1).location, g.d(1).progress), (p(1), 0));
+    assert_eq!(g.state.army(A).unwrap().wait, Some(Wait::Recovering));
+    g.until("it sails again", |g| g.d(1).location == p(2));
+    assert!(g.d(1).org > 500, "{}", g.d(1).org);
+    // 쉬는 까닭은 적지로 가는 것이다. 집결지가 내 땅이면 조직력이 없어도 건넌다.
+    let mut g = Game::new(&["AA~~BB"], &[0], &[4, 4, 4]);
+    g.order(&[gather(4)]);
+    g.until("the landing", |g| g.d(1).entry.is_some());
+    g.set_org(1, 1);
+    g.until("it is thrown back", |g| {
+        g.d(1).location == p(3) && !g.d(1).retreating && g.d(1).entry.is_none()
+    });
+    g.step();
+    g.state.divisions.truncate(1);
+    g.state.divisions[0].location = p(2); // 해안에서 한 칸 더 떨어진 바다
+    g.state.provinces[4].controller = Some(side(0));
+    g.until("it lands on its own ground", |g| g.d(1).location == p(4));
+}
+
+/// 상륙해 싸우던 사단은 명령으로 바다로 뺄 수 있다: 떠나온 바다를 찍거나, 군단의 명령을 거둔다.
+#[test]
+fn a_landing_can_be_called_off() {
+    for corps in [false, true] {
+        let mut g = Game::new(&["A~BB"], &[0], &[2]);
+        g.order(&[if corps { gather(2) } else { go(1, 2) }]);
+        g.until("the landing", |g| g.d(1).entry.is_some());
+        let leave = match corps {
+            true => Order::Cancel { army: A },
+            false => go(1, 1),
+        };
+        assert_eq!(g.order(&[leave]), []);
+        let org = g.d(1).org;
+        g.until("it is back at sea", |g| {
+            assert!(
+                !g.d(1).retreating,
+                "무너져서 물러난 것이면 이 검사가 보는 것이 아니다"
+            );
+            g.d(1).location == p(1)
+        });
+        assert!(org > 0);
+        g.wait(20);
+        assert_eq!((g.d(1).location, g.path(1)), (p(1), vec![]));
+    }
+}
+
+/// 군함은 전선을 지키게 할 종류가 아니고, 자동 생산 목록에서 고를 수 없다.
+#[test]
+fn the_production_list_never_raises_warships() {
+    let mut world = chart(&["AA~B"]);
+    world.unit_types.reverse();
+    world.unit_types[0].raise_cost = 1; // 값도 싸고 방어도 가장 높다
+    world.unit_types[0].defense = 900;
+    add_division(&mut world, 0, 0, None);
+    world.initial_divisions[0].unit_type = UnitTypeId(1);
+    let mut g = Game::of(world);
+    assert_eq!(g.engine.map().garrison(), UnitTypeId(1));
+    let mut list = ProductionList::standard(g.engine.map());
+    assert_eq!(g.order(&[Order::SetProduction(list.clone())]), []);
+    list.raise = UnitTypeId(0);
+    assert_eq!(
+        g.order(&[Order::SetProduction(list)]),
+        [Refusal::InvalidProduction]
+    );
+}
+
+/// 배를 탄 사단의 군단이 바뀌거나 해체되어도 바다 한가운데에 서지 않고, 가던 길로 내린다.
+#[test]
+fn a_change_of_corps_does_not_strand_a_crossing() {
+    for to in [Membership::New, Membership::Independent] {
+        let mut g = Game::new(&["AA~~BB"], &[1, 1], &[]);
+        g.order(&[gather(5)]);
+        g.until("they are at sea", |g| g.d(1).location == p(2));
+        let split = Order::Assign {
+            divisions: vec![DivisionId(1)],
+            to,
+        };
+        assert_eq!(g.order(&[split]), []);
+        g.until("it lands", |g| g.d(1).location == p(4));
+    }
+}
+
+/// 다 건너기 전에 다시 접속해도 가던 길을 간다.
+#[test]
+fn a_crossing_goes_on_after_a_restart() {
+    for corps in [false, true] {
+        let mut g = Game::new(&["AA~~BB"], &[0], &[]);
+        g.order(&[if corps { gather(5) } else { go(1, 5) }]);
+        g.until("it is at sea", |g| g.d(1).location == p(2));
+        let before = (g.path(1), g.d(1).assignment);
+        g.state = g.state.reloaded();
+        assert_eq!((g.path(1), g.d(1).assignment), before);
+        g.until("it gets there", |g| g.d(1).location == p(5));
+    }
+}
+
+/// 배를 탈 해안을 잃으면 쌓아 둔 바다 건너의 목적지로 가지 못한다. 거기서 멈추고, 그다음 것으로 건너뛰지 않는다.
+#[test]
+fn a_lost_shore_ends_the_queue() {
+    let mut g = Game::new(&["AAA~B"], &[1], &[]);
+    assert_eq!(g.order(&[go(1, 0), then(1, 4), then(1, 1)]), []);
+    g.state.provinces[2].controller = Some(side(1));
+    g.until("it is at the first goal", |g| g.d(1).location == p(0));
+    g.wait(20);
+    assert_eq!(g.d(1).location, p(0));
+    assert!(g.d(1).waypoints.is_empty());
+}

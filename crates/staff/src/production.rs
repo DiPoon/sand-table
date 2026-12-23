@@ -28,6 +28,7 @@ mod choose;
 mod connect;
 mod follow;
 mod jams;
+mod overseas;
 mod resume;
 mod supply;
 
@@ -161,7 +162,8 @@ impl ProductionList {
         lines == Line::STANDARD
             && self.lines.iter().all(|&(line, on)| on || line.switchable())
             && Self::STOCK.contains(&self.stock)
-            && self.raise.index() < map.unit_types.len()
+            // 군함은 여기에 줄이 없다. 항구를 골라 직접 만든다.
+            && (map.unit_types.get(self.raise.index())).is_some_and(|unit| !unit.naval)
             && self.per_corps != Some(0)
             && (1..=MOST_IN_ALL).contains(&self.works)
     }
@@ -517,6 +519,8 @@ pub(crate) struct Production {
     pub all_receive: bool,
     /// 자동 보급.
     pub supply: Supply,
+    /// 항구마다의 바닷길. 지도에서 나온다.
+    pub seaways: overseas::Seaways,
     /// 공장이 얼마나 멈춰 있는가.
     pub idle: Idle,
     /// 줄마다 지금 어떤가. 칸 번호는 [`Line::index`]다.
@@ -546,6 +550,7 @@ impl Production {
             receivers: Vec::new(),
             all_receive: false,
             supply: Supply::default(),
+            seaways: overseas::Seaways::default(),
             idle: Idle::default(),
             standings: Default::default(),
         }
@@ -609,7 +614,7 @@ impl Production {
         }
         let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
         self.follow(map, desk.faction, view, elapsed);
-        self.supply.follow(view);
+        self.supply.follow(map, view);
         self.seen = Some(view.tick);
         self.weigh(map, segments, desk, view, out);
         self.measure(view);
