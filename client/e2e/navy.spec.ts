@@ -76,7 +76,7 @@ test("warships and landings", async ({ page }) => {
     // On its way out, as far as a day's sailing: sea all round it.
     const open = st!.lanes[home].find((p) => st!.isSea(p) && !st!.lanes[p].some((q) => q !== home && ships.some((d) => d.province === q)))!;
     const army = divisions.filter((d) => d.own && !st!.unitTypes[d.type].naval);
-    const beach = (p: number) => st!.byTheSea(p) && st!.passable(p);
+    const beach = (p: number) => st!.isHarbor(p) && st!.passable(p);
     const france = st!.factions.find((f) => f.key === "france")!.id;
     let best = { division: 0, from: 0, boards: 0, shore: 0, ticks: Infinity };
     for (const d of army.filter((d) => beach(d.province))) {

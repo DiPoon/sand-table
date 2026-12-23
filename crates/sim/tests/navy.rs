@@ -221,8 +221,10 @@ fn cornered(owners: &str, hub: u8) -> Game {
 
 /// `cornered`와 같고, 바다로 쫓겨나며 잃는 병력(‰)도 정한다.
 fn corner(owners: &str, hub: u8, rout_loss: i64) -> Game {
-    let mut world = world(owners, &[(0, 1), (1, 3), (3, 4)]);
-    flood(&mut world, 2, &[1]);
+    // 바다 2의 너머에 바다 6이 있다.
+    let mut world = world(&format!("{owners}0"), &[(0, 1), (1, 3), (3, 4)]);
+    flood(&mut world, 2, &[1, 6]);
+    flood(&mut world, 6, &[2]);
     world.provinces[1].hub = hub;
     world.rules.naval.rout_loss = rout_loss;
     idle_factories(&mut world, &[4, 5]);
@@ -333,6 +335,62 @@ fn a_retreat_cut_off_on_land_turns_to_the_sea() {
     g.step();
     assert_eq!(g.d(1).path, [p(2)]);
     assert_eq!(g.d(1).strength, before - before / 2);
+}
+
+/// 다른 바다로 나갈 수 없는 한 칸짜리 바다에 닿은 허브는 항구가 아니다: 군함을 만들지 못하고, 쫓겨나며 병력을 잃고, 보급을
+/// 싣지 못한다.
+#[test]
+fn a_hub_on_a_closed_sea_is_no_port() {
+    let closed = |world: &mut World| {
+        for (sea, other) in [(2, 3), (3, 2)] {
+            world.provinces[sea].lanes.retain(|l| l.to != p(other));
+        }
+    };
+    for shut in [false, true] {
+        let mut world = navy(&[], &[]);
+        world.provinces[1].hub = 1;
+        if shut {
+            closed(&mut world);
+        }
+        assert_eq!(world.is_harbor(p(1)), !shut);
+        let want = if shut {
+            vec![RejectReason::NoPort]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(give(&mut Game::new(world), raise_ship(1, None)), want);
+
+        let mut world = world_of_one_bay();
+        if !shut {
+            flood(&mut world, 4, &[2]);
+        }
+        let mut g = Game::new(world);
+        g.set_stock(1, 100);
+        g.order(vec![send(&[1, 2, 3], 50)]);
+        g.wait(2);
+        assert_eq!(g.stock(3), if shut { 0 } else { 50 });
+    }
+    let mut world = world("101110", &[(0, 1), (1, 3), (3, 4)]);
+    flood(&mut world, 2, &[1]);
+    world.provinces[1].hub = 1;
+    idle_factories(&mut world, &[4, 5]);
+    add_division(&mut world, 0, 1, None);
+    for _ in 0..3 {
+        add_division(&mut world, 1, 3, None);
+    }
+    let mut g = Game::new(world);
+    g.order((2..=4).map(|id| g.march(id, &[1])).collect());
+    let lost = lost_on_leaving(&mut g);
+    assert!((500..600).contains(&lost), "{lost}");
+}
+
+/// 진영 0의 허브 1과 3 사이에 바다 2가 있다. 칸 5는 진영 1의 것이다.
+fn world_of_one_bay() -> World {
+    let mut world = world("000001", &[(0, 1)]);
+    flood(&mut world, 2, &[1, 3]);
+    (world.provinces[1].hub, world.provinces[3].hub) = (1, 1);
+    idle_factories(&mut world, &[0, 5]);
+    world
 }
 
 /// 땅에 선 사단도 시설도 없으면 진다. 바다 위의 사단은 세지 않고, 지는 틱에 함께 사라진다.
@@ -1156,7 +1214,7 @@ fn random_orders(world: &World, state: &State, rng: &mut SplitMix64) -> Vec<Comm
     }
     for faction in [side(0), side(1)] {
         let port = |p: ProvinceId| {
-            state.controller(p) == Some(faction) && world.by_the_sea(p) && !world.is_sea(p)
+            state.controller(p) == Some(faction) && world.is_harbor(p) && !world.is_sea(p)
         };
         let all = (0..world.provinces.len()).map(p);
         let ports: Vec<_> = all.filter(|&at| port(at)).collect();

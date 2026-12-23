@@ -196,6 +196,13 @@ impl Map {
                 seas.filter(|&n| terrain_at(n) == Terrain::Sea).collect()
             })
             .collect();
+        let open_seas = (0..points.len())
+            .map(|n| {
+                let beside = cells.near[n].iter();
+                terrain_at(n) == Terrain::Sea
+                    && beside.copied().any(|m| terrain_at(m) == Terrain::Sea)
+            })
+            .collect();
         let provinces = points
             .iter()
             .zip(terrain)
@@ -230,6 +237,7 @@ impl Map {
             divisions: Vec::new(),
             edges_of,
             seas_of,
+            open_seas,
         }
     }
 

@@ -316,7 +316,7 @@ fn nothing_in_the_engine_favours_a_side() {
 fn round_trip(world: &World, mirror: &Mirror) -> Vec<ProvinceId> {
     let ids = (0..world.provinces.len()).map(ProvinceId::from_index);
     let shores =
-        ids.filter(|&p| world.by_the_sea(p) && world.initial_control[p.index()] == Some(side(0)));
+        ids.filter(|&p| world.is_harbor(p) && world.initial_control[p.index()] == Some(side(0)));
     let route = |shore: ProvinceId| {
         let goal = mirror.p(shore);
         let mut came = BTreeMap::from([(shore, shore)]);
@@ -441,7 +441,7 @@ fn raiding_supplies_favours_no_side() {
     let mirror = Mirror::of(&world);
     // 진영 0의 이웃하지 않은 두 해안과, 둘에 함께 닿은 바다 하나를 지나는 길.
     let ours =
-        |p: ProvinceId| world.by_the_sea(p) && world.initial_control[p.index()] == Some(side(0));
+        |p: ProvinceId| world.is_harbor(p) && world.initial_control[p.index()] == Some(side(0));
     let mut paths = (0..world.provinces.len())
         .map(ProvinceId::from_index)
         .filter(|&p| world.is_sea(p) && mirror.p(p) != p)

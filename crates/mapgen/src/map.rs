@@ -221,6 +221,8 @@ pub struct Map {
     pub(crate) edges_of: Vec<Vec<usize>>,
     /// 육지 프로빈스마다 그와 경계를 맞댄 바다.
     pub(crate) seas_of: Vec<Vec<usize>>,
+    /// 프로빈스마다, 다른 바다와 경계를 맞댄 바다인가.
+    pub(crate) open_seas: Vec<bool>,
 }
 
 impl Map {
@@ -234,6 +236,11 @@ impl Map {
         self.edges_of[p]
             .iter()
             .map(move |&e| (e, self.edges[e].other(p)))
+    }
+
+    /// 허브를 놓으면 항구가 되는가: 다른 바다와 맞닿은 바다에 닿아 있다(`sim::World::is_harbor`와 같다).
+    pub(crate) fn is_harbor(&self, p: usize) -> bool {
+        self.seas_of[p].iter().any(|&sea| self.open_seas[sea])
     }
 
     /// `inside`인 육지와 경계를 맞댄 바다들.

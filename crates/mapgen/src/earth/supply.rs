@@ -69,13 +69,13 @@ fn ports(map: &mut Map, f: usize, fleets: &[Fleet]) {
     {
         let is_port = |&p: &usize| {
             let hub = map.provinces[p].hub > 0 || added.contains(&p);
-            hub && !map.seas_of[p].is_empty()
+            hub && map.is_harbor(p)
         };
         if piece.iter().any(is_port) {
             continue;
         }
         // 그 땅의 어디서나 가까운 해안. 같으면 번호가 작은 것이다.
-        let shores = piece.iter().filter(|&&p| !map.seas_of[p].is_empty());
+        let shores = piece.iter().filter(|&&p| map.is_harbor(p));
         let port = shores.min_by_key(|&&p| {
             let steps = graph.shortest_from(&[p]).distance;
             (steps.into_iter().flatten().sum::<u64>(), p)

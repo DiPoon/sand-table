@@ -1,4 +1,4 @@
-//! 바다 건너의 보급(economy.md §8.5): 재고가 남는 땅의 항구에서 모자란 땅의 항구로.
+//! 바다 건너의 보급(economy.md §8의 "바다 건너"): 재고가 남는 땅의 항구에서 모자란 땅의 항구로.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -391,4 +391,27 @@ fn a_port_with_a_damaged_warship_is_stocked() {
     game.look();
     game.run(10);
     assert_eq!((game.strength(2), game.lack(2)), (1000, None));
+}
+
+/// 다른 바다로 이어지지 않은 한 칸짜리 바다는 두 허브가 마주하고 있어도 건너 보내지 않는다. 거기는 항구가 아니다(rules.md §11.1).
+#[test]
+fn nothing_is_sent_over_a_closed_bay() {
+    for closed in [false, true] {
+        let mut world = island();
+        flood(&mut world, 2, &[1, PORT]);
+        for (sea, other) in [(2, 3), (3, 2)] {
+            if closed {
+                world.provinces[sea].lanes.retain(|l| l.to != p(other));
+            }
+        }
+        let mut g = Match::new(world);
+        g.hurt(1, 3000);
+        g.look();
+        let mut sailed = false;
+        for _ in 0..100 {
+            g.step();
+            sailed |= !g.voyages().is_empty();
+        }
+        assert_eq!(sailed, !closed);
+    }
 }

@@ -50,7 +50,7 @@ pub(crate) fn target(
         return Some(Refuge { to, rout: false });
     }
     let port = &provinces[here.index()];
-    let port = port.hub > 0 && port.controller == Some(division.faction);
+    let port = port.hub > 0 && port.controller == Some(division.faction) && world.is_harbor(here);
     let sea = waters.way_out(world, here, division.faction);
     sea.map(|to| Refuge { to, rout: !port })
 }

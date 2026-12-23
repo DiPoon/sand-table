@@ -72,8 +72,15 @@ describe("a map with a sea", () => {
     expect([0, 3, 7].map((p) => [st.passable(p), st.isSea(p), st.reachable(p)])).toEqual([[true, false, true], [false, true, true], [false, false, false]]);
     expect(st.lanes[2]).toEqual([1, 3]);
     expect(st.neighbours[1]).toEqual([0]);
-    expect([0, 1, 2].map((p) => st.byTheSea(p))).toEqual([false, true, false]);
+    expect([0, 1, 2].map((p) => st.isHarbor(p))).toEqual([false, true, false]);
     expect([st.distance(1, 2), st.laneLength(1, 2), st.stepCost(1, 2)]).toEqual([undefined, 20, 20_000]);
+  });
+
+  it("has no port on a bay that leads nowhere", () => {
+    const bay = create(WelcomeSchema, { factionId: 1, static: { ...map, lanes: map.lanes.slice(0, 1) } });
+    store = new Store();
+    store.welcome(bay);
+    expect(store.static!.isHarbor(1)).toBe(false);
   });
 
   it("takes whole ticks for each step: on foot, by ship, and a warship at its own speed", () => {

@@ -517,7 +517,7 @@ pub(crate) fn check(
             if !operating {
                 return Err(Reject::NoHub);
             }
-            if ship && !world.by_the_sea(*at) {
+            if ship && !world.is_harbor(*at) {
                 return Err(Reject::NoPort);
             }
             // 군단이 있는지는 부르는 쪽이 본다([`corps::known`]): 같은 틱에 먼저 접수한 해체까지 센다.

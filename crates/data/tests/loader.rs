@@ -818,8 +818,8 @@ fn lanes_join_the_sea_with_the_sea_and_the_land_but_not_with_lakes() {
     let [a, c, s] = ["a", "c", "s"].map(|key| province(&world, key));
     assert!(world.is_sea(s) && !world.passable(s));
     assert_eq!(world.edge(a, s), None);
-    assert!(world.by_the_sea(a) && world.by_the_sea(c));
-    assert!(!world.by_the_sea(province(&world, "b")) && !world.by_the_sea(s));
+    assert!(world.is_harbor(a) && world.is_harbor(c));
+    assert!(!world.is_harbor(province(&world, "b")) && !world.is_harbor(s));
     // 내리는 비용에는 숲이 든다.
     let lane = *world.lane(province(&world, "t"), c).unwrap();
     assert_eq!(world.lane_cost(&lane), 41 * 1500);

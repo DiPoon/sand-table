@@ -299,9 +299,10 @@ export class StaticInfo {
     return this.passable(province) || this.isSea(province);
   }
 
-  /** Whether ships come to this land. The coast of a map also ends at its edge, where there is nothing. */
-  byTheSea(province: number): boolean {
-    return !this.isSea(province) && (this.lanes[province]?.length ?? 0) > 0;
+  /** Whether a hub on this land is a port: it lies by a sea that leads to another. A ship built on a closed bay would never leave it. */
+  isHarbor(province: number): boolean {
+    const leadsOut = (sea: number) => this.lanes[sea].some((p) => this.isSea(p));
+    return !this.isSea(province) && (this.lanes[province] ?? []).some(leadsOut);
   }
 
   /**
@@ -1272,6 +1273,6 @@ export class Store {
   /** Whether warships of the player's are built and mended there: a hub of theirs by the sea. */
   isPort(province: number): boolean {
     const p = this.provinces[province];
-    return !!p?.own && p.hub > 0 && !!this.static?.byTheSea(province);
+    return !!p?.own && p.hub > 0 && !!this.static?.isHarbor(province);
   }
 }

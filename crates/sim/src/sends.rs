@@ -162,11 +162,12 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
                 let ours = provinces[p.index()].controller == owner && !embattled[p.index()];
                 ours || world.is_sea(p)
             };
-            // 배는 자기 허브에서만 싣고 내린다.
+            // 배는 자기 항구에서만 싣고 내린다. 누구의 칸인지는 `open`이 본다.
+            let port = |p: ProvinceId| provinces[p.index()].hub > 0 && world.is_harbor(p);
             let landing = |pair: &[ProvinceId]| match (world.is_sea(pair[0]), world.is_sea(pair[1]))
             {
-                (true, false) => provinces[pair[1].index()].hub > 0,
-                (false, true) => provinces[pair[0].index()].hub > 0,
+                (true, false) => port(pair[1]),
+                (false, true) => port(pair[0]),
                 _ => true,
             };
             let coming = expected.get(&send.to()).copied().unwrap_or(0);

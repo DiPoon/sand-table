@@ -89,7 +89,7 @@ fn check_works(
                     let ship = unit.is_some_and(|u| u.naval);
                     state.provinces[at.index()].hub > 0
                         && unit.is_some_and(|u| (0..u.raise_cost).contains(&progress))
-                        && (!ship || (army.is_none() && world.by_the_sea(at)))
+                        && (!ship || (army.is_none() && world.is_harbor(at)))
                         && army.is_none_or(|a| {
                             state
                                 .army(a)

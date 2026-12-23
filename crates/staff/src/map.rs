@@ -259,6 +259,12 @@ impl Map {
     }
 
     /// 바다인가.
+    /// 허브를 놓으면 항구가 되는 땅인가: 다른 바다로 나갈 수 있는 바다에 닿아 있다([`World::is_harbor`]와 같다).
+    pub fn is_harbor(&self, p: ProvinceId) -> bool {
+        let leads_out = |sea: ProvinceId| self.lanes(sea).iter().any(|lane| self.is_sea(lane.to));
+        !self.is_sea(p) && self.lanes(p).iter().any(|lane| leads_out(lane.to))
+    }
+
     pub(crate) fn is_sea(&self, p: ProvinceId) -> bool {
         self.provinces[p.index()].sea
     }

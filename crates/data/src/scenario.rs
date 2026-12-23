@@ -135,7 +135,8 @@ pub(crate) fn build(
             // 군함은 제 항구의 앞바다에서 시작한다. 허브로 가는 바닷길이 있는 칸은 바다뿐이다.
             let shores = world.province(at).lanes.iter().map(|lane| lane.to);
             let mut ports = shores.filter(|&p| {
-                world.province(p).hub > 0 && world.initial_control[p.index()] == Some(faction)
+                let hub = world.province(p).hub > 0 && world.is_harbor(p);
+                hub && world.initial_control[p.index()] == Some(faction)
             });
             if ports.next().is_none() {
                 return Err(LoadError::invalid(format!(

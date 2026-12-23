@@ -181,7 +181,7 @@ impl Shipping<'_, '_> {
         let provinces = self.view.provinces.iter().enumerate();
         let provinces = provinces.map(|(index, p)| (ProvinceId::from_index(index), p));
         let harbours: Vec<(ProvinceId, Pool)> = provinces
-            .filter(|(at, p)| p.hub > 0 && !self.map.lanes(*at).is_empty())
+            .filter(|(at, p)| p.hub > 0 && self.map.is_harbor(*at))
             .filter_map(|(at, _)| Some((at, self.net.pools[at.index()]?)))
             .collect();
         let mut states: BTreeMap<Pool, Passage> = BTreeMap::new();

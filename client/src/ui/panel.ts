@@ -336,7 +336,7 @@ export class InfoPanel {
       this.row(t, S.factory, S.output(view.factory, whole(economy.factoryOutput[view.factory - 1] ?? 0)));
     }
     if (view.hub > 0) {
-      const port = store.static!.byTheSea(id);
+      const port = store.static!.isHarbor(id);
       const row = this.row(t, S.supplyHub, port ? `${S.level(view.hub)} · ${S.port}` : S.level(view.hub));
       if (port) row.title = S.portHint;
     }
