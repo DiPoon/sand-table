@@ -281,6 +281,16 @@ describe("what became of operations", () => {
     expect(on(6, Wait.NO_PATH)).toEqual(["1 cutOff"]);
   });
 
+  it("says once for each operation that some of a corps cannot follow", () => {
+    const watch = new ArmyWatch();
+    const at = (order: bigint, wait: Wait, running = true) => look(watch, [], army(1, { queue: [mission(MissionKind.FRONT)], orderIds: [order], running, wait }));
+    expect(at(4n, Wait.UNSPECIFIED)).toEqual([]);
+    expect(at(4n, Wait.APART)).toEqual(["1 apart"]);
+    expect([at(4n, Wait.UNSPECIFIED), at(4n, Wait.APART)]).toEqual([[], []]);
+    expect(at(5n, Wait.APART)).toEqual(["1 apart"]);
+    expect(look(watch, [], army(1, { destination: 3, wait: Wait.APART }))).toEqual(["1 apart"]);
+  });
+
   it("tells of an occupation that has all it was painted, once, and again when more was painted", () => {
     const watch = new ArmyWatch();
     const at = (targets: number[], running = true) => army(1, { queue: [mission(MissionKind.OCCUPY, targets)], orderIds: [4n], running });

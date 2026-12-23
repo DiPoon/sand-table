@@ -1060,8 +1060,8 @@ export class Game {
     const corps = this.plans.lineup().find((c) => c.place === n);
     if (corps && corps.id > 0) this.assign(corps.id);
     else if (!corps) {
-      const next = this.plans.next();
-      this.assign("new");
+      const next = this.troops().length ? this.plans.next() : 0;
+      this.assign("new"); // tells why if there are only warships
       if (next) this.toasts.show(S.founds(next));
     }
     else if (!this.session.ready) this.unsent();
@@ -1429,20 +1429,22 @@ export class Game {
 
   /**
    * What an order to go there would mean, if it is more than a walk: that there is no way, or where
-   * they get on and off a ship. Of several places the one with the most divisions tells, and with
+   * they get on and off a ship, or how long warships sail. Of several places the one with the most divisions tells, and with
    * Shift the end of what is ordered so far.
    */
   private wayTo(dest: number): { text: string; invalid?: boolean; crossing?: Crossing } | null {
     const st = this.store.static;
-    const ids = this.army ? sections(this.store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : this.troops();
-    if (!st || (!ids.length && !this.selected.size)) return null;
+    const troops = this.army ? sections(this.store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : this.troops();
+    const fleet = !troops.length && this.selected.size > 0;
+    const ids = fleet ? [...this.selected] : troops;
+    if (!st || !ids.length) return null;
     const none = { text: S.reject[RejectReason.NO_PATH], invalid: true };
     if (!st.reachable(dest)) return none;
-    if (!ids.length) return st.isSea(dest) ? null : { text: S.shipsStay, invalid: true };
+    if (fleet && !st.isSea(dest)) return { text: S.shipsStay, invalid: true };
     const at = this.crowded(ids);
     const d = this.store.division(ids.find((id) => this.store.division(id)?.province === at) ?? 0);
     if (!d) return null;
-    const from = (this.holding && !this.army && stopsOf(this.store, d, this.hl.pending).at(-1)) || at;
+    const from = (this.holding && !this.army ? stopsOf(this.store, d, this.hl.pending).at(-1) : undefined) ?? at;
     if (from === dest) return null;
     const path = this.store.designator.route(this.store.provinces, this.store.factionId, d.type, from, dest);
     if (path === undefined) return null; // nobody here can tell yet
@@ -1453,9 +1455,15 @@ export class Game {
     const lands = path.find((p, i) => i >= Math.max(0, first) && !st.isSea(p)) ?? -1;
     const ticks = st.ticks(d.type, from, path);
     const name = (p: number) => provinceName(this.store, p);
-    const text = boards >= 0 && lands >= 0 ? S.crossingPreview(name(boards), name(lands), ticks)
+    // Off the ship at a shore of another they need what it takes to attack, and at sea it does not come back.
+    const hostile = lands >= 0 && this.store.provinces[lands]?.controller !== this.store.factionId;
+    if (hostile && this.store.isSpent(d)) return { text: S.tooSpent(name(lands)), invalid: true, crossing: { from, path, boards, lands } };
+    const landed = lands < 0 ? ticks : st.ticks(d.type, from, path.slice(0, path.indexOf(lands) + 1));
+    const rest = lands >= 0 && lands !== dest ? S.onwards(name(dest), ticks) : "";
+    const stay = this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : ` · ${S.shipsStayBehind}`;
+    const text = fleet ? S.sailingPreview(name(dest), ticks) : boards >= 0 && lands >= 0 ? S.crossingPreview(name(boards), name(lands), landed) + rest + stay
       : boards >= 0 ? S.boardingPreview(name(boards), ticks)
-      : lands >= 0 ? S.landingPreview(name(lands), ticks) : null;
+      : lands >= 0 ? S.landingPreview(name(lands), landed) + rest + stay : null;
     return text ? { text, crossing: { from, path, boards, lands } } : null;
   }
 

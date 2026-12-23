@@ -7,7 +7,7 @@ import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { placeName } from "../names";
-import { doing, FLEET, portOf } from "../roster";
+import { countOf, doing, FLEET, portOf } from "../roster";
 import { S } from "../strings";
 import { el, Press, swatch, whole } from "./dom";
 import { drag } from "./drag";
@@ -253,9 +253,10 @@ export class InfoPanel {
         begin: () => {
           if (!ids.every((id) => this.selected.has(id))) this.actions.pick(ids);
           const all = [...this.selected];
-          return all.length > 1 ? S.armyDivisions(all.length) : store.division(ids[0])?.name ?? "";
+          return all.length > 1 ? countOf(store, all.map((id) => store.division(id)!)) : store.division(ids[0])?.name ?? "";
         },
-        accepts: (corps) => [...this.selected].some((id) => store.plans.corpsOf(store.division(id)!) !== corps),
+        accepts: (corps) => [...this.selected].map((id) => store.division(id)!)
+          .some((d) => !store.isShip(d) && store.plans.corpsOf(d) !== corps),
         released: () => {
           // Let go on the row it came from, it is no click.
           const over = new AbortController();
@@ -306,7 +307,7 @@ export class InfoPanel {
     if (!sea) this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none); // the sea is nobody's
     if (view) this.facilities(store, t, id);
     const lost = store.lostAt(id);
-    if (lost > 0) this.row(t, S.lostHere, whole(Math.ceil(lost))).title = S.lostHereHint;
+    if (sea) this.row(t, S.lostHere, lost > 0 ? whole(Math.ceil(lost)) : S.none).title = S.lostHereHint;
     if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);
       return; // nothing more is known about a province in the fog
@@ -347,6 +348,7 @@ export class InfoPanel {
     if (used) this.row(t, S.usedHere, used);
     const full = fullText(store, id);
     if (full) el("p", "status-line shortage full-here", this.root, full);
+    if (store.supply.shut.includes(id)) el("p", "status-line shortage", this.root, S.seaNews.shut(placeName(store.static, id)));
     for (const { why, divisions, urgent } of shortIn(store, id)) {
       el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
     }

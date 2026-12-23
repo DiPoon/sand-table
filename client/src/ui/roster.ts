@@ -4,7 +4,7 @@
 // that are in sight, for a late match has corps of hundreds of divisions.
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
-import { choose, doing, FLEET, kindOrder, type Section, sections, type Doing } from "../roster";
+import { choose, countOf, doing, FLEET, groupOf, kindOrder, type Section, sections, type Doing } from "../roster";
 import { lackText, lackWord } from "../lack";
 import { placeName } from "../names";
 import type { Division, Store } from "../store";
@@ -137,6 +137,10 @@ export class Roster {
   }
 
   /** A press on a row that moves on becomes a drag of the selected divisions, or of that one if it is not among them. */
+  private units(ids: readonly number[]): Division[] {
+    return ids.flatMap((id) => this.store?.division(id) ?? []);
+  }
+
   private down(e: PointerEvent) {
     this.dragged = false;
     const id = this.idAt(e);
@@ -149,12 +153,13 @@ export class Roster {
           this.actions.pick(ids);
           this.anchor = id;
         }
-        return ids.length > 1 ? S.armyDivisions(ids.length) : this.divisions.find((d) => d.id === id)?.name ?? "";
+        return ids.length > 1 ? countOf(this.store!, this.units(ids)) : this.divisions.find((d) => d.id === id)?.name ?? "";
       },
       // Not where all of them are already.
       accepts: (corps) => {
         const there = this.sections.find((s) => s.corps === corps)?.divisions.map((d) => d.id);
-        return !(there && [...this.selected].every((id) => there.includes(id)));
+        const troops = this.units([...this.selected]).filter((d) => groupOf(this.store!, d) !== FLEET); // warships join no corps
+        return troops.some((d) => !there?.includes(d.id));
       },
       drop: (corps) => this.actions.assign(corps),
     });
@@ -268,7 +273,7 @@ export class Roster {
 
   /** What is being raised is listed on the economy map; why it takes long is asked here as well. */
   private drawRaising(store: Store, corps: number[]) {
-    const raised = store.building.current().filter((w) => w.kind === WorkKind.RAISE && corps.includes(w.army));
+    const raised = store.building.current().filter((w) => w.kind === WorkKind.RAISE && corps.includes(store.static!.unitTypes[w.unitType]?.naval ? FLEET : w.army));
     const jobs = store.building.jobs(raised);
     this.raising.hidden = !jobs.length;
     while (this.raising.children.length > jobs.length) this.raising.lastElementChild!.remove();

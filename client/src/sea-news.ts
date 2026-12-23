@@ -1,4 +1,4 @@
-// What happens at sea on its own and the player should hear of: supplies are sunk, a crossing is shot
+// What happens at sea on its own and the player should hear of: supplies are sunk, a port is cut off, a crossing is shot
 // at, a division was driven into the water or cannot land, an enemy came ashore. Compares each view
 // with the one before. Knows the store, not the DOM.
 
@@ -7,10 +7,11 @@ import { type Division, RAIL_DAY, type Store } from "./store";
 import { S } from "./strings";
 
 export type SeaEvent =
-  | { kind: "sunk"; amount: number; province: number }
+  | { kind: "sunk"; amount: number; province: number; seen: boolean }
+  | { kind: "shut"; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
-  | { kind: "landed"; divisions: number; province: number };
+  | { kind: "landed"; nation: string; divisions: number; province: number };
 
 /** The same thing is not told again for so many ticks after it was. */
 const QUIET = RAIL_DAY;
@@ -27,6 +28,10 @@ export class SeaWatch {
   private ours: boolean[] = [];
   /** What was lost since that was last told. */
   private lost = 0;
+  /** Where the last of it was. */
+  private lostAt = { province: -1, seen: false };
+  /** The ports that no ship gets to, and when each was last seen so. */
+  private shut = new Map<number, number>();
   /** When each thing was last told, by what it is about. */
   private told = new Map<string, number>();
 
@@ -35,6 +40,7 @@ export class SeaWatch {
     this.seen = null;
     this.lost = 0;
     this.told.clear();
+    this.shut.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -42,28 +48,41 @@ export class SeaWatch {
     const unfit = (d: Division) => d.halt === Halt.ORGANIZATION && store.afloat(d);
     this.seen = new Map(store.divisions.map((d) => [d.id, { strength: d.strength, retreating: d.retreating, unfit: unfit(d), afloat: store.afloat(d) }]));
     this.ours = store.provinces.map((p) => !!p.own);
-    if (!last) return [];
     const news: SeaEvent[] = [];
+    // Once for as long as it lasts: the staff tries again each day, and the way seems open while it does.
+    for (const [port, at] of this.shut) if (store.tick - at > QUIET) this.shut.delete(port);
+    for (const province of store.supply.shut) {
+      if (!this.shut.has(province)) news.push({ kind: "shut", province });
+      this.shut.set(province, store.tick);
+    }
+    if (!last) return news;
     const due = (key: string) => {
       const at = this.told.get(key);
       if (at !== undefined && store.tick - at < QUIET) return false;
       this.told.set(key, store.tick);
       return true;
     };
-    const { amount, province } = store.lostNow();
+    const { amount, ...where } = store.lostNow();
     this.lost += amount;
-    // The first loss at once, and then what a day came to.
-    if (amount > 0 && due("sunk")) {
-      news.push({ kind: "sunk", amount: this.lost, province });
+    if (amount > 0) this.lostAt = where;
+    // The first loss at once, and then what a day came to, also if the ships have stopped by then.
+    if (this.lost > 0 && due("sunk")) {
+      news.push({ kind: "sunk", amount: this.lost, ...this.lostAt });
       this.lost = 0;
     }
-    const landings = new Map<number, number>();
+    const landings = new Map<string, { nation: string; divisions: number; province: number }>();
     for (const d of store.divisions) {
       const before = last.get(d.id);
       if (!before || store.isShip(d)) continue;
       const { name, id: division, province } = d;
       if (!d.own) {
-        if (before.afloat && !store.afloat(d) && ours[province]) landings.set(province, (landings.get(province) ?? 0) + 1);
+        if (before.afloat && !store.afloat(d) && ours[province]) {
+          const by = store.static?.faction(d.faction);
+          const key = `${province} ${d.faction}`;
+          const there = landings.get(key) ?? { nation: by?.name || by?.key || "?", divisions: 0, province };
+          there.divisions++;
+          landings.set(key, there);
+        }
         continue;
       }
       if (!store.afloat(d)) continue;
@@ -72,7 +91,7 @@ export class SeaWatch {
       if (before.retreating && !d.retreating && !d.path.length) news.push({ kind: "driven", name, division, province });
       if (unfit(d) && !before.unfit && due(`unfit ${division}`)) news.push({ kind: "unfit", name, division, province: d.path[0] ?? province });
     }
-    for (const [province, divisions] of landings) if (due(`landed ${province}`)) news.push({ kind: "landed", divisions, province });
+    for (const [key, landing] of landings) if (due(`landed ${key}`)) news.push({ kind: "landed", ...landing });
     return news;
   }
 }
@@ -83,9 +102,11 @@ export function seaNotices(
 ): { text: string; urgent: boolean; province: number; divisions: number[] }[] {
   const out: { text: string; urgent: boolean; province: number; divisions: number[] }[] = [];
   const landed = events.filter((e) => e.kind === "landed");
-  if (landed.length) {
-    const { province } = landed[0];
-    out.push({ text: S.seaNews.landed(landed.reduce((n, e) => n + e.divisions, 0), nameOf(province)), urgent: true, province, divisions: [] });
+  for (const nation of new Set(landed.map((e) => e.nation))) {
+    const theirs = landed.filter((e) => e.nation === nation);
+    const [{ province }] = theirs;
+    const count = theirs.reduce((n, e) => n + e.divisions, 0);
+    out.push({ text: S.seaNews.landed(nation, count, nameOf(province), theirs.length), urgent: true, province, divisions: [] });
   }
   for (const kind of ["driven", "unfit", "struck"] as const) {
     const about = events.flatMap((e) => (e.kind === kind ? [e] : []));
@@ -94,10 +115,15 @@ export function seaNotices(
     const divisions = [...new Set(about.map((e) => e.division))];
     out.push({ text: S.seaNews[kind](S.seaNews.several(name, divisions.length), nameOf(province)), urgent: true, province, divisions });
   }
+  const shut = events.filter((e) => e.kind === "shut");
+  if (shut.length) {
+    const [{ province }] = shut;
+    out.push({ text: S.seaNews.shut(shut.map((e) => nameOf(e.province)).join(", ")), urgent: true, province, divisions: [] });
+  }
   const sunk = events.filter((e) => e.kind === "sunk");
   if (sunk.length) {
     const amount = sunk.reduce((n, e) => n + e.amount, 0);
-    out.push({ text: S.seaNews.sunk(amountOf(Math.max(1, amount)), nameOf(sunk[0].province)), urgent: true, province: sunk[0].province, divisions: [] });
+    out.push({ text: (sunk[0].seen ? S.seaNews.sunk : S.seaNews.sunkUnseen)(amountOf(Math.max(1, amount)), nameOf(sunk[0].province)), urgent: true, province: sunk[0].province, divisions: [] });
   }
   return out;
 }

@@ -5,6 +5,7 @@ import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
 import { stopsOf } from "./ops";
 import type { Division, Store } from "./store";
+import { S } from "./strings";
 
 /** Stands for the warships where a list of corps is asked for: they are in none, and wait for none. */
 export const FLEET = Number.MIN_SAFE_INTEGER;
@@ -58,7 +59,8 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
   const leaving = attacks && next !== undefined && store.provinces[next]?.controller === d.faction;
   const direct = d.army !== 0 && !leaving && stopsOf(store, d).length > 0;
   const worn = !!type && (d.org < type.maxOrg || d.strength < type.maxStrength);
-  if (store.afloat(d) && !d.retreating && !store.provinces[d.province]?.inBattle) return { what: atSea(store, d, worn), direct };
+  // Troops on the water do not fight, whoever is there with them: a province at sea is in battle for the warships.
+  if (store.afloat(d) && !d.retreating && !(store.isShip(d) && store.provinces[d.province]?.inBattle)) return { what: atSea(store, d, worn), direct };
   const what = d.retreating ? "retreating"
     : attacks || store.provinces[d.province]?.inBattle ? "fighting"
     : next !== undefined && d.halt === Halt.UNSPECIFIED ? "moving" // a reason to wait is no march, whatever it is
@@ -74,6 +76,12 @@ function atSea(store: Store, d: Division, worn: boolean): Doing {
   if (d.path.length) return ship ? "moving" : d.halt === Halt.UNSPECIFIED ? "sailing" : "unfit";
   if (!ship) return "adrift";
   return !worn ? "holding" : portOf(store, d) < 0 ? "damaged" : "recovering";
+}
+
+/** How many units there are, called what they are: divisions, warships, or both. */
+export function countOf(store: Store, units: readonly Division[]): string {
+  const ships = units.filter((d) => store.isShip(d)).length;
+  return !ships ? S.armyDivisions(units.length) : ships === units.length ? S.shipCount(ships) : S.unitCount(units.length);
 }
 
 /** A port of the player's that a warship of theirs lies off, where it is mended, or -1. */

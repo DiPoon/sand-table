@@ -2,6 +2,8 @@
 // Knows the store, not the DOM.
 
 import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
+import { placeName } from "./names";
+import { portOf } from "./roster";
 import type { Division, ProvinceState, Store } from "./store";
 import { S } from "./strings";
 
@@ -12,6 +14,8 @@ const abroad = (store: Store, d: Division) => d.lack === Lack.FIGHTING && store.
 
 /** The reason in the words of the province it is in, or "". */
 export function lackText(store: Store, d: Division): string {
+  const port = store.isShip(d) && d.lack === Lack.EMPTY ? portOf(store, d) : -1;
+  if (port >= 0) return S.lackPort(placeName(store.static, port));
   if (!abroad(store, d)) return S.lack[d.lack];
   return d.retreating ? S.lackLeaving : S.lackAbroad;
 }
@@ -127,10 +131,12 @@ export function urgent(store: Store, d: Division): boolean {
   return d.lack === Lack.CUT || (worn && (d.lack === Lack.EMPTY || d.lack === Lack.NARROW || d.lack === Lack.RAIDED));
 }
 
-/** Own divisions in a province by why they go short, the most first. */
+/** Own divisions in a province by why they go short, the most first. Warships are supplied by the port they lie off. */
 export function shortIn(store: Store, province: number): { why: string; divisions: number; urgent: boolean }[] {
   const by = new Map<string, { why: string; divisions: number; urgent: boolean }>();
-  for (const d of store.divisionsIn(province)) {
+  const off = (store.static?.lanes[province] ?? []).flatMap((sea) => store.divisionsIn(sea));
+  const ships = off.filter((d) => d.own && store.isShip(d) && portOf(store, d) === province);
+  for (const d of [...store.divisionsIn(province), ...ships]) {
     if (!d.own || d.lack === Lack.UNSPECIFIED) continue;
     const why = lackText(store, d);
     const at = by.get(why) ?? { why, divisions: 0, urgent: false };

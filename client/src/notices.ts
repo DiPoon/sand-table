@@ -223,6 +223,7 @@ export type ArmyEventKind =
   // All are where the player sent them: they go on with their operations, with those of their field
   // army, or stay there.
   | "resumed" | "rejoined" | "gathered" | "stayed"
+  | "apart" // some are at sea or over it, and wait to be fetched
   | "cutOff" | "repelled" | "nobody" // they do not get there: no way, worn out, or none left to send
   | "secured" // an occupation holds all it was to take, and goes on holding it
   | "breach" | "sweep"; // it failed, or lost what it was about
@@ -242,7 +243,7 @@ interface ArmySeen {
   lost: boolean;
   gathered: boolean;
   ended: string;
-  /** Where it was going, with what was told of it on the way. */
+  /** Where it was going or the operation it was at, with what was told of it since. */
   stuck: string[];
   /** The occupation that had something left to take when last seen, and the last one that had nothing. */
   open: string;
@@ -259,6 +260,7 @@ const HINDRANCES: Partial<Record<Wait, ArmyEventKind>> = {
   [Wait.NO_PATH]: "cutOff",
   [Wait.RECOVERING]: "repelled",
   [Wait.NO_DIVISIONS]: "nobody",
+  [Wait.APART]: "apart",
 };
 
 /** Compares the plan of the staff with the one before. */
@@ -292,9 +294,10 @@ export class ArmyWatch {
         if (last || kind === "stayed" || (kind === "gathered" && a.queue.length)) tell(kind);
       }
       // Once for each place and reason: an attack can break off again and again.
-      const place = a.destination === undefined ? "" : String(a.destination);
+      const place = a.destination !== undefined ? String(a.destination) : a.running ? `operation ${a.orderIds[0]}` : "";
       const stuck = place && last?.stuck[0] === place ? last.stuck : [place];
-      const hindrance = place ? HINDRANCES[a.wait] : undefined;
+      // What else holds up an operation shows on its card.
+      const hindrance = place && (a.destination !== undefined || a.wait === Wait.APART) ? HINDRANCES[a.wait] : undefined;
       if (hindrance && !stuck.includes(hindrance)) {
         stuck.push(hindrance);
         tell(hindrance);
@@ -344,7 +347,7 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
     const [{ kind, more }] = group;
     const fields = group.filter((e) => e.field).length;
     const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
-    const urgent = ["breach", "sweep", "cutOff", "repelled", "nobody"].includes(kind);
+    const urgent = ["breach", "sweep", "apart", "cutOff", "repelled", "nobody"].includes(kind);
     return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => e.army) };
   });
 }

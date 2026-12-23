@@ -136,7 +136,32 @@ test("warships and landings", async ({ page }) => {
       const { works, static: st } = window.sandtable.store;
       return works.filter((w) => w.kind === kind && st!.unitTypes[w.unitType].naval).map((w) => [w.province, w.army]);
     }, WorkKind.RAISE)).toEqual([[place.london, 0]]);
+    // The list that raises on its own offers divisions only.
+    const offered = await page.locator(".works select option").allTextContents();
+    expect(offered.filter((o) => o.includes("보병"))).not.toEqual([]);
+    expect(offered.filter((o) => o.includes("군함"))).toEqual([]);
     await shot(page, "port");
+    // What was sunk stands at the port it was bound for and in the sea where it was.
+    const lose = (port: number, sea: number) => page.evaluate(([port, sea]) => {
+      const g = window.sandtable;
+      (g.store as unknown as { losses: unknown[] }).losses.push({ sunk: new Map([[sea, 7]]), bound: new Map([[port, 7]]) });
+      g.store["emit"]("plan");
+    }, [port, sea] as const);
+    await lose(place.london, place.home);
+    await page.keyboard.press("Escape");
+    await click(page, place.london);
+    await expect(page.locator(".panel dt", { hasText: "오다 잃은 보급" }).locator("+ dd")).toHaveText("7");
+    await click(page, place.home);
+    await expect(page.locator(".panel dt", { hasText: "지난 하루에 잃은 보급" }).locator("+ dd")).toHaveText("7");
+    // A hub that no ship gets to builds none.
+    const inland = await page.evaluate(() => {
+      const { provinces, static: st } = window.sandtable.store;
+      return provinces.findIndex((p, i) => !!p.own && p.hub > 0 && !st!.isHarbor(i));
+    });
+    await look(page, inland);
+    await click(page, inland);
+    await expect(page.locator(".panel h2").first()).toBeVisible();
+    await expect(page.locator(".panel .raise-ship")).toBeHidden();
     await page.keyboard.press("Escape");
   });
 
@@ -148,8 +173,14 @@ test("warships and landings", async ({ page }) => {
     const shown = await page.evaluate(() => window.sandtable["hl"].crossing!);
     expect(shown).toMatchObject({ from: place.from, boards: place.boards, lands: place.shore });
     await shot(page, "preview");
+    // With a warship in hand too the divisions go alone, and the preview says so.
+    await page.evaluate((ids) => window.sandtable["pick"](ids), [place.division, ship]);
+    await point(page, place.home);
+    await point(page, place.shore);
+    await expect(hint(page)).toHaveText(/에 내림 .*군함은 남고 사단만 갑니다/);
     await click(page, place.shore, "right");
     await expect.poll(() => path(page, place.division)).toEqual(shown.path);
+    expect(await path(page, ship)).toEqual([]);
     const sails = await run(page, 100, `s.static.isSea(s.division(${place.division}).province)`);
     expect(sails.ok).toBe(true);
     await expect(page.locator(".panel .status-line").first()).toHaveText(/바다를 건너는 중/);
@@ -165,17 +196,69 @@ test("warships and landings", async ({ page }) => {
     await page.locator(".army.fleet").click();
     await resume(page);
     await page.locator(`.roster-list li[data-division="${ship}"]`).click();
-    const from = await page.evaluate(() => window.sandtable.store.tick);
+    const ticks = async (n: number) => {
+      const now = await page.evaluate(() => window.sandtable.store.tick);
+      await page.waitForFunction((t) => window.sandtable.store.tick >= t, now + n);
+    };
     const p = await at(page, place.home);
     await page.mouse.move(p.x, p.y);
-    await page.mouse.down({ button: "right" });
-    await page.waitForFunction((t) => window.sandtable.store.tick >= t + 5, from);
-    await page.mouse.up({ button: "right" });
+    await expect(hint(page)).toHaveText(/(앞바다|먼바다)까지/);
+    await page.mouse.click(p.x, p.y, { button: "right" });
     await page.waitForFunction(([id, to]) => {
       const d = window.sandtable.store.division(id)!;
       return d.path.at(-1) === to || d.province === to;
     }, [ship, place.home] as const);
-    // The keys still move the map and a rectangle still picks, warships with the rest.
+    // The way over the sea stays drawn from tick to tick.
+    const waiting = await page.evaluate((gone) => {
+      const { static: st, divisions } = window.sandtable.store;
+      return divisions.find((d) => d.own && d.id !== gone && !st!.unitTypes[d.type].naval && !st!.isSea(d.province) && !d.path.length)!.id;
+    }, place.division);
+    await page.evaluate((id) => window.sandtable.selectOnly(id), waiting);
+    await point(page, place.home);
+    await expect(hint(page)).toHaveText(/배를 타고/);
+    type Watched = { hl: { crossing: unknown }; blinks: number };
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as Watched;
+      g.blinks = 0;
+      const look = () => {
+        if (g.blinks < 0) return;
+        if (!g.hl.crossing) g.blinks++;
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await ticks(5);
+    expect(await page.evaluate(() => {
+      const g = window.sandtable as unknown as Watched;
+      const { blinks } = g;
+      g.blinks = -1;
+      return blinks;
+    })).toBe(0);
+    // The card of the fleet is pressed while the view changes under it.
+    await page.keyboard.press("Escape");
+    await page.locator(".army.fleet").hover();
+    await page.mouse.down();
+    await ticks(3);
+    await page.mouse.up();
+    await expect(page.locator(".roster-list li[data-division]").first()).toBeVisible();
+    // A rectangle picks warships with the rest, though ticks pass while it is drawn.
+    await page.keyboard.press("Escape");
+    await look(page, place.london, 40);
+    const box = (await page.locator("canvas.map").boundingBox())!;
+    const [left, top] = [box.x + 0.25 * box.width, box.y + 0.25 * box.height];
+    await page.mouse.move(left, top);
+    await page.mouse.down();
+    await page.mouse.move(left + 0.25 * box.width, top + 0.25 * box.height, { steps: 4 });
+    await ticks(3);
+    await page.mouse.move(left + 0.5 * box.width, top + 0.5 * box.height, { steps: 4 });
+    await page.mouse.up();
+    const picked = await page.evaluate(() => {
+      const { store, selected } = window.sandtable;
+      const ships = [...selected].map((id) => store.isShip(store.division(id)!));
+      return [ships.filter((s) => s).length, ships.filter((s) => !s).length];
+    });
+    expect(Math.min(...picked)).toBeGreaterThan(0);
+    // The keys still move the map.
     const x = await page.evaluate(() => window.sandtable.cam.x);
     await page.locator("canvas.map").hover();
     await page.keyboard.down("d");

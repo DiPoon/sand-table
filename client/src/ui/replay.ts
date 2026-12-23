@@ -7,6 +7,7 @@ import { Camera, type MapGeometry, type Point } from "../geometry";
 import { attachInput } from "../input";
 import { factionColor, type Highlight, type MapMode, Renderer } from "../render";
 import { fetchFrame, PACES, Replay, type Viewer } from "../replay";
+import { countOf } from "../roster";
 import { type Division, type StaticInfo, Store } from "../store";
 import { clock, S } from "../strings";
 import { el, swatch } from "./dom";
@@ -300,7 +301,7 @@ export class ReplayScreen {
       const title = el("h3", "", this.panelBody);
       title.dataset.faction = faction?.key;
       swatch(factionColor(id), title);
-      title.append(`${faction?.name || faction?.key} · ${S.replay.divisions(list.length)}`);
+      title.append(`${faction?.name || faction?.key} · ${countOf(store, list)}`);
       const rows = el("ul", "replay-divisions", this.panelBody);
       for (const d of list) {
         const li = el("li", "", rows);

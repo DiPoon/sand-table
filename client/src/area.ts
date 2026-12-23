@@ -60,6 +60,9 @@ export class Designator {
     this.fetch();
   }
 
+  /** The last way that was asked for. */
+  private way: { question: Uint8Array; path: number[] | null } | null = null;
+
   /** Takes a staff that is there already. */
   use(staff: Staff) {
     this.staff = staff;
@@ -99,6 +102,7 @@ export class Designator {
 
   private chart() {
     this.cells = 0;
+    this.way = null;
     if (this.staff && this.map && this.ask((staff) => staff.chart(this.map!)) !== undefined) {
       this.cells = this.size;
       this.down = false;
@@ -157,10 +161,14 @@ export class Designator {
     head.setUint32(2, from, true);
     head.setUint32(6, to, true);
     for (let i = 0; i < this.cells; i++) question[10 + i] = provinces[i].controller;
+    // The preview asks again with every view, mostly the same.
+    if (this.way && question.every((byte, i) => byte === this.way!.question[i])) return this.way.path;
     const answer = this.ask((staff) => staff.route(question));
     if (!answer) return undefined;
-    const path = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
-    return answer.length ? Array.from({ length: answer.length / 4 }, (_, i) => path.getUint32(4 * i, true)) : null;
+    const steps = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
+    const path = answer.length ? Array.from({ length: answer.length / 4 }, (_, i) => steps.getUint32(4 * i, true)) : null;
+    this.way = { question, path };
+    return path;
   }
 }
 

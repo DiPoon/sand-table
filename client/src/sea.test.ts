@@ -8,7 +8,9 @@ import {
   type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, SnapshotSchema, WelcomeSchema,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { shoreOf, placeName } from "./names";
-import { doing, FLEET, portOf, sections } from "./roster";
+import { Lack } from "./gen/sandtable/v1/staff_pb";
+import { lackText, shortIn } from "./lack";
+import { countOf, doing, FLEET, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store } from "./store";
 import { S } from "./strings";
@@ -113,6 +115,11 @@ it("the staff tells which way a division would go over the sea, and that a lake 
   expect(way(INFANTRY, 0, 7)).toBeNull();
   expect(way(SHIP, 2, 4)).toEqual([3, 4]);
   expect(way(SHIP, 2, 1)).toBeNull();
+  // The same question has the same answer, and who holds the land is part of it.
+  expect(way(INFANTRY, 0, 6)).toBe(way(INFANTRY, 0, 6));
+  const before = way(INFANTRY, 0, 1);
+  store.provinces[1].controller = 0;
+  expect(way(INFANTRY, 0, 1)).not.toBe(before);
 });
 
 describe("what those at sea are doing", () => {
@@ -127,6 +134,14 @@ describe("what those at sea are doing", () => {
     expect(what(ours(1, 4, { path: [5], halt: Halt.ORGANIZATION }))).toBe("unfit");
     expect(what(ours(1, 4, { retreating: true }))).toBe("retreating");
     expect(what(ours(1, 5))).toBe("fighting"); // ashore on hostile ground
+    // Beside somebody else's units it is no more in a fight than elsewhere: only the warships are.
+    for (const [id, province, more, is] of [
+      [1, 3, { path: [4, 5] }, "sailing"], [2, 3, {}, "adrift"], [3, 4, { path: [5], halt: Halt.ORGANIZATION }, "unfit"],
+    ] as const) {
+      start([ours(id, province, { ...more, path: [..."path" in more ? more.path : []] }), ship(9, province)]);
+      store.provinces[province].inBattle = true;
+      expect(store.divisions.map((d) => doing(store, d).what)).toEqual([is, "fighting"]);
+    }
   });
 
   it("of a warship: it is mended off a port alone", () => {
@@ -140,6 +155,21 @@ describe("what those at sea are doing", () => {
   it("a warship too worn to hold anything up", () => {
     start([ship(1, 3, { org: 24 }), ship(2, 3, { org: 25 }), ours(3, 3, { org: 0 })]);
     expect(store.divisions.map((d) => store.isWeary(d))).toEqual([true, false, false]);
+  });
+
+  it("a warship goes short for the port it lies off, whose panel says so as well", () => {
+    start([ship(1, 2), ship(2, 3), ours(3, 0)]);
+    store.divisions[0].lack = Lack.EMPTY; // the staff says so
+    const why = S.lackPort("나루");
+    expect(lackText(store, store.divisions[0])).toBe(why);
+    expect(shortIn(store, 1)).toEqual([{ why, divisions: 1, urgent: false }]);
+    expect(shortIn(store, 0)).toEqual([]);
+  });
+
+  it("units are called what they are", () => {
+    start([ours(1, 0), ship(2, 3), ship(3, 2)]);
+    const [d, a, b] = store.divisions;
+    expect([[d], [a, b], [d, a]].map((units) => countOf(store, units))).toEqual(["사단 1", "군함 2척", "부대 2"]);
   });
 
   it("nobody attacks the sea by lying in it", () => {
@@ -169,7 +199,7 @@ describe("supplies sunk at sea", () => {
     next(lose(4));
     next(lose(2));
     expect([store.lostAt(3), store.lostAt(2), store.lostTo(5), store.lostTo(6)]).toEqual([6, 0, 6, 0]);
-    expect(store.lostNow()).toEqual({ amount: 2, province: 3 });
+    expect(store.lostNow()).toEqual({ amount: 2, province: 3, seen: true });
     for (let i = 0; i < 23; i++) next(lose(0));
     expect([store.lostAt(3), store.lostTo(5)]).toEqual([2, 2]);
     next(lose(0));
@@ -186,7 +216,7 @@ describe("supplies sunk at sea", () => {
   it("out of sight lead to the port they were bound for", () => {
     start([]);
     next(lose(4, false));
-    expect(store.lostNow()).toEqual({ amount: 4, province: 5 });
+    expect(store.lostNow()).toEqual({ amount: 4, province: 5, seen: false });
   });
 });
 
@@ -204,9 +234,30 @@ describe("news of the sea", () => {
 
   it("tells of losses at once, and then what a day came to", () => {
     begin([]);
-    expect(after(lose(4))).toEqual([{ kind: "sunk", amount: 4, province: 3 }]);
+    expect(after(lose(4))).toEqual([{ kind: "sunk", amount: 4, province: 3, seen: true }]);
     for (let i = 0; i < 23; i++) expect(after(lose(1))).toEqual([]);
-    expect(after(lose(1))).toEqual([{ kind: "sunk", amount: 24, province: 3 }]);
+    expect(after(lose(1))).toEqual([{ kind: "sunk", amount: 24, province: 3, seen: true }]);
+    // The rest of a day is told even if nothing more is lost after it.
+    expect(after(lose(7))).toEqual([]);
+    for (let i = 0; i < 22; i++) expect(after(lose(0))).toEqual([]);
+    expect(after(lose(0))).toEqual([{ kind: "sunk", amount: 7, province: 3, seen: true }]);
+    for (let i = 0; i < 30; i++) expect(after(lose(0))).toEqual([]);
+  });
+
+  it("tells of a port that is cut off once for as long as it lasts", () => {
+    begin([]);
+    const shut = (...ports: number[]) => {
+      store.supply.shut = ports;
+      const news = watch.observe(store);
+      next({});
+      return news;
+    };
+    expect(shut(1)).toEqual([{ kind: "shut", province: 1 }]);
+    for (let i = 0; i < 60; i++) expect(shut(...(i % 24 ? [1] : []))).toEqual([]);
+    expect(shut(1, 0)).toEqual([{ kind: "shut", province: 0 }]);
+    for (let i = 0; i < 26; i++) expect(shut()).toEqual([]);
+    expect(shut(1)).toEqual([{ kind: "shut", province: 1 }]);
+    expect(seaNotices([{ kind: "shut", province: 1 }], (p) => `P${p}`, String)[0]).toMatchObject({ text: S.seaNews.shut("P1"), province: 1 });
   });
 
   it("tells of a division under fire at sea once a day, and not of one that fights ashore", () => {
@@ -231,21 +282,26 @@ describe("news of the sea", () => {
   it("tells of enemies that come ashore on the player's land, and not of those that go home", () => {
     const enemy = (id: number, province: number) => ours(id, province, { faction: 2, own: false });
     begin([enemy(1, 2), enemy(2, 2), enemy(3, 4), enemy(4, 0)]);
-    expect(after({ divisions: [enemy(1, 1), enemy(2, 1), enemy(3, 5), enemy(4, 1)] })).toEqual([{ kind: "landed", divisions: 2, province: 1 }]);
+    expect(after({ divisions: [enemy(1, 1), enemy(2, 1), enemy(3, 5), enemy(4, 1)] })).toEqual([{ kind: "landed", nation: store.static!.faction(2)?.name || store.static!.faction(2)?.key || "?", divisions: 2, province: 1 }]);
   });
 
   it("puts all of a kind in one line, that leads to them", () => {
     const events: SeaEvent[] = [
-      { kind: "sunk", amount: 4, province: 3 },
+      { kind: "sunk", amount: 4, province: 3, seen: true },
       { kind: "struck", name: "1사단", division: 1, province: 3 },
       { kind: "struck", name: "2사단", division: 2, province: 4 },
-      { kind: "landed", divisions: 2, province: 1 },
-      { kind: "landed", divisions: 1, province: 0 },
+      { kind: "landed", nation: "A", divisions: 2, province: 1 },
+      { kind: "landed", nation: "A", divisions: 1, province: 0 },
+      { kind: "landed", nation: "B", divisions: 1, province: 5 },
     ];
     const lines = seaNotices(events, (p) => `P${p}`, String);
-    expect(lines.map(({ province, divisions }) => [province, divisions])).toEqual([[1, []], [3, [1, 2]], [3, []]]);
-    expect(lines[0].text).toBe(S.seaNews.landed(3, "P1"));
-    expect(lines[1].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
-    expect(lines[2].text).toBe(S.seaNews.sunk("4", "P3"));
+    expect(lines.map(({ province, divisions }) => [province, divisions])).toEqual([[1, []], [5, []], [3, [1, 2]], [3, []]]);
+    expect(lines[0].text).toBe(S.seaNews.landed("A", 3, "P1", 2));
+    expect(lines[1].text).toBe(S.seaNews.landed("B", 1, "P5", 1));
+    expect(lines[2].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
+    expect(lines[3].text).toBe(S.seaNews.sunk("4", "P3"));
+    // Out of sight only the port they were bound for is known.
+    const unseen = seaNotices([{ kind: "sunk", amount: 4, province: 5, seen: false }], (p) => `P${p}`, String);
+    expect(unseen[0].text).toBe(S.seaNews.sunkUnseen("4", "P5"));
   });
 });

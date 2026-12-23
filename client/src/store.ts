@@ -879,8 +879,8 @@ export class Store {
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
   /** What the player told the automatic supply: provinces where products pile up first, and corps supplied first. */
-  supply: { rally: number[]; favored: number[]; queued: number[]; pent: number[]; saving: number[]; walled: number[]; unpaid: number[] }
-    = { rally: [], favored: [], queued: [], pent: [], saving: [], walled: [], unpaid: [] };
+  supply: { rally: number[]; favored: number[]; queued: number[]; pent: number[]; saving: number[]; walled: number[]; unpaid: number[]; shut: number[] }
+    = { rally: [], favored: [], queued: [], pent: [], saving: [], walled: [], unpaid: [], shut: [] };
   /** What the products left over go to, and what that has ordered. */
   production: Production = productionFrom(undefined);
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -927,10 +927,10 @@ export class Store {
   }
 
   /** All that was lost at sea in the last tick, and where most of it: in a sea that is seen, or else before the port it was meant for. */
-  lostNow(): { amount: number; province: number } {
+  lostNow(): { amount: number; province: number; seen: boolean } {
     const { sunk, bound } = this.losses.at(-1) ?? { sunk: new Map(), bound: new Map() };
     const most = [...(sunk.size ? sunk : bound)].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
-    return { amount: [...bound.values()].reduce((n, x) => n + x, 0), province: most?.[0] ?? -1 };
+    return { amount: [...bound.values()].reduce((n, x) => n + x, 0), province: most?.[0] ?? -1, seen: sunk.size > 0 };
   }
 
   private emit(c: Change) {
@@ -987,7 +987,7 @@ export class Store {
     const at = this.plan?.supply;
     const all = (list: readonly number[] | undefined) => [...(list ?? [])];
     this.supply = {
-      rally: all(at?.rally), favored: all(at?.favored), queued: all(at?.queued), pent: all(at?.pent), saving: all(at?.saving), walled: all(at?.walled), unpaid: all(at?.unpaid),
+      rally: all(at?.rally), favored: all(at?.favored), queued: all(at?.queued), pent: all(at?.pent), saving: all(at?.saving), walled: all(at?.walled), unpaid: all(at?.unpaid), shut: all(at?.shut),
     };
     const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
     const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];
@@ -1266,8 +1266,13 @@ export class Store {
 
   /** Whether it is a warship too worn to strike the divisions and supplies that pass. It fights warships still. */
   isWeary(d: Division): boolean {
+    return this.isShip(d) && this.isSpent(d);
+  }
+
+  /** Whether it has too little organization left to attack, or to go ashore where the land is not its own. */
+  isSpent(d: Division): boolean {
     const type = this.static?.unitTypes[d.type];
-    return !!type?.naval && d.org * 1000 < type.maxOrg * this.static!.minAdvanceOrg;
+    return !!type && d.org * 1000 < type.maxOrg * this.static!.minAdvanceOrg;
   }
 
   /** Whether warships of the player's are built and mended there: a hub of theirs by the sea. */
