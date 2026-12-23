@@ -286,6 +286,7 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             army: None,
             halt: None,
             entered_from: None,
+            raided: false,
         }),
     }
 }
@@ -410,6 +411,7 @@ fn a_death_out_of_sight_is_not_revealed() {
         mustered: 0,
         wasted: 0,
         works: Vec::new(),
+        sunk: Vec::new(),
     };
     let before = View {
         tick: 1,
@@ -669,6 +671,7 @@ fn only_the_total_output_of_the_others_is_public() {
                 path: vec![ProvinceId(2), ProvinceId(3)],
                 left: 500,
                 moved: 20,
+                lost: 0,
             }],
         };
         assert_eq!(

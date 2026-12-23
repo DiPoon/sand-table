@@ -225,6 +225,7 @@ impl Supply {
             path: a.path.clone(),
             left: a.amount,
             moved: 0,
+            lost: 0,
         };
         self.asked.iter().map(send).collect()
     }

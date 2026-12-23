@@ -46,6 +46,7 @@ fn division(id: u32, own: bool) -> DivisionView {
                 Halt::Organization
             }),
             entered_from: Some(ProvinceId(0)),
+            raided: true,
         }),
     }
 }
@@ -101,6 +102,16 @@ fn books(n: i64) -> FactionView {
         mustered: 6 * n,
         wasted: n,
         works: works(),
+        sunk: vec![
+            sim::Loss {
+                at: ProvinceId(0),
+                amount: 7 * n,
+            },
+            sim::Loss {
+                at: ProvinceId(8),
+                amount: 8 * n,
+            },
+        ],
     }
 }
 
@@ -110,6 +121,7 @@ fn sends() -> Vec<Send> {
         path: path.map(ProvinceId).to_vec(),
         left,
         moved,
+        lost: moved / 2,
     };
     vec![send(51, [0, 1, 2], 52, 53), send(54, [3, 1, 0], 0, 55)]
 }
@@ -218,12 +230,14 @@ fn a_delta_survives_the_wire() {
                 path: Some(vec![ProvinceId(0), ProvinceId(57)]),
                 left: 58,
                 moved: 0,
+                lost: 0,
             },
             SendUpdate {
                 id: SendId(59),
                 path: None,
                 left: 60,
                 moved: 61,
+                lost: 62,
             },
         ],
         finished_sends: vec![SendId(62), SendId(63)],

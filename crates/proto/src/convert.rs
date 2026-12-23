@@ -9,8 +9,9 @@ use std::fmt;
 
 use sim::{
     ArmyId, Build, BuildRules, ByList, Commander, CommanderId, CorpsRef, DivisionId, EconomyRules,
-    Edge, Faction, FactionId, Halt, Hold, Job, Membership, ModeThreshold, Order, Province,
-    ProvinceId, River, Send, SendId, Structure, Terrain, UnitType, UnitTypeId, Work, WorkId, World,
+    Edge, Faction, FactionId, Halt, Hold, Job, Lane, Loss, Membership, ModeThreshold, NavalRules,
+    Order, Province, ProvinceId, River, Send, SendId, Structure, Terrain, UnitType, UnitTypeId,
+    Work, WorkId, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -45,12 +46,19 @@ pub fn static_data(world: &World) -> pb::StaticData {
         time_limit,
         surrender_below, // 화면이 남은 정도를 보이는 데 쓴다. 지는지는 서버가 정해 알린다
     } = world;
-    let mut edges = Vec::new();
+    let (mut edges, mut lanes) = (Vec::new(), Vec::new());
     for (index, province) in provinces.iter().enumerate() {
         let from = ProvinceId::from_index(index);
         // 간선은 양쪽 프로빈스에 하나씩 있다. 와이어에는 번호가 작은 쪽에서 한 번만 싣는다.
         for edge in province.edges.iter().filter(|e| e.to > from) {
             edges.push(edge_message(from, edge));
+        }
+        for &Lane { to, distance } in province.lanes.iter().filter(|lane| lane.to > from) {
+            lanes.push(pb::Lane {
+                a: from.0,
+                b: to.0,
+                distance,
+            });
         }
     }
     pb::StaticData {
@@ -77,6 +85,8 @@ pub fn static_data(world: &World) -> pb::StaticData {
             })
             .collect(),
         edges,
+        lanes,
+        naval: Some(naval_message(&rules.naval)),
         factions: factions
             .iter()
             .enumerate()
@@ -98,6 +108,21 @@ pub fn static_data(world: &World) -> pb::StaticData {
         }),
         surrender_below: surrender_below
             .map_or(0, |limit| u32::try_from(limit).expect("기준은 1~1000‰이다")),
+    }
+}
+
+fn naval_message(naval: &NavalRules) -> pb::NavalRules {
+    let NavalRules {
+        transport_speed,
+        lane_capacity,
+        raid,
+        rout_loss,
+    } = naval;
+    pb::NavalRules {
+        transport_speed: *transport_speed,
+        lane_capacity: *lane_capacity,
+        raid: *raid,
+        rout_loss: *rout_loss,
     }
 }
 
@@ -225,6 +250,7 @@ fn terrain_message(terrain: &Terrain) -> pb::Terrain {
         defense_bonus,
         combat_width,
         passable,
+        sea,
     } = terrain;
     pb::Terrain {
         key: key.clone(),
@@ -233,6 +259,7 @@ fn terrain_message(terrain: &Terrain) -> pb::Terrain {
         defense_bonus: *defense_bonus,
         combat_width: *combat_width,
         passable: *passable,
+        sea: *sea,
     }
 }
 
@@ -250,6 +277,7 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
         reinforce_chance,
         raise_cost,
         raise_pace,
+        naval,
     } = unit;
     pb::UnitType {
         key: key.clone(),
@@ -264,6 +292,7 @@ fn unit_type_message(unit: &UnitType) -> pb::UnitType {
         reinforce_chance: *reinforce_chance,
         raise_cost: *raise_cost,
         raise_pace: *raise_pace,
+        naval: *naval,
     }
 }
 
@@ -279,6 +308,7 @@ fn province_message(province: &Province, owner: Option<FactionId>) -> pb::Provin
         factory: _,
         coast,
         edges: _, // 간선은 StaticData.edges에 따로 싣는다
+        lanes: _, // 바닷길은 StaticData.lanes에
     } = province;
     pb::Province {
         polygon: Vec::new(),
@@ -407,7 +437,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         own,
     } = division;
     // 다른 진영의 사단이면 모두 0이다.
-    let (path, progress, received, army, halt, entered_from) = match own {
+    let (path, progress, received, army, halt, entered_from, raided) = match own {
         Some(OwnDetails {
             path,
             progress,
@@ -415,8 +445,17 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
             army,
             halt,
             entered_from,
-        }) => (ids(path), *progress, *received, *army, *halt, *entered_from),
-        None => (Vec::new(), 0, 0, None, None, None),
+            raided,
+        }) => (
+            ids(path),
+            *progress,
+            *received,
+            *army,
+            *halt,
+            *entered_from,
+            *raided,
+        ),
+        None => (Vec::new(), 0, 0, None, None, None, false),
     };
     pb::DivisionView {
         id: id.0,
@@ -434,6 +473,7 @@ pub fn division_view_message(division: &DivisionView) -> pb::DivisionView {
         halt: halt_message(halt).into(),
         entered_from: entered_from.map(|p| p.0),
         received,
+        raided,
     }
 }
 
@@ -447,6 +487,7 @@ pub fn faction_view_message(faction: &FactionView) -> pb::FactionView {
         mustered,
         wasted,
         works,
+        sunk,
     } = faction;
     pb::FactionView {
         potential: *potential,
@@ -456,6 +497,13 @@ pub fn faction_view_message(faction: &FactionView) -> pb::FactionView {
         mustered: *mustered,
         wasted: *wasted,
         works: works.iter().map(work_message).collect(),
+        sunk: sunk
+            .iter()
+            .map(|&Loss { at, amount }| pb::Loss {
+                province: at.0,
+                amount,
+            })
+            .collect(),
     }
 }
 
@@ -609,12 +657,14 @@ fn send_message(send: &Send) -> pb::SendView {
         path,
         left,
         moved,
+        lost,
     } = send;
     pb::SendView {
         id: id.0,
         path: ids(path),
         left: *left,
         moved: *moved,
+        lost: *lost,
     }
 }
 
@@ -625,12 +675,14 @@ fn send_update_message(update: &SendUpdate) -> pb::SendView {
         path,
         left,
         moved,
+        lost,
     } = update;
     pb::SendView {
         id: id.0,
         path: path.as_deref().map(ids).unwrap_or_default(),
         left: *left,
         moved: *moved,
+        lost: *lost,
     }
 }
 
@@ -1028,6 +1080,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
         halt,
         entered_from,
         received,
+        raided,
     } = message;
     let halt = halt_from_message(*halt)?;
     Ok(DivisionView {
@@ -1046,6 +1099,7 @@ fn division_view_from_message(message: &pb::DivisionView) -> Result<DivisionView
             army: (*army != 0).then_some(ArmyId(*army)),
             halt,
             entered_from: entered_from.map(ProvinceId),
+            raided: *raided,
         }),
     })
 }
@@ -1119,12 +1173,14 @@ fn send_from_message(message: &pb::SendView) -> Send {
         path,
         left,
         moved,
+        lost,
     } = message;
     Send {
         id: SendId(*id),
         path: provinces(path),
         left: *left,
         moved: *moved,
+        lost: *lost,
     }
 }
 
@@ -1135,12 +1191,14 @@ fn send_update_from_message(message: &pb::SendView) -> SendUpdate {
         path,
         left,
         moved,
+        lost,
     } = send_from_message(message);
     SendUpdate {
         id,
         path: (!path.is_empty()).then_some(path),
         left,
         moved,
+        lost,
     }
 }
 
@@ -1153,6 +1211,7 @@ fn faction_view_from_message(message: &pb::FactionView) -> Result<FactionView, W
         built,
         mustered,
         works,
+        sunk,
     } = message;
     Ok(FactionView {
         potential: *potential,
@@ -1165,6 +1224,13 @@ fn faction_view_from_message(message: &pb::FactionView) -> Result<FactionView, W
             .iter()
             .map(work_from_message)
             .collect::<Result<_, _>>()?,
+        sunk: sunk
+            .iter()
+            .map(|&pb::Loss { province, amount }| Loss {
+                at: ProvinceId(province),
+                amount,
+            })
+            .collect(),
     })
 }
 

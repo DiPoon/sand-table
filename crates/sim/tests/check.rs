@@ -270,6 +270,7 @@ fn ship(state: &mut State, id: u32, path: &[u32], left: i64) {
         path: path.iter().map(|&p| ProvinceId(p)).collect(),
         left,
         moved: 0,
+        lost: 0,
     });
 }
 

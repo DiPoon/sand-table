@@ -25,7 +25,18 @@ pub(crate) struct RulesFile {
     pub vision: VisionFile,
     pub operations: OperationsFile,
     pub economy: EconomyFile,
+    pub naval: NavalFile,
     pub terrain: Vec<TerrainFile>,
+}
+
+/// `rules.yaml`의 `naval`(rules.md §11). 생산품의 양은 1 단위다.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct NavalFile {
+    pub transport_speed: i64,
+    pub lane_capacity: i64,
+    pub raid: i64,
+    pub rout_loss: i64,
 }
 
 /// `rules.yaml`의 `economy`(economy.md §9). 생산품의 양은 1 단위다.
@@ -135,6 +146,7 @@ pub(crate) struct TerrainFile {
     pub combat_width: i64,
     /// 적지 않으면 들어갈 수 있다.
     pub passable: Option<bool>,
+    pub sea: bool,
 }
 
 /// `units.yaml`의 한 항목. 파일 전체는 이것의 목록이다.
@@ -153,6 +165,7 @@ pub(crate) struct UnitFile {
     pub reinforce_chance: i64,
     pub raise_cost: i64,
     pub raise_pace: i64,
+    pub naval: bool,
 }
 
 /// `maps/<이름>.yaml`.

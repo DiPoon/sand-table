@@ -81,13 +81,14 @@ pub use id::{
 };
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
-pub use sends::{Send, Sends};
+pub use sends::{Loss, Send, Sends};
 pub use state::{Army, Division, Entry, FactionState, Halt, ProvinceState, Rail, Role, State};
 pub use verdict::{Defeat, DefeatCause, Outcome};
 pub use works::{ByList, Hold, Job, MAX_WORKS, Structure, Work};
 pub use world::{
-    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
-    ModeThreshold, OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, Lane,
+    ModeThreshold, NavalRules, OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType,
+    World,
 };
 
 /// 규칙 코드가 결과를 바꾸는 방식으로 바뀔 때 올리는 번호(persistence.md §3의 `sim_version`).
@@ -113,4 +114,5 @@ pub use world::{
 /// 13에서 군단을 해체할 수 있게 됐고(rules.md §9.1), 판 중에 만든 군단과 사단의 이름이 한글이 됐다.
 /// 14에서 일에 누가 시켰고 누가 멈췄는지를 적고, 자동 생산 목록의 명령은 손의 일을 건너뛴다(economy.md §2). 군단을
 /// 가리키는 명령은 그 군단을 만든 틱도 적는다. 제한 시간의 판정은 멈춘 시설도 센다(rules.md §10.4).
-pub const SIM_VERSION: u32 = 14;
+/// 15에서 바다가 열렸다: 사단이 배로 건너고, 군함이 바다를 지키고, 보급이 항구로 드나든다(rules.md §11).
+pub const SIM_VERSION: u32 = 15;

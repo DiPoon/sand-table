@@ -447,6 +447,7 @@ fn battle_world(hills: bool, defender: Kind, attackers: &[Kind]) -> World {
         defense_bonus: 250,
         combat_width: 70,
         passable: true,
+        sea: false,
     });
     world.factions = Vec::from([
         sim::testkit::faction("a".to_string(), "A".to_string()),

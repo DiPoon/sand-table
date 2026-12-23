@@ -439,6 +439,7 @@ fn recruit(
         path: Default::default(),
         progress: 0,
         army,
+        raided: false,
     }
 }
 

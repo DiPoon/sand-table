@@ -24,7 +24,7 @@ import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 15;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */

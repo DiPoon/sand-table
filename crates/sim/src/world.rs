@@ -21,8 +21,10 @@ pub struct Terrain {
     pub defense_bonus: i64,
     /// 이 지형을 공격할 때의 전투 폭(rules.md §2).
     pub combat_width: i64,
-    /// 들어갈 수 있는가. 호수와 바다는 들어갈 수 없다.
+    /// 걸어 들어갈 수 있는가. 호수와 바다는 그럴 수 없다.
     pub passable: bool,
+    /// 바다인가. 걸어서는 못 가고 배로만 간다([`Lane`]). 호수는 바다가 아니다.
+    pub sea: bool,
 }
 
 /// 유닛 타입(state.md §3의 `units.yaml`).
@@ -52,6 +54,8 @@ pub struct UnitType {
     pub raise_cost: i64,
     /// 사단 하나가 틱마다 받을 수 있는 생산품(1,000분의 1 단위).
     pub raise_pace: i64,
+    /// 군함인가. 바다 칸에만 있고, 군단에 들지 않는다(rules.md §11).
+    pub naval: bool,
 }
 
 /// 두 프로빈스의 경계를 따라 흐르는 강.
@@ -76,6 +80,18 @@ pub struct Edge {
     pub rail: Option<u8>,
 }
 
+/// 바닷길: 바다 칸에서 이웃한 바다나 해안으로, 또는 해안에서 앞바다로 가는 이웃. 양쪽에 하나씩 있다.
+///
+/// 육지의 간선([`Edge`])과 따로 둔다. 전선, 이어진 땅, 철도처럼 걸어서 가는 것만 따지는 곳은 간선만 보므로,
+/// 바다가 거기로 새어 들지 않는다. 어디가 바다를 아는지는 `lanes`를 찾으면 나온다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lane {
+    /// 이웃 프로빈스.
+    pub to: ProvinceId,
+    /// 거리(km).
+    pub distance: i64,
+}
+
 /// 프로빈스: 지도의 칸 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Province {
@@ -98,6 +114,8 @@ pub struct Province {
     pub coast: bool,
     /// 이웃으로 가는 간선. 이웃의 번호 순으로 정렬되어 있다.
     pub edges: Vec<Edge>,
+    /// 배로 가는 이웃. 이웃의 번호 순으로 정렬되어 있다. 바다에 닿지 않은 땅이면 비어 있다.
+    pub lanes: Vec<Lane>,
 }
 
 /// 진영.
@@ -133,6 +151,21 @@ pub struct Rules {
     pub operations: OperationRules,
     /// 생산품의 흐름의 상수. economy.md.
     pub economy: EconomyRules,
+    /// 바다의 상수. rules.md §11.
+    pub naval: NavalRules,
+}
+
+/// 바다의 상수(`rules.yaml`의 `naval`). 뜻과 근거는 rules.md §11에 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavalRules {
+    /// 사단이 배로 가는 빠르기(km/틱). 어느 사단이나 같다. 타고 내리는 걸음도 이 빠르기다.
+    pub transport_speed: i64,
+    /// 바닷길 한 구간이 틱당 나르는 양(1,000분의 1 단위). 나라마다 따로 센다.
+    pub lane_capacity: i64,
+    /// 온전한 군함 하나가 틱당 가라앉히는 보급(1,000분의 1 단위).
+    pub raid: i64,
+    /// 항구가 아닌 해안에서 바다로 물러날 때 잃는 병력(‰).
+    pub rout_loss: i64,
 }
 
 /// 생산품의 흐름의 상수(`rules.yaml`의 `economy`). 뜻과 근거는 economy.md에 있다.
@@ -351,6 +384,28 @@ impl World {
     /// 프로빈스에 들어갈 수 있는가.
     pub fn passable(&self, id: ProvinceId) -> bool {
         self.terrain_of(id).passable
+    }
+
+    /// 바다 칸인가.
+    pub fn is_sea(&self, id: ProvinceId) -> bool {
+        self.terrain_of(id).sea
+    }
+
+    /// 바다에 닿은 땅인가. 지도의 끝에만 닿은 땅은 아니다.
+    pub fn by_the_sea(&self, id: ProvinceId) -> bool {
+        self.passable(id) && !self.province(id).lanes.is_empty()
+    }
+
+    /// `from`에서 이웃 `to`로 가는 바닷길. 배로 갈 수 없는 이웃이면 `None`이다.
+    pub fn lane(&self, from: ProvinceId, to: ProvinceId) -> Option<&Lane> {
+        let lanes = &self.province(from).lanes;
+        let at = lanes.binary_search_by_key(&to, |lane| lane.to).ok()?;
+        Some(&lanes[at])
+    }
+
+    /// 바닷길을 따라 이웃으로 가는 비용. 육지처럼 거리에 들어가는 칸의 지형을 곱한다.
+    pub fn lane_cost(&self, lane: &Lane) -> i64 {
+        lane.distance * self.terrain_of(lane.to).move_cost
     }
 
     /// 이웃 프로빈스 `from`에서 `to`로 가는 비용(rules.md §1):

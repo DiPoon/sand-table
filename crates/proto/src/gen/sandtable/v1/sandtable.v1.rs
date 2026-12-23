@@ -394,6 +394,35 @@ pub struct StaticData {
     /// (Faction.start_factory_levels) surrenders. 0 = there is no such rule.
     #[prost(uint32, tag="14")]
     pub surrender_below: u32,
+    #[prost(message, repeated, tag="15")]
+    pub lanes: ::prost::alloc::vec::Vec<Lane>,
+    #[prost(message, optional, tag="16")]
+    pub naval: ::core::option::Option<NavalRules>,
+}
+/// Neighbours by ship: both are sea, or one is sea and the other is land. None of them is an Edge.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Lane {
+    #[prost(uint32, tag="1")]
+    pub a: u32,
+    #[prost(uint32, tag="2")]
+    pub b: u32,
+    #[prost(int64, tag="3")]
+    pub distance: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct NavalRules {
+    /// km per tick of any division at sea, getting on and off too
+    #[prost(int64, tag="1")]
+    pub transport_speed: i64,
+    /// of one lane in a tick, for each faction, thousandths of a product
+    #[prost(int64, tag="2")]
+    pub lane_capacity: i64,
+    /// what a warship at full strength sinks in a tick
+    #[prost(int64, tag="3")]
+    pub raid: i64,
+    /// permille of its strength that a division loses when driven into the sea away from a port
+    #[prost(int64, tag="4")]
+    pub rout_loss: i64,
 }
 /// What the staff of a player goes by (docs/operations.md).
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -511,8 +540,11 @@ pub struct Terrain {
     pub defense_bonus: i64,
     #[prost(int64, tag="5")]
     pub combat_width: i64,
+    /// on foot
     #[prost(bool, tag="6")]
     pub passable: bool,
+    #[prost(bool, tag="7")]
+    pub sea: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct UnitType {
@@ -542,6 +574,9 @@ pub struct UnitType {
     /// the most it takes in a tick
     #[prost(int64, tag="12")]
     pub raise_pace: i64,
+    /// a warship
+    #[prost(bool, tag="13")]
+    pub naval: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Province {
@@ -676,6 +711,9 @@ pub struct DivisionView {
     /// products spent on its strength and organization in the last tick, thousandths
     #[prost(int64, tag="22")]
     pub received: i64,
+    /// sank products of an enemy in the last tick
+    #[prost(bool, tag="23")]
+    pub raided: bool,
 }
 /// Only sent to the owning faction.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -741,6 +779,17 @@ pub struct FactionView {
     /// in the order of their IDs
     #[prost(message, repeated, tag="8")]
     pub works: ::prost::alloc::vec::Vec<Work>,
+    /// products lost at sea in the last tick, only in provinces that are visible
+    #[prost(message, repeated, tag="10")]
+    pub sunk: ::prost::alloc::vec::Vec<Loss>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Loss {
+    #[prost(uint32, tag="1")]
+    pub province: u32,
+    /// thousandths of a product
+    #[prost(int64, tag="2")]
+    pub amount: i64,
 }
 /// Products on their way along a path, in the order the orders came. Other factions' are never sent.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -754,9 +803,12 @@ pub struct SendView {
     /// not sent yet, thousandths of a product
     #[prost(int64, tag="3")]
     pub left: i64,
-    /// in the last tick; every segment of the path carried that much
+    /// out of the first province in the last tick
     #[prost(int64, tag="4")]
     pub moved: i64,
+    /// of what moved, sunk on the way
+    #[prost(int64, tag="5")]
+    pub lost: i64,
 }
 /// A facility being built or torn down, or a division being raised. What has been spent on a
 /// facility is in its province or railway.
@@ -1208,6 +1260,8 @@ pub enum RejectReason {
     UnknownSend = 29,
     /// it was said about another corps with this number, or another match
     Stale = 30,
+    /// a warship needs a working hub by the sea
+    NoPort = 31,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1244,6 +1298,7 @@ impl RejectReason {
             Self::SendsFull => "REJECT_REASON_SENDS_FULL",
             Self::UnknownSend => "REJECT_REASON_UNKNOWN_SEND",
             Self::Stale => "REJECT_REASON_STALE",
+            Self::NoPort => "REJECT_REASON_NO_PORT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1277,6 +1332,7 @@ impl RejectReason {
             "REJECT_REASON_SENDS_FULL" => Some(Self::SendsFull),
             "REJECT_REASON_UNKNOWN_SEND" => Some(Self::UnknownSend),
             "REJECT_REASON_STALE" => Some(Self::Stale),
+            "REJECT_REASON_NO_PORT" => Some(Self::NoPort),
             _ => None,
         }
     }

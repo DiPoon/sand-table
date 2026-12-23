@@ -256,6 +256,22 @@ message StaticData {
   // A faction whose factory levels fall below this share (permille) of what it started with
   // (Faction.start_factory_levels) surrenders. 0 = there is no such rule.
   uint32 surrender_below = 14;
+  repeated Lane lanes = 15;
+  NavalRules naval = 16;
+}
+
+// Neighbours by ship: both are sea, or one is sea and the other is land. None of them is an Edge.
+message Lane {
+  uint32 a = 1;
+  uint32 b = 2;
+  int64 distance = 3;
+}
+
+message NavalRules {
+  int64 transport_speed = 1; // km per tick of any division at sea, getting on and off too
+  int64 lane_capacity = 2; // of one lane in a tick, for each faction, thousandths of a product
+  int64 raid = 3; // what a warship at full strength sinks in a tick
+  int64 rout_loss = 4; // permille of its strength that a division loses when driven into the sea away from a port
 }
 
 // What the staff of a player goes by (docs/operations.md).
@@ -323,7 +339,8 @@ message Terrain {
   int64 move_cost = 3;
   int64 defense_bonus = 4;
   int64 combat_width = 5;
-  bool passable = 6;
+  bool passable = 6; // on foot
+  bool sea = 7;
 }
 
 message UnitType {
@@ -339,6 +356,7 @@ message UnitType {
   int64 reinforce_chance = 10;
   int64 raise_cost = 11; // thousandths of a product
   int64 raise_pace = 12; // the most it takes in a tick
+  bool naval = 13; // a warship
 }
 
 message Province {
@@ -419,6 +437,7 @@ message DivisionView {
   // control. Absent at home, so province 0 is not mistaken for "none".
   optional uint32 entered_from = 19;
   int64 received = 22; // products spent on its strength and organization in the last tick, thousandths
+  bool raided = 23; // sank products of an enemy in the last tick
 }
 
 // Why a division with a path has not set out.
@@ -462,7 +481,13 @@ message FactionView {
   int64 built = 6; // spent on facilities
   int64 mustered = 7; // spent on new divisions
   repeated Work works = 8; // in the order of their IDs
+  repeated Loss sunk = 10; // products lost at sea in the last tick, only in provinces that are visible
   reserved 9; // v11 order of supply
+}
+
+message Loss {
+  uint32 province = 1;
+  int64 amount = 2; // thousandths of a product
 }
 
 // Products on their way along a path, in the order the orders came. Other factions' are never sent.
@@ -471,7 +496,8 @@ message SendView {
   // With both ends. It never changes: a delta leaves it out for a send already known.
   repeated uint32 path = 2;
   int64 left = 3; // not sent yet, thousandths of a product
-  int64 moved = 4; // in the last tick; every segment of the path carried that much
+  int64 moved = 4; // out of the first province in the last tick
+  int64 lost = 5; // of what moved, sunk on the way
 }
 
 enum WorkKind {
@@ -576,6 +602,7 @@ enum RejectReason {
   REJECT_REASON_SENDS_FULL = 28;
   REJECT_REASON_UNKNOWN_SEND = 29;
   REJECT_REASON_STALE = 30; // it was said about another corps with this number, or another match
+  REJECT_REASON_NO_PORT = 31; // a warship needs a working hub by the sea
 }
 
 message CommandResult {

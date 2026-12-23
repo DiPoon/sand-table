@@ -3,12 +3,14 @@
 use std::path::Path;
 
 use sim::{
-    BuildRules, Commander, EconomyRules, ModeThreshold, OperationRules, PRODUCT, Rules, Terrain,
-    UnitType, World,
+    BuildRules, Commander, EconomyRules, ModeThreshold, NavalRules, OperationRules, PRODUCT, Rules,
+    Terrain, UnitType, World,
 };
 
 use crate::error::Problems;
-use crate::files::{CommanderFile, EconomyFile, ModeFile, OperationsFile, RulesFile, UnitFile};
+use crate::files::{
+    CommanderFile, EconomyFile, ModeFile, NavalFile, OperationsFile, RulesFile, UnitFile,
+};
 use crate::keys::Keys;
 use crate::{LoadError, read_yaml};
 
@@ -93,6 +95,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         vision,
         operations,
         economy,
+        naval,
         terrain: _, // terrains_from이 읽는다
     } = file;
     Ok(Rules {
@@ -106,6 +109,7 @@ fn rules_from(file: &RulesFile) -> Result<Rules, LoadError> {
         vision_range: vision.range,
         operations: operations_from(operations)?,
         economy: economy_from(economy)?,
+        naval: naval_from(naval)?,
     })
 }
 
@@ -155,6 +159,28 @@ fn economy_from(file: &EconomyFile) -> Result<EconomyRules, LoadError> {
         max_sends: count(*max_sends)?,
         max_send: max_send * PRODUCT,
         max_route: count(*max_route)?,
+    })
+}
+
+/// 바다의 상수.
+fn naval_from(file: &NavalFile) -> Result<NavalRules, LoadError> {
+    let NavalFile {
+        transport_speed,
+        lane_capacity,
+        raid,
+        rout_loss,
+    } = file;
+    let mut p = Problems::default();
+    p.range("naval.transport_speed", *transport_speed, 1, 100_000);
+    p.range("naval.lane_capacity", *lane_capacity, 0, 1_000_000);
+    p.range("naval.raid", *raid, 0, 1_000_000);
+    p.range("naval.rout_loss", *rout_loss, 0, 1000);
+    p.finish("rules.yaml")?;
+    Ok(NavalRules {
+        transport_speed: *transport_speed,
+        lane_capacity: lane_capacity * PRODUCT,
+        raid: raid * PRODUCT,
+        rout_loss: *rout_loss,
     })
 }
 
@@ -325,7 +351,16 @@ fn terrains_from(file: &RulesFile, keys: &Keys) -> Result<Vec<Terrain>, LoadErro
     // 키의 사전순 자리에 넣는다. 모든 칸이 채워지므로 `Option`을 푼다.
     let mut terrains: Vec<Option<Terrain>> = vec![None; keys.len()];
     for t in &file.terrain {
-        let passable = t.passable.unwrap_or(true);
+        // 바다는 적지 않아도 걸어 들어갈 수 없다.
+        let passable = t.passable.unwrap_or(!t.sea);
+        if t.sea {
+            let mut p = Problems::default();
+            if passable {
+                p.add("a sea cannot be passable on foot".into());
+            }
+            p.range("move_cost", t.move_cost, 1, 100_000);
+            p.finish(format_args!("terrain {:?}", t.id))?;
+        }
         if passable {
             let mut p = Problems::default();
             p.range("move_cost", t.move_cost, 1, 100_000);
@@ -341,6 +376,7 @@ fn terrains_from(file: &RulesFile, keys: &Keys) -> Result<Vec<Terrain>, LoadErro
             defense_bonus: t.defense_bonus,
             combat_width: t.combat_width,
             passable,
+            sea: t.sea,
         });
     }
     Ok(terrains.into_iter().flatten().collect())
@@ -376,6 +412,7 @@ fn unit_types_from(files: &[UnitFile], keys: &Keys) -> Result<Vec<UnitType>, Loa
             reinforce_chance: u.reinforce_chance,
             raise_cost: u.raise_cost * PRODUCT,
             raise_pace: u.raise_pace * PRODUCT,
+            naval: u.naval,
         });
     }
     Ok(units.into_iter().flatten().collect())

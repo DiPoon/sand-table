@@ -765,3 +765,80 @@ fn policies_are_beside_the_world() {
     assert!(refused.contains("hide"), "{refused}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 땅 a·b·c, 바다 s·t, 호수 k가 격자로 놓인 작은 지도. 바닷길은 파일에 없다.
+///
+/// ```text
+/// a s t
+/// b k c
+/// ```
+const SEA_MAP: &str = "
+geometry:
+  spacing: 40
+  vertices: [[0, 0], [40960, 0], [81920, 0], [122880, 0],
+             [0, 40960], [40960, 40960], [81920, 40960], [122880, 40960],
+             [0, 81920], [40960, 81920], [81920, 81920], [122880, 81920]]
+provinces:
+  - {id: a, name: A, terrain: plains, pos: [20, 20], polygon: [0, 1, 5, 4], hub: 1, factory: 1, coast: true}
+  - {id: b, name: B, terrain: plains, pos: [20, 60], polygon: [4, 5, 9, 8], coast: true}
+  - {id: c, name: C, terrain: forest, pos: [110, 60], polygon: [6, 7, 11, 10], factory: 1, coast: true}
+  - {id: k, name: K, terrain: lake, pos: [60, 60], polygon: [5, 6, 10, 9]}
+  - {id: s, name: S, terrain: sea, pos: [60, 20], polygon: [1, 2, 6, 5]}
+  - {id: t, name: T, terrain: sea, pos: [100, 20], polygon: [2, 3, 7, 6]}
+edges:
+  - [a, b, 40]
+";
+
+const SEA_SCENARIO: &str = "
+map: m
+factions:
+  - {id: west, name: West, provinces: [a, b]}
+  - {id: east, name: East, provinces: [c]}
+";
+
+/// 바다끼리, 바다와 땅은 바닷길이고, 호수는 아니다. 땅끼리는 간선이다.
+#[test]
+fn lanes_join_the_sea_with_the_sea_and_the_land_but_not_with_lakes() {
+    let world = load_with(SEA_MAP, SEA_SCENARIO).unwrap();
+    let lanes = |key: &str| -> Vec<(String, i64)> {
+        let lanes = world.province(province(&world, key)).lanes.iter();
+        lanes
+            .map(|lane| (world.province(lane.to).key.clone(), lane.distance))
+            .collect()
+    };
+    let to = |key: &str, distance| (key.to_string(), distance);
+    assert_eq!(lanes("a"), [to("s", 40)]);
+    assert_eq!(lanes("b"), []);
+    // t에서 (110, 60)까지는 √1700 = 41.2.
+    assert_eq!(lanes("c"), [to("t", 41)]);
+    assert_eq!(lanes("k"), []);
+    assert_eq!(lanes("s"), [to("a", 40), to("t", 40)]);
+    assert_eq!(lanes("t"), [to("c", 41), to("s", 40)]);
+    // 바다는 걸어서 못 가고, 육지의 이웃에도 없다.
+    let [a, c, s] = ["a", "c", "s"].map(|key| province(&world, key));
+    assert!(world.is_sea(s) && !world.passable(s));
+    assert_eq!(world.edge(a, s), None);
+    assert!(world.by_the_sea(a) && world.by_the_sea(c));
+    assert!(!world.by_the_sea(province(&world, "b")) && !world.by_the_sea(s));
+    // 내리는 비용에는 숲이 든다.
+    let lane = *world.lane(province(&world, "t"), c).unwrap();
+    assert_eq!(world.lane_cost(&lane), 41 * 1500);
+}
+
+/// 바다를 걸어 들어갈 수 있다고 적거나, 바다의 상수를 빠뜨리면 거부한다.
+#[test]
+fn bad_naval_rules_are_refused() {
+    for (from, to, want) in [
+        ("sea: true", "sea: true, passable: true", "on foot"),
+        ("move_cost: 1000, sea: true", "sea: true", "move_cost"),
+        (
+            "transport_speed: 8",
+            "transport_speed: 0",
+            "transport_speed",
+        ),
+        ("rout_loss: 500", "rout_loss: 1001", "rout_loss"),
+    ] {
+        let error = load_with_rules("rules.yaml", from, to).unwrap_err();
+        assert!(error.to_string().contains(want), "{to}: {error}");
+    }
+}

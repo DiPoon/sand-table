@@ -39,3 +39,19 @@
   reinforce_chance: 40
   raise_cost: 11500
   raise_pace: 100
+
+# Holds the sea. It stands only in sea provinces, belongs to no corps and is mended at a port. docs/rules.md
+# section 11 explains the values.
+- id: warship
+  name: 군함
+  naval: true
+  max_strength: 4000
+  max_org: 600
+  attack: 100
+  defense: 200
+  speed: 16
+  org_recovery: 6
+  width: 20
+  reinforce_chance: 0
+  raise_cost: 16000
+  raise_pace: 100

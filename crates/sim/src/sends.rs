@@ -32,8 +32,19 @@ pub struct Send {
     pub path: Vec<ProvinceId>,
     /// 아직 보내지 않은 양(1,000분의 1 단위). 0이 되면 다음 틱에 목록에서 빠진다.
     pub left: i64,
-    /// 지난 틱에 옮긴 양.
+    /// 지난 틱에 떠난 양.
     pub moved: i64,
+    /// 그 가운데 바다에서 잃은 양.
+    pub lost: i64,
+}
+
+/// 바다 칸 하나에서 한 틱에 잃은 보급.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loss {
+    /// 바다 칸.
+    pub at: ProvinceId,
+    /// 잃은 양(1,000분의 1 단위).
+    pub amount: i64,
 }
 
 impl Send {
@@ -201,6 +212,7 @@ pub(crate) fn add(sends: &mut Sends, path: &[ProvinceId], amount: i64) {
         path: path.to_vec(),
         left: amount,
         moved: 0,
+        lost: 0,
     });
 }
 

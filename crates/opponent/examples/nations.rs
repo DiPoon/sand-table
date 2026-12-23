@@ -3,7 +3,8 @@
 //! `cargo run --release -p opponent --example nations <시나리오> [틱 수] [시드] [몇 틱마다] [방식] [데이터 디렉토리]`
 //! (레포의 루트에서)
 //!
-//! 방식은 `attack`과 `defend`(모든 나라를 그 방침으로), `log`(공세를 벌이고 거둘 때마다 찍기)다. 줄마다 나라의
+//! 방식은 `attack`과 `defend`(모든 나라를 그 방침으로), `log`(공세를 벌이고 거둘 때마다 찍기), `land`(바닷길을 지운
+//! 세계: 아무도 배를 타지 못한다)다. 줄마다 나라의
 //! 땅/공장 레벨의 합/사단과, 그사이 한 틱에 쓴 시간을 적는다: 상대 모두의 합, 그 가운데 가장 긴 틱, 상대 하나의
 //! 가장 긴 것, 엔진의 `step`.
 //!
@@ -122,13 +123,18 @@ impl std::fmt::Display for Spent {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |n: usize, default: &str| args.get(n).cloned().unwrap_or(default.into());
-    let (world, written) =
+    let (mut world, written) =
         data::load_with_policies(Path::new(&arg(5, "data")), &arg(0, "europe")).unwrap();
     let ticks: u64 = arg(1, "2400").parse().unwrap();
     let seed: u64 = arg(2, "1").parse().unwrap();
     let every: u64 = arg(3, "240").parse().unwrap();
     let mode = arg(4, "");
     let log = mode == "log";
+    if mode == "land" {
+        for province in &mut world.provinces {
+            province.lanes.clear();
+        }
+    }
     let policies = policies(&written, &mode);
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
@@ -229,7 +235,8 @@ fn main() {
         );
     }
     println!("{whole}; hash {}", state.hash());
-    let name = |f: Option<FactionId>| f.map_or("nobody", |f| world.factions[f.index()].key.as_str());
+    let name =
+        |f: Option<FactionId>| f.map_or("nobody", |f| world.factions[f.index()].key.as_str());
     let left = state.factions.iter().filter(|f| f.defeat.is_none()).count();
     match state.outcome(&world) {
         Some(outcome) => print!("over at {}: {} won", state.tick, name(outcome.winner)),

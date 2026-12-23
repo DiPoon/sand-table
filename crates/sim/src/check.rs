@@ -129,6 +129,7 @@ fn check_sends(world: &World, sends: &Sends, defeated: bool) -> Result<(), Inval
         // 다 옮긴 것은 다음 틱까지 0으로 남는다.
         let fits = (0..=rules.max_send).contains(&send.left)
             && (0..=rules.max_send).contains(&send.moved)
+            && (0..=send.moved).contains(&send.lost)
             && crate::sends::check(world, &send.path, 1).is_ok();
         if !fits {
             return Err(InvalidState("send"));
@@ -243,6 +244,7 @@ impl State {
                 works,
                 lost: _, // 어떤 수든 된다
                 defeat,
+                sunk,
             } = book;
             let faction = FactionId::from_index(index);
             if let Some(Defeat {
@@ -256,6 +258,12 @@ impl State {
                 if !fits {
                     return fail("defeat");
                 }
+            }
+            let at_sea = |l: &crate::Loss| {
+                l.at.index() < world.provinces.len() && world.is_sea(l.at) && l.amount > 0
+            };
+            if !sunk.is_sorted_by(|a, b| a.at < b.at) || !sunk.iter().all(at_sea) {
+                return fail("losses at sea");
             }
             // 진 진영에는 사단도 일도 땅도 남지 않는다. 남아 있으면 엔진이 그대로 움직인다.
             if defeat.is_some()

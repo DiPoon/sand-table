@@ -114,12 +114,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 14u32.to_le_bytes());
+    assert_eq!(bytes[..4], 15u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 13;
+    other_format[0] = 14;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(13))
+        Err(DecodeError::UnknownFormat(14))
     );
 }
 
@@ -141,6 +141,7 @@ fn every_field_survives_a_round_trip() {
     });
     d.progress = 1234;
     d.army = Some(sim::ArmyId(1));
+    d.raided = true;
     // 군단도 필드마다 0이 아닌 값으로.
     state.armies.push(sim::Army {
         id: sim::ArmyId(1),
@@ -218,6 +219,10 @@ fn every_field_survives_a_round_trip() {
             heir: FactionId::new(1),
             left: 5,
         }),
+        sunk: vec![sim::Loss {
+            at: ProvinceId(13),
+            amount: 6789,
+        }],
     };
     state.sends[1] = Sends {
         last: 8,
@@ -226,6 +231,7 @@ fn every_field_survives_a_round_trip() {
             path: vec![ProvinceId(4), ProvinceId(5)],
             left: 7_654_321,
             moved: 1234,
+            lost: 567,
         }],
     };
     state.factions[0].defeat = Some(Defeat {
@@ -255,9 +261,9 @@ fn every_field_survives_a_round_trip() {
     quiet.divisions[0].entry = None;
     quiet.divisions[0].path.clear();
     let mut bytes = quiet.to_bytes();
-    // 끝은 [들어갔는가(1) 떠나온 칸(4) 들어온 틱(8) 길의 길이(4) 진행도(8) 군단(4)][군단의 수(4)]
+    // 끝은 [들어갔는가(1) 떠나온 칸(4) 들어온 틱(8) 길의 길이(4) 진행도(8) 군단(4) 보급을 쳤는가(1)][군단의 수(4)]
     // [진영의 수(4)][보내기의 목록의 수(4)]다.
-    let from = bytes.len() - 4 - 4 - 4 - 4 - 8 - 4 - 8 - 4;
+    let from = bytes.len() - 4 - 4 - 4 - 1 - 4 - 8 - 4 - 8 - 4;
     bytes[from] = 7;
     assert_eq!(
         State::decode(&bytes),

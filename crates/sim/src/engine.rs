@@ -155,6 +155,7 @@ impl Engine {
                     path: VecDeque::new(),
                     progress: 0,
                     army: init.army,
+                    raided: false,
                 }
             })
             .collect::<Vec<_>>();
