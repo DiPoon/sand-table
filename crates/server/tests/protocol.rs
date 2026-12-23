@@ -553,13 +553,12 @@ async fn the_time_limit_over_the_wire() {
         )
     };
     let mut server = TestServer::start(config(), None).await;
-    let mut a = Player::dial(&server.url(), "azure", "").await;
-    let mut b = Player::dial(&server.url(), "crimson", "").await;
     let limit = |p: &Player| p.status.as_ref().map(|s| s.time_limit);
-    for player in [&mut a, &mut b] {
-        player.pump("snapshot", |p| p.view.is_some()).await;
-        assert_eq!(limit(player), Some(0));
-    }
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await; // 먼저 앉은 사람이 호스트다
+    let mut b = Player::dial(&server.url(), "crimson", "").await;
+    b.pump("snapshot", |p| p.view.is_some()).await;
+    assert_eq!((limit(&a), limit(&b)), (Some(0), Some(0)));
     let pick = pb::SetTimeLimit { ticks: 2400 };
     a.send(client_message(pb::client_message::Msg::SetTimeLimit(pick)))
         .await;
@@ -778,8 +777,8 @@ async fn a_match_pauses_when_no_answer_comes_and_the_server_says_it_is_alive() {
     use pb::client_message::Msg;
     let server = TestServer::start(config(None, vec![Duration::from_millis(50)]), None).await;
     let mut a = Player::dial(&server.url(), "azure", "").await;
+    a.pump("a joined", |p| p.view.is_some()).await; // 먼저 앉은 사람이 호스트다
     let mut b = Player::dial(&server.url(), "crimson", "").await;
-    a.pump("a joined", |p| p.view.is_some()).await;
     b.pump("b joined", |p| p.view.is_some()).await;
     a.pump("alive in the lobby", |p| p.alive >= 2).await;
     a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
