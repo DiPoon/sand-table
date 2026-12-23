@@ -330,7 +330,7 @@ impl Staff {
         let owners = moved.filter_map(|(new, _)| army::effective(&decided.armies, new.corps?));
         let owners: Vec<_> = owners.collect();
         for owner in owners {
-            decided.armies[owner].redeploy = true;
+            decided.put_off.push(decided.armies[owner].id);
         }
         decided.divisions.clone_from(&self.desk.divisions);
     }

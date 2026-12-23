@@ -40,6 +40,8 @@ pub(crate) struct Desk {
     pub armies: Vec<Army>,
     /// 마지막 뷰 뒤에 만들게 한 군단의 수. 번호는 서버가 붙이므로 아직 목록에 없다.
     pub founding: u32,
+    /// 새로 시작하며 이동을 다음 뷰로 미룬 조직. 달라진 것이 없어도 한 번 더 정한다.
+    pub put_off: Vec<ArmyId>,
 }
 
 /// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.
@@ -88,6 +90,7 @@ impl Desk {
             divisions: Vec::new(),
             armies: Vec::new(),
             founding: 0,
+            put_off: Vec::new(),
         }
     }
 
@@ -489,6 +492,7 @@ impl Desk {
         self.start_next(map, buffers.0);
         self.advance_orders();
         self.deploy(map, buffers);
+        self.put_off.clear();
         self.withdraw(map);
     }
 
@@ -579,6 +583,9 @@ impl Desk {
     /// 통제권·편성·명령이 그대로면 전선과 확보한 지역을 지키던 사단은 계속 그 자리로 간다. 출발 대기
     /// 중이거나 섬멸할 적의 배치가 달라질 수 있으면 다시 판단한다.
     fn settled(&self, army: &Army, members: &[usize]) -> bool {
+        if self.put_off.contains(&army.id) {
+            return false;
+        }
         let keeps = matches!(
             army.queue.first(),
             Some(Mission::Front { .. } | Mission::Occupy(_))

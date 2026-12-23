@@ -262,7 +262,7 @@ impl Desk {
         let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
         if let Some(to) = owner.and_then(|owner| owner.destination) {
             if unheard {
-                return; // 모으라는 명령을 잃었다. 서버의 길은 집결지와 상관이 없으므로 이 틱에 새로 찾는다
+                return; // 마지막 명령을 잃었다. 서버의 길은 집결지와 상관이 없으므로 지금 있는 칸에서 새로 찾는다
             }
             if self.rallies(map, pathfinder, d, to) || d.retreating {
                 return;
