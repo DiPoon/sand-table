@@ -14,7 +14,7 @@ use core::cmp::Reverse;
 
 use sim::{ArmyId, CorpsRef, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
 use staff::{Army, Line, Map, Mission, Order, ProductionList, Staff, Task};
-use view::View;
+use view::{DivisionView, View};
 
 use crate::ground::Ground;
 use crate::tuning;
@@ -123,7 +123,8 @@ impl Slots {
 }
 
 /// 사단을 쓸 만한 크기의 군단으로 묶는다. 새 군단의 번호는 다음 뷰에 있다. `busy`는 치러 나가 있는
-/// 군단인가다: 그런 군단에서는 빼지 않고, 달리 넣을 군단이 없을 때만 거기 넣는다.
+/// 군단인가다: 그런 군단에서는 빼지 않고, 달리 넣을 군단이 없을 때만 거기 넣는다. `posted`는 항구에 세워 두어 군단에 넣지
+/// 않는 사단인가다.
 ///
 /// - 군단이 없는 사단과, 제 군단의 나머지와 이어지지 않은 땅에 선 사단을 그 땅의 군단에 넣는다. 군단 하나가
 ///   두 땅에 걸쳐 있으면 한쪽의 사단은 맡을 자리가 없다.
@@ -135,9 +136,10 @@ pub(crate) fn enlist(
     ground: &Ground,
     corps: &mut [Corps],
     staff: &mut Staff,
+    posted: impl Fn(DivisionId) -> bool,
     busy: impl Fn(ArmyId) -> bool,
 ) {
-    let moved = transfer(ground, corps, staff, busy);
+    let moved = transfer(ground, corps, staff, posted, busy);
     for c in corps.iter_mut().filter(|c| moved.contains(&c.id)) {
         c.moving = true;
     }
@@ -148,6 +150,7 @@ fn transfer(
     ground: &Ground,
     corps: &[Corps],
     staff: &mut Staff,
+    posted: impl Fn(DivisionId) -> bool,
     busy: impl Fn(ArmyId) -> bool,
 ) -> Vec<ArmyId> {
     let mut moved = Vec::new();
@@ -171,7 +174,7 @@ fn transfer(
         new: Army::MAX_CORPS.saturating_sub(corps.len()),
     };
     let mut loose: Vec<Vec<DivisionId>> = vec![Vec::new(); ground.pieces.len()];
-    for d in ground.troops() {
+    for d in ground.troops().filter(|d| !posted(d.id)) {
         let Some(piece) = ground.piece_of[d.province.index()] else {
             continue;
         };
@@ -333,7 +336,8 @@ pub(crate) fn first_division(
     us: FactionId,
     unit_type: UnitTypeId,
 ) -> Option<sim::Order> {
-    if !view.armies.is_empty() || view.divisions.iter().any(|d| d.faction == us) {
+    let army = |d: &DivisionView| d.faction == us && !map.unit_types[d.unit_type.index()].naval;
+    if !view.armies.is_empty() || view.divisions.iter().any(army) {
         return None;
     }
     let ground = Ground::new(map, view, us);

@@ -23,7 +23,8 @@
 //! 3. `general.rs`: 방침이 기억하는 것과, 언제 무엇을 따지는가.
 //! 4. `organize.rs`: 군단을 묶어 국경에 세우고 자동 생산 목록을 정한다. 두 방침이 함께 쓴다.
 //! 5. `offensive.rs`: 어디를 무엇으로 칠지, 언제 거둘지.
-//! 6. `ground.rs`: 뷰에서 읽은 땅. 이어진 땅, 국경, 보이는 적의 힘.
+//! 6. `navy.rs`: 항구를 지키고, 군함을 세우고, 상륙한다.
+//! 7. `ground.rs`: 뷰에서 읽은 땅. 이어진 땅, 국경, 보이는 적의 힘.
 //!
 //! 시계도 난수도 없고 `no_std`다: 같은 뷰를 같은 차례로 주면 어느 기계에서나 같은 명령을 낸다.
 
@@ -39,11 +40,13 @@ use view::View;
 
 mod general;
 mod ground;
+mod navy;
 mod offensive;
 mod organize;
 pub mod tuning;
 
 pub use general::General;
+pub use navy::{Landing, Phase};
 pub use offensive::{Goal, Offensive};
 
 /// 나라의 방침. 시나리오가 나라마다 하나씩 정한다.
@@ -115,6 +118,9 @@ impl Opponent {
                 self.us,
                 self.staff.production().raise,
             ));
+            orders.extend(navy::Navy::build(&ground::Ground::new(
+                &self.map, view, self.us,
+            )));
         }
         orders
     }

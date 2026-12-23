@@ -1,0 +1,490 @@
+//! 바다에서 상대가 하는 것(opponents.md §6): 항구 지키기, 군함, 상륙, 바다로 물러난 사단. 서버는 없다.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeSet;
+
+use opponent::{Opponent, Phase, Policy, tuning};
+use sim::testkit::{add_division, flood, grid, infantry, warship};
+use sim::{
+    Command, Division, DivisionId, Engine, FactionId, Job, Order, ProvinceId, State, UnitTypeId,
+    World,
+};
+use view::View;
+
+const ATTACK: Option<Policy> = Some(Policy::Attack);
+const DEFEND: Option<Policy> = Some(Policy::Defend);
+const SHIP: UnitTypeId = UnitTypeId(1);
+
+fn p(id: usize) -> ProvinceId {
+    ProvinceId::from_index(id)
+}
+
+fn side(index: usize) -> FactionId {
+    FactionId::from_index(index)
+}
+
+/// 줄마다 한 글자가 한 칸이다: `A`와 `B`는 두 나라의 땅, `a`와 `b`는 허브가 있는 땅, `1`과 `2`는 허브와 공장이 있는 땅,
+/// `~`는 바다, `.`은 주인 없는 땅. 위아래와 옆으로 이어지고 칸 사이는 40km다. 번호는 왼쪽 위에서부터 줄을 따라 붙는다.
+fn chart(rows: &[&str]) -> World {
+    let width = rows[0].len();
+    let mut world = grid(width, rows.len(), 2, 0);
+    world.unit_types = vec![infantry(), warship()];
+    let cells: Vec<char> = rows.iter().flat_map(|row| row.chars()).collect();
+    for (at, cell) in cells.iter().enumerate() {
+        world.provinces[at].hub = if cell.is_lowercase() || cell.is_numeric() {
+            2
+        } else {
+            0
+        };
+        world.provinces[at].factory = if cell.is_numeric() { 5 } else { 0 };
+        world.initial_control[at] = match cell {
+            'A' | 'a' | '1' => Some(side(0)),
+            'B' | 'b' | '2' => Some(side(1)),
+            _ => None,
+        };
+    }
+    for at in (0..cells.len()).filter(|&at| cells[at] == '~') {
+        let column = at % width;
+        let beside = [
+            at.checked_sub(width),
+            (column > 0).then(|| at - 1),
+            (column + 1 < width).then_some(at + 1),
+            Some(at + width).filter(|&n| n < cells.len()),
+        ];
+        flood(
+            &mut world,
+            at,
+            &beside.into_iter().flatten().collect::<Vec<_>>(),
+        );
+    }
+    world
+}
+
+fn add_ship(world: &mut World, faction: usize, at: usize) {
+    add_division(world, faction, at, None);
+    world.initial_divisions.last_mut().unwrap().unit_type = SHIP;
+}
+
+struct Match {
+    world: World,
+    engine: Engine,
+    state: State,
+    opponents: Vec<Option<Opponent>>,
+}
+
+impl Match {
+    fn new(world: World, policies: [Option<Policy>; 2]) -> Self {
+        let mut engine = Engine::new(world.clone());
+        let seat = |(i, policy): (usize, &Option<Policy>)| {
+            policy.map(|policy| Opponent::of(&world, side(i), policy))
+        };
+        Self {
+            state: engine.initial_state(7),
+            opponents: policies.iter().enumerate().map(seat).collect(),
+            engine,
+            world,
+        }
+    }
+
+    /// 한 틱. `extra`는 사람이 낸 명령이다.
+    fn tick(&mut self, extra: &[Command]) {
+        let mut commands = extra.to_vec();
+        for of in 0..self.opponents.len() {
+            if self.state.factions[of].defeat.is_some() {
+                continue;
+            }
+            let faction = side(of);
+            let view = View::build(&self.world, &self.state, faction);
+            if let Some(opponent) = &mut self.opponents[of] {
+                let orders = opponent.turn(&view).into_iter();
+                commands.extend(orders.map(|order| Command { faction, order }));
+            }
+        }
+        let result = self.engine.step(&mut self.state, &commands);
+        let rejected = result.rejections;
+        assert!(rejected.is_empty(), "{rejected:?}: {commands:?}");
+    }
+
+    fn run(&mut self, ticks: u64) {
+        for _ in 0..ticks {
+            self.tick(&[]);
+        }
+    }
+
+    /// 그렇게 될 때까지 돌린다.
+    fn until(&mut self, what: &str, ticks: u64, done: impl Fn(&Self) -> bool) {
+        for _ in 0..ticks {
+            if done(self) {
+                return;
+            }
+            self.tick(&[]);
+        }
+        panic!("{what}: {ticks}틱이 지나도 그렇게 되지 않았다");
+    }
+
+    fn of(&self, faction: usize, ship: bool) -> impl Iterator<Item = &Division> {
+        let all = self.state.divisions.iter();
+        all.filter(move |d| d.faction == side(faction) && (d.unit_type == SHIP) == ship)
+    }
+
+    fn at(&self, faction: usize, cell: usize) -> usize {
+        self.of(faction, false)
+            .filter(|d| d.location == p(cell))
+            .count()
+    }
+
+    fn opponent(&self, of: usize) -> &Opponent {
+        self.opponents[of].as_ref().unwrap()
+    }
+}
+
+/// 여섯 칸 바다를 사이에 둔 두 섬. 0번의 섬에는 사단 `ours`, 1번의 항구(11)에는 사단 `theirs`가 있다.
+///
+/// ```text
+///  0  1  2  3 | 4  5  6  7 | 8  9 10 11
+/// ```
+fn two_islands(ours: usize, theirs: usize, ships: usize) -> World {
+    let mut world = chart(&["A1Aa~~~~bBBB", "AAAA~~~~BB2B"]);
+    for i in 0..ours {
+        add_division(&mut world, 0, [1, 2, 13, 14][i % 4], None);
+    }
+    for _ in 0..theirs {
+        add_division(&mut world, 1, 8, None);
+    }
+    for _ in 0..ships {
+        add_ship(&mut world, 0, 4);
+    }
+    world
+}
+
+/// 치는 나라는 군함을 먼저 세우고, 군단 하나를 건너보내 항구를 따고, 거기서 넓힌다.
+#[test]
+fn an_attacker_lands_on_an_empty_coast() {
+    let mut world = two_islands(16, 0, 3);
+    world.unit_types[1].speed = 2; // 군함이 군단보다 늦게 온다
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.until("a landing is planned", 300, |g| {
+        g.opponent(0).general().landing().is_some()
+    });
+    let landing = g.opponent(0).general().landing().unwrap().clone();
+    assert_eq!((landing.from, landing.port), (p(3), p(8)));
+    // 사단이 바다에 나서기 전에 군함이 앞바다에 와 있다.
+    while g.of(0, false).all(|d| !g.world.is_sea(d.location)) {
+        g.tick(&[]);
+        assert!(g.state.tick < 600, "떠나지 않는다");
+    }
+    let escorts = g.of(0, true).filter(|d| d.location == landing.waters);
+    assert!(escorts.count() >= tuning::ESCORT);
+    g.until("the port is taken", 400, |g| {
+        g.state.controller(p(8)) == Some(side(0))
+    });
+    // 한 군단만 갔다.
+    let home = g.of(0, false).filter(|d| d.location.index() % 12 < 4);
+    assert!(home.count() >= 8);
+    // 딴 뒤에는 그 땅의 군단으로 싸워 섬을 다 차지한다.
+    g.until("the island is taken", 1500, |g| {
+        g.state.controller(p(22)) == Some(side(0))
+    });
+}
+
+/// 지키는 나라는 상륙하러 나서지 않는다. 군함이 없으면 치는 나라도 그렇다.
+#[test]
+fn a_defender_or_a_nation_without_ships_stays_home() {
+    let mut poor = two_islands(16, 0, 0);
+    poor.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    for (world, policy) in [(two_islands(16, 0, 3), DEFEND), (poor, ATTACK)] {
+        let mut g = Match::new(world, [policy, None]);
+        for _ in 0..600 {
+            g.tick(&[]);
+            assert_eq!(g.opponent(0).general().landing(), None);
+        }
+        assert!(g.of(0, false).all(|d| d.location.index() % 12 < 4));
+    }
+}
+
+/// 지키는 나라도 빼앗긴 제 항구는 바다 건너라도 되찾는다.
+#[test]
+fn a_defender_retakes_its_own_port_over_the_sea() {
+    let mut g = Match::new(two_islands(16, 0, 3), [DEFEND, None]);
+    g.run(6);
+    let mut world = two_islands(16, 0, 3);
+    for at in [8, 9, 10, 11, 20, 21, 22, 23] {
+        world.initial_control[at] = Some(side(0));
+    }
+    let mut g2 = Match::new(world, [DEFEND, None]);
+    for at in [8, 9, 10, 11, 20, 21, 22, 23] {
+        g2.state.provinces[at].controller = Some(side(1));
+    }
+    g2.until("the port is taken back", 900, |g| {
+        g.state.controller(p(8)) == Some(side(0))
+    });
+    assert!(g.opponent(0).general().landing().is_none());
+}
+
+/// 건너는 사이에 지키는 군이 몰려오면 거두고, 남은 사단은 떠난 항구로 돌아온다. 그 항구로는 한동안 다시 가지 않는다.
+#[test]
+fn a_landing_that_fails_is_called_off() {
+    let mut world = two_islands(16, 0, 3);
+    for _ in 0..14 {
+        add_division(&mut world, 1, 23, None);
+    }
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.until("they cross", 600, |g| {
+        let landing = g.opponent(0).general().landing();
+        landing.is_some_and(|l| l.phase == Phase::Crossing)
+    });
+    let port = g.opponent(0).general().landing().unwrap().port;
+    for (i, d) in g.state.divisions.iter_mut().enumerate() {
+        if d.faction == side(1) {
+            d.location = p([8, 20][i % 2]);
+        }
+    }
+    g.until(
+        "it is called off",
+        tuning::CROSS + 6 * tuning::CROSS_CELL,
+        |g| {
+            let landing = g.opponent(0).general().landing();
+            landing.is_none_or(|l| l.phase == Phase::Returning)
+        },
+    );
+    assert_eq!(g.state.controller(port), Some(side(1)));
+    for _ in 0..200 {
+        g.tick(&[]);
+        let again = g.opponent(0).general().landing();
+        assert!(again.is_none_or(|l| l.port != port || l.phase == Phase::Returning));
+    }
+    assert!(g.of(0, false).all(|d| d.location.index() % 12 < 4));
+    let left = g.of(0, false).count();
+    assert!(left >= 12, "{left}사단이 남았다");
+}
+
+/// 내린 뒤에 항구를 따지 못하면 거두어, 딴 해안에 남지 않고 떠난 항구로 돌아온다.
+#[test]
+fn a_beachhead_without_a_port_is_given_up() {
+    let mut world = two_islands(16, 1, 3);
+    for _ in 0..14 {
+        add_division(&mut world, 1, 23, None);
+    }
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.until("they are ashore", 700, |g| {
+        let landing = g.opponent(0).general().landing();
+        landing.is_some_and(|l| l.phase == Phase::Ashore)
+    });
+    for d in &mut g.state.divisions {
+        if d.faction == side(1) {
+            (d.location, d.org, d.strength) = (p(8), 1000, 10_000);
+        }
+    }
+    let ashore = |g: &Match| {
+        let there = g.of(0, false).filter(|d| d.location.index() % 12 >= 4);
+        there.count()
+    };
+    assert!(ashore(&g) > 0);
+    g.until("they are home", 500, |g| ashore(g) == 0);
+}
+
+/// 땅으로 돌아갈 수 있는 항구에도 배로 간다.
+#[test]
+fn a_landing_goes_by_sea_though_a_road_leads_there() {
+    let rows = ["1Aa~~~~bB2", "AAA~~~~BBB", ".........."];
+    let mut world = chart(&rows);
+    for i in 0..18 {
+        add_division(&mut world, 0, [1, 2, 11, 12][i % 4], None);
+    }
+    for _ in 0..3 {
+        add_ship(&mut world, 0, 3);
+    }
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.until("they cross", 700, |g| {
+        let landing = g.opponent(0).general().landing();
+        landing.is_some_and(|l| l.phase == Phase::Crossing)
+    });
+    let army = g.opponent(0).general().landing().unwrap().army;
+    g.until("most of them are at sea together", 60, |g| {
+        let troops: Vec<_> = g.of(0, false).filter(|d| d.army == Some(army)).collect();
+        let afloat = troops.iter().filter(|d| g.world.is_sea(d.location)).count();
+        afloat * 2 > troops.len()
+    });
+}
+
+/// 호위할 배가 다른 바다에 있으면 나서지 않는다.
+#[test]
+fn ships_on_another_sea_are_no_escort() {
+    let mut world = chart(&["1Aa~~~~bB2", "AAA~~~~BBB", "A~AAAAABBB"]);
+    for i in 0..18 {
+        add_division(&mut world, 0, [1, 2, 11, 12][i % 4], None);
+    }
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    for _ in 0..3 {
+        add_ship(&mut world, 0, 21);
+    }
+    let mut g = Match::new(world, [ATTACK, None]);
+    for _ in 0..400 {
+        g.tick(&[]);
+        assert_eq!(g.opponent(0).general().landing(), None);
+    }
+}
+
+/// 이길 수 없게 많은 군이 보이는 해안으로는 나서지 않는다.
+#[test]
+fn a_coast_seen_to_be_held_is_left_alone() {
+    let mut g = Match::new(two_islands(16, 9, 3), [ATTACK, None]);
+    for _ in 0..900 {
+        g.tick(&[]);
+        let landing = g.opponent(0).general().landing();
+        assert!(landing.is_none_or(|l| l.phase == Phase::Gathering));
+    }
+    assert!(g.of(0, false).count() >= 16);
+}
+
+/// 국경이 없는 섬의 군단은 항구를 지키고, 앞바다에 적의 사단이 보이면 그 해안으로 모여 물리친다.
+#[test]
+fn a_landing_on_a_guarded_island_is_thrown_back() {
+    let mut world = chart(&["1Aa~~~~bBBB", "AAA~~~~BB2B", "AAA~~~~bBBB"]);
+    for _ in 0..3 {
+        add_division(&mut world, 0, 2, None);
+    }
+    for i in 0..10 {
+        add_division(&mut world, 1, [20, 21, 9, 8][i % 4], None);
+    }
+    let mut g = Match::new(world, [None, DEFEND]);
+    g.run(120);
+    assert!(g.at(1, 7) > 0 && g.at(1, 29) > 0, "두 항구에 사단이 있다");
+    let march = |g: &Match, path: &[usize]| -> Vec<Command> {
+        let sent = g.of(0, false).map(|d| Command {
+            faction: side(0),
+            order: Order::March {
+                division: d.id,
+                path: path.iter().copied().map(p).collect(),
+                afresh: false,
+            },
+        });
+        sent.collect()
+    };
+    let orders = march(&g, &[3, 14, 15, 16, 17]);
+    g.tick(&orders);
+    g.until("they are seen off the shore", 100, |g| g.at(0, 17) > 0);
+    g.run(30);
+    // 앞바다(17)와 닿은 해안은 항구가 아닌 18 하나다.
+    let called = g.at(1, 18);
+    assert!(called >= 4, "{called}");
+    let orders = march(&g, &[18]);
+    g.tick(&orders);
+    g.run(300);
+    assert!(
+        (0..g.world.provinces.len())
+            .all(|at| { at % 11 < 7 || g.state.controller(p(at)) == Some(side(1)) }),
+        "섬이 온전하다"
+    );
+}
+
+/// 국경이 있는 땅에서는 값진 항구에 사단 하나를 세우고, 나머지는 국경에 선다. 세워 둔 사단은 다시 군단에 넣지 않는다.
+#[test]
+fn a_port_behind_a_border_gets_one_guard() {
+    let mut world = chart(&["~1AABBB", "~AAABBB"]);
+    world.provinces[6].factory = 5;
+    for _ in 0..14 {
+        add_division(&mut world, 0, 3, None);
+    }
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(200);
+    let guards: Vec<_> = g.of(0, false).filter(|d| d.location == p(1)).collect();
+    assert_eq!(guards.len(), 1);
+    let guard = guards[0].id;
+    assert_eq!(guards[0].army, None);
+    let at_border = [3, 10].map(|at| g.at(0, at)).iter().sum::<usize>();
+    assert!(at_border >= 12, "{at_border}");
+    g.run(200);
+    let still = g.state.divisions.iter().find(|d| d.id == guard).unwrap();
+    assert_eq!((still.location, still.army), (p(1), None));
+}
+
+/// 바다로 물러난 사단은 제 해안으로 돌아와 군단의 일을 다시 한다.
+#[test]
+fn a_division_driven_into_the_sea_comes_home() {
+    let mut g = Match::new(two_islands(4, 0, 0), [DEFEND, None]);
+    g.run(60);
+    // 싸움에서 져 물러난 것처럼, 가운데 바다에 지친 채로 있다.
+    let id = g.of(0, false).next().unwrap().id;
+    let d = g.state.divisions.iter_mut().find(|d| d.id == id).unwrap();
+    (d.location, d.org) = (p(6), 100);
+    d.path.clear();
+    let home = |g: &Match, id: DivisionId| {
+        let d = g.state.divisions.iter().find(|d| d.id == id).unwrap();
+        !g.world.is_sea(d.location) && d.org > 900
+    };
+    g.until("it is home and rested", 400, |g| home(g, id));
+    let d = g.state.divisions.iter().find(|d| d.id == id).unwrap();
+    assert!(d.army.is_some());
+}
+
+/// 군함은 정한 수까지 하나씩 만들고, 저마다 다른 항구의 앞바다에 선다.
+#[test]
+fn ships_are_built_one_by_one_and_spread_over_the_ports() {
+    let mut world = chart(&["1~~~~~1", "A~~~~~A", "A~~~~~A", "AAAAAAA"]);
+    world.unit_types[1].raise_cost = 200 * sim::PRODUCT;
+    world.unit_types[1].raise_pace = 5 * sim::PRODUCT;
+    world.provinces[21].factory = 5;
+    add_division(&mut world, 0, 21, None);
+    world.initial_control[27] = Some(side(1));
+    world.provinces[27].factory = 1;
+    let mut g = Match::new(world, [DEFEND, None]);
+    let mut most = 0;
+    for _ in 0..900 {
+        g.tick(&[]);
+        let works = g.state.factions[0].works.iter();
+        let ships = works.filter(|w| {
+            matches!(
+                w.job,
+                Job::Raise {
+                    unit_type: SHIP,
+                    ..
+                }
+            )
+        });
+        most = most.max(ships.count());
+    }
+    assert_eq!(most, 1);
+    let ships: Vec<_> = g.of(0, true).map(|d| d.location).collect();
+    assert!((2..=tuning::SHIPS_MOST).contains(&ships.len()), "{ships:?}");
+    let at: BTreeSet<_> = ships.iter().copied().collect();
+    assert!(at.contains(&p(1)) && at.contains(&p(5)), "{at:?}");
+}
+
+/// 다친 군함은 항구로 돌아가 고치고 나서 다시 나선다.
+#[test]
+fn a_damaged_ship_goes_to_a_port_and_back() {
+    let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_ship(&mut world, 0, 1);
+    add_ship(&mut world, 0, 1);
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [ATTACK, None]);
+    // 하나는 제 항구(7)의 앞바다, 다른 하나는 적 항구(13)의 앞바다에 선다.
+    g.until("one is off the port of the enemy", 200, |g| {
+        g.of(0, true).any(|d| d.location == p(12))
+    });
+    let at = g.of(0, true).find(|d| d.location == p(12)).unwrap().id;
+    let hurt = g.state.divisions.iter_mut().find(|d| d.id == at).unwrap();
+    (hurt.strength, hurt.org) = (1000, 300);
+    let ship = |g: &Match| {
+        let d = g.state.divisions.iter().find(|d| d.id == at).unwrap();
+        (d.location, d.strength)
+    };
+    g.until("it is mended at home", 400, |g| {
+        let (location, strength) = ship(g);
+        location == p(8) && strength > 3600
+    });
+    g.until("a ship is off the port of the enemy again", 200, |g| {
+        g.of(0, true).any(|d| d.location == p(12))
+    });
+}
+
+/// 군함만 남은 나라도 첫 사단을 만든다.
+#[test]
+fn a_nation_with_ships_alone_raises_a_division() {
+    let mut g = Match::new(two_islands(0, 0, 2), [DEFEND, None]);
+    g.until("a division", 900, |g| g.of(0, false).count() > 0);
+}

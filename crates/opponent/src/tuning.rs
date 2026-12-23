@@ -69,6 +69,43 @@ pub const ALARM_LOSSES: usize = 3;
 /// 공세를 걸고 한 칸을 더 잃자마자 거두기를 되풀이한다.
 pub const CALM: usize = 2;
 
+/// 국경이 있는 땅에서 항구에 세워 두는 사단은 그 땅에 있는 군의 이만큼까지다.
+pub const PORT_SHARE: usize = 150;
+/// 항구의 값(공장 레벨마다 10, 허브 레벨마다 5, 그 땅에 하나뿐이면 20)이 이만큼은 되어야 사단과 군함을 세운다.
+pub const PORT_WORTH: i64 = 25;
+/// 앞바다에 적의 사단이 보일 때 이만큼 안에 있는 사단을 그 해안으로 부른다(칸).
+pub const RUSH: u32 = 5;
+
+/// 군함은 값진 항구마다 하나에, 가진 공장 레벨 이만큼마다 하나를 더한 만큼 둔다.
+pub const SHIP_FACTORIES: i64 = 12;
+/// 그래도 이보다 많이 두지 않는다.
+pub const SHIPS_MOST: usize = 12;
+/// 군함 값의 이만큼이 쌓인 항구에서만 만든다.
+pub const SHIP_STOCK: i64 = 300;
+/// 군함의 힘이 다 찬 힘의 이만큼 아래면 항구로 돌아가 고친다.
+pub const DAMAGED: i64 = 400;
+/// 이만큼 차면 다시 나선다. 상륙에 데려갈 배도 이만큼은 되어야 한다.
+pub const MENDED: i64 = 850;
+
+/// 상륙할 항구를 우리 항구의 앞바다에서 바다로 이만큼까지 찾는다(칸).
+pub const REACH: u32 = 12;
+/// 이보다 작은 군단은 건너보내지 않는다.
+pub const LANDING_SIZE: usize = 6;
+/// 내릴 곳의 앞바다에 먼저 서는 군함의 수.
+pub const ESCORT: usize = 2;
+/// 군단의 이만큼이 떠날 항구에 모이면 떠난다.
+pub const GATHERED: usize = 800;
+/// 군단의 그만큼이 떠날 항구까지 이만큼 안에 있어야 고른다(칸). 때맞춰 모이지 못할 군단을 부르지 않는다.
+pub const MARCH: u32 = 12;
+/// 떠날 항구에 모이고 군함이 앞바다에 서기를 이만큼 기다린다.
+pub const GATHER: u64 = 240;
+/// 건너서 해안을 따기를 이만큼 기다린다.
+pub const CROSS: u64 = 96;
+/// 거기에 건널 바다 한 칸마다 이만큼을 더한다.
+pub const CROSS_CELL: u64 = 24;
+/// 내린 뒤 항구를 따기를 이만큼 기다린다.
+pub const WIDEN: u64 = 120;
+
 /// 자동 생산 목록을 다시 정하는 간격.
 pub const LIST_EVERY: u64 = 240;
 /// 재고를 채울 목표.

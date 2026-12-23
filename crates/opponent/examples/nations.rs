@@ -8,6 +8,8 @@
 //! 줄마다 나라의 땅/공장 레벨의 합/사단과, 그사이 한 틱에 쓴 시간을 적는다: 상대 모두의 합, 그 가운데 가장 긴 틱, 상대 하나의
 //! 가장 긴 것, 엔진의 `step`.
 //!
+//! `log`는 상륙이 단계를 넘어갈 때도 찍는다. 끝에는 나라마다 상륙한 횟수와 바다에서 잃은 사단과 군함을 적는다.
+//!
 //! 끝에는 판이 끝난 틱과 이긴 나라, 주인이 바뀐 해안의 허브, 그리고 **자취**를 찍는다. 자취는 틱마다의 땅과 사단을
 //! 값 하나로 이어 줄인 것이다. 상태의 해시와 달리 인코딩에 필드가 늘어도 그대로라서, 고치기 전과 뒤에 판이 틱마다
 //! 같았는지를 이것으로 견준다.
@@ -20,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use std::fmt::Write as _;
 
-use opponent::{Goal, Opponent, Policy};
+use opponent::{Goal, Opponent, Phase, Policy};
 use sha2::{Digest, Sha256};
 use sim::{Command, Engine, FactionId, ProvinceId, State, World};
 use view::View;
@@ -84,6 +86,18 @@ struct Spent {
     alone: Duration,
     step: Duration,
     slowest: Duration,
+}
+
+/// 한 나라가 바다에서 한 것과 잃은 것.
+#[derive(Clone, Default)]
+struct Sea {
+    planned: u32,
+    crossed: u32,
+    ashore: u32,
+    returned: u32,
+    won: u32,
+    troops: u32,
+    ships: u32,
 }
 
 impl Spent {
@@ -162,6 +176,8 @@ fn main() {
     println!();
     let mut goals = vec![None; opponents.len()];
     let (mut whole, mut lately) = (Spent::default(), Spent::default());
+    let mut landings = vec![None; opponents.len()];
+    let mut sea = vec![Sea::default(); opponents.len()];
     let mut counts = vec![[0u32; 3]; opponents.len()];
     let first_hubs = coast_hubs(&world, &state);
     let mut hubs = first_hubs.clone();
@@ -211,8 +227,65 @@ fn main() {
                 goals[index] = goal;
             }
         }
+        for (index, opponent) in opponents.iter().enumerate() {
+            let now = opponent.general().landing().cloned();
+            let phase = |l: &Option<opponent::Landing>| l.as_ref().map(|l| (l.port, l.phase));
+            if phase(&now) == phase(&landings[index]) {
+                continue;
+            }
+            let at = |p: ProvinceId| world.province(p).name.as_str();
+            let what = match (&now, &landings[index]) {
+                (Some(l), before) => {
+                    match l.phase {
+                        Phase::Gathering => sea[index].planned += 1,
+                        Phase::Crossing => sea[index].crossed += 1,
+                        Phase::Ashore => sea[index].ashore += 1,
+                        Phase::Returning => sea[index].returned += 1,
+                    }
+                    let foes = state.divisions.iter().filter(|d| d.location == l.shore);
+                    let same = before.is_some();
+                    format!(
+                        "{:?} from {} to {} at {} ({} there{})",
+                        l.phase,
+                        at(l.from),
+                        at(l.port),
+                        at(l.shore),
+                        foes.count(),
+                        if same { "" } else { ", new" }
+                    )
+                }
+                (None, Some(l)) => {
+                    let won = state.controller(l.port) == Some(FactionId::from_index(index));
+                    sea[index].won += u32::from(won);
+                    let what = if won { "won" } else { "called off" };
+                    format!("{what} {}, was {:?}", at(l.port), l.phase)
+                }
+                (None, None) => continue,
+            };
+            if log {
+                let key = &world.factions[index].key;
+                println!("{:5}   {key} landing: {what}", state.tick);
+            }
+            landings[index] = now;
+        }
+        let afloat: Vec<_> = state
+            .divisions
+            .iter()
+            .filter(|d| world.is_sea(d.location))
+            .map(|d| (d.id, d.faction, world.unit_type(d.unit_type).naval))
+            .collect();
         let start = Instant::now();
         let result = engine.step(&mut state, &commands);
+        for (id, faction, naval) in afloat {
+            if state.divisions.binary_search_by_key(&id, |d| d.id).is_err() {
+                let lost = &mut sea[faction.index()];
+                *(if naval {
+                    &mut lost.ships
+                } else {
+                    &mut lost.troops
+                }) += 1;
+            }
+        }
         lately.add(together, start.elapsed());
         trail_so_far = trail(&trail_so_far, &state);
         if trails {
@@ -246,6 +319,17 @@ fn main() {
         println!(
             "{}: {nation} offensives, {home} to take land back, {refused} refused",
             f.key
+        );
+    }
+    for (index, (f, s)) in world.factions.iter().zip(&sea).enumerate() {
+        let own = state
+            .divisions
+            .iter()
+            .filter(|d| d.faction.index() == index);
+        let ships = own.filter(|d| world.unit_type(d.unit_type).naval).count();
+        println!(
+            "sea of {}: {} landings planned, {} crossed, {} ashore, {} won, {} turned back; lost {} divisions and {} ships at sea, {ships} ships now",
+            f.key, s.planned, s.crossed, s.ashore, s.won, s.returned, s.troops, s.ships
         );
     }
     println!("{whole}; hash {}", state.hash());

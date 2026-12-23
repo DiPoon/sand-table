@@ -2,11 +2,12 @@
 
 use alloc::vec::Vec;
 
-use sim::{FactionId, ProvinceId};
+use sim::{ArmyId, FactionId, ProvinceId};
 use staff::{Map, Order, Staff};
 use view::View;
 
 use crate::ground::Ground;
+use crate::navy::{Landing, Navy};
 use crate::offensive::{self, Course, Goal, Offensive, Plan};
 use crate::organize::{self, Corps};
 use crate::tuning;
@@ -50,6 +51,8 @@ pub struct General {
     losses: Vec<Loss>,
     /// 자동 생산 목록을 다시 정할 틱.
     list_due: u64,
+    /// 바다의 일.
+    navy: Navy,
 }
 
 impl General {
@@ -74,12 +77,18 @@ impl General {
             shunned: Vec::new(),
             losses: Vec::new(),
             list_due: 0,
+            navy: Navy::default(),
         }
     }
 
     /// 벌이고 있는 공세.
     pub fn offensive(&self) -> Option<&Offensive> {
         self.offensive.as_ref()
+    }
+
+    /// 벌이고 있는 상륙.
+    pub fn landing(&self) -> Option<&Landing> {
+        self.navy.landing.as_ref()
     }
 
     /// 새 뷰를 본 참모에게 지시한다. 따질 때가 아니면 아무것도 하지 않고 거짓이다.
@@ -109,9 +118,13 @@ impl General {
         self.note_losses(ground, &before);
 
         let mut corps = organize::corps(ground);
-        organize::enlist(ground, &mut corps, staff, |id| {
-            self.offensive.as_ref().is_some_and(|o| o.uses(id))
-        });
+        let posted = |id| self.navy.posted(id);
+        let busy = |id| self.attacks(id) || self.navy.uses(id);
+        organize::enlist(ground, &mut corps, staff, posted, busy);
+        // 상륙하러 나간 군단은 땅에서 치는 데 부르지 않는다.
+        for c in corps.iter_mut().filter(|c| self.navy.uses(c.id)) {
+            c.moving = true;
+        }
         organize::hold_borders(ground, &corps, staff);
         if ground.view.tick >= self.list_due {
             self.list_due = ground.view.tick + tuning::LIST_EVERY;
@@ -121,9 +134,17 @@ impl General {
             }
         }
         self.campaign(ground, &corps, staff, &before);
-        organize::release(staff, |id| {
-            self.offensive.as_ref().is_some_and(|o| o.uses(id))
-        });
+        let mut navy = core::mem::take(&mut self.navy);
+        let attacks = |id| self.attacks(id);
+        let home = |p: ProvinceId| self.home[p.index()];
+        navy.judge(ground, &corps, staff, self.policy, attacks, home);
+        self.navy = navy;
+        organize::release(staff, |id| self.attacks(id) || self.navy.holds(id));
+    }
+
+    /// 땅에서 치러 나간 군단인가.
+    fn attacks(&self, id: ArmyId) -> bool {
+        self.offensive.as_ref().is_some_and(|o| o.uses(id))
     }
 
     /// 빼앗기고 있어 `target`을 치러 나서지 못하는가. 거두는 문턱보다 낮다([`tuning::CALM`]).

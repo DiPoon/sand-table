@@ -1,0 +1,850 @@
+//! 바다: 항구를 지키고, 군함을 만들어 세우고, 바다로 물러난 사단을 불러들이고, 바다 건너로 상륙한다.
+//!
+//! 사람이 화면에서 누르는 것만 쓴다: 사단과 군함의 우클릭, 군단의 집결과 지역 점령, 항구의 "군함 만들기".
+//!
+//! - **항구 지키기**: 국경이 없는 땅의 군단은 그 땅의 항구를 지역 점령으로 맡는다. 국경이 있는 땅에서는 값진
+//!   항구마다 사단 하나를 군단에서 빼 세워 둔다([`Navy::guard`]). 앞바다에 적의 사단이 보이면 가까운 사단을 그 해안으로
+//!   부른다.
+//! - **군함**: 값진 항구의 앞바다와 적의 해안을 마주한 바다에 나눠 세운다. 상륙할 때는 내릴 곳의 앞바다로 먼저 간다.
+//! - **상륙**([`Landing`]): 한 번에 하나다. 군단 하나를 항구에 모으고, 군함이 앞바다에 서면 건너보내고, 내린 다음에는
+//!   그 둘레를 지역 점령으로 넓힌다. 정한 때까지 항구를 따내지 못하면 거둔다.
+
+use alloc::collections::VecDeque;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Reverse;
+
+use sim::{ArmyId, DivisionId, Job, Membership, ProvinceId, UnitTypeId};
+use staff::{Mission, Order, Staff, Task};
+use view::DivisionView;
+
+use crate::ground::{Ground, full_power, power};
+use crate::organize::{self, Corps};
+use crate::{Policy, tuning};
+
+/// 우리 항구 하나와 그 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Port {
+    at: ProvinceId,
+    worth: i64,
+}
+
+/// 상륙이 어디까지 갔는가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// 군단은 떠날 항구에, 군함은 내릴 곳의 앞바다에 모이고 있다.
+    Gathering,
+    /// 건너고 있다.
+    Crossing,
+    /// 내려서 항구를 찾아 넓히고 있다.
+    Ashore,
+    /// 거두고 떠난 항구로 돌아가고 있다.
+    Returning,
+}
+
+/// 벌이고 있는 상륙.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    /// 건너가는 군단.
+    pub army: ArmyId,
+    /// 떠나는 우리 항구.
+    pub from: ProvinceId,
+    /// 따내려는 항구.
+    pub port: ProvinceId,
+    /// 내릴 해안. 건너기 직전에 보이는 수비를 보고 다시 고른다.
+    pub shore: ProvinceId,
+    /// 군함이 먼저 서는, 내릴 곳의 앞바다.
+    pub waters: ProvinceId,
+    /// 떠나는 앞바다에서 거기까지의 바다 칸 수.
+    way: u32,
+    /// 어디까지 갔는가.
+    pub phase: Phase,
+    /// 이 단계를 마쳐야 하는 틱. 지나면 거둔다.
+    pub deadline: u64,
+    /// 떠날 때 군단의 힘.
+    power: i64,
+}
+
+/// 바다에 관해 방침이 기억하는 것.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Navy {
+    /// 항구에 세워 둔 사단과 그 항구. 군단에 들지 않는다.
+    guards: Vec<(DivisionId, ProvinceId)>,
+    /// 국경이 없는 땅에서 항구를 맡은 군단.
+    coast: Vec<ArmyId>,
+    /// 고치러 돌아간 군함.
+    mending: Vec<DivisionId>,
+    pub landing: Option<Landing>,
+    /// 이때까지는 상륙하지 않는다.
+    rest: u64,
+    /// 상륙하지 못한 항구와, 다시 고를 수 있는 틱.
+    shunned: Vec<(ProvinceId, u64)>,
+}
+
+/// 바다로만 퍼지며 닿는 칸까지의 거리(칸).
+fn sea_hops(ground: &Ground, seeds: impl IntoIterator<Item = ProvinceId>) -> Vec<Option<u32>> {
+    let mut hops = vec![None; ground.view.provinces.len()];
+    let mut queue = VecDeque::new();
+    for p in seeds {
+        if ground.sea(p) && hops[p.index()].is_none() {
+            hops[p.index()] = Some(0);
+            queue.push_back((p, 0));
+        }
+    }
+    while let Some((p, n)) = queue.pop_front() {
+        for q in ground.lanes(p) {
+            if ground.sea(q) && hops[q.index()].is_none() {
+                hops[q.index()] = Some(n + 1);
+                queue.push_back((q, n + 1));
+            }
+        }
+    }
+    hops
+}
+
+/// 우리 항구. 값진 것부터다. 공장이 클수록, 그리고 그 땅에 하나뿐인 항구일수록 값지다: 하나뿐인 항구를 잃으면 바다 건너의
+/// 보급이 끊긴다.
+fn ports(ground: &Ground) -> Vec<Port> {
+    let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+    let ours: Vec<_> = cells
+        .filter(|&p| ground.ours(p) && ground.is_port(p))
+        .collect();
+    let mut ports: Vec<_> = ours
+        .iter()
+        .map(|&at| {
+            let piece = ground.piece_of[at.index()];
+            let alone = ours
+                .iter()
+                .all(|&p| p == at || ground.piece_of[p.index()] != piece);
+            let hub = i64::from(ground.view.provinces[at.index()].hub);
+            let worth = ground.factory(at) * 10 + hub * 5 + if alone { 20 } else { 0 };
+            Port { at, worth }
+        })
+        .collect();
+    ports.sort_unstable_by_key(|p| (Reverse(p.worth), p.at));
+    ports
+}
+
+/// 군단에 드는 사단인가. 군함은 아니다.
+fn is_troop(ground: &Ground, d: &DivisionView) -> bool {
+    !ground.map.unit_types[d.unit_type.index()].naval
+}
+
+/// 가려는 곳. 멈춰 있으면 선 칸이다.
+fn bound_for(d: &DivisionView) -> ProvinceId {
+    let own = d.own.as_ref();
+    own.and_then(|own| own.path.last())
+        .copied()
+        .unwrap_or(d.province)
+}
+
+/// 거기로 가고 있거나 거기 서 있지 않으면 보낸다.
+fn send(staff: &mut Staff, d: &DivisionView, to: ProvinceId) {
+    if bound_for(d) != to {
+        let (division, destination) = (d.id, to);
+        organize::press(
+            staff,
+            Order::Move {
+                division,
+                destination,
+            },
+        );
+    }
+}
+
+/// 이 칸들의 지역 점령을 맡긴다. 이미 그것을 하고 있으면 그대로 둔다. `cells`는 번호 순이다.
+fn occupy(staff: &mut Staff, army: ArmyId, cells: Vec<ProvinceId>) {
+    let doing = organize::army(staff, army).filter(|a| a.running);
+    let doing = doing.and_then(|a| a.queue.first());
+    if doing != Some(&Mission::Occupy(cells.clone())) {
+        organize::assign(staff, army, Task::Occupy(cells));
+    }
+}
+
+impl Navy {
+    /// 상륙하러 나가 있는 군단인가.
+    pub fn uses(&self, id: ArmyId) -> bool {
+        self.landing.as_ref().is_some_and(|l| l.army == id)
+    }
+
+    /// 바다의 일을 맡아, 놓아주면 안 되는 군단인가.
+    pub fn holds(&self, id: ArmyId) -> bool {
+        self.uses(id) || self.coast.contains(&id)
+    }
+
+    /// 군단에 넣지 않고 항구에 세워 둔 사단인가.
+    pub fn posted(&self, id: DivisionId) -> bool {
+        self.guards.iter().any(|&(guard, _)| guard == id)
+    }
+
+    /// 한 번 따진다. `busy`는 땅에서 치러 나간 군단인가, `home`은 처음부터 제 땅이었는가다.
+    pub fn judge(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        policy: Policy,
+        busy: impl Fn(ArmyId) -> bool,
+        home: impl Fn(ProvinceId) -> bool,
+    ) {
+        if !ground.map.provinces.iter().any(|p| p.sea) {
+            return;
+        }
+        let ports = ports(ground);
+        self.guard(ground, corps, staff, &ports, &busy);
+        self.land(ground, corps, staff, &ports, policy, &busy, &home);
+        self.call_home(ground, staff);
+        self.station(ground, staff, &ports, policy);
+    }
+
+    // ---- 항구 지키기 ----
+
+    /// 항구를 지킬 사단을 세운다.
+    fn guard(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        ports: &[Port],
+        busy: impl Fn(ArmyId) -> bool,
+    ) {
+        self.coast.clear();
+        for (piece, land) in ground.pieces.iter().enumerate() {
+            if !land.border.is_empty() {
+                continue;
+            }
+            // 국경이 없는 땅의 군단은 달리 할 일이 없다. 항구를 값의 차례로 돌아가며 나눠 맡는다.
+            let here = corps.iter().filter(|c| c.piece == Some(piece));
+            let here: Vec<_> = here.filter(|c| !busy(c.id) && !self.uses(c.id)).collect();
+            let mut cells: Vec<_> = ports.iter().map(|p| p.at).collect();
+            cells.retain(|p| ground.piece_of[p.index()] == Some(piece));
+            if here.is_empty() || cells.is_empty() {
+                continue;
+            }
+            // 모자라면 앞의 것부터 겹쳐 맡는다.
+            let count = cells.len().max(here.len());
+            let mut shares = vec![Vec::new(); here.len()];
+            for (i, &p) in cells.iter().cycle().take(count).enumerate() {
+                shares[i % here.len()].push(p);
+            }
+            for (c, mut share) in here.into_iter().zip(shares) {
+                share.sort_unstable();
+                share.dedup();
+                self.coast.push(c.id);
+                occupy(staff, c.id, share);
+            }
+        }
+        self.post_guards(ground, corps, staff, ports, &busy);
+        for (shore, foes) in alarms(ground) {
+            self.rush(ground, staff, shore, foes, &busy);
+        }
+    }
+
+    /// 국경이 있는 땅에서 값진 항구마다 사단 하나를 세운다. 그 땅의 군의 [`tuning::PORT_SHARE`]까지다.
+    fn post_guards(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        ports: &[Port],
+        busy: impl Fn(ArmyId) -> bool,
+    ) {
+        let bordered = |p: ProvinceId| {
+            ground.piece_of[p.index()].filter(|&i| !ground.pieces[i].border.is_empty())
+        };
+        let mut wanted = Vec::new();
+        for piece in 0..ground.pieces.len() {
+            let army: usize = corps
+                .iter()
+                .filter(|c| c.piece == Some(piece))
+                .map(|c| c.divisions.len())
+                .sum();
+            let posted = self.guards.iter().filter(|&&(id, _)| {
+                let d = ground.view.division(id);
+                d.is_some_and(|d| ground.piece_of[d.province.index()] == Some(piece))
+            });
+            let most = (army + posted.count()) * tuning::PORT_SHARE / 1000;
+            let here = ports.iter().filter(|p| bordered(p.at) == Some(piece));
+            let worthy = here.filter(|p| p.worth >= tuning::PORT_WORTH);
+            wanted.extend(worthy.take(most).map(|p| p.at));
+        }
+        // 잃은 사단, 빼앗긴 항구, 이제 지키지 않을 항구를 지운다. 남은 사단은 군단으로 돌아간다.
+        self.guards.retain(|&(id, port)| {
+            let alive = ground.view.division(id).is_some_and(|d| {
+                let piece = ground.piece_of[d.province.index()];
+                d.retreating || piece == ground.piece_of[port.index()]
+            });
+            alive && wanted.contains(&port)
+        });
+        for port in wanted {
+            if let Some(&(id, _)) = self.guards.iter().find(|&&(_, at)| at == port) {
+                let guard = ground.view.division(id).filter(|d| !d.retreating);
+                if let Some(guard) = guard {
+                    send(staff, guard, port);
+                }
+                continue;
+            }
+            let near = nearest(ground, port, u32::MAX, |d| {
+                let army = d.own.as_ref().and_then(|own| own.army);
+                let of = army.and_then(|id| corps.iter().find(|c| c.id == id));
+                // 군단을 비우지 않는다.
+                of.is_some_and(|c| c.divisions.len() > 2 && !busy(c.id) && !self.uses(c.id))
+            });
+            let Some(d) = near.first() else { continue };
+            let (divisions, to) = (vec![d.id], Membership::Independent);
+            if organize::press(staff, Order::Assign { divisions, to }) {
+                send(staff, d, port);
+                self.guards.push((d.id, port));
+            }
+        }
+    }
+
+    /// 앞바다에 보이는 적의 사단보다 조금 많은 사단을 그 해안으로 부른다. 멀리 있는 사단은 부르지 않는다.
+    fn rush(
+        &self,
+        ground: &Ground,
+        staff: &mut Staff,
+        shore: ProvinceId,
+        foes: usize,
+        busy: impl Fn(ArmyId) -> bool,
+    ) {
+        let near = nearest(ground, shore, tuning::RUSH, |d| {
+            let army = d.own.as_ref().and_then(|own| own.army);
+            !army.is_some_and(|id| busy(id) || self.uses(id))
+        });
+        for d in near.into_iter().take(foes + 1) {
+            send(staff, d, shore);
+        }
+    }
+
+    // ---- 바다로 물러난 사단 ----
+
+    /// 할 일 없이 바다에 있거나 조직력이 모자라 내리지 못하는 사단을 가까운 제 해안으로 불러들인다. 바다에서는 조직력이
+    /// 돌아오지 않으므로 두면 영영 쓰지 못한다.
+    fn call_home(&self, ground: &Ground, staff: &mut Staff) {
+        for d in ground.troops().filter(|d| is_troop(ground, d)) {
+            let Some(own) = &d.own else { continue };
+            if d.retreating || !ground.sea(d.province) {
+                continue;
+            }
+            let unit = &ground.map.unit_types[d.unit_type.index()];
+            let spent = i64::from(d.org) * 1000
+                < i64::from(unit.max_org) * ground.map.rules.min_advance_org;
+            let to = own.path.iter().find(|&&p| !ground.sea(p));
+            let homeward = to.is_some_and(|&p| ground.ours(p));
+            // 건너는 군단은 앞바다에서 뒤따르는 사단을 기다린다.
+            let crossing = self
+                .landing
+                .as_ref()
+                .is_some_and(|l| own.army == Some(l.army) && l.phase == Phase::Crossing);
+            if homeward || (!spent && (crossing || to.is_some())) {
+                continue;
+            }
+            let hops = sea_hops(ground, [d.province]);
+            let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+            let shores = cells.filter(|&p| ground.ours(p)).filter_map(|p| {
+                let near = ground.lanes(p).filter_map(|q| hops[q.index()]).min()?;
+                Some((near, !ground.is_port(p), p))
+            });
+            if let Some((_, _, shore)) = shores.min() {
+                send(staff, d, shore);
+            }
+        }
+    }
+
+    // ---- 군함 ----
+
+    /// 군함을 제자리에 보낸다. 다친 배는 항구로 돌리고, 상륙하는 동안에는 내릴 곳의 앞바다가 먼저다.
+    fn station(&mut self, ground: &Ground, staff: &mut Staff, ports: &[Port], policy: Policy) {
+        let ships: Vec<_> = ground
+            .troops()
+            .filter(|d| !is_troop(ground, d) && !d.retreating)
+            .collect();
+        let share = |d: &DivisionView| power(ground.map, d) * 1000 / full_power(ground.map, d);
+        self.mending.retain(|&id| {
+            let ship = ships.iter().find(|d| d.id == id);
+            ship.is_some_and(|d| share(d) < tuning::MENDED)
+        });
+        for d in &ships {
+            if share(d) < tuning::DAMAGED && !self.mending.contains(&d.id) {
+                self.mending.push(d.id);
+            }
+        }
+        let open = ports
+            .iter()
+            .filter(|p| !ground.view.provinces[p.at.index()].in_battle);
+        let docks: Vec<_> = open.flat_map(|p| ground.lanes(p.at)).collect();
+        let mut free = Vec::new();
+        for &d in &ships {
+            if !self.mending.contains(&d.id) {
+                free.push(d);
+                continue;
+            }
+            let hops = sea_hops(ground, [d.province]);
+            let dock = docks.iter().filter_map(|&p| Some((hops[p.index()]?, p)));
+            if let Some((_, dock)) = dock.min() {
+                send(staff, d, dock);
+            }
+        }
+        for (at, count) in self.stations(ground, ports, policy, free.len()) {
+            let hops = sea_hops(ground, [at]);
+            for _ in 0..count {
+                let near = free.iter().enumerate();
+                let near = near.filter_map(|(i, d)| Some((hops[d.province.index()]?, d.id, i)));
+                let Some((_, _, i)) = near.min() else { break };
+                send(staff, free.remove(i), at);
+            }
+        }
+    }
+
+    /// 군함을 세울 바다와 척수. 앞의 것부터 채운다.
+    fn stations(
+        &self,
+        ground: &Ground,
+        ports: &[Port],
+        policy: Policy,
+        ships: usize,
+    ) -> Vec<(ProvinceId, usize)> {
+        let mut at = Vec::new();
+        if let Some(l) = &self.landing {
+            // 호위를 채우고도 남으면 한 척은 제 항구에 남긴다.
+            at.push((l.waters, ships.saturating_sub(1).max(tuning::ESCORT)));
+        }
+        let mut alone = |p: Option<ProvinceId>| {
+            if let Some(p) = p
+                && !at.iter().any(|&(q, _)| q == p)
+            {
+                at.push((p, 1));
+            }
+        };
+        for port in ports.iter().filter(|p| p.worth >= tuning::PORT_WORTH) {
+            // 바다를 가장 많이 마주한 앞바다. 거기를 지나야 항구에 닿는다.
+            let open = |&p: &ProvinceId| ground.lanes(p).filter(|&q| ground.sea(q)).count();
+            alone(ground.lanes(port.at).max_by_key(|p| (open(p), Reverse(*p))));
+        }
+        // 우리 땅과 적의 땅을 함께 마주한 바다: 해협이다.
+        let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+        for sea in cells.clone().filter(|&p| ground.sea(p)) {
+            let ours = ground.lanes(sea).any(|p| ground.ours(p));
+            let theirs = ground
+                .lanes(sea)
+                .any(|p| ground.owner(p).is_some_and(|f| f != ground.us));
+            alone((ours && theirs).then_some(sea));
+        }
+        // 치는 나라의 남는 배는 가까운 적 항구의 앞바다로 가서 드나드는 보급을 친다.
+        if policy == Policy::Attack {
+            let hops = sea_hops(ground, ports.iter().flat_map(|p| ground.lanes(p.at)));
+            let foes = cells
+                .filter(|&p| ground.is_port(p) && ground.hostile(p) && ground.owner(p).is_some());
+            let mut foes: Vec<_> = foes
+                .filter_map(|p| {
+                    let near = ground
+                        .lanes(p)
+                        .filter_map(|q| Some((hops[q.index()]?, q)))
+                        .min();
+                    near.filter(|&(n, _)| n <= tuning::REACH)
+                })
+                .collect();
+            foes.sort_unstable();
+            foes.into_iter().for_each(|(_, sea)| alone(Some(sea)));
+        }
+        at
+    }
+
+    /// 군함이 모자라면 재고가 있는 항구에 하나 시킨다. 이미 만들고 있으면 더 시키지 않는다.
+    pub fn build(ground: &Ground) -> Option<sim::Order> {
+        let naval = ground.map.unit_types.iter().position(|u| u.naval)?;
+        let naval = UnitTypeId(u16::try_from(naval).ok()?);
+        let making =
+            |w: &sim::Work| matches!(w.job, Job::Raise { unit_type, .. } if unit_type == naval);
+        if ground.view.faction.works.iter().any(making) {
+            return None;
+        }
+        let ports = ports(ground);
+        let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+        let factories: i64 = cells
+            .filter(|&p| ground.ours(p))
+            .map(|p| ground.factory(p))
+            .sum();
+        let worthy = ports
+            .iter()
+            .filter(|p| p.worth >= tuning::PORT_WORTH)
+            .count();
+        let wanted = worthy + usize::try_from(factories / tuning::SHIP_FACTORIES).unwrap_or(0);
+        let ships = ground.troops().filter(|d| !is_troop(ground, d)).count();
+        if worthy == 0 || ships >= wanted.min(tuning::SHIPS_MOST) {
+            return None;
+        }
+        let cost = ground.map.unit_types[naval.index()].raise_cost;
+        let stock = |p: &Port| {
+            let view = &ground.view.provinces[p.at.index()];
+            let own = view.own.filter(|_| !view.in_battle)?;
+            (own.stock * 1000 >= cost * tuning::SHIP_STOCK).then_some((own.stock, Reverse(p.at)))
+        };
+        let (_, Reverse(at)) = ports.iter().filter_map(stock).max()?;
+        Some(sim::Order::Raise {
+            at,
+            unit_type: naval,
+            army: None,
+            count: 1,
+            by: None,
+        })
+    }
+
+    // ---- 상륙 ----
+
+    #[allow(clippy::too_many_arguments)] // 한 곳에서만 부르고, 묶을 까닭이 없는 것들이다
+    fn land(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        ports: &[Port],
+        policy: Policy,
+        busy: impl Fn(ArmyId) -> bool,
+        home: impl Fn(ProvinceId) -> bool,
+    ) {
+        let tick = ground.view.tick;
+        if let Some(mut landing) = self.landing.take() {
+            if landing.phase == Phase::Returning {
+                if !landing.is_back(ground, corps, tick) {
+                    self.landing = Some(landing);
+                }
+                return;
+            }
+            match landing.go_on(ground, corps, staff, &self.mending) {
+                Course::Going => self.landing = Some(landing),
+                Course::Won => {
+                    organize::press(staff, Order::Cancel { army: landing.army });
+                    self.rest = tick + tuning::REST;
+                }
+                Course::Lost => {
+                    let deadline = tick + tuning::CROSS;
+                    if landing.withdraw(ground, staff) {
+                        (landing.phase, landing.deadline) = (Phase::Returning, deadline);
+                        self.landing = Some(landing.clone());
+                    }
+                    self.rest = tick + tuning::REST;
+                    self.shunned.push((landing.port, tick + tuning::SHUN));
+                }
+            }
+            return;
+        }
+        self.shunned.retain(|&(_, until)| tick < until);
+        if self.rest == 0 {
+            self.rest = tick + tuning::SETTLE;
+        }
+        if tick < self.rest {
+            return;
+        }
+        let wanted = |p: ProvinceId| {
+            let shunned = self.shunned.iter().any(|&(port, _)| port == p);
+            !shunned && (policy == Policy::Attack || home(p))
+        };
+        let Some(landing) = plan(ground, corps, ports, wanted, busy) else {
+            return;
+        };
+        let (army, destination) = (landing.army, landing.from);
+        organize::press(staff, Order::Cancel { army });
+        if organize::press(staff, Order::MoveArmy { army, destination }) {
+            self.landing = Some(landing);
+        }
+    }
+}
+
+/// 앞바다에 적의 사단이 떠 있는 우리 해안과 그 수. 앞바다마다 값진 해안 하나로 센다.
+fn alarms(ground: &Ground) -> Vec<(ProvinceId, usize)> {
+    let mut alarms: Vec<(ProvinceId, usize)> = Vec::new();
+    for d in &ground.view.divisions {
+        if d.faction == ground.us || !ground.sea(d.province) || !is_troop(ground, d) {
+            continue;
+        }
+        let shores = ground.lanes(d.province).filter(|&p| ground.ours(p));
+        let best = shores.max_by_key(|&p| (ground.is_port(p), ground.factory(p), Reverse(p)));
+        let Some(shore) = best else { continue };
+        match alarms.iter_mut().find(|(p, _)| *p == shore) {
+            Some((_, count)) => *count += 1,
+            None => alarms.push((shore, 1)),
+        }
+    }
+    alarms
+}
+
+/// 우리 땅으로 걸어 `to`에 닿는 데 `most`칸이 넘지 않는 사단. 가까운 것부터다.
+fn nearest<'a>(
+    ground: &Ground<'a>,
+    to: ProvinceId,
+    most: u32,
+    fit: impl Fn(&DivisionView) -> bool,
+) -> Vec<&'a DivisionView> {
+    let mut hops = vec![None; ground.view.provinces.len()];
+    for (p, n) in ground.spread([to], |p| ground.ours(p)) {
+        hops[p.index()] = Some(n);
+    }
+    let troops = ground.troops().filter(|d| !d.retreating && fit(d));
+    let mut near: Vec<_> = troops
+        .filter_map(|d| Some((hops[d.province.index()]?, d.id, d)))
+        .filter(|&(n, ..)| n <= most)
+        .collect();
+    near.sort_unstable_by_key(|&(n, id, _)| (n, id));
+    near.into_iter().map(|(_, _, d)| d).collect()
+}
+
+/// 상륙이 지금 어떤가.
+enum Course {
+    Going,
+    Won,
+    Lost,
+}
+
+/// 상륙할 곳과 군단을 고른다. 우리 항구에서 바다로 [`tuning::REACH`]칸 안에 있는, 우리 것이 아닌 항구 가운데 값지고 가깝고
+/// 보이는 수비가 적은 것이다. 걸어서 칠 수 있는 이웃 땅의 항구는 절반으로 친다.
+fn plan(
+    ground: &Ground,
+    corps: &[Corps],
+    ports: &[Port],
+    wanted: impl Fn(ProvinceId) -> bool,
+    busy: impl Fn(ArmyId) -> bool,
+) -> Option<Landing> {
+    let healthy = |d: &&DivisionView| {
+        power(ground.map, d) * 1000 >= full_power(ground.map, d) * tuning::MENDED
+    };
+    let ships = ground.troops().filter(|d| !is_troop(ground, d));
+    let ships: Vec<_> = ships.filter(healthy).collect();
+    if ships.len() < tuning::ESCORT {
+        return None;
+    }
+    // 보낼 수 있는 군단: 힘이 차 있고, 빠져도 그 땅에 군의 대부분이 남는다.
+    let total = |piece| -> usize {
+        let here = corps.iter().filter(|c| c.piece == Some(piece));
+        here.map(|c| c.divisions.len()).sum()
+    };
+    let force = |c: &Corps| -> Option<(usize, i64)> {
+        let piece = c.piece?;
+        let all = c
+            .divisions
+            .iter()
+            .filter_map(|&id| ground.view.division(id));
+        let (now, full) = all.fold((0, 0), |(now, full), d| {
+            (now + power(ground.map, d), full + full_power(ground.map, d))
+        });
+        let left = total(piece) - c.divisions.len();
+        let ready = !c.moving
+            && !busy(c.id)
+            && c.divisions.len() >= tuning::LANDING_SIZE
+            && now * 1000 >= full * tuning::READY
+            && left * 1000 >= total(piece) * tuning::KEEP;
+        ready.then_some((piece, now))
+    };
+    let ready: Vec<_> = corps
+        .iter()
+        .filter_map(|c| force(c).map(|(piece, power)| (piece, power, c.id)))
+        .collect();
+    if ready.is_empty() {
+        return None;
+    }
+    let mut best: Option<(i64, Landing)> = None;
+    for &from in ports {
+        let piece = ground.piece_of[from.at.index()];
+        // 때맞춰 모일 수 있는 군단 가운데 가장 센 것.
+        let mut roads = vec![u32::MAX; ground.view.provinces.len()];
+        for (p, n) in ground.spread([from.at], |p| ground.ours(p)) {
+            roads[p.index()] = n;
+        }
+        let close = |id: ArmyId| {
+            let of = corps.iter().find(|c| c.id == id);
+            let divisions = of.iter().flat_map(|c| &c.divisions);
+            let divisions: Vec<_> = divisions.filter_map(|&d| ground.view.division(d)).collect();
+            let near = divisions
+                .iter()
+                .filter(|d| roads[d.province.index()] <= tuning::MARCH);
+            near.count() * 1000 >= divisions.len() * tuning::GATHERED
+        };
+        let here = ready
+            .iter()
+            .filter(|&&(at, _, id)| Some(at) == piece && close(id));
+        let Some(&(_, power, army)) = here.max_by_key(|&&(_, power, id)| (power, Reverse(id)))
+        else {
+            continue;
+        };
+        let hops = sea_hops(ground, ground.lanes(from.at));
+        // 다른 바다에 있는 배는 호위하지 못한다.
+        let escorts = ships.iter().filter(|d| hops[d.province.index()].is_some());
+        if escorts.count() < tuning::ESCORT {
+            continue;
+        }
+        let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+        let targets = cells.filter(|&p| ground.is_port(p) && ground.hostile(p) && wanted(p));
+        for port in targets {
+            let Some((shore, waters, n)) = beach(ground, port, &hops) else {
+                continue;
+            };
+            let foes = ground.foes_at(&[shore, port]);
+            if power * 1000 < foes * tuning::START_RATIO {
+                continue;
+            }
+            let hub = i64::from(ground.view.provinces[port.index()].hub);
+            let near = ground
+                .owner(port)
+                .is_some_and(|nation| ground.borders(nation));
+            let worth = (ground.factory(port) * 10 + hub * 5) * 10_000
+                / (10 + i64::from(n))
+                / (10 + foes / 1000)
+                / if near { 2 } else { 1 };
+            if best.as_ref().is_none_or(|(most, _)| worth > *most) {
+                let landing = Landing {
+                    army,
+                    from: from.at,
+                    port,
+                    shore,
+                    waters,
+                    way: n,
+                    phase: Phase::Gathering,
+                    deadline: ground.view.tick + tuning::GATHER,
+                    power,
+                };
+                best = Some((worth, landing));
+            }
+        }
+    }
+    best.map(|(_, landing)| landing)
+}
+
+/// `port`를 따러 내릴 해안과 그 앞바다, 거기까지의 바다 칸 수. 항구 둘레 두 칸 가운데 보이는 수비가 가장 적은 곳이고, 같으면 보이는 곳,
+/// 항구에 가깝고 바다로 가까운 곳이다. `hops`는 떠나는 앞바다부터 잰 것이다.
+fn beach(
+    ground: &Ground,
+    port: ProvinceId,
+    hops: &[Option<u32>],
+) -> Option<(ProvinceId, ProvinceId, u32)> {
+    let owner = ground.owner(port);
+    let around = ground.spread([port], |p| ground.open(p) && ground.owner(p) == owner);
+    let around = around.into_iter().take_while(|&(_, n)| n <= 2);
+    let landable = around.filter_map(|(shore, inland)| {
+        let sea = ground
+            .lanes(shore)
+            .filter_map(|q| Some((hops[q.index()]?, q)));
+        let (n, waters) = sea.min()?;
+        let near = n <= tuning::REACH;
+        // 보이지 않는 칸은 적이 없는 것이 아니라 모르는 것이다.
+        let hidden = !ground.view.provinces[shore.index()].visible;
+        near.then_some((ground.foes[shore.index()], hidden, inland, n, shore, waters))
+    });
+    landable
+        .min()
+        .map(|(.., n, shore, waters)| (shore, waters, n))
+}
+
+impl Landing {
+    /// 한 걸음 나아간다.
+    fn go_on(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        mending: &[DivisionId],
+    ) -> Course {
+        let tick = ground.view.tick;
+        let of = corps.iter().find(|c| c.id == self.army);
+        let troops: Vec<_> = of
+            .iter()
+            .flat_map(|c| &c.divisions)
+            .filter_map(|&id| ground.view.division(id))
+            .collect();
+        let now: i64 = troops.iter().map(|d| power(ground.map, d)).sum();
+        if ground.ours(self.port) {
+            return Course::Won;
+        }
+        if now * 1000 < self.power * tuning::WORN || tick >= self.deadline {
+            return Course::Lost;
+        }
+        let army = self.army;
+        match self.phase {
+            Phase::Gathering => {
+                let here = |d: &&&DivisionView| d.province == self.from && !d.retreating;
+                let gathered =
+                    troops.iter().filter(here).count() * 1000 >= troops.len() * tuning::GATHERED;
+                let hops = sea_hops(ground, [self.waters]);
+                let fit = |d: &&DivisionView| !is_troop(ground, d) && !mending.contains(&d.id);
+                let ships = ground.troops().filter(fit);
+                let ways: Vec<_> = ships.filter_map(|d| hops[d.province.index()]).collect();
+                if ways.len() < tuning::ESCORT {
+                    return Course::Lost; // 거기서 호위할 배가 이제 없다
+                }
+                let escorts = ways.iter().filter(|&&n| n == 0).count();
+                if !gathered || escorts < tuning::ESCORT {
+                    return Course::Going;
+                }
+                // 군함이 앞바다에서 본 것으로 내릴 곳을 다시 고른다.
+                let near: Vec<_> = hops.iter().map(|n| n.filter(|&n| n <= 1)).collect();
+                let Some((shore, ..)) = beach(ground, self.port, &near) else {
+                    return Course::Lost;
+                };
+                if now * 1000 < ground.foes_at(&[shore]) * tuning::START_RATIO {
+                    return Course::Lost;
+                }
+                self.shore = shore;
+                self.phase = Phase::Crossing;
+                self.deadline = tick + tuning::CROSS + tuning::CROSS_CELL * u64::from(self.way);
+                // 바다 칸을 먼저 찍는다. 해안만 찍으면 땅으로 이어진 곳에는 걸어서 간다. 앞바다에 다 모인 다음 함께 내린다.
+                let destination = self.waters;
+                organize::press(staff, Order::MoveArmy { army, destination });
+                let destination = shore;
+                organize::press(staff, Order::MoveArmyNext { army, destination });
+            }
+            Phase::Crossing => {
+                // 첫 사단이 해안을 땄고 뒤따르는 사단이 바다에 없으면 넓힌다.
+                let afloat = troops
+                    .iter()
+                    .any(|d| ground.sea(d.province) && !d.retreating);
+                if ground.ours(self.shore) && !afloat {
+                    self.phase = Phase::Ashore;
+                    self.deadline = tick + tuning::WIDEN;
+                    self.widen(ground, staff);
+                }
+            }
+            Phase::Ashore => self.widen(ground, staff),
+            Phase::Returning => {} // `Navy::land`가 먼저 가른다
+        }
+        Course::Going
+    }
+
+    /// 내린 곳에서 항구까지와 그 둘레를 지역 점령으로 맡긴다.
+    fn widen(&self, ground: &Ground, staff: &mut Staff) {
+        let owner = ground.owner(self.port);
+        let land = |p: ProvinceId| ground.open(p) && (ground.owner(p) == owner || ground.ours(p));
+        let around = ground.spread([self.port], land);
+        let mut cells: Vec<_> = around
+            .into_iter()
+            .take_while(|&(_, n)| n <= 2)
+            .map(|(p, _)| p)
+            .chain([self.shore])
+            .collect();
+        cells.sort_unstable();
+        cells.dedup();
+        occupy(staff, self.army, cells);
+    }
+
+    /// 거둔다. 건너간 사단은 떠난 항구로 돌아온다. 그 항구를 잃었거나 아직 떠나지 않았으면 그 자리에서 군단의 일로 돌아간다.
+    /// 돌아오는 길에 나섰는가를 돌려준다.
+    fn withdraw(&self, ground: &Ground, staff: &mut Staff) -> bool {
+        let army = self.army;
+        organize::press(staff, Order::Cancel { army });
+        let destination = self.from;
+        self.phase != Phase::Gathering
+            && ground.ours(destination)
+            && organize::press(staff, Order::MoveArmy { army, destination })
+    }
+
+    /// 돌아오기를 마쳤는가: 모두 떠난 땅에 있거나, 더 기다리지 않을 때가 됐다.
+    fn is_back(&self, ground: &Ground, corps: &[Corps], tick: u64) -> bool {
+        let home = ground.piece_of[self.from.index()];
+        let of = corps.iter().find(|c| c.id == self.army);
+        let mut troops = of.iter().flat_map(|c| &c.divisions);
+        let back = troops.all(|&id| {
+            let d = ground.view.division(id);
+            d.is_none_or(|d| ground.piece_of[d.province.index()] == home)
+        });
+        home.is_none() || back || tick >= self.deadline
+    }
+}

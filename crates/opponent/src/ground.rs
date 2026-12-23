@@ -115,6 +115,25 @@ impl<'a> Ground<'a> {
         roads.filter(|road| road.cost.is_some()).map(|road| road.to)
     }
 
+    /// 바다인가.
+    pub fn sea(&self, p: ProvinceId) -> bool {
+        self.map.provinces[p.index()].sea
+    }
+
+    /// 배로 이어진 이웃. 땅이면 앞바다이고, 바다이면 이웃한 바다와 해안이다.
+    pub fn lanes(&self, p: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
+        self.map.provinces[p.index()]
+            .lanes
+            .iter()
+            .map(|lane| lane.to)
+    }
+
+    /// 항구인가: 바다에 닿은 허브다. 누구의 것이든 허브는 보인다.
+    pub fn is_port(&self, p: ProvinceId) -> bool {
+        let coast = !self.sea(p) && !self.map.provinces[p.index()].lanes.is_empty();
+        coast && self.view.provinces[p.index()].hub > 0
+    }
+
     /// 우리 땅이 그 나라의 땅과 맞닿아 있는가.
     pub fn borders(&self, nation: FactionId) -> bool {
         let border = self.pieces.iter().flat_map(|piece| &piece.border);
