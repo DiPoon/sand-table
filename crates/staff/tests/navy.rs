@@ -696,3 +696,35 @@ fn a_tired_corps_boards_without_a_wait() {
     }
     panic!("it never crossed");
 }
+
+/// 바다에 선 사단은 야전군의 구간을 나눌 때 세지 않는다. 다시 접속해 구간을 새로 그려도 같다.
+#[test]
+fn the_sectors_of_a_field_army_do_not_count_those_at_sea() {
+    const B: ArmyId = ArmyId(2);
+    let mut world = chart(&["~~~~~~~~", "AAAAAAAA", "BBBBBBBB"]);
+    assert_eq!(add_army(&mut world, 0, "B"), B);
+    for army in [A, B] {
+        for at in [9, 10, 13, 14] {
+            add_division(&mut world, 0, at, Some(army));
+        }
+    }
+    let mut g = Game::of(world);
+    for d in &mut g.state.divisions {
+        if (2..=4).contains(&d.id.0) {
+            d.location = p(2);
+        }
+    }
+    assert_eq!(g.order(&[Order::CreateField { army: A }]), []);
+    let at = g.state.armies.iter().position(|a| a.field && !a.dissolved);
+    let at = at.unwrap();
+    let (army, field) = (B, Some(ArmyId::from_index(at)));
+    assert_eq!(g.order(&[Order::AttachCorps { army, field }]), []);
+    let task = Task::Front(p(17));
+    assert_eq!(operate(&mut g, field.unwrap(), task), []);
+    g.wait(5);
+    let sectors = g.state.armies[at].sectors.clone();
+    let cells = |id| sectors.iter().filter(|s| s.1 == id).count();
+    assert!(cells(A) > 0 && cells(A) * 2 < cells(B), "{sectors:?}");
+    g.state = g.state.reloaded();
+    assert_eq!(g.state.armies[at].sectors, sectors);
+}

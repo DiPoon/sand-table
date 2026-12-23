@@ -798,7 +798,9 @@ impl Desk {
                 Some(Mission::Occupy(area)) => area.clone(),
                 front => front_cells(front).unwrap_or_default(),
             };
-            let mut troops: Vec<_> = self.troops(index).collect();
+            // 바다에 선 사단은 구간을 나눌 때 세지 않는다([`Desk::leave_out_adrift`]).
+            let ashore = |&i: &usize| !map.is_sea(self.divisions[i].location);
+            let mut troops: Vec<_> = self.troops(index).filter(ashore).collect();
             if area.is_empty() || troops.is_empty() {
                 continue;
             }

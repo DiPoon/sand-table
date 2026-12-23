@@ -102,12 +102,14 @@ pub(crate) struct Supply {
     pub walled: Vec<ProvinceId>,
     /// 길이 막은 곳 가운데, 더 나를 길은 찾았지만 값을 댈 재고가 모자라 아직 넓히지 못하는 곳. 번호 순.
     pub unpaid: Vec<ProvinceId>,
-    /// 바다 칸과 받는 항구마다 하루 동안 지나간 것과 잃은 것. 쉬고 있는 곳만 맡긴다([`super::resume::ShutWater`]).
+    /// 받는 항구마다 바다로 하루 동안 지나간 것과 잃은 것. 쉬고 있는 곳만 맡긴다([`super::resume::ShutWater`]).
     pub waters: BTreeMap<ProvinceId, Water>,
     /// 마지막으로 시험 삼아 보낸 것을 잃은 틱.
     pub failed: Option<u64>,
-    /// 보이는 적 군함이 막고 선 바다 칸. 번호 순이고, 뷰마다 새로 본다.
-    pub blockaded: Vec<ProvinceId>,
+    /// 적 군함이 보이는 바다 칸과, 거기서 한 틱에 가라앉힐 보급의 양. 뷰마다 새로 본다.
+    pub raiders: BTreeMap<ProvinceId, i64>,
+    /// 보이지 않는 바다 칸. 뷰마다 새로 보고, 쉬는 항구가 없으면 비워 둔다.
+    pub dark: BTreeSet<ProvinceId>,
     /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순.
     pub shut: Vec<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
