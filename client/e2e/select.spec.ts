@@ -834,6 +834,11 @@ test("a click that slips does what a click does", async () => {
         g.updatePanel();
       }, others),
       "a corps": () => page.keyboard.press("2"),
+      "itself": () => page.evaluate((ids) => {
+        const g = window.sandtable as unknown as { selected: Set<number>; updatePanel(): void };
+        for (const id of ids) g.selected.add(id);
+        g.updatePanel();
+      }, "own" in p ? (p as Mark).own : []),
     })) {
       for (const add of [false, true]) {
         const after = async (dx: number, dy: number) => {
@@ -858,6 +863,28 @@ test("a click that slips does what a click does", async () => {
         }
       }
     }
+  }
+  // Over a notification it follows it, and what is below stays as it is.
+  for (const [dx, dy] of [[0, 0], [6, 0], [-9, 8]]) {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.evaluate((ids) => {
+      const w = window as unknown as { went: number };
+      w.went = 0;
+      for (const id of ids) window.sandtable.selected.add(id);
+      window.sandtable["toasts"].show("somewhere", "info", 5000, () => w.went++);
+    }, others);
+    const toast = page.locator(".toast.link", { hasText: "somewhere" });
+    await expect(toast).toBeVisible();
+    const before = await state();
+    const { x, y, width, height } = (await toast.boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    if (dx || dy) await page.mouse.move(x + width / 2 + dx, y + height / 2 + dy, { steps: 3 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => (window as unknown as { went: number }).went), `${dx},${dy}`).toBe(1);
+    expect(await state(), `${dx},${dy}`).toEqual(before);
+    await page.waitForTimeout(1600); // its place takes no other click for a while
   }
   // Farther than that it is a rectangle.
   await page.keyboard.press("Escape");

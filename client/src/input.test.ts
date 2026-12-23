@@ -183,6 +183,7 @@ describe("modifier keys on the map", () => {
       expect(press("SELECT", "r", { code: "KeyR", ctrlKey: true }), "reload").toBe("");
       expect(press("SELECT", "2", { ctrlKey: true })).toBe("map");
       expect(press("SELECT", "ArrowDown", { altKey: true }), "unfolds it").toBe("");
+      expect(press("SELECT", "ArrowLeft", { altKey: true }), "the page before").toBe("kept");
       for (const key of ["e", "ArrowDown", " "]) expect(press("INPUT", key, { type: "text" }), key).toBe("");
       expect(press("INPUT", "ArrowDown", { type: "checkbox", ...arrow })).toBe("kept glides");
     }
@@ -197,6 +198,36 @@ describe("modifier keys on the map", () => {
     expect(press("INPUT", " ", { type: "checkbox" })).toBe("");
   });
 
+  it("stops the map when a menu of the browser or a list may take what goes up, and not for an order", () => {
+    const { handlers } = drawing();
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => frames.push(f));
+    const glide = vi.fn();
+    Object.assign(handlers, { glide });
+    const send = (type: string, more: object = {}, tagName = "BODY") => {
+      const e = Object.assign(new Event(type, { cancelable: true }), more);
+      Object.defineProperty(e, "target", { value: { tagName, matches: () => false, blur: () => {} } });
+      if (type === "contextmenu" && tagName === "CANVAS") e.preventDefault(); // as the map does
+      window.dispatchEvent(e);
+    };
+    const goesOn = (then: () => void) => {
+      send("keydown", { key: "d", code: "KeyD" });
+      then();
+      glide.mockClear();
+      frames.splice(0).forEach((f) => f());
+      const on = glide.mock.calls.length > 0;
+      send("keyup", { key: "d", code: "KeyD" });
+      frames.splice(0).forEach((f) => f());
+      return on;
+    };
+    expect(goesOn(() => {})).toBe(true);
+    expect(goesOn(() => send("contextmenu", {}, "CANVAS"))).toBe(true);
+    expect(goesOn(() => send("contextmenu", {}, "BUTTON"))).toBe(false);
+    expect(goesOn(() => send("pointerdown", {}, "SELECT"))).toBe(false);
+    for (const key of ["Enter", "F4"]) expect(goesOn(() => send("keydown", { key, code: key }, "SELECT")), key).toBe(false);
+    expect(goesOn(() => send("keydown", { key: "ArrowDown", code: "ArrowDown", altKey: true }, "SELECT"))).toBe(false);
+  });
+
   it("keeps the browser from its own use of the keys that move the map, and lets the player find, copy, zoom and load again", () => {
     const { handlers } = drawing();
     const kept = (key: string, held: object) => {
@@ -205,8 +236,8 @@ describe("modifier keys on the map", () => {
       return e.defaultPrevented;
     };
     for (const held of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
-      for (const key of ["a", "s", "d", "x", "e", "g", "[", "]", "ArrowLeft", "ArrowUp"]) expect(kept(key, held), key).toBe(true);
-      for (const key of ["r", "f", "c", "v", "+", "-", "0", "F5"]) expect(kept(key, held), key).toBe(false);
+      for (const key of ["a", "s", "d", "x", "e", "[", "]", "ArrowLeft", "ArrowUp"]) expect(kept(key, held), key).toBe(true);
+      for (const key of ["r", "f", "g", "c", "v", "+", "-", "0", "F5"]) expect(kept(key, held), key).toBe(false);
     }
     expect(handlers.key).not.toHaveBeenCalled();
     const drag = new Event("dragstart", { cancelable: true });

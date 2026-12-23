@@ -75,7 +75,7 @@ function controlOf(e: HTMLElement | null): "text" | "list" | "button" | null {
  * before, or take the focus to the address bar. What a player may well mean is left alone: to load
  * the page again, find, copy and zoom. Ctrl+W closes the tab, and no page can keep it from that.
  */
-const SPOILS = /^([adegsx[\]]|Arrow.*)$/;
+const SPOILS = /^([adesx[\]]|Arrow.*)$/;
 
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
 
@@ -265,8 +265,9 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     // Whoever writes, or chooses from an unfolded list, has all the keys.
     if (kind === "text" || (kind === "list" && isOpen(t!))) return glide.stop();
     const chord = e.ctrlKey || e.metaKey || e.altKey; // the browser's
-    if (kind === "list" && (e.key === "Enter" || e.key === " " || e.altKey)) glide.stop(); // may unfold it
-    if (chord && !e.shiftKey && SPOILS.test(letterOf(e) || e.key) && !(kind === "list" && e.altKey)) e.preventDefault();
+    const unfolds = kind === "list" && e.altKey && /^Arrow(Up|Down)$/.test(e.key);
+    if (unfolds || (kind === "list" && /^(Enter| |F4)$/.test(e.key))) glide.stop(); // what goes up meanwhile is not seen
+    if (chord && !e.shiftKey && SPOILS.test(letterOf(e) || e.key) && !unfolds) e.preventDefault();
     if (kind) {
       if (e.key === "Enter" || (e.key === " " && tabbed)) return; // works it
       // What the mouse was last used on keeps the focus, but none of the keys of the map. A closed
@@ -287,6 +288,11 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     else h.key?.(e);
   };
 
+  /** The browser shows a menu of its own, beside the map: what goes up meanwhile is not seen. */
+  const context = (e: Event) => {
+    if (!e.defaultPrevented) glide.stop();
+  };
+
   // The browser would drag marked text, and take the pointer away from what is dragged here.
   const native = (e: Event) => e.preventDefault();
 
@@ -300,6 +306,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   window.addEventListener("keydown", tab, true);
   window.addEventListener("pointerdown", mouse, true);
   window.addEventListener("dragstart", native);
+  window.addEventListener("contextmenu", context);
   window.addEventListener("keydown", key);
   window.addEventListener("keyup", keyup);
   window.addEventListener("blur", blur);
@@ -316,6 +323,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     window.removeEventListener("keydown", tab, true);
     window.removeEventListener("pointerdown", mouse, true);
     window.removeEventListener("dragstart", native);
+    window.removeEventListener("contextmenu", context);
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", keyup);
     window.removeEventListener("blur", blur);

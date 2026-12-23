@@ -76,7 +76,7 @@ const REST_FROM_MS = 50;
  */
 const ZOOM_MS = 150;
 
-/** A rectangle no wider and no higher than this, in pixels, is a click that slipped, unless a counter of the player's is in it. */
+/** A rectangle no wider and no higher than this, in pixels, is a click that slipped, unless it takes in a counter of the player's that was not pressed. */
 const SMALL_BOX = 16;
 
 export class Game {
@@ -195,6 +195,8 @@ export class Game {
   private pressed: Hit | null | undefined;
   /** The land that was there: the keys can move the map before the button is up. */
   private ground: Point = { x: 0, y: 0 };
+  /** That spot of the canvas: a notification stays there while the map moves. */
+  private spot: Point = { x: 0, y: 0 };
   /** The rectangle that picks divisions: where it began, on the map, and the pointer, on the screen. */
   private box: { from: Point; to: Point } | null = null;
   private readonly marquee: HTMLElement;
@@ -368,6 +370,7 @@ export class Game {
         press: (p) => {
           this.pressed = this.renderer.hit(p);
           this.ground = this.cam.toWorld(p);
+          this.spot = p;
         },
         click: (p, add) => this.click(p, add),
         rightClick: (p, shift) => this.order(p, shift),
@@ -1523,7 +1526,13 @@ export class Game {
     const marks = this.renderer.within(within);
     const own = (ids: readonly number[]) => ids.filter((id) => this.store.division(id)?.own);
     const slipped = Math.max(within.x1 - within.x0, within.y1 - within.y0) <= SMALL_BOX;
-    if (slipped && !marks.some((m) => !("overflow" in m.hit) && own(m.ids).length)) return this.click(p, add);
+    if (slipped) {
+      const map = this.canvas.getBoundingClientRect();
+      if (this.toasts.follow(this.spot.x + map.left, this.spot.y + map.top)) return;
+      // On the counter of a division it was pressed on, too: with Ctrl that can take it out.
+      const pressed = JSON.stringify(this.pressed);
+      if (!marks.some((m) => !("overflow" in m.hit) && own(m.ids).length && JSON.stringify(m.hit) !== pressed)) return this.click(p, add);
+    }
     const ids = own(marks.flatMap((m) => m.ids));
     this.raiseInto = 0;
     if (!add) {
