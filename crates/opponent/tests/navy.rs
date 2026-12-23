@@ -383,7 +383,7 @@ fn a_landing_on_a_guarded_island_is_thrown_back() {
 /// 국경이 있는 땅에서는 값진 항구에 사단 하나를 세우고, 나머지는 국경에 선다. 세워 둔 사단은 다시 군단에 넣지 않는다.
 #[test]
 fn a_port_behind_a_border_gets_one_guard() {
-    let mut world = chart(&["~1AABBB", "~AAABBB"]);
+    let mut world = chart(&["~1AABBB", "~AAABBB", "~~~~~~~"]);
     world.provinces[6].factory = 5;
     for _ in 0..14 {
         add_division(&mut world, 0, 3, None);
@@ -423,7 +423,21 @@ fn a_division_driven_into_the_sea_comes_home() {
 /// 군함은 정한 수까지 하나씩 만들고, 저마다 다른 항구의 앞바다에 선다.
 #[test]
 fn ships_are_built_one_by_one_and_spread_over_the_ports() {
+    ships_of(true);
+}
+
+/// 다른 나라의 해안이 없는 바다에는 군함을 만들지 않는다.
+#[test]
+fn no_ships_are_built_on_a_sea_of_our_own() {
+    ships_of(false);
+}
+
+/// 만을 낀 나라가 군함을 만드는 것을 본다. `shared`면 만의 한 해안이 상대의 것이다.
+fn ships_of(shared: bool) {
     let mut world = chart(&["1~~~~~1", "A~~~~~A", "A~~~~~A", "AAAAAAA"]);
+    if shared {
+        world.initial_control[20] = Some(side(1));
+    }
     world.unit_types[1].raise_cost = 200 * sim::PRODUCT;
     world.unit_types[1].raise_pace = 5 * sim::PRODUCT;
     world.provinces[21].factory = 5;
@@ -445,6 +459,10 @@ fn ships_are_built_one_by_one_and_spread_over_the_ports() {
             )
         });
         most = most.max(ships.count());
+    }
+    if !shared {
+        assert_eq!((most, g.of(0, true).count()), (0, 0));
+        return;
     }
     assert_eq!(most, 1);
     let ships: Vec<_> = g.of(0, true).map(|d| d.location).collect();

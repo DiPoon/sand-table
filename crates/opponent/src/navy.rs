@@ -102,12 +102,18 @@ fn sea_hops(ground: &Ground, seeds: impl IntoIterator<Item = ProvinceId>) -> Vec
     hops
 }
 
-/// 우리 항구. 값진 것부터다. 공장이 클수록, 그리고 그 땅에 하나뿐인 항구일수록 값지다: 하나뿐인 항구를 잃으면 바다 건너의
+/// 우리 항구. 다른 나라의 해안이 없는 바다(카스피해처럼 막힌 바다)에만 닿은 항구는 뺀다: 배로 올 적도, 배로 갈 적지도 없다.
+/// 값진 것부터다. 공장이 클수록, 그리고 그 땅에 하나뿐인 항구일수록 값지다: 하나뿐인 항구를 잃으면 바다 건너의
 /// 보급이 끊긴다.
 fn ports(ground: &Ground) -> Vec<Port> {
     let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+    let foreign = cells
+        .clone()
+        .filter(|&p| ground.owner(p).is_some_and(|f| f != ground.us));
+    let shared = sea_hops(ground, foreign.flat_map(|p| ground.lanes(p)));
     let ours: Vec<_> = cells
         .filter(|&p| ground.ours(p) && ground.is_port(p))
+        .filter(|&p| ground.lanes(p).any(|sea| shared[sea.index()].is_some()))
         .collect();
     let mut ports: Vec<_> = ours
         .iter()
@@ -578,13 +584,12 @@ fn nearest<'a>(
     fit: impl Fn(&DivisionView) -> bool,
 ) -> Vec<&'a DivisionView> {
     let mut hops = vec![None; ground.view.provinces.len()];
-    for (p, n) in ground.spread([to], |p| ground.ours(p)) {
+    for (p, n) in ground.spread_within([to], most, |p| ground.ours(p)) {
         hops[p.index()] = Some(n);
     }
     let troops = ground.troops().filter(|d| !d.retreating && fit(d));
     let mut near: Vec<_> = troops
         .filter_map(|d| Some((hops[d.province.index()]?, d.id, d)))
-        .filter(|&(n, ..)| n <= most)
         .collect();
     near.sort_unstable_by_key(|&(n, id, _)| (n, id));
     near.into_iter().map(|(_, _, d)| d).collect()
@@ -648,7 +653,7 @@ fn plan(
         let piece = ground.piece_of[from.at.index()];
         // 때맞춰 모일 수 있는 군단 가운데 가장 센 것.
         let mut roads = vec![u32::MAX; ground.view.provinces.len()];
-        for (p, n) in ground.spread([from.at], |p| ground.ours(p)) {
+        for (p, n) in ground.spread_within([from.at], tuning::MARCH, |p| ground.ours(p)) {
             roads[p.index()] = n;
         }
         let close = |id: ArmyId| {
@@ -718,8 +723,8 @@ fn beach(
     hops: &[Option<u32>],
 ) -> Option<(ProvinceId, ProvinceId, u32)> {
     let owner = ground.owner(port);
-    let around = ground.spread([port], |p| ground.open(p) && ground.owner(p) == owner);
-    let around = around.into_iter().take_while(|&(_, n)| n <= 2);
+    let theirs = |p| ground.open(p) && ground.owner(p) == owner;
+    let around = ground.spread_within([port], 2, theirs).into_iter();
     let landable = around.filter_map(|(shore, inland)| {
         let sea = ground
             .lanes(shore)
@@ -813,10 +818,9 @@ impl Landing {
     fn widen(&self, ground: &Ground, staff: &mut Staff) {
         let owner = ground.owner(self.port);
         let land = |p: ProvinceId| ground.open(p) && (ground.owner(p) == owner || ground.ours(p));
-        let around = ground.spread([self.port], land);
+        let around = ground.spread_within([self.port], 2, land);
         let mut cells: Vec<_> = around
             .into_iter()
-            .take_while(|&(_, n)| n <= 2)
             .map(|(p, _)| p)
             .chain([self.shore])
             .collect();

@@ -130,8 +130,7 @@ impl<'a> Ground<'a> {
 
     /// 항구인가: 바다에 닿은 허브다. 누구의 것이든 허브는 보인다.
     pub fn is_port(&self, p: ProvinceId) -> bool {
-        let coast = !self.sea(p) && !self.map.provinces[p.index()].lanes.is_empty();
-        coast && self.view.provinces[p.index()].hub > 0
+        self.map.is_harbor(p) && self.view.provinces[p.index()].hub > 0
     }
 
     /// 우리 땅이 그 나라의 땅과 맞닿아 있는가.
@@ -153,6 +152,16 @@ impl<'a> Ground<'a> {
         seeds: impl IntoIterator<Item = ProvinceId>,
         allowed: impl Fn(ProvinceId) -> bool,
     ) -> Vec<(ProvinceId, u32)> {
+        self.spread_within(seeds, u32::MAX, allowed)
+    }
+
+    /// [`Ground::spread`]와 같되 `most`칸까지만 퍼진다. 가까운 곳만 볼 때 나라 전체를 훑지 않는다.
+    pub fn spread_within(
+        &self,
+        seeds: impl IntoIterator<Item = ProvinceId>,
+        most: u32,
+        allowed: impl Fn(ProvinceId) -> bool,
+    ) -> Vec<(ProvinceId, u32)> {
         let mut seen = vec![false; self.view.provinces.len()];
         let mut reached = Vec::new();
         let mut queue = VecDeque::new();
@@ -163,6 +172,9 @@ impl<'a> Ground<'a> {
         }
         while let Some((p, hops)) = queue.pop_front() {
             reached.push((p, hops));
+            if hops == most {
+                continue;
+            }
             for q in self.neighbors(p) {
                 if allowed(q) && !core::mem::replace(&mut seen[q.index()], true) {
                     queue.push_back((q, hops + 1));
