@@ -516,6 +516,57 @@ fn where_supplies_were_lost_is_known_and_not_to_whom() {
     assert!(theirs.sends.is_empty() && theirs.faction.sunk.is_empty());
 }
 
+/// 보이지 않는 바다에서 내 보급을 친 것이 어느 나라인지는 새지 않는다: 친 나라만 다른 두 판에서 내 뷰가 내내 같다.
+#[test]
+fn who_sank_the_supplies_does_not_show() {
+    let play = |raider: usize| {
+        let mut world = channel();
+        let (key, name) = ("third".to_owned(), "Third".to_owned());
+        world.factions.push(sim::testkit::faction(key, name));
+        world.initial_control[5] = Some(FactionId::from_index(0));
+        // 6과 7은 진영 1과 2의 땅이고, 3에 선 군함만 임자가 다르다.
+        for (home, owner) in [(6, 1), (7, 2)] {
+            world
+                .provinces
+                .push(sim::testkit::province(format!("home{owner}")));
+            world.provinces[home].factory = 1;
+            world
+                .initial_control
+                .push(Some(FactionId::from_index(owner)));
+        }
+        (world.provinces[1].hub, world.provinces[5].hub) = (1, 1);
+        sim::testkit::add_division(&mut world, raider, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        let us = FactionId::from_index(0);
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(1);
+        state.provinces[1].stock = 1000 * sim::PRODUCT;
+        let send = Command {
+            faction: us,
+            order: Order::Send {
+                path: [1, 2, 3, 4, 5].map(ProvinceId).to_vec(),
+                amount: 900 * sim::PRODUCT,
+            },
+        };
+        let mut views = Vec::new();
+        for tick in 0..6 {
+            let commands = if tick == 0 {
+                vec![send.clone()]
+            } else {
+                vec![]
+            };
+            assert_eq!(engine.step(&mut state, &commands).rejections, []);
+            views.push(View::build(engine.world(), &state, us));
+        }
+        views
+    };
+    let [first, second] = [play(1), play(2)];
+    let lost = |view: &View| view.faction.sunk.iter().any(|l| l.at == ProvinceId(3));
+    assert!(first.iter().any(lost));
+    assert!(first.iter().all(|view| !view.provinces[3].visible));
+    assert!(first == second);
+}
+
 /// 지키던 쪽이 물러나고 공격하던 둘이 남은 틱에도, 그 둘에게 교전 중인 칸으로 보인다.
 #[test]
 fn a_province_taken_with_another_enemy_inside_is_in_battle() {
