@@ -100,6 +100,16 @@ struct Sea {
     ships: u32,
 }
 
+/// 바다를 건너기 시작한 상륙의 끝을 세는 표. `[빈 해안, 지킨 해안]`이고, 지킨 것은 건너기 시작할 때 해안이나 항구에 적
+/// 사단이 있던 것이다.
+#[derive(Default)]
+struct Landed {
+    crossed: [u32; 2],
+    won: [u32; 2],
+    /// 항구를 딴 지 열흘, 마흔 날 뒤에도 가지고 있는 것과 그때까지 판이 이어진 것.
+    held: [[(u32, u32); 2]; 2],
+}
+
 impl Spent {
     fn add(&mut self, opponents: Duration, step: Duration) {
         self.ticks += 1;
@@ -179,6 +189,9 @@ fn main() {
     let mut landings = vec![None; opponents.len()];
     let mut sea = vec![Sea::default(); opponents.len()];
     let mut counts = vec![[0u32; 3]; opponents.len()];
+    let mut landed = Landed::default();
+    let mut guarded = vec![0; opponents.len()];
+    let mut ports = Vec::new(); // (볼 틱, 지킨 해안인가, 며칠째의 것, 항구, 나라)
     let first_hubs = coast_hubs(&world, &state);
     let mut hubs = first_hubs.clone();
     let mut hubs_taken = 0;
@@ -238,7 +251,15 @@ fn main() {
                 (Some(l), before) => {
                     match l.phase {
                         Phase::Gathering => sea[index].planned += 1,
-                        Phase::Crossing => sea[index].crossed += 1,
+                        Phase::Crossing => {
+                            sea[index].crossed += 1;
+                            let foe = state.divisions.iter().any(|d| {
+                                d.faction.index() != index
+                                    && (d.location == l.shore || d.location == l.port)
+                            });
+                            guarded[index] = usize::from(foe);
+                            landed.crossed[guarded[index]] += 1;
+                        }
                         Phase::Ashore => sea[index].ashore += 1,
                         Phase::Returning => sea[index].returned += 1,
                     }
@@ -257,6 +278,13 @@ fn main() {
                 (None, Some(l)) => {
                     let won = state.controller(l.port) == Some(FactionId::from_index(index));
                     sea[index].won += u32::from(won);
+                    if won && l.phase != Phase::Gathering {
+                        let kind = guarded[index];
+                        landed.won[kind] += 1;
+                        for (which, days) in [10, 40].into_iter().enumerate() {
+                            ports.push((state.tick + days * 24, kind, which, l.port, index));
+                        }
+                    }
                     let what = if won { "won" } else { "called off" };
                     format!("{what} {}, was {:?}", at(l.port), l.phase)
                 }
@@ -268,6 +296,14 @@ fn main() {
             }
             landings[index] = now;
         }
+        ports.retain(|&(tick, kind, which, port, index)| {
+            if tick == state.tick {
+                let ours = state.controller(port) == Some(FactionId::from_index(index));
+                landed.held[kind][which].0 += u32::from(ours);
+                landed.held[kind][which].1 += 1;
+            }
+            tick > state.tick
+        });
         let afloat: Vec<_> = state
             .divisions
             .iter()
@@ -330,6 +366,12 @@ fn main() {
         println!(
             "sea of {}: {} landings planned, {} crossed, {} ashore, {} won, {} turned back; lost {} divisions and {} ships at sea, {ships} ships now",
             f.key, s.planned, s.crossed, s.ashore, s.won, s.returned, s.troops, s.ships
+        );
+    }
+    for (kind, name) in ["empty", "held"].into_iter().enumerate() {
+        println!(
+            "landings on {name} shores: {} crossed, {} won a port, still theirs after ten days {:?} and forty {:?}",
+            landed.crossed[kind], landed.won[kind], landed.held[kind][0], landed.held[kind][1]
         );
     }
     println!("{whole}; hash {}", state.hash());
