@@ -88,10 +88,11 @@ export const S = {
     target: (enemy: string) => `지도에서 ${enemy}의 땅을 클릭하세요. 어디를 클릭해도 거기서 이어진 땅 전체가 목표가 됩니다. 지도는 방향키나 WASD로 움직입니다.`,
     clear: (mission: MissionKind): string => (mission === MissionKind.SWEEP
       ? "내 땅을 클릭해서 섬멸이 아니라 소탕이 됐습니다. 소탕은 적을 에워싼 다음에 씁니다."
-      : mission === MissionKind.FRONT ? "이 군단은 전선을 맡고 있습니다. 전선은 국경이 남아 있는 동안 끝나지 않아, 뒤에 찍은 섬멸은 시작하지 못합니다."
-      : `이 군단은 “${S.mission[mission]}”부터 하느라 섬멸을 시작하지 못합니다.`)
+      : mission === MissionKind.FRONT ? "먼저 맡은 전선이 있습니다. 전선은 국경이 남아 있는 동안 끝나지 않아, 뒤에 찍은 섬멸은 시작하지 못합니다."
+      : `먼저 맡은 “${S.mission[mission]}” 때문에 섬멸을 시작하지 못합니다.`)
       + ` “${S.cancelOrders}”(${S.runKeys.cancel})로 지우고 적의 땅에 섬멸을 찍으세요.`,
     run: (): string => `명령은 적어 두었지만 군단은 아직 나서지 않았습니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
+    found: (): string => "새 군단은 판이 흘러야 만들어집니다. 판이 멈춰 있으면 Space로 흐르게 하세요.",
     done: "모든 군단이 싸우러 갑니다. 길을 찾고 싸우고 회복하는 것은 군단이 알아서 합니다.",
     spends: "남는 생산품도 저절로 쓰입니다.",
     change: "명령은 언제든 바꿀 수 있습니다.",

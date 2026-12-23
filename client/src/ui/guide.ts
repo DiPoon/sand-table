@@ -9,7 +9,7 @@ import { S } from "../strings";
 import { el, swatch } from "./dom";
 
 /** Which of the three things a step belongs to. */
-const PART = { pick: 0, tool: 1, target: 1, clear: 1, run: 2, done: 3 } satisfies Record<Step["kind"], number>;
+const PART = { pick: 0, found: 0, tool: 1, target: 1, clear: 1, run: 2, done: 3 } satisfies Record<Step["kind"], number>;
 
 export class GuideCard {
   readonly root: HTMLElement;

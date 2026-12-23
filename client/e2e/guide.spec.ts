@@ -155,7 +155,7 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     await page.keyboard.press("v");
     await expect(count(page)).toHaveText("준비한 군단 1/3");
     await step(page, "clear");
-    await expect(text(page)).toContainText("이 군단은 전선을 맡고 있습니다");
+    await expect(text(page)).toContainText("먼저 맡은 전선이 있습니다");
     await shot(page, "front-first");
     await (await told(page)).button.click();
     await step(page, "tool");

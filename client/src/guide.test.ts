@@ -79,7 +79,7 @@ describe("a first match", () => {
     expect(sent(guide, scene([corps(1, [MAINLAND, FRONT], { running: true }), corps(2)]))).toEqual([1, 2]);
   });
 
-  it("counts a corps only while it goes for the enemy, or when it is done with that", () => {
+  it("counts a corps only while it goes for the enemy", () => {
     const guide = new Guide(shelf());
     const step1 = (a: Army) => guide.next(scene([a, corps(2)], { army: 1 }));
     const goes = corps(1, [MAINLAND], { running: true });
@@ -89,9 +89,18 @@ describe("a first match", () => {
     expect(step1(corps(1))).toMatchObject({ step: { kind: "tool" }, sent: 0 });
     expect(step1(corps(1, [], { wait: Wait.PAUSED }))).toMatchObject({ step: { kind: "tool" }, sent: 0 });
     expect(step1({ ...goes, running: false, destination: 7 })).toMatchObject({ step: { kind: "run" }, sent: 0 });
-    // Done with it, unlike a front that ended.
-    expect(step1(corps(1, [], { ending: Ending.DESTROY }))).toMatchObject({ step: { kind: "pick", corps: [2] }, sent: 1 });
-    expect(step1(corps(1, [], { ending: Ending.FRONT }))).toMatchObject({ step: { kind: "tool" }, sent: 0 });
+    // Done with a pocket it stands idle, too.
+    expect(step1(corps(1, [], { ending: Ending.DESTROY }))).toMatchObject({ step: { kind: "tool" }, sent: 0 });
+  });
+
+  it("does not end without a corps that is still to be founded", () => {
+    const guide = new Guide(shelf());
+    const goes = [corps(1, [MAINLAND], { running: true }), corps(2, [MAINLAND], { running: true })];
+    // The others come first, and then the match has to run for a tick.
+    expect(guide.next(scene([goes[0], corps(2)], { manned: new Set([1, 2, -3]) }))).toEqual({ step: { kind: "pick", corps: [2] }, sent: 1, all: 3 });
+    expect(guide.next(scene(goes, { manned: new Set([1, 2, -3]) }))).toEqual({ step: { kind: "found" }, sent: 2, all: 3 });
+    expect(step(guide, scene([corps(1)], { manned: new Set([-3]) }))).toEqual({ kind: "found" });
+    expect(step(guide, scene([...goes, corps(3)], { manned: new Set([1, 2, 3]) }))).toEqual({ kind: "pick", corps: [3] });
   });
 
   it("counts the corps that have divisions, and those that go with their field army", () => {

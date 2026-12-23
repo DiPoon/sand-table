@@ -3,7 +3,7 @@
 // operation. Which of them comes next is read off the match itself, never counted: it goes on when
 // the player has done it, by whatever button or key, and back when the player took it back.
 
-import { Ending, MissionKind } from "./gen/sandtable/v1/staff_pb";
+import { MissionKind } from "./gen/sandtable/v1/staff_pb";
 import { independent, type Tool } from "./ops";
 import type { Army, StaticInfo } from "./store";
 
@@ -19,6 +19,8 @@ export type Step =
   | { kind: "target" }
   /** The corps has an order that comes before, and may never end: take it back. */
   | { kind: "clear"; mission: MissionKind }
+  /** Let the match run: divisions were put in a corps that the server has yet to found. */
+  | { kind: "found" }
   /** Start what is ordered. */
   | { kind: "run" }
   /** Every corps has set out. */
@@ -35,7 +37,7 @@ export interface Followed {
 export interface Scene {
   /** The corps and field armies, with the orders the player gave them. */
   armies: readonly Army[];
-  /** The corps that have divisions: the others have nobody to send. */
+  /** The corps that have divisions: the others have nobody to send. Below 0: one that the server has yet to found. */
   manned: ReadonlySet<number>;
   /** The organization that is selected, 0 for none or several. */
   army: number;
@@ -45,8 +47,8 @@ export interface Scene {
 /** Whether it destroys as soon as it starts: 섬멸 on land of the enemy, with nothing before it. On the own land it gives a sweep, which waits for an encirclement. */
 const destroys = ({ queue: [first] }: Army) => first?.kind === MissionKind.MAINLAND || first?.kind === MissionKind.POCKET;
 
-/** Whether it goes for the enemy now, not to a place it was sent to by hand, or has done with that. Nothing is remembered: one that is stopped is asked again. */
-const sentOut = (a: Army) => (a.running && destroys(a) && a.destination === undefined) || (!a.queue.length && a.ending === Ending.DESTROY);
+/** Whether it goes for the enemy now, not to a place it was sent to by hand. Nothing is remembered: one that is stopped is asked again. */
+const sentOut = (a: Army) => a.running && destroys(a) && a.destination === undefined;
 
 /** Only a match of two nations is followed along: there every corps goes for the other one. Among several that would be bad advice. */
 export const teaches = (st: Pick<StaticInfo, "factions">) => st.factions.length === 2;
@@ -109,11 +111,14 @@ export class Guide {
   next({ armies, manned, army, tool }: Scene): Followed | null {
     if (!this.following) return null;
     const corps = armies.filter((a) => !a.field && manned.has(a.id));
-    if (!corps.length) return null;
+    const pending = [...manned].filter((id) => id < 0).length;
+    const all = corps.length + pending;
+    if (!all) return null;
     // A corps without orders of its own goes by those of its field army.
     const led = (c: Army) => (independent(c) ? c : (armies.find((a) => a.id === c.parent) ?? c));
     const left = corps.filter((c) => !sentOut(led(c)));
-    const at = (step: Step): Followed => ({ step, sent: corps.length - left.length, all: corps.length });
+    const at = (step: Step): Followed => ({ step, sent: corps.length - left.length, all });
+    if (!this.finished && !left.length && pending) return at({ kind: "found" });
     if (this.finished || !left.length) {
       if (!this.finished) this.keep(false); // a reload does not start over
       this.finished = true;
