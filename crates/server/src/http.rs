@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use tower_http::services::ServeDir;
 
+use crate::message::Phase;
 use crate::room::{ClientId, Event, MOST_KEPT};
 use crate::room_loop::RoomHandle;
 use crate::{session, wire};
@@ -195,6 +196,11 @@ async fn replay(State(server): State<Arc<Server>>, body: Bytes) -> Response {
     let Some(hosted) = server.rooms.get(&asked.match_id) else {
         return (StatusCode::NOT_FOUND, "unknown match\n").into_response();
     };
+    let refused = || (StatusCode::FORBIDDEN, "nothing to watch\n").into_response();
+    // 흐르는 판의 방에는 묻지도 않는다. 누가 쏟아부어도 플레이어의 명령이 그 뒤에 서지 않는다.
+    if hosted.handle.info().phase != Phase::Ended {
+        return refused();
+    }
     let (reply, answer) = oneshot::channel();
     let sent = hosted.handle.send(Event::Watch {
         token: asked.session_token,
@@ -211,7 +217,7 @@ async fn replay(State(server): State<Arc<Server>>, body: Bytes) -> Response {
     };
     match wire::replay_frame(&watched) {
         Some(frame) => protobuf(&frame),
-        None => (StatusCode::FORBIDDEN, "nothing to watch\n").into_response(),
+        None => refused(),
     }
 }
 

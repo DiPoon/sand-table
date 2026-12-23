@@ -145,6 +145,7 @@ describe("a match watched again", () => {
   it("asks again without an answer, and when the server checks anew", async () => {
     const { replay, asked, answer } = watched();
     await answer();
+    replay.setPace(3);
     replay.seek(50);
     await vi.advanceTimersByTimeAsync(100);
     await answer(new Error("the server is away"));
@@ -157,8 +158,38 @@ describe("a match watched again", () => {
     expect(replay.unheard).toBe(false);
     await vi.advanceTimersByTimeAsync(100);
     await answer();
-    expect(replay).toMatchObject({ state: "ready", shown: 50 });
+    expect(replay).toMatchObject({ state: "ready", shown: 50, pace: 3 });
     expect(asked).toEqual([0, 50, 50, 50, 50]);
+  });
+
+  it("stands still while there is no answer, and goes on from there", async () => {
+    const { replay, waiting, run, answer } = watched();
+    await run(200);
+    replay.setPace(3);
+    replay.play(true);
+    await run(500);
+    const at = replay.target;
+    for (let i = 0; i < 10; i++) {
+      while (!waiting.length) await vi.advanceTimersByTimeAsync(10);
+      await answer(new Error("the server is away"));
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(replay.playing).toBe(true);
+    expect(replay.target - at).toBeLessThan(150);
+    while (waiting.length) await answer();
+    await run(500);
+    expect(replay.shown).toBeGreaterThan(at);
+    // Nor does it wait for ever when the bar went back to what is shown.
+    replay.play(false);
+    await run(200);
+    const { shown } = replay;
+    replay.seek(shown - 50);
+    await vi.advanceTimersByTimeAsync(100);
+    await answer(new Error("the server is away"));
+    replay.seek(shown);
+    await vi.advanceTimersByTimeAsync(1000);
+    await run(200);
+    expect(replay).toMatchObject({ unheard: false, shown });
   });
 
   it("asks nothing more once it is left", async () => {

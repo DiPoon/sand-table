@@ -504,6 +504,8 @@ export class Game {
       closed: () => {
         this.replay = null;
         this.detach = this.attach();
+        // Whoever came by Tab goes on from where they were.
+        [...this.root.querySelectorAll<HTMLElement>(".watch")].find((b) => b.offsetParent)?.focus();
         this.requestDraw();
       },
     });

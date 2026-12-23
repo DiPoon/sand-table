@@ -192,7 +192,7 @@ export const S = {
     paces: ["6시간", "1일", "5일", "20일"],
     paceHint: (what: string) => `1초에 ${what}씩 · + -`,
     leave: "그만 보기",
-    leaveHint: "결과 화면으로 돌아갑니다",
+    leaveHint: "보던 화면으로 돌아갑니다",
     nations: "나라",
     pick: "칸을 누르면 그때 그 칸에 있는 사단이 보입니다",
     cells: (name: string, others: number) => (others ? `${name} 외 ${others}칸` : name),

@@ -152,7 +152,15 @@ test("a match that is over is watched again, without fog", async ({ context }) =
     await a.mouse.move(720, 400);
     for (let i = 0; i < 6; i++) await a.mouse.wheel(0, -300);
     const at = await a.evaluate((province) => window.sandtable.replay!.screenOf(province), province);
-    await a.mouse.click(at.x, at.y);
+    // What was there when the button went down counts, though the map moves on before it is up.
+    await a.mouse.move(at.x, at.y);
+    await a.mouse.down();
+    await a.evaluate(() => {
+      const g = window.sandtable.replay!;
+      g.cam.pan(-400, 0);
+    });
+    await a.mouse.up();
+    await a.evaluate(() => window.sandtable.replay!.cam.pan(400, 0));
     const names = await a.evaluate((province) =>
       window.sandtable.replay!.store.divisions.filter((d) => d.province === province).map((d) => d.name), province);
     expect(names.length).toBeGreaterThan(0);
@@ -182,6 +190,7 @@ test("a match that is over is watched again, without fog", async ({ context }) =
     expect((await camera(a)).x).toBeLessThan(before.x);
     await a.getByRole("button", { name: "그만 보기" }).click();
     await expect(a.locator(".replay")).toHaveCount(0);
+    await expect(open(a)).toBeFocused();
     await expect(a.locator(".result h2")).toHaveText("승리");
     expect(await game(), "nothing done there reached the game").toEqual(left);
     await dragMap();

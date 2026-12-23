@@ -22,7 +22,7 @@ use sim::{Engine, FactionId, Hash, State, World};
 use tokio::sync::oneshot;
 use view::View;
 
-/// 대조하는 동안 몇 틱마다 들어온 청에 답하고 멈추라는 말이 있는지 보는가.
+/// 판을 돌리는 동안 몇 틱마다 멈추라는 말이 있는지 보는가. 대조할 때는 들어온 청에도 이때 답한다.
 const BREATH: u64 = 24;
 /// 잡아 두는 상태의 최대 수. 이보다 많아지면 하나 걸러 버리고 간격을 두 배로 한다. 그래서 판이 아무리 길어도 메모리가
 /// 정해진 만큼을 넘지 않는다.
@@ -197,11 +197,12 @@ fn run(reel: Reel, shared: &Shared) {
         if ask.reply.is_closed() {
             continue; // 청한 쪽이 끊었다
         }
-        let watched = match stage.show(viewer, ask.tick.min(end)) {
-            Ok(view) => Watched::Shown {
+        let watched = match stage.show(viewer, ask.tick.min(end), shared) {
+            Ok(Some(view)) => Watched::Shown {
                 view: Box::new(view),
                 end,
             },
+            Ok(None) => return, // 닫는 중이다
             Err(reason) => {
                 tracing::error!(tick = ask.tick, %reason, "a finished match cannot be shown");
                 Watched::Broken { end }
@@ -319,8 +320,13 @@ struct Stage {
 }
 
 impl Stage {
-    /// `tick`의 모습. 끝난 틱을 넘지 않는 틱이어야 한다.
-    fn show(&mut self, viewer: FactionId, tick: u64) -> Result<View, Mismatch> {
+    /// `tick`의 모습. 끝난 틱을 넘지 않는 틱이어야 한다. 닫는 중이면 `None`이다: 아주 긴 판에서는 잡아 둔 상태의 간격도 넓다.
+    fn show(
+        &mut self,
+        viewer: FactionId,
+        tick: u64,
+        shared: &Shared,
+    ) -> Result<Option<View>, Mismatch> {
         let still = (tick / self.every).min(count(self.stills.len()) - 1);
         let from = still * self.every;
         // 이 사람이 보던 데서 가는 것이 가까우면 거기서부터 돌린다.
@@ -333,11 +339,17 @@ impl Stage {
             }
         };
         let mut next = self.tape.after(&state);
-        self.tape
-            .play(&mut next, &mut self.engine, &mut state, tick)?;
+        while state.tick < tick {
+            if shared.desk().closing {
+                return Ok(None);
+            }
+            let to = (state.tick + BREATH).min(tick);
+            self.tape
+                .play(&mut next, &mut self.engine, &mut state, to)?;
+        }
         let view = View::whole(&state);
         self.seen.insert(viewer, state);
-        Ok(view)
+        Ok(Some(view))
     }
 }
 
@@ -396,6 +408,33 @@ mod tests {
         assert!(matches!(settled(&film), Watched::Shown { end: 51, .. }));
         let film = Film::start(reel(Tape::default(), state.hash()));
         assert_eq!(settled(&film), Watched::Broken { end: 51 });
+    }
+
+    /// 닫으라고 하면 대조하던 것도 보여 주던 것도 거기서 멈춘다. 방은 스레드가 끝나기를 기다리므로, 끝까지 돌리면 새 판이
+    /// 그만큼 늦게 열린다.
+    #[test]
+    fn closing_stops_the_check_and_the_showing_midway() {
+        let reel = || {
+            let mut engine = Engine::new(sample());
+            let mut state = engine.initial_state(1);
+            for _ in 0..50 {
+                engine.step(&mut state, &[]);
+            }
+            Reel {
+                world: sample(),
+                source: Source::Memory(Tape::default()),
+                seed: 1,
+                end: 50,
+                hash: state.hash(),
+            }
+        };
+        let viewer = FactionId::from_index(0);
+        let shared = Shared::default();
+        let mut stage = check(reel(), &shared).unwrap().unwrap();
+        assert_eq!(stage.show(viewer, 10, &shared).unwrap().unwrap().tick, 10);
+        shared.desk().closing = true;
+        assert!(stage.show(viewer, 20, &shared).unwrap().is_none());
+        assert!(check(reel(), &shared).unwrap().is_none());
     }
 
     /// 스레드가 뜻밖에 끝나도 청이 끝없이 기다리지 않는다.

@@ -65,6 +65,7 @@ export class Replay {
   private held = false;
   /** Where it is while it plays, between two ticks. */
   private at = 0;
+  private opened = false;
   private last = 0;
   private stopped = false;
   private wake: (() => void) | null = null;
@@ -116,7 +117,7 @@ export class Replay {
   private async run() {
     while (!this.stopped && this.state !== "broken") {
       this.advance();
-      if (this.state === "ready" && this.target === this.shown) {
+      if (this.state === "ready" && !this.unheard && this.target === this.shown) {
         if (this.playing && !this.held) await sleep(SOON_MS);
         else await new Promise<void>((done) => (this.wake = done));
         continue;
@@ -132,6 +133,9 @@ export class Replay {
       } else if (frame.view) {
         if (this.state !== "ready") {
           this.state = "ready";
+        }
+        if (!this.opened) {
+          this.opened = true;
           const paced = PACES.findIndex((pace) => this.end / pace <= LENGTH_S);
           this.pace = paced < 0 ? PACES.length - 1 : paced;
         }
@@ -153,6 +157,10 @@ export class Replay {
   private advance() {
     if (!this.playing || this.held || this.state !== "ready") return;
     const now = performance.now();
+    if (this.unheard) {
+      this.last = now; // the picture stands still, and so does the time
+      return;
+    }
     this.at = Math.min(this.end, this.at + (PACES[this.pace] * Math.min(LONGEST_MS, now - this.last)) / 1000);
     this.last = now;
     this.target = Math.floor(this.at);

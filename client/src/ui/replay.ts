@@ -39,6 +39,8 @@ export class ReplayScreen {
   };
   /** The provinces whose divisions are listed: one, or those under a marker of divisions that stand together. */
   private cells: readonly number[] = [];
+  /** What was under the button when it went down: the map may have moved on by the time it is up. */
+  private pressed: readonly number[] = [];
   /** Under this screen, and out of reach meanwhile. */
   private readonly under: HTMLElement[];
   private readonly stopped = new AbortController();
@@ -149,7 +151,8 @@ export class ReplayScreen {
           this.requestDraw();
         },
         hover: (p) => this.hover(p),
-        click: (p) => this.pick(this.cellsAt(p)),
+        press: (p) => (this.pressed = this.cellsAt(p)),
+        click: () => this.pick(this.pressed),
         key: (e) => this.key(e),
       }),
     );
@@ -244,7 +247,8 @@ export class ReplayScreen {
     if (hit && "stack" in hit) {
       const cells = new Map<number, number>();
       for (const id of hit.stack) {
-        const at = this.store.division(id)!.province;
+        const at = this.store.division(id)?.province;
+        if (at === undefined) continue; // gone since the map was drawn
         cells.set(at, (cells.get(at) ?? 0) + 1);
       }
       return [...cells].sort(([a, n], [b, m]) => m - n || a - b).map(([at]) => at);
