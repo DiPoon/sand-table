@@ -15,6 +15,7 @@ staff = { workspace = true }
 [dev-dependencies]
 sim = { workspace = true, features = ["testkit"] }
 data = { workspace = true }
+sha2 = { workspace = true }
 
 [lints]
 workspace = true

@@ -6,6 +6,10 @@
 //! 방식은 `attack`과 `defend`(모든 나라를 그 방침으로), `log`(공세를 벌이고 거둘 때마다 찍기)다. 줄마다 나라의
 //! 땅/공장 레벨의 합/사단과, 그사이 한 틱에 쓴 시간을 적는다: 상대 모두의 합, 그 가운데 가장 긴 틱, 상대 하나의
 //! 가장 긴 것, 엔진의 `step`.
+//!
+//! 끝에는 판이 끝난 틱과 이긴 나라, 주인이 바뀐 해안의 허브, 그리고 **자취**를 찍는다. 자취는 틱마다의 땅과 사단을
+//! 값 하나로 이어 줄인 것이다. 상태의 해시와 달리 인코딩에 필드가 늘어도 그대로라서, 고치기 전과 뒤에 판이 틱마다
+//! 같았는지를 이것으로 견준다.
 
 // 재는 도구다. 실패하면 그 자리에서 멈추는 것이 맞다.
 #![allow(clippy::unwrap_used)]
@@ -13,8 +17,11 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use std::fmt::Write as _;
+
 use opponent::{Goal, Opponent, Policy};
-use sim::{Command, Engine, FactionId, State, World};
+use sha2::{Digest, Sha256};
+use sim::{Command, Engine, FactionId, ProvinceId, State, World};
 use view::View;
 
 /// 나라마다 (땅, 공장 레벨의 합, 사단).
@@ -30,6 +37,41 @@ fn tally(world: &World, state: &State) -> Vec<(usize, u32, usize)> {
         all[d.faction.index()].2 += 1;
     }
     all
+}
+
+/// 땅과 사단을 앞의 자취에 이어 줄인다. 상태의 인코딩과 관계없이, 여기 적는 것만 본다.
+fn trail(before: &str, state: &State) -> String {
+    let mut text = before.to_string();
+    for p in &state.provinces {
+        let owner = p.controller.map_or(0, FactionId::get);
+        let works = (p.factory, p.hub, p.factory_work, p.hub_work);
+        write!(text, "{owner} {works:?} {};", p.stock).unwrap();
+    }
+    for r in &state.rails {
+        write!(text, "{} {} {} {};", r.a.0, r.b.0, r.level, r.work).unwrap();
+    }
+    for d in &state.divisions {
+        let (id, unit, at) = (d.id.0, d.unit_type.0, d.location.0);
+        let (strength, org, retreating) = (d.strength, d.org, d.retreating);
+        let entered = d.entry.map(|e| (e.from.0, e.tick));
+        let path: Vec<_> = d.path.iter().map(|p| p.0).collect();
+        write!(
+            text,
+            "{id} {unit} {at} {strength} {org} {retreating} {:?} {entered:?} {path:?} {};",
+            d.role, d.progress
+        )
+        .unwrap();
+    }
+    let bytes = Sha256::digest(text.as_bytes());
+    bytes[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 해안에 허브가 있는 칸과 그 주인.
+fn coast_hubs(world: &World, state: &State) -> Vec<(ProvinceId, Option<FactionId>)> {
+    let all = (0..world.provinces.len()).map(ProvinceId::from_index);
+    all.filter(|&p| world.province(p).coast && world.province(p).hub > 0)
+        .map(|p| (p, state.controller(p)))
+        .collect()
 }
 
 /// 쓴 시간.
@@ -114,6 +156,10 @@ fn main() {
     let mut goals = vec![None; opponents.len()];
     let (mut whole, mut lately) = (Spent::default(), Spent::default());
     let mut counts = vec![[0u32; 3]; opponents.len()];
+    let first_hubs = coast_hubs(&world, &state);
+    let mut hubs = first_hubs.clone();
+    let mut hubs_taken = 0;
+    let mut trail_so_far = String::new();
     while state.tick < ticks && !state.is_over(&world) {
         let mut commands = Vec::new();
         let mut together = Duration::ZERO;
@@ -160,6 +206,10 @@ fn main() {
         let start = Instant::now();
         let result = engine.step(&mut state, &commands);
         lately.add(together, start.elapsed());
+        trail_so_far = trail(&trail_so_far, &state);
+        let now = coast_hubs(&world, &state);
+        hubs_taken += now.iter().zip(&hubs).filter(|(a, b)| a != b).count();
+        hubs = now;
         for r in &result.rejections {
             let Command { faction, order } = &commands[r.index];
             counts[faction.index()][2] += 1;
@@ -179,6 +229,19 @@ fn main() {
         );
     }
     println!("{whole}; hash {}", state.hash());
+    let name = |f: Option<FactionId>| f.map_or("nobody", |f| world.factions[f.index()].key.as_str());
+    let left = state.factions.iter().filter(|f| f.defeat.is_none()).count();
+    match state.outcome(&world) {
+        Some(outcome) => print!("over at {}: {} won", state.tick, name(outcome.winner)),
+        None => print!("not over at {}", state.tick),
+    }
+    println!(", {left} nations left");
+    let changed = hubs.iter().zip(&first_hubs).filter(|(a, b)| a != b);
+    println!(
+        "coast hubs: {} of {} in other hands, taken {hubs_taken} times; trail {trail_so_far}",
+        changed.count(),
+        hubs.len()
+    );
 }
 
 /// 시나리오에 적힌 방침. `attack`과 `defend`는 모두 그렇게 바꾼다.
