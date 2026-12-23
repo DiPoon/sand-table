@@ -309,15 +309,16 @@ impl State {
             if division.location.index() >= world.provinces.len() {
                 return fail("division location");
             }
-            // 후퇴 중이 아니면서 남의 칸에 있는 사단은 거기 들어와 싸우는 사단뿐이다.
-            let at_home = self.controller(division.location) == Some(division.faction);
+            // 후퇴 중이 아니면서 남의 칸에 있는 사단은 거기 들어와 싸우는 사단뿐이다. 바다에는 주인이 없다.
+            let at_home = self.controller(division.location) == Some(division.faction)
+                || world.is_sea(division.location);
             let entry_fits = match division.entry {
                 Some(entry) => {
                     !at_home
                         && !division.retreating
                         && entry.tick <= self.tick
                         && known_province(entry.from)
-                        && world.edge(entry.from, division.location).is_some()
+                        && world.step(entry.from, division.location).is_some()
                 }
                 None => at_home || division.retreating,
             };
@@ -340,10 +341,10 @@ impl State {
                 }
             }
             // 경로의 한 걸음마다 앞 칸에서 이웃으로 들어갈 수 있어야 한다. 이동 단계가
-            // 이것을 믿고 간선 비용을 찾는다.
+            // 이것을 믿고 걸음의 비용을 찾는다.
             let mut from = division.location;
             for &to in &division.path {
-                if to.index() >= world.provinces.len() || world.edge_cost(from, to).is_none() {
+                if to.index() >= world.provinces.len() || world.step(from, to).is_none() {
                     return fail("division path");
                 }
                 from = to;

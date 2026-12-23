@@ -18,7 +18,7 @@ use crate::command::{Command, Order};
 use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
-    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, Lane,
     ModeThreshold, NavalRules, OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
 };
 
@@ -170,6 +170,37 @@ pub fn plains() -> Terrain {
         combat_width: 80,
         passable: true,
         sea: false,
+    }
+}
+
+/// 바다.
+pub fn sea() -> Terrain {
+    Terrain {
+        key: String::from("sea"),
+        name: String::from("Sea"),
+        passable: false,
+        sea: true,
+        ..plains()
+    }
+}
+
+/// `at`을 바다로 바꾸고 `neighbours`와 40km 바닷길로 잇는다. 바다에는 주인이 없다. 바다 지형이 아직 없으면
+/// 끝에 더한다.
+pub fn flood(world: &mut World, at: usize, neighbours: &[usize]) {
+    let known = world.terrains.iter().position(|t| t.sea);
+    let terrain = known.unwrap_or_else(|| {
+        world.terrains.push(sea());
+        world.terrains.len() - 1
+    });
+    let cell = &mut world.provinces[at];
+    cell.terrain = TerrainId(u16::try_from(terrain).expect("지형은 몇뿐이다"));
+    world.initial_control[at] = None;
+    for (a, b) in neighbours.iter().flat_map(|&n| [(at, n), (n, at)]) {
+        let to = ProvinceId::from_index(b);
+        let lanes = &mut world.provinces[a].lanes;
+        if let Err(place) = lanes.binary_search_by_key(&to, |lane| lane.to) {
+            lanes.insert(place, Lane { to, distance: 40 });
+        }
     }
 }
 

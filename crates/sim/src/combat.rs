@@ -103,7 +103,8 @@ struct Width {
     new_battle: bool,
 }
 
-/// 적 칸에 들어와 공격하고 있는가: 살아 있고, 후퇴 중이 아니고, 있는 칸이 남의 것이다.
+/// 적 칸에 들어와 공격하고 있는가: 살아 있고, 후퇴 중이 아니고, 있는 칸이 남의 것이다. 주인 없는 바다에서는
+/// 모두가 이렇지만, 지키는 쪽이 없어 전투가 되지 않는다.
 fn is_attacker(provinces: &[ProvinceState], division: &Division) -> bool {
     division.is_alive()
         && !division.retreating
@@ -427,15 +428,10 @@ fn break_and_retreat(
     }
     for &i in &broken {
         let division = &mut divisions[i];
-        let Some(target) = retreat::target(world, provinces, occupancy, division) else {
-            occupancy.kill(division);
-            continue;
-        };
-        division.entry = None;
-        // 하던 이동은 거두고, 물러날 칸까지 처음부터 걷는다.
-        division.progress = 0;
-        division.path.clear();
-        division.path.push_back(target);
+        match retreat::target(world, provinces, occupancy, division) {
+            Some(refuge) => retreat::set_out(world, occupancy, division, refuge),
+            None => occupancy.kill(division),
+        }
     }
 }
 

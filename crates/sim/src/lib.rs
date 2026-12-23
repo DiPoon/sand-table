@@ -87,8 +87,8 @@ pub use verdict::{Defeat, DefeatCause, Outcome};
 pub use works::{ByList, Hold, Job, MAX_WORKS, Structure, Work};
 pub use world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, Lane,
-    ModeThreshold, NavalRules, OperationRules, PRODUCT, Province, River, Rules, Terrain, UnitType,
-    World,
+    ModeThreshold, NavalRules, OperationRules, PRODUCT, Province, River, Rules, Step, Terrain,
+    UnitType, World,
 };
 
 /// 규칙 코드가 결과를 바꾸는 방식으로 바뀔 때 올리는 번호(persistence.md §3의 `sim_version`).

@@ -285,7 +285,7 @@ impl State {
     /// 사단마다(칸 번호 순) 나서지 못하고 기다리는 까닭. 틱이 끝난 상태에서 나오는 파생
     /// 값이라 저장하지 않는다.
     pub fn halts(&self, world: &World) -> Vec<Option<Halt>> {
-        let claims = Claims::of(&self.divisions);
+        let claims = Claims::of(world, &self.divisions);
         self.divisions
             .iter()
             .map(|d| {

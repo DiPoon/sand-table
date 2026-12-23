@@ -4,8 +4,8 @@
 //! (레포의 루트에서)
 //!
 //! 방식은 `attack`과 `defend`(모든 나라를 그 방침으로), `log`(공세를 벌이고 거둘 때마다 찍기), `land`(바닷길을 지운
-//! 세계: 아무도 배를 타지 못한다)다. 줄마다 나라의
-//! 땅/공장 레벨의 합/사단과, 그사이 한 틱에 쓴 시간을 적는다: 상대 모두의 합, 그 가운데 가장 긴 틱, 상대 하나의
+//! 세계: 아무도 배를 타지 못한다), `trails`와 `land-trails`(틱마다의 자취와, 사단이 처음 바다로 나선 틱을 찍기)다.
+//! 줄마다 나라의 땅/공장 레벨의 합/사단과, 그사이 한 틱에 쓴 시간을 적는다: 상대 모두의 합, 그 가운데 가장 긴 틱, 상대 하나의
 //! 가장 긴 것, 엔진의 `step`.
 //!
 //! 끝에는 판이 끝난 틱과 이긴 나라, 주인이 바뀐 해안의 허브, 그리고 **자취**를 찍는다. 자취는 틱마다의 땅과 사단을
@@ -130,7 +130,8 @@ fn main() {
     let every: u64 = arg(3, "240").parse().unwrap();
     let mode = arg(4, "");
     let log = mode == "log";
-    if mode == "land" {
+    let trails = mode.ends_with("trails");
+    if mode.starts_with("land") {
         for province in &mut world.provinces {
             province.lanes.clear();
         }
@@ -166,6 +167,7 @@ fn main() {
     let mut hubs = first_hubs.clone();
     let mut hubs_taken = 0;
     let mut trail_so_far = String::new();
+    let mut at_sea = std::collections::BTreeSet::new(); // 바다로 나선 적이 있는 사단
     while state.tick < ticks && !state.is_over(&world) {
         let mut commands = Vec::new();
         let mut together = Duration::ZERO;
@@ -213,6 +215,18 @@ fn main() {
         let result = engine.step(&mut state, &commands);
         lately.add(together, start.elapsed());
         trail_so_far = trail(&trail_so_far, &state);
+        if trails {
+            let next = |d: &sim::Division| d.path.front().copied().unwrap_or(d.location);
+            for d in state.divisions.iter().filter(|d| world.is_sea(next(d))) {
+                if at_sea.insert(d.id) {
+                    let from = &world.province(d.location).name;
+                    let way = if d.retreating { "falls back" } else { "sails" };
+                    let nation = &world.factions[d.faction.index()].key;
+                    println!("sea {} {nation} {} {way} from {from}", state.tick, d.name);
+                }
+            }
+            println!("at {} {trail_so_far}", state.tick);
+        }
         let now = coast_hubs(&world, &state);
         hubs_taken += now.iter().zip(&hubs).filter(|(a, b)| a != b).count();
         hubs = now;

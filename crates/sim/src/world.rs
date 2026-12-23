@@ -92,6 +92,15 @@ pub struct Lane {
     pub distance: i64,
 }
 
+/// 이웃한 칸으로 가는 한 걸음.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    /// 비용(km × ‰).
+    pub cost: i64,
+    /// 배로 가는가. 두 끝 가운데 하나라도 바다면 그렇다.
+    pub by_ship: bool,
+}
+
 /// 프로빈스: 지도의 칸 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Province {
@@ -408,7 +417,22 @@ impl World {
         lane.distance * self.terrain_of(lane.to).move_cost
     }
 
-    /// 이웃 프로빈스 `from`에서 `to`로 가는 비용(rules.md §1):
+    /// `from`에서 이웃 `to`로 가는 한 걸음: 걷거나, 배로 가거나. 어느 쪽으로도 갈 수 없으면 `None`이다.
+    pub fn step(&self, from: ProvinceId, to: ProvinceId) -> Option<Step> {
+        if let Some(cost) = self.edge_cost(from, to) {
+            return Some(Step {
+                cost,
+                by_ship: false,
+            });
+        }
+        let cost = self.lane_cost(self.lane(from, to)?);
+        Some(Step {
+            cost,
+            by_ship: true,
+        })
+    }
+
+    /// 이웃 프로빈스 `from`에서 `to`로 걸어서 가는 비용(rules.md §1):
     /// `거리(km) × to의 지형의 이동 비용(‰)`.
     ///
     /// 이웃이 아니거나 `to`에 들어갈 수 없으면 `None`이다.

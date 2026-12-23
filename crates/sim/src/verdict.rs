@@ -17,7 +17,7 @@ use crate::world::World;
 pub enum DefeatCause {
     /// 항복 명령을 냈다.
     Surrendered,
-    /// 사단과 생산 시설이 함께 하나도 없다.
+    /// 땅에 선 사단과 생산 시설이 함께 하나도 없다. 바다 위의 사단은 세지 않는다.
     Destroyed,
     /// 생산 시설이 시나리오의 기준([`World::surrender_below`]) 아래로 줄어 항복했다.
     Overrun,
@@ -84,16 +84,17 @@ impl State {
 
     /// 칸마다 적이 들어와 싸우고 있는가. 화면과 명령의 접수가 이것을 본다. 점령이 끝난
     /// 뒤에 부르므로, 남의 칸에 사단이 있으면 지키는 사단도 있다. 후퇴하며 지나는 사단은 교전이
-    /// 아니다.
+    /// 아니다. 주인 없는 칸, 곧 바다에서는 다른 나라의 부대가 함께 있을 때다.
     ///
     /// [`in_battle`](crate::ProvinceState::in_battle)과 다르다. 그것은 다음 틱의 싸움이 새 전투인지를
     /// 가르는 표시라서, 공격하던 둘이 남아 편이 바뀐 칸에서는 꺼져 있다.
     pub fn embattled(&self) -> Vec<bool> {
         let mut embattled = vec![false; self.provinces.len()];
+        // 칸마다 거기 있어도 되는 나라: 주인이거나, 주인이 없으면 처음 본 부대의 나라다.
+        let mut holders: Vec<_> = self.provinces.iter().map(|p| p.controller).collect();
         for d in self.divisions.iter().filter(|d| !d.retreating) {
-            if self.controller(d.location) != Some(d.faction) {
-                embattled[d.location.index()] = true;
-            }
+            let holder = holders[d.location.index()].get_or_insert(d.faction);
+            embattled[d.location.index()] |= *holder != d.faction;
         }
         embattled
     }
@@ -101,9 +102,9 @@ impl State {
     /// 이 칸에 적이 들어와 싸우고 있는가. 칸 하나만 볼 때 쓰는 [`State::embattled`]다.
     pub fn is_embattled(&self, at: ProvinceId) -> bool {
         let here = |d: &&Division| d.location == at && !d.retreating;
-        let owner = self.controller(at);
-        let mut here = self.divisions.iter().filter(here);
-        here.any(|d| Some(d.faction) != owner)
+        let mut here = self.divisions.iter().filter(here).map(|d| d.faction);
+        let holder = self.controller(at).or_else(|| here.next());
+        here.any(|faction| Some(faction) != holder)
     }
 }
 
@@ -118,7 +119,8 @@ pub(crate) fn drop_beaten(
     let factions = world.factions.len();
     let mut armed = vec![false; factions];
     for d in &state.divisions {
-        armed[d.faction.index()] = true;
+        // 바다 위의 부대까지 세면, 돌아갈 땅이 없어 떠 있기만 한 사단을 찾아 바다를 뒤져야 판이 끝난다.
+        armed[d.faction.index()] |= !world.is_sea(d.location);
     }
     // 진영마다 생산 시설의 레벨을 모두 더한 것: 시작할 때와 지금.
     let (mut first, mut now) = (vec![0; factions], vec![0; factions]);

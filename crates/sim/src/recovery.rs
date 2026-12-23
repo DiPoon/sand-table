@@ -9,10 +9,11 @@ use crate::world::World;
 /// 빠르기 그대로, 없으면 느리게다([`crate::EconomyRules::unsupplied_recovery`]).
 ///
 /// 그 칸에서 쉬는 사단 모두의 몫이 있어야 온전히 돌아온다. 하나씩 꺼내면 번호가 작은 사단이 늘 먼저
-/// 받는다. 병력은 경제 단계에서 채운다([`crate::economy`]).
+/// 받는다. 병력은 경제 단계에서 채운다([`crate::economy`]). 바다 위의 사단은 되찾지 못한다.
 pub(crate) fn run(world: &World, state: &mut State) {
     let rules = &world.rules.economy;
-    let resting = |d: &Division| d.is_alive() && !d.retreating && d.role.is_none();
+    let ashore = |d: &Division| !world.is_sea(d.location);
+    let resting = |d: &Division| d.is_alive() && !d.retreating && d.role.is_none() && ashore(d);
     let full_gain = |d: &Division| {
         let unit = world.unit_type(d.unit_type);
         let room = i64::from(unit.max_org) - i64::from(d.org);
