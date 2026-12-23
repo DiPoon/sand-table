@@ -5,6 +5,7 @@
 //! 파일의 형식과 복구의 규칙은 persistence.md에 있다.
 //!
 //! ```text
+//! <state-dir>/<match-id>.lock 이 판을 연 서버가 잠가 두는 빈 파일
 //! <state-dir>/<match-id>/
 //! ├── commands.log            명령 + 해시. 끝에만 덧붙인다
 //! └── snapshots/
@@ -22,12 +23,14 @@
 //! 4. [`mod@replay`]: 로그를 다시 돌려 해시를 대조한다. 복구와 `sandtable-replay`가 쓴다.
 //! 5. `dir`: 새로 만든 파일과 바꾼 이름이 디스크에 남게 디렉토리를 내린다.
 //! 6. `limit`: 판의 제한 시간. 로그의 것과, 대기실에서 고른 것을 적어 두는 파일.
-//! 7. [`PersistError`]: 실패의 종류.
+//! 7. `lock`: 같은 판을 서버 둘이 열지 못하게 하는 잠금.
+//! 8. [`PersistError`]: 실패의 종류.
 
 mod dir;
 mod error;
 mod frame;
 mod limit;
+mod lock;
 pub mod log;
 pub mod replay;
 pub mod snapshot;
@@ -35,6 +38,7 @@ pub mod snapshot;
 pub use dir::{create_dir, sync_dir, sync_parent};
 pub use error::PersistError;
 pub use limit::{LimitFrom, settle_time_limit, write_time_limit};
+pub use lock::MatchLock;
 pub use log::{
     CommandLog, Header, LogContents, MAX_HEADER_LEN, NewLog, OpenedLog, Record, new_log,
     read_header, read_log,

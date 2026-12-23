@@ -179,7 +179,7 @@ mod tests {
             id: "m".into(),
             world: data::load(&data, "sample").unwrap(),
             seed: 1,
-            dir: Some(dir.to_path_buf()),
+            dir: Some(dir.join("m")),
             hash_interval: 1,
             snapshot_interval: 1000,
             speeds: vec![Duration::from_millis(1); 2],

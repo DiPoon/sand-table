@@ -4,9 +4,12 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use common::match_dir;
 use opponent::Policy;
 use persist::{LOG_FILE, Record, read_log, verify_dir};
 use server::message::{ErrorCode, Outgoing, Phase, Status};
@@ -247,7 +250,7 @@ fn a_faction_a_person_started_with_stays_theirs() {
 /// 된다.
 #[test]
 fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let at = || Some(dir.path().to_path_buf());
     let world = world("sample");
     let mut room = Room::open(config(world.clone(), at())).unwrap();
@@ -294,7 +297,7 @@ fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
 /// 첫 틱 전에 꺼진 방은 대기실로 다시 열리고, 그때 고른 자리는 남지 않는다.
 #[test]
 fn a_server_stopped_before_the_first_tick_opens_in_the_lobby() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let at = || Some(dir.path().to_path_buf());
     let mut room = Room::open(config(world("sample"), at())).unwrap();
     let a = Person::join(&mut room, 1, "azure");
@@ -313,7 +316,7 @@ fn a_server_stopped_before_the_first_tick_opens_in_the_lobby() {
 /// 상대가 생기기 전의 판이거나 파일이 없어졌으면 아무 나라도 상대가 맡지 않는다.
 #[test]
 fn a_match_without_the_list_of_opponents_has_none() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let at = || Some(dir.path().to_path_buf());
     let mut room = Room::open(config(world("sample"), at())).unwrap();
     let a = Person::join(&mut room, 1, "azure");
@@ -331,7 +334,7 @@ fn a_match_without_the_list_of_opponents_has_none() {
 /// 상대의 스레드가 죽으면 자리를 비워 다시 앉힌다. 거듭 죽으면 비워 두고 판은 이어 간다.
 #[test]
 fn a_seat_that_dies_is_filled_again_up_to_a_limit() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let at = || Some(dir.path().to_path_buf());
     let mut room = Room::open(config(world("sample"), at())).unwrap();
     let mut a = Person::join(&mut room, 1, "azure");

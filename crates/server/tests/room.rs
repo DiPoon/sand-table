@@ -4,11 +4,14 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
 use std::time::Duration;
 
+use common::{MatchDir, match_dir};
 use persist::{
     CommandLog, LOG_FILE, LimitFrom, PersistError, Record, SNAPSHOT_DIR, read_log, read_snapshot,
     snapshot_files,
@@ -310,7 +313,7 @@ fn send(room: &mut Room, client: &mut Client, order: Order) -> Result<(), Reject
 /// 그렇게 남긴 짧은 명령뿐인 기록도 다시 열린다.
 #[test]
 fn orders_for_works_follow_those_before_and_survive_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let mut room = sample_room(Some(dir.path().to_path_buf()));
     let mut a = run_ticks(&mut room, 1);
     let ours = room.state().provinces.iter();
@@ -410,7 +413,7 @@ fn crowded(dir: &Path) -> (Room, World) {
 /// 다시 센다. 다른 진영의 몫과는 따로다.
 #[test]
 fn refused_commands_count_towards_a_limit_of_their_own() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let (mut room, _) = crowded(dir.path());
     let mut a = join(&mut room, 1, "f1", "", 100_000);
     let mut b = join(&mut room, 2, "f2", "", 100_000);
@@ -433,7 +436,7 @@ fn refused_commands_count_towards_a_limit_of_their_own() {
 /// 수십 번 고쳐도 거부되지 않고, 사단 수만큼만 쌓인다. 나머지 명령의 상한은 그대로다.
 #[test]
 fn only_the_last_move_of_each_division_waits_for_the_tick() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let (mut room, world) = crowded(dir.path());
     let host = join(&mut room, 1, "f1", "", 100_000);
     let mut a = host;
@@ -499,7 +502,7 @@ fn only_the_last_move_of_each_division_waits_for_the_tick() {
 /// 이동을 거둔 때도 같다.
 #[test]
 fn a_move_taken_back_within_the_tick_keeps_the_way_walked() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let (mut room, world) = crowded(dir.path());
     let mut a = join(&mut room, 1, "f1", "", 4096);
     room.handle(Event::Start { client: a.id });
@@ -534,7 +537,7 @@ fn a_move_taken_back_within_the_tick_keeps_the_way_walked() {
 
 #[test]
 fn shutdown_writes_a_snapshot_on_a_hash_tick() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let mut room = sample_room(Some(dir.path().to_path_buf())); // 해시는 2틱, 스냅샷은 4틱마다
     let _host = run_ticks(&mut room, 6); // 틱 6은 해시가 있고 정기 스냅샷은 없다
     room.shutdown().unwrap();
@@ -557,7 +560,7 @@ fn shutdown_writes_a_snapshot_on_a_hash_tick() {
 /// 시작하지도, 나중에 고르지도 않아야 한다.
 #[test]
 fn recovery_sets_aside_snapshots_newer_than_the_log() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let mut room = sample_room(Some(dir.path().to_path_buf()));
     let _host = run_ticks(&mut room, 8);
     room.shutdown().unwrap(); // 로그: HASH 2, 4, 6, 8. 스냅샷: 4, 8
@@ -584,7 +587,7 @@ fn recovery_sets_aside_snapshots_newer_than_the_log() {
 /// 복구한 판은 시작한 판의 일시정지 상태로, 로그의 마지막 틱에서 연다.
 #[test]
 fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let mut room = sample_room(Some(dir.path().to_path_buf()));
     let _host = run_ticks(&mut room, 9);
     let hash = room.state().hash();
@@ -679,7 +682,7 @@ fn settings_are_checked_without_persistence_too() {
 fn rejects_an_old_match_before_repairing_its_tail() {
     use std::io::Write;
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let path = dir.path().join(LOG_FILE);
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
@@ -733,7 +736,7 @@ fn rejects_an_old_match_before_repairing_its_tail() {
 /// 끝난 판이다.
 #[test]
 fn a_match_ends_with_its_time() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let mut room = timed_room(Some(dir.path().to_path_buf()), Some(3));
     let mut a = run_ticks(&mut room, 2);
     let mut b = join(&mut room, 2, "crimson", "", 256);
@@ -1295,7 +1298,7 @@ fn the_host_picks_the_time_limit_in_the_lobby() {
 #[test]
 fn the_picked_time_limit_outlives_the_server() {
     for (scenario, picked, last) in [(Some(3), 0, 9), (Some(3), 7, 7), (None, 5, 5)] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = match_dir();
         let open = || timed_room(Some(dir.path().to_path_buf()), scenario);
         let mut room = open();
         let a = join(&mut room, 1, "azure", "", 256);
@@ -1346,7 +1349,7 @@ fn the_picked_time_limit_outlives_the_server() {
 /// 적어 둔 것을 읽을 수 없으면 짐작하지 않고 열지 않는다.
 #[test]
 fn a_damaged_time_limit_stops_the_room_from_opening() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let mut room = timed_room(Some(dir.path().to_path_buf()), None);
     let _a = run_ticks(&mut room, 2);
     room.shutdown().unwrap();
@@ -1372,8 +1375,8 @@ fn a_damaged_time_limit_stops_the_room_from_opening() {
 }
 
 /// 제한 시간이 없는 샘플 판에서 호스트가 `picked`를 고르고 `ticks`틱을 둔 다음 서버를 내린 기록.
-fn recorded_match(picked: Option<u64>, ticks: u64) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+fn recorded_match(picked: Option<u64>, ticks: u64) -> MatchDir {
+    let dir = match_dir();
     let mut room = sample_room(Some(dir.path().to_path_buf()));
     let a = join(&mut room, 1, "azure", "", 256);
     if let Some(picked) = picked {
@@ -1505,7 +1508,7 @@ fn a_log_with_two_time_limits_is_refused() {
 /// 시작하자마자 꺼져 한 틱도 남지 않았으면 대기실로 열린다. 거기서 다시 고른 제한 시간이 이 판의 것이다.
 #[test]
 fn a_match_that_lost_its_first_ticks_may_pick_its_time_limit_again() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let mut room = sample_room(Some(dir.path().to_path_buf()));
     let a = join(&mut room, 1, "azure", "", 256);
     limit(&mut room, &a, 5);
@@ -1551,8 +1554,8 @@ fn open_hourly(dir: &Path, world: World) -> Result<Room, OpenError> {
 }
 
 /// 호스트가 `picked`를 고르고 `ticks`틱을 둔 뒤 서버를 내린 기록.
-fn hourly_match(picked: u64, ticks: u64) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+fn hourly_match(picked: u64, ticks: u64) -> MatchDir {
+    let dir = match_dir();
     let mut room = open_hourly(dir.path(), world_of(None)).unwrap();
     let a = join(&mut room, 1, "azure", "", 256);
     limit(&mut room, &a, picked);
@@ -1693,4 +1696,65 @@ fn a_log_that_is_refused_is_not_written_to() {
             "{says}"
         );
     }
+}
+
+/// 로그만 지우고 새 판을 하면, 지난 판의 스냅샷에서 복구를 시작하지 않는다.
+#[test]
+fn a_new_log_does_not_go_on_from_the_snapshots_of_the_last_one() {
+    let dir = match_dir();
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    let _host = run_ticks(&mut room, 5);
+    room.shutdown().unwrap(); // 스냅샷: 4, 5
+    std::fs::remove_file(dir.path().join(LOG_FILE)).unwrap();
+
+    // 다른 명령을 내린 새 판이 그 틱들을 지나고, 다음 스냅샷(8) 전에 갑자기 꺼진다.
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    assert_eq!(room.state().tick, 0);
+    let mut host = run_ticks(&mut room, 1);
+    let world = world_of(None);
+    let mut divisions = room.state().divisions.iter();
+    let division = divisions
+        .find(|d| Some(d.faction) == FactionId::new(AZURE))
+        .unwrap()
+        .id;
+    let mut ways = (0..16).map(ProvinceId);
+    let march = ways.find_map(|to| order_to(&world, room.state(), division, to));
+    send(&mut room, &mut host, march.unwrap()).unwrap();
+    for _ in 0..5 {
+        room.tick().unwrap();
+    }
+    let (tick, hash) = (room.state().tick, room.state().hash());
+    drop(room);
+
+    let room = sample_room(Some(dir.path().to_path_buf()));
+    assert_eq!((room.state().tick, room.state().hash()), (tick, hash));
+}
+
+/// 첫 로그를 쓰다가 꺼져 남은 빈 로그는 잃을 것이 없다. 치우고 새 판을 연다.
+#[test]
+fn a_first_log_that_was_never_written_is_made_again() {
+    let whole = {
+        let dir = match_dir();
+        sample_room(Some(dir.path().to_path_buf()));
+        log_bytes(dir.path())
+    };
+    for torn in [&whole[..0], &whole[..5], &whole[..30], &[0; 40]] {
+        let dir = match_dir();
+        std::fs::write(dir.path().join(LOG_FILE), torn).unwrap();
+        let mut room = sample_room(Some(dir.path().to_path_buf()));
+        assert_eq!(room.state().tick, 0);
+        assert_eq!(log_bytes(dir.path()), whole);
+        run_ticks(&mut room, 2);
+    }
+
+    // 돌던 판의 로그가 비워진 것이면 새 판으로 덮지 않는다.
+    let dir = match_dir();
+    let mut room = sample_room(Some(dir.path().to_path_buf()));
+    run_ticks(&mut room, 4);
+    room.shutdown().unwrap();
+    std::fs::write(dir.path().join(LOG_FILE), b"").unwrap();
+    let opened = open_named("m", Some(dir.path().to_path_buf()));
+    let error = opened.err().unwrap();
+    assert!(error.to_string().contains("not a command log"), "{error}");
+    assert!(log_bytes(dir.path()).is_empty());
 }
