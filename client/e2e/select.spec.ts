@@ -327,9 +327,19 @@ test("Escape and the right button drop the rectangle, and what was picked stays"
   expect(before.length).toBeGreaterThan(0);
   await redrawn(page);
   const [c, d] = await corners((within) => !within.length);
-  const orders = () => page.evaluate((ids) => ids.map((id) => window.sandtable.store.division(id)!.path.at(-1)), before);
-  const going = await orders();
-  for (const drop of [() => page.keyboard.press("Escape"), () => page.mouse.down({ button: "right" }), () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
+  // An order would be sent through here, and a menu asked for is an order.
+  await page.evaluate(() => {
+    const w = window as unknown as { sent: number; menus: number };
+    [w.sent, w.menus] = [0, 0];
+    window.sandtable.session.move = () => ++w.sent;
+    document.querySelector("canvas.map")!.addEventListener("contextmenu", () => w.menus++);
+  });
+  const right = async () => {
+    await page.mouse.down({ button: "right" });
+    // The browser of the checks asks for no menu while the left button is down; those of players do.
+    await page.locator("canvas.map").dispatchEvent("contextmenu", { button: 2, clientX: d.x, clientY: d.y });
+  };
+  for (const drop of [() => page.keyboard.press("Escape"), right, () => page.evaluate(() => window.dispatchEvent(new Event("blur")))]) {
     await page.mouse.move(c.x, c.y);
     await page.mouse.down();
     await page.mouse.move(d.x, d.y, { steps: 3 });
@@ -342,8 +352,13 @@ test("Escape and the right button drop the rectangle, and what was picked stays"
     await page.mouse.up({ button: "right" });
     expect(await selected()).toEqual(before);
   }
-  expect(await page.evaluate(() => window.sandtable["pending"].size)).toBe(0);
-  expect(await orders()).toEqual(going);
+  const seen = await page.evaluate(() => {
+    delete (window.sandtable.session as { move?: unknown }).move; // the one above
+    const { sent, menus } = window as unknown as { sent: number; menus: number };
+    return { sent, menus };
+  });
+  expect(seen.menus).toBeGreaterThan(0);
+  expect(seen.sent).toBe(0);
 });
 
 test("a rectangle goes on over panels, the bar and the edge of the window, and ends at the edge of the map", async () => {
