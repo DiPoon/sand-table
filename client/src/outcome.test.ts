@@ -55,7 +55,7 @@ test("what became of a faction that fell", () => {
   expect(text(DefeatCause.OVERRUN, 3, 12)).toBe("폴란드 — 생산 시설을 거의 다 잃고 항복했습니다. 남은 땅 12칸이 소련에 넘어갔습니다.");
   expect(text(DefeatCause.SURRENDERED, 0, 5)).toBe("폴란드 — 항복했습니다. 남은 땅 5칸은 주인이 없습니다.");
   // Nothing was left: nothing to say of it.
-  expect(text(DefeatCause.DESTROYED, 0, 0)).toBe("폴란드 — 사단과 생산 시설을 모두 잃었습니다.");
+  expect(text(DefeatCause.DESTROYED, 0, 0)).toBe("폴란드 — 땅에 선 사단과 생산 시설이 하나도 남지 않았습니다. 군함과 바다 위의 사단은 세지 않습니다.");
 });
 
 test("several that fell at once are told in one line", () => {
