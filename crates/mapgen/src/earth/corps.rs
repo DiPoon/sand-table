@@ -1,5 +1,7 @@
 //! 처음 군단. 표가 정한 수만큼, 마주 보는 나라와의 국경을 나눠 선다.
 
+use std::collections::BTreeSet;
+
 use crate::GenerateError;
 use crate::choose::first_max_by_key;
 use crate::earth::files::{GeoError, Geography};
@@ -36,13 +38,31 @@ pub(crate) fn corps(
             let facing = facing.expect("읽을 때 확인한 나라");
             let city = border.near.as_ref().unwrap_or(&setup.center);
             let city = (geo.cities.iter()).position(|c| &c.key == city);
-            let city = city_cells[city.expect("읽을 때 확인한 도시")]
-                .expect("시설이 있는 도시에는 칸이 있다(settle.rs)");
-            let piece = (pieces.iter().find(|piece| piece.contains(&city)))
-                .expect("시설이 있는 도시는 제 나라의 땅에 있다");
-            let fronts = fronts(&near, map, piece, facing);
+            let cell = city_cells[city.expect("읽을 때 확인한 도시")];
+            let piece = pieces
+                .iter()
+                .find(|piece| cell.is_some_and(|cell| piece.contains(&cell)));
+            let Some(piece) = piece else {
+                let city = border.near.as_ref().unwrap_or(&setup.center);
+                let text = format!("{city} is not on the land of {}", setup.id);
+                return Err(GeoError::Setup(text).into());
+            };
+            let across = match border.overseas {
+                true => map.seas_beside(|p| map.faction_of(p) == Some(facing)),
+                false => BTreeSet::new(),
+            };
+            let faces = |p: usize| match border.overseas {
+                true => map.seas_of[p].iter().any(|sea| across.contains(sea)),
+                false => near[p].iter().any(|&n| map.faction_of(n) == Some(facing)),
+            };
+            let fronts = fronts(&near, map, piece, faces);
             if fronts.is_empty() {
-                let text = format!("{} and {other} share no border", setup.id);
+                let what = if border.overseas {
+                    "narrow sea"
+                } else {
+                    "border"
+                };
+                let text = format!("{} and {other} share no {what}", setup.id);
                 return Err(GeoError::Setup(text).into());
             }
             // 국경의 조각과, 그 조각에 서는 군단 가운데 몇 번째인가.
@@ -72,6 +92,7 @@ pub(crate) fn corps(
                         Unit::Infantry => (&mut counts[0], "보병사단"),
                         Unit::Breakthrough => (&mut counts[1], "돌파사단"),
                         Unit::Armor => (&mut counts[2], "기갑사단"),
+                        Unit::Warship => unreachable!("군단에는 군함이 없다"),
                     };
                     *number += 1;
                     map.divisions.push(Division {
@@ -79,7 +100,7 @@ pub(crate) fn corps(
                         unit,
                         name: format!("제{number}{kind}"),
                         at,
-                        army,
+                        army: Some(army),
                     });
                 }
             }
@@ -88,11 +109,15 @@ pub(crate) fn corps(
     Ok(())
 }
 
-/// 땅덩어리 `piece`의 칸 가운데 나라 `facing`과 맞닿은 것들. 이어진 조각마다 국경을 따라 선 차례다.
+/// 땅덩어리 `piece`의 칸 가운데 `faces`인 것(상대와 맞닿은 칸)들. 이어진 조각마다 국경을 따라 선 차례다.
 /// 한 칸 건너에서 이어지는 조각은 하나로 친다.
-fn fronts(near: &[Vec<usize>], map: &Map, piece: &[usize], facing: usize) -> Vec<Vec<usize>> {
-    let touches = |p: usize| near[p].iter().any(|&n| map.faction_of(n) == Some(facing));
-    let mut border: Vec<usize> = piece.iter().copied().filter(|&p| touches(p)).collect();
+fn fronts(
+    near: &[Vec<usize>],
+    map: &Map,
+    piece: &[usize],
+    faces: impl Fn(usize) -> bool,
+) -> Vec<Vec<usize>> {
+    let mut border: Vec<usize> = piece.iter().copied().filter(|&p| faces(p)).collect();
     border.sort_unstable();
     let home = map.faction_of(piece[0]);
     let inside = |p: usize| border.binary_search(&p).is_ok();
@@ -169,7 +194,7 @@ fn share(fronts: &[Vec<usize>], count: usize) -> Vec<usize> {
     shares
 }
 
-/// 해협처럼 국경이 짧아 한 칸에 셋보다 많이 서게 되면, 그 뒤의 칸들을 한 줄씩 더한다.
+/// 국경이 짧아 한 칸에 셋보다 많이 서게 되면, 그 뒤의 칸들을 한 줄씩 더한다.
 fn deepen(map: &Map, f: usize, mut cells: Vec<usize>, slots: usize) -> Vec<usize> {
     while cells.len() * 3 < slots {
         let mut more: Vec<usize> = (cells.iter())

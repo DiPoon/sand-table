@@ -8,10 +8,12 @@ scale: {map: 40, real: 60}
 # Rough groups along today's borders, after who held what around 1936. land: countries by their
 # three letters, or a division of one by its code in frame.yaml, which goes first. Small countries
 # go with a larger neighbour or a group. policy: how an opponent leads the country when no person does,
-# attack or defend (docs/opponents.md). Land nobody is given, and islands no strait reaches, belong
-# to no one. factories: the level at each city, which also gets a hub and a railway to the center.
+# attack or defend (docs/opponents.md). Land nobody is given, and islands that no strait joins to
+# the mainland, belong to no one. factories: the level at each city, which also gets a hub and a railway to the center.
 # corps: how many stand on the border with a neighbour, on the piece of land that the city `near` is on
-# (the center's if it is left out).
+# (the center's if it is left out). overseas: they stand on the coast, along the seas that also touch the
+# neighbour. fleet: how many warships lie off each port, a city on the coast; it gets
+# a hub.
 countries:
   - id: britain
     name: 영국
@@ -19,7 +21,8 @@ countries:
     land: [GBR, EGY, ISR, PSX, WSB, JOR, IRQ, KWT, SAU]
     center: London
     factories: {London: 10, Birmingham: 7, Manchester: 7, Leeds: 4, Glasgow: 5, Cardiff: 3, Cairo: 4, Alexandria: 2, Tel Aviv-Yafo: 1, Baghdad: 2, Basra: 1}
-    corps: [{facing: france, count: 1}, {facing: italy, count: 1, near: Cairo}, {facing: turkey, count: 1, near: Baghdad}]
+    corps: [{facing: france, count: 1, overseas: true}, {facing: italy, count: 1, near: Cairo}, {facing: turkey, count: 1, near: Baghdad}]
+    fleet: {London: 3, Glasgow: 2, Cardiff: 1, Alexandria: 2}
   - id: danube
     name: 도나우·발칸
     policy: defend
@@ -27,6 +30,7 @@ countries:
     center: Belgrade
     factories: {Belgrade: 5, Prague: 6, Budapest: 5, Bucharest: 5, Zagreb: 2, Sofia: 2, Athens: 2, Thessaloniki: 1, Cluj-Napoca: 1}
     corps: [{facing: germany, count: 1}, {facing: italy, count: 1}, {facing: soviet, count: 1}, {facing: turkey, count: 1}]
+    fleet: {Athens: 1}
   - id: france
     name: 프랑스
     policy: defend
@@ -34,6 +38,7 @@ countries:
     center: Paris
     factories: {Paris: 10, Lyon: 5, Lille: 5, Marseille: 3, Bordeaux: 2, Toulouse: 2, Brussels: 4, Rotterdam: 4, Zurich: 2, Algiers: 2, Tunis: 1, Casablanca: 2, Damascus: 2}
     corps: [{facing: germany, count: 3}, {facing: italy, count: 1}, {facing: iberia, count: 1}, {facing: turkey, count: 1, near: Damascus}]
+    fleet: {Marseille: 2, Bordeaux: 1, Rotterdam: 1, Algiers: 1}
   - id: germany
     name: 독일
     policy: attack
@@ -41,6 +46,7 @@ countries:
     center: Berlin
     factories: {Berlin: 10, Essen: 10, Hamburg: 6, Leipzig: 7, Munich: 5, Stuttgart: 6, Frankfurt: 5, Hannover: 4, Vienna: 5}
     corps: [{facing: france, count: 3}, {facing: poland, count: 2}, {facing: danube, count: 1}]
+    fleet: {Kiel: 3}
   - id: iberia
     name: 이베리아
     policy: defend
@@ -48,6 +54,7 @@ countries:
     center: Madrid
     factories: {Madrid: 5, Barcelona: 5, Bilbao: 4, Valencia: 2, Seville: 2, Lisbon: 3, Porto: 1}
     corps: [{facing: france, count: 2}]
+    fleet: {Lisbon: 1, Barcelona: 1}
   - id: italy
     name: 이탈리아
     policy: attack
@@ -55,13 +62,15 @@ countries:
     center: Rome
     factories: {Rome: 6, Milan: 7, Turin: 6, Genoa: 3, Florence: 2, Naples: 3, Palermo: 1, Tripoli: 2, Banghazi: 1}
     corps: [{facing: france, count: 1}, {facing: danube, count: 1}, {facing: britain, count: 1, near: Tripoli}]
+    fleet: {Naples: 2, Genoa: 1, Palermo: 1, Tripoli: 1}
   - id: nordic
     name: 북유럽
     policy: defend
     land: [NOR, SWE, FIN, ALD, DNK]
     center: Stockholm
     factories: {Stockholm: 6, Goteborg: 4, Malmo: 2, Oslo: 4, Kobenhavn: 4, Helsinki: 4, Trondheim: 1, Oulu: 1}
-    corps: [{facing: soviet, count: 1}, {facing: germany, count: 1}]
+    corps: [{facing: soviet, count: 1}, {facing: germany, count: 1, near: Aarhus}]
+    fleet: {Stockholm: 1, Goteborg: 1, Kobenhavn: 1}
   - id: poland
     name: 폴란드·발트
     policy: defend
@@ -69,6 +78,7 @@ countries:
     center: Warsaw
     factories: {Warsaw: 7, Katowice: 6, Lodz: 4, Poznan: 3, Gdansk: 3, Vilnius: 2, Riga: 3, Tallinn: 1}
     corps: [{facing: germany, count: 2}, {facing: soviet, count: 1}]
+    fleet: {Gdansk: 1}
   - id: soviet
     name: 소련
     policy: attack
@@ -76,17 +86,19 @@ countries:
     center: Moscow
     factories: {Moscow: 10, St. Petersburg: 9, Nizhny Novgorod: 5, Kharkiv: 7, Kiev: 5, Donetsk: 7, Minsk: 3, Odessa: 2, Rostov: 3, Volgograd: 4, Samara: 4, Kazan: 3, Yekaterinburg: 6, Chelyabinsk: 6, Baku: 4, Tbilisi: 2}
     corps: [{facing: poland, count: 2}, {facing: danube, count: 1}, {facing: nordic, count: 1}, {facing: turkey, count: 1}]
+    fleet: {St. Petersburg: 2, Odessa: 2}
   - id: turkey
     name: 터키·이란
     policy: attack
     land: [TUR, IRN]
     center: Ankara
     factories: {Ankara: 4, Istanbul: 6, Izmir: 3, Adana: 2, Erzurum: 1, Tabriz: 2, Tehran: 4}
-    corps: [{facing: soviet, count: 1}, {facing: danube, count: 1}, {facing: france, count: 1}]
+    corps: [{facing: soviet, count: 1}, {facing: danube, count: 1, near: Istanbul}, {facing: france, count: 1}]
+    fleet: {Istanbul: 1, Izmir: 1}
 
-# Narrow waters that divisions walk across. A province stands at each of the two places, and the two
-# touch with a large river between them.
-# names: what the two provinces are called. No other sea can be crossed.
+# Straits. A land province stands at each of the two places, and a single sea province in the middle, which
+# touches both and joins the seas at its two ends: who holds it shuts the strait.
+# names: what the two land provinces are called.
 straits:
   - {name: 도버 해협, between: [51.2N 0.85E, 50.7N 2.05E], names: [도버, 칼레]}
   - {name: 지브롤터 해협, between: [36.4N 5.6W, 35.45N 5.6W], names: [지브롤터, 탕헤르]}

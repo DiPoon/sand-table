@@ -1,5 +1,5 @@
-//! 커밋된 유럽 지도가 실제 유럽인가: 아는 도시가 제 나라의 땅에 제 방향으로 있고, 정해 둔 해협으로만
-//! 바다를 건너고, 나라마다 군단이 설 국경과 스스로 도는 경제가 있다.
+//! 커밋된 유럽 지도가 실제 유럽인가: 아는 도시가 제 나라의 땅에 제 방향으로 있고, 해협마다 막을 수 있는
+//! 바다 한 칸이 있고, 나라마다 군단이 설 국경과 스스로 도는 경제가 있다.
 //!
 //! 지도가 생성기와 같은지는 `committed.rs`가 본다.
 
@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use mapgen::earth::Geography;
 use sim::testkit::order_to;
-use sim::{Command, Engine, FactionId, ProvinceId, River, State, World};
+use sim::{Command, Engine, FactionId, Order, ProvinceId, River, World};
 
 fn europe() -> World {
     data::load(&common::data_dir(), "europe").unwrap()
@@ -138,8 +138,8 @@ fn rivers_pass_their_cities() {
     }
 }
 
-/// 육지의 덩어리마다 그 칸들. `cut`의 짝 사이는 지나지 않는다.
-fn pieces(world: &World, cut: &BTreeSet<(usize, usize)>) -> Vec<BTreeSet<usize>> {
+/// 육지의 덩어리마다 그 칸들.
+fn pieces(world: &World) -> Vec<BTreeSet<usize>> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for start in 0..world.provinces.len() {
@@ -151,7 +151,7 @@ fn pieces(world: &World, cut: &BTreeSet<(usize, usize)>) -> Vec<BTreeSet<usize>>
         while let Some(p) = stack.pop() {
             for e in &world.province(ProvinceId::from_index(p)).edges {
                 let q = e.to.index();
-                if !cut.contains(&(p.min(q), p.max(q))) && seen.insert(q) {
+                if seen.insert(q) {
                     piece.insert(q);
                     stack.push(q);
                 }
@@ -162,15 +162,15 @@ fn pieces(world: &World, cut: &BTreeSet<(usize, usize)>) -> Vec<BTreeSet<usize>>
     out
 }
 
-/// `from`에서 칸마다 걸음의 수. `cut`의 짝 사이는 지나지 않는다.
-fn steps(world: &World, cut: &BTreeSet<(usize, usize)>, from: usize) -> Vec<Option<u32>> {
+/// `from`에서 칸마다 걸음의 수.
+fn steps(world: &World, from: usize) -> Vec<Option<u32>> {
     let mut steps = vec![None; world.provinces.len()];
     steps[from] = Some(0);
     let mut queue = VecDeque::from([from]);
     while let Some(p) = queue.pop_front() {
         for e in &world.province(ProvinceId::from_index(p)).edges {
             let q = e.to.index();
-            if steps[q].is_none() && !cut.contains(&(p.min(q), p.max(q))) {
+            if steps[q].is_none() {
                 steps[q] = steps[p].map(|n| n + 1);
                 queue.push_back(q);
             }
@@ -179,7 +179,7 @@ fn steps(world: &World, cut: &BTreeSet<(usize, usize)>, from: usize) -> Vec<Opti
     steps
 }
 
-/// 걸어서 건너는 해협의 양쪽 칸.
+/// 해협의 양쪽 칸.
 const STRAITS: [[&str; 2]; 9] = [
     ["도버", "칼레"],
     ["지브롤터", "탕헤르"],
@@ -192,9 +192,83 @@ const STRAITS: [[&str; 2]; 9] = [
     ["케르치", "타만"],
 ];
 
-/// 해협마다 사단 하나가 한쪽에서 다른 쪽으로 걸어 건넌다. 배가 있어야 갈 곳으로는 가지 못한다.
+/// 두 칸 사이의 해협: 둘에 함께 닿는 바다 가운데, 둘의 한가운데에 가장 가까운 칸.
+fn strait(world: &World, names: [&str; 2]) -> ProvinceId {
+    let [a, b] = names.map(|name| world.province(at(world, name)));
+    let off = |p: ProvinceId| {
+        let p = world.province(p);
+        f2(2 * p.x - a.x - b.x, 2 * p.y - a.y - b.y)
+    };
+    let shared = a.lanes.iter().map(|lane| lane.to);
+    let shared = shared.filter(|sea| b.lanes.iter().any(|lane| lane.to == *sea));
+    (shared.min_by_key(|&sea| off(sea))).unwrap_or_else(|| panic!("no sea between {names:?}"))
+}
+
+/// `shut`를 지나지 않고 바다로만 갈 때, `from`의 앞바다에서 닿는 바다 칸들.
+fn waters(world: &World, shut: &[ProvinceId], from: &str) -> BTreeSet<ProvinceId> {
+    let seas = |p: ProvinceId| {
+        let lanes = world.province(p).lanes.iter().map(|lane| lane.to);
+        lanes.filter(|&q| world.is_sea(q) && !shut.contains(&q))
+    };
+    let mut stack: Vec<_> = seas(at(world, from)).collect();
+    let mut seen: BTreeSet<_> = stack.iter().copied().collect();
+    while let Some(p) = stack.pop() {
+        stack.extend(seas(p).filter(|&q| seen.insert(q)));
+    }
+    seen
+}
+
+/// `from`의 앞바다에서 `to`의 해안에 배로 닿는가.
+fn sails(world: &World, shut: &[ProvinceId], from: &str, to: &str) -> bool {
+    let reached = waters(world, shut, from);
+    let lanes = &world.province(at(world, to)).lanes;
+    lanes.iter().any(|lane| reached.contains(&lane.to))
+}
+
+/// 해협의 양쪽은 맞닿지 않는다. 가운데의 바다 한 칸으로 사단이 건너고, 군함이 그 칸 하나를 막으면 바다가 갈라진다.
 #[test]
-fn divisions_walk_across_every_strait() {
+fn every_strait_is_one_sea_that_can_be_shut() {
+    let world = europe();
+    let mut shut = BTreeMap::new();
+    for names in STRAITS {
+        let [a, b] = names.map(|name| at(&world, name));
+        assert!(world.edge(a, b).is_none(), "{names:?} touch");
+        shut.insert(names, strait(&world, names));
+    }
+    let shut = |names| std::slice::from_ref(&shut[&names]).to_vec();
+    for (from, to) in [
+        ("리스본", "알제"),
+        ("아테네", "오데사"),
+        ("오데사", "로스토프나도누"),
+        ("런던", "스톡홀름"),
+    ] {
+        assert!(sails(&world, &[], from, to), "{from} → {to}");
+    }
+    for (names, from, to) in [
+        (["지브롤터", "탕헤르"], "리스본", "알제"),
+        (["이스탄불", "이즈미트"], "아테네", "오데사"),
+        (["겔리볼루", "차나칼레"], "아테네", "오데사"),
+        (["케르치", "타만"], "오데사", "로스토프나도누"),
+    ] {
+        assert!(!sails(&world, &shut(names), from, to), "{names:?}");
+    }
+    // 발트해의 입구는 셋이다. 둘만 막으면 나머지 하나로 지난다.
+    let belts = [
+        ["콜링", "오덴세"],
+        ["오덴세", "코펜하겐"],
+        ["코펜하겐", "말뫼"],
+    ]
+    .map(|names| shut(names)[0]);
+    assert!(!sails(&world, &belts, "런던", "스톡홀름"));
+    for open in 0..3 {
+        let two: Vec<_> = (0..3).filter(|&k| k != open).map(|k| belts[k]).collect();
+        assert!(sails(&world, &two, "런던", "스톡홀름"), "{open}");
+    }
+}
+
+/// 해협마다 사단 하나가 한쪽에서 다른 쪽으로 배를 타고 건넌다. 걸어서는 섬으로 가지 못한다.
+#[test]
+fn divisions_sail_across_every_strait() {
     let mut world = europe();
     let template = world.initial_divisions[0].clone();
     world.initial_divisions = STRAITS
@@ -211,18 +285,19 @@ fn divisions_walk_across_every_strait() {
         .collect();
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(1);
-    let go = |state: &State, n: usize, to: &str| {
-        let order = order_to(&world, state, state.divisions[n].id, at(&world, to))?;
-        let faction = state.divisions[n].faction;
-        Some(Command { faction, order })
-    };
-    for (n, overseas) in [(0, "더블린"), (1, "칼리아리")] {
-        assert!(go(&state, n, overseas).is_none(), "{overseas}");
+    for (n, island) in [(0, "칼레"), (4, "오덴세"), (7, "메시나")] {
+        let on_foot = order_to(&world, &state, state.divisions[n].id, at(&world, island));
+        assert!(on_foot.is_none(), "{island}");
     }
-    let orders: Vec<Command> = STRAITS
-        .iter()
-        .enumerate()
-        .map(|(n, [_, to])| go(&state, n, to).unwrap())
+    let orders: Vec<Command> = (state.divisions.iter().zip(STRAITS))
+        .map(|(d, names)| Command {
+            faction: d.faction,
+            order: Order::March {
+                division: d.id,
+                path: vec![strait(&world, names), at(&world, names[1])],
+                afresh: true,
+            },
+        })
         .collect();
     let refused = engine.step(&mut state, &orders).rejections;
     assert!(refused.is_empty(), "{refused:?}");
@@ -234,96 +309,77 @@ fn divisions_walk_across_every_strait() {
     }
 }
 
-/// 표의 해협마다 이름이 적힌 두 칸이 큰 강을 사이에 두고 맞닿는다. 그 강들을 막으면 영국, 시칠리아,
-/// 핀섬, 셸란섬이 대륙에서 떨어진다. 곧 다른 바다를 건너 그리로 가는 길은 없다.
+/// 대륙과, 거기서 해협으로 이어지는 섬에만 나라가 있다. 나머지 섬은 주인도 시설도 없다.
 #[test]
-fn the_sea_is_crossed_only_at_the_straits() {
+fn only_islands_beyond_the_straits_belong_to_a_country() {
     let world = europe();
-    let straits: BTreeSet<(usize, usize)> = STRAITS
-        .map(|names| {
-            let [a, b] = names.map(|name| at(&world, name));
-            let edge = world
-                .edge(a, b)
-                .unwrap_or_else(|| panic!("{names:?} touch"));
-            assert_eq!(edge.river, Some(River::Large), "{names:?}");
-            (a.index().min(b.index()), a.index().max(b.index()))
-        })
-        .into();
-
-    let home = |pieces: &[BTreeSet<usize>], city: &str| {
-        let p = at(&world, city).index();
-        pieces.iter().position(|piece| piece.contains(&p)).unwrap()
-    };
-    let open = pieces(&world, &BTreeSet::new());
-    let shut = pieces(&world, &straits);
-    let mainland = home(&shut, "파리");
-    for city in ["런던", "팔레르모", "오덴세", "코펜하겐"] {
-        assert_eq!(home(&open, city), home(&open, "파리"), "{city}");
-        assert_ne!(home(&shut, city), mainland, "{city}");
+    let mut size = BTreeMap::new();
+    let mut unowned = 0;
+    for piece in pieces(&world) {
+        let named = ["파리", "런던", "메시나", "코펜하겐", "오덴세"];
+        let name = (named.into_iter()).find(|name| piece.contains(&at(&world, name).index()));
+        if let Some(name) = name {
+            size.insert(name, piece.len());
+        } else {
+            unowned += 1;
+        }
+        for p in piece {
+            let province = &world.provinces[p];
+            let held = world.initial_control[p].is_some();
+            assert_eq!(held, name.is_some(), "{}", province.name);
+            let works = province.hub > 0 || province.factory > 0;
+            assert!(held || !works, "{}", province.name);
+        }
     }
-    assert_ne!(home(&shut, "런던"), home(&shut, "코펜하겐"));
-    // 해협 곁에 다른 건널목이 없다: 해협을 막으면 맞은편까지는 멀리 돌아가야 한다.
-    for &(a, b) in &straits {
-        let steps = steps(&world, &straits, a)[b];
-        assert!(
-            steps.is_none_or(|n| n > 10),
-            "{steps:?} steps around {} - {}",
-            world.provinces[a].name,
-            world.provinces[b].name
-        );
-    }
-    // 나머지 해협은 걸어서 돌아갈 수 있는 곳 사이의 지름길이다.
-    for city in [
-        "스톡홀름",
-        "로마",
-        "이스탄불",
-        "앙카라",
-        "카이로",
-        "탕헤르",
-        "케르치",
-    ] {
-        assert_eq!(home(&shut, city), mainland, "{city}");
-    }
+    assert!(size["파리"] > 3000 && unowned > 10);
+    size.remove("파리");
+    let islands = [("런던", 63), ("메시나", 6), ("코펜하겐", 5), ("오덴세", 1)];
+    assert_eq!(size, BTreeMap::from(islands));
 }
 
-/// 걸어서 닿을 수 없는 섬은 누구의 것도 아니고, 나머지는 모두 누군가의 것이다.
+/// 나라마다 제 항구의 앞바다에 군함이 있고, 영국의 것이 가장 많다.
 #[test]
-fn islands_out_of_reach_belong_to_no_one() {
+fn every_country_has_a_fleet_off_its_ports() {
     let world = europe();
-    let mut pieces = pieces(&world, &BTreeSet::new());
-    let reached = at(&world, "파리").index();
-    let mainland = pieces.iter().position(|p| p.contains(&reached)).unwrap();
-    let mainland = pieces.swap_remove(mainland);
-    for p in mainland {
-        assert!(
-            world.initial_control[p].is_some(),
-            "{}",
-            world.provinces[p].name
-        );
+    let mut fleets: BTreeMap<&str, usize> = BTreeMap::new();
+    for d in &world.initial_divisions {
+        let naval = world.unit_type(d.unit_type).naval;
+        assert_eq!(naval, world.is_sea(d.location), "{}", d.name);
+        if naval {
+            assert_eq!(d.army, None);
+            let key = &world.factions[d.faction.index()].key;
+            *fleets.entry(key).or_default() += 1;
+        }
     }
-    assert!(pieces.len() > 10);
-    for p in pieces.into_iter().flatten() {
-        let province = &world.provinces[p];
-        assert_eq!(world.initial_control[p], None, "{}", province.name);
-        assert_eq!(
-            (province.hub, province.factory),
-            (0, 0),
-            "{}",
-            province.name
-        );
-    }
+    assert_eq!(fleets.len(), world.factions.len(), "{fleets:?}");
+    let most = fleets.remove("britain").unwrap();
+    assert!(fleets.values().all(|&n| n < most), "{most} {fleets:?}");
 }
 
-/// 군단은 국경에 선다. 사단마다 다른 나라의 땅이 두 걸음 안에 있고(해협처럼 짧은 국경에서는 뒤의 칸에도
-/// 선다), 한 칸에 넷보다 많이 서지 않는다.
+/// 군단은 국경에 선다. 사단마다 다른 나라의 땅이 두 걸음 안에 있고(짧은 국경에서는 뒤의 칸에도 선다), 바다 건너의
+/// 나라를 마주 보는 군단은 그 나라에 닿은 바다의 해안에서 두 걸음 안에 선다. 한 칸에 넷보다 많이 서지 않는다.
 #[test]
 fn corps_stand_on_the_borders() {
     let world = europe();
-    assert!((200..=300).contains(&world.initial_divisions.len()));
+    let troops: Vec<_> = (world.initial_divisions.iter())
+        .filter(|d| !world.unit_type(d.unit_type).naval)
+        .collect();
+    assert!((200..=300).contains(&troops.len()));
+    let [home, jutland] = ["런던", "콜링"].map(|name| {
+        let p = at(&world, name).index();
+        // 콜링은 대륙에 붙어 있으므로 제 나라의 땅만 따라간다.
+        let same = |q: &usize| world.initial_control[*q] == world.initial_control[p];
+        let piece = (pieces(&world).into_iter()).find(|piece| piece.contains(&p));
+        let steps = steps(&world, p);
+        let piece = piece.unwrap().into_iter().filter(same);
+        piece
+            .filter(|&q| steps[q] <= Some(9))
+            .collect::<BTreeSet<_>>()
+    });
     let mut corps: BTreeMap<FactionId, BTreeSet<_>> = BTreeMap::new();
     let mut standing: BTreeMap<ProvinceId, usize> = BTreeMap::new();
     let mut posts: BTreeMap<_, Vec<ProvinceId>> = BTreeMap::new();
-    for d in &world.initial_divisions {
+    for d in troops {
         corps.entry(d.faction).or_default().insert(d.army.unwrap());
         *standing.entry(d.location).or_default() += 1;
         posts.entry(d.army.unwrap()).or_default().push(d.location);
@@ -331,16 +387,25 @@ fn corps_stand_on_the_borders() {
         let foreign = |p: ProvinceId| {
             world.initial_control[p.index()].is_some_and(|holder| holder != d.faction)
         };
-        assert!(
-            next(d.location).any(|p| foreign(p) || next(p).any(foreign)),
-            "{} stands away from the border",
-            d.name
-        );
+        // 영국 본섬의 군단은 프랑스와 바다를 사이에 둔다.
+        let shore = |p: ProvinceId| world.province(p).lanes.iter().map(|lane| lane.to);
+        let across = |p: ProvinceId| shore(p).any(|sea| shore(sea).any(foreign));
+        let faces = |p: ProvinceId| match home.contains(&d.location.index()) {
+            true => across(p),
+            false => next(p).any(foreign),
+        };
+        // 유틀란트의 국경은 콜링 한 칸이라, 군단이 그 뒤로 두 줄까지 선다.
+        let behind = |p: ProvinceId| next(p).any(faces);
+        let near = match jutland.contains(&d.location.index()) {
+            true => next(d.location).any(behind),
+            false => faces(d.location) || behind(d.location),
+        };
+        assert!(near, "{} stands away from the border", d.name);
     }
     // 한 군단은 이어진 국경에 함께 선다: 국경을 따라 이웃한 두 사단이 여섯 걸음 안이다.
     for (army, posts) in &posts {
         for pair in posts.windows(2) {
-            let steps = steps(&world, &BTreeSet::new(), pair[0].index())[pair[1].index()];
+            let steps = steps(&world, pair[0].index())[pair[1].index()];
             assert!(steps <= Some(6), "{army:?} jumps {steps:?} steps");
         }
     }
@@ -357,7 +422,8 @@ fn corps_stand_on_the_borders() {
     );
 }
 
-/// 따로 떨어진 땅덩어리도 생산 시설과 허브가 있으면 허브마다 철도로 시설에 이어진다.
+/// 따로 떨어진 땅덩어리도 생산 시설과 허브가 있으면 허브마다 철도로 시설에 이어진다. 시설이 없는 땅덩어리의 허브는
+/// 항구다. 바다로만 실어 올 수 있기 때문이다.
 #[test]
 fn railways_join_the_hubs() {
     let world = europe();
@@ -377,8 +443,24 @@ fn railways_join_the_hubs() {
                     }
                 }
             }
+            let mut land = BTreeSet::from([hub]);
+            let mut stack = vec![hub];
+            while let Some(p) = stack.pop() {
+                let edges = world.province(p).edges.iter().map(|e| e.to);
+                stack.extend(edges.filter(|&q| own(q) && land.insert(q)));
+            }
+            let works = |p: &ProvinceId| world.province(*p).factory > 0;
+            if !land.iter().any(works) {
+                let coast = |p: &&ProvinceId| world.province(**p).coast;
+                assert!(
+                    seen.iter().any(|p| coast(&p)),
+                    "{}",
+                    world.province(hub).name
+                );
+                continue;
+            }
             assert!(
-                seen.iter().any(|&p| world.province(p).factory > 0),
+                seen.iter().any(works),
                 "{}: no railway joins {} to a factory",
                 faction.key,
                 world.province(hub).name
@@ -410,7 +492,9 @@ fn a_wrong_table_is_refused() {
         ("{Berlin: 10", "{Berlin: 11", "a factory is level 1 to 10"),
         ("{map: 40,", "{map: 1,", "map must be 5 to 40"),
         ("name: 독일", "name: \"독\\n일\"", "no control characters"),
-        ("near: Cairo", "near: Paris", "a city without a factory"),
+        ("near: Cairo", "near: Atlantis", "no city \"Atlantis\""),
+        ("{Kiel: 3}", "{Atlantis: 3}", "no city \"Atlantis\""),
+        ("{Kiel: 3}", "{Kiel: 0}", "a fleet has 1 to 50 warships"),
         // 독일의 군단은 프랑스 쪽 셋, 폴란드 쪽 둘, 도나우 쪽 하나다.
         (
             "{facing: france, count: 3}",
@@ -466,12 +550,13 @@ fn a_wrong_table_is_refused() {
     assert!(error.contains("not a binary PGM"), "{error}");
 }
 
-/// 표의 두 도시가 한 칸에 들면, 하나가 중심 도시여도 두 이름을 적고 거부한다. 그대로 만들면 뒤의 도시가
-/// 앞의 도시의 시설을 덮어쓴다.
+/// 표가 땅과 맞지 않아도 까닭을 알린다. 두 도시가 한 칸에 들면, 하나가 중심 도시여도 두 이름을 적고 거부한다. 그대로
+/// 만들면 뒤의 도시가 앞의 도시의 시설을 덮어쓴다.
 #[test]
-fn two_cities_in_one_province_are_refused() {
+fn a_table_that_does_not_fit_the_land_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let table = common::copy_europe(dir.path());
+    let mut tried = Vec::new();
     for (old, new, why) in [
         (
             "{Berlin: 10",
@@ -483,16 +568,49 @@ fn two_cities_in_one_province_are_refused() {
             "Rotterdam: 4, The Hague: 1",
             "france: Rotterdam and The Hague are in the same province",
         ),
+        // 표만 보아서는 알 수 없는 것: 도시가 어느 나라의 땅이고 바다에 닿는가, 어느 해안이 마주 보는가.
+        (
+            "near: Cairo",
+            "near: Paris",
+            "Paris is not on the land of britain",
+        ),
+        (
+            "{Kiel: 3}",
+            "{Berlin: 3}",
+            "germany: Berlin does not touch the sea",
+        ),
+        (
+            "{Kiel: 3}",
+            "{Gdansk: 3}",
+            "germany: Gdansk is not on its land",
+        ),
+        (
+            "{facing: france, count: 1, overseas: true}",
+            "{facing: france, count: 1}",
+            "britain and france share no border",
+        ),
+        (
+            "{facing: france, count: 1, overseas: true}",
+            "{facing: soviet, count: 1, overseas: true}",
+            "britain and soviet share no narrow sea",
+        ),
     ] {
         assert!(table.contains(old), "{old}");
         let setup = dir.path().join("geo/europe/setup.yaml");
         std::fs::write(setup, table.replacen(old, new, 1)).unwrap();
-        let geo = Geography::read(dir.path(), "europe").unwrap();
-        match mapgen::earth::generate(&geo, "europe", 1, &common::rules()) {
-            Ok(_) => panic!("{new}: a map was made"),
-            Err(error) => assert!(error.to_string().contains(why), "{error}"),
-        }
+        tried.push((new, why, Geography::read(dir.path(), "europe").unwrap()));
     }
+    // 지도 하나를 만드는 데 몇 초씩 걸려서 함께 만든다.
+    std::thread::scope(|scope| {
+        for (new, why, geo) in &tried {
+            scope.spawn(move || {
+                match mapgen::earth::generate(geo, "europe", 1, &common::rules()) {
+                    Ok(_) => panic!("{new}: a map was made"),
+                    Err(error) => assert!(error.to_string().contains(why), "{error}"),
+                }
+            });
+        }
+    });
 }
 
 /// 지리 자료의 이름은 경로가 아니라 `geo/` 아래의 이름이고, 첫 줄의 명령에 그대로 적힌다. 그래서

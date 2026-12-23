@@ -150,8 +150,8 @@ fn four_german_corps_on_one_border_leave_no_province_empty() {
 #[test]
 fn corps_that_hold_the_whole_border_leave_as_few_empty_as_they_can() {
     for (country, point, corps, cells, most) in [
-        ("germany", "베를린", 4, 37, 1),  // 사단 서른둘
-        ("nordic", "스톡홀름", 2, 15, 2), // 사단 열여섯
+        ("germany", "베를린", 4, 37, 1), // 사단 서른둘
+        ("iberia", "마드리드", 2, 7, 3), // 사단 열여섯
     ] {
         let mut game = Game::europe(country);
         let point = game.named(point);
@@ -166,21 +166,21 @@ fn corps_that_hold_the_whole_border_leave_as_few_empty_as_they_can() {
     }
 }
 
-/// 장면 3. 한 군단은 국경 전체, 다른 군단은 소련과의 국경만 맡는다.
+/// 장면 3. 한 군단은 이탈리아 본토의 국경 전체, 다른 군단은 프랑스와의 국경만 맡는다.
 #[test]
 fn corps_whose_fronts_overlap_in_part_make_way_there() {
-    let mut game = Game::europe("nordic");
-    let (home, moscow) = (game.named("스톡홀름"), game.named("모스크바"));
-    let [first, second] = game.corps()[..] else {
-        panic!("북유럽에는 군단이 둘 있다")
+    let mut game = Game::europe("italy");
+    let (home, paris) = (game.named("로마"), game.named("파리"));
+    let [first, second, _] = game.corps()[..] else {
+        panic!("이탈리아에는 군단이 셋 있고, 셋째는 리비아에 있다")
     };
     game.hold(first, home);
-    game.hold(second, moscow);
+    game.hold(second, paris);
     let (whole, part) = (game.cells(first), game.cells(second));
     assert!(part.is_subset(&whole) && part.len() < whole.len());
     let crowds = game.crowds();
-    // 사단 열여섯이 열다섯 칸에 선다. 한 칸만 둘이다.
-    assert_eq!((crowds.len(), spread(&crowds)), (15, (1, 2)), "{crowds:?}");
+    // 사단 열여섯이 열 칸에 선다.
+    assert_eq!((crowds.len(), spread(&crowds)), (10, (1, 2)), "{crowds:?}");
 }
 
 /// 왼쪽 세 줄이 우리 땅이고, 국경(2, 8, 14, …) 너머의 위쪽 반과 아래쪽 반이 다른 두 나라인 격자.

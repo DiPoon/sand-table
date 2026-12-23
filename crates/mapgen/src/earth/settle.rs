@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::GenerateError;
 use crate::earth::files::{GeoError, Geography};
-use crate::earth::place::bodies;
+use crate::earth::place::{Strait, bodies};
 use crate::earth::terrain::{HALF, Lens};
 use crate::geometry::Point;
 use crate::graph::{Graph, components};
@@ -19,15 +19,15 @@ const CRUMB: usize = 3;
 pub(crate) fn settle(
     geo: &Geography,
     owner: &[usize],
-    straits: &[(usize, usize)],
+    straits: &[Strait],
     map: &mut Map,
 ) -> Result<Vec<Option<usize>>, GenerateError> {
     let city_cells = city_cells(geo, owner, map);
     // 해협의 칸은 표가 정한 이름이다.
     let strait_names: BTreeMap<usize, &String> = (geo.setup.straits.iter().zip(straits))
-        .flat_map(|(strait, &(a, b))| [(a, &strait.names[0]), (b, &strait.names[1])])
+        .flat_map(|(strait, cells)| cells.ends.into_iter().zip(&strait.names))
         .collect();
-    let country = countries(geo, owner, map);
+    let country = countries(geo, owner, straits, map);
     name_provinces(geo, &city_cells, &strait_names, &country, map);
 
     for (f, setup) in geo.setup.countries.iter().enumerate() {
@@ -210,10 +210,14 @@ fn direction(from: Point, to: Point) -> &'static str {
     }
 }
 
-/// 육지 칸마다 가진 나라(표의 차례). 칸이 덮는 땅에서 가장 넓은 나라다. 걸어서 닿을 수 없는
-/// 섬은 누구의 것도 아니다: 나라는 땅이 한 칸도 없어야 지는데(rules.md §10), 닿을 수 없는 칸을
-/// 가진 나라는 질 수 없기 때문이다.
-fn countries(geo: &Geography, owner: &[usize], map: &Map) -> Vec<Option<usize>> {
+/// 육지 칸마다 가진 나라(표의 차례). 칸이 덮는 땅에서 가장 넓은 나라다. 대륙과, 거기서 해협으로 이어지는 섬에만
+/// 나라가 있다. 나머지 섬은 주인 없이 시작한다. 시설이 없는 작은 섬들이라 지킬 것이 없다.
+fn countries(
+    geo: &Geography,
+    owner: &[usize],
+    straits: &[Strait],
+    map: &Map,
+) -> Vec<Option<usize>> {
     // 격자의 행정구역 번호 → 나라. 행정구역의 부호가 나라의 부호보다 먼저다.
     let given = |code: &String| {
         let countries = &geo.setup.countries;
@@ -233,7 +237,12 @@ fn countries(geo: &Geography, owner: &[usize], map: &Map) -> Vec<Option<usize>> 
         .map(|p| map.neighbours(p).map(|(_, n)| n).collect())
         .collect();
     let is_land = |p: usize| map.provinces[p].terrain.is_land();
-    let mainland = components(&near, is_land)
+    let mut linked = near.clone();
+    for &Strait { ends: [a, b], .. } in straits {
+        linked[a].push(b);
+        linked[b].push(a);
+    }
+    let mainland = components(&linked, is_land)
         .into_iter()
         .max_by_key(Vec::len)
         .unwrap_or_default();

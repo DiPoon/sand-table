@@ -4,6 +4,8 @@
 //! 번호는 이 크레이트 밖으로 나가지 않는다: 파일에 쓸 때 키(`p0001`, `s01`, 진영 이름)로
 //! 바뀌고, 서버는 그 키를 다시 읽어 자기 번호를 붙인다.
 
+use std::collections::BTreeSet;
+
 use crate::geometry::Point;
 use sim::world::MapGeometry;
 
@@ -142,6 +144,8 @@ pub enum Unit {
     Breakthrough,
     /// 기갑. 중심 도시 둘레에 선다.
     Armor,
+    /// 군함. 항구의 앞바다에 있고 군에 들지 않는다.
+    Warship,
 }
 
 impl Unit {
@@ -151,6 +155,7 @@ impl Unit {
             Unit::Infantry => "infantry",
             Unit::Breakthrough => "breakthrough",
             Unit::Armor => "armor",
+            Unit::Warship => "warship",
         }
     }
 }
@@ -166,8 +171,8 @@ pub struct Division {
     pub name: String,
     /// 처음 자리.
     pub at: usize,
-    /// 속한 군. [`Map::armies`]의 칸 번호다.
-    pub army: usize,
+    /// 속한 군. [`Map::armies`]의 칸 번호다. 군함이면 없다.
+    pub army: Option<usize>,
 }
 
 /// 처음 군 하나(operations-plan.md §5.1). 진영마다 [`crate::ARMIES_EACH`]개다.
@@ -214,6 +219,8 @@ pub struct Map {
     pub divisions: Vec<Division>,
     /// 프로빈스마다 그 프로빈스에 닿는 간선의 번호.
     pub(crate) edges_of: Vec<Vec<usize>>,
+    /// 육지 프로빈스마다 그와 경계를 맞댄 바다.
+    pub(crate) seas_of: Vec<Vec<usize>>,
 }
 
 impl Map {
@@ -227,6 +234,21 @@ impl Map {
         self.edges_of[p]
             .iter()
             .map(move |&e| (e, self.edges[e].other(p)))
+    }
+
+    /// `inside`인 육지와 경계를 맞댄 바다들.
+    pub(crate) fn seas_beside(&self, inside: impl Fn(usize) -> bool) -> BTreeSet<usize> {
+        let shores = self.land_provinces().filter(|&p| inside(p));
+        shores
+            .flat_map(|p| self.seas_of[p].iter().copied())
+            .collect()
+    }
+
+    /// 항구 `port`의 앞바다: 경계를 맞댄 바다 가운데 가장 가까운 것, 같으면 번호가 작은 것.
+    pub(crate) fn roadstead(&self, port: usize) -> Option<usize> {
+        let at = self.provinces[port].at;
+        let seas = self.seas_of[port].iter().copied();
+        seas.min_by_key(|&sea| (self.provinces[sea].at.distance_squared(at), sea))
     }
 
     /// 두 프로빈스를 잇는 간선의 번호.

@@ -180,14 +180,15 @@ impl Map {
         }
         out.push_str("\n# Division IDs are assigned in this order, starting at 1.\ndivisions:\n");
         for d in &self.divisions {
+            let army = d.army.map(|a| format!(", army: {}", self.armies[a].key));
             let _ = writeln!(
                 out,
-                "  - {{faction: {}, type: {}, name: {}, at: {}, army: {}}}",
+                "  - {{faction: {}, type: {}, name: {}, at: {}{}}}",
                 self.factions[d.faction].key,
                 d.unit.key(),
                 quoted(&d.name),
                 self.provinces[d.at].key,
-                self.armies[d.army].key
+                army.unwrap_or_default()
             );
         }
         out

@@ -9,7 +9,7 @@ use sim::world::MapGeometry;
 
 use crate::cells::Cells;
 use crate::earth::files::{Geography, Grid};
-use crate::earth::place::{Narrow, bodies};
+use crate::earth::place::{Narrow, Strait, bodies};
 use crate::earth::terrain::{HALF, Lens};
 use crate::geometry::{Point, SUBUNITS};
 
@@ -27,7 +27,7 @@ pub(crate) struct Layout<'a> {
     pub lens: Lens,
     pub sites: &'a [Point],
     pub dry: &'a [bool],
-    pub straits: &'a [(usize, usize)],
+    pub straits: &'a [Strait],
     pub narrows: &'a [Narrow],
     pub cells: &'a Cells,
     /// 픽셀마다 그것을 덮는 칸.
@@ -65,10 +65,10 @@ impl Layout<'_> {
         let mut added: Vec<(Point, bool)> = Vec::new();
         let mut crowded = Vec::new();
         for (&(a, b), &door) in &doors {
-            if self.dry[a] != self.dry[b]
-                || (self.straits.iter()).any(|&(p, q)| (p, q) == (a, b) || (q, p) == (a, b))
-                || self.meets(a, b, door)
-            {
+            // 해협의 바다 칸은 그 물길로 이웃한 바다와 이어진 것이라 떼어 놓지 않는다.
+            let strait = |s: usize| self.straits.iter().any(|strait| strait.water == s);
+            let passage = !self.dry[a] && (strait(a) || strait(b));
+            if self.dry[a] != self.dry[b] || passage || self.meets(a, b, door) {
                 continue;
             }
             let land = self.dry[a];
@@ -76,7 +76,7 @@ impl Layout<'_> {
                 if land {
                     self.geo.region.values[i] == SEA || self.channel.contains(&i)
                 } else {
-                    broad[i]
+                    broad[i] && !self.channel.contains(&i)
                 }
             };
             let pixels = pixels_of[a].iter().chain(&pixels_of[b]).copied();
@@ -112,7 +112,7 @@ impl Layout<'_> {
                 let lake = self.geo.region.values[i] == LAKE;
                 (grid.values[i] >= HALF || lake) && !self.channel.contains(&i)
             } else {
-                grid.values[i] < HALF
+                grid.values[i] < HALF || self.channel.contains(&i)
             };
             ours && like
         })
@@ -132,7 +132,8 @@ impl Layout<'_> {
                     y: at[1] / SUBUNITS,
                 },
             );
-            self.lens.is_land(land, at) == dry && !(dry && self.channel.contains(&pixel))
+            let land_here = self.lens.is_land(land, at) && !self.channel.contains(&pixel);
+            land_here == dry
         })
     }
 

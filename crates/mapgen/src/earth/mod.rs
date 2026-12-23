@@ -1,7 +1,7 @@
 //! 실제 땅의 지도를 만든다.
 //!
 //! 가상의 지도([`crate::generate`])와 달리 지형을 지어내지 않고, 공개된 지리 자료에서 뽑아
-//! 레포에 둔 것(`data/geo/<이름>/`)을 읽는다. 나라의 묶음, 해협, 시설, 군단처럼 사람이 정한
+//! 레포에 둔 것(`data/geo/<이름>/`)을 읽는다. 나라의 묶음, 해협, 시설, 군단, 함대처럼 사람이 정한
 //! 것은 그 폴더의 `setup.yaml`에 있다. 자료의 출처는 `data/geo/README.md`에 있다.
 //!
 //! 여기서도 정수만 쓴다. 투영에 드는 삼각함수는 자료를 뽑을 때 끝났다. 그래서 같은 자료와
@@ -12,16 +12,19 @@
 //! `files.rs`(자료) → [`generate`](이 파일) → `place.rs`(자리와 칸)와
 //! `gaps.rs`(좁은 바다와 좁은 땅) → `terrain.rs`(지형) →
 //! `coast.rs`(해안의 모양) → `rivers.rs` → `settle.rs`(나라, 이름, 시설) → `supply.rs`(허브와
-//! 철도) → `corps.rs`(처음 사단).
+//! 철도) → `corps.rs`(처음 사단) → `fleet.rs`(처음 군함).
+
+use std::collections::BTreeSet;
 
 use sim::SplitMix64;
 
-use crate::map::{Map, River, Terrain};
+use crate::map::{Map, Terrain};
 use crate::{GenerateError, Options, Rules, land};
 
 mod coast;
 mod corps;
 mod files;
+mod fleet;
 mod gaps;
 mod place;
 mod rivers;
@@ -62,16 +65,7 @@ pub fn generate(
     );
     check_neighbours(&places)?;
     rivers::rivers(geo, &places.cells.geometry, &places.dry, &mut edges);
-    // 해협은 땅이 이어진 것으로 보이지 않게 큰 강으로 표시한다.
-    for &(a, b) in &places.straits {
-        let strait = edges
-            .iter_mut()
-            .find(|e| (e.a, e.b) == (a.min(b), a.max(b)));
-        let strait = strait.ok_or_else(|| {
-            GenerateError::Geometry("the two sides of a strait do not touch".into())
-        })?;
-        strait.river = Some(River::Large);
-    }
+    check_straits(geo, &places, &terrain)?;
 
     let options = Options {
         seed,
@@ -85,9 +79,49 @@ pub fn generate(
     let mut map = Map::new(&options, &places.sites, size, &terrain, places.cells, edges);
     map.geo = Some(geo.name.clone());
     let city_cells = settle::settle(geo, &places.owner, &places.straits, &mut map)?;
-    supply::supply(&mut map);
+    let fleets = fleet::fleets(geo, &city_cells, &map)?;
+    supply::supply(&mut map, &fleets);
     corps::corps(geo, &city_cells, &mut map)?;
+    fleet::launch(&mut map, &fleets);
     Ok(map)
+}
+
+/// 해협마다 두 육지 칸이 떨어져 있고, 가운데의 바다 칸이 둘에 함께 닿으며 물길의 양쪽 바다를 잇는가.
+fn check_straits(
+    geo: &Geography,
+    places: &place::Places,
+    terrain: &[Terrain],
+) -> Result<(), GenerateError> {
+    for (strait, cells) in geo.setup.straits.iter().zip(&places.straits) {
+        let place::Strait {
+            ends: [a, b],
+            water,
+        } = *cells;
+        let near = &places.cells.near;
+        let wrong = |what: &str| {
+            let text = format!("{}: {what}; try another --seed", strait.name);
+            Err(GenerateError::Geometry(text))
+        };
+        if near[a].contains(&b) {
+            return wrong("the two sides touch");
+        }
+        if terrain[water] != Terrain::Sea || !near[water].contains(&a) || !near[water].contains(&b)
+        {
+            return wrong("no sea between the two sides");
+        }
+        // 두 자리를 잇는 선의 어느 쪽에 있는가.
+        let [p, q] = [a, b].map(|s| places.sites[s]);
+        let side = |s: usize| {
+            let at = places.sites[s];
+            ((q.x - p.x) * (at.y - p.y) - (q.y - p.y) * (at.x - p.x)).signum()
+        };
+        let seas = near[water].iter().filter(|&&n| terrain[n] == Terrain::Sea);
+        let sides: BTreeSet<i64> = seas.map(|&n| side(n)).collect();
+        if !sides.contains(&1) || !sides.contains(&-1) {
+            return wrong("it does not join the seas at its two ends");
+        }
+    }
+    Ok(())
 }
 
 /// 해안을 맞춘 뒤에도 이웃이 그대로인가. 로더가 보는 것과 같은 검사다.

@@ -282,6 +282,7 @@ mod tests {
             armies: Vec::new(),
             divisions: Vec::new(),
             edges_of: vec![Vec::new(); terrains.len()],
+            seas_of: Vec::new(),
         };
         names(&mut SplitMix64::new(1), &mut map, &[vec![1, 2, 3], vec![5]]);
         let name = |p: usize| map.provinces[p].name.as_str();

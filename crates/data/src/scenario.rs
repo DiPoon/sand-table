@@ -130,13 +130,33 @@ pub(crate) fn build(
             )));
         };
         let (faction, at) = (FactionId::from_index(faction), ProvinceId::from_index(at));
-        if !world.passable(at) {
+        let ship = world.unit_types[unit].naval;
+        if ship {
+            // 군함은 제 항구의 앞바다에서 시작한다. 허브로 가는 바닷길이 있는 칸은 바다뿐이다.
+            let shores = world.province(at).lanes.iter().map(|lane| lane.to);
+            let mut ports = shores.filter(|&p| {
+                world.province(p).hub > 0 && world.initial_control[p.index()] == Some(faction)
+            });
+            if ports.next().is_none() {
+                return Err(LoadError::invalid(format!(
+                    "warship {:?} must start at sea beside a port of its faction",
+                    d.name
+                )));
+            }
+            if key_or_none(&d.army).is_some() {
+                return Err(LoadError::invalid(format!(
+                    "warship {:?} cannot belong to an army",
+                    d.name
+                )));
+            }
+        }
+        if !ship && !world.passable(at) {
             return Err(LoadError::invalid(format!(
                 "division {:?} starts in an impassable province",
                 d.name
             )));
         }
-        if world.initial_control[at.index()] != Some(faction) {
+        if !ship && world.initial_control[at.index()] != Some(faction) {
             return Err(LoadError::invalid(format!(
                 "division {:?} must start in a province its faction controls",
                 d.name
@@ -170,12 +190,14 @@ pub(crate) fn build(
     Ok(policies)
 }
 
-/// 사단도 생산 시설도 없이 시작하는 진영은 이미 진 것이다(rules.md §10).
+/// 사단도 생산 시설도 없이 시작하는 진영은 이미 진 것이다(rules.md §10). 군함은 세지 않는다.
 fn no_one_starts_beaten(world: &World) -> Result<(), LoadError> {
     for (index, faction) in world.factions.iter().enumerate() {
         let id = FactionId::from_index(index);
         let mut own = world.provinces.iter().zip(&world.initial_control);
-        let armed = world.initial_divisions.iter().any(|d| d.faction == id);
+        let on_land = |d: &InitialDivision| !world.is_sea(d.location);
+        let mut own_units = world.initial_divisions.iter().filter(|d| d.faction == id);
+        let armed = own_units.any(on_land);
         if !armed && !own.any(|(p, &held)| held == Some(id) && p.factory > 0) {
             return Err(LoadError::invalid(format!(
                 "faction {:?} starts with neither a division nor a factory",

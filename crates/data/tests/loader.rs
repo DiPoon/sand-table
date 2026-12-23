@@ -842,3 +842,48 @@ fn bad_naval_rules_are_refused() {
         assert!(error.to_string().contains(want), "{to}: {error}");
     }
 }
+
+/// 군함은 제 항구의 앞바다에서만 시작하고, 군단에 들지 않고, 사단으로 치지 않는다.
+#[test]
+fn warships_start_off_their_own_ports() {
+    let with = |factions: &str, units: &str| {
+        let scenario = format!("{SEA_SCENARIO}{factions}divisions:\n{units}");
+        load_with(SEA_MAP, &scenario)
+    };
+    let ship = "  - {faction: west, type: warship, name: W1, at: s}\n";
+    let world = with("", ship).unwrap();
+    assert_eq!(world.initial_divisions[0].location, province(&world, "s"));
+
+    let corps = "armies:\n  - {id: wa, faction: west, name: West Army}\n";
+    let beside = "at sea beside a port of its faction";
+    for (factions, unit, want) in [
+        ("", ship.replace("at: s", "at: a"), beside),
+        // t에 닿은 땅은 동쪽의 c뿐이고, 거기에는 허브가 없다.
+        ("", ship.replace("at: s", "at: t"), beside),
+        ("", ship.replace("west", "east"), beside),
+        (
+            "",
+            ship.replace("west", "east").replace("at: s", "at: t"),
+            beside,
+        ),
+        (
+            corps,
+            ship.replace("at: s", "at: s, army: wa"),
+            "cannot belong to an army",
+        ),
+        (
+            "",
+            ship.replace("warship", "infantry"),
+            "impassable province",
+        ),
+    ] {
+        let error = with(factions, &unit).unwrap_err().to_string();
+        assert!(error.contains(want), "{unit}: {error}");
+    }
+
+    // 군함만 있고 생산 시설이 없으면 이미 진 나라다.
+    let map = SEA_MAP.replace("hub: 1, factory: 1", "hub: 1");
+    let error = load_with(&map, &format!("{SEA_SCENARIO}divisions:\n{ship}")).unwrap_err();
+    let want = r#"faction "west" starts with neither a division nor a factory"#;
+    assert!(error.to_string().contains(want), "{error}");
+}

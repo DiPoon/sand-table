@@ -141,3 +141,7 @@ divisions:
   - {faction: sotirkvale, type: armor, name: "4th Armored", at: p0712, army: a5}
   - {faction: sotirkvale, type: armor, name: "5th Armored", at: p0739, army: a6}
   - {faction: sotirkvale, type: armor, name: "6th Armored", at: p0743, army: a6}
+  - {faction: starerkbom, type: warship, name: "1st Warship", at: p1213}
+  - {faction: starerkbom, type: warship, name: "2nd Warship", at: p1213}
+  - {faction: sotirkvale, type: warship, name: "1st Warship", at: p0796}
+  - {faction: sotirkvale, type: warship, name: "2nd Warship", at: p0796}

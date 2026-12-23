@@ -74,9 +74,17 @@ fn the_answer_is_what_the_staff_takes_on() {
             let Some(army) = view.armies.first().map(|a| a.id) else {
                 continue;
             };
-            let own = view.provinces.iter().position(|p| p.controller == Some(us));
-            let Some(own) = own.map(ProvinceId::from_index) else {
-                continue; // 땅을 모두 잃은 나라
+            // 앞에 둘 전선. 섬에는 국경이 없으므로 참모가 맡는 칸을 찾는다.
+            let own = (view.provinces.iter().enumerate())
+                .filter(|(_, p)| p.controller == Some(us))
+                .map(|(p, _)| ProvinceId::from_index(p));
+            let ours = own.into_iter().find(|&p| {
+                !(designator.designate(&question(&view, us, &Task::Front(p))))
+                    .unwrap()
+                    .is_empty()
+            });
+            let Some(own) = ours else {
+                continue; // 국경이 없거나 땅을 모두 잃은 나라
             };
             for (nth, p) in (ground..world.provinces.len()).step_by(241).enumerate() {
                 let p = ProvinceId::from_index(p);
