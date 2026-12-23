@@ -14,6 +14,7 @@ use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, OUTBOX_CAPACITY, Room, RoomConfig};
 use server::seat::SEAT_CAPACITY;
 use sim::{FactionId, Order, World};
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot};
 use view::View;
 
@@ -379,6 +380,10 @@ fn only_the_host_of_a_match_left_to_opponents_ends_it() {
         paused: true,
     });
     room.settle();
+    let (line, mut news) = mpsc::channel(SEAT_CAPACITY);
+    let (faction, _) = room.vacant_seats()[0];
+    room.seat(faction, line);
+    while news.try_recv().is_ok() {}
     let at = room.state().tick;
     assert!(stop(&mut room, &guest, &guest.match_key));
     assert_eq!((phase(&room), room.state().tick), (Phase::Ended, at));
@@ -386,6 +391,7 @@ fn only_the_host_of_a_match_left_to_opponents_ends_it() {
     let status = guest.status.clone().unwrap();
     assert!(!status.paused && status.result.unwrap().stopped);
     assert!(room.vacant_seats().is_empty());
+    assert_eq!(news.try_recv().err(), Some(TryRecvError::Disconnected)); // 상대를 내보냈다
     assert!(!stop(&mut room, &guest, &guest.match_key)); // 이미 끝났다
 }
 

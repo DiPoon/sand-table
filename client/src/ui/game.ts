@@ -102,7 +102,7 @@ export class Game {
   /** The match that is over, watched again: a screen of its own over this one, whose map has no input meanwhile. */
   replay: ReplayScreen | null = null;
   /** Only opponents are left, and the map is without fog: who stands in the provinces clicked, and the bar below the map. */
-  private readonly cells: CellsPanel;
+  private cells: CellsPanel | null = null;
   private readonly watchBar: HTMLElement;
   private readonly watchText: HTMLElement;
   private readonly watchEnd: HTMLButtonElement;
@@ -257,7 +257,6 @@ export class Game {
       pick: (ids) => this.pick(ids),
       find: (id) => this.find(id),
     });
-    this.cells = new CellsPanel(wrap, this.hl, () => this.look([]));
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
     this.armyBar = new ArmyBar(this.root, {
@@ -561,12 +560,14 @@ export class Game {
 
   /** Lists who stands in these provinces of the map without fog. */
   private look(cells: readonly number[]) {
-    this.cells.pick(cells, this.store);
+    if (this.store.whole) this.cells ??= new CellsPanel(this.hint.parentElement!, this.hl, () => this.look([]));
+    this.cells?.pick(cells, this.store);
     this.requestDraw();
   }
 
   private updateWatching() {
     const { static: st, isHost, whole } = this.store;
+    this.root.classList.toggle("whole", whole);
     this.watchBar.hidden = !this.watching;
     this.watchEnd.hidden = !isHost;
     const text = isHost ? S.watch.left : `${S.watch.left} · ${S.watch.wait}`;
@@ -1932,7 +1933,7 @@ export class Game {
   // ---- Drawing ----
 
   private updatePanel() {
-    if (this.store.whole) this.cells.fill(this.store);
+    if (this.store.whole) this.cells?.fill(this.store);
     const corps = this.store.army(this.army)?.field === false ? this.army : this.raiseInto;
     const { listing } = this.panel;
     this.panel.update(this.store, this.selected, this.store.whole ? -1 : this.hl.province, corps, this.listed);

@@ -63,6 +63,7 @@ export class ResultCard {
 
   private open(open: boolean) {
     this.body.hidden = !open;
+    this.root.classList.toggle("folded", !open);
     this.fold.textContent = open ? S.end.fold : S.end.unfold;
   }
 

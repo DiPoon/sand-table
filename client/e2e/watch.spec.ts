@@ -24,6 +24,16 @@ const surrender = async (page: Page) => {
   await page.locator(".surrender").click();
   await page.getByRole("button", { name: "항복합니다" }).click();
 };
+/** Sends the first corps against the nation next door. */
+const attack = (page: Page) => page.evaluate(() => {
+  const { store, session } = window.sandtable;
+  const { neighbours } = store.static!;
+  const ours = (at: number) => store.provinces[at]?.controller === store.factionId;
+  const foe = store.provinces.findIndex((p, at) => p?.controller && !ours(at) && neighbours[at].some(ours));
+  const armyId = store.armies[0].id;
+  session.order({ case: "queueOrder", value: { armyId, orderId: 1n, task: { kind: 2, provinces: [foe] } } });
+  session.order({ case: "startOperations", value: { armyId } });
+});
 /** What the page says to the server, by the kind of message. */
 function listen(page: Page): string[] {
   const sent: string[] = [];
@@ -40,8 +50,11 @@ test("a match that only opponents are left in is watched on the whole map, and t
   await join(b, "bob", "poland");
   await a.locator(".lobby button.primary").click();
   await a.locator(".speed", { hasText: "5" }).click();
-  await later(a, 30);
-  expect(saidA).toContain("keepPlans"); // so that none later means something
+  // Each has a corps at war: its orders and the plans to keep go out all the time, so that none later means something.
+  for (const [page, said] of [[a, saidA], [b, saidB]] as const) {
+    await attack(page);
+    await expect.poll(() => said).toEqual(expect.arrayContaining(["command", "keepPlans"]));
+  }
 
   await test.step("who is out first sees no more than before", async () => {
     await surrender(a);
@@ -62,6 +75,9 @@ test("a match that only opponents are left in is watched on the whole map, and t
       await page.waitForFunction(() => window.sandtable.store.whole);
       await expect(page.locator(".toast", { hasText: "이제 전체 지도가 보입니다" })).toBeVisible();
       await expect(page.locator(".result-body")).toBeHidden();
+      // The news can be read: nothing lies over it.
+      const [news, nations] = await Promise.all([page.locator(".toast", { hasText: "전체 지도" }).boundingBox(), page.locator(".replay-nations").boundingBox()]);
+      expect(news!.y + news!.height).toBeLessThan(nations!.y);
       await expect(page.locator(".watch-bar")).toContainText("상대(컴퓨터)만 남았습니다");
       await expect(page.locator(".armybar, .topbar .economy, .works, .surrender").filter({ visible: true })).toHaveCount(0);
       await expect(page.locator(".mapmodes button").filter({ visible: true })).toHaveText(["정치", "지형"]);
@@ -151,7 +167,10 @@ test("a match that only opponents are left in is watched on the whole map, and t
   await test.step("it is watched again from the beginning to that tick", async () => {
     await a.locator(".result .watch").click();
     await a.waitForFunction(() => window.sandtable.replay?.drawn && window.sandtable.replay.store.tick === 0);
-    await a.getByRole("slider", { name: "시간" }).focus();
+    // Who comes by Tab moves the bar.
+    await a.locator(".replay .first").focus();
+    await a.keyboard.press("Tab");
+    await a.keyboard.press("Tab");
     await a.keyboard.press("End");
     await a.waitForFunction((end) => window.sandtable.replay!.drawn && window.sandtable.replay!.store.tick === end, end);
     const map = (of: "game" | "replay") => a.evaluate((of) => {
