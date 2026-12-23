@@ -703,7 +703,7 @@ export const S = {
   rejoins: "모이면 야전군으로",
   stays: "모인 자리에 머묾",
   directly: (n: number) => `직접 명령 중 ${n}`,
-  directlyHint: "직접 명령을 따르는 사단을 모두 고릅니다. 작전을 중지해도 이 사단들은 받은 명령을 계속합니다. S로 거둡니다.",
+  directlyHint: "직접 명령을 따르는 사단을 모두 고릅니다. 작전을 중지해도 이 사단들은 받은 명령을 계속합니다. X로 거둡니다.",
   // What an organization is at, on its card
   standing: {
     gathering: "모으는 중",
