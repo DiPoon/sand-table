@@ -13,6 +13,7 @@ use server::film::Watched;
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, OUTBOX_CAPACITY, Room, RoomConfig};
 use server::seat::SEAT_CAPACITY;
+use server::storage::OpenError;
 use sim::{FactionId, Order, World};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot};
@@ -35,6 +36,15 @@ fn world(scenario: &str, time_limit: Option<u64>) -> World {
 }
 
 fn open(scenario: &str, time_limit: Option<u64>, fill: bool, dir: Option<&Path>) -> Room {
+    try_open(scenario, time_limit, fill, dir).unwrap()
+}
+
+fn try_open(
+    scenario: &str,
+    time_limit: Option<u64>,
+    fill: bool,
+    dir: Option<&Path>,
+) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
         policies: Vec::new(),
         fill,
@@ -46,7 +56,6 @@ fn open(scenario: &str, time_limit: Option<u64>, fill: bool, dir: Option<&Path>)
         snapshot_interval: 240,
         speeds: vec![Duration::from_secs(3600); 2],
     })
-    .unwrap()
 }
 
 /// 앉은 사람 하나. 화면처럼 스냅샷에 델타를 얹어 간다.
@@ -273,6 +282,73 @@ fn a_nation_a_person_could_lead_keeps_the_fog() {
     assert!(host.sees_own(&room));
     assert!(!stop(&mut room, &host, &host.match_key));
     assert_eq!(phase(&room), Phase::Running);
+}
+
+/// 혼자 하던 사람이 항복하지 않고 나간 판은 비어 있을 뿐 그 사람의 것이다. 아무에게도 전체를 보이지 않고, 돌아와 잇는다.
+#[test]
+fn a_person_who_only_left_comes_back_to_the_fog() {
+    let mut room = open("europe", None, true, None);
+    let host = Person::join(&mut room, 1, "germany");
+    start(&mut room, &host);
+    tick(&mut room);
+    room.handle(Event::Leave { client: host.id });
+    room.settle();
+    tick(&mut room);
+    // 다른 나라는 모두 상대의 것이라, 빈 나라 하나가 안개를 지킨다.
+    let mut back = Person::join(&mut room, 2, "germany");
+    assert!(back.sees_own(&room));
+    assert!(!stop(&mut room, &back, &back.match_key));
+    tick(&mut room);
+    assert!(back.sees_own(&room));
+
+    // 항복한 뒤에 나갔다 돌아오면 진 나라에 앉아 전체를 본다.
+    surrender(&mut room, &back);
+    room.handle(Event::Leave { client: back.id });
+    room.settle();
+    let mut back = Person::join(&mut room, 3, "germany");
+    assert!(back.sees_all(&room));
+}
+
+/// 나간 사람의 나라가 비어 있는 동안 남은 사람이 져도 보이지 않는다. 그 빈 나라까지 지면 그때 보인다.
+#[test]
+fn the_whole_map_waits_for_a_nation_left_empty() {
+    let mut room = open("europe", None, true, None);
+    let mut host = Person::join(&mut room, 1, "germany");
+    let away = Person::join(&mut room, 2, "poland");
+    start(&mut room, &host);
+    tick(&mut room);
+    room.handle(Event::Leave { client: away.id });
+    surrender(&mut room, &host);
+    for _ in 0..3 {
+        assert!(host.sees_own(&room));
+        tick(&mut room);
+    }
+    // 돌아와 항복하고 바로 나간다. 비어 있는 채로 다음 틱에 진다.
+    let away = Person::join(&mut room, 3, "poland");
+    room.handle(Event::Command {
+        client: away.id,
+        seq: 1,
+        order: Some(Order::Surrender),
+    });
+    room.handle(Event::Leave { client: away.id });
+    room.settle();
+    assert!(host.sees_own(&room));
+    tick(&mut room);
+    assert_eq!(phase(&room), Phase::Running);
+    assert!(host.sees_all(&room));
+}
+
+/// 호스트가 끝낸 판도 서버 하나의 것이다. 켜져 있는 동안 두 번째 서버는 열지 못한다.
+#[test]
+fn a_match_ended_by_the_host_stays_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, host) = left_to_opponents(None, Some(dir.path()));
+    assert!(stop(&mut room, &host, &host.match_key));
+    let second = || try_open("europe", None, true, Some(dir.path()));
+    let refused = second().err().unwrap();
+    assert!(refused.to_string().contains("another server"), "{refused}");
+    drop(room);
+    assert_eq!(phase(&second().unwrap()), Phase::Ended);
 }
 
 /// 마지막 사람이 지면서 판도 끝나면 전과 같다: 끝난 순간의 내 시야다.
