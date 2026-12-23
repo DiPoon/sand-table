@@ -239,9 +239,10 @@ test("the production list starts switched on, and what is switched off stays off
     await other.locator(".surrender").click();
     await other.getByRole("button", { name: "항복합니다" }).click();
     await expect(page.locator(".result h2")).toHaveText("승리");
-    await page.locator(".result .primary").click();
-    await expect(page.locator(".lobby")).toBeVisible();
-    await start(page);
+    // The other one is the host since the reload.
+    await other.locator(".result .primary").click();
+    await start(other);
+    await page.getByRole("button", { name: "닫고 새 판으로" }).click();
     await expect(page.locator(".lobby")).toBeHidden();
     await on(6);
     await reload(page);
