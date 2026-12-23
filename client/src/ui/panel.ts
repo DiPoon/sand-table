@@ -307,8 +307,7 @@ export class InfoPanel {
     if (!sea) this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none); // the sea is nobody's
     if (view) this.facilities(store, t, id);
     const lost = store.lostAt(id);
-    // Out of sight nobody tells what was sunk here: only the port knows that it did not come.
-    if (sea && (lost > 0 || !store.inFog(id))) this.row(t, S.lostHere, lost > 0 ? whole(Math.ceil(lost)) : S.none).title = S.lostHereHint;
+    if (sea) this.row(t, S.lostHere, lost > 0 ? whole(Math.ceil(lost)) : S.none).title = S.lostHereHint;
     if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);
       return; // nothing more is known about a province in the fog

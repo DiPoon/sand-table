@@ -7,7 +7,8 @@ import { type Division, RAIL_DAY, type Store } from "./store";
 import { S } from "./strings";
 
 export type SeaEvent =
-  | { kind: "sunk"; amount: number; province: number; seen: boolean }
+  // `province`: where most of it was, of so many `seas`.
+  | { kind: "sunk"; amount: number; province: number; seas: number }
   | { kind: "shut"; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
@@ -26,8 +27,8 @@ interface Seen {
 export class SeaWatch {
   private seen: Map<number, Seen> | null = null;
   private ours: boolean[] = [];
-  /** What was lost since that was last told, and where the last of it was: in sight and out of it. */
-  private lost = new Map<boolean, { amount: number; province: number }>();
+  /** What was lost since that was last told, by the sea where it was. */
+  private lost = new Map<number, number>();
   /** The ports that no ship gets to, and when each was last seen so. */
   private shut = new Map<number, number>();
   /** When each thing was last told, by what it is about. */
@@ -60,13 +61,12 @@ export class SeaWatch {
       this.told.set(key, store.tick);
       return true;
     };
-    for (const { amount, province, seen } of store.lostNow()) {
-      this.lost.set(seen, { amount: (this.lost.get(seen)?.amount ?? 0) + amount, province });
-    }
+    for (const [sea, amount] of store.lostIn()) this.lost.set(sea, (this.lost.get(sea) ?? 0) + amount);
     // The first loss at once, and then what a day came to, also if the ships have stopped by then.
-    for (const [seen, lost] of this.lost) if (due(`sunk ${seen}`)) {
-      news.push({ kind: "sunk", ...lost, seen });
-      this.lost.delete(seen);
+    if (this.lost.size && due("sunk")) {
+      const [province] = [...this.lost].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
+      news.push({ kind: "sunk", amount: [...this.lost.values()].reduce((n, x) => n + x, 0), province, seas: this.lost.size });
+      this.lost.clear();
     }
     const landings = new Map<string, { nation: string; divisions: number; province: number }>();
     for (const d of store.divisions) {
@@ -119,12 +119,10 @@ export function seaNotices(
     out.push({ text: S.seaNews.shut(shut.map((e) => nameOf(e.province)).join(", ")), urgent: true, province, divisions: [] });
   }
   const sunk = events.filter((e) => e.kind === "sunk");
-  for (const seen of [true, false]) {
-    const lost = sunk.filter((e) => e.seen === seen);
-    if (!lost.length) continue;
-    const amount = lost.reduce((n, e) => n + e.amount, 0);
-    const [{ province }] = lost;
-    out.push({ text: (seen ? S.seaNews.sunk : S.seaNews.sunkUnseen)(amountOf(Math.max(1, amount)), nameOf(province)), urgent: true, province, divisions: [] });
+  if (sunk.length) {
+    const amount = sunk.reduce((n, e) => n + e.amount, 0);
+    const [{ province, seas }] = sunk;
+    out.push({ text: S.seaNews.sunk(amountOf(Math.max(1, amount)), nameOf(province), seas), urgent: true, province, divisions: [] });
   }
   return out;
 }

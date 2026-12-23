@@ -186,6 +186,7 @@ test("warships and landings", async ({ page }) => {
     expect(await path(page, ship)).toEqual([]);
     const sails = await run(page, 100, `s.static.isSea(s.division(${place.division}).province)`);
     expect(sails.ok).toBe(true);
+    await page.evaluate((id) => window.sandtable.selectOnly(id), place.division);
     await expect(page.locator(".panel .status-line").first()).toHaveText(/바다를 건너는 중/);
     await shot(page, "crossing");
     const lands = await run(page, 100, `s.division(${place.division}).province === ${place.shore}`);

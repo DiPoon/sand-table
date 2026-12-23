@@ -188,9 +188,9 @@ describe("what those at sea are doing", () => {
 });
 
 /** A send from the port over the sea to the landing, and what was sunk of it, in products. */
-const lose = (lost: number, seen = true) => ({
+const lose = (lost: number) => ({
   sends: [{ id: 1, path: [0, 1, 2, 3, 4, 5, 6], left: 90_000n, moved: 10_000n, lost: BigInt(lost * 1000) }],
-  faction: create(FactionViewSchema, { sunk: lost && seen ? [{ province: 3, amount: BigInt(lost * 1000) }] : [] }),
+  faction: create(FactionViewSchema, { sunk: lost ? [{ province: 3, amount: BigInt(lost * 1000) }] : [] }),
 });
 
 describe("supplies sunk at sea", () => {
@@ -199,7 +199,7 @@ describe("supplies sunk at sea", () => {
     next(lose(4));
     next(lose(2));
     expect([store.lostAt(3), store.lostAt(2), store.lostTo(5), store.lostTo(6)]).toEqual([6, 0, 6, 0]);
-    expect(store.lostNow()).toEqual([{ amount: 2, province: 3, seen: true }]);
+    expect([...store.lostIn()]).toEqual([[3, 2]]);
     for (let i = 0; i < 23; i++) next(lose(0));
     expect([store.lostAt(3), store.lostTo(5)]).toEqual([2, 2]);
     next(lose(0));
@@ -211,15 +211,6 @@ describe("supplies sunk at sea", () => {
     next(lose(4));
     next({ finishedSends: [1], faction: create(FactionViewSchema, {}) });
     expect([store.lostAt(3), store.lostTo(5)]).toEqual([4, 4]);
-  });
-
-  it("out of sight lead to the port they were bound for", () => {
-    start([]);
-    next(lose(4, false));
-    expect(store.lostNow()).toEqual([{ amount: 4, province: 5, seen: false }]);
-    // Some in sight and some not: each is told for itself.
-    next({ ...lose(6), faction: create(FactionViewSchema, { sunk: [{ province: 3, amount: 2000n }] }) });
-    expect(store.lostNow()).toEqual([{ amount: 2, province: 3, seen: true }, { amount: 4, province: 5, seen: false }]);
   });
 });
 
@@ -237,14 +228,21 @@ describe("news of the sea", () => {
 
   it("tells of losses at once, and then what a day came to", () => {
     begin([]);
-    expect(after(lose(4))).toEqual([{ kind: "sunk", amount: 4, province: 3, seen: true }]);
+    expect(after(lose(4))).toEqual([{ kind: "sunk", amount: 4, province: 3, seas: 1 }]);
     for (let i = 0; i < 23; i++) expect(after(lose(1))).toEqual([]);
-    expect(after(lose(1))).toEqual([{ kind: "sunk", amount: 24, province: 3, seen: true }]);
+    expect(after(lose(1))).toEqual([{ kind: "sunk", amount: 24, province: 3, seas: 1 }]);
     // The rest of a day is told even if nothing more is lost after it.
     expect(after(lose(7))).toEqual([]);
     for (let i = 0; i < 22; i++) expect(after(lose(0))).toEqual([]);
-    expect(after(lose(0))).toEqual([{ kind: "sunk", amount: 7, province: 3, seen: true }]);
+    expect(after(lose(0))).toEqual([{ kind: "sunk", amount: 7, province: 3, seas: 1 }]);
     for (let i = 0; i < 30; i++) expect(after(lose(0))).toEqual([]);
+  });
+
+  it("puts losses in more than one sea in one line, with the sea where most of it was", () => {
+    begin([]);
+    const sunk = [{ province: 2, amount: 1000n }, { province: 3, amount: 5000n }];
+    const news = after({ ...lose(6), faction: create(FactionViewSchema, { sunk }) });
+    expect(news).toEqual([{ kind: "sunk", amount: 6, province: 3, seas: 2 }]);
   });
 
   it("tells of a port that is cut off once for as long as it lasts", () => {
@@ -293,7 +291,7 @@ describe("news of the sea", () => {
 
   it("puts all of a kind in one line, that leads to them", () => {
     const events: SeaEvent[] = [
-      { kind: "sunk", amount: 4, province: 3, seen: true },
+      { kind: "sunk", amount: 4, province: 3, seas: 1 },
       { kind: "struck", name: "1사단", division: 1, province: 3 },
       { kind: "struck", name: "2사단", division: 2, province: 4 },
       { kind: "landed", nation: "A", divisions: 2, province: 1 },
@@ -305,9 +303,6 @@ describe("news of the sea", () => {
     expect(lines[0].text).toBe(S.seaNews.landed("A", 3, "P1", 2));
     expect(lines[1].text).toBe(S.seaNews.landed("B", 1, "P5", 1));
     expect(lines[2].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
-    expect(lines[3].text).toBe(S.seaNews.sunk("4", "P3"));
-    // Out of sight only the port they were bound for is known.
-    const unseen = seaNotices([{ kind: "sunk", amount: 4, province: 5, seen: false }], (p) => `P${p}`, String);
-    expect(unseen[0].text).toBe(S.seaNews.sunkUnseen("4", "P5"));
+    expect(lines[3].text).toBe(S.seaNews.sunk("4", "P3", 1));
   });
 });
