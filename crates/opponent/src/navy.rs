@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{ArmyId, DivisionId, Job, Membership, ProvinceId, UnitTypeId};
+use sim::{Army, ArmyId, DivisionId, Job, Membership, ProvinceId, UnitTypeId};
 use staff::{Mission, Order, Staff, Task};
 use view::DivisionView;
 
@@ -222,7 +222,7 @@ impl Navy {
         }
         let ports = ports(ground);
         let called = self.guard(ground, corps, staff, &ports, &busy);
-        self.ferry(ground, staff, &ports, &called, &busy);
+        self.ferry(ground, corps, staff, &ports, &called, &busy);
         self.land(ground, corps, staff, &ports, policy, &busy, &home);
         self.call_home(ground, staff);
         self.station(ground, staff, &ports, policy);
@@ -367,11 +367,17 @@ impl Navy {
     fn ferry(
         &self,
         ground: &Ground,
+        corps: &[Corps],
         staff: &mut Staff,
         ports: &[Port],
         called: &[DivisionId],
         busy: impl Fn(ArmyId) -> bool,
     ) {
+        // 상륙하거나 공세에 나설 군단은 곧 떠난다. 남는 사단으로 세면 떠난 뒤에 땅이 빈다.
+        let leaving = |d: &DivisionView| {
+            let army = d.own.as_ref().and_then(|own| own.army);
+            army.is_some_and(|id| busy(id) || self.uses(id))
+        };
         let mut lands: Vec<_> = ground
             .pieces
             .iter()
@@ -383,7 +389,8 @@ impl Navy {
             }
         }
         // 가고 있는 사단은 갈 땅의 것으로 센다.
-        for d in ground.troops().filter(|d| is_troop(ground, d)) {
+        let staying = ground.troops().filter(|d| is_troop(ground, d));
+        for d in staying.filter(|d| !leaving(d)) {
             if let Some(piece) = ground.piece_of[bound_for(d).index()] {
                 lands[piece].1 += 1;
             }
@@ -393,6 +400,9 @@ impl Navy {
             let mut cells = ground.pieces[piece].cells.iter();
             cells.any(|&p| ground.is_port(p))
         };
+        // 건너가서 들 군단이 없으면 해안에 서 있기만 한다.
+        let new = corps.len() < Army::MAX_CORPS || corps.iter().any(|c| c.divisions.is_empty());
+        let joins = |piece: usize| new || corps.iter().any(|c| c.piece == Some(piece));
         let mut moves = Vec::new();
         for (a, &(need, have)) in lands.iter().enumerate() {
             for (b, &(their_need, theirs)) in lands.iter().enumerate() {
@@ -400,7 +410,7 @@ impl Navy {
                 let spare = (have * their_need).saturating_sub(theirs * need);
                 let count = spare / (need + their_need).max(1);
                 let least = if theirs == 0 { 1 } else { tuning::FERRY_LEAST };
-                if a != b && count >= least && supplied(b) {
+                if a != b && count >= least && supplied(b) && joins(b) {
                     moves.push((Reverse(count), a, b));
                 }
             }
@@ -418,19 +428,27 @@ impl Navy {
                 continue;
             };
             let near = nearest(ground, from, u32::MAX, |d| {
-                let army = d.own.as_ref().and_then(|own| own.army);
                 let fights = ground.view.provinces[d.province.index()].in_battle;
-                let leaves = ground.piece_of[bound_for(d).index()] != Some(a);
-                let taken = army.is_none_or(|id| busy(id) || self.uses(id));
-                is_troop(ground, d) && !(fights || leaves || taken || called.contains(&d.id))
+                let elsewhere = ground.piece_of[bound_for(d).index()] != Some(a);
+                let alone = d.own.as_ref().is_none_or(|own| own.army.is_none());
+                // 방금 항구에 세우기로 한 사단은 이 뷰에서 아직 군단에 들어 있다.
+                let taken = alone || leaving(d) || called.contains(&d.id) || self.posted(d.id);
+                is_troop(ground, d) && !(fights || elsewhere || taken)
             });
-            if near.is_empty() {
-                continue;
-            }
-            for d in near.into_iter().take(count.min(tuning::CORPS_SIZE)) {
+            // 우클릭은 적 군함을 피해 돌지 않는다. 막히지 않은 다른 길이 있어도, 갈 길에 적 군함이 있으면 보내지 않는다.
+            let clear = |d: &&DivisionView| {
+                let ours = |p| ground.ours(p);
+                let way = staff::route(ground.map, d.unit_type, ours, d.province, to);
+                way.is_some_and(|way| way.iter().all(|&p| hostile_ships(ground, p) == 0))
+            };
+            let near = near.into_iter().take(count.min(tuning::CORPS_SIZE));
+            let going: Vec<_> = near.filter(clear).collect();
+            for d in &going {
                 send(staff, d, to);
             }
-            return;
+            if !going.is_empty() {
+                return;
+            }
         }
     }
 
@@ -450,11 +468,11 @@ impl Navy {
             let to = own.path.iter().find(|&&p| !ground.sea(p));
             let homeward = to.is_some_and(|&p| ground.ours(p));
             // 건너는 군단은 앞바다에서 뒤따르는 사단을 기다린다.
-            let crossing = self
-                .landing
-                .as_ref()
-                .is_some_and(|l| own.army == Some(l.army) && l.phase == Phase::Crossing);
-            if homeward || (!spent && (crossing || to.is_some())) {
+            let landing = self.landing.as_ref().filter(|l| own.army == Some(l.army));
+            let crossing = landing.is_some_and(|l| l.phase == Phase::Crossing);
+            // 상륙하는 군단이 아니면 적의 해안으로 가지 않는다. 가던 제 해안을 그 사이에 빼앗긴 것이다.
+            let ashore = landing.is_some() && to.is_some();
+            if homeward || (!spent && (crossing || ashore)) {
                 continue;
             }
             let hops = sea_hops(ground, [d.province]);
@@ -508,16 +526,16 @@ impl Navy {
                 break; // 자리는 배보다 훨씬 많다
             }
             let hops = sea_hops(ground, [at]);
-            // 적 군함이 서 있는 바다에는 그보다 많을 때만 간다. 하나씩 보내면 하나씩 잃는다.
+            // 적 군함이 서 있는 바다에는 그보다 많을 때만 간다. 하나씩 보내면 하나씩 잃는다. 이미 거기 선 배는 남는다: 떠나면
+            // 호위하던 사단이 맞는다.
             let foes = hostile_ships(ground, at);
             let count = if foes > 0 { count.max(foes + 1) } else { count };
             let near = free.iter().filter(|d| hops[d.province.index()].is_some());
-            if foes > 0 && near.count() < count {
-                continue;
-            }
+            let few = foes > 0 && near.count() < count;
             for _ in 0..count {
                 let near = free.iter().enumerate();
                 let near = near.filter_map(|(i, d)| Some((hops[d.province.index()]?, d.id, i)));
+                let near = near.filter(|&(hops, ..)| !few || hops == 0);
                 let Some((_, _, i)) = near.min() else { break };
                 send(staff, free.remove(i), at);
             }
