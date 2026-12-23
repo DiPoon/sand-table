@@ -10,7 +10,7 @@
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { Lack } from "../src/gen/sandtable/v1/staff_pb";
-import { run } from "./army-match";
+import { listOff, run } from "./army-match";
 
 async function joinAs(page: Page, name: string, faction: string) {
   await page.goto("/");
@@ -20,6 +20,7 @@ async function joinAs(page: Page, name: string, faction: string) {
   await button.click();
   await page.getByRole("button", { name: "참가하기" }).click();
   await page.waitForFunction(() => window.sandtable?.store.joined);
+  await listOff(page);
 }
 
 async function settled(page: Page, paused: boolean) {

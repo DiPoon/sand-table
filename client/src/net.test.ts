@@ -385,6 +385,9 @@ describe("Session with the staff", () => {
     welcome("m2");
     snapshot();
     expect(begun()).toEqual([false, true]);
+    // Everybody gets another snapshot when the host picks a time limit: only the first one begins the plans.
+    snapshot();
+    expect(begun()).toEqual([false, true, false]);
     expect(trouble).toEqual([]);
   });
 

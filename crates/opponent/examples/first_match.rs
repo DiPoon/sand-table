@@ -47,8 +47,18 @@ const COURSES: [Course; 8] = [
     course("one corps destroys", Lesson::Destroy(1), true, 0),
     course("two corps destroy", Lesson::Destroy(2), true, 0),
     course("all destroy", Lesson::Destroy(usize::MAX), true, 0),
-    course("all destroy, list off", Lesson::Destroy(usize::MAX), false, 0),
-    course("all destroy, 120 late", Lesson::Destroy(usize::MAX), true, 120),
+    course(
+        "all destroy, list off",
+        Lesson::Destroy(usize::MAX),
+        false,
+        0,
+    ),
+    course(
+        "all destroy, 120 late",
+        Lesson::Destroy(usize::MAX),
+        true,
+        120,
+    ),
     course("one guards, rest destroy", Lesson::GuardAndDestroy, true, 0),
 ];
 
@@ -76,10 +86,7 @@ struct Played {
 fn play(world: &World, course: &Course, seat: usize, seed: u64) -> Played {
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
-    let (us, them) = (
-        FactionId::from_index(seat),
-        FactionId::from_index(1 - seat),
-    );
+    let (us, them) = (FactionId::from_index(seat), FactionId::from_index(1 - seat));
     let map = Map::of(world);
     let first = View::build(world, &state, us);
     let mut staff = Staff::restart(map.clone(), us, &first, &[], None);
@@ -184,7 +191,7 @@ fn matches(world: &World, course: &Course, seeds: usize) -> Vec<Played> {
                     if k >= 2 * seeds {
                         return;
                     }
-                    let one = play(world, course, k % 2, k as u64 / 2 + 1);
+                    let one = play(world, course, k % 2, u64::try_from(k / 2 + 1).unwrap());
                     played.lock().unwrap().push(one);
                 }
             });
@@ -211,7 +218,9 @@ fn main() {
         let wins = |seat: usize| all.iter().filter(|p| p.won && p.seat == seat).count();
         let n = all.len();
         let mean = |f: &dyn Fn(&Played) -> usize| all.iter().map(f).sum::<usize>() / n;
-        let output = |side: usize| all.iter().map(|p| p.output[side]).sum::<i64>() / n as i64;
+        let output = |side: usize| {
+            all.iter().map(|p| p.output[side]).sum::<i64>() / i64::try_from(n).unwrap()
+        };
         println!(
             "{:26} won {:2} of {n} (seats {} {}, drawn {}); output {}:{}, land {}:{}, divisions {}:{}, over at {}, refused {}",
             course.name,
@@ -225,7 +234,7 @@ fn main() {
             mean(&|p| p.land[1]),
             mean(&|p| p.divisions[0]),
             mean(&|p| p.divisions[1]),
-            all.iter().map(|p| p.tick).sum::<u64>() / n as u64,
+            all.iter().map(|p| p.tick).sum::<u64>() / u64::try_from(n).unwrap(),
             all.iter().map(|p| p.refused).sum::<usize>(),
         );
     }
