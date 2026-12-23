@@ -114,10 +114,13 @@ jobs:
       - name: The committed generated code is what the schema gives
         run: git add --intent-to-add . && git diff --exit-code
 
-  # The web client against the server (docs/rust-plan.md section 6).
-  e2e:
+  # The web client against the server (docs/rust-plan.md section 6), in three
+  # jobs: this one builds, `e2e-shard` runs the checks in parts next to each
+  # other, and `e2e` counts that no check was left out. Locally `npm run e2e`
+  # runs them all.
+  e2e-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
@@ -141,16 +144,83 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - run: make build
       - run: make client-sync
+      - name: List all the checks
+        run: npx playwright test --list --add-reporter=json
+        working-directory: client
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/all.json
+      # In a tar: an artifact does not keep that a file can be run.
+      - run: tar -czf e2e-build.tgz bin/sandtable-server client/dist all.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-build
+          path: e2e-build.tgz
+          retention-days: 7 # for running a failed shard again
+
+  e2e-shard:
+    needs: e2e-build
+    strategy:
+      fail-fast: false
+      # Whole files go to a shard, in the order of their names, about as many
+      # checks to each. When one comes near its time limit, add a shard.
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: ${{ !startsWith(github.ref, 'refs/heads/ci/') && 'npm' || '' }}
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+        working-directory: client
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-build
+      - run: tar -xzf e2e-build.tgz
       # Not --with-deps: the runner has every library that Chromium needs, and
       # the fonts that this adds have taken apt 8 minutes.
       - run: npx playwright install chromium
         working-directory: client
-      - run: npm run e2e
+      - run: npm run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --add-reporter=json
         working-directory: client
         timeout-minutes: 15 # less than the job's: a job that runs out of time is cancelled, and skips the upload
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/shard-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-shard-${{ matrix.shard }}
+          path: shard-${{ matrix.shard }}.json
+          retention-days: 7
+          overwrite: true # by a run of the failed jobs again
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-results
+          name: e2e-results-${{ matrix.shard }}
           path: client/test-results
           if-no-files-found: ignore
+          overwrite: true
+
+  # Fails when a shard did, or when they left a check out.
+  e2e:
+    needs: [e2e-build, e2e-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.e2e-shard.result }}" = success
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-*
+          merge-multiple: true
+      - run: tar -xzf e2e-build.tgz all.json
+      - name: Together they ran every check once
+        run: node client/e2e/shards.ts all.json shard-*.json
