@@ -97,6 +97,7 @@ export class Lobby {
     if (this.root.hidden) {
       this.start.blur();
       this.watch.blur();
+      this.guide.blur();
     }
     if (this.root.hidden || !status || !st) return;
     this.list.replaceChildren();

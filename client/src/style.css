@@ -1037,7 +1037,6 @@ input {
 .game[data-guide="clear"] .run .cancel {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
-  animation: asked 1.2s ease-in-out infinite alternate;
 }
 /* It dims but never goes out: a glance has to tell which it is. */
 @keyframes asked {
@@ -1045,10 +1044,13 @@ input {
     outline-color: color-mix(in srgb, var(--accent) 45%, transparent);
   }
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: no-preference) {
   .army.asked,
-  .game[data-guide] :is(canvas.map, .army-actions button) {
-    animation: none;
+  .game[data-guide="target"] canvas.map,
+  .game[data-guide="tool"] .tool[data-tool="destroy"],
+  .game[data-guide="run"] .run .attack,
+  .game[data-guide="clear"] .run .cancel {
+    animation: asked 1.2s ease-in-out infinite alternate;
   }
 }
 

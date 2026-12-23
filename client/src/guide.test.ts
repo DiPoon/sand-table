@@ -80,6 +80,8 @@ describe("a first match", () => {
     const guide = new Guide(shelf());
     guide.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)]));
     expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "pick", corps: [2] });
+    // Another one with its number is asked.
+    expect(step(guide, scene([corps(1, [], { founded: 9 }), corps(2)]))).toEqual({ kind: "pick", corps: [1, 2] });
     guide.startOver();
     expect(step(guide, scene([corps(1), corps(2)], { army: 1 }))).toEqual({ kind: "tool" });
   });
@@ -142,7 +144,7 @@ describe("being led", () => {
     const begun = scene([corps(1), corps(2)]);
     const half = scene([corps(1, [MAINLAND], { running: true }), corps(2)]);
     const guide = new Guide(shelf());
-    const hold = (s: Scene, paused: boolean, alone = true) => guide.hold(guide.next(s), { alone, paused });
+    const hold = (s: Scene, paused: boolean) => guide.hold(guide.next(s), { computer: true, paused });
     expect(hold(begun, false)).toBe(true);
     expect([hold(begun, true), hold(half, true)]).toEqual([null, null]);
     expect([hold(all, true), hold(all, false), hold(all, true)], "once").toEqual([false, null, null]);
@@ -158,32 +160,35 @@ describe("being led", () => {
     guide.startOver();
     guide.follow(true);
     expect(hold(begun, false)).toBe(true);
-    expect([hold(begun, false), hold(half, false), hold(all, false)]).toEqual([null, null, null]);
+    expect([hold(begun, true), hold(begun, false), hold(half, false), hold(all, false)]).toEqual([null, null, null, null]);
     expect(hold(all, true)).toBeNull();
   });
 
-  it("lets the match go on when someone takes the other nation meanwhile", () => {
+  it("lets go before the server has answered, and knows meanwhile what is to come", () => {
     const begun = scene([corps(1), corps(2)]);
     const guide = new Guide(shelf());
-    expect(guide.hold(guide.next(begun), { alone: true, paused: false })).toBe(true);
-    expect(guide.hold(guide.next(begun), { alone: true, paused: true })).toBeNull();
-    expect(guide.hold(guide.next(begun), { alone: false, paused: true })).toBe(false);
-    // What the two do with it after that is theirs, and it is not stopped again when one leaves.
-    expect(guide.hold(guide.next(begun), { alone: false, paused: true })).toBeNull();
-    expect(guide.hold(guide.next(begun), { alone: true, paused: false })).toBeNull();
+    const hold = (s: Scene, paused: boolean) => guide.hold(guide.next(s), { computer: true, paused });
+    expect([hold(begun, false), guide.stands(false)]).toEqual([true, true]);
+    guide.follow(false); // skipped while the pause is on its way
+    expect([hold(begun, false), guide.stands(true)]).toEqual([false, false]);
+    guide.startOver();
+    guide.follow(true);
+    expect([hold(begun, false), hold(begun, true), hold(all, true), guide.stands(true)]).toEqual([true, null, false, false]);
+    expect([hold(all, false), guide.stands(true)], "paused by the player since").toEqual([null, true]);
   });
 
-  it("lets nobody else wait, and does not stop a match that is under way", () => {
+  it("leaves a match with another person alone, and one that is under way", () => {
     const begun = scene([corps(1), corps(2)]);
     const friend = new Guide(shelf());
-    expect(friend.hold(friend.next(begun), { alone: false, paused: false })).toBeNull();
+    for (const paused of [false, true, false]) expect(friend.hold(friend.next(begun), { computer: false, paused })).toBeNull();
+    expect(friend.hold(friend.next(all), { computer: false, paused: true }), "a pause of the two").toBeNull();
     const guide = new Guide(shelf());
     const half = guide.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)]));
-    expect(guide.hold(half, { alone: true, paused: false })).toBeNull();
+    expect(guide.hold(half, { computer: true, paused: false })).toBeNull();
     // After a reload in the middle it stands still already, and goes on at the end.
     const again = new Guide(shelf());
-    expect(again.hold(again.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)])), { alone: true, paused: true })).toBeNull();
-    expect(again.hold(again.next(all), { alone: true, paused: true })).toBe(false);
+    expect(again.hold(again.next(scene([corps(1, [MAINLAND], { running: true }), corps(2)])), { computer: true, paused: true })).toBeNull();
+    expect(again.hold(again.next(all), { computer: true, paused: true })).toBe(false);
   });
 
   it("goes on in the next match if it was not done with, and without room to write", () => {

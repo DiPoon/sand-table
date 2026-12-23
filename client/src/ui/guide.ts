@@ -4,7 +4,7 @@
 
 import type { Followed, Step } from "../guide";
 import { factionColor } from "../palette";
-import type { Store } from "../store";
+import { type Store, switchable } from "../store";
 import { S } from "../strings";
 import { el, swatch } from "./dom";
 
@@ -36,8 +36,8 @@ export class GuideCard {
     this.text.setAttribute("role", "status");
   }
 
-  /** Shows what is next, or nothing. */
-  update(store: Store, followed: Followed | null) {
+  /** Shows what is next, or nothing. `paused`: the match stands still, or is about to. */
+  update(store: Store, followed: Followed | null, paused: boolean) {
     this.root.hidden = !followed;
     if (!followed) {
       this.close.blur(); // as in the lobby: a hidden button keeps the focus for a moment
@@ -45,12 +45,12 @@ export class GuideCard {
     }
     const { step, sent, all } = followed;
     const enemy = store.static!.factions.find((f) => f.id !== store.factionId)!; // the only one: `teaches`
-    const paused = store.status?.paused;
+    const spends = store.production.list.lines.some(({ kind, on }) => on && switchable(kind));
     const text = step.kind === "pick" ? (sent ? S.guide.pickNext : `${S.guide.pick} ${paused ? S.guide.waits : S.guide.runs}`)
       : step.kind === "target" ? S.guide.target(enemy.name || enemy.key)
       : step.kind === "clear" ? S.guide.clear(step.mission)
       // The match goes on by itself now, unless the player paused it.
-      : step.kind === "done" ? [S.guide.done, store.timeLimit ? S.guide.aim : "", paused ? S.guide.paused : ""].filter(Boolean).join(" ")
+      : step.kind === "done" ? [S.guide.done, spends ? S.guide.spends : "", S.guide.change, store.timeLimit ? S.guide.aim : "", paused ? S.guide.paused : ""].filter(Boolean).join(" ")
       : S.guide[step.kind]();
     // The text is read out when it changes, and only then.
     const key = [step.kind, sent, all, text].join("\n");

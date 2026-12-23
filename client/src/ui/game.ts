@@ -951,7 +951,7 @@ export class Game {
     this.waitFor(followed);
     const asks = followed?.step.kind ?? "";
     if (this.root.dataset.guide !== asks) this.root.dataset.guide = asks;
-    this.guideCard.update(this.store, followed);
+    this.guideCard.update(this.store, followed, this.guide.stands(!!this.store.status?.paused));
     this.armyBar.update(this.store, {
       selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
       size: this.size, sector: this.sector, plans, picked: this.picked,
@@ -1001,8 +1001,9 @@ export class Game {
   /** Someone who plays against the computer and reads what to do is waited for (guide.ts). */
   private waitFor(followed: Followed | null) {
     const { status } = this.store;
-    if (status?.phase !== MatchPhase.RUNNING) return;
-    const paused = this.guide.hold(followed, { alone: status.players.length === 1, paused: status.paused });
+    // Without a staff nobody is ready: the match is not to go on while the player cannot order anything.
+    if (status?.phase !== MatchPhase.RUNNING || this.session.staffDown) return;
+    const paused = this.guide.hold(followed, { computer: status.opponents.length > 0, paused: status.paused });
     if (paused !== null) this.control({ case: "setPause", value: { paused } });
   }
 

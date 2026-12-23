@@ -97,11 +97,12 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     await expect(text(page)).toContainText("Madrost Compact의 땅");
     await shot(page, "target");
     // The keys that the card names move the map, with the tool in hand.
+    const named = /지도는 (방향키)나 ([A-Z]+)로 움직입니다/.exec((await text(page).textContent())!)!;
     await page.mouse.wheel(0, -600);
-    for (const key of ["ArrowRight", "d"]) {
-      const x = await page.evaluate(() => window.sandtable.cam.x);
+    for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", ...named[2].toLowerCase()]) {
+      const from = await page.evaluate(() => [window.sandtable.cam.x, window.sandtable.cam.y]);
       await page.keyboard.down(key);
-      await page.waitForFunction((x) => window.sandtable.cam.x !== x, x);
+      await page.waitForFunction(([x, y]) => window.sandtable.cam.x !== x || window.sandtable.cam.y !== y, from);
       await page.keyboard.up(key);
     }
     await step(page, "target");
@@ -210,6 +211,26 @@ test("the production list starts switched on, and what is switched off stays off
     await page.waitForFunction(() => window.sandtable.store.tick > 3);
     await paused(page, false);
     await expect(text(page)).toContainText("Space로 판을 멈출 수 있습니다");
+    await page.keyboard.press("Space");
+    await paused(page, true);
+    await expect(text(page)).toContainText("판은 멈춰 있으니");
+    // While the other one is away the guide of this one does nothing about the pause of the two, nor when they are back.
+    const pauses = await other.evaluateHandle(() => {
+      const seen: boolean[] = [];
+      window.sandtable.store.subscribe(() => seen.push(window.sandtable.store.status!.paused));
+      return seen;
+    });
+    await reload(page);
+    await expect(other.locator(".player")).toHaveCount(2);
+    await other.waitForTimeout(500);
+    expect(await pauses.evaluate((seen) => [seen.length > 0, seen.every((yes) => yes)])).toEqual([true, true]);
+    await page.keyboard.press("Space");
+    await paused(page, false);
+    // Nor does it stop the match when they go while it runs.
+    await pauses.evaluate((seen) => void seen.splice(0));
+    await reload(page);
+    await expect(other.locator(".player")).toHaveCount(2);
+    expect(await pauses.evaluate((seen) => [seen.length > 0, seen.some((yes) => yes)])).toEqual([true, false]);
     await guide(page).getByRole("button", { name: "건너뛰기" }).click();
     await expect(guide(page)).toBeHidden();
     await expect(guide(other)).toBeVisible();

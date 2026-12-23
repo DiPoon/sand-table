@@ -46,16 +46,21 @@ export interface Scene {
 /** What 섬멸 on land of the enemy gives. On the own land it gives a sweep, which waits for an encirclement. */
 const destroys = ({ queue }: Army) => queue.some(({ kind }) => kind === MissionKind.MAINLAND || kind === MissionKind.POCKET);
 
+/** A corps, told from a later one with its number. */
+const named = ({ id, founded }: Army) => `${id} ${founded}`;
+
 /** Only a match of two nations is followed along: there every corps goes for the other one. Among several that would be bad advice. */
 export const teaches = (st: Pick<StaticInfo, "factions">) => st.factions.length === 2;
 
 export class Guide {
   /** The corps that have set out in this match. One that is done with its order, or was stopped, is not asked for again. */
-  private readonly sent = new Set<number>();
+  private readonly sent = new Set<string>();
   private following: boolean;
   private finished = false;
   /** The match stands still for the player to read, or has done so. */
   private holding: "not yet" | "now" | "over" = "not yet";
+  /** Paused or not, as last asked for, until the server has done it. */
+  private asked: boolean | null = null;
 
   constructor(private readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
     this.following = storage.getItem(KEY) !== "off";
@@ -78,24 +83,30 @@ export class Guide {
     if (this.finished) this.following = false;
     this.finished = false;
     this.holding = "not yet";
+    this.asked = null;
   }
 
   /**
-   * Whether to pause the match, or to let it go on, if either. A corps that sets out while the player still reads about the
-   * next one fights alone, and that loses (docs/first-match-plan.md). So against the computer it stands still from the start
-   * until every corps is ready. Nobody else waits: when someone takes the other nation meanwhile it goes on. A player who lets
-   * it go on before that is not stopped again. One that stands still already goes on at the end as well: a reload leaves it so,
-   * as the server pauses a match that nobody is in.
+   * Whether to pause the match, or to let it go on, if either. One corps alone is too weak (docs/first-match-plan.md), so
+   * against the computer the match stands still from the start until every corps is ready. A match with another person is left
+   * alone, also while that one is away. A player who lets it go on before that is not stopped again. One that stands still
+   * already goes on at the end as well: a reload leaves it so, as the server pauses a match that nobody is in.
    */
-  hold(followed: Followed | null, { alone, paused }: { alone: boolean; paused: boolean }): boolean | null {
+  hold(followed: Followed | null, { computer, paused }: { computer: boolean; paused: boolean }): boolean | null {
+    if (this.asked === paused) this.asked = null;
     const reading = followed !== null && followed.step.kind !== "done";
-    if (this.holding === "not yet" && reading && alone && (paused || !followed.sent)) {
+    if (this.holding === "not yet" && reading && computer && (paused || !followed.sent)) {
       this.holding = "now";
-      return paused ? null : true;
+      return paused ? null : (this.asked = true);
     }
-    if (this.holding !== "now" || (reading && alone)) return null;
+    if (this.holding !== "now" || reading) return null;
     this.holding = "over";
-    return paused ? false : null;
+    return this.stands(paused) ? (this.asked = false) : null;
+  }
+
+  /** Whether the match stands still once the server has done what `hold` asked for. */
+  stands(paused: boolean): boolean {
+    return this.asked ?? paused;
   }
 
   /** What to do next, or null when there is nobody to lead or it is not followed. */
@@ -106,9 +117,9 @@ export class Guide {
     for (const c of corps) {
       // A corps without orders of its own goes by those of its field army.
       const led = independent(c) ? c : (armies.find((a) => a.id === c.parent) ?? c);
-      if (led.running && destroys(led)) this.sent.add(c.id);
+      if (led.running && destroys(led)) this.sent.add(named(c));
     }
-    const left = corps.filter((c) => !this.sent.has(c.id));
+    const left = corps.filter((c) => !this.sent.has(named(c)));
     const at = (step: Step): Followed => ({ step, sent: corps.length - left.length, all: corps.length });
     if (this.finished || !left.length) {
       if (!this.finished) this.keep(false); // a reload does not start over
