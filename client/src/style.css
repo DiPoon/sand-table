@@ -2632,6 +2632,11 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
 }
 .lobby-buttons {
   display: flex;
-  justify-content: center;
   gap: 8px;
+}
+.lobby-buttons[hidden] {
+  display: none;
+}
+.lobby-buttons button {
+  flex: 1;
 }

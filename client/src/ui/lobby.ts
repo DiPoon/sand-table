@@ -34,6 +34,7 @@ export class Lobby {
   private readonly choices: HTMLElement;
   private readonly limitHint: HTMLElement;
   private readonly hint: HTMLElement;
+  private readonly buttons: HTMLElement;
   private readonly watch: HTMLButtonElement;
   private readonly start: HTMLButtonElement;
 
@@ -62,7 +63,7 @@ export class Lobby {
       if (ticks !== undefined) actions.limit(Number(ticks));
     });
     this.hint = el("p", "lobby-hint", card);
-    const row = el("div", "lobby-buttons", card);
+    const row = this.buttons = el("div", "lobby-buttons", card);
     this.watch = el("button", "watch", row, S.replay.open);
     this.watch.type = "button";
     this.watch.title = S.replay.openHint;
@@ -114,6 +115,7 @@ export class Lobby {
     this.showLimit(store, host);
     this.watch.hidden = !this.over;
     this.start.hidden = !host;
+    this.buttons.hidden = !this.over && !host;
     this.start.textContent = this.over ? S.openNext : S.start;
     this.hint.textContent = this.over ? (host ? S.lobbyOverHost : S.lobbyOverWaiting) : host ? S.lobbyHostHint : S.lobbyWaiting;
   }
