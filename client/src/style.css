@@ -2645,7 +2645,6 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   display: flex;
   align-items: center;
   gap: 16px;
-  top: 12px;
   width: auto;
   padding: 8px 14px;
 }
@@ -2655,7 +2654,10 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   white-space: nowrap;
 }
 .game.whole .toasts {
-  bottom: 92px;
+  bottom: calc(54px + var(--nations, 36px));
+}
+.game .staffless.idle {
+  display: none;
 }
 .watch-bar[hidden],
 .watch-bar [hidden],

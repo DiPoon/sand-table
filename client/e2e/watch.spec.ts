@@ -124,6 +124,22 @@ test("a match that only opponents are left in is watched on the whole map, and t
     expect([saidA.slice(saysA), saidB.slice(saysB)]).toEqual([[], []]);
     await a.keyboard.press("Space");
     await a.waitForFunction(() => window.sandtable.store.status?.paused);
+    // The banner of a match that the server stopped, and the buttons of the map, stay clear of the card, on a phone as well.
+    for (const width of [1440, 400]) {
+      await a.setViewportSize({ width, height: 860 });
+      const over = await a.evaluate(() => {
+        const box = (of: string) => [...document.querySelectorAll<HTMLElement>(of)].find((e) => e.offsetParent)!.getBoundingClientRect();
+        const banner = document.querySelector<HTMLElement>(".banner.unattended")!;
+        banner.hidden = false;
+        const card = box(".result");
+        const under = [banner.getBoundingClientRect(), box(".mapbar")];
+        banner.hidden = true;
+        return under.map((r) => r.left < card.right && card.left < r.right && r.top < card.bottom && card.top < r.bottom);
+      });
+      expect(over).toEqual([false, false]);
+      await shot(a, `3-${width}`);
+    }
+    await a.setViewportSize({ width: 1440, height: 860 });
     await a.keyboard.press("Space");
     await a.waitForFunction(() => !window.sandtable.store.status?.paused);
     expect(saidA.slice(saysA)).toEqual(["setPause", "setPause"]);
@@ -182,6 +198,9 @@ test("a match that only opponents are left in is watched on the whole map, and t
   });
 
   await test.step("the next match has its fog again", async () => {
+    // The staff of this player failed meanwhile: that has to be told as long as it is so, once there is something to command.
+    await b.evaluate(() => ((window.sandtable as unknown as { staffless: HTMLElement }).staffless.hidden = false));
+    await expect(b.locator(".staffless")).toBeHidden();
     await a.locator(".result button.primary").click();
     for (const page of [a, b]) {
       await page.waitForFunction((phase) => window.sandtable.store.status?.phase === phase, MatchPhase.LOBBY);
@@ -189,6 +208,7 @@ test("a match that only opponents are left in is watched on the whole map, and t
       await expect(page.locator(".watch-bar")).toBeHidden();
       await expect(page.locator(".replay-nations")).toBeHidden();
     }
+    await expect(b.locator(".staffless")).toBeVisible();
     await a.locator(".lobby button.primary").click();
     await a.locator(".speed", { hasText: "5" }).click();
     await later(a, 10);

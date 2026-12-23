@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use persist::{LOG_FILE, Record, read_log, verify_dir};
+use persist::{CommandLog, LOG_FILE, Record, read_log, verify_dir};
 use server::film::Watched;
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, OUTBOX_CAPACITY, Room, RoomConfig};
@@ -475,4 +475,36 @@ fn time_that_runs_out_first_is_not_the_hosts_doing() {
     room.shutdown().unwrap();
     let report = verify_dir(world("europe", Some(5)), dir.path()).unwrap();
     assert_eq!((report.last_tick, report.stopped), (5, false));
+}
+
+/// 제한 시간을 기록하지 않던 때의 판을 이어 열자마자 끝내도, 원래의 제한 시간이 먼저 적혀 끝낸 틱과 섞이지 않는다.
+#[test]
+fn an_old_record_without_its_limit_gets_it_before_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut room, _) = left_to_opponents(Some(900), Some(dir.path()));
+    room.shutdown().unwrap();
+    drop(room);
+    let path = dir.path().join(LOG_FILE);
+    let log = read_log(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let mut old = CommandLog::create(&path, &log.header).unwrap();
+    for record in log.records.iter().filter(|r| r.kind() != "LIMIT") {
+        old.append(record).unwrap();
+    }
+    old.sync().unwrap();
+    drop(old);
+
+    let mut room = open("europe", Some(900), true, Some(dir.path()));
+    let host = Person::join(&mut room, 1, "germany");
+    let tick = room.state().tick;
+    assert!(stop(&mut room, &host, &host.match_key));
+    drop(room);
+    let records = read_log(&path).unwrap().records;
+    let limits: Vec<_> = records.iter().filter(|r| r.kind() == "LIMIT").collect();
+    let limit = |limit| Record::Limit { tick, limit };
+    assert_eq!(limits, [&limit(Some(900)), &limit(Some(tick))]);
+    let report = verify_dir(world("europe", Some(900)), dir.path()).unwrap();
+    assert_eq!((report.last_tick, report.stopped), (tick, true));
+    let room = open("europe", Some(900), true, Some(dir.path()));
+    assert_eq!(phase(&room), Phase::Ended);
 }

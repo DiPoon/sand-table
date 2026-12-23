@@ -454,8 +454,8 @@ export class Game {
           if (lapsed.corps && !this.store.whole) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
         }
         this.matchKey = this.store.matchKey;
-        if (!this.store.whole) this.look([]);
-        else if (this.hl.mode === "economy") this.setMode("political");
+        if (this.whole && !this.store.whole) this.look([]);
+        if (this.store.whole && this.hl.mode === "economy") this.setMode("political");
         this.whole = this.store.whole;
         this.watch.reset();
         for (const note of this.untimed.splice(0)) note();
@@ -568,13 +568,20 @@ export class Game {
   private updateWatching() {
     const { static: st, isHost, whole } = this.store;
     this.root.classList.toggle("whole", whole);
+    this.staffless.classList.toggle("idle", whole); // the staff has no part in this; the next match needs it again
     this.watchBar.hidden = !this.watching;
     this.watchEnd.hidden = !isHost;
     const text = isHost ? S.watch.left : `${S.watch.left} · ${S.watch.wait}`;
     if (this.watchText.textContent !== text) this.watchText.textContent = text;
     this.modeButtons.get("economy")!.hidden = whole;
     if (whole && st) this.nationsKey ??= nationsList(this.hint.parentElement!, st);
-    if (this.nationsKey) this.nationsKey.hidden = !whole;
+    if (this.nationsKey?.hidden === whole) this.nationsKey.hidden = !whole;
+    this.clearNations();
+  }
+
+  /** The notices stand over the names of the nations, which take more rows on a narrow screen. */
+  private clearNations() {
+    if (this.nationsKey && this.store.whole) this.root.style.setProperty("--nations", `${this.nationsKey.offsetHeight}px`);
   }
 
   private askEnd() {
@@ -622,7 +629,10 @@ export class Game {
   private tell(news: Happening[], armies: ArmyEvent[] = []) {
     this.news.push(...news);
     this.armyNews.push(...armies);
-    if (this.store.whole) this.news = this.armyNews = []; // none of it is the player's
+    if (this.store.whole) { // none of it is the player's
+      this.news = [];
+      this.armyNews = [];
+    }
     if ((!this.news.length && !this.armyNews.length) || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
@@ -796,6 +806,7 @@ export class Game {
   /** Brings a province to the middle of the map and opens its panel. */
   private showProvince(province: number) {
     if (!this.centre(province)) return;
+    if (this.store.whole) return this.look([province]);
     this.setBuildTool(null);
     this.clearSelection();
     this.raiseInto = 0;
@@ -1551,7 +1562,6 @@ export class Game {
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
-    this.staffless.hidden ||= this.store.whole; // it has no part in this
     this.unattended.hidden = this.lost || !this.store.status?.unattended;
   }
 
@@ -1959,6 +1969,7 @@ export class Game {
 
   private layout() {
     this.renderer.resize();
+    this.clearNations();
     // Expanding the controls changes the viewport. Refit only while the
     // player still has the original overview, preserving every pan and zoom.
     const fit = this.fitted;
