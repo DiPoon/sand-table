@@ -454,7 +454,7 @@ impl Engine {
         // 2.6 조직력 회복
         recovery::run(&self.world, state, &self.occupancy);
 
-        remove_dead(state, &mut result.deaths);
+        remove_dead(&self.world, state, &mut result.deaths);
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
         works::muster(&self.world, state);
 
@@ -502,10 +502,11 @@ fn commandable(
     Ok(index)
 }
 
-/// 틱 동안 소멸한 사단을 목록에서 빼서 `deaths`에 적고, 진영마다 잃은 수를 센다.
-fn remove_dead(state: &mut State, deaths: &mut Vec<Death>) {
+/// 틱 동안 소멸한 사단을 목록에서 빼서 `deaths`에 적고, 진영마다 잃은 사단을 센다. 군함은 세지 않는다.
+fn remove_dead(world: &World, state: &mut State, deaths: &mut Vec<Death>) {
     for d in state.divisions.extract_if(.., |d| !d.is_alive()) {
-        state.factions[d.faction.index()].lost += 1;
+        let naval = world.unit_type(d.unit_type).naval;
+        state.factions[d.faction.index()].lost += u32::from(!naval);
         deaths.push(Death {
             division: d.id,
             location: d.location,

@@ -251,7 +251,9 @@ fn raid(world: &World, state: &mut State, afloat: &[(usize, usize)]) {
             if raiders.faction.index() == faction {
                 continue;
             }
-            let share = send.moved * raiders.power.min(passing) / passing;
+            // 곱은 i64를 넘을 수 있다. 몫은 떠난 양보다 크지 않다.
+            let share = i128::from(send.moved) * i128::from(raiders.power.min(passing));
+            let share = i64::try_from(share / i128::from(passing)).expect("떠난 양을 넘지 않는다");
             let amount = share.min(send.moved - send.lost);
             if amount == 0 {
                 continue;

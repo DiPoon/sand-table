@@ -710,6 +710,8 @@ fn the_start_of_each_faction() {
         let levels: u32 = mine.iter().map(|(_, p)| u32::from(p.factory)).sum();
         let divisions = world.initial_divisions.iter();
         let divisions = divisions.filter(|d| u32::from(d.faction.get()) == number);
+        // 군함은 사단이 아니다.
+        let divisions = divisions.filter(|d| !world.unit_type(d.unit_type).naval);
         assert!(levels > 0, "{}", faction.name);
         assert_eq!(
             (

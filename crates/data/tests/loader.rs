@@ -837,6 +837,12 @@ fn bad_naval_rules_are_refused() {
             "transport_speed",
         ),
         ("rout_loss: 500", "rout_loss: 1001", "rout_loss"),
+        (
+            "lane_capacity: 240",
+            "lane_capacity: 100001",
+            "lane_capacity",
+        ),
+        ("lane_capacity: 240", "lane_capacity: -1", "lane_capacity"),
     ] {
         let error = load_with_rules("rules.yaml", from, to).unwrap_err();
         assert!(error.to_string().contains(want), "{to}: {error}");

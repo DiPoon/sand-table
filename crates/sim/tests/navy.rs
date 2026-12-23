@@ -127,6 +127,15 @@ fn divisions_at_sea_neither_fight_nor_rest() {
     assert_eq!((g.d(1).location, g.d(2).location), (p(2), p(3)));
     // 다른 나라의 부대가 없으면 교전이 아니다.
     assert!(!g.state.is_embattled(p(2)) && !g.state.embattled()[2]);
+    // 같은 틱에 마주 나서도 그렇다. 어느 쪽도 한 틱을 기다리지 않는다.
+    let together = vec![g.march(1, &[3]), g.march(2, &[2])];
+    g.order(together);
+    g.wait(4);
+    assert_eq!((g.d(1).location, g.d(2).location), (p(3), p(2)));
+    let together = vec![g.march(1, &[2]), g.march(2, &[3])];
+    g.order(together);
+    g.wait(4);
+    assert_eq!((g.d(1).location, g.d(2).location), (p(2), p(3)));
     // 같은 칸에 함께 서 있어도 그렇다.
     g.order(vec![g.march(2, &[2])]);
     g.wait(20);
@@ -254,6 +263,47 @@ fn a_cornered_division_takes_to_the_sea() {
     beach.wait(10);
     assert_eq!((beach.d(1).location, beach.d(1).strength), (p(2), left));
     assert_eq!(beach.state.controller(p(1)), Some(side(1)));
+}
+
+/// 적의 항구에 쳐들어가 싸우다 무너지면 항구라도 병력을 잃는다. 배를 댈 수 있는 것은 그 항구의 주인뿐이다.
+#[test]
+fn an_enemy_port_is_no_way_out() {
+    let mut world = world("111010", &[(0, 1), (1, 3), (3, 4)]);
+    flood(&mut world, 2, &[1]);
+    world.provinces[1].hub = 1;
+    idle_factories(&mut world, &[4, 5]);
+    add_division(&mut world, 0, 3, None);
+    for _ in 0..3 {
+        add_division(&mut world, 1, 1, None);
+    }
+    let mut g = Game::new(world);
+    g.order(vec![g.march(1, &[1])]);
+    g.until("in the port", |g| g.d(1).location == p(1));
+    g.state.provinces[3].controller = Some(side(1)); // 떠나온 땅을 잃었다
+    let lost = lost_on_leaving(&mut g);
+    assert!((500..600).contains(&lost), "{lost}");
+    assert_eq!(g.d(1).path, [p(2)]);
+}
+
+/// 이웃한 바다가 여럿이면 가까운 쪽으로 나간다. 번호가 작은 쪽이 아니다.
+#[test]
+fn a_cornered_division_takes_the_nearest_sea() {
+    let mut world = world("1000110", &[(0, 1), (1, 4), (4, 5)]);
+    flood(&mut world, 2, &[1]);
+    flood(&mut world, 3, &[1]);
+    for (from, to) in [(1, 2), (2, 1)] {
+        let lanes = &mut world.provinces[from].lanes;
+        lanes.iter_mut().find(|l| l.to == p(to)).unwrap().distance = 80;
+    }
+    idle_factories(&mut world, &[5, 6]);
+    add_division(&mut world, 0, 1, None);
+    for _ in 0..3 {
+        add_division(&mut world, 1, 4, None);
+    }
+    let mut g = Game::new(world);
+    g.order((2..=4).map(|id| g.march(id, &[1])).collect());
+    lost_on_leaving(&mut g);
+    assert_eq!(g.d(1).path, [p(3)]);
 }
 
 /// 바다로 쫓겨나며 병력을 모두 잃는 규칙이면 그 자리에서 사라지고, 칸은 이긴 쪽의 것이 된다.
@@ -457,6 +507,21 @@ fn warships_that_meet_fight_until_one_breaks_off() {
     assert_eq!((g.d(1).location, g.d(1).retreating), (p(3), false));
 }
 
+/// 군함끼리의 피해는 맞는 배의 방어로 줄어든다.
+#[test]
+fn a_warships_defense_softens_the_blow() {
+    let lost = |defense: i64| {
+        let mut world = navy(&[], &[(0, 2), (1, 2)]);
+        world.unit_types[1].defense = defense;
+        let mut g = Game::new(world);
+        g.step();
+        i64::from(4000 - g.d(1).strength)
+    };
+    let (bare, half) = (lost(0), lost(500));
+    assert!(bare > 0);
+    assert!((bare / 2 - 1..=bare / 2).contains(&half), "{bare} {half}");
+}
+
 /// 물러날 바다가 모두 막혔어도 군함은 사라지지 않고 그리로 간다. 물러날 바다가 아예 없으면 그 자리에서 싸운다.
 #[test]
 fn a_cornered_warship_is_not_lost_for_want_of_a_way_out() {
@@ -477,6 +542,8 @@ fn a_cornered_warship_is_not_lost_for_want_of_a_way_out() {
     );
     assert_eq!(g.state.divisions.len(), 2);
     g.until("one is sunk", |g| !g.alive(1) || !g.alive(2));
+    // 잃은 사단으로는 세지 않는다.
+    assert!(g.state.factions.iter().all(|f| f.lost == 0));
 }
 
 /// 칸 3을 다른 바다와 이어지지 않게 한다.
@@ -739,6 +806,30 @@ fn supplies_wait_for_a_port_at_both_ends() {
         g.state.provinces[closed].hub = 1;
         g.step();
         assert_eq!((g.stock(1), g.stock(4)), (50, 50));
+    }
+}
+
+/// 싣거나 내릴 항구에서 싸우는 동안에는 기다린다.
+#[test]
+fn supplies_wait_while_a_port_is_fought_over() {
+    for (port, inland) in [(1, 0), (4, 5)] {
+        let mut world = navy(&[(0, port), (1, inland)], &[]);
+        world.initial_control[4] = Some(side(0));
+        world.initial_control[inland] = Some(side(1));
+        (world.provinces[1].hub, world.provinces[4].hub) = (1, 1);
+        world.rules.org_damage = 0;
+        world.rules.strength_damage = 0;
+        let mut g = Game::new(world);
+        g.set_stock(1, 100);
+        g.order(vec![g.march(2, &[port])]);
+        g.until("they fight", |g| g.d(2).location == p(port));
+        g.order(vec![send(&ACROSS, 50)]);
+        g.wait(3);
+        assert_eq!((g.stock(1), g.stock(4)), (100, 0), "{port}");
+        g.order(vec![g.march(2, &[inland])]);
+        g.until("they are gone", |g| g.d(2).location == p(inland));
+        g.wait(2);
+        assert_eq!((g.stock(1), g.stock(4)), (50, 50), "{port}");
     }
 }
 

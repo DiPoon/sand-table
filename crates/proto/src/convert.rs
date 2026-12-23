@@ -354,7 +354,9 @@ fn start_of(world: &World, faction: FactionId) -> Start {
         .filter(|(_, owner)| **owner == Some(faction))
         .map(|(province, _)| province)
         .collect();
+    // 군함은 사단으로 세지 않는다.
     let divisions = world.initial_divisions.iter();
+    let divisions = divisions.filter(|d| !world.unit_type(d.unit_type).naval);
     let count = |n: usize| u32::try_from(n).expect("프로빈스와 사단의 번호는 u32에 든다");
     Start {
         provinces: count(held.len()),
