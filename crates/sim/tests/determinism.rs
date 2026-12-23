@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use sim::testkit::reference::{parse, replay};
 use sim::testkit::{Script, grid, mixed_grid};
 use sim::{
-    Build, Command, DecodeError, Decoder, Defeat, DefeatCause, DivisionId, Encoder, Engine,
-    FactionId, Hash, Job, Membership, Order, ProvinceId, Send, SendId, Sends, State, Structure,
-    Work, WorkId, World,
+    Build, ByList, Command, DecodeError, Decoder, Defeat, DefeatCause, DivisionId, Encoder, Engine,
+    FactionId, Hash, Hold, Job, Membership, Order, ProvinceId, Send, SendId, Sends, State,
+    Structure, Work, WorkId, World,
 };
 
 /// 시드와 스크립트로 `ticks`틱을 돌리고, 틱마다의 상태 해시와 마지막 상태를 돌려준다.
@@ -114,12 +114,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 13u32.to_le_bytes());
+    assert_eq!(bytes[..4], 14u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 12;
+    other_format[0] = 13;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(12))
+        Err(DecodeError::UnknownFormat(13))
     );
 }
 
@@ -198,7 +198,17 @@ fn every_field_survives_a_round_trip() {
         .map(|(job, id)| Work {
             id: WorkId(id),
             job,
-            paused: id == 1,
+            by: (id > 1).then_some(ByList {
+                mark: 40 + id,
+                aim: [(id > 2).then_some(ProvinceId(id)), Some(ProvinceId(0))],
+            }),
+            touched: id == 3,
+            hold: match id {
+                1 => Hold::ByHand,
+                2 => Hold::ByList(7),
+                3 => Hold::LetGo,
+                _ => Hold::None,
+            },
             received: i64::from(id) * 7,
         })
         .collect(),
@@ -286,19 +296,22 @@ fn command_round_trip() {
     // 모든 명령을 이어서 읽는다.
     let p = ProvinceId;
     let army = sim::ArmyId(5);
+    let by = |aim| Some(ByList { mark: 9, aim });
     let orders = [
         Order::SetCommander {
-            army,
+            army: army.since(1 << 40),
             commander: sim::CommanderId::new(7),
         },
         Order::SetCommander {
-            army,
+            army: army.since(1 << 40),
             commander: None,
         },
-        Order::DissolveCorps { army },
+        Order::DissolveCorps {
+            army: army.since(1 << 40),
+        },
         Order::Assign {
             divisions: vec![DivisionId(3), DivisionId(1)],
-            to: Membership::Corps(army),
+            to: Membership::Corps(army.since(1 << 40)),
         },
         Order::Assign {
             divisions: vec![DivisionId(9)],
@@ -312,28 +325,34 @@ fn command_round_trip() {
             facility: Build::Factory,
             provinces: vec![p(1), p(0)],
             level: 3,
+            by: None,
         },
         Order::Build {
             facility: Build::Hub,
             provinces: vec![],
             level: 1,
+            by: by([None; 2]),
         },
         Order::BuildRail {
             route: vec![p(2), p(1)],
             level: 4,
+            by: by([Some(p(6)), Some(p(0))]),
         },
         Order::Raise {
             at: p(0),
             unit_type: sim::UnitTypeId(2),
-            army: Some(army),
+            army: Some(army.since(1 << 40)),
             count: 5,
+            by: by([Some(p(6)), None]),
         },
         Order::PauseWorks {
             works: vec![WorkId(3), WorkId(8)],
             paused: true,
+            by: by([None, Some(p(4))]),
         },
         Order::CancelWorks {
             works: vec![WorkId(1)],
+            by: by([None; 2]),
         },
         Order::Demolish {
             facility: Build::Hub,
@@ -392,7 +411,7 @@ fn command_round_trip() {
     };
     command.encode(&mut odd);
     let mut odd = odd.into_bytes();
-    assert_eq!(odd, [2, 13, 0, 0, 0, 0, 2, 0, 0, 0, 0]);
+    assert_eq!(odd, [vec![2, 13, 0, 0, 0, 0, 2], vec![0; 12]].concat());
     odd[7] = 1;
     assert_eq!(
         Command::decode(&mut Decoder::new(&odd)),

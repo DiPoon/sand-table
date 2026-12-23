@@ -306,9 +306,9 @@ fn the_stock_of_a_taken_province_feeds_its_new_owner() {
 
 // ---- 점수
 
-/// 돌고 있는 시설만 센다: 교전 중이거나 칸이 가득 찬 시설은 빠진다. 빼앗은 것은 새 주인의 것이다.
+/// 가진 시설을 모두 센다: 교전 중이거나 칸이 가득 차 멈춘 시설도 든다. 빼앗은 것은 새 주인의 것이다.
 #[test]
-fn the_score_counts_the_factories_that_run() {
+fn the_score_counts_the_factories_that_are_held() {
     let mut world = line("00011");
     for (at, level) in [(0, 1), (1, 2), (2, 4), (3, 1)] {
         world.provinces[at].factory = level;
@@ -325,12 +325,12 @@ fn the_score_counts_the_factories_that_run() {
     };
     assert_eq!(score(&g), [21, 3]);
     g.set_stock(1, 500);
-    assert_eq!(score(&g), [15, 3], "가득 찬 칸은 빠진다");
+    assert_eq!(score(&g), [21, 3], "가득 찬 칸도 센다");
     g.break_in(1, 2);
-    assert_eq!(score(&g), [3, 3], "싸우는 칸은 빠진다");
+    assert_eq!(score(&g), [21, 3], "싸우는 칸도 센다");
     g.state.divisions.clear();
     g.state.provinces[2].controller = Some(side(1));
-    assert_eq!(score(&g), [3, 15]);
+    assert_eq!(score(&g), [9, 15]);
 }
 
 // ---- 무작위 판

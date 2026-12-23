@@ -79,6 +79,8 @@ export function armyColor(store: Store, id: number): string {
 export interface Highlight {
   /** Province whose panel is open, or -1. */
   province: number;
+  /** More of them, whose divisions are listed together: those of a marker of a match watched again. */
+  listed?: readonly number[];
   /** Province under the mouse, or -1. */
   hover: number;
   /** Selected divisions. */
@@ -115,6 +117,8 @@ interface HitBox {
   w: number;
   h: number;
   hit: Hit;
+  /** The divisions it stands for. */
+  ids: readonly number[];
 }
 
 interface PlacedCounter {
@@ -129,7 +133,7 @@ interface PlacedCounter {
 /** The counters of one frame, with where each goes. Worked out before anything is drawn, so that ways go under counters and names around them. */
 interface Field {
   placed: PlacedCounter[];
-  folded: { province: number; x: number; y: number; w: number; h: number; n: number; selected: boolean }[];
+  folded: { province: number; x: number; y: number; w: number; h: number; ids: number[]; selected: boolean }[];
   entries: { from: number; to: number; row: Rect }[];
   fights: { x: number; from: number; to: number }[];
   /** Top and bottom of the rows in each province with divisions. */
@@ -334,8 +338,9 @@ export class Renderer {
       c.fillStyle = "rgba(255, 255, 255, 0.12)";
       c.fill();
     }
-    if (hl.province >= 0 && hl.province < geo.cells.length) {
-      this.path(geo.cells[hl.province], cam);
+    for (const province of [hl.province, ...(hl.listed ?? [])]) {
+      if (province < 0 || province >= geo.cells.length) continue;
+      this.path(geo.cells[province], cam);
       c.strokeStyle = CHOSEN;
       c.lineWidth = 2.5;
       c.setLineDash([6, 4]);
@@ -957,6 +962,17 @@ export class Renderer {
     return null;
   }
 
+  /**
+   * Every counter, "+N" box and marker whose middle is in a rectangle on the screen.
+   * One that is drawn on a single one of them, without its middle, is about that one.
+   */
+  within({ x0, y0, x1, y1 }: Rect): Pick<HitBox, "hit" | "ids">[] {
+    const inside = this.boxes.filter(({ x, y, w, h }) => x + w / 2 >= x0 && x + w / 2 <= x1 && y + h / 2 >= y0 && y + h / 2 <= y1);
+    if (inside.length) return inside;
+    const on = this.hit({ x: x0, y: y0 });
+    return on && on === this.hit({ x: x1, y: y1 }) ? [this.boxes.find((b) => b.hit === on)!] : [];
+  }
+
   /** Blinking outline of visible provinces in battle. Returns whether there are any. The swords are with the names. */
   private drawBattles(store: Store, cam: Camera, on: boolean): boolean {
     const c = this.ctx;
@@ -1049,15 +1065,15 @@ export class Renderer {
         }
         if (items > shown.length) {
           const rest = list.slice(shown.length);
-          folded.push({ province: prov, x, y, w, h, n: rest.length, selected: rest.some((d) => hl.selected.has(d.id)) });
+          folded.push({ province: prov, x, y, w, h, ids: rest.map((d) => d.id), selected: rest.some((d) => hl.selected.has(d.id)) });
         }
       }
     }
 
     // Far out the provinces overlap: the selected ones stay in sight, and under the pointer.
-    const box = (p: PlacedCounter) => this.boxes.push({ x: p.x, y: p.y, w: p.w, h: p.h, hit: { division: p.d.id } });
+    const box = (p: PlacedCounter) => this.boxes.push({ x: p.x, y: p.y, w: p.w, h: p.h, hit: { division: p.d.id }, ids: [p.d.id] });
     for (const p of placed) if (!hl.selected.has(p.d.id)) box(p);
-    for (const f of folded) this.boxes.push({ x: f.x, y: f.y, w: f.w, h: f.h, hit: { overflow: f.province } });
+    for (const f of folded) this.boxes.push({ x: f.x, y: f.y, w: f.w, h: f.h, hit: { overflow: f.province }, ids: f.ids });
     for (const p of placed) if (hl.selected.has(p.d.id)) box(p);
     return field;
   }
@@ -1079,7 +1095,7 @@ export class Renderer {
       this.drawState(this.stateOf(store, p.d), p.x + p.w - 2, p.y + 1, Math.round(Math.max(6, p.w * 0.21)));
     };
     for (const p of placed) if (!hl.selected.has(p.d.id)) draw(p);
-    for (const f of folded) if (!this.offScreen(f, f.w)) this.drawFolded(f.x, f.y, f.w, f.h, f.n, f.selected);
+    for (const f of folded) if (!this.offScreen(f, f.w)) this.drawFolded(f.x, f.y, f.w, f.h, f.ids.length, f.selected);
     for (const p of placed) if (hl.selected.has(p.d.id)) draw(p);
   }
 
@@ -1143,7 +1159,8 @@ export class Renderer {
     marks.sort((a, b) => Number(a.selected) - Number(b.selected) || b.w - a.w);
     for (const m of marks) {
       const own = m.stack.members[0].own;
-      this.boxes.push({ x: m.x - m.w / 2, y: m.y - m.h / 2, w: m.w, h: m.h, hit: { stack: m.stack.members.map((d) => d.id), own } });
+      const ids = m.stack.members.map((d) => d.id);
+      this.boxes.push({ x: m.x - m.w / 2, y: m.y - m.h / 2, w: m.w, h: m.h, hit: { stack: ids, own }, ids });
     }
     return marks;
   }

@@ -1,8 +1,8 @@
-// The S key on a division that fights in enemy land and has lost its way out,
+// The X key on a division that fights in enemy land and has lost its way out,
 // while the match runs. On the sample map the 2nd Infantry attacks Jadewater out
 // of Fallowfield, the only province of its side next to it, and the enemy walks
 // into Fallowfield behind it. Played twice: the player sends the division, and
-// in the next match its corps does. S takes back what was ordered to the division
+// in the next match its corps does. X takes back what was ordered to the division
 // itself and gives it back to its corps (docs/operations.md section 5.6): it never
 // leaves an order of its own behind.
 import { fromBinary } from "@bufbuild/protobuf";
@@ -98,7 +98,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
     await queue(page, next);
   }, [next]);
 
-  await page.keyboard.press("s");
+  await page.keyboard.press("x");
   await expect(noWayOut).toBeVisible();
   await expect.poll(async () => (await look()).waypoints).toEqual([]);
   expect(await look()).toMatchObject({ at: target, path: [], attacks: true, battle: true });
@@ -106,7 +106,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   // Pressed again, there is nothing left to take back, and nothing is ordered: a
   // division that pulls out as soon as it can must not be told to stay.
   const told = marches.length;
-  await page.keyboard.press("s");
+  await page.keyboard.press("x");
   await ticks(2);
   expect(marches.slice(told).filter((id) => id === infantry)).toEqual([]);
 
@@ -133,7 +133,7 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await select(page, infantry);
   await queue(page, next);
   await expect.poll(async () => (await look()).path).toEqual([next]);
-  await page.keyboard.press("s");
+  await page.keyboard.press("x");
   await expect(forCorps).toBeVisible();
   await expect.poll(look).toEqual({ at: target, path: [], waypoints: [], attacks: true, home: 2, battle: true });
   expect(await post()).toBe(target);
@@ -164,14 +164,14 @@ test("a division with no way out fights on, and forgets where it was to go next"
   await select(page, infantry);
   await queue(page, target);
   await expect.poll(async () => (await look()).path).toEqual([target]);
-  await page.keyboard.press("s");
+  await page.keyboard.press("x");
   await expect(forCorps.first()).toBeVisible();
   await expect.poll(look).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
   await resume(page);
   await ticks(2);
   expect(await look()).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
-  // Once a tick has passed, S again changes nothing: the fight is still its corps'.
-  await page.keyboard.press("s");
+  // Once a tick has passed, X again changes nothing: the fight is still its corps'.
+  await page.keyboard.press("x");
   await ticks(2);
   expect(await look()).toMatchObject({ at: next, path: [], waypoints: [], attacks: true });
   expect(await post()).toBe(next);

@@ -3,7 +3,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DivisionId, Membership, ProvinceId};
+use sim::{ArmyId, CorpsRef, DivisionId, Membership, ProvinceId};
 
 use crate::army::{self, AfterRally, Army, Wait, find};
 use crate::desk::Desk;
@@ -90,7 +90,7 @@ impl Desk {
         Ok(())
     }
 
-    /// 사단의 `S`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
+    /// 사단의 `X`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
     /// 사단은 스스로 물러나는데, 군단의 작전이 그 칸을 치고 있으면 다음 배치가 그 싸움을 맡긴다.
     fn recall(&mut self, id: DivisionId) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
@@ -147,9 +147,13 @@ impl Desk {
                 }
                 Some(Army::FOUNDING)
             }
-            Membership::Corps(id) => {
-                if self.armies[self.own(id)?].field {
+            Membership::Corps(CorpsRef { id, founded }) => {
+                let army = &self.armies[self.own(id)?];
+                if army.field {
                     return Err(Refusal::InvalidFormation);
+                }
+                if army.founded != Some(founded) {
+                    return Err(Refusal::Stale);
                 }
                 Some(id)
             }
@@ -170,10 +174,14 @@ impl Desk {
 
     /// 군단을 해체한다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과 야전군의 소속은 없어진다. 야전군에는 군단이 하나도
     /// 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
-    pub(crate) fn dissolve(&mut self, id: ArmyId) -> Result<(), Refusal> {
+    pub(crate) fn dissolve(&mut self, corps: CorpsRef) -> Result<(), Refusal> {
+        let CorpsRef { id, founded } = corps;
         let i = self.own(id)?;
         if self.armies[i].field {
             return Err(Refusal::InvalidFormation);
+        }
+        if self.armies[i].founded != Some(founded) {
+            return Err(Refusal::Stale);
         }
         for index in 0..self.divisions.len() {
             if self.divisions[index].corps == Some(id) {

@@ -52,17 +52,6 @@ impl Game {
         }
     }
 
-    /// 새로고침: 참모마다 기억을 바이트로 저장했다가 되읽고, 같은 뷰를 다시 본다.
-    pub fn reload(&mut self) {
-        for (index, staff) in self.staffs.iter_mut().enumerate() {
-            let saved = staff.save();
-            let faction = FactionId::from_index(index);
-            *staff = Staff::load(Map::of(&self.world), faction, &saved).unwrap();
-            assert_eq!(staff.save(), saved);
-            staff.observe(&self.views[index]);
-        }
-    }
-
     /// 계획을 고치는 명령(`orders`)과 참모를 거치지 않는 명령(`works`)을 주고 한 틱을 돌린다.
     /// 참모들이 낸 명령을 돌려준다. 엔진은 그것을 모두 받아야 한다.
     pub fn step(&mut self, orders: &[(FactionId, Order)], works: &[Command]) -> Vec<Command> {

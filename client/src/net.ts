@@ -18,14 +18,13 @@ import {
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import type { LinePort, Seen, Told } from "./line";
-import type { PlanMemory } from "./memory";
+import type { Decided, LinePort, Seen, StaffNews, Told } from "./line";
 import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
@@ -60,9 +59,10 @@ export function note(times: number[], ms: number) {
   if (times.length > MEASURED) times.splice(0, times.length - MEASURED);
 }
 
-export function encodeClient(msg: ClientMsg): Uint8Array<ArrayBuffer> {
+/** `matchKey`: the match it is said about. The server takes nothing about another, and only a hello without. */
+export function encodeClient(msg: ClientMsg, matchKey = ""): Uint8Array<ArrayBuffer> {
   // toBinary always allocates a fresh ArrayBuffer.
-  return toBinary(ClientMessageSchema, create(ClientMessageSchema, { msg })) as Uint8Array<ArrayBuffer>;
+  return toBinary(ClientMessageSchema, create(ClientMessageSchema, { msg, matchKey })) as Uint8Array<ArrayBuffer>;
 }
 
 export function decodeServer(data: ArrayBuffer | Uint8Array): ServerMessage {
@@ -113,16 +113,28 @@ export function clearSession(storage: SessionStorageLike) {
   storage.removeItem(STORAGE_KEY);
 }
 
+const DECIDED_KEY = "sandtable.decided";
+
+/** What the line had this tab remember of the player's last decision. */
+function loadDecided(storage: SessionStorageLike): Decided | null {
+  try {
+    const d = JSON.parse(storage.getItem(DECIDED_KEY) ?? "null") as Partial<Decided> | null;
+    return typeof d?.key === "string" && typeof d.serial === "number" ? { key: d.key, serial: d.serial } : null;
+  } catch {
+    return null;
+  }
+}
+
 export type ConnState = "connecting" | "open" | "closed";
 
 export interface SessionEvents {
-  /** Connection state changed. Only WebSocket events decide this: no deltas arrive while paused. */
+  /** Connection state changed. "closed" also when the server was silent for too long. */
   state?(s: ConnState): void;
   commandResult?(r: CommandResult): void;
   /** A non-fatal error; the connection stays open. */
   error?(e: ServerError): void;
-  /** The staff stopped for good, or could not read what was saved of the match. */
-  staff?(what: "broken" | "unstarted" | "forgotten"): void;
+  /** Something about the staff or the plan that the player has to know. */
+  staff?(what: StaffNews, count?: number): void;
   /** The page could not keep up with the views, and joins again. The room may have paused the match. */
   behind?(): void;
   /** The server refused us for good (faction taken, unknown match, ...). The session has stopped. */
@@ -207,7 +219,6 @@ export class Session {
       url: string;
       storage: SessionStorageLike;
       retryMs?: number;
-      memory?: PlanMemory;
       line?: LineMaker;
     },
     private readonly events: SessionEvents = {},
@@ -218,8 +229,13 @@ export class Session {
   start() {
     this.stopped = false;
     this.stopping = null;
-    const { url, retryMs, memory } = this.opts;
-    this.line.start({ url, join: this.join, token: this.token(), kept: memory?.kept() ?? [], retryMs });
+    const { url, retryMs, storage } = this.opts;
+    this.line.start({ url, join: this.join, token: this.token(), decided: loadDecided(storage), retryMs });
+  }
+
+  /** The page is going, or may be: what the line holds back goes to the server. */
+  leave() {
+    this.line.leave();
   }
 
   /**
@@ -238,7 +254,6 @@ export class Session {
     });
     this.stopped = true;
     this.line.stop();
-    this.opts.memory?.flush();
     this.wired = false;
     this.setState("closed");
     return this.stopping;
@@ -255,7 +270,7 @@ export class Session {
   /** Sends a message of the player, numbered. If the line finds it cannot send it after all, it is refused. */
   private post(msg: ClientMsg, seq: number): boolean {
     if (!this.wired || this.stopped || !this.seen) return false;
-    this.line.send(encodeClient(msg), seq, this.seen);
+    this.line.send(encodeClient(msg, this.seen.match), seq, this.seen);
     return true;
   }
 
@@ -280,6 +295,17 @@ export class Session {
   }
 
   /**
+   * Says of a corps in a command when it was founded, as the page shows it: its number may be another's by the time the
+   * server hears of it.
+   */
+  private dated<T extends StaffCmd | CommandCmd>(cmd: T): T {
+    if (cmd.case !== "assignDivisions" && cmd.case !== "dissolveCorps" && cmd.case !== "raise" && cmd.case !== "setCommander") return cmd;
+    const armyId = cmd.value.armyId ?? 0;
+    const founded = armyId ? this.store.army(armyId)?.founded : undefined;
+    return founded ? { ...cmd, value: { ...cmd.value, armyFounded: BigInt(founded) } } : cmd;
+  }
+
+  /**
    * Gives the staff an order of the player, a change of the plan. Returns its number, or 0 without
    * a connection or a staff. What became of it comes as a commandResult, like that of a command.
    */
@@ -292,7 +318,7 @@ export class Session {
       queueMicrotask(() => this.given(seq, CommandStatus.REJECTED, closed));
       return seq;
     }
-    const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
+    const bytes = toBinary(StaffOrderSchema, create(StaffOrderSchema, { order: this.dated(order) }));
     this.line.order(seq, bytes, reshapes(order.case), seen);
     return seq;
   }
@@ -311,7 +337,7 @@ export class Session {
 
   /** Sends one command with the next client_seq. Returns the seq, or 0 if not sent. */
   command(cmd: CommandCmd, seq = ++this.seq): number {
-    return this.post({ case: "command", value: { clientSeq: seq, cmd } }, seq) ? seq : 0;
+    return this.post({ case: "command", value: { clientSeq: seq, cmd: this.dated(cmd) } }, seq) ? seq : 0;
   }
 
   /** What the line tells, in the order it happened there. */
@@ -349,14 +375,11 @@ export class Session {
         if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
         break;
       case "staff":
-        if (t.what !== "forgotten") this.staffBroken = true;
-        this.events.staff?.(t.what);
+        if (t.what === "broken" || t.what === "unstarted") this.staffBroken = true;
+        this.events.staff?.(t.what, t.count);
         break;
-      case "save":
-        this.opts.memory?.save(t.key, t.memory);
-        break;
-      case "forget":
-        this.opts.memory?.forget(t.key);
+      case "decided":
+        this.opts.storage.setItem(DECIDED_KEY, JSON.stringify(t.decided));
         break;
       case "fatal":
         this.stopped = true;

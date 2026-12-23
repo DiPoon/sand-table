@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
-import type { PlanStorage } from "./memory";
-import { Played } from "./played";
+import { dropOldPlans, Played, type LocalStorageLike } from "./played";
 
 function shelf(full = false) {
   const kept = new Map<string, string>([["sandtable.name", "carol"]]);
@@ -16,7 +15,7 @@ function shelf(full = false) {
       kept.set(key, value);
     },
     removeItem: (key: string) => void kept.delete(key),
-  } satisfies PlanStorage & { kept: Map<string, string> };
+  } satisfies LocalStorageLike & { kept: Map<string, string> };
 }
 
 it("knows the matches of this browser over a reload, by faction, and forgets the oldest", () => {
@@ -44,4 +43,11 @@ it("writes over nothing that another tab keeps, even if it has not heard of it",
   const touched: string[] = [];
   new Played({ ...storage, get length() { return 0; }, getItem: () => null, setItem: (key) => void touched.push(key) }).mark("m", 2);
   expect(touched).toEqual(["sandtable.played.m.2"]);
+});
+
+it("removes the plans of matches that the browser kept before the server did, and nothing else", () => {
+  const storage = shelf();
+  for (const key of ["sandtable.plan.a.1", "sandtable.played.a.1", "sandtable.plan.b.2"]) storage.setItem(key, "x");
+  dropOldPlans(storage);
+  expect([...storage.kept.keys()]).toEqual(["sandtable.name", "sandtable.played.a.1"]);
 });

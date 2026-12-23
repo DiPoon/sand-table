@@ -4,8 +4,9 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it, vi } from "vitest";
+import { KeepPlansSchema, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffCommandsSchema } from "./gen/sandtable/v1/staff_pb";
 import { Staff, staffLoader } from "./staff";
 import { type Answer, answer, StaffDesk } from "./staff-desk";
@@ -13,7 +14,7 @@ import { type Answer, answer, StaffDesk } from "./staff-desk";
 const wasm = readFileSync(join(import.meta.dirname, "staff.wasm"));
 const tape = readFileSync(join(import.meta.dirname, "../../testdata/reference/staff-client/session.bin"));
 
-const kinds = ["open", "receive", "order", "commands", "plan", "save", "restore"] as const;
+const kinds = ["open", "receive", "order", "commands", "plan", "keep"] as const;
 
 interface Call {
   kind: (typeof kinds)[number];
@@ -54,9 +55,12 @@ describe("the staff in WebAssembly", () => {
         case "order":
           expect(staff.order(call.bytes), where).toBe(call.result);
           break;
-        case "restore":
-          staff.restore(call.bytes);
+        case "keep": {
+          const given = staff.keep();
+          expect(given ? (given.decided ? 2 : 1) : 0, where).toBe(call.result);
+          expect(Buffer.compare(given?.plans ?? new Uint8Array(), call.bytes), where).toBe(0);
           break;
+        }
         default: {
           const given = staff[call.kind]();
           expect(Buffer.compare(given, call.bytes), where).toBe(0);
@@ -74,7 +78,7 @@ describe("the staff in WebAssembly", () => {
   it("says why it cannot read something, and goes on", async () => {
     const staff = await Staff.load(wasm);
     expect(() => staff.receive(new Uint8Array([0xff, 0xff]))).toThrow("not a message");
-    expect(() => staff.restore(new Uint8Array())).toThrow("no welcome yet");
+    expect([staff.keep(), staff.forgotten(), staff.short()]).toEqual([undefined, "", 0]);
     expect(staff.commands().length).toBe(0);
     const welcome = calls().find((call) => call.kind === "receive");
     expect(staff.receive(welcome!.bytes)).toBe(false);
@@ -136,11 +140,12 @@ describe("the staff in the thread of the line", () => {
   });
 });
 
-it("says that a saved plan was of no use, empty or damaged", async () => {
-  const welcome = calls().find((c) => c.kind === "receive")!;
-  // The page hands on what is no base64 as nothing at all (memory.ts).
-  for (const memory of [new Uint8Array(), new Uint8Array([1, 2, 3])]) {
-    expect(answer(await Staff.load(wasm), { message: welcome.bytes, memory }).forgotten).toBeTruthy();
+it("says that the plans the server kept were of no use, but not of a match without any, or with none on purpose", async () => {
+  const message = fromBinary(ServerMessageSchema, calls().find((c) => c.kind === "receive")!.bytes);
+  if (message.msg.case !== "welcome") throw new Error("the first message is no welcome");
+  for (const [plans, useless] of [[undefined, false], [[], false], [[1, 2, 3], true]] as const) {
+    message.msg.value.keptPlans = plans && create(KeepPlansSchema, { serial: 1, plans: new Uint8Array(plans) });
+    const { forgotten } = answer(await Staff.load(wasm), { message: toBinary(ServerMessageSchema, message) });
+    expect(forgotten !== undefined, `${plans}`).toBe(useless);
   }
-  expect(answer(await Staff.load(wasm), { message: welcome.bytes }).forgotten).toBeUndefined();
 });

@@ -30,7 +30,7 @@ export async function pause(page: Page) {
 }
 
 export async function resume(page: Page) {
-  await page.getByRole("button", { name: "재개", exact: true }).click();
+  await page.locator(".pause", { hasText: "재개" }).click();
   await expect(page.locator(".pause")).toHaveAttribute("data-paused", "false");
 }
 
@@ -145,7 +145,7 @@ export async function run(page: Page, ticks: number, condition = "false", caught
     Object.assign(window, { seen });
     return paused;
   }, [ticks, condition, caught] as const);
-  if (stands) await page.getByRole("button", { name: "재개", exact: true }).click();
+  if (stands) await page.locator(".pause", { hasText: "재개" }).click();
   const seen = await page.evaluate(() => (window as unknown as { seen: Promise<Seen> }).seen);
   await settled(page);
   return seen;

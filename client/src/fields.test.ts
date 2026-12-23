@@ -131,6 +131,9 @@ function unnoticed<T>(desc: DescMessage, take: (m: T) => unknown, from?: T): str
   return missing;
 }
 
+/** Who ordered a work and who holds it is for the staff. The screen knows whether it is held (store.test.ts), and the rest from the plan. */
+const forStaff = (path: string) => /\.works\[\d\]\.(byList\..*|touched|hold|holdMark)$/.test(path);
+
 describe("the store takes every field of", () => {
   it("a welcome, with the static data and the status", () => {
     const take = (m: Welcome) => {
@@ -142,6 +145,7 @@ describe("the store takes every field of", () => {
     const staffs = [
       ...["minAdvanceOrg", "visionRange"].map((f) => `Welcome.static.operations.${f}`),
       ...["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend", "maxRoute"].map((f) => `Welcome.static.economy.${f}`),
+      ...["serial", "plans"].map((f) => `Welcome.keptPlans.${f}`), // the number the line reads too
     ];
     const left = unnoticed(WelcomeSchema, take).filter((path) => !staffs.includes(path));
     expect(left).toEqual([]);
@@ -153,7 +157,7 @@ describe("the store takes every field of", () => {
       store.snapshot(m);
       return store;
     };
-    expect(unnoticed(SnapshotSchema, take)).toEqual([]);
+    expect(unnoticed(SnapshotSchema, take).filter((path) => !forStaff(path))).toEqual([]);
   });
 
   it("a delta, with its provinces, divisions and removals", () => {
@@ -167,7 +171,7 @@ describe("the store takes every field of", () => {
       store.delta(m);
       return store;
     };
-    expect(unnoticed(DeltaSchema, take)).toEqual([]);
+    expect(unnoticed(DeltaSchema, take).filter((path) => !forStaff(path))).toEqual([]);
   });
 
   it("the plan of the staff, with its armies, divisions and production", () => {
@@ -209,7 +213,7 @@ describe("the check of the fields", () => {
   });
 
   it("names what is left out of a message in a message, and enums", () => {
-    const missing = unnoticed(WelcomeSchema, (m: Welcome) => [m.status!.paused, m.status!.players, m.pendingArmyCommands]);
+    const missing = unnoticed(WelcomeSchema, (m: Welcome) => [m.status!.paused, m.status!.players, m.pendingCommands]);
     expect(missing.filter((path) => !path.startsWith("Welcome.static."))).toEqual([
       "Welcome.factionId",
       "Welcome.sessionToken",
@@ -224,7 +228,10 @@ describe("the check of the fields", () => {
       "Welcome.status.opponents[0]",
       "Welcome.status.opponents[1]",
       "Welcome.status.timeLimit",
+      "Welcome.status.unattended",
       "Welcome.matchKey",
+      "Welcome.keptPlans.serial",
+      "Welcome.keptPlans.plans",
     ]);
   });
 });

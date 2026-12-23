@@ -8,8 +8,6 @@ import type { StaffPort } from "./staff-link";
 export interface Request {
   /** A ServerMessage, as it came. */
   message?: Uint8Array;
-  /** With a Welcome: what was saved of this match, to go on from. */
-  memory?: Uint8Array;
   /** A StaffOrder of the player. */
   order?: Uint8Array;
 }
@@ -19,28 +17,27 @@ export interface Answer {
   plan?: Uint8Array;
   /** The StaffCommands to send now. */
   commands?: Uint8Array;
-  /** What to save, when the plan or what the server knows of it changed. */
-  memory?: Uint8Array;
+  /** The plans for the server to keep, when they are not the last ones given out. `decided`: more than the ground changed. */
+  keep?: { plans: Uint8Array; decided: boolean };
   /** Why an order was refused: a RejectReason. */
   refusal?: number;
-  /** The saved memory was of no use. The plan starts empty. */
+  /** Why the plans the server kept were of no use. The plan starts empty. */
   forgotten?: string;
+  /** On joining again: how many divisions sent somewhere go only as far as the server has their way. */
+  short?: number;
   /** The staff could not follow, and answers no more. */
   error?: string;
-  /** With an error: the staff never started (its file or its thread), so what was saved is not to blame. */
+  /** With an error: the staff never started (its file or its thread), so what was kept is not to blame. */
   unstarted?: boolean;
 }
 
 export function answer(staff: Staff, request: Request): Answer {
   const out: Answer = {};
   let changed = false;
-  if (request.message) changed = staff.receive(request.message);
-  if (request.memory) {
-    try {
-      staff.restore(request.memory);
-    } catch (e) {
-      out.forgotten = String(e);
-    }
+  if (request.message) {
+    changed = staff.receive(request.message);
+    out.forgotten = staff.forgotten() || undefined;
+    out.short = staff.short() || undefined;
   }
   if (request.order) {
     out.refusal = staff.order(request.order);
@@ -50,7 +47,7 @@ export function answer(staff: Staff, request: Request): Answer {
   if (commands.length) out.commands = commands;
   if (changed || out.commands) {
     out.plan = staff.plan();
-    out.memory = staff.save();
+    out.keep = staff.keep();
   }
   return out;
 }

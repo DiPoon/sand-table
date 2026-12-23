@@ -59,7 +59,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     await expect(a.locator(".lobby")).toBeHidden();
     await expect(a.locator(".surrender")).toBeVisible();
     for (const page of both) {
-      await expect(page.locator(".toast", { hasText: "돌고 있는 생산 시설의 생산이 많은 쪽이 이깁니다" })).toHaveCount(1);
+      await expect(page.locator(".toast", { hasText: "가진 생산 시설의 생산이 많은 쪽이 이깁니다" })).toHaveCount(1);
       await expect(page.locator(".score")).toHaveText("생산142:142");
       await expect(page.locator(".made")).toBeHidden(); // it is the score now
       await expect(page.locator(".speed.active")).toHaveText("2");
@@ -88,7 +88,6 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     expect(await a.evaluate(() => window.sandtable.store.tick)).toBe(1200);
     const [p, q] = x.factions;
     expect(x.winner).toBe(p.output === q.output ? 0 : p.output > q.output ? p.factionId : q.factionId);
-    // What each side makes. Beside the own one there may be more: what it would make with every factory running.
     const texts = (page: Page) => page.locator(".score .value").allTextContents();
     expect(await texts(b)).toEqual((await texts(a)).reverse());
     const told = await Promise.all(both.map((page) => page.evaluate(() => window.sandtable.store.scores)));

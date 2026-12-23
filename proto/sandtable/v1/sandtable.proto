@@ -18,7 +18,19 @@ message ClientMessage {
     Rematch rematch = 6;
     SetOpponents set_opponents = 7;
     SetTimeLimit set_time_limit = 8;
+    KeepPlans keep_plans = 9;
   }
+  // The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
+  // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+  string match_key = 10;
+}
+
+// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
+// one of each faction for as long as the match, and cannot read it. It gives no answer: one that did not arrive shows in the
+// serial of the next Welcome.
+message KeepPlans {
+  uint32 serial = 1; // how many decisions of the player are in the plans, as the client counts them
+  bytes plans = 2;   // at most 256 KiB; empty = start from none
 }
 
 message Hello {
@@ -74,11 +86,13 @@ message AssignDivisions {
   repeated uint32 division_ids = 1;
   uint32 army_id = 2; // corps to join, 0 = none
   bool new_corps = 3; // found a corps for them instead; army_id must be 0
+  uint64 army_founded = 4; // as in ArmyView: the number of a corps that was dissolved is used again
 }
 
 // Its divisions, and those being raised for it, stay in no corps. The next corps founded takes its place.
 message DissolveCorps {
   uint32 army_id = 1;
+  uint64 army_founded = 2;
 }
 
 enum Facility {
@@ -87,18 +101,28 @@ enum Facility {
   FACILITY_HUB = 2;
 }
 
+// Set on what the production list of the player orders by itself. The server does not know what it means:
+// it writes it down with the work and shows it to the same faction again, and lets the list change
+// only works of its own that the player has left alone (docs/economy.md §2).
+message ByList {
+  uint32 mark = 1; // the line that orders it, or why it pauses
+  repeated uint32 aim = 2; // provinces a railway is for; at most 2
+}
+
 // Build or extend a facility up to a level in each of the provinces. Those the
 // player does not control are skipped.
 message Build {
   Facility facility = 1;
   repeated uint32 provinces = 2;
   uint32 level = 3;
+  ByList by_list = 4;
 }
 
 // Lay or extend a railway up to a level along neighbouring provinces.
 message BuildRail {
   repeated uint32 route = 1;
   uint32 level = 2;
+  ByList by_list = 3;
 }
 
 // Raise divisions in a province with an operating hub of the player.
@@ -107,18 +131,22 @@ message Raise {
   uint32 unit_type = 2;
   uint32 army_id = 3; // corps they join, 0 = none
   uint32 count = 4;
+  uint64 army_founded = 5;
+  ByList by_list = 6;
 }
 
 // IDs go up, none of them twice. Those that are gone are skipped.
 message PauseWorks {
   repeated uint32 work_ids = 1;
   bool paused = 2;
+  ByList by_list = 3;
 }
 
 // What was spent on a facility stays in it, what was spent on a division is lost. The IDs are as in
 // PauseWorks.
 message CancelWorks {
   repeated uint32 work_ids = 1;
+  ByList by_list = 2;
 }
 
 // Tear down a facility in each of the provinces, one level after another. It takes time and no
@@ -155,6 +183,7 @@ message Surrender {}
 message SetCommander {
   uint32 army_id = 1;
   uint32 commander = 2; // commander ID, 0 = none
+  uint64 army_founded = 3;
 }
 
 message StartMatch {}
@@ -193,16 +222,21 @@ message ServerMessage {
     CommandResult command_result = 4;
     MatchStatus match_status = 5;
     Error error = 6;
+    Alive alive = 7;
   }
 }
+
+// Still here: once a second. A client that hears nothing for longer has lost the server, though nobody closed the connection
+message Alive {}
 
 message Welcome {
   uint32 faction_id = 1;
   string session_token = 2;
   StaticData static = 3;
   MatchStatus status = 4;
-  repeated Command pending_army_commands = 5; // Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts, sends and the surrender.
+  repeated Command pending_commands = 5; // Own accepted commands for the next tick, which the view does not show yet, in receipt order. No client_seq.
   string match_key = 6; // opaque; another value = another match (a rematch), not the same one sent again
+  KeepPlans kept_plans = 7; // the last ones kept for this faction in this match; missing if there are none
 }
 
 message StaticData {
@@ -411,8 +445,8 @@ message Snapshot {
   repeated ArmyView armies = 4;
   FactionView faction = 5; // always set
   repeated RailView rails = 6;
-  // What the running factories of every faction make, per tick in thousandths of a product, in the
-  // order of their IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+  // What the factories that every faction holds make when they run, per tick in thousandths of a product,
+  // in the order of their IDs: what time-out decides by. Empty in a match without a time limit.
   repeated int64 scores = 7;
   repeated SendView sends = 8; // the viewer's own, in the order of their IDs
 }
@@ -462,9 +496,21 @@ message Work {
   uint32 unit_type = 6;
   uint32 army = 7; // corps the division joins, 0 = none
   int64 progress = 8; // spent on the division; ticks spent on the level that is torn down
-  bool paused = 9;
+  reserved 9; // v13 paused
   int64 received = 10; // in the last tick
   reserved 11; // v11 shortage
+  ByList by_list = 12; // missing: the player ordered it
+  bool touched = 13; // the player has paused it, let it go on or changed its level since
+  WorkHold hold = 14;
+  uint32 hold_mark = 15; // of the list, if that holds it
+}
+
+// Who has paused a work or let it go on.
+enum WorkHold {
+  WORK_HOLD_UNSPECIFIED = 0; // nobody
+  WORK_HOLD_BY_HAND = 1; // the player paused it
+  WORK_HOLD_BY_LIST = 2; // the production list paused it
+  WORK_HOLD_LET_GO = 3; // the player let it go on: the list does not pause it again
 }
 
 enum RemoveReason {
@@ -529,6 +575,7 @@ enum RejectReason {
   REJECT_REASON_MATCH_OVER = 27;
   REJECT_REASON_SENDS_FULL = 28;
   REJECT_REASON_UNKNOWN_SEND = 29;
+  REJECT_REASON_STALE = 30; // it was said about another corps with this number, or another match
 }
 
 message CommandResult {
@@ -562,6 +609,7 @@ message MatchStatus {
   bool fill_with_opponents = 9; // in the lobby: the start gives the factions nobody holds to opponents
   repeated uint32 opponents = 10; // factions led by an opponent, in order; never in players
   uint64 time_limit = 11; // the match ends with this tick, 0 = no limit
+  bool unattended = 12; // paused by the server: every player had left, or was not heard from
 }
 
 enum DefeatCause {
@@ -586,8 +634,8 @@ message MatchResult {
 
 message FactionResult {
   uint32 faction_id = 1;
-  // what its running factories made per tick at the end, thousandths of a product: what time-out
-  // decides by. A defeated faction has no land, so it makes nothing
+  // what the factories it held at the end make per tick when they run, thousandths of a product: what
+  // time-out decides by. A defeated faction has no land, so it has none
   int64 output = 2;
   uint32 lost = 3; // divisions destroyed
 }
@@ -611,4 +659,22 @@ message Error {
   ErrorCode code = 1;
   string message = 2;
   bool fatal = 3;
+}
+
+// ---- Watching a finished match again (HTTP, POST /api/replay) ----
+
+// Body of the request. The token goes here and not into the address, as addresses end up in logs.
+message ReplayRequest {
+  string match_id = 1;
+  string match_key = 2; // Welcome.match_key
+  string session_token = 3; // Welcome.session_token
+  uint64 tick = 4; // past the end of the match: its last tick
+}
+
+// Body of the answer. Only who sits in a match that is over gets one.
+message ReplayFrame {
+  uint64 end = 1; // the tick the match ended at
+  uint64 checked = 2; // without a view: the server replays the match against its record, and has come this far
+  bool broken = 3; // the replay does not match the record: there is nothing to see
+  Snapshot view = 4; // the whole map at that tick, without fog and without what is a faction's own
 }

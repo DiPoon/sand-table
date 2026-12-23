@@ -115,7 +115,7 @@ fn work(world: &World, state: &mut State, embattled: &[bool]) -> bool {
                     continue;
                 }
                 work.received = 0;
-                if work.paused || !work.job.all_sites(open) {
+                if work.paused() || !work.job.all_sites(open) {
                     continue;
                 }
                 let need = works::need(world, &state.provinces, &state.rails, &work.job);
@@ -152,14 +152,13 @@ fn draw(provinces: &mut [ProvinceState], need: i64, a: ProvinceId, b: Option<Pro
     need - left
 }
 
-/// 진영마다 지금 돌고 있는 생산 시설의 생산량 합(틱당, economy.md §7). 교전 중이거나 칸이 가득 찬
-/// 시설은 세지 않는다.
-pub(crate) fn output(world: &World, state: &State, embattled: &[bool]) -> Vec<i64> {
+/// 진영마다 가진 생산 시설의 생산량 합(틱당, economy.md §7). 칸이 가득 찼거나 교전 중이라 멈춘 시설도
+/// 센다.
+pub(crate) fn output(world: &World, state: &State) -> Vec<i64> {
     let rules = &world.rules.economy;
     let mut sums = vec![0; world.factions.len()];
-    for (province, embattled) in state.provinces.iter().zip(embattled) {
-        let running = !embattled && province.stock < rules.storage(province.hub);
-        if let Some(owner) = province.controller.filter(|_| running) {
+    for province in &state.provinces {
+        if let Some(owner) = province.controller {
             sums[owner.index()] += EconomyRules::at_level(&rules.factory_output, province.factory);
         }
     }

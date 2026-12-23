@@ -165,6 +165,7 @@ fn fresh(world: &World, us: FactionId) {
         unit_type,
         army: None,
         count: 1,
+        by: None,
     };
     let start = game.state.tick;
     game.step(vec![Command {

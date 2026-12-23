@@ -1,5 +1,5 @@
-//! HTTP: WebSocket 엔드포인트(`/ws`), 방 정보(`/api/match`), 지도(`/api/map`), 웹 클라이언트의 정적 파일
-//! (protocol.md §1, §8).
+//! HTTP: WebSocket 엔드포인트(`/ws`), 방 정보(`/api/match`), 지도(`/api/map`), 끝난 판의 다시 보기
+//! (`/api/replay`), 웹 클라이언트의 정적 파일(protocol.md §1, §8, §9).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -7,24 +7,30 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use prost::Message as _;
 use proto::pb;
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 use tower_http::services::ServeDir;
 
-use crate::room::ClientId;
+use crate::message::Phase;
+use crate::room::{ClientId, Event, MOST_KEPT};
 use crate::room_loop::RoomHandle;
-use crate::session;
+use crate::{session, wire};
+
+/// 다시 보기를 청하는 본문의 가장 큰 크기. 이름 셋과 틱 하나다.
+const MOST_ASKED: usize = 1 << 10;
 
 /// 가장 큰 지도의 전체를 한 번에 칠할 수 있게 한다. 프로빈스 ID 하나는 최대
 /// 5바이트의 varint다. 작은 지도에서는 기존 한도를 유지한다.
-fn read_limit(provinces: usize) -> usize {
+pub(crate) fn read_limit(provinces: usize) -> usize {
     (64 << 10).max(provinces.saturating_mul(5).saturating_add(64))
 }
 
@@ -68,6 +74,10 @@ pub fn router(server: Arc<Server>, web: Option<&Path>) -> Router {
         .route("/ws", get(websocket))
         .route("/api/match", get(match_info))
         .route("/api/map", get(match_map))
+        .route(
+            "/api/replay",
+            post(replay).layer(DefaultBodyLimit::max(MOST_ASKED)),
+        )
         .with_state(server);
     match web {
         Some(dir) if dir.is_dir() => router
@@ -85,7 +95,8 @@ async fn websocket(ws: WebSocketUpgrade, State(server): State<Arc<Server>>) -> R
         .map(|room| room.static_data.provinces.len())
         .max()
         .unwrap_or_default();
-    let limit = read_limit(provinces);
+    // 맡기는 계획은 다른 메시지보다 클 수 있다. 나머지는 세션이 `read_limit`까지만 받는다.
+    let limit = read_limit(provinces).max(MOST_KEPT + 128);
     ws.max_message_size(limit)
         .max_frame_size(limit)
         .on_upgrade(move |socket| session::run(socket, server))
@@ -165,11 +176,49 @@ async fn match_map(Query(query): Query<MatchQuery>, State(server): State<Arc<Ser
     let Some(hosted) = server.rooms.get(&query.id) else {
         return (StatusCode::NOT_FOUND, "unknown match\n").into_response();
     };
+    protobuf(&*hosted.static_data)
+}
+
+/// protobuf 메시지 하나를 본문으로.
+fn protobuf(message: &impl prost::Message) -> Response {
     let headers = [
         (header::CONTENT_TYPE, "application/x-protobuf"),
         (header::CACHE_CONTROL, "no-store"),
     ];
-    (headers, hosted.static_data.encode_to_vec()).into_response()
+    (headers, message.encode_to_vec()).into_response()
+}
+
+/// `POST /api/replay`: 끝난 판의 한때를 안개 없이 보여 준다(protocol.md §9). 볼 수 있는지는 방이 정한다.
+async fn replay(State(server): State<Arc<Server>>, body: Bytes) -> Response {
+    let Ok(asked) = pb::ReplayRequest::decode(body) else {
+        return (StatusCode::BAD_REQUEST, "not a ReplayRequest\n").into_response();
+    };
+    let Some(hosted) = server.rooms.get(&asked.match_id) else {
+        return (StatusCode::NOT_FOUND, "unknown match\n").into_response();
+    };
+    let refused = || (StatusCode::FORBIDDEN, "nothing to watch\n").into_response();
+    // 흐르는 판의 방에는 묻지도 않는다. 누가 쏟아부어도 플레이어의 명령이 그 뒤에 서지 않는다.
+    if hosted.handle.info().phase != Phase::Ended {
+        return refused();
+    }
+    let (reply, answer) = oneshot::channel();
+    let sent = hosted.handle.send(Event::Watch {
+        token: asked.session_token,
+        match_key: asked.match_key,
+        tick: asked.tick,
+        reply,
+    });
+    if !sent.await {
+        return (StatusCode::SERVICE_UNAVAILABLE, "the match has stopped\n").into_response();
+    }
+    // 답 없이 버려졌다: 같은 사람이 새로 청했거나 새 판이 열렸다.
+    let Ok(watched) = answer.await else {
+        return (StatusCode::CONFLICT, "asked again meanwhile\n").into_response();
+    };
+    match wire::replay_frame(&watched) {
+        Some(frame) => protobuf(&frame),
+        None => refused(),
+    }
 }
 
 /// 페이지 자체(`/`, `*.html`)는 매번 다시 확인하게 해서 새 빌드가 새로고침으로 반영되게 한다.
@@ -197,12 +246,14 @@ mod tests {
             facility: sim::Build::Factory,
             provinces: (25_000..50_000).map(sim::ProvinceId).collect(),
             level: 1,
+            by: None,
         };
         let msg = pb::ClientMessage {
             msg: Some(pb::client_message::Msg::Command(pb::Command {
                 client_seq: u32::MAX,
                 cmd: Some(proto::convert::order_message(&order)),
             })),
+            match_key: "0".repeat(32),
         };
         assert!(msg.encoded_len() > read_limit(100));
         assert!(msg.encoded_len() <= read_limit(50_000));

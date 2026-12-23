@@ -191,11 +191,11 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     expect(await division()).toMatchObject({ waypoints: stops, path: [await provinceId(a, "a05")] });
     await expect(a.locator(".panel dt", { hasText: "목적지" }).locator("+ dd")).toContainText(" → ");
     await shot(a, "2-queued");
-    await a.getByRole("button", { name: "재개", exact: true }).click();
+    await a.locator(".pause", { hasText: "재개" }).click();
     await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[0]);
     await a.waitForFunction((p) => window.sandtable.store.divisions.find((d) => d.name === "1st Armored")!.province === p, stops[1]);
     await pause(a);
-    // A plain right click replaces the queue, and S drops all of it.
+    // A plain right click replaces the queue, and X drops all of it.
     await rightClick(a, "a05");
     await rightClick(a, "a04", true);
     await rightClick(a, "c05");
@@ -203,7 +203,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     expect(await division()).toMatchObject({ waypoints: [] });
     expect((await division()).path.at(-1)).toBe(await provinceId(a, "c05"));
     await rightClick(a, "a05", true);
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
     expect(await division()).toMatchObject({ waypoints: [], path: [] });
   });
@@ -218,13 +218,13 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await shot(a, "2-army-queue");
     const army = () => a.evaluate(() => window.sandtable.store.corps()[1]);
     expect(await army()).toMatchObject({ destination: await provinceId(a, "b05"), waypoints: [await provinceId(a, "b04")] });
-    await a.getByRole("button", { name: "재개", exact: true }).click();
+    await a.locator(".pause", { hasText: "재개" }).click();
     await a.waitForFunction((p) => window.sandtable.store.corps()[1].destination === p, await provinceId(a, "b04"));
     await a.waitForFunction(() => window.sandtable.store.corps()[1].destination === undefined);
     await pause(a);
   });
 
-  await test.step("S takes back the orders of the selected army, and says so when there are none", async () => {
+  await test.step("X takes back the orders of the selected army, and says so when there are none", async () => {
     await a.keyboard.press("2");
     await rightClick(a, "b05");
     await rightClick(a, "b03", true);
@@ -232,10 +232,10 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     const army = () => a.evaluate(() => window.sandtable.store.corps()[1]);
     expect((await army()).waypoints).toHaveLength(1);
     await expect(a.locator(".order-summary")).toContainText("이어 갈 곳 1 / 8");
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
     expect(await army()).toMatchObject({ destination: undefined, waypoints: [] });
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await expect(a.locator(".toast").last()).toHaveText("제2군단에 거둘 명령이 없습니다");
   });
 
@@ -253,7 +253,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await a.locator(".stop").click();
     await advance(a);
     expect(await running()).toEqual([false, false, false]);
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
   });
 
@@ -268,7 +268,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     const [b05, b04] = [await provinceId(a, "b05"), await provinceId(a, "b04")];
     expect(await goals()).toEqual([[undefined], [b05, b04], [b05, b04]]);
     await shot(a, "2-two-corps");
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await advance(a);
     expect(await goals()).toEqual([[undefined], [undefined], [undefined]]);
   });
@@ -309,7 +309,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await expect(a.getByLabel("군단 배치")).toBeVisible();
   });
 
-  await test.step("an order refused for several divisions is told once, and S takes back all of it while paused", async () => {
+  await test.step("an order refused for several divisions is told once, and X takes back all of it while paused", async () => {
     await clickDivision(a, "1st Infantry");
     await clickDivision(a, "1st Breakthrough", ["Control"]);
     await rightClick(a, "a05");
@@ -319,7 +319,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     const queued = () => a.evaluate(() =>
       ["1st Infantry", "1st Breakthrough"].map((name) => window.sandtable.store.divisions.find((d) => d.name === name)!.waypoints.length));
     expect(await queued()).toEqual([8, 8]);
-    await a.keyboard.press("s");
+    await a.keyboard.press("x");
     await expect.poll(queued).toEqual([0, 0]);
     expect(await a.evaluate(() => (window.sandtable as any).hl.rings.size)).toBe(0);
     await advance(a);

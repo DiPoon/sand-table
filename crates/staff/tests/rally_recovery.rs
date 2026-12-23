@@ -300,6 +300,7 @@ fn a_counterattack_does_not_skip_the_commanders_threshold() {
         assert_eq!(state.divisions[0].path, [ProvinceId(0)]);
         assert_eq!(state.divisions[0].assignment, Assignment::Recovering);
         let snapshot = state.reloaded();
+        assert_eq!(snapshot.written(), state.written());
         assert_eq!(snapshot, state);
         for (order, minimum) in [
             (None, Some(650)),

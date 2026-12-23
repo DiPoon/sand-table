@@ -112,7 +112,7 @@ test("a division on the march, one whose way is blocked, and where they are foun
 
   await test.step("once the way is free it walks and says so, and is found while the match runs", async () => {
     await row(walker).click();
-    await walker.page.keyboard.press("s");
+    await walker.page.keyboard.press("x");
     await zoom(waiter, 1);
     await resume(page);
     await waiter.page.waitForFunction((id) => window.sandtable.store.division(id)!.progress > 8000, waiter.id);

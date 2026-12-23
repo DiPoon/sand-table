@@ -3,8 +3,8 @@
 import type { Browser, Page } from "@playwright/test";
 import "./army-match"; // window.sandtable
 
-/** Cuts this page off, lets `act` play in another browser as the same player, and brings this page back. */
-export async function elsewhere(page: Page, browser: Browser, act: (other: Page) => Promise<void>) {
+/** Cuts this page off, lets `act` play in another browser as the same player, and brings this page back. `home`: where the other finds the server. */
+export async function elsewhere(page: Page, browser: Browser, act: (other: Page) => Promise<void>, home = "/") {
   // The token that proves who joined is kept for the tab: the other one takes it over, and this one gets back in later.
   const session = await page.evaluate(() => JSON.stringify(sessionStorage));
   await page.context().setOffline(true);
@@ -12,7 +12,7 @@ export async function elsewhere(page: Page, browser: Browser, act: (other: Page)
   await other.addInitScript((saved) => {
     for (const [key, value] of Object.entries(JSON.parse(saved) as Record<string, string>)) sessionStorage.setItem(key, value);
   }, session);
-  await other.goto("/");
+  await other.goto(home);
   await other.waitForFunction(() => window.sandtable?.store.joined);
   await act(other);
   const back = joinsAgain(page);

@@ -17,7 +17,7 @@
 //! 조작마다    staff.order(&order)?
 //! 그 뒤에     for order in staff.commands() { 서버로 보낸다 }
 //! 화면은      staff.armies(), staff.divisions(), staff.resting(), staff.production()
-//! 저장은      staff.save()  →  Staff::load(map, faction, &bytes)
+//! 맡기기      staff.plans()  →  Staff::restart(map, faction, &view, &pending, Some(&plans))
 //! ```
 //!
 //! ## 읽는 순서
@@ -27,7 +27,7 @@
 //! 3. `desk.rs`: 참모가 아는 판. 뷰를 따라가고(`observe`) 할 일을 정한다(`decide`).
 //! 4. [`objectives`]: 전선과 섬멸의 대상을 지정하고 추적한다. 누른 칸에서 이어진 땅을 맡고, 본토는 공장으로 가른다. `lifecycle.rs`: 작전의 완료와 실패.
 //! 5. `placement.rs`: 사단에게 자리를 나눈다. `share.rs`: 같은 칸을 맡은 전선들이 서로 비켜 선다. `path.rs`: 길 찾기. `costs.rs`: 기억해 두는 이동 비용.
-//! 6. `orders.rs`: 명령의 검사와 적용. `codec.rs`: 저장.
+//! 6. `orders.rs`: 명령의 검사와 적용. `plans.rs`: 서버에 맡겨 둘 계획. `codec.rs`: 그것의 인코딩. `restart.rs`: 거기서 새로 시작하기.
 //! 7. `production.rs`: 자동 생산 목록(economy.md §12). 무엇을 어디에 시킬지(`production/choose.rs`)와 어디에
 //!    먼저 보낼지(`production/supply.rs`)가 나뉘어 있다.
 //! 8. `supply.rs`: 자동 보급의 장부(economy.md §8). `nearest.rs`: 남는 칸과 자리가 있는 허브로 가는 길.
@@ -53,7 +53,9 @@ mod order;
 mod orders;
 mod path;
 mod placement;
+mod plans;
 mod production;
+mod restart;
 mod share;
 mod staff;
 mod supply;
@@ -63,6 +65,7 @@ pub use division::{Assignment, Division};
 pub use map::{Economy, Map, Place, Road, Rules, UnitType};
 pub use objectives::{Against, Mission, Task};
 pub use order::{CancelStage, MAX_WAYPOINTS, Order, Refusal};
+pub use plans::{Change, Plans};
 pub use production::{
     AutoWork, FULL_FOR, JUDGE_EVERY, Lack, Line, MOST_WORKS, ProductionList, Progress, Receiver,
     Standing,

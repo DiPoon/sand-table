@@ -30,7 +30,7 @@ pub struct Delta {
     pub sends: Vec<SendUpdate>,
     /// 목록에서 빠진 자기 보내기: 다 옮겼거나 거뒀다. 번호 순.
     pub finished_sends: Vec<SendId>,
-    /// 진영마다 지금 돌고 있는 생산량. 바뀐 틱에만 있다.
+    /// 진영마다 지금 가진 생산 시설의 생산량 합. 바뀐 틱에만 있다.
     pub scores: Option<Vec<i64>>,
 }
 

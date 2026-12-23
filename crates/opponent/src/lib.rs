@@ -108,7 +108,6 @@ impl Opponent {
         self.staff.observe(view);
         let judged = self.general.decide(&self.map, view, &mut self.staff);
         let mut orders = self.staff.commands();
-        orders.extend(self.resume_orphans(view));
         if judged {
             orders.extend(organize::first_division(
                 &self.map,
@@ -118,20 +117,6 @@ impl Opponent {
             ));
         }
         orders
-    }
-
-    /// 멈춰 있는데 지금의 참모가 멈춰 둔 것이 아닌 일을 다시 하게 한다.
-    ///
-    /// 상대는 손으로 일을 멈추지 않는다. 그러니 그런 일은 앞에 앉았던 상대의 참모가 재고를 채우거나 차례를
-    /// 기다리느라 멈춰 둔 것이다: 서버를 껐다 켜거나 스레드가 다시 서면 참모의 기억이 없어지는데, 멈춘 것은 서버의 상태에
-    /// 남는다. 새 참모는 플레이어가 멈춘 것으로 보고 손대지 않으므로, 플레이어의 자리에서 풀어 준다.
-    fn resume_orphans(&self, view: &View) -> Option<sim::Order> {
-        let held = |id| self.staff.held_works().any(|h| h == id);
-        let works = view.faction.works.iter();
-        let orphans = works.filter(|w| w.paused && !held(w.id)).map(|w| w.id);
-        let works: Vec<_> = orphans.collect();
-        let paused = false;
-        (!works.is_empty()).then_some(sim::Order::PauseWorks { works, paused })
     }
 
     /// 낸 명령을 서버가 거부했다. 짓기와 만들기와 보내기만 참모에게 알린다: 나머지는 참모가 다음 뷰에서

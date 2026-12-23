@@ -301,8 +301,8 @@ fn products_become_factories_and_divisions_at_the_border() {
     }
 }
 
-/// 앞에 앉았던 상대의 참모가 멈춰 둔 일은, 새로 앉은 상대가 첫 뷰에서 잇는다. 참모의 기억은 저장하지 않으므로
-/// 잇지 않으면 누가 멈췄는지 몰라 영영 멈춰 있다.
+/// 앞에 앉았던 상대의 참모가 멈춰 둔 일은, 새로 앉은 상대가 차례가 오면 잇는다. 참모의 기억은 저장하지 않지만 목록이 멈춘 것은
+/// 일에 적혀 있다.
 #[test]
 fn a_new_seat_resumes_what_the_last_one_had_paused() {
     let mut world = strips([6, 6, 6]);
@@ -315,7 +315,7 @@ fn a_new_seat_resumes_what_the_last_one_had_paused() {
     let mut game = Match::new(world, &[DEFEND, DEFEND, DEFEND]);
     let paused = |game: &Match| -> Vec<_> {
         let works = game.state.factions[1].works.iter();
-        works.filter(|w| w.paused).map(|w| w.id).collect()
+        works.filter(|w| w.paused()).map(|w| w.id).collect()
     };
     let mut ticks = 0;
     while paused(&game).is_empty() {
@@ -325,12 +325,14 @@ fn a_new_seat_resumes_what_the_last_one_had_paused() {
     }
     let before = paused(&game);
     game.opponents[1] = Some(Opponent::of(&game.world, nation(1), Policy::Defend));
-    game.tick();
-    let still = paused(&game);
-    assert!(
-        before.iter().all(|id| !still.contains(id)),
-        "{before:?} {still:?}"
-    );
+    for id in before {
+        let mut ticks = 0;
+        while paused(&game).contains(&id) {
+            assert!(ticks < 300, "{id:?}");
+            game.tick();
+            ticks += 1;
+        }
+    }
 }
 
 /// 거부된 보내기는 참모가 알고 다음에 따질 때 다시 건다. 모르면 하루 동안 걸린 줄 알고 기다린다.
@@ -1228,8 +1230,8 @@ fn a_nation_pushed_back_cell_by_cell_does_not_start_and_stop() {
     assert_eq!(launched, 0);
 }
 
-/// 껐다 켜거나 스레드가 다시 서서 새로 앉은 상대는, 앞의 참모가 재고를 채우느라 멈춰 둔 일을 잇는다. 서버는
-/// 누가 왜 멈췄는지 모르므로, 그대로 두면 새 참모에게는 플레이어가 멈춘 일로 보여 끝까지 멈춰 있다.
+/// 껐다 켜거나 스레드가 다시 서서 새로 앉은 상대도, 앞의 참모가 재고를 채우느라 멈춰 둔 일을 재고가 비어 있는 동안 그대로 두고
+/// 차면 잇는다.
 #[test]
 fn works_paused_before_a_restart_go_on_after_it() {
     let mut world = strips([6, 6, 6]);
@@ -1242,7 +1244,7 @@ fn works_paused_before_a_restart_go_on_after_it() {
     let mut game = Match::new(world, &[None, DEFEND, None]);
     let paused = |game: &Match| -> Vec<_> {
         let works = game.state.factions[1].works.iter();
-        works.filter(|w| w.paused).map(|w| w.id).collect()
+        works.filter(|w| w.paused()).map(|w| w.id).collect()
     };
     game.run(12);
     assert!(!game.state.factions[1].works.is_empty(), "짓고 있다");
@@ -1266,12 +1268,19 @@ fn works_paused_before_a_restart_go_on_after_it() {
     }
 
     game.opponents[1] = Some(Opponent::of(&game.world, nation(1), Policy::Defend));
-    game.run(3);
-    let still: Vec<_> = paused(&game)
-        .into_iter()
-        .filter(|id| held.contains(id))
-        .collect();
-    assert_eq!(still, [], "새로 앉은 뒤에도 멈춰 있다");
+    for _ in 0..2 * tuning::JUDGE_EVERY {
+        drain(&mut game);
+        game.tick();
+        assert_eq!(paused(&game), held, "새로 앉아도 재고부터 채운다");
+    }
+    let storage = game.world.rules.economy.hub_storage.clone();
+    for p in &mut game.state.provinces {
+        p.stock = storage[usize::from(p.hub).max(1) - 1];
+    }
+    game.run(2 * tuning::JUDGE_EVERY);
+    let still = paused(&game);
+    let still: Vec<_> = still.iter().filter(|id| held.contains(id)).collect();
+    assert!(still.is_empty(), "재고가 찼는데도 멈춰 있다: {still:?}");
 }
 
 /// 여섯 칸의 두 나라. 0번에게 넉넉한 공장과 허브와 재고를 준다. 0번에게는 군단도 사단도 없다.
@@ -1368,6 +1377,7 @@ fn a_first_division_that_stands_still_is_raised_elsewhere() {
             unit_type: sim::UnitTypeId(0),
             army: None,
             count: 1,
+            by: None,
         },
     };
     let begun = game.engine.step(&mut game.state, &[raise]);
@@ -1406,17 +1416,23 @@ fn a_first_division_is_cancelled_only_when_it_stands_still_for_want_of_a_factory
                 unit_type: sim::UnitTypeId(0),
                 army: None,
                 count: 1,
+                by: None,
             },
         };
         game.engine.step(&mut game.state, &[raise]);
         game.state.provinces[0].hub = home_hub;
         game.state.provinces[6].factory = island_factory;
         let work = &mut game.state.factions[0].works[0];
-        (work.received, work.paused) = (received, paused);
+        work.received = received;
+        work.hold = if paused {
+            sim::Hold::ByHand
+        } else {
+            sim::Hold::None
+        };
         let (id, view) = (work.id, game.view(0));
         let orders = game.opponents[0].as_mut().unwrap().turn(&view);
         let cancels =
-            |o: &sim::Order| matches!(o, sim::Order::CancelWorks { works } if *works == [id]);
+            |o: &sim::Order| matches!(o, sim::Order::CancelWorks { works, .. } if *works == [id]);
         let case = (received, paused, island_factory, home_hub);
         assert_eq!(orders.iter().any(cancels), cancelled, "{case:?}");
         let again = |o: &sim::Order| matches!(o, sim::Order::Raise { .. });

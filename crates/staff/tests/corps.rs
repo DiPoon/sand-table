@@ -108,7 +108,7 @@ fn a_transferred_division_follows_its_new_corps_at_once() {
     assert_eq!(g.d(1).post, Some(p(2)));
     let walked = g.d(1).progress;
     assert!(walked > 0);
-    g.step(&[assign(&[1], Membership::Corps(B))]);
+    g.step(&[assign(&[1], Membership::Corps(B.since(0)))]);
     assert_eq!((g.d(1).army, g.d(1).post), (Some(B), Some(p(3))));
     assert_eq!(g.d(1).assignment, Assignment::Hold);
     assert_eq!(g.d(1).progress, walked + 4000, "같은 길을 이어 걷는다");
@@ -140,7 +140,7 @@ fn both_corps_spread_again_after_a_transfer() {
     let alone = (0..3).find(|&i| posts.iter().filter(|&&q| q == posts[i]).count() == 1);
     let alone = alone.expect("한 칸에 둘, 한 칸에 하나");
     let id = u32::try_from(alone).unwrap() + 1;
-    g.step(&[assign(&[id], Membership::Corps(B))]);
+    g.step(&[assign(&[id], Membership::Corps(B.since(0)))]);
     assert_eq!(g.d(id).post, Some(p(2)), "새 군단의 자리");
     let left: Vec<_> = (1..=3).filter(|&i| i != id).map(|i| g.d(i).post).collect();
     assert!(
@@ -153,7 +153,7 @@ fn both_corps_spread_again_after_a_transfer() {
 /// 작전이 없는 군단으로 옮기거나 군단에서 빼면 옛 군단의 자리로 더 걷지 않는다.
 #[test]
 fn leaving_a_corps_ends_its_orders() {
-    for to in [Membership::Corps(B), Membership::Independent] {
+    for to in [Membership::Corps(B.since(0)), Membership::Independent] {
         let mut g = Game::new(line(&[(0, 0)]));
         g.operate(A, Task::Front(p(3)));
         assert!(!g.d(1).path.is_empty());
@@ -168,7 +168,7 @@ fn leaving_a_corps_ends_its_orders() {
 #[test]
 fn an_attack_under_way_is_finished_first() {
     for fighting in [false, true] {
-        for to in [Membership::Corps(B), Membership::Independent] {
+        for to in [Membership::Corps(B.since(0)), Membership::Independent] {
             let mut g = Game::new(line(&[(0, 3), (0, 3), (1, 4)]));
             g.operate(A, Task::Destroy(p(4)));
             g.until("walking or fighting", |s| {
@@ -183,7 +183,7 @@ fn an_attack_under_way_is_finished_first() {
             });
             assert_eq!(g.d(1).location, p(4), "물러나지 않고 끝까지 싸웠다");
             g.step(&[]);
-            let post = (to == Membership::Corps(B)).then_some(p(4));
+            let post = (to == Membership::Corps(B.since(0))).then_some(p(4));
             assert_eq!(g.d(1).post, post, "이긴 뒤에 새 군단의 전선으로");
         }
     }
@@ -198,7 +198,7 @@ fn direct_orders_and_retreats_go_on() {
         division: DivisionId(1),
         destination: p(1),
     };
-    g.step(&[order, assign(&[1], Membership::Corps(B))]);
+    g.step(&[order, assign(&[1], Membership::Corps(B.since(0)))]);
     assert_eq!(g.d(1).path, [p(1)]);
     g.until("it arrives", |s| s.divisions[0].location == p(1));
     g.step(&[]);
@@ -214,7 +214,7 @@ fn direct_orders_and_retreats_go_on() {
     g.until("it falls back", |s| s.divisions[1].retreating);
     assert_eq!(g.d(2).assignment, Assignment::Recovering);
     let path = g.d(2).path.clone();
-    g.step(&[assign(&[2], Membership::Corps(B))]);
+    g.step(&[assign(&[2], Membership::Corps(B.since(0)))]);
     assert_eq!((g.d(2).army, &g.d(2).path), (Some(B), &path));
     assert!(g.d(2).retreating);
     g.until("it is back", |s| !s.divisions[1].retreating);
@@ -251,7 +251,10 @@ fn new_corps_are_numbered_within_the_faction() {
     let empty = ArmyId(g.d(1).army.unwrap().0);
     g.step(&[assign(&[1], Membership::Independent)]);
     assert!(!g.state.army(empty).unwrap().dissolved);
-    g.step(&[assign(&[1, 2], Membership::Corps(empty))]);
+    g.step(&[assign(
+        &[1, 2],
+        Membership::Corps(g.state.army(empty).unwrap().named()),
+    )]);
     assert_eq!(g.d(2).army, Some(empty));
 }
 
@@ -281,7 +284,7 @@ fn a_new_corps_is_a_corps_like_any_other() {
 #[test]
 fn only_living_divisions_of_the_faction_are_moved() {
     let mut g = Game::new(line(&[(0, 0), (1, 7)]));
-    g.step(&[assign(&[99, 2, 1], Membership::Corps(B))]);
+    g.step(&[assign(&[99, 2, 1], Membership::Corps(B.since(0)))]);
     assert_eq!((g.d(1).army, g.d(2).army), (Some(B), None));
     let nobody = [Refusal::NotYourDivision];
     assert_eq!(g.try_step(0, &[assign(&[2], Membership::New)]), nobody);
@@ -292,11 +295,11 @@ fn only_living_divisions_of_the_faction_are_moved() {
         2,
         "거부한 명령은 군단을 만들지 않는다"
     );
-    let theirs = g.try_step(1, &[assign(&[2], Membership::Corps(A))]);
+    let theirs = g.try_step(1, &[assign(&[2], Membership::Corps(A.since(0)))]);
     assert_eq!(theirs, [Refusal::NotYourArmy]);
     g.step(&[Order::CreateField { army: A }]);
     let field = g.state.armies[0].parent.unwrap();
-    let into_field = g.try_step(0, &[assign(&[1], Membership::Corps(field))]);
+    let into_field = g.try_step(0, &[assign(&[1], Membership::Corps(field.since(0)))]);
     assert_eq!(into_field, [Refusal::InvalidFormation]);
 }
 
@@ -304,7 +307,7 @@ fn only_living_divisions_of_the_faction_are_moved() {
 /// 모르는 군단이어도 있는 군단으로 옮길 때와 같다.
 #[test]
 fn a_division_founding_a_corps_keeps_its_step() {
-    for to in [Membership::New, Membership::Corps(B)] {
+    for to in [Membership::New, Membership::Corps(B.since(0))] {
         let mut g = Game::new(line(&[(0, 0)]));
         let army_to = |destination| Order::MoveArmy {
             army: A,

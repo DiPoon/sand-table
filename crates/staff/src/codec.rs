@@ -1,93 +1,85 @@
-//! 참모의 기억을 바이트로 쓰고 되읽는다.
+//! 맡겨 둘 계획([`Plans`])을 바이트로 쓰고 되읽는다.
 //!
-//! 브라우저가 판과 진영마다 저장해 두었다가 새로고침한 다음에 되읽는다. 방식은 코어의 정규 인코딩과
-//! 같다([`sim::codec`]). 저장소의 내용은 믿을 수 없으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
+//! 서버는 이 바이트를 읽지 않고 맡아 두었다가 다시 접속한 브라우저에 돌려준다. 방식은 코어의 정규 인코딩과 같다
+//! ([`sim::codec`]). 다른 브라우저가 올린 것일 수도 있으므로, 되읽은 번호가 지도 안의 것인지까지 본다.
 //!
-//! 옛 형식은 읽지 않는다. 서버가 그 판의 기록을 열지 않으므로, 옛 저장은 어차피 지금 하는 판의 것일 수 없다. 8까지는 버전 12까지의 것이다.
+//! 옛 형식은 읽지 않는다. 서버가 그 판의 기록을 열지 않으므로, 옛 계획은 어차피 지금 하는 판의 것일 수 없다. 9까지는 브라우저가
+//! 참모의 기억을 통째로 저장하던 것이다.
 
-use alloc::collections::VecDeque;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    ArmyId, Command, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, SendId,
-    UnitTypeId, WorkId,
+    ArmyId, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, UnitTypeId, WorkId,
 };
 
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
-use crate::desk::Desk;
-use crate::division::{Assignment, Division};
 use crate::map::Map;
-use crate::objectives::{Against, Enemy, Mission};
+use crate::objectives::{Against, Mission};
+use crate::plans::{March, Plans, Waiting};
 use crate::production::{
-    Asked, AskedSend, AutoWork, Avoided, Cause, GivenUp, Held, Idle, Lack, Line, Narrow,
-    Production, ProductionList, Progress, Receiver, RefusedLink, RefusedRelief, Stage, Standing,
-    Supply, Task as Job, TheirWork,
+    Cancelled, GivenUp, Line, ProductionList, RefusedLink, RefusedRelief, Task as Job, Wishes,
 };
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
-/// 저장 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 9;
+/// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
+const FORMAT: u32 = 10;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
-/// 저장했던 것.
-pub(crate) struct Saved {
-    pub desk: Desk,
-    pub decided: Option<Desk>,
-    pub production: Production,
-    pub postings: Vec<sim::Order>,
-    pub sent: Vec<DivisionId>,
-}
-
-pub(crate) fn save(
-    map: &Map,
-    desk: &Desk,
-    decided: Option<&Desk>,
-    production: &Production,
-    postings: &[sim::Order],
-    sent: &[DivisionId],
-) -> Vec<u8> {
+pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
+    let Plans {
+        tick,
+        armies,
+        left,
+        owners,
+        divided,
+        marches,
+        waiting,
+        wishes,
+    } = plans;
     let mut e = Encoder::new();
     for byte in MAGIC {
         e.u8(byte);
     }
     e.u32(FORMAT);
     e.hash(&map.data_hash);
-    e.u8(desk.faction.get());
-    write_desk(&mut e, desk);
-    e.bool(decided.is_some());
-    if let Some(decided) = decided {
-        write_desk(&mut e, decided);
+    e.u8(faction.get());
+    e.u64(*tick);
+    write_all(&mut e, armies, write_army);
+    write_all(&mut e, left, |e, (army, cells)| {
+        e.u32(army.0);
+        write_line(e, cells);
+    });
+    e.bool(owners.is_some());
+    if let Some(owners) = owners {
+        e.hash(owners);
     }
-    write_production(&mut e, production);
-    write_all(&mut e, postings, |e, order| {
-        let command = Command {
-            faction: desk.faction,
-            order: order.clone(),
-        };
-        command.encode(e);
+    write_all(&mut e, divided, |e, army| e.u32(army.0));
+    write_all(&mut e, marches, |e, March { division, goals }| {
+        e.u32(division.0);
+        write_line(e, goals);
     });
-    write_all(&mut e, sent, |e, id| e.u32(id.0));
-    write_all(&mut e, &production.cancelled, |e, c| e.u32(c.0.0));
-    e.bool(production.all_receive);
-    write_all(&mut e, &production.receivers, |e, r| {
-        e.u32(r.army.0);
-        write_progress(e, r.progress);
+    write_all(&mut e, waiting, |e, waiting| {
+        let Waiting {
+            division,
+            seen,
+            before,
+        } = waiting;
+        e.u32(division.0);
+        write_place(e, *seen);
+        write_place(e, *before);
     });
-    let corps = desk.armies.iter().filter_map(|a| Some((a.id, a.founded?)));
-    write_all(&mut e, &corps.collect::<Vec<_>>(), |e, &(id, founded)| {
-        e.u32(id.0);
-        e.u64(founded);
-    });
+    write_wishes(&mut e, wishes);
     e.into_bytes()
 }
 
-pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved> {
+pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans> {
     let mut d = Decoder::new(bytes);
     for byte in MAGIC {
         if d.u8()? != byte {
-            return Err(DecodeError::Invalid("staff memory"));
+            return Err(DecodeError::Invalid("staff plans"));
         }
     }
     let format = d.u32()?;
@@ -95,48 +87,41 @@ pub(crate) fn load(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Saved>
         return Err(DecodeError::UnknownFormat(format));
     }
     if d.hash()? != map.data_hash {
-        return Err(DecodeError::Invalid("map of the staff memory"));
+        return Err(DecodeError::Invalid("map of the staff plans"));
     }
     if FactionId::new(d.u8()?) != Some(faction) || faction.index() >= map.factions {
-        return Err(DecodeError::Invalid("faction of the staff memory"));
+        return Err(DecodeError::Invalid("faction of the staff plans"));
     }
-    let mut desk = read_desk(&mut d, map, faction)?;
-    let mut decided = match d.bool()? {
-        true => Some(read_desk(&mut d, map, faction)?),
-        false => None,
+    let plans = Plans {
+        tick: d.u64()?,
+        armies: read_all(&mut d, 1, |d| read_army(d, map, faction))?,
+        left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
+        owners: d.bool()?.then(|| d.hash()).transpose()?,
+        divided: read_all(&mut d, 4, |d| Ok(ArmyId(d.u32()?)))?,
+        marches: read_all(&mut d, 8, |d| {
+            Ok(March {
+                division: DivisionId(d.u32()?),
+                goals: read_line(d, map)?,
+            })
+        })?,
+        waiting: read_all(&mut d, 14, |d| {
+            Ok(Waiting {
+                division: DivisionId(d.u32()?),
+                seen: read_place(d, map)?,
+                before: read_place(d, map)?,
+            })
+        })?,
+        wishes: read_wishes(&mut d, map)?,
     };
-    let mut production = read_production(&mut d, map)?;
-    let postings = read_all(
-        &mut d,
-        Command::MIN_BYTES,
-        |d| Ok(Command::decode(d)?.order),
-    )?;
-    let sent = read_all(&mut d, 4, |d| Ok(DivisionId(d.u32()?)))?;
-    production.cancelled = read_all(&mut d, 4, |d| Ok((WorkId(d.u32()?), false)))?;
-    production.all_receive = d.bool()?;
-    production.receivers = read_all(&mut d, 5, |d| {
-        let army = ArmyId(d.u32()?);
-        let progress = read_progress(d)?;
-        Ok(Receiver { army, progress })
-    })?;
-    for (id, founded) in read_all(&mut d, 12, |d| Ok((ArmyId(d.u32()?), d.u64()?)))? {
-        for desk in [Some(&mut desk), decided.as_mut()].into_iter().flatten() {
-            let army = desk.armies.iter_mut().find(|a| a.id == id && !a.field);
-            let army = army.ok_or(DecodeError::Invalid("corps of the staff memory"))?;
-            army.founded = Some(founded);
-        }
-    }
-    if !production.receivers.is_sorted_by(|a, b| a.army < b.army) {
-        return Err(DecodeError::Invalid("corps that receive divisions"));
-    }
     d.finish()?;
-    Ok(Saved {
-        desk,
-        decided,
-        production,
-        postings,
-        sent,
-    })
+    // 번호로 찾아 쓰는 것은 번호 순이어야 하고, 직접 이동에는 갈 곳이 있어야 한다.
+    let sound = plans.armies.is_sorted_by(|a, b| a.id < b.id)
+        && plans.marches.is_sorted_by(|a, b| a.division < b.division)
+        && plans.marches.iter().all(|m| !m.goals.is_empty())
+        && plans.waiting.is_sorted_by(|a, b| a.division < b.division);
+    sound
+        .then_some(plans)
+        .ok_or(DecodeError::Invalid("staff plans"))
 }
 
 // ---- 한 값씩 ----
@@ -180,7 +165,7 @@ fn read_place(d: &mut Decoder<'_>, map: &Map) -> Result<Option<ProvinceId>> {
 fn read_province(d: &mut Decoder<'_>, map: &Map) -> Result<ProvinceId> {
     let p = ProvinceId(d.u32()?);
     if p.index() >= map.provinces.len() {
-        return Err(DecodeError::Invalid("province of the staff memory"));
+        return Err(DecodeError::Invalid("province of the staff plans"));
     }
     Ok(p)
 }
@@ -204,154 +189,18 @@ fn read_shares(d: &mut Decoder<'_>, map: &Map) -> Result<Vec<(ProvinceId, ArmyId
     read_all(d, 8, |d| Ok((read_province(d, map)?, ArmyId(d.u32()?))))
 }
 
-// ---- 책상 ----
-
-fn write_desk(e: &mut Encoder, desk: &Desk) {
-    let Desk {
-        faction: _, // 머리에 한 번 적는다
-        tick,
-        control,
-        factories,
-        enemies,
-        divisions,
-        armies,
-        founding,
-    } = desk;
-    e.bool(tick.is_some());
-    e.u64(tick.unwrap_or(0));
-    write_all(e, control, |e, f| e.u8(f.map_or(0, FactionId::get)));
-    write_all(e, factories, |e, level| e.u8(*level));
-    write_all(e, enemies, |e, enemy| {
-        e.u32(enemy.location.0);
-        e.bool(enemy.retreating);
-    });
-    write_all(e, divisions, write_division);
-    write_all(e, armies, write_army);
-    e.u32(*founding);
-}
-
-fn read_desk(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Desk> {
-    let seen = d.bool()?;
-    let tick = d.u64()?;
-    let control = read_all(d, 1, |d| Ok(FactionId::new(d.u8()?)))?;
-    let factories = read_all(d, 1, |d| d.u8())?;
-    let provinces = if seen { map.provinces.len() } else { 0 };
-    let enemies = read_all(d, 5, |d| {
-        Ok(Enemy {
-            location: read_province(d, map)?,
-            retreating: d.bool()?,
-        })
-    })?;
-    let divisions = read_all(d, 1, |d| read_division(d, map))?;
-    let armies = read_all(d, 1, |d| read_army(d, map, faction))?;
-    let desk = Desk {
-        faction,
-        tick: seen.then_some(tick),
-        control,
-        factories,
-        enemies,
-        divisions,
-        armies,
-        founding: d.u32()?,
-    };
-    let known = |f: &FactionId| f.index() < map.factions;
-    let sound = desk.control.len() == provinces
-        && desk.factories.len() == provinces
-        && desk.control.iter().flatten().all(known)
-        && desk.divisions.is_sorted_by(|a, b| a.id < b.id)
-        && desk.armies.is_sorted_by(|a, b| a.id < b.id)
-        && (seen || (desk.divisions.is_empty() && desk.armies.is_empty()));
-    if !sound {
-        return Err(DecodeError::Invalid("staff memory"));
-    }
-    Ok(desk)
-}
-
-fn write_division(e: &mut Encoder, division: &Division) {
-    let Division {
-        id,
-        unit_type,
-        location,
-        strength,
-        org,
-        retreating,
-        progress,
-        entered_from,
-        corps,
-        path,
-        waypoints,
-        post,
-        assignment,
-    } = division;
-    e.u32(id.0);
-    e.u16(unit_type.0);
-    e.u32(location.0);
-    e.i32(*strength);
-    e.i32(*org);
-    e.bool(*retreating);
-    e.i64(*progress);
-    write_place(e, *entered_from);
-    write_army_id(e, *corps);
-    e.write_len(path.len());
-    for p in path {
-        e.u32(p.0);
-    }
-    write_line(e, waypoints);
-    write_place(e, *post);
-    e.u8(match assignment {
-        Assignment::Idle => 0,
-        Assignment::Manual => 1,
-        Assignment::Hold => 2,
-        Assignment::Rally => 3,
-        Assignment::Occupy => 4,
-        Assignment::Recovering => 5,
-        Assignment::Withdraw => 6,
-    });
-}
-
-fn read_division(d: &mut Decoder<'_>, map: &Map) -> Result<Division> {
-    Ok(Division {
-        id: DivisionId(d.u32()?),
-        unit_type: {
-            let unit = UnitTypeId(d.u16()?);
-            if unit.index() >= map.unit_types.len() {
-                return Err(DecodeError::Invalid("unit type of the staff memory"));
-            }
-            unit
-        },
-        location: read_province(d, map)?,
-        strength: d.i32()?,
-        org: d.i32()?,
-        retreating: d.bool()?,
-        progress: d.i64()?,
-        entered_from: read_place(d, map)?,
-        corps: read_army_id(d)?,
-        path: VecDeque::from(read_line(d, map)?),
-        waypoints: read_line(d, map)?,
-        post: read_place(d, map)?,
-        assignment: match d.u8()? {
-            0 => Assignment::Idle,
-            1 => Assignment::Manual,
-            2 => Assignment::Hold,
-            3 => Assignment::Rally,
-            4 => Assignment::Occupy,
-            5 => Assignment::Recovering,
-            6 => Assignment::Withdraw,
-            _ => return Err(DecodeError::Invalid("assignment")),
-        },
-    })
-}
+// ---- 조직 ----
 
 fn write_army(e: &mut Encoder, army: &Army) {
     let Army {
         id,
-        name,
-        field,
+        name: _,  // 군단은 뷰에 있고 야전군은 번호에서 나온다
+        field: _, // 번호에서 나온다
         dissolved,
-        founded: _, // 저장의 끝에 적는다
+        founded,
         parent,
         stance,
-        redeploy,
+        redeploy: _,
         last_order_id,
         order_ids,
         queue,
@@ -361,36 +210,30 @@ fn write_army(e: &mut Encoder, army: &Army) {
         after_rally,
         waypoints,
         pins,
-        sectors,
+        sectors: _,
         sweep_lost,
         gathered,
         ended,
     } = army;
     e.u32(id.0);
-    e.str(name);
-    e.bool(*field);
     e.bool(*dissolved);
+    e.u64(founded.unwrap_or(0));
     write_army_id(e, *parent);
     e.u8(match stance {
         Stance::Cautious => 0,
         Stance::Balanced => 1,
         Stance::Aggressive => 2,
     });
-    e.bool(*redeploy);
     e.u64(*last_order_id);
     write_all(e, order_ids, |e, id| e.u64(*id));
     write_all(e, queue, write_mission);
     e.bool(*running);
     e.u8(match wait {
-        None => 0,
         Some(Wait::Start) => 1,
         Some(Wait::Paused) => 2,
         Some(Wait::Failed) => 3,
-        Some(Wait::NoPath) => 4,
-        Some(Wait::NoDivisions) => 5,
-        Some(Wait::Partial) => 6,
-        Some(Wait::Recovering) => 7,
-        Some(Wait::NoTargets) => 8,
+        // 나머지는 뷰를 보고 다시 안다.
+        _ => 0,
     });
     write_place(e, *destination);
     e.u8(match after_rally {
@@ -400,7 +243,6 @@ fn write_army(e: &mut Encoder, army: &Army) {
     });
     write_line(e, waypoints);
     write_shares(e, pins);
-    write_shares(e, sectors);
     e.bool(*sweep_lost);
     e.bool(*gathered);
     e.bool(ended.is_some());
@@ -415,75 +257,55 @@ fn write_army(e: &mut Encoder, army: &Army) {
 
 fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Army> {
     let id = ArmyId(d.u32()?);
-    let name = d.str()?;
-    let field = d.bool()?;
-    let dissolved = d.bool()?;
-    let parent = read_army_id(d)?;
-    let stance = match d.u8()? {
+    let mut army = match Army::nth_field(id) {
+        Some(nth) if nth < Army::MAX_CORPS => Army::field_army(nth),
+        Some(_) => return Err(DecodeError::Invalid("field army of the staff plans")),
+        None => Army::corps(id, String::new()),
+    };
+    army.dissolved = d.bool()?;
+    let founded = d.u64()?;
+    army.founded = (!army.field).then_some(founded);
+    army.parent = read_army_id(d)?;
+    army.stance = match d.u8()? {
         0 => Stance::Cautious,
         1 => Stance::Balanced,
         2 => Stance::Aggressive,
         _ => return Err(DecodeError::Invalid("stance")),
     };
-    let redeploy = d.bool()?;
-    let last_order_id = d.u64()?;
-    let order_ids = read_all(d, 8, |d| d.u64())?;
-    let queue = read_all(d, 1, |d| read_mission(d, map, faction))?;
-    let army = Army {
-        id,
-        name,
-        field,
-        dissolved,
-        founded: None,
-        parent,
-        stance,
-        redeploy,
-        last_order_id,
-        order_ids,
-        queue,
-        running: d.bool()?,
-        wait: match d.u8()? {
-            0 => None,
-            1 => Some(Wait::Start),
-            2 => Some(Wait::Paused),
-            3 => Some(Wait::Failed),
-            4 => Some(Wait::NoPath),
-            5 => Some(Wait::NoDivisions),
-            6 => Some(Wait::Partial),
-            7 => Some(Wait::Recovering),
-            8 => Some(Wait::NoTargets),
-            _ => return Err(DecodeError::Invalid("wait")),
-        },
-        destination: read_place(d, map)?,
-        after_rally: match d.u8()? {
-            0 => AfterRally::Resume,
-            1 => AfterRally::Start,
-            2 => AfterRally::Stopped,
-            _ => return Err(DecodeError::Invalid("after the rally")),
-        },
-        waypoints: read_line(d, map)?,
-        pins: read_shares(d, map)?,
-        sectors: read_shares(d, map)?,
-        sweep_lost: d.bool()?,
-        gathered: d.bool()?,
-        ended: match d.bool()? {
-            false => None,
-            true => Some((
-                d.u64()?,
-                match d.u8()? {
-                    0 => Ending::Front,
-                    1 => Ending::Destroy,
-                    _ => return Err(DecodeError::Invalid("end of an operation")),
-                },
-            )),
-        },
+    army.last_order_id = d.u64()?;
+    army.order_ids = read_all(d, 8, |d| d.u64())?;
+    army.queue = read_all(d, 1, |d| read_mission(d, map, faction))?;
+    army.running = d.bool()?;
+    army.wait = match d.u8()? {
+        0 => None,
+        1 => Some(Wait::Start),
+        2 => Some(Wait::Paused),
+        3 => Some(Wait::Failed),
+        _ => return Err(DecodeError::Invalid("wait")),
     };
-    if army.order_ids.len() != army.queue.len() {
-        return Err(DecodeError::Invalid("orders of the staff memory"));
+    army.destination = read_place(d, map)?;
+    army.after_rally = match d.u8()? {
+        0 => AfterRally::Resume,
+        1 => AfterRally::Start,
+        2 => AfterRally::Stopped,
+        _ => return Err(DecodeError::Invalid("after the rally")),
+    };
+    army.waypoints = read_line(d, map)?;
+    army.pins = read_shares(d, map)?;
+    army.sweep_lost = d.bool()?;
+    army.gathered = d.bool()?;
+    if d.bool()? {
+        let order_id = d.u64()?;
+        let why = match d.u8()? {
+            0 => Ending::Front,
+            1 => Ending::Destroy,
+            _ => return Err(DecodeError::Invalid("end of an operation")),
+        };
+        army.ended = Some((order_id, why));
     }
     // 실행 중인 조직에는 작전이 있다.
-    if army.running && army.queue.is_empty() {
-        return Err(DecodeError::Invalid("orders of the staff memory"));
+    if army.order_ids.len() != army.queue.len() || (army.running && army.queue.is_empty()) {
+        return Err(DecodeError::Invalid("orders of the staff plans"));
     }
     Ok(army)
 }
@@ -496,7 +318,7 @@ fn write_nation(e: &mut Encoder, nation: Option<FactionId>) {
 fn read_nation(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Option<FactionId>> {
     let nation = FactionId::new(d.u8()?);
     if nation.is_some_and(|f| f == faction || f.index() >= map.factions) {
-        return Err(DecodeError::Invalid("nation of the staff memory"));
+        return Err(DecodeError::Invalid("nation of the staff plans"));
     }
     Ok(nation)
 }
@@ -561,7 +383,7 @@ fn read_mission(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Mi
         },
         5 => Mission::Mainland {
             nation: read_nation(d, map, faction)?
-                .ok_or(DecodeError::Invalid("nation of the staff memory"))?,
+                .ok_or(DecodeError::Invalid("nation of the staff plans"))?,
             area: read_line(d, map)?,
         },
         6 => Mission::Breached,
@@ -579,10 +401,10 @@ fn write_edge(e: &mut Encoder, (a, b): &(ProvinceId, ProvinceId)) {
     e.u32(b.0);
 }
 
-// ---- 자동 생산 목록 ----
+// ---- 자동 생산 ----
 
-fn write_production(e: &mut Encoder, production: &Production) {
-    let Production {
+fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
+    let Wishes {
         list:
             ProductionList {
                 lines,
@@ -592,27 +414,14 @@ fn write_production(e: &mut Encoder, production: &Production) {
                 works,
             },
         engaged,
-        seen,
-        judged,
-        last_work,
-        asked,
-        own,
-        avoided,
-        theirs,
-        held,
+        receivers,
         given_up,
-        joining,
         refused,
-        relieving,
         unrelieved,
-        supply,
-        idle: Idle { share, holding },
-        cancelled: _, // 이것과 아래의 둘은 저장의 끝에 적는다
-        receivers: _,
-        all_receive: _,
-        doubts: _, // 다시 들어오면 답이 오지 않는다
-        standings,
-    } = production;
+        cancelled,
+        rally,
+        favored,
+    } = wishes;
     write_all(e, lines, |e, &(line, on)| {
         write_line_of(e, line);
         e.bool(on);
@@ -622,69 +431,7 @@ fn write_production(e: &mut Encoder, production: &Production) {
     e.u32(per_corps.unwrap_or(0)); // 0은 정할 수 없는 값이다
     e.write_len(*works);
     e.bool(*engaged);
-    write_tick(e, *seen);
-    write_tick(e, *judged);
-    e.u32(last_work.0);
-    write_all(e, asked, |e, Asked { line, task, tick }| {
-        write_line_of(e, *line);
-        write_job(e, task);
-        e.u64(*tick);
-    });
-    write_all(e, own, |e, work| {
-        let AutoWork {
-            id,
-            line,
-            task,
-            progress,
-            fed,
-            ahead,
-            withdrawn,
-        } = work;
-        e.u32(id.0);
-        write_line_of(e, *line);
-        write_job(e, task);
-        e.i64(*progress);
-        e.u64(*fed);
-        e.bool(ahead.is_some());
-        if let Some(line) = *ahead {
-            write_line_of(e, line);
-        }
-        write_tick(e, *withdrawn);
-    });
-    write_all(e, avoided, |e, Avoided { line, hub, since }| {
-        write_line_of(e, *line);
-        e.u32(hub.0);
-        e.u64(*since);
-    });
-    write_all(e, theirs, |e, work| {
-        let TheirWork {
-            id,
-            task,
-            progress,
-            from,
-            withdrawn,
-        } = work;
-        e.u32(id.0);
-        write_job(e, task);
-        e.i64(*progress);
-        e.bool(*withdrawn);
-        e.bool(from.is_some());
-        if let Some(line) = *from {
-            write_line_of(e, line);
-        }
-    });
-    write_all(e, held, |e, Held { id, stage, cause }| {
-        e.u32(id.0);
-        e.bool(*cause == Cause::Turn);
-        let (kind, tick) = match *stage {
-            Stage::Pausing(tick) => (1, tick),
-            Stage::Paused => (2, 0),
-            Stage::Resuming(tick) => (3, tick),
-            Stage::Freed => (4, 0),
-        };
-        e.u8(kind);
-        e.u64(tick);
-    });
+    write_all(e, receivers, |e, army| e.u32(army.0));
     write_all(e, given_up, |e, what| match *what {
         GivenUp::Factory(at) => {
             e.u8(1);
@@ -702,181 +449,39 @@ fn write_production(e: &mut Encoder, production: &Production) {
             write_army_id(e, corps);
         }
     });
-    write_all(e, joining, |e, ((a, b), (from, to))| {
-        for p in [a, b, from, to] {
-            e.u32(p.0);
-        }
-    });
     write_all(e, refused, |e, RefusedLink { sides, edges }| {
-        write_all(e, &sides.0, |e, p| e.u32(p.0));
-        write_all(e, &sides.1, |e, p| e.u32(p.0));
-        write_all(e, edges, |e, (a, b)| {
-            e.u32(a.0);
-            e.u32(b.0);
-        });
-    });
-    write_all(e, relieving, |e, ((a, b), end)| {
-        for p in [a, b, end] {
-            e.u32(p.0);
-        }
+        write_line(e, &sides.0);
+        write_line(e, &sides.1);
+        write_all(e, edges, write_edge);
     });
     write_all(e, unrelieved, |e, RefusedRelief { at, edges }| {
         e.u32(at.0);
         write_all(e, edges, write_edge);
     });
-    write_supply(e, supply);
-    e.i64(*share);
-    e.bool(*holding);
-    for standing in standings {
-        let Standing {
+    write_all(e, cancelled, |e, work| {
+        let Cancelled {
+            id,
+            task,
+            from,
+            aim,
             progress,
-            received,
-            done,
-            goal,
-            unreached,
-            starved,
-            withdrawn,
-            ahead,
-            apart,
-        } = standing;
-        write_progress(e, *progress);
-        e.i64(*received);
-        e.i64(*done);
-        e.i64(*goal);
-        e.bool(*unreached);
-        for count in [*starved, *withdrawn] {
-            e.u32(u32::try_from(count).unwrap_or(u32::MAX));
+        } = work;
+        e.u32(id.0);
+        write_job(e, task);
+        e.bool(from.is_some());
+        if let Some(line) = *from {
+            write_line_of(e, line);
         }
-        e.bool(*ahead);
-        e.i64(*apart);
-    }
-}
-
-fn write_supply(e: &mut Encoder, supply: &Supply) {
-    let Supply {
-        rally,
-        favored,
-        judged,
-        last_send,
-        asked,
-        narrow,
-        stuck,
-        queued,
-        pent,
-        saving,
-        walled,
-        unpaid,
-        divisions,
-        works,
-    } = supply;
-    write_all(e, rally, |e, p| e.u32(p.0));
+        for end in aim {
+            write_place(e, *end);
+        }
+        e.i64(*progress);
+    });
+    write_line(e, rally);
     write_all(e, favored, |e, army| e.u32(army.0));
-    write_tick(e, *judged);
-    e.u32(*last_send);
-    write_all(e, asked, |e, AskedSend { path, amount, tick }| {
-        write_line(e, path);
-        e.i64(*amount);
-        e.u64(*tick);
-    });
-    write_all(e, narrow, |e, Narrow { at, line, since }| {
-        e.u32(at.0);
-        e.bool(line.is_some());
-        if let Some(line) = line {
-            write_line_of(e, *line);
-        }
-        e.u64(*since);
-    });
-    write_all(e, stuck, |e, (id, since)| {
-        e.u32(id.0);
-        e.u64(*since);
-    });
-    write_all(e, queued, |e, p| e.u32(p.0));
-    write_all(e, pent, |e, p| e.u32(p.0));
-    for list in [saving, walled, unpaid] {
-        write_all(e, list, |e, p| e.u32(p.0));
-    }
-    write_all(e, divisions, |e, (id, lack)| {
-        e.u32(id.0);
-        e.u8(lack_code(*lack));
-    });
-    write_all(e, works, |e, (id, lack)| {
-        e.u32(id.0);
-        e.u8(lack_code(*lack));
-    });
 }
 
-fn read_supply(d: &mut Decoder<'_>, map: &Map) -> Result<Supply> {
-    let supply = Supply {
-        rally: read_all(d, 4, |d| read_province(d, map))?,
-        favored: read_all(d, 4, |d| Ok(ArmyId(d.u32()?)))?,
-        judged: read_tick(d)?,
-        last_send: d.u32()?,
-        asked: read_all(d, 20, |d| {
-            Ok(AskedSend {
-                path: read_line(d, map)?,
-                amount: d.i64()?,
-                tick: d.u64()?,
-            })
-        })?,
-        narrow: read_all(d, 13, |d| {
-            Ok(Narrow {
-                at: read_province(d, map)?,
-                line: match d.bool()? {
-                    true => Some(read_line_of(d)?),
-                    false => None,
-                },
-                since: d.u64()?,
-            })
-        })?,
-        stuck: read_all(d, 12, |d| Ok((SendId(d.u32()?), d.u64()?)))?,
-        queued: read_all(d, 4, |d| read_province(d, map))?,
-        pent: read_all(d, 4, |d| read_province(d, map))?,
-        saving: read_all(d, 4, |d| read_province(d, map))?,
-        walled: read_all(d, 4, |d| read_province(d, map))?,
-        unpaid: read_all(d, 4, |d| read_province(d, map))?,
-        divisions: read_all(d, 5, |d| Ok((DivisionId(d.u32()?), read_lack(d)?)))?,
-        works: read_all(d, 5, |d| Ok((WorkId(d.u32()?), read_lack(d)?)))?,
-    };
-    // 번호로 찾아 쓰는 것은 번호 순이어야 하고, 길에는 양 끝이 있어야 한다.
-    let sound = supply.rally.is_sorted_by(|a, b| a < b)
-        && supply.favored.is_sorted_by(|a, b| a < b)
-        && supply.works.is_sorted_by(|a, b| a.0 < b.0)
-        && supply.stuck.is_sorted_by(|a, b| a.0 < b.0)
-        && supply.asked.iter().all(|a| a.path.len() > 1);
-    sound
-        .then_some(supply)
-        .ok_or(DecodeError::Invalid("supply of the staff memory"))
-}
-
-fn lack_code(lack: Lack) -> u8 {
-    match lack {
-        Lack::Empty => 0,
-        Lack::Cut => 1,
-        Lack::Narrow => 2,
-        Lack::Fighting => 3,
-        Lack::Coming => 4,
-        Lack::Waiting => 5,
-    }
-}
-
-fn read_lack(d: &mut Decoder<'_>) -> Result<Lack> {
-    Ok(match d.u8()? {
-        0 => Lack::Empty,
-        1 => Lack::Cut,
-        2 => Lack::Narrow,
-        3 => Lack::Fighting,
-        4 => Lack::Coming,
-        5 => Lack::Waiting,
-        _ => return Err(DecodeError::Invalid("supply of the staff memory")),
-    })
-}
-
-fn read_count(d: &mut Decoder<'_>) -> Result<usize> {
-    Ok(usize::try_from(d.u32()?).unwrap_or(usize::MAX))
-}
-
-fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
-    let wrong = DecodeError::Invalid("production of the staff memory");
+fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
     let list = ProductionList {
         lines: read_all(d, 2, |d| Ok((read_line_of(d)?, d.bool()?)))?,
         stock: d.i64()?,
@@ -884,68 +489,10 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
         per_corps: Some(d.u32()?).filter(|&n| n > 0),
         works: usize::try_from(d.u32()?).unwrap_or(usize::MAX),
     };
-    if !list.sound(map) {
-        return Err(wrong);
-    }
-    let production = Production {
+    let wishes = Wishes {
         list,
         engaged: d.bool()?,
-        seen: read_tick(d)?,
-        judged: read_tick(d)?,
-        last_work: WorkId(d.u32()?),
-        asked: read_all(d, 10, |d| {
-            Ok(Asked {
-                line: read_line_of(d)?,
-                task: read_job(d, map)?,
-                tick: d.u64()?,
-            })
-        })?,
-        own: read_all(d, 32, |d| {
-            Ok(AutoWork {
-                id: WorkId(d.u32()?),
-                line: read_line_of(d)?,
-                task: read_job(d, map)?,
-                progress: d.i64()?,
-                fed: d.u64()?,
-                ahead: match d.bool()? {
-                    true => Some(read_line_of(d)?),
-                    false => None,
-                },
-                withdrawn: read_tick(d)?,
-            })
-        })?,
-        avoided: read_all(d, 13, |d| {
-            Ok(Avoided {
-                line: read_line_of(d)?,
-                hub: read_province(d, map)?,
-                since: d.u64()?,
-            })
-        })?,
-        theirs: read_all(d, 20, |d| {
-            Ok(TheirWork {
-                id: WorkId(d.u32()?),
-                task: read_job(d, map)?,
-                progress: d.i64()?,
-                withdrawn: d.bool()?,
-                from: match d.bool()? {
-                    true => Some(read_line_of(d)?),
-                    false => None,
-                },
-            })
-        })?,
-        held: read_all(d, 14, |d| {
-            let id = WorkId(d.u32()?);
-            let cause = if d.bool()? { Cause::Turn } else { Cause::Stock };
-            let (kind, tick) = (d.u8()?, d.u64()?);
-            let stage = match kind {
-                1 => Stage::Pausing(tick),
-                2 => Stage::Paused,
-                3 => Stage::Resuming(tick),
-                4 => Stage::Freed,
-                _ => return Err(DecodeError::Invalid("held work")),
-            };
-            Ok(Held { id, stage, cause })
-        })?,
+        receivers: read_all(d, 4, |d| Ok(ArmyId(d.u32()?)))?,
         given_up: read_all(d, 5, |d| {
             Ok(match d.u8()? {
                 1 => GivenUp::Factory(read_province(d, map)?),
@@ -958,24 +505,11 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                 _ => return Err(DecodeError::Invalid("cancelled work")),
             })
         })?,
-        joining: read_all(d, 16, |d| {
-            let edge = (read_province(d, map)?, read_province(d, map)?);
-            Ok((edge, (read_province(d, map)?, read_province(d, map)?)))
-        })?,
         refused: read_all(d, 12, |d| {
             Ok(RefusedLink {
-                sides: (
-                    read_all(d, 4, |d| read_province(d, map))?,
-                    read_all(d, 4, |d| read_province(d, map))?,
-                ),
-                edges: read_all(d, 8, |d| {
-                    Ok((read_province(d, map)?, read_province(d, map)?))
-                })?,
+                sides: (read_line(d, map)?, read_line(d, map)?),
+                edges: read_all(d, 8, |d| read_edge(d, map))?,
             })
-        })?,
-        relieving: read_all(d, 12, |d| {
-            let edge = (read_province(d, map)?, read_province(d, map)?);
-            Ok((edge, read_province(d, map)?))
         })?,
         unrelieved: read_all(d, 8, |d| {
             Ok(RefusedRelief {
@@ -983,85 +517,28 @@ fn read_production(d: &mut Decoder<'_>, map: &Map) -> Result<Production> {
                 edges: read_all(d, 8, |d| read_edge(d, map))?,
             })
         })?,
-        supply: read_supply(d, map)?,
-        idle: Idle {
-            share: Some(d.i64()?)
-                .filter(|share| (0..=1_000_000).contains(share))
-                .ok_or(DecodeError::Invalid("idle factories of the staff memory"))?,
-            holding: d.bool()?,
-        },
-        cancelled: Vec::new(),
-        receivers: Vec::new(),
-        all_receive: false,
-        doubts: Vec::new(),
-        standings: {
-            let mut standings = [Standing::default(); 9];
-            for standing in &mut standings {
-                *standing = Standing {
-                    progress: read_progress(d)?,
-                    received: d.i64()?,
-                    done: d.i64()?,
-                    goal: d.i64()?,
-                    unreached: d.bool()?,
-                    starved: read_count(d)?,
-                    withdrawn: read_count(d)?,
-                    ahead: d.bool()?,
-                    apart: d.i64()?,
-                };
-            }
-            standings
-        },
+        cancelled: read_all(d, 29, |d| {
+            Ok(Cancelled {
+                id: WorkId(d.u32()?),
+                task: read_job(d, map)?,
+                from: match d.bool()? {
+                    true => Some(read_line_of(d)?),
+                    false => None,
+                },
+                aim: [read_place(d, map)?, read_place(d, map)?],
+                progress: d.i64()?,
+            })
+        })?,
+        rally: read_line(d, map)?,
+        favored: read_all(d, 4, |d| Ok(ArmyId(d.u32()?)))?,
     };
-    if !production.own.is_sorted_by(|a, b| a.id < b.id) {
-        return Err(wrong);
-    }
-    Ok(production)
-}
-
-fn write_progress(e: &mut Encoder, progress: Progress) {
-    e.u8(match progress {
-        Progress::Off => 0,
-        Progress::Met => 1,
-        Progress::Working => 2,
-        Progress::Saving => 3,
-        Progress::Waiting => 4,
-        Progress::NoHub => 5,
-        Progress::NoCorps => 6,
-        Progress::NoFront => 7,
-        Progress::Crowded => 8,
-        Progress::GivenUp => 9,
-        Progress::Barren => 10,
-        Progress::Idle => 11,
-    });
-}
-
-fn read_progress(d: &mut Decoder<'_>) -> Result<Progress> {
-    Ok(match d.u8()? {
-        0 => Progress::Off,
-        1 => Progress::Met,
-        2 => Progress::Working,
-        3 => Progress::Saving,
-        4 => Progress::Waiting,
-        5 => Progress::NoHub,
-        6 => Progress::NoCorps,
-        7 => Progress::NoFront,
-        8 => Progress::Crowded,
-        9 => Progress::GivenUp,
-        10 => Progress::Barren,
-        11 => Progress::Idle,
-        _ => return Err(DecodeError::Invalid("production line")),
-    })
-}
-
-fn write_tick(e: &mut Encoder, tick: Option<u64>) {
-    e.bool(tick.is_some());
-    e.u64(tick.unwrap_or(0));
-}
-
-fn read_tick(d: &mut Decoder<'_>) -> Result<Option<u64>> {
-    let some = d.bool()?;
-    let tick = d.u64()?;
-    Ok(some.then_some(tick))
+    let sound = wishes.list.sound(map)
+        && wishes.receivers.is_sorted_by(|a, b| a < b)
+        && wishes.rally.is_sorted_by(|a, b| a < b)
+        && wishes.favored.is_sorted_by(|a, b| a < b);
+    sound
+        .then_some(wishes)
+        .ok_or(DecodeError::Invalid("production of the staff plans"))
 }
 
 /// 목록의 줄. 번호는 [`Line::STANDARD`]의 차례다.
@@ -1116,22 +593,26 @@ fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
             unit_type: {
                 let unit = UnitTypeId(d.u16()?);
                 if unit.index() >= map.unit_types.len() {
-                    return Err(DecodeError::Invalid("unit type of the staff memory"));
+                    return Err(DecodeError::Invalid("unit type of the staff plans"));
                 }
                 unit
             },
             corps: read_army_id(d)?,
         },
-        _ => return Err(DecodeError::Invalid("work of the staff memory")),
+        _ => return Err(DecodeError::Invalid("work of the staff plans")),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desk::Desk;
     use crate::objectives::{self, Task};
+    use crate::production::Production;
     use crate::{Order, Staff};
     use sim::testkit::{add_army, grid};
+    use sim::{Command, Engine};
+    use view::View;
 
     /// 군단 하나에 전선, 지역 점령, 본토 섬멸을 걸어 둔 책상. `factions`는 나라의 수다.
     fn desk(factions: usize) -> (Map, Desk) {
@@ -1144,6 +625,7 @@ mod tests {
         desk.control.clone_from(&world.initial_control);
         desk.factories = world.provinces.iter().map(|p| p.factory).collect();
         desk.armies.push(Army::corps(ArmyId(1), "A".into()));
+        desk.armies[0].founded = Some(0);
         let tasks = [
             Task::Occupy(Vec::from([ProvinceId(0)])),
             Task::Front(ProvinceId(3)),
@@ -1158,21 +640,26 @@ mod tests {
         (map, desk)
     }
 
+    /// 이 책상의 계획. 자동 생산에는 아무것도 정하지 않았다.
+    fn plans(map: &Map, desk: &Desk) -> Plans {
+        Plans::of(desk, Production::new(map).wishes())
+    }
+
+    /// 썼다가 되읽는다.
+    fn again(map: &Map, plans: &Plans) -> Result<Plans> {
+        let us = FactionId::from_index(0);
+        read(map, us, &write(map, us, plans))
+    }
+
     #[test]
-    fn a_plan_keeps_its_nations_factories_and_what_ended() {
+    fn a_plan_keeps_its_nations_and_what_ended() {
         let (map, mut desk) = desk(3);
         desk.armies[0].ended = Some((7, Ending::Destroy));
-        let saved = load(
-            &map,
-            desk.faction,
-            &save(&map, &desk, None, &Production::new(&map), &[], &[]),
-        )
-        .unwrap();
-        assert_eq!(saved.desk, desk);
-        assert_eq!(
-            saved.desk.armies[0].queue[1].nations(),
-            [FactionId::from_index(1)]
-        );
+        let kept = plans(&map, &desk);
+        assert_eq!(again(&map, &kept).unwrap(), kept);
+        let front = &kept.armies[0].queue[1];
+        assert_eq!(front.nations(), [FactionId::from_index(1)]);
+        assert_eq!(kept.armies[0].ended, desk.armies[0].ended);
     }
 
     /// 집결하는 조직의 작전과, 다 모였다는 표시가 남는다.
@@ -1181,25 +668,29 @@ mod tests {
         let (map, mut desk) = desk(3);
         desk.armies[0].rally(ProvinceId(1));
         let mut other = Army::corps(ArmyId(2), "B".into());
+        other.founded = Some(0);
         other.finish_rally();
         desk.armies.push(other);
-        let bytes = save(&map, &desk, None, &Production::new(&map), &[], &[]);
-        let read = load(&map, desk.faction, &bytes).unwrap().desk;
-        assert_eq!(read, desk);
+        let read = again(&map, &plans(&map, &desk)).unwrap();
+        assert_eq!(read, plans(&map, &desk));
         assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
         assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
         assert!(read.armies[1].gathered);
     }
 
-    /// 취소하라고 낸 일은 저장의 끝에 적는다. 접수됐는지는 다시 들어올 때 서버가 알려 준다.
+    /// 참모가 계산하는 것은 맡기지 않는다: 다시 나누라는 표시, 야전군의 구간, 뷰를 보고 아는 까닭, 군단의 이름.
     #[test]
-    fn the_works_the_player_cancels_are_saved() {
-        let (map, desk) = desk(3);
-        let mut production = Production::new(&map);
-        production.cancelled = Vec::from([(WorkId(7), false), (WorkId(9), true)]);
-        let bytes = save(&map, &desk, None, &production, &[], &[DivisionId(4)]);
-        let kept = load(&map, desk.faction, &bytes).unwrap().production;
-        assert_eq!(kept.cancelled, [(WorkId(7), false), (WorkId(9), false)]);
+    fn what_the_staff_works_out_is_not_kept() {
+        let (map, mut desk) = desk(3);
+        let bare = plans(&map, &desk);
+        let army = &mut desk.armies[0];
+        army.redeploy = true;
+        army.sectors.push((ProvinceId(0), ArmyId(1)));
+        army.wait = Some(Wait::Partial);
+        army.name.push('B');
+        assert_eq!(plans(&map, &desk), bare);
+        desk.armies[0].wait = Some(Wait::Failed);
+        assert_ne!(plans(&map, &desk), bare);
     }
 
     #[test]
@@ -1222,8 +713,7 @@ mod tests {
                 area: Vec::new(),
             };
             for bad in [front, destroy] {
-                let bytes = save(&map, &bad, None, &Production::new(&map), &[], &[]);
-                assert!(load(&map, desk.faction, &bytes).is_err());
+                assert!(again(&map, &plans(&map, &bad)).is_err());
             }
         }
     }
@@ -1236,141 +726,154 @@ mod tests {
         let home = objectives::designate(&map, control, built, us, &task).unwrap();
         assert!(home.nations().is_empty());
         desk.armies[0].queue[1] = home;
-        let saved = load(
-            &map,
-            us,
-            &save(&map, &desk, None, &Production::new(&map), &[], &[]),
-        )
-        .unwrap();
-        assert_eq!(saved.desk, desk);
+        let kept = plans(&map, &desk);
+        assert_eq!(again(&map, &kept).unwrap(), kept);
     }
 
-    /// 생산품을 서버가 나눠 주던 때까지의 저장은 읽지 않는다. 말없이 다른 뜻으로 읽지 않고 형식이 다르다고 알린다.
+    /// 다른 형식의 것은 말없이 다른 뜻으로 읽지 않고 형식이 다르다고 알린다.
     #[test]
-    fn a_plan_of_an_older_format_is_refused() {
+    fn a_plan_of_another_format_is_refused() {
         let (map, desk) = desk(2);
-        let whole = save(&map, &desk, None, &Production::new(&map), &[], &[]);
+        let whole = write(&map, desk.faction, &plans(&map, &desk));
         assert_eq!(whole[4..8], FORMAT.to_le_bytes());
-        assert!(load(&map, desk.faction, &whole).is_ok());
-        for format in 0..FORMAT {
-            let mut old = whole.clone();
-            old[4..8].copy_from_slice(&format.to_le_bytes());
-            let refused = load(&map, desk.faction, &old).err();
+        assert!(read(&map, desk.faction, &whole).is_ok());
+        for format in (0..FORMAT).chain([FORMAT + 1]) {
+            let mut other = whole.clone();
+            other[4..8].copy_from_slice(&format.to_le_bytes());
+            let refused = read(&map, desk.faction, &other).err();
             assert_eq!(refused, Some(DecodeError::UnknownFormat(format)));
         }
     }
 
-    /// 새 사단을 받는 군단과 그 형편이 저장된다. 번호 순이 아닌 것은 거부한다.
+    /// 플레이어가 자동 생산과 보급에 정한 것이 모두 남는다. 번호로 찾는 것이 번호 순이 아니면 거부한다.
     #[test]
-    fn the_corps_that_receive_divisions_are_saved() {
+    fn everything_set_for_the_production_is_kept() {
         let (map, desk) = desk(3);
-        let mut production = Production::new(&map);
-        production.receivers =
-            Vec::from([(ArmyId(1), Progress::NoHub), (ArmyId(3), Progress::Off)])
-                .into_iter()
-                .map(|(army, progress)| Receiver { army, progress })
-                .collect();
-        production.all_receive = true;
-        let now = save(&map, &desk, None, &production, &[], &[]);
-        let read = load(&map, desk.faction, &now).unwrap();
-        assert_eq!(read.production, production);
-        production.receivers.reverse();
-        let wrong = save(&map, &desk, None, &production, &[], &[]);
-        assert!(load(&map, desk.faction, &wrong).is_err());
-    }
-
-    /// 망가진 바이트여도 멈추지 않고 읽거나 거부한다.
-    #[test]
-    fn damaged_plans_do_not_panic() {
-        let (map, desk) = desk(2);
-        let mut production = Production::new(&map);
-        production.supply = Supply {
-            rally: Vec::from([ProvinceId(1), ProvinceId(2)]),
-            favored: Vec::from([ArmyId(1)]),
-            judged: Some(4),
-            last_send: 7,
-            asked: Vec::from([AskedSend {
-                path: Vec::from([ProvinceId(0), ProvinceId(1)]),
-                amount: 5000,
-                tick: 4,
-            }]),
-            narrow: Vec::from([Narrow {
-                at: ProvinceId(2),
-                line: Some(Line::Raise),
-                since: 3,
-            }]),
-            stuck: Vec::from([(SendId(4), 2), (SendId(9), 3)]),
-            queued: Vec::from([ProvinceId(1), ProvinceId(3)]),
-            pent: Vec::from([ProvinceId(2)]),
-            saving: Vec::from([ProvinceId(0)]),
-            walled: Vec::from([ProvinceId(2)]),
-            unpaid: Vec::from([ProvinceId(4)]),
-            divisions: Vec::from([(DivisionId(3), Lack::Cut)]),
-            works: Vec::from([(WorkId(1), Lack::Narrow), (WorkId(2), Lack::Coming)]),
+        let edge = (ProvinceId(0), ProvinceId(1));
+        let rail = Job::Rail {
+            a: edge.0,
+            b: edge.1,
+            level: 2,
         };
-        let whole = save(&map, &desk, None, &production, &[], &[]);
-        let saved = load(&map, desk.faction, &whole).unwrap();
-        assert_eq!((saved.desk, saved.production), (desk.clone(), production));
-        for end in 0..whole.len() {
-            assert!(load(&map, desk.faction, &whole[..end]).is_err(), "{end}");
+        let mut kept = plans(&map, &desk);
+        kept.marches = Vec::from([1, 4].map(|id| March {
+            division: DivisionId(id),
+            goals: Vec::from([ProvinceId(2), ProvinceId(1)]),
+        }));
+        let mut list = ProductionList::standard(&map);
+        list.lines.reverse();
+        list.lines[0].1 = true;
+        (list.stock, list.per_corps, list.works) = (700, Some(4), 3);
+        kept.wishes = Wishes {
+            list,
+            engaged: true,
+            receivers: Vec::from([ArmyId(1), ArmyId(3)]),
+            given_up: Vec::from([
+                GivenUp::Factory(ProvinceId(2)),
+                GivenUp::Rail(Line::Rails, edge.0, edge.1),
+                GivenUp::Corps(Line::Raise, Some(ArmyId(1))),
+                GivenUp::Corps(Line::Front, None),
+            ]),
+            refused: Vec::from([RefusedLink {
+                sides: (Vec::from([ProvinceId(0)]), Vec::from([ProvinceId(1)])),
+                edges: Vec::from([edge]),
+            }]),
+            unrelieved: Vec::from([RefusedRelief {
+                at: ProvinceId(2),
+                edges: Vec::from([edge]),
+            }]),
+            cancelled: Vec::from([Cancelled {
+                id: WorkId(7),
+                task: rail,
+                from: Some(Line::Connect),
+                aim: [Some(ProvinceId(0)), Some(ProvinceId(3))],
+                progress: 40,
+            }]),
+            rally: Vec::from([ProvinceId(1), ProvinceId(2)]),
+            favored: Vec::from([ArmyId(1), ArmyId(2)]),
+        };
+        assert_eq!(again(&map, &kept).unwrap(), kept);
+        let swaps: [fn(&mut Plans); 4] = [
+            |p| p.marches.reverse(),
+            |p| p.wishes.receivers.reverse(),
+            |p| p.wishes.rally.reverse(),
+            |p| p.wishes.favored.reverse(),
+        ];
+        for swap in swaps {
+            let mut wrong = kept.clone();
+            swap(&mut wrong);
+            assert!(again(&map, &wrong).is_err());
         }
-        survives(&map, desk.faction, &whole, None);
+        kept.marches[0].goals.clear();
+        assert!(again(&map, &kept).is_err());
     }
 
-    /// 41바이트부터 하나씩, 그리고 여덟씩 망가뜨린다. 읽혔으면 뷰를 보고 계획을 내도 멈추지 않고, 다시 저장한
-    /// 것도 읽힌다.
-    fn survives(map: &Map, us: FactionId, whole: &[u8], view: Option<&view::View>) {
-        let mut read = 0;
-        for at in 41..whole.len() {
-            for (value, width) in [(0, 1), (1, 1), (2, 1), (200, 1), (255, 8)] {
-                let mut bytes = whole.to_vec();
-                let end = whole.len().min(at + width);
-                bytes[at..end].fill(value);
-                if let Ok(mut staff) = Staff::load(map.clone(), us, &bytes) {
-                    staff.commands();
-                    view.inspect(|view| staff.observe(view));
-                    staff.commands();
-                    let again = staff.save();
-                    assert!(load(map, us, &again).is_ok(), "{at} {value}");
-                    read += 1;
-                }
-            }
-        }
-        assert!(read > 0);
-    }
-
-    /// 판을 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 저장. 잘리면 거부하고, 망가졌는데 읽힌 것도
-    /// 계획을 내고 다시 저장한다.
+    /// 판을 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 계획. 잘리면 거부한다. 망가졌는데 읽힌 것으로 새로 시작해도 멈추지
+    /// 않고, 다시 맡긴 것도 읽힌다.
     #[test]
-    fn a_damaged_production_list_at_work_never_brings_the_staff_down() {
+    fn a_damaged_plan_at_work_never_brings_the_staff_down() {
+        damage(&[Task::Destroy(ProvinceId(4)), Task::Front(ProvinceId(4))]);
+        // 소탕이 있고 땅의 주인이 그대로면, 맡긴 대상을 다시 구하지 않고 그대로 쓴다.
+        damage(&[Task::Destroy(ProvinceId(0))]);
+    }
+
+    fn damage(tasks: &[Task]) {
         let mut world = grid(8, 4, 2, 1);
         world.initial_stock = 900;
-        add_army(&mut world, 0, "A");
-        world.initial_divisions[0].army = Some(ArmyId(1));
+        let army = add_army(&mut world, 0, "A");
+        world.initial_divisions[0].army = Some(army);
         let map = Map::of(&world);
         let us = FactionId::from_index(0);
         let mut staff = Staff::new(map.clone(), us);
-        let mut engine = sim::Engine::new(world);
+        let mut engine = Engine::new(world);
         let mut state = engine.initial_state(3);
-        staff.observe(&view::View::build(engine.world(), &state, us));
+        staff.observe(&View::build(engine.world(), &state, us));
         let mut list = ProductionList::standard(&map);
         for (_, on) in &mut list.lines {
             *on = true;
         }
         staff.order(&Order::SetProduction(list)).unwrap();
+        for (order_id, task) in (1..).zip(tasks.iter().cloned()) {
+            let order = Order::Queue {
+                army,
+                order_id,
+                task,
+            };
+            staff.order(&order).unwrap();
+        }
+        staff.order(&Order::Start { army }).unwrap();
         while state.tick < 30 || state.sends[0].list.is_empty() {
             assert!(state.tick < 200, "nothing is on its way");
             let orders = staff.commands().into_iter();
             let orders: Vec<_> = orders.map(|order| Command { faction: us, order }).collect();
             engine.step(&mut state, &orders);
-            staff.observe(&view::View::build(engine.world(), &state, us));
+            staff.observe(&View::build(engine.world(), &state, us));
         }
-        assert!(!staff.auto_works().is_empty());
-        let whole = staff.save();
+        let working = staff.auto_works().first().map(|work| work.id);
+        let works = Vec::from([working.unwrap()]);
+        let stage = crate::CancelStage::Sent;
+        staff.order(&Order::Cancelled { works, stage }).unwrap();
+        let whole = staff.plans().write(&map, us);
         for end in 0..whole.len() {
-            assert!(load(&map, us, &whole[..end]).is_err(), "{end}");
+            assert!(read(&map, us, &whole[..end]).is_err(), "{end}");
         }
-        let after = view::View::build(engine.world(), &state, us);
-        survives(&map, us, &whole, Some(&after));
+        let view = View::build(engine.world(), &state, us);
+        let mut started = 0;
+        for at in 41..whole.len() {
+            for (value, width) in [(0, 1), (1, 1), (2, 1), (200, 1), (255, 8)] {
+                let mut bytes = whole.clone();
+                let end = whole.len().min(at + width);
+                bytes[at..end].fill(value);
+                let Ok(plans) = read(&map, us, &bytes) else {
+                    continue;
+                };
+                let mut staff = Staff::restart(map.clone(), us, &view, &[], Some(&plans));
+                staff.commands();
+                let again = staff.plans().write(&map, us);
+                assert!(read(&map, us, &again).is_ok(), "{at} {value}");
+                started += 1;
+            }
+        }
+        assert!(started > 0);
     }
 }

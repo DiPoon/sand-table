@@ -1,6 +1,6 @@
 //! 사람 대신 계획을 세우는 각본. 자기 뷰와 참모의 계획만 보고, 시드가 같으면 같은 명령을 낸다.
 
-use sim::{ArmyId, Build, Command, FactionId, Membership, ProvinceId, UnitTypeId, World};
+use sim::{Build, Command, FactionId, Membership, ProvinceId, UnitTypeId, World};
 use staff::{Army, Order, Staff, Stance, Task, Wait};
 use view::View;
 
@@ -17,6 +17,8 @@ pub enum Mood {
     Sectors,
     /// 작전의 종류와 조작을 모두 섞는다.
     Everything,
+    /// 우리 땅을 눌러 거는 소탕. 주변의 포위 지역을 계속 친다.
+    Sweep,
 }
 
 pub struct Script {
@@ -69,6 +71,7 @@ impl Script {
         let &(ours, hostile) = self.dice.pick(&border)?;
         match (self.mood, self.dice.roll(10)) {
             (Mood::Mainland | Mood::Field, _) => Some(Task::Destroy(hostile)),
+            (Mood::Sweep, _) => Some(Task::Destroy(ours)),
             (Mood::Sectors, 0..6) | (_, 0..2) => Some(Task::Front(ours)),
             (Mood::Sectors, _) | (_, 2..6) => {
                 let size = 1 + self.dice.roll(9);
@@ -224,7 +227,7 @@ impl Script {
                 let to = match self.dice.roll(5) {
                     0 => Membership::Independent,
                     1 => Membership::New,
-                    _ => Membership::Corps(id),
+                    _ => Membership::Corps(army.named()),
                 };
                 out.push(Order::Assign { divisions, to });
             }
@@ -256,7 +259,7 @@ impl Script {
             .filter(|&p| view.provinces[p].own.is_some() && view.provinces[p].hub > 0)
             .map(ProvinceId::from_index)
             .collect();
-        let corps: Vec<ArmyId> = view.armies.iter().map(|a| a.id).collect();
+        let corps: Vec<_> = view.armies.iter().map(|a| a.id.since(a.founded)).collect();
         let Some(&at) = self.dice.pick(&hubs) else {
             return Vec::new();
         };
@@ -265,6 +268,7 @@ impl Script {
                 facility: Build::Factory,
                 provinces: vec![at],
                 level: view.provinces[at.index()].factory + 1,
+                by: None,
             }
         } else {
             let unit = self.dice.roll(world.unit_types.len());
@@ -273,6 +277,7 @@ impl Script {
                 unit_type: UnitTypeId(u16::try_from(unit).unwrap()),
                 army: self.dice.pick(&corps).copied(),
                 count: 1,
+                by: None,
             }
         };
         vec![Command {

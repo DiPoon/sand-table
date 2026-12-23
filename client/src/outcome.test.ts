@@ -8,7 +8,7 @@ import { kept } from "./ui/nations";
 
 const status = (output: number[], winner: number | null, fell: number[] = []): Status => ({
   phase: MatchPhase.ENDED,
-  paused: false,
+  paused: false, unattended: false,
   speed: 1,
   tick: 10,
   hostFaction: 1,
@@ -43,13 +43,9 @@ test("how it ended is true of everybody in the table", () => {
 });
 
 test("the score has the own side first, and no more sides than fit", () => {
-  const line = (scores: number[], potential: number) => scoreline({ scores, factionId: 3, books: { potential } as Parameters<typeof scoreline>[0]["books"] });
-  const { sides, all, idle } = line([10, 40, 20, 30], 26);
+  const { sides, all } = scoreline({ scores: [10, 40, 20, 30], factionId: 3 });
   expect(sides.map((s) => s.id)).toEqual([3, 2, 4]);
   expect(all).toHaveLength(4);
-  expect(idle).toBe(26); // six stand still
-  // All of them run, or there is no word of them yet.
-  expect([line([10, 40, 20, 30], 20).idle, line([10, 40, 20, 30], 0).idle]).toEqual([0, 0]);
 });
 
 test("what became of a faction that fell", () => {

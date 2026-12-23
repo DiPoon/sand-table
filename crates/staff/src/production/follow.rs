@@ -1,12 +1,13 @@
 //! 시킨 일을 뷰에서 따라간다: 무엇이 생겼고, 끝났고, 플레이어가 무엇에 손댔는가.
 //!
-//! 서버는 일을 누가 시켰는지 모른다. 그래서 시킨 것과 새로 생긴 일의 내용을 견줘 목록의 일을 알아본다.
-//! 플레이어가 멈추거나, 목표를 올리거나, 멈춰 둔 것을 다시 하게 한 일은 그때부터 플레이어의 것이다.
+//! 목록이 낸 명령에는 표지([`sim::ByList`])가 있고, 서버가 그것을 일에 적어 뷰에 돌려준다. 그래서 어느 줄이 시켰는지, 누가
+//! 멈췄는지는 기억하지 않고 뷰에서 읽는다. 플레이어가 멈추거나, 목표를 올리거나, 멈춰 둔 것을 다시 하게 한 일은 그때부터
+//! 플레이어의 것이다([`Work::of_list`]).
 
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sim::{Build, FactionId, Job, Order, ProvinceId, Structure, Work, WorkId};
+use sim::{Build, ByList, FactionId, Hold, Job, Order, ProvinceId, Structure, Work, WorkId};
 use view::{RailView, View};
 
 use super::{
@@ -37,7 +38,7 @@ impl Production {
             elapsed,
             told: &told,
         };
-        let (mut touched, mut given_up) = (Vec::new(), Vec::new());
+        let mut given_up = Vec::new();
         let held = &self.held;
         self.own.retain_mut(|own| {
             let Some(work) = find_work(view, own.id) else {
@@ -48,28 +49,24 @@ impl Production {
                 return false;
             };
             own.progress = progress(&work.job);
-            own.task = left_by_its_corps(own.task, &work.job);
+            if let Some((line, task)) = ordered(work) {
+                (own.line, own.task) = (line, task);
+            }
             // 보지 못한 동안은 세지 않는다.
-            own.fed = own.fed.saturating_add(elapsed.saturating_sub(1));
+            let unseen = elapsed.saturating_sub(1);
+            own.fed = own.fed.saturating_add(unseen).min(view.tick);
             // 위의 줄을 기다리느라 멈춘 동안은 받지 못한 것으로 센다: 하루가 지나면 자리를 비켜 준다.
             let turn = held
                 .iter()
                 .any(|h| h.id == own.id && h.cause == Cause::Turn);
-            if work.received > 0 || (work.paused && !turn) {
+            if work.received > 0 || (work.paused() && !turn) {
                 own.fed = view.tick;
             }
             // 거두라고 시킨 것이 닿지 않았으면 하던 대로 한다.
             own.withdrawn = own
                 .withdrawn
                 .filter(|&tick| view.tick < tick.saturating_add(LATE));
-            let hold = held.iter().find(|h| h.id == own.id).map(|h| h.stage);
-            let by_hand = !own.task.is(&work.job)
-                || (work.paused && hold.is_none())
-                || hold == Some(Stage::Freed);
-            if by_hand {
-                touched.push((own.id, own.line));
-            }
-            !by_hand
+            work.of_list()
         });
         let before = core::mem::take(&mut self.theirs);
         for their in &before {
@@ -88,12 +85,11 @@ impl Production {
         for work in &view.faction.works {
             if let Some(task) = Task::of(&work.job).filter(|_| self.auto(work.id).is_none()) {
                 let known = before.iter().find(|t| t.id == work.id);
-                let just = touched.iter().find(|t| t.0 == work.id);
                 self.theirs.push(TheirWork {
                     id: work.id,
                     task,
                     progress: progress(&work.job),
-                    from: known.and_then(|t| t.from).or(just.map(|t| t.1)),
+                    from: ordered(work).map(|(line, _)| line),
                     withdrawn: known.is_some_and(|t| t.withdrawn),
                 });
             }
@@ -146,70 +142,111 @@ impl Production {
             .collect()
     }
 
-    /// 새로 생긴 일에서 시킨 것을 찾는다.
+    /// 새로 생긴 일에서 목록의 것을 찾는다. 목록의 명령에는 표지가 있어 일에 그대로 남는다.
     fn meet(&mut self, view: &View) {
-        // 시킨 뒤에 해체된 군단: 그 군단에 넣으라고 시킨 창설은 군단 없이 접수된다. 같은 번호로 새로 생긴 군단은 시킨 틱보다 뒤에
-        // 생겼다.
-        let gone = |asked: &super::Asked| match asked.task {
-            Task::Raise {
-                corps: Some(army), ..
-            } => !view
-                .armies
-                .iter()
-                .any(|a| a.id == army && a.founded <= asked.tick),
-            _ => false,
-        };
-        // 기한이 지난 것은 거부됐다. 그 뒤에 보이는 똑같은 일은 플레이어의 것이다.
+        // 기한이 지난 것은 거부됐다.
         self.asked
             .retain(|a| view.tick < a.tick.saturating_add(LATE));
-        for work in view.faction.works.iter().filter(|w| w.id > self.last_work) {
-            // 해체된 군단의 것은 군단 없이 남은 일하고만 잇는다. 같은 번호의 군단에 넣는 일은 새 군단의 것이다.
-            let fits = |a: &super::Asked| {
-                let left = left_by_its_corps(a.task, &work.job);
-                left.is(&work.job) && (left != a.task) == gone(a)
+        let last = self.last_work;
+        for work in view.faction.works.iter().filter(|w| w.id > last) {
+            let Some((line, task)) = ordered(work) else {
+                continue;
             };
-            let asked = self.asked.iter().position(fits);
-            if let Some(index) = asked {
-                let asked = self.asked.remove(index);
-                self.own.push(AutoWork {
-                    id: work.id,
-                    line: asked.line,
-                    task: asked.task,
-                    progress: 0,
-                    fed: view.tick,
-                    ahead: None,
-                    withdrawn: None,
-                });
+            let same = |a: &super::Asked| {
+                a.line == line && left_by_its_corps(a.task, &work.job).is(&work.job)
+            };
+            if let Some(index) = self.asked.iter().position(same) {
+                self.asked.remove(index);
             }
+            // 서버는 표지의 뜻을 모르고 받으므로, 지도에 없는 칸이 적혀 있을 수 있다.
+            let known = |by: &ByList| {
+                let mut ends = by.aim.iter().flatten();
+                ends.all(|p| p.index() < view.provinces.len())
+            };
+            if let (Task::Rail { a, b, .. }, Some(by)) = (task, work.by.filter(known)) {
+                self.note_aim((a, b), line, by.aim);
+            }
+            // 플레이어가 벌써 손댔으면 곧 이어서 옮겨 적는다.
+            self.own.push(AutoWork {
+                id: work.id,
+                line,
+                task,
+                progress: 0,
+                fed: view.tick,
+                ahead: None,
+                withdrawn: None,
+            });
         }
         let newest = view.faction.works.last().map(|w| w.id);
         self.last_work = self.last_work.max(newest.unwrap_or(WorkId(0)));
     }
 
-    /// 멈추고 다시 하게 한 것이 서버에 닿았는지 본다.
-    fn track_holds(&mut self, view: &View) {
-        let late = |tick: u64| view.tick >= tick.saturating_add(LATE);
-        self.held.retain_mut(|held| {
-            let Some(work) = find_work(view, held.id) else {
-                return false;
-            };
-            match held.stage {
-                Stage::Pausing(_) if work.paused => held.stage = Stage::Paused,
-                Stage::Pausing(tick) => return !late(tick),
-                Stage::Paused if !work.paused => held.stage = Stage::Freed,
-                Stage::Resuming(_) if !work.paused => return false,
-                Stage::Resuming(tick) if late(tick) => held.stage = Stage::Paused,
-                // 플레이어가 다시 멈췄다. 이제 재고와 상관없이 멈춰 있다.
-                Stage::Freed if work.paused => return false,
-                Stage::Paused | Stage::Resuming(_) | Stage::Freed => {}
+    /// 이 변의 철도로 무엇을 이으려던 것인지 표지에서 옮겨 적는다. 시킨 참모면 벌써 안다.
+    pub(super) fn note_aim(
+        &mut self,
+        edge: (ProvinceId, ProvinceId),
+        line: Line,
+        aim: [Option<ProvinceId>; 2],
+    ) {
+        match (line, aim) {
+            (Line::Connect, [Some(from), Some(to)]) => {
+                if !self.joining.contains(&(edge, (from, to))) {
+                    self.joining.push((edge, (from, to)));
+                }
             }
-            true
-        });
+            (Line::Rails, ends) => {
+                for end in ends.into_iter().flatten() {
+                    if !self.relieving.contains(&(edge, end)) {
+                        self.relieving.push((edge, end));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 누가 무엇을 멈춰 두었는지 뷰에서 읽는다. 멈추고 잇게 한 것이 아직 보이지 않으면 [`LATE`]틱까지 기다린다.
+    fn track_holds(&mut self, view: &View) {
+        let on_the_way = |tick: u64| view.tick < tick.saturating_add(LATE);
+        let before = core::mem::take(&mut self.held);
+        for work in &view.faction.works {
+            let id = work.id;
+            let known = before.iter().find(|h| h.id == id);
+            let now = match (work.hold, known) {
+                (Hold::ByList(mark), known) => {
+                    let Some(cause) = Cause::of_mark(mark) else {
+                        continue;
+                    };
+                    let resuming = known.map(|h| h.stage).filter(
+                        |stage| matches!(stage, Stage::Resuming(tick) if on_the_way(*tick)),
+                    );
+                    let stage = resuming.unwrap_or(Stage::Paused);
+                    Held { id, stage, cause }
+                }
+                (Hold::LetGo, known) => Held {
+                    id,
+                    stage: Stage::Freed,
+                    cause: known.map_or(Cause::Turn, |h| h.cause),
+                },
+                (Hold::None, Some(held)) => match held.stage {
+                    Stage::Pausing(tick) if on_the_way(tick) => held.clone(),
+                    _ => continue,
+                },
+                (Hold::None, None) | (Hold::ByHand, _) => continue,
+            };
+            self.held.push(now);
+        }
     }
 
     /// 플레이어의 조작: 이 일들을 플레이어의 것으로 한다. 멈춰 두었으면 다시 하게 한다.
+    ///
+    /// 표지 없는 잇기를 낸다. 서버가 플레이어의 것으로 적으므로, 멈추지 않은 일에도 낸다.
     pub(crate) fn take_over(&mut self, works: &[WorkId], out: &mut Vec<Order>) {
+        let mut taken = Vec::new();
         for &id in works {
+            let held = self.held.iter_mut().find(|h| h.id == id);
+            let was_held = held.map(|h| h.stage = Stage::Freed).is_some();
+            let mut withdrawn = false;
             if let Some(index) = self.auto(id) {
                 // 다음 뷰가 오기 전에 취소해도 알아보게 바로 옮겨 적는다.
                 let own = self.own.remove(index);
@@ -220,14 +257,22 @@ impl Production {
                     from: Some(own.line),
                     withdrawn: own.withdrawn.is_some(),
                 });
+                withdrawn = own.withdrawn.is_some();
+            } else if !was_held {
+                continue; // 벌써 플레이어의 것이다
             }
-            if let Some(held) = self.held.iter_mut().find(|h| h.id == id) {
-                held.stage = Stage::Freed;
-                out.push(Order::PauseWorks {
-                    works: Vec::from([id]),
-                    paused: false,
-                });
+            if !withdrawn {
+                taken.push(id); // 거두라고 이미 낸 것이면 곧 없어진다
             }
+        }
+        if !taken.is_empty() {
+            taken.sort_unstable(); // 서버는 번호를 오름차순으로 받는다
+            taken.dedup();
+            out.push(Order::PauseWorks {
+                works: taken,
+                paused: false,
+                by: None,
+            });
         }
     }
 
@@ -272,73 +317,6 @@ impl Production {
         }
     }
 
-    /// 다시 접속했다. 시켰고 아직 뷰에서 보지 못한 것 가운데 `accepted`에 똑같은 명령이 있는 것만 남긴다. 나머지는 접수됐다는
-    /// 근거가 없다. 남겨 두면 플레이어가 똑같이 시킨 것을 목록의 것으로 알아보고, 그 뒤로 멈추거나 거둔다.
-    ///
-    /// 명령은 통째로 견준다. 목록은 명령 하나에 일을 하나만 적으므로([`super::choose`]), 여럿을 한꺼번에 시킨 명령은 다른 브라우저의
-    /// 것이다.
-    ///
-    /// 보내기는 접수됐어도 `Welcome`에 오지 않으므로(protocol.md) 모두 잊는다.
-    ///
-    /// 이 뷰로 따지면 안 되는가를 돌려준다. 잊은 보내기가 있거나, 접수된 일의 명령이 있으면 그렇다: 다른 브라우저가 시킨
-    /// 창설과 짓기, 멈춤과 취소까지 모두 다음 뷰에 적용되어 보인다. 이 뷰로 따지면 그것이 없는 줄 알고 군단마다의 수를 넘겨
-    /// 만들거나, 같은 자리에 낮은 레벨을 또 시킨다.
-    pub(super) fn keep_accepted(&mut self, view: &View, accepted: &[Order]) -> bool {
-        let single = |order: &Order| <[Task; 1]>::try_from(tasks(order)).ok();
-        let mut alike: Vec<[Task; 1]> = accepted.iter().filter_map(single).collect();
-        let mut lost = Vec::new();
-        self.asked.retain(|a| {
-            let at = alike.iter().position(|task| *task == [a.task]);
-            if at.map(|at| alike.swap_remove(at)).is_none() {
-                lost.push(a.task);
-            }
-            at.is_some()
-        });
-        // 시킨 변마다 무엇을 이으려던 것인지 적어 둔 것도.
-        let lost = |edge| {
-            let same = |task: &Task| matches!(*task, Task::Rail { a, b, .. } if (a, b) == edge);
-            lost.iter().any(same)
-        };
-        self.joining.retain(|&(edge, _)| !lost(edge));
-        self.relieving.retain(|&(edge, _)| !lost(edge));
-        let sends = self.supply.asked.len();
-        self.supply.asked.retain(|a| {
-            let same = |o: &Order| matches!(o, Order::Send { path, amount } if (path, *amount) == (&a.path, a.amount));
-            accepted.iter().any(same)
-        });
-        // 접수된 것까지 적용하면 멈춰 있을 일인가.
-        let will_pause = |id: WorkId| {
-            let last = accepted.iter().rev().find_map(|o| match o {
-                Order::PauseWorks { works, paused } if works.contains(&id) => Some(*paused),
-                _ => None,
-            });
-            last.or(find_work(view, id).map(|w| w.paused))
-        };
-        self.held.retain_mut(|held| match held.stage {
-            Stage::Pausing(_) => will_pause(held.id) == Some(true),
-            Stage::Resuming(_) if will_pause(held.id) == Some(true) => {
-                held.stage = Stage::Paused;
-                true
-            }
-            _ => true,
-        });
-        let cancels = |id: WorkId| {
-            let of = |o: &Order| matches!(o, Order::CancelWorks { works } if works.contains(&id));
-            accepted.iter().any(of)
-        };
-        for own in &mut self.own {
-            if let Some(tick) = own.withdrawn.filter(|_| !cancels(own.id)) {
-                own.withdrawn = None;
-                // 거두면서 그 허브를 피하기로 한 것도 없던 일이다.
-                if let Task::Raise { at, .. } = own.task {
-                    self.avoided
-                        .retain(|a| (a.line, a.hub, a.since) != (own.line, at, tick));
-                }
-            }
-        }
-        self.supply.asked.len() < sends || accepted.iter().any(Order::plans_works)
-    }
-
     /// 시킨 것이 서버에 닿지 않았거나 거부됐다. 잊지 않으면, 나중에 플레이어가 똑같이 시킨 것을 목록의
     /// 것으로 알아본다.
     pub(crate) fn forget(&mut self, dropped: &Order) {
@@ -362,19 +340,25 @@ impl Production {
     }
 }
 
+/// 목록이 시킨 일이면, 어느 줄이 무엇을 시켰는가. 그 뒤에 플레이어가 손댄 것도 그렇다.
+fn ordered(work: &Work) -> Option<(Line, Task)> {
+    Some((Line::of_mark(work.by?.mark)?, Task::of(&work.job)?))
+}
+
 /// 이 명령으로 서버에 생기는 일. 목록이 시키지 않는 것은 뺀다.
-fn tasks(order: &Order) -> Vec<Task> {
+pub(super) fn tasks(order: &Order) -> Vec<Task> {
     match order {
         &Order::Raise {
             at,
             unit_type,
             army,
             count,
+            ..
         } => {
             let task = Task::Raise {
                 at,
                 unit_type,
-                corps: army,
+                corps: army.map(|corps| corps.id),
             };
             vec![task; usize::from(count)]
         }
@@ -382,11 +366,12 @@ fn tasks(order: &Order) -> Vec<Task> {
             facility: Build::Factory,
             provinces,
             level,
+            ..
         } => {
             let task = |&at: &ProvinceId| Task::Factory { at, level: *level };
             provinces.iter().map(task).collect()
         }
-        Order::BuildRail { route, level } => {
+        Order::BuildRail { route, level, .. } => {
             let task = |pair: &[ProvinceId]| Task::Rail {
                 a: pair[0].min(pair[1]),
                 b: pair[0].max(pair[1]),

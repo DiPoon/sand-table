@@ -34,7 +34,7 @@ const DIGIT_AT: usize = 5;
 pub const MAX_HEADER_LEN: usize = 64 << 10;
 
 /// `COMMANDS` 레코드의 종류 번호.
-const COMMANDS: u8 = 1;
+pub(crate) const COMMANDS: u8 = 1;
 /// `HASH` 레코드의 종류 번호.
 const HASH: u8 = 2;
 /// `LIMIT` 레코드의 종류 번호.
@@ -140,7 +140,7 @@ impl Record {
     }
 
     /// 본문: 종류, 틱, 그리고 종류마다의 내용.
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         match self {
             Record::Commands { tick, commands } => commands_payload(*tick, commands),
             Record::Hash { tick, hash } => hash_payload(*tick, hash),
@@ -149,7 +149,7 @@ impl Record {
     }
 
     /// 본문을 읽는다. 모양이 틀리거나 남는 바이트가 있으면 `None`이다.
-    fn decode(payload: &[u8]) -> Option<Record> {
+    pub(crate) fn decode(payload: &[u8]) -> Option<Record> {
         let mut d = Decoder::new(payload);
         let kind = d.u8().ok()?;
         let tick = d.u64().ok()?;
@@ -178,7 +178,7 @@ impl Record {
 }
 
 /// `COMMANDS` 레코드의 본문. 명령을 [`Record`]로 옮겨 담지 않고 바로 쓰려고 따로 둔다.
-fn commands_payload(tick: u64, commands: &[Command]) -> Vec<u8> {
+pub(crate) fn commands_payload(tick: u64, commands: &[Command]) -> Vec<u8> {
     let mut e = Encoder::new();
     e.u8(COMMANDS);
     e.u64(tick);

@@ -13,6 +13,8 @@
 use std::cell::RefCell;
 use std::fmt::Display;
 
+use staff::Change;
+
 use crate::{Designator, Session};
 
 /// 인스턴스 하나의 상태.
@@ -103,22 +105,34 @@ pub extern "C" fn plan() -> usize {
     })
 }
 
-/// 저장할 기억을 내고 길이를 돌려준다.
+/// 서버에 맡길 계획을 낸다. 길이는 [`output_len`]이다. 달라진 것이 없으면 0, 작전이 맡은 땅처럼 저절로 달라진 것뿐이면 1, 정한 것이
+/// 달라졌으면 2다.
 #[unsafe(no_mangle)]
-pub extern "C" fn save() -> usize {
+pub extern "C" fn keep() -> i32 {
     with(|i| {
-        let bytes = i.session.save();
-        i.answer(bytes)
+        let (change, bytes) = i.session.keep();
+        i.answer(bytes);
+        match change {
+            Change::Nothing => 0,
+            Change::Ground => 1,
+            Change::Decisions => 2,
+        }
     })
 }
 
-/// 저장해 둔 기억을 되돌린다. 성공하면 0이다.
+/// 마지막 `Welcome`에 온 계획을 읽지 못한 까닭을 내고 길이를 돌려준다. 읽었거나 이미 알렸으면 0이다.
 #[unsafe(no_mangle)]
-pub extern "C" fn restore() -> i32 {
-    with(|i| match i.session.restore(&i.input) {
-        Ok(()) => 0,
-        Err(error) => i.fail(error),
+pub extern "C" fn forgotten() -> usize {
+    with(|i| {
+        let why = i.session.forgotten().unwrap_or_default();
+        i.answer(why.into_bytes())
     })
+}
+
+/// 직접 보낸 곳까지 가지 못하게 된 사단의 수([`Session::short`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn short() -> usize {
+    with(|i| i.session.short())
 }
 
 /// 대상을 정할 지도(`StaticData`)를 넣는다. 성공하면 0이다. 접속과 상관없다.

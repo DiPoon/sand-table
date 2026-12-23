@@ -1,0 +1,208 @@
+//! 서버에 맡겨 두는 계획: 플레이어가 정한 것과, 걸어 둔 명령의 지금 상태(operations.md §8).
+//!
+//! 사단마다의 길과 자리, 야전군이 나눈 구간, 보급의 형편처럼 참모가 계산한 것은 넣지 않는다. 다시 접속하면 뷰에서 되만든다
+//! ([`Staff::restart`](crate::Staff::restart)). 뷰에 있는 것도 넣지 않는다.
+
+use alloc::vec::Vec;
+
+use sim::{ArmyId, DecodeError, DivisionId, FactionId, Hash, ProvinceId};
+
+use crate::army::{Army, Wait};
+use crate::desk::Desk;
+use crate::division::{Assignment, Division};
+use crate::map::Map;
+use crate::objectives::Mission;
+use crate::production::Wishes;
+
+/// 진영 하나가 맡겨 둘 계획. 안을 볼 수는 없고, 바이트로 쓰거나 견주거나 [`Staff::restart`](crate::Staff::restart)에 준다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plans {
+    /// 마지막으로 본 틱. 돌아온 뷰가 이보다 앞이면 서버가 되살아나며 판이 되돌아간 것이다.
+    pub(crate) tick: u64,
+    /// 조직마다 걸어 둔 작전, 편성, 성향. 참모가 계산하는 칸(`redeploy`, `sectors`, 몇 가지 `wait`)은 비어 있다.
+    pub(crate) armies: Vec<Army>,
+    /// 지역 점령이 지금의 작전인 조직마다, 아직 우리 것이 아닌 칸. 점령할 칸은 땅을 얻고 잃어도 그대로라, 그사이에 달라진 것이
+    /// 있는지를 이것으로 안다.
+    pub(crate) left: Vec<(ArmyId, Vec<ProvinceId>)>,
+    /// 소탕을 맡겼으면, 칸마다의 주인을 한데 줄인 값([`owners`]). 소탕은 어느 땅이 상대의 본토인지에 달렸고, 참모는 그것을 땅의
+    /// 주인이 바뀔 때만 다시 가린다. 그사이에 공장만 늘거나 줄었으면 대상이 그대로여야 하므로, 주인이 바뀌었는지를 이것으로 안다.
+    pub(crate) owners: Option<Hash>,
+    /// 멈춰 둔 야전군 가운데 구간이 나뉘어 있는 것. 멈춘 동안에는 다시 나누지 않으므로, 군단이 따로 움직이다 나중에 합류한
+    /// 야전군에는 구간이 없다. 구간 자체는 맡기지 않는다.
+    pub(crate) divided: Vec<ArmyId>,
+    /// 직접 보낸 사단. 번호 순이다.
+    pub(crate) marches: Vec<March>,
+    /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단. 번호 순이다.
+    pub(crate) waiting: Vec<Waiting>,
+    /// 자동 생산과 보급에 정해 둔 것.
+    pub(crate) wishes: Wishes,
+}
+
+/// 맡겨 둔 것과 지금의 계획이 얼마나 다른가([`Plans::since`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// 다시 맡길 것이 없다.
+    Nothing,
+    /// 전황을 따라 저절로 달라진 것뿐이다: 작전이 맡은 땅, 다 간 이동, 적용된 명령. 잃어도 돌아온 뷰로 고쳐지므로 늦게 맡겨도 된다.
+    Ground,
+    /// 정한 것이나, 작전이 끝나고 멈춘 것이 달라졌다.
+    Decisions,
+}
+
+/// 직접 받은 이동 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct March {
+    pub division: DivisionId,
+    /// 지금 가는 곳과, 그다음에 차례로 들를 곳. 적 칸에서 싸우고 있으면 첫째가 그 칸이다.
+    pub goals: Vec<ProvinceId>,
+}
+
+impl Plans {
+    pub(crate) fn of(desk: &Desk, wishes: Wishes) -> Self {
+        let armies = desk.armies.iter().map(|army| {
+            let mut army = army.clone();
+            army.redeploy = false;
+            if !army.field {
+                army.name.clear(); // 군단의 이름은 뷰에 있다
+            }
+            army.sectors.clear();
+            let told = |w: &Wait| matches!(w, Wait::Start | Wait::Paused | Wait::Failed);
+            army.wait = army.wait.filter(told);
+            army
+        });
+        let marches = desk.divisions.iter().filter_map(|d| {
+            let goals = goals(d).filter(|_| d.assignment == Assignment::Manual)?;
+            Some(March {
+                division: d.id,
+                goals,
+            })
+        });
+        let paused = |a: &&Army| a.field && a.wait == Some(Wait::Paused);
+        let divided = desk.armies.iter().filter(paused);
+        let divided = divided.filter(|a| !a.sectors.is_empty());
+        Self {
+            tick: desk.tick.unwrap_or(0),
+            armies: armies.collect(),
+            left: left_to_take(desk),
+            owners: owners(desk),
+            divided: divided.map(|a| a.id).collect(),
+            marches: marches.collect(),
+            waiting: Vec::new(),
+            wishes,
+        }
+    }
+
+    /// 이 사단을 직접 보낸 곳들.
+    pub(crate) fn goals(&self, id: DivisionId) -> Option<&[ProvinceId]> {
+        let at = self.marches.binary_search_by_key(&id, |m| m.division);
+        Some(&self.marches[at.ok()?].goals)
+    }
+
+    /// 이 사단에게 마지막으로 낸 명령을 잃었는가. `end`는 돌아와 보니 가고 있는 곳이다. 기다리는 명령까지 얹은 것이다.
+    pub(crate) fn unheard(&self, id: DivisionId, end: ProvinceId) -> bool {
+        let at = self.waiting.binary_search_by_key(&id, |w| w.division);
+        at.is_ok_and(|at| {
+            let Waiting { seen, before, .. } = self.waiting[at];
+            [seen, before].contains(&Some(end))
+        })
+    }
+
+    /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다. 명령을 새로 낸 것도 그렇다: 정한 것이
+    /// 달라져 냈으면 그것 때문에 맡긴다. 기다리던 명령이 적용됐으면 지운다. 묵은 것을 두면 사단이 나중에 옛 곳으로 갔을 때 닿지
+    /// 않은 것으로 보인다.
+    pub fn since(&self, kept: &Self) -> Change {
+        let same = |a: &Self, b: &Self| {
+            let Self {
+                tick: _,
+                armies,
+                left,
+                owners,
+                divided,
+                marches,
+                waiting: _,
+                wishes,
+            } = a;
+            (armies, left, owners, divided, marches, wishes)
+                == (
+                    &b.armies, &b.left, &b.owners, &b.divided, &b.marches, &b.wishes,
+                )
+        };
+        let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
+        if same(self, kept) && !applied {
+            Change::Nothing
+        } else if same(&self.decisions(), &kept.decisions()) {
+            Change::Ground
+        } else {
+            Change::Decisions
+        }
+    }
+
+    /// 저절로 달라지는 것을 비운 것.
+    fn decisions(&self) -> Self {
+        let mut plans = self.clone();
+        for mission in plans.armies.iter_mut().flat_map(|army| &mut army.queue) {
+            mission.forget_ground();
+        }
+        plans.left.clear();
+        plans.owners = None;
+        plans.divided.clear();
+        plans.marches.clear(); // 플레이어가 이동을 새로 정한 것은 부르는 쪽이 안다
+        for work in &mut plans.wishes.cancelled {
+            work.progress = 0;
+        }
+        plans
+    }
+
+    /// 바이트로 쓴다.
+    pub fn write(&self, map: &Map, faction: FactionId) -> Vec<u8> {
+        crate::codec::write(map, faction, self)
+    }
+
+    /// 되읽는다. 다른 지도나 다른 진영의 것이거나, 형식이 다르거나, 망가졌으면 오류다.
+    pub fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Self, DecodeError> {
+        crate::codec::read(map, faction, bytes)
+    }
+}
+
+/// 이동이나 정지를 낸 사단이 그 명령 전에 가던 곳. 계획은 명령보다 먼저 닿고, 서버를 껐다 켜면 기다리던 명령이 사라진다. 돌아왔을
+/// 때도 여기로 가고 있으면 명령이 닿지 않은 것이다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Waiting {
+    pub(crate) division: DivisionId,
+    /// 마지막 뷰에서 본 길의 끝. 서 있었으면 그 칸이다. 새 명령도 그리로 가면 닿았는지 가릴 수 없고, 잃었어도 가던 대로 가므로
+    /// 적지 않는다.
+    pub(crate) seen: Option<ProvinceId>,
+    /// 앞서 낸 것이 아직 서버에서 기다리고 있으면 그 길의 끝. 그것만 닿았을 수 있다. 새 명령도 그리로 가면 적지 않는다.
+    pub(crate) before: Option<ProvinceId>,
+}
+
+/// 사단이 지금 가는 곳과 그다음에 들를 곳.
+fn goals(d: &Division) -> Option<Vec<ProvinceId>> {
+    let fighting = d.entered_from.map(|_| d.location);
+    let first = d.path.back().copied().or(fighting);
+    let goals: Vec<_> = first
+        .into_iter()
+        .chain(d.waypoints.iter().copied())
+        .collect();
+    (!goals.is_empty()).then_some(goals)
+}
+
+/// 예약까지 어디든 소탕이 있으면, 칸마다의 주인을 한데 줄인 값. 주인이 하나라도 바뀌면 달라진다.
+pub(crate) fn owners(desk: &Desk) -> Option<Hash> {
+    let mut missions = desk.armies.iter().flat_map(|army| &army.queue);
+    missions.find(|mission| matches!(mission, Mission::Sweep { .. }))?;
+    let owners = desk.control.iter().map(|c| c.map_or(0, FactionId::get));
+    Some(Hash::of(&owners.collect::<Vec<u8>>()))
+}
+
+/// 지역 점령이 지금의 작전인 조직마다, 아직 우리 것이 아닌 칸.
+pub(crate) fn left_to_take(desk: &Desk) -> Vec<(ArmyId, Vec<ProvinceId>)> {
+    let armies = desk.armies.iter().filter_map(|army| {
+        let Some(Mission::Occupy(area)) = army.queue.first() else {
+            return None;
+        };
+        let left = area.iter().copied().filter(|&p| !desk.ours(p));
+        Some((army.id, left.collect()))
+    });
+    armies.collect()
+}

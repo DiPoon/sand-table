@@ -142,7 +142,7 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     const d = await page.evaluate((id) => window.sandtable.store.division(id)!, counter.id);
     expect(d.path.at(-1)).toBe(rear);
     expect(d.post).toBe(-1);
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await resume(page);
     await page.waitForFunction((id) => window.sandtable.store.division(id)!.post >= 0, counter.id, { timeout: 15000 });
     await pause(page);

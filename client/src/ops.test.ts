@@ -322,7 +322,7 @@ describe("corps told to dissolve", () => {
 describe("what waits to be sent, when the page joins again", () => {
   /** Joins again: the welcome with what the server still has to apply, and the snapshot. `between` is what the player does before the page has it. */
   const joinAgain = (store: Store, between = () => {}, ...cmds: (ReturnType<typeof found> | ReturnType<typeof assign>)[]) => {
-    store.welcome(create(WelcomeSchema, { factionId: store.factionId, static: map, pendingArmyCommands: cmds.map((cmd) => create(CommandSchema, { cmd })) }));
+    store.welcome(create(WelcomeSchema, { factionId: store.factionId, static: map, pendingCommands: cmds.map((cmd) => create(CommandSchema, { cmd })) }));
     between();
     const armies = store.armies.filter((a) => !a.field).map(({ id, name, commander, founded, place }) => ({ id, name, commander, founded: BigInt(founded), place }));
     store.snapshot(create(SnapshotSchema, { tick: 10n, armies: armies.map((a) => create(ArmyViewSchema, a)) }));

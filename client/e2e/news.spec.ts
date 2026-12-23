@@ -223,13 +223,21 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     // Again and again in the same place, and in one jump out of the notice.
     for (const [i, steps] of [6, 6, 1].entries()) {
       await a.mouse.move(p.x, p.y);
-      await a.mouse.down();
+      await a.mouse.down({ button: "middle" });
       await a.mouse.move(p.x, p.y + 60, { steps });
-      await a.mouse.up();
+      await a.mouse.up({ button: "middle" });
       await a.mouse.move(p.x + 200, p.y - 200);
       expect((await mark()).y - before.y).toBeCloseTo(60 * (i + 1), 0);
       expect((await mark()).x).toBeCloseTo(before.x, 0);
     }
+    // With the left button it is a rectangle, and no click on the notice.
+    await a.mouse.move(p.x, p.y);
+    await a.mouse.down();
+    await a.mouse.move(p.x + 40, p.y - 30, { steps: 3 });
+    await expect(a.locator(".marquee")).toBeVisible();
+    await a.mouse.up();
+    expect((await mark()).y - before.y).toBeCloseTo(180, 0);
+    await a.keyboard.press("1");
     await a.mouse.move(p.x, p.y);
     await a.mouse.wheel(0, -100);
     await expect.poll(async () => (await mark()).y - before.y).not.toBeCloseTo(180, 0);

@@ -16,8 +16,8 @@ use proto::convert::{
 };
 use proto::{pb, staff as wire};
 use sim::{
-    ArmyId, Build, CommanderId, DivisionId, FactionId, Halt, Job, Membership, Order, ProvinceId,
-    Send, SendId, Structure, UnitTypeId, Work, WorkId,
+    ArmyId, Build, ByList, CommanderId, DivisionId, FactionId, Halt, Hold, Job, Membership, Order,
+    ProvinceId, Send, SendId, Structure, UnitTypeId, Work, WorkId,
 };
 use staff::{Refusal, Stance, Task};
 use view::{
@@ -152,7 +152,17 @@ fn works() -> Vec<Work> {
     let work = |(job, id): (Job, u32)| Work {
         id: WorkId(id),
         job,
-        paused: id == 2,
+        by: (id > 1).then_some(ByList {
+            mark: 30 + id,
+            aim: [(id > 2).then_some(p(4)), (id > 3).then_some(p(0))],
+        }),
+        touched: id == 3,
+        hold: match id {
+            2 => Hold::ByHand,
+            3 => Hold::ByList(9),
+            4 => Hold::LetGo,
+            _ => Hold::None,
+        },
         received: i64::from(id) * 10,
     };
     jobs.into_iter().zip(1..).map(work).collect()
@@ -350,7 +360,7 @@ fn the_orders_of_the_plan_survive_the_wire() {
         },
         Order::Assign {
             divisions: vec![DivisionId(21), DivisionId(22)],
-            to: Membership::Corps(ArmyId(16)),
+            to: Membership::Corps(ArmyId(16).since(0)),
         },
         Order::Assign {
             divisions: vec![DivisionId(23)],
@@ -382,7 +392,9 @@ fn the_orders_of_the_plan_survive_the_wire() {
         },
         Order::Favor { army, on: true },
         Order::Favor { army, on: false },
-        Order::DissolveCorps { army },
+        Order::DissolveCorps {
+            army: army.since(0),
+        },
         Order::Receive { army, on: true },
         Order::Receive { army, on: false },
     ];
@@ -436,50 +448,60 @@ fn commands_survive_the_wire() {
     let p = ProvinceId;
     let orders = [
         Order::SetCommander {
-            army: ArmyId(12),
+            army: ArmyId(12).since(0),
             commander: CommanderId::new(13),
         },
         Order::SetCommander {
-            army: ArmyId(14),
+            army: ArmyId(14).since(0),
             commander: None,
         },
-        Order::DissolveCorps { army: ArmyId(15) },
+        Order::DissolveCorps {
+            army: ArmyId(15).since(0),
+        },
         Order::Build {
             facility: Build::Factory,
             provinces: vec![p(0), p(3)],
             level: 4,
+            by: None,
         },
         Order::Build {
             facility: Build::Hub,
             provinces: vec![p(5)],
             level: 1,
+            by: None,
         },
         Order::BuildRail {
             route: vec![p(7), p(0), p(2)],
             level: 2,
+            by: None,
         },
         Order::Raise {
             at: p(0),
             unit_type: UnitTypeId(2),
-            army: Some(ArmyId(3)),
+            army: Some(ArmyId(3).since(0)),
             count: 5,
+            by: None,
         },
         Order::Raise {
             at: p(1),
             unit_type: UnitTypeId(0),
             army: None,
             count: 1,
+            by: None,
         },
         Order::PauseWorks {
             works: vec![WorkId(1), WorkId(4)],
             paused: true,
+            by: None,
         },
         Order::PauseWorks {
             works: vec![WorkId(1)],
             paused: false,
+            by: None,
         },
         Order::CancelWorks {
             works: vec![WorkId(9)],
+            by: None,
         },
         Order::Send {
             path: vec![p(0), p(11), p(12)],
@@ -510,7 +532,7 @@ fn commands_survive_the_wire() {
         },
         Order::Assign {
             divisions: vec![DivisionId(21), DivisionId(22)],
-            to: Membership::Corps(ArmyId(16)),
+            to: Membership::Corps(ArmyId(16).since(0)),
         },
         Order::Assign {
             divisions: vec![DivisionId(23)],
@@ -539,6 +561,7 @@ fn malformed_commands_are_refused() {
         cmd: Some(pb::command::Cmd::SetCommander(pb::SetCommander {
             army_id: 1,
             commander: 70_000,
+            army_founded: 0,
         })),
     };
     assert_eq!(order_from_message(&commander), None);
@@ -549,6 +572,7 @@ fn malformed_commands_are_refused() {
             division_ids: vec![1],
             army_id: 1,
             new_corps: true,
+            army_founded: 0,
         })),
     };
     assert_eq!(order_from_message(&both), None);
@@ -558,15 +582,31 @@ fn malformed_commands_are_refused() {
         facility,
         provinces: vec![1],
         level,
+        by_list: None,
     };
+    let aims = |aim| pb::BuildRail {
+        route: vec![1, 2],
+        level: 1,
+        by_list: Some(pb::ByList { mark: 1, aim }),
+    };
+    assert!(
+        order_from_message(&pb::Command {
+            client_seq: 1,
+            cmd: Some(Cmd::BuildRail(aims(vec![1, 2]))),
+        })
+        .is_some()
+    );
     for cmd in [
         Cmd::Build(one(0, 1)),
         Cmd::Build(one(1, 256)),
+        Cmd::BuildRail(aims(vec![1, 2, 3])),
         Cmd::Raise(pb::Raise {
             province: 1,
             unit_type: 0,
             army_id: 0,
             count: 256,
+            army_founded: 0,
+            by_list: None,
         }),
         Cmd::Demolish(pb::Demolish {
             facility: 0,

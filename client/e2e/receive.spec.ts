@@ -52,6 +52,51 @@ const open = (page: Page, province: number) => page.evaluate((id) => {
   g.updatePanel();
 }, province);
 
+/** The middle of what is written in the panel or on a card, near its left. In one go: every tick writes the rows anew. */
+const spot = (page: Page, what: string) => page.evaluate((what) => {
+  const e = document.querySelector(what)!;
+  e.scrollIntoView({ block: "nearest" });
+  const { x, y, width, height } = e.getBoundingClientRect();
+  return { x: x + Math.min(width / 2, 60), y: y + height / 2 };
+}, what);
+/** Presses on it and moves on far enough for a drag. The panel may have been scrolled to it just now, and be drawn anew elsewhere. */
+const grab = async (page: Page, what: string) => {
+  await expect(async () => {
+    const { x, y } = await spot(page, what);
+    await page.mouse.move(x, y);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await page.evaluate(([what, x, y]) => !!document.elementFromPoint(x, y)?.closest(what), [what, x, y] as const)).toBe(true);
+  }).toPass({ timeout: 10_000 });
+  const { x, y } = await spot(page, what);
+  await page.mouse.down();
+  await page.mouse.move(x - 50, y + 40, { steps: 4 });
+};
+/** Drags it to the card of a corps by hand, and says which divisions went along. */
+const dragTo = async (page: Page, what: string, corps: number) => {
+  await grab(page, what);
+  const ids = await selected(page);
+  const to = await spot(page, `.army[data-army="${corps}"]`); // where it is by now: the cards move as a corps is let go
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await expect(card(page, corps)).toHaveClass(/drop/);
+  await page.mouse.up();
+  return ids;
+};
+const row = async (page: Page, id: number) => `.panel .divlist li.own[title="${await page.evaluate((id) => window.sandtable.store.division(id)!.name, id)}"]`;
+/** The corps that these divisions are in, or were just put in. */
+const corpsOf = (page: Page, ids: number[]) => page.evaluate((ids) => {
+  const { store } = window.sandtable;
+  return ids.map((id) => store.plans.corpsOf(store.division(id)!));
+}, ids);
+/** The province with the most divisions of the player that does not fight, whatever corps they are in. */
+const stack = (page: Page, least: number) => page.evaluate((least) => {
+  const s = window.sandtable.store;
+  const at = new Map<number, number[]>();
+  for (const d of s.divisions) if (d.own && !d.retreating) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
+  const [province, ids] = [...at].sort((a, b) => b[1].length - a[1].length)[0];
+  if (ids.length < least) throw new Error(`only ${ids.length} divisions in one province`);
+  return { province, ids };
+}, least);
+
 test("new divisions wait in no corps, or go to the corps the player picks", async ({ page }) => {
   test.setTimeout(240_000);
   await join(page, "alice", "italy");
@@ -217,5 +262,93 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     const blocked = page.locator(".army-receives.blocked");
     await expect(blocked).toHaveText("새 사단 막힘");
     await expect(blocked).toHaveAttribute("title", /허브가 없습니다/);
+  });
+});
+
+/** Italy again, in the match that is running. */
+const back = async (page: Page) => {
+  await join(page, "alice", "italy");
+  const start = page.locator(".lobby button.primary");
+  if (await start.isVisible()) await start.click(); // when a check runs alone
+  await expect(page.locator(".lobby")).toBeHidden();
+};
+/** Does it in a match that is paused, and in one that runs: there every tick writes the panel anew. */
+const bothWays = async (page: Page, what: () => Promise<void>) => {
+  for (const flowing of [false, true]) {
+    await test.step(flowing ? "while the match runs" : "paused", async () => {
+      await page.keyboard.press("Escape");
+      if ((await page.locator(".pause").getAttribute("data-paused") === "true") === flowing) await (flowing ? resume : pause)(page);
+      await what();
+    });
+  }
+};
+
+test("one row after another is dragged from the panel of a province to a corps", async ({ page }) => {
+  await back(page);
+  await bothWays(page, async () => {
+    const { province, ids } = await stack(page, 2);
+    await open(page, province);
+    const corps = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
+    for (const [i, id] of [...ids, ...ids].slice(0, 5).entries()) {
+      const [now] = await corpsOf(page, [id]);
+      const to = corps.find((c) => c !== now && c !== corps[i % corps.length])!;
+      expect(await dragTo(page, await row(page, id), to), `drag ${i + 1}`).toEqual([id]);
+      await expect.poll(() => corpsOf(page, [id]), `drag ${i + 1}`).toEqual([to]);
+    }
+  });
+});
+
+test("a click counts after a drag that the browser took away", async ({ page }) => {
+  await back(page);
+  await bothWays(page, async () => {
+    const { province, ids } = await stack(page, 2);
+    await open(page, province);
+    await grab(page, await row(page, ids[0]));
+    await expect(page.locator(".roster-drag")).toBeVisible();
+    // As when it begins a drag of its own: the pointer is cancelled, and its release never comes.
+    await page.evaluate(() => {
+      window.addEventListener("pointerup", (e) => e.stopImmediatePropagation(), { capture: true, once: true });
+      window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 }));
+    });
+    await expect(page.locator(".roster-drag")).toHaveCount(0);
+    await page.mouse.move(700, 430);
+    await page.mouse.up();
+    const paused = await page.locator(".pause").getAttribute("data-paused");
+    await page.locator(".pause").click();
+    await expect(page.locator(".pause")).not.toHaveAttribute("data-paused", paused!);
+    await page.locator(".pause").click();
+    await expect(page.locator(".pause")).toHaveAttribute("data-paused", paused!);
+  });
+});
+
+test("with a corps picked, a row and the button drag the divisions of others", async ({ page }) => {
+  await back(page);
+  await bothWays(page, async () => {
+    const { province, ids } = await stack(page, 2);
+    const corps = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
+    const home = await corpsOf(page, ids);
+    // The first is of another corps, and so are most of the rest.
+    const [picked] = corps.filter((c) => c !== home[0]).sort((a, b) => home.filter((c) => c === a).length - home.filter((c) => c === b).length);
+    const pick = async () => {
+      await page.keyboard.press("Escape");
+      await card(page, picked).click();
+      // As a click on its land does: the corps stays picked.
+      await page.evaluate((id) => {
+        const g = window.sandtable as unknown as { hl: { province: number }; updatePanel(): void };
+        g.hl.province = id;
+        g.updatePanel();
+      }, province);
+      expect(await page.evaluate(() => (window.sandtable as unknown as { army: number }).army)).toBe(picked);
+    };
+    await pick();
+    expect(await dragTo(page, await row(page, ids[0]), picked)).toEqual([ids[0]]);
+    await expect.poll(() => corpsOf(page, [ids[0]])).toEqual([picked]);
+    await expect(page.locator(".pick-here")).toBeVisible(); // the province stays open
+    await pick();
+    // One of them is of the picked corps by now, the others are not.
+    expect(new Set(await corpsOf(page, ids)).size).toBeGreaterThan(1);
+    const to = corps.find((c) => c !== picked)!;
+    expect(await dragTo(page, ".pick-here", to)).toEqual([...ids].sort((a, b) => a - b));
+    await expect.poll(() => corpsOf(page, ids)).toEqual(ids.map(() => to));
   });
 });

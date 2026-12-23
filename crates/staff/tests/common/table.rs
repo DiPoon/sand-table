@@ -10,7 +10,7 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use sim::{ArmyId, DivisionId, FactionId, Halt, Membership, ProvinceId, World};
-use staff::{Assignment, Map, Order, Refusal, Staff, Stance};
+use staff::{Assignment, Map, Order, Plans, Refusal, Staff, Stance};
 use view::View;
 
 /// 조직의 번호를 작은 번호로 바꾼다. 군단의 번호는 그대로이고, 참모가 붙인 야전군의 번호는 군단의
@@ -107,14 +107,15 @@ pub struct State {
     world: Rc<World>,
     map: Map,
     staffs: Vec<Staff>,
+    /// 새로 시작하기 전에 낸 명령. 서버가 접수했고, 다음 틱에 참모가 새로 낸 것보다 먼저 적용된다.
+    waiting: Vec<sim::Command>,
     /// 참모에게 뷰를 보인 횟수. 검사가 상태를 고치면 같은 틱의 뷰도 새 것이다.
     looks: u64,
 }
 
 impl PartialEq for State {
     fn eq(&self, other: &Self) -> bool {
-        let plans = |s: &Self| s.staffs.iter().map(Staff::save).collect::<Vec<_>>();
-        self.body == other.body && plans(self) == plans(other)
+        self.body == other.body && self.written() == other.written()
     }
 }
 
@@ -168,23 +169,39 @@ impl State {
     /// 두 판이 같은지 보는 값.
     pub fn hash(&self) -> sim::Hash {
         let mut bytes = self.body.to_bytes();
-        for staff in &self.staffs {
-            bytes.extend(staff.save());
-        }
+        bytes.extend(self.written().into_bytes());
         sim::Hash::of(&bytes)
     }
 
-    /// 서버도 브라우저도 껐다 켠다: 엔진의 상태와 참모의 기억을 바이트로 쓰고 되읽는다.
+    /// 참모마다 맡겨 둘 것과, 거기에는 없는 자리와 구간과 길, 기다리는 까닭까지.
+    pub fn written(&self) -> String {
+        let staffs = self.staffs.iter().map(|staff| {
+            let mut staff = staff.clone();
+            let plans = staff.plans();
+            let armies = staff.armies().map(|a| (a.wait, a.sectors.clone()));
+            let armies: Vec<_> = armies.collect();
+            format!("{plans:?} {armies:?} {:?}", staff.divisions())
+        });
+        staffs.collect()
+    }
+
+    /// 서버도 브라우저도 껐다 켠다: 엔진의 상태를 바이트로 쓰고 되읽고, 참모는 맡겨 둔 계획과 뷰에서 새로 시작한다.
     pub fn reloaded(&self) -> Self {
         let mut state = self.clone();
         state.body = sim::State::decode(&self.body.to_bytes()).unwrap();
         for (index, staff) in state.staffs.iter_mut().enumerate() {
-            let saved = staff.save();
             let faction = FactionId::from_index(index);
-            *staff = Staff::load(self.map.clone(), faction, &saved).unwrap();
-            assert_eq!(staff.save(), saved);
+            let given = staff.commands();
+            let saved = staff.plans().write(&self.map, faction);
+            let plans = Plans::read(&self.map, faction, &saved).unwrap();
+            let mut view = View::build(&self.world, &state.body, faction);
+            view.tick = self.looks;
+            *staff = Staff::restart(self.map.clone(), faction, &view, &given, Some(&plans));
+            let given = given.into_iter();
+            let given = given.map(|order| sim::Command { faction, order });
+            state.waiting.extend(given);
         }
-        state.look(&self.world);
+        state.show(&self.world);
         state
     }
 
@@ -337,6 +354,7 @@ impl Engine {
             world: Rc::new(self.world.clone()),
             map: self.map.clone(),
             staffs,
+            waiting: Vec::new(),
             looks: 0,
         };
         state.look(&self.world);
@@ -403,13 +421,13 @@ impl Engine {
         let mut given = Vec::new();
         for (index, staff) in state.staffs.iter_mut().enumerate() {
             let faction = FactionId::from_index(index);
-            let orders = staff.commands();
-            given.extend(
-                orders
-                    .into_iter()
-                    .map(|order| sim::Command { faction, order }),
-            );
+            let waiting = state.waiting.iter().filter(|c| c.faction == faction);
+            let mut orders: Vec<_> = waiting.map(|c| c.order.clone()).collect();
+            orders.extend(staff.commands());
+            let orders = super::latest(orders).into_iter();
+            given.extend(orders.map(|order| sim::Command { faction, order }));
         }
+        state.waiting.clear();
         for command in &given {
             let basic = matches!(
                 command.order,
@@ -441,7 +459,8 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         Order::Assign {
             to: Membership::Corps(army),
             ..
-        } => id(army),
+        }
+        | Order::DissolveCorps { army } => id(&mut army.id),
         Order::Move { .. }
         | Order::MoveNext { .. }
         | Order::Recall { .. }
@@ -474,7 +493,6 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         | Order::DisbandField { army }
         | Order::Favor { army, .. }
         | Order::Receive { army, .. }
-        | Order::DissolveCorps { army }
         | Order::SetStance { army, .. } => id(army),
     }
     order

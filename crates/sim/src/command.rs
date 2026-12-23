@@ -4,8 +4,9 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::id::{
-    ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, SendId, UnitTypeId, WorkId,
+    CommanderId, CorpsRef, DivisionId, FactionId, ProvinceId, SendId, UnitTypeId, WorkId,
 };
+use crate::works::ByList;
 
 /// 진영 하나가 내린 명령.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,14 +49,14 @@ pub enum Order {
     /// 군단에 군단장을 앉힌다. `None`이면 비운다.
     SetCommander {
         /// 군단.
-        army: ArmyId,
+        army: CorpsRef,
         /// 군단장.
         commander: Option<CommanderId>,
     },
     /// 군단을 해체한다. 남은 사단과 그 군단에 넣으려고 만들던 사단은 군단 없이 남고, 군단장은 풀려난다.
     DissolveCorps {
         /// 군단.
-        army: ArmyId,
+        army: CorpsRef,
     },
     /// 사단들의 소속을 바꾼다. 목록에서 자기 사단이 아닌 번호(그 사이에 소멸한 것도)는
     /// 건너뛴다.
@@ -73,6 +74,8 @@ pub enum Order {
         provinces: Vec<ProvinceId>,
         /// 목표 레벨.
         level: u8,
+        /// 자동 생산 목록이 냈으면 그 표지.
+        by: Option<ByList>,
     },
     /// 이웃한 칸을 차례로 잇는 길의 모든 변에 철도를 목표 레벨까지 놓는다.
     BuildRail {
@@ -80,6 +83,8 @@ pub enum Order {
         route: Vec<ProvinceId>,
         /// 목표 레벨. 이미 그만한 변은 건너뛴다.
         level: u8,
+        /// 자동 생산 목록이 냈으면 그 표지.
+        by: Option<ByList>,
     },
     /// 허브가 있는 칸에서 사단을 만든다.
     Raise {
@@ -88,9 +93,11 @@ pub enum Order {
         /// 유닛 타입.
         unit_type: UnitTypeId,
         /// 들어갈 군단. 없으면 독립 사단이다.
-        army: Option<ArmyId>,
+        army: Option<CorpsRef>,
         /// 몇 개를.
         count: u8,
+        /// 자동 생산 목록이 냈으면 그 표지.
+        by: Option<ByList>,
     },
     /// 일을 멈추거나 이어 한다.
     PauseWorks {
@@ -98,11 +105,15 @@ pub enum Order {
         works: Vec<WorkId>,
         /// 참이면 멈춘다.
         paused: bool,
+        /// 자동 생산 목록이 냈으면 그 표지.
+        by: Option<ByList>,
     },
     /// 일을 거둔다. 시설의 진행량은 남고 창설의 진행량은 사라진다. 돌려받는 것은 없다.
     CancelWorks {
         /// 일의 번호.
         works: Vec<WorkId>,
+        /// 자동 생산 목록이 냈으면 그 표지.
+        by: Option<ByList>,
     },
     /// 시설을 철거한다. 자기 칸이 아니거나 그 시설이 없는 칸은 건너뛴다(economy.md §2).
     Demolish {
@@ -149,7 +160,7 @@ pub enum Membership {
     /// 어느 군단에도 들지 않는다.
     Independent,
     /// 있는 군단.
-    Corps(ArmyId),
+    Corps(CorpsRef),
     /// 이 명령으로 새로 만드는 군단.
     New,
 }
@@ -256,6 +267,9 @@ pub enum RejectReason {
     SendsFull,
     /// 거둘 보내기가 이미 없다.
     UnknownSend,
+    /// 명령이 보고 있던 것이 이제 다른 것이다: 그 번호의 군단이 해체되고 새로 만들어졌다. 다른 판을 보고 낸
+    /// 명령을 거부할 때 서버도 쓴다.
+    Stale,
 }
 
 impl RejectReason {
@@ -281,6 +295,7 @@ impl RejectReason {
             Self::MatchOver => 27,
             Self::SendsFull => 28,
             Self::UnknownSend => 29,
+            Self::Stale => 30,
         }
     }
 }
@@ -306,6 +321,7 @@ impl fmt::Display for RejectReason {
             Self::MatchOver => "MATCH_OVER",
             Self::SendsFull => "SENDS_FULL",
             Self::UnknownSend => "UNKNOWN_SEND",
+            Self::Stale => "STALE",
         };
         f.write_str(text)
     }

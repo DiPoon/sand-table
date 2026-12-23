@@ -64,7 +64,8 @@
 3. `src/log.rs`: 헤더, 레코드(`enum Record`), `CommandLog`, 끝이 잘린 로그를 알아보는 `is_torn_tail`.
 4. `src/snapshot.rs`: 임시 파일에 쓰고 이름을 바꾸는 쓰기, 고르기.
 5. `src/replay.rs`: `replay`(복구)와 `verify_dir`(`sandtable-replay`).
-6. `tests/persist.rs`: persistence.md의 경우들. `tests/reference.rs`: 기준 방 디렉토리를 바이트까지 같게 쓰는가. 두 파일이 함께 쓰는 판 기록 도우미는 `tests/common/mod.rs`.
+6. `src/tape.rs`: 끝난 판의 다시 보기가 읽는 기록. 로그 파일에서도, 메모리에 남긴 명령에서도 같은 길로 돌린다.
+7. `tests/persist.rs`: persistence.md의 경우들. `tests/reference.rs`: 기준 방 디렉토리를 바이트까지 같게 쓰는가. 두 파일이 함께 쓰는 판 기록 도우미는 `tests/common/mod.rs`.
 
 ### `server` 안의 순서
 
@@ -74,8 +75,9 @@
 4. `src/storage.rs`: 언제 로그와 해시와 스냅샷을 쓰는가, 복구.
 5. `src/room_loop.rs`: 방의 태스크. `tokio::select!`, 그리고 디스크를 기다리는 `block_in_place`의 까닭(맨 위 주석).
 6. `src/session.rs`: WebSocket 하나를 읽기와 쓰기로 나눠 다루기.
-7. `src/http.rs`, `src/wire.rs`, `src/main.rs`: 라우터, 와이어 변환, 시작과 끝.
-8. `tests/room.rs`(런타임 없이 방을 바로 부른다), `tests/protocol.rs`(실제 WebSocket).
+7. `src/film.rs`: 끝난 판을 다시 돌리는 스레드. `Mutex`와 `Condvar`로 청을 주고받고, `Drop`이 스레드를 멈춘다.
+8. `src/http.rs`, `src/wire.rs`, `src/main.rs`: 라우터, 와이어 변환, 시작과 끝.
+9. `tests/room.rs`(런타임 없이 방을 바로 부른다), `tests/watch.rs`(끝난 판 다시 보기), `tests/protocol.rs`(실제 WebSocket).
 
 ### `mapgen` 안의 순서
 

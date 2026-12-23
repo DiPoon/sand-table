@@ -6,6 +6,8 @@
 use sim::{Defeat, FactionId, Outcome, RejectReason};
 use view::{Delta, View};
 
+use crate::shelf::Kept;
+
 /// 방의 단계(tick.md §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -82,6 +84,8 @@ pub struct Status {
     pub phase: Phase,
     /// 일시정지했는가.
     pub paused: bool,
+    /// 사람이 누른 것이 아니라, 지휘하는 사람이 모두 끊기거나 조용해서 서버가 멈췄는가. 멈춰 있을 때만 참이다.
+    pub unattended: bool,
     /// 배속(1부터).
     pub speed: u32,
     /// 지금 틱.
@@ -124,8 +128,10 @@ pub enum Outgoing {
         status: Status,
         /// 어느 판인가. 새 판이 열리면 바뀌고, 다시 접속하거나 복구한 같은 판에서는 그대로다.
         match_key: String,
-        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령. 사단 이동은 빠진다.
-        pending_army_commands: Vec<sim::Order>,
+        /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령 전부. 접수한 차례다.
+        pending_commands: Vec<sim::Order>,
+        /// 이 판에서 이 진영이 마지막으로 맡긴 계획.
+        kept_plans: Option<Kept>,
     },
     /// 보이는 것 전체. 접속 직후에 한 번.
     Snapshot(View),

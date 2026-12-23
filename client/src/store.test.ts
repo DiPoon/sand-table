@@ -7,6 +7,8 @@ import {
   RemoveReason,
   SnapshotSchema,
   WelcomeSchema,
+  WorkHold,
+  WorkKind,
   type DivisionView,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, StaffPlanSchema, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
@@ -299,7 +301,7 @@ describe("Store", () => {
     store.plans.sent(1, { case: "cancelOrders", value: { armyId: 2 } });
     store.welcome(wire(WelcomeSchema, {
       factionId: welcome.factionId, static: welcome.static, status: { paused: true, tick: 20n },
-      pendingArmyCommands: [
+      pendingCommands: [
         { cmd: { case: "setCommander", value: { armyId, commander: 3 } } },
         { cmd: { case: "assignDivisions", value: { divisionIds: [1], armyId: 2 } } },
         { cmd: { case: "assignDivisions", value: { divisionIds: [5], newCorps: true } } },
@@ -496,5 +498,16 @@ describe("edgeKey", () => {
     const big = 1 << 24;
     expect(edgeKey(big - 2, big - 1, big)).toBe((big - 2) * big + big - 1);
     expect(Number.isSafeInteger(edgeKey(big - 2, big - 1, big))).toBe(true);
+  });
+});
+
+describe("a work", () => {
+  it("is held by the player or by the list, and goes on once either lets go", () => {
+    const store = new Store();
+    store.welcome(welcome);
+    const holds = [WorkHold.UNSPECIFIED, WorkHold.BY_HAND, WorkHold.BY_LIST, WorkHold.LET_GO];
+    const works = holds.map((hold, i) => ({ id: i + 1, kind: WorkKind.FACTORY, province: 0, level: 1, hold }));
+    store.snapshot(wire(SnapshotSchema, { tick: 1n, faction: { works } }));
+    expect(store.works.map((w) => w.paused)).toEqual([false, true, true, false]);
   });
 });

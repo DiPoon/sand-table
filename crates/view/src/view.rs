@@ -30,9 +30,9 @@ pub struct View {
     /// 자기 진영이 걸어 둔 보내기. 번호 순. 다른 진영의 것은 싣지 않는다. 구간마다 지나는 양도 여기서
     /// 나온다(economy.md §4).
     pub sends: Vec<Send>,
-    /// 진영마다 지금 돌고 있는 생산 시설의 생산량 합(1,000분의 1 단위, 진영 번호 순). 시간이 다 되면
-    /// 이것으로 이기므로 제한 시간이 있는 판에서만 모두에게 공개하고, 없는 판에서는 비어 있다. 합계
-    /// 하나뿐이고, 어디서 나오는지는 싣지 않는다(economy.md §10).
+    /// 진영마다 지금 가진 생산 시설의 생산량 합(1,000분의 1 단위, 진영 번호 순). 시간이 다 되면 이것으로
+    /// 이긴다. 칸의 주인과 시설의 레벨에서 나오는 수라 새로 드러나는 것이 없다(economy.md §10). 제한
+    /// 시간이 없는 판에서는 견줄 일이 없어 비어 있다.
     pub scores: Vec<i64>,
 }
 
@@ -270,6 +270,77 @@ impl View {
                 Some(_) => state.output(world),
                 None => Vec::new(),
             },
+        }
+    }
+
+    /// 안개 없는 전체 지도: 모든 나라의 사단과 모든 칸의 전투. **끝난 판의 다시 보기에만 쓴다.** 흐르는 판에서 누구에게든
+    /// 보내면 시야가 뜻을 잃는다(state.md §6).
+    ///
+    /// 어느 나라의 뷰도 아니므로 자기 것에만 실리는 재고, 짓는 일, 길, 군단, 보내기, 장부는 모두 비어 있다.
+    pub fn whole(state: &State) -> View {
+        let provinces = state
+            .provinces
+            .iter()
+            .zip(state.embattled())
+            .map(|(province, embattled)| {
+                let sim::ProvinceState {
+                    controller,
+                    in_battle: _,
+                    factory,
+                    hub,
+                    factory_work: _, // 짓는 일과 재고는 다시 보기에서도 싣지 않는다
+                    hub_work: _,
+                    stock: _,
+                } = *province;
+                ProvinceView {
+                    controller,
+                    visible: true,
+                    in_battle: embattled,
+                    factory,
+                    hub,
+                    own: None,
+                }
+            })
+            .collect();
+        let rails = state
+            .rails
+            .iter()
+            .map(|rail| {
+                let &Rail {
+                    a,
+                    b,
+                    level,
+                    work: _,
+                } = rail;
+                RailView {
+                    a,
+                    b,
+                    level,
+                    work: None,
+                }
+            })
+            .filter(|rail| !rail.is_gone())
+            .collect();
+        let divisions = state.divisions.iter();
+        View {
+            tick: state.tick,
+            provinces,
+            rails,
+            divisions: divisions
+                .map(|d| DivisionView::of(d, None, false))
+                .collect(),
+            armies: Vec::new(),
+            faction: FactionView {
+                potential: 0,
+                made: 0,
+                repaired: 0,
+                built: 0,
+                mustered: 0,
+                wasted: 0,
+                works: Vec::new(),
+            },
+            sends: Vec::new(),
+            scores: Vec::new(),
         }
     }
 

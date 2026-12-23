@@ -12,6 +12,8 @@ export interface LobbyActions {
   start(): void;
   /** Open the next match in a room whose match is over. */
   next(): void;
+  /** Watch the match that is over. */
+  watch(): void;
   /** Pick how long the match is to last, in ticks, 0 for no limit. */
   limit(ticks: number): void;
   /** Pick whether opponents take the nations that nobody holds at the start. */
@@ -32,6 +34,8 @@ export class Lobby {
   private readonly choices: HTMLElement;
   private readonly limitHint: HTMLElement;
   private readonly hint: HTMLElement;
+  private readonly buttons: HTMLElement;
+  private readonly watch: HTMLButtonElement;
   private readonly start: HTMLButtonElement;
 
   private over = false;
@@ -59,7 +63,12 @@ export class Lobby {
       if (ticks !== undefined) actions.limit(Number(ticks));
     });
     this.hint = el("p", "lobby-hint", card);
-    this.start = el("button", "primary", card, S.start);
+    const row = this.buttons = el("div", "lobby-buttons", card);
+    this.watch = el("button", "watch", row, S.replay.open);
+    this.watch.type = "button";
+    this.watch.title = S.replay.openHint;
+    this.watch.addEventListener("click", () => actions.watch());
+    this.start = el("button", "primary", row, S.start);
     this.start.type = "button";
     this.start.addEventListener("click", () => (this.over ? actions.next : actions.start)());
   }
@@ -74,7 +83,10 @@ export class Lobby {
     this.ended.textContent = this.over ? S.lobbyOver : "";
     // A browser leaves the focus on a button it hides until it draws the next
     // frame. A Space pressed before that, to pause, would go to the button.
-    if (this.root.hidden) this.start.blur();
+    if (this.root.hidden) {
+      this.start.blur();
+      this.watch.blur();
+    }
     if (this.root.hidden || !status || !st) return;
     this.list.replaceChildren();
     for (const p of status.players) {
@@ -101,7 +113,9 @@ export class Lobby {
     this.fill.checked = status.fillWithOpponents;
     this.fill.disabled = !host;
     this.showLimit(store, host);
+    this.watch.hidden = !this.over;
     this.start.hidden = !host;
+    this.buttons.hidden = !this.over && !host;
     this.start.textContent = this.over ? S.openNext : S.start;
     this.hint.textContent = this.over ? (host ? S.lobbyOverHost : S.lobbyOverWaiting) : host ? S.lobbyHostHint : S.lobbyWaiting;
   }

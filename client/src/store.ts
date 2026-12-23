@@ -22,7 +22,7 @@ import type {
   Welcome,
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { Halt, type MatchPhase, RemoveReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, type MatchPhase, RemoveReason, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import {
   type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
   type TaskKind, Wait,
@@ -550,6 +550,8 @@ export interface Defeat {
 export interface Status {
   phase: MatchPhase;
   paused: boolean;
+  /** Paused by the server: every player had left, or was not heard from. */
+  unattended: boolean;
   speed: number;
   tick: number;
   hostFaction: number; // 0 = nobody connected
@@ -659,7 +661,7 @@ function workFrom(w: WorkMessage): Work {
     unitType: w.unitType,
     army: w.army,
     progress: tearsDown(w.kind) ? Number(w.progress) : products(w.progress),
-    paused: w.paused,
+    paused: w.hold === WorkHold.BY_HAND || w.hold === WorkHold.BY_LIST,
     received: products(w.received),
     lack: Lack.UNSPECIFIED,
   };
@@ -734,6 +736,7 @@ export function statusFrom(s: MatchStatus): Status {
   return {
     phase: s.phase,
     paused: s.paused,
+    unattended: s.unattended,
     speed: s.speed,
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
@@ -789,7 +792,7 @@ export class Store {
   readonly plans = new Plans(this);
   /** Construction and new divisions, with the orders outstanding. */
   readonly building = new Works(this);
-  private pendingArmyCommands: Command[] = [];
+  private pendingCommands: Command[] = [];
   /** Every railway, in (a, b) order. */
   rails: Rail[] = [];
   /** What the player's products do on the way, ascending ID. */
@@ -853,7 +856,7 @@ export class Store {
     this.token = w.sessionToken;
     this.matchKey = w.matchKey;
     this.status = w.status ? statusFrom(w.status) : null;
-    this.pendingArmyCommands = w.pendingArmyCommands;
+    this.pendingCommands = w.pendingCommands;
     // The old view stays drawn until the snapshot that always follows replaces it.
     this.emit("welcome");
   }
@@ -948,9 +951,9 @@ export class Store {
     this.layPlan();
     this.scores = s.scores.map(products);
     this.plans.joined();
-    this.plans.restore(this.pendingArmyCommands, this.tick);
-    this.building.restore(this.pendingArmyCommands, this.tick);
-    this.pendingArmyCommands = [];
+    this.plans.restore(this.pendingCommands, this.tick);
+    this.building.restore(this.pendingCommands, this.tick);
+    this.pendingCommands = [];
     this.lastRemoved = [];
     this.emit("snapshot");
   }
@@ -1073,7 +1076,7 @@ export class Store {
     return p.hub > 0 ? (hubStorage[p.hub - 1] ?? 0) : cellStorage;
   }
 
-  /** Whether there is no room left. A factory there makes nothing, and does not count for the score. */
+  /** Whether there is no room left. A factory there makes nothing. */
   isFull(p: ProvinceState): boolean {
     return !!p.own && p.own.stock >= this.storage(p) - 0.0005;
   }

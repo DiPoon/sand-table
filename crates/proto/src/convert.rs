@@ -8,9 +8,9 @@
 use std::fmt;
 
 use sim::{
-    ArmyId, Build, BuildRules, Commander, CommanderId, DivisionId, EconomyRules, Edge, Faction,
-    FactionId, Halt, Job, Membership, ModeThreshold, Order, Province, ProvinceId, River, Send,
-    SendId, Structure, Terrain, UnitType, UnitTypeId, Work, WorkId, World,
+    ArmyId, Build, BuildRules, ByList, Commander, CommanderId, CorpsRef, DivisionId, EconomyRules,
+    Edge, Faction, FactionId, Halt, Hold, Job, Membership, ModeThreshold, Order, Province,
+    ProvinceId, River, Send, SendId, Structure, Terrain, UnitType, UnitTypeId, Work, WorkId, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -463,7 +463,9 @@ fn work_message(work: &Work) -> pb::Work {
     let Work {
         id,
         job,
-        paused,
+        by,
+        touched,
+        hold,
         received,
     } = work;
     let (at, other) = job.sites();
@@ -495,6 +497,12 @@ fn work_message(work: &Work) -> pb::Work {
             (kind, 0, 0, 0, ticks)
         }
     };
+    let (hold, hold_mark) = match *hold {
+        Hold::None => (pb::WorkHold::Unspecified, 0),
+        Hold::ByHand => (pb::WorkHold::ByHand, 0),
+        Hold::ByList(mark) => (pb::WorkHold::ByList, mark),
+        Hold::LetGo => (pb::WorkHold::LetGo, 0),
+    };
     pb::Work {
         id: id.0,
         kind: i32::from(kind),
@@ -504,7 +512,10 @@ fn work_message(work: &Work) -> pb::Work {
         unit_type,
         army,
         progress,
-        paused: *paused,
+        by_list: by_list_message(*by),
+        touched: *touched,
+        hold: i32::from(hold),
+        hold_mark,
         received: *received,
     }
 }
@@ -519,7 +530,10 @@ fn work_from_message(message: &pb::Work) -> Result<Work, WireError> {
         unit_type,
         army,
         progress,
-        paused,
+        by_list,
+        touched,
+        hold,
+        hold_mark,
         received,
     } = message;
     let at = ProvinceId(*province);
@@ -555,9 +569,38 @@ fn work_from_message(message: &pb::Work) -> Result<Work, WireError> {
     Ok(Work {
         id: WorkId(*id),
         job,
-        paused: *paused,
+        by: by_list_from_message(by_list.as_ref()).ok_or(WireError("aim of the list"))?,
+        touched: *touched,
+        hold: match pb::WorkHold::try_from(*hold) {
+            Ok(pb::WorkHold::Unspecified) => Hold::None,
+            Ok(pb::WorkHold::ByHand) => Hold::ByHand,
+            Ok(pb::WorkHold::ByList) => Hold::ByList(*hold_mark),
+            Ok(pb::WorkHold::LetGo) => Hold::LetGo,
+            Err(_) => return Err(WireError("work hold")),
+        },
         received: *received,
     })
+}
+
+fn by_list_message(by: Option<ByList>) -> Option<pb::ByList> {
+    by.map(|ByList { mark, aim }| pb::ByList {
+        mark,
+        aim: aim.into_iter().flatten().map(|p| p.0).collect(),
+    })
+}
+
+/// 목록의 표지. 없는 것도 맞는 값이라 `Some(None)`이고, 칸을 둘 넘게 적었으면 `None`이다.
+fn by_list_from_message(message: Option<&pb::ByList>) -> Option<Option<ByList>> {
+    let Some(pb::ByList { mark, aim }) = message else {
+        return Some(None);
+    };
+    let aim = match aim[..] {
+        [] => [None, None],
+        [a] => [Some(ProvinceId(a)), None],
+        [a, b] => [Some(ProvinceId(a)), Some(ProvinceId(b))],
+        _ => return None,
+    };
+    Some(Some(ByList { mark: *mark, aim }))
 }
 
 fn send_message(send: &Send) -> pb::SendView {
@@ -673,45 +716,62 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
             division_ids,
             army_id,
             new_corps,
+            army_founded,
         }) => Order::Assign {
             divisions: division_ids.iter().copied().map(DivisionId).collect(),
             to: match (*new_corps, *army_id) {
                 (true, 0) => Membership::New,
                 (true, _) => return None,
                 (false, 0) => Membership::Independent,
-                (false, army) => Membership::Corps(ArmyId(army)),
+                (false, army) => Membership::Corps(ArmyId(army).since(*army_founded)),
             },
         },
         Cmd::Build(pb::Build {
             facility,
             provinces: cells,
             level,
+            by_list,
         }) => Order::Build {
             facility: facility_from_message(*facility)?,
             provinces: provinces(cells),
             level: u8::try_from(*level).ok()?,
+            by: by_list_from_message(by_list.as_ref())?,
         },
-        Cmd::BuildRail(pb::BuildRail { route, level }) => Order::BuildRail {
+        Cmd::BuildRail(pb::BuildRail {
+            route,
+            level,
+            by_list,
+        }) => Order::BuildRail {
             route: provinces(route),
             level: u8::try_from(*level).ok()?,
+            by: by_list_from_message(by_list.as_ref())?,
         },
         Cmd::Raise(pb::Raise {
             province,
             unit_type,
             army_id,
             count,
+            army_founded,
+            by_list,
         }) => Order::Raise {
             at: ProvinceId(*province),
             unit_type: UnitTypeId(u16::try_from(*unit_type).ok()?),
-            army: (*army_id != 0).then_some(ArmyId(*army_id)),
+            army: (*army_id != 0).then_some(ArmyId(*army_id).since(*army_founded)),
             count: u8::try_from(*count).ok()?,
+            by: by_list_from_message(by_list.as_ref())?,
         },
-        Cmd::PauseWorks(pb::PauseWorks { work_ids, paused }) => Order::PauseWorks {
+        Cmd::PauseWorks(pb::PauseWorks {
+            work_ids,
+            paused,
+            by_list,
+        }) => Order::PauseWorks {
             works: work_ids.iter().copied().map(WorkId).collect(),
             paused: *paused,
+            by: by_list_from_message(by_list.as_ref())?,
         },
-        Cmd::CancelWorks(pb::CancelWorks { work_ids }) => Order::CancelWorks {
+        Cmd::CancelWorks(pb::CancelWorks { work_ids, by_list }) => Order::CancelWorks {
             works: work_ids.iter().copied().map(WorkId).collect(),
+            by: by_list_from_message(by_list.as_ref())?,
         },
         Cmd::Demolish(pb::Demolish {
             facility,
@@ -743,11 +803,18 @@ pub fn order_from_message(command: &pb::Command) -> Option<Order> {
         Cmd::HaltDivision(pb::HaltDivision { division_id }) => Order::Halt {
             division: DivisionId(*division_id),
         },
-        Cmd::DissolveCorps(pb::DissolveCorps { army_id }) => Order::DissolveCorps {
-            army: ArmyId(*army_id),
+        Cmd::DissolveCorps(pb::DissolveCorps {
+            army_id,
+            army_founded,
+        }) => Order::DissolveCorps {
+            army: ArmyId(*army_id).since(*army_founded),
         },
-        Cmd::SetCommander(pb::SetCommander { army_id, commander }) => Order::SetCommander {
-            army: ArmyId(*army_id),
+        Cmd::SetCommander(pb::SetCommander {
+            army_id,
+            commander,
+            army_founded,
+        }) => Order::SetCommander {
+            army: ArmyId(*army_id).since(*army_founded),
             commander: CommanderId::new(u16::try_from(*commander).ok()?),
         },
     };
@@ -773,44 +840,45 @@ fn facility_message(facility: Build) -> i32 {
 pub fn order_message(order: &Order) -> pb::command::Cmd {
     use pb::command::Cmd;
     match order {
-        Order::Assign { divisions, to } => Cmd::AssignDivisions(pb::AssignDivisions {
-            division_ids: divisions.iter().map(|d| d.0).collect(),
-            army_id: match to {
-                Membership::Corps(army) => army.0,
-                Membership::Independent | Membership::New => 0,
-            },
-            new_corps: *to == Membership::New,
-        }),
+        Order::Assign { divisions, to } => Cmd::AssignDivisions(assign_message(divisions, *to)),
         Order::Build {
             facility,
             provinces,
             level,
+            by,
         } => Cmd::Build(pb::Build {
             facility: facility_message(*facility),
             provinces: ids(provinces),
             level: u32::from(*level),
+            by_list: by_list_message(*by),
         }),
-        Order::BuildRail { route, level } => Cmd::BuildRail(pb::BuildRail {
+        Order::BuildRail { route, level, by } => Cmd::BuildRail(pb::BuildRail {
             route: ids(route),
             level: u32::from(*level),
+            by_list: by_list_message(*by),
         }),
         Order::Raise {
             at,
             unit_type,
             army,
             count,
+            by,
         } => Cmd::Raise(pb::Raise {
             province: at.0,
             unit_type: u32::from(unit_type.0),
-            army_id: army.map_or(0, |a| a.0),
+            army_id: army.map_or(0, |a| a.id.0),
+            army_founded: army.map_or(0, |a| a.founded),
             count: u32::from(*count),
+            by_list: by_list_message(*by),
         }),
-        Order::PauseWorks { works, paused } => Cmd::PauseWorks(pb::PauseWorks {
+        Order::PauseWorks { works, paused, by } => Cmd::PauseWorks(pb::PauseWorks {
             work_ids: works.iter().map(|w| w.0).collect(),
             paused: *paused,
+            by_list: by_list_message(*by),
         }),
-        Order::CancelWorks { works } => Cmd::CancelWorks(pb::CancelWorks {
+        Order::CancelWorks { works, by } => Cmd::CancelWorks(pb::CancelWorks {
             work_ids: works.iter().map(|w| w.0).collect(),
+            by_list: by_list_message(*by),
         }),
         Order::Demolish {
             facility,
@@ -840,11 +908,34 @@ pub fn order_message(order: &Order) -> pb::command::Cmd {
         Order::Halt { division } => Cmd::HaltDivision(pb::HaltDivision {
             division_id: division.0,
         }),
-        Order::DissolveCorps { army } => Cmd::DissolveCorps(pb::DissolveCorps { army_id: army.0 }),
+        Order::DissolveCorps { army } => Cmd::DissolveCorps(dissolve_message(*army)),
         Order::SetCommander { army, commander } => Cmd::SetCommander(pb::SetCommander {
-            army_id: army.0,
+            army_id: army.id.0,
+            army_founded: army.founded,
             commander: commander.map_or(0, |c| u32::from(c.get())),
         }),
+    }
+}
+
+/// 소속을 바꾸는 명령. 참모에게 내는 것과 서버에 내는 것이 같은 메시지다.
+pub(crate) fn assign_message(divisions: &[DivisionId], to: Membership) -> pb::AssignDivisions {
+    let corps = match to {
+        Membership::Corps(corps) => Some(corps),
+        Membership::Independent | Membership::New => None,
+    };
+    pb::AssignDivisions {
+        division_ids: divisions.iter().map(|d| d.0).collect(),
+        army_id: corps.map_or(0, |c| c.id.0),
+        army_founded: corps.map_or(0, |c| c.founded),
+        new_corps: to == Membership::New,
+    }
+}
+
+/// 군단을 해체하는 명령. 이것도 참모와 서버에 같다.
+pub(crate) fn dissolve_message(corps: CorpsRef) -> pb::DissolveCorps {
+    pb::DissolveCorps {
+        army_id: corps.id.0,
+        army_founded: corps.founded,
     }
 }
 

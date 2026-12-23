@@ -7,6 +7,7 @@ use proto::convert::{delta_message, faction_number, snapshot_message};
 use proto::pb;
 use sim::{Defeat, DefeatCause, FactionId, RejectReason};
 
+use crate::film::Watched;
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 
 /// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 판의 정적 데이터를 붙인다.
@@ -18,20 +19,25 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
             token,
             status,
             match_key,
-            pending_army_commands,
+            pending_commands,
+            kept_plans,
         } => Msg::Welcome(pb::Welcome {
             faction_id: u32::from(faction.get()),
             session_token: token.clone(),
             r#static: Some(static_data.clone()),
             status: Some(status_message(status)),
             match_key: match_key.clone(),
-            pending_army_commands: pending_army_commands
+            pending_commands: pending_commands
                 .iter()
                 .map(|order| pb::Command {
                     client_seq: 0,
                     cmd: Some(proto::convert::order_message(order)),
                 })
                 .collect(),
+            kept_plans: kept_plans.as_ref().map(|kept| pb::KeepPlans {
+                serial: kept.serial,
+                plans: kept.plans.to_vec(),
+            }),
         }),
         Outgoing::Snapshot(view) => Msg::Snapshot(snapshot_message(view)),
         Outgoing::Delta(delta) => Msg::Delta(delta_message(delta)),
@@ -46,10 +52,27 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
     pb::ServerMessage { msg: Some(msg) }
 }
 
+/// 다시 보기의 답(`POST /api/replay`)을 와이어 메시지로. 볼 수 없다는 답은 메시지가 아니라 HTTP의 상태 코드라 `None`이다.
+pub fn replay_frame(watched: &Watched) -> Option<pb::ReplayFrame> {
+    let (end, checked, broken, view) = match watched {
+        Watched::Refused => return None,
+        Watched::Checking { checked, end } => (*end, *checked, false, None),
+        Watched::Broken { end } => (*end, 0, true, None),
+        Watched::Shown { view, end } => (*end, *end, false, Some(snapshot_message(view))),
+    };
+    Some(pb::ReplayFrame {
+        end,
+        checked,
+        broken,
+        view,
+    })
+}
+
 fn status_message(status: &Status) -> pb::MatchStatus {
     let Status {
         phase,
         paused,
+        unattended,
         speed,
         tick,
         host,
@@ -67,6 +90,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
             Phase::Ended => pb::MatchPhase::Ended,
         }),
         paused: *paused,
+        unattended: *unattended,
         speed: *speed,
         tick: *tick,
         host_faction: faction_number(*host),
@@ -154,6 +178,7 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::MatchOver => pb::RejectReason::MatchOver,
         RejectReason::SendsFull => pb::RejectReason::SendsFull,
         RejectReason::UnknownSend => pb::RejectReason::UnknownSend,
+        RejectReason::Stale => pb::RejectReason::Stale,
     }
 }
 

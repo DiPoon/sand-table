@@ -59,6 +59,13 @@ impl Match {
         }
     }
 
+    /// 첫 진영이 맡겨 둔 계획으로 다시 접속한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다.
+    fn come_back(&mut self, view: &View, pending: &[Basic]) {
+        let plans = self.staffs[0].plans();
+        let map = Map::of(self.world());
+        self.staffs[0] = Staff::restart(map, side(0), view, pending, Some(&plans));
+    }
+
     fn world(&self) -> &World {
         self.engine.world()
     }
@@ -261,26 +268,29 @@ fn scene_3_a_pocket_lives_off_what_lies_there() {
     assert_eq!(game.lack(1), Some(Lack::Cut));
 }
 
-/// 장면 4. 공장의 칸에서 나가는 길이 끊기면 그 칸이 가득 차 생산이 멈추고, 점수가 내려간다.
+/// 장면 4. 공장의 칸에서 나가는 길이 끊기면 그 칸이 가득 차 생산이 멈춘다. 점수는 가진 공장이라 그대로다.
 #[test]
-fn scene_4_a_factory_cut_off_stops_and_loses_the_score() {
+fn scene_4_a_factory_cut_off_stops_and_keeps_its_score() {
     let mut game = Match::new(field(9));
-    let score = |g: &Match| g.state.output(g.world())[0] / PRODUCT;
+    let seen = |g: &Match| {
+        let score = g.state.output(g.world())[0];
+        (score / PRODUCT, g.state.factions[0].made / PRODUCT)
+    };
     game.look();
     game.run(40);
-    assert_eq!(score(&game), 30);
+    assert_eq!(seen(&game), (30, 30));
     for at in [1, 9] {
         game.take(at, 1);
     }
     game.look();
     game.until("the province is full", 40, |g| g.stock(0) == 500);
     game.step(Vec::new());
-    assert_eq!((score(&game), game.state.factions[0].made), (0, 0));
+    assert_eq!(seen(&game), (30, 0));
     for at in [1, 9] {
         game.take(at, 0);
     }
     game.run(8);
-    assert_eq!(score(&game), 30, "길이 열리면 다시 돈다");
+    assert_eq!(seen(&game), (30, 30), "길이 열리면 다시 돈다");
 }
 
 /// 장면 5. 철도가 없는 길로는 조금만 간다. 철도를 놓거나 넓히면 그 구간으로 더 많이 간다.
@@ -425,6 +435,7 @@ fn a_work_that_waits_for_the_lines_above_steps_aside_after_a_day() {
         unit_type: sim::UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     }]);
     game.set_stock(1, 0);
     game.run(12);
@@ -508,6 +519,7 @@ fn a_railway_halted_by_a_battle_holds_nothing_back() {
     game.step(vec![Basic::BuildRail {
         route: vec![p(7), p(16)],
         level: 2,
+        by: None,
     }]);
     let tick = game.state.tick;
     let raider = &mut game.state.divisions[2];
@@ -522,6 +534,32 @@ fn a_railway_halted_by_a_battle_holds_nothing_back() {
     assert!(game.state.embattled()[16]);
     assert!(game.stock(7) < 450, "{}", game.stock(7));
     assert!(game.sends().contains(&(7, 6, 10)), "{:?}", game.sends());
+}
+
+/// 끝나기 직전에 "여기에 먼저 모으기"를 걸어 가득 찬 공장의 칸에서 퍼내도 점수가 그대로다(이슈 #92).
+#[test]
+fn a_rally_at_the_end_does_not_raise_the_score() {
+    let play = |rallies: bool| {
+        let mut world = field(9);
+        world.time_limit = Some(4);
+        let mut game = Match::new(world);
+        for (at, full) in [(0, 500), (1, 6000), (6, 3000), (7, 500), (16, 500)] {
+            game.set_stock(at, full);
+        }
+        game.look();
+        game.run(2);
+        assert_eq!(game.stock(0), 500, "쓰는 곳이 없어 가득 차 있다");
+        if rallies {
+            let (province, on) = (p(9), true);
+            let order = Order::Rally { province, on };
+            game.staffs[0].order(&order).unwrap();
+        }
+        game.run(2);
+        assert_eq!(game.stock(0) < 500, rallies);
+        let outcome = game.state.outcome(game.world()).unwrap();
+        outcome.output[0] / PRODUCT
+    };
+    assert_eq!([play(false), play(true)], [30, 30]);
 }
 
 /// 공장의 칸에 "먼저 모으기"를 걸어도 들어온 것이 도로 나가지 않고 찬다.
@@ -632,6 +670,7 @@ fn urgent_needs_have_room_among_the_sends_of_a_faction() {
         facility: Build::Factory,
         provinces: sites,
         level: 3,
+        by: None,
     }]);
     game.run(30);
     assert!(game.state.sends[0].list.len() <= 6, "{:?}", game.sends());
@@ -795,6 +834,7 @@ fn recovery_has_the_rest_of_a_segment() {
         facility: Build::Factory,
         provinces: vec![p(3)],
         level: 3,
+        by: None,
     }]);
     game.set_stock(3, 0);
     game.hurt(2, 9000);
@@ -1248,6 +1288,7 @@ fn factories_that_wait_do_not_keep_a_work_from_its_products() {
         unit_type: UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     });
     game.step(works.to_vec());
     let all_coming = |g: &Match| {
@@ -1278,6 +1319,7 @@ fn works_do_not_keep_the_factories_from_their_share() {
         facility: Build::Factory,
         provinces: sites.map(p).collect(),
         level: 1,
+        by: None,
     }]);
     game.run(8);
     let to_sites = game.sends().len();
@@ -1522,6 +1564,7 @@ fn a_full_factory_that_keeps_its_stock_for_a_work_says_so() {
         facility: Build::Factory,
         provinces: vec![p(0)],
         level: 3,
+        by: None,
     }]);
     let (mut full, mut told) = (0, 0);
     for _ in 0..36 {
@@ -1652,7 +1695,7 @@ fn sends_that_never_arrived_are_given_again_soon_after_joining_again() {
         let given = game.staffs[0].commands();
         if again {
             let view = View::build(game.world(), &game.state, side(0));
-            game.staffs[0].rejoin(&view, &[]); // 보내기는 `Welcome`에 오지 않는다
+            game.come_back(&view, if lost { &[] } else { &given });
             assert_eq!(bound_for(&game, 4), 0, "같은 틱에는 다시 따지지 않는다");
         }
         game.step(if lost { Vec::new() } else { given });
@@ -1689,7 +1732,7 @@ fn sends_that_wait_at_the_server_are_not_given_twice_after_joining_again() {
         game.engine.step(&mut game.state, &[]); // 이 틱이 지나서야 닿는다
         let view = View::build(game.world(), &game.state, side(0));
         if again {
-            game.staffs[0].rejoin(&view, &[]);
+            game.come_back(&view, &late);
         } else {
             game.staffs[0].observe(&view);
         }

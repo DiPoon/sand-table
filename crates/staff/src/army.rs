@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use sim::{ArmyId, ProvinceId};
+use sim::{ArmyId, CorpsRef, ProvinceId};
 
 use crate::objectives::Mission;
 
@@ -127,6 +127,16 @@ impl Army {
     /// `nth`번째(0부터) 야전군의 번호.
     pub fn field_id(nth: usize) -> ArmyId {
         ArmyId::from_index(Self::FIRST_FIELD + nth)
+    }
+
+    /// 이 번호가 야전군의 것이면 몇 번째(0부터)인가. 군단의 번호면 `None`이다.
+    pub(crate) fn nth_field(id: ArmyId) -> Option<usize> {
+        id.index()?.checked_sub(Self::FIRST_FIELD)
+    }
+
+    /// 명령이 이 군단을 가리키는 법. 뷰에서 본 군단이면 만든 틱을 안다.
+    pub fn named(&self) -> CorpsRef {
+        self.id.since(self.founded.unwrap_or(0))
     }
 
     pub(crate) fn corps(id: ArmyId, name: String) -> Self {

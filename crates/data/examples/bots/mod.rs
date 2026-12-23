@@ -115,6 +115,7 @@ pub fn spend(world: &World, state: &State, faction: FactionId, policy: Policy) -
                 facility: Build::Factory,
                 provinces: vec![at],
                 level: state.provinces[at.index()].factory + 1,
+                by: None,
             }
         } else {
             busy += world.unit_types[0].raise_pace;
@@ -124,7 +125,7 @@ pub fn spend(world: &World, state: &State, faction: FactionId, policy: Policy) -
                 .armies
                 .iter()
                 .filter(|a| a.faction == faction && !a.vacant)
-                .map(|a| a.id)
+                .map(|a| a.id.since(a.founded))
                 .collect();
             let turn = usize::try_from(nth).unwrap_or(0) % corps.len().max(1);
             Order::Raise {
@@ -132,6 +133,7 @@ pub fn spend(world: &World, state: &State, faction: FactionId, policy: Policy) -
                 unit_type: UnitTypeId(u16::try_from(nth % 3).unwrap_or(0)),
                 army: corps.get(turn).copied(),
                 count: 1,
+                by: None,
             }
         };
         out.push(Command { faction, order });

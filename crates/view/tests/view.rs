@@ -142,7 +142,10 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
             let (f, step) = (tick / 5 % ids.len(), tick % 5);
             let own = |d: &&sim::Division| d.faction == ids[f];
             let first = state.divisions.iter().find(own).unwrap();
-            let orders = match (step, first.army) {
+            let army = first
+                .army
+                .map(|id| id.since(state.army(id).unwrap().founded));
+            let orders = match (step, army) {
                 (0, _) if tick < 60 => vec![Order::Assign {
                     divisions: vec![first.id],
                     to: Membership::New,
@@ -163,7 +166,7 @@ fn corps_follow_snapshot_plus_deltas_and_stay_hidden() {
             };
             let left = orders.iter().find_map(|o| match o {
                 Order::DissolveCorps { army } => {
-                    let known = last[f].armies.iter().find(|a| a.id == *army);
+                    let known = last[f].armies.iter().find(|a| a.id == army.id);
                     known.map(|a| a.place)
                 }
                 _ => None,
@@ -484,16 +487,19 @@ fn construction_is_private_until_it_is_done() {
             facility: Build::Factory,
             provinces: vec![p(1)],
             level: 1,
+            by: None,
         },
         Order::BuildRail {
             route: vec![p(0), p(1)],
             level: 1,
+            by: None,
         },
         Order::Raise {
             at: p(0),
             unit_type: UnitTypeId(0),
             army: None,
             count: 1,
+            by: None,
         },
     ]
     .map(order);
@@ -601,7 +607,7 @@ fn the_corps_the_other_faction_founds_cannot_be_inferred_from_our_view() {
     }
 }
 
-/// 제한 시간이 있는 판에서는 진영마다의 돌고 있는 생산량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
+/// 제한 시간이 있는 판에서는 진영마다 가진 생산 시설의 생산량 합계가 모두에게 보인다. 그 밖의 것, 곧 상대의 재고와
 /// 보내기와 장부와 벌인 일은 무엇으로 바꿔도 내 뷰가 그대로다. 제한 시간이 없으면 합계도 없다.
 #[test]
 fn only_the_total_output_of_the_others_is_public() {
@@ -631,6 +637,7 @@ fn only_the_total_output_of_the_others_is_public() {
                 facility: Build::Factory,
                 provinces: vec![ProvinceId(3)],
                 level: 5,
+                by: None,
             },
         };
         assert!(engine.step(&mut state, &[]).rejections.is_empty());
@@ -678,4 +685,46 @@ fn only_the_total_output_of_the_others_is_public() {
         assert_eq!(delta.scores.as_ref(), Some(&after.scores));
         assert!(before.scores[1] > after.scores[1] && before.scores[0] == after.scores[0]);
     }
+}
+
+/// 전체의 뷰에는 모든 나라의 사단과 모든 전투가 있고, 어느 나라의 것이든 속사정은 없다.
+#[test]
+fn the_whole_view_shows_every_division_and_nobodys_own() {
+    let world = sample();
+    let mut script = Script::new(&world, 7);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(42);
+    let (mut battles, mut hidden) = (0, false);
+    for _ in 0..300 {
+        let mut commands = script.commands(engine.world(), &state, 30);
+        commands.extend(script.sends(engine.world(), &state, 2));
+        engine.step(&mut state, &commands);
+        let whole = View::whole(&state);
+        assert_eq!(whole.tick, state.tick);
+        let seen: Vec<_> = whole
+            .divisions
+            .iter()
+            .map(|d| (d.id, d.faction, d.province, d.strength, d.org))
+            .collect();
+        let there: Vec<_> = state
+            .divisions
+            .iter()
+            .map(|d| (d.id, d.faction, d.location, d.strength, d.org))
+            .collect();
+        assert_eq!(seen, there);
+        assert!(whole.divisions.iter().all(|d| d.own.is_none()));
+        assert!(whole.provinces.iter().all(|p| p.visible && p.own.is_none()));
+        let fights: Vec<bool> = whole.provinces.iter().map(|p| p.in_battle).collect();
+        assert_eq!(fights, state.embattled());
+        battles += fights.iter().filter(|&&f| f).count();
+        assert!(whole.rails.iter().all(|r| r.work.is_none() && r.level > 0));
+        assert!(whole.armies.is_empty() && whole.sends.is_empty() && whole.scores.is_empty());
+        assert!(whole.faction.works.is_empty() && whole.faction.made == 0);
+        // 한 나라의 눈으로는 다 보이지 않는 판에서 견줬다.
+        for faction in factions(engine.world()) {
+            let view = View::build(engine.world(), &state, faction);
+            hidden |= view.divisions.len() < whole.divisions.len();
+        }
+    }
+    assert!(battles > 0 && hidden);
 }

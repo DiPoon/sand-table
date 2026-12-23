@@ -276,7 +276,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     });
     await page.mouse.click(enemy.x, enemy.y, { button: "right" });
     await expect.poll(() => page.evaluate((id) => window.sandtable.store.division(id)!.path.at(-1), one)).toBe(enemy.most);
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await page.keyboard.press("Escape");
     await fitted(page);
 
@@ -667,12 +667,12 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     const view = () => page.evaluate(() => ({ x: window.sandtable.cam.x, y: window.sandtable.cam.y, scale: window.sandtable.cam.scale, tick: window.sandtable.store.tick }));
     const from = await view();
     await page.mouse.move(mid.x, mid.y);
-    await page.mouse.down();
+    await page.mouse.down({ button: "middle" });
     for (let i = 1; i <= 40; i++) {
       await page.mouse.move(mid.x + 8 * i, mid.y + 4 * i);
       if (i % 4 === 0) await redrawn(page);
     }
-    await page.mouse.up();
+    await page.mouse.up({ button: "middle" });
     const to = await view();
     expect(to.tick).toBeGreaterThan(from.tick);
     expect((from.x - to.x) * from.scale).toBeCloseTo(320, 0);

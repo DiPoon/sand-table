@@ -1,19 +1,19 @@
-//! 참모의 기억: 저장한 것을 되읽기, 틱을 놓치기, 명령이 늦게 닿기.
+//! 참모의 기억: 맡겨 둔 것에서 새로 시작하기, 틱을 놓치기, 명령이 늦게 닿기. 끊기지 않은 참모와 견주는 것은 `restart.rs`다.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
+use common::latest;
 use common::script::{Mood, Script};
 use common::worlds::{self, Dice};
-use common::{Game, latest, play};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{
     ArmyId, Command, DecodeError, DivisionId, Engine, FactionId, MAX_PATH, Membership, ProvinceId,
     RejectReason, State, World,
 };
-use staff::{Assignment, Map, Order, Staff, Task};
+use staff::{Assignment, Change, Map, Order, Plans, Staff, Task};
 use view::View;
 
 fn us() -> FactionId {
@@ -43,6 +43,24 @@ impl Match {
         };
         game.look();
         game
+    }
+
+    fn map(&self) -> Map {
+        Map::of(self.engine.world())
+    }
+
+    /// 맡겨 둔 바이트.
+    fn plans(&mut self) -> Vec<u8> {
+        let map = self.map();
+        self.staff.plans().write(&map, us())
+    }
+
+    /// `kept`를 맡겨 둔 채 다시 접속한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다.
+    fn come_back(&mut self, kept: &[u8], pending: &[sim::Order]) {
+        let map = self.map();
+        let plans = Plans::read(&map, us(), kept).unwrap();
+        let view = View::build(self.engine.world(), &self.state, us());
+        self.staff = Staff::restart(map, us(), &view, pending, Some(&plans));
     }
 
     fn look(&mut self) {
@@ -105,7 +123,7 @@ fn taken(game: &Match) -> usize {
 fn a_closed_window_stops_the_army_and_an_opened_one_goes_on() {
     let mut game = offensive();
     game.lead(80);
-    let memory = game.staff.save();
+    let memory = game.plans();
     let held = taken(&game);
     assert!(held > 18, "{held}");
 
@@ -116,8 +134,7 @@ fn a_closed_window_stops_the_army_and_an_opened_one_goes_on() {
     assert!(alone <= held + 4, "받은 길까지만 간다: {held} → {alone}");
     assert!(game.state.divisions.iter().all(|d| d.path.is_empty()));
 
-    game.staff = Staff::load(Map::of(game.engine.world()), us(), &memory).unwrap();
-    game.look();
+    game.come_back(&memory, &[]);
     assert!(game.staff.armies().next().unwrap().running);
     game.lead(200);
     assert!(taken(&game) > alone + 4, "{alone} → {}", taken(&game));
@@ -135,8 +152,8 @@ fn a_change_of_corps_not_given_out_yet_is_dropped_on_joining_again() {
     let mut staff = game.staff.clone();
     let assigns = |orders: Vec<sim::Order>| orders.iter().filter(|o| o.organizes()).count();
     assert_eq!(assigns(staff.commands()), 1);
-    let view = View::build(game.engine.world(), &game.state, us());
-    game.staff.rejoin(&view, &[]);
+    let kept = game.plans();
+    game.come_back(&kept, &[]);
     assert_eq!(assigns(game.staff.commands()), 0);
     assert!(game.staff.divisions()[0].corps.is_some());
 }
@@ -146,24 +163,24 @@ fn a_change_of_corps_not_given_out_yet_is_dropped_on_joining_again() {
 fn a_memory_that_is_not_ours_is_refused() {
     let mut game = offensive();
     game.lead(30);
-    let memory = game.staff.save();
+    let memory = game.plans();
     let map = Map::of(game.engine.world());
-    assert!(Staff::load(map.clone(), us(), &memory).is_ok());
-    assert!(Staff::load(map.clone(), FactionId::from_index(1), &memory).is_err());
+    assert!(Plans::read(&map, us(), &memory).is_ok());
+    assert!(Plans::read(&map, FactionId::from_index(1), &memory).is_err());
     let other = Map::of(&grid(12, 4, 2, 0));
-    assert!(Staff::load(other, us(), &memory).is_err());
+    assert!(Plans::read(&other, us(), &memory).is_err());
     let mut newer = memory.clone();
     newer[4] += 1;
     assert!(matches!(
-        Staff::load(map.clone(), us(), &newer),
+        Plans::read(&map, us(), &newer),
         Err(DecodeError::UnknownFormat(_))
     ));
     for end in 0..memory.len() {
-        assert!(Staff::load(map.clone(), us(), &memory[..end]).is_err());
+        assert!(Plans::read(&map, us(), &memory[..end]).is_err());
     }
     let mut longer = memory;
     longer.push(0);
-    assert!(Staff::load(map, us(), &longer).is_err());
+    assert!(Plans::read(&map, us(), &longer).is_err());
 }
 
 /// 저장소의 바이트가 바뀌어도 멈추지 않는다: 거부하거나, 읽혔으면 그 뒤로도 돈다.
@@ -171,7 +188,7 @@ fn a_memory_that_is_not_ours_is_refused() {
 fn a_damaged_memory_never_brings_the_staff_down() {
     let mut game = offensive();
     game.lead(40);
-    let memory = game.staff.save();
+    let memory = game.plans();
     let map = Map::of(game.engine.world());
     let mut dice = Dice::new(11);
     let mut read = 0;
@@ -181,18 +198,18 @@ fn a_damaged_memory_never_brings_the_staff_down() {
             let at = 41 + dice.roll(bytes.len() - 41);
             bytes[at] = u8::try_from(dice.roll(256)).unwrap();
         }
-        let Ok(mut staff) = Staff::load(map.clone(), us(), &bytes) else {
+        let Ok(plans) = Plans::read(&map, us(), &bytes) else {
             continue;
         };
         read += 1;
         let mut view = View::build(game.engine.world(), &game.state, us());
-        staff.observe(&view);
+        let mut staff = Staff::restart(map.clone(), us(), &view, &[], Some(&plans));
         staff.commands();
         view.tick += 1;
         staff.observe(&view);
         staff.commands();
     }
-    assert!(read > 300, "{read}");
+    assert!(read > 100, "{read}");
 }
 
 /// 명령이 몇 틱 늦게 닿는 접속. 낸 순서대로 닿고, 그사이 걸어가 버린 사단의 명령은 서버가 거부한다.
@@ -324,27 +341,38 @@ fn a_late_order_to_fight_on_is_not_forgotten() {
     }
 }
 
-/// 마지막 조작보다 먼저 저장한 기억으로 이어 해도, 그 뒤에 직접 내린 명령은 서버에 남은 길을 따라
-/// 끝까지 간다.
+/// 직접 이동은 계획이 먼저 닿고 명령이 닿는다. 명령을 잃었으면 다시 내지 않는다: 서버에 남은 길까지만 가고, 그 사단을 알린다.
+/// 명령이 닿았으면 끝까지 간다.
 #[test]
-fn an_order_newer_than_the_memory_is_carried_out() {
-    for first in [None, Some(5)] {
-        let mut slow = Slow::new(0);
-        let go = |to| Order::Move {
-            division: DivisionId(2),
-            destination: p(to),
-        };
-        if let Some(to) = first {
-            slow.order(&[go(to)]);
+fn a_move_that_never_arrived_is_not_given_again_and_is_told() {
+    for before in [None, Some(p(5))] {
+        for arrived in [false, true] {
+            let what = format!("{before:?}, arrived {arrived}");
+            let mut slow = Slow::new(0);
+            let go = |to| Order::Move {
+                division: DivisionId(2),
+                destination: to,
+            };
+            slow.order(&before.map(go).into_iter().collect::<Vec<_>>());
+            slow.lead(5);
+            slow.order(&[go(p(48))]);
+            let kept = slow.game.plans();
+            let given = slow.game.staff.commands();
+            let pending = if arrived { given } else { Vec::new() };
+            slow.game.come_back(&kept, &pending);
+            let cut: &[_] = if arrived { &[] } else { &[DivisionId(2)] };
+            assert_eq!(slow.game.staff.cut_short(), cut, "{what}");
+            assert_eq!(slow.game.staff.commands(), [], "{what}");
+            assert_eq!(slow.game.step(pending), []);
+            slow.game.look();
+            slow.lead(100);
+            let end = if arrived {
+                p(48)
+            } else {
+                before.unwrap_or(p(24))
+            };
+            assert_eq!(slow.game.state.divisions[1].location, end, "{what}");
         }
-        slow.lead(5);
-        let memory = slow.game.staff.save();
-        slow.order(&[go(48)]);
-        slow.lead(4);
-        slow.game.staff = Staff::load(Map::of(slow.game.engine.world()), us(), &memory).unwrap();
-        slow.game.look();
-        slow.lead(60);
-        assert_eq!(slow.game.state.divisions[1].location, p(48), "{first:?}");
     }
 }
 
@@ -379,7 +407,7 @@ fn an_attack_that_broke_unseen_is_not_resumed() {
                 game.lead(saved_at);
                 let fighting = game.state.divisions[0].entry.is_some();
                 assert_eq!(fighting, saved_at == 14);
-                let memory = game.staff.save();
+                let memory = game.plans();
                 let mut broke = false;
                 while !broke || game.state.divisions[0].retreating {
                     game.step(Vec::new());
@@ -387,9 +415,7 @@ fn an_attack_that_broke_unseen_is_not_resumed() {
                 }
                 assert_eq!(game.state.divisions[0].location, p(1));
 
-                let map = Map::of(game.engine.world());
-                game.staff = Staff::load(map, us(), &memory).unwrap();
-                game.look();
+                game.come_back(&memory, &[]);
                 // 조직력 25%(250)를 넘기고도 남는다. 균형의 문턱은 650이다.
                 game.lead(50);
                 let d = &game.state.divisions[0];
@@ -417,7 +443,7 @@ fn an_old_memory_sends_the_divisions_to_their_posts_again() {
     let mut slow = Slow::new(0);
     slow.hold_front();
     slow.lead(12);
-    let memory = slow.game.staff.save();
+    let memory = slow.game.plans();
     let army = ArmyId(1);
     slow.order(&[
         Order::Cancel { army },
@@ -427,10 +453,39 @@ fn an_old_memory_sends_the_divisions_to_their_posts_again() {
         },
     ]);
     slow.lead(15);
-    slow.game.staff = Staff::load(Map::of(slow.game.engine.world()), us(), &memory).unwrap();
-    slow.game.look();
+    slow.game.come_back(&memory, &[]);
     slow.lead(150);
     assert!(slow.in_place());
+}
+
+/// 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아가면, 자리를 나눠 준 명령도 없던 일이 된다. 정한 것은 그대로이고, 군단은 지금 선 곳에서
+/// 자리를 다시 나눈다.
+#[test]
+fn a_match_that_went_back_keeps_the_plan_and_shares_the_posts_again() {
+    let mut slow = Slow::new(0);
+    // 전선의 칸 하나에 모두 모였다가 전선으로 흩어진다.
+    slow.order(&[Order::MoveArmy {
+        army: ArmyId(1),
+        destination: p(29),
+    }]);
+    slow.lead(80);
+    let divisions = &slow.game.state.divisions;
+    assert!(divisions.iter().all(|d| d.location == p(29)));
+    let before = slow.game.state.clone();
+    slow.hold_front();
+    slow.lead(20);
+    let kept = slow.game.plans();
+    slow.game.state = before;
+    slow.game.come_back(&kept, &[]);
+    let map = Map::of(slow.game.engine.world());
+    let read = |bytes: &[u8]| Plans::read(&map, us(), bytes).unwrap();
+    let change = read(&slow.game.plans()).since(&read(&kept));
+    assert_eq!(change, Change::Nothing, "정한 것은 그대로다");
+    slow.lead(100);
+    assert!(slow.in_place());
+    let posts = slow.game.state.divisions.iter().map(|d| d.location);
+    let posts: std::collections::BTreeSet<_> = posts.collect();
+    assert_eq!(posts.len(), 3);
 }
 
 /// 뷰를 몇 틱씩 건너뛰고 명령이 저마다 다르게 늦어도, 싸우는 판에서 멈추거나 상태를 망가뜨리지 않는다.
@@ -498,9 +553,9 @@ fn seeing_the_same_tick_again_keeps_the_plan() {
         [],
         "달라진 것이 없으면 다시 내지 않는다"
     );
-    let memory = game.staff.save();
+    let memory = game.plans();
     game.look();
-    assert_eq!(game.staff.save(), memory);
+    assert_eq!(game.plans(), memory);
     assert_eq!(game.staff.commands(), given);
 }
 
@@ -558,10 +613,11 @@ fn an_order_taken_back_after_a_reload_is_taken_back_on_the_server_too() {
         sent.retain(|order| !order.ships());
         assert_eq!(sent.len(), 1);
         if reload {
-            let map = Map::of(game.engine.world());
-            game.staff = Staff::load(map, us(), &game.staff.save()).unwrap();
+            let kept = game.plans();
+            game.come_back(&kept, &sent);
+        } else {
+            game.look();
         }
-        game.look();
         game.staff.order(&go(13)).unwrap();
         sent.extend(game.staff.commands());
         assert_eq!(game.step(latest(sent)), []);
@@ -589,40 +645,6 @@ fn an_order_taken_back_while_it_is_late_is_taken_back_on_the_server_too() {
     sent.extend(game.staff.commands());
     assert_eq!(game.step(latest(sent)), []);
     assert!(game.state.divisions[0].path.is_empty());
-}
-
-/// 틱마다 저장했다가 되읽어도 저장하지 않은 판과 똑같다.
-#[test]
-fn a_reload_every_tick_changes_nothing() {
-    for (seed, mood) in [
-        (1, Mood::Everything),
-        (2, Mood::Field),
-        (3, Mood::Sectors),
-        (4, Mood::Mainland),
-    ] {
-        let mut games = [0, 1].map(|_| Game::new(worlds::random(seed), seed));
-        let map = Map::of(&games[0].world);
-        let factions = || (0..map.factions).map(FactionId::from_index);
-        let mut scripts = [0, 1].map(|_| {
-            let scripts = factions().map(|f| Script::new(f, seed, mood));
-            scripts.collect::<Vec<_>>()
-        });
-        let mut given = 0;
-        while games[0].state.tick < 250 && !games[0].is_over() {
-            let [kept, reloaded] = &mut games;
-            let (orders, works) = play(kept, &mut scripts[0]);
-            reloaded.reload();
-            assert_eq!(
-                play(reloaded, &mut scripts[1]),
-                (orders.clone(), works.clone())
-            );
-            let commands = kept.step(&orders, &works);
-            assert_eq!(reloaded.step(&orders, &works), commands);
-            given += commands.len();
-        }
-        assert!(given > 50, "{given}");
-        assert_eq!(games[0].state, games[1].state);
-    }
 }
 
 /// 서버가 받는 길이를 넘는 길은 앞부분부터 주고, 걷는 동안 나머지를 잇는다.

@@ -6,7 +6,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import { ProductionKind } from "../src/gen/sandtable/v1/staff_pb";
-import { join, run } from "./army-match";
+import { join, pause, run } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8130", viewport: { width: 1280, height: 860 } });
 
@@ -68,9 +68,11 @@ test("products on their way, and what the player does about them", async ({ page
   await join(other, "bob", "crimson");
   await page.locator(".lobby button.primary").click();
   await expect(page.locator(".lobby")).toBeHidden();
-  await page.locator(".speed", { hasText: "5" }).click();
+  await pause(page);
   for (const p of [page, other]) await p.locator('.mapmodes button[data-mode="economy"]').click();
   await page.locator(".works .fold").click(); // the rear lies under the list
+  // Paused until it looks: the first products come to b07 in the ticks 7 to 26 only, half a second at this speed.
+  await page.locator(".speed", { hasText: "5" }).click();
 
   await test.step("a province tells what comes, what leaves and what is used there", async () => {
     expect((await run(page, 60, `s.traffic(${await id(page, "b07")}).coming.some((t) => t.moved > 0)`)).ok).toBe(true);
@@ -108,7 +110,7 @@ test("products on their way, and what the player does about them", async ({ page
         done({ places: [...places], heights: [...heights] });
       }));
     }));
-    await page.getByRole("button", { name: "재개", exact: true }).click();
+    await page.locator(".pause", { hasText: "재개" }).click();
     const { places, heights } = await seen;
     expect(heights.length, "there is something that changes").toBeGreaterThan(1);
     expect(places).toHaveLength(1);
@@ -148,7 +150,7 @@ test("products on their way, and what the player does about them", async ({ page
   await test.step("a factory stands still when its province is full: told, marked, and over once the products are used", async () => {
     await expect(page.locator(".topbar .made .value")).toHaveText("+40 / 40");
     expect((await run(page, 900, "s.stopped().length > 0")).ok).toBe(true);
-    await page.getByRole("button", { name: "재개", exact: true }).click();
+    await page.locator(".pause", { hasText: "재개" }).click();
     const toast = page.locator(".toast", { hasText: "가득 차 공장" });
     await expect(toast).toContainText("사단 창설을 켜면", { timeout: 30_000 });
     // It lets a little go now and then, until there is no room anywhere.

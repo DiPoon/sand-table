@@ -10,11 +10,10 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { Camera, geometryFor, type MapGeometry, type Point } from "../geometry";
-import { attachInput, letterOf } from "../input";
+import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
+import { attachInput, type InputHandlers, letterOf } from "../input";
 import { fallsText } from "../outcome";
-import { PlanMemory } from "../memory";
-import { Played } from "../played";
+import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
@@ -30,6 +29,7 @@ import { Lobby } from "./lobby";
 import { NoticeLog } from "./log";
 import { Nations, percent } from "./nations";
 import { InfoPanel } from "./panel";
+import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
@@ -77,6 +77,9 @@ const REST_FROM_MS = 50;
  */
 const ZOOM_MS = 150;
 
+/** A rectangle no wider and no higher than this, in pixels, is a click that slipped, unless it takes in a counter of the player's that was not pressed. */
+const SMALL_BOX = 16;
+
 export class Game {
   readonly store = new Store();
   readonly cam = new Camera();
@@ -91,6 +94,10 @@ export class Game {
   private readonly topbar: TopBar;
   private readonly lobby: Lobby;
   private readonly result: ResultCard;
+  /** The match that is over, watched again: a screen of its own over this one, whose map has no input meanwhile. */
+  replay: ReplayScreen | null = null;
+  private readonly attach: () => () => void;
+  private detach: () => void;
   private readonly played = new Played(localStorage);
   private readonly nations: Nations;
   private readonly confirm: Confirm;
@@ -107,6 +114,8 @@ export class Game {
   /** What is in hand, beside the pointer, while an occupation is painted. */
   private readonly held: HTMLElement;
   private readonly banner: HTMLElement;
+  /** That the server paused the match, as nobody was heard from. */
+  private readonly unattended: HTMLElement;
   /** Stays up while the match goes on without a staff. */
   private readonly staffless: HTMLElement;
   private conn: ConnState = "connecting";
@@ -189,6 +198,15 @@ export class Game {
   private blink: ReturnType<typeof setTimeout> | null = null;
   /** What was under the pointer when the button went down: while the match runs it can walk on before the button is up. */
   private pressed: Hit | null | undefined;
+  /** The land that was there: the keys can move the map before the button is up. */
+  private ground: Point = { x: 0, y: 0 };
+  /** That spot of the canvas: a notification stays there while the map moves. */
+  private spot: Point = { x: 0, y: 0 };
+  /** The rectangle that picks divisions: where it began, on the map, and the pointer, on the screen. */
+  private box: { from: Point; to: Point } | null = null;
+  private readonly marquee: HTMLElement;
+  /** The camera of the last drawing. */
+  private seen = { x: 0, y: 0, scale: 0 };
   /** Where the pointer was last over the map, or null. */
   private pointer: Point | null = null;
   /** The zoom of the last move of the camera by hand, until when it counts as turning, and the sharp drawing after it. */
@@ -197,7 +215,7 @@ export class Game {
   private settle: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
-  constructor(container: HTMLElement, join: JoinInfo, exits: GameExits) {
+  constructor(container: HTMLElement, private readonly join: JoinInfo, exits: GameExits) {
     this.root = el("div", "game", container);
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
@@ -247,6 +265,8 @@ export class Game {
       send: (cmd) => this.sendToArmy(cmd),
       pick: (ids) => this.pick(ids),
     });
+    this.marquee = el("div", "marquee", wrap);
+    this.marquee.hidden = true;
     this.held = el("div", "held-tool", wrap);
     this.held.hidden = true;
     this.held.setAttribute("aria-hidden", "true");
@@ -281,31 +301,41 @@ export class Game {
     this.lobby = new Lobby(wrap, {
       start: () => this.control({ case: "startMatch", value: {} }),
       next: rematch,
+      watch: () => this.watchAgain(),
       fill: (fill) => this.control({ case: "setOpponents", value: { fill } }),
       limit: (ticks) => this.control({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
     });
-    this.result = new ResultCard(wrap, rematch, () => this.updateChrome());
+    this.result = new ResultCard(wrap, rematch, () => this.watchAgain(), () => this.updateChrome());
     this.confirm = new Confirm(wrap);
     this.cleanup.push(() => this.confirm.close());
     this.banner = el("div", "banner", wrap, S.reconnecting);
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
+    this.unattended = el("div", "banner unattended", wrap);
+    this.unattended.setAttribute("role", "status");
+    el("span", undefined, this.unattended, S.unattended);
+    el("button", "primary", this.unattended, S.resume).addEventListener("click", () => this.control({ case: "setPause", value: { paused: false } }));
+    this.unattended.hidden = true;
     this.staffless = el("div", "banner staffless", wrap);
     this.staffless.setAttribute("role", "status");
     el("span", undefined, this.staffless, S.staffDown);
     el("button", "primary", this.staffless, S.reload).addEventListener("click", () => location.reload());
     this.staffless.hidden = true;
 
-    const memory = new PlanMemory(localStorage);
+    dropOldPlans(localStorage);
     this.session = new Session(
       this.store,
       join,
-      { url: defaultURL(), storage: sessionStorage, memory },
+      { url: defaultURL(), storage: sessionStorage },
       {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
-        staff: (what) => {
+        staff: (what, count = 0) => {
           if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000);
+          if (what === "undone") return this.announce(S.planUndone, "error", 15_000);
+          if (what === "unheard") return this.announce(S.commandsUnheard(count), "error", 15_000);
+          if (what === "short") return this.announce(S.planShort(count), "error", 15_000);
+          if (what === "oversized") return this.announce(S.planOversized, "error", 15_000);
           this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.staffless.hidden = false;
           this.showPreview(); // the hint under a tool says what can still be done
@@ -315,8 +345,6 @@ export class Game {
         fatal: (e) => exits.fatal(e),
       },
     );
-    // A reload goes on from the plan as it was at the very end.
-    this.cleanup.push(memory.writeOnLeaving(window, document));
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
     this.painted.port1.onmessage = () => this.freed();
     this.cleanup.push(() => this.painted.port1.close());
@@ -325,35 +353,52 @@ export class Game {
     ro.observe(wrap);
     this.cleanup.push(() => ro.disconnect());
 
-    this.cleanup.push(
-      attachInput(this.canvas, this.cam, {
-        moved: () => {
-          if (this.cam.scale !== this.zoomed) this.zooming = performance.now() + ZOOM_MS;
-          this.zoomed = this.cam.scale;
-          this.requestDraw();
-        },
-        hover: (p) => this.setHover(p),
-        over: (x, y) => this.toasts.follow(x, y),
-        press: (p) => {
-          this.pressed = this.renderer.hit(p);
-        },
-        click: (p, add) => this.click(p, add),
-        rightClick: (p, shift) => this.order(p, shift),
-        key: (e) => this.key(e),
-        shift: (holding) => this.hold({ holding }),
-        drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
-        strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
-        strokeCancel: () => this.resetStroke(),
-        strokeMove: (p) => (this.buildTool ? this.siteMove(p) : this.strokeMove(p)),
-        strokeEnd: (p) => (this.buildTool ? this.siteEnd(p) : this.strokeEnd(p)),
-      }),
-    );
+    const handlers: InputHandlers = {
+      moved: () => {
+        if (this.cam.scale !== this.zoomed) this.zooming = performance.now() + ZOOM_MS;
+        this.zoomed = this.cam.scale;
+        this.requestDraw();
+      },
+      glide: (dx, dy) => {
+        if (!this.geo) return;
+        this.cam.glide(dx, dy, this.geo.bounds, this.renderer.width, this.renderer.height);
+        this.requestDraw();
+      },
+      // The tools that take a click leave the drag to the map.
+      picking: () => this.tool === null,
+      pickStart: () => this.setBox({ from: this.ground, to: this.cam.toScreen(this.ground) }),
+      pickMove: (p) => this.box && this.setBox({ ...this.box, to: p }),
+      pickEnd: (p, add) => this.pickBox(p, add),
+      pickCancel: () => this.setBox(null),
+      hover: (p) => this.setHover(p),
+      over: (x, y) => this.toasts.follow(x, y),
+      press: (p) => {
+        this.pressed = this.renderer.hit(p);
+        this.ground = this.cam.toWorld(p);
+        this.spot = p;
+      },
+      click: (p, add) => this.click(p, add),
+      rightClick: (p, shift) => this.order(p, shift),
+      key: (e) => this.key(e),
+      shift: (holding) => this.hold({ holding }),
+      drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
+      strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
+      strokeCancel: () => this.resetStroke(),
+      strokeMove: (p) => (this.buildTool ? this.siteMove(p) : this.strokeMove(p)),
+      strokeEnd: (p) => (this.buildTool ? this.siteEnd(p) : this.strokeEnd(p)),
+    };
+    this.attach = () => attachInput(this.canvas, this.cam, handlers);
+    this.detach = this.attach();
+    this.cleanup.push(() => this.detach());
 
     this.store.designator.start(staffLoader(), () => this.showPreview());
 
     // For screenshots and end-to-end checks.
     (window as unknown as { sandtable: unknown }).sandtable = this;
     this.updateChrome();
+    const leave = () => this.session.leave();
+    addEventListener("pagehide", leave);
+    this.cleanup.push(() => removeEventListener("pagehide", leave));
     this.session.start();
   }
 
@@ -392,6 +437,8 @@ export class Game {
       this.followUp();
       this.alertChanges();
     }
+    // Another match is open, or this one was brought back from before its end.
+    if (this.replay && (this.store.matchKey !== this.replay.matchKey || this.store.status?.phase !== MatchPhase.ENDED)) this.replay.close();
     this.tellFallen();
     this.tellAim();
     this.confirm.update();
@@ -433,6 +480,7 @@ export class Game {
 
   /** The host opened a new match: nothing the player had in hand belongs to it. */
   private startOver() {
+    this.setBox(null);
     this.setBuildTool(null);
     this.clearSelection();
     this.confirm.close();
@@ -442,6 +490,25 @@ export class Game {
     this.armyNews = [];
     this.log.clear();
     this.toasts.show(S.end.newMatch);
+  }
+
+  /** Watches the match that is over again. The way back is the result, as it was left. */
+  private watchAgain() {
+    const { static: st, matchKey, status } = this.store;
+    if (this.replay || !st || !this.geo || status?.phase !== MatchPhase.ENDED) return;
+    this.detach();
+    this.hold({ holding: false }); // Shift may go up unseen
+    this.setHover(null);
+    this.replay = new ReplayScreen(this.root, st, this.geo, matchKey, {
+      who: () => ({ matchId: this.join.matchId, sessionToken: this.store.token }),
+      closed: (byKey) => {
+        this.replay = null;
+        this.detach = this.attach();
+        // Whoever came by Tab goes on from where they were.
+        if (byKey) [...this.root.querySelectorAll<HTMLElement>(".watch")].find((b) => b.offsetParent)?.focus();
+        this.requestDraw();
+      },
+    });
   }
 
   private askSurrender() {
@@ -1007,6 +1074,7 @@ export class Game {
     this.stroke = null;
     this.strokeLast = null;
     if (tool) {
+      this.setBox(null);
       this.hl.province = -1;
       this.updatePanel();
     }
@@ -1147,7 +1215,7 @@ export class Game {
   /**
    * Takes back the orders given to the selected divisions themselves, with what was queued: each
    * follows its corps again. One that fights in enemy land pulls out, unless its corps has it take
-   * that province; the staff decides (docs/operations.md section 5.6, S). What became of each is told
+   * that province; the staff decides (docs/operations.md section 5.6, X). What became of each is told
    * with the plan that answers.
    */
   cancelDivisionOrders() {
@@ -1365,6 +1433,7 @@ export class Game {
     this.lobby.update(this.store, mine, this.result.behind);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
+    this.unattended.hidden = this.lost || !this.store.status?.unattended;
   }
 
   setMode(mode: MapMode) {
@@ -1400,7 +1469,7 @@ export class Game {
     if (!this.geo) return;
     this.raiseInto = 0;
     if (this.army && this.tool) {
-      const province = this.geo.find(this.cam.toWorld(p));
+      const province = this.geo.find(this.ground);
       if (province < 0) return;
       this.hl.hover = -1;
       if (this.tool === "sector") {
@@ -1437,10 +1506,71 @@ export class Game {
       this.selected.clear();
       this.hl.province = hit.overflow;
     } else if (add && this.selected.size) {
-      return this.toggle(this.ownIn(this.aim(p, hit))); // with those of the provinces picked before
+      return this.toggle(this.ownIn(this.aim(p, hit, this.ground))); // with those of the provinces picked before
     } else {
       this.selected.clear();
-      this.hl.province = this.aim(p, hit);
+      this.hl.province = this.aim(p, hit, this.ground);
+    }
+    this.updatePanel();
+    this.showPreview();
+  }
+
+  /** Draws the rectangle anew, or takes it away. It holds on to the land where it began. */
+  private setBox(box: Game["box"]) {
+    this.box = box;
+    this.marquee.hidden = !box;
+    if (!box) return;
+    const { width, height } = this.renderer;
+    const on = (at: number, size: number) => Math.max(0, Math.min(size, at));
+    const { x0, y0, x1, y1 } = this.boxed(box);
+    const [left, top, right, bottom] = [on(x0, width), on(y0, height), on(x1, width), on(y1, height)];
+    Object.assign(this.marquee.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+  }
+
+  /**
+   * What the rectangle covers, on the screen. The pointer reaches as far as the map in sight; where
+   * it began can be out of sight by now, and what was passed on the way is in it all the same.
+   */
+  private boxed({ from, to }: { from: Point; to: Point }): Rect {
+    const a = this.cam.toScreen(from);
+    const on = (at: number, size: number) => Math.max(0, Math.min(size, at));
+    const { width, height } = this.renderer;
+    const b = { x: on(to.x, width), y: on(to.y, height) };
+    return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
+  }
+
+  /**
+   * Selects the own divisions in the rectangle, or adds them to those selected. With none it lets
+   * go of those, as a click on bare land does; a corps in hand stays. A click that slipped is a click:
+   * what is smaller than a "+N" box cannot be meant to go around one.
+   */
+  private pickBox(p: Point, add: boolean) {
+    if (!this.box) return; // dropped on the way
+    const within = this.boxed({ ...this.box, to: p });
+    this.setBox(null);
+    // The counters stand where they were last drawn: before the map moved, perhaps.
+    const { x, y, scale } = this.cam;
+    if (x !== this.seen.x || y !== this.seen.y || scale !== this.seen.scale) this.draw();
+    const marks = this.renderer.within(within);
+    const own = (ids: readonly number[]) => ids.filter((id) => this.store.division(id)?.own);
+    const slipped = Math.max(within.x1 - within.x0, within.y1 - within.y0) <= SMALL_BOX;
+    if (slipped) {
+      const map = this.canvas.getBoundingClientRect();
+      if (this.toasts.follow(this.spot.x + map.left, this.spot.y + map.top)) return;
+      // On the counter of a division it was pressed on, too: with Ctrl that can take it out.
+      const pressed = JSON.stringify(this.pressed);
+      if (!marks.some((m) => !("overflow" in m.hit) && own(m.ids).length && JSON.stringify(m.hit) !== pressed)) return this.click(p, add);
+    }
+    const ids = own(marks.flatMap((m) => m.ids));
+    this.raiseInto = 0;
+    if (!add) {
+      if (!this.army) this.unlist();
+      this.selected.clear();
+    }
+    if (ids.length) {
+      this.leaveCorps(ids);
+      for (const id of ids) this.selected.add(id);
+      this.hl.province = -1;
     }
     this.updatePanel();
     this.showPreview();
@@ -1460,12 +1590,7 @@ export class Game {
   private toggle(ids: number[], keepList = false) {
     const own = ids.filter((id) => this.store.division(id)?.own);
     if (!own.length) return;
-    const listed = own.every((id) => this.panel.lists(id)) ? this.listed : [];
-    if (this.army) {
-      const { province } = this.hl;
-      this.selectArmy(0, listed);
-      this.hl.province = province;
-    } else if (!listed.length) this.unlist();
+    this.leaveCorps(own);
     const all = own.every((id) => this.selected.has(id));
     for (const id of own) {
       if (all) this.selected.delete(id);
@@ -1483,9 +1608,22 @@ export class Game {
     this.updateArmies(); // the card of those in no corps
   }
 
-  /** Selects these divisions from the list of a corps, which stays. */
+  /**
+   * From the corps that is picked to divisions. Its list stays only if it shows them all: one that does not would take
+   * them out of the selection. The province that is open stays open.
+   */
+  private leaveCorps(ids: number[]) {
+    const listed = ids.every((id) => this.panel.lists(id)) ? this.listed : [];
+    if (this.army) {
+      const { province } = this.hl;
+      this.selectArmy(0, listed);
+      this.hl.province = province;
+    } else if (!listed.length) this.unlist();
+  }
+
+  /** Selects these divisions, from the list of a corps, which stays, or from the panel of a province. */
   private pick(ids: number[]) {
-    if (this.army) this.selectArmy(0, this.listed);
+    this.leaveCorps(ids);
     this.selected.clear();
     for (const id of ids) if (this.store.division(id)?.own) this.selected.add(id);
     this.updatePanel();
@@ -1542,8 +1680,8 @@ export class Game {
    * and may have made way for another one: it stands for the province where most of its divisions
    * are. With a tool in hand it is the cell under the pointer, as the preview shows.
    */
-  private aim(p: Point, hit = this.renderer.hit(p)): number {
-    return !this.tool && !this.buildTool && hit && "stack" in hit ? this.crowded(hit.stack) : this.geo!.find(this.cam.toWorld(p));
+  private aim(p: Point, hit = this.renderer.hit(p), ground = this.cam.toWorld(p)): number {
+    return !this.tool && !this.buildTool && hit && "stack" in hit ? this.crowded(hit.stack) : this.geo!.find(ground);
   }
 
   /** The province with the most of these divisions, the first of those with as many. */
@@ -1622,9 +1760,10 @@ export class Game {
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     const letter = letterOf(e);
     // Held down, these would swap the brush back and forth, or say again and again that nothing is left to do.
-    if (e.repeat && ["e", "v", "c", "s"].includes(letter)) return;
+    if (e.repeat && ["e", "v", "c", "x"].includes(letter)) return;
     if (e.key === "Escape") {
-      if (this.buildTool && (this.site || this.railFrom >= 0)) {
+      if (this.box) this.setBox(null);
+      else if (this.buildTool && (this.site || this.railFrom >= 0)) {
         if (this.site) this.resetStroke(); // only what is being drawn
         else this.railFrom = -1;
         this.showPreview();
@@ -1642,7 +1781,7 @@ export class Game {
     } else if (tools[letter]) {
       const tool = tools[letter];
       this.setTool(this.tool === tool ? null : tool);
-    } else if (letter === "s") {
+    } else if (letter === "x") {
       if (this.army) this.cancelArmyOrders();
       else if (e.shiftKey && this.listedArmies().length) this.cancelListedOrders();
       else this.cancelDivisionOrders();
@@ -1817,6 +1956,8 @@ export class Game {
     const start = performance.now();
     const hurry = start < this.zooming;
     this.hl.loose = this.listed[0] === 0;
+    this.seen = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
+    if (this.box) this.setBox(this.box);
     const animating = this.renderer.draw(this.store, this.cam, this.hl, start, hurry);
     if (hurry && !this.settle) {
       this.settle = setTimeout(() => {
@@ -1830,7 +1971,7 @@ export class Game {
       this.painted.port2.postMessage(null);
     }
     // Battles blink; a slow timer is enough and costs nothing when there are none.
-    if (animating && !this.blink) {
+    if (animating && !this.blink && !this.replay) {
       this.blink = setTimeout(() => {
         this.blink = null;
         this.requestDraw();
@@ -1841,6 +1982,7 @@ export class Game {
   destroy() {
     this.session.stop();
     this.armyBar.dropDrag();
+    this.replay?.close();
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.resting) clearTimeout(this.resting);

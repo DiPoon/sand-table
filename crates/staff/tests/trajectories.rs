@@ -31,7 +31,7 @@ use prost::Message;
 use proto::convert::order_from_message;
 use proto::{pb, staff as wire};
 use sha2::{Digest, Sha256};
-use sim::{ArmyId, Command, Encoder, Engine, FactionId, Membership, Order, State, World};
+use sim::{ArmyId, Command, CorpsRef, Encoder, Engine, FactionId, Membership, Order, State, World};
 use staff::{Map, Staff};
 use view::View;
 
@@ -131,6 +131,12 @@ impl Old {
             .unwrap_or(id)
     }
 
+    /// 그 군단을 명령이 가리키는 법. 만든 틱을 함께 적지 않던 때의 기록이라, 명령을 낸 때 그 번호인 군단으로 읽는다.
+    fn corps_now(&self, id: ArmyId, state: &State) -> CorpsRef {
+        let id = self.army_now(id);
+        id.since(state.army(id).map_or(0, |a| a.founded))
+    }
+
     /// 참모들이 한 틱에 낸 명령을 옛 모양으로 쓴 값. 진영 번호 순이다.
     fn digest(&self, commands: &[Command]) -> String {
         let mut e = Encoder::new();
@@ -164,7 +170,7 @@ impl Old {
                     divisions.iter().for_each(|d| e.u32(d.0));
                     let (kind, army) = match to {
                         Membership::Independent => (0, 0),
-                        Membership::Corps(army) => (1, self.army(*army).0),
+                        Membership::Corps(army) => (1, self.army(army.id).0),
                         Membership::New => (2, 0),
                     };
                     e.u8(kind);
@@ -179,7 +185,7 @@ impl Old {
     }
 
     /// 기록된 계획의 명령에 적힌 군단 번호를 지금의 것으로 바꾼다.
-    fn plan(&self, mut order: staff::Order) -> staff::Order {
+    fn plan(&self, mut order: staff::Order, state: &State) -> staff::Order {
         use staff::Order as O;
         let now = |army: &mut ArmyId| *army = self.army_now(*army);
         match &mut order {
@@ -193,9 +199,10 @@ impl Old {
             | O::Cancelled { .. } => {}
             O::Assign { to, .. } => {
                 if let Membership::Corps(army) = to {
-                    now(army);
+                    *army = self.corps_now(army.id, state);
                 }
             }
+            O::DissolveCorps { army } => *army = self.corps_now(army.id, state),
             O::AttachCorps { army, field: other }
             | O::AssignSector {
                 army, corps: other, ..
@@ -214,19 +221,18 @@ impl Old {
             | O::DisbandField { army }
             | O::Favor { army, .. }
             | O::Receive { army, .. }
-            | O::DissolveCorps { army }
             | O::SetStance { army, .. } => now(army),
         }
         order
     }
 
     /// 기록된, 참모를 거치지 않는 명령에 적힌 군단 번호를 지금의 것으로 바꾼다.
-    fn work(&self, mut order: Order) -> Order {
+    fn work(&self, mut order: Order, state: &State) -> Order {
         if let Order::Raise {
             army: Some(army), ..
         } = &mut order
         {
-            *army = self.army_now(*army);
+            *army = self.corps_now(army.id, state);
         }
         order
     }
@@ -281,13 +287,13 @@ fn replay(file: &str, text: &str) -> String {
                 let message = pb::StaffOrder::decode(&bytes(message)[..]).unwrap();
                 let order = wire::order_from_message(&message).unwrap();
                 // 각본은 받을 수 없는 명령도 낸다. 그때는 계획이 그대로다.
-                let _ = staffs[faction(id).index()].order(&old.plan(order));
+                let _ = staffs[faction(id).index()].order(&old.plan(order, &state));
             }
             ["w", _, id, message] => {
                 let message = pb::Command::decode(&bytes(message)[..]).unwrap();
                 commands.push(Command {
                     faction: faction(id),
-                    order: old.work(order_from_message(&message).unwrap()),
+                    order: old.work(order_from_message(&message).unwrap(), &state),
                 });
             }
             ["t", tick, ..] => {

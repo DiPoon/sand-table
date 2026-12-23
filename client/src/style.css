@@ -31,6 +31,7 @@ body,
   display: flex;
   flex-direction: column;
   height: 100%;
+  user-select: none; /* a drag that begins on marked text is the browser's: no rectangle, no divisions to a card */
 }
 
 .mapwrap {
@@ -755,12 +756,8 @@ input {
 
 .remaining .value.short,
 .economy .value.dry,
-.economy .value.wasting,
-.score .idle {
+.economy .value.wasting {
   color: #ff8a55;
-}
-.score .idle {
-  font-size: 13px;
 }
 
 .score {
@@ -926,13 +923,23 @@ input {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
-/* Under the one about the connection, which may come up as well. */
+/* Under the one about the connection or the one of a match that the server stopped, which may come up as well. */
 .banner.staffless {
-  top: 56px;
+  top: 68px;
+}
+
+.banner.staffless,
+.banner.unattended {
   display: flex;
   align-items: center;
   gap: 12px;
   font-weight: 500;
+}
+
+/* Nothing went wrong: it only says why the match stands still. */
+.banner.unattended {
+  background: rgba(21, 25, 30, 0.95);
+  border-color: var(--line);
 }
 
 .banner[hidden],
@@ -1175,7 +1182,7 @@ button.danger {
   font-weight: 600;
 }
 .lobby-over[hidden],
-.lobby-card button.primary[hidden] {
+.lobby-card button[hidden] {
   display: none;
 }
 
@@ -1644,7 +1651,6 @@ canvas.drawing ~ .panel.listing {
   list-style: none;
   margin: 0;
   padding: 0;
-  user-select: none;
 }
 .roster-list li[data-division] {
   display: grid;
@@ -2038,6 +2044,18 @@ canvas.drawing ~ .panel.listing {
   background: #621f23;
   color: #fff;
   border-left: 4px solid #ff766f;
+}
+/* Over the panels too, so that it shows where it ends. */
+.marquee {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid #fff6c8;
+  background: rgba(255, 246, 200, 0.14);
+  box-shadow: 0 0 0 1px rgba(15, 18, 24, 0.55);
+  pointer-events: none;
+}
+.marquee[hidden] {
+  display: none;
 }
 .held-tool {
   position: absolute;
@@ -2487,4 +2505,138 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
     padding: 3px 5px;
     width: fit-content;
   }
+}
+
+/* ---- A match that is over, watched again: a screen over the game ---- */
+.replay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.replay [hidden] {
+  display: none;
+}
+.replay-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.replay-bar input[type="range"] {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  touch-action: none;
+}
+.replay-bar .play {
+  min-width: 64px;
+}
+.replay-time {
+  min-width: 190px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.replay-paces {
+  display: flex;
+  gap: 2px;
+}
+.replay-paces button {
+  padding: 4px 9px;
+}
+.replay-message {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 14px 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-weight: 600;
+  word-break: keep-all;
+}
+.replay-nations {
+  position: absolute;
+  left: 12px;
+  bottom: 46px; /* over the hint */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 6px 10px;
+  list-style: none;
+  background: rgba(30, 36, 44, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+  pointer-events: none;
+}
+.replay-nations li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.replay-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.replay-head .close {
+  padding: 0 8px;
+}
+.replay-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.replay-owner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+}
+.replay-divisions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.replay-divisions li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.replay-panel .muted {
+  color: var(--muted);
+}
+.replay-divisions .state {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+.lobby-buttons {
+  display: flex;
+  gap: 8px;
+}
+.lobby-buttons[hidden] {
+  display: none;
+}
+.lobby-buttons button {
+  flex: 1;
 }

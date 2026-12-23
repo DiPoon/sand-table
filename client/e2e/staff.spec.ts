@@ -103,10 +103,10 @@ test("the plan stays in the browser and survives it, and the server gets marches
   });
 
   await test.step("operations of every kind become marches and halts", async () => {
-    await a.keyboard.press("s"); // the third corps is selected
+    await a.keyboard.press("x"); // the third corps is selected
     for (const n of ["1", "2"]) {
       await a.keyboard.press(n);
-      await a.keyboard.press("s");
+      await a.keyboard.press("x");
     }
     const [theirs, mine] = [await largestFactory(a, 2), await largestFactory(a, 1)];
     await a.keyboard.press("1");

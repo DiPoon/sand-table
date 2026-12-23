@@ -27,12 +27,13 @@ function recorder() {
     order: (seq) => calls.push(`order ${seq}`),
     send: (_, seq) => calls.push(`send ${seq}`),
     reconnect: () => calls.push("reconnect"),
+    leave: () => calls.push("leave"),
     stop: () => calls.push("stop"),
   };
   return { calls, line };
 }
 
-const begin = { url: "ws://x/ws", join: { matchId: "m", faction: "f", playerName: "p" }, token: "", kept: [] };
+const begin = { url: "ws://x/ws", join: { matchId: "m", faction: "f", playerName: "p" }, token: "", decided: null };
 const bytes = () => new Uint8Array([1, 2, 3]) as Uint8Array<ArrayBuffer>;
 
 describe("the page's end of the thread", () => {
@@ -81,11 +82,11 @@ describe("the page's end of the thread", () => {
 });
 
 describe("what the thread hands over", () => {
-  it("is a message and its plan, never what is saved, which the line keeps", () => {
-    const [message, plan, memory] = [bytes(), bytes(), bytes()];
+  it("is a message and its plan", () => {
+    const [message, plan] = [bytes(), bytes()];
     const shown: Told = { kind: "message", generation: 1, view: true, message, plan, at: 0, posted: 0, marches: 0, refused: {} };
     expect(handed(shown)).toEqual([message.buffer, plan.buffer]);
     expect(handed({ kind: "ordered", seq: 1, posts: false, plan })).toEqual([plan.buffer]);
-    expect(handed({ kind: "save", key: "k", memory })).toEqual([]);
+    expect(handed({ kind: "decided", decided: { key: "k", serial: 1 } })).toEqual([]);
   });
 });

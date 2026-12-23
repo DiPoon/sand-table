@@ -4,7 +4,11 @@
 
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8")]
+    /// The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
+    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+    #[prost(string, tag="10")]
+    pub match_key: ::prost::alloc::string::String,
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -27,7 +31,21 @@ pub mod client_message {
         SetOpponents(super::SetOpponents),
         #[prost(message, tag="8")]
         SetTimeLimit(super::SetTimeLimit),
+        #[prost(message, tag="9")]
+        KeepPlans(super::KeepPlans),
     }
+}
+/// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
+/// one of each faction for as long as the match, and cannot read it. It gives no answer: one that did not arrive shows in the
+/// serial of the next Welcome.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KeepPlans {
+    /// how many decisions of the player are in the plans, as the client counts them
+    #[prost(uint32, tag="1")]
+    pub serial: u32,
+    /// at most 256 KiB; empty = start from none
+    #[prost(bytes="vec", tag="2")]
+    pub plans: ::prost::alloc::vec::Vec<u8>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Hello {
@@ -121,12 +139,29 @@ pub struct AssignDivisions {
     /// found a corps for them instead; army_id must be 0
     #[prost(bool, tag="3")]
     pub new_corps: bool,
+    /// as in ArmyView: the number of a corps that was dissolved is used again
+    #[prost(uint64, tag="4")]
+    pub army_founded: u64,
 }
 /// Its divisions, and those being raised for it, stay in no corps. The next corps founded takes its place.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DissolveCorps {
     #[prost(uint32, tag="1")]
     pub army_id: u32,
+    #[prost(uint64, tag="2")]
+    pub army_founded: u64,
+}
+/// Set on what the production list of the player orders by itself. The server does not know what it means:
+/// it writes it down with the work and shows it to the same faction again, and lets the list change
+/// only works of its own that the player has left alone (docs/economy.md §2).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ByList {
+    /// the line that orders it, or why it pauses
+    #[prost(uint32, tag="1")]
+    pub mark: u32,
+    /// provinces a railway is for; at most 2
+    #[prost(uint32, repeated, tag="2")]
+    pub aim: ::prost::alloc::vec::Vec<u32>,
 }
 /// Build or extend a facility up to a level in each of the provinces. Those the
 /// player does not control are skipped.
@@ -138,6 +173,8 @@ pub struct Build {
     pub provinces: ::prost::alloc::vec::Vec<u32>,
     #[prost(uint32, tag="3")]
     pub level: u32,
+    #[prost(message, optional, tag="4")]
+    pub by_list: ::core::option::Option<ByList>,
 }
 /// Lay or extend a railway up to a level along neighbouring provinces.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -146,9 +183,11 @@ pub struct BuildRail {
     pub route: ::prost::alloc::vec::Vec<u32>,
     #[prost(uint32, tag="2")]
     pub level: u32,
+    #[prost(message, optional, tag="3")]
+    pub by_list: ::core::option::Option<ByList>,
 }
 /// Raise divisions in a province with an operating hub of the player.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Raise {
     #[prost(uint32, tag="1")]
     pub province: u32,
@@ -159,6 +198,10 @@ pub struct Raise {
     pub army_id: u32,
     #[prost(uint32, tag="4")]
     pub count: u32,
+    #[prost(uint64, tag="5")]
+    pub army_founded: u64,
+    #[prost(message, optional, tag="6")]
+    pub by_list: ::core::option::Option<ByList>,
 }
 /// IDs go up, none of them twice. Those that are gone are skipped.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -167,6 +210,8 @@ pub struct PauseWorks {
     pub work_ids: ::prost::alloc::vec::Vec<u32>,
     #[prost(bool, tag="2")]
     pub paused: bool,
+    #[prost(message, optional, tag="3")]
+    pub by_list: ::core::option::Option<ByList>,
 }
 /// What was spent on a facility stays in it, what was spent on a division is lost. The IDs are as in
 /// PauseWorks.
@@ -174,6 +219,8 @@ pub struct PauseWorks {
 pub struct CancelWorks {
     #[prost(uint32, repeated, tag="1")]
     pub work_ids: ::prost::alloc::vec::Vec<u32>,
+    #[prost(message, optional, tag="2")]
+    pub by_list: ::core::option::Option<ByList>,
 }
 /// Tear down a facility in each of the provinces, one level after another. It takes time and no
 /// products, and gives nothing back. Provinces the player does not control, or without the
@@ -222,6 +269,8 @@ pub struct SetCommander {
     /// commander ID, 0 = none
     #[prost(uint32, tag="2")]
     pub commander: u32,
+    #[prost(uint64, tag="3")]
+    pub army_founded: u64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StartMatch {
@@ -260,7 +309,7 @@ pub struct SetTimeLimit {
 
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ServerMessage {
-    #[prost(oneof="server_message::Msg", tags="1, 2, 3, 4, 5, 6")]
+    #[prost(oneof="server_message::Msg", tags="1, 2, 3, 4, 5, 6, 7")]
     pub msg: ::core::option::Option<server_message::Msg>,
 }
 /// Nested message and enum types in `ServerMessage`.
@@ -279,7 +328,13 @@ pub mod server_message {
         MatchStatus(super::MatchStatus),
         #[prost(message, tag="6")]
         Error(super::Error),
+        #[prost(message, tag="7")]
+        Alive(super::Alive),
     }
+}
+/// Still here: once a second. A client that hears nothing for longer has lost the server, though nobody closed the connection
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Alive {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Welcome {
@@ -291,12 +346,15 @@ pub struct Welcome {
     pub r#static: ::core::option::Option<StaticData>,
     #[prost(message, optional, tag="4")]
     pub status: ::core::option::Option<MatchStatus>,
-    /// Own accepted commands for the next tick that the view does not show yet, in receipt order. No client_seq. Left out: marches, halts, sends and the surrender.
+    /// Own accepted commands for the next tick, which the view does not show yet, in receipt order. No client_seq.
     #[prost(message, repeated, tag="5")]
-    pub pending_army_commands: ::prost::alloc::vec::Vec<Command>,
+    pub pending_commands: ::prost::alloc::vec::Vec<Command>,
     /// opaque; another value = another match (a rematch), not the same one sent again
     #[prost(string, tag="6")]
     pub match_key: ::prost::alloc::string::String,
+    /// the last ones kept for this faction in this match; missing if there are none
+    #[prost(message, optional, tag="7")]
+    pub kept_plans: ::core::option::Option<KeepPlans>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaticData {
@@ -650,8 +708,8 @@ pub struct Snapshot {
     pub faction: ::core::option::Option<FactionView>,
     #[prost(message, repeated, tag="6")]
     pub rails: ::prost::alloc::vec::Vec<RailView>,
-    /// What the running factories of every faction make, per tick in thousandths of a product, in the
-    /// order of their IDs: what time-out decides by. Public, but only in a match with a time limit; empty otherwise.
+    /// What the factories that every faction holds make when they run, per tick in thousandths of a product,
+    /// in the order of their IDs: what time-out decides by. Empty in a match without a time limit.
     #[prost(int64, repeated, tag="7")]
     pub scores: ::prost::alloc::vec::Vec<i64>,
     /// the viewer's own, in the order of their IDs
@@ -702,7 +760,7 @@ pub struct SendView {
 }
 /// A facility being built or torn down, or a division being raised. What has been spent on a
 /// facility is in its province or railway.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Work {
     /// counted within the faction
     #[prost(uint32, tag="1")]
@@ -725,11 +783,20 @@ pub struct Work {
     /// spent on the division; ticks spent on the level that is torn down
     #[prost(int64, tag="8")]
     pub progress: i64,
-    #[prost(bool, tag="9")]
-    pub paused: bool,
     /// in the last tick
     #[prost(int64, tag="10")]
     pub received: i64,
+    /// missing: the player ordered it
+    #[prost(message, optional, tag="12")]
+    pub by_list: ::core::option::Option<ByList>,
+    /// the player has paused it, let it go on or changed its level since
+    #[prost(bool, tag="13")]
+    pub touched: bool,
+    #[prost(enumeration="WorkHold", tag="14")]
+    pub hold: i32,
+    /// of the list, if that holds it
+    #[prost(uint32, tag="15")]
+    pub hold_mark: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemovedDivision {
@@ -819,6 +886,9 @@ pub struct MatchStatus {
     /// the match ends with this tick, 0 = no limit
     #[prost(uint64, tag="11")]
     pub time_limit: u64,
+    /// paused by the server: every player had left, or was not heard from
+    #[prost(bool, tag="12")]
+    pub unattended: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Defeat {
@@ -846,8 +916,8 @@ pub struct MatchResult {
 pub struct FactionResult {
     #[prost(uint32, tag="1")]
     pub faction_id: u32,
-    /// what its running factories made per tick at the end, thousandths of a product: what time-out
-    /// decides by. A defeated faction has no land, so it makes nothing
+    /// what the factories it held at the end make per tick when they run, thousandths of a product: what
+    /// time-out decides by. A defeated faction has no land, so it has none
     #[prost(int64, tag="2")]
     pub output: i64,
     /// divisions destroyed
@@ -862,6 +932,39 @@ pub struct Error {
     pub message: ::prost::alloc::string::String,
     #[prost(bool, tag="3")]
     pub fatal: bool,
+}
+// ---- Watching a finished match again (HTTP, POST /api/replay) ----
+
+/// Body of the request. The token goes here and not into the address, as addresses end up in logs.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReplayRequest {
+    #[prost(string, tag="1")]
+    pub match_id: ::prost::alloc::string::String,
+    /// Welcome.match_key
+    #[prost(string, tag="2")]
+    pub match_key: ::prost::alloc::string::String,
+    /// Welcome.session_token
+    #[prost(string, tag="3")]
+    pub session_token: ::prost::alloc::string::String,
+    /// past the end of the match: its last tick
+    #[prost(uint64, tag="4")]
+    pub tick: u64,
+}
+/// Body of the answer. Only who sits in a match that is over gets one.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReplayFrame {
+    /// the tick the match ended at
+    #[prost(uint64, tag="1")]
+    pub end: u64,
+    /// without a view: the server replays the match against its record, and has come this far
+    #[prost(uint64, tag="2")]
+    pub checked: u64,
+    /// the replay does not match the record: there is nothing to see
+    #[prost(bool, tag="3")]
+    pub broken: bool,
+    /// the whole map at that tick, without fog and without what is a faction's own
+    #[prost(message, optional, tag="4")]
+    pub view: ::core::option::Option<Snapshot>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -968,6 +1071,43 @@ impl WorkKind {
         }
     }
 }
+/// Who has paused a work or let it go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum WorkHold {
+    /// nobody
+    Unspecified = 0,
+    /// the player paused it
+    ByHand = 1,
+    /// the production list paused it
+    ByList = 2,
+    /// the player let it go on: the list does not pause it again
+    LetGo = 3,
+}
+impl WorkHold {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "WORK_HOLD_UNSPECIFIED",
+            Self::ByHand => "WORK_HOLD_BY_HAND",
+            Self::ByList => "WORK_HOLD_BY_LIST",
+            Self::LetGo => "WORK_HOLD_LET_GO",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "WORK_HOLD_UNSPECIFIED" => Some(Self::Unspecified),
+            "WORK_HOLD_BY_HAND" => Some(Self::ByHand),
+            "WORK_HOLD_BY_LIST" => Some(Self::ByList),
+            "WORK_HOLD_LET_GO" => Some(Self::LetGo),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum RemoveReason {
@@ -1066,6 +1206,8 @@ pub enum RejectReason {
     MatchOver = 27,
     SendsFull = 28,
     UnknownSend = 29,
+    /// it was said about another corps with this number, or another match
+    Stale = 30,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1101,6 +1243,7 @@ impl RejectReason {
             Self::MatchOver => "REJECT_REASON_MATCH_OVER",
             Self::SendsFull => "REJECT_REASON_SENDS_FULL",
             Self::UnknownSend => "REJECT_REASON_UNKNOWN_SEND",
+            Self::Stale => "REJECT_REASON_STALE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1133,6 +1276,7 @@ impl RejectReason {
             "REJECT_REASON_MATCH_OVER" => Some(Self::MatchOver),
             "REJECT_REASON_SENDS_FULL" => Some(Self::SendsFull),
             "REJECT_REASON_UNKNOWN_SEND" => Some(Self::UnknownSend),
+            "REJECT_REASON_STALE" => Some(Self::Stale),
             _ => None,
         }
     }

@@ -105,13 +105,18 @@ fn assert_second_refused(home: &Path, name: &str, addr: &str) {
 /// 판의 호스트.
 struct Host {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// 하고 있는 판의 이름. 보내는 말마다 싣는다. 서버는 다른 판을 두고 한 말을 듣지 않는다.
+    match_key: String,
 }
 
 impl Host {
     async fn join(addr: &str) -> Host {
         let url = format!("ws://{addr}/ws");
         let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-        let mut host = Host { socket };
+        let mut host = Host {
+            socket,
+            match_key: String::new(), // `Welcome`이 알려 준다
+        };
         host.send(Msg::Hello(pb::Hello {
             protocol_version: proto::PROTOCOL_VERSION,
             match_id: "m".into(),
@@ -120,13 +125,17 @@ impl Host {
             session_token: String::new(),
         }))
         .await;
+        host.wait_for_match().await;
         host
     }
 
     async fn send(&mut self, msg: Msg) {
-        let bytes = pb::ClientMessage { msg: Some(msg) }.encode_to_vec();
+        let message = pb::ClientMessage {
+            msg: Some(msg),
+            match_key: self.match_key.clone(),
+        };
         self.socket
-            .send(Message::Binary(bytes.into()))
+            .send(Message::Binary(message.encode_to_vec().into()))
             .await
             .unwrap();
     }
@@ -142,10 +151,22 @@ impl Host {
                 continue;
             };
             let message = pb::ServerMessage::decode(bytes).unwrap();
-            if done(&message.msg.unwrap()) {
+            let message = message.msg.unwrap();
+            if let pb::server_message::Msg::Welcome(welcome) = &message {
+                self.match_key.clone_from(&welcome.match_key);
+            }
+            if done(&message) {
                 return;
             }
         }
+    }
+
+    /// 판이 열리기를 기다린다: 들어왔을 때와 새 판이 열렸을 때 온다.
+    async fn wait_for_match(&mut self) {
+        self.wait("the match", |m| {
+            matches!(m, pb::server_message::Msg::Welcome(_))
+        })
+        .await;
     }
 
     /// 지금부터 `ticks`틱이 흐를 때까지 기다린다.
@@ -223,10 +244,7 @@ async fn a_rematch_stays_locked() {
     .await;
     host.wait_for_phase(pb::MatchPhase::Ended).await;
     host.send(Msg::Rematch(pb::Rematch {})).await;
-    host.wait("the next match", |m| {
-        matches!(m, pb::server_message::Msg::Welcome(_))
-    })
-    .await;
+    host.wait_for_match().await;
     assert!(home.path().join("m.finished/0001").join(LOG_FILE).exists());
 
     assert_second_refused(home.path(), "second", "127.0.0.1:0");

@@ -94,21 +94,25 @@ impl Mirror {
                 facility,
                 provinces,
                 level,
+                ..
             } => Order::Build {
                 facility: *facility,
                 provinces: provinces.iter().map(p).collect(),
                 level: *level,
+                by: None,
             },
             Order::Raise {
                 at,
                 unit_type,
                 army,
                 count,
+                ..
             } => Order::Raise {
                 at: p(at),
                 unit_type: *unit_type,
-                army: army.map(|a| self.armies[&a]),
+                army: army.map(|a| self.armies[&a.id].since(a.founded)),
                 count: *count,
+                by: None,
             },
             Order::Send { path, amount } => Order::Send {
                 path: path.iter().map(p).collect(),
@@ -233,12 +237,14 @@ fn orders(world: &World, state: &State) -> (Vec<staff::Order>, Vec<Order>) {
         facility: Build::Factory,
         provinces: works.clone(),
         level: 3,
+        by: None,
     });
     out.push(Order::Raise {
         at: largest_factory(world, 0),
         unit_type: sim::UnitTypeId(1),
-        army: Some(corps[1]),
+        army: Some(corps[1].since(0)),
         count: 2,
+        by: None,
     });
     (plans, out)
 }

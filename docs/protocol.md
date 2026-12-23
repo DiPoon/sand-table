@@ -5,13 +5,13 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 13이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 64 KiB와 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 14다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 맡아 두는 계획의 상한(256 KiB)에 봉투의 몫을 더한 것과 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
 
 ## 2. 접속 흐름
 
 ```
 C → S   Hello{protocol_version, match_id, faction, player_name, session_token?}
-S → C   Welcome{faction_id, session_token, static, status, pending_army_commands, match_key}      실패하면 Error 후 연결 종료
+S → C   Welcome{faction_id, session_token, static, status, pending_commands, match_key, kept_plans?}      실패하면 Error 후 연결 종료
 S → C   Snapshot{tick = T, ...}                                 이 플레이어에게 보이는 상태 전체
 S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 ```
@@ -24,7 +24,9 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 살아 있는 연결이 있으면 `session_token`이 일치할 때만 교체한다 (기존 연결은 끊는다). 아니면 `FACTION_TAKEN`. 교체한 연결은 기존 연결의 접속 순서를 이어받으므로 호스트는 그대로 호스트다.
 - 계정·인증은 없다. 토큰은 서버 메모리에만 있어서 서버를 재시작하면 모든 슬롯이 다시 빈다.
 
-재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_army_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 입력이다. 사단의 이동과 정지, 보내기, 항복이 빠지고 군단의 편성과 군단장, 건설과 창설과 철거의 명령이 들어 있다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 이 목록을 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 적용 전의 편성과 건설이 보인다. 보내기는 참모가 새 뷰에서 다시 정하므로 알리지 않는다. 작전과 사단의 길은 서버가 모르므로 이 목록에 없고, 화면이 브라우저에 저장한 참모의 기억에서 이어진다([operations.md §8](operations.md#8-화면과-저장)).
+재접속도 `Welcome` 뒤에 `Snapshot`을 받는다. `pending_commands`는 자기 진영에서 접수하고 아직 틱에 적용하지 않은 명령 전부다. 서버는 접수 순서를 보존하고 이전 연결의 `client_seq`는 0으로 보낸다. 화면은 그 가운데 군단의 편성과 군단장, 건설과 창설과 철거를 스냅샷의 사본에만 적용하고 다음 틱의 델타를 받으면 비운다. 그래서 일시정지 중 새로고침해도 적용 전의 편성과 건설이 보인다. 사단의 이동과 정지, 보내기는 참모가 읽는다.
+
+`kept_plans`는 이 판에서 이 진영이 마지막으로 맡긴 것(`KeepPlans`)이다. 아직 맡긴 것이 없으면 없다. 참모는 이것과 기다리는 명령과 스냅샷에서 새로 시작한다([operations.md §8](operations.md#8-화면과-저장)). **나라의 자리를 보고 주므로**, 나간 사람의 나라에 다른 사람이 앉으면 군단과 함께 이어받는다.
 
 방이 `LOBBY` 단계면 접속한 사람들이 진영을 잡고 기다리다가 호스트가 `StartMatch`를 보내면 시작한다. 시작할 때 비어 있던 진영은 상대가 맡고([opponents.md](opponents.md#4-방에-앉는-법)), 그 진영에는 들어갈 수 없다(`FACTION_TAKEN`). 호스트가 상대를 껐거나 시작할 때 사람이 잡았다가 나간 진영에는 `RUNNING` 단계에도 같은 흐름으로 들어갈 수 있다 (중간 참여). 서버만 시뮬레이션하므로 중간 참여에 필요한 것은 `Snapshot` 한 번뿐이다.
 
@@ -41,17 +43,21 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `SetSpeed` | `speed` (1~5) | 배속 변경. 호스트만 |
 | `SetOpponents` | `fill` | 시작할 때 빈 진영을 [상대](opponents.md)가 맡을지 고른다. 호스트만, `LOBBY`에서만 |
 | `SetTimeLimit` | `ticks` | 이 판의 제한 시간(틱, 0은 없음, 1,000,000까지). 호스트만, `LOBBY`에서만. 다음에 여는 새 판도 이 값으로 시작한다. 모두가 새 `Snapshot`을 받는다: 제한 시간이 있는 판에서만 `scores`가 있기 때문이다 |
+| `KeepPlans` | `serial`, `plans` | 플레이어가 정한 것을 맡긴다. 서버는 읽지 않고, 진영마다 마지막 것 하나를 두었다가 다음 `Welcome`에 그대로 싣는다. 256 KiB까지이고, 넘으면 해석할 수 없는 메시지처럼 접속을 끊는다(기본 클라이언트는 보내지 않고 플레이어에게 알린다). `plans`가 비면 비운다. 답은 없다: 닿지 않은 것은 다음 `Welcome`의 `serial`이 작은 것으로 안다([operations.md §8](operations.md#8-화면과-저장)) |
 | `Rematch` | | 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만, `ENDED`에서만. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
+
+**`Hello`를 뺀 모든 메시지에 `match_key`를 싣는다**(봉투 `ClientMessage`의 필드. `Welcome.match_key`의 값). 새 판은 같은 접속에서 열리므로, 늦게 닿은 앞 판의 말이 새 판에 적용되지 않게 한다. 지금의 판이 아니거나 비어 있으면 명령은 `STALE`로 거부하고, 다른 것은 버린다.
 
 서버 → 클라이언트:
 
 | 메시지 | 필드 | 언제 |
 |---|---|---|
-| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_army_commands`, `match_key` | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 참모가 쓰는 예약 한도 `max_queued`, 시나리오의 제한 시간 `time_limit`(틱, 0은 없음. 이 판의 것은 `MatchStatus`에 있다), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
-| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]` | `Welcome` 직후 1회, 그리고 대기실에서 제한 시간이 바뀌었을 때. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다의 지금 돌고 있는 생산량(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
+| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_commands`, `match_key`, `kept_plans`(없을 수 있다) | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장, 참모가 쓰는 예약 한도 `max_queued`, 시나리오의 제한 시간 `time_limit`(틱, 0은 없음. 이 판의 것은 `MatchStatus`에 있다), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
+| `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]` | `Welcome` 직후 1회, 그리고 대기실에서 제한 시간이 바뀌었을 때. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다 지금 가진 생산 시설의 생산량 합(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `dissolved_armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `unattended` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `unattended`는 사람이 모두 나갔거나 조용해서 서버가 멈춘 판인가(껐다 켠 판도 그렇다. 재개하면 풀린다), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수 |
+| `Alive` | | 1초마다. 줄은 5초 동안 아무것도 오지 않으면 다시 접속한다 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
 ## 4. 명령과 검증
@@ -69,10 +75,12 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 사단이 후퇴 중 | `DIVISION_RETREATING` |
 | 길의 프로빈스 ID가 없음 | `UNKNOWN_PROVINCE` |
 | 길의 칸이 바로 앞 칸에서 들어갈 수 있는 이웃이 아님 | `INVALID_ROUTE` |
+| 이 판이 아닌 판에 대고 한 말이거나(모든 명령), 그 번호의 군단을 만든 틱이 다름(군단을 가리키는 명령) | `STALE` |
 | 진영의 대기 명령이 상한 초과. 사단의 이동과 정지는 여기에 걸리지 않는다 | `QUEUE_FULL` |
 | 방이 아직 시작하지 않음 | `MATCH_NOT_STARTED` |
 | 판이 끝났거나 자기 진영이 이미 졌음. 모든 명령에 공통이다 | `MATCH_OVER` |
 
+- 군단의 번호는 해체한 뒤 다시 쓰인다. 그래서 군단을 가리키는 명령에는 `ArmyView.founded`를 `army_founded`로 함께 싣고, 접수할 때와 틱에 적용할 때 모두 견준다.
 - `NOT_YOUR_DIVISION`은 "없음"과 "남의 것"을 일부러 구분하지 않는다. 구분하면 보이지 않는 적 사단의 생존 여부가 새어 나간다.
 - 전투 중인 사단에도 명령을 내릴 수 있다. 공격 측과 방어 측의 이탈이 이것으로 이루어진다.
 - `LOBBY` 단계에서는 명령을 받지 않는다 (`MATCH_NOT_STARTED`).
@@ -88,14 +96,15 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 명령 | 필드 | 동작 |
 |---|---|---|
-| `AssignDivisions` | `division_ids`, `army_id`, `new_corps` | 사단들을 군단에 넣는다. `army_id`가 0이면 군단에서 빼고, `new_corps`면 새 군단을 만들어 넣는다. 자기의 살아 있는 사단이 아닌 번호는 건너뛰고, 하나도 남지 않으면 `NOT_YOUR_DIVISION`으로 거부한다. 사단이 하던 이동과 전투는 그대로다. |
-| `SetCommander` | `army_id`, `commander` | 군단장을 옮기거나 배정한다. 0은 해임이다. |
-| `DissolveCorps` | `army_id` | 군단을 해체한다. 남은 사단과, 그 군단에 넣으려고 만들던 사단은 군단 없이 남는다. 없는 군단, 남의 군단, 이 틱에 먼저 접수한 명령으로 생길 군단이면 `NOT_YOUR_ARMY`다. |
+| `AssignDivisions` | `division_ids`, `army_id`, `army_founded`, `new_corps` | 사단들을 군단에 넣는다. `army_id`가 0이면 군단에서 빼고, `new_corps`면 새 군단을 만들어 넣는다. 자기의 살아 있는 사단이 아닌 번호는 건너뛰고, 하나도 남지 않으면 `NOT_YOUR_DIVISION`으로 거부한다. 사단이 하던 이동과 전투는 그대로다. |
+| `SetCommander` | `army_id`, `army_founded`, `commander` | 군단장을 옮기거나 배정한다. 0은 해임이다. |
+| `DissolveCorps` | `army_id`, `army_founded` | 군단을 해체한다. 남은 사단과, 그 군단에 넣으려고 만들던 사단은 군단 없이 남는다. 없는 군단이나 남의 군단이면 `NOT_YOUR_ARMY`, 이 틱에 먼저 접수한 명령으로 생길 군단이면 `STALE`이다. |
 
 | 검사 | 거부 사유 |
 |---|---|
 | 명령 본문 오류. 사단의 목록이 있을 수 있는 수보다 김 | `MALFORMED` |
-| 없는 군단, 남의 군단, 아직 만들지 않은 군단 | `NOT_YOUR_ARMY` |
+| 없는 군단, 남의 군단 | `NOT_YOUR_ARMY` |
+| 그 번호의 군단을 만든 틱이 다름, 이 틱에 생길 군단 | `STALE` |
 | 없는 군단장 | `UNKNOWN_COMMANDER` |
 | 군단이 이미 9개 | `CORPS_FULL` |
 
@@ -109,13 +118,15 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 |---|---|---|
 | `Build` | `facility`, `provinces[]`, `level` | 칸마다 생산 시설이나 허브를 `level`까지 짓는다. 자기가 통제하지 않는 칸은 건너뛴다. 이미 짓고 있으면 목표만 바꾼다. |
 | `BuildRail` | `route[]`, `level` | 이웃한 칸을 차례로 잇는 철도를 `level`까지 짓는다. 이미 그 레벨인 변은 건너뛴다. |
-| `Raise` | `province`, `unit_type`, `army_id`, `count` | 교전이 없는 자기 허브가 있는 칸에서 사단을 1~20개 만든다. `army_id`가 0이면 독립 사단이다. |
+| `Raise` | `province`, `unit_type`, `army_id`, `army_founded`, `count` | 교전이 없는 자기 허브가 있는 칸에서 사단을 1~20개 만든다. `army_id`가 0이면 독립 사단이다. |
 | `Demolish` | `facility`, `provinces[]` | 칸마다 생산 시설이나 허브를 철거한다. 자기 칸이 아니거나 그 시설이 없는 칸은 건너뛴다. |
 | `DemolishRail` | `route[]` | 이웃한 칸을 차례로 잇는 길의 철도를 철거한다. 철도가 없는 변은 건너뛴다. |
 | `PauseWorks` | `work_ids[]`, `paused` | 일을 멈추거나 잇는다. 번호는 오름차순으로, 겹치지 않게 적는다. 없는 번호는 건너뛴다. |
 | `CancelWorks` | `work_ids[]` | 일을 거둔다. 번호를 적는 법은 같다. 시설의 진행량은 남고, 창설과 철거의 진행량은 사라진다. |
 
 규칙은 [economy.md §2](economy.md#2-시설)에 있다.
+
+`Build`, `BuildRail`, `Raise`, `PauseWorks`, `CancelWorks`에는 `by_list`를 붙일 수 있다. 플레이어가 아니라 자동 생산 목록이 냈다는 표지다: 어느 줄인가나 왜 멈추는가(`mark`)와, 철도면 무엇을 이으려는가(`aim`, 칸 둘까지). 서버는 뜻을 모르고 일에 적어 그 진영의 뷰에 싣는다. 표지가 있는 명령은 플레이어가 손댄 것을 바꾸지 못한다([누가 시켰는가](economy.md#누가-시켰는가)).
 
 | 검사 | 거부 사유 |
 |---|---|
@@ -152,7 +163,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 한 진영이 한 틱에 소속을 바꾸는 명령들에 적는 사단의 합은 10,000까지, 새 보내기의 길에 적는 칸의 합은 32,768(가장 긴 길 256개)까지다.
 - 명령은 한 틱에 256개까지 쌓고, 거부된 것까지 세어 512개를 넘으면 검사하지 않고 거부한다. 사단의 이동과 정지는 세지 않는다: 한 사단의 것은 마지막 하나만 남으므로 틱은 늘지 않는다. 받는 데 하나에 0.002ms쯤이 들어, 한 틱에 수천 개를 보내면 그만큼 는다.
 
-이 합들은 거부된 명령의 것도 세고, 넘으면 `QUEUE_FULL`이다. 유럽만 한 지도(5,200칸)에서 일과 보내기를 한도까지 건 나라가 종류마다 가장 나쁘게 낸 묶음의 접수와 틱이 저마다 1ms 안이다(가장 긴 것은 보내기를 거두고 거는 것을 섞은 틱 0.97ms)(`cargo bench -p sim --bench step -- flood`, 2026-12-19).
+이 합들은 거부된 명령의 것도 세고, 넘으면 `QUEUE_FULL`이다. 유럽만 한 지도(5,200칸)에서 일과 보내기를 한도까지 건 나라가 종류마다 가장 나쁘게 낸 묶음의 접수와 틱이 저마다 1.2ms 안이다(가장 긴 것은 칸 넷씩 짓는 틱 1.10ms)(`cargo bench -p sim --bench step -- flood`, 2026-12-23).
 
 길의 칸이 누구의 것인지는 거부 사유가 되지 않는다. 열리지 않은 길의 보내기는 열릴 때까지 기다린다.
 
@@ -172,7 +183,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `SendView` (자기 것만) | 걸어 둔 보내기의 `id`, `path[]`, `left`(아직 보내지 않은 양), `moved`(지난 틱에 옮긴 양). 구간마다 지나는 양은 화면이 이것에서 센다 |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
 | `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `received`(지난 틱에 회복에 쓴 생산품), `army`(0 = 없음), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
-| `FactionView` (자기 진영만) | 지난 틱의 `potential`(모두 돌 때의 생산량), `made`(만든 양), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(칸이 가득 차 만들지 못한 양), 그리고 `works[]`(짓고 만들고 철거하는 일) |
+| `FactionView` (자기 진영만) | 지난 틱의 `potential`(모두 돌 때의 생산량), `made`(만든 양), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(칸이 가득 차 만들지 못한 양), 그리고 `works[]`(짓고 만들고 철거하는 일. 처음 시킨 목록의 표지 `by_list`, 그 뒤 손을 댔는가 `touched`, 누가 멈췄거나 잇게 했는가 `hold`가 있다) |
 | `ArmyView` (자기 진영만) | 군단의 `id`, `name`, `commander`, `founded`(만든 틱), `place`(진영 안에서 몇째 자리인가, 1부터). 빈 자리는 보내지 않는다. 해체한 군단의 번호를 새 군단이 다시 쓰므로, 같은 군단인지는 `founded`까지 보아야 안다 |
 
 - 공격 측은 따로 싣지 않는다. 후퇴 중이 아닌데 `province`의 `controller`가 자기 `faction`이 아닌 사단이 그 칸의 공격 측이다.
@@ -203,11 +214,12 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - `Hello` 이후에도 해석할 수 없는 메시지(디코딩 실패, 텍스트 프레임, 빈 `oneof`)를 받으면 `BAD_MESSAGE`(fatal)를 보내고 끊는다.
 - `MatchStatus`는 이벤트(메시지 하나 또는 틱 하나)를 다 처리한 뒤에 한 번 보낸다. 그 사이에 느린 클라이언트가 끊겨도 남은 참가자는 최종 상태를 마지막으로 받는다.
 - `Delta.tick`은 항상 직전 값 + 1이다. 건너뛰었다면 클라이언트는 재접속한다.
-- 일시정지 중에는 `Delta`가 오지 않는다. 연결 생존 확인은 WebSocket ping/pong으로 한다.
+- 일시정지 중에는 `Delta`가 오지 않는다. 연결이 살아 있는지는 따로 본다.
+- **소식 없는 끊김**: 서버는 1초마다 WebSocket ping과 `Alive`를 보낸다. 한 접속에서 5초 동안 아무것도 오지 않으면 그 사람을 조용한 것으로 보고, **앉은 사람이 모두 조용하면**(또는 모두 나갔으면) 흐르는 판을 멈추고 `MatchStatus.unattended`를 참으로 한다. 한 사람이라도 소식이 있으면 멈추지 않는다. 소식이 다시 와도 저절로 흐르지 않는다: 재개는 사람이 누른다. 접속을 끊는 것은 50초 동안 조용할 때다. 느린 망에서 큰 스냅샷에 밀려 몇 초 조용한 접속을 끊으면, 스냅샷을 처음부터 다시 받다가 또 끊긴다.
 
 ## 8. HTTP
 
-같은 서버가 WebSocket 외에 HTTP로 세 가지를 제공한다.
+같은 서버가 WebSocket 외에 HTTP로 네 가지를 제공한다.
 
 **`GET /api/match?id=<match>`** : 접속 전에 보여 줄 방 정보. JSON이고 캐시하지 않는다 (`Cache-Control: no-store`).
 
@@ -232,4 +244,37 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 참가하지 않은 사람도 받으므로 시나리오와 지도에 적힌 것만 있다. 판이 흐르는 중에 물어도 **시작할 때의 값**이고, 지금의 사단과 재고는 들어 있지 않다. 방을 열 때 한 번 만들어 두므로 판이 무엇을 했든 바이트까지 같다.
 - 없는 방이면 `404`. 유럽(4,546칸)에서 약 470KB다.
 
+**`POST /api/replay`** : 끝난 판의 한때를 안개 없이 본다 (§9).
+
 **정적 파일** : `sandtable-server --web <dir>`(기본 `client/dist`, 레포의 루트에서 띄울 때) 디렉토리가 서버 시작 시점에 있으면 `/`에서 제공한다. `/`(페이지)에는 `Cache-Control: no-cache`를 붙여 새 빌드가 새로고침으로 반영되게 하고, 해시가 붙은 `assets/`는 기본 캐시를 그대로 둔다.
+
+## 9. 끝난 판 다시 보기
+
+판이 끝나면 앉아 있는 사람은 누구나 그 판의 아무 때나 전체 지도로 볼 수 있다. 청하고 받는 것은 WebSocket이 아니라 `POST /api/replay`다: 뷰 하나가 커서(유럽의 긴 판에서 약 130KB) 방의 송신 큐에 쌓지 않으려는 것이다. 본문은 `ReplayRequest`(1KB까지), 답은 `ReplayFrame`이고 둘 다 protobuf다(`application/x-protobuf`, `no-store`).
+
+| 청 | |
+|---|---|
+| `match_id`, `match_key` | 어느 방의 어느 판인가. `match_key`는 `Welcome`에서 받은 것 |
+| `session_token` | `Welcome`에서 받은 토큰. 주소에 싣지 않는다: 주소는 여러 곳의 기록에 남는다 |
+| `tick` | 보고 싶은 때. 끝난 틱보다 크면 끝난 틱으로 본다 |
+
+| 답 | |
+|---|---|
+| `end` | 판이 끝난 틱 |
+| `view` | 그 틱에 모두가 보이는 뷰([state.md §6](state.md#6-뷰-플레이어에게-보이는-상태)). 메시지는 `Snapshot`이다 |
+| `broken` | 다시 돌린 판이 기록과 맞지 않는다. `view`는 없고, 다시 물어도 같다 |
+| `checked` | 둘 다 없으면 아직 대조하는 중이고, 여기까지 했다. 조금 뒤에 다시 묻는다 |
+
+| 상태 | 뜻 |
+|---|---|
+| `200` | `ReplayFrame` |
+| `400`, `413` | 해석할 수 없는 본문, 너무 큰 본문 |
+| `403` | 볼 수 없다. 판이 끝나지 않았는지, 토큰이 틀렸는지, 다른 판의 이름인지 가리지 않는다 |
+| `404` | 없는 방 |
+| `409` | 답하기 전에 같은 사람이 새로 청했거나 새 판이 열렸다 |
+| `503` | 방이 멈췄다 |
+
+- **끝난 판에서만 보인다.** 볼 수 있는지는 방의 태스크가 정한다(`Room::watch`): 판이 `ENDED`이고, `match_key`가 지금 판의 것이고, 토큰이 지금 앉은 사람의 것이어야 한다. 먼저 진 사람도 판이 끝나야 본다. 끝난 뒤에 들어온 사람은 볼 수 있다.
+- **대조한 다음에만 보인다.** 처음 청이 오면 방마다 하나인 스레드(`crates/server/src/film.rs`)가 판을 틱 0부터 다시 돌리며 로그의 `HASH`와, 그리고 끝난 상태의 해시와 견준다. 하나라도 다르면 `broken`이고 까닭은 서버의 로그에 남는다.
+- **방의 일을 막지 않는다.** 방은 청을 스레드에 넘기고 기다리지 않는다. 한 사람의 청은 마지막 것만 남는다. 다시 보기는 상태, 로그, 맡아 둔 계획을 바꾸지 않는다.
+- 스레드는 돌리면서 상태를 24틱마다 잡아 두고, 128개가 넘으면 하나 걸러 버리고 간격을 두 배로 한다. 어느 때로 가든 가장 가까운 앞의 상태에서 돌린다. 이 메모리는 새 판을 열거나 서버를 끌 때까지 남는다.

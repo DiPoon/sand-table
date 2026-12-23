@@ -13,15 +13,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use opponent::Policy;
-use persist::{Header, LimitFrom, PersistError};
+use persist::{Header, LimitFrom, PersistError, Tape};
 use sim::{
     Command, Defeat, Engine, FactionId, Order, Planned, RejectReason, SIM_VERSION, State, World,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use view::{Delta, View};
 
+use crate::film::{Ask, Film, Reel, Source, Watched};
 use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
 use crate::seat::News;
+use crate::shelf::{Kept, Shelf};
 use crate::sight::Sight;
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
@@ -38,6 +40,9 @@ const MOST_UNREAD: usize = 256;
 /// 명령의 결과는 느린지를 가리는 데 세지 않는다. 명령마다 하나씩이라, 큰 군에 작전을 걸면 잘 읽고 있는 세션에도
 /// 한순간에 수백, 수천 개가 쌓인다. 다만 쏟아붓기만 하고 읽지 않는 세션이 메모리를 끝없이 쓰지 못하게 묶는다.
 pub const OUTBOX_CAPACITY: usize = 16_384;
+
+/// 맡아 두는 계획 하나의 가장 큰 크기(protocol.md §8). 이보다 큰 것을 보내면 끊는다.
+pub const MOST_KEPT: usize = 256 << 10;
 
 /// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.
 const STATS_EVERY: u32 = 500;
@@ -95,6 +100,13 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 연결은 닫히지 않았는데 한동안 소식이 없거나(`quiet`), 다시 소식이 왔다.
+    Quiet {
+        /// 접속.
+        client: ClientId,
+        /// 조용한가.
+        quiet: bool,
+    },
     /// 명령. 해석할 수 없는 명령이면 `order`가 `None`이다.
     Command {
         /// 접속.
@@ -103,6 +115,26 @@ pub enum Event {
         seq: u32,
         /// 명령의 내용.
         order: Option<Order>,
+    },
+    /// 이름이 `match_key`인 판을 두고 한 말. 사람의 세션은 `Join`과 `Leave`와 `Kick` 말고는 모두 여기에 담아 보낸다(`Quiet`도 아니다: 판을 두고
+    /// 한 말이 아니다).
+    ///
+    /// 새 판은 같은 연결 위에서 열리므로, 앞 판을 보고 보낸 것이 새 판에 닿을 수 있다. 군단과 일의 번호는 판마다 처음부터
+    /// 세므로 그대로 받으면 새 판의 다른 것에 적용된다.
+    Said {
+        /// 보낸 쪽이 보던 판([`Outgoing::Welcome`]의 `match_key`).
+        match_key: String,
+        /// 한 말.
+        event: Box<Event>,
+    },
+    /// 정한 것을 맡긴다. 서버는 읽지 않고, 이 진영에 다시 접속하면 돌려준다.
+    Keep {
+        /// 접속.
+        client: ClientId,
+        /// 맡기는 것.
+        kept: Kept,
+        /// 방이 이 일을 끝내면 버려지는 표. 세션은 이것이 돌아와야 다음 것을 보내므로, 큰 것을 쏟아부어도 방에 쌓이지 않는다.
+        slot: Option<OwnedSemaphorePermit>,
     },
     /// 시작한다. 호스트만.
     Start {
@@ -141,6 +173,17 @@ pub enum Event {
     Rematch {
         /// 접속.
         client: ClientId,
+    },
+    /// 끝난 판의 한때를 안개 없이 보여 달라(`Film`). WebSocket이 아니라 HTTP로 온다.
+    Watch {
+        /// 청하는 사람의 토큰([`Outgoing::Welcome`]의 `token`).
+        token: String,
+        /// 어느 판인가([`Outgoing::Welcome`]의 `match_key`).
+        match_key: String,
+        /// 볼 틱.
+        tick: u64,
+        /// 답할 곳.
+        reply: oneshot::Sender<Watched>,
     },
     /// 치명적인 오류를 보내고 끊는다(해석할 수 없는 메시지를 보낸 세션).
     Kick {
@@ -188,6 +231,8 @@ struct Player {
     /// 들어온 순서. 가장 작은 참가자가 호스트다.
     order: u64,
     token: String,
+    /// 한동안 소식이 없는가([`Event::Quiet`]).
+    quiet: bool,
     /// 마지막으로 보낸 뷰. 다음 틱의 델타는 이것과의 차이다.
     last_view: View,
     outbox: mpsc::Sender<Outgoing>,
@@ -255,12 +300,22 @@ pub struct Room {
     engine: Engine,
     state: State,
     storage: Option<Storage>,
+    /// 기록을 남기지 않는 판의 명령. 끝난 뒤에 다시 보는 데만 쓴다. 기록을 남기는 판은 로그에 있으므로 비어 있다.
+    tape: Tape,
+    /// 끝난 판을 다시 돌리는 스레드. 누가 처음 청할 때 띄운다.
+    film: Option<Film>,
+    /// 진영마다 맡아 둔 계획. 자리를 비워도 이 판이 있는 동안 남는다.
+    kept: Vec<Option<Kept>>,
+    /// 그것을 파일에 적는 곳. 영속성을 끈 판에는 없다.
+    shelf: Option<Shelf>,
     /// 어느 판인가([`match_key`]).
     match_key: String,
     speeds: Vec<Duration>,
 
     phase: Phase,
     paused: bool,
+    /// 멈춘 까닭이 지휘하는 사람이 없어서인가([`Status::unattended`]).
+    unattended: bool,
     speed: u32,
     /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
     players: Vec<Option<Player>>,
@@ -353,6 +408,7 @@ impl Room {
         };
         log_recovery(&id, &state, &notes);
         let match_key = match_key(storage.as_ref())?;
+        let (shelf, kept) = open_shelf(storage.as_ref(), &match_key, factions);
         policies.resize(factions, Policy::default());
 
         // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
@@ -378,6 +434,10 @@ impl Room {
             engine,
             state,
             storage,
+            tape: Tape::default(),
+            film: None,
+            kept,
+            shelf,
             match_key,
             speeds,
             phase: match (over, resumed) {
@@ -386,6 +446,7 @@ impl Room {
                 (false, false) => Phase::Lobby,
             },
             paused: resumed && !over,
+            unattended: resumed && !over,
             speed: 0,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
@@ -475,6 +536,8 @@ impl Room {
             }
             let limit = self.engine.world().time_limit;
             storage.before_step(self.state.tick + 1, &commands, limit)?;
+        } else {
+            self.tape.push_commands(self.state.tick + 1, &commands);
         }
         let defeated = self.defeats().count();
         let result = self.engine.step(&mut self.state, &commands);
@@ -629,6 +692,8 @@ impl Room {
         self.seats.fill_with(|| None);
         self.status_dirty = false;
         self.publish_info();
+        self.shelf = None; // 남은 것을 다 적는다
+        self.film = None; // 도중이어도 멈춘다
         match self.storage.take() {
             Some(storage) => storage.shutdown(&self.state),
             None => Ok(()),
@@ -696,6 +761,7 @@ impl Room {
         Status {
             phase: self.phase,
             paused: self.paused,
+            unattended: self.unattended,
             speed: self.speed,
             tick: self.state.tick,
             host: self.host().map(|p| p.faction),
@@ -728,7 +794,7 @@ impl Room {
         factions.filter_map(|(index, f)| Some((FactionId::from_index(index), f.defeat?)))
     }
 
-    /// 일(메시지 하나나 틱 하나)을 마친다. 아무도 없는 진행 중인 판은 일시정지하고, 바뀐
+    /// 일(메시지 하나나 틱 하나)을 마친다. 진행 중인 판에 아무도 없거나 모두 조용하면 일시정지하고, 바뀐
     /// 상태를 모두에게 한 번 보낸다.
     ///
     /// 일하는 도중에는 "바뀌었다"고 표시만 한다. 참가자를 차례로 도는 중에 누가 끊기면 그
@@ -737,8 +803,10 @@ impl Room {
     pub fn settle(&mut self) {
         while self.status_dirty {
             self.status_dirty = false;
-            if self.host().is_none() && self.phase == Phase::Running {
+            if self.is_running() && self.players.iter().flatten().all(|p| p.quiet) {
                 self.paused = true;
+                self.unattended = true;
+                tracing::info!(room = %self.id, tick = self.state.tick, "paused: nobody is heard from");
             }
             // 먼저 올린다. 시작을 전해 들은 사람이 곧바로 물어도 대기실이라고 답하지 않게.
             self.publish_info();
@@ -797,7 +865,26 @@ impl Room {
                     self.drop_player(index);
                 }
             }
+            Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
+            Event::Said { event, .. } => {
+                // 다른 판의 이야기다. 명령에는 까닭을 답하고, 나머지는 답이 없는 메시지라 버린다.
+                if let Event::Command { client, seq, .. } = *event {
+                    self.answer(client, seq, Err(RejectReason::Stale), self.state.tick + 1);
+                }
+            }
+            Event::Quiet { client, quiet } => {
+                if let Some(index) = self.player_index(client)
+                    && let Some(player) = &mut self.players[index]
+                {
+                    player.quiet = quiet;
+                    self.status_dirty |= quiet;
+                }
+            }
             Event::Command { client, seq, order } => self.command(client, seq, order),
+            Event::Keep { client, kept, slot } => {
+                self.keep(client, kept);
+                drop(slot);
+            }
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
@@ -812,6 +899,12 @@ impl Room {
             Event::Rematch { client } => {
                 self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
             }
+            Event::Watch {
+                token,
+                match_key,
+                tick,
+                reply,
+            } => self.watch(&token, &match_key, tick, reply),
             Event::Kick { client, error } => {
                 if let Some(index) = self.player_index(client) {
                     self.send(index, Outgoing::Error(error));
@@ -891,6 +984,7 @@ impl Room {
             faction,
             order,
             token: token.clone(),
+            quiet: false,
             last_view: view.clone(),
             outbox,
             sent: 0,
@@ -899,6 +993,42 @@ impl Room {
         });
         self.welcome(index, token, view);
         self.status_dirty = true;
+    }
+
+    /// 이 접속이 앉은 진영의 계획을 맡아 둔다. 앞의 것은 버린다.
+    fn keep(&mut self, client: ClientId, kept: Kept) {
+        let Some(index) = self.joined(client) else {
+            return;
+        };
+        if let Some(shelf) = &self.shelf {
+            shelf.put(FactionId::from_index(index), kept.clone());
+        }
+        self.kept[index] = Some(kept);
+    }
+
+    /// 끝난 판을 다시 보게 한다. **안개 없는 지도로 가는 문은 이것 하나다.** 판이 끝났고, 지금 이 판에 앉아 있는 사람이
+    /// 이 판을 두고 청했을 때만 연다. 진 사람도 앉아 있으면 본다.
+    fn watch(&mut self, token: &str, match_key: &str, tick: u64, reply: oneshot::Sender<Watched>) {
+        let mut seated = self.players.iter().flatten();
+        let viewer = seated.find(|p| p.token == token).map(|p| p.faction);
+        let (Phase::Ended, true, Some(viewer)) = (self.phase, match_key == self.match_key, viewer)
+        else {
+            let _ = reply.send(Watched::Refused);
+            return;
+        };
+        let film = self.film.get_or_insert_with(|| {
+            Film::start(Reel {
+                world: self.engine.world().clone(),
+                source: match &self.storage {
+                    Some(storage) => Source::File(storage.log_path()),
+                    None => Source::Memory(std::mem::take(&mut self.tape)),
+                },
+                seed: self.state.seed,
+                end: self.state.tick,
+                hash: self.state.hash(),
+            })
+        });
+        film.ask(viewer, Ask { tick, reply });
     }
 
     /// 상대가 맡았지만 아직(또는 이제) 아무도 앉지 않은 나라와 그 방침. 도는 판의 지지 않은 나라만이다.
@@ -947,15 +1077,14 @@ impl Room {
             token,
             status: self.status(),
             match_key: self.match_key.clone(),
-            pending_army_commands: self
+            pending_commands: self
                 .queue
                 .iter()
                 .map(|q| &q.command)
                 .filter(|c| c.faction == faction)
-                // 화면이 미리 적용해 보이는 명령만이다. 항복은 틱에 적용되면 판의 상태로 온다.
-                .filter(|c| c.order.organizes() || c.order.plans_works())
                 .map(|c| c.order.clone())
                 .collect(),
+            kept_plans: self.kept[index].clone(),
         };
         self.send(index, welcome);
         self.send(index, Outgoing::Snapshot(view));
@@ -974,14 +1103,20 @@ impl Room {
     pub fn rematch(&mut self) -> Result<(), PersistError> {
         self.rematch_wanted = false;
         let seed = self.state.seed.wrapping_add(1);
+        self.shelf = None; // 남은 것을 다 적은 다음에 판의 디렉토리를 옮긴다
+        self.film = None; // 로그를 읽고 있으면 옮길 수 없다. 도중이어도 멈춘다
+        self.tape = Tape::default();
         if let Some(storage) = self.storage.take() {
             self.storage = Some(storage.restart(&self.state, seed)?);
         }
         self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
+        let factions = self.kept.len();
+        (self.shelf, self.kept) = open_shelf(self.storage.as_ref(), &self.match_key, factions);
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
         self.paused = false;
+        self.unattended = false;
         self.speed = self.first_speed();
         self.queue.clear();
         self.queued_per_faction.fill(0);
@@ -1052,6 +1187,7 @@ impl Room {
             return;
         }
         self.paused = paused;
+        self.unattended = false;
         self.status_dirty = true;
     }
 
@@ -1080,7 +1216,7 @@ impl Room {
 
     /// 이 판의 제한 시간을 고른다. 대기실이 아니면 무시한다. 다음에 여는 새 판도 이 값으로 시작한다.
     ///
-    /// 제한 시간이 있는 판에서만 모두의 생산량을 보이므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
+    /// 제한 시간이 있는 판에서만 견줄 생산량을 실으므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
     /// 보낸다.
     fn set_time_limit(&mut self, client: ClientId, ticks: u64) {
         let Some(index) = self.as_host(client) else {
@@ -1211,6 +1347,21 @@ impl Room {
             apply_tick,
         };
         self.send_to_client(client, message);
+    }
+}
+
+/// 이 판에서 맡아 둔 계획과, 그것을 적을 곳.
+fn open_shelf(
+    storage: Option<&Storage>,
+    match_key: &str,
+    factions: usize,
+) -> (Option<Shelf>, Vec<Option<Kept>>) {
+    match storage {
+        Some(storage) => {
+            let (shelf, kept) = Shelf::open(storage.dir(), match_key, factions);
+            (Some(shelf), kept)
+        }
+        None => (None, vec![None; factions]),
     }
 }
 

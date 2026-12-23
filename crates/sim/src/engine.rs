@@ -268,9 +268,12 @@ impl Engine {
         if !command.order.plans_works() {
             return self.validate(state, command);
         }
-        if let Order::Raise { army: Some(id), .. } = &command.order {
+        if let Order::Raise {
+            army: Some(corps), ..
+        } = &command.order
+        {
             let armies = planned.armies.as_ref().unwrap_or(&state.armies);
-            corps::known(armies, *id, faction, state.tick + 1)?;
+            corps::known(armies, *corps, faction, state.tick + 1)?;
         }
         planned.sites += works::sites(&command.order);
         if planned.sites > works::MAX_SITES_A_TICK {
@@ -317,8 +320,11 @@ impl Engine {
             }),
             order if order.plans_works() => {
                 let books = &state.factions[command.faction.index()];
-                if let Order::Raise { army: Some(id), .. } = order {
-                    corps::known(&state.armies, *id, command.faction, now)?;
+                if let Order::Raise {
+                    army: Some(corps), ..
+                } = order
+                {
+                    corps::known(&state.armies, *corps, command.faction, now)?;
                 }
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }

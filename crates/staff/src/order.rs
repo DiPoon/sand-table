@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DivisionId, Membership, ProvinceId, WorkId};
+use sim::{ArmyId, CorpsRef, DivisionId, Membership, ProvinceId, WorkId};
 
 use crate::army::Stance;
 use crate::objectives::Task;
@@ -147,7 +147,7 @@ pub enum Order {
     /// 없어진다.
     DissolveCorps {
         /// 군단.
-        army: ArmyId,
+        army: CorpsRef,
     },
     /// 사단 창설의 줄이 만든 사단을 이 군단에 넣는다. 그런 군단이 하나도 없으면 만든 허브에 군단 없이 둔다.
     Receive {
@@ -192,6 +192,8 @@ pub enum Refusal {
     NoPath,
     /// 우리 조직이 아니거나 해체됐다.
     NotYourArmy,
+    /// 가리킨 군단은 이제 없고, 같은 번호의 다른 군단이 있다.
+    Stale,
     /// 전선을 세울 국경이 없는 땅이거나 지나갈 수 없는 칸이다.
     InvalidLine,
     /// 유효한 작전 대상을 지정하지 않았다.

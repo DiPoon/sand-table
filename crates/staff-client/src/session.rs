@@ -4,7 +4,7 @@ use prost::Message;
 use proto::convert::{WireError, delta_from_message, order_from_message, view_from_message};
 use proto::{pb, staff as wire};
 use sim::FactionId;
-use staff::{Map, Refusal, Staff};
+use staff::{Change, Map, Plans, Refusal, Staff};
 use view::View;
 
 /// 받은 바이트를 쓰지 못한 까닭.
@@ -19,16 +19,12 @@ pub enum Error {
     /// 차례가 맞지 않는다.
     #[error("{0}")]
     Order(&'static str),
-    /// 저장한 기억을 읽지 못했다.
-    #[error("{0}")]
-    Memory(sim::DecodeError),
 }
 
 /// 접속 하나의 참모.
 ///
-/// 서버가 보내는 메시지를 받은 차례대로 [`Session::receive`]에 넣는다. `Welcome`이 오면 참모가
-/// 생기고, 그 다음에 [`Session::restore`]로 저장해 둔 기억을 되돌릴 수 있다. `Snapshot`이 오면 일을
-/// 시작한다.
+/// 서버가 보내는 메시지를 받은 차례대로 [`Session::receive`]에 넣는다. `Welcome`에는 서버가 맡아 둔 계획이 있고, `Snapshot`이
+/// 오면 그 둘에서 참모가 새로 시작한다. 앞의 접속에서 알던 것은 쓰지 않는다.
 #[derive(Default)]
 pub struct Session {
     game: Option<Game>,
@@ -36,14 +32,19 @@ pub struct Session {
 
 /// 판 하나.
 struct Game {
-    /// 판의 이름과 진영. 다시 접속했을 때 같은 판이면 참모를 이어 쓴다.
-    key: (String, FactionId),
+    faction: FactionId,
     map: Map,
-    staff: Staff,
+    /// 스냅샷이 와야 생긴다.
+    staff: Option<Staff>,
     view: Option<View>,
-    /// 방금 접속했으면, 우리 진영의 명령 가운데 서버가 접수했고 아직 적용하지 않은 것. `Welcome`에 와서, 스냅샷과 함께
-    /// 참모에게 보인다.
-    pending: Option<Vec<sim::Order>>,
+    /// 우리 진영의 명령 가운데 서버가 접수했고 아직 적용하지 않은 것. `Welcome`에 온다.
+    pending: Vec<sim::Order>,
+    /// 서버가 맡아 둔 계획. 스냅샷이 온 다음에는, 거기에 이 참모가 마지막으로 맡긴 것까지.
+    kept: Option<Plans>,
+    /// 맡아 둔 것을 읽지 못한 까닭.
+    forgotten: Option<String>,
+    /// 직접 보낸 곳까지 잇지 못한 사단의 수.
+    short: usize,
 }
 
 impl Session {
@@ -94,24 +95,25 @@ impl Session {
             .and_then(FactionId::new)
             .filter(|f| f.index() < map.factions)
             .ok_or(Error::Order("unknown faction"))?;
-        let key = (welcome.match_key.clone(), faction);
-        let pending = welcome.pending_army_commands.iter();
-        let pending = Some(pending.filter_map(order_from_message).collect());
-        match &mut self.game {
-            Some(game) if game.key == key && game.map == map => {
-                game.view = None;
-                game.pending = pending;
-            }
-            game => {
-                *game = Some(Game {
-                    key,
-                    staff: Staff::new(map.clone(), faction),
-                    map,
-                    view: None,
-                    pending,
-                });
-            }
-        }
+        let pending = welcome.pending_commands.iter();
+        let pending = pending.filter_map(order_from_message).collect();
+        let kept = welcome.kept_plans.as_ref().map(|kept| &kept.plans[..]);
+        let kept = kept.filter(|plans| !plans.is_empty()); // 비어 있으면 비우라고 맡긴 것이다
+        let (kept, forgotten) = match kept.map(|plans| Plans::read(&map, faction, plans)) {
+            Some(Ok(plans)) => (Some(plans), None),
+            Some(Err(error)) => (None, Some(error.to_string())),
+            None => (None, None),
+        };
+        self.game = Some(Game {
+            faction,
+            map,
+            staff: None,
+            view: None,
+            pending,
+            kept,
+            forgotten,
+            short: 0,
+        });
         Ok(())
     }
 
@@ -119,45 +121,61 @@ impl Session {
         self.game.as_mut().ok_or(Error::Order("no welcome yet"))
     }
 
+    fn staff(&mut self) -> Option<&mut Staff> {
+        self.game.as_mut()?.staff.as_mut()
+    }
+
     /// 계획을 고치는 명령(`StaffOrder`) 하나. 받을 수 없으면 까닭을 돌려주고 계획은 그대로다.
     pub fn order(&mut self, bytes: &[u8]) -> Result<(), pb::RejectReason> {
         let order = pb::StaffOrder::decode(bytes).ok();
         let order = order.and_then(|message| wire::order_from_message(&message));
         let order = order.ok_or(pb::RejectReason::Malformed)?;
-        let game = self.game().map_err(|_| pb::RejectReason::MatchNotStarted)?;
+        let staff = self.staff().ok_or(pb::RejectReason::MatchNotStarted)?;
         let refused = |refusal: Refusal| wire::refusal_message(refusal);
-        game.staff.order(&order).map_err(refused)
+        staff.order(&order).map_err(refused)
     }
 
     /// 지금 서버로 보낼 명령(`StaffCommands`). 이미 낸 것은 다시 내지 않는다.
     pub fn commands(&mut self) -> Vec<u8> {
-        let orders = self.game.as_mut().map(|game| game.staff.commands());
+        let orders = self.staff().map(Staff::commands);
         wire::commands_message(&orders.unwrap_or_default()).encode_to_vec()
     }
 
     /// 화면이 그릴 계획(`StaffPlan`).
     pub fn plan(&mut self) -> Vec<u8> {
-        let plan = self.game.as_mut();
-        let plan = plan.map(|game| wire::plan_message(&mut game.staff));
+        let plan = self.staff().map(wire::plan_message);
         plan.unwrap_or_default().encode_to_vec()
     }
 
-    /// 계획과 참모의 기억. 판과 진영마다 따로 저장한다. 아직 접속하지 않았으면 비어 있다.
-    pub fn save(&self) -> Vec<u8> {
-        self.game
-            .as_ref()
-            .map_or_else(Vec::new, |game| game.staff.save())
+    /// 서버에 맡길 계획과, 마지막으로 맡긴 것에서 얼마나 달라졌는가. 달라지지 않았으면 비어 있다.
+    pub fn keep(&mut self) -> (Change, Vec<u8>) {
+        let nothing = (Change::Nothing, Vec::new());
+        let Some(game) = &mut self.game else {
+            return nothing;
+        };
+        let (Some(staff), Some(kept)) = (&mut game.staff, &mut game.kept) else {
+            return nothing;
+        };
+        let plans = staff.plans();
+        match plans.since(kept) {
+            Change::Nothing => nothing,
+            change => {
+                let bytes = plans.write(&game.map, game.faction);
+                *kept = plans;
+                (change, bytes)
+            }
+        }
     }
 
-    /// 저장해 둔 기억을 되돌린다. `Welcome` 다음, `Snapshot` 앞에 부른다. 읽지 못하면 빈 계획
-    /// 그대로다.
-    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let game = self.game()?;
-        if game.view.is_some() {
-            return Err(Error::Order("the match is already in view"));
-        }
-        game.staff = Staff::load(game.map.clone(), game.key.1, bytes).map_err(Error::Memory)?;
-        Ok(())
+    /// 마지막 `Welcome`에 온 계획을 읽지 못했으면 그 까닭. 한 번만 알린다. 그때는 빈 계획에서 시작한다.
+    pub fn forgotten(&mut self) -> Option<String> {
+        self.game.as_mut()?.forgotten.take()
+    }
+
+    /// 마지막 `Snapshot`에서 시작할 때, 직접 보낸 곳까지 가지 못하고 서버에 남은 길까지만 가게 된 사단의 수. 한 번만 알린다.
+    pub fn short(&mut self) -> usize {
+        let game = self.game.as_mut();
+        game.map_or(0, |game| core::mem::take(&mut game.short))
     }
 }
 
@@ -166,9 +184,17 @@ impl Game {
         if !wire::fits(&self.map, &view) {
             return Err(Error::Order("the view is of another map"));
         }
-        match self.pending.take() {
-            Some(pending) => self.staff.rejoin(&view, &pending),
-            None => self.staff.observe(&view),
+        match &mut self.staff {
+            Some(staff) => staff.observe(&view),
+            None => {
+                let pending = core::mem::take(&mut self.pending);
+                let (map, plans) = (self.map.clone(), self.kept.as_ref());
+                let mut staff = Staff::restart(map, self.faction, &view, &pending, plans);
+                self.short = staff.cut_short().len();
+                // 이 판에서 아직 아무것도 맡기지 않았으면, 처음의 계획은 맡길 것이 아니다.
+                self.kept.get_or_insert_with(|| staff.plans());
+                self.staff = Some(staff);
+            }
         }
         self.view = Some(view);
         Ok(())

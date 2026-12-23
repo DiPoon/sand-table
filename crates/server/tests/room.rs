@@ -20,6 +20,7 @@ use persist::{
 };
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
+use server::shelf::Kept;
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
 use sim::{
@@ -45,7 +46,7 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
         dir,
         hash_interval: 2,
         snapshot_interval: 4,
-        speeds: vec![Duration::from_secs(3600)],
+        speeds: vec![Duration::from_secs(3600); 2],
     })
     .unwrap()
 }
@@ -350,10 +351,12 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
         unit_type: sim::UnitTypeId(0),
         army: None,
         count: 1,
+        by: None,
     };
     let hold = Order::PauseWorks {
         works: vec![WorkId(1)],
         paused: true,
+        by: None,
     };
     let unknown = Err(RejectReason::UnknownWork);
     assert_eq!(send(&mut room, &mut a, hold.clone()), unknown);
@@ -378,6 +381,7 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     assert_eq!(send(&mut room, &mut a, recall), Ok(()));
     let cancel = |id| Order::CancelWorks {
         works: vec![WorkId(id)],
+        by: None,
     };
     assert_eq!(send(&mut room, &mut a, cancel(1)), Ok(()));
     room.tick().unwrap();
@@ -389,6 +393,7 @@ fn orders_for_works_follow_those_before_and_survive_a_restart() {
     let build = Order::BuildRail {
         route: vec![at, next],
         level: level + 1,
+        by: None,
     };
     assert_eq!(send(&mut room, &mut a, build), Ok(()));
     room.tick().unwrap();
@@ -443,7 +448,10 @@ fn refused_commands_count_towards_a_limit_of_their_own() {
     let mut b = join(&mut room, 2, "f2", "", 100_000);
     room.handle(Event::Start { client: a.id });
     room.settle();
-    let nothing = Order::CancelWorks { works: Vec::new() };
+    let nothing = Order::CancelWorks {
+        works: Vec::new(),
+        by: None,
+    };
     for n in 0..512 {
         let refused = send(&mut room, &mut a, nothing.clone());
         assert!(refused.is_err(), "{n}");
@@ -845,6 +853,69 @@ fn surrender_is_a_command() {
     assert_eq!(winner, FactionId::new(CRIMSON));
 }
 
+/// 앞 판을 두고 한 말과 어느 판인지 밝히지 않은 말은 아무것도 바꾸지 않는다. 명령에는 까닭을 답한다. 같은 말도 이 판의 이름으로
+/// 하면 듣는다.
+#[test]
+fn what_is_said_of_another_match_changes_nothing() {
+    let mut room = timed_room(None, Some(3));
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    let (_, this) = welcome(&a.drain().0);
+    let client = a.id;
+    // 말마다, 그 말을 들을 단계로 가 있게 한다. 앞의 말이 뒤의 말의 단계를 만든다.
+    type Say = fn(ClientId) -> Event;
+    let said: [(&str, Say); 7] = [
+        ("limit", |client| Event::SetTimeLimit { client, ticks: 5 }),
+        ("fill", |client| Event::SetOpponents { client, fill: true }),
+        ("speed", |client| Event::SetSpeed { client, speed: 1 }),
+        ("start", |client| Event::Start { client }),
+        ("pause", |client| Event::SetPause {
+            client,
+            paused: true,
+        }),
+        ("surrender", |client| Event::Command {
+            client,
+            seq: 1,
+            order: Some(Order::Surrender),
+        }),
+        ("rematch", |client| Event::Rematch { client }),
+    ];
+    let say = |room: &mut Room, match_key: &str, event: Event| {
+        room.handle(Event::Said {
+            match_key: match_key.into(),
+            event: Box::new(event),
+        });
+        room.settle();
+    };
+    for (what, event) in said {
+        if what == "rematch" {
+            while room.info().borrow().phase != Phase::Ended {
+                room.tick().unwrap();
+                room.settle();
+            }
+        }
+        a.drain();
+        for match_key in ["", "the last one"] {
+            say(&mut room, match_key, event(client));
+            let (heard, _) = a.drain();
+            let stale = Outgoing::CommandResult {
+                seq: 1,
+                result: Err(RejectReason::Stale),
+                apply_tick: room.state().tick + 1,
+            };
+            let answer = if what == "surrender" {
+                vec![stale]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(heard, answer, "{what} of {match_key:?}");
+            assert!(!room.rematch_wanted());
+        }
+        say(&mut room, &this, event(client));
+        let heard = !a.drain().0.is_empty() || room.rematch_wanted();
+        assert!(heard, "{what}");
+    }
+}
+
 /// 끝난 판의 호스트가 새 판을 연다. 진영을 잡은 채로 처음부터 받고, 끝난 판의 기록은 옆에 남는다.
 #[test]
 fn the_host_opens_a_new_match() {
@@ -936,6 +1007,104 @@ fn the_host_opens_a_new_match() {
     room.rematch().unwrap();
     assert!(kept.join("0002").join(LOG_FILE).exists());
     assert_eq!(room.state().seed, 3);
+}
+
+/// 계획을 맡긴다.
+fn keep(room: &mut Room, client: &Client, serial: u32, plans: &[u8]) {
+    room.handle(Event::Keep {
+        client: client.id,
+        kept: Kept {
+            serial,
+            plans: plans.into(),
+        },
+        slot: None,
+    });
+}
+
+/// 접속하며 돌려받은 계획의 번호와 내용.
+fn kept(client: &mut Client) -> Option<(u32, Vec<u8>)> {
+    match &client.drain().0[0] {
+        Outgoing::Welcome { kept_plans, .. } => {
+            kept_plans.as_ref().map(|k| (k.serial, k.plans.to_vec()))
+        }
+        other => panic!("the first message is {other:?}"),
+    }
+}
+
+/// 맡긴 계획은 그 나라에 다시 앉는 접속만 돌려받는다. 자리에서 밀려난 접속이 뒤늦게 맡긴 것은 버린다.
+#[test]
+fn what_was_kept_goes_to_whoever_takes_the_seat_again() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 256);
+    let (messages, _) = a.drain();
+    let (token, _) = welcome(&messages);
+    let mut b = join(&mut room, 2, "crimson", "", 256);
+    assert_eq!(kept(&mut b), None);
+    keep(&mut room, &a, 1, b"first");
+    keep(&mut room, &a, 2, b"second");
+
+    let mut again = join(&mut room, 3, "azure", &token, 256);
+    assert_eq!(kept(&mut again), Some((2, b"second".to_vec())));
+    keep(&mut room, &a, 3, b"late");
+    room.handle(Event::Leave { client: again.id });
+    room.settle();
+    let mut other = join(&mut room, 4, "azure", "", 256);
+    assert_eq!(kept(&mut other), Some((2, b"second".to_vec())));
+
+    room.handle(Event::Leave { client: b.id });
+    let mut b = join(&mut room, 5, "crimson", "", 256);
+    assert_eq!(kept(&mut b), None, "상대의 것은 보이지 않는다");
+}
+
+/// 서버를 껐다 켜도 남는다. 새 판은 비어 있고, 끝난 판의 것은 그 판과 함께 옮겨진다.
+#[test]
+fn what_was_kept_stays_with_its_match() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let open = || timed_room(Some(dir.clone()), Some(2));
+    // 앞의 것을 쓰고 쉬는 동안에 온 것도, 닫을 때 마저 쓴다.
+    let twice = |room: &mut Room, a: &Client, serial, plans: &[u8]| {
+        keep(room, a, serial - 1, b"before");
+        std::thread::sleep(Duration::from_millis(30));
+        keep(room, a, serial, plans);
+    };
+    let mut room = open();
+    let a = run_ticks(&mut room, 1);
+    twice(&mut room, &a, 7, b"plans");
+    room.shutdown().unwrap();
+
+    let mut room = open();
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    assert_eq!(kept(&mut a), Some((7, b"plans".to_vec())));
+    room.tick().unwrap();
+    twice(&mut room, &a, 9, b"last");
+    room.handle(Event::Rematch { client: a.id });
+    room.rematch().unwrap();
+    let (messages, _) = a.drain();
+    let opened = messages.iter().rev().find_map(|m| match m {
+        Outgoing::Welcome { kept_plans, .. } => Some(kept_plans.clone()),
+        _ => None,
+    });
+    assert_eq!(opened, Some(None), "새 판은 비어 있다");
+    keep(&mut room, &a, 1, b"new");
+    room.shutdown().unwrap();
+
+    let finished = home.path().join("m.finished/0001/plans/1");
+    let bytes = std::fs::read(&finished).unwrap();
+    assert!(bytes.ends_with(b"last"));
+    let current = dir.join("plans/1");
+    assert!(std::fs::read(&current).unwrap().ends_with(b"new"));
+
+    // 다른 판의 것이나 망가진 것은 없는 것과 같다. 그래도 방은 열린다.
+    let mut torn = std::fs::read(&current).unwrap();
+    *torn.last_mut().unwrap() ^= 1;
+    for wrong in [&bytes[..], &torn, b"", &[0; 40]] {
+        std::fs::write(&current, wrong).unwrap();
+        let mut room = open();
+        let mut a = join(&mut room, 1, "azure", "", 256);
+        assert_eq!(kept(&mut a), None);
+        room.shutdown().unwrap();
+    }
 }
 
 /// 새 판을 열다가 어느 순간에 꺼져도, 다시 켜면 끝난 판이거나 온전한 새 판이다.
@@ -1294,7 +1463,7 @@ fn the_host_picks_the_time_limit_in_the_lobby() {
     let Outgoing::Snapshot(view) = &messages[0] else {
         panic!("{messages:?}")
     };
-    assert!(view.scores.is_empty(), "제한이 없으면 생산량은 비밀이다");
+    assert!(view.scores.is_empty(), "제한이 없으면 견줄 것이 없다");
     assert_eq!(last_status(&messages).speed, 1);
     // 호스트가 고른 배속은 건드리지 않는다.
     let client = a.id;
@@ -1720,6 +1889,71 @@ fn a_log_that_is_refused_is_not_written_to() {
             "{says}"
         );
     }
+}
+
+/// 앉은 사람이 모두 조용하면 판만 멈추고 까닭을 알린다. 한 사람이라도 소식이 있으면 흐른다. 저절로 다시 흐르지는 않는다.
+#[test]
+fn a_match_pauses_when_nobody_is_heard_from() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    let b = join(&mut room, 2, "crimson", "", 4096);
+    let quiet = |room: &mut Room, player: &Client, quiet| {
+        let client = player.id;
+        room.handle(Event::Quiet { client, quiet });
+        room.settle();
+    };
+    quiet(&mut room, &a, true);
+    quiet(&mut room, &b, true);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert!(!room.is_running(), "조용한 채로 시작하지도 않는다");
+    quiet(&mut room, &a, false);
+    let resume = |room: &mut Room, player: &Client| {
+        let client = player.id;
+        room.handle(Event::SetPause {
+            client,
+            paused: false,
+        });
+        room.settle();
+    };
+    resume(&mut room, &a);
+    assert!(room.is_running());
+    a.drain();
+
+    quiet(&mut room, &a, true);
+    assert!(!room.is_running());
+    quiet(&mut room, &a, false);
+    let causes = |player: &mut Client| {
+        let (messages, _) = player.drain();
+        let status = messages.into_iter().filter_map(|m| match m {
+            Outgoing::Status(status) => Some((status.paused, status.unattended)),
+            _ => None,
+        });
+        status.collect::<Vec<_>>()
+    };
+    assert_eq!(causes(&mut a), [(true, true)]);
+    assert!(!room.is_running(), "소식이 다시 와도 누를 때까지 멈춰 있다");
+    resume(&mut room, &a);
+    assert_eq!(causes(&mut a), [(false, false)]);
+
+    // 남은 사람이 조용한데 다른 사람이 나가도 멈춘다. 다시 앉은 접속은 조용하지 않다.
+    room.handle(Event::Leave { client: a.id });
+    room.settle();
+    assert!(!room.is_running());
+    let mut a = join(&mut room, 3, "azure", "", 4096);
+    assert_eq!(causes(&mut a), [(true, true)]);
+    resume(&mut room, &a);
+    assert!(room.is_running());
+    room.handle(Event::SetPause {
+        client: a.id,
+        paused: true,
+    });
+    room.settle();
+    assert_eq!(
+        causes(&mut a),
+        [(false, false), (true, false)],
+        "사람이 멈췄다"
+    );
 }
 
 /// `home` 아래의 모든 파일과 그 내용. 디렉토리는 내용이 없다. 잠금 파일은 뺀다.

@@ -63,7 +63,7 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await expect(toast(page, "제2군단도 이 국경을 맡고 있습니다")).toBeVisible();
     expect((await applied(page, three)).queue).toHaveLength(1);
     await shot(page, "shared-front");
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
   });
 
   await test.step("land an order is to take keeps the colour of its nation", async () => {
@@ -93,7 +93,7 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     expect(share).toBeGreaterThan(0.5);
     expect(share).toBeLessThan(0.95);
     await shot(page, "striped");
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await focus(page, poland);
   });
 
@@ -187,7 +187,7 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await shot(page, "direct");
     await led.click();
     expect(await page.evaluate(() => [...window.sandtable.selected].sort((a, b) => a - b))).toEqual(own);
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await page.keyboard.press("1");
     await expect(led).toHaveCount(0);
   });
@@ -209,7 +209,7 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
   await test.step("an attack that stands still for want of rested divisions says how many recover", async () => {
     // It marches through the enemy until none of it is fit to go on.
     await page.keyboard.press("2");
-    await page.keyboard.press("s");
+    await page.keyboard.press("x");
     await page.keyboard.press("r");
     await clickCell(page, poland);
     await page.keyboard.press("Escape");
@@ -335,11 +335,11 @@ test("notices stay where they are under the pointer while the match runs", async
     const start = await page.evaluate(() => ({ x: window.sandtable.cam.x, y: window.sandtable.cam.y }));
     await notice(page, "끄는 동안의 알림");
     const p = await over("끄는 동안의 알림");
-    await page.mouse.down();
+    await page.mouse.down({ button: "middle" });
     await page.mouse.move(p.x + 30, p.y + 10, { steps: 3 });
     await notice(page, "또 하나");
     await page.mouse.move(p.x + 60, p.y + 20, { steps: 3 });
-    await page.mouse.up();
+    await page.mouse.up({ button: "middle" });
     const end = await page.evaluate(() => ({ x: window.sandtable.cam.x, y: window.sandtable.cam.y }));
     expect(Math.abs(end.x - start.x) + Math.abs(end.y - start.y)).toBeGreaterThan(0);
     expect(await went(page)).not.toContain("끄는 동안의 알림");
