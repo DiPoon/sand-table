@@ -128,6 +128,12 @@ impl<'a> Ground<'a> {
             .map(|lane| lane.to)
     }
 
+    /// 이 항구의 앞바다 가운데 다른 바다로 나갈 수 있는 곳. 막힌 바다에는 군함이 오지 못한다.
+    pub fn waters(&self, port: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
+        self.lanes(port)
+            .filter(|&sea| self.lanes(sea).any(|p| self.sea(p)))
+    }
+
     /// 항구인가: 바다에 닿은 허브다. 누구의 것이든 허브는 보인다.
     pub fn is_port(&self, p: ProvinceId) -> bool {
         self.map.is_harbor(p) && self.view.provinces[p.index()].hub > 0
