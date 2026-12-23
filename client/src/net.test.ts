@@ -14,7 +14,7 @@ import {
 import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { PlanMemory, type PlanStorage } from "./memory";
 import { here, Line, LINE_SEQ, type Told } from "./line";
-import { BEHIND_MS, loadSession, Session, type SessionStorageLike } from "./net";
+import { BEHIND_MS, loadSession, Session, type SessionStorageLike, STOP_MS } from "./net";
 import type { ArmyOrder } from "./ops";
 import type { Answer, Request } from "./staff-desk";
 import { NO_STAFF, type StaffPort } from "./staff-link";
@@ -1077,7 +1077,7 @@ describe("leaving a match", () => {
       if (answers) FakeSocket.all[0].drop();
       expect(queue).toEqual(answers ? [{ kind: "stopped" }] : []);
       for (const t of queue.splice(0)) page(t);
-      await vi.advanceTimersByTimeAsync(answers ? 0 : 5000);
+      await vi.advanceTimersByTimeAsync(answers ? 0 : STOP_MS);
       expect(left).toBe(true);
     }
     vi.useRealTimers();

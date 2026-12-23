@@ -143,8 +143,12 @@ export interface SessionEvents {
 export const BEHIND_MS = 5000;
 const BEHIND_MAX_MS = 80_000;
 
-/** How long a session that stops waits to hear that its connection is closed. */
-const STOP_MS = 500;
+/**
+ * How long a session that stops waits to hear that its connection is closed. With much ordered just
+ * before, or on a busy machine, that takes a second or two: asked then, the server may still count
+ * the player in. Only a server or a thread that is gone uses all of it.
+ */
+export const STOP_MS = 5000;
 
 /** Makes the line of a session, telling the session what happens on it. */
 export type LineMaker = (tell: (told: Told) => void) => LinePort;
