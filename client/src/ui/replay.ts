@@ -256,7 +256,7 @@ export class ReplayScreen {
   private pick(cells: readonly number[]) {
     this.cells = cells;
     this.hl.province = cells.length === 1 ? cells[0] : -1;
-    this.hl.offered = cells.length > 1 ? cells : [];
+    this.hl.listed = cells.length > 1 ? cells : [];
     this.panelBody.scrollTop = 0;
     this.fill();
     this.requestDraw();

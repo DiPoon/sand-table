@@ -79,6 +79,8 @@ export function armyColor(store: Store, id: number): string {
 export interface Highlight {
   /** Province whose panel is open, or -1. */
   province: number;
+  /** More of them, whose divisions are listed together: those of a marker of a match watched again. */
+  listed?: readonly number[];
   /** Province under the mouse, or -1. */
   hover: number;
   /** Selected divisions. */
@@ -336,8 +338,9 @@ export class Renderer {
       c.fillStyle = "rgba(255, 255, 255, 0.12)";
       c.fill();
     }
-    if (hl.province >= 0 && hl.province < geo.cells.length) {
-      this.path(geo.cells[hl.province], cam);
+    for (const province of [hl.province, ...(hl.listed ?? [])]) {
+      if (province < 0 || province >= geo.cells.length) continue;
+      this.path(geo.cells[province], cam);
       c.strokeStyle = CHOSEN;
       c.lineWidth = 2.5;
       c.setLineDash([6, 4]);

@@ -2622,6 +2622,9 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   border-top: 1px solid var(--line);
   font-size: 13px;
 }
+.replay-panel .muted {
+  color: var(--muted);
+}
 .replay-divisions .state {
   flex-basis: 100%;
   color: var(--muted);
