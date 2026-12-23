@@ -465,10 +465,9 @@ fn coming_back_does_not_forget_a_blockade() {
     }
 }
 
-/// 막힌 항구가 여럿이어도 시험은 나라 전체에서 하나씩이다. 항구가 많다고 그만큼 더 잃지 않는다.
-#[test]
-fn many_blockaded_ports_do_not_multiply_the_losses() {
-    // 섬 여덟이 저마다 제 앞바다를 두고 본토의 앞바다 2에 이어진다. 앞바다마다 적 군함 둘이 서고, 섬에서는 보이지 않는다.
+/// 섬들이 저마다 제 앞바다를 두고 본토의 앞바다 2에 이어진다. 앞바다마다 적 군함이 `(섬, 척수)`만큼 서고, 섬에서는 보이지
+/// 않는다. 섬마다 사단 하나가 있고 차례대로 번호 1, 2, …를 받는다.
+fn archipelago(islands: &[(usize, usize)]) -> World {
     let mut world = grid(32, 1, 2, 0);
     world.unit_types = vec![infantry(), warship()];
     world.rules.vision_range = 0;
@@ -480,24 +479,51 @@ fn many_blockaded_ports_do_not_multiply_the_losses() {
         }
         world.initial_control[index] = Some(side(usize::from(index == 31)));
     }
-    let islands = [4, 7, 10, 13, 16, 19, 22, 25];
     flood(&mut world, 2, &[1]);
-    for island in islands {
+    for &(island, _) in islands {
         flood(&mut world, island - 1, &[2, island]);
         world.provinces[island].hub = 2;
     }
     (world.provinces[0].factory, world.provinces[31].factory) = (10, 1);
     world.provinces[HOME].hub = 2;
     add_rail(&mut world, 0, HOME, 3);
-    for island in islands {
+    for &(island, _) in islands {
         add_division(&mut world, 0, island, None);
     }
-    for island in islands {
-        for _ in 0..2 {
+    for &(island, ships) in islands {
+        for _ in 0..ships {
             add_division(&mut world, 1, island - 1, None);
             world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
         }
     }
+    world
+}
+
+/// 한 바다에서 많이 잃어도, 같은 때 다른 바다에서 조금 잃은 길까지 쉬게 하지는 않는다.
+#[test]
+fn a_blockade_does_not_close_the_other_lanes() {
+    let mut world = archipelago(&[(7, 1), (4, 4)]);
+    flood(&mut world, 6, &[HOME]); // 본토에서 바로도 간다. 두 길이 같은 구간을 나눠 쓰지 않는다.
+    let mut game = Match::new(world);
+    (1..=2).for_each(|id| game.hurt(id, 1000));
+    // 4를 막을 군함은 두 길이 함께 흐르기 시작한 다음에 온다.
+    let blockade = game.state.divisions.split_off(3);
+    assert!(blockade.iter().all(|d| d.location == p(3)));
+    game.look();
+    let both = |g: &Match| [(1, 4), (1, 7)].iter().all(|way| g.voyages().contains(way));
+    game.until("both lanes are in use", 100, both);
+    game.state.divisions.extend(blockade);
+    game.look();
+    let lost = |g: &Match| g.state.factions[0].sunk.len();
+    game.until("both lose in one tick", 24, |g| lost(g) == 2);
+    game.until("one rests", 24, |g| !g.staff.shut_ports().is_empty());
+    assert_eq!(game.staff.shut_ports(), [p(4)]);
+}
+
+/// 막힌 항구가 여럿이어도 시험은 나라 전체에서 하나씩이다. 항구가 많다고 그만큼 더 잃지 않는다.
+#[test]
+fn many_blockaded_ports_do_not_multiply_the_losses() {
+    let world = archipelago(&[4, 7, 10, 13, 16, 19, 22, 25].map(|island| (island, 2)));
     let mut game = Match::new(world);
     let mut days = [0; 16];
     for tick in 0..384 {
@@ -705,39 +731,32 @@ fn warships_spread_over_a_lane_stop_it_together() {
     }
 }
 
-/// 쉬는 항구라도 오는 길이 다 보이고 막는 적이 없으면 바로 보낸다. 한 칸이라도 보이지 않으면 시험할 때까지 기다린다.
+/// 잃은 바다 칸에 내 군함을 세우면 바로 다시 보낸다. 다른 칸이 보이지 않아도 된다. 엉뚱한 칸에 세우면 시험할 때까지 기다린다.
 #[test]
-fn a_lane_in_full_sight_does_not_wait_out_the_rest() {
-    for escorts in [&[2, 3, 4][..], &[3, 4]] {
+fn an_escort_where_it_was_lost_opens_the_lane_at_once() {
+    for (escort, opens) in [(3, true), (4, false)] {
         let mut world = island();
         world.rules.vision_range = 0;
         for _ in 0..3 {
             add_division(&mut world, 1, 3, None);
         }
-        for _ in escorts {
-            add_division(&mut world, 0, 4, None);
-        }
+        add_division(&mut world, 0, escort, None);
         for division in &mut world.initial_divisions[1..] {
             division.unit_type = UnitTypeId(1);
         }
         let mut game = Match::new(world);
         game.hurt(1, 1000);
-        // 우리 군함은 아직 길에 없다.
-        let away: Vec<_> = game.state.divisions.split_off(4);
+        let ours = game.state.divisions.split_off(4); // 아직 오지 않았다
         game.look();
         game.until("it rests", 20, |g| g.staff.shut_ports() == [p(PORT)]);
-        game.state.divisions.truncate(1);
-        for (mut ship, &at) in away.into_iter().zip(escorts) {
-            ship.location = p(at);
-            game.state.divisions.push(ship);
-        }
+        game.state.divisions.extend(ours);
         game.look();
         let mut flows = false;
         for _ in 0..8 {
             game.step();
             flows |= !game.voyages().is_empty();
         }
-        assert_eq!(flows, escorts.len() == 3, "{escorts:?}");
+        assert_eq!(flows, opens, "{escort}");
     }
 }
 

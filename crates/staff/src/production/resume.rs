@@ -39,7 +39,7 @@ pub(crate) struct Wishes {
     pub failed: Option<u64>,
 }
 
-/// 보급을 많이 잃어 쉬고 있는, 받는 항구([`Water`]). 정한 것은 아니지만 뷰에 없다: 맡기지 않으면 다시 접속할 때마다 막힌
+/// 보급을 많이 잃어 쉬고 있는 바다 칸([`Water`]). 정한 것은 아니지만 뷰에 없다: 맡기지 않으면 다시 접속할 때마다 막힌
 /// 바다에 처음부터 다시 잃는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShutWater {

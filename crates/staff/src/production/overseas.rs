@@ -5,14 +5,14 @@
 //! 땅이 하나뿐인 나라에서는 아무것도 하지 않는다.
 //!
 //! **많이 잃는 바다는 쉰다.** 서버는 적 군함이 있는 바다로도 보내 주고, 거기서 가라앉은 것은 사라진다. 군함 하나는 견디고
-//! 둘부터는 보내지 않는다([`Water::is_costly`]). 칸이 아니라 바닷길 전체로 본다: 한 척씩 여러 칸에 서 있어도 둘은 둘이다.
+//! 둘부터는 보내지 않는다([`Water::is_costly`]). 많이 잃었는지는 칸마다가 아니라 바닷길 전체로 본다: 한 척씩 여러 칸에 서
+//! 있어도 둘은 둘이다.
 //!
 //! - **길에 적 군함이 보이면** 보내 보지 않고도 안다. 막고 서 있는 동안은 보내지 않고, 물러나거나 우리 군함이 함께 서면 바로
 //!   잇는다.
-//! - **보이지 않는 데서 잃으면** 받는 항구로 오는 길이 하루를 쉰다. 떠나는 항구로 세지 않는 것은, 받는 항구의 앞바다가 막혔을
-//!   때 떠나는 항구만 바꿔 같은 곳에서 또 잃지 않으려는 것이다. 온 길이 다 보이고 적 군함이 없으면 쉬지 않는다.
+//! - **보이지 않는 데서 많이 잃으면** 잃은 바다 칸이 하루를 쉰다. 그 칸이 보이고 적 군함이 없으면 쉴 까닭이 없어 바로 연다.
 //!
-//! 하루를 쉰 다음에는 조금만([`TRIAL`]) 보내 보고, 그것이 닿으면 다시 연다. 막힌 항구가 여럿이어도 시험은 나라 전체에서 한
+//! 하루를 쉰 다음에는 조금만([`TRIAL`]) 보내 보고, 그것이 닿으면 다시 연다. 막힌 바다가 여럿이어도 시험은 나라 전체에서 한
 //! 번에 하나이고, 잃으면 반나절([`RETRY`])을 기다려 가장 오래 기다린 곳을 시험한다.
 
 use alloc::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{FactionId, Loss, ProvinceId, Send, WorkId};
+use sim::{FactionId, ProvinceId, Send, WorkId};
 use view::View;
 
 use super::supply::{Lack, Shipping, Supply};
@@ -36,7 +36,7 @@ const RETRY: u64 = 12;
 /// 땅 하나를 위해 한 번에 거는 보내기의 수.
 const MOST_VOYAGES: usize = 4;
 
-/// 받는 항구 하나로 하루 동안 바다를 지나온 것과, 그 가운데 가라앉은 것.
+/// 받는 항구 하나로 하루 동안 바다를 지나온 것과 그 가운데 가라앉은 것, 또는 쉬거나 시험하는 바다 칸 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Water {
     pub phase: Phase,
@@ -49,9 +49,9 @@ pub(crate) struct Water {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
-    /// 하루 동안 센다.
+    /// 받는 항구로 오는 것을 하루 동안 센다.
     Counting,
-    /// 많이 잃어 쉰다.
+    /// 많이 잃은 바다 칸이 쉰다.
     Resting,
     /// 쉬고 나서, 조금만 보내 본다.
     Trial,
@@ -113,82 +113,76 @@ fn raiders(map: &Map, view: &View, us: FactionId) -> BTreeMap<ProvinceId, i64> {
 }
 
 impl Supply {
-    /// 새 뷰에서, 지난 틱에 바다를 지난 것과 가라앉은 것을 받는 항구마다 센다. 막힌 길을 지나는 보내기가 있으면 바로 다시
-    /// 따진다.
+    /// 새 뷰에서, 지난 틱에 바다를 지난 것과 가라앉은 것을 센다. 막힌 길을 지나는 보내기가 있으면 바로 다시 따진다.
     pub(super) fn follow_waters(&mut self, map: &Map, us: FactionId, view: &View) {
         let tick = view.tick;
-        let lane = map.rules.lane_capacity;
         self.raiders = raiders(map, view, us);
-        for (at, (passed, sunk)) in self.tolls(map, view) {
+        // 받는 항구와 시험하는 바다 칸마다, 거기를 지난 보내기들이 떠난 양과 잃은 양.
+        let mut tolls: BTreeMap<ProvinceId, (i64, i64)> = BTreeMap::new();
+        for send in view.sends.iter().filter(|s| s.moved > 0) {
+            for at in self.counted(map, &send.path) {
+                let toll = tolls.entry(at).or_default();
+                *toll = (toll.0 + send.moved, toll.1 + send.lost);
+            }
+        }
+        let on_trial = |at: &&ProvinceId| self.is_in(**at, Phase::Trial);
+        let trials: Vec<_> = tolls.keys().filter(on_trial).copied().collect();
+        for (at, (passed, sunk)) in tolls {
             let new = || Water::new(Phase::Counting, tick);
             let water = self.waters.entry(at).or_insert_with(new);
-            if water.phase == Phase::Resting {
-                continue;
-            }
             (water.passed, water.sunk) = (water.passed + passed, water.sunk + sunk);
-            if water.is_costly(passed, sunk, lane) {
-                if water.phase == Phase::Trial {
+            let trial = trials.contains(&at);
+            if water.is_costly(passed, sunk, map.rules.lane_capacity) {
+                // 처음부터 다시 센다. 시험하던 칸에서 잃었으면 아래에서 쉬게 된다.
+                *water = Water::new(water.phase, water.since);
+                if trial {
                     self.failed = Some(tick);
                 }
-                *water = Water::new(Phase::Resting, tick);
+                self.rest_where_lost(map, view, at);
             } else if water.phase == Phase::Trial && water.passed >= LOT {
-                *water = Water::new(Phase::Counting, tick); // 닿았다
+                self.waters.remove(&at); // 닿았다
             }
         }
         let day = DAY.unsigned_abs();
-        self.waters.retain(|_, water| {
+        let raiders = &self.raiders;
+        self.waters.retain(|&at, water| {
             let old = tick >= water.since.saturating_add(day);
+            if water.phase == Phase::Counting {
+                return !old;
+            }
             if old && water.phase == Phase::Resting {
                 *water = Water::new(Phase::Trial, tick);
             }
-            !(old && water.phase == Phase::Counting)
+            !view.provinces[at.index()].visible || raiders.contains_key(&at)
         });
-        self.dark.clear();
-        if !self.waters.is_empty() {
-            let cells = view.provinces.iter().enumerate();
-            let dark = cells.map(|(index, p)| (ProvinceId::from_index(index), p.visible));
-            let dark = dark.filter(|&(at, visible)| !visible && map.is_sea(at));
-            self.dark.extend(dark.map(|(at, _)| at));
-        }
         let going = view.sends.iter().filter(|s| s.left > 0);
         if going.into_iter().any(|s| self.is_shut(map, &s.path)) {
             self.judged = None;
         }
     }
 
-    /// 지난 틱에 받는 항구마다 바다를 지나온 양과 가라앉은 양.
-    ///
-    /// 잃은 곳이 모두 보이고 거기를 막은 군함도 보이면 세지 않는다. 지금 보이는 것으로 정하면 되고, 물러나거나 호위가 서면 바로
-    /// 잇기 때문이다.
-    fn tolls(&self, map: &Map, view: &View) -> BTreeMap<ProvinceId, (i64, i64)> {
-        let afloat = view.sends.iter().filter(|s| s.moved > 0);
-        let afloat = afloat.filter_map(|s| Some((s, ports(map, &s.path)?.1)));
-        let afloat: Vec<_> = afloat.collect();
-        let mut passed: BTreeMap<ProvinceId, i64> = BTreeMap::new();
-        for (send, _) in &afloat {
-            for &at in send.path.iter().filter(|&&at| map.is_sea(at)) {
-                *passed.entry(at).or_default() += send.moved;
+    fn is_in(&self, at: ProvinceId, phase: Phase) -> bool {
+        self.waters.get(&at).is_some_and(|w| w.phase == phase)
+    }
+
+    /// 이 길로 지나간 것을 셀 곳들: 받는 항구와, 길에 있는 시험하는 바다 칸.
+    fn counted(&self, map: &Map, path: &[ProvinceId]) -> Vec<ProvinceId> {
+        let trial = |at: &ProvinceId| self.is_in(*at, Phase::Trial);
+        let trials = path.iter().copied().filter(trial);
+        let landing = ports(map, path).map(|(_, to)| to);
+        landing.into_iter().chain(trials).collect()
+    }
+
+    /// `at`을 지난 보내기들이 지난 틱에 잃은 바다 칸을 모두 쉬게 한다.
+    fn rest_where_lost(&mut self, map: &Map, view: &View, at: ProvinceId) {
+        let through = view.sends.iter().filter(|s| s.lost > 0);
+        let through: Vec<_> = through.filter(|s| s.path.contains(&at)).collect();
+        for loss in &view.faction.sunk {
+            if map.is_sea(loss.at) && through.iter().any(|s| s.path.contains(&loss.at)) {
+                let resting = Water::new(Phase::Resting, view.tick);
+                self.waters.insert(loss.at, resting);
             }
         }
-        let mut tolls: BTreeMap<ProvinceId, (i64, i64)> = BTreeMap::new();
-        for (send, landing) in afloat {
-            // 한 칸에서 잃은 것은 지나간 양에 비례해 나눠 잃었다. 나누며 버린 끝수는 칸마다 하나까지다.
-            let share = |loss: &Loss| {
-                let through = send.path.contains(&loss.at);
-                let all = passed.get(&loss.at).filter(|_| through)?;
-                let share = i128::from(loss.amount) * i128::from(send.moved) / i128::from(*all);
-                Some(i64::try_from(share).unwrap_or(i64::MAX).saturating_add(1))
-            };
-            let seen: i64 = view.faction.sunk.iter().filter_map(share).sum();
-            let power = self.raid_on(&send.path);
-            let known = send.lost > 0 && send.lost <= seen;
-            if known && (power == 0 || is_heavy(map, power)) {
-                continue;
-            }
-            let toll = tolls.entry(landing).or_default();
-            *toll = (toll.0 + send.moved, toll.1 + send.lost);
-        }
-        tolls
     }
 
     /// 이 길에 보이는 적 군함들이 한 틱에 가라앉힐 양.
@@ -196,25 +190,17 @@ impl Supply {
         path.iter().filter_map(|at| self.raiders.get(at)).sum()
     }
 
-    /// 이 길이 받는 항구가 쉬고 있으면 그 사정. 바다가 모두 보이고 막는 군함이 없으면 쉴 까닭이 없다. 길은 떠나는 항구 없이
-    /// 바다부터 적혀 있어도 된다.
-    fn resting(&self, map: &Map, path: &[ProvinceId]) -> Option<&Water> {
-        let last = path.iter().rposition(|&p| map.is_sea(p))?;
-        let water = self.waters.get(path.get(last + 1)?)?;
-        let seen = path.iter().all(|at| !self.dark.contains(at));
-        (!seen || self.raid_on(path) > 0).then_some(water)
-    }
-
-    /// 이 길이 쉬고 있거나, 보이는 적 군함이 막고 섰는가.
+    /// 이 길이 쉬는 바다를 지나거나, 보이는 적 군함이 막고 섰는가.
     pub(super) fn is_shut(&self, map: &Map, path: &[ProvinceId]) -> bool {
-        let resting = self.resting(map, path).map(|w| w.phase) == Some(Phase::Resting);
-        resting || is_heavy(map, self.raid_on(path))
+        let resting = |at: &ProvinceId| self.is_in(*at, Phase::Resting);
+        path.iter().any(resting) || is_heavy(map, self.raid_on(path))
     }
 
-    /// 이 길을 시험 삼아 보내 볼 차례면, 그 차례가 된 틱.
-    fn trial(&self, map: &Map, path: &[ProvinceId]) -> Option<u64> {
-        let water = self.resting(map, path);
-        water.filter(|w| w.phase == Phase::Trial).map(|w| w.since)
+    /// 이 길이 시험 삼아 보내 볼 바다를 지나면, 거기가 시험할 차례가 된 틱.
+    fn trial(&self, path: &[ProvinceId]) -> Option<u64> {
+        let waters = path.iter().filter_map(|at| self.waters.get(at));
+        let trials = waters.filter(|w| w.phase == Phase::Trial);
+        trials.map(|w| w.since).max()
     }
 
     /// 지금 시험해 봐도 되는가.
@@ -410,7 +396,7 @@ impl Shipping<'_, '_> {
                 continue;
             }
             // 시험하는 동안에는 아직 막힌 것이다.
-            let trial = supply.trial(self.map, &way);
+            let trial = supply.trial(&way);
             open |= trial.is_none();
             if trial.is_some() && (!supply.may_try(self.view.tick) || self.is_trying(supply)) {
                 continue;
@@ -464,7 +450,7 @@ impl Shipping<'_, '_> {
         let going = going.map(|s| &s.path);
         let going = going.chain(supply.asked.iter().map(|a| &a.path));
         let mut going = going.chain(self.sends.iter().map(|(path, _)| path));
-        going.any(|path| supply.trial(self.map, path).is_some())
+        going.any(|path| supply.trial(path).is_some())
     }
 
     /// 쉬고 난 곳 가운데 가장 오래 기다린 하나로 조금 보내 본다. 가까운 곳부터 고르면 그곳만 되풀이해 시험하고, 먼 곳이 열린 것은

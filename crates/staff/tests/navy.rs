@@ -7,7 +7,7 @@ mod common;
 
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, add_division, flood, grid, infantry, warship, without_products};
-use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, UnitTypeId, World};
+use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, SplitMix64, UnitTypeId, World};
 use staff::{Assignment, Order, ProductionList, Refusal, Stance, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
@@ -679,6 +679,107 @@ fn nothing_the_player_does_meanwhile_strands_a_crossing() {
             });
         }
     }
+}
+
+/// 배를 타고 있는 사단을 부르면(`X`) 군단의 일로 돌아간다: 작전 중이면 내린 다음에 배치를 받고, 우클릭으로 따로 보냈던
+/// 사단도, 군단이 아무 일도 하지 않을 때도 바다에 남지 않는다.
+#[test]
+fn a_division_called_back_at_sea_is_not_left_there() {
+    for sent_alone in [false, true] {
+        for operating in [false, true] {
+            let mut g = half_ashore();
+            if sent_alone {
+                assert_eq!(g.order(&[go(3, 6), go(4, 6)]), []);
+            }
+            assert_eq!(operate(&mut g, A, Task::Front(p(5))), []);
+            if !operating {
+                assert_eq!(g.order(&[Order::Stop { army: A }]), []);
+            }
+            assert!(!g.path(3).is_empty() && !g.path(4).is_empty());
+            let recall = |id| Order::Recall {
+                division: DivisionId(id),
+            };
+            assert_eq!(g.order(&[recall(3), recall(4)]), []);
+            g.until("both are ashore", |g| {
+                [3, 4].iter().all(|&id| g.d(id).location.index() >= 5)
+            });
+            let posted = |g: &Game| g.d(3).assignment == Assignment::Hold;
+            if operating {
+                g.until("it has a post", posted);
+            }
+        }
+    }
+}
+
+/// 무슨 명령을 어떤 차례로 섞어 내려도, 바다에서 갈 길을 잃고 서 있는 사단은 없다. 싸움이 없는 땅이라 물러나는 일은 없고,
+/// 바다를 찍거나 [`Order::Cancel`]로 세우는 것은 뜻한 것이라 섞지 않는다.
+#[test]
+fn no_mix_of_orders_leaves_a_division_at_sea() {
+    const B: ArmyId = ArmyId(3);
+    let mut called_at_sea = 0;
+    for seed in 0..40 {
+        let mut rng = SplitMix64::new(seed);
+        let mut roll = |n: usize| {
+            let n = u64::try_from(n).expect("작은 수");
+            usize::try_from(rng.below(n)).expect("작은 수")
+        };
+        let mut g = half_ashore();
+        let mut told = Vec::new();
+        let mut adrift = [0; 6];
+        for _ in 0..400 {
+            let mut orders = Vec::new();
+            if roll(6) == 0 {
+                let id = 1 + u32::try_from(roll(5)).expect("작은 수");
+                let division = DivisionId(id);
+                let to = [0, 1, 2, 5, 6, 7, 8][roll(7)];
+                let army = [A, B][roll(2)];
+                let order_id = g.state.army(army).unwrap().last_order_id + 1;
+                let task = match roll(3) {
+                    0 => Task::Front(p(5)),
+                    1 => Task::Occupy(vec![p(6), p(7)]),
+                    _ => Task::Destroy(p(8)),
+                };
+                let at_sea = [3, 4].contains(&g.d(id).location.index());
+                orders.push(match roll(10) {
+                    0 | 1 => {
+                        called_at_sea += usize::from(at_sea);
+                        Order::Recall { division }
+                    }
+                    2 => go(id, to),
+                    3 => then(id, to),
+                    4 => Order::MoveArmy {
+                        army,
+                        destination: p(to),
+                    },
+                    5 => Order::MoveArmyNext {
+                        army,
+                        destination: p(to),
+                    },
+                    6 => Order::Queue {
+                        army,
+                        order_id,
+                        task,
+                    },
+                    7 => Order::Start { army },
+                    8 => Order::Stop { army },
+                    _ => Order::Assign {
+                        divisions: vec![division],
+                        to: Membership::Corps(g.state.army(army).unwrap().named()),
+                    },
+                });
+            }
+            g.order(&orders);
+            told.extend(orders);
+            for id in 1..=5 {
+                let d = g.d(id);
+                let index = usize::try_from(id).expect("작은 수");
+                let still = [3, 4].contains(&d.location.index()) && d.path.is_empty();
+                adrift[index] = if still { adrift[index] + 1 } else { 0 };
+                assert!(adrift[index] < 5, "seed {seed}, {id}: {told:#?}");
+            }
+        }
+    }
+    assert!(called_at_sea > 30, "{called_at_sea}");
 }
 
 /// 배를 타는 데는 조직력이 들지 않는다. 내 땅으로 건너는 군단은 지쳐 있어도 해안에서 회복을 기다린다고 하지 않는다.
