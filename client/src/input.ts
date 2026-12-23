@@ -60,6 +60,23 @@ function isOpen(list: HTMLElement): boolean {
   }
 }
 
+/** What has the focus: a place to write in, a list, or something that a key sets off. Rows are none of these. */
+function controlOf(e: HTMLElement | null): "text" | "list" | "button" | null {
+  if (!e) return null;
+  if (e.tagName === "SELECT") return "list";
+  if (e.tagName === "BUTTON" || e.tagName === "SUMMARY") return "button";
+  if (e.tagName === "INPUT") return (e as HTMLInputElement).type === "checkbox" ? "button" : "text";
+  return e.tagName === "TEXTAREA" || e.isContentEditable ? "text" : null;
+}
+
+/**
+ * Keys of the map that a browser takes for its own while Ctrl, Cmd or Alt is down, as after a click
+ * that adds: they mark all text, ask to save the page or to keep its address, go back to the page
+ * before, or take the focus to the address bar. What a player may well mean is left alone: to load
+ * the page again, find, copy and zoom. Ctrl+W closes the tab, and no page can keep it from that.
+ */
+const SPOILS = /^([adegsx[\]]|Arrow.*)$/;
+
 const DRAG_THRESHOLD = 4; // px before a press becomes a drag
 
 interface Press {
@@ -231,17 +248,35 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     if (!e.relatedTarget) glide.unpoint();
   };
 
+  /** The focus came by the Tab key, not by the mouse, and what has it is worked by the keyboard. */
+  let tabbed = false;
+  const tab = (e: KeyboardEvent) => {
+    if (e.key === "Tab") tabbed = true;
+  };
+  const mouse = (e: Event) => {
+    tabbed = false;
+    // The list unfolds, and what goes up meanwhile is not seen.
+    if (controlOf(e.target as HTMLElement) === "list") glide.stop();
+  };
+
   const key = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
-    // A list closed without a new choice keeps the focus. The keys of the map belong to the map again;
-    // the arrows, Enter and Tab still work the list for those who came to it by the keyboard.
+    const kind = controlOf(t);
+    // Whoever writes, or chooses from an unfolded list, has all the keys.
+    if (kind === "text" || (kind === "list" && isOpen(t!))) return glide.stop();
     const chord = e.ctrlKey || e.metaKey || e.altKey; // the browser's
-    if (t?.tagName === "SELECT" && !chord && !isOpen(t) && (letterOf(e) || /^([0-9+=_[\]-]|Escape)$/.test(e.key) || e.code.startsWith("Bracket"))) {
-      t.blur();
-      e.preventDefault(); // no choice by its first letter
-    } else if (t && (t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return glide.stop();
-    // A focused button activates itself on Space and Enter.
-    if (t?.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
+    if (kind === "list" && (e.key === "Enter" || e.key === " " || e.altKey)) glide.stop(); // may unfold it
+    if (chord && !e.shiftKey && SPOILS.test(letterOf(e) || e.key) && !(kind === "list" && e.altKey)) e.preventDefault();
+    if (kind) {
+      if (e.key === "Enter" || (e.key === " " && tabbed)) return; // works it
+      // What the mouse was last used on keeps the focus, but none of the keys of the map. A closed
+      // list would change its choice unseen: by the arrows, by a first letter, by Home and End.
+      const typed = !!letterOf(e) || e.key.length === 1;
+      const chooses = kind === "list" && !chord && (typed || /^(Arrow|Page|Home$|End$|Escape$)/.test(e.key));
+      const arrow = e.key.startsWith("Arrow");
+      if (chooses) e.preventDefault();
+      if (tabbed ? chooses && !arrow : chooses || e.key === " ") t!.blur();
+    }
     if (e.key === "Meta") glide.stop(); // the Mac does not tell which keys go up meanwhile
     if (e.altKey || ((e.ctrlKey || e.metaKey) && !/^[1-9]$/.test(e.key))) return;
     const way = wayOf(letterOf(e) || e.key);
@@ -252,6 +287,9 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     else h.key?.(e);
   };
 
+  // The browser would drag marked text, and take the pointer away from what is dragged here.
+  const native = (e: Event) => e.preventDefault();
+
   canvas.addEventListener("pointerdown", down);
   canvas.addEventListener("pointermove", move);
   canvas.addEventListener("pointerup", up);
@@ -259,6 +297,9 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   canvas.addEventListener("pointerleave", leave);
   canvas.addEventListener("wheel", wheel, { passive: false });
   canvas.addEventListener("contextmenu", menu);
+  window.addEventListener("keydown", tab, true);
+  window.addEventListener("pointerdown", mouse, true);
+  window.addEventListener("dragstart", native);
   window.addEventListener("keydown", key);
   window.addEventListener("keyup", keyup);
   window.addEventListener("blur", blur);
@@ -272,6 +313,9 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     canvas.removeEventListener("pointerleave", leave);
     canvas.removeEventListener("wheel", wheel);
     canvas.removeEventListener("contextmenu", menu);
+    window.removeEventListener("keydown", tab, true);
+    window.removeEventListener("pointerdown", mouse, true);
+    window.removeEventListener("dragstart", native);
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", keyup);
     window.removeEventListener("blur", blur);

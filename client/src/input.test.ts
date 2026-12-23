@@ -147,21 +147,71 @@ describe("modifier keys on the map", () => {
     expect(handlers.strokeMove).toHaveBeenCalledOnce();
   });
 
-  it("takes its keys back from a list that was closed without a new choice", () => {
+  it("takes its keys back from what the mouse was last used on, and leaves Space to who came by Tab", () => {
     const { handlers } = drawing();
-    const press = (key: string, open: boolean, code = "", ctrlKey = false) => {
-      const list = { tagName: "SELECT", matches: () => open, blur: vi.fn() };
-      const e = Object.assign(new Event("keydown", { cancelable: true }), { key, code, ctrlKey });
-      Object.defineProperty(e, "target", { value: list });
-      window.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(list.blur.mock.calls.length > 0);
-      return { left: list.blur.mock.calls.length > 0, seen: handlers.key.mock.lastCall?.[0] === e };
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 0)); // no frame comes, so that each key moves the map by itself
+    const glide = vi.fn();
+    Object.assign(handlers, { glide });
+    const press = (tagName: string, key: string, { open = false, code = "", type = "", ...held } = {} as Record<string, unknown>) => {
+      const target = { tagName, type, matches: () => open, blur: vi.fn() };
+      const send = (kind: string, more: object) => {
+        const e = Object.assign(new Event(kind, { cancelable: true }), more);
+        Object.defineProperty(e, "target", { value: target });
+        window.dispatchEvent(e);
+        return e;
+      };
+      handlers.key.mockClear();
+      glide.mockClear();
+      const e = send("keydown", { key, code, ...held });
+      send("keyup", { key, code });
+      return [
+        e.defaultPrevented && "kept", target.blur.mock.calls.length && "left",
+        handlers.key.mock.calls.length && "map", glide.mock.calls.length && "glides",
+      ].filter(Boolean).join(" ");
     };
-    expect(press("e", true)).toEqual({ left: false, seen: false });
-    for (const key of ["e", "[", "Escape", "3"]) expect(press(key, false), key).toEqual({ left: true, seen: true });
-    expect(press("ㄷ", false, "KeyE")).toEqual({ left: true, seen: true });
-    expect(press("r", false, "KeyR", true), "reload").toEqual({ left: false, seen: false });
-    for (const key of ["ArrowDown", "Enter", "Tab", " "]) expect(press(key, false), key).toEqual({ left: false, seen: false });
+    const by = (how: "mouse" | "Tab") => window.dispatchEvent(Object.assign(new Event(how === "Tab" ? "keydown" : "pointerdown"), { key: "Tab" }));
+    const arrow = { code: "ArrowDown" };
+    for (const how of ["mouse", "Tab"] as const) {
+      by(how);
+      // Unfolded, the list has them all.
+      for (const key of ["e", "ArrowDown", " ", "Escape", "3"]) expect(press("SELECT", key, { open: true }), key).toBe("");
+      for (const key of ["e", "[", "Escape", "3"]) expect(press("SELECT", key), key).toBe("kept left map");
+      expect(press("SELECT", "ㄷ", { code: "KeyE" })).toBe("kept left map");
+      expect(press("SELECT", "s", { code: "KeyS" })).toBe("kept left glides");
+      expect(press("SELECT", "Enter")).toBe("");
+      expect(press("BUTTON", "Enter")).toBe("");
+      expect(press("SELECT", "r", { code: "KeyR", ctrlKey: true }), "reload").toBe("");
+      expect(press("SELECT", "2", { ctrlKey: true })).toBe("map");
+      expect(press("SELECT", "ArrowDown", { altKey: true }), "unfolds it").toBe("");
+      for (const key of ["e", "ArrowDown", " "]) expect(press("INPUT", key, { type: "text" }), key).toBe("");
+      expect(press("INPUT", "ArrowDown", { type: "checkbox", ...arrow })).toBe("kept glides");
+    }
+    by("mouse");
+    expect(press("SELECT", "ArrowDown", arrow)).toBe("kept left glides");
+    expect(press("SELECT", "Home")).toBe("kept left map");
+    for (const kind of ["SELECT", "BUTTON", "SUMMARY"]) expect(press(kind, " "), kind).toMatch(/left map$/);
+    expect(press("INPUT", " ", { type: "checkbox" })).toBe("left map");
+    by("Tab");
+    expect(press("SELECT", "ArrowDown", arrow), "it can still be unfolded from here").toBe("kept glides");
+    for (const kind of ["SELECT", "BUTTON", "SUMMARY"]) expect(press(kind, " "), kind).toBe("");
+    expect(press("INPUT", " ", { type: "checkbox" })).toBe("");
+  });
+
+  it("keeps the browser from its own use of the keys that move the map, and lets the player find, copy, zoom and load again", () => {
+    const { handlers } = drawing();
+    const kept = (key: string, held: object) => {
+      const e = Object.assign(new Event("keydown", { cancelable: true }), { key, code: /^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : "", ...held });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    for (const held of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      for (const key of ["a", "s", "d", "x", "e", "g", "[", "]", "ArrowLeft", "ArrowUp"]) expect(kept(key, held), key).toBe(true);
+      for (const key of ["r", "f", "c", "v", "+", "-", "0", "F5"]) expect(kept(key, held), key).toBe(false);
+    }
+    expect(handlers.key).not.toHaveBeenCalled();
+    const drag = new Event("dragstart", { cancelable: true });
+    window.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
   });
 });
 

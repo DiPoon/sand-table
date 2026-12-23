@@ -31,6 +31,7 @@ body,
   display: flex;
   flex-direction: column;
   height: 100%;
+  user-select: none; /* a drag that begins on marked text is the browser's: no rectangle, no divisions to a card */
 }
 
 .mapwrap {
@@ -266,7 +267,6 @@ dd.rail-cut {
 
 .divlist li.own {
   cursor: pointer;
-  user-select: none; /* a drag that selects the text makes the browser take the next one for its own */
 }
 
 .divlist li.own:hover,
@@ -1651,7 +1651,6 @@ canvas.drawing ~ .panel.listing {
   list-style: none;
   margin: 0;
   padding: 0;
-  user-select: none;
 }
 .roster-list li[data-division] {
   display: grid;

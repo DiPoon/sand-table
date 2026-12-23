@@ -960,14 +960,14 @@ export class Renderer {
   }
 
   /**
-   * The divisions of every counter, "+N" box and marker whose middle is in a rectangle on the screen.
+   * Every counter, "+N" box and marker whose middle is in a rectangle on the screen.
    * One that is drawn on a single one of them, without its middle, is about that one.
    */
-  within({ x0, y0, x1, y1 }: Rect): number[] {
+  within({ x0, y0, x1, y1 }: Rect): Pick<HitBox, "hit" | "ids">[] {
     const inside = this.boxes.filter(({ x, y, w, h }) => x + w / 2 >= x0 && x + w / 2 <= x1 && y + h / 2 >= y0 && y + h / 2 <= y1);
-    if (inside.length) return inside.flatMap((b) => b.ids);
+    if (inside.length) return inside;
     const on = this.hit({ x: x0, y: y0 });
-    return on && on === this.hit({ x: x1, y: y1 }) ? [...this.boxes.find((b) => b.hit === on)!.ids] : [];
+    return on && on === this.hit({ x: x1, y: y1 }) ? [this.boxes.find((b) => b.hit === on)!] : [];
   }
 
   /** Blinking outline of visible provinces in battle. Returns whether there are any. The swords are with the names. */

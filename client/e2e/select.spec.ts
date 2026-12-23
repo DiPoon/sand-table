@@ -753,6 +753,378 @@ test("in a running match the keys move the map without a break", async () => {
   await page.keyboard.up("d");
 });
 
+/** What the page shows with something in hand: together, all there is to be clicked during a match. */
+const VIEWS: Record<string, () => Promise<unknown>> = {
+  "a corps": () => page.keyboard.press("1"),
+  "a province": async () => {
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { hl: { province: number }; updatePanel(): void };
+      g.hl.province = window.sandtable.store.provinces.findIndex((p) => p?.own && p.hub > 0);
+      g.updatePanel();
+    });
+  },
+  "divisions": async () => {
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { selected: Set<number>; updatePanel(): void };
+      for (const d of window.sandtable.store.divisions.filter((d) => d.own).slice(0, 3)) g.selected.add(d.id);
+      g.updatePanel();
+    });
+  },
+  "the economy": async () => {
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    const off = page.locator(".works .switch:visible:enabled:not(:checked)");
+    for (let left = await off.count(); left > 0; left--) {
+      await off.first().click();
+      await expect(off).toHaveCount(left - 1);
+    }
+    await VIEWS["a province"]();
+  },
+  "a brush": async () => {
+    await page.keyboard.press("1");
+    await page.keyboard.press("g");
+  },
+};
+/** Back to the map with nothing in hand. */
+const putDown = async () => {
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
+  await page.locator('.mapmodes button[data-mode="political"]').click();
+};
+const FOCUSABLE = "button, select, input, summary, [tabindex]";
+/** Those in sight, numbered in the page, with what they are and a point of each that a click reaches. */
+const controls = (which: string) => page.evaluate((which) => {
+  document.querySelectorAll("[data-nth]").forEach((e) => e.removeAttribute("data-nth"));
+  return [...document.querySelectorAll<HTMLSelectElement>(which)].flatMap((e, n) => {
+    const { x, y, width, height } = e.getBoundingClientRect();
+    const at = { x: x + width / 2, y: y + height / 2 };
+    if (!width || e.disabled || !e.contains(document.elementFromPoint(at.x, at.y))) return [];
+    e.dataset.nth = String(n);
+    // One row stands for all.
+    const name = `${e.tagName} ${e.className} ${e.getAttribute("aria-label") ?? (e.tagName === "LI" ? "" : e.textContent!.slice(0, 20))}`;
+    return [{ n, name, at }];
+  });
+}, which);
+const valueOf = (n: number) => page.evaluate((n) => document.querySelector<HTMLSelectElement>(`[data-nth="${n}"]`)?.value, n);
+
+test("a click that slips does what a click does", async () => {
+  const at = (await crowded())[0];
+  await look(at, 60);
+  const all = await marks();
+  const state = () => page.evaluate(() => {
+    const g = window.sandtable;
+    return { selected: [...g.selected].sort((a, b) => a - b), province: g["hl"].province, army: g.army };
+  });
+  const clear = { x: 330, y: 110 };
+  const seen = all.filter((m) => inside(m, clear, { x: 950, y: 640 }));
+  const far = (p: Point) => Math.min(...all.map((m) => Math.max(Math.abs(m.x - p.x) - m.w / 2, Math.abs(m.y - p.y) - m.h / 2)));
+  const folded = seen.find((m) => m.kind === "folded" && m.own.length > 0)!;
+  const foreign = seen.find((m) => m.kind === "division" && !m.own.length);
+  const spots: Record<string, Point | undefined> = {
+    "bare land": (await bare()).find((p) => inside(p, clear, { x: 950, y: 640 }) && far(p) > 25),
+    "a +N": folded,
+    "a counter of others": foreign,
+    "an own counter": seen.find((m) => m.kind === "division" && m.own.length),
+  };
+  const others = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).slice(-2).map((d) => d.id));
+  for (const [what, p] of Object.entries(spots)) {
+    if (!p) throw new Error(`no ${what} in sight`);
+    for (const [hand, prepare] of Object.entries({
+      "two divisions": () => page.evaluate((ids) => {
+        const g = window.sandtable as unknown as { selected: Set<number>; updatePanel(): void };
+        for (const id of ids) g.selected.add(id);
+        g.updatePanel();
+      }, others),
+      "a corps": () => page.keyboard.press("2"),
+    })) {
+      for (const add of [false, true]) {
+        const after = async (dx: number, dy: number) => {
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Escape");
+          await prepare();
+          await look(at, 60);
+          // The bar below may have grown: where it is by now.
+          const now = await marks();
+          const m = "own" in p ? now.find((m) => m.kind === (p as Mark).kind && String(m.own) === String((p as Mark).own) && Math.hypot(m.x - p.x, m.y - p.y) < 80)! : p;
+          await page.mouse.move(m.x, m.y);
+          if (add) await page.keyboard.down("Control");
+          await page.mouse.down();
+          if (dx || dy) await page.mouse.move(m.x + dx, m.y + dy, { steps: 3 });
+          await page.mouse.up();
+          if (add) await page.keyboard.up("Control");
+          return state();
+        };
+        const clean = await after(0, 0);
+        for (const [dx, dy] of [[5, 0], [-6, 6], [10, 7], [-15, -15]]) {
+          expect(await after(dx, dy), `${what}, ${hand} in hand, ${add ? "Ctrl, " : ""}${dx},${dy}`).toEqual(clean);
+        }
+      }
+    }
+  }
+  // Farther than that it is a rectangle.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await look(at, 60);
+  const now = (await marks()).find((m) => m.kind === "folded" && String(m.own) === String(folded.own))!;
+  const [a, b] = [{ x: now.x - now.w / 2 + 1, y: now.y - 6 }, { x: now.x + now.w / 2 - 1, y: now.y + 6 }];
+  await drag(a, b);
+  expect(await selected()).toEqual(await released(a, b));
+  expect(await selected()).toEqual(expect.arrayContaining(folded.own));
+});
+
+test("a list that was unfolded and closed leaves the arrow keys to the map, and its choice as it was", async () => {
+  const seen = new Set<string>();
+  for (const [view, show] of Object.entries(VIEWS)) {
+    await putDown();
+    await show();
+    await fitted(page);
+    const spot = (await bare())[0];
+    for (const { n, name, at } of await controls("select")) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const value = await valueOf(n);
+      const open = () => page.evaluate((n) => document.querySelector(`[data-nth="${n}"]`)!.matches(":open"), n);
+      for (const [way, close] of Object.entries({
+        "Escape": () => page.keyboard.press("Escape"),
+        "the list again": () => page.mouse.click(at.x, at.y),
+        "the map": () => page.mouse.click(spot.x, spot.y),
+      })) {
+        const what = `${view}, ${name}, closed by ${way}`;
+        await look((await crowded())[0], 40);
+        await page.mouse.click(at.x, at.y);
+        await expect.poll(open, what).toBe(true);
+        await close();
+        await page.waitForTimeout(50);
+        // The click on the map may have changed what is shown.
+        if (await page.locator(`[data-nth="${n}"]`).count()) expect(await open(), what).toBe(false);
+        for (const [key, dy] of [["ArrowDown", -1], ["ArrowUp", 1]] as const) {
+          const from = await camera();
+          await page.keyboard.press(key, { delay: 60 });
+          expect(Math.sign(Math.round((await moved(from)).y)), `${what}, ${key}`).toBe(dy);
+          expect.soft(await valueOf(n) ?? value, `${what}, ${key}`).toBe(value);
+        }
+        if (way === "the map") {
+          await putDown();
+          await show();
+          await controls("select");
+        }
+      }
+    }
+  }
+  const all = [...seen].join("; ");
+  for (const name of ["commander", "stance", "size", "군단 없음", "얼마까지", "유형"]) expect(all).toContain(name);
+});
+
+test("whatever the mouse was last used on, the keys of the map are the map's", async () => {
+  const seen = new Set<string>();
+  const kinds = new Set<string>();
+  for (const [view, show] of Object.entries(VIEWS)) {
+    await putDown();
+    await show();
+    await fitted(page);
+    for (const { n, name } of await controls(FOCUSABLE)) {
+      await look((await crowded())[0], 40);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      kinds.add(name.split(" ")[0]);
+      const e = page.locator(`[data-nth="${n}"]`);
+      const what = `${view}, ${name}`;
+      const heard = await e.evaluateHandle((e: HTMLInputElement) => {
+        const heard: string[] = [];
+        for (const type of ["click", "change"]) e.addEventListener(type, () => heard.push(type));
+        return { heard, value: e.value, checked: e.checked, e };
+      });
+      // As the mouse leaves it, also where the page keeps a click from doing so.
+      const again = () => e.evaluate((e: HTMLElement) => {
+        document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+        e.focus();
+        if (document.activeElement !== e) throw new Error("takes no focus");
+      });
+      for (const [key, x, y] of [["ArrowDown", 0, -1], ["ArrowUp", 0, 1], ["ArrowRight", -1, 0], ["ArrowLeft", 1, 0], ["s", 0, -1], ["d", -1, 0]] as const) {
+        await again();
+        const from = await camera();
+        await page.keyboard.press(key, { delay: 20 });
+        const by = await moved(from);
+        expect.soft([Math.sign(Math.round(by.x)), Math.sign(Math.round(by.y))], `${what}, ${key}`).toEqual([x, y]);
+      }
+      const keys = await page.evaluateHandle(() => {
+        const g = window.sandtable as unknown as { key(e: KeyboardEvent): void };
+        const got: string[] = [];
+        Object.defineProperty(g, "key", { configurable: true, value: (e: KeyboardEvent) => (got.push(e.key), e.preventDefault()) });
+        return got;
+      });
+      const all = ["Space", "x", "f", "g", "r", "v", "c", "e", "[", "]", "1", "9", "Control+2", "+", "-", "Escape"];
+      for (const key of all) {
+        await again();
+        await page.keyboard.press(key);
+      }
+      for (const key of ["Home", "End", "PageDown", "PageUp"]) {
+        await again();
+        await page.keyboard.press(key);
+      }
+      const got = (await keys.jsonValue()).filter((k) => !/^(Home|End|Page.*|Control)$/.test(k));
+      await page.evaluate(() => delete (window.sandtable as unknown as { key?: unknown }).key);
+      expect.soft(got, what).toEqual([" ", "x", "f", "g", "r", "v", "c", "e", "[", "]", "1", "9", "2", "+", "-", "Escape"]);
+      expect.soft(await heard.evaluate(({ heard, value, checked, e }) => [...heard, e.value === value, e.checked === checked]), what).toEqual([true, true]);
+    }
+  }
+  if (process.env.SEEN) console.log([...seen].join("\n"));
+  expect([...kinds].sort()).toEqual(["BUTTON", "INPUT", "LI", "SELECT", "SUMMARY"]);
+});
+
+test("a list that unfolds stops the map, though the key goes up where the page does not see it", async () => {
+  await page.keyboard.press("1");
+  await fitted(page);
+  await look((await crowded())[0], 40);
+  const box = (await page.locator("select.stance").boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  for (const close of [() => page.keyboard.press("Escape"), () => page.mouse.click(at.x, at.y)]) {
+    await page.mouse.move(at.x, at.y);
+    const from = await camera();
+    await page.keyboard.down("d");
+    await page.waitForTimeout(80);
+    expect((await moved(from)).x).toBeLessThan(0);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate(() => document.querySelector("select.stance")!.matches(":open"))).toBe(true);
+    const still = await camera();
+    await page.waitForTimeout(100);
+    expect(await camera(), "while it is open").toEqual(still);
+    await page.keyboard.up("d");
+    await close();
+    await page.waitForTimeout(100);
+    expect(await camera(), "once it is closed").toEqual(still);
+  }
+});
+
+test("who comes by Tab can still work a button, a switch and a list", async () => {
+  await VIEWS["the economy"]();
+  await fitted(page);
+  const to = async (css: string) => {
+    await page.locator(css).first().evaluate((e: HTMLElement) => {
+      // From something of its own just before it.
+      const before = Object.assign(document.createElement("span"), { tabIndex: 0 });
+      (e.closest("details") ?? e).before(before);
+      before.focus();
+    });
+    await page.keyboard.press("Tab");
+    await page.evaluate(() => document.querySelectorAll("span[tabindex]").forEach((e) => e.remove()));
+    await expect(page.locator(css).first()).toBeFocused();
+  };
+  const list = page.locator("select:visible").first();
+  const css = await list.evaluate((e) => `select[aria-label="${e.getAttribute("aria-label")}"]`);
+  await to(css);
+  const value = await page.locator(css).first().inputValue();
+  const at = await camera();
+  await page.keyboard.press("ArrowDown", { delay: 60 });
+  expect((await moved(at)).y, "closed, the arrows are the map's").toBeLessThan(0);
+  expect(await page.locator(css).first().inputValue()).toBe(value);
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.locator(css).first().evaluate((e) => e.matches(":open"))).toBe(true);
+  const still = await camera();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  expect(await page.locator(css).first().inputValue()).not.toBe(value);
+  expect(await camera()).toEqual(still);
+
+  const paused = await page.evaluate(() => window.sandtable.store.status!.paused);
+  for (const css of [".site-raze summary", ".log-button"]) {
+    const open = () => page.evaluate(() => [document.querySelector<HTMLDetailsElement>(".site-raze")!.open, !document.querySelector<HTMLElement>(".notice-log")!.hidden]);
+    const before = await open();
+    await to(css);
+    await page.keyboard.press("Space");
+    expect(await open(), css).not.toEqual(before);
+    await page.keyboard.press("Space");
+    expect(await open(), css).toEqual(before);
+  }
+  expect(await page.evaluate(() => window.sandtable.store.status!.paused)).toBe(paused);
+});
+
+test("with Ctrl still down from a click, the keys of the map do not become the browser's, and drags go on", async () => {
+  await look((await crowded())[0], 60);
+  const reaches = () => page.evaluate(() => {
+    const w = window as unknown as { kept: Record<string, boolean>; native: number };
+    w.kept = {};
+    w.native = 0;
+    const name = (e: KeyboardEvent) => [e.ctrlKey && "Control", e.altKey && "Alt", e.metaKey && "Meta", e.key].filter(Boolean).join("+");
+    addEventListener("keydown", (e) => (w.kept[name(e)] = e.defaultPrevented));
+    addEventListener("dragstart", (e) => (w.native += e.defaultPrevented ? 0 : 1));
+  });
+  await reaches();
+  const pickedBy = async () => {
+    const [a, b] = await corners((within) => within.some((m) => m.own.length));
+    await page.keyboard.press("Escape");
+    await drag(a, b);
+    return { got: await selected(), want: await released(a, b) };
+  };
+  const at = await camera();
+  await page.keyboard.down("Control");
+  const counter = (await marks()).find((m) => m.kind === "division" && m.own.length && inside(m, { x: 200, y: 150 }, { x: 900, y: 600 }))!;
+  await page.mouse.click(counter.x, counter.y);
+  await page.keyboard.press("a");
+  await page.keyboard.up("Control");
+  expect(await selected()).toEqual(counter.own);
+  expect(await page.evaluate(() => getSelection()!.toString()), "no text is marked").toBe("");
+  expect(await camera()).toEqual(at);
+  for (let i = 0; i < 2; i++) {
+    const { got, want } = await pickedBy();
+    expect(want.length).toBeGreaterThan(0);
+    expect(got).toEqual(want);
+  }
+
+  // However the text came to be marked: all of it by the browser's own menu, some by a double click or a drag.
+  const all = () => page.evaluate(() => document.execCommand("selectAll"));
+  const head = (await page.locator(".topbar").boundingBox())!;
+  const ways: Record<string, () => Promise<unknown>> = {
+    "the menu": all,
+    "a double click on the bar": () => page.mouse.dblclick(150, head.y + head.height / 2),
+    "a drag from the bar over the map": async () => {
+      await page.mouse.move(150, head.y + head.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(700, 500, { steps: 5 });
+      await page.mouse.up();
+    },
+    "a double click on the map": async () => { const p = (await bare())[0]; await page.mouse.dblclick(p.x, p.y); },
+  };
+  for (const [way, mark] of Object.entries(ways)) {
+    await mark();
+    for (let i = 0; i < 2; i++) {
+      const { got, want } = await pickedBy();
+      expect(got, way).toEqual(want);
+    }
+    // A row of the list to the card of another corps.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("1");
+    await fitted(page);
+    await mark();
+    await page.keyboard.press("1");
+    const row = page.locator(".roster-list li[data-division]").first();
+    const id = Number(await row.getAttribute("data-division"));
+    const from = (await row.boundingBox())!;
+    const card = page.locator(".army[data-army]:not(.field-army)").nth(2);
+    await page.mouse.move(from.x + 30, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 40, from.y + 60, { steps: 4 });
+    const to = (await card.boundingBox())!; // the cards may move as the division is picked
+    await page.mouse.move(to.x + 40, to.y + to.height / 2, { steps: 6 });
+    await expect(card, way).toHaveClass(/drop/);
+    await page.mouse.up();
+    const corps = Number(await card.getAttribute("data-army"));
+    expect(await page.evaluate((id) => window.sandtable.store.plans.corpsOf(window.sandtable.store.division(id)!), id), way).toBe(corps);
+    await page.keyboard.press("Escape");
+  }
+
+  for (const hold of ["Control", "Alt", "Meta"]) {
+    await page.keyboard.down(hold);
+    for (const key of ["a", "s", "d", "x", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]) await page.keyboard.press(key);
+    await page.keyboard.up(hold);
+  }
+  const { kept, native } = await page.evaluate(() => {
+    const { kept, native } = window as unknown as { kept: Record<string, boolean>; native: number };
+    return { kept, native };
+  });
+  expect(Object.entries(kept).filter(([k, v]) => k.includes("+") && !/\+(Control|Alt|Meta)$/.test(k) && !v).map(([k]) => k)).toEqual([]);
+  expect(native).toBe(0);
+});
+
 test("one finger moves the map, and a tap picks", async () => {
   await look((await crowded())[0], 60);
   const cdp = await page.context().newCDPSession(page);

@@ -76,6 +76,9 @@ const REST_FROM_MS = 50;
  */
 const ZOOM_MS = 150;
 
+/** A rectangle no wider and no higher than this, in pixels, is a click that slipped, unless a counter of the player's is in it. */
+const SMALL_BOX = 16;
+
 export class Game {
   readonly store = new Store();
   readonly cam = new Camera();
@@ -1505,7 +1508,11 @@ export class Game {
     return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
   }
 
-  /** Selects the own divisions in the rectangle, or adds them to those selected. With none it lets go of those, as a click on bare land does; a corps in hand stays. */
+  /**
+   * Selects the own divisions in the rectangle, or adds them to those selected. With none it lets
+   * go of those, as a click on bare land does; a corps in hand stays. A click that slipped is a click:
+   * what is smaller than a "+N" box cannot be meant to go around one.
+   */
   private pickBox(p: Point, add: boolean) {
     if (!this.box) return; // dropped on the way
     const within = this.boxed({ ...this.box, to: p });
@@ -1513,7 +1520,11 @@ export class Game {
     // The counters stand where they were last drawn: before the map moved, perhaps.
     const { x, y, scale } = this.cam;
     if (x !== this.seen.x || y !== this.seen.y || scale !== this.seen.scale) this.draw();
-    const ids = this.renderer.within(within).filter((id) => this.store.division(id)?.own);
+    const marks = this.renderer.within(within);
+    const own = (ids: readonly number[]) => ids.filter((id) => this.store.division(id)?.own);
+    const slipped = Math.max(within.x1 - within.x0, within.y1 - within.y0) <= SMALL_BOX;
+    if (slipped && !marks.some((m) => !("overflow" in m.hit) && own(m.ids).length)) return this.click(p, add);
+    const ids = own(marks.flatMap((m) => m.ids));
     this.raiseInto = 0;
     if (!add) {
       if (!this.army) this.unlist();
