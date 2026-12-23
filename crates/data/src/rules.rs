@@ -172,7 +172,8 @@ fn naval_from(file: &NavalFile) -> Result<NavalRules, LoadError> {
     } = file;
     let mut p = Problems::default();
     p.range("naval.transport_speed", *transport_speed, 1, 100_000);
-    p.range("naval.lane_capacity", *lane_capacity, 0, 1_000_000);
+    // 잃은 양을 나눌 때 한 보내기의 양과 한 칸을 지나는 모두의 양을 곱한다. 이 폭까지는 i64를 넘지 않는다.
+    p.range("naval.lane_capacity", *lane_capacity, 0, 100_000);
     p.range("naval.raid", *raid, 0, 1_000_000);
     p.range("naval.rout_loss", *rout_loss, 0, 1000);
     p.finish("rules.yaml")?;

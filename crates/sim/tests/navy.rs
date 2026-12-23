@@ -6,10 +6,10 @@
 mod common;
 
 use common::{Game, p, send, side, world};
-use sim::testkit::{add_division, armor, faction, flood, idle_factories, warship};
+use sim::testkit::{add_division, armor, faction, flood, grid, idle_factories, warship};
 use sim::{
-    Command, DefeatCause, Division, FactionId, Membership, Order, PRODUCT, RejectReason,
-    UnitTypeId, World,
+    Command, DefeatCause, Division, FactionId, Membership, Order, PRODUCT, ProvinceId,
+    RejectReason, SplitMix64, State, UnitTypeId, World,
 };
 
 /// 좁은 바다. 칸 0과 1이 진영 0의 땅, 2와 3이 바다, 4와 5가 진영 1의 땅이다. 이웃한 번호끼리 이어져 있고,
@@ -207,9 +207,15 @@ fn a_defender_may_leave_by_the_sea_the_landing_came_from() {
 
 /// 해안 칸 1을 진영 1의 사단 셋이 친다. 물러날 땅이 있는지와 항구인지는 부르는 쪽이 정한다.
 fn cornered(owners: &str, hub: u8) -> Game {
+    corner(owners, hub, 500)
+}
+
+/// `cornered`와 같고, 바다로 쫓겨나며 잃는 병력(‰)도 정한다.
+fn corner(owners: &str, hub: u8, rout_loss: i64) -> Game {
     let mut world = world(owners, &[(0, 1), (1, 3), (3, 4)]);
     flood(&mut world, 2, &[1]);
     world.provinces[1].hub = hub;
+    world.rules.naval.rout_loss = rout_loss;
     idle_factories(&mut world, &[4, 5]);
     add_division(&mut world, 0, 1, None);
     for _ in 0..3 {
@@ -248,6 +254,15 @@ fn a_cornered_division_takes_to_the_sea() {
     beach.wait(10);
     assert_eq!((beach.d(1).location, beach.d(1).strength), (p(2), left));
     assert_eq!(beach.state.controller(p(1)), Some(side(1)));
+}
+
+/// 바다로 쫓겨나며 병력을 모두 잃는 규칙이면 그 자리에서 사라지고, 칸은 이긴 쪽의 것이 된다.
+#[test]
+fn a_division_that_loses_everything_on_leaving_is_gone() {
+    let mut g = corner("101110", 0, 1000);
+    g.until("the defender is gone", |g| !g.alive(1));
+    assert_eq!(g.state.controller(p(1)), Some(side(1)));
+    g.wait(5);
 }
 
 /// 물러날 내 땅이 있으면 바다로 가지 않는다.
@@ -799,6 +814,66 @@ fn a_blockade_sinks_no_more_than_passes() {
     assert_eq!([1, 2, 3].map(|id| g.d(id).raided), [true, false, false]);
 }
 
+/// 앞의 보내기가 함께 쓰는 바닷길을 다 쓰면 뒤의 것은 하나도 떠나지 못한다. 뒤의 것만 지날 바다에 적 군함이 있어도
+/// 친 것도 잃은 것도 없다.
+#[test]
+fn what_did_not_set_out_is_not_raided() {
+    // 항구 1에서 바다 2로 나가, 3을 지나 항구 4로 가거나 6을 지나 항구 7로 간다.
+    let mut world = navy(&[], &[(1, 6)]);
+    for at in 6..8 {
+        let name = format!("c{at}");
+        world.provinces.push(sim::testkit::province(name));
+        world.initial_control.push(Some(side(0)));
+    }
+    world.provinces[4].edges.clear();
+    world.provinces[5].edges.clear();
+    world.initial_control[4] = Some(side(0));
+    flood(&mut world, 2, &[1, 3, 6]);
+    flood(&mut world, 6, &[2, 7]);
+    for port in [1, 4, 7] {
+        world.provinces[port].hub = 1;
+    }
+    let mut g = Game::new(world);
+    g.set_stock(1, 3000);
+    let fork = [send(&ACROSS, 480), send(&[1, 2, 6, 7], 1000)];
+    g.order(fork.to_vec());
+    let sent = |g: &Game| {
+        let list = g.state.sends[0].list.iter();
+        list.map(|s| (s.moved, s.lost)).collect::<Vec<_>>()
+    };
+    assert_eq!(sent(&g), [(240 * PRODUCT, 0), (0, 0)]);
+    assert!(sunk(&g, 0).is_empty() && !g.d(1).raided);
+    // 앞의 것이 끝나면 뒤의 것이 떠나고, 그때 맞는다.
+    g.wait(2);
+    let [(moved, lost)] = sent(&g)[..] else {
+        panic!("앞의 보내기가 남아 있다");
+    };
+    assert_eq!(moved, 240 * PRODUCT);
+    assert!(lost > 0 && g.d(1).raided);
+}
+
+/// 규칙의 수치가 로더가 받는 양 끝에 있어도 엔진은 멈추지 않고, 보급이 저절로 생기거나 사라지지 않는다.
+#[test]
+fn the_widest_rules_do_not_break_the_engine() {
+    for (capacity, raid) in [(0, 0), (0, 1_000_000), (100_000, 0), (100_000, 1_000_000)] {
+        let mut world = navy(&[(0, 1), (0, 2), (1, 3)], &[(1, 3), (1, 3), (0, 2)]);
+        world.initial_control[4] = Some(side(0));
+        world.provinces[1].hub = 1;
+        world.provinces[4].hub = 1;
+        world.rules.naval.lane_capacity = capacity * PRODUCT;
+        world.rules.naval.raid = raid * PRODUCT;
+        let mut g = Game::new(world);
+        g.set_stock(1, 3000);
+        g.order(vec![send(&ACROSS, 400), send(&ACROSS, 400)]);
+        for _ in 0..100 {
+            g.step();
+            for send in &g.state.sends[0].list {
+                assert!((0..=send.moved).contains(&send.lost), "{send:?}");
+            }
+        }
+    }
+}
+
 /// 한 칸을 지나는 보내기들은 지나는 양에 비례해 잃는다. 걸린 차례도 나라의 번호도 상관이 없고, 바닷길의 폭은
 /// 나라마다 따로다.
 #[test]
@@ -877,4 +952,150 @@ fn what_is_afloat_cannot_be_sent_on_or_overfill_the_port() {
     let mut g = two_ports(&[(1, 2), (1, 2), (1, 2)]);
     g.order(vec![send(&ACROSS, 100), send(&[4, 3, 2, 1], 100)]);
     assert_eq!((g.stock(4), g.moved()), (0, vec![100, 0]));
+}
+
+// ---- 무작위 판
+
+/// 두 대륙 사이의 바다. 12×8 격자의 가운데 두 줄이 바다이고, 바다에 닿은 칸은 모두 항구다.
+fn two_continents() -> World {
+    const WIDTH: usize = 12;
+    let mut world = grid(WIDTH, 8, 2, 16);
+    world.unit_types.push(warship());
+    let cells = world.provinces.len();
+    let is_sea = |at: usize| (5..7).contains(&(at % WIDTH));
+    world
+        .initial_divisions
+        .retain(|d| !is_sea(d.location.index()));
+    for at in (0..cells).filter(|&at| is_sea(at)) {
+        let beside = [at.checked_sub(WIDTH), Some(at - 1), Some(at + 1)];
+        let beside = beside.into_iter().chain([Some(at + WIDTH)]).flatten();
+        flood(
+            &mut world,
+            at,
+            &beside.filter(|&n| n < cells).collect::<Vec<_>>(),
+        );
+        world.provinces[at].hub = 0;
+        world.provinces[at].factory = 0;
+        add_ship(&mut world, at % 2, at);
+    }
+    for at in (0..cells).filter(|at| [4, 7].contains(&(at % WIDTH))) {
+        world.provinces[at].hub = 1;
+        world.provinces[at].factory = 5;
+    }
+    world
+}
+
+/// `from`에서 이웃으로, 걷거나 배로, 많아야 `steps`걸음을 아무렇게나 간다. 같은 칸을 두 번 밟지 않고, `end`가 참인
+/// 칸에서 멈춘다. `open`이 거짓인 칸으로는 가지 않는다.
+fn wander(
+    world: &World,
+    rng: &mut SplitMix64,
+    from: ProvinceId,
+    steps: usize,
+    open: impl Fn(ProvinceId) -> bool,
+    end: impl Fn(ProvinceId) -> bool,
+) -> Vec<ProvinceId> {
+    let mut path = vec![from];
+    for _ in 0..steps {
+        let here = world.province(path[path.len() - 1]);
+        let near = here.edges.iter().map(|e| e.to);
+        let near = near.chain(here.lanes.iter().map(|l| l.to));
+        let near: Vec<_> = near.filter(|p| open(*p) && !path.contains(p)).collect();
+        if near.is_empty() {
+            break;
+        }
+        path.push(near[pick(rng, near.len())]);
+        if end(path[path.len() - 1]) {
+            break;
+        }
+    }
+    path
+}
+
+fn pick(rng: &mut SplitMix64, count: usize) -> usize {
+    usize::try_from(rng.below(u64::try_from(count).unwrap())).unwrap()
+}
+
+/// 한 틱의 무작위 명령: 부대마다 1/20로 어디론가 가고, 진영마다 항구에서 항구로 바다를 건너 보낸다.
+fn random_orders(world: &World, state: &State, rng: &mut SplitMix64) -> Vec<Command> {
+    let mut out = Vec::new();
+    for d in &state.divisions {
+        if d.retreating || pick(rng, 20) > 0 {
+            continue;
+        }
+        let ship = world.unit_type(d.unit_type).naval;
+        let open = |p| !ship || world.is_sea(p);
+        let steps = 1 + pick(rng, 8);
+        let mut path = wander(world, rng, d.location, steps, open, |_| false);
+        path.remove(0);
+        if !path.is_empty() {
+            let (division, afresh) = (d.id, false);
+            out.push(Command {
+                faction: d.faction,
+                order: Order::March {
+                    division,
+                    path,
+                    afresh,
+                },
+            });
+        }
+    }
+    for faction in [side(0), side(1)] {
+        let port = |p: ProvinceId| {
+            state.controller(p) == Some(faction) && world.by_the_sea(p) && !world.is_sea(p)
+        };
+        let all = (0..world.provinces.len()).map(p);
+        let ports: Vec<_> = all.filter(|&at| port(at)).collect();
+        if ports.is_empty() || state.factions[faction.index()].defeat.is_some() {
+            continue;
+        }
+        // 같은 항구에서 여럿이 나가야 앞의 바닷길을 함께 쓴다.
+        let from = ports[pick(rng, ports.len())];
+        for _ in 0..3 {
+            let open = |p| world.is_sea(p) || port(p);
+            let path = wander(world, rng, from, 12, open, port);
+            if path.len() > 2 && port(path[path.len() - 1]) {
+                let amount = i64::try_from(1 + rng.below(400)).unwrap() * PRODUCT;
+                let order = Order::Send { path, amount };
+                out.push(Command { faction, order });
+            }
+        }
+    }
+    out
+}
+
+/// 무작위로 건너고, 싸우고, 보내도 엔진이 멈추지 않고, 생산품은 잃은 것까지 더해 늘 맞는다([`Game::give`]가 본다).
+#[test]
+fn random_matches_at_sea_hold_together() {
+    let (mut lost, mut waited, mut landed, mut routed) = (0, 0, 0, 0);
+    for seed in 1..=6 {
+        let world = two_continents();
+        let mut rng = SplitMix64::new(seed);
+        let mut g = Game::new(world.clone());
+        for _ in 0..500 {
+            let before: Vec<_> = g
+                .state
+                .divisions
+                .iter()
+                .map(|d| (d.id, d.location))
+                .collect();
+            let orders = random_orders(&world, &g.state, &mut rng);
+            g.give(&orders);
+            for send in g.state.sends.iter().flat_map(|s| &s.list) {
+                assert!(send.lost <= send.moved, "{send:?}");
+                lost += send.lost;
+                waited += usize::from(send.moved == 0);
+            }
+            for (id, from) in before {
+                let Some(d) = g.state.division(id) else {
+                    continue;
+                };
+                landed += usize::from(world.is_sea(from) && !world.is_sea(d.location));
+                let to_sea = d.path.front().is_some_and(|&to| world.is_sea(to));
+                routed += usize::from(d.retreating && to_sea && !world.is_sea(d.location));
+            }
+        }
+    }
+    let seen = [lost > 0, waited > 0, landed > 0, routed > 0];
+    assert_eq!(seen, [true; 4], "볼 것이 있는 판이다");
 }

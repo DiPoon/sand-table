@@ -185,6 +185,10 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
                 amount = amount.min(roads.room[segment]);
                 crossed.push(segment);
             }
+            // 앞의 보내기가 어느 구간을 다 썼으면 이번 틱에는 떠나지 않는다. 바다를 지나는 것으로도 세지 않는다.
+            if amount == 0 {
+                continue;
+            }
             for &segment in &crossed {
                 roads.room[segment] -= amount;
             }
