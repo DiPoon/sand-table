@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 14다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 맡아 두는 계획의 상한(256 KiB)에 봉투의 몫을 더한 것과 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 15다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 맡아 두는 계획의 상한(256 KiB)에 봉투의 몫을 더한 것과 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
 
 ## 2. 접속 흐름
 
@@ -118,7 +118,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 |---|---|---|
 | `Build` | `facility`, `provinces[]`, `level` | 칸마다 생산 시설이나 허브를 `level`까지 짓는다. 자기가 통제하지 않는 칸은 건너뛴다. 이미 짓고 있으면 목표만 바꾼다. |
 | `BuildRail` | `route[]`, `level` | 이웃한 칸을 차례로 잇는 철도를 `level`까지 짓는다. 이미 그 레벨인 변은 건너뛴다. |
-| `Raise` | `province`, `unit_type`, `army_id`, `army_founded`, `count` | 교전이 없는 자기 허브가 있는 칸에서 사단을 1~20개 만든다. `army_id`가 0이면 독립 사단이다. |
+| `Raise` | `province`, `unit_type`, `army_id`, `army_founded`, `count` | 교전이 없는 자기 허브가 있는 칸에서 사단을 1~20개 만든다. `army_id`가 0이면 독립 사단이다. 군함이면 바다에 닿은 칸이어야 하고 `army_id`는 0이어야 한다. |
 | `Demolish` | `facility`, `provinces[]` | 칸마다 생산 시설이나 허브를 철거한다. 자기 칸이 아니거나 그 시설이 없는 칸은 건너뛴다. |
 | `DemolishRail` | `route[]` | 이웃한 칸을 차례로 잇는 길의 철도를 철거한다. 철도가 없는 변은 건너뛴다. |
 | `PauseWorks` | `work_ids[]`, `paused` | 일을 멈추거나 잇는다. 번호는 오름차순으로, 겹치지 않게 적는다. 없는 번호는 건너뛴다. |
@@ -135,6 +135,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | 모든 칸이나 변이 이미 그 레벨이고 철거하고 있지도 않거나, 목표가 최고 레벨을 넘음 | `MAX_LEVEL` |
 | 철도의 길이 이웃한 칸으로 이어지지 않음 | `INVALID_ROUTE` |
 | 칸에 가동 중인 자기 허브가 없음 | `NO_HUB` |
+| 군함인데 칸이 바다에 닿아 있지 않음 | `NO_PORT` |
 | 없는 군단 | `NOT_YOUR_ARMY` |
 | 없는 일 | `UNKNOWN_WORK` |
 | 벌여 둔 일이 400개를 넘게 됨 | `WORKS_FULL` |
@@ -180,10 +181,10 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `ProvinceView` | `id`, `controller`, `visible`, `in_battle` (`visible`일 때만 의미 있음), `factory`와 `hub`(레벨, 공개) |
 | `ProvinceView.own` (자기가 통제하는 칸만) | `stock`(칸의 재고), `factory_work`와 `hub_work`(건설 진행량) |
 | `RailView` | `a`, `b`(`a < b`), `level`(공개. 0은 첫 레벨을 짓는 중), `work`(건설 진행량. 양 끝을 모두 통제할 때만) |
-| `SendView` (자기 것만) | 걸어 둔 보내기의 `id`, `path[]`, `left`(아직 보내지 않은 양), `moved`(지난 틱에 옮긴 양). 구간마다 지나는 양은 화면이 이것에서 센다 |
+| `SendView` (자기 것만) | 걸어 둔 보내기의 `id`, `path[]`, `left`(아직 보내지 않은 양), `moved`(지난 틱에 옮긴 양), `lost`(그 가운데 바다에서 잃은 양). 구간마다 지나는 양은 화면이 이것에서 센다 |
 | `DivisionView` | `id`, `faction`, `type`, `name`, `province`, `strength`, `org`, `retreating` |
-| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `received`(지난 틱에 회복에 쓴 생산품), `army`(0 = 없음), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸) |
-| `FactionView` (자기 진영만) | 지난 틱의 `potential`(모두 돌 때의 생산량), `made`(만든 양), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(칸이 가득 차 만들지 못한 양), 그리고 `works[]`(짓고 만들고 철거하는 일. 처음 시킨 목록의 표지 `by_list`, 그 뒤 손을 댔는가 `touched`, 누가 멈췄거나 잇게 했는가 `hold`가 있다) |
+| `DivisionView` (자기 사단만 추가) | `path[]`, `progress`, `received`(지난 틱에 회복에 쓴 생산품), `army`(0 = 없음), `halt`(경로를 두고도 나서지 못하는 까닭), `entered_from`(적 칸에서 싸울 때 떠나온 칸), `raided`(군함이 지난 틱에 적의 보급을 쳤는가) |
+| `FactionView` (자기 진영만) | 지난 틱의 `potential`(모두 돌 때의 생산량), `made`(만든 양), `repaired`·`built`·`mustered`(회복, 건설, 창설에 쓴 양), `wasted`(칸이 가득 차 만들지 못한 양), `sunk[]`(바다 칸마다 잃은 보급. 그 칸이 보일 때만), 그리고 `works[]`(짓고 만들고 철거하는 일. 처음 시킨 목록의 표지 `by_list`, 그 뒤 손을 댔는가 `touched`, 누가 멈췄거나 잇게 했는가 `hold`가 있다) |
 | `ArmyView` (자기 진영만) | 군단의 `id`, `name`, `commander`, `founded`(만든 틱), `place`(진영 안에서 몇째 자리인가, 1부터). 빈 자리는 보내지 않는다. 해체한 군단의 번호를 새 군단이 다시 쓰므로, 같은 군단인지는 `founded`까지 보아야 안다 |
 
 - 공격 측은 따로 싣지 않는다. 후퇴 중이 아닌데 `province`의 `controller`가 자기 `faction`이 아닌 사단이 그 칸의 공격 측이다.
