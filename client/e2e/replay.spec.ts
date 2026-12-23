@@ -45,6 +45,12 @@ test("a match that is over is watched again, without fog", async ({ context }) =
     const { divisions } = window.sandtable.store;
     return divisions.filter((d) => d.own).map((d) => [d.id, d.province]);
   })));
+  /** What the keys and the mouse change in the game. */
+  const game = () => a.evaluate(() => {
+    const { cam, army, tool } = window.sandtable;
+    return { x: cam.x, y: cam.y, scale: cam.scale, army, tool };
+  });
+  let left: Awaited<ReturnType<typeof game>>;
   let end = 0;
 
   await test.step("while it goes on there is no way in", async () => {
@@ -71,6 +77,7 @@ test("a match that is over is watched again, without fog", async ({ context }) =
   });
 
   await test.step("it opens at the beginning, with the divisions of both and no fog", async () => {
+    left = await game();
     for (const page of [a, b]) {
       await open(page).click();
       await drawn(page, 0);
@@ -176,11 +183,11 @@ test("a match that is over is watched again, without fog", async ({ context }) =
     await a.getByRole("button", { name: "그만 보기" }).click();
     await expect(a.locator(".replay")).toHaveCount(0);
     await expect(a.locator(".result h2")).toHaveText("승리");
-    const x = await a.evaluate(() => window.sandtable.cam.x);
+    expect(await game(), "nothing done there reached the game").toEqual(left);
     await dragMap();
     await expect(a.locator(".marquee")).toBeVisible();
     await a.mouse.up();
-    expect(await a.evaluate(() => window.sandtable.cam.x)).toBe(x);
+    expect((await game()).x).toBe(left.x);
     // The game shows its own last view, not what was watched.
     expect(await a.evaluate(() => window.sandtable.store.tick)).toBe(end);
   });
