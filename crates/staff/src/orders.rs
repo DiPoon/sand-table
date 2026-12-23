@@ -90,7 +90,7 @@ impl Desk {
         Ok(())
     }
 
-    /// 사단의 `S`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
+    /// 사단의 `X`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
     /// 사단은 스스로 물러나는데, 군단의 작전이 그 칸을 치고 있으면 다음 배치가 그 싸움을 맡긴다.
     fn recall(&mut self, id: DivisionId) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
