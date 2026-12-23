@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Wake, Waker};
@@ -13,8 +15,8 @@ use std::time::Duration;
 
 use common::{MatchDir, match_dir};
 use persist::{
-    CommandLog, LOG_FILE, LimitFrom, PersistError, Record, SNAPSHOT_DIR, read_log, read_snapshot,
-    snapshot_files,
+    CommandLog, LOG_FILE, LimitFrom, MatchLock, PersistError, Record, SNAPSHOT_DIR, read_log,
+    read_snapshot, snapshot_files,
 };
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
@@ -1718,6 +1720,101 @@ fn a_log_that_is_refused_is_not_written_to() {
             "{says}"
         );
     }
+}
+
+/// `home` 아래의 모든 파일과 그 내용. 디렉토리는 내용이 없다. 잠금 파일은 뺀다.
+fn tree(home: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    let mut left = vec![home.to_path_buf()];
+    while let Some(dir) = left.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                left.push(path.clone());
+                found.insert(path, None);
+            } else if path.extension().is_none_or(|e| e != "lock") {
+                let bytes = std::fs::read(&path).unwrap();
+                found.insert(path, Some(bytes));
+            }
+        }
+    }
+    found
+}
+
+/// 다른 서버가 잠가 둔 판은 읽기도 전에 거부한다. 여는 길에 치우거나 만드는 것이 하나도 일어나지 않는다.
+///
+/// 두 번째 서버가 꺼지는 것만 보아서는 모자란다. 로그를 자른 다음에 잠가도 꺼지기는 한다.
+#[test]
+fn a_locked_match_is_refused_before_anything_is_touched() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let next = home.path().join("m.next");
+    let refused = |what: &str| {
+        let before = tree(home.path());
+        let held = MatchLock::take(&dir).unwrap();
+        let error = open_named("m", Some(dir.clone())).err().expect(what);
+        assert!(
+            error.to_string().contains("another server"),
+            "{what}: {error}"
+        );
+        assert!(tree(home.path()) == before, "{what}");
+        drop(held);
+    };
+
+    refused("no match yet");
+
+    // 다른 서버가 레코드를 쓰는 도중이고, 스냅샷은 로그보다 앞서 있고, 새 판의 로그를 쓰기 시작했다.
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    run_ticks(&mut room, 2);
+    room.shutdown().unwrap();
+    drop(room);
+    let whole = log_bytes(&dir);
+    std::fs::write(dir.join(LOG_FILE), [&whole[..], &[7, 7, 7]].concat()).unwrap();
+    let snapshot = snapshot_files(&dir.join(SNAPSHOT_DIR)).remove(0);
+    let name = snapshot.file_name().unwrap().to_str().unwrap();
+    let ahead = snapshot.with_file_name(name.replace("2.", "9."));
+    std::fs::copy(&snapshot, &ahead).unwrap();
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join(LOG_FILE), &whole[..20]).unwrap();
+    refused("a match that is written");
+
+    // 끝난 판을 옮겼고 새 판에 이름을 주기 직전이다.
+    let fresh = new_log(&dir, |header| header.seed += 1);
+    std::fs::write(next.join(LOG_FILE), fresh).unwrap();
+    std::fs::rename(&dir, home.path().join("old")).unwrap();
+    refused("a new match that is opened");
+
+    // 잠금이 풀리면 열린다. 위에서 거부한 까닭은 잠금뿐이었다.
+    let room = open_named("m", Some(dir.clone())).unwrap();
+    assert_eq!((room.state().tick, room.state().seed), (0, 2));
+    drop(room);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::rename(home.path().join("old"), &dir).unwrap();
+    let room = open_named("m", Some(dir.clone())).unwrap();
+    assert_eq!(room.state().tick, 2);
+    assert_eq!(log_bytes(&dir), whole, "쓰다 만 끝을 잘랐다");
+    assert!(!ahead.exists(), "앞선 스냅샷을 치웠다");
+}
+
+/// 새 판을 여는 동안에도 잠금을 놓지 않는다. 놓았다가 다시 잡으면 그 사이에 다른 서버가 연다.
+#[test]
+fn a_new_match_goes_on_under_the_same_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("m");
+    let mut room = timed_room(Some(dir.clone()), Some(3));
+    run_ticks(&mut room, 3);
+
+    // 잠긴 파일의 이름을 바꿔 둔다. 다시 잡으면 처음 이름으로 새 파일이 생긴다.
+    let (name, moved) = (home.path().join("m.lock"), home.path().join("moved.lock"));
+    std::fs::rename(&name, &moved).unwrap();
+    room.rematch().unwrap();
+    assert_eq!(room.state().seed, 2);
+    assert!(!name.exists(), "잠금을 다시 잡았다");
+    let held = std::fs::File::options().write(true).open(&moved).unwrap();
+    assert!(matches!(held.try_lock(), Err(TryLockError::WouldBlock)));
+    room.shutdown().unwrap();
+    drop(room);
+    held.try_lock().unwrap();
 }
 
 /// 로그만 지우고 새 판을 하면, 지난 판의 스냅샷에서 복구를 시작하지 않는다.
