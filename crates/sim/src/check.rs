@@ -151,12 +151,22 @@ impl State {
             return fail("province count");
         }
         let known_faction = |index: usize| index < world.factions.len();
-        for province in &self.provinces {
+        for (index, province) in self.provinces.iter().enumerate() {
+            let id = ProvinceId::from_index(index);
             if province
                 .controller
                 .is_some_and(|f| !known_faction(f.index()))
             {
                 return fail("province controller");
+            }
+            // 바다에는 주인도 시설도 재고도 없다.
+            if world.is_sea(id)
+                && (province.controller.is_some()
+                    || province.factory > 0
+                    || province.hub > 0
+                    || province.stock > 0)
+            {
+                return fail("sea province");
             }
             // 레벨은 규칙의 표를 찾는 번호로 쓴다. 표에 없는 레벨이면 엔진이 멈춘다.
             let known_level = |table: &[i64], level: u8| usize::from(level) <= table.len();
@@ -343,6 +353,9 @@ impl State {
                     || !division.path.iter().all(|&p| at_sea(p)))
             {
                 return fail("warship");
+            }
+            if division.raided && !ship {
+                return fail("raider");
             }
             if let Some(army) = division.army {
                 let fits = self

@@ -602,7 +602,7 @@ enum RejectReason {
   REJECT_REASON_SENDS_FULL = 28;
   REJECT_REASON_UNKNOWN_SEND = 29;
   REJECT_REASON_STALE = 30; // it was said about another corps with this number, or another match
-  REJECT_REASON_NO_PORT = 31; // a warship needs a working hub by the sea
+  REJECT_REASON_NO_PORT = 31; // a warship needs a working hub by a sea that leads to another
 }
 
 message CommandResult {

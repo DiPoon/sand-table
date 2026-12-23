@@ -26,10 +26,19 @@ struct Scene {
 
 impl Scene {
     fn new(data: &World, troops: &[Group], ships: &[Group], seed: u64) -> Self {
+        Self::over(data, troops, ships, seed, false)
+    }
+
+    /// `strait`면 칸 2도 왼쪽의 땅이라 바다가 칸 3 하나다.
+    fn over(data: &World, troops: &[Group], ships: &[Group], seed: u64, strait: bool) -> Self {
         let mut world = grid(6, 1, 2, 0);
         world.rules = data.rules.clone();
         world.unit_types.clone_from(&data.unit_types);
-        flood(&mut world, 2, &[1, 3]);
+        if strait {
+            world.initial_control[2] = Some(FactionId::from_index(0));
+        } else {
+            flood(&mut world, 2, &[1, 3]);
+        }
         flood(&mut world, 3, &[2, 4]);
         idle_factories(&mut world, &[0, 5]);
         for (at, cell) in world.provinces.iter_mut().enumerate() {
@@ -251,6 +260,43 @@ fn opposed(data: &World) {
     }
 }
 
+/// 해협 한 칸을 건너 내린다. 배를 타면 다음 칸이 적의 해안이라, 맞은 것이 내리기 직전에 드러난다. 호위는 사단과 함께 나선다.
+fn strait(data: &World) {
+    println!(
+        "해협. 사단 여섯 / 지키는 사단 / 적 군함 / 호위: 차지한 판%, 내려 본 사단, 가라앉은 사단, 바다에 남은 사단, 남은 치는 쪽의 병력 합"
+    );
+    for defend in [0, 2] {
+        for (foes, escort) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (4, 4), (8, 8)] {
+            let got = mean(|seed| {
+                let ships = [(1, 3, foes), (0, 3, escort)];
+                let troops = [(0, 2, 6), (1, 4, defend)];
+                let mut s = Scene::over(data, &troops, &ships, seed, true);
+                s.march(0, false, &[3, 4]);
+                let mut taken = false;
+                let mut landed = std::collections::BTreeSet::new();
+                for _ in 0..300 {
+                    s.step(Vec::new());
+                    let ashore = s.of(0, false);
+                    let ashore = ashore.iter().filter(|d| d.location.index() == 4);
+                    landed.extend(ashore.map(|d| d.id));
+                    taken |= s.state.controller(ProvinceId::from_index(4))
+                        == Some(FactionId::from_index(0));
+                }
+                let left = s.of(0, false);
+                let afloat = left.iter().filter(|d| d.location.index() == 3).count();
+                [
+                    i64::from(taken) * 100,
+                    i64::try_from(landed.len()).unwrap(),
+                    6 - i64::try_from(left.len()).unwrap(),
+                    i64::try_from(afloat).unwrap(),
+                    s.strength(0, false),
+                ]
+            });
+            println!("  {defend} / {foes} / {escort}: {got:?}");
+        }
+    }
+}
+
 /// 내린 군이 버티는가: 사단 여섯이 딴 해안 4를, 재고가 늘 찬 칸 5의 사단들이 조직력을 되찾는 대로 되풀이해 친다. `port`면
 /// 해안에 허브가 있고 바다 건너에서 보급이 온다.
 fn beachhead(data: &World) {
@@ -455,6 +501,7 @@ fn main() {
     crossing(&data);
     landing(&data);
     opposed(&data);
+    strait(&data);
     beachhead(&data);
     duel(&data);
     massing(&data);

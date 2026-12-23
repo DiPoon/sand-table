@@ -77,8 +77,8 @@ impl Waters {
         })
     }
 
-    /// `from`과 이웃한 바다 가운데 `faction`의 부대가 나갈 곳. 적 군함이 없는 곳이 먼저이고, 그다음은 비용, 번호
-    /// 순이다. 모두 막혔어도 가장 가까운 곳으로 나간다. 이웃한 바다가 없으면 `None`이다.
+    /// `from`과 이웃한 바다 가운데 `faction`의 부대가 나갈 곳. 한 칸뿐인 막힌 바다는 맨 뒤다: 거기서는 어디로도
+    /// 가지 못한다. 그다음은 적 군함이 없는 곳, 비용, 번호 순이다. 모두 막혔어도 가장 가까운 곳으로 나간다. 이웃한 바다가 없으면 `None`이다.
     pub(crate) fn way_out(
         &self,
         world: &World,
@@ -90,10 +90,11 @@ impl Waters {
             .filter(|lane| world.is_sea(lane.to))
             .map(|lane| {
                 let blocked = self.hostile_to(lane.to, faction);
-                (blocked, world.lane_cost(lane), lane.to)
+                let shut = !world.leads_out(lane.to);
+                (shut, blocked, world.lane_cost(lane), lane.to)
             })
             .min()
-            .map(|(_, _, to)| to)
+            .map(|(.., to)| to)
     }
 
     /// 군함이 고치고 쉬는 항구: 선 바다에 맞닿은, 교전이 없는 자기 허브. 여럿이면 재고가 가장 많은 곳, 같으면 번호가
@@ -182,11 +183,18 @@ pub(crate) fn depot(
 /// 조직력이 바닥난 군함이 적 군함과 같은 칸에 있으면 이웃한 바다로 물러난다([`Waters::way_out`]). 물러나는 동안에는
 /// 치지도 맞지도 않는다. 군함은 물러날 곳이 없어서 사라지지는 않는다.
 ///
-/// 함께 무너진 군함을 모두 뺀 다음에 갈 곳을 고른다. 그래서 번호가 결과에 닿지 않는다.
-pub(crate) fn break_off(world: &World, occupancy: &mut Occupancy, divisions: &mut [Division]) {
+/// 함께 무너진 군함을 모두 뺀 다음에 갈 곳을 고른다. 무너진 적이 먼저 고른 바다는 적 군함이 있는 곳으로 친다. 그러지
+/// 않으면 둘이 늘 같은 바다를 골라, 닿자마자 조직력 없이 다시 싸우고 물러나기를 되풀이하며 명령도 받지 못한다. 누가 먼저
+/// 고르는지는 틱마다 뽑는다. 그래서 번호가 결과에 닿지 않는다.
+pub(crate) fn break_off(
+    world: &World,
+    (seed, tick): (u64, u64),
+    occupancy: &mut Occupancy,
+    divisions: &mut [Division],
+) {
     let waters = Waters::of(world, divisions);
     let ships = waters.ships.values().flatten();
-    let broken: Vec<usize> = ships
+    let mut broken: Vec<usize> = ships
         .map(|&(ship, _)| ship)
         .filter(|&ship| {
             let d = &divisions[ship];
@@ -202,10 +210,18 @@ pub(crate) fn break_off(world: &World, occupancy: &mut Occupancy, divisions: &mu
         occupancy.leave(d.location, d.faction);
         d.retreating = true;
     }
-    let waters = Waters::of(world, divisions);
+    broken.sort_by_cached_key(|&ship| {
+        let faction = u32::from(divisions[ship].faction.get());
+        let mut rng = Rng::new(seed, tick, Purpose::BreakOff, faction);
+        (rng.below(1 << 32), faction, ship)
+    });
+    let mut waters = Waters::of(world, divisions);
     for &ship in &broken {
         let d = &mut divisions[ship];
         let to = waters.way_out(world, d.location, d.faction);
+        if let Some(to) = to {
+            waters.ships.entry(to).or_default().push((ship, d.faction));
+        }
         d.progress = 0;
         d.path = to.into_iter().collect();
     }

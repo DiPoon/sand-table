@@ -353,7 +353,17 @@ enum Whose {
     Theirs,
 }
 
-/// 양쪽이 맞은편 해안으로 함께 건너간다. `posts`마다 양쪽이 군함을 하나씩, 그 길의 몇째 바다에 둔다. 끝까지 상태가 돌려 놓은 것과 같아야 한다.
+/// 적대하는 두 군함이 한 칸에서 함께 물러나고 있는가.
+fn broke_off_together(state: &State) -> bool {
+    let fleeing: Vec<_> = state.divisions.iter().filter(|d| d.retreating).collect();
+    fleeing.iter().any(|a| {
+        let met = |b: &&sim::Division| b.location == a.location && b.faction != a.faction;
+        fleeing.iter().any(met)
+    })
+}
+
+/// 양쪽이 맞은편 해안으로 함께 건너간다. `posts`마다 양쪽이 군함을 하나씩, 그 길의 몇째 바다에 둔다. 상태가 돌려 놓은 것과
+/// 끝까지 같아야 한다. 다만 적대하는 군함이 한 칸에서 함께 무너지면 거기까지다: 누가 먼저 물러날 곳을 고르는지는 뽑는다.
 ///
 /// 돌려주는 값은 (군함끼리 싸운 칸의 수, 바다에서 맞은 사단의 수)를 틱마다 더한 것이다.
 fn cross(posts: &[(Whose, usize)]) -> (usize, usize) {
@@ -406,6 +416,9 @@ fn cross(posts: &[(Whose, usize)]) -> (usize, usize) {
         let result = engine.step(&mut state, &commands);
         assert_eq!(result.rejections, []);
         commands.clear();
+        if broke_off_together(&state) {
+            break;
+        }
         assert_eq!(skew(&mirror, &state), None, "tick {tick}");
         let ids = (0..world.provinces.len()).map(ProvinceId::from_index);
         let embattled = state.embattled();

@@ -861,7 +861,7 @@ fn warships_start_off_their_own_ports() {
     assert_eq!(world.initial_divisions[0].location, province(&world, "s"));
 
     let corps = "armies:\n  - {id: wa, faction: west, name: West Army}\n";
-    let beside = "at sea beside a port of its faction";
+    let beside = "on an open sea beside a port of its faction";
     for (factions, unit, want) in [
         ("", ship.replace("at: s", "at: a"), beside),
         // t에 닿은 땅은 동쪽의 c뿐이고, 거기에는 허브가 없다.
@@ -885,6 +885,36 @@ fn warships_start_off_their_own_ports() {
     ] {
         let error = with(factions, &unit).unwrap_err().to_string();
         assert!(error.contains(want), "{unit}: {error}");
+    }
+
+    // 항구 b는 막힌 바다 k와, w로 이어지는 바다 u에 함께 닿는다. k에서는 시작하지 못한다.
+    let bay = SEA_MAP
+        .replace("terrain: sea", "terrain: plains")
+        .replace("terrain: lake", "terrain: sea")
+        .replace(
+            "coast: true}\n  - {id: c",
+            "coast: true, hub: 1}\n  - {id: c",
+        )
+        .replace(
+            "[122880, 81920]]",
+            "[122880, 81920], [0, 122880], [40960, 122880], [122880, 122880], [0, 163840], [122880, 163840]]",
+        )
+        .replace(
+            "edges:",
+            "  - {id: u, name: U, terrain: sea, pos: [20, 100], polygon: [8, 9, 13, 12]}
+  - {id: w, name: W, terrain: sea, pos: [60, 140], polygon: [12, 13, 14, 16, 15]}
+  - {id: x, name: X, terrain: lake, pos: [80, 100], polygon: [9, 10, 11, 14, 13]}
+edges:
+  - [a, s, 40]
+  - [s, t, 40]
+  - [t, c, 41]",
+        );
+    for (sea, refused) in [("k", true), ("u", false)] {
+        let ship = ship.replace("at: s", &format!("at: {sea}"));
+        let loaded = load_with(&bay, &format!("{SEA_SCENARIO}divisions:\n{ship}"));
+        let error = loaded.err().map_or(String::new(), |e| e.to_string());
+        assert_eq!(error.contains(beside), refused, "{sea}: {error}");
+        assert_eq!(error.is_empty(), !refused, "{sea}: {error}");
     }
 
     // 군함만 있고 생산 시설이 없으면 이미 진 나라다.

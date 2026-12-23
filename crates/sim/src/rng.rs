@@ -19,6 +19,8 @@ pub(crate) enum Purpose {
     Precedence,
     /// 군함이 지나가는 보급을 얼마나 가라앉히는가.
     Raid,
+    /// 한 바다에서 함께 무너진 적대 군함 가운데 누가 먼저 물러날 곳을 고르는가.
+    BreakOff,
 }
 
 impl Purpose {
@@ -29,6 +31,7 @@ impl Purpose {
             Self::Reinforce => 2,
             Self::Precedence => 3,
             Self::Raid => 4,
+            Self::BreakOff => 5,
         }
     }
 }

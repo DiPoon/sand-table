@@ -168,6 +168,37 @@ fn a_spent_division_waits_off_an_enemy_shore() {
     g.until("home", |g| g.d(1).location == p(1));
 }
 
+/// 배에서 내리는 사이에 지친 사단도 남의 땅에는 발을 딛지 못한다. 빈 땅, 주인 없는 땅도 그렇다. 내 땅에는 내린다.
+#[test]
+fn a_division_worn_out_on_the_last_leg_does_not_land() {
+    for (owner, org, lands) in [
+        (Some(1), 249, false),
+        (Some(1), 250, true),
+        (None, 249, false),
+        (Some(0), 0, true),
+    ] {
+        let mut g = game(&[(0, 1)]);
+        g.state.provinces[4].controller = owner.map(side);
+        g.order(vec![g.march(1, &[2, 3, 4])]);
+        g.until("the last leg", |g| {
+            g.d(1).location == p(3) && g.d(1).progress > 0
+        });
+        g.set_org(1, org);
+        g.wait(30);
+        let d = g.d(1);
+        assert_eq!(d.location == p(4), lands, "{owner:?} {org}");
+        if !lands {
+            // 길은 남고, 왜 섰는지 알린다. 내 해안으로 돌아갈 수 있다.
+            assert_eq!((d.location, d.progress), (p(3), 0));
+            assert_eq!(d.path, [p(4)]);
+            let halts = g.state.halts(g.engine.world());
+            assert_eq!(halts, [Some(sim::Halt::Organization)]);
+            g.order(vec![g.march(1, &[2, 1])]);
+            g.until("home", |g| g.d(1).location == p(1));
+        }
+    }
+}
+
 /// 상륙하다 진 사단은 떠나온 바다로 물러난다. 싸움에서 입은 것 말고는 잃지 않는다.
 #[test]
 fn a_beaten_landing_falls_back_to_the_sea_it_came_from() {
@@ -337,6 +368,49 @@ fn a_retreat_cut_off_on_land_turns_to_the_sea() {
     assert_eq!(g.d(1).strength, before - before / 2);
 }
 
+/// 막힌 바다와 이어진 바다에 함께 닿은 칸에서는 이어진 바다로 나간다. 막힌 바다가 더 가깝고, 이어진 바다에 적 군함이
+/// 있어도 그렇다. 만든 군함도, 쫓겨난 사단도 같다.
+#[test]
+fn a_closed_sea_is_the_last_way_out() {
+    // 2는 막힌 바다, 3과 4는 이어진 바다다. 칸 1은 2와 3에 닿는다.
+    let mut world = world("10000110", &[(0, 1), (1, 5), (5, 6)]);
+    world.unit_types.push(warship());
+    world.unit_types[1].raise_cost = 100 * PRODUCT;
+    flood(&mut world, 2, &[1]);
+    flood(&mut world, 3, &[1, 4]);
+    flood(&mut world, 4, &[3]);
+    let far = world.provinces[1].lanes.iter_mut().find(|l| l.to == p(3));
+    far.unwrap().distance = 80;
+    idle_factories(&mut world, &[6, 7]);
+    world.provinces[1].hub = 1;
+    for blocked in [false, true] {
+        let mut world = world.clone();
+        if blocked {
+            add_ship(&mut world, 1, 3);
+        }
+        let mut g = Game::new(world.clone());
+        g.set_stock(1, 1000);
+        g.order(vec![raise_ship(1, None)]);
+        let ours = |g: &Game| {
+            let all = g.state.divisions.iter();
+            let mut ships = all.filter(|d| d.faction == side(0));
+            ships.next().map(|d| d.location)
+        };
+        g.until("it is launched", |g| ours(g).is_some());
+        assert_eq!(ours(&g), Some(p(3)));
+
+        add_division(&mut world, 0, 1, None);
+        let id = u32::from(blocked) + 1;
+        for _ in 0..3 {
+            add_division(&mut world, 1, 5, None);
+        }
+        let mut g = Game::new(world);
+        g.order((id + 1..=id + 3).map(|id| g.march(id, &[1])).collect());
+        g.until("it is driven off", |g| g.d(id).retreating);
+        assert_eq!(g.d(id).path, [p(3)]);
+    }
+}
+
 /// 다른 바다로 나갈 수 없는 한 칸짜리 바다에 닿은 허브는 항구가 아니다: 군함을 만들지 못하고, 쫓겨나며 병력을 잃고, 보급을
 /// 싣지 못한다.
 #[test]
@@ -481,9 +555,12 @@ fn a_warship_is_built_in_a_port_and_comes_out_at_sea() {
 fn a_new_warship_avoids_a_blockade_if_it_can() {
     for (blockaded, expected) in [(vec![], 2), (vec![2], 6), (vec![2, 6], 2)] {
         let mut world = navy(&[], &[]);
-        world.provinces.push(sim::testkit::province("bay".into()));
-        world.initial_control.push(None);
+        for name in ["bay", "beyond"] {
+            world.provinces.push(sim::testkit::province(name.into()));
+            world.initial_control.push(None);
+        }
         flood(&mut world, 6, &[1]);
+        flood(&mut world, 7, &[6]);
         for at in blockaded {
             add_ship(&mut world, 1, at);
         }
@@ -578,6 +655,39 @@ fn a_warships_defense_softens_the_blow() {
     let (bare, half) = (lost(0), lost(500));
     assert!(bare > 0);
     assert!((bare / 2 - 1..=bare / 2).contains(&half), "{bare} {half}");
+}
+
+/// 함께 무너진 적대 군함은 서로 다른 바다로 물러난다. 같은 바다로 가면 닿자마자 또 싸우고 물러나, 명령을 받을 틈이 없다.
+/// 누가 가까운 쪽을 고르는지는 판마다 다르다.
+#[test]
+fn enemies_that_break_off_together_go_different_ways() {
+    let mut nearest = [0; 2];
+    for seed in 0..40 {
+        let mut world = world("0000001", &[(0, 1), (5, 6)]);
+        world.unit_types.push(warship());
+        flood(&mut world, 2, &[1, 3]);
+        flood(&mut world, 3, &[2, 4]);
+        flood(&mut world, 4, &[3]);
+        idle_factories(&mut world, &[0, 6]);
+        for side in [0, 1] {
+            add_ship(&mut world, side, 3);
+        }
+        let mut engine = sim::Engine::new(world);
+        let mut state = engine.initial_state(seed);
+        for d in &mut state.divisions {
+            d.org = 1; // 이번 틱에 둘 다 무너진다
+        }
+        engine.step(&mut state, &[]);
+        let ways: Vec<_> = state.divisions.iter().map(|d| d.path[0]).collect();
+        assert!(state.divisions.iter().all(|d| d.retreating));
+        assert_ne!(ways[0], ways[1], "{seed}");
+        nearest[usize::from(ways[1] == p(2))] += 1;
+        for _ in 0..10 {
+            engine.step(&mut state, &[]);
+        }
+        assert!(state.divisions.iter().all(|d| !d.retreating));
+    }
+    assert!(nearest.iter().all(|&n| n >= 10), "{nearest:?}");
 }
 
 /// 물러날 바다가 모두 막혔어도 군함은 사라지지 않고 그리로 간다. 물러날 바다가 아예 없으면 그 자리에서 싸운다.

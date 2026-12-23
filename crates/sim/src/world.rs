@@ -403,11 +403,13 @@ impl World {
     /// 허브를 놓으면 항구가 되는 땅인가(rules.md §11.1): 다른 바다로 나갈 수 있는 바다에 닿아 있다. 한 칸뿐인 막힌
     /// 바다에만 닿은 땅은 아니다. 거기서 만든 군함은 어디로도 가지 못한다.
     pub fn is_harbor(&self, id: ProvinceId) -> bool {
-        let leads_out = |sea: ProvinceId| {
-            let lanes = &self.province(sea).lanes;
-            lanes.iter().any(|lane| self.is_sea(lane.to))
-        };
-        self.passable(id) && (self.province(id).lanes.iter()).any(|lane| leads_out(lane.to))
+        self.passable(id) && (self.province(id).lanes.iter()).any(|lane| self.leads_out(lane.to))
+    }
+
+    /// 다른 바다로 나갈 수 있는 칸인가. 바다인데 아니면 한 칸뿐인 막힌 바다다.
+    pub fn leads_out(&self, sea: ProvinceId) -> bool {
+        let lanes = &self.province(sea).lanes;
+        lanes.iter().any(|lane| self.is_sea(lane.to))
     }
 
     /// `from`에서 이웃 `to`로 가는 바닷길. 배로 갈 수 없는 이웃이면 `None`이다.

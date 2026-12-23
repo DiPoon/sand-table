@@ -161,7 +161,7 @@ pub(crate) fn run(
         }
     }
     apply_damage(scratch, occupancy, divisions);
-    naval::break_off(world, occupancy, divisions);
+    naval::break_off(world, (round.seed, round.tick), occupancy, divisions);
     break_and_retreat(world, occupancy, provinces, divisions);
     mark_ongoing_battles(scratch, provinces, divisions);
 }

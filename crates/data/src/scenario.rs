@@ -138,9 +138,9 @@ pub(crate) fn build(
                 let hub = world.province(p).hub > 0 && world.is_harbor(p);
                 hub && world.initial_control[p.index()] == Some(faction)
             });
-            if ports.next().is_none() {
+            if ports.next().is_none() || !world.leads_out(at) {
                 return Err(LoadError::invalid(format!(
-                    "warship {:?} must start at sea beside a port of its faction",
+                    "warship {:?} must start on an open sea beside a port of its faction",
                     d.name
                 )));
             }

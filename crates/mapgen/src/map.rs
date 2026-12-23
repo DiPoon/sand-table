@@ -251,11 +251,15 @@ impl Map {
             .collect()
     }
 
-    /// 항구 `port`의 앞바다: 경계를 맞댄 바다 가운데 가장 가까운 것, 같으면 번호가 작은 것.
+    /// 항구 `port`의 앞바다: 경계를 맞댄 바다 가운데 가장 가까운 것, 같으면 번호가 작은 것. 다른 바다로 나갈 수
+    /// 없는 바다는 맨 뒤다(엔진이 새 군함을 내보낼 때와 같다).
     pub(crate) fn roadstead(&self, port: usize) -> Option<usize> {
         let at = self.provinces[port].at;
         let seas = self.seas_of[port].iter().copied();
-        seas.min_by_key(|&sea| (self.provinces[sea].at.distance_squared(at), sea))
+        seas.min_by_key(|&sea| {
+            let far = self.provinces[sea].at.distance_squared(at);
+            (!self.open_seas[sea], far, sea)
+        })
     }
 
     /// 두 프로빈스를 잇는 간선의 번호.

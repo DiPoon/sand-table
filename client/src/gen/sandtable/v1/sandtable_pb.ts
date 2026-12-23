@@ -3066,7 +3066,7 @@ export enum RejectReason {
   STALE = 30,
 
   /**
-   * a warship needs a working hub by the sea
+   * a warship needs a working hub by a sea that leads to another
    *
    * @generated from enum value: REJECT_REASON_NO_PORT = 31;
    */

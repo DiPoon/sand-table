@@ -5,7 +5,8 @@
 //! 주인을 바꾸는 일은 [`crate::occupation`]이 한다. 이동 명령이 곧 공격인 셈이다.
 //!
 //! 나설 수 있는지는 **걷기 시작할 때 한 번만** 본다([`may_set_out`]). 걷는 사이에 조직력이
-//! 떨어지거나 적이 다음 프로빈스에 들어와도 걸음은 이어진다.
+//! 떨어지거나 적이 다음 프로빈스에 들어와도 걸음은 이어진다. 바다에서 남의 땅에 내릴 때만 발을 딛는 순간에 한 번 더
+//! 본다([`cannot_land`]).
 //!
 //! 바다는 바닷길([`crate::Lane`])로 간다. 두 끝 가운데 하나라도 바다인 걸음은 어느 사단이나 같은 빠르기이고,
 //! 바다로는 언제나 나선다. 바다에서는 적과 마주쳐도 서로 지나친다(rules.md §11).
@@ -60,7 +61,10 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &mut Occupancy) -
             false => unit.speed,
         };
         division.progress = (division.progress + speed * 1000).min(step.cost);
-        if division.progress == step.cost {
+        // 배에서 맞아 지친 사단은 남의 해안에 발을 딛지 못한다. 그 바다에 선다.
+        if division.progress == step.cost && cannot_land(world, provinces, division, next) {
+            division.progress = 0;
+        } else if division.progress == step.cost {
             embarked |= world.is_sea(next) && !world.is_sea(division.location);
             arrive(world, *tick, provinces, occupancy, division, next);
         }
@@ -126,6 +130,19 @@ fn may_set_out(world: &World, provinces: &[ProvinceState], division: &Division) 
     division.next_province().is_some_and(|next| {
         free(next) || (free(division.location) && combat::is_fit(world, division))
     })
+}
+
+/// 바다에서 남의 땅으로 내리려는데 나아갈 조직력이 없는가. 땅에서는 떠날 때 한 번만 보지만, 배에 탄 사단은 싸우지 못한 채
+/// 맞기만 하므로 내릴 때 다시 본다. 그러지 않으면 해안 앞의 군함이 빈 해안을 지키지 못한다.
+fn cannot_land(
+    world: &World,
+    provinces: &[ProvinceState],
+    division: &Division,
+    next: ProvinceId,
+) -> bool {
+    world.is_sea(division.location)
+        && !is_free(world, provinces, division, next)
+        && !combat::is_fit(world, division)
 }
 
 /// 싸우지 않고 드나드는 칸인가: 아군 땅이거나 바다다.

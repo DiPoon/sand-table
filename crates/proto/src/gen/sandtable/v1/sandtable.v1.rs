@@ -1260,7 +1260,7 @@ pub enum RejectReason {
     UnknownSend = 29,
     /// it was said about another corps with this number, or another match
     Stale = 30,
-    /// a warship needs a working hub by the sea
+    /// a warship needs a working hub by a sea that leads to another
     NoPort = 31,
 }
 impl RejectReason {
@@ -1766,6 +1766,9 @@ pub struct SupplyPlan {
     pub walled: ::prost::alloc::vec::Vec<u32>,
     #[prost(uint32, repeated, tag="9")]
     pub unpaid: ::prost::alloc::vec::Vec<u32>,
+    /// Own ports that need supplies over the sea and get none: warships of an enemy close every way there.
+    #[prost(uint32, repeated, tag="10")]
+    pub shut: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Lacking {
@@ -2305,6 +2308,8 @@ pub enum Wait {
     Partial = 6,
     Recovering = 7,
     NoTargets = 8,
+    /// some are at sea or over it and cannot follow; the others go on
+    Apart = 9,
 }
 impl Wait {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2322,6 +2327,7 @@ impl Wait {
             Self::Partial => "WAIT_PARTIAL",
             Self::Recovering => "WAIT_RECOVERING",
             Self::NoTargets => "WAIT_NO_TARGETS",
+            Self::Apart => "WAIT_APART",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2336,6 +2342,7 @@ impl Wait {
             "WAIT_PARTIAL" => Some(Self::Partial),
             "WAIT_RECOVERING" => Some(Self::Recovering),
             "WAIT_NO_TARGETS" => Some(Self::NoTargets),
+            "WAIT_APART" => Some(Self::Apart),
             _ => None,
         }
     }

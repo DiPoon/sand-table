@@ -3,10 +3,10 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
-use sim::testkit::{Script, grid};
+use sim::testkit::{Script, add_army, add_division, flood, grid, warship};
 use sim::{
     ArmyId, Command, CommanderId, Defeat, DefeatCause, DivisionId, Engine, FactionId, InvalidState,
-    Job, Membership, Order, ProvinceId, Send, SendId, State, Structure, UnitTypeId, Work,
+    Job, Loss, Membership, Order, ProvinceId, Send, SendId, State, Structure, UnitTypeId, Work,
 };
 
 /// 격자에서 몇 틱을 돌려, 경로를 가진 사단이 있는 상태를 만든다.
@@ -260,6 +260,77 @@ fn add_work(state: &mut State, id: u32, job: Job) {
 
 fn raze(what: Structure, ticks: i64) -> Job {
     Job::Demolish { what, ticks }
+}
+
+/// 바다에 관한 것도 맞지 않으면 거부한다. 칸 0은 항구, 1과 2는 바다, 3은 다른 진영의 땅이다. 1번은 군함, 2번은 사단이다.
+#[test]
+fn what_cannot_be_at_sea_is_refused() {
+    let mut world = grid(4, 1, 2, 0);
+    world.unit_types.push(warship());
+    for (at, side) in [Some(0), None, None, Some(1)].into_iter().enumerate() {
+        world.initial_control[at] = side.map(FactionId::from_index);
+        world.provinces[at].hub = u8::from(at == 0);
+        world.provinces[at].factory = u8::from(side.is_some());
+    }
+    flood(&mut world, 1, &[0]);
+    flood(&mut world, 2, &[1, 3]);
+    add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 1, None);
+    world.initial_divisions[0].unit_type = UnitTypeId(1);
+    add_division(&mut world, 0, 0, None);
+    let sound = Engine::new(world.clone()).initial_state(1);
+    let loss = |at, amount| Loss {
+        at: ProvinceId(at),
+        amount,
+    };
+    type Spoil<'a> = &'a dyn Fn(&mut State);
+    let cases: [(&str, Spoil); 20] = [
+        ("", &|s| s.divisions[0].path.push_back(ProvinceId(2))),
+        ("", &|s| s.divisions[0].raided = true),
+        ("", &|s| s.factions[0].sunk = vec![loss(1, 5), loss(2, 5)]),
+        ("", &|s| plan(s, raise(0, 1, None, 0))),
+        ("", &|s| {
+            ship(s, 1, &[0, 1, 2, 3], 5);
+            (s.sends[0].list[0].moved, s.sends[0].list[0].lost) = (3, 3);
+        }),
+        ("warship", &|s| s.divisions[0].army = Some(ArmyId(0))),
+        ("warship", &|s| s.divisions[0].location = ProvinceId(0)),
+        ("warship", &|s| {
+            s.divisions[0].path.push_back(ProvinceId(0));
+        }),
+        ("raider", &|s| s.divisions[1].raided = true),
+        ("losses at sea", &|s| s.factions[0].sunk = vec![loss(0, 5)]),
+        ("losses at sea", &|s| s.factions[0].sunk = vec![loss(9, 5)]),
+        ("losses at sea", &|s| s.factions[0].sunk = vec![loss(1, 0)]),
+        ("losses at sea", &|s| {
+            s.factions[0].sunk = vec![loss(2, 5), loss(1, 5)];
+        }),
+        ("send", &|s| {
+            ship(s, 1, &[0, 1, 2, 3], 5);
+            (s.sends[0].list[0].moved, s.sends[0].list[0].lost) = (3, 4);
+        }),
+        ("send", &|s| ship(s, 1, &[0, 1], 5)),
+        ("work", &|s| plan(s, raise(0, 1, Some(0), 0))),
+        ("sea province", &|s| {
+            s.provinces[1].controller = Some(FactionId::from_index(0));
+        }),
+        ("sea province", &|s| s.provinces[1].stock = 1),
+        ("sea province", &|s| s.provinces[1].hub = 1),
+        ("sea province", &|s| s.provinces[1].factory = 1),
+    ];
+    for (nth, (want, spoil)) in cases.into_iter().enumerate() {
+        let mut state = sound.clone();
+        spoil(&mut state);
+        let error = state.check(&world).err().map_or("", |e| e.0);
+        assert_eq!(error, want, "{nth}");
+    }
+    // 다른 바다로 나갈 수 없는 바다의 허브는 항구가 아니다.
+    let mut closed = world.clone();
+    closed.provinces[1].lanes.retain(|l| l.to != ProvinceId(2));
+    closed.provinces[2].lanes.retain(|l| l.to != ProvinceId(1));
+    let mut state = sound;
+    plan(&mut state, raise(0, 1, None, 0));
+    assert_eq!(state.check(&closed), Err(InvalidState("work")));
 }
 
 /// 진영 1의 보내기 하나.
