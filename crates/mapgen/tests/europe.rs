@@ -333,7 +333,7 @@ fn only_islands_beyond_the_straits_belong_to_a_country() {
     }
     assert!(size["파리"] > 3000 && unowned > 10);
     size.remove("파리");
-    let islands = [("런던", 63), ("메시나", 6), ("코펜하겐", 5), ("오덴세", 1)];
+    let islands = [("런던", 63), ("메시나", 6), ("코펜하겐", 4), ("오덴세", 1)];
     assert_eq!(size, BTreeMap::from(islands));
 }
 
@@ -493,8 +493,8 @@ fn a_wrong_table_is_refused() {
         ("{map: 40,", "{map: 1,", "map must be 5 to 40"),
         ("name: 독일", "name: \"독\\n일\"", "no control characters"),
         ("near: Cairo", "near: Atlantis", "no city \"Atlantis\""),
-        ("{Kiel: 3}", "{Atlantis: 3}", "no city \"Atlantis\""),
-        ("{Kiel: 3}", "{Kiel: 0}", "a fleet has 1 to 50 warships"),
+        ("{Hamburg: 3}", "{Atlantis: 3}", "no city \"Atlantis\""),
+        ("{Hamburg: 3}", "{Kiel: 0}", "a fleet has 1 to 50 warships"),
         // 독일의 군단은 프랑스 쪽 셋, 폴란드 쪽 둘, 도나우 쪽 하나다.
         (
             "{facing: france, count: 3}",
@@ -575,12 +575,12 @@ fn a_table_that_does_not_fit_the_land_is_refused() {
             "Paris is not on the land of britain",
         ),
         (
-            "{Kiel: 3}",
+            "{Hamburg: 3}",
             "{Berlin: 3}",
             "germany: Berlin does not touch the sea",
         ),
         (
-            "{Kiel: 3}",
+            "{Hamburg: 3}",
             "{Gdansk: 3}",
             "germany: Gdansk is not on its land",
         ),

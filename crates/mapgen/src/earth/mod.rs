@@ -80,7 +80,7 @@ pub fn generate(
     map.geo = Some(geo.name.clone());
     let city_cells = settle::settle(geo, &places.owner, &places.straits, &mut map)?;
     let fleets = fleet::fleets(geo, &city_cells, &map)?;
-    supply::supply(&mut map, &fleets);
+    supply::supply(&mut map, &places.straits, &fleets);
     corps::corps(geo, &city_cells, &mut map)?;
     fleet::launch(&mut map, &fleets);
     Ok(map)
@@ -97,6 +97,7 @@ fn check_straits(
             ends: [a, b],
             water,
         } = *cells;
+        let water = water.expect("자리를 다 놓았다");
         let near = &places.cells.near;
         let wrong = |what: &str| {
             let text = format!("{}: {what}; try another --seed", strait.name);

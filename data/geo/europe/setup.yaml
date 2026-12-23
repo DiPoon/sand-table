@@ -46,7 +46,7 @@ countries:
     center: Berlin
     factories: {Berlin: 10, Essen: 10, Hamburg: 6, Leipzig: 7, Munich: 5, Stuttgart: 6, Frankfurt: 5, Hannover: 4, Vienna: 5}
     corps: [{facing: france, count: 3}, {facing: poland, count: 2}, {facing: danube, count: 1}]
-    fleet: {Kiel: 3}
+    fleet: {Hamburg: 3}
   - id: iberia
     name: 이베리아
     policy: defend

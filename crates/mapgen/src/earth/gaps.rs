@@ -65,9 +65,12 @@ impl Layout<'_> {
         let mut added: Vec<(Point, bool)> = Vec::new();
         let mut crowded = Vec::new();
         for (&(a, b), &door) in &doors {
-            // 해협의 바다 칸은 그 물길로 이웃한 바다와 이어진 것이라 떼어 놓지 않는다.
-            let strait = |s: usize| self.straits.iter().any(|strait| strait.water == s);
-            let passage = !self.dry[a] && (strait(a) || strait(b));
+            // 해협의 바다 칸은 그 물길로 이웃한 바다와 이어진 것이라 떼어 놓지 않는다. 그 칸을 아직 놓지 않았으면 해협의 두
+            // 육지 칸이 맞닿아 있는데, 그 칸이 떼어 놓을 것이라 물을 끼우지 않는다.
+            let passage = self.straits.iter().any(|strait| match strait.water {
+                Some(water) => water == a || water == b,
+                None => strait.ends == [a, b] || strait.ends == [b, a],
+            });
             if self.dry[a] != self.dry[b] || passage || self.meets(a, b, door) {
                 continue;
             }

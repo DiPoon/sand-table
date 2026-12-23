@@ -33,8 +33,8 @@ pub(crate) struct Places {
 pub(crate) struct Strait {
     /// 양쪽의 육지 칸.
     pub ends: [usize; 2],
-    /// 그 사이의 바다 칸.
-    pub water: usize,
+    /// 그 사이의 바다 칸. 다른 자리가 정해질 때까지는 없다.
+    pub water: Option<usize>,
 }
 
 /// 땅의 자리는 육지의 몫이 이만큼인 픽셀에, 물의 자리는 이만큼 아래인 픽셀에 놓는다(200에서).
@@ -71,7 +71,7 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
     scatter.straits()?;
     scatter.cities();
     scatter.bodies();
-    let mut fixed = scatter.dry.len();
+    let fixed = scatter.dry.len();
     scatter.fill(rng);
     let Scatter {
         sampler,
@@ -82,17 +82,12 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         ..
     } = scatter;
     let mut sites = sampler.points;
-    // 해협마다 두 자리의 한가운데에 물의 자리를 놓는다. 두 자리에서 똑같이 먼 점은 언제나 가운데 자리가 더 가까우므로,
-    // 두 육지 칸은 맞닿을 수 없고 둘 다 이 바다 칸에 닿는다.
-    let straits: Vec<Strait> = (straits.iter().enumerate())
-        .map(|(n, &(a, b))| Strait {
+    let mut straits: Vec<Strait> = (straits.iter())
+        .map(|&(a, b)| Strait {
             ends: [a, b],
-            water: fixed + n,
+            water: None,
         })
         .collect();
-    sites.splice(fixed..fixed, narrows.iter().map(|narrow| narrow.middle));
-    dry.splice(fixed..fixed, narrows.iter().map(|_| false));
-    fixed += narrows.len();
 
     // 물을 사이에 둔 땅을 떼어 놓고 좁은 땅을 이을 때까지, 자리를 끼우고 다시 나눈다(`gaps.rs`).
     let spacing = u32::try_from(spacing).expect("읽을 때 양수인지 보았다");
@@ -126,8 +121,25 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         for &s in crowded.iter().rev() {
             given_up.push(sites.remove(s));
             dry.remove(s);
+            for water in straits
+                .iter_mut()
+                .filter_map(|strait| strait.water.as_mut())
+            {
+                *water -= usize::from(s < *water);
+            }
         }
         if added.is_empty() && crowded.is_empty() {
+            // 다른 자리가 모두 정해진 다음에 해협마다 두 자리의 한가운데에 물의 자리를 놓고, 다시 살핀다. 두 자리에서 똑같이
+            // 먼 점은 언제나 가운데 자리가 더 가까우므로, 두 육지 칸은 맞닿을 수 없고 둘 다 이 바다 칸에 닿는다. 먼저 놓으면
+            // 해협에서 먼 칸까지 달라진다: 끼우고 빼는 차례가 바뀌기 때문이다.
+            if straits.iter().any(|strait| strait.water.is_none()) {
+                for (strait, narrow) in straits.iter_mut().zip(&narrows) {
+                    strait.water = Some(sites.len());
+                    sites.push(narrow.middle);
+                    dry.push(false);
+                }
+                continue;
+            }
             return Ok(Places {
                 width: corner.x,
                 height: corner.y,
