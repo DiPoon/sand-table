@@ -54,6 +54,46 @@ async function order(page: Page, ...orders: StaffCmd[]) {
   }, orders);
 }
 
+/** Sends this corps against the nation next door, whatever it was at. */
+const attack = async (page: Page, corps: number) => order(page, ...await page.evaluate((id): StaffCmd[] => {
+  const { store } = window.sandtable;
+  const { neighbours } = store.static!;
+  const ours = (at: number) => store.provinces[at]?.controller === store.factionId;
+  const foe = store.provinces.findIndex((p, at) => p?.controller && !ours(at) && neighbours[at].some(ours));
+  return [
+    { case: "cancelOrders", value: { armyId: id } },
+    { case: "queueOrder", value: { armyId: id, orderId: 1n, task: { kind: 2, provinces: [foe] } } },
+    { case: "startOperations", value: { armyId: id } },
+  ];
+}, corps));
+
+/**
+ * Does `act` in the page while a change of the ground waits to be kept, and says whether the server got it before its time,
+ * a second after the plans before it. False as well when there was no such moment, or the machine was too slow for it.
+ */
+async function goesEarly(page: Page, relay: Relay, act: () => void): Promise<boolean> {
+  const before = relay.kept.length;
+  while (relay.kept.length === before) await page.waitForTimeout(10);
+  const [count, last] = [relay.kept.length, relay.kept.at(-1)!];
+  // The page may still be at the view before the one that was kept.
+  await page.evaluate(() => new Promise<void>((done) => {
+    const { store } = window.sandtable;
+    const owners = () => store.provinces.map((p) => p?.controller).join();
+    const from = store.tick + 2;
+    let was = "";
+    const off = store.subscribe(() => {
+      if (store.tick < from) return;
+      was ||= owners();
+      if (owners() === was) return;
+      off();
+      done();
+    });
+  }));
+  await page.evaluate(act);
+  while (relay.kept.length === count) await page.waitForTimeout(10);
+  return relay.kept[count] - last < 900;
+}
+
 async function begin(page: Page) {
   await page.locator(".lobby button.primary").click();
   await expect(page.locator(".lobby")).toBeHidden();
@@ -114,13 +154,22 @@ test("the plan is the same after a reload and in another browser, and what never
       await expect(toast(home, UNDONE)).toHaveCount(0);
     });
 
-    await test.step("paused and joined again in one go, nobody is sent anywhere else", async () => {
-      await home.locator(".speed", { hasText: "5" }).click(); // twenty ticks a second: the ground waits to be kept
-      for (const how of ["a reload", "a lost connection", "a reload", "a lost connection"]) {
-        await resume(home);
-        const at = await tick(home);
-        await home.waitForFunction((t) => window.sandtable.store.tick >= t, at + 9);
-        await pause(home);
+    // The ground that the operations follow changes all the time in an offensive, and goes to the server once a second. When
+    // the match stops or the page goes, what waits must not wait any longer.
+    await test.step("what waits to be kept goes when the page does, and when the match is paused, which then stays as it is", async () => {
+      await attack(home, third);
+      await home.locator(".speed", { hasText: "5" }).click(); // twenty ticks a second
+      await resume(home);
+      await expect.poll(() => goesEarly(home, relay, () => dispatchEvent(new Event("pagehide"))), { timeout: 30_000 }).toBe(true);
+      await pause(home);
+      for (const how of ["a reload", "a lost connection"]) {
+        await expect.poll(async () => {
+          await resume(home);
+          const early = await goesEarly(home, relay, () => document.querySelector<HTMLElement>(".pause")!.click());
+          await expect(home.locator(".pause")).toHaveAttribute("data-paused", "true");
+          await settled(home);
+          return early;
+        }, { timeout: 30_000 }).toBe(true);
         const going = await ways(home);
         if (how === "a reload") {
           await home.reload();

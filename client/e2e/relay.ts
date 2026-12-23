@@ -1,5 +1,35 @@
 // A network of its own for one browser: everything between it and the server goes through here, to be delayed, held back or cut.
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
+import { fromBinary } from "@bufbuild/protobuf";
+import { ClientMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
+
+/** Reads what a browser says on a WebSocket: each binary message, whole. Anything before the upgrade is no concern of it. */
+function reader(message: (data: Buffer) => void): (data: Buffer) => void {
+  let rest: Buffer = Buffer.alloc(0);
+  let upgraded = false;
+  return (data) => {
+    rest = Buffer.concat([rest, data]);
+    if (!upgraded) {
+      const end = rest.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      upgraded = /^upgrade: *websocket/im.test(rest.subarray(0, end).toString("latin1"));
+      rest = rest.subarray(end + 4);
+      if (!upgraded) return;
+    }
+    while (rest.length >= 2) {
+      let [at, size] = [2, rest[1] & 0x7f];
+      if (rest.length < at + 8) return;
+      if (size === 126) [at, size] = [4, rest.readUInt16BE(2)];
+      else if (size === 127) [at, size] = [10, Number(rest.readBigUInt64BE(2))];
+      if (rest.length < at + 4 + size) return;
+      const mask = rest.subarray(at, at + 4);
+      const body = Buffer.from(rest.subarray(at + 4, at + 4 + size));
+      for (let i = 0; i < size; i++) body[i] ^= mask[i % 4];
+      if ((rest[0] & 0x0f) === 2) message(body);
+      rest = rest.subarray(at + 4 + size);
+    }
+  };
+}
 
 /** What comes in on `from` goes out on `to`, in turn: `delay` ms later, or not until it is let through. */
 class Way {
@@ -40,6 +70,9 @@ export class Relay {
   private readonly down = { delay: 0, held: false };
   private readonly lines = new Set<{ ends: [Socket, Socket]; ways: [Way, Way]; end: () => void }>();
 
+  /** When the browser gave the server its plans to keep, one after the other. */
+  readonly kept: number[] = [];
+
   private constructor(private readonly server: Server, readonly url: string) {}
 
   /** Stands before the server at that port. */
@@ -53,6 +86,9 @@ export class Relay {
 
   private join(near: Socket, far: Socket) {
     const ends: [Socket, Socket] = [near, far];
+    near.on("data", reader((data) => {
+      if (fromBinary(ClientMessageSchema, data).msg.case === "keepPlans") this.kept.push(Date.now());
+    }));
     const ways: [Way, Way] = [new Way(near, far, this.up), new Way(far, near, this.down)];
     const line = {
       ends,
