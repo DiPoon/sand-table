@@ -26,7 +26,7 @@ function drawing(on = true) {
   };
   const camera = new Camera();
   const detach = attachInput(canvas as unknown as HTMLCanvasElement, camera, handlers);
-  function pointer(type: string, pointerId: number, x: number, button = 0, held: Partial<Record<Modifier, boolean>> = {}) {
+  function pointer(type: string, pointerId: number, x: number, button = 0, held: Partial<Record<Modifier, boolean>> & { pointerType?: string; buttons?: number } = {}) {
     return canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
       pointerId, clientX: x, clientY: 30, button, shiftKey: false, ctrlKey: false, metaKey: false, ...held,
     }));
@@ -231,6 +231,24 @@ describe("the left button of the mouse where no tool draws", () => {
       send("pointerup", 30, { buttons: 0 });
       expect(got.at(-1)).toBe("click 20,10 false");
     }
+  });
+
+  it("lets go of the map and of a stroke too when the button went up unseen", () => {
+    const { got, send, camera } = picking();
+    send("pointerdown", 20, { button: 1, buttons: 4 });
+    send("pointermove", 60, { buttons: 4 });
+    expect(camera.x).toBe(-40);
+    send("pointermove", 90, { buttons: 0 });
+    expect(camera.x).toBe(-40);
+    expect(got).toEqual(["hover 80,10"]);
+
+    const { pointer, handlers } = drawing();
+    const mouse = { pointerType: "mouse" };
+    pointer("pointerdown", 1, 20, 0, { ...mouse, buttons: 1 });
+    pointer("pointermove", 1, 40, 0, { ...mouse, buttons: 1 });
+    pointer("pointermove", 1, 60, 0, { ...mouse, buttons: 0 });
+    expect(handlers.strokeMove).toHaveBeenCalledOnce();
+    expect(handlers.strokeCancel).toHaveBeenCalledOnce();
   });
 
   it("is dropped by the right button, which gives no order then, whenever the menu comes", () => {

@@ -103,7 +103,7 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     h.shift?.(e.shiftKey);
     dropped = false;
     // A button goes down alone: the one before went up unseen.
-    if (press?.picking && press.id === e.pointerId) cancel(e);
+    if (press?.id === e.pointerId && e.pointerType === "mouse") cancel(e);
     if (press || (e.button !== 0 && e.button !== 1)) return;
     if (e.button === 1) e.preventDefault(); // no autoscroll
     const drawing = e.button === 0 && (h.drawing?.() ?? false);
@@ -119,6 +119,12 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
     h.shift?.(e.shiftKey);
     if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= DRAG_THRESHOLD) press.still = false;
     if (!press || press.id === e.pointerId) at = local(e);
+    if (press?.id === e.pointerId && e.pointerType === "mouse" && !(e.buttons & (press.button === 1 ? 4 : 1))) {
+      // The button went up where nobody saw it, or with another one still down.
+      dropped = press.picking && press.dragging && (e.buttons & 2) > 0;
+      cancel(e);
+      return h.hover?.(local(e));
+    }
     if (press?.id === e.pointerId && press.picking) return pick(e, press);
     if (press && press.id === e.pointerId && press.drawing) {
       h.strokeMove?.(local(e));
@@ -143,12 +149,6 @@ export function attachInput(canvas: HTMLCanvasElement, cam: Camera, h: InputHand
   };
 
   const pick = (e: PointerEvent, p: Press) => {
-    if (!(e.buttons & 1)) {
-      // The left button went up where nobody saw it, or with another one still down.
-      dropped = p.dragging && (e.buttons & 2) > 0;
-      cancel(e);
-      return h.hover?.(local(e));
-    }
     if (!p.dragging) {
       if (p.still) return;
       p.dragging = true;
