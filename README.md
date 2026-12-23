@@ -136,6 +136,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에�
 | [kept-plans-plan.md](docs/kept-plans-plan.md) | 작업 계획: 플레이어가 정한 것을 서버가 맡아 둔다 |
 | [replay-plan.md](docs/replay-plan.md) | 작업 계획: 끝난 판을 전체 지도에서 다시 보기 |
 | [first-match-plan.md](docs/first-match-plan.md) | 작업 계획: 첫 판 따라 하기, 켜진 채 시작하는 자동 생산 |
+| [watch-plan.md](docs/watch-plan.md) | 작업 계획: 상대만 남은 판을 전체 지도로 지켜보고 끝내기 |
 
 ## 원칙
 
