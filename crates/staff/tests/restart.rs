@@ -269,6 +269,11 @@ impl Away {
         for &at in at {
             add_division(&mut world, Self::US, at, Some(army));
         }
+        (Self::of(world, width, ours), army)
+    }
+
+    /// 가로 `width`의 격자에서 앞의 `ours`열이 우리 땅인 판.
+    fn of(world: sim::World, width: usize, ours: usize) -> Self {
         let mut engine = Engine::new(world);
         let mut state = engine.initial_state(1);
         for (index, province) in state.provinces.iter_mut().enumerate() {
@@ -283,7 +288,7 @@ impl Away {
         };
         let view = game.view();
         game.staff.observe(&view);
-        (game, army)
+        game
     }
 
     fn us() -> FactionId {
@@ -315,6 +320,13 @@ impl Away {
             let view = self.view();
             self.staff.observe(&view);
         }
+    }
+
+    /// 사단들이 선 칸. 칸의 번호 순이고, 겹쳐 섰으면 그만큼 되풀이한다.
+    fn stands(&self) -> Vec<ProvinceId> {
+        let mut at: Vec<_> = self.state.divisions.iter().map(|d| d.location).collect();
+        at.sort_unstable();
+        at
     }
 
     /// 끊긴 사이에 한 틱이 흐르며 땅의 주인이 바뀌었다. 다시 접속한 참모와, 끊기지 않고 그것을 본 참모.
@@ -780,4 +792,258 @@ fn a_way_longer_than_the_server_keeps_is_walked_to_its_end() {
     assert!(again.cut_short().is_empty());
     assert_eq!(again.divisions()[0].path, staff.divisions()[0].path);
     assert_eq!(again.divisions()[0].path.back(), Some(&to));
+}
+
+/// 자리를 비운 사이에 사단이 맡은 땅의 다른 칸에 서도, 돌아오면 끊기지 않은 판과 같은 칸들을 지킨다. 직접 보낸 이동이 끝났을 때도,
+/// 새 사단이 나왔을 때도 그렇다. 사단이 칸보다 적어 겹쳐 서지 않았어도 고르게 다시 선다.
+#[test]
+fn a_front_is_manned_evenly_after_moves_that_ended_out_of_sight() {
+    let area = || Task::Occupy(vec![p(3), p(11), p(19), p(27)]);
+    // (사단들이 처음 있는 칸, 맡긴 일, 직접 보내는 곳. 없으면 그 군단에 새 사단이 나온다).
+    let scenes: [(&str, &[usize], Task, Option<usize>); 6] = [
+        ("칸마다 하나", &[3, 11, 19, 27], Task::Front(p(3)), Some(11)),
+        ("칸보다 적음", &[3, 19], Task::Front(p(3)), Some(19)),
+        (
+            "칸보다 많음",
+            &[3, 11, 19, 27, 3, 11],
+            Task::Front(p(3)),
+            Some(27),
+        ),
+        ("새 사단", &[3, 11, 19], Task::Front(p(3)), None),
+        ("점령한 땅", &[3, 11, 19, 27], area(), Some(19)),
+        ("점령한 땅의 새 사단", &[3, 11, 19], area(), None),
+    ];
+    for (what, at, task, to) in scenes {
+        let (mut game, army) = Away::new(8, 4, 4, at);
+        game.start(army, task);
+        game.run(60);
+        if let Some(to) = to {
+            // 전선의 끝에 선 사단을 보낸다.
+            let division = game.state.divisions.iter().find(|d| d.location != p(to));
+            let division = division.unwrap().id;
+            let destination = p(to);
+            let order = Order::Move {
+                division,
+                destination,
+            };
+            game.staff.order(&order).unwrap();
+        }
+        game.run(1);
+        let _ = game.staff.commands();
+        let plans = game.staff.plans();
+        if to.is_none() {
+            let mut new = game.state.divisions[0].clone();
+            new.id = DivisionId(99);
+            game.state.divisions.push(new);
+        }
+        // 끊기지 않은 판.
+        let (state, staff) = (game.state.clone(), game.staff.clone());
+        let view = game.view();
+        game.staff.observe(&view);
+        game.run(400);
+        let expected = game.stands();
+        // 끊긴 판. 이미 낸 길만 마저 걷는다.
+        (game.state, game.staff) = (state, staff);
+        for _ in 0..100 {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        assert_ne!(
+            game.stands(),
+            expected,
+            "{what}: 돌아오기 전에 고르지 않게 서 있어야 한다"
+        );
+        // 판이 멈춘 채로 새로고침을 거듭한다. 그때마다 맡긴 계획은 이 틱의 것이 된다.
+        let mut plans = plans;
+        for _ in 0..3 {
+            game.staff = Staff::restart(map.clone(), Away::us(), &view, &[], Some(&plans));
+            assert_eq!(
+                moves(&game.staff.commands()),
+                Vec::<&Basic>::new(),
+                "{what}"
+            );
+            plans = game.staff.plans();
+        }
+        game.run(300);
+        assert_eq!(game.stands(), expected, "{what}");
+        // 고르게 선 다음에는 다시 접속해도 아무도 움직이지 않는다.
+        let plans = game.staff.plans();
+        let before = game.state.divisions.clone();
+        for _ in 0..3 {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        game.staff = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        game.run(3);
+        let places = |of: &[sim::Division]| -> Vec<_> {
+            let of = of.iter();
+            of.map(|d| (d.id, d.location, d.path.clone())).collect()
+        };
+        assert_eq!(places(&game.state.divisions), places(&before), "{what}");
+    }
+}
+
+/// 틱이 흐른 뒤에 돌아온 참모를, 그사이를 지켜봤지만 명령은 하나도 닿지 않은 참모와 견준다. 전선이나 점령한 땅을 지키는 군단은
+/// 같은 칸에 서고, 끊기지 않았으면 서 있었을 사단을 지키러 보내지 않는다.
+#[test]
+fn a_return_after_a_while_mans_the_same_provinces() {
+    let (mut compared, mut unlike, mut restless) = (0, 0, 0);
+    let moods = [Mood::Everything, Mood::Field, Mood::Sectors, Mood::Mainland];
+    for seed in 0..24 {
+        let mut game = Game::new(worlds::random(seed), seed);
+        let map = Map::of(&game.world);
+        let mut engine = Engine::new(game.world.clone());
+        let factions: Vec<_> = (0..map.factions).map(FactionId::from_index).collect();
+        let mood = moods[usize::try_from(seed).unwrap() % 4];
+        let scripts = factions.iter().map(|&f| Script::new(f, seed, mood));
+        let mut scripts: Vec<_> = scripts.collect();
+        while game.state.tick < 300 && !game.is_over() {
+            let (orders, works) = play(&mut game, &mut scripts);
+            game.step(&orders, &works);
+            if !game.state.tick.is_multiple_of(7) {
+                continue;
+            }
+            for (index, &faction) in factions.iter().enumerate() {
+                let mut watching = game.staffs[index].clone();
+                let given = watching.commands().into_iter();
+                let given: Vec<_> = given.map(|order| Command { faction, order }).collect();
+                let plans = watching.plans();
+                let mut state = game.state.clone();
+                engine.step(&mut state, &given);
+                let mut view = View::build(&game.world, &state, faction);
+                watching.observe(&view);
+                for _ in 0..20 {
+                    engine.step(&mut state, &[]);
+                    view = View::build(&game.world, &state, faction);
+                    watching.observe(&view);
+                }
+                let mut again = Staff::restart(map.clone(), faction, &view, &[], Some(&plans));
+                // 돌아온 참모는 다음 뷰에서 정한다.
+                let _ = again.commands();
+                engine.step(&mut state, &[]);
+                view = View::build(&game.world, &state, faction);
+                again.observe(&view);
+                watching.observe(&view);
+                let posts = |staff: &mut Staff, corps: ArmyId| -> Option<Vec<ProvinceId>> {
+                    let divisions = staff.divisions().iter();
+                    let mine = divisions.filter(|d| d.corps == Some(corps) && !d.retreating);
+                    let mut posts = Vec::new();
+                    for d in mine.filter(|d| d.assignment != Assignment::Manual) {
+                        posts.push(d.post.filter(|_| d.assignment == Assignment::Hold)?);
+                    }
+                    posts.sort_unstable();
+                    Some(posts)
+                };
+                let corps: Vec<_> = view.armies.iter().map(|a| a.id).collect();
+                for corps in corps {
+                    let expected = posts(&mut watching, corps).filter(|p| !p.is_empty());
+                    let Some(expected) = expected else { continue };
+                    compared += 1;
+                    unlike += usize::from(posts(&mut again, corps).as_ref() != Some(&expected));
+                }
+                let (now, then) = (again.commands(), watching.commands());
+                let still: Vec<_> = moves(&then).iter().map(|o| o.division()).collect();
+                let moving = moves(&now);
+                let extra = moving.iter().filter(|o| !still.contains(&o.division()));
+                // 공격과 집결은 고를 자리가 같은 값일 때 달라질 수 있다(operations.md §8).
+                let guards = |id| {
+                    let mut divisions = again.observed().1.iter();
+                    divisions.any(|d| Some(d.id) == id && d.assignment == Assignment::Hold)
+                };
+                restless += extra.filter(|o| guards(o.division())).count();
+            }
+        }
+    }
+    println!("{compared} corps on guard, {unlike} on other provinces, {restless} moves too many");
+    // 자리를 다시 나누지 않으면 38이다. 남은 셋은 지키는 것과 집결이나 공격을 달리 읽은 것이다.
+    assert!(compared > 1_000 && unlike <= 3 && restless == 0);
+}
+
+/// 자리를 비운 사이에 한 군단의 사단이 다른 칸에 섰어도, 같은 국경을 따로 맡은 다른 군단은 그대로 서 있다. 걷던 사단은 가던 칸으로
+/// 간다.
+#[test]
+fn a_return_moves_only_the_corps_that_stands_unevenly() {
+    for ticks in [1, 5, 60] {
+        let mut world = grid(8, 6, 2, 0);
+        let corps = [(); 2].map(|()| add_army(&mut world, Away::US, "A"));
+        for (at, army) in [(0, 0), (8, 0), (16, 0), (3, 1), (19, 1), (43, 1)] {
+            add_division(&mut world, Away::US, at, Some(corps[army]));
+        }
+        let mut game = Away::of(world, 8, 4);
+        for army in corps {
+            game.start(army, Task::Front(p(3)));
+        }
+        game.run(ticks);
+        let other = |d: &&sim::Division| d.army == Some(corps[1]);
+        let division = game.state.divisions.iter().find(other).unwrap().id;
+        let destination = p(35);
+        let order = Order::Move {
+            division,
+            destination,
+        };
+        game.staff.order(&order).unwrap();
+        game.run(1);
+        let _ = game.staff.commands();
+        let plans = game.staff.plans();
+        let going = |game: &Away, corps: ArmyId| -> Vec<_> {
+            let mine = game
+                .state
+                .divisions
+                .iter()
+                .filter(|d| d.army == Some(corps));
+            mine.map(|d| d.path.back().copied().unwrap_or(d.location))
+                .collect()
+        };
+        let before = going(&game, corps[0]);
+        for _ in 0..150 {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let moved = going(&game, corps[1]);
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        game.staff = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        for _ in 0..200 {
+            game.run(1);
+            assert_eq!(going(&game, corps[0]), before, "{ticks}");
+        }
+        assert_ne!(going(&game, corps[1]), moved, "{ticks}");
+    }
+}
+
+/// 한 군단이 흐트러졌을 때 다른 군단의 사단들이 아직 걷고 있어도, 저마다 가던 칸으로 간다. 함께 다시 나누면 걷던 사단끼리 자리를
+/// 바꾸는 때가 있다.
+#[test]
+fn a_return_leaves_the_divisions_of_another_corps_on_their_way() {
+    for ticks in 1..60 {
+        let mut world = grid(8, 6, 2, 0);
+        let corps = [(); 2].map(|()| add_army(&mut world, Away::US, "A"));
+        for (at, army) in [(0, 0), (8, 0), (16, 0), (3, 1), (19, 1), (43, 1)] {
+            add_division(&mut world, Away::US, at, Some(corps[army]));
+        }
+        let mut game = Away::of(world, 8, 4);
+        for army in corps {
+            game.start(army, Task::Front(p(3)));
+        }
+        game.run(ticks);
+        let _ = game.staff.commands();
+        let plans = game.staff.plans();
+        let going = |game: &Away| -> Vec<_> {
+            let divisions = game.state.divisions.iter();
+            let mine = divisions.filter(|d| d.army == Some(corps[0]));
+            mine.map(|d| d.path.back().copied().unwrap_or(d.location))
+                .collect()
+        };
+        let before = going(&game);
+        // 끊긴 사이에 한 틱이 흐르고, 둘째 군단의 새 사단이 전선의 칸에 나왔다.
+        game.engine.step(&mut game.state, &[]);
+        let own = |d: &&sim::Division| d.army == Some(corps[1]);
+        let mut new = game.state.divisions.iter().find(own).unwrap().clone();
+        (new.id, new.location, new.path) = (DivisionId(99), p(35), Default::default());
+        game.state.divisions.push(new);
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        game.staff = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        for _ in 0..100 {
+            game.run(1);
+            assert_eq!(going(&game), before, "{ticks}");
+        }
+    }
 }

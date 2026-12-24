@@ -659,6 +659,49 @@ impl Desk {
         }
     }
 
+    /// 보지 못한 사이에 사단들이 고르지 않게 선 조직은 자리를 다시 나누게 한다. 직접 보낸 이동이 끝났거나 새 사단이 나와 맡은 땅의
+    /// 칸에 섰으면, 돌아온 참모에게는 그 칸을 지키던 사단으로 보인다. 끊기지 않은 참모는 그때 자리를 다시 나눴다.
+    ///
+    /// 새로 나눠 봐서 칸마다의 사단 수가 같으면 그대로 둔다. 값이 같은 자리끼리 짝만 달라져 사단들이 자리를 바꾸지 않게 한다.
+    pub(crate) fn mark_uneven(&mut self, map: &Map, (pathfinder, pairs, costs): Buffers<'_>) {
+        let ours: Vec<bool> = self
+            .control
+            .iter()
+            .map(|&c| c == Some(self.faction))
+            .collect();
+        costs.follow(map, &ours);
+        for index in 0..self.armies.len() {
+            let army = &self.armies[index];
+            let mut troops: Vec<_> = self.troops(index).collect();
+            // 여기에 들지 않는 조직은 표시가 없어도 다음에 정할 때 자리를 나눈다.
+            if !army.active() || troops.is_empty() || !self.settled(army, &troops) {
+                continue;
+            }
+            troops.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
+            let mut deployment = Deployment {
+                map,
+                faction: self.faction,
+                control: &self.control,
+                enemies: &self.enemies,
+                armies: &self.armies,
+                pathfinder,
+                pairs,
+                costs,
+            };
+            let mut anew = self.divisions.clone();
+            deployment.assign(army, &troops, &mut anew);
+            let posts = |divisions: &[Division]| {
+                let posts = troops.iter().map(|&i| &divisions[i]);
+                let mut posts: Vec<_> = posts.map(|d| (d.corps, d.post)).collect();
+                posts.sort_unstable();
+                posts
+            };
+            if posts(&anew) != posts(&self.divisions) {
+                self.armies[index].redeploy = true;
+            }
+        }
+    }
+
     /// 조직마다 실제로 명령을 내릴 가용 사단의 칸 번호. 따를 명령이 없는 사단은 하던 자동 이동을
     /// 거둔다: 중지된 군단은 야전군으로 복귀하지 않는다.
     fn members(&mut self) -> Vec<Vec<usize>> {
