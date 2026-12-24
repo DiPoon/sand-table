@@ -27,6 +27,7 @@ import {
 } from "./geometry";
 import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "./gen/sandtable/v1/staff_pb";
+import type { Crossing } from "./crossing";
 import { Ground, Sheet } from "./ground";
 import { ARROW_CELL, Rails } from "./rails";
 import { BAR_FRAME, DOT_CELL, FACTORY_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
@@ -103,16 +104,8 @@ export interface Highlight {
   offered: readonly number[];
   /** The divisions in no corps are listed: the map marks the hubs they stand at. */
   loose: boolean;
-  /** Where the divisions in hand would go over the sea if they were sent where the pointer is. */
-  crossing?: Crossing | null;
-}
-
-/** A way over the sea, from where it begins, and the shores where the divisions get on and off, or -1. */
-export interface Crossing {
-  from: number;
-  path: readonly number[];
-  boards: number;
-  lands: number;
+  /** The ways that the units in hand would take over the sea if they were sent where the pointer is. */
+  crossing?: readonly Crossing[] | null;
 }
 
 /**
@@ -1330,16 +1323,30 @@ export class Renderer {
   }
 
   /** The way of an order that is not given yet: dotted, with a ring where they get on and one where they get off. */
-  private drawCrossing(cam: Camera, { from, path, boards, lands }: Crossing) {
+  private drawCrossing(cam: Camera, ways: readonly Crossing[]) {
     const c = this.ctx;
     const { sites } = this.geo!;
-    const way = new Path2D();
-    const { points } = movementRoute(sites, from, path, this.st!.geometry ? this.segments : undefined);
-    [sites[from], ...points].forEach((p, i) => {
-      const s = cam.toScreen(p);
-      if (i) way.lineTo(s.x, s.y);
-      else way.moveTo(s.x, s.y);
-    });
+    const line = new Path2D();
+    // Ways that come together go on as one: drawn twice the dots of one would fill the gaps of the other.
+    const drawn = new Set<string>();
+    for (const { from, path } of ways) {
+      let [at, on] = [from, false];
+      for (const to of path) {
+        const step = `${at} ${to}`;
+        const fresh = !drawn.has(step);
+        drawn.add(step);
+        if (fresh) {
+          const { points } = movementRoute(sites, at, [to], this.st!.geometry ? this.segments : undefined);
+          for (const p of on ? points : [sites[at], ...points]) {
+            const s = cam.toScreen(p);
+            if (on) line.lineTo(s.x, s.y);
+            else line.moveTo(s.x, s.y);
+            on = true;
+          }
+        }
+        [at, on] = [to, fresh];
+      }
+    }
     c.save();
     c.lineCap = "round";
     c.lineJoin = "round";
@@ -1347,10 +1354,10 @@ export class Renderer {
     for (const [width, style] of [[6, INK], [3.5, CHOSEN]] as const) {
       c.lineWidth = width;
       c.strokeStyle = style;
-      c.stroke(way);
+      c.stroke(line);
     }
     c.setLineDash([]);
-    for (const p of [boards, lands]) {
+    for (const p of new Set(ways.flatMap(({ boards, lands }) => [boards, lands]))) {
       if (p < 0) continue;
       const s = cam.toScreen(sites[p]);
       c.beginPath();

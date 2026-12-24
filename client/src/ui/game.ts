@@ -10,6 +10,7 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
+import { type Crossing, dangers, elsewhere, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
@@ -19,7 +20,7 @@ import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo
 import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
-import { armyColor, type Crossing, type Highlight, type Hit, type MapMode, Renderer } from "../render";
+import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
   type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
@@ -1442,8 +1443,8 @@ export class Game {
   /** Told once for all the corps that had it cancelled together: when the last of them is answered. */
   private tellCancelled() {
     if (this.cancels.size) return;
-    const landing = this.landingFirst(this.cancelled.splice(0)).length;
-    if (landing) this.toasts.show(S.landThenStop(landing));
+    const landing = this.landingFirst(this.cancelled.splice(0));
+    if (landing.length) this.toasts.show(S.landThenStop(landing.length, this.shoresOf(landing)));
   }
 
   /** Those of `ids` that are on the water and go on to a shore though nobody sends them any more. */
@@ -1451,10 +1452,16 @@ export class Game {
     return ids.map((id) => this.store.division(id)).filter((d) => d !== undefined && d.landing && this.store.afloat(d)) as Division[];
   }
 
+  /** Where divisions on the water get off, by name, each once. */
+  private shoresOf(divisions: readonly Division[]): string[] {
+    const shores = divisions.filter((d) => d.path.length).map((d) => this.store.landing(d.path));
+    return [...new Set(shores)].map((p) => provinceName(this.store, p));
+  }
+
   /** Recalled divisions that go on: over the sea to where they land (unless their corps is gathering, which calls them itself), or fighting for their corps or with no way out. */
   private tellRecalled(ids: number[]) {
     const sailing = this.landingFirst(ids);
-    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length));
+    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length, this.shoresOf(sailing)));
     for (const id of ids) {
       const d = this.store.division(id);
       if (!d || !this.store.attacks(d) || d.retreating) continue;
@@ -1622,45 +1629,51 @@ export class Game {
   }
 
   /**
-   * What an order to go there would mean, if it is more than a walk: that there is no way, or where
-   * they get on and off a ship, or how long warships sail. Of several places the one with the most divisions tells, and with
-   * Shift the end of what is ordered so far.
+   * What an order to go there would mean, if it is more than a walk: that there is no way, or where they get on and off
+   * a ship and what is in sight on the way, or how long warships sail. Of several ways the one with the most divisions
+   * tells, and where the others land. With Shift they start from the end of what is ordered so far.
    */
-  private wayTo(dest: number): { text: string; invalid?: boolean; crossing?: Crossing } | null {
-    const st = this.store.static;
-    const troops = this.army ? sections(this.store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : this.troops();
+  private wayTo(dest: number): { text: string; invalid?: boolean; crossing?: Crossing[] } | null {
+    const { store } = this;
+    const st = store.static;
+    const troops = this.army ? sections(store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : this.troops();
     const fleet = !troops.length && this.selected.size > 0;
-    const ids = fleet ? [...this.selected] : troops;
+    const ids = (fleet ? [...this.selected] : troops).filter((id) => store.division(id));
     if (!st || !ids.length) return null;
     const none = { text: S.reject[RejectReason.NO_PATH], invalid: true };
     if (!st.reachable(dest)) return none;
     if (fleet && !st.isSea(dest)) return { text: S.shipsStay, invalid: true };
-    const at = this.crowded(ids);
-    const d = this.store.division(ids.find((id) => this.store.division(id)?.province === at) ?? 0);
-    if (!d) return null;
-    const from = (this.holding && !this.army ? stopsOf(this.store, d, this.hl.pending).at(-1) : undefined) ?? at;
-    if (from === dest) return null;
-    const path = this.store.designator.route(this.store.provinces, this.store.factionId, d.type, from, dest);
-    if (path === undefined) return null; // nobody here can tell yet
-    if (!path) return none;
-    const first = path.findIndex((p) => st.isSea(p));
-    if (first < 0 && !st.isSea(from)) return null;
-    const boards = first < 0 || st.isSea(from) ? -1 : path[first - 1] ?? from;
-    const lands = path.find((p, i) => i >= Math.max(0, first) && !st.isSea(p)) ?? -1;
-    const ticks = st.ticks(d.type, from, path);
-    const name = (p: number) => provinceName(this.store, p);
+    const start = (id: number) => {
+      const d = store.division(id)!;
+      return (this.holding && !this.army ? stopsOf(store, d, this.hl.pending).at(-1) : undefined) ?? d.province;
+    };
+    const ways = waysOver(store, ids, dest, start);
+    if (ways === null) return none;
+    if (!ways?.length) return null; // nobody here can tell yet, or they walk
+    const [{ type, from, path, boards, lands }] = ways;
+    const ticks = st.ticks(type, from, path);
+    const name = (p: number) => provinceName(store, p);
+    if (fleet) return { text: S.sailingPreview(name(dest), ticks), crossing: ways };
     // Off the ship at a shore of another they need what it takes to attack, and at sea it does not come back.
-    const hostile = lands >= 0 && this.store.provinces[lands]?.controller !== this.store.factionId;
-    const spent = hostile ? ids.filter((id) => this.store.isSpent(this.store.division(id)!)).length : 0;
-    if (spent && spent === ids.length) return { text: S.tooSpent(name(lands)), invalid: true, crossing: { from, path, boards, lands } };
-    const landed = lands < 0 ? ticks : st.ticks(d.type, from, path.slice(0, path.indexOf(lands) + 1));
-    const rest = lands >= 0 && lands !== dest ? S.onwards(name(dest), ticks) : "";
-    const unfit = spent ? S.someSpent(spent) : "";
-    const stay = unfit + (this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : ` · ${S.shipsStayBehind}`);
-    const text = fleet ? S.sailingPreview(name(dest), ticks) : boards >= 0 && lands >= 0 ? S.crossingPreview(name(boards), name(lands), landed) + rest + stay
-      : boards >= 0 ? S.boardingPreview(name(boards), ticks)
-      : lands >= 0 ? S.landingPreview(name(lands), landed) + rest + stay : null;
-    return text ? { text, crossing: { from, path, boards, lands } } : null;
+    const hostile = ways.filter((w) => w.lands >= 0 && store.provinces[w.lands].controller !== store.factionId);
+    const spent = hostile.flatMap((w) => w.divisions).filter((id) => store.isSpent(store.division(id)!)).length;
+    if (spent && spent === ids.length) return { text: S.tooSpent(name(hostile[0].lands)), invalid: true, crossing: ways };
+    const landed = lands < 0 ? ticks : st.ticks(type, from, path.slice(0, path.indexOf(lands) + 1));
+    if (boards < 0 && lands < 0) return null; // on the water and to stay there
+    const way = lands < 0 ? S.boardingPreview(name(boards), ticks)
+      : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
+    const sailing = ways.reduce((n, w) => n + w.divisions.length, 0);
+    const { unseen, ships } = dangers(store, ways);
+    const text = [
+      (sailing < ids.length ? S.ofThem(sailing) : "") + way,
+      lands >= 0 && lands !== dest ? S.onwards(name(dest), ticks) : "",
+      S.landElsewhere(elsewhere(ways).map(([p, n]) => [name(p), n])),
+      ships ? S.shipsOnTheWay(ships) : "",
+      unseen ? S.unseenSeas(unseen) : "",
+      spent ? S.someSpent(spent) : "",
+      this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : S.shipsStayBehind,
+    ].filter(Boolean).join(" · ");
+    return { text, crossing: ways };
   }
 
   /** The painting tool in hand, beside the pointer. */
