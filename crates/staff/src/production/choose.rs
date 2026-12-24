@@ -67,8 +67,10 @@ pub(super) struct Judgement<'a> {
     above: Vec<i64>,
     /// 무리마다, 만들고 있는 사단이 모두 틱당 받을 수 있는 양.
     raising_pace: Vec<i64>,
-    /// 무리마다, 지금 줄에 아직 잇지 못한 창설이 있는가. 그것을 두고 새로 시키지 않는다.
+    /// 무리마다, 지금 줄에 아직 잇지 못한 창설이 있는가. 아래의 줄을 기다리게 할지 정한다.
     waiting: Vec<bool>,
+    /// 무리마다, 지금까지 본 줄 어디에든 그런 창설이 있는가. 그러면 새 사단을 시작하지 않는다.
+    behind: Vec<bool>,
     /// 무리마다, 지금 줄의 일이 이미 벌여져 있는가.
     busy: Vec<bool>,
     /// 둘레의 일이 좁은 구간에 막혀 있는 허브.
@@ -150,6 +152,7 @@ impl Production {
             above: vec![0; pools],
             raising_pace,
             waiting: vec![false; pools],
+            behind: vec![false; pools],
             busy: vec![false; pools],
             jammed: works
                 .iter()
@@ -829,8 +832,8 @@ impl Judgement<'_> {
     /// 재고를 채우느라 멈춰 둔 일을 이제 잇는가. `cost`는 남은 값이다.
     ///
     /// 창설이면 어느 줄의 것이든 새로 시작하는 사단과 같은 자로 잰다. 이을 때만 쌓인 것으로 재면 새것이 늘 먼저 문턱을 넘어,
-    /// 반쯤 만든 사단이 쌓인다. 벌인 일이 먼저이므로 위의 줄이 모으는 중이어도 잇는다. 잇지 못하면 이 무리에서는 새로 시키지
-    /// 않는다.
+    /// 반쯤 만든 사단이 쌓인다. 벌인 일이 먼저이므로 위의 줄이 모으는 중이어도 잇는다. 잇지 못하면 이 무리에서는 새 사단을
+    /// 시작하지 않는다.
     fn resumes(&mut self, pool: Pool, job: &Job, cost: i64) -> bool {
         let Job::Raise { unit_type, .. } = *job else {
             return self.spares(pool, cost, 0);
@@ -842,7 +845,11 @@ impl Judgement<'_> {
         match go {
             true => self.raising_pace[pool] += pace,
             // 들어오는 것이 없으면 기다려도 더 쌓이지 않는다.
-            false => self.waiting[pool] |= self.books.income[pool] > 0,
+            false if self.books.income[pool] == 0 => {}
+            false => {
+                self.waiting[pool] = true;
+                self.behind[pool] = true;
+            }
         }
         go
     }
@@ -858,7 +865,7 @@ impl Judgement<'_> {
     /// 들어오는 것이 적은 무리에서는 그 줄에 벌인 일이 하나도 없으면 하나를 먼저 시킨다: 들어오는
     /// 것을 받을 곳이 있어야 한다. 재고를 채우는 줄의 아래는 [`Self::spares`]가 정한다.
     pub(super) fn affords(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
-        if self.dry[pool] || self.waiting[pool] {
+        if self.dry[pool] {
             return false;
         }
         if self.guarded {
@@ -934,6 +941,11 @@ impl Judgement<'_> {
             let Some(pool) = self.books.pool(at).filter(|_| open) else {
                 continue;
             };
+            if self.behind[pool] {
+                // 멈춰 둔 사단이 먼저다. 그 줄이 철도에 막혀 있으면 아래의 줄은 기다리지 않으므로 여기서 세우지 않는다.
+                short = Some(short.unwrap_or(false) || self.in_turn(pool));
+                continue;
+            }
             if !self.affords(pool, cost, ticks) {
                 // 어느 허브의 재고로든 모이면 만든다. 그동안 아래의 줄은 기다린다. 만드는 것이 없는 땅에 하나를 만들
                 // 재고도 없으면 기다려도 모이지 않는다.
