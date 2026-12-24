@@ -88,6 +88,12 @@ impl Match {
     }
 
     fn step(&mut self) {
+        self.advance();
+        self.look();
+    }
+
+    /// 참모의 명령으로 한 틱을 보낸다. 참모는 아직 그 결과를 보지 못했다.
+    fn advance(&mut self) {
         let orders = self.staff.commands();
         self.shipped += orders.iter().filter(|o| o.ships()).count();
         for order in &orders {
@@ -109,7 +115,6 @@ impl Match {
         let result = self.engine.step(&mut self.state, &commands);
         assert_eq!(result.rejections, [], "{commands:?}");
         self.state.check(self.engine.world()).unwrap();
-        self.look();
     }
 
     /// 다시 접속한다.
@@ -1254,4 +1259,155 @@ fn a_trial_is_never_smaller_than_it_must_be() {
         both |= sends.iter().any(|s| s.to() == p(7));
     }
     assert!(both);
+}
+
+// ---- 첫 항구
+
+/// 항구가 없는 섬에서 다친 사단이 해안에 서 있고, 거기에 허브를 짓게 했다. 하나에 2,000이 들고 한 틱에 25까지 받는다.
+fn first_port(change: impl FnOnce(&mut World)) -> Match {
+    let mut world = island();
+    world.provinces[PORT].hub = 0;
+    world.rules.economy.hub_build.cost.fill(2000 * PRODUCT);
+    world.rules.economy.hub_build.pace = 25 * PRODUCT;
+    add_division(&mut world, 0, PORT, None);
+    change(&mut world);
+    let mut game = Match::new(world);
+    game.hurt(1, 5000);
+    game.hurt(2, 5000);
+    let build = Command {
+        faction: side(0),
+        order: Basic::Build {
+            facility: sim::Build::Hub,
+            provinces: vec![p(PORT)],
+            level: 1,
+            by: None,
+        },
+    };
+    let result = game.engine.step(&mut game.state, &[build]);
+    assert_eq!(result.rejections, []);
+    game.look();
+    game
+}
+
+fn is_port(game: &Match) -> bool {
+    game.state.provinces[PORT].hub > 0
+}
+
+fn work_lack(game: &Match) -> Option<Lack> {
+    game.staff.lacking_works().first().map(|l| l.1)
+}
+
+/// 항구가 없는 땅에도 해안에 허브를 짓게 하면 공사의 몫이 배로 온다. 다 지어지면 거기로 사단의 보급이 이어진다.
+#[test]
+fn the_first_port_of_an_island_is_built_from_the_mainland() {
+    let mut game = first_port(|_| {});
+    game.until("a ship leaves", 10, |g| g.voyages() == [(HOME, PORT)]);
+    game.until("the port is built", 100, is_port);
+    // 공사의 몫만 보낸다.
+    assert!(game.sailed <= 2100, "{}", game.sailed);
+    assert_eq!((game.strength(1), game.strength(2)), (5000, 5000));
+    game.until("the divisions are whole", 600, |g| {
+        g.strength(1) == 10_000 && g.strength(2) == 10_000
+    });
+    assert!(game.shipped < 80, "{} orders", game.shipped);
+}
+
+/// 거기 선 사단이 칸의 재고를 모두 쓰고 있어도, 자동 생산은 그 공사를 멈춰 두지 않는다. 멈춘 공사에는 배가 내리지 못한다.
+#[test]
+fn a_hungry_division_does_not_hold_the_first_port_up() {
+    // 적과 맞댄 사단의 줄은 손으로 시킨 공사보다 위에 있다.
+    let mut game = first_port(|world| {
+        world.initial_control[FRONT] = Some(side(1));
+        world.initial_divisions[0].location = p(PORT);
+    });
+    let list = ProductionList::standard(&Map::of(game.engine.world()));
+    assert!(game.staff.order(&Order::SetProduction(list)).is_ok());
+    for _ in 0..100 {
+        if is_port(&game) {
+            return;
+        }
+        game.advance();
+        // 섬의 안쪽에서 조금씩 온다. 참모가 볼 때 재고는 있지만 모두 사단의 몫이다.
+        game.state.provinces[PORT].stock = 100 * PRODUCT;
+        game.hurt(2, 1000);
+        game.look();
+        let works = &game.state.factions[0].works;
+        assert!(works.iter().all(|w| !w.paused()));
+    }
+    panic!("no port");
+}
+
+/// 공사가 받는 만큼은 군함 하나가 다 가라앉힌다. 보이면 보내지 않고, 보이지 않으면 조금 잃고 그친다. 물러나면 다시 보낸다.
+#[test]
+fn a_warship_keeps_the_first_port_from_being_built() {
+    for vision in [3, 0] {
+        let mut game = first_port(|world| {
+            world.rules.vision_range = vision;
+            add_division(world, 1, 3, None);
+            world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        });
+        let mut lost = 0;
+        for _ in 0..240 {
+            game.step();
+            let sunk = game.state.factions[0].sunk.iter();
+            lost += sunk.map(|l| l.amount / PRODUCT).sum::<i64>();
+        }
+        assert!(!is_port(&game));
+        assert_eq!(work_lack(&game), Some(Lack::Raided), "{vision}");
+        assert_eq!(game.staff.shut_ports(), [p(PORT)]);
+        // 열흘 동안 하루에 한두 틱 치.
+        assert!(lost <= if vision == 3 { 0 } else { 25 * 2 * 10 }, "{lost}");
+        assert!(vision == 3 || lost > 0);
+        game.state.divisions.retain(|d| d.faction == side(0));
+        game.look();
+        game.until("the port is built", 150, is_port);
+    }
+}
+
+/// 땅으로 이어진 항구가 있으면 여느 공사다. 배는 그 항구로 간다.
+#[test]
+fn land_with_a_port_builds_the_next_hub_by_land() {
+    let mut game = first_port(|world| {
+        world.provinces[FRONT].hub = 1;
+        world.provinces[PORT].hub = 0;
+        flood(world, 7, &[FRONT, 4]);
+        world.provinces[7].factory = 0;
+        world.initial_control[7] = None;
+    });
+    for _ in 0..60 {
+        game.step();
+        assert!(game.voyages().iter().all(|v| v.1 == FRONT));
+    }
+    assert!(game.sailed > 0);
+}
+
+/// 항구에 보낼 재고가 없으면 까닭은 재고이고, 바다로 이어진 항구가 하나도 없으면 길이다.
+#[test]
+fn the_first_port_tells_what_it_waits_for() {
+    let mut game = first_port(|world| world.provinces[0].factory = 0);
+    game.state.provinces[HOME].stock = 0;
+    game.look();
+    game.run(8);
+    assert_eq!(work_lack(&game), Some(Lack::Empty));
+    game.state.provinces[HOME].stock = 1000 * PRODUCT;
+    game.until("a ship leaves", 10, |g| !g.voyages().is_empty());
+    assert_eq!(work_lack(&game), Some(Lack::Coming));
+
+    let mut game = first_port(|world| world.provinces[HOME].hub = 0);
+    game.state.provinces[HOME].stock = 100 * PRODUCT;
+    game.run(8);
+    assert_eq!(work_lack(&game), Some(Lack::Cut));
+}
+
+/// 짓는 동안 칸을 잃으면 보내기를 거둔다.
+#[test]
+fn nothing_goes_to_a_lost_shore() {
+    let mut game = first_port(|_| {});
+    game.until("a ship leaves", 10, |g| !g.voyages().is_empty());
+    game.state.provinces[PORT].controller = Some(side(1));
+    game.state.factions[0].works.clear(); // 서버도 빼앗긴 칸의 일을 거둔다
+    game.state.divisions.clear();
+    game.look();
+    game.run(8);
+    assert_eq!(game.voyages(), []);
 }
