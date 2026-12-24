@@ -648,7 +648,8 @@ fn ships_do_not_trickle_into_a_stronger_fleet() {
     }
 }
 
-/// 좁은 바다로 갈라진 제 땅끼리 국경에 맞춰 사단을 나눈다. 먼 땅과 적 군함이 막은 땅에는 보내지 않는다.
+/// 좁은 바다로 갈라진 제 땅끼리, 남는 사단을 모자란 땅으로 보낸다. 받는 땅에는 국경의 칸과 항구를 더한 다섯까지만 간다. 먼 땅과
+/// 적 군함이 막은 땅에는 보내지 않는다.
 #[test]
 fn troops_are_shared_between_lands_across_a_strait() {
     // 왼쪽의 땅은 국경이 한 칸이고, 바다 건너의 땅은 국경이 네 칸이고 비어 있다.
@@ -692,10 +693,7 @@ fn troops_are_shared_between_lands_across_a_strait() {
         }
         let settled = &counts[300..];
         if goes {
-            assert!(
-                settled.iter().all(|&n| (7..=10).contains(&n)),
-                "{strait}: {counts:?}"
-            );
+            assert!(settled.iter().all(|&n| n == 5), "{strait}: {counts:?}");
             // 건너간 뒤에는 오락가락하지 않는다.
             assert!(counts.is_sorted(), "{strait}: {counts:?}");
             // 건너간 사단은 그 땅의 군단에 들어 국경에 선다.
@@ -703,6 +701,44 @@ fn troops_are_shared_between_lands_across_a_strait() {
         } else {
             assert_eq!(counts.iter().max(), Some(&0), "{strait} {blocked}");
         }
+    }
+}
+
+/// 떠나는 땅에는 거기 필요한 수(국경의 칸 하나와 항구 하나)를 남긴다. 건너편이 더 모자라도 그렇다.
+#[test]
+fn a_land_sends_only_what_it_can_spare() {
+    for (troops, sent) in [(2, 0), (3, 1), (4, 2), (5, 3), (6, 4), (9, 5)] {
+        let (mut world, width) = divided(1);
+        for _ in 0..troops {
+            add_division(&mut world, 0, width, None);
+        }
+        add_division(&mut world, 1, 4 * width - 1, None);
+        let mut g = Match::new(world, [DEFEND, None]);
+        g.run(400);
+        let over = |d: &&Division| d.location.index() % width > 1;
+        assert_eq!(g.of(0, false).filter(over).count(), sent, "{troops}");
+    }
+}
+
+/// 하나만 모자란 땅에는 보내지 않고, 보급이 바다로 닿지 못하는(항구가 없는) 땅에도 보내지 않는다.
+#[test]
+fn a_land_short_of_one_or_without_a_port_gets_nobody() {
+    // 건너편에 필요한 수는 다섯이고, 항구가 없으면 넷이다.
+    for (there, port, sent) in [(3, true, 2), (4, true, 0), (1, false, 0)] {
+        let (mut world, width) = divided(1);
+        for at in core::iter::repeat_n(width, 9).chain(core::iter::repeat_n(width + 2, there)) {
+            add_division(&mut world, 0, at, None);
+        }
+        add_division(&mut world, 1, 4 * width - 1, None);
+        if !port {
+            let there = &mut world.provinces[width + 2];
+            (there.factory, there.hub) = (0, 0);
+        }
+        let mut g = Match::new(world, [DEFEND, None]);
+        g.run(200);
+        let over = |d: &&Division| d.location.index() % width > 1;
+        let over = g.of(0, false).filter(over).count();
+        assert_eq!(over, there + sent, "{there} {port}");
     }
 }
 
@@ -1051,7 +1087,8 @@ fn a_corps_about_to_land_is_not_counted_as_staying() {
         "A1Aa~~~~bBBB",
         "AAAA~~~~BB2B",
         "~~~~~~~~~~~~",
-        "AaAB........",
+        "aAAAAAAB....",
+        "BBBBBBBB....",
     ]);
     for i in 0..16 {
         add_division(&mut world, 0, [1, 2, 13, 14][i % 4], None);
@@ -1059,7 +1096,9 @@ fn a_corps_about_to_land_is_not_counted_as_staying() {
     for _ in 0..32 {
         add_division(&mut world, 0, 37, None);
     }
-    add_division(&mut world, 1, 39, None);
+    for at in 43..56 {
+        add_division(&mut world, 1, at, None);
+    }
     for _ in 0..3 {
         add_ship(&mut world, 0, 4);
     }
@@ -1088,13 +1127,14 @@ fn a_corps_about_to_land_is_not_counted_as_staying() {
         g.tick(&[]);
         least = least.min(staying(&g));
     }
-    assert!((2..before).contains(&least), "{before} -> {least}");
+    // 떠날 군단을 남는 것으로 세면 하나도 남지 않는다. 여기 필요한 것은 항구를 지킬 하나다.
+    assert!((1..before).contains(&least), "{before} -> {least}");
 }
 
 /// 받을 땅의 군단이 싸우러 나서도 그 땅이 빈 것으로 보고 더 보내지 않는다. 적의 칸을 치고 있는 사단도 거기 군이다.
 #[test]
 fn a_land_whose_corps_attacks_is_not_filled_again() {
-    for (all, stay) in [(12, 2), (16, 4)] {
+    for (all, stay) in [(12, 8), (16, 12)] {
         let width = 7;
         let mut world = chart(&["AAA~ABB", "AA1~1BB", "AAA~AB2", "~~~B~~~"]);
         world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
@@ -1119,7 +1159,13 @@ fn a_land_whose_corps_attacks_is_not_filled_again() {
 /// 땅에서 치러 나가는 군단도 곧 떠난다. 그것을 남는 사단으로 세어 지키던 나머지를 모두 건너보내지 않는다.
 #[test]
 fn a_corps_on_the_attack_is_not_counted_as_staying() {
-    let rows = ["BBAAA~AAB", "2BAA1~1AB", "BBAAA~AAB"];
+    let rows = [
+        "BBAAA~AAB",
+        "2BAA1~1AB",
+        "BBAAA~AAB",
+        "BBAAA~AAB",
+        "BBAAA~AAB",
+    ];
     let width = rows[0].len();
     let mut world = chart(&rows);
     world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
@@ -1163,7 +1209,7 @@ fn a_corps_on_the_attack_is_not_counted_as_staying() {
         g.tick(&[]);
         least = least.min(staying(&g));
     }
-    assert!((2..before).contains(&least), "{before} -> {least}");
+    assert!((5..before).contains(&least), "{before} -> {least}");
 }
 
 /// 바다 건너로 떠난 사단은 아직 여기 있어도 남는 군이 아니다. 그것을 믿고 나머지로 상륙하면 땅이 빈다.
@@ -1174,7 +1220,8 @@ fn a_landing_does_not_count_on_divisions_that_are_crossing() {
         "A1Aa~~~~bBBB",
         "AAAA~~~~BB2B",
         "~~~~~~~~~~~~",
-        "AaAB........",
+        "aAAAAAAB....",
+        "BBBBBBBB....",
     ]);
     for i in 0..16 {
         add_division(&mut world, 0, [1, 2, 13, 14][i % 4], None);
@@ -1182,7 +1229,9 @@ fn a_landing_does_not_count_on_divisions_that_are_crossing() {
     for _ in 0..32 {
         add_division(&mut world, 0, 37, None);
     }
-    add_division(&mut world, 1, 39, None);
+    for at in 43..56 {
+        add_division(&mut world, 1, at, None);
+    }
     for _ in 0..3 {
         add_ship(&mut world, 0, 4);
     }
@@ -1299,13 +1348,16 @@ fn a_corps_wholly_in_hostile_land_still_holds_its_own() {
 /// 지킬 것이 없는 땅에서도 항구가 있으면 하나는 남는다.
 #[test]
 fn a_land_with_a_port_is_never_left_empty() {
-    let rows = ["AA1~1AB", "AAA~AAB", "AAA~AAB"];
+    let rows = ["AA1~1AB", "AA1~AAB", "AAA~AAB"];
     let width = rows[0].len();
     let mut world = chart(&rows);
     world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
-    let port = &mut world.provinces[2];
-    (port.factory, port.hub) = (0, 1);
-    for _ in 0..6 {
+    // 항구가 둘이고 작아서, 따로 지킬 만큼 값지지 않다.
+    for port in [2, 9] {
+        let port = &mut world.provinces[port];
+        (port.factory, port.hub) = (0, 1);
+    }
+    for _ in 0..3 {
         add_division(&mut world, 0, 1, None);
     }
     let mut g = Match::new(world, [ATTACK, None]);

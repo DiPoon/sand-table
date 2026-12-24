@@ -369,10 +369,10 @@ impl Navy {
 
     // ---- 떨어진 제 땅 사이 ----
 
-    /// 가까운 바다를 사이에 둔 제 땅끼리 병력을 고르게 나눈다. 한 번에 한 곳에서 한 곳으로 보낸다. 보냈으면 참이다.
+    /// 가까운 바다를 사이에 둔 제 땅끼리, 남는 병력을 모자란 땅으로 보낸다. 한 번에 한 곳에서 한 곳으로 보낸다. 보냈으면 참이다.
     ///
     /// 땅으로 이어져 있으면 야전군의 전선이 국경의 길이대로 사단을 나눈다. 바다로 갈라진 땅은 전선이 따로라 이것이 그
-    /// 일을 한다: 땅마다 국경의 칸과 값진 항구를 더한 만큼 사단이 있게 한다. 건너간 사단은 거기 군단에 든다
+    /// 일을 한다: 땅마다 국경의 칸과 값진 항구를 더한 만큼 사단이 있게 하고, 그보다 많은 것만 보낸다. 건너간 사단은 거기 군단에 든다
     /// ([`organize::enlist`]).
     fn ferry(
         &self,
@@ -431,11 +431,11 @@ impl Navy {
         for (a, from) in lands.iter().enumerate() {
             let staying = from.troops - from.leaving;
             for (b, to) in lands.iter().enumerate() {
-                // 옮긴 뒤에도 떠난 쪽이 더 촘촘할 만큼까지다. 그래서 곧바로 되돌아오지 않는다.
-                let spare = (staying * to.need).saturating_sub(to.troops * from.need);
+                // 떠나는 땅에 필요한 수를 채우고 남는 것으로, 받는 땅에 모자란 만큼만 보낸다. 그래서 곧바로 되돌아오지 않는다.
                 // 지킬 것이 없는 땅에서도 항구가 있으면 하나는 남아 지킨다.
-                let count = spare / (from.need + to.need).max(1);
-                let count = count.min(staying.saturating_sub(usize::from(supplied(a))));
+                let kept = from.need.max(usize::from(supplied(a)));
+                let spare = staying.saturating_sub(kept);
+                let count = spare.min(to.need.saturating_sub(to.troops));
                 let least = if to.troops == 0 {
                     1
                 } else {
