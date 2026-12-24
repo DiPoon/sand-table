@@ -207,7 +207,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에 p
 | `rust` | Linux x64, Linux arm64, Windows x64 | `cargo clippy`(경고를 오류로), `cargo test`(기준 자료와 틱마다 대조하고 바이트까지 같게 다시 쓰는지, 영속성, 프로토콜, 맵 생성기의 골든 파일). Linux x64에서는 `cargo fmt --check`, `cargo doc`, `sim`, `view`, `staff`, `staff-client`의 wasm32 빌드, `make reference`가 아무것도 바꾸지 않는지도 |
 | `client` | Linux x64 | `npm test`, `npm run build`, 커밋된 생성 코드가 스키마와 같은지(`make tools proto`). Go를 설치하지 않는다 |
 | `e2e-build` | Linux x64 | `make build`(러스트 서버), `make client-sync`. 서버와 웹 클라이언트, 브라우저 검사의 전체 목록을 다음 작업에 넘긴다 |
-| `e2e-shard` | Linux x64, 셋이 나란히 | `npm run e2e`를 파일 단위로 셋으로 나눠(`--shard`) 돌린다. 실패하면 화면과 기록을 아티팩트 `e2e-results-<번호>`로 올린다 |
+| `e2e-shard` | Linux x64, 셋이 나란히 | `npm run e2e`를 파일 단위로, 걸리는 시간이 비슷하게 셋으로 나눠(`client/e2e/split.ts`) 돌린다. 실패하면 화면과 기록을 아티팩트 `e2e-results-<번호>`로 올린다 |
 | `e2e` | Linux x64 | 조각이 하나라도 실패했으면 실패한다. 조각들이 돌린 검사를 전체 목록과 견줘, 빠지거나 두 번 돈 것이 있어도 실패한다(`client/e2e/shards.ts`) |
 
 통과해야 머지할 수 있게 막지는 않는다. 정한 것과 이유는 [ci-plan.md](ci-plan.md)에 있다.
