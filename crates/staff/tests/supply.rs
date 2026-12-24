@@ -1070,6 +1070,70 @@ fn works_take_turns_where_products_are_gathered() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// 이을 때 더 쌓여야 하는 양은 일마다 다르다. 적게 쌓여도 이어지는 일을 나중에 시켜도, 먼저 시킨 창설을 앞지르지 않는다.
+#[test]
+fn a_later_work_that_needs_less_does_not_overtake_where_products_are_gathered() {
+    let build = |facility, level| Basic::Build {
+        facility,
+        provinces: vec![p(5)],
+        level,
+        by: None,
+    };
+    let rail = Basic::BuildRail {
+        route: vec![p(5), p(6)],
+        level: 5,
+        by: None,
+    };
+    let later = [
+        None,
+        Some(build(Build::Factory, 3)),
+        Some(build(Build::Hub, 3)),
+        Some(rail),
+    ];
+    let mut alone = 0;
+    for order in later {
+        let mut world = field(12);
+        world.provinces[5].hub = 2;
+        let mut game = Match::new(world);
+        let full = game.world().rules.economy.storage(2) / PRODUCT;
+        game.set_stock(1, 4000);
+        game.set_stock(5, full);
+        game.look();
+        let (province, on) = (p(5), true);
+        game.staffs[0]
+            .order(&Order::Rally { province, on })
+            .unwrap();
+        game.step(vec![Basic::Raise {
+            at: p(5),
+            unit_type: UnitTypeId(0),
+            count: 1,
+            army: None,
+            by: None,
+        }]);
+        let first = game.state.factions[0].works[0].id;
+        game.run(24);
+        let what = format!("{order:?}");
+        game.step(order.into_iter().collect());
+        let mut ticks = 0;
+        let going = |game: &Match| {
+            let mut works = game.state.factions[0].works.iter();
+            works.any(|w| w.id == first)
+        };
+        while going(&game) {
+            assert!(ticks < 1_000, "{what}");
+            game.run(1);
+            ticks += 1;
+        }
+        game.until("the later one is done too", 1_000, |g| {
+            g.state.factions[0].works.is_empty()
+        });
+        if alone == 0 {
+            alone = ticks;
+        }
+        assert!(ticks <= alone + 48, "{what}: {ticks}, alone {alone}");
+    }
+}
+
 /// 직접 시킨 철도는 재고가 많은 끝에서 쓴다. 그 끝이 먼저 모으는 칸이면 거기서도 절반을 남긴다.
 #[test]
 fn a_railway_leaves_half_of_what_is_gathered_at_either_end() {
