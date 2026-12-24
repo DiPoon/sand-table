@@ -515,6 +515,10 @@ async fn a_whole_match_over_the_wire() {
         );
         // 옛 연결은 닫힌다.
         old.pump("the old connection closes", |p| p.closed).await;
+        assert_eq!(
+            old.errors.last(),
+            Some(&(pb::ErrorCode::FactionTaken, true))
+        );
         fresh_players.push(fresh);
     }
 
@@ -772,6 +776,27 @@ async fn plans_are_kept_over_the_wire() {
     .await;
     b.pump("the end", |p| p.closed).await;
     assert_eq!(b.errors, [(pb::ErrorCode::BadMessage, true)]);
+}
+
+/// `Welcome`을 읽은 접속은 앞의 토큰을 듣지 않게 하고, 읽지 못한 접속은 듣게 둔다. 알리는 것은 pong이라 클라이언트는
+/// 아무 말도 하지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_token_before_works_until_the_welcome_is_read() {
+    let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
+    let url = server.url();
+    let mut first = Player::dial(&url, "azure", "").await;
+    first.pump("the snapshot", |p| p.view.is_some()).await;
+    // 소켓을 읽지 않으면 pong도 보내지 않는다. 망이 끊긴 것과 같다.
+    let unread = Player::dial(&url, "azure", &first.token).await;
+    first.pump("its place is taken", |p| p.closed).await;
+    let mut back = Player::dial(&url, "azure", &first.token).await;
+    back.pump("alive", |p| p.alive >= 1).await;
+    assert_eq!(back.errors, []);
+    drop(unread);
+    let mut late = Player::dial(&url, "azure", &first.token).await;
+    late.pump("the refusal", |p| p.closed).await;
+    assert_eq!(late.errors, [(pb::ErrorCode::FactionTaken, true)]);
+    back.pump("alive still", |p| p.alive >= 2).await;
 }
 
 /// 읽지 않는 접속은 ping에 답하지 않는다. 모두 그러면 판이 멈추고, 연결은 그대로다. 할 말이 없는 서버는 1초마다 살아 있다고 알린다.

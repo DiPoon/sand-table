@@ -41,6 +41,11 @@ const QUIET_AFTER: Duration = Duration::from_secs(5);
 /// 브라우저는 ping마다 pong을 보내므로, 살아 있는 연결은 이보다 자주 무언가를 보낸다.
 const READ_TIMEOUT: Duration = Duration::from_secs(50);
 
+/// `Welcome`을 쓴 다음에 보내는 ping의 내용. pong은 ping의 내용을 그대로 돌려주고 연결은 보낸 차례를 지키므로,
+/// 이것이 돌아오면 `Welcome`도 닿은 것이다. 브라우저는 밀린 ping 가운데 마지막 것에만 답해도 되므로, 그 뒤의
+/// ping에 모두 싣는다.
+const WELCOMED: &[u8] = b"welcomed";
+
 /// 읽기가 메시지를 얻지 못한 이유.
 enum ReadError {
     /// 연결이 닫혔거나 끊겼다.
@@ -167,8 +172,8 @@ async fn next_frame(
     frame.and_then(Result::ok).ok_or(ReadError::Closed)
 }
 
-/// 메시지 하나와 그 크기(바이트)를 읽는다. ping과 pong은 건너뛴다(pong은 라이브러리가 알아서 보낸다). `seat`는 앉은
-/// 방과 접속이다. 앉기 전이면 `None`이다.
+/// 메시지 하나와 그 크기(바이트)를 읽는다. ping은 건너뛴다(pong은 라이브러리가 알아서 보낸다). [`WELCOMED`]를 싣고
+/// 온 pong은 방에 알린다. `seat`는 앉은 방과 접속이다. 앉기 전이면 `None`이다.
 async fn read_message(
     receiver: &mut Receiver,
     seat: Option<(&Hosted, ClientId)>,
@@ -186,7 +191,14 @@ async fn read_message(
                 };
             }
             Message::Text(_) => return Err(ReadError::Bad),
-            Message::Ping(_) | Message::Pong(_) => {}
+            Message::Pong(told) => {
+                if let Some((hosted, client)) = seat
+                    && told == WELCOMED
+                {
+                    hosted.handle.send(Event::Welcomed { client }).await;
+                }
+            }
+            Message::Ping(_) => {}
             Message::Close(_) => return Err(ReadError::Closed),
         }
     }
@@ -263,7 +275,7 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
 }
 
 /// 송신 큐의 메시지를 연결에 쓴다. 큐가 닫히면(방이 이 접속을 끝냈으면) 남은 것을 다 쓰고,
-/// 방이 큐 밖으로 알린 이유(느린 클라이언트)가 있으면 그것까지 쓴 뒤 연결을 닫는다.
+/// 방이 큐 밖으로 알린 이유(느린 클라이언트, 자리를 넘김)가 있으면 그것까지 쓴 뒤 연결을 닫는다.
 ///
 /// 연결의 쓰는 쪽과 큐를 돌려준다. 쓰는 쪽을 버리면 연결이 끊기므로, 언제 버릴지는 부르는 쪽이 정한다.
 async fn write_loop(
@@ -275,6 +287,7 @@ async fn write_loop(
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay); // 쓰기가 밀렸다고 ping을 몰아 보내지 않는다
     ping.tick().await; // 첫 tick은 바로 온다. 첫 ping은 한 간격 뒤에 보낸다.
+    let mut mark = Bytes::new();
     loop {
         tokio::select! {
             message = queue.recv() => {
@@ -282,10 +295,16 @@ async fn write_loop(
                 if !write(&mut sender, &server_message(&message, &static_data)).await {
                     return (sender, queue); // 연결이 죽었다
                 }
+                if matches!(message, Outgoing::Welcome { .. }) {
+                    // 닿은 것을 되도록 일찍 알려고 다음 ping의 때를 기다리지 않는다.
+                    mark = Bytes::from_static(WELCOMED);
+                    if !write_ping(&mut sender, &mark).await {
+                        return (sender, queue);
+                    }
+                }
             }
             _ = ping.tick() => {
-                let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(Bytes::new()))).await;
-                if !matches!(sent, Ok(Ok(()))) {
+                if !write_ping(&mut sender, &mark).await {
                     return (sender, queue);
                 }
                 let alive = pb::server_message::Msg::Alive(pb::Alive {});
@@ -295,7 +314,7 @@ async fn write_loop(
             }
         }
     }
-    // 큐가 가득 차 끊긴 접속은 그 이유를 여기서야 알 수 있다. 큐에 자리가 없었다.
+    // 큐가 가득 차 끊긴 접속과 다른 연결에 자리를 넘긴 접속은 그 이유를 여기서야 안다.
     if let Ok(error) = drop_reason.try_recv() {
         let message = pb::ServerMessage {
             msg: Some(pb::server_message::Msg::Error(error_message(&error))),
@@ -304,6 +323,12 @@ async fn write_loop(
     }
     let _ = timeout(WRITE_TIMEOUT, sender.send(Message::Close(None))).await;
     (sender, queue)
+}
+
+/// ping을 쓴다. 쓰지 못했으면 거짓이다.
+async fn write_ping(sender: &mut Sender, mark: &Bytes) -> bool {
+    let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(mark.clone()))).await;
+    matches!(sent, Ok(Ok(())))
 }
 
 /// 와이어 메시지 하나를 바이너리 프레임 하나로 쓴다. 쓰지 못했으면(연결이 죽었거나 시간이
@@ -327,11 +352,8 @@ mod tests {
     use crate::room::Info;
     use crate::room_loop::RoomHandle;
 
-    /// 클라이언트가 닫은 뒤에 보낼 것이 남아 있어도, 방이 자리를 비우기 전에는 연결이 끊기지 않는다.
-    #[tokio::test]
-    async fn the_connection_of_who_left_outlives_their_place() {
-        // 방 대신 테스트가 일을 받는다.
-        let (inbox, mut events) = mpsc::channel(8);
+    /// 방 하나를 둔 서버를 띄우고 그 주소를 돌려준다. 방 대신 테스트가 `inbox`로 온 일을 받는다.
+    async fn serve(inbox: mpsc::Sender<Event>) -> String {
         let (_, info) = watch::channel(Info {
             phase: Phase::Lobby,
             tick: 0,
@@ -345,8 +367,10 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, crate::http::router(server, None)).await });
+        url
+    }
 
-        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    fn hello() -> tungstenite::Message {
         let hello = pb::ClientMessage {
             msg: Some(pb::client_message::Msg::Hello(pb::Hello {
                 protocol_version: proto::PROTOCOL_VERSION,
@@ -355,8 +379,40 @@ mod tests {
             })),
             ..Default::default()
         };
-        let hello = tungstenite::Message::Binary(hello.encode_to_vec().into());
-        socket.send(hello).await.unwrap();
+        tungstenite::Message::Binary(hello.encode_to_vec().into())
+    }
+
+    /// `Welcome`을 쓰기 전의 ping에도 pong이 온다. 그것은 `Welcome`이 닿았다는 말이 아니다.
+    #[tokio::test]
+    async fn an_answer_from_before_the_welcome_does_not_say_that_it_came() {
+        let (inbox, mut events) = mpsc::channel(8);
+        let (mut socket, _) = tokio_tungstenite::connect_async(serve(inbox).await)
+            .await
+            .unwrap();
+        socket.send(hello()).await.unwrap();
+        // 방이 바빠 아직 `Welcome`을 넣지 않았다. 큐를 쥐고 있는 동안 연결은 살아 있다.
+        let Some(Event::Join { outbox: _queue, .. }) = events.recv().await else {
+            panic!("the first event is the join");
+        };
+        let mut pings = 0;
+        while pings < 2 {
+            if socket.next().await.unwrap().unwrap().is_ping() {
+                pings += 1; // 다음 것을 읽을 때 pong이 나간다
+            }
+        }
+        // 서버는 이것을 pong 다음에 읽는다. 나갔다는 말이 먼저 오면 pong으로는 아무것도 알리지 않은 것이다.
+        socket.close(None).await.unwrap();
+        assert!(matches!(events.recv().await, Some(Event::Leave { .. })));
+    }
+
+    /// 클라이언트가 닫은 뒤에 보낼 것이 남아 있어도, 방이 자리를 비우기 전에는 연결이 끊기지 않는다.
+    #[tokio::test]
+    async fn the_connection_of_who_left_outlives_their_place() {
+        let (inbox, mut events) = mpsc::channel(8);
+        let (mut socket, _) = tokio_tungstenite::connect_async(serve(inbox).await)
+            .await
+            .unwrap();
+        socket.send(hello()).await.unwrap();
         let Some(Event::Join { outbox, .. }) = events.recv().await else {
             panic!("the first event is the join");
         };
