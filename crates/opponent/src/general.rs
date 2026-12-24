@@ -144,7 +144,8 @@ impl General {
         let mut navy = core::mem::take(&mut self.navy);
         let attacks = |id| self.attacks(id);
         let home = |p: ProvinceId| self.home[p.index()];
-        navy.judge(ground, &corps, staff, self.policy, attacks, home);
+        let strikes = self.policy.strikes(tick);
+        navy.judge(ground, &corps, staff, strikes, attacks, home);
         self.navy = navy;
         organize::release(staff, |id| self.attacks(id) || self.navy.holds(id));
     }
@@ -271,7 +272,7 @@ impl General {
         {
             return Some(plan);
         }
-        if self.policy == Policy::Defend || tick < self.rest {
+        if !self.policy.strikes(tick) || tick < self.rest {
             return None;
         }
         if let Some((target, last)) = self.target {

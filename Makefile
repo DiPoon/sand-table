@@ -61,7 +61,7 @@ client-dev: client/node_modules
 # server itself, on 8093. With that port taken our server ends at once, and the
 # test would play on the other one: kill -0 fails once our server is gone.
 client-sync: client/node_modules
-	{ bin/sandtable-server --addr 127.0.0.1:8093 --in-memory & trap "kill $$!" EXIT; \
+	{ bin/sandtable-server --addr 127.0.0.1:8093 --in-memory --seed 42 & trap "kill $$!" EXIT; \
 		sleep 1; kill -0 $$! && cd client && \
 		SANDTABLE_WS=ws://127.0.0.1:8093/ws npx vitest run src/sync.integration.test.ts && kill -0 $$!; }
 

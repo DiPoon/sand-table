@@ -246,6 +246,7 @@ fn write(
         let policy = match policies[index] {
             Policy::Attack => "attack",
             Policy::Defend => "defend",
+            Policy::Free => "free",
         };
         let own = all(world).filter(|p| control[p.index()] == Some(id));
         let own: Vec<_> = own.map(|p| world.province(p).key.as_str()).collect();

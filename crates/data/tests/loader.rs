@@ -761,6 +761,9 @@ fn policies_are_beside_the_world() {
     assert_eq!(policies, [Policy::Defend, Policy::Attack]);
     assert_eq!(world, plain);
     assert_eq!(world.data_hash(), plain.data_hash());
+    let (world, policies) = load("policy: free,").unwrap();
+    assert_eq!(policies, [Policy::Free, Policy::Attack]);
+    assert_eq!(world.data_hash(), plain.data_hash());
     let refused = load("policy: hide,").unwrap_err().to_string();
     assert!(refused.contains("hide"), "{refused}");
     fs::remove_dir_all(&dir).unwrap();

@@ -25,6 +25,7 @@
 //! 5. `offensive.rs`: 어디를 무엇으로 칠지, 언제 거둘지.
 //! 6. `navy.rs`: 항구를 지키고, 군함을 세우고, 상륙한다.
 //! 7. `ground.rs`: 뷰에서 읽은 땅. 이어진 땅, 국경, 보이는 적의 힘.
+//! 8. `written.rs`: 시나리오가 방침을 "자유"로 둔 나라의 방침을 판의 시드로 정한다.
 //!
 //! 시계도 난수도 없고 `no_std`다: 같은 뷰를 같은 차례로 주면 어느 기계에서나 같은 명령을 낸다.
 
@@ -44,12 +45,14 @@ mod navy;
 mod offensive;
 mod organize;
 pub mod tuning;
+mod written;
 
 pub use general::General;
 pub use navy::{Landing, Phase};
 pub use offensive::{Goal, Offensive};
+pub use written::{Written, settle};
 
-/// 나라의 방침. 시나리오가 나라마다 하나씩 정한다.
+/// 나라의 방침. 시나리오가 정해 두거나, 판의 시드로 정한다([`settle`]).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Policy {
     /// 지키는 나라: 국경 전체에 군을 세우고, 빼앗긴 제 땅을 되찾는 데만 나선다.
@@ -57,6 +60,19 @@ pub enum Policy {
     /// 치는 나라: 국경을 지키면서 한 번에 한 나라를 골라 군의 일부로 친다.
     #[default]
     Attack,
+    /// 이 틱 전에는 지키는 나라이고, 이 틱부터 치는 나라다.
+    AttackFrom(u64),
+}
+
+impl Policy {
+    /// 이 틱에 다른 나라를 치러 나서는 나라인가.
+    pub fn strikes(self, tick: u64) -> bool {
+        match self {
+            Self::Defend => false,
+            Self::Attack => true,
+            Self::AttackFrom(from) => tick >= from,
+        }
+    }
 }
 
 /// 판을 시작할 때의 땅. 모두에게 공개인 것만 있다. 판의 도중에 앉아도 제 땅이 어디였는지 안다.

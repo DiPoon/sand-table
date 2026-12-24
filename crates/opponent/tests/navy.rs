@@ -211,6 +211,32 @@ fn a_defender_or_a_nation_without_ships_stays_home() {
     }
 }
 
+/// 나중에 깨어나는 나라는 그때까지 바다에서도 지키는 나라와 똑같다: 군함을 적의 항구로 보내지도, 상륙하지도 않는다. 깨어나면 항구를
+/// 딴다.
+#[test]
+fn a_nation_that_wakes_goes_to_sea_only_then() {
+    let wakes = 240;
+    let start = |policy| Match::new(two_islands(16, 0, 3), [Some(policy), None]);
+    let mut g = start(Policy::AttackFrom(wakes));
+    let mut defending = start(Policy::Defend);
+    let mut attacking = start(Policy::Attack);
+    while g.state.tick < wakes {
+        g.tick(&[]);
+        defending.tick(&[]);
+        attacking.tick(&[]);
+        assert_eq!(g.state.hash(), defending.state.hash());
+        assert_eq!(g.opponent(0).general().landing(), None);
+    }
+    // 처음부터 치는 나라는 벌써 건너갔다.
+    assert_eq!(attacking.state.controller(p(8)), Some(side(0)));
+    g.until("a landing is planned", 2 * tuning::JUDGE_EVERY, |g| {
+        g.opponent(0).general().landing().is_some()
+    });
+    g.until("the port is taken", 900, |g| {
+        g.state.controller(p(8)) == Some(side(0))
+    });
+}
+
 /// 지키는 나라도 빼앗긴 제 항구는 바다 건너라도 되찾는다.
 #[test]
 fn a_defender_retakes_its_own_port_over_the_sea() {

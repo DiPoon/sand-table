@@ -15,8 +15,8 @@ use sim::{
     ProvinceId, State, UnitTypeId, Work, WorkId, World,
 };
 use staff::{
-    CancelStage, FULL_FOR, JUDGE_EVERY, Line, Map, Order, Plans, ProductionList, Progress, Staff,
-    Task,
+    Assignment, CancelStage, FULL_FOR, JUDGE_EVERY, Line, Map, Order, Plans, ProductionList,
+    Progress, Staff, Task,
 };
 use view::View;
 
@@ -4544,6 +4544,69 @@ fn a_corps_told_to_gather_and_to_dissolve_at_once_keeps_to_its_own_land() {
             assert_eq!(ours(&game), before, "{what}");
             assert_eq!(stands(&game, corps[0]), [destination; 3], "{what}");
         }
+    }
+}
+
+/// 적지를 지나 모이다가 밀려난 사단은 적지 앞에서 회복을 기다린다. 해체가 거부된 것을 듣지 못하고 다시 접속해도, 덜 회복한 채로
+/// 나서지 않는다.
+#[test]
+fn a_division_resting_before_enemy_land_goes_on_resting_after_a_refusal_nobody_heard() {
+    let mut left = Vec::new();
+    for heard in [true, false] {
+        let (mut world, corps) = split_rows(2, &[&[1]]);
+        for at in [2, 8].repeat(3) {
+            add_division(&mut world, 1, at, None);
+        }
+        let mut game = Match::new(world);
+        let (army, destination) = (corps[0], p(4));
+        game.order(Order::MoveArmy { army, destination });
+        let resting = (0..200).any(|_| {
+            game.run(1);
+            let (seen, own) = (&game.state.divisions[0], &game.staff.divisions()[0]);
+            own.assignment == Assignment::Recovering && !seen.retreating && seen.path.is_empty()
+        });
+        assert!(resting);
+        let army = corps[0].since(0);
+        game.order(Order::DissolveCorps { army });
+        let given = without_dissolving(game.staff.commands());
+        if heard {
+            game.order(Order::Dropped(Basic::DissolveCorps { army }));
+        } else {
+            game.rejoin(&given);
+        }
+        game.step(given);
+        let rested = (0..500).find(|_| {
+            game.run(1);
+            !game.state.divisions[0].path.is_empty()
+        });
+        left.push((rested.unwrap(), game.state.divisions[0].org));
+    }
+    assert!(left[0].0 > 20, "{left:?}"); // 들었을 때는 쉬고 나선다
+    assert_eq!(left[0], left[1]);
+}
+
+/// 야전군의 군단을 해체하라고 하면, 같은 전선을 맡은 야전군 밖의 군단도 자리를 다시 정한다. 그것이 거부된 것을 듣지 못하고 다시
+/// 접속하면 그 군단까지 도로 나눠야 빈칸이 남지 않는다.
+#[test]
+fn a_corps_beside_a_field_army_shares_the_front_again_after_a_refusal_nobody_heard() {
+    let cases: [(u64, [&[usize]; 3]); 2] = [
+        (3, [&[13, 1], &[7, 19, 19, 7], &[31]]),
+        (30, [&[13, 19], &[31, 1], &[7, 19]]),
+    ];
+    for (ticks, at) in cases {
+        let (world, corps) = split_rows(6, &at);
+        let mut game = Match::new(world);
+        game.hold_front(corps[0], 0);
+        hold_as_field(&mut game, &corps[1..], p(0));
+        game.run(ticks);
+        let army = corps[1].since(0);
+        game.order(Order::DissolveCorps { army });
+        let given = without_dissolving(game.staff.commands());
+        game.rejoin(&given);
+        game.step(given);
+        game.run(200);
+        let held: BTreeSet<_> = corps.iter().flat_map(|&a| stands(&game, a)).collect();
+        assert_eq!(held, [1, 7, 13, 19, 25, 31].map(p).into(), "{at:?}");
     }
 }
 

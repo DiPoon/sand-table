@@ -3,6 +3,15 @@
 /// 방침이 다시 따지는 간격. 나라마다 따지는 틱을 어긋나게 해 여러 나라의 계산이 한 틱에 몰리지 않는다.
 pub const JUDGE_EVERY: u64 = 6;
 
+/// 방침이 자유인 나라 가운데 처음부터 치는 나라는 적어도 이만큼이다(올림). 나라가 열이면 넷이다.
+pub const STRIKERS_LEAST: usize = 400;
+/// 많아야 이만큼이다(내림). 나라가 열이면 일곱이다.
+pub const STRIKERS_MOST: usize = 700;
+/// 나머지는 지키다가 이 틱부터 [`WAKE_LAST`]까지의 어느 틱에 치는 나라가 된다. 열흘이다.
+pub const WAKE_FIRST: u64 = 240;
+/// 가장 늦게 깨어나는 틱. 쉰 날이다.
+pub const WAKE_LAST: u64 = 1200;
+
 /// 자리에 앉고 이만큼은 치지 않고 국경부터 세운다.
 pub const SETTLE: u64 = 48;
 

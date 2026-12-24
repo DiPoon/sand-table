@@ -320,27 +320,59 @@ test("warships and landings", async ({ page }) => {
     await pause(page);
   });
 
-  await test.step("X for a corps on its way over the sea stops it ashore, and says so once", async () => {
-    const corps = await page.evaluate(() => {
+  await test.step("X for two corps on their way over the sea stops them ashore, and says so once", async () => {
+    // The corps at the shore, made two.
+    const first = await page.evaluate(() => {
       const { store } = window.sandtable;
       return store.divisions.find((d) => d.own && d.army && !store.isShip(d) && !store.afloat(d) && !d.path.length)!.army;
     });
+    const half = await page.evaluate((id) => {
+      const { store, session } = window.sandtable;
+      const theirs = store.divisions.filter((d) => d.army === id).map((d) => d.id);
+      const half = theirs.slice(0, theirs.length / 2);
+      session.order({ case: "assignDivisions", value: { divisionIds: half, newCorps: true } });
+      return half;
+    }, first);
+    const split = await run(page, 10, `s.division(${half[0]}).army && s.division(${half[0]}).army !== ${first}`);
+    expect(split.ok).toBe(true);
+    const second = await page.evaluate((id) => window.sandtable.store.division(id)!.army, half[0]);
+    const both = [first, second];
+
     await look(page, place.shore, 40);
-    await page.evaluate((id) => window.sandtable.selectArmy(id), corps);
+    await page.evaluate(([a, b]) => {
+      window.sandtable.selectArmy(a);
+      window.sandtable["pickCorps"](b);
+    }, both);
     await click(page, place.shore, "right");
-    const sails = await run(page, 200, `s.divisions.some((d) => d.army === ${corps} && d.post >= 0 && s.afloat(d))`);
+    const sails = await run(page, 200, `[${both}].every((id) => s.divisions.some((d) => d.army === id && d.post >= 0 && s.afloat(d)))`);
     expect(sails.ok).toBe(true);
-    const afloat = await page.evaluate((id) => {
+    const afloat = await page.evaluate((both) => {
       const { store } = window.sandtable;
-      return store.divisions.filter((d) => d.army === id && d.post >= 0 && store.afloat(d)).map((d) => d.id);
-    }, corps);
+      return store.divisions.filter((d) => both.includes(d.army) && d.post >= 0 && store.afloat(d)).map((d) => d.id);
+    }, both);
+
+    // One division of a corps that gathers goes on with it, whatever is pressed: there is nothing to tell.
+    await page.evaluate((id) => window.sandtable.selectOnly(id), afloat[0]);
+    const answered = () => page.evaluate(() => window.sandtable["recalls"].size + window.sandtable["recalled"].length);
     await page.keyboard.press("x");
-    await expect(page.locator(".toast", { hasText: `바다를 건너는 사단 ${afloat.length}개는 내린 다음에 멈춥니다` })).toHaveCount(1);
-    const goes = await page.evaluate((id) => {
+    await expect.poll(answered).toBe(0);
+    await redrawn(page);
+    await expect(page.locator(".toast", { hasText: "내린 다음에" })).toHaveCount(0);
+
+    await page.evaluate(([a, b]) => {
+      window.sandtable.selectArmy(a);
+      window.sandtable["pickCorps"](b);
+    }, both);
+    await page.keyboard.press("x");
+    const told = page.locator(".toast", { hasText: "내린 다음에 멈춥니다" });
+    await expect(told).toHaveText([new RegExp(`바다를 건너는 사단 ${afloat.length}개는 내린 다음에 멈춥니다`)]);
+    const goes = await page.evaluate((both) => {
       const { store } = window.sandtable;
       const shore = (p?: number) => p !== undefined && !store.static!.isSea(p);
-      return store.divisions.filter((d) => d.army === id && d.path.length).map((d) => [d.id, store.afloat(d) && shore(d.path.at(-1))]);
-    }, corps);
+      return store.divisions.filter((d) => both.includes(d.army) && d.path.length).map((d) => [d.id, d.landing && store.afloat(d) && shore(d.path.at(-1))]);
+    }, both);
     expect(goes).toEqual(afloat.map((id) => [id, true]));
+    // The list does not call it an order of the player's.
+    await expect(page.locator(`.roster-list li[data-division="${afloat[0]}"] .doing`)).toHaveText("건너는 중 · 내리면 멈춤");
   });
 });

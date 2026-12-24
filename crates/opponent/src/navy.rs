@@ -21,7 +21,7 @@ use view::{DivisionView, View};
 
 use crate::ground::{Ground, full_power, power};
 use crate::organize::{self, Corps, bound_for};
-use crate::{Policy, tuning};
+use crate::tuning;
 
 /// 우리 항구 하나와 그 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,13 +212,13 @@ impl Navy {
         self.guards.iter().any(|&(guard, _)| guard == id)
     }
 
-    /// 한 번 따진다. `busy`는 땅에서 치러 나간 군단인가, `home`은 처음부터 제 땅이었는가다.
+    /// 한 번 따진다. `strikes`는 지금 남을 치는 나라인가, `busy`는 땅에서 치러 나간 군단인가, `home`은 처음부터 제 땅이었는가다.
     pub fn judge(
         &mut self,
         ground: &Ground,
         corps: &[Corps],
         staff: &mut Staff,
-        policy: Policy,
+        strikes: bool,
         busy: impl Fn(ArmyId) -> bool,
         home: impl Fn(ProvinceId) -> bool,
     ) {
@@ -230,10 +230,10 @@ impl Navy {
         let sent = self.ferry(ground, corps, staff, &ports, &called, &busy);
         // 방금 건너보낸 사단은 이 뷰에서 아직 남아 있는 것으로 보인다. 새 상륙은 다음에 따질 때 고른다.
         if !sent || self.landing.is_some() {
-            self.land(ground, corps, staff, &ports, policy, &busy, &home);
+            self.land(ground, corps, staff, &ports, strikes, &busy, &home);
         }
         self.call_home(ground, staff);
-        self.station(ground, staff, &ports, policy);
+        self.station(ground, staff, &ports, strikes);
     }
 
     // ---- 항구 지키기 ----
@@ -533,7 +533,7 @@ impl Navy {
     // ---- 군함 ----
 
     /// 군함을 제자리에 보낸다. 다친 배는 항구로 돌리고, 상륙하는 동안에는 내릴 곳의 앞바다가 먼저다.
-    fn station(&mut self, ground: &Ground, staff: &mut Staff, ports: &[Port], policy: Policy) {
+    fn station(&mut self, ground: &Ground, staff: &mut Staff, ports: &[Port], strikes: bool) {
         let ships: Vec<_> = ground
             .troops()
             .filter(|d| !is_troop(ground, d) && !d.retreating)
@@ -564,7 +564,7 @@ impl Navy {
                 send(staff, d, dock);
             }
         }
-        for (at, count) in self.stations(ground, ports, policy, free.len()) {
+        for (at, count) in self.stations(ground, ports, strikes, free.len()) {
             if free.is_empty() {
                 break; // 자리는 배보다 훨씬 많다
             }
@@ -590,7 +590,7 @@ impl Navy {
         &self,
         ground: &Ground,
         ports: &[Port],
-        policy: Policy,
+        strikes: bool,
         ships: usize,
     ) -> Vec<(ProvinceId, usize)> {
         let mut at = Vec::new();
@@ -620,7 +620,7 @@ impl Navy {
             alone((ours && theirs).then_some(sea));
         }
         // 치는 나라의 남는 배는 가까운 적 항구의 앞바다로 가서 드나드는 보급을 친다.
-        if policy == Policy::Attack {
+        if strikes {
             let hops = sea_hops(ground, ports.iter().flat_map(|p| ground.waters(p.at)));
             let foes = cells
                 .filter(|&p| ground.is_port(p) && ground.hostile(p) && ground.owner(p).is_some());
@@ -695,7 +695,7 @@ impl Navy {
         corps: &[Corps],
         staff: &mut Staff,
         ports: &[Port],
-        policy: Policy,
+        strikes: bool,
         busy: impl Fn(ArmyId) -> bool,
         home: impl Fn(ProvinceId) -> bool,
     ) {
@@ -734,7 +734,7 @@ impl Navy {
         }
         let wanted = |p: ProvinceId| {
             let shunned = self.shunned.iter().any(|&(port, _)| port == p);
-            !shunned && (policy == Policy::Attack || home(p))
+            !shunned && (strikes || home(p))
         };
         let Some(landing) = plan(ground, corps, ports, wanted, busy) else {
             return;

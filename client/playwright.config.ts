@@ -112,7 +112,8 @@ export default defineConfig({
     ? undefined
     : SERVERS.map(([scenario, port, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
-        command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
+        // The seed is given, so that every run plays the same matches.
+        command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --seed 42${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
         cwd: "..",
         url: `http://127.0.0.1:${port}/api/match?id=default`,
         reuseExistingServer: false,

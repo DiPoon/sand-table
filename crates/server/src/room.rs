@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use opponent::Policy;
+use opponent::{Policy, Written};
 use persist::{Header, LimitFrom, PersistError, Tape};
 use sim::{
     Command, Defeat, Engine, FactionId, Order, Planned, RejectReason, SIM_VERSION, State, World,
@@ -67,8 +67,8 @@ pub struct RoomConfig {
     pub snapshot_interval: u64,
     /// 배속마다의 틱 간격. 첫 칸이 배속 1이다.
     pub speeds: Vec<Duration>,
-    /// 상대가 맡을 때의 방침. 진영 번호 순이고, 모자란 진영은 치는 나라다.
-    pub policies: Vec<Policy>,
+    /// 상대가 맡을 때의 방침으로 시나리오에 적힌 것. 진영 번호 순이고, 모자란 진영은 치는 나라다.
+    pub policies: Vec<Written>,
     /// 빈 진영을 상대가 맡는가의 처음 값. 호스트가 대기실에서 바꿀 수 있다.
     pub fill: bool,
 }
@@ -325,8 +325,8 @@ pub struct Room {
     /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
     players: Vec<Option<Player>>,
     joins: u64,
-    /// 진영마다 상대의 방침.
-    policies: Vec<Policy>,
+    /// 진영마다 시나리오에 적힌 상대의 방침. 이 판의 방침은 [`Room::policies`]다.
+    written: Vec<Written>,
     /// 시작할 때 빈 진영을 상대가 맡는가.
     fill: bool,
     /// 진영마다 상대가 맡았는가. 시작할 때 정해지고 그 판이 끝날 때까지 그대로다. 앉힌 상대가 거듭 죽은
@@ -376,7 +376,7 @@ impl Room {
             hash_interval,
             snapshot_interval,
             speeds,
-            mut policies,
+            policies: mut written,
             fill,
         } = config;
         // 영속성을 끈 판도 같은 설정을 받는다(옛 Go 서버와 같다. 검사의 순서도 같다).
@@ -425,7 +425,7 @@ impl Room {
         };
         let match_key = match_key(storage.as_ref())?;
         let (shelf, kept) = open_shelf(storage.as_ref(), &match_key, factions);
-        policies.resize(factions, Policy::default());
+        written.resize(factions, Written::default());
 
         // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
         let resumed = state.tick > 0;
@@ -466,7 +466,7 @@ impl Room {
             speed: 0,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
-            policies,
+            written,
             fill,
             led,
             revealed: false,
@@ -1124,6 +1124,12 @@ impl Room {
         film.ask(viewer, Ask { tick, reply });
     }
 
+    /// 진영마다 이 판에서 상대의 방침. 적어 두지 않고 판의 시드로 다시 정한다. 시드는 로그와 상태에 있으므로
+    /// 복구한 판에서도 같다.
+    fn policies(&self) -> Vec<Policy> {
+        opponent::settle(&self.written, self.state.seed)
+    }
+
     /// 상대가 맡았지만 아직(또는 이제) 아무도 앉지 않은 나라와 그 방침. 도는 판의 지지 않은 나라만이다.
     pub fn vacant_seats(&self) -> Vec<(FactionId, Policy)> {
         if self.phase != Phase::Running {
@@ -1135,8 +1141,9 @@ impl Room {
                 && self.state.factions[index].defeat.is_none()
                 && self.seatings[index] < MOST_SEATINGS
         };
+        let policies = self.policies();
         let seats = self.opponents().filter(vacant);
-        seats.map(|f| (f, self.policies[f.index()])).collect()
+        seats.map(|f| (f, policies[f.index()])).collect()
     }
 
     /// 상대를 앉히고 지금의 판을 보인다. 이 자리의 명령([`Event::Command`])에 붙일 번호를 돌려준다. `line`을
@@ -1153,7 +1160,9 @@ impl Room {
         // 세션의 번호는 1부터 세므로 겹치지 않는다.
         let client = ClientId(u64::MAX - self.joins);
         let name = &self.engine.world().factions[index].name;
-        tracing::info!(faction = %name, policy = ?self.policies[index], "opponent seated");
+        tracing::info!(faction = %name, "opponent seated");
+        // 혼자 하는 사람은 이 로그를 제 터미널에서 본다. 누가 언제 치러 나서는지는 켜야만 보인다(`--log-level`).
+        tracing::debug!(faction = %name, policy = ?self.policies()[index], "the policy of an opponent");
         let scene = self
             .scene
             .get_or_insert_with(|| Arc::new(self.engine.world().clone()));
