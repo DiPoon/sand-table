@@ -1652,6 +1652,19 @@ button.danger {
 .panel .raise h3 {
   margin: 2px 0 0;
 }
+.shipyard {
+  display: flex;
+  gap: 8px;
+}
+.shipyard[hidden] {
+  display: none;
+}
+.shipyard .raise-ship {
+  flex: 1;
+}
+.shipyard > select {
+  flex: none;
+}
 .raise-last {
   display: flex;
   gap: 8px;
@@ -1669,7 +1682,8 @@ button.danger {
   flex: none;
   color: var(--muted);
 }
-.raise select {
+.raise select,
+.shipyard select {
   flex: 1;
   min-width: 0;
   padding: 4px 6px;

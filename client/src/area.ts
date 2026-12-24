@@ -62,8 +62,11 @@ export class Designator {
     this.fetch();
   }
 
-  /** The ways that were asked for since who holds what last changed. The preview asks again with every view, mostly the same. */
-  private ways: { control: Uint8Array; paths: Map<string, number[] | null> } | null = null;
+  /** Who holds each province, as of the last way that was asked for, and how often that has changed. */
+  private control: Uint8Array | null = null;
+  private held = 0;
+  /** The ways that were asked for, and when. The preview asks again with every view, mostly the same. */
+  private readonly ways = new Map<string, { path: number[] | null; held: number }>();
 
   /** Takes a staff that is there already. */
   use(staff: Staff) {
@@ -104,7 +107,8 @@ export class Designator {
 
   private chart() {
     this.cells = 0;
-    this.ways = null;
+    this.ways.clear();
+    this.control = null;
     if (this.staff && this.map && this.ask((staff) => staff.chart(this.map!)) !== undefined) {
       this.cells = this.size;
       this.down = false;
@@ -153,29 +157,62 @@ export class Designator {
    * first. Null where it cannot go, and undefined while the staff is not there to tell.
    */
   route(provinces: readonly Pick<ProvinceState, "controller">[], faction: number, type: number, from: number, to: number): number[] | null | undefined {
+    return this.routes(provinces, faction, [{ type, from }], to, Infinity).paths[0];
+  }
+
+  /**
+   * The ways of several units to one place, as {@link route} tells them, in about so many milliseconds. What there is
+   * no time for has the answer from before who holds what last changed, or undefined if there is none. `left` says
+   * whether any way is missing, or only out of date: ask again for those. The oldest answers are the first to be renewed.
+   */
+  routes(
+    provinces: readonly Pick<ProvinceState, "controller">[], faction: number, units: readonly { type: number; from: number }[], to: number, ms: number,
+  ): { paths: (number[] | null | undefined)[]; left: "" | "old" | "missing" } {
     if (!this.staff) this.fetch();
-    if (!this.staff || !this.cells) return undefined;
-    if (!faction || provinces.length !== this.cells || from < 0 || to < 0) return null;
+    if (!this.staff || !this.cells) return { paths: units.map(() => undefined), left: "" };
+    if (!faction || provinces.length !== this.cells || to < 0) return { paths: units.map(() => null), left: "" };
+    if (!this.control || provinces.some((p, i) => p.controller !== this.control![i])) {
+      this.control = Uint8Array.from(provinces, (p) => p.controller);
+      this.held++;
+    }
+    if (this.ways.size >= MOST_WAYS) this.ways.clear();
+    const known = units.map(({ type, from }) => {
+      const key = [faction, type, from, to].join();
+      return { key, type, from, way: from < 0 ? { path: null, held: this.held } : this.ways.get(key) };
+    });
+    const begun = performance.now();
+    let left: "" | "old" | "missing" = "";
+    let longest = 0;
+    let asked = 0;
+    const age = (k: (typeof known)[number]) => k.way?.held ?? -1;
+    for (const k of known.filter((k) => age(k) < this.held).sort((a, b) => age(a) - age(b))) {
+      const before = performance.now() - begun;
+      if (asked++ && before + longest >= ms) {
+        left = k.way ? "old" : "missing"; // those that are missing come first
+        break;
+      }
+      const path = this.askWay(faction, k.type, k.from, to);
+      if (path === undefined) return { paths: units.map(() => undefined), left: "" };
+      longest = Math.max(longest, performance.now() - begun - before);
+      k.way = { path, held: this.held };
+      this.ways.set(k.key, k.way);
+    }
+    return { paths: known.map((k) => k.way?.path), left };
+  }
+
+  private askWay(faction: number, type: number, from: number, to: number): number[] | null | undefined {
+    if (!this.staff) return undefined;
     const question = new Uint8Array(10 + this.cells);
     const head = new DataView(question.buffer);
     head.setUint8(0, faction);
     head.setUint8(1, type);
     head.setUint32(2, from, true);
     head.setUint32(6, to, true);
-    for (let i = 0; i < this.cells; i++) question[10 + i] = provinces[i].controller;
-    const control = question.subarray(10);
-    if (!this.ways || this.ways.paths.size >= MOST_WAYS || control.some((c, i) => c !== this.ways!.control[i])) {
-      this.ways = { control, paths: new Map() };
-    }
-    const key = [faction, type, from, to].join();
-    const known = this.ways.paths.get(key);
-    if (known !== undefined) return known;
+    question.set(this.control!, 10);
     const answer = this.ask((staff) => staff.route(question));
     if (!answer) return undefined;
     const steps = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
-    const path = answer.length ? Array.from({ length: answer.length / 4 }, (_, i) => steps.getUint32(4 * i, true)) : null;
-    this.ways?.paths.set(key, path);
-    return path;
+    return answer.length ? Array.from({ length: answer.length / 4 }, (_, i) => steps.getUint32(4 * i, true)) : null;
   }
 }
 

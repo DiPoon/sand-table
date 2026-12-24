@@ -301,8 +301,13 @@ export class StaticInfo {
 
   /** Whether a hub on this land is a port: it lies by a sea that leads to another. A ship built on a closed bay would never leave it. */
   isHarbor(province: number): boolean {
-    const leadsOut = (sea: number) => this.lanes[sea].some((p) => this.isSea(p));
-    return !this.isSea(province) && (this.lanes[province] ?? []).some(leadsOut);
+    return this.harborSea(province) >= 0;
+  }
+
+  /** The sea that a port on this land would open to, the first of several, or -1. */
+  harborSea(province: number): number {
+    if (this.isSea(province)) return -1;
+    return this.lanes[province]?.find((sea) => this.lanes[sea].some((p) => this.isSea(p))) ?? -1;
   }
 
   /**
@@ -1287,6 +1292,12 @@ export class Store {
     return !!this.static?.unitTypes[d.type]?.naval;
   }
 
+  /** Whether this is a warship, and still there. */
+  naval(id: number): boolean {
+    const d = this.division(id);
+    return !!d && this.isShip(d);
+  }
+
   /** Whether it is a warship too worn to strike the divisions and supplies that pass. It fights warships still. */
   isWeary(d: Division): boolean {
     return this.isShip(d) && this.isSpent(d);
@@ -1296,6 +1307,14 @@ export class Store {
   isSpent(d: Division): boolean {
     const type = this.static?.unitTypes[d.type];
     return !!type && d.org * 1000 < type.maxOrg * this.static!.minAdvanceOrg;
+  }
+
+  /** The seas where warships of the player's are mended: those by a port that is not fought over, with no enemy warship in sight. */
+  havens(): number[] {
+    const st = this.static!;
+    const ports = this.provinces.flatMap((p, id) => (this.isPort(id) && !p.inBattle ? [id] : []));
+    const barred = new Set(this.divisions.filter((d) => !d.own && this.isShip(d)).map((d) => d.province));
+    return [...new Set(ports.flatMap((p) => st.lanes[p].filter((sea) => st.isSea(sea) && !barred.has(sea))))];
   }
 
   /** Whether warships of the player's are built and mended there: a hub of theirs by the sea. */
