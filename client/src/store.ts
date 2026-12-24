@@ -858,6 +858,8 @@ export class Store {
   divisions: Division[] = [];
   /** The player's corps and then the field armies, ascending ID. */
   armies: Army[] = [];
+  /** The fleets, by their numbers. None is empty. */
+  fleets: { number: number; ships: number[] }[] = [];
   /** The corps as the server knows them. */
   private corpsViews: Corps[] = [];
   private plan: StaffPlan | undefined;
@@ -1001,6 +1003,7 @@ export class Store {
     for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, { commander: 0, founded: 0, place: 0 }));
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
+    this.fleets = (this.plan?.fleets ?? []).map(({ number, ships }) => ({ number, ships: [...ships] }));
     this.production = productionFrom(this.plan?.production);
     const at = this.plan?.supply;
     const all = (list: readonly number[] | undefined) => [...(list ?? [])];

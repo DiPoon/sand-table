@@ -21,7 +21,7 @@ import { defineConfig } from "@playwright/test";
 // on 8142 for the plans the server keeps, and the symmetric map on 8143 for orders to a match that is over,
 // and Europe on 8148 for a match that only opponents are left in, on 8149 for corps that the server does not dissolve and on
 // 8151 for what the player is told of the sea, on 8152 for what a crossing shows before it is ordered and on
-// 8153 for the first port of an island),
+// 8153 for the first port of an island and on 8154 for fleets),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
@@ -75,6 +75,7 @@ const SERVERS: [scenario: string, port: number, speeds?: string, opponents?: str
   ["europe", 8151, FAST],
   ["europe", 8152, FAST],
   ["europe", 8153, FAST],
+  ["europe", 8154, FAST],
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */

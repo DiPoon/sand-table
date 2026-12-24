@@ -64,6 +64,7 @@ pub(crate) fn resume(
     desk.enemies = enemies.map(Enemy::seen).collect();
     if let Some(plans) = plans {
         desk.armies.clone_from(&plans.armies);
+        desk.fleets.clone_from(&plans.fleets);
     }
 
     // 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아갔으면, 자리를 나눠 준 명령도 없던 일이 됐다. 실행 중인 조직은 모두 지금의
@@ -178,6 +179,11 @@ pub(crate) fn resume(
         }
     }
     desk.divisions = divisions;
+    if plans.is_some() {
+        desk.keep_fleets(map);
+    } else {
+        desk.form_fleets(map);
+    }
 
     for i in 0..desk.armies.len() {
         let army = &desk.armies[i];

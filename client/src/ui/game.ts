@@ -38,7 +38,8 @@ import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
-import { FLEET, sections } from "../roster";
+import { FLEET, fleetNumber, isFleet, wholeFleets } from "../fleets";
+import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
@@ -195,13 +196,15 @@ export class Game {
   private railFrom = -1;
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   /** Moves of divisions not in the plan yet, by the number of the order. */
-  private pending = new Map<number, Move>();
+  private pending = new Map<number, Move[]>();
   /** Divisions whose orders are being taken back, by the number of the order, and those taken back since the last plan. */
   private recalls = new Map<number, number>();
   private recalled: number[] = [];
   /** The same for those at sea whose corps, or field army, has its orders cancelled. */
   private cancels = new Map<number, number[]>();
   private cancelled: number[] = [];
+  /** The warships of each fleet in the last plan. */
+  private crews = new Map<number, number[]>();
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
@@ -275,10 +278,7 @@ export class Game {
         if (this.buildTool) this.setBuildTool(null);
         this.selectArmy(0, [0]);
       },
-      fleet: () => {
-        if (this.buildTool) this.setBuildTool(null);
-        this.selectArmy(0, [FLEET]);
-      },
+      fleet: (fleet, add) => this.pickFleet(fleet, add),
       group: () => this.group(),
       dissolve: () => this.askDissolve(),
       cancel: () => this.cancelArmyOrders(),
@@ -490,6 +490,7 @@ export class Game {
     }
     if (c === "snapshot" || c === "delta" || c === "plan") {
       timed("notices", () => {
+        this.followFleets();
         this.syncPending();
         this.followUp();
         this.alertChanges();
@@ -1103,7 +1104,7 @@ export class Game {
       selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
       size: this.size, sector: this.sector, plans, picked: this.picked,
       loose: this.listed[0] === 0,
-      fleet: this.listed[0] === FLEET,
+      fleets: this.listed.filter(isFleet),
       asked: followed?.step.kind === "pick" ? followed.step.corps : [],
     });
     this.legend.replaceChildren();
@@ -1194,6 +1195,26 @@ export class Game {
     this.updateArmies();
   }
 
+  /** The card of a fleet picks all of its warships. With Ctrl they come on top of the fleets picked already, or are taken out. */
+  private pickFleet(fleet: number, add = false) {
+    if (this.buildTool) this.setBuildTool(null);
+    const before = add ? this.listed.filter(isFleet) : [];
+    const fleets = before.includes(fleet) ? before.filter((f) => f !== fleet) : [...before, fleet];
+    this.selectArmy(0, fleets);
+    for (const d of this.store.divisions) if (d.own && this.store.isShip(d) && fleets.includes(groupOf(this.store, d))) this.selected.add(d.id);
+    this.updatePanel();
+    this.showPreview();
+  }
+
+  /** A warship that comes to a fleet all of which is picked is picked with it: what is ordered next is for the fleet. */
+  private followFleets() {
+    for (const { number, ships } of this.store.fleets) {
+      const before = this.crews.get(number)?.filter((id) => this.store.division(id));
+      if (before?.length && before.every((id) => this.selected.has(id))) for (const id of ships) this.selected.add(id);
+    }
+    this.crews = new Map(this.store.fleets.map((f) => [f.number, f.ships]));
+  }
+
   /** Makes a field army of the picked corps, or of the selected one. */
   private group() {
     const corps = [...(this.picked.size ? this.picked : [this.army])].sort((a, b) => a - b);
@@ -1205,13 +1226,25 @@ export class Game {
     }
   }
 
-  /** Puts the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
+  /**
+   * Puts the selected divisions in a corps: its ID, 0 for none, "new" to found one. Or the selected warships in a fleet: what
+   * stands for it (../fleets.ts).
+   */
   private assign(corps: number | "new") {
+    if (corps !== "new" && isFleet(corps)) return this.assignFleet(fleetNumber(corps));
     const divisionIds = this.troops().sort((a, b) => a - b);
     if (!divisionIds.length) return this.selected.size ? this.toasts.show(S.noCorpsForShips) : undefined;
     const newCorps = corps === "new";
     const sent = this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId: newCorps ? 0 : corps, newCorps } });
     if (sent) this.assigned();
+  }
+
+  /** Puts the selected warships in the fleet of that number, which is founded if there is none, or in no fleet. */
+  private assignFleet(fleet: number) {
+    const divisionIds = [...this.selected].filter((id) => this.store.isShip(this.store.division(id)!)).sort((a, b) => a - b);
+    if (!divisionIds.length) return;
+    if (this.session.order({ case: "assignShips", value: { divisionIds, fleet } })) this.assigned();
+    else this.unsent();
   }
 
   /** The selected divisions without the warships. */
@@ -1227,21 +1260,20 @@ export class Game {
     this.showPreview();
   }
 
-  /** Ctrl and a digit: the corps of that number, or a new one if there is none. */
+  /** Ctrl and a digit: the corps of that number, or a new one if there is none. If only warships are selected, the fleet. */
   private assignByNumber(n: number) {
     if (!this.selected.size) return this.toasts.show(S.selectDivisionsFirst);
+    if (!this.troops().length) return this.assignFleet(n);
     const corps = this.plans.lineup().find((c) => c.place === n);
     if (corps && corps.id > 0) this.assign(corps.id);
     else if (!corps) {
-      const next = this.troops().length ? this.plans.next() : 0;
-      this.assign("new"); // tells why if there are only warships
+      const next = this.plans.next();
+      this.assign("new");
       if (next) this.toasts.show(S.founds(next));
     }
     else if (!this.session.ready) this.unsent();
     else {
-      const troops = this.troops();
-      if (!troops.length) return this.toasts.show(S.noCorpsForShips);
-      this.plans.joinLater(corps.place, troops);
+      this.plans.joinLater(corps.place, this.troops());
       this.assigned();
       this.updateArmies();
     }
@@ -1426,7 +1458,9 @@ export class Game {
    * with the plan that answers.
    */
   cancelDivisionOrders() {
-    for (const id of this.selected) {
+    const { fleets, others } = wholeFleets(this.store, this.selected);
+    for (const fleet of fleets) if (!this.session.order({ case: "recallFleet", value: { fleet } })) return this.unsent();
+    for (const id of others) {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
       const seq = this.session.order({ case: "recallDivision", value: { divisionId: id } });
@@ -1952,14 +1986,16 @@ export class Game {
     const ashore = !!this.store.static?.passable(dest);
     const going = ashore ? this.troops() : [...this.selected];
     if (going.length < this.selected.size) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
-    for (const id of going) {
-      const seq = this.session.move(id, dest, append);
-      if (!seq) {
-        this.unsent();
-        return;
-      }
-      this.pending.set(seq, { division: id, dest, append });
+    const { fleets, others } = wholeFleets(this.store, going);
+    const move = (seq: number, ids: readonly number[]) => {
+      if (seq) this.pending.set(seq, ids.map((division) => ({ division, dest, append })));
+      else this.unsent();
+      return seq > 0;
+    };
+    for (const { number, ships } of this.store.fleets) {
+      if (fleets.includes(number) && !move(this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } }), ships)) return;
     }
+    for (const id of others) if (!move(this.session.move(id, dest, append), [id])) return;
     this.syncPending();
     this.requestDraw();
   }
@@ -1984,7 +2020,7 @@ export class Game {
   }
 
   private onCommandResult(r: CommandResult) {
-    const p = this.pending.get(r.clientSeq);
+    const moves = this.pending.get(r.clientSeq);
     if (r.status === CommandStatus.ACCEPTED) {
       this.pending.delete(r.clientSeq); // the plan that follows has it
       const recalled = this.recalls.get(r.clientSeq);
@@ -1996,7 +2032,7 @@ export class Game {
       this.store.building.accepted(r.clientSeq, Number(r.applyTick));
       return;
     }
-    const move = p ?? this.plans.command(r.clientSeq);
+    const move = moves?.[0] ?? this.plans.command(r.clientSeq);
     const queued = move && ("append" in move ? move.append : move.case === "moveArmy" && move.value.append);
     if (this.store.building.rejected(r.clientSeq) || this.plans.rejected(r.clientSeq)) {
       this.updateArmies();
@@ -2010,20 +2046,20 @@ export class Game {
     this.pending.delete(r.clientSeq);
     this.syncPending();
     this.requestDraw();
-    const name = p ? this.store.division(p.division)?.name : undefined;
+    const names = (moves ?? []).flatMap((m) => this.store.division(m.division)?.name ?? []);
     if (r.clientSeq === this.surrender) {
       this.surrender = 0;
       this.updateChrome();
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
     const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown, paused: !!this.store.status?.paused });
-    if (!name) {
+    if (!names.length) {
       this.toasts.show(S.commandRejected(reason), "error");
       return;
     }
     // An order to many divisions is refused one by one: say it once.
     if (!this.refused.size) setTimeout(() => this.showRefused(), 60);
-    this.refused.set(reason, [...(this.refused.get(reason) ?? []), name]);
+    this.refused.set(reason, [...(this.refused.get(reason) ?? []), ...names]);
   }
 
   private showRefused() {
@@ -2038,7 +2074,7 @@ export class Game {
   }
 
   private syncPending() {
-    const moves = [...this.pending.values()];
+    const moves = [...this.pending.values()].flat();
     this.hl.pending = moves;
     // Only where a division will still go: a later order can take an earlier one back.
     const stops = new Map(moves.map((m) => [m.division, this.store.division(m.division)]));
@@ -2053,6 +2089,8 @@ export class Game {
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     const letter = letterOf(e);
     const digit = /^[1-9]$/.test(e.key);
+    // With Shift the key is another character. Ctrl, Alt and a digit are taken: by the corps, and by the browser.
+    const fleet = e.shiftKey && !e.ctrlKey && !e.metaKey ? Number(/^Digit([1-9])$/.exec(e.code)?.[1] ?? 0) : 0;
     const space = e.code === "Space" || e.key === " ";
     // There is nothing to command: what is left is the time, and the map.
     if (this.store.whole && e.key !== "Escape" && !space && !"+=-_".includes(e.key)) return;
@@ -2089,6 +2127,9 @@ export class Game {
       this.run(letter === "v");
     } else if (space) {
       if (status?.phase === MatchPhase.RUNNING) this.control({ case: "setPause", value: { paused: !status.paused } });
+    } else if (fleet) {
+      if (this.store.fleets.some((f) => f.number === fleet)) this.pickFleet(FLEET + fleet);
+      else this.toasts.show(S.noFleetAt(fleet));
     } else if (digit) {
       const n = Number(e.key);
       if (e.ctrlKey || e.metaKey) {

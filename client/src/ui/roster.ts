@@ -4,7 +4,8 @@
 // that are in sight, for a late match has corps of hundreds of divisions.
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
-import { choose, countOf, doing, FLEET, groupOf, kindOrder, type Section, sections, type Doing } from "../roster";
+import { fleetNumber, isFleet } from "../fleets";
+import { choose, countOf, doing, kindOrder, type Section, sections, type Doing } from "../roster";
 import { lackText, lackWord } from "../lack";
 import { placeName } from "../names";
 import type { Division, Store } from "../store";
@@ -158,8 +159,9 @@ export class Roster {
       // Not where all of them are already.
       accepts: (corps) => {
         const there = this.sections.find((s) => s.corps === corps)?.divisions.map((d) => d.id);
-        const troops = this.units([...this.selected]).filter((d) => groupOf(this.store!, d) !== FLEET); // warships join no corps
-        return troops.some((d) => !there?.includes(d.id));
+        // Warships join no corps, and the others no fleet.
+        const fitting = this.units([...this.selected]).filter((d) => this.store!.isShip(d) === isFleet(corps));
+        return fitting.some((d) => !there?.includes(d.id));
       },
       drop: (corps) => this.actions.assign(corps),
     });
@@ -181,9 +183,9 @@ export class Roster {
     this.selected = selected;
     this.sections = list;
     this.divisions = list.flatMap((s) => s.divisions);
-    const name = (corps: number) => (corps === FLEET ? S.fleet : corps ? S.corpsOption(store.corpsNumber(corps), store.army(corps)?.name ?? "") : S.noArmy);
-    write(this.title, list.length === 1 ? name(list[0].corps) : S.roster.several(list.length));
-    const fleet = list.length === 1 && list[0].corps === FLEET;
+    const name = (corps: number) => (isFleet(corps) ? S.fleet(fleetNumber(corps)) : corps ? S.corpsOption(store.corpsNumber(corps), store.army(corps)?.name ?? "") : S.noArmy);
+    const fleet = list.every((s) => isFleet(s.corps));
+    write(this.title, list.length === 1 ? name(list[0].corps) : fleet ? S.fleetsSelected(list.length) : S.roster.several(list.length));
     const n = selected.size || this.divisions.length;
     write(this.count, selected.size ? (fleet ? S.shipsSelected(n) : S.selectedCount(n)) : fleet ? S.shipCount(n) : S.armyDivisions(n));
     this.drawKinds(store);
@@ -198,7 +200,7 @@ export class Roster {
       for (const { corps, divisions } of list) {
         if (list.length > 1) {
           const head = this.heads.get(corps) ?? el("li", "roster-corps");
-          write(head, `${name(corps)} · ${S.armyDivisions(divisions.length)}`);
+          write(head, `${name(corps)} · ${isFleet(corps) ? S.shipCount(divisions.length) : S.armyDivisions(divisions.length)}`);
           heads.set(corps, head);
           items.push(head);
         }
@@ -273,7 +275,7 @@ export class Roster {
 
   /** What is being raised is listed on the economy map; why it takes long is asked here as well. */
   private drawRaising(store: Store, corps: number[]) {
-    const raised = store.building.current().filter((w) => w.kind === WorkKind.RAISE && corps.includes(store.static!.unitTypes[w.unitType]?.naval ? FLEET : w.army));
+    const raised = store.building.current().filter((w) => w.kind === WorkKind.RAISE && (store.static!.unitTypes[w.unitType]?.naval ? corps.some(isFleet) : corps.includes(w.army)));
     const jobs = store.building.jobs(raised);
     this.raising.hidden = !jobs.length;
     while (this.raising.children.length > jobs.length) this.raising.lastElementChild!.remove();

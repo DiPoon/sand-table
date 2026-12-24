@@ -11,7 +11,8 @@ import { dangers, elsewhere, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
 import { lackText, portHint, shortIn, urgent } from "./lack";
-import { countOf, doing, FLEET, portOf, sections } from "./roster";
+import { FLEET, isFleet, vacantFleets, wholeFleets } from "./fleets";
+import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store, type Work } from "./store";
 import { S } from "./strings";
@@ -225,6 +226,19 @@ describe("what those at sea are doing", () => {
     expect(listed([FLEET])).toEqual([[FLEET, [2, 3]]]);
     start([ours(1, 0)]);
     expect(listed([FLEET])).toEqual([]);
+  });
+
+  it("each fleet is listed by itself, and those in none after them", () => {
+    start([ours(1, 0), ship(2, 3), ship(3, 2), ship(4, 2), ship(5, 3)]);
+    store.fleets = [{ number: 2, ships: [2, 4] }, { number: 9, ships: [5] }];
+    const listed = (chosen: number[]) => sections(store, chosen).map((s) => [s.corps, s.divisions.map((d) => d.id)]);
+    expect(listed([FLEET, FLEET + 9, FLEET + 2])).toEqual([[FLEET + 2, [2, 4]], [FLEET + 9, [5]], [FLEET, [3]]]);
+    expect(listed([FLEET + 1])).toEqual([]);
+    expect([FLEET, FLEET + 9, -9, 0, 3].map(isFleet)).toEqual([true, true, false, false, false]);
+    expect(vacantFleets(store)).toEqual([1, 3, 4, 5, 6, 7, 8]);
+    // An order to all of a fleet is one to the fleet.
+    expect(wholeFleets(store, [1, 2, 4, 3])).toEqual({ fleets: [2], others: [1, 3] });
+    expect(wholeFleets(store, [2, 5])).toEqual({ fleets: [9], others: [2] });
   });
 });
 

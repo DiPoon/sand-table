@@ -5,7 +5,8 @@ import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/sta
 import { placeName } from "../names";
 import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
-import { FLEET, groupOf } from "../roster";
+import { FLEET, fleetNumber, isFleet, MAX_FLEETS } from "../fleets";
+import { type Doing, doing, groupOf } from "../roster";
 import type { Army, Mission, Store } from "../store";
 import { directlyLed, standing } from "../standing";
 import { missionName, S } from "../strings";
@@ -16,7 +17,8 @@ export interface ArmyActions {
   select(army: number, add: boolean): void;
   /** List the divisions that are in no corps. */
   loose(): void;
-  fleet(): void;
+  /** Pick all warships of a fleet, or those in none (../fleets.ts). `add` is with Ctrl: together with what is picked. */
+  fleet(fleet: number, add: boolean): void;
   /** Make a field army of the picked corps, or of the selected one. */
   group(): void;
   /** Dissolve the picked corps, or the selected one. */
@@ -45,12 +47,16 @@ interface ArmyBarState {
   plans: Army[];
   picked: ReadonlySet<number>;
   loose: boolean; // the divisions in no corps are listed
-  fleet: boolean; // or the warships
+  fleets: readonly number[]; // or these fleets
   asked: readonly number[]; // the corps one of which is to be picked next, in a match that is followed along (guide.ts)
 }
 
 /** Why a corps that is to receive new divisions gets none, as long as the player does nothing about it. */
 const BLOCKED: ReadonlySet<ProductionProgress> = new Set([ProductionProgress.NO_HUB, ProductionProgress.BARREN, ProductionProgress.GIVEN_UP]);
+
+/** What to say of a fleet in one word: what the first of these that any of its ships does. */
+const PRESSING: readonly Doing[] = ["fighting", "retreating", "blocked", "stranded", "moving", "sailing", "damaged", "recovering"];
+const pressing = (all: readonly Doing[]) => PRESSING.find((what) => all.includes(what));
 
 const DRAG_THRESHOLD = 6; // px before a press on a card becomes a drag
 
@@ -123,7 +129,8 @@ export class ArmyBar {
   private readonly ghost: HTMLElement;
   /** The divisions in no corps, after the cards. */
   private readonly loose: HTMLElement;
-  private readonly fleet: HTMLElement;
+  /** One for every fleet there can be, and the last for the warships in none. */
+  private readonly fleets: readonly HTMLElement[];
   private drag: { corps: number; x: number; y: number; id: number; ghost?: HTMLElement } | null = null;
   private dragged = false; // the click that ends a drag selects nothing
   private latest: Army[] = [];
@@ -145,9 +152,13 @@ export class ArmyBar {
     this.loose.dataset.army = "0";
     this.loose.title = S.roster.looseHint;
     this.loose.onclick = () => actions.loose();
-    this.fleet = button(this.cards, "army fleet");
-    this.fleet.title = S.roster.fleetHint;
-    this.fleet.onclick = () => actions.fleet();
+    this.fleets = [...Array.from({ length: MAX_FLEETS }, (_, i) => FLEET + 1 + i), FLEET].map((fleet) => {
+      const card = button(this.cards, "army fleet");
+      card.dataset.army = String(fleet);
+      card.title = fleet === FLEET ? S.roster.looseShipsHint : S.roster.fleetHint;
+      card.onclick = (e) => actions.fleet(fleet, e.ctrlKey || e.metaKey);
+      return card;
+    });
     this.cards.addEventListener("wheel", (e) => {
       if (this.cards.scrollWidth <= this.cards.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
@@ -329,7 +340,7 @@ export class ArmyBar {
         b.onpointercancel = (e) => this.endDrag(e, false);
       }
     }
-    this.cards.append(this.loose, this.fleet);
+    this.cards.append(this.loose, ...this.fleets);
   }
 
   private showCards(store: Store, state: ArmyBarState) {
@@ -395,7 +406,7 @@ export class ArmyBar {
     const founding = store.plans.lineup().flatMap(({ id, place }) => (id < 0 ? [place] : []));
     this.ghost.remove();
     if (founding.length) {
-      const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 && corps !== FLEET ? k : 0), 0);
+      const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 && !isFleet(corps) ? k : 0), 0);
       this.ghost.replaceChildren();
       const name = el("span", "army-name", this.ghost);
       el("kbd", "army-number", name, spans(founding));
@@ -411,9 +422,22 @@ export class ArmyBar {
       el("span", "army-name", box, name);
       el("span", "army-line", box, line);
     };
-    const [loose, ships] = [troops.get(0) ?? 0, troops.get(FLEET) ?? 0];
+    const loose = troops.get(0) ?? 0;
     card(this.loose, loose, state.loose, S.noArmy, S.armyDivisions(loose));
-    card(this.fleet, ships, state.fleet, S.fleet, S.shipCount(ships));
+    for (const box of this.fleets) {
+      const fleet = Number(box.dataset.army);
+      const ships = store.divisions.filter((d) => d.own && store.isShip(d) && groupOf(store, d) === fleet);
+      const n = fleetNumber(fleet);
+      card(box, ships.length, state.fleets.includes(fleet), S.fleet(n), S.shipCount(ships.length));
+      if (!ships.length) continue;
+      if (n) {
+        const key = el("kbd", "army-number", undefined, `⇧${n}`);
+        key.title = S.fleetKey(n);
+        box.firstElementChild!.prepend(key);
+      }
+      const busy = pressing(ships.map((d) => doing(store, d).what));
+      if (busy) el("span", "army-exec", box.lastElementChild as HTMLElement, S.roster.doing[busy]);
+    }
   }
 
   update(store: Store, state: ArmyBarState) {

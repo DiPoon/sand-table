@@ -86,16 +86,15 @@ test("warships and landings", async ({ page }) => {
         if (ticks < best.ticks) best = { division: d.id, from: d.province, boards: d.province, shore: p, ticks };
       }
     }
-    return { london, home, open, ships: ships.map((d) => d.id), at: ships.filter((d) => d.province === home).map((d) => d.id), ...best, factionId };
+    return { london, home, open, at: ships.filter((d) => d.province === home).map((d) => d.id), ...best, factionId };
   });
   expect(place.ticks).toBeLessThan(200);
 
+  const fleet = page.locator(".army.fleet", { hasText: `${await page.evaluate((id) => window.sandtable.store.fleets.find((f) => f.ships.includes(id))!.number, place.at[0])}함대` });
   await test.step("the fleet has a card of its own, and no corps to go to", async () => {
-    const card = page.locator(".army.fleet");
-    await expect(card).toContainText(`군함 ${place.ships.length}척`);
-    await card.click();
-    await expect(page.locator(".roster-list li[data-division]")).toHaveCount(place.ships.length);
-    await expect(page.locator(".panel .assign")).toBeHidden();
+    await fleet.click();
+    await expect(page.locator(`.roster-list li[data-division="${place.at[0]}"]`)).toBeVisible();
+    await expect(page.locator(".panel .assign:visible")).toHaveText(/^함대/);
     await shot(page, "fleet");
   });
 
@@ -245,7 +244,7 @@ test("warships and landings", async ({ page }) => {
 
   await test.step("while the match runs the preview stays and the hand is not let go", async () => {
     await look(page, place.open, 40);
-    await page.locator(".army.fleet").click();
+    await fleet.click();
     await resume(page);
     await page.locator(`.roster-list li[data-division="${ship}"]`).click();
     const ticks = async (n: number) => {
@@ -288,7 +287,7 @@ test("warships and landings", async ({ page }) => {
     })).toBe(0);
     // The card of the fleet is pressed while the view changes under it.
     await page.keyboard.press("Escape");
-    await page.locator(".army.fleet").hover();
+    await fleet.hover();
     await page.mouse.down();
     await ticks(3);
     await page.mouse.up();

@@ -14,6 +14,7 @@ use sim::{
 };
 
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
+use crate::fleets::{Fleet, Fleets};
 use crate::map::Map;
 use crate::objectives::{Against, Mission};
 use crate::plans::{March, Plans, Waiting};
@@ -25,7 +26,7 @@ use crate::production::{
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 11;
+const FORMAT: u32 = 12;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -33,6 +34,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
     let Plans {
         tick,
         armies,
+        fleets,
         left,
         owners,
         divided,
@@ -49,6 +51,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
     e.u8(faction.get());
     e.u64(*tick);
     write_all(&mut e, armies, write_army);
+    write_fleets(&mut e, fleets);
     write_all(&mut e, left, |e, (army, cells)| {
         e.u32(army.0);
         write_line(e, cells);
@@ -102,6 +105,7 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
     let plans = Plans {
         tick: d.u64()?,
         armies: read_all(&mut d, 1, |d| read_army(d, map, faction))?,
+        fleets: read_fleets(&mut d)?,
         left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
         owners: d.bool()?.then(|| d.hash()).transpose()?,
         divided: read_all(&mut d, 4, |d| Ok(ArmyId(d.u32()?)))?,
@@ -195,6 +199,46 @@ fn write_shares(e: &mut Encoder, shares: &[(ProvinceId, ArmyId)]) {
 
 fn read_shares(d: &mut Decoder<'_>, map: &Map) -> Result<Vec<(ProvinceId, ArmyId)>> {
     read_all(d, 8, |d| Ok((read_province(d, map)?, ArmyId(d.u32()?))))
+}
+
+// ---- 함대 ----
+
+fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
+    let Fleets { list, newest } = fleets;
+    write_all(e, list, |e, fleet| {
+        let Fleet { number, ships } = fleet;
+        e.u32(*number);
+        write_all(e, ships, |e, ship| e.u32(ship.0));
+    });
+    e.u32(newest.map_or(0, |id| id.0)); // 번호는 1부터다
+}
+
+fn read_fleets(d: &mut Decoder<'_>) -> Result<Fleets> {
+    let list = read_all(d, 8, |d| {
+        Ok(Fleet {
+            number: d.u32()?,
+            ships: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+        })
+    })?;
+    let newest = d.u32()?;
+    let mut ships: Vec<_> = list.iter().flat_map(|fleet| &fleet.ships).collect();
+    let count = ships.len();
+    ships.sort_unstable();
+    ships.dedup();
+    let sound = list.is_sorted_by(|a, b| a.number < b.number)
+        && list.iter().all(|fleet| {
+            (1..=Fleet::MAX).contains(&fleet.number)
+                && !fleet.ships.is_empty()
+                && fleet.ships.is_sorted()
+        })
+        && ships.len() == count; // 군함은 함대 하나에만 든다
+    if !sound {
+        return Err(DecodeError::Invalid("fleets of the staff plans"));
+    }
+    Ok(Fleets {
+        list,
+        newest: (newest != 0).then_some(DivisionId(newest)),
+    })
 }
 
 // ---- 조직 ----
@@ -714,6 +758,36 @@ mod tests {
         assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
         assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
         assert!(read.armies[1].gathered);
+    }
+
+    /// 군함이 두 함대에 들었거나, 번호가 틀렸거나, 빈 함대가 있으면 읽지 않는다.
+    #[test]
+    fn fleets_that_cannot_be_are_refused() {
+        let (map, desk) = desk(3);
+        let fleet = |number, ships: &[u32]| Fleet {
+            number,
+            ships: ships.iter().copied().map(DivisionId).collect(),
+        };
+        let with = |list: &[Fleet]| {
+            let mut desk = desk.clone();
+            desk.fleets.list = list.to_vec();
+            desk.fleets.newest = Some(DivisionId(8));
+            plans(&map, &desk)
+        };
+        let good = with(&[fleet(1, &[3, 5]), fleet(9, &[4])]);
+        assert_eq!(again(&map, &good).unwrap(), good);
+        let bad = [
+            with(&[fleet(1, &[3, 5]), fleet(2, &[5])]),
+            with(&[fleet(1, &[3, 3])]),
+            with(&[fleet(1, &[5, 3])]),
+            with(&[fleet(1, &[])]),
+            with(&[fleet(0, &[3])]),
+            with(&[fleet(10, &[3])]),
+            with(&[fleet(2, &[3]), fleet(1, &[4])]),
+        ];
+        for plans in bad {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
     }
 
     /// 참모가 계산하는 것은 맡기지 않는다: 다시 나누라는 표시, 야전군의 구간, 뷰를 보고 아는 까닭, 군단의 이름.

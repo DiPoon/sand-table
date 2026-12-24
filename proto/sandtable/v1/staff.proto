@@ -34,7 +34,29 @@ message StaffOrder {
     CancelledWorks cancelled_works = 20; // from the line as well
     ReceiveDivisions receive_divisions = 21;
     DissolveCorps dissolve_corps = 22; // also goes to the server
+    AssignShips assign_ships = 23;
+    MoveFleet move_fleet = 24;
+    RecallFleet recall_fleet = 25;
   }
+}
+
+// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
+// it. Those that are no living warships of the player are passed over.
+message AssignShips {
+  repeated uint32 division_ids = 1;
+  uint32 fleet = 2; // founded if there is none of that number; 0 takes them out of theirs
+}
+
+// The same as MoveDivision to each of its warships.
+message MoveFleet {
+  uint32 fleet = 1;
+  uint32 destination = 2; // province ID
+  bool append = 3;
+}
+
+// The same as RecallDivision to each of its warships.
+message RecallFleet {
+  uint32 fleet = 1;
 }
 
 // The lines of the production list: what is left of the products goes down them.
@@ -214,6 +236,12 @@ message StaffPlan {
   repeated DivisionPlan divisions = 2; // in the order of their IDs
   ProductionPlan production = 3;
   SupplyPlan supply = 4;
+  repeated FleetPlan fleets = 5; // in the order of their numbers
+}
+
+message FleetPlan {
+  uint32 number = 1;
+  repeated uint32 ships = 2; // division IDs, one at least
 }
 
 // What the automatic supply goes by, and why something does not get what it takes.

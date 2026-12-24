@@ -13,6 +13,7 @@ use view::View;
 use crate::army::{self, Army, Wait};
 use crate::costs::HomeCosts;
 use crate::division::{Assignment, Division};
+use crate::fleets::Fleets;
 use crate::lifecycle::{finish_orders, redeploy_corps, rejoin};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
@@ -38,6 +39,8 @@ pub(crate) struct Desk {
     pub divisions: Vec<Division>,
     /// 우리 조직. 번호 순이고 야전군이 군단 뒤에 온다.
     pub armies: Vec<Army>,
+    /// 우리 함대.
+    pub fleets: Fleets,
     /// 마지막 뷰 뒤에 만들게 한 군단의 수. 번호는 서버가 붙이므로 아직 목록에 없다.
     pub founding: u32,
     /// 서버에 해체하라고 했고, 아직 해체되지 않은 군단. 서버가 거부할 수 있으므로 여기서는 걸어 둔 작전도 사단의 일도 그대로
@@ -99,6 +102,7 @@ impl Desk {
             enemies: Vec::new(),
             divisions: Vec::new(),
             armies: Vec::new(),
+            fleets: Fleets::default(),
             founding: 0,
             leaving: Vec::new(),
             put_off: Vec::new(),
@@ -127,6 +131,7 @@ impl Desk {
     /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
     /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
     pub(crate) fn observe(&mut self, map: &Map, pathfinder: &mut Pathfinder, view: &View) {
+        let first = self.tick.is_none();
         let missed = self
             .tick
             .is_some_and(|tick| view.tick != tick.saturating_add(1));
@@ -161,6 +166,11 @@ impl Desk {
         self.mark_losses(map);
         self.divisions.retain(Division::is_alive);
         self.meet_divisions(view);
+        if first {
+            self.form_fleets(map);
+        } else {
+            self.keep_fleets(map);
+        }
     }
 
     /// 뷰의 공장 레벨을 옮겨 적는다. 공장은 짓거나 부서질 때만 바뀌므로 대개 그대로다.

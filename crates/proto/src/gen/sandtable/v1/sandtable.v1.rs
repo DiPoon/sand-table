@@ -1476,7 +1476,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1531,7 +1531,40 @@ pub mod staff_order {
         /// also goes to the server
         #[prost(message, tag="22")]
         DissolveCorps(super::DissolveCorps),
+        #[prost(message, tag="23")]
+        AssignShips(super::AssignShips),
+        #[prost(message, tag="24")]
+        MoveFleet(super::MoveFleet),
+        #[prost(message, tag="25")]
+        RecallFleet(super::RecallFleet),
     }
+}
+/// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
+/// it. Those that are no living warships of the player are passed over.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AssignShips {
+    #[prost(uint32, repeated, tag="1")]
+    pub division_ids: ::prost::alloc::vec::Vec<u32>,
+    /// founded if there is none of that number; 0 takes them out of theirs
+    #[prost(uint32, tag="2")]
+    pub fleet: u32,
+}
+/// The same as MoveDivision to each of its warships.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MoveFleet {
+    #[prost(uint32, tag="1")]
+    pub fleet: u32,
+    /// province ID
+    #[prost(uint32, tag="2")]
+    pub destination: u32,
+    #[prost(bool, tag="3")]
+    pub append: bool,
+}
+/// The same as RecallDivision to each of its warships.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecallFleet {
+    #[prost(uint32, tag="1")]
+    pub fleet: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProductionLine {
@@ -1746,6 +1779,17 @@ pub struct StaffPlan {
     pub production: ::core::option::Option<ProductionPlan>,
     #[prost(message, optional, tag="4")]
     pub supply: ::core::option::Option<SupplyPlan>,
+    /// in the order of their numbers
+    #[prost(message, repeated, tag="5")]
+    pub fleets: ::prost::alloc::vec::Vec<FleetPlan>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FleetPlan {
+    #[prost(uint32, tag="1")]
+    pub number: u32,
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="2")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
 }
 /// What the automatic supply goes by, and why something does not get what it takes.
 #[derive(Clone, PartialEq, ::prost::Message)]

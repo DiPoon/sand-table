@@ -10,6 +10,7 @@ use sim::{ArmyId, DecodeError, DivisionId, FactionId, Hash, ProvinceId};
 use crate::army::{Army, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
+use crate::fleets::Fleets;
 use crate::map::Map;
 use crate::objectives::Mission;
 use crate::production::Wishes;
@@ -21,6 +22,8 @@ pub struct Plans {
     pub(crate) tick: u64,
     /// 조직마다 걸어 둔 작전, 편성, 성향. 참모가 계산하는 칸(`redeploy`, `sectors`, 몇 가지 `wait`)은 비어 있다.
     pub(crate) armies: Vec<Army>,
+    /// 함대.
+    pub(crate) fleets: Fleets,
     /// 지역 점령이 지금의 작전인 조직마다, 아직 우리 것이 아닌 칸. 점령할 칸은 땅을 얻고 잃어도 그대로라, 그사이에 달라진 것이
     /// 있는지를 이것으로 안다.
     pub(crate) left: Vec<(ArmyId, Vec<ProvinceId>)>,
@@ -86,6 +89,7 @@ impl Plans {
         Self {
             tick: desk.tick.unwrap_or(0),
             armies: armies.collect(),
+            fleets: desk.fleets.clone(),
             left: left_to_take(desk),
             owners: owners(desk),
             divided: divided.map(|a| a.id).collect(),
@@ -124,6 +128,7 @@ impl Plans {
             let Self {
                 tick: _,
                 armies,
+                fleets,
                 left,
                 owners,
                 divided,
@@ -131,9 +136,9 @@ impl Plans {
                 waiting: _,
                 wishes,
             } = a;
-            (armies, left, owners, divided, marches, wishes)
+            (armies, fleets, left, owners, divided, marches, wishes)
                 == (
-                    &b.armies, &b.left, &b.owners, &b.divided, &b.marches, &b.wishes,
+                    &b.armies, &b.fleets, &b.left, &b.owners, &b.divided, &b.marches, &b.wishes,
                 )
         };
         let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));

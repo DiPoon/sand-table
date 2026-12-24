@@ -3,15 +3,13 @@
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
+import { FLEET, fleetOf, isFleet } from "./fleets";
 import { stopsOf } from "./ops";
 import type { Division, Store } from "./store";
 import { S } from "./strings";
 
-/** Stands for the warships where a list of corps is asked for: they are in none, and wait for none. */
-export const FLEET = Number.MIN_SAFE_INTEGER;
-
-/** The corps a unit is listed under, 0 for a division in none, or the fleet. */
-export const groupOf = (store: Store, d: Division) => (store.isShip(d) ? FLEET : store.plans.corpsOf(d));
+/** The corps a unit is listed under, 0 for a division in none, or what stands for the fleet of a warship. */
+export const groupOf = (store: Store, d: Division) => (store.isShip(d) ? fleetOf(store, d) : store.plans.corpsOf(d));
 
 /** A corps and its divisions. Corps 0 stands for the divisions in none. */
 export interface Section {
@@ -34,17 +32,20 @@ const numberIn = (name: string) => Number(/\d+/.exec(name)?.[0] ?? Number.MAX_SA
 /**
  * The corps chosen, each with its divisions by type and then by number. A field
  * army stands for its corps, and 0 for the divisions in no corps, if there are any.
+ * The warships in no fleet come after the fleets.
  */
 export function sections(store: Store, chosen: readonly number[]): Section[] {
   if (!chosen.length) return [];
   const armies = store.armies.map((a) => store.plans.orders(a)).filter((a) => !a.dissolved);
   const by = new Map<number, Division[]>();
-  for (const other of [0, FLEET]) if (chosen.includes(other)) by.set(other, []);
+  if (chosen.includes(0)) by.set(0, []);
+  const fleets = chosen.filter(isFleet).sort((a, b) => (a === FLEET ? 1 : b === FLEET ? -1 : a - b));
+  for (const fleet of fleets) by.set(fleet, []);
   for (const a of armies) if (!a.field && (chosen.includes(a.id) || (a.parent && chosen.includes(a.parent)))) by.set(a.id, []);
   for (const d of store.divisions) if (d.own) by.get(groupOf(store, d))?.push(d);
   const kind = (d: Division) => kindOrder(store, d.type);
   for (const list of by.values()) list.sort((a, b) => kind(a) - kind(b) || numberIn(a.name) - numberIn(b.name) || a.id - b.id);
-  for (const other of [0, FLEET]) if (!by.get(other)?.length) by.delete(other);
+  for (const other of [0, ...fleets]) if (!by.get(other)?.length) by.delete(other);
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 

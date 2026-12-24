@@ -7,8 +7,9 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, CancelStage, Division, Economy, Ending, Lack, Line, Map, Mission, Order, Place,
-    ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
+    Against, Army, CancelStage, Division, Economy, Ending, Fleet, Lack, Line, Map, Mission, Order,
+    Place, ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType,
+    Wait,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -222,6 +223,25 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         Wire::RecallDivision(pb::RecallDivision { division_id }) => Order::Recall {
             division: DivisionId(*division_id),
         },
+        Wire::AssignShips(pb::AssignShips {
+            division_ids,
+            fleet,
+        }) => Order::AssignShips {
+            ships: division_ids.iter().copied().map(DivisionId).collect(),
+            fleet: (*fleet != 0).then_some(*fleet),
+        },
+        &Wire::MoveFleet(pb::MoveFleet {
+            fleet,
+            destination,
+            append,
+        }) => {
+            let destination = ProvinceId(destination);
+            match append {
+                true => Order::MoveFleetNext { fleet, destination },
+                false => Order::MoveFleet { fleet, destination },
+            }
+        }
+        &Wire::RecallFleet(pb::RecallFleet { fleet }) => Order::RecallFleet { fleet },
         Wire::QueueOrder(pb::QueueOrder {
             army_id,
             task,
@@ -436,6 +456,17 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 destination: destination.0,
                 append: true,
             }),
+            Order::AssignShips { ships, fleet } => Wire::AssignShips(pb::AssignShips {
+                division_ids: ships.iter().map(|ship| ship.0).collect(),
+                fleet: fleet.unwrap_or(0),
+            }),
+            &(Order::MoveFleet { fleet, destination }
+            | Order::MoveFleetNext { fleet, destination }) => Wire::MoveFleet(pb::MoveFleet {
+                fleet,
+                destination: destination.0,
+                append: matches!(order, Order::MoveFleetNext { .. }),
+            }),
+            &Order::RecallFleet { fleet } => Wire::RecallFleet(pb::RecallFleet { fleet }),
             Order::Recall { division } => Wire::RecallDivision(pb::RecallDivision {
                 division_id: division.0,
             }),
@@ -619,6 +650,15 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
             .collect(),
         production: Some(production_plan(staff)),
         supply: Some(supply_plan(staff)),
+        fleets: staff.fleets().iter().map(fleet_message).collect(),
+    }
+}
+
+fn fleet_message(fleet: &Fleet) -> pb::FleetPlan {
+    let Fleet { number, ships } = fleet;
+    pb::FleetPlan {
+        number: *number,
+        ships: ships.iter().map(|ship| ship.0).collect(),
     }
 }
 

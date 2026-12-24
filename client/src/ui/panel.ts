@@ -7,7 +7,8 @@ import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { placeName } from "../names";
-import { countOf, doing, FLEET, portOf } from "../roster";
+import { FLEET, fleetNumber, fleetOf, isFleet, vacantFleets } from "../fleets";
+import { countOf, doing, portOf } from "../roster";
 import { S } from "../strings";
 import { el, Press, swatch, whole } from "./dom";
 import { drag } from "./drag";
@@ -33,6 +34,19 @@ const MOST_TRAFFIC = 5;
 const MIXED = "mixed";
 
 const num = (n: number) => n.toLocaleString("ko-KR");
+
+/** Fills a list to choose from, if it holds others: one that stays the same can stay open. */
+function offer(list: HTMLSelectElement, items: [value: string, text: string][], disabled: (value: string) => boolean) {
+  const key = JSON.stringify(items);
+  if (key === list.dataset.items) return;
+  list.dataset.items = key;
+  list.replaceChildren();
+  for (const [value, text] of items) {
+    const option = el("option", "", list, text);
+    option.value = value;
+    option.disabled = disabled(value);
+  }
+}
 
 export class InfoPanel {
   /** The whole panel. */
@@ -70,6 +84,14 @@ export class InfoPanel {
       this.corps.blur(); // the keys belong to the map again
       if (value !== MIXED) actions.assign(value === "new" ? "new" : Number(value));
     };
+    const fleets = el("label", "assign", this.controls, S.assignFleet);
+    this.fleet = el("select", "", fleets);
+    this.fleet.title = S.assignFleetHint;
+    this.fleet.onchange = () => {
+      const { value } = this.fleet;
+      this.fleet.blur();
+      if (value !== MIXED) actions.assign(Number(value));
+    };
     const b = el("button", "cancel-orders", this.controls);
     b.type = "button";
     b.title = S.cancelOrdersHint;
@@ -84,7 +106,8 @@ export class InfoPanel {
   private readonly roster: Roster;
   /** Whether it lists the divisions of a corps, rather than show a province or the divisions picked on the map. */
   listing = false;
-  private fleet = false; // of the warships
+  private readonly fleet: HTMLSelectElement;
+  private ofShips = false; // the list is of warships
 
   /** The picked divisions were moved to another corps. */
   moved() {
@@ -107,23 +130,26 @@ export class InfoPanel {
     if (next) items.push(["new", S.newCorps(next)]);
     const now = new Set(divs.map((d) => plans.corpsOf(d)));
     if (now.size > 1) items.unshift([MIXED, S.mixedCorps]);
-    const key = JSON.stringify(items);
-    if (key !== this.corps.dataset.items) {
-      this.corps.dataset.items = key;
-      this.corps.replaceChildren();
-      for (const [value, text] of items) {
-        const option = el("option", "", this.corps, text);
-        option.value = value;
-        option.disabled = value === MIXED || Number(value) < 0;
-      }
-    }
+    offer(this.corps, items, (value) => value === MIXED || Number(value) < 0);
     this.corps.value = now.size > 1 ? MIXED : String([...now][0] ?? "");
+  }
+
+  /** The fleets that the picked warships can go to. */
+  private joinFleet(store: Store, ships: Division[]) {
+    const items: [string, string][] = [[String(FLEET), S.noFleet]];
+    for (const { number } of store.fleets) items.push([String(FLEET + number), S.fleetOption(number)]);
+    const next = vacantFleets(store)[0];
+    if (next) items.push([String(FLEET + next), S.newFleet(next)]);
+    const now = new Set(ships.map((d) => fleetOf(store, d)));
+    if (now.size > 1) items.unshift([MIXED, S.mixedFleets]);
+    offer(this.fleet, items, (value) => value === MIXED);
+    this.fleet.value = now.size > 1 ? MIXED : String([...now][0] ?? "");
   }
 
   /** `corps` is the one new divisions are offered to first, or 0. `listed` are those whose divisions to list, unless there is a province. */
   update(store: Store, selected: ReadonlySet<number>, province: number, corps: number, listed: readonly number[]) {
     this.listing = this.roster.update(store, province < 0 ? listed : [], selected);
-    this.fleet = this.listing && listed[0] === FLEET;
+    this.ofShips = this.listing && isFleet(listed[0]);
     this.box.classList.toggle("listing", this.listing);
     this.root.hidden = this.listing;
     this.press.redraw(() => this.draw(store, selected, province, corps));
@@ -155,7 +181,10 @@ export class InfoPanel {
     this.controls.hidden = !own.length && !this.listing;
     this.controls.inert = !own.length;
     const troops = own.filter((d) => !store.isShip(d)); // warships join no corps
-    this.corps.parentElement!.hidden = this.fleet || (own.length > 0 && !troops.length);
+    const ships = own.filter((d) => store.isShip(d));
+    this.corps.parentElement!.hidden = this.ofShips || (own.length > 0 && !troops.length);
+    this.fleet.parentElement!.hidden = !this.corps.parentElement!.hidden; // of a mixed selection the divisions
+    if (!this.fleet.parentElement!.hidden) this.joinFleet(store, ships);
     if (troops.length || this.listing) this.assignment(store, troops);
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating);
   }
@@ -198,7 +227,8 @@ export class InfoPanel {
       const dest = stops.length ? stops.map((p) => this.provName(store, p)).join(" → ") : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
-      if (!store.isShip(d)) this.row(t, S.army, army ? army.name : S.noArmy);
+      if (store.isShip(d)) this.row(t, S.assignFleet, S.fleet(fleetNumber(fleetOf(store, d))));
+      else this.row(t, S.army, army ? army.name : S.noArmy);
       if (army) this.row(t, S.post, d.post >= 0 ? this.provName(store, d.post) : S.none);
     }
     const state: string[] = [];

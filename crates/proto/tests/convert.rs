@@ -324,6 +324,23 @@ fn the_orders_of_the_plan_survive_the_wire() {
         Order::Recall {
             division: DivisionId(18),
         },
+        Order::AssignShips {
+            ships: vec![DivisionId(25), DivisionId(26)],
+            fleet: Some(9),
+        },
+        Order::AssignShips {
+            ships: vec![DivisionId(27)],
+            fleet: None,
+        },
+        Order::MoveFleet {
+            fleet: 2,
+            destination: p(21),
+        },
+        Order::MoveFleetNext {
+            fleet: 3,
+            destination: p(22),
+        },
+        Order::RecallFleet { fleet: 4 },
         Order::Queue {
             order_id: 1,
             army: ArmyId(1),

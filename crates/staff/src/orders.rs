@@ -35,6 +35,14 @@ impl Desk {
             } => self.send_division_next(map, pathfinder, division, destination),
             Order::Assign { divisions, to } => self.assign(map, divisions, *to),
             Order::DissolveCorps { army } => self.dissolve(*army),
+            Order::AssignShips { ships, fleet } => self.assign_ships(map, ships, *fleet),
+            &Order::MoveFleet { fleet, destination } => {
+                self.send_fleet(map, pathfinder, fleet, destination, false)
+            }
+            &Order::MoveFleetNext { fleet, destination } => {
+                self.send_fleet(map, pathfinder, fleet, destination, true)
+            }
+            &Order::RecallFleet { fleet } => self.recall_fleet(map, fleet),
             _ => {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
@@ -54,7 +62,7 @@ impl Desk {
     }
 
     /// 사단의 우클릭. 하던 일과 쌓아 둔 목적지를 바꾼다.
-    fn send_division(
+    pub(crate) fn send_division(
         &mut self,
         map: &Map,
         pathfinder: &mut Pathfinder,
@@ -100,7 +108,7 @@ impl Desk {
     /// 바다에 떠 있는 사단은 내릴 때까지 가던 길을 간다. 군단이 있어도 작전은 바다의 사단을 배치하지 않아, 거두면 바다 한가운데에
     /// 남는다. 바다에서는 조직력이 돌아오지 않는다. 내릴 곳을 찍지 않았으면 거기 선다. 모으고 있는 군단은 바다에 있는 사단도 부르므로 바로 거둔다. 아직 땅에 있는
     /// 사단은 배를 타지 않고 군단으로 돌아간다.
-    fn recall(&mut self, map: &Map, id: DivisionId) -> Result<(), Refusal> {
+    pub(crate) fn recall(&mut self, map: &Map, id: DivisionId) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
         self.take_out(map, index);
         let d = &self.divisions[index];
@@ -128,7 +136,7 @@ impl Desk {
     }
 
     /// 사단의 `Shift`+우클릭. 길은 떠날 때 찾는다.
-    fn send_division_next(
+    pub(crate) fn send_division_next(
         &mut self,
         map: &Map,
         pathfinder: &mut Pathfinder,
@@ -384,6 +392,10 @@ impl Desk {
             Order::Move { .. }
             | Order::MoveNext { .. }
             | Order::Recall { .. }
+            | Order::AssignShips { .. }
+            | Order::MoveFleet { .. }
+            | Order::MoveFleetNext { .. }
+            | Order::RecallFleet { .. }
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
@@ -595,6 +607,10 @@ impl Desk {
             Order::Move { .. }
             | Order::MoveNext { .. }
             | Order::Recall { .. }
+            | Order::AssignShips { .. }
+            | Order::MoveFleet { .. }
+            | Order::MoveFleetNext { .. }
+            | Order::RecallFleet { .. }
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }

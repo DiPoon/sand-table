@@ -192,6 +192,10 @@ impl Old {
             O::Move { .. }
             | O::MoveNext { .. }
             | O::Recall { .. }
+            | O::AssignShips { .. }
+            | O::MoveFleet { .. }
+            | O::MoveFleetNext { .. }
+            | O::RecallFleet { .. }
             | O::SetProduction(_)
             | O::TakeWorks { .. }
             | O::Rally { .. }

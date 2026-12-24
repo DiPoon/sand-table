@@ -11,6 +11,7 @@ use crate::army::{self, Army};
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
+use crate::fleets::Fleet;
 use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
@@ -446,6 +447,11 @@ impl Staff {
     /// 화면이 그릴 사단마다의 일: 걷게 하려는 길, 쌓아 둔 목적지, 맡은 자리. 번호 순이다.
     pub fn divisions(&mut self) -> &[Division] {
         &self.latest().divisions
+    }
+
+    /// 함대. 번호 순이다.
+    pub fn fleets(&self) -> &[Fleet] {
+        &self.desk.fleets.list
     }
 
     /// 마지막 뷰까지 따라간 계획. 다음 틱에 할 일은 아직 정하지 않은 것이다. 서버가 작전을 돌린 판과

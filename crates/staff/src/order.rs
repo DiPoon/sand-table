@@ -115,6 +115,32 @@ pub enum Order {
         /// 갈 곳.
         to: Membership,
     },
+    /// 군함들의 함대를 바꾼다. 우리의 살아 있는 군함이 아닌 번호는 건너뛴다. 하던 이동은 그대로다.
+    AssignShips {
+        /// 옮길 군함.
+        ships: Vec<DivisionId>,
+        /// 갈 함대의 번호. 없던 함대면 새로 만든다. `None`이면 어느 함대에도 두지 않는다.
+        fleet: Option<u32>,
+    },
+    /// 함대의 군함을 모두 목적지로 보낸다. 군함마다의 [`Order::Move`]와 같다.
+    MoveFleet {
+        /// 함대의 번호.
+        fleet: u32,
+        /// 목적지.
+        destination: ProvinceId,
+    },
+    /// 함대가 지금 가는 곳 다음에 들를 곳을 더한다. 군함마다의 [`Order::MoveNext`]와 같다.
+    MoveFleetNext {
+        /// 함대의 번호.
+        fleet: u32,
+        /// 다음 목적지.
+        destination: ProvinceId,
+    },
+    /// 함대의 군함마다 직접 내린 명령을 거둔다. 군함마다의 [`Order::Recall`]과 같다.
+    RecallFleet {
+        /// 함대의 번호.
+        fleet: u32,
+    },
     /// 군단의 성향을 고른다.
     SetStance {
         /// 군단.
