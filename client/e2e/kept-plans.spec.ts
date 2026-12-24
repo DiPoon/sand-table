@@ -196,8 +196,10 @@ test("the plan is the same after a reload and in another browser, and what never
     });
 
     await test.step("a decision that never got to the server is told of, over a lost connection and over a reload", async () => {
+      const kept = relay.kept.length;
+      await order(home, { case: "setStance", value: { armyId: first, stance: 2 } });
+      await expect.poll(() => relay.kept.length).toBeGreaterThan(kept); // the server gets this one: what is held back is only what comes after
       for (const reload of [false, true]) {
-        await order(home, { case: "setStance", value: { armyId: first, stance: 2 } });
         relay.holdUp();
         await order(home, { case: "setStance", value: { armyId: first, stance: 3 } });
         expect(await stance(home, first)).toBe(3);
