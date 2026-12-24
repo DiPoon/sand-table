@@ -10,7 +10,8 @@
 //   PERF_WEB     the built client, client/dist at first
 //   PERF_WARM    ticks before the first scene, 150 at first
 //   PERF_OUT     where the numbers go as JSON, one file for each match
-//   PERF_TRACE   "1": also a CPU profile of each scene (read it with perf/profile.mjs)
+//   PERF_TRACE   "1": also a CPU profile of each scene (read it with perf/profile.mjs). "first": of the change to
+//                it instead, with its first drawing
 //   PERF_SHOT    "1": also a picture of the last scene
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -34,7 +35,7 @@ const env = (name: string, standard: string) => process.env[name] || standard;
 const port = Number(env("PERF_PORT", "8070"));
 const root = resolve(import.meta.dirname, "../..");
 const out = resolve(env("PERF_OUT", "test-results/perf"));
-const trace = process.env.PERF_TRACE === "1";
+const trace = process.env.PERF_TRACE;
 const NATION = env("PERF_NATION", "iberia");
 
 interface Scene {
@@ -290,22 +291,23 @@ for (const size of sizes) {
           await settle(page);
           await page.evaluate((speed) => window.sandtable.session.send({ case: "setSpeed", value: { speed } }), scene.speed);
           await page.evaluate(() => void window.sandtablePerf.take());
+          const startTracing = () => browser.startTracing(page, {
+            path: `${out}/${size}-${order}-${scene.name}.trace.json`,
+            categories: ["devtools.timeline", "disabled-by-default-v8.cpu_profiler", "v8.execute", "blink.user_timing", "toplevel", "cc", "gpu"],
+          });
+          if (trace === "first") await startTracing();
           await look(page, scene);
           await page.waitForTimeout(1500); // the first drawing at another zoom is a number of its own
           const opening = await page.evaluate(() => window.sandtablePerf.take());
+          if (trace === "first") await browser.stopTracing();
           await cdp.send("HeapProfiler.collectGarbage");
-          if (trace) {
-            await browser.startTracing(page, {
-              path: `${out}/${size}-${order}-${scene.name}.trace.json`,
-              categories: ["devtools.timeline", "disabled-by-default-v8.cpu_profiler", "v8.execute", "blink.user_timing", "toplevel", "cc", "gpu"],
-            });
-          }
+          if (trace === "1") await startTracing();
           const before = await census(page);
           await page.evaluate(() => void window.sandtablePerf.take());
           if (scene.drag) await drag(page, scene.seconds);
           else await page.waitForTimeout(scene.seconds * 1000);
           const taken = await page.evaluate(() => window.sandtablePerf.take());
-          if (trace) await browser.stopTracing();
+          if (trace === "1") await browser.stopTracing();
           const after = await census(page);
           results.push({ scene, before, after, load: loadavg()[0], opening, taken });
           rows.push([...row(scene.name, taken), ms(Math.max(0, ...opening.draws, ...opening.long)),
