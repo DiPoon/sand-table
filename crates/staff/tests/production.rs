@@ -6,7 +6,7 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use sim::testkit::{add_army, add_division, add_rail, armor, grid};
@@ -2495,6 +2495,171 @@ fn a_full_hub_is_enough_for_the_lines_below_however_small_it_is() {
         }
         assert!(most > before, "{name} {stock}: {:?}", game.works());
     }
+}
+
+/// 허브마다 똑같이 나눠, 허브의 재고를 모두 이만큼으로 한다.
+fn stock_up(game: &mut Match, whole: i64) {
+    let ours = |p: &&mut sim::ProvinceState| p.controller == Some(us()) && p.hub > 0;
+    let hubs = game.state.provinces.iter_mut().filter(ours);
+    let hubs: Vec<_> = hubs.collect();
+    let each = whole / i64::try_from(hubs.len()).unwrap();
+    for hub in hubs {
+        hub.stock = each;
+    }
+}
+
+/// 재고를 `over`만큼 목표 위에 붙들어 둔 채 두 번 따질 때까지 둔다. 음수면 목표 아래다.
+fn hold_stock(game: &mut Match, over: i64) {
+    let goal = game.storage() * game.staff.production().stock / 1000;
+    for _ in 0..2 * JUDGE_EVERY {
+        stock_up(game, goal + over);
+        game.look();
+        game.step(Vec::new());
+    }
+}
+
+/// 사단 창설의 줄이 재고 채우기의 아래에서 사단 여럿을 시작했고, 재고가 목표 아래로 내려가 모두 멈춘 판과 그 일들.
+fn raising_held_for_stock(world: World, stock: i64) -> (Match, Vec<WorkId>) {
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Stock, Line::Raise]);
+    list.stock = stock;
+    game.give(&list);
+    game.run(JUDGE_EVERY + 2);
+    let begun: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    hold_stock(&mut game, -100 * PRODUCT);
+    assert!(!begun.is_empty() && game.works().iter().all(Work::paused));
+    (game, begun)
+}
+
+fn going(game: &Match) -> Vec<WorkId> {
+    let going = game.works().iter().filter(|w| !w.paused());
+    going.map(|w| w.id).collect()
+}
+
+/// 재고가 다시 차면 멈춰 둔 창설을 먼저 시킨 것부터 잇는다. 새것이 앞지르지 않는다(이슈 #135).
+#[test]
+fn a_held_division_goes_on_before_another_is_begun() {
+    let (world, _) = rich(1);
+    let (mut game, begun) = raising_held_for_stock(world, 500);
+    let ids = |game: &Match| -> Vec<_> { game.works().iter().map(|w| w.id).collect() };
+    assert!(begun.len() >= 2 && ids(&game) == begun, "{begun:?}");
+    // 만드는 동안 들어올 것까지 세면 새것 하나의 값을 다 댄다. 그래도 반나절 치가 쌓일 때까지는 잇지도 시작하지도 않는다.
+    hold_stock(&mut game, 1000 * PRODUCT);
+    assert_eq!((going(&game), ids(&game)), (vec![], begun.clone()));
+    // 하나가 반나절 받을 만큼. 남은 값을 다 대기에는 한참 모자란다.
+    hold_stock(&mut game, 1300 * PRODUCT);
+    assert_eq!((going(&game), ids(&game)), (vec![begun[0]], begun.clone()));
+    // 그대로 두면 모두 이어서 만들고, 멈춘 것이 있는 동안에는 새로 시작하지 않는다.
+    for _ in 0..1500 {
+        game.step(Vec::new());
+        let held = game.works().iter().any(Work::paused);
+        let new = game.works().iter().any(|w| !begun.contains(&w.id));
+        assert!(!(held && new), "{:?}", game.works());
+        if new {
+            return;
+        }
+    }
+    panic!("nothing new was begun");
+}
+
+/// 들어오는 것이 만드는 데 드는 것에 못 미쳐 재고가 목표의 언저리를 오르내려도, 시작하거나 이은 사단은 반나절은 만든다.
+/// 목표를 넘자마자 하면 몇 틱마다 멈추고 잇는다.
+#[test]
+fn a_division_that_goes_on_is_not_held_again_within_half_a_day() {
+    let (world, _) = rich(1);
+    let (mut game, _) = raising_held_for_stock(world, 500);
+    let mut since: BTreeMap<WorkId, u64> = BTreeMap::new();
+    let mut held_again = 0;
+    for _ in 0..2000 {
+        // 틱당 120을 만들고, 그 가운데 70은 다른 데서 쓴다. 사단 하나는 100을 받는다.
+        let ours = |p: &&mut sim::ProvinceState| p.controller == Some(us()) && p.hub > 0;
+        let fullest = game.state.provinces.iter_mut().filter(ours);
+        fullest.max_by_key(|p| p.stock).unwrap().stock -= 70 * PRODUCT;
+        game.look();
+        game.step(Vec::new());
+        let tick = game.state.tick;
+        for id in going(&game) {
+            since.entry(id).or_insert(tick);
+        }
+        for work in game.works().iter().filter(|w| w.paused()) {
+            if let Some(since) = since.remove(&work.id) {
+                held_again += 1;
+                assert!(tick - since >= 12, "{since} to {tick}: {work:?}");
+            }
+        }
+    }
+    assert!(held_again >= 5, "{held_again}");
+    assert!(game.state.divisions.len() >= 5, "and divisions come out");
+}
+
+/// 목표 위의 자리가 반나절 치에 못 미치는 작은 땅에서도, 그 절반이 차면 하나를 잇는다.
+#[test]
+fn a_held_division_goes_on_where_there_is_little_room_over_the_goal() {
+    let (mut world, _) = rich(1);
+    for province in &mut world.provinces {
+        province.hub = province.hub.min(1);
+    }
+    world.initial_stock = 1000;
+    // 허브 넷에 12,000, 목표 10,800, 그 위의 자리 1,200.
+    let (mut game, begun) = raising_held_for_stock(world, 900);
+    hold_stock(&mut game, 500 * PRODUCT);
+    assert_eq!(going(&game), []);
+    hold_stock(&mut game, 700 * PRODUCT);
+    assert_eq!(going(&game), begun[..1]);
+}
+
+/// 많이 만드는 땅: 틱당 240이라, 만드는 동안 들어올 것이 사단 둘의 값을 댄다.
+fn busy_land() -> World {
+    let (mut world, _) = rich(1);
+    for row in 0..4 {
+        world.provinces[row * 8 + 2].factory = 10;
+    }
+    world
+}
+
+/// 목표 위에 하나의 반나절 치만 쌓였으면, 많이 만드는 땅에서도 하나씩만 시작하고 하나씩만 잇는다. 냈지만 아직 서버에 닿지 않은
+/// 것도 센다.
+#[test]
+fn divisions_are_begun_and_go_on_one_by_one_as_the_stock_piles_up() {
+    let raises = |orders: &[Basic]| {
+        let raises = |o: &&Basic| matches!(o, Basic::Raise { .. });
+        orders.iter().filter(raises).count()
+    };
+    let resumes = |orders: &[Basic]| -> usize {
+        let resumed = orders.iter().map(|o| match o {
+            Basic::PauseWorks {
+                works,
+                paused: false,
+                ..
+            } => works.len(),
+            _ => 0,
+        });
+        resumed.sum()
+    };
+    // 두 번 따지는 동안 참모가 내는 것이 서버에 닿지 않는다. 재고는 목표보다 1,300 많다.
+    let unheard = |game: &mut Match| -> Vec<Basic> {
+        let goal = game.storage() / 2;
+        let mut given = Vec::new();
+        for _ in 0..2 * JUDGE_EVERY {
+            stock_up(game, goal + 1300 * PRODUCT);
+            game.look();
+            given.extend(game.staff.commands());
+            game.engine.step(&mut game.state, &[]);
+        }
+        given
+    };
+    let mut game = Match::new(busy_land());
+    game.turn_on(&[Line::Stock, Line::Raise]);
+    hold_stock(&mut game, 1300 * PRODUCT);
+    assert_eq!(game.works().len(), 1);
+
+    let mut game = Match::new(busy_land());
+    game.turn_on(&[Line::Stock, Line::Raise]);
+    assert_eq!(raises(&unheard(&mut game)), 1);
+
+    let (mut game, begun) = raising_held_for_stock(busy_land(), 500);
+    assert!(begun.len() >= 2, "{begun:?}");
+    assert_eq!(resumes(&unheard(&mut game)), 1);
 }
 
 // ---- 장면 6: 생산 시설 ----
