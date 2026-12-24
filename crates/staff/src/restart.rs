@@ -151,7 +151,9 @@ pub(crate) fn resume(
         let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
-        if by_hand == Some(Way::CutShort) {
+        // 물러나는 사단의 이동은 서버가 이미 거뒀다. 다 간 다음 거기서 밀려나는 것만 끊긴 것이 아니다.
+        let repelled = d.retreating && plans.goals(d.id).is_some_and(|g| !desk.is_there(d, g));
+        if repelled || by_hand == Some(Way::CutShort) {
             cut_short.push(d.id);
         }
         if d.assignment != Assignment::Manual {
@@ -253,6 +255,11 @@ impl Desk {
         d.path.extend(rest);
         d.waypoints = goals[1..].to_vec();
         Way::GoesOn
+    }
+
+    /// 들를 곳을 다 들르고 마지막 칸에 서 있는가. 적의 칸은 차지해야 다 간 것이다.
+    fn is_there(&self, d: &Division, goals: &[ProvinceId]) -> bool {
+        goals.last() == Some(&d.location) && self.ours(d.location)
     }
 
     /// 서버에는 길의 앞부분([`MAX_PATH`])만 있을 수 있다. 서버에 남은 길이 `to`로 가는 가장 싼 길의 앞부분이면 그 나머지다.
