@@ -4451,6 +4451,36 @@ fn a_field_army_goes_on_to_occupy_after_joining_again_whatever_became_of_the_dis
     }
 }
 
+/// 지역 점령을 맡아 지키던 야전군도, 거부를 듣지 못하고 다시 접속하면 네 칸을 도로 나눠 선다.
+#[test]
+fn a_field_army_holding_an_area_shares_it_again_after_a_refusal_nobody_heard() {
+    let (world, corps) = split_rows(4, &[&[1, 7], &[13, 19]]);
+    let mut game = Match::new(world);
+    game.order(Order::CreateField { army: corps[0] });
+    let field = army_of_field(&mut game);
+    game.order(Order::AttachCorps {
+        army: corps[1],
+        field: Some(field),
+    });
+    let area = [1, 7, 13, 19].map(p);
+    game.order(Order::Queue {
+        army: field,
+        order_id: 1,
+        task: Task::Occupy(area.to_vec()),
+    });
+    game.order(Order::Start { army: field });
+    game.run(5);
+    let army = corps[1].since(0);
+    game.order(Order::DissolveCorps { army });
+    let given = without_dissolving(game.staff.commands());
+    assert!(given.iter().any(|o| matches!(o, Basic::March { .. })));
+    game.rejoin(&given);
+    game.step(given);
+    game.run(200);
+    let all: BTreeSet<_> = corps.iter().flat_map(|&a| stands(&game, a)).collect();
+    assert_eq!(all, area.into());
+}
+
 /// 해체를 접수시킨 채 다시 접속해도, 남은 사단들은 끊기지 않았을 때와 같은 자리로 간다.
 #[test]
 fn a_page_that_joins_again_while_a_corps_dissolves_gives_out_the_same_posts() {

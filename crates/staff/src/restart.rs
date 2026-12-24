@@ -86,6 +86,8 @@ pub(crate) fn resume(
         .into_iter()
         .filter_map(|id| army::find(&desk.armies, id))
     {
+        let owner = army::effective(&desk.armies, desk.armies[i].id);
+        again.extend(owner.map(|owner| desk.armies[owner].id));
         again.extend(desk.holders(desk.front_left_by(i)));
     }
 
