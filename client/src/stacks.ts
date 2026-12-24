@@ -99,20 +99,23 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
   boxes.forEach((box, i) => {
     if (!slid[i]) return;
     const back = { ...box, ...home[i], w: box.w + 2 * gap, h: box.h + 2 * gap };
-    if (![...fixed, ...boxes].some((b) => b !== box && overlap(back, b))) [box.x, box.y] = [home[i].x, home[i].y];
+    const taken = (b: Box) => b !== box && overlap(back, b);
+    if (!fixed.some(taken) && !boxes.some(taken)) [box.x, box.y] = [home[i].x, home[i].y];
   });
+  /** With a share of 1 `a` goes all the way, and `b` is not touched: it may be one of the fixed ones. */
   const push = (a: Box, b: Box, share: number) => {
     const ox = (a.w + b.w) / 2 + gap - Math.abs(a.x - b.x);
+    if (ox <= 0) return false;
     const oy = (a.h + b.h) / 2 + gap - Math.abs(a.y - b.y);
-    if (ox <= 0 || oy <= 0) return false;
+    if (oy <= 0) return false;
     if (ox < oy) {
       const d = a.x < b.x ? -ox : ox;
       a.x += d * share;
-      b.x -= d * (1 - share);
+      if (share < 1) b.x -= d * (1 - share);
     } else {
       const d = a.y < b.y ? -oy : oy;
       a.y += d * share;
-      b.y -= d * (1 - share);
+      if (share < 1) b.y -= d * (1 - share);
     }
     return true;
   };
@@ -120,7 +123,7 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
     let moved = false;
     for (let i = 0; i < boxes.length; i++) for (let k = i + 1; k < boxes.length; k++) moved = push(boxes[i], boxes[k], 0.5) || moved;
     boxes.forEach((box, i) => {
-      for (const f of fixed) if (push(box, { ...f }, 1)) moved = true;
+      for (const f of fixed) if (push(box, f, 1)) moved = true;
       box.x = Math.max(home[i].x - most, Math.min(home[i].x + most, box.x));
       box.y = Math.max(home[i].y - most, Math.min(home[i].y + most, box.y));
     });
