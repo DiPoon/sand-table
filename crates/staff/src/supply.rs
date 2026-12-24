@@ -376,6 +376,14 @@ impl<'a> Net<'a> {
         path.windows(2).map(room).min().unwrap_or(0)
     }
 
+    /// 이웃한 두 칸 사이로 한 틱에 지나가는 양. 땅이면 철도의 레벨이, 바다면 바닷길의 폭이 정한다.
+    pub(crate) fn width(&self, from: ProvinceId, to: ProvinceId) -> i64 {
+        match self.segments.between(self.map, from, to) {
+            Some(segment) => self.map.economy.capacity(self.rails[segment]),
+            None => self.map.rules.lane_capacity,
+        }
+    }
+
     /// 재고가 [`LOT`]만큼은 남는 가장 가까운 다른 칸에서 `at`까지의 길.
     ///
     /// `bare`면 그 칸에 쓸 것이 하나도 없으므로 조금이라도 있는 곳을 찾는다.

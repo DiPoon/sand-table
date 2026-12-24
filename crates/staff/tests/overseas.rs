@@ -784,6 +784,10 @@ fn a_trickle_that_never_arrives_is_stopped() {
     }
     assert!(days[0] > 0, "{days:?}");
     assert!(days.iter().all(|&day| day <= 200), "{days:?}");
+    // 군함이 떠나면, 한꺼번에 보낼 수 없는 길이라도 하루 뒤에는 다시 흐른다.
+    game.state.divisions.truncate(1);
+    game.hurt(1, 1000);
+    game.until("it flows again", 40, |g| !g.voyages().is_empty());
 }
 
 /// 보이는 군함에게 잃은 것은 항구를 쉬게 하지 않는다. 그 군함이 물러나면, 길에 보이지 않는 바다가 있어도 바로 잇는다.
@@ -840,4 +844,152 @@ fn a_small_need_is_tried_with_a_full_trial() {
         }
     }
     panic!("시험이 닿지 않는다");
+}
+
+/// 하루 동안 섬에 닿은 양과 바다에서 잃은 양(생산품).
+fn day(game: &mut Match, mut each: impl FnMut(&mut Match)) -> (i64, i64) {
+    let (mut arrived, mut lost) = (0, 0);
+    for _ in 0..24 {
+        each(game);
+        game.step();
+        let world = game.engine.world();
+        for send in &game.state.sends[0].list {
+            if send.path.iter().any(|&at| world.is_sea(at)) {
+                arrived += send.moved - send.lost;
+                lost += send.lost;
+            }
+        }
+    }
+    (arrived / PRODUCT, lost / PRODUCT)
+}
+
+/// 보내는 항구에 재고가 조금씩만 들어와도 군함 하나에 길이 닫히지 않는다. 모아서 보내므로 날마다 닿는다.
+#[test]
+fn one_warship_does_not_stop_a_lane_from_a_dry_port() {
+    for seed in 1..=6 {
+        let mut world = island();
+        world.rules.vision_range = 0;
+        world.provinces[0].factory = 0;
+        world.provinces[7].factory = 1;
+        add_division(&mut world, 1, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        let mut game = Match::new(world);
+        game.state.seed = seed;
+        game.state.provinces[HOME].stock = 1000 * PRODUCT;
+        let mut days = Vec::new();
+        for _ in 0..10 {
+            days.push(day(&mut game, |g| {
+                g.hurt(1, 1000);
+                g.state.provinces[HOME].stock += 10 * PRODUCT;
+                g.state.provinces[PORT].stock = 0;
+                g.state.provinces[FRONT].stock = 0;
+            }));
+        }
+        // 날마다 떠난 것의 셋에 하나는 닿는다.
+        let flows = |&(arrived, lost): &(i64, i64)| arrived * 2 > lost;
+        assert!(days.iter().all(flows), "{seed}: {days:?}");
+    }
+}
+
+/// 조금씩 잘 지나가던 길이 막히면 바로 거둔다. 그때까지 닿은 것이 많아도 그렇다.
+#[test]
+fn a_trickle_that_is_cut_stops_at_once() {
+    let mut world = island();
+    world.rules.vision_range = 0;
+    world.provinces[0].hub = 2;
+    world.rules.economy.rail_capacity.fill(60 * PRODUCT);
+    for _ in 0..3 {
+        add_division(&mut world, 1, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    }
+    let mut game = Match::new(world);
+    let ships = game.state.divisions.split_off(1);
+    let need = |g: &mut Match| {
+        g.hurt(1, 1000);
+        g.state.provinces[HOME].stock = 0;
+        g.state.provinces[0].stock = 5000 * PRODUCT;
+        g.state.provinces[PORT].stock = 0;
+    };
+    let open = day(&mut game, need);
+    game.state.divisions.extend(ships);
+    let cut = day(&mut game, need);
+    assert!(open.0 > 1000 && open.1 == 0, "{open:?}");
+    assert!((1..=72).contains(&cut.1), "{cut:?}");
+}
+
+/// 한 항구에 바닷길이 둘이면 막힌 길만 쉰다. 다른 길로 많이 닿아도 막힌 길에서 잃는 것이 가려지지 않는다.
+#[test]
+fn a_port_with_two_lanes_closes_the_blockaded_one() {
+    let mut world = grid(8, 1, 2, 0);
+    world.unit_types = vec![infantry(), warship()];
+    world.unit_types[0].raise_cost = 2000 * PRODUCT;
+    world.rules.vision_range = 0;
+    world.initial_stock = 0;
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        (province.factory, province.hub) = (0, 0);
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+        world.initial_control[index] = Some(side(usize::from(index == 7)));
+    }
+    // 0 - 2 - 5, 1 - 3 - 5. 두 앞바다는 먼바다 4에서 만난다.
+    flood(&mut world, 2, &[0, 5]);
+    flood(&mut world, 3, &[1, 5]);
+    flood(&mut world, 4, &[2, 3]);
+    (world.provinces[0].factory, world.provinces[7].factory) = (10, 1);
+    for port in [0, 1, 5] {
+        world.provinces[port].hub = 2;
+    }
+    add_division(&mut world, 0, 5, None);
+    for _ in 0..2 {
+        add_division(&mut world, 1, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    }
+    let mut game = Match::new(world);
+    let mut days = Vec::new();
+    for _ in 0..3 {
+        days.push(day(&mut game, |g| {
+            g.hurt(1, 1000);
+            g.state.provinces[0].stock = 240 * PRODUCT;
+            g.state.provinces[1].stock = 5000 * PRODUCT;
+            g.state.provinces[5].stock = 0;
+        }));
+    }
+    assert!(days.iter().all(|day| day.0 > 2000), "{days:?}");
+    assert!((1..=200).contains(&days[0].1), "{days:?}");
+    assert!(days[1..].iter().all(|day| day.1 <= 100), "{days:?}");
+}
+
+/// 막혔던 바다에 군함이 하나만 남으면, 보내는 항구가 말라 있어도 시험이 닿는다. 한꺼번에 나갈 만큼 모인 다음에 시험하기 때문이다.
+#[test]
+fn a_trial_from_a_dry_port_waits_for_a_full_load() {
+    let mut world = island();
+    world.rules.vision_range = 0;
+    world.provinces[0].factory = 0;
+    for _ in 0..3 {
+        add_division(&mut world, 1, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    }
+    let mut game = Match::new(world);
+    let trickle = |g: &mut Match| {
+        g.hurt(1, 1000);
+        g.state.provinces[HOME].stock += 10 * PRODUCT;
+        g.state.provinces[PORT].stock = 0;
+        g.state.provinces[FRONT].stock = 0;
+    };
+    game.state.provinces[HOME].stock = 500 * PRODUCT;
+    day(&mut game, trickle);
+    assert_eq!(game.staff.shut_ports(), [p(PORT)]);
+    game.state.divisions.truncate(2);
+    // 한 번에 나갈 만큼이 없으면 시험하지 않는다.
+    let little = |g: &mut Match| {
+        trickle(g);
+        g.state.provinces[HOME].stock = 60 * PRODUCT;
+    };
+    assert_eq!([(); 2].map(|()| day(&mut game, little)), [(0, 0); 2]);
+    day(&mut game, trickle);
+    for _ in 0..4 {
+        let (arrived, lost) = day(&mut game, trickle);
+        assert!(arrived * 2 > lost, "{arrived} {lost}");
+    }
 }

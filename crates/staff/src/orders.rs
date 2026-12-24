@@ -94,23 +94,26 @@ impl Desk {
     /// 사단의 `X`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
     /// 사단은 스스로 물러나는데, 군단의 작전이 그 칸을 치고 있으면 다음 배치가 그 싸움을 맡긴다.
     ///
-    /// 배를 타고 있는 군단의 사단은 내릴 때까지 가던 길을 간다. 작전은 바다의 사단을 배치하지 않아, 거두면 바다 한가운데에
-    /// 남는다. 모으고 있는 군단은 바다에 있는 사단도 부르므로 바로 거둔다.
+    /// 바다에 떠 있는 군단의 사단은 내릴 때까지 가던 길을 간다. 작전은 바다의 사단을 배치하지 않아, 거두면 바다 한가운데에
+    /// 남는다. 내릴 곳을 찍지 않았으면 거기 선다. 모으고 있는 군단은 바다에 있는 사단도 부르므로 바로 거둔다. 아직 땅에 있는
+    /// 사단은 배를 타지 않고 군단으로 돌아간다.
     fn recall(&mut self, map: &Map, id: DivisionId) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
         let d = &self.divisions[index];
         let gathers = |id| {
             army::effective(&self.armies, id).is_some_and(|i| self.armies[i].destination.is_some())
         };
-        let left_at_sea = d.corps.is_some_and(|id| !gathers(id)) && self.is_sailing(map, d);
+        let afloat = map.is_sea(d.location) && self.is_sailing(map, d);
+        let lands = d.path.iter().chain(&d.waypoints).any(|&p| !map.is_sea(p));
+        let finishes = afloat && lands && d.corps.is_some_and(|id| !gathers(id));
         let d = &mut self.divisions[index];
         // 다시 나누라고 따로 적지 않는다: 직접 명령을 거둔 사단은 자리를 지키는 사단이 아니므로
         // 다음 배치가 그 군단을 늘 다시 나눈다.
         if d.assignment == Assignment::Manual {
-            d.waypoints.clear();
-            if left_at_sea {
+            if finishes {
                 d.finish_crossing(map);
             } else {
+                d.waypoints.clear();
                 d.stop();
             }
         }

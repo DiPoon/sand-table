@@ -115,13 +115,18 @@ impl Division {
         self.path = path;
     }
 
-    /// 배를 타고 가던 길을 직접 받은 명령처럼 내릴 때까지 간다. 내리면 군단의 배치를 받는다.
+    /// 배를 타고 가던 길을 직접 받은 명령처럼 내릴 때까지 간다. 내리면 군단의 배치를 받는다. 바다를 거쳐 가라고 쌓아 둔
+    /// 목적지는 처음 내리는 곳까지 남긴다.
     pub(crate) fn finish_crossing(&mut self, map: &Map) {
         self.post = None;
         self.assignment = Assignment::Manual;
-        let landing = self.path.iter().position(|&p| !map.is_sea(p));
-        self.path
-            .truncate(landing.map_or(self.path.len(), |at| at + 1));
+        let ashore = |&p: &ProvinceId| !map.is_sea(p);
+        if let Some(landing) = self.path.iter().position(ashore) {
+            self.path.truncate(landing + 1);
+            self.waypoints.clear();
+        } else if let Some(landing) = self.waypoints.iter().position(ashore) {
+            self.waypoints.truncate(landing + 1);
+        }
     }
 
     /// 조직에서 받은 자리를 지운다. 길은 그대로라 후퇴 중인 사단에도 쓴다.

@@ -80,7 +80,7 @@ impl Production {
             })
         });
         let waters = self.supply.waters.iter();
-        let shut = waters.filter(|(_, w)| w.phase != Phase::Counting);
+        let shut = waters.filter(|(_, w)| w.phase != Phase::Raided);
         let shut = shut.map(|(&at, water)| ShutWater {
             at,
             trial: water.phase == Phase::Trial,

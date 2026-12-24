@@ -711,6 +711,70 @@ fn a_division_called_back_at_sea_is_not_left_there() {
     }
 }
 
+/// 바다 칸을 거쳐 가라고 한 사단(`Shift`+우클릭)을 바다에서 부르면, 찍어 둔 해안에는 내린다.
+#[test]
+fn a_division_called_back_on_the_way_by_a_sea_lands_where_it_was_told() {
+    let mut g = half_ashore();
+    assert_eq!(operate(&mut g, A, Task::Front(p(5))), []);
+    let by = |g: &Game| if g.d(3).location == p(3) { 4 } else { 3 };
+    let by = by(&g);
+    assert_eq!(g.order(&[go(3, by), then(3, 5), then(3, 6)]), []);
+    let division = DivisionId(3);
+    assert_eq!(g.order(&[Order::Recall { division }]), []);
+    assert!([3, 4].contains(&g.d(3).location.index()));
+    g.until("it lands", |g| g.d(3).location == p(5));
+    g.until("it has a post", |g| g.d(3).assignment == Assignment::Hold);
+}
+
+/// 내린 다음에 더 가라고 쌓아 둔 것은 부르면 없어지고, 바다까지만 가라고 한 사단은 부른 자리에 선다.
+#[test]
+fn a_division_called_back_at_sea_forgets_what_follows() {
+    let division = DivisionId(3);
+    let mut g = half_ashore();
+    assert_eq!(operate(&mut g, A, Task::Front(p(5))), []);
+    let recall = Order::Recall { division };
+    assert_eq!(g.order(&[go(3, 5), then(3, 6), recall.clone()]), []);
+    assert_eq!(g.path(3).last(), Some(&5));
+    assert!(g.d(3).waypoints.is_empty());
+
+    let mut g = half_ashore();
+    assert_eq!(operate(&mut g, A, Task::Front(p(5))), []);
+    let by = if g.d(3).location == p(3) { 4 } else { 3 };
+    assert_eq!(g.order(&[go(3, by), recall]), []);
+    assert!(g.path(3).is_empty());
+}
+
+/// 아직 땅에 있는 사단은 배를 타려던 참이어도 부르면 타지 않는다.
+#[test]
+fn a_division_called_back_on_the_quay_does_not_sail() {
+    let mut g = half_ashore();
+    assert_eq!(g.order(&[go(5, 6)]), []);
+    g.until("it boards", |g| {
+        g.d(5).location == p(2) && g.d(5).progress > 0 && g.path(5)[0] == 3
+    });
+    let division = DivisionId(5);
+    assert_eq!(g.order(&[Order::Recall { division }]), []);
+    for _ in 0..40 {
+        g.step();
+        assert!(g.d(5).location.index() < 3);
+    }
+}
+
+/// 해안에 올라 싸우던 사단을 바다로 빼다가 부르면, 직접 명령이 남지 않아 군단의 작전이 그 싸움을 다시 맡긴다.
+#[test]
+fn a_division_called_back_from_a_beach_returns_to_its_corps() {
+    let mut g = Game::new(&["AA~~BB"], &[1, 1], &[4]);
+    assert_eq!(g.order(&[gather(4)]), []);
+    g.until("they fight ashore", |g| g.d(1).entry.is_some());
+    assert_eq!(operate(&mut g, A, Task::Occupy(vec![p(4)])), []);
+    assert_eq!(g.order(&[go(1, 3)]), []);
+    g.step();
+    assert!(g.d(1).entry.is_some() && g.d(1).progress > 0);
+    let division = DivisionId(1);
+    assert_eq!(g.order(&[Order::Recall { division }]), []);
+    assert_ne!(g.d(1).assignment, Assignment::Manual);
+}
+
 /// 무슨 명령을 어떤 차례로 섞어 내려도, 바다에서 갈 길을 잃고 서 있는 사단은 없다. 싸움이 없는 땅이라 물러나는 일은 없고,
 /// 바다를 찍거나 [`Order::Cancel`]로 세우는 것은 뜻한 것이라 섞지 않는다.
 #[test]

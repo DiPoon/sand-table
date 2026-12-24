@@ -416,7 +416,7 @@ impl Production {
         let stale = |send: &&Send| {
             let (from, to) = (send.from(), send.to());
             let gone = |&p: &ProvinceId| province(p).own.is_none() && !map.is_sea(p);
-            let lost = send.path.iter().any(gone) || self.supply.is_shut(map, &send.path);
+            let lost = send.path.iter().any(gone) || self.supply.is_hopeless(map, send);
             // 받는 칸에서만 싸우고 있으면 끝나기를 기다린다.
             let blocked = send.path.iter().any(|&p| p != to && province(p).in_battle);
             let unwanted =
