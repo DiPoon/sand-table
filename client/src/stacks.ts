@@ -133,18 +133,28 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
   // everything, or at least of the fixed ones.
   const clear = (b: Box, of: readonly Box[]) => !of.some((f) => overlap(b, f));
   boxes.forEach((box, i) => {
-    const others = boxes.filter((b) => b !== box);
-    const off = clear(box, fixed);
+    // Only what one of the places could touch: most of the map is out of reach.
+    const reach = (b: Box) =>
+      b !== box && Math.abs(b.x - home[i].x) < most + 1 + (b.w + box.w) / 2 && Math.abs(b.y - home[i].y) < most + 1 + (b.h + box.h) / 2;
+    const names = fixed.filter(reach);
+    const others = boxes.filter(reach);
+    const off = clear(box, names);
     if (off && clear(box, others)) return;
     let best: Point | null = null;
     for (let r = 3; r <= most; r += 3) {
-      const ring = Array.from({ length: 16 }, (_, k) => ({ ...box, x: home[i].x + r * Math.cos(k * Math.PI / 8), y: home[i].y + r * Math.sin(k * Math.PI / 8) }));
-      const free = ring.filter((b) => clear(b, fixed));
-      const alone = free.find((b) => clear(b, others));
+      const free: Box[] = [];
+      let alone: Box | undefined;
+      for (let k = 0; k < 16 && !alone; k++) {
+        const place = { x: home[i].x + r * Math.cos(k * Math.PI / 8), y: home[i].y + r * Math.sin(k * Math.PI / 8), w: box.w, h: box.h };
+        if (!clear(place, names)) continue;
+        if (clear(place, others)) alone = place;
+        else free.push(place);
+      }
+      if (alone) {
+        best = alone;
+        break;
+      }
       if (!best && !off && free.length) best = freePlace(free, others);
-      if (!alone) continue;
-      best = alone;
-      break;
     }
     if (best) [box.x, box.y] = [best.x, best.y];
   });
