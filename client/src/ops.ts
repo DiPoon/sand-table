@@ -552,9 +552,10 @@ function heldBy(corps: Army, holder: Army): Set<number> {
 }
 
 /**
- * The provinces of a front where nobody stands who holds it. Corps on the same border make way for
- * each other (docs/operations.md section 4), so a province that another front of ours holds with a
- * division is not empty: where they overlap, all show the same gaps.
+ * The provinces of a front where nobody stands who holds it. Each corps takes its places without
+ * regard to the others (docs/operations.md section 4), but what the player looks for is a province
+ * that lies open: one that another front of ours holds with a division does not. So where fronts
+ * overlap, all show the same gaps.
  */
 export function unmanned(store: Store, army: Army): Set<number> {
   const empty = new Set(army.queue[0]?.borders.map((edge) => edge.friendly));

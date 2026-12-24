@@ -807,7 +807,7 @@ export const S = {
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
   already: "같은 명령이 이미 목록의 끝에 있습니다. 하나로 둡니다.",
   sharedFront: (names: string[], cells: number) =>
-    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 이 국경을 맡고 있습니다(겹치는 곳 ${cells}칸). 서로 빈 칸부터 섭니다. 군단마다 구간을 나누려면 야전군으로 묶어 맡기세요.`,
+    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 이 국경을 맡고 있습니다(겹치는 곳 ${cells}칸). 군단마다 국경 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요.`,
   noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
   previewFailed: "미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.",
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",

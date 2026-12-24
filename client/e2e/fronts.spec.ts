@@ -159,7 +159,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.waitForFunction(() => !window.sandtable.store.armies.some((a) => a.field));
   });
 
-  await test.step("two corps told the whole border each make way for the other, and show the same gaps", async () => {
+  await test.step("two corps told the whole border each spread over all of it, and show the same gaps", async () => {
     for (const key of ["1", "2"]) {
       await page.keyboard.press(key);
       await page.keyboard.press("f");
@@ -169,14 +169,17 @@ test("a front takes every piece of the border, and painting changes tools on the
       await page.locator(".attack").click();
       await page.keyboard.press("Escape");
     }
-    // Sixteen divisions on fifteen provinces: none is left out, and only one has two.
-    const posts = () => page.evaluate(([one, two]) => {
+    // Fifteen provinces, and eight divisions in each corps: no two of the same corps on one province.
+    const posts = () => page.evaluate((corps) => {
       const s = window.sandtable.store;
-      const cells = new Set(s.army(one)!.queue[0].borders.map((b) => b.friendly));
-      const posts = s.divisions.filter((d) => d.own && (d.army === one || d.army === two)).map((d) => d.post);
-      return { cells: cells.size, divisions: posts.length, held: new Set(posts.filter((p) => cells.has(p))).size };
+      return corps.map((id) => {
+        const cells = new Set(s.army(id)!.queue[0].borders.map((b) => b.friendly));
+        const posts = s.divisions.filter((d) => d.own && d.army === id).map((d) => d.post);
+        return { cells: cells.size, divisions: posts.length, held: new Set(posts.filter((p) => cells.has(p))).size };
+      });
     }, [first, second]);
-    await expect.poll(posts).toEqual({ cells: 15, divisions: 16, held: 15 });
+    const spread = { cells: 15, divisions: 8, held: 8 };
+    await expect.poll(posts).toEqual([spread, spread]);
     const gaps = async (key: string) => {
       await page.keyboard.press(key);
       return page.locator(".task-status").first().textContent();
