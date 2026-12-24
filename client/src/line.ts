@@ -72,7 +72,7 @@ export interface LinePort {
   reconnect(generation: number): void;
   /** The page is going: what waits to be kept goes now. It may be too late for it to arrive. */
   leave(): void;
-  /** Closes the connection for good. */
+  /** Closes the connection for good. The page is told "stopped" once it is closed. */
   stop(): void;
 }
 
@@ -117,7 +117,12 @@ export type Told =
   /** The page is to remember this over a reload: {@link Begin.decided}. */
   | { kind: "decided"; decided: Decided }
   /** The server refused us for good: the error it sent last says why. The line has stopped. */
-  | { kind: "fatal" };
+  | { kind: "fatal" }
+  /**
+   * The page stopped the line, and its connection is closed: the server has let the player go. The last thing told.
+   * A server that does not answer keeps it back until the browser gives the connection up.
+   */
+  | { kind: "stopped" };
 
 /**
  * - broken: the staff stopped for good.
@@ -204,6 +209,8 @@ export class Line implements LinePort {
   private readonly quiet = new Map<number, { applied: number; what: string }>();
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
   private fed = -1;
+  /** The server keeps no plans of this match yet, so the next snapshot begins them: the first time in it, not a return to it. */
+  private begins = false;
   /** The match has not started: the server takes no sends. */
   private lobby = false;
   /** The match stands still: paused, not started or over. */
@@ -264,9 +271,12 @@ export class Line implements LinePort {
     this.waited();
     const ws = this.ws;
     this.ws = null;
-    ws?.close(1000);
     this.staff.close();
-    this.setState("closed");
+    const stopped = () => this.tell({ kind: "stopped" });
+    if (!ws || ws.readyState === WebSocket.CLOSED) return stopped();
+    // The server closes its end after it has freed the faction. Only then is it true to ask who holds what.
+    ws.onclose = stopped;
+    ws.close(1000);
   }
 
   send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen) {
@@ -625,6 +635,7 @@ export class Line implements LinePort {
         this.expect(WELCOMED_MS);
       }
       this.joined(msg.value.keptPlans?.serial ?? 0, msg.value.pendingCommands);
+      this.begins = !msg.value.keptPlans; // emptied or unreadable ones are there all the same
       this.follow(msg.value.status);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
@@ -654,7 +665,9 @@ export class Line implements LinePort {
       for (const [seq, { applied }] of this.unheard) if (applied >= 0 && this.fed >= applied) this.unheard.delete(seq);
     }
     const { key } = this;
-    this.staff.ask({ message: bytes }, (answer) => {
+    const begins = msg.case === "snapshot" && this.begins;
+    if (begins) this.begins = false;
+    this.staff.ask({ message: bytes, begins }, (answer) => {
       if (ws !== this.ws) return;
       if (this.past(ws, key)) {
         // The next match is open already. The page is still to be told how this one went.

@@ -27,6 +27,52 @@ const FAST = "1000,500,250,100,20";
 /** Nations nobody takes are led by opponents, as on a server started plainly. Elsewhere they stay empty: those checks play alone. */
 const OPPONENTS = "opponents";
 
+const SERVERS: [scenario: string, port: number, speeds?: string, opponents?: string][] = [
+  ["sample", 8091],
+  ["generated", 8092],
+  ["europe", 8105],
+  ["generated", 8094],
+  ["lifeline", 8095],
+  ["lifeline", 8096],
+  ["generated", 8097],
+  ["sample", 8098],
+  ["lifeline", 8099],
+  ["lifeline", 8100],
+  ["lifeline", 8101],
+  ["duel", 8102, FAST],
+  ["duel", 8103, FAST],
+  ["duel", 8106, FAST],
+  ["sample", 8104],
+  ["europe", 8107, FAST],
+  ["europe", 8108, FAST],
+  ["sample", 8111],
+  ["europe", 8109, FAST],
+  ["europe", 8110, FAST],
+  ["europe", 8112, FAST],
+  ["europe", 8116, FAST],
+  ["europe", 8117, FAST],
+  ["europe", 8118, FAST],
+  ["europe", 8120, FAST, OPPONENTS],
+  ["duel", 8121, FAST, OPPONENTS],
+  ["lifeline", 8130, FAST],
+  ["europe", 8131, FAST],
+  ["europe", 8132, FAST],
+  ["europe", 8133, FAST],
+  ["europe", 8134, FAST],
+  ["europe", 8140, FAST],
+  ["sample", 8141],
+  ["europe", 8142, FAST],
+  ["duel", 8143, FAST],
+  ["duel", 8144, FAST],
+  ["europe", 8145, FAST],
+  ["duel", 8146, FAST, OPPONENTS],
+  ["duel", 8147, FAST],
+];
+
+/** A browser that has been through the first match: only guide.spec.ts is led along. */
+const origins = (external ? [new URL(external).origin] : SERVERS.map(([, port]) => `http://127.0.0.1:${port}`))
+  .map((origin) => ({ origin, localStorage: [{ name: "sandtable.guide", value: "off" }] }));
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 180_000,
@@ -38,6 +84,7 @@ export default defineConfig({
     baseURL: external ?? "http://127.0.0.1:8091",
     viewport: { width: 1100, height: 760 },
     screenshot: "only-on-failure",
+    storageState: { cookies: [], origins },
   },
   // The sample map on 8091 for play, the generated map on 8092 for the map checks,
   // Europe on 8105 for the list of divisions (roster.spec.ts), the generated map
@@ -55,48 +102,11 @@ export default defineConfig({
   // supply.spec.ts plays on the lifeline map on 8130, and receive.spec.ts on Europe on 8131,
   // dissolve.spec.ts on 8132, dissolve-two.spec.ts on 8133
   // rejoin.spec.ts on 8134, and kept-plans.spec.ts on Europe on 8142 and on the symmetric map on 8143.
-  // replay.spec.ts on the symmetric map on 8144, and navy.spec.ts on Europe on 8145.
+  // replay.spec.ts on the symmetric map on 8144, navy.spec.ts on Europe on 8145, and guide.spec.ts on the
+  // symmetric map on 8146, against an opponent, and 8147.
   webServer: external
     ? undefined
-    : [
-        ["sample", 8091],
-        ["generated", 8092],
-        ["europe", 8105],
-        ["generated", 8094],
-        ["lifeline", 8095],
-        ["lifeline", 8096],
-        ["generated", 8097],
-        ["sample", 8098],
-        ["lifeline", 8099],
-        ["lifeline", 8100],
-        ["lifeline", 8101],
-        ["duel", 8102, FAST],
-        ["duel", 8103, FAST],
-        ["duel", 8106, FAST],
-        ["sample", 8104],
-        ["europe", 8107, FAST],
-        ["europe", 8108, FAST],
-        ["sample", 8111],
-        ["europe", 8109, FAST],
-        ["europe", 8110, FAST],
-        ["europe", 8112, FAST],
-        ["europe", 8116, FAST],
-        ["europe", 8117, FAST],
-        ["europe", 8118, FAST],
-        ["europe", 8120, FAST, OPPONENTS],
-        ["duel", 8121, FAST, OPPONENTS],
-        ["lifeline", 8130, FAST],
-        ["europe", 8131, FAST],
-        ["europe", 8132, FAST],
-        ["europe", 8133, FAST],
-        ["europe", 8134, FAST],
-        ["europe", 8140, FAST],
-        ["sample", 8141],
-        ["europe", 8142, FAST],
-        ["duel", 8143, FAST],
-        ["duel", 8144, FAST],
-        ["europe", 8145, FAST],
-      ].map(([scenario, port, speeds, opponents]) => ({
+    : SERVERS.map(([scenario, port, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
         cwd: "..",

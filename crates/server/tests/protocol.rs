@@ -4,12 +4,15 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use common::match_dir;
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use proto::convert::{delta_from_message, static_data, view_from_message};
@@ -358,7 +361,7 @@ fn config(dir: Option<PathBuf>, speeds: Vec<Duration>) -> RoomConfig {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_whole_match_over_the_wire() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let speeds = vec![Duration::from_millis(2), Duration::from_millis(1)];
     let mut server = TestServer::start(config(Some(dir.path().to_path_buf()), speeds), None).await;
     let url = server.url();
@@ -545,7 +548,7 @@ async fn a_whole_match_over_the_wire() {
 /// 대기실에서 고른 제한 시간은 모두에게 가고, 방의 루프가 그 자리에서 적는다.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_time_limit_over_the_wire() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let config = || {
         config(
             Some(dir.path().to_path_buf()),
@@ -579,7 +582,7 @@ async fn the_time_limit_over_the_wire() {
 #[tokio::test(flavor = "multi_thread")]
 async fn corps_over_the_wire() {
     use sim::{ArmyId, CommanderId, DivisionId, Membership, Order};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = match_dir();
     let speeds = vec![Duration::from_millis(2)];
     let mut server = TestServer::start(config(Some(dir.path().to_path_buf()), speeds), None).await;
     let url = server.url();

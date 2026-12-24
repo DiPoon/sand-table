@@ -269,6 +269,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
 
   await test.step("who leaves finds the faction free at once, though the staff had work waiting", async () => {
     const first = a.waitForResponse((r) => r.url().includes("/api/match"));
+    const left = Date.now();
     const mine = await a.evaluate(() => {
       const { store: s, session } = window.sandtable;
       const corps = s.corps()[0].id;
@@ -277,7 +278,10 @@ test("the plan stays in the browser and survives it, and the server gets marches
       document.querySelector<HTMLButtonElement>("button.leave")!.click();
       return s.static!.faction(s.factionId)!.key;
     });
-    const { factions } = await (await first).json() as { factions: { key: string; taken: boolean }[] };
+    const answer = await first;
+    // Asked because the connection was closed, not because the page gave up waiting for that (STOP_MS in net.ts).
+    expect(Date.now() - left).toBeLessThan(5000);
+    const { factions } = await answer.json() as { factions: { key: string; taken: boolean }[] };
     expect(factions.find((f) => f.key === mine)?.taken).toBe(false);
   });
 });
