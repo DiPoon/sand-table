@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use clap::Parser;
+use opponent::{Policy, Written};
 use server::http::{self, Hosted, Server};
 use server::room::{Room, RoomConfig};
 use server::room_loop;
@@ -112,7 +113,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             .copied()
             .map(Duration::from_millis)
             .collect(),
-        policies: policies.into_iter().map(policy).collect(),
+        policies: policies.into_iter().map(written).collect(),
         fill: !options.no_opponents,
     })?;
     // 복구한 판이면 옵션이 아니라 로그에 있던 시드다. 같은 판을 다시 만들려면 이 수를 `--seed`로 준다.
@@ -176,10 +177,11 @@ fn run(options: Options) -> anyhow::Result<()> {
 }
 
 /// 시나리오에 적힌 방침을 상대의 것으로. 데이터 로더는 상대를 모른다.
-fn policy(written: data::Policy) -> opponent::Policy {
-    match written {
-        data::Policy::Attack => opponent::Policy::Attack,
-        data::Policy::Defend => opponent::Policy::Defend,
+fn written(policy: data::Policy) -> Written {
+    match policy {
+        data::Policy::Attack => Written::Fixed(Policy::Attack),
+        data::Policy::Defend => Written::Fixed(Policy::Defend),
+        data::Policy::Free => Written::Free,
     }
 }
 

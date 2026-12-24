@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use opponent::{Goal, Opponent, Policy};
+use opponent::{Goal, Opponent, Policy, Written, settle};
 use sim::{Command, Engine, FactionId, State, World};
 use view::View;
 
@@ -87,7 +87,7 @@ fn main() {
     let every: u64 = arg(3, "240").parse().unwrap();
     let mode = arg(4, "");
     let log = mode == "log";
-    let policies = policies(&written, &mode);
+    let policies = policies(&written, &mode, seed);
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
     let mut opponents: Vec<_> = (0..world.factions.len())
@@ -181,13 +181,15 @@ fn main() {
     println!("{whole}; hash {}", state.hash());
 }
 
-/// 시나리오에 적힌 방침. `attack`과 `defend`는 모두 그렇게 바꾼다.
-fn policies(written: &[data::Policy], mode: &str) -> Vec<Policy> {
+/// 시나리오에 적힌 방침을 판의 시드로 정한 것. `attack`과 `defend`는 모두 그렇게 바꾼다.
+fn policies(written: &[data::Policy], mode: &str, seed: u64) -> Vec<Policy> {
     let of = |policy: &data::Policy| match (mode, policy) {
-        ("attack", _) => Policy::Attack,
-        ("defend", _) => Policy::Defend,
-        (_, data::Policy::Attack) => Policy::Attack,
-        (_, data::Policy::Defend) => Policy::Defend,
+        ("attack", _) => Written::Fixed(Policy::Attack),
+        ("defend", _) => Written::Fixed(Policy::Defend),
+        (_, data::Policy::Attack) => Written::Fixed(Policy::Attack),
+        (_, data::Policy::Defend) => Written::Fixed(Policy::Defend),
+        (_, data::Policy::Free) => Written::Free,
     };
-    written.iter().map(of).collect()
+    let written: Vec<_> = written.iter().map(of).collect();
+    settle(&written, seed)
 }

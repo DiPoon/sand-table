@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use opponent::{Goal, Offensive, Opponent, Policy, tuning};
+use opponent::{Goal, Offensive, Opponent, Policy, Written, settle, tuning};
 use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, Command, Engine, FactionId, Order, ProvinceId, State, World};
 use staff::{Army, Mission};
@@ -176,14 +176,14 @@ const DEFEND: Option<Policy> = Some(Policy::Defend);
 fn every_nation_of_europe_stands_on_its_borders() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let (world, policies) = data::load_with_policies(&data, "europe").unwrap();
-    let policies: Vec<_> = policies
-        .iter()
-        .map(|p| match p {
-            data::Policy::Attack => ATTACK,
-            data::Policy::Defend => DEFEND,
-        })
-        .collect();
-    assert!(policies.contains(&ATTACK) && policies.contains(&DEFEND));
+    let written = |p| match p {
+        data::Policy::Attack => Written::Fixed(Policy::Attack),
+        data::Policy::Defend => Written::Fixed(Policy::Defend),
+        data::Policy::Free => Written::Free,
+    };
+    let written: Vec<_> = policies.into_iter().map(written).collect();
+    let policies: Vec<_> = settle(&written, 1).into_iter().map(Some).collect();
+    assert!(policies.contains(&ATTACK) && policies.iter().any(|&p| p != ATTACK));
     let mut game = Match::new(world, &policies);
     let start = game.state.divisions.clone();
     game.run(16);
@@ -195,6 +195,41 @@ fn every_nation_of_europe_stands_on_its_borders() {
         });
         assert!(moved, "{}은 가만히 있다", game.world.factions[of].key);
     }
+}
+
+/// 나중에 깨어나는 나라는 그때까지 지키는 나라와 똑같은 명령을 내고, 깨어나면 공세를 벌인다. 늦게 앉은 상대
+/// (서버를 껐다 켠 판)도 깨어날 때가 지났으면 바로 치는 나라다.
+#[test]
+fn a_nation_that_wakes_defends_until_then() {
+    let wakes = 120;
+    let start = |policy| Match::new(strips([2, 24, 2]), &[None, Some(policy), None]);
+    let mut game = start(Policy::AttackFrom(wakes));
+    let mut defending = start(Policy::Defend);
+    let mut attacking = start(Policy::Attack);
+    while game.state.tick < wakes {
+        game.tick();
+        defending.tick();
+        attacking.tick();
+        assert_eq!(game.state.hash(), defending.state.hash());
+        assert_eq!(game.offensive(1), None);
+    }
+    assert!(
+        attacking.state.hash() != game.state.hash(),
+        "치는 나라는 벌써 나섰다"
+    );
+    let mut again = start(Policy::Defend);
+    again.state = game.state.clone();
+    again.opponents[1] = Some(Opponent::of(
+        &again.world,
+        nation(1),
+        Policy::AttackFrom(wakes),
+    ));
+
+    game.until_offensive(1, tuning::JUDGE_EVERY + 1);
+    assert!(matches!(game.offensive(1).unwrap().goal, Goal::Nation(_)));
+    again.until_offensive(1, tuning::SETTLE + tuning::JUDGE_EVERY + 1);
+    defending.run(100);
+    assert_eq!(defending.offensive(1), None);
 }
 
 /// 갈라진 땅은 저마다 지키고, 이어지면 야전군 하나로 합친다.

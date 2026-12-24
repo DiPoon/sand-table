@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::match_dir;
-use opponent::Policy;
+use opponent::{Policy, Written};
 use persist::{LOG_FILE, Record, read_log, verify_dir};
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
@@ -294,6 +294,84 @@ fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
     assert_eq!((verified.last_tick, verified.final_hash), (120, last));
 }
 
+/// 나라 열이 모두 자유인 유럽의 방. 시드는 `seed`다.
+fn free_room(seed: u64, dir: Option<PathBuf>) -> Room {
+    let mut settings = config(world("europe"), dir);
+    settings.seed = seed;
+    settings.policies = vec![Written::Free; 10];
+    Room::open(settings).unwrap()
+}
+
+/// 자유인 나라의 방침은 판의 시드로 정해진다. 서버가 갑자기 죽었다가 다른 시드의 옵션으로 켜져도 그대로이고,
+/// 새 판은 새로 정한다.
+#[test]
+fn free_policies_belong_to_the_match() {
+    let dir = match_dir();
+    let at = || Some(dir.path().to_path_buf());
+    let mut room = free_room(5, at());
+    let host = Person::join(&mut room, 1, "germany");
+    start(&mut room, &host);
+    let before = room.vacant_seats();
+    assert_eq!(before.len(), 9);
+    let settled = opponent::settle(&[Written::Free; 10], 5);
+    assert!(before.iter().all(|&(f, p)| p == settled[f.index()]));
+    for _ in 0..30 {
+        room.tick().unwrap();
+    }
+    // 끄는 절차 없이 버린다. 로그에는 24틱의 해시까지만 남는다.
+    drop(room);
+
+    let mut room = free_room(9, at());
+    let host = Person::join(&mut room, 1, "germany");
+    assert_eq!(room.state().tick, 24);
+    assert_eq!(room.vacant_seats(), before);
+
+    room.handle(Event::Command {
+        client: host.id,
+        seq: 1,
+        order: Some(Order::Surrender),
+    });
+    room.tick().unwrap();
+    room.settle();
+    room.handle(Event::Stop { client: host.id });
+    assert!(room.stop_wanted());
+    room.stop().unwrap();
+    room.rematch().unwrap();
+    assert_eq!(room.state().seed, 6);
+    room.handle(Event::Start { client: host.id });
+    room.settle();
+    let after = room.vacant_seats();
+    assert_eq!(after.len(), 9);
+    assert_ne!(after, before);
+}
+
+/// 누가 어느 나라에 앉든 나머지 나라의 방침과 깨어나는 때는 같다.
+#[test]
+fn who_sits_where_changes_no_policy() {
+    let seats = |people: &[&str]| {
+        let mut room = free_room(3, None);
+        let ids = 1..;
+        let people: Vec<_> = ids
+            .zip(people)
+            .map(|(id, faction)| Person::join(&mut room, id, faction))
+            .collect();
+        start(&mut room, &people[0]);
+        let seats = room.vacant_seats();
+        assert_eq!(seats.len(), 10 - people.len());
+        seats
+    };
+    let settled = opponent::settle(&[Written::Free; 10], 3);
+    for people in [
+        &["britain"][..],
+        &["turkey"],
+        &["soviet", "danube", "germany"],
+    ] {
+        for (f, policy) in seats(people) {
+            assert_eq!(policy, settled[f.index()], "{people:?}");
+        }
+    }
+}
+
 /// 첫 틱 전에 꺼진 방은 대기실로 다시 열리고, 그때 고른 자리는 남지 않는다.
 #[test]
 fn a_server_stopped_before_the_first_tick_opens_in_the_lobby() {
@@ -483,7 +561,7 @@ fn a_slow_opponent_does_not_hold_the_room_up() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn opponents_run_beside_the_room_and_end_with_it() {
     let mut settings = config(world("sample"), None);
-    settings.policies = vec![Policy::Defend; 2];
+    settings.policies = vec![Written::Fixed(Policy::Defend); 2];
     let room = Room::open(settings).unwrap();
     let start = room.state().divisions.clone();
     let (handle, task) = room_loop::spawn(room, std::future::pending());
