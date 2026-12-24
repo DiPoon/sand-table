@@ -216,15 +216,16 @@ test("the plan stays in the browser and survives it, and the server gets marches
       const { renderer } = window.sandtable as unknown as Slowed;
       renderer.draw = renderer.fast!;
     });
-    // The staff answers every view as if nothing were drawn, and what it gives is in time. With every core busy one march in a
-    // hundred comes late at the most, and a division stands four ticks at the most. With the connection on the page instead,
-    // eight in a hundred or more come late, and a division stands for seven to twelve ticks.
+    // The staff answers every view as if nothing were drawn, and what it gives is in time. Measured with every core busy: no
+    // march in a hundred comes late, and a division stands one tick, seldom up to four. With the connection on the page
+    // instead three to six in a hundred come late, and a division stands for six or seven ticks. The one limit is near to
+    // that, so the other one keeps it too.
     expect(answers.length).toBeGreaterThan(90);
     expect(answers[Math.floor(answers.length / 2)]).toBeLessThan(20);
     const marches = after.marches - before.marches;
     expect(marches).toBeGreaterThan(0);
-    expect(after.late - before.late, "marches that came too late").toBeLessThanOrEqual(marches / 20);
-    expect(longest, "ticks a division with a way stood").toBeLessThan(6);
+    expect(after.late - before.late, "marches that came too late").toBeLessThanOrEqual(marches / 50);
+    expect(longest, "ticks a division with a way stood").toBeLessThan(5);
     // The page keeps up with the views: no backlog that grows, only the drawing at the most. When the page does not rest
     // between two drawings, half of the views wait for longer than this.
     expect(shown[Math.floor(shown.length / 2)]).toBeLessThan(300);
