@@ -69,7 +69,10 @@ pub(crate) fn resume(
     // 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아갔으면, 자리를 나눠 준 명령도 없던 일이 됐다. 실행 중인 조직은 모두 지금의
     // 사단들에서 다시 나눈다.
     let rewound = plans.is_some_and(|plans| plans.tick > view.tick);
-    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다.
+    // 끊기기 전의 참모가 해체하라고 한 군단. 그때 남은 조직의 자리까지 다시 정했다.
+    let told = desk.armies.iter().filter(|a| !a.field && a.dissolved);
+    let told: Vec<_> = told.map(|a| a.id).collect();
+    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다. 같은 칸을 맡은 다른 전선도 그렇다.
     let mut gone = desk.meet_corps(view);
     let bereft = |army: &Army| army.redeploy;
     let mut again: Vec<_> = desk
@@ -110,7 +113,9 @@ pub(crate) fn resume(
         .iter()
         .filter_map(|d| Some((d, d.own.as_ref()?)));
     desk.divisions = own.map(|(d, own)| Division::seen(d, own)).collect();
-    gone.extend(desk.realign(view, pending));
+    let (dissolved, bereft) = desk.realign(view, pending, &told);
+    gone.extend(dissolved);
+    again.extend(bereft);
     let marches = marches(pending);
     let mut cut_short = Vec::new();
     let mut settled = true;

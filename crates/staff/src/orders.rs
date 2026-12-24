@@ -34,7 +34,7 @@ impl Desk {
                 destination,
             } => self.send_division_next(map, pathfinder, division, destination),
             Order::Assign { divisions, to } => self.assign(divisions, *to),
-            Order::DissolveCorps { army } => self.dissolve(*army),
+            Order::DissolveCorps { army } => self.dissolve(*army).map(drop),
             _ => {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
@@ -174,7 +174,9 @@ impl Desk {
 
     /// 군단을 해체한다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과 야전군의 소속은 없어진다. 야전군에는 군단이 하나도
     /// 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
-    pub(crate) fn dissolve(&mut self, corps: CorpsRef) -> Result<(), Refusal> {
+    ///
+    /// 그래서 지키는 군단이 없어진 전선의 칸을 돌려준다. 그 칸을 함께 맡은 다른 전선은 자리를 다시 정한다.
+    pub(crate) fn dissolve(&mut self, corps: CorpsRef) -> Result<Vec<ProvinceId>, Refusal> {
         let CorpsRef { id, founded } = corps;
         let i = self.own(id)?;
         if self.armies[i].field {
@@ -183,6 +185,7 @@ impl Desk {
         if self.armies[i].founded != Some(founded) {
             return Err(Refusal::Stale);
         }
+        let left = self.front_left_by(i);
         for index in 0..self.divisions.len() {
             if self.divisions[index].corps == Some(id) {
                 self.release(index);
@@ -190,7 +193,8 @@ impl Desk {
         }
         self.armies[i].clear();
         self.armies[i].dissolved = true;
-        Ok(())
+        self.reopen(left.clone());
+        Ok(left)
     }
 
     /// 해체한 군단의 사단을 군단에서 뺀다. 걷고 있던 길은 직접 받은 명령처럼 끝까지 걷는다. 다음 일을 줄 군단이 없으므로,
@@ -557,15 +561,23 @@ impl Desk {
     }
 
     /// 이 칸들을 맡은 전선은 자리를 다시 정한다.
-    pub(crate) fn reopen(&mut self, mut cells: Vec<ProvinceId>) {
+    pub(crate) fn reopen(&mut self, cells: Vec<ProvinceId>) {
+        for id in self.holders(cells) {
+            if let Some(i) = find(&self.armies, id) {
+                self.armies[i].redeploy = true;
+            }
+        }
+    }
+
+    /// 이 칸들 가운데 하나라도 지키는 전선을 맡은 조직. 번호 순이다.
+    pub(crate) fn holders(&self, mut cells: Vec<ProvinceId>) -> Vec<ArmyId> {
         if cells.is_empty() {
-            return;
+            return Vec::new();
         }
         cells.sort_unstable();
-        for a in &mut self.armies {
-            let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
-            a.redeploy |= held_front(a).is_some_and(|cells| cells.iter().any(touches));
-        }
+        let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
+        let holds = |a: &&Army| held_front(a).is_some_and(|cells| cells.iter().any(touches));
+        self.armies.iter().filter(holds).map(|a| a.id).collect()
     }
 }
 

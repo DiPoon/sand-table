@@ -146,10 +146,15 @@ impl Staff {
             }
             self.desk.observe(&self.map, &mut self.pathfinder, view);
         }
+        // 없어진 군단의 칸은 남은 군단이 이번에 나눠 맡는다. 자리를 정한 다음에 따져야 전선 채우기가 곧 찰 칸에 사단을 만들지 않는다.
+        if !gone.is_empty() {
+            self.decide();
+        }
+        let decided = self.decided.as_ref().filter(|_| !gone.is_empty());
         self.production.observe(
             &self.map,
             &self.segments,
-            &self.desk,
+            decided.unwrap_or(&self.desk),
             view,
             &mut self.postings,
         );

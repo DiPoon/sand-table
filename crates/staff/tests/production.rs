@@ -3957,6 +3957,156 @@ fn a_tenth_corps_needs_one_to_be_dissolved() {
     assert_eq!(game.state.divisions.last().unwrap().army, Some(corps[4]));
 }
 
+/// 군단이 없어지는 길.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    /// 작전을 먼저 취소하고 해체한다. 나머지는 이것과 같아야 한다.
+    CancelledFirst,
+    Direct,
+    /// 다른 브라우저에서 해체했다.
+    Elsewhere,
+    /// 해체를 서버가 접수한 채로 다시 접속한다.
+    Waiting,
+    /// 같은데, 서버에 닿은 것이 해체뿐이다. 맡아 둔 계획은 그 앞의 것이다.
+    WaitingAlone,
+}
+
+const LEAVING: [Leaving; 5] = [
+    Leaving::CancelledFirst,
+    Leaving::Direct,
+    Leaving::Elsewhere,
+    Leaving::Waiting,
+    Leaving::WaitingAlone,
+];
+
+/// 군단 `gone`을 해체하고, 남은 사단을 후방인 0번 칸으로 보낸다.
+fn dissolve_and_clear(game: &mut Match, gone: ArmyId, how: Leaving) {
+    let left = game.state.divisions.iter();
+    let left: Vec<_> = left.filter(|d| d.army == Some(gone)).collect();
+    let left: Vec<_> = left.into_iter().map(|d| d.id).collect();
+    let army = gone.since(0);
+    if how == Leaving::CancelledFirst {
+        game.order(Order::Cancel { army: gone });
+    }
+    match how {
+        Leaving::Elsewhere => game.step(vec![Basic::DissolveCorps { army }]),
+        Leaving::Waiting => {
+            game.order(Order::DissolveCorps { army });
+            let accepted = game.staff.commands();
+            game.rejoin(&accepted);
+            game.step(accepted);
+        }
+        Leaving::WaitingAlone => {
+            let before = game.plans();
+            let accepted = vec![Basic::DissolveCorps { army }];
+            game.come_back(&before, &accepted);
+            game.step(accepted);
+        }
+        Leaving::CancelledFirst | Leaving::Direct => {
+            game.order(Order::DissolveCorps { army });
+            game.run(1);
+        }
+    }
+    for division in left {
+        let destination = p(0);
+        game.order(Order::Move {
+            division,
+            destination,
+        });
+    }
+}
+
+/// 군단의 사단들이 선 칸. 번호 순이다.
+fn stands(game: &Match, army: ArmyId) -> Vec<ProvinceId> {
+    let of = game.state.divisions.iter();
+    let of = of.filter(|d| d.army == Some(army));
+    let mut at: Vec<_> = of.map(|d| d.location).collect();
+    at.sort_unstable();
+    at
+}
+
+/// 같은 전선을 맡은 군단 하나가 없어지면, 남은 군단이 그 칸까지 나눠 선다. 전선 채우기는 그 사단들로 찰 칸에 사단을 더 만들지
+/// 않는다. 어떻게 해체했든 작전을 먼저 취소한 것과 같다(이슈 #103).
+#[test]
+fn the_corps_that_stays_takes_over_the_front_of_a_dissolved_one() {
+    for how in LEAVING {
+        for fill in [false, true] {
+            let (mut game, corps) = split(&[&[1, 1], &[7, 7]]);
+            for &army in &corps {
+                game.hold_front(army, 0);
+            }
+            if fill {
+                game.turn_on(&[Line::Front]);
+            }
+            game.run(5);
+            dissolve_and_clear(&mut game, corps[1], how);
+            game.run(150);
+            let what = format!("{how:?}, 전선 채우기 {fill}");
+            assert_eq!(stands(&game, corps[0]), [p(1), p(7)], "{what}");
+            assert_eq!(raised_at(&game), [], "{what}");
+            let left = army(&mut game, corps[0]);
+            assert!(left.running && left.wait.is_none(), "{what}: {left:?}");
+        }
+    }
+}
+
+/// 야전군 안의 군단 하나가 없어져도 같다. 남은 군단이 구간을 모두 맡고, 전선 채우기는 더 만들지 않는다.
+#[test]
+fn the_corps_that_stays_takes_over_the_sector_of_a_dissolved_one() {
+    for how in LEAVING {
+        let (mut game, corps) = split(&[&[1, 1], &[7, 7]]);
+        hold_as_field(&mut game, &corps, p(0));
+        game.turn_on(&[Line::Front]);
+        game.run(5);
+        dissolve_and_clear(&mut game, corps[1], how);
+        game.run(150);
+        assert_eq!(stands(&game, corps[0]), [p(1), p(7)], "{how:?}");
+        assert_eq!(raised_at(&game), [], "{how:?}");
+    }
+}
+
+/// 야전군의 마지막 군단이 없어지면 그 전선에 설 사단이 없다. 같은 전선을 따로 맡은 군단이 나눠 선다.
+#[test]
+fn the_front_of_a_field_army_left_without_corps_is_taken_over_as_well() {
+    for how in LEAVING {
+        if how == Leaving::CancelledFirst {
+            continue; // 작전은 야전군의 것이다
+        }
+        let (mut game, corps) = split(&[&[1, 1], &[7, 7]]);
+        game.hold_front(corps[0], 0);
+        hold_as_field(&mut game, &corps[1..], p(0));
+        game.turn_on(&[Line::Front]);
+        game.run(5);
+        dissolve_and_clear(&mut game, corps[1], how);
+        game.run(150);
+        assert_eq!(stands(&game, corps[0]), [p(1), p(7)], "{how:?}");
+        assert_eq!(raised_at(&game), [], "{how:?}");
+    }
+}
+
+/// 겹치지 않는 전선은 다시 나누지 않는다. 한 칸에 겹쳐 선 사단들도 그대로다.
+#[test]
+fn a_front_apart_from_that_of_a_dissolved_corps_stays_as_it_is() {
+    for how in LEAVING {
+        // 오른쪽 땅의 군단은 네 사단이 두 칸을 지키다가, 하나를 잃어 둘과 하나가 된다.
+        let (mut game, corps) = split(&[&[4, 4, 10, 10], &[7, 7]]);
+        game.hold_front(corps[0], 5);
+        game.hold_front(corps[1], 0);
+        game.run(5);
+        let posts = |g: &mut Match| -> Vec<_> {
+            let all = g.staff.divisions().iter();
+            let own = all.filter(|d| d.corps == Some(corps[0]));
+            own.map(|d| (d.id, d.post, d.path.clone())).collect()
+        };
+        let before = posts(&mut game);
+        dissolve_and_clear(&mut game, corps[1], how);
+        for _ in 0..30 {
+            game.run(1);
+            assert_eq!(posts(&mut game), before, "{how:?}");
+        }
+    }
+}
+
 /// 야전군의 구간을 손으로 정해 두었으면, 다른 군단이 새 사단을 받아 늘어도 그 칸들은 정해 둔 군단이 채운다. 리뷰에서 나온 장면:
 /// 네 칸 가운데 셋을 앞 군단에, 하나를 뒤 군단에 맡기고 뒤 군단만 새 사단을 받는다.
 #[test]
