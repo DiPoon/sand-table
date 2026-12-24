@@ -1081,3 +1081,65 @@ fn a_division_of_a_corps_that_did_not_get_there_is_cut_short() {
         assert_eq!(again.cut_short(), [division], "to {to}, halfway {halfway}");
     }
 }
+
+/// 야전군의 군단을 해체하라고 하고 끊겼다. 명령이 아직 기다리든 끊긴 사이에 적용됐든, 돌아오면 끊기지 않은 판처럼 남은 군단이 야전군의
+/// 전선을 다 맡는다. 명령이 계획보다 먼저 가므로, 맡긴 계획은 해체를 모를 수도 있다(`told`가 거짓).
+#[test]
+fn a_field_army_covers_for_a_corps_that_was_dissolved_around_a_return() {
+    for (applied, told) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut world = grid(8, 4, 2, 0);
+        let corps = [(); 2].map(|()| add_army(&mut world, Away::US, "A"));
+        for (n, at) in [3, 3, 3, 3, 27, 27].into_iter().enumerate() {
+            add_division(&mut world, Away::US, at, Some(corps[usize::from(n >= 4)]));
+        }
+        let mut game = Away::of(world, 8, 4);
+        game.staff
+            .order(&Order::CreateField { army: corps[0] })
+            .unwrap();
+        let field = game.staff.armies().find(|a| a.field).unwrap().id;
+        let army = corps[1];
+        let into = Some(field);
+        game.staff
+            .order(&Order::AttachCorps { army, field: into })
+            .unwrap();
+        game.start(field, Task::Front(p(3)));
+        game.run(60);
+        let before = game.stands();
+        let earlier = game.staff.plans();
+        let gone = corps[1].since(0);
+        game.staff
+            .order(&Order::DissolveCorps { army: gone })
+            .unwrap();
+        let given = game.staff.commands();
+        assert!(given.contains(&Basic::DissolveCorps { army: gone }));
+        let plans = if told { game.staff.plans() } else { earlier };
+        let faction = Away::us();
+        let commands = given.iter().cloned();
+        let commands: Vec<_> = commands.map(|order| Command { faction, order }).collect();
+        // 끊기지 않은 판.
+        let state = game.state.clone();
+        let staff = game.staff.clone();
+        game.engine.step(&mut game.state, &commands);
+        let view = game.view();
+        game.staff.observe(&view);
+        game.run(100);
+        let expected = game.stands();
+        assert_ne!(expected, before, "남은 군단이 빈 구간으로 가야 한다");
+        // 끊긴 판.
+        (game.state, game.staff) = (state, staff);
+        if applied {
+            game.engine.step(&mut game.state, &commands);
+        }
+        let pending: &[Basic] = if applied { &[] } else { &given };
+        let map = Map::of(game.engine.world());
+        game.staff = Staff::restart(map, faction, &game.view(), pending, Some(&plans));
+        if !applied {
+            let _ = game.staff.commands();
+            game.engine.step(&mut game.state, &commands);
+            let view = game.view();
+            game.staff.observe(&view);
+        }
+        game.run(100);
+        assert_eq!(game.stands(), expected, "applied {applied}, told {told}");
+    }
+}
