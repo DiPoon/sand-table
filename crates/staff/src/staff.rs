@@ -484,6 +484,15 @@ impl Staff {
             .collect()
     }
 
+    /// 전선을 맡은 조직이 지금의 사단으로 꼭 지킬 항구(operations.md §5.2). 조직의 번호 순이고, 없는 조직은 뺀다.
+    pub fn due_ports(&mut self) -> Vec<(ArmyId, Vec<ProvinceId>)> {
+        self.decide();
+        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        let armies = desk.armies.iter().enumerate();
+        let due = armies.map(|(i, army)| (army.id, desk.due_ports(&self.map, i)));
+        due.filter(|(_, ports)| !ports.is_empty()).collect()
+    }
+
     /// 자동 생산 목록.
     pub fn production(&self) -> &ProductionList {
         &self.production.list

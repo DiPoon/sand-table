@@ -448,9 +448,9 @@ impl Desk {
         let army = &armies[i];
         let designate = |task: &Task| {
             let mission =
-                objectives::designate(map, &self.control, &self.factories, self.faction, task);
+                objectives::designate(map, &self.control, self.sites(), self.faction, task);
             mission.ok_or(match task {
-                Task::Front(_) => Refusal::InvalidLine,
+                Task::Front(_) | Task::Border(_) => Refusal::InvalidLine,
                 Task::Occupy(_) | Task::Destroy(_) => Refusal::InvalidTarget,
             })
         };
@@ -618,7 +618,7 @@ impl Desk {
                 {
                     return Err(Refusal::InvalidFormation);
                 }
-                if !matches!(army.queue.first(),Some(Mission::Front { edges, .. }) if edges.binary_search_by_key(province, |e|e.0).is_ok())
+                if !matches!(army.queue.first(), Some(front @ Mission::Front { .. }) if front.holds(*province))
                 {
                     return Err(Refusal::InvalidTarget);
                 }

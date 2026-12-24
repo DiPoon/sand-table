@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use common::table::{Command, Engine, State};
 use common::worlds::scenario;
 use sim::{ArmyId, FactionId, ProvinceId, World};
-use staff::{Against, Army, Map, Mission, Order, Task, objectives};
+use staff::objectives::{self, Sites};
+use staff::{Against, Army, Map, Mission, Order, Task};
 
 type Edges = Vec<(ProvinceId, ProvinceId)>;
 
@@ -32,8 +33,13 @@ fn named(world: &World, name: &str) -> ProvinceId {
 /// `us`로 `point`를 눌러 정한 전선.
 fn front(world: &World, us: FactionId, point: ProvinceId) -> (Mission, Edges) {
     let factories: Vec<_> = world.provinces.iter().map(|p| p.factory).collect();
+    let hubs: Vec<_> = world.provinces.iter().map(|p| p.hub).collect();
+    let sites = Sites {
+        factories: &factories,
+        hubs: &hubs,
+    };
     let (map, control) = (Map::of(world), &world.initial_control);
-    let mission = objectives::designate(&map, control, &factories, us, &Task::Front(point));
+    let mission = objectives::designate(&map, control, sites, us, &Task::Front(point));
     let Some(Mission::Front { edges, .. }) = &mission else {
         panic!("{mission:?}")
     };
@@ -236,13 +242,18 @@ fn the_broken_front_is_followed_until_no_border_with_the_soviets_is_left() {
     let (mut mission, edges) = front(&world, us, named(&world, "모스크바"));
     let map = Map::of(&world);
     let factories: Vec<_> = world.provinces.iter().map(|p| p.factory).collect();
+    let hubs: Vec<_> = world.provinces.iter().map(|p| p.hub).collect();
+    let sites = Sites {
+        factories: &factories,
+        hubs: &hubs,
+    };
     let mut turn = |mission: &mut Mission, cells: &[ProvinceId], to: FactionId| {
         let before = world.initial_control.clone();
         for p in cells {
             world.initial_control[p.index()] = Some(to);
         }
         let after = &world.initial_control;
-        objectives::update(&map, &before, after, &factories, us, mission, &[]);
+        objectives::update(&map, &before, after, sites, us, mission, &[]);
         let Mission::Front { edges, .. } = mission else {
             panic!("{mission:?}")
         };

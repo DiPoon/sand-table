@@ -16,7 +16,7 @@ use sim::{
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
 use crate::fleets::{Fleet, Fleets};
 use crate::map::Map;
-use crate::objectives::{Against, Mission};
+use crate::objectives::{Against, Coast, Mission};
 use crate::plans::{March, Plans, Waiting};
 use crate::production::{
     Cancelled, GivenUp, Line, Phase, ProductionList, RefusedLink, RefusedRelief, ShutWater,
@@ -27,7 +27,7 @@ use crate::watch::{Outmatched, Sortie, Watch};
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 13;
+const FORMAT: u32 = 14;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -469,9 +469,18 @@ fn read_nation(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Opt
 
 fn write_mission(e: &mut Encoder, mission: &Mission) {
     match mission {
-        Mission::Front { against, edges } => {
+        Mission::Front {
+            against,
+            edges,
+            coast,
+        } => {
             e.u8(1);
-            e.bool(matches!(against, Against::Land { .. }));
+            e.u8(match against {
+                Against::Everyone => 0,
+                Against::Land { .. } => 1,
+                Against::Border => 2,
+                Against::Shore => 3,
+            });
             if let Against::Land { nation, area } = against {
                 write_nation(e, *nation);
                 write_line(e, area);
@@ -480,6 +489,10 @@ fn write_mission(e: &mut Encoder, mission: &Mission) {
                 e.u32(ours.0);
                 e.u32(hostile.0);
             });
+            let Coast { ports, near, rest } = coast;
+            write_all(e, ports, |e, p| e.u32(p.0));
+            write_line(e, near);
+            write_line(e, rest);
         }
         Mission::Occupy(area) => {
             e.u8(2);
@@ -507,14 +520,22 @@ fn write_mission(e: &mut Encoder, mission: &Mission) {
 fn read_mission(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Mission> {
     Ok(match d.u8()? {
         1 => Mission::Front {
-            against: match d.bool()? {
-                false => Against::Everyone,
-                true => Against::Land {
+            against: match d.u8()? {
+                0 => Against::Everyone,
+                1 => Against::Land {
                     nation: read_nation(d, map, faction)?,
                     area: read_line(d, map)?,
                 },
+                2 => Against::Border,
+                3 => Against::Shore,
+                _ => return Err(DecodeError::Invalid("front")),
             },
             edges: read_all(d, 8, |d| read_edge(d, map))?,
+            coast: Coast {
+                ports: read_all(d, 4, |d| read_province(d, map))?,
+                near: read_line(d, map)?,
+                rest: read_line(d, map)?,
+            },
         },
         2 => Mission::Occupy(read_line(d, map)?),
         3 => Mission::Sweep {
@@ -798,6 +819,7 @@ mod tests {
         desk.tick = Some(5);
         desk.control.clone_from(&world.initial_control);
         desk.factories = world.provinces.iter().map(|p| p.factory).collect();
+        desk.hubs = world.provinces.iter().map(|p| p.hub).collect();
         desk.armies.push(Army::corps(ArmyId(1), "A".into()));
         desk.armies[0].founded = Some(0);
         let tasks = [
@@ -807,7 +829,7 @@ mod tests {
         ];
         for (id, task) in (1..).zip(tasks) {
             let mission =
-                crate::objectives::designate(&map, &desk.control, &desk.factories, us, &task);
+                crate::objectives::designate(&map, &desk.control, desk.sites(), us, &task);
             desk.armies[0].push_order(id, mission.unwrap());
         }
         desk.armies[0].running = true;
@@ -988,7 +1010,7 @@ mod tests {
     fn a_front_of_own_land_is_kept_as_one_with_everyone() {
         let (map, mut desk) = desk(3);
         let task = Task::Front(ProvinceId(0));
-        let (control, built, us) = (&desk.control, &desk.factories, desk.faction);
+        let (control, built, us) = (&desk.control, desk.sites(), desk.faction);
         let home = objectives::designate(&map, control, built, us, &task).unwrap();
         assert!(home.nations().is_empty());
         desk.armies[0].queue[1] = home;

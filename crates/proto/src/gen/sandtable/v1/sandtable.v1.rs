@@ -1960,6 +1960,17 @@ pub struct Mission {
     /// A front of the own land that was clicked: every hostile border of it, whichever nation it is with.
     #[prost(bool, tag="6")]
     pub everyone: bool,
+    /// The coast a front guards besides its borders. Empty for a front of the land of others.
+    ///
+    /// the ports worth a division, the most worth first
+    #[prost(uint32, repeated, tag="7")]
+    pub ports: ::prost::alloc::vec::Vec<u32>,
+    /// the rest of it: near those ports, with a factory or a hub, then all other
+    #[prost(uint32, repeated, tag="8")]
+    pub coast: ::prost::alloc::vec::Vec<u32>,
+    /// a front of the sea that was clicked: only the coast of ours beside it
+    #[prost(bool, tag="9")]
+    pub shore: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Sector {
@@ -2022,6 +2033,10 @@ pub struct ArmyPlan {
     /// of its field army.
     #[prost(bool, tag="19")]
     pub resumes: bool,
+    /// The ports that its first operation, a front, sets divisions aside for: with few divisions not all
+    /// that are worth one. Where none stands is a gap, as on a border.
+    #[prost(uint32, repeated, tag="20")]
+    pub due: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionPlan {
@@ -2145,6 +2160,8 @@ pub enum TaskKind {
     Front = 1,
     Destroy = 2,
     Occupy = 3,
+    /// a front of the own land without its coast; the page has no tool for it
+    Border = 4,
 }
 impl TaskKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2157,6 +2174,7 @@ impl TaskKind {
             Self::Front => "TASK_KIND_FRONT",
             Self::Destroy => "TASK_KIND_DESTROY",
             Self::Occupy => "TASK_KIND_OCCUPY",
+            Self::Border => "TASK_KIND_BORDER",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2166,6 +2184,7 @@ impl TaskKind {
             "TASK_KIND_FRONT" => Some(Self::Front),
             "TASK_KIND_DESTROY" => Some(Self::Destroy),
             "TASK_KIND_OCCUPY" => Some(Self::Occupy),
+            "TASK_KIND_BORDER" => Some(Self::Border),
             _ => None,
         }
     }

@@ -11,15 +11,16 @@ use sim::{ArmyId, CorpsRef, DivisionId, FactionId, MAX_PATH, ProvinceId};
 use view::View;
 
 use crate::army::{self, Army, Wait};
+use crate::coast::Landings;
 use crate::costs::HomeCosts;
 use crate::division::{Assignment, Division};
 use crate::fleets::Fleets;
 use crate::lifecycle::{finish_orders, redeploy_corps, rejoin};
 use crate::map::Map;
-use crate::objectives::{Enemy, Mission};
+use crate::objectives::{Enemy, Mission, Sites};
 use crate::orders::attach;
 use crate::path::Pathfinder;
-use crate::placement::{self, Deployment, Pairs, front_cells, share_border};
+use crate::placement::{self, Deployment, Pairs, share_border};
 
 /// 지난 뷰까지에서 아는 판과 계획.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,10 @@ pub(crate) struct Desk {
     pub control: Vec<Option<FactionId>>,
     /// 프로빈스마다의 공장 레벨. 모두에게 공개다. 나라의 본토를 가른다.
     pub factories: Vec<u8>,
+    /// 칸마다의 보급 허브 레벨.
+    pub hubs: Vec<u8>,
+    /// 우리 해안에 온 적의 사단.
+    pub(crate) landings: Landings,
     /// 시야 안의 적 사단.
     pub enemies: Vec<Enemy>,
     /// 우리 사단. 번호 순이다.
@@ -98,6 +103,8 @@ impl Desk {
             tick: None,
             control: Vec::new(),
             factories: Vec::new(),
+            hubs: Vec::new(),
+            landings: Landings::new(),
             enemies: Vec::new(),
             divisions: Vec::new(),
             armies: Vec::new(),
@@ -137,7 +144,7 @@ impl Desk {
         self.tick = Some(view.tick);
         self.founding = 0;
         self.gathering.clear();
-        self.see_factories(view);
+        let rebuilt = self.see_sites(view);
         let gone = self.meet_corps(view);
         self.enemies.clear();
         let enemies = view.divisions.iter().filter(|d| d.own.is_none());
@@ -158,7 +165,10 @@ impl Desk {
         self.break_off(&broken);
         if before != self.control {
             self.retarget(map, &before);
+        } else if rebuilt {
+            self.appraise_coasts(map);
         }
+        self.see_landings(map, view);
         self.advance_orders();
         self.arrivals();
         self.settle();
@@ -172,16 +182,25 @@ impl Desk {
         }
     }
 
-    /// 뷰의 공장 레벨을 옮겨 적는다. 공장은 짓거나 부서질 때만 바뀌므로 대개 그대로다.
-    pub(crate) fn see_factories(&mut self, view: &View) {
+    /// 뷰의 공장과 허브 레벨을 옮겨 적는다. 짓거나 부서질 때만 바뀌므로 대개 그대로다. 달라졌으면 참이다.
+    pub(crate) fn see_sites(&mut self, view: &View) -> bool {
+        let known = self.factories.iter().zip(&self.hubs);
         let same = self.factories.len() == view.provinces.len()
-            && self
-                .factories
-                .iter()
+            && known
                 .zip(&view.provinces)
-                .all(|(&a, p)| a == p.factory);
+                .all(|((&factory, &hub), p)| (factory, hub) == (p.factory, p.hub));
         if !same {
             self.factories = view.provinces.iter().map(|p| p.factory).collect();
+            self.hubs = view.provinces.iter().map(|p| p.hub).collect();
+        }
+        !same
+    }
+
+    /// 칸마다의 시설.
+    pub(crate) fn sites(&self) -> Sites<'_> {
+        Sites {
+            factories: &self.factories,
+            hubs: &self.hubs,
         }
     }
 
@@ -612,6 +631,7 @@ impl Desk {
                 control: &self.control,
                 enemies: &self.enemies,
                 armies: &self.armies,
+                landings: &self.landings,
                 pathfinder,
                 pairs,
                 costs,
@@ -734,14 +754,10 @@ impl Desk {
             if !army.field || !shared || army.destination.is_some() {
                 continue;
             }
-            let area = match army.queue.first() {
-                Some(Mission::Occupy(area)) => area.clone(),
-                front => front_cells(front).unwrap_or_default(),
-            };
             // 바다에 선 사단은 구간을 나눌 때 세지 않는다([`Desk::leave_out_adrift`]).
             let ashore = |&i: &usize| !map.is_sea(self.divisions[i].location);
             let mut troops: Vec<_> = self.troops(index).filter(ashore).collect();
-            if area.is_empty() || troops.is_empty() {
+            if troops.is_empty() {
                 continue;
             }
             troops.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
@@ -751,10 +767,19 @@ impl Desk {
                 control: &self.control,
                 enemies: &self.enemies,
                 armies: &self.armies,
+                landings: &self.landings,
                 pathfinder,
                 pairs,
                 costs,
             };
+            let area = match army.queue.first() {
+                Some(Mission::Occupy(area)) => area.clone(),
+                Some(front) => deployment.guarded_cells(front, &troops, &self.divisions),
+                None => continue,
+            };
+            if area.is_empty() {
+                continue;
+            }
             let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
             // 제 군단의 구간이 아닌 칸에 선 사단은 맡은 칸이 없다. 전선의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
             for &i in troops.iter().filter(|_| army.running) {
@@ -762,7 +787,11 @@ impl Desk {
                 let posted = sectors
                     .iter()
                     .any(|s| (Some(s.0), Some(s.1)) == (d.post, d.corps));
-                if !posted && d.assignment == Assignment::Hold && d.path.is_empty() {
+                // 앞바다의 적에게로 부른 사단은 제 군단의 구간 밖에 선다.
+                let called = d
+                    .post
+                    .is_some_and(|p| self.landings.iter().any(|l| l.0 == p));
+                if !posted && !called && d.assignment == Assignment::Hold && d.path.is_empty() {
                     d.stop();
                 }
             }

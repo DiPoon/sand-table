@@ -150,6 +150,13 @@ impl State {
         staff.armies().find(|a| a.id == corps)?.wait
     }
 
+    /// 진영의 전선이 지금의 사단으로 꼭 지킬 항구.
+    #[allow(dead_code)] // 이것을 쓰지 않는 검사 파일도 있다
+    pub fn due_ports(&self, faction: FactionId) -> Vec<ProvinceId> {
+        let due = self.staffs[faction.index()].clone().due_ports();
+        due.into_iter().flat_map(|(_, ports)| ports).collect()
+    }
+
     pub fn controller(&self, p: ProvinceId) -> Option<FactionId> {
         self.provinces[p.index()].controller
     }

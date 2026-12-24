@@ -1,0 +1,365 @@
+//! 내 땅의 전선이 해안도 지키는 것(operations.md §5.2): 어디에 몇이 서는가, 앞바다에 온 적에게 누가 가는가.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::table::{Command, Engine, State};
+use sim::testkit::{add_army, add_division, flood, grid, infantry, warship, without_products};
+use sim::{ArmyId, DivisionId, FactionId, ProvinceId, World};
+use staff::{Mission, Order, Refusal, Task};
+
+const A: ArmyId = ArmyId(1);
+/// 진영 1의 군단.
+const FOE: ArmyId = ArmyId(2);
+
+fn p(id: usize) -> ProvinceId {
+    ProvinceId::from_index(id)
+}
+
+/// 줄마다 한 글자가 한 칸이다: `A`는 진영 0의 땅, `B`는 진영 1의 땅, `~`는 바다. 위아래와 옆으로 이어진다. 시설은
+/// `built`(칸, 공장, 허브)에만 있다.
+fn chart(rows: &[&str], built: &[(usize, u8, u8)]) -> World {
+    let width = rows[0].len();
+    let mut world = grid(width, rows.len(), 2, 0);
+    without_products(&mut world);
+    world.unit_types = vec![infantry(), warship()];
+    let cells: Vec<char> = rows.iter().flat_map(|row| row.chars()).collect();
+    for (at, cell) in cells.iter().enumerate() {
+        world.provinces[at].hub = 0;
+        world.provinces[at].factory = 0;
+        world.initial_control[at] = match cell {
+            'A' => Some(FactionId::from_index(0)),
+            'B' => Some(FactionId::from_index(1)),
+            _ => None,
+        };
+    }
+    for at in (0..cells.len()).filter(|&at| cells[at] == '~') {
+        let (row, column) = (at / width, at % width);
+        let beside = |n: usize| (n / width).abs_diff(row) + (n % width).abs_diff(column) == 1;
+        let near: Vec<usize> = (0..cells.len()).filter(|&n| beside(n)).collect();
+        flood(&mut world, at, &near);
+    }
+    for &(at, factory, hub) in built {
+        world.provinces[at].factory = factory;
+        world.provinces[at].hub = hub;
+    }
+    add_army(&mut world, 0, "A");
+    add_army(&mut world, 1, "B");
+    world
+}
+
+struct Game {
+    engine: Engine,
+    state: State,
+    ours: usize,
+}
+
+impl Game {
+    /// 진영 0의 군단 A의 사단들이 1번부터, 진영 1의 사단들이 그다음 번호를 받는다.
+    fn new(mut world: World, ours: &[usize], theirs: &[usize]) -> Self {
+        for &at in ours {
+            add_division(&mut world, 0, at, Some(A));
+        }
+        for &at in theirs {
+            add_division(&mut world, 1, at, Some(FOE));
+        }
+        let mut engine = Engine::new(world);
+        let state = engine.initial_state(1);
+        let ours = ours.len();
+        Self {
+            engine,
+            state,
+            ours,
+        }
+    }
+
+    fn order(&mut self, faction: usize, order: Order) -> Vec<Refusal> {
+        let faction = FactionId::from_index(faction);
+        let command = Command { faction, order };
+        let result = self.engine.step(&mut self.state, &[command]);
+        result.rejections.into_iter().map(|r| r.reason).collect()
+    }
+
+    /// 군단 A에 작전을 맡기고 실행한다.
+    fn operate(&mut self, task: Task) -> Vec<Refusal> {
+        let order_id = 1;
+        let army = A;
+        let refused = self.order(
+            0,
+            Order::Queue {
+                army,
+                order_id,
+                task,
+            },
+        );
+        if refused.is_empty() {
+            assert_eq!(self.order(0, Order::Start { army }), []);
+        }
+        refused
+    }
+
+    fn wait(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            self.engine.step(&mut self.state, &[]);
+        }
+    }
+
+    /// 우리 사단이 선 칸. 번호 순으로 가지런히 한 것이다.
+    fn stands(&self) -> Vec<usize> {
+        let ours = (1..=self.ours).map(|id| DivisionId(u32::try_from(id).unwrap()));
+        let ours = ours.filter_map(|id| self.state.division(id));
+        let mut at: Vec<_> = ours.map(|d| d.location.index()).collect();
+        at.sort_unstable();
+        at
+    }
+
+    fn count(&self, at: usize) -> usize {
+        self.stands().iter().filter(|&&p| p == at).count()
+    }
+
+    fn mission(&self) -> &Mission {
+        let army = self.state.armies.iter().find(|a| a.id == A).unwrap();
+        army.queue.first().unwrap()
+    }
+
+    /// 전선이 맡은 해안: 값진 항구, 먼저 채울 해안, 나머지.
+    fn coast(&self) -> [Vec<usize>; 3] {
+        let Mission::Front { coast, .. } = self.mission() else {
+            panic!("{:?}", self.mission())
+        };
+        [&coast.ports, &coast.near, &coast.rest]
+            .map(|cells| cells.iter().map(|p| p.index()).collect())
+    }
+
+    fn due(&self) -> Vec<usize> {
+        let due = self.state.due_ports(FactionId::from_index(0));
+        due.iter().map(|p| p.index()).collect()
+    }
+}
+
+/// 국경이 없는 땅. 해안은 3, 10, 17, 24, 31이고, 항구는 17이다.
+fn island() -> World {
+    let rows = ["AAAA~~B"; 5];
+    chart(&rows, &[(17, 1, 1), (7, 1, 0), (6, 1, 0)])
+}
+
+/// 국경이 없으면 값진 항구, 그 둘레, 나머지 해안의 차례로 서고, 남으면 다시 항구부터 겹친다.
+#[test]
+fn an_island_is_held_from_its_port_outwards() {
+    let stands = |n: usize| {
+        let mut g = Game::new(island(), &vec![15; n], &[]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(200);
+        assert_eq!(g.coast(), [vec![17], vec![10, 24], vec![3, 31]]);
+        assert_eq!(g.state.told(A), None, "{n}");
+        g.stands()
+    };
+    assert_eq!(stands(1), [17]);
+    assert_eq!(stands(3), [10, 17, 24]);
+    assert_eq!(stands(5), [3, 10, 17, 24, 31]);
+    assert_eq!(stands(7), [3, 10, 10, 17, 17, 24, 31]);
+}
+
+/// 위는 적과의 국경 여섯 칸(6~11), 아래는 해안 여섯 칸(12~17)이다. 항구는 13(공장 1)과 16(공장 2)이다.
+fn mixed() -> World {
+    let rows = ["BBBBBB", "AAAAAA", "AAAAAA", "~~~~~~", "~~~~~~", "BBBBBB"];
+    chart(&rows, &[(13, 1, 3), (16, 2, 3), (0, 1, 0)])
+}
+
+/// 국경이 있으면 사단의 15%(버림)를 값진 항구부터 먼저 떼어 두고, 나머지는 국경에 선다. 국경의 칸마다 둘이 되면 그다음이 해안에
+/// 선다.
+#[test]
+fn a_land_with_a_border_sets_a_share_aside_for_its_ports() {
+    let stands = |n: usize| {
+        let mut g = Game::new(mixed(), &vec![8; n], &[]);
+        assert_eq!(g.operate(Task::Front(p(6))), []);
+        g.wait(200);
+        let border = (6..12).map(|at| g.count(at)).sum::<usize>();
+        (border, g.count(16), g.count(13), g.due())
+    };
+    // 일곱보다 적으면 국경에만 선다. 몫 밖의 항구는 빈 곳으로 세지 않는다.
+    assert_eq!(stands(6), (6, 0, 0, vec![]));
+    assert_eq!(stands(7), (6, 1, 0, vec![16]));
+    assert_eq!(stands(13), (12, 1, 0, vec![16]));
+    assert_eq!(stands(14), (12, 1, 1, vec![16, 13]));
+    // 국경에 둘씩 서고 남은 둘은 항구의 둘레로 간다.
+    let mut g = Game::new(mixed(), &[8; 16], &[]);
+    assert_eq!(g.operate(Task::Front(p(6))), []);
+    g.wait(200);
+    let shore: Vec<_> = (12..18).map(|at| g.count(at)).collect();
+    assert_eq!(shore.iter().sum::<usize>(), 4, "{shore:?}");
+    assert_eq!((g.count(13), g.count(16)), (1, 1));
+}
+
+/// 적의 땅을 누른 전선과 국경만 맡는 전선은 해안에 서지 않는다.
+#[test]
+fn other_fronts_leave_the_coast_alone() {
+    for task in [Task::Front(p(0)), Task::Border(p(6))] {
+        let mut g = Game::new(mixed(), &[8; 16], &[]);
+        assert_eq!(g.operate(task), []);
+        g.wait(200);
+        assert_eq!(g.coast(), [vec![], vec![], vec![]]);
+        assert_eq!((6..12).map(|at| g.count(at)).sum::<usize>(), 16);
+        assert_eq!(g.due(), []);
+    }
+}
+
+/// 바다를 누르면 거기에 닿은 내 땅의 해안만 맡고, 모든 사단이 거기 선다. 내 땅에 닿지 않는 바다는 거부한다.
+#[test]
+fn a_front_of_the_sea_holds_only_the_coast() {
+    let mut g = Game::new(mixed(), &[8; 6], &[]);
+    assert_eq!(g.operate(Task::Front(p(26))), [Refusal::InvalidLine]);
+    assert_eq!(g.operate(Task::Front(p(20))), []);
+    g.wait(200);
+    assert_eq!(g.stands(), [12, 13, 14, 15, 16, 17]);
+    assert!(matches!(g.mission(), Mission::Front { edges, .. } if edges.is_empty()));
+    assert_eq!(g.due(), [16, 13]);
+}
+
+/// 다른 나라의 해안에 닿지 않는 바다로는 올 적이 없다. 지키지 않는다.
+#[test]
+fn a_closed_sea_is_not_guarded() {
+    let rows = ["AAAAB", "A~~AB", "AAAAB"];
+    let mut g = Game::new(chart(&rows, &[(0, 1, 1), (4, 1, 0)]), &[0; 6], &[]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    assert_eq!(g.coast(), [vec![], vec![], vec![]]);
+}
+
+/// 앞바다에 적의 사단이 보이면 하나 많이 부르고, 돌아가면 저마다 제자리로 돌아간다.
+#[test]
+fn those_near_by_go_where_the_enemy_is_seen_at_sea() {
+    let mut g = Game::new(island(), &[15; 5], &[6, 6]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(200);
+    assert_eq!(g.stands(), [3, 10, 17, 24, 31]);
+    let sail = |to: usize| Order::MoveArmy {
+        army: FOE,
+        destination: p(to),
+    };
+    assert_eq!(g.order(1, sail(4)), []);
+    g.wait(60);
+    // 바다 4는 해안 3에 닿는다. 적이 둘이므로 셋이 선다.
+    assert_eq!(g.state.division(DivisionId(6)).unwrap().location, p(4));
+    assert_eq!(g.count(3), 3);
+    // 나머지 둘은 항구부터 지킨다.
+    assert_eq!(g.count(17), 1);
+    assert_eq!(g.order(1, sail(6)), []);
+    g.wait(200);
+    assert_eq!(g.stands(), [3, 10, 17, 24, 31]);
+}
+
+/// 다섯 칸보다 먼 사단은 부르지 않는다. 멀리 있으면 국경의 제자리에 남는다.
+#[test]
+fn those_far_away_are_not_called() {
+    // 국경은 6과 7 사이, 해안은 0이다. 항구가 없어서 사단은 모두 국경에 선다.
+    let rows = |land: usize| ["~", "~", &"A".repeat(land), "B"].concat();
+    let called = |land: usize| {
+        let row = format!("B{}", rows(land));
+        let world = chart(&[&row], &[(3, 1, 0), (0, 1, 0)]);
+        let border = 2 + land;
+        let mut g = Game::new(world, &[border; 2], &[2]);
+        assert_eq!(g.operate(Task::Front(p(border))), []);
+        g.wait(100);
+        g.count(3)
+    };
+    assert_eq!(called(6), 2);
+    assert_eq!(called(7), 0);
+}
+
+/// 국경이 모두 없어져도 해안이 남아 있으면 전선은 끝나지 않고, 사단은 해안으로 간다.
+#[test]
+fn it_goes_on_with_the_coast_when_the_border_is_gone() {
+    let rows = ["BAAA~~B"];
+    let world = chart(&rows, &[(1, 1, 0), (3, 1, 1), (6, 1, 0)]);
+    let mut g = Game::new(world, &[2, 2], &[]);
+    assert_eq!(g.operate(Task::Front(p(2))), []);
+    g.wait(60);
+    assert_eq!(g.stands(), [1, 1]);
+    g.state.provinces[0].controller = Some(FactionId::from_index(0));
+    g.wait(60);
+    assert_eq!(g.stands(), [3, 3]);
+    assert_eq!(g.state.told(A), None);
+}
+
+/// 항구를 새로 지으면 거기에도 선다.
+#[test]
+fn a_new_port_is_manned() {
+    let rows = ["AAAAAA", "~~~~~~", "~~~~~~", "BBBBBB"];
+    let world = chart(&rows, &[(0, 1, 1), (18, 1, 0)]);
+    let mut g = Game::new(world, &[2], &[]);
+    assert_eq!(g.operate(Task::Front(p(2))), []);
+    g.wait(100);
+    assert_eq!(g.stands(), [0]);
+    g.state.provinces[0].hub = 0;
+    g.state.provinces[5].hub = 3;
+    g.state.provinces[5].factory = 1;
+    g.wait(150);
+    assert_eq!(g.coast()[0], [5]);
+    assert_eq!(g.stands(), [5]);
+}
+
+/// 다시 접속해도 항구와 해안에 선 사단은 움직이지 않는다. 적이 앞바다에 있어 불려 간 사단도 그렇다.
+#[test]
+fn a_return_moves_nobody_off_the_coast() {
+    for (world, from, foes) in [
+        (island(), 15, vec![]),
+        (island(), 15, vec![4, 4]),
+        (mixed(), 8, vec![]),
+        (mixed(), 8, vec![18]),
+    ] {
+        for n in [5, 9, 16] {
+            let mut g = Game::new(world.clone(), &vec![from; n], &foes);
+            let at = p(if from == 8 { 6 } else { 0 });
+            assert_eq!(g.operate(Task::Front(at)), []);
+            g.wait(200);
+            let before = g.stands();
+            for _ in 0..3 {
+                g.state = g.state.reloaded();
+                g.wait(1);
+                let walking = g.state.divisions.iter().filter(|d| !d.path.is_empty());
+                assert_eq!(walking.count(), 0, "{n} {foes:?}");
+            }
+            g.wait(50);
+            assert_eq!(g.stands(), before, "{n} {foes:?}");
+        }
+    }
+}
+
+/// 야전군이면 국경과 해안을 군단끼리 나눈다. 군단이 둘이어도 자리는 하나일 때와 같다.
+#[test]
+fn a_field_army_shares_the_coast_out() {
+    let mut world = island();
+    let b = add_army(&mut world, 0, "C");
+    for at in [15, 15] {
+        add_division(&mut world, 0, at, Some(b));
+    }
+    for at in [15, 15, 15] {
+        add_division(&mut world, 0, at, Some(A));
+    }
+    let mut g = Game::new(world, &[], &[]);
+    g.ours = 5;
+    assert_eq!(g.order(0, Order::CreateField { army: A }), []);
+    let field = g
+        .state
+        .armies
+        .iter()
+        .find(|a| a.field && !a.dissolved)
+        .unwrap()
+        .id;
+    let attach = Order::AttachCorps {
+        army: b,
+        field: Some(field),
+    };
+    assert_eq!(g.order(0, attach), []);
+    let queue = Order::Queue {
+        army: field,
+        order_id: 1,
+        task: Task::Front(p(0)),
+    };
+    assert_eq!(g.order(0, queue), []);
+    assert_eq!(g.order(0, Order::Start { army: field }), []);
+    g.wait(200);
+    assert_eq!(g.stands(), [3, 10, 17, 24, 31]);
+}

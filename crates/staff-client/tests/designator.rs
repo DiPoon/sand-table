@@ -21,8 +21,9 @@ fn question(view: &View, us: FactionId, task: &Task) -> Vec<u8> {
     let control = view.provinces.iter();
     let control = control.map(|p| p.controller.map_or(0, FactionId::get));
     let factories = view.provinces.iter().map(|p| p.factory);
+    let hubs = view.provinces.iter().map(|p| p.hub);
     let mut bytes = vec![us.get()];
-    bytes.extend(control.chain(factories));
+    bytes.extend(control.chain(factories).chain(hubs));
     bytes.extend(wire::task_message(task).encode_to_vec());
     bytes
 }

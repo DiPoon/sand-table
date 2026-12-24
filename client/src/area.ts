@@ -27,11 +27,14 @@ export function missionFrom(m: MissionMessage): Mission {
     borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
     nations: [...m.nations],
     everyone: m.everyone,
+    ports: [...m.ports],
+    coast: [...m.coast],
+    shore: m.shore,
   };
 }
 
 const painted = ({ provinces }: Task): Mission =>
-  ({ kind: MissionKind.OCCUPY, targets: sorted(new Set(provinces)), territory: [], borders: [], nations: [], everyone: false });
+  ({ kind: MissionKind.OCCUPY, targets: sorted(new Set(provinces)), territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false });
 
 /** Waits this long before it asks again for a staff that did not come. */
 const AGAIN_MS = 2000;
@@ -39,7 +42,7 @@ const AGAIN_MS = 2000;
 const MOST_WAYS = 1000;
 
 /**
- * Asks the staff what an order would take on, and which way a division would go. It holds the map only: the control and the factories
+ * Asks the staff what an order would take on, and which way a division would go. It holds the map only: the control, the factories and the hubs
  * go along with every question, so that no answer can be about an earlier view.
  */
 export class Designator {
@@ -132,7 +135,7 @@ export class Designator {
    * not there: then nobody here can tell, and the order can be given all the same. Only an
    * occupation shows even then, as it is the land that was painted, whoever holds it.
    */
-  designate(provinces: readonly Pick<ProvinceState, "controller" | "factory">[], faction: number, task: Task): Mission | null | undefined {
+  designate(provinces: readonly Pick<ProvinceState, "controller" | "factory" | "hub">[], faction: number, task: Task): Mission | null | undefined {
     if (!task.provinces.length) return null; // all of it erased
     if (!this.staff) this.fetch();
     const unasked = task.kind === TaskKind.OCCUPY ? painted(task) : undefined;
@@ -140,13 +143,14 @@ export class Designator {
     const { cells } = this;
     if (!faction || provinces.length !== cells || task.provinces.some((p) => p < 0)) return null;
     const order = toBinary(TaskSchema, create(TaskSchema, task));
-    const question = new Uint8Array(1 + 2 * cells + order.length);
+    const question = new Uint8Array(1 + 3 * cells + order.length);
     question[0] = faction;
     for (let i = 0; i < cells; i++) {
       question[1 + i] = provinces[i].controller;
       question[1 + cells + i] = provinces[i].factory;
+      question[1 + 2 * cells + i] = provinces[i].hub;
     }
-    question.set(order, 1 + 2 * cells);
+    question.set(order, 1 + 3 * cells);
     const answer = this.ask((staff) => staff.designate(question));
     if (answer === undefined) return unasked; // it stopped on this very question
     return answer && (answer.length ? missionFrom(fromBinary(MissionSchema, answer)) : null);
@@ -218,8 +222,8 @@ export class Designator {
 
 /** The names of the nations a front or a destroy is about; null for missions that take no nation, or any. */
 export function nationNames(st: StaticInfo, mission: Mission): string[] | null {
-  const { kind, nations, everyone } = mission;
-  if (everyone || kind !== MissionKind.FRONT && kind !== MissionKind.POCKET && kind !== MissionKind.MAINLAND) return null;
+  const { kind, nations, everyone, shore } = mission;
+  if (everyone || shore || kind !== MissionKind.FRONT && kind !== MissionKind.POCKET && kind !== MissionKind.MAINLAND) return null;
   return nations.map((id) => {
     const f = st.faction(id);
     return f ? f.name || f.key : String(id);

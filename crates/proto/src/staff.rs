@@ -580,6 +580,7 @@ fn stance_message(stance: Stance) -> pb::Stance {
 pub fn task_message(task: &Task) -> pb::Task {
     let (kind, provinces) = match task {
         Task::Front(point) => (pb::TaskKind::Front, vec![point.0]),
+        Task::Border(point) => (pb::TaskKind::Border, vec![point.0]),
         Task::Occupy(area) => (pb::TaskKind::Occupy, ids(area)),
         Task::Destroy(point) => (pb::TaskKind::Destroy, vec![point.0]),
     };
@@ -589,7 +590,7 @@ pub fn task_message(task: &Task) -> pb::Task {
     }
 }
 
-/// 와이어의 지정을 참모의 지정으로. 전선과 섬멸은 클릭한 칸 하나를 받고, 칸의 수가 종류와 맞지 않으면
+/// 와이어의 지정을 참모의 지정으로. 전선과 국경과 섬멸은 클릭한 칸 하나를 받고, 칸의 수가 종류와 맞지 않으면
 /// `None`이다.
 pub fn task_from_message(message: &pb::Task) -> Option<Task> {
     let pb::Task {
@@ -598,6 +599,7 @@ pub fn task_from_message(message: &pb::Task) -> Option<Task> {
     } = message;
     match (pb::TaskKind::try_from(*kind).ok()?, cells.as_slice()) {
         (pb::TaskKind::Front, &[point]) => Some(Task::Front(ProvinceId(point))),
+        (pb::TaskKind::Border, &[point]) => Some(Task::Border(ProvinceId(point))),
         (pb::TaskKind::Occupy, cells) => Some(Task::Occupy(provinces(cells))),
         (pb::TaskKind::Destroy, &[point]) => Some(Task::Destroy(ProvinceId(point))),
         _ => None,
@@ -643,8 +645,15 @@ pub fn commands_message(orders: &[sim::Order]) -> pb::StaffCommands {
 /// 화면이 그릴 계획 전부.
 pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
     let resting = staff.resting();
+    let due = staff.due_ports();
     pb::StaffPlan {
-        armies: staff.armies().map(army_message).collect(),
+        armies: staff
+            .armies()
+            .map(|army| {
+                let at = due.binary_search_by_key(&army.id, |(id, _)| *id);
+                army_message(army, at.map_or(&[], |i| due[i].1.as_slice()))
+            })
+            .collect(),
         divisions: staff
             .divisions()
             .iter()
@@ -775,7 +784,7 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
     }
 }
 
-fn army_message(army: &Army) -> pb::ArmyPlan {
+fn army_message(army: &Army, due: &[ProvinceId]) -> pb::ArmyPlan {
     let sectors = |shares: &[(ProvinceId, ArmyId)]| {
         let sector = |&(p, corps): &(ProvinceId, ArmyId)| pb::Sector {
             province: p.0,
@@ -801,6 +810,7 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         sweep_lost: army.sweep_lost,
         gathered: army.gathered,
         resumes: army.resumes(),
+        due: ids(due),
         ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
         ending: i32::from(match army.ended {
             None => pb::Ending::Unspecified,
@@ -856,15 +866,19 @@ pub fn mission_message(mission: &Mission) -> pb::Mission {
         friendly: friendly.0,
         hostile: hostile.0,
     };
-    let everyone = matches!(
-        mission,
-        Mission::Front {
-            against: Against::Everyone,
-            ..
-        }
-    );
+    let (everyone, shore, coast) = match mission {
+        Mission::Front { against, coast, .. } => (
+            matches!(against, Against::Everyone | Against::Border),
+            matches!(against, Against::Shore),
+            Some(coast),
+        ),
+        _ => (false, false, None),
+    };
     pb::Mission {
         everyone,
+        shore,
+        ports: coast.map_or_else(Vec::new, |c| ids(&c.ports)),
+        coast: coast.map_or_else(Vec::new, |c| ids(&[&c.near[..], &c.rest].concat())),
         kind: i32::from(kind),
         targets: ids(targets),
         territory: ids(territory),

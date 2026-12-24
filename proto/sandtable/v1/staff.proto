@@ -163,6 +163,7 @@ enum TaskKind {
   TASK_KIND_FRONT = 1;
   TASK_KIND_DESTROY = 2;
   TASK_KIND_OCCUPY = 3;
+  TASK_KIND_BORDER = 4; // a front of the own land without its coast; the page has no tool for it
 }
 
 message Task {
@@ -377,6 +378,10 @@ message Mission {
   repeated uint32 nations = 5;
   // A front of the own land that was clicked: every hostile border of it, whichever nation it is with.
   bool everyone = 6;
+  // The coast a front guards besides its borders. Empty for a front of the land of others.
+  repeated uint32 ports = 7; // the ports worth a division, the most worth first
+  repeated uint32 coast = 8; // the rest of it: near those ports, with a factory or a hub, then all other
+  bool shore = 9; // a front of the sea that was clicked: only the coast of ours beside it
 }
 
 // Why an operation ended on its own.
@@ -430,6 +435,9 @@ message ArmyPlan {
   // It goes to a destination, and to its operations again once all are there. Without any, to those
   // of its field army.
   bool resumes = 19;
+  // The ports that its first operation, a front, sets divisions aside for: with few divisions not all
+  // that are worth one. Where none stands is a gap, as on a border.
+  repeated uint32 due = 20;
 }
 
 message DivisionPlan {

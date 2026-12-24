@@ -16,7 +16,6 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
-use crate::placement::front_cells;
 use crate::plans::{Plans, left_to_take, owners};
 
 /// 돌아온 책상과, 그러면서 알게 된 것.
@@ -59,7 +58,8 @@ pub(crate) fn resume(
     let mut desk = Desk::new(faction);
     desk.tick = Some(view.tick);
     desk.control = view.provinces.iter().map(|p| p.controller).collect();
-    desk.see_factories(view);
+    desk.see_sites(view);
+    desk.see_landings(map, view);
     let enemies = view.divisions.iter().filter(|d| d.own.is_none());
     desk.enemies = enemies.map(Enemy::seen).collect();
     if let Some(plans) = plans {
@@ -337,7 +337,7 @@ impl Desk {
         } else if let Some(mission) = owner.and_then(|owner| owner.queue.first()) {
             let end = d.path.back().copied().unwrap_or(d.location);
             let assignment = if self.ours(end) {
-                guards(mission, end).then_some(Assignment::Hold)
+                mission.holds(end).then_some(Assignment::Hold)
             } else {
                 let target = mission.targets().binary_search(&end).is_ok();
                 target.then_some(Assignment::Occupy)
@@ -411,7 +411,7 @@ impl Desk {
     fn open_ended(&self, map: &Map, index: usize) -> bool {
         let area = match self.armies[index].queue.first() {
             Some(Mission::Occupy(area)) => area.clone(),
-            front => front_cells(front).unwrap_or_default(),
+            _ => self.wanted(map, index).unwrap_or_default(),
         };
         if area.iter().any(|&p| !self.ours(p)) {
             return true;
@@ -432,14 +432,5 @@ impl Desk {
             queue.extend(roads.map(|r| r.to).filter(|&p| self.ours(p)));
         }
         area.iter().any(|p| !reached[p.index()])
-    }
-}
-
-/// 이 작전이 지키는 우리 칸인가.
-fn guards(mission: &Mission, at: ProvinceId) -> bool {
-    match mission {
-        Mission::Front { edges, .. } => edges.binary_search_by_key(&at, |e| e.0).is_ok(),
-        Mission::Occupy(area) => area.binary_search(&at).is_ok(),
-        _ => false,
     }
 }
