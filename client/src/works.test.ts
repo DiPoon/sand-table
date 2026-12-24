@@ -292,6 +292,18 @@ describe("orders outstanding", () => {
     building.reached(9);
     expect(building.current()).toEqual(store.works);
   });
+
+  it("raise for no corps what was for one that is told to dissolve, unless that is refused", () => {
+    const store = makeStore([], [{ kind: WorkKind.RAISE, army: 4 }, { kind: WorkKind.RAISE, army: 5 }]);
+    const { building, plans } = store;
+    building.sent(1, { case: "raise", value: { province: 0, unitType: 0, armyId: 4, count: 1 } });
+    const into = () => building.current().map((w) => w.army);
+    expect(into()).toEqual([4, 5, 4]);
+    plans.sent(2, { case: "dissolveCorps", value: { armyId: 4 } });
+    expect(into()).toEqual([0, 5, 0]);
+    plans.rejected(2);
+    expect(into()).toEqual([4, 5, 4]);
+  });
 });
 
 describe("where the products went", () => {

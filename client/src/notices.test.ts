@@ -296,16 +296,23 @@ describe("what became of operations", () => {
   });
 
   it("is one line for each kind of thing, however many it happened to", () => {
-    const event = (kind: ArmyEvent["kind"], id: number, more: Partial<ArmyEvent> = {}): ArmyEvent => ({ kind, army: id, name: `제${id}군단`, field: false, more: false, ...more });
+    const event = (kind: ArmyEvent["kind"], id: number, more: Partial<ArmyEvent> = {}): ArmyEvent => ({ kind, army: id, founded: 0, name: `제${id}군단`, field: false, more: false, ...more });
     const six = [1, 2, 3, 4, 5, 6].map((id) => event("destroy", id));
     const [one, ...rest] = armyNotices(six);
     expect(rest).toEqual([]);
-    expect(one).toMatchObject({ urgent: false, armies: [1, 2, 3, 4, 5, 6] });
+    expect(one).toMatchObject({ urgent: false, armies: [1, 2, 3, 4, 5, 6].map((id) => ({ id, founded: 0 })) });
     expect(one.text).toContain("군단 6개의 섬멸이 끝났습니다");
     const mixed = armyNotices([event("front", 1), event("gathered", 2, { more: true }), event("front", 9, { field: true }), event("breach", 3), event("front", 1)]);
-    expect(mixed.map((n) => [n.text.split(" · ")[0], n.urgent, n.armies])).toEqual([
+    expect(mixed.map((n) => [n.text.split(" · ")[0], n.urgent, n.armies.map((a) => a.id)])).toEqual([
       ["군단 1개와 야전군 1개의 전선이 끝났습니다", false, [1, 9]], ["제2군단", false, [2]], ["제3군단의 섬멸 실패", true, [3]],
     ]);
     expect(mixed[1].text).toContain("작전 실행(V)을 누르면 남은 작전으로");
+  });
+
+  it("is about the corps of that time, not about a later one that has its ID", () => {
+    const watch = new ArmyWatch();
+    const over = (founded: number) => watch.observe({ armies: [army(1, { founded, wait: Wait.FAILED })], factionId: 1, provinces: [] });
+    const both = [...over(3), ...over(8)];
+    expect(armyNotices(both).map((n) => n.armies)).toEqual([[{ id: 1, founded: 3 }, { id: 1, founded: 8 }]]);
   });
 });

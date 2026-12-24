@@ -106,8 +106,11 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     return [from, s.static!.neighbours[from].find((q) => own.includes(q))!];
   });
 
+  // The staff of a page gives its orders when it gets to it, so that no two runs of this war are the same: as a rule about a third
+  // of Poland is left when it falls, but it can be that its last city is the last it has.
   let why = "";
-  await test.step("Poland surrenders with land left, and it is Germany's", async () => {
+  let left = 0;
+  await test.step("Poland surrenders, and the land it has left is Germany's", async () => {
     await danube.keyboard.press("1");
     await danube.keyboard.press("g");
     await redrawn(danube);
@@ -139,23 +142,24 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     await shot(page, "3-nations");
     await page.locator(".nations-close").click();
     const [fall] = await page.evaluate(() => window.sandtable.store.status!.defeats);
-    expect(fall).toMatchObject({ factionId: id.poland, heir: id.germany });
+    ({ left } = fall);
+    expect(fall).toMatchObject({ factionId: id.poland, heir: left ? id.germany : 0 });
     // As a rule too few factories are left first. The war goes a little differently with each tick an
     // order takes, and the last cities can fall together with the last divisions.
     expect([DefeatCause.OVERRUN, DefeatCause.DESTROYED]).toContain(fall.cause);
     if (fall.cause === DefeatCause.OVERRUN) expect(shares.at(-2)).toBeLessThan(45);
     why = fall.cause === DefeatCause.OVERRUN ? "생산 시설을 거의 다 잃고 항복했습니다." : "사단과 생산 시설을 모두 잃었습니다.";
-    expect(fall.left).toBeGreaterThan(0);
-    console.log(`Poland fell at tick ${await page.evaluate(() => window.sandtable.store.tick)} with ${fall.left} of ${start.poland.land} provinces left`);
+    console.log(`Poland fell at tick ${await page.evaluate(() => window.sandtable.store.tick)} with ${left} of ${start.poland.land} provinces left`);
     for (const p of all) {
       await p.waitForFunction((poland) => !window.sandtable.store.provinces.some((v) => v.controller === poland), id.poland);
       expect(await p.evaluate((poland) => window.sandtable.store.divisions.filter((d) => d.faction === poland).length, id.poland)).toBe(0);
     }
     const now = await holdings(page, id.germany);
-    expect(now.land).toBeGreaterThanOrEqual(start.germany.land + fall.left);
+    expect(now.land).toBeGreaterThanOrEqual(start.germany.land + left);
     expect(now.factories).toBeGreaterThanOrEqual(start.germany.factories + start.poland.factories * 0.8);
-    await expect(page.locator(".toast", { hasText: `남은 땅 ${fall.left}칸을 넘겨받았습니다` })).toContainText(`폴란드·발트 — ${why}`);
-    await expect(danube.locator(".toast", { hasText: `남은 땅 ${fall.left}칸이 독일에 넘어갔습니다` })).toBeVisible();
+    const news = (land: string) => `폴란드·발트 — ${why}${left ? ` 남은 땅 ${left}칸${land}` : ""}`;
+    await expect(page.locator(".toast", { hasText: "폴란드·발트 —" })).toHaveText(news("을 넘겨받았습니다."));
+    await expect(danube.locator(".toast", { hasText: "폴란드·발트 —" })).toHaveText(news("이 독일에 넘어갔습니다."));
     await shot(page, "3-surrendered");
     await shot(danube, "3-told");
   });
@@ -172,7 +176,8 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     await expect(poland.locator(".result")).toBeVisible();
     await expect(poland.locator(".result h2")).toHaveText("패배");
     await expect(poland.locator(".result")).toContainText(why);
-    await expect(poland.locator(".result")).toContainText("독일에 넘어갔습니다.");
+    await expect(poland.locator(".result")).toContainText(left ? `남은 땅 ${left}칸이 독일에 넘어갔습니다.` : why);
+    if (!left) await expect(poland.locator(".result")).not.toContainText("남은 땅");
     await expect(poland.locator(".result")).toContainText("나머지 진영이 판을 이어 갑니다.");
     await expect(poland.locator(".watch:visible")).toHaveCount(0); // the whole map is for when it is over
     await shot(poland, "4-result");

@@ -212,6 +212,96 @@ describe("Session", () => {
     expect(FakeSocket.all).toHaveLength(1);
   });
 
+  const taken = (ws: FakeSocket) => {
+    ws.open();
+    ws.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    ws.drop();
+  };
+
+  it("goes on trying a first join whose welcome was lost, until the server lets the lost connection go", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    ws.drop(); // the server may have seated us
+    for (let i = 1; i <= 25; i++) {
+      vi.advanceTimersByTime(2000);
+      taken(FakeSocket.all[i]);
+    }
+    expect(fatal).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[26];
+    back.open();
+    expect(hello(back).sessionToken).toBe("");
+    welcomeAndSnapshot(back, "tok1", 5n);
+    expect(session.state).toBe("open");
+    // Let in, there is no doubt any more: who has the faction now is another, or another window of ours.
+    back.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    back.drop();
+    vi.advanceTimersByTime(2000);
+    taken(FakeSocket.all[27]);
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+  });
+
+  it("does not take its place back from another window, and gets in again once that one is gone", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    welcomeAndSnapshot(ws, "tok1", 5n);
+    ws.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    ws.drop();
+    expect(fatal).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    const next = FakeSocket.all[1];
+    next.open();
+    expect(hello(next).sessionToken).toBe("");
+    welcomeAndSnapshot(next, "tok2", 9n);
+    expect([session.state, store.tick, loadSession(storage)?.token]).toEqual(["open", 9, "tok2"]);
+    // The other window is still there this time.
+    next.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    next.drop();
+    vi.advanceTimersByTime(2000);
+    taken(FakeSocket.all[2]);
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+  });
+
+  it("says that the faction is taken when it still is a minute after the lost welcome", () => {
+    FakeSocket.all[0].open();
+    FakeSocket.all[0].drop();
+    for (let i = 1; i <= 40 && !fatal.length; i++) {
+      vi.advanceTimersByTime(2000);
+      taken(FakeSocket.all[i]);
+    }
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+    expect(FakeSocket.all.length).toBe(32);
+    vi.advanceTimersByTime(10_000);
+    expect(FakeSocket.all.length).toBe(32);
+  });
+
+  it("does not mind being told on the connection it gave up that its place was taken over: that was itself", () => {
+    const old = FakeSocket.all[0];
+    old.open();
+    welcomeAndSnapshot(old, "tok1", 5n);
+    old.silent = true;
+    vi.advanceTimersByTime(5000); // the network was only slow: the server still has the old connection
+    const next = FakeSocket.all[1];
+    next.open();
+    welcomeAndSnapshot(next, "tok2", 6n);
+    old.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    old.drop();
+    vi.advanceTimersByTime(4000);
+    expect([fatal, session.state, FakeSocket.all.length]).toEqual([[], "open", 2]);
+    expect(loadSession(storage)?.token).toBe("tok2");
+    // Nor is the new one ended by that error when it goes later.
+    next.drop();
+    vi.advanceTimersByTime(2000);
+    expect([fatal, FakeSocket.all.length]).toEqual([[], 3]);
+  });
+
+  it("does not doubt who has the faction when no Hello of ours went out", () => {
+    FakeSocket.all[0].drop(); // never opened
+    vi.advanceTimersByTime(2000);
+    taken(FakeSocket.all[1]);
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+  });
+
   it("rejoins after the server shut down", () => {
     const ws = FakeSocket.all[0];
     ws.open();

@@ -39,7 +39,7 @@ import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { sections } from "../roster";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
+import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -444,7 +444,7 @@ export class Game {
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
-        this.surrender = 0;
+        this.surrender = this.store.surrendering ? -1 : 0;
         this.guide.rejoined();
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
@@ -460,6 +460,7 @@ export class Game {
         this.whole = this.store.whole;
         this.watch.reset();
         for (const note of this.untimed.splice(0)) note();
+        if (this.surrender && this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
       }
       timed("notices", () => this.tell(this.watch.observe(this.store)));
     }
@@ -487,7 +488,7 @@ export class Game {
   private matchKey = "";
   /** The defeats already told. */
   private fallen: Status["defeats"] | null = null;
-  /** The surrender sent and not refused: once is enough. */
+  /** The surrender sent and not refused, or -1 for one from before the page joined again: once is enough. */
   private surrender = 0;
 
   /** The match whose aim has been told. */
@@ -663,9 +664,10 @@ export class Game {
     });
   }
 
-  /** Selects these organizations and brings the first to the middle of the map. Several corps are picked together. */
-  private showArmies(ids: readonly number[]) {
-    const armies = ids.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.dissolved) as Army[];
+  /** Selects these organizations, as far as they are still there, and brings the first to the middle of the map. Several corps are picked together. */
+  private showArmies(whom: ArmyNotice["armies"]) {
+    const same = whom.filter(({ id, founded }) => this.store.army(id)?.founded === founded);
+    const armies = same.map(({ id }) => this.ordersOf(id)).filter((a) => a !== null && !a.dissolved) as Army[];
     if (!armies.length) return;
     this.selectArmy(armies[0].id);
     const corps = armies.filter((a) => !a.field);
@@ -1566,7 +1568,7 @@ export class Game {
       this.played.mark(matchKey, factionId);
     }
     const mine = this.played.has(matchKey, factionId);
-    this.topbar.update(this.store, this.conn, this.surrender > 0, mine);
+    this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
@@ -1901,10 +1903,14 @@ export class Game {
     const status = this.store.status;
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     const letter = letterOf(e);
-    // Held down, these would swap the brush back and forth, or say again and again that nothing is left to do.
-    if (e.repeat && ["e", "v", "c", "x"].includes(letter)) return;
+    const digit = /^[1-9]$/.test(e.key);
+    const space = e.code === "Space" || e.key === " ";
     // There is nothing to command: what is left is the time, and the map.
-    if (this.store.whole && e.key !== "Escape" && e.code !== "Space" && e.key !== " " && !"+=-_".includes(e.key)) return;
+    if (this.store.whole && e.key !== "Escape" && !space && !"+=-_".includes(e.key)) return;
+    // Also when the key repeats: the browser would scroll, or change tabs.
+    if (space || (digit && (e.ctrlKey || e.metaKey))) e.preventDefault();
+    // Held down, a key does what one press does. Only the speed and the size of the brush go on, a step at a time.
+    if (e.repeat && !"+=-_".includes(e.key) && e.code !== "BracketLeft" && e.code !== "BracketRight") return;
     if (e.key === "Escape") {
       if (this.store.whole) this.look([]);
       else if (this.box) this.setBox(null);
@@ -1932,13 +1938,11 @@ export class Game {
       else this.cancelDivisionOrders();
     } else if (letter === "v" || letter === "c") {
       this.run(letter === "v");
-    } else if (e.code === "Space" || e.key === " ") {
-      e.preventDefault();
+    } else if (space) {
       if (status?.phase === MatchPhase.RUNNING) this.control({ case: "setPause", value: { paused: !status.paused } });
-    } else if (/^[1-9]$/.test(e.key)) {
+    } else if (digit) {
       const n = Number(e.key);
       if (e.ctrlKey || e.metaKey) {
-        e.preventDefault(); // the browser would change tabs
         this.assignByNumber(n);
         return;
       }

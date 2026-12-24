@@ -100,6 +100,11 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 접속의 `Welcome`이 클라이언트에 닿았다.
+    Welcomed {
+        /// 접속.
+        client: ClientId,
+    },
     /// 연결은 닫히지 않았는데 한동안 소식이 없거나(`quiet`), 다시 소식이 왔다.
     Quiet {
         /// 접속.
@@ -236,6 +241,9 @@ struct Player {
     /// 들어온 순서. 가장 작은 참가자가 호스트다.
     order: u64,
     token: String,
+    /// 들어올 때 낸 토큰. `Welcome`이 닿은 것을 알면([`Event::Welcomed`]) 비운다. 그 전에 연결이 끊기면
+    /// 클라이언트가 가진 것은 이것뿐이라, 그때까지는 이것으로도 돌아올 수 있다.
+    came_with: String,
     /// 한동안 소식이 없는가([`Event::Quiet`]).
     quiet: bool,
     /// 마지막으로 보낸 뷰. 다음 틱의 델타는 이것과의 차이다.
@@ -249,6 +257,11 @@ struct Player {
 }
 
 impl Player {
+    /// 이 자리를 이어받을 토큰인가.
+    fn is_proven_by(&self, token: &str) -> bool {
+        !token.is_empty() && (token == self.token || token == self.came_with)
+    }
+
     /// 큐에 넣는다. 너무 밀렸으면 거짓이다.
     fn send(&mut self, message: Outgoing) -> bool {
         let is_result = matches!(message, Outgoing::CommandResult { .. });
@@ -985,6 +998,13 @@ impl Room {
                     self.answer(client, seq, Err(RejectReason::Stale), self.state.tick + 1);
                 }
             }
+            Event::Welcomed { client } => {
+                if let Some(index) = self.player_index(client)
+                    && let Some(player) = &mut self.players[index]
+                {
+                    player.came_with.clear();
+                }
+            }
             Event::Quiet { client, quiet } => {
                 if let Some(index) = self.player_index(client)
                     && let Some(player) = &mut self.players[index]
@@ -1073,8 +1093,8 @@ impl Room {
         }
 
         let mut order = None;
-        if let Some(old) = &self.players[index] {
-            if token.is_empty() || token != old.token {
+        if let Some(old) = &mut self.players[index] {
+            if !old.is_proven_by(token) {
                 refuse(
                     ErrorCode::FactionTaken,
                     format!("faction {faction_key:?} is taken"),
@@ -1084,6 +1104,15 @@ impl Room {
             // 서버가 아직 살아 있다고 여기는 연결 위로 같은 참가자가 다시 접속했다. 들어온
             // 순서를 이어받으므로 호스트는 그대로 호스트다.
             order = Some(old.order);
+            // 옛 연결이 다른 창의 것이면 그 창에 알린다. 그 창은 토큰을 버린다. 알리지 않으면 그 토큰으로 다시
+            // 접속해, `Welcome`이 아직 닿지 않은 이 연결을 도로 밀어낼 수 있다.
+            if let Some(dropped) = old.dropped.take() {
+                let _ = dropped.send(ErrorMessage {
+                    code: ErrorCode::FactionTaken,
+                    message: "another connection took the place over".into(),
+                    fatal: true,
+                });
+            }
             self.drop_player(index);
         }
         let order = order.unwrap_or_else(|| {
@@ -1093,6 +1122,7 @@ impl Room {
 
         let faction = FactionId::from_index(index);
         let view = self.view_for(faction);
+        let came_with = token.to_owned();
         let token = new_token();
         tracing::info!(name = %name, faction = faction_key, "player joined");
         self.players[index] = Some(Player {
@@ -1101,6 +1131,7 @@ impl Room {
             faction,
             order,
             token: token.clone(),
+            came_with,
             quiet: false,
             last_view: view.clone(),
             outbox,

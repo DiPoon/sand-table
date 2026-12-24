@@ -296,6 +296,21 @@ describe("Store", () => {
     expect(see(15n, walking)).toMatchObject({ path: [1], waypoints: [], post: -1, progress: 12000 }); // without a staff
   });
 
+  it("knows of a surrender that the server has taken and not applied, until the next match", () => {
+    const joins = (surrenders: boolean) => {
+      store.welcome(wire(WelcomeSchema, {
+        factionId: welcome.factionId, static: welcome.static, status: { paused: true, tick: 20n },
+        pendingCommands: [
+          { cmd: { case: "setCommander", value: { armyId: 1, commander: 3 } } },
+          ...(surrenders ? [{ cmd: { case: "surrender" as const, value: {} } }] : []),
+        ],
+      }));
+      store.snapshot(wire(SnapshotSchema, { tick: 20n }));
+      return store.surrendering;
+    };
+    expect([joins(true), joins(false)]).toEqual([true, false]);
+  });
+
   it("restores accepted commands from the new snapshot and retires them on the next delta", () => {
     const armyId = 1;
     store.plans.sent(1, { case: "cancelOrders", value: { armyId: 2 } });
