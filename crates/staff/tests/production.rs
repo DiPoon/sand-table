@@ -2790,6 +2790,25 @@ fn a_new_division_does_not_go_past_a_held_one_of_a_jammed_line() {
     panic!("nothing new was begun: {:?}", game.works());
 }
 
+/// 들어오는 것이 없는 땅에서는 멈춘 사단을 이을 만큼 쌓일 일이 없으므로, 있는 재고로 만들 수 있는 싼 사단을 막지 않는다.
+#[test]
+fn a_held_division_does_not_keep_a_new_one_from_a_land_that_makes_nothing() {
+    let (mut game, begun) = raising_held_for_stock(with_a_cheap_type(1).0, 500);
+    let mut list = game.staff.production().clone();
+    list.raise = UnitTypeId(1);
+    game.give(&list);
+    for province in &mut game.state.provinces {
+        if province.controller == Some(us()) {
+            province.factory = 0;
+        }
+    }
+    // 싼 것의 값(2,000)은 대지만, 멈춘 것의 남은 값(12,000쯤)에는 못 미친다.
+    hold_stock(&mut game, 5000 * PRODUCT);
+    let held = |id: &WorkId| game.works().iter().any(|w| w.id == *id && w.paused());
+    assert!(begun.iter().all(held), "{:?}", game.works());
+    assert!(!going(&game).is_empty(), "a cheap one is begun");
+}
+
 /// 재고 채우기, 사단 창설, 생산 시설의 차례로 하는 판. 사단은 군단마다의 수를 채워 더 시작하지 않고, 시작한 것은 모두 재고를
 /// 기다리느라 멈춰 있다. 재고는 목표보다 5,000 많다: 공장은 지을 수 있지만, 들어오는 것이 적어 사단은 아직 잇지 못한다.
 /// 공장은 `level`짜리 하나만 남긴다.
