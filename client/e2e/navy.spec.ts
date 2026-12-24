@@ -185,7 +185,7 @@ test("warships and landings", async ({ page }) => {
     await page.evaluate((id) => window.sandtable.selectOnly(id), place.division);
     await point(page, place.shore);
     await expect(hint(page)).toHaveText(/에서 배를 타고 .*에 내림/);
-    const shown = await page.evaluate(() => window.sandtable["hl"].crossing!);
+    const shown = await page.evaluate(() => window.sandtable["hl"].crossing![0]);
     expect(shown).toMatchObject({ from: place.from, boards: place.boards, lands: place.shore });
     await shot(page, "preview");
     // Those too worn to attack do not get off at a shore of another. One is told of them, and all of them are stopped.
@@ -366,7 +366,7 @@ test("warships and landings", async ({ page }) => {
     }, both);
     await page.keyboard.press("x");
     const told = page.locator(".toast", { hasText: "내린 다음에 멈춥니다" });
-    await expect(told).toHaveText([new RegExp(`바다를 건너는 사단 ${afloat.length}개는 내린 다음에 멈춥니다`)]);
+    await expect(told).toHaveText([new RegExp(`바다를 건너는 사단 ${afloat.length}개는 .*에 내린 다음에 멈춥니다`)]);
     const goes = await page.evaluate((both) => {
       const { store } = window.sandtable;
       const shore = (p?: number) => p !== undefined && !store.static!.isSea(p);

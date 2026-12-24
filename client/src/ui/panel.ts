@@ -338,7 +338,8 @@ export class InfoPanel {
     }
     if (view.hub > 0) {
       const port = store.static!.isHarbor(id);
-      const row = this.row(t, S.supplyHub, port ? `${S.level(view.hub)} · ${S.port}` : S.level(view.hub));
+      const guarded = !own || store.divisionsIn(id).some((d) => d.own && !d.retreating);
+      const row = this.row(t, S.supplyHub, [S.level(view.hub), ...(port ? [S.port, ...(guarded ? [] : [S.unguarded])] : [])].join(" · "));
       if (port) row.title = S.portHint;
     }
     if (!own) return;

@@ -924,8 +924,8 @@ export class Store {
     if (this.losses.length > RAIL_DAY) this.losses.shift();
   }
 
-  /** The port where a send leaves the water. */
-  private landing(path: readonly number[]): number {
+  /** Where a way over the sea leaves the water. */
+  landing(path: readonly number[]): number {
     let last = path.length - 1;
     while (last > 0 && !this.static?.isSea(path[last - 1])) last--;
     return path[last];
