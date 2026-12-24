@@ -159,9 +159,13 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
 
   // By now the player's corps are the first four, and the fourth is the one founded above.
   await test.step("the player is told at once who does not join a corps that is refused", async () => {
+    // Had the page heard of the refusal by the second order, it would found a corps with those two: nobody would wait for one.
+    relay.holdDown();
     await fill(page, second, LIMIT);
     await sendTo(page, [troops[3]], 5);
     await sendTo(page, [troops[4], troops[5]], 5);
+    await expect(stranded(page, 2)).toHaveCount(0);
+    relay.release();
     await expect(stranded(page, 2)).toBeVisible(); // the match stands still: no view comes to tell it from
     await advance(page);
     expect(await corpsOf(page, troops.slice(3, 6))).toEqual([third, third, third]);
