@@ -1166,6 +1166,48 @@ fn the_first_port_takes_no_more_than_its_share() {
     );
 }
 
+/// 땅으로 온 것은 짓고 있는 해안이라도 여느 칸처럼 재고가 된다. 공사의 몫까지로 줄지 않는다.
+#[test]
+fn what_comes_by_land_to_the_first_port_is_stock() {
+    let mut world = navy(&[(0, 4)], &[]);
+    world.initial_control[4] = Some(side(0));
+    world.initial_control[5] = Some(side(0));
+    world.provinces[5].hub = 1;
+    world.rules.economy.hub_build.cost.fill(1000 * PRODUCT);
+    world.rules.economy.hub_build.pace = 5 * PRODUCT;
+    let mut g = Game::new(world);
+    g.set_stock(5, 3000);
+    g.order(vec![build_hub(4, 1), send(&[5, 4], 10)]);
+    assert_eq!((hub(&g, 4), g.moved(), g.stock(4)), ((0, 0), vec![10], 10));
+}
+
+/// 항구를 짓는 해안에 닿기 전에 지나는 다른 해안은 여느 때처럼 항구여야 한다.
+#[test]
+fn the_way_to_the_first_port_lands_nowhere_else_without_a_port() {
+    // 항구 0 ~~ 해안 3 - 항구 4 ~~ 짓는 해안 7. 1, 2와 5, 6이 바다다.
+    let mut world = grid(8, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    for sea in [1, 2, 5, 6] {
+        flood(&mut world, sea, &[sea - 1, sea + 1]);
+    }
+    for (at, province) in world.provinces.iter_mut().enumerate() {
+        province.hub = u8::from(at == 0 || at == 4);
+    }
+    idle_factories(&mut world, &[0]);
+    let mut g = Game::new(world);
+    let harbors = [0, 3, 4, 7].map(|at| g.engine.world().is_harbor(p(at)));
+    assert_eq!(harbors, [true; 4]);
+    g.set_stock(0, 300);
+    g.order(vec![build_hub(7, 1), send(&[0, 1, 2, 3, 4, 5, 6, 7], 200)]);
+    g.wait(3);
+    assert_eq!((hub(&g, 7), g.stock(0)), ((0, 0), 300));
+    // 그 해안도 항구면 간다.
+    g.state.provinces[3].hub = 1;
+    g.step();
+    assert!(g.stock(0) < 300);
+    assert_eq!(g.stock(7), 0);
+}
+
 /// 두 보내기가 같은 공사로 와도 마지막 몫까지만 내리고, 다 지어진 틱에 남는 것은 떠나지 않는다.
 #[test]
 fn two_sends_share_the_last_of_the_first_port() {
