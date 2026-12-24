@@ -62,8 +62,13 @@ pub(crate) struct Cancelled {
 }
 
 impl Production {
-    /// 맡겨 둘 것.
+    /// 맡겨 둘 것. 해체하라고 한 군단에 정해 둔 것도 든다.
     pub(crate) fn wishes(&self) -> Wishes {
+        if let Some(aside) = self.aside.first() {
+            let mut whole = self.clone();
+            whole.give_back(aside.army);
+            return whole.wishes();
+        }
         let cancelled = self.cancelled.iter().filter_map(|&(id, _)| {
             let own = self.auto(id).map(|index| &self.own[index]);
             let own = own.map(|own| (own.task, Some(own.line), own.progress));

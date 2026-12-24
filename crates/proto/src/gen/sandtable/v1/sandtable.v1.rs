@@ -1564,7 +1564,8 @@ pub struct SetProduction {
     #[prost(message, optional, tag="1")]
     pub list: ::core::option::Option<ProductionList>,
 }
-/// A build, a raise or a send of the staff that was not sent, or that the server refused.
+/// A build, a raise or a send of the staff that was not sent, or that the server refused. Or the
+/// dissolution of a corps that the server refused: the corps goes on as it was.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DroppedCommand {
     #[prost(message, optional, tag="1")]

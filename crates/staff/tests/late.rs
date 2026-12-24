@@ -41,6 +41,8 @@ struct Late {
     log: Vec<Vec<sim::Order>>,
     /// 이 번호의 이동은 답이 왔는데 적용되지 않는다.
     lost: Option<u32>,
+    /// 서버가 해체를 거부한다.
+    refuses: bool,
 }
 
 impl Late {
@@ -61,6 +63,7 @@ impl Late {
             again: 0,
             log: Vec::new(),
             lost: None,
+            refuses: false,
         }
     }
 
@@ -128,6 +131,9 @@ impl Late {
             let orders = self.staff.commands();
             self.log.push(orders.clone());
             for order in orders {
+                if self.refuses && matches!(order, sim::Order::DissolveCorps { .. }) {
+                    continue;
+                }
                 if let Some(division) = order.division() {
                     self.given += 1;
                     answered.push(self.given);
@@ -372,6 +378,125 @@ fn marches_over_the_sea_are_given_once() {
                     assert_eq!(places[..3], [p(ends); 3], "{case}");
                 }
             }
+        }
+    }
+}
+
+/// 모이는 군단을 해체하라고 했는데 서버가 거부했다. 뷰가 늦어도 사단들은 모이라고 한 곳에 서고, 같은 이동을 거듭 내지 않는다.
+#[test]
+fn a_corps_that_is_not_dissolved_gathers_however_late_the_views() {
+    for turn in [0, 1, 7, 16, 24] {
+        for heard_after in [0, 1, 3] {
+            for delay in DELAYS {
+                let case = format!("delay {delay}, turned at {turn}, heard after {heard_after}");
+                let mut game = Late::corps(delay);
+                let army = ArmyId(1);
+                game.order(&Order::MoveArmy {
+                    army,
+                    destination: p(48),
+                });
+                game.lead(turn);
+                let before = game.again;
+                game.refuses = true;
+                game.order(&Order::DissolveCorps {
+                    army: army.since(0),
+                });
+                game.lead(heard_after);
+                game.order(&Order::Dropped(sim::Order::DissolveCorps {
+                    army: army.since(0),
+                }));
+                game.lead(250);
+                assert_eq!(game.places(), [p(48); 3], "{case}");
+                assert!(game.standing(), "{case}");
+                assert!(game.again <= before + 1, "{case}: {} again", game.again);
+            }
+        }
+    }
+}
+
+/// 해체되면 사단들이 서는 곳은 뷰가 늦어도 같다.
+#[test]
+fn a_corps_that_is_dissolved_leaves_its_divisions_where_they_would_be_on_time() {
+    for turn in [0, 1, 7, 16, 24] {
+        let mut on_time = None;
+        for delay in DELAYS {
+            let mut game = Late::corps(delay);
+            let army = ArmyId(1);
+            game.order(&Order::MoveArmy {
+                army,
+                destination: p(48),
+            });
+            game.lead(turn);
+            game.order(&Order::DissolveCorps {
+                army: army.since(0),
+            });
+            game.lead(250);
+            assert!(game.standing(), "delay {delay}, turned at {turn}");
+            let places = game.places();
+            let expected = on_time.get_or_insert_with(|| places.clone());
+            assert_eq!(places, *expected, "delay {delay}, turned at {turn}");
+        }
+    }
+}
+
+/// 바다를 건너는 군단을 해체하라고 했는데 서버가 거부하면, 하던 대로 모두 건너가 모인다.
+#[test]
+fn a_corps_at_sea_that_is_not_dissolved_goes_on_over_it() {
+    for heard_after in [0, 1, 3] {
+        for delay in [0, 2] {
+            let mut game = Late::coast(delay, false);
+            let army = ArmyId(1);
+            let destination = p(17); // 해안(16)의 안쪽
+            game.order(&Order::MoveArmy { army, destination });
+            game.sail();
+            let named = army.since(0);
+            game.refuses = true;
+            game.order(&Order::DissolveCorps { army: named });
+            game.lead(heard_after);
+            let refused = sim::Order::DissolveCorps { army: named };
+            game.order(&Order::Dropped(refused));
+            game.lead(250);
+            let case = format!("delay {delay}, heard after {heard_after}");
+            assert_eq!(game.places()[..3], [p(17); 3], "{case}");
+        }
+    }
+}
+
+/// 부두에서 바다 건너로 모이라고 하자마자 해체하라고 했고, 거부된 것을 듣지 못한 채 다시 접속했다. 우리 땅으로 건너려던 것이면 길 없이
+/// 서 있어도 쉬는 것이 아니다. 적의 해안에 내리려던 것이면 지친 사단은 부두에서 쉰다.
+#[test]
+fn a_corps_on_the_quay_that_was_not_dissolved_sails_after_joining_again() {
+    for theirs in [false, true] {
+        let mut game = Late::coast(0, theirs);
+        let army = ArmyId(1);
+        let to = |at| Order::MoveArmy {
+            army,
+            destination: p(at),
+        };
+        game.order(&to(13));
+        game.lead(200);
+        assert_eq!(game.places()[..3], [p(13); 3]);
+        for d in &mut game.state.divisions[..3] {
+            d.org = 300;
+        }
+        game.order(&to(16));
+        // 같은 틱 안에, 떠나라는 이동을 낸 다음에 해체하라고 했다. 그 이동은 정지로 덮인다.
+        assert_eq!(game.staff.commands().len(), 3);
+        let army = army.since(0);
+        game.order(&Order::DissolveCorps { army });
+        game.staff.commands();
+        let plans = game.staff.plans();
+        game.engine.step(&mut game.state, &[]);
+        let map = Map::of(game.engine.world());
+        let view = View::build(game.engine.world(), &game.state, us());
+        game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+        game.lead(2);
+        let resting = |d: &staff::Division| d.assignment == staff::Assignment::Recovering;
+        let resting = game.staff.observed().1.iter().filter(|d| resting(d));
+        assert_eq!(resting.count(), if theirs { 3 } else { 0 });
+        if !theirs {
+            game.lead(250);
+            assert_eq!(game.places()[..3], [p(16); 3]);
         }
     }
 }

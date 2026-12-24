@@ -69,7 +69,10 @@ pub(crate) fn resume(
     // 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아갔으면, 자리를 나눠 준 명령도 없던 일이 됐다. 실행 중인 조직은 모두 지금의
     // 사단들에서 다시 나눈다.
     let rewound = plans.is_some_and(|plans| plans.tick > view.tick);
-    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다.
+    // 끊기기 전의 참모가 해체하라고 한 군단. 그때 이미 남은 조직의 자리를 다시 정해 걷게 했다.
+    let told = desk.armies.iter().filter(|a| !a.field && a.dissolved);
+    let told: Vec<_> = told.map(|a| a.id).collect();
+    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다. 같은 칸을 맡은 다른 전선도 그렇다.
     let mut gone = desk.meet_corps(view);
     let bereft = |army: &Army| army.redeploy;
     let mut again: Vec<_> = desk
@@ -78,6 +81,12 @@ pub(crate) fn resume(
         .filter(|a| bereft(a))
         .map(|a| a.id)
         .collect();
+    // 그 군단이 아직 있으면 서버가 거부했거나, 해체가 틱을 기다리고 있다. 거부됐으면 군단이 있는 것으로 자리를 도로 나눠야 한다.
+    for i in told.iter().filter_map(|&id| army::find(&desk.armies, id)) {
+        let owner = army::effective(&desk.armies, desk.armies[i].id);
+        again.extend(owner.map(|owner| desk.armies[owner].id));
+        again.extend(desk.holders(desk.front_left_by(i)));
+    }
 
     // 맡던 땅이 달라졌거나 작전이 끝나 다음 것으로 넘어간 조직은 자리를 다시 나눈다.
     let current = |desk: &Desk| -> Vec<_> {
@@ -110,7 +119,9 @@ pub(crate) fn resume(
         .iter()
         .filter_map(|d| Some((d, d.own.as_ref()?)));
     desk.divisions = own.map(|(d, own)| Division::seen(d, own)).collect();
-    gone.extend(desk.realign(map, view, pending));
+    let (dissolved, bereft) = desk.realign(map, view, pending);
+    gone.extend(dissolved);
+    again.extend(bereft);
     let marches = marches(pending);
     let mut cut_short = Vec::new();
     let mut settled = true;
@@ -138,7 +149,9 @@ pub(crate) fn resume(
             continue;
         };
         let end = d.path.back().copied().unwrap_or(d.location);
-        let unheard = !d.retreating && plans.unheard(d.id, end);
+        let halted =
+            d.corps.is_some_and(|id| told.contains(&id)) && desk.halted(map, pathfinder, d);
+        let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
         if by_hand == Some(Way::CutShort) {
@@ -270,6 +283,26 @@ impl Desk {
         let whole = cost(&mut whole.into_iter())?;
         let joined = cost(&mut d.path.iter().chain(&rest).copied())?;
         (joined == whole).then_some(rest)
+    }
+
+    /// 해체하라고 했던 군단의 사단이, 모이러 나서기 전에 그 때문에 서 있는가. 끊기기 전의 참모는 나서지 않은 사단을 세운다.
+    ///
+    /// 적지 앞에서 쉬는 사단도 길이 비어 있다. 그런 사단은 집결지로 가는 다음 칸이 적지다. 배를 탈 차례면 바다 건너 처음 닿는 땅을 본다: 적의 해안에 내릴 사단은 부두에서 쉰다. 서버의 길만으로는 둘을 가리지 못하므로,
+    /// 해체와 상관없는 군단의 사단에는 묻지 않는다.
+    fn halted(&self, map: &Map, pathfinder: &mut Pathfinder, d: &Division) -> bool {
+        if !d.path.is_empty() || d.entered_from.is_some() || d.retreating {
+            return false;
+        }
+        let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+        let Some(to) = owner.and_then(|i| self.armies[i].destination) else {
+            return false;
+        };
+        let unit = map.unit_type(d.unit_type);
+        let way = pathfinder.find_direct(map, unit, |p| self.ours(p), d.location, to);
+        way.is_some_and(|way| {
+            let shore = way.iter().find(|&&p| !map.is_sea(p));
+            shore.is_some_and(|&p| self.ours(p))
+        })
     }
 
     /// 직접 받은 이동이 아닌 사단이 무엇을 하고 있었는지, 군단의 작전과 길의 끝에서 읽는다.

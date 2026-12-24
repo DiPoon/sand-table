@@ -588,6 +588,63 @@ describe("Session with the staff", () => {
     expect(fromBinary(StaffOrderSchema, last.order!).order.case).toBe("droppedCommand");
   });
 
+  describe("a corps that the server does not dissolve", () => {
+    const refusal = { status: CommandStatus.REJECTED, reason: RejectReason.QUEUE_FULL };
+    const stays: MessageInitShape<typeof StaffPlanSchema> = { armies: [{ id: 3, field: true, name: "as it was" }] };
+    /** The player has it dissolved. */
+    const told = (ws: FakeSocket) => {
+      const seq = session.order({ case: "dissolveCorps", value: { armyId: 1 } });
+      staff.answer({ refusal: 0, plan: { armies: [{ id: 3, field: true, name: "without it" }] }, commands: [dissolve(1)] });
+      expect(sent(ws).at(-1)!.clientSeq).toBe(seq);
+      staff.asked = [];
+      return seq;
+    };
+    const asked = () => staff.asked.filter((r) => r.order).map((r) => fromBinary(StaffOrderSchema, r.order!).order);
+
+    it.each(["at once", "in its tick"])("has its plan back with the word that it was refused, %s", (when) => {
+      const ws = connect();
+      enter(ws, PAUSED);
+      const seq = told(ws);
+      if (when !== "at once") ws.deliver({ msg: { case: "commandResult", value: { clientSeq: seq, status: CommandStatus.ACCEPTED, applyTick: 6n } } });
+      results.length = 0;
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq: seq, ...refusal } } });
+      expect(asked()).toMatchObject([{ case: "droppedCommand", value: { command: dissolve(1) } }]);
+      expect(results).toEqual([]);
+      const before = sent(ws).length;
+      staff.answer({ plan: stays, commands: [march(1)], keep: kept(5) });
+      expect(store.army(3)?.name).toBe("as it was");
+      expect(results).toEqual([{ clientSeq: seq, ...refusal }]);
+      expect(sent(ws).slice(before).map((c) => c.cmd.case)).toEqual(["marchDivision"]);
+      expect(keeps(ws).at(-1)![1]).toBe(5);
+    });
+
+    it("is of no concern to the staff once it is dissolved, nor is another command that was refused", () => {
+      const ws = connect();
+      enter(ws, RUNNING);
+      const seq = told(ws);
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq: seq, status: CommandStatus.ACCEPTED, applyTick: 6n } } });
+      const other = session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+      staff.answer({ refusal: 0, plan: {}, commands: [assign(1)] });
+      staff.asked = [];
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq: other, ...refusal } } });
+      expect(asked()).toEqual([]);
+    });
+
+    it("is one of the commands nobody heard of, if the connection goes before the staff has answered", () => {
+      const ws = connect();
+      enter(ws, RUNNING);
+      const seq = told(ws);
+      results.length = 0;
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq: seq, ...refusal } } });
+      ws.drop();
+      staff.answer({ plan: stays });
+      expect(results).toEqual([]);
+      vi.advanceTimersByTime(3000);
+      enter(FakeSocket.all.at(-1)!, RUNNING, "m1", stays, 1);
+      expect(trouble).toContain("unheard 1");
+    });
+  });
+
   it("sends nothing into the next match that the staff gave for the last one", () => {
     const ws = connect();
     enter(ws, RUNNING);
@@ -776,6 +833,7 @@ describe("Session with the staff", () => {
       warned.mockClear();
       for (const clientSeq of [...quiet, ...own]) {
         ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: REJECTED, reason: RejectReason.STALE } } });
+        while (staff.waits) staff.answer({ plan: {} }); // of a corps that stays the staff hears first
       }
       expect(results.map((r) => r.clientSeq)).toEqual(own);
     });
