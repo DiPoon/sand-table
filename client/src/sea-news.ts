@@ -12,7 +12,8 @@ export type SeaEvent =
   | { kind: "shut"; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
-  | { kind: "landed"; nation: string; divisions: number; province: number };
+  // `taken`: the province is lost already. Otherwise they still fight for it.
+  | { kind: "landed"; nation: string; divisions: number; province: number; taken: boolean };
 
 /** The same thing is not told again for so many ticks after it was. */
 const QUIET = RAIL_DAY;
@@ -72,7 +73,7 @@ export class SeaWatch {
       news.push({ kind: "sunk", amount: [...this.lost.values()].reduce((n, x) => n + x, 0), province, seas: this.lost.size });
       this.lost.clear();
     }
-    const landings = new Map<string, { nation: string; divisions: number; province: number }>();
+    const landings = new Map<string, { nation: string; divisions: number; province: number; taken: boolean }>();
     for (const d of store.divisions) {
       const before = last.get(d.id);
       if (!before || store.isShip(d)) continue;
@@ -81,7 +82,7 @@ export class SeaWatch {
         if (before.afloat && !store.afloat(d) && ours[province]) {
           const by = store.static?.faction(d.faction);
           const key = `${province} ${d.faction}`;
-          const there = landings.get(key) ?? { nation: by?.name || by?.key || "?", divisions: 0, province };
+          const there = landings.get(key) ?? { nation: by?.name || by?.key || "?", divisions: 0, province, taken: !this.ours[province] };
           there.divisions++;
           landings.set(key, there);
         }
@@ -104,11 +105,12 @@ export function seaNotices(
 ): { text: string; urgent: boolean; province: number; divisions: number[] }[] {
   const out: { text: string; urgent: boolean; province: number; divisions: number[] }[] = [];
   const landed = events.filter((e) => e.kind === "landed");
-  for (const nation of new Set(landed.map((e) => e.nation))) {
-    const theirs = landed.filter((e) => e.nation === nation);
-    const [{ province }] = theirs;
+  for (const first of landed) {
+    const theirs = landed.filter((e) => e.nation === first.nation && e.taken === first.taken);
+    if (theirs[0] !== first) continue;
+    const { nation, province, taken } = first;
     const count = theirs.reduce((n, e) => n + e.divisions, 0);
-    out.push({ text: S.seaNews.landed(nation, count, nameOf(province), theirs.length), urgent: true, province, divisions: [] });
+    out.push({ text: S.seaNews.landed(nation, count, nameOf(province), theirs.length, taken), urgent: true, province, divisions: [] });
   }
   for (const kind of ["driven", "unfit", "struck"] as const) {
     const about = events.flatMap((e) => (e.kind === kind ? [e] : []));

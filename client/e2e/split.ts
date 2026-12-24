@@ -15,6 +15,7 @@ const SECONDS: Record<string, number> = {
   "cut-off.spec.ts": 60,
   "kept-plans.spec.ts": 50,
   "rejoin.spec.ts": 40,
+  "navy.spec.ts": 40,
   "guide.spec.ts": 40,
   "building.spec.ts": 40,
   "receive.spec.ts": 40,

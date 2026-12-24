@@ -295,7 +295,16 @@ describe("news of the sea", () => {
   it("tells of enemies that come ashore on the player's land, and not of those that go home", () => {
     const enemy = (id: number, province: number) => ours(id, province, { faction: 2, own: false });
     begin([enemy(1, 2), enemy(2, 2), enemy(3, 4), enemy(4, 0)]);
-    expect(after({ divisions: [enemy(1, 1), enemy(2, 1), enemy(3, 5), enemy(4, 1)] })).toEqual([{ kind: "landed", nation: store.static!.faction(2)?.name || store.static!.faction(2)?.key || "?", divisions: 2, province: 1 }]);
+    expect(after({ divisions: [enemy(1, 1), enemy(2, 1), enemy(3, 5), enemy(4, 1)] })).toEqual([{ kind: "landed", nation: store.static!.faction(2)?.name || store.static!.faction(2)?.key || "?", divisions: 2, province: 1, taken: false }]);
+  });
+
+  it("says whether the province where they come ashore is lost already", () => {
+    const enemy = (id: number, province: number) => ours(id, province, { faction: 2, own: false });
+    begin([enemy(1, 2), enemy(2, 2)]);
+    const lost = { id: 1, visible: true, controller: 2 };
+    expect(after({ provinces: [lost], divisions: [enemy(1, 1)] })).toMatchObject([{ kind: "landed", province: 1, taken: true }]);
+    // Nobody's port any more: those who follow are no landing.
+    expect(after({ divisions: [enemy(2, 1)] })).toEqual([]);
   });
 
   it("puts all of a kind in one line, that leads to them", () => {
@@ -303,15 +312,17 @@ describe("news of the sea", () => {
       { kind: "sunk", amount: 4, province: 3, seas: 1 },
       { kind: "struck", name: "1사단", division: 1, province: 3 },
       { kind: "struck", name: "2사단", division: 2, province: 4 },
-      { kind: "landed", nation: "A", divisions: 2, province: 1 },
-      { kind: "landed", nation: "A", divisions: 1, province: 0 },
-      { kind: "landed", nation: "B", divisions: 1, province: 5 },
+      { kind: "landed", nation: "A", divisions: 2, province: 1, taken: false },
+      { kind: "landed", nation: "A", divisions: 1, province: 0, taken: false },
+      { kind: "landed", nation: "A", divisions: 4, province: 5, taken: true },
+      { kind: "landed", nation: "B", divisions: 1, province: 5, taken: false },
     ];
     const lines = seaNotices(events, (p) => `P${p}`, String);
-    expect(lines.map(({ province, divisions }) => [province, divisions])).toEqual([[1, []], [5, []], [3, [1, 2]], [3, []]]);
-    expect(lines[0].text).toBe(S.seaNews.landed("A", 3, "P1", 2));
-    expect(lines[1].text).toBe(S.seaNews.landed("B", 1, "P5", 1));
-    expect(lines[2].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
-    expect(lines[3].text).toBe(S.seaNews.sunk("4", "P3", 1));
+    expect(lines.map(({ province, divisions }) => [province, divisions])).toEqual([[1, []], [5, []], [5, []], [3, [1, 2]], [3, []]]);
+    expect(lines[0].text).toBe("A 사단 3개가 P1 외 1곳에 상륙하고 있습니다");
+    expect(lines[1].text).toBe("A 사단 4개가 P5에 상륙했습니다");
+    expect(lines[2].text).toBe(S.seaNews.landed("B", 1, "P5", 1, false));
+    expect(lines[3].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
+    expect(lines[4].text).toBe(S.seaNews.sunk("4", "P3", 1));
   });
 });
