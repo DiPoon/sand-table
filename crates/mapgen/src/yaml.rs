@@ -159,6 +159,7 @@ impl Map {
                 None => "",
                 Some(Policy::Attack) => "    policy: attack\n",
                 Some(Policy::Defend) => "    policy: defend\n",
+                Some(Policy::Free) => "    policy: free\n",
             };
             let _ = writeln!(out, "{policy}    provinces:");
             let held: Vec<&str> = self

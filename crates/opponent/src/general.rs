@@ -243,7 +243,7 @@ impl General {
         {
             return Some(plan);
         }
-        if self.policy == Policy::Defend || tick < self.rest {
+        if !self.policy.strikes(tick) || tick < self.rest {
             return None;
         }
         if let Some((target, last)) = self.target {
