@@ -181,7 +181,7 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use sim::{DivisionId, Order};
     use tokio::sync::oneshot;
@@ -195,6 +195,10 @@ mod tests {
 
     /// 틱 간격이 가장 짧고 틱마다 디스크를 기다리는 판. 다음 틱의 때가 거의 늘 되어 있다.
     fn late_room(dir: &Path) -> Room {
+        open(Some(dir.join("m")), Duration::from_millis(1))
+    }
+
+    fn open(dir: Option<PathBuf>, interval: Duration) -> Room {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         Room::open(RoomConfig {
             policies: Vec::new(),
@@ -202,10 +206,10 @@ mod tests {
             id: "m".into(),
             world: data::load(&data, "sample").unwrap(),
             seed: 1,
-            dir: Some(dir.join("m")),
+            dir,
             hash_interval: 1,
             snapshot_interval: 1000,
-            speeds: vec![Duration::from_millis(1); 2],
+            speeds: vec![interval; 2],
         })
         .unwrap()
     }
@@ -339,6 +343,45 @@ mod tests {
         let (room, result) = task.await.unwrap();
         result.unwrap();
         assert!(!room.is_running() && !room.awaits_return());
+    }
+
+    /// 기다리는 것은 3초다: 2.9초 만에 돌아오면 흐르고 있고, 3.1초면 멈춰 있다. 시계를 멈춰 두고 건너뛰므로 기계의
+    /// 빠르기와 상관없다. 틱과 종료는 스레드가 여럿인 런타임에서만 돌아, 틱이 오지 않는 판을 끝내지 않고 버린다.
+    #[tokio::test(start_paused = true)]
+    async fn the_last_player_has_three_seconds_to_come_back() {
+        let hour = Duration::from_secs(3600);
+        let (handle, task) = spawn(open(None, hour), std::future::pending());
+        // 들어가서 받은 마지막 상태가 멈춰 있는가.
+        let join = async |client| {
+            let (outbox, mut queue) = mpsc::channel(OUTBOX_CAPACITY);
+            let event = Event::Join {
+                client,
+                name: "a".into(),
+                faction: "azure".into(),
+                token: String::new(),
+                outbox,
+                dropped: oneshot::channel().0,
+            };
+            assert!(handle.send(event).await);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            let mut got = Vec::new();
+            while let Ok(message) = queue.try_recv() {
+                got.push(message);
+            }
+            let paused = statuses(&got).last().unwrap().paused;
+            (queue, paused)
+        };
+        let (_first, _) = join(HOST).await;
+        assert!(handle.send(Event::Start { client: HOST }).await);
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+        tokio::time::sleep(Duration::from_millis(2900)).await;
+        let (_second, paused) = join(GUEST).await;
+        assert!(!paused);
+        assert!(handle.send(Event::Leave { client: GUEST }).await);
+        tokio::time::sleep(Duration::from_millis(3100)).await;
+        let (_third, paused) = join(HOST).await;
+        assert!(paused);
+        task.abort();
     }
 
     /// 한 참가자가 명령을 끝없이 쏟아도 틱은 돈다.
