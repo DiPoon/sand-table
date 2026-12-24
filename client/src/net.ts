@@ -136,7 +136,7 @@ export interface SessionEvents {
   error?(e: ServerError): void;
   /** Something about the staff or the plan that the player has to know. */
   staff?(what: StaffNews, count?: number): void;
-  /** The page could not keep up with the views, and joins again. The room may have paused the match. */
+  /** The page could not keep up with the views, and joins again. */
   behind?(): void;
   /** The server refused us for good (faction taken, unknown match, ...). The session has stopped. */
   fatal?(e: ServerError): void;
@@ -149,7 +149,7 @@ export interface SessionEvents {
  * far behind again once it has put all that was waiting in the store, joins again to start from a
  * snapshot: as the server cut off a page that did not keep up when the page read the socket itself.
  * A page that only stood still for a while catches up at once, and goes on: to join again costs a
- * match, which the room pauses when its last player leaves. Each time the page joins again, it
+ * whole snapshot, and the room waits only a moment for its last player to come back. Each time the page joins again, it
  * waits twice as long before the next, up to `BEHIND_MAX_MS`: a page that cannot keep up at all
  * should not keep the line joining again.
  */

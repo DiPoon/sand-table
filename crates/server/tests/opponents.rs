@@ -192,6 +192,8 @@ fn opponents_are_not_people() {
     assert!(room.is_running());
     room.handle(Event::Leave { client: a.id });
     room.settle();
+    room.stop_awaiting();
+    room.settle();
     assert!(!room.is_running(), "사람이 없으면 멈춘다");
     // 멈춘 방에서 상대가 무엇을 해도 다시 돌지 않는다.
     seats.play(&mut room);
@@ -588,6 +590,12 @@ async fn opponents_run_beside_the_room_and_end_with_it() {
     }
     assert!(handle.send(Event::Leave { client }).await);
     while queue.recv().await.is_some() {}
+    // 돌아오기를 잠깐 기다린 다음에 멈춘다. 틱은 1초에 스무 번이 넘는다.
+    let mut last = None;
+    while last != Some(handle.info().tick) {
+        last = Some(handle.info().tick);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     drop(handle);
     let (room, result) = task.await.unwrap();
     result.unwrap();

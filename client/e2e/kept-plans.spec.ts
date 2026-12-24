@@ -252,10 +252,11 @@ test("the plan is the same after a reload and in another browser, and what never
       await expect.poll(gathering, { timeout: 60_000 }).toEqual([undefined, true]);
       await home.reload();
       await home.waitForFunction(() => window.sandtable?.store.joined);
-      await settled(home);
       expect(await gathering()).toEqual([undefined, true]);
+      // The server waits a moment for the only player: the match was never stopped.
+      await expect(home.locator(".pause")).toHaveAttribute("data-paused", "false");
+      await expect(home.locator(".banner.unattended")).toBeHidden();
       const back = await tick(home);
-      await resume(home);
       await home.waitForFunction((t) => window.sandtable.store.tick >= t, back + 10);
       await pause(home);
       expect(await gathering()).toEqual([undefined, true]);

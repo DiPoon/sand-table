@@ -7,7 +7,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema, WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import { ProductionKind } from "../src/gen/sandtable/v1/staff_pb";
-import { applied, clickCell, join, pause, redrawn, resume } from "./army-match";
+import { applied, clickCell, goesOn, join, pause, redrawn, resume } from "./army-match";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8109", viewport: { width: 1280, height: 800 } });
 
@@ -132,8 +132,7 @@ test("Italy lives off the production list", async ({ page }) => {
     await expect(line(page, "stock").locator(".switch")).toBeChecked();
     await expect(line(page, "stock").getByLabel("얼마까지")).toHaveValue("100");
     await expect(line(page, "factories").locator(".switch")).not.toBeChecked();
-    // The only player left for a moment: the match stands still.
-    await resume(page);
+    await goesOn(page);
     // Escape gives up a drag.
     await drag(page, "raise", "fighting");
     await page.keyboard.press("Escape");
