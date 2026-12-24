@@ -2894,6 +2894,25 @@ fn a_division_cancelled_at_a_hub_being_razed_is_given_up() {
     }
 }
 
+/// 허브를 철거하고 있어도 아직 있으면, 다른 브라우저에서 취소해 듣지 못한 사단도 취소한 것으로 본다.
+#[test]
+fn a_cancel_unheard_at_a_hub_still_being_razed_is_seen() {
+    let (mut game, _) = raising_by(Line::Raise);
+    let (id, at) = (game.works()[0].id, game.works()[0].job.sites().0);
+    game.step(vec![raze(at)]);
+    let elsewhere = Command {
+        faction: us(),
+        order: Basic::CancelWorks {
+            works: vec![id],
+            by: None,
+        },
+    };
+    game.engine.step(&mut game.state, &[elsewhere]);
+    game.look();
+    assert!(game.state.provinces[at.index()].hub > 0);
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+}
+
 /// 철거하는 허브에서는 새로 만들지 않는다. 다른 허브가 있으면 거기서 만들고, 없으면 허브가 없다고 말한다. 철거를 그만두면
 /// 다시 쓴다.
 #[test]
