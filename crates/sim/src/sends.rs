@@ -16,7 +16,8 @@ use alloc::vec::Vec;
 use crate::command::RejectReason as Reject;
 use crate::id::{Among, FactionId, ProvinceId, SendId};
 use crate::naval;
-use crate::state::State;
+use crate::state::{FactionState, ProvinceState, State};
+use crate::works;
 use crate::world::World;
 
 /// 진영 하나가 걸어 둔 보내기.
@@ -164,14 +165,18 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
             };
             // 배는 자기 항구에서만 싣고 내린다. 누구의 칸인지는 `open`이 본다.
             let port = |p: ProvinceId| provinces[p.index()].hub > 0 && world.is_harbor(p);
+            let coming = expected.get(&send.to()).copied().unwrap_or(0);
+            // 다만 항구를 짓고 있는 해안에는 그 공사의 몫을 내린다.
+            let books = &state.factions[index];
+            let quay = quay(world, provinces, books, &send.path).map(|share| share - coming);
             let landing = |pair: &[ProvinceId]| match (world.is_sea(pair[0]), world.is_sea(pair[1]))
             {
-                (true, false) => port(pair[1]),
+                (true, false) => port(pair[1]) || (quay.is_some() && pair[1] == send.to()),
                 (false, true) => port(pair[0]),
                 _ => true,
             };
-            let coming = expected.get(&send.to()).copied().unwrap_or(0);
             let free = rules.storage(provinces[to].hub) - provinces[to].stock - coming;
+            let free = quay.unwrap_or(free);
             let mut amount = send.left.min(provinces[from].stock).min(free);
             if amount <= 0
                 || !send.path.iter().all(|&p| open(p))
@@ -214,8 +219,41 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
     raid(world, state, &afloat);
     for (faction, nth) in afloat {
         let send = &state.sends[faction].list[nth];
-        state.provinces[send.to().index()].stock += send.moved - send.lost;
+        let (to, landed) = (send.to(), send.moved - send.lost);
+        if quay(
+            world,
+            &state.provinces,
+            &state.factions[faction],
+            &send.path,
+        )
+        .is_some()
+        {
+            works::land(world, state, FactionId::from_index(faction), to, landed);
+        } else {
+            state.provinces[to.index()].stock += landed;
+        }
     }
+}
+
+/// 바다에서 바로 닿는 이 길의 끝이 항구를 짓고 있는 해안이면, 그 공사가 이번 틱에 더 받을 수 있는 양.
+///
+/// 허브가 하나도 없는 땅에도 첫 항구는 세울 수 있어야 한다. 내린 것은 칸의 재고가 되지 않고 바로 공사에 들어간다: 재고가 되면
+/// 거기 선 사단이 먼저 써서, 짓지 않고 보급만 받는 길이 된다.
+fn quay(
+    world: &World,
+    provinces: &[ProvinceState],
+    books: &FactionState,
+    path: &[ProvinceId],
+) -> Option<i64> {
+    let [.., sea, to] = *path else {
+        return None;
+    };
+    let province = &provinces[to.index()];
+    let bare = province.hub == 0 && world.is_harbor(to);
+    if !world.is_sea(sea) || !bare {
+        return None;
+    }
+    works::hub_share(world, province, books, to)
 }
 
 /// 바다를 지나는 보내기(`afloat`: 진영과 그 목록의 칸 번호)를, 칠 부대가 없는 적 군함들이 깎는다.

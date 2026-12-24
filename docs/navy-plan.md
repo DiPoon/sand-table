@@ -65,7 +65,7 @@
 
 칸의 `in_battle`은 다음 틱의 육지 전투가 새 전투인지를 가르는 표시라 바다에서는 늘 꺼져 있다. 뷰의 `in_battle`은 다른 나라의 부대가 함께 있는가를 그때그때 본다.
 
-버전은 한 번만 올린다: `SIM_VERSION` 15, `sim`의 `FORMAT` 15, `PROTOCOL_VERSION` 15. 참모의 `FORMAT`은 11이다: 쉬는 바닷길을 기억에 넣었다.
+버전은 이 단계에서 올린다(첫 항구를 배로 짓는 규칙이 나중에 들어와 `SIM_VERSION`은 16이 됐다): `SIM_VERSION` 15, `sim`의 `FORMAT` 15, `PROTOCOL_VERSION` 15. 참모의 `FORMAT`은 11이다: 쉬는 바닷길을 기억에 넣었다.
 
 ## 4. 틱
 
