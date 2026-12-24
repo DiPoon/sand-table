@@ -28,7 +28,11 @@ impl Desk {
                 division,
                 destination,
             } => self.send_division(map, pathfinder, division, destination),
-            &Order::Recall { division } => self.recall(map, division),
+            &Order::Recall { division } => {
+                self.recall(map, division)?;
+                self.unwatch(division);
+                Ok(())
+            }
             &Order::MoveNext {
                 division,
                 destination,
@@ -43,6 +47,7 @@ impl Desk {
                 self.send_fleet(map, pathfinder, fleet, destination, true)
             }
             &Order::RecallFleet { fleet } => self.recall_fleet(map, fleet),
+            &Order::WatchFleet { fleet, on } => self.watch_fleet(fleet, on),
             _ => {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
@@ -396,6 +401,7 @@ impl Desk {
             | Order::MoveFleet { .. }
             | Order::MoveFleetNext { .. }
             | Order::RecallFleet { .. }
+            | Order::WatchFleet { .. }
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
@@ -611,6 +617,7 @@ impl Desk {
             | Order::MoveFleet { .. }
             | Order::MoveFleetNext { .. }
             | Order::RecallFleet { .. }
+            | Order::WatchFleet { .. }
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }

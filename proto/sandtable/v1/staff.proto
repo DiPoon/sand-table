@@ -37,6 +37,7 @@ message StaffOrder {
     AssignShips assign_ships = 23;
     MoveFleet move_fleet = 24;
     RecallFleet recall_fleet = 25;
+    WatchFleet watch_fleet = 26;
   }
 }
 
@@ -57,6 +58,13 @@ message MoveFleet {
 // The same as RecallDivision to each of its warships.
 message RecallFleet {
   uint32 fleet = 1;
+}
+
+// Has a fleet keep the sea lanes near where it lies, or no more. RecallFleet ends it too, and MoveFleet
+// has it do so from there.
+message WatchFleet {
+  uint32 fleet = 1;
+  bool on = 2;
 }
 
 // The lines of the production list: what is left of the products goes down them.
@@ -242,6 +250,16 @@ message StaffPlan {
 message FleetPlan {
   uint32 number = 1;
   repeated uint32 ships = 2; // division IDs, one at least
+  WatchPlan watch = 3; // set while it keeps the sea lanes
+}
+
+// What a fleet does that keeps the sea lanes.
+message WatchPlan {
+  uint32 home = 1; // province ID: the sea it goes out from
+  uint32 reach = 2; // it goes out over this many seas at most
+  optional uint32 out = 3; // province ID: the sea it has gone out to
+  repeated uint32 resting = 4; // division IDs: worn out, they stay at home till they are fit
+  repeated uint32 outmatched = 5; // province IDs: enemies are too strong there to go
 }
 
 // What the automatic supply goes by, and why something does not get what it takes.

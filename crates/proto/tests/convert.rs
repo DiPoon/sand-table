@@ -341,6 +341,11 @@ fn the_orders_of_the_plan_survive_the_wire() {
             destination: p(22),
         },
         Order::RecallFleet { fleet: 4 },
+        Order::WatchFleet { fleet: 4, on: true },
+        Order::WatchFleet {
+            fleet: 4,
+            on: false,
+        },
         Order::Queue {
             order_id: 1,
             army: ArmyId(1),

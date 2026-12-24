@@ -1,0 +1,526 @@
+//! 바닷길 지키기(operations.md §5.9): 나설 때와 돌아올 때, 가지 않을 때, 지쳐 쉴 때.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
+use sim::{
+    Command, DivisionId, Engine, FactionId, Loss, PRODUCT, ProvinceId, Send, SendId, State,
+    UnitTypeId, World,
+};
+use staff::{Map, Order, Plans, Refusal, Staff, WATCH_REACH, Watch};
+use view::View;
+
+const SHIP: UnitTypeId = UnitTypeId(1);
+const TROOP: UnitTypeId = UnitTypeId(0);
+/// 가로로 이어진 바다의 칸 수. 0번이 우리 항구이고 끝이 적의 항구다.
+const WIDTH: usize = 40;
+/// 적의 첫 사단 번호가 되게, 땅에 세워 두는 사단까지 센 우리 사단의 수는 판마다 다르다. 적은 이 번호부터 둔다.
+const FOE: u32 = 100;
+
+fn side(id: usize) -> FactionId {
+    FactionId::from_index(id)
+}
+
+fn p(id: usize) -> ProvinceId {
+    ProvinceId::from_index(id)
+}
+
+fn world(ships: &[usize]) -> World {
+    let mut world = grid(WIDTH, 1, 2, 0);
+    without_products(&mut world);
+    world.unit_types = vec![infantry(), warship()];
+    world.rules.vision_range = 2;
+    let ends = [0, WIDTH - 1];
+    for (at, province) in world.provinces.iter_mut().enumerate() {
+        province.hub = u8::from(ends.contains(&at));
+        province.factory = u8::from(ends.contains(&at));
+    }
+    world.initial_control.fill(None);
+    for (at, faction) in ends.into_iter().zip([side(0), side(1)]) {
+        world.initial_control[at] = Some(faction);
+    }
+    for at in 1..WIDTH - 1 {
+        flood(&mut world, at, &[at - 1, at + 1]);
+    }
+    for &at in ships {
+        add_division(&mut world, 0, at, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = SHIP;
+    }
+    // 땅에 선 사단이 있어야 판이 끝나지 않는다.
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, WIDTH - 1, None);
+    world
+}
+
+struct Game {
+    engine: Engine,
+    state: State,
+    map: Map,
+    staff: Staff,
+    /// 이 바다에서 보급을 잃은 것으로 보인다. 다음 뷰에만 싣는다.
+    sunk: Vec<usize>,
+    /// 이 길로 보급을 보내고 있는 것으로 보인다.
+    sends: Vec<Vec<ProvinceId>>,
+    /// 지금까지 서버에 낸 이동과 정지.
+    marches: usize,
+}
+
+impl Game {
+    fn new(ships: &[usize]) -> Self {
+        let world = world(ships);
+        let map = Map::of(&world);
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(1);
+        state.provinces[0].stock = 400 * PRODUCT;
+        let mut game = Self {
+            engine,
+            state,
+            staff: Staff::new(map.clone(), side(0)),
+            map,
+            sunk: Vec::new(),
+            sends: Vec::new(),
+            marches: 0,
+        };
+        let view = game.view();
+        game.staff.observe(&view);
+        game
+    }
+
+    fn view(&mut self) -> View {
+        let mut view = View::build(self.engine.world(), &self.state, side(0));
+        let amount = 60 * PRODUCT;
+        let sunk = self.sunk.drain(..).map(|at| Loss { at: p(at), amount });
+        view.faction.sunk = sunk.collect();
+        view.sends = (1..)
+            .zip(&self.sends)
+            .map(|(id, path)| Send {
+                id: SendId(id),
+                path: path.clone(),
+                left: 100 * PRODUCT,
+                moved: 0,
+                lost: 0,
+            })
+            .collect();
+        view
+    }
+
+    fn step(&mut self) {
+        let orders = self.staff.commands();
+        self.marches += orders.len();
+        let command = |order| Command {
+            faction: side(0),
+            order,
+        };
+        let commands: Vec<_> = orders.into_iter().map(command).collect();
+        let result = self.engine.step(&mut self.state, &commands);
+        assert_eq!(result.rejections, []);
+        let view = self.view();
+        self.staff.observe(&view);
+    }
+
+    fn wait(&mut self, ticks: usize) {
+        for _ in 0..ticks {
+            self.step();
+        }
+    }
+
+    /// 그렇게 될 때까지 걸린 틱.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) -> usize {
+        for tick in 0..400 {
+            if done(self) {
+                return tick;
+            }
+            self.step();
+        }
+        panic!("{what}: not in 400 ticks");
+    }
+
+    fn watching(ships: &[usize]) -> Self {
+        let mut g = Self::new(ships);
+        let numbers: Vec<_> = g.staff.fleets().iter().map(|f| f.number).collect();
+        for fleet in numbers {
+            assert_eq!(g.order(Order::WatchFleet { fleet, on: true }), Ok(()));
+        }
+        g
+    }
+
+    fn order(&mut self, order: Order) -> Result<(), Refusal> {
+        self.staff.order(&order)
+    }
+
+    fn at(&self, id: u32) -> usize {
+        let division = self.state.divisions.iter().find(|d| d.id.0 == id);
+        division.unwrap().location.index()
+    }
+
+    fn watch(&self, fleet: u32) -> Option<&Watch> {
+        let fleet = self.staff.fleets().iter().find(|f| f.number == fleet);
+        fleet.unwrap().watch.as_ref()
+    }
+
+    /// 나서 있는 바다.
+    fn out(&self, fleet: u32) -> Option<usize> {
+        Some(self.watch(fleet)?.out?.at.index())
+    }
+
+    fn outmatched(&self, fleet: u32) -> Vec<usize> {
+        let watch = self.watch(fleet).unwrap();
+        watch.outmatched.iter().map(|at| at.0.index()).collect()
+    }
+
+    /// 적의 사단이나 군함을 이 바다에 둔다.
+    fn foe(&mut self, id: u32, unit_type: UnitTypeId, at: usize) {
+        let own = self.state.divisions.iter().find(|d| d.unit_type == SHIP);
+        let mut foe = own.unwrap().clone();
+        let unit = &self.engine.world().unit_types[usize::from(unit_type.0)];
+        (foe.strength, foe.org) = (unit.max_strength, unit.max_org);
+        (foe.id, foe.faction, foe.unit_type) = (DivisionId(id), side(1), unit_type);
+        (foe.location, foe.progress, foe.retreating) = (p(at), 0, false);
+        foe.path.clear();
+        let place = self.state.divisions.partition_point(|d| d.id.0 < id);
+        self.state.divisions.insert(place, foe);
+    }
+
+    fn remove(&mut self, id: u32) {
+        self.state.divisions.retain(|d| d.id.0 != id);
+    }
+
+    fn own(&mut self, id: u32) -> &mut sim::Division {
+        let mut own = self.state.divisions.iter_mut();
+        own.find(|d| d.id.0 == id).unwrap()
+    }
+
+    fn restart(&mut self) {
+        let plans = self.staff.plans();
+        let read = Plans::read(&self.map, side(0), &plans.write(&self.map, side(0))).unwrap();
+        assert_eq!(read, plans);
+        let view = self.view();
+        self.staff = Staff::restart(self.map.clone(), side(0), &view, &[], Some(&read));
+    }
+}
+
+/// 보급을 잃은 바다로 가서, 적이 없으면 여섯 틱을 보고 돌아온다. 열두 칸보다 먼 바다로는 가지 않는다.
+#[test]
+fn a_fleet_goes_where_supplies_were_lost_and_comes_back() {
+    let reach = usize::try_from(WATCH_REACH).unwrap();
+    let mut g = Game::watching(&[2, 2]);
+    g.sunk = vec![2 + reach + 1];
+    g.wait(3);
+    assert_eq!((g.out(1), g.marches), (None, 0));
+
+    g.sunk = vec![2 + reach];
+    g.step();
+    assert_eq!(g.out(1), Some(2 + reach));
+    g.until("both are there", |g| {
+        g.at(1) == 2 + reach && g.at(2) == 2 + reach
+    });
+    let stayed = g.until("turns home", |g| g.out(1).is_none());
+    assert!((5..=8).contains(&stayed), "{stayed}");
+    g.until("home", |g| g.at(1) == 2 && g.at(2) == 2);
+    // 가는 데 한 번, 오는 데 한 번이다.
+    assert_eq!(g.marches, 4);
+    g.wait(50);
+    assert_eq!(g.marches, 4);
+}
+
+/// 지키라고 하지 않은 함대는 아무 데도 가지 않는다.
+#[test]
+fn a_fleet_that_does_not_watch_stays() {
+    let mut g = Game::new(&[2]);
+    g.sunk = vec![5];
+    g.foe(FOE, TROOP, 1);
+    g.wait(10);
+    assert_eq!(g.marches, 0);
+}
+
+/// 내 땅에서 바다 두 칸 안에 보이는 적의 사단에게 나서고, 움직이면 따라간다. 더 먼 것에는 나서지 않는다.
+#[test]
+fn a_fleet_meets_divisions_that_come_to_land() {
+    let mut g = Game::watching(&[5]);
+    g.foe(FOE, TROOP, 3);
+    g.wait(3);
+    assert_eq!(g.out(1), None);
+    g.own(FOE).location = p(2);
+    g.step();
+    assert_eq!(g.out(1), Some(2));
+    // 내 땅에서 멀어지면 더 따라가지 않는다.
+    g.own(FOE).location = p(3);
+    g.step();
+    assert_eq!(g.out(1), Some(2));
+    g.own(FOE).location = p(1);
+    g.step();
+    assert_eq!(g.out(1), Some(1));
+    g.until("it is sunk", |g| {
+        g.state.divisions.iter().all(|d| d.id.0 != FOE)
+    });
+    g.until("home", |g| g.at(1) == 5);
+}
+
+/// 적이 더 세면 가지 않고 그렇다고 적는다. 사흘 동안 한 번만 적고, 약해진 것이 보이면 간다.
+#[test]
+fn a_fleet_does_not_go_to_a_stronger_enemy() {
+    let mut g = Game::watching(&[4, 4, 4]);
+    for id in 0..4 {
+        g.foe(FOE + id, SHIP, 6);
+    }
+    for _ in 0..30 {
+        g.sunk = vec![6];
+        g.step();
+        assert_eq!((g.out(1), g.outmatched(1)), (None, vec![6]));
+    }
+    assert_eq!(g.marches, 0);
+    g.remove(FOE);
+    g.sunk = vec![6];
+    g.step();
+    assert_eq!((g.out(1), g.outmatched(1)), (Some(6), vec![]));
+}
+
+/// 가는 길에 적이 더 센 것이 보이면 돌아서고, 다시 보이지 않게 되어도 사흘 동안은 또 가지 않는다.
+#[test]
+fn a_fleet_turns_back_and_does_not_go_again_and_again() {
+    let mut g = Game::watching(&[2]);
+    for id in 0..3 {
+        g.foe(FOE + id, SHIP, 12);
+    }
+    g.sunk = vec![12];
+    g.step();
+    assert_eq!(g.out(1), Some(12), "nothing is in sight yet");
+    g.until("turns back", |g| g.out(1).is_none());
+    assert_eq!(g.outmatched(1), [12]);
+    g.until("home", |g| g.at(1) == 2);
+    assert_eq!(g.marches, 2);
+    for _ in 0..10 {
+        g.sunk = vec![12];
+        g.step();
+    }
+    assert_eq!((g.out(1), g.marches), (None, 2));
+}
+
+/// 바다 하나에는 가장 가까운 함대 하나가 나선다. 나선 함대는 더 가까운 일이 생겨도 갈아타지 않고, 그 일은 다른 함대가 맡는다.
+#[test]
+fn one_fleet_goes_to_one_sea() {
+    let mut g = Game::watching(&[4, 16]);
+    g.sunk = vec![9];
+    g.step();
+    assert_eq!((g.out(1), g.out(2)), (Some(9), None));
+    g.step();
+    assert_eq!(g.out(2), None);
+    g.sunk = vec![7];
+    g.step();
+    assert_eq!((g.out(1), g.out(2)), (Some(9), Some(7)));
+}
+
+/// 내 땅으로 오는 사단이 잃은 보급보다 먼저다. 더 멀어도 그렇다.
+#[test]
+fn a_landing_comes_before_lost_supplies() {
+    let mut g = Game::watching(&[5]);
+    g.foe(FOE, TROOP, 1);
+    g.sunk = vec![8];
+    g.step();
+    assert_eq!(g.out(1), Some(1));
+}
+
+/// 보내고 있는 보급의 길에 적 군함이 보이면 잃기 전에 나선다. 길에 없는 군함은 두고 본다.
+#[test]
+fn a_fleet_clears_the_way_of_what_is_sent() {
+    let mut g = Game::watching(&[2]);
+    g.foe(FOE, SHIP, 4);
+    g.wait(3);
+    assert_eq!(g.out(1), None);
+    let path: Vec<_> = (0..7).map(p).collect();
+    g.sends = vec![path];
+    g.step();
+    assert_eq!(g.out(1), Some(4));
+}
+
+/// 지치면 함께 돌아가 쉬고, 항구의 앞바다라 되찾으면 저절로 다시 나선다. 항구가 없는 바다에서는 되찾지 못해 서 있는다.
+#[test]
+fn a_worn_fleet_goes_home_to_rest() {
+    for (home, recovers) in [(1, true), (4, false)] {
+        let mut g = Game::watching(&[home, home]);
+        g.sunk = vec![9];
+        g.step();
+        g.until("on the way", |g| g.at(1) > home + 1);
+        g.own(1).org = 100;
+        g.own(2).org = 300;
+        g.step();
+        let watch = g.watch(1).unwrap();
+        assert_eq!((watch.out, watch.resting.len()), (None, 2));
+        g.until("home", |g| g.at(1) == home && g.at(2) == home);
+        g.sunk = vec![9];
+        g.step();
+        assert_eq!(g.out(1), None, "still tired");
+        for _ in 0..300 {
+            g.sunk = vec![9];
+            g.step();
+            if g.out(1).is_some() {
+                break;
+            }
+        }
+        assert_eq!(g.out(1).is_some(), recovers);
+        // 되찾은 배가 먼저 나선다. 덜 되찾은 배는 남는다.
+        let ready = |g: &mut Game, id| g.own(id).org * 1000 / 600 >= 750;
+        let rested = [1, 2].map(|id| (DivisionId(id), ready(&mut g, id)));
+        let resting = &g.watch(1).unwrap().resting;
+        assert!(rested.iter().all(|(id, ok)| *ok != resting.contains(id)));
+    }
+}
+
+/// 조직력 없이 나온 새 군함은 제자리에서 쉬고, 나가 있는 함대를 불러들이지 않는다.
+#[test]
+fn a_new_ship_rests_and_joins_the_watch() {
+    let mut g = Game::watching(&[1]);
+    g.sunk = vec![9];
+    g.wait(4);
+    assert!(g.at(1) > 1);
+    let mut ship = g.own(1).clone();
+    (ship.id, ship.location, ship.org) = (DivisionId(50), p(1), 0);
+    ship.path.clear();
+    g.state.divisions.push(ship);
+    g.own(1).org = 300;
+    g.step();
+    let fleet = &g.staff.fleets()[0];
+    assert_eq!(fleet.ships, [DivisionId(1), DivisionId(50)]);
+    assert_eq!(g.out(1), Some(9));
+    assert_eq!(g.watch(1).unwrap().resting, [DivisionId(50)]);
+    g.wait(5);
+    assert_eq!(g.at(50), 1);
+}
+
+/// 함대를 우클릭하면 제자리가 옮겨지고, `X`는 지키기도 그만둔다. 군함 하나를 따로 보내면 다녀와서 다시 함께 있는다.
+#[test]
+fn orders_to_a_watching_fleet() {
+    let mut g = Game::watching(&[4, 4]);
+    g.sunk = vec![9];
+    g.wait(3);
+    assert_eq!(g.out(1), Some(9));
+    let destination = p(6);
+    g.order(Order::MoveFleet {
+        fleet: 1,
+        destination,
+    })
+    .unwrap();
+    assert_eq!(g.watch(1).unwrap().home, p(6));
+    assert_eq!(g.out(1), None);
+
+    let mut g = Game::watching(&[4, 4]);
+    g.order(Order::Move {
+        division: DivisionId(1),
+        destination: p(8),
+    })
+    .unwrap();
+    g.until("it goes there", |g| g.at(1) == 8);
+    assert_eq!(g.at(2), 4);
+    g.until("and comes back", |g| g.at(1) == 4);
+
+    g.sunk = vec![9];
+    g.wait(3);
+    g.order(Order::RecallFleet { fleet: 1 }).unwrap();
+    assert_eq!(g.watch(1), None);
+    let stopped = (g.at(1), g.at(2));
+    g.wait(60);
+    assert_eq!((g.at(1), g.at(2)), stopped);
+
+    let on = true;
+    g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+    assert_eq!(g.watch(1).unwrap().home.index(), stopped.0);
+    let division = DivisionId(2);
+    g.order(Order::Recall { division }).unwrap();
+    assert_eq!(g.watch(1), None);
+    assert_eq!(
+        g.order(Order::WatchFleet { fleet: 7, on }),
+        Err(Refusal::NotYourDivision)
+    );
+}
+
+/// 제자리에 더 센 적이 와 있으면 하나씩 돌아가 맞지 않는다.
+#[test]
+fn ships_do_not_go_home_one_by_one_to_a_stronger_enemy() {
+    let mut g = Game::watching(&[4]);
+    g.sunk = vec![9];
+    g.until("there", |g| g.at(1) == 9);
+    for id in 0..3 {
+        g.foe(FOE + id, SHIP, 4);
+    }
+    g.wait(80);
+    assert!(g.at(1) > 4, "{}", g.at(1));
+    assert_eq!(g.outmatched(1), [4]);
+    for id in 0..3 {
+        g.remove(FOE + id);
+    }
+    g.until("home at last", |g| g.at(1) == 4);
+}
+
+/// 다시 접속해도 하던 일을 그대로 잇는다.
+#[test]
+fn a_watch_outlasts_a_restart() {
+    let mut g = Game::watching(&[2, 2]);
+    g.sunk = vec![10];
+    g.wait(5);
+    let (watch, marches) = (g.watch(1).cloned(), g.marches);
+    g.restart();
+    assert_eq!(g.watch(1).cloned(), watch);
+    g.until("there", |g| g.at(1) == 10);
+    assert_eq!(g.marches, marches);
+    g.restart();
+    g.until("home", |g| g.at(1) == 2 && g.at(2) == 2);
+    assert_eq!(g.marches, 4);
+}
+
+/// 적의 군함과 사단이 마구 다니고 보급을 여기저기서 잃어도, 함대는 제자리에서 열두 칸 안에만 있고 틱마다 다시 명령받지 않는다. 조용해지면
+/// 제자리로 돌아가 선다.
+#[test]
+fn a_fleet_is_not_drawn_away_and_does_not_wander() {
+    let mut out = 0;
+    for seed in 1..=40 {
+        let mut rng = sim::SplitMix64::new(seed);
+        let mut roll =
+            |n: usize| usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap();
+        let (one, other) = (1 + roll(8), 12 + roll(10));
+        let mut g = Game::watching(&[one, one, other]);
+        let homes: Vec<_> = g.staff.fleets().iter().map(|f| f.ships.clone()).collect();
+        let home = |id: u32| if id == 3 { other } else { one };
+        let mut turns = 0;
+        for id in 0..4 {
+            g.foe(FOE + id, if id < 2 { SHIP } else { TROOP }, 1 + roll(37));
+        }
+        for _ in 0..300 {
+            let id = FOE + u32::try_from(roll(4)).unwrap();
+            let alive = g.state.divisions.iter().any(|d| d.id.0 == id);
+            if alive && roll(4) == 0 && !g.own(id).retreating {
+                let at = g.at(id);
+                let to = if roll(2) == 0 { at - 1 } else { at + 1 };
+                g.own(id).location = p(to.clamp(1, WIDTH - 2));
+            }
+            if roll(8) == 0 {
+                g.sunk = vec![1 + roll(37)];
+            }
+            let before = [g.out(1), if homes.len() > 1 { g.out(2) } else { None }];
+            g.step();
+            if g.staff.fleets().len() < homes.len() {
+                break; // 함대 하나를 다 잃었다
+            }
+            let after = [g.out(1), if homes.len() > 1 { g.out(2) } else { None }];
+            turns += usize::from(before != after);
+            out += usize::from(after.iter().any(Option::is_some));
+            for d in g.state.divisions.iter().filter(|d| d.id.0 <= 3) {
+                if d.unit_type == SHIP && !d.retreating {
+                    let far = d.location.index().abs_diff(home(d.id.0));
+                    assert!(far <= 13, "seed {seed}: {} is {far} away", d.id.0);
+                }
+            }
+        }
+        // 갈 곳이 바뀔 때만 명령한다. 싸움에서 물러난 배를 다시 부르는 몫을 더 둔다.
+        assert!(g.marches <= 3 * turns + 40, "{} {turns}", g.marches);
+        for id in 0..4 {
+            g.remove(FOE + id);
+        }
+        g.wait(200);
+        for d in g.state.divisions.iter().filter(|d| d.id.0 <= 3) {
+            let still = d.location.index() == home(d.id.0) && d.path.is_empty();
+            assert!(d.unit_type != SHIP || still, "seed {seed}: {}", d.id.0);
+        }
+    }
+    assert!(out > 1000, "{out}");
+}

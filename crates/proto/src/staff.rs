@@ -242,6 +242,7 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
             }
         }
         &Wire::RecallFleet(pb::RecallFleet { fleet }) => Order::RecallFleet { fleet },
+        &Wire::WatchFleet(pb::WatchFleet { fleet, on }) => Order::WatchFleet { fleet, on },
         Wire::QueueOrder(pb::QueueOrder {
             army_id,
             task,
@@ -467,6 +468,7 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 append: matches!(order, Order::MoveFleetNext { .. }),
             }),
             &Order::RecallFleet { fleet } => Wire::RecallFleet(pb::RecallFleet { fleet }),
+            &Order::WatchFleet { fleet, on } => Wire::WatchFleet(pb::WatchFleet { fleet, on }),
             Order::Recall { division } => Wire::RecallDivision(pb::RecallDivision {
                 division_id: division.0,
             }),
@@ -655,10 +657,22 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
 }
 
 fn fleet_message(fleet: &Fleet) -> pb::FleetPlan {
-    let Fleet { number, ships } = fleet;
+    let Fleet {
+        number,
+        ships,
+        watch,
+    } = fleet;
+    let watch = watch.as_ref().map(|watch| pb::WatchPlan {
+        home: watch.home.0,
+        reach: staff::WATCH_REACH,
+        out: watch.out.map(|sortie| sortie.at.0),
+        resting: watch.resting.iter().map(|ship| ship.0).collect(),
+        outmatched: watch.outmatched.iter().map(|at| at.0.0).collect(),
+    });
     pb::FleetPlan {
         number: *number,
         ships: ships.iter().map(|ship| ship.0).collect(),
+        watch,
     }
 }
 

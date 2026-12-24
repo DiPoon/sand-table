@@ -213,6 +213,11 @@ impl Staff {
         for army in gone {
             self.production.forget_given_up(army);
         }
+        let troubled = self.production.supply.troubled(view);
+        let (map, pathfinder) = (&self.map, &mut self.pathfinder);
+        if self.desk.patrol(map, pathfinder, view, &troubled) {
+            self.decided = None;
+        }
         self.recall(view);
         self.note_marching(view);
     }

@@ -22,11 +22,12 @@ use crate::production::{
     Cancelled, GivenUp, Line, Phase, ProductionList, RefusedLink, RefusedRelief, ShutWater,
     Task as Job, Wishes,
 };
+use crate::watch::{Sortie, Watch};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 12;
+const FORMAT: u32 = 13;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -105,7 +106,7 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
     let plans = Plans {
         tick: d.u64()?,
         armies: read_all(&mut d, 1, |d| read_army(d, map, faction))?,
-        fleets: read_fleets(&mut d)?,
+        fleets: read_fleets(&mut d, map)?,
         left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
         owners: d.bool()?.then(|| d.hash()).transpose()?,
         divided: read_all(&mut d, 4, |d| Ok(ArmyId(d.u32()?)))?,
@@ -206,18 +207,27 @@ fn read_shares(d: &mut Decoder<'_>, map: &Map) -> Result<Vec<(ProvinceId, ArmyId
 fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
     let Fleets { list, newest } = fleets;
     write_all(e, list, |e, fleet| {
-        let Fleet { number, ships } = fleet;
+        let Fleet {
+            number,
+            ships,
+            watch,
+        } = fleet;
         e.u32(*number);
         write_all(e, ships, |e, ship| e.u32(ship.0));
+        e.bool(watch.is_some());
+        if let Some(watch) = watch {
+            write_watch(e, watch);
+        }
     });
     e.u32(newest.map_or(0, |id| id.0)); // 번호는 1부터다
 }
 
-fn read_fleets(d: &mut Decoder<'_>) -> Result<Fleets> {
-    let list = read_all(d, 8, |d| {
+fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
+    let list = read_all(d, 9, |d| {
         Ok(Fleet {
             number: d.u32()?,
             ships: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+            watch: d.bool()?.then(|| read_watch(d, map)).transpose()?,
         })
     })?;
     let newest = d.u32()?;
@@ -238,6 +248,69 @@ fn read_fleets(d: &mut Decoder<'_>) -> Result<Fleets> {
     Ok(Fleets {
         list,
         newest: (newest != 0).then_some(DivisionId(newest)),
+    })
+}
+
+fn write_watch(e: &mut Encoder, watch: &Watch) {
+    let Watch {
+        home,
+        out,
+        resting,
+        outmatched,
+        bound,
+    } = watch;
+    write_place(e, Some(*home));
+    e.bool(out.is_some());
+    if let Some(sortie) = out {
+        let Sortie {
+            at,
+            transport,
+            quiet,
+        } = sortie;
+        write_place(e, Some(*at));
+        e.u32(transport.map_or(0, |id| id.0));
+        e.bool(quiet.is_some());
+        e.u64(quiet.unwrap_or(0));
+    }
+    write_all(e, resting, |e, ship| e.u32(ship.0));
+    write_all(e, outmatched, |e, (at, since)| {
+        write_place(e, Some(*at));
+        e.u64(*since);
+    });
+    write_place(e, *bound);
+}
+
+fn read_watch(d: &mut Decoder<'_>, map: &Map) -> Result<Watch> {
+    // 바다가 아닌 칸으로는 군함이 가지 못한다.
+    let sea = |place: Option<ProvinceId>| {
+        let sea = place.filter(|&p| map.is_sea(p));
+        sea.ok_or(DecodeError::Invalid("watch of the staff plans"))
+    };
+    let home = sea(read_place(d, map)?)?;
+    let out = if d.bool()? {
+        let at = sea(read_place(d, map)?)?;
+        let transport = d.u32()?;
+        let quiet = (d.bool()?, d.u64()?);
+        Some(Sortie {
+            at,
+            transport: (transport != 0).then_some(DivisionId(transport)),
+            quiet: quiet.0.then_some(quiet.1),
+        })
+    } else {
+        None
+    };
+    let resting = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+    let outmatched = read_all(d, 9, |d| Ok((sea(read_place(d, map)?)?, d.u64()?)))?;
+    let bound = read_place(d, map)?;
+    if !resting.is_sorted_by(|a, b| a < b) || !outmatched.is_sorted_by(|a, b| a.0 < b.0) {
+        return Err(DecodeError::Invalid("watch of the staff plans"));
+    }
+    Ok(Watch {
+        home,
+        out,
+        resting,
+        outmatched,
+        bound,
     })
 }
 
@@ -692,7 +765,7 @@ mod tests {
     use crate::objectives::{self, Task};
     use crate::production::Production;
     use crate::{Order, Staff};
-    use sim::testkit::{add_army, grid};
+    use sim::testkit::{add_army, flood, grid};
     use sim::{Command, Engine};
     use view::View;
 
@@ -765,6 +838,7 @@ mod tests {
     fn fleets_that_cannot_be_are_refused() {
         let (map, desk) = desk(3);
         let fleet = |number, ships: &[u32]| Fleet {
+            watch: None,
             number,
             ships: ships.iter().copied().map(DivisionId).collect(),
         };
@@ -784,6 +858,52 @@ mod tests {
             with(&[fleet(0, &[3])]),
             with(&[fleet(10, &[3])]),
             with(&[fleet(2, &[3]), fleet(1, &[4])]),
+        ];
+        for plans in bad {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
+    }
+
+    /// 지키기가 하던 일까지 남는다. 바다가 아닌 칸을 지키거나 차례가 틀린 것은 읽지 않는다.
+    #[test]
+    fn a_watch_is_kept_and_one_that_cannot_be_is_refused() {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        let map = Map::of(&world);
+        let [land, one, two] = [0, 1, 2].map(ProvinceId);
+        let good = Watch {
+            home: one,
+            out: Some(Sortie {
+                at: two,
+                transport: Some(DivisionId(9)),
+                quiet: Some(0),
+            }),
+            resting: Vec::from([DivisionId(3), DivisionId(5)]),
+            outmatched: Vec::from([(one, 4), (two, 0)]),
+            bound: Some(two),
+        };
+        let with = |change: fn(&mut Watch)| {
+            let mut watch = good.clone();
+            change(&mut watch);
+            let mut desk = Desk::new(FactionId::from_index(0));
+            desk.fleets.list = Vec::from([Fleet {
+                number: 1,
+                ships: Vec::from([DivisionId(3), DivisionId(5)]),
+                watch: Some(watch),
+            }]);
+            plans(&map, &desk)
+        };
+        for plans in [with(|_| ()), with(|w| *w = Watch::at(w.home))] {
+            assert_eq!(again(&map, &plans).unwrap(), plans);
+        }
+        assert!(!map.is_sea(land));
+        let bad = [
+            with(|w| w.home = ProvinceId(0)),
+            with(|w| w.out.as_mut().unwrap().at = ProvinceId(3)),
+            with(|w| w.outmatched[0].0 = ProvinceId(0)),
+            with(|w| w.outmatched.reverse()),
+            with(|w| w.resting.reverse()),
         ];
         for plans in bad {
             assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);

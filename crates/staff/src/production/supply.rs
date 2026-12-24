@@ -110,6 +110,8 @@ pub(crate) struct Supply {
     pub raiders: BTreeMap<ProvinceId, i64>,
     /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순.
     pub shut: Vec<ProvinceId>,
+    /// 바다 건너로 보내려고 본 길 위에 적 군함이 보이는 바다. 막혀서 보내지 않은 길의 것도 든다.
+    pub barred: BTreeSet<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
     pub divisions: Vec<(DivisionId, Lack)>,
     /// 다 받지 못하는 일과 그 까닭. 번호 순.
@@ -207,6 +209,8 @@ pub(super) struct Shipping<'a, 'n> {
     pub(super) crossed: BTreeMap<Pool, i64>,
     /// 오는 바닷길이 모두 막힌 항구들. 짓고 있는 첫 항구도 든다.
     pub(super) shut: BTreeSet<ProvinceId>,
+    /// 보내려고 본 길 위의 적 군함([`Supply::barred`]).
+    pub(super) barred: BTreeSet<ProvinceId>,
     /// 이번에 시험해 볼 바닷길.
     pub(super) trial: Option<Trial>,
     /// 걸 것이 남았는데 이번에 걸 수 있는 수가 먼저 떨어졌는가.
@@ -517,6 +521,7 @@ impl Production {
             landings: BTreeMap::new(),
             crossed: BTreeMap::new(),
             shut: BTreeSet::new(),
+            barred: BTreeSet::new(),
             trial: None,
             cut_short: Cell::new(false),
             narrow: Vec::new(),
@@ -623,6 +628,7 @@ impl Production {
         let cut_short = s.cut_short.get();
         self.supply.pent = s.pent();
         self.supply.shut = core::mem::take(&mut s.shut).into_iter().collect();
+        self.supply.barred = core::mem::take(&mut s.barred);
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();
         self.supply.saving = core::mem::take(&mut s.saving);

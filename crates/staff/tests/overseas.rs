@@ -394,6 +394,23 @@ fn blockaded_island(at: usize, vision: i32) -> Match {
     game
 }
 
+/// 적 군함이 보여 보내지 못하는 바닷길로도, 잃은 것이 없지만 지키는 함대가 나선다.
+#[test]
+fn a_fleet_clears_a_lane_that_is_shut() {
+    let mut game = blockaded_island(4, 2);
+    for d in &mut game.state.divisions {
+        if d.location == p(4) {
+            d.org = 1; // 우리 군함 하나보다 약하다
+        }
+    }
+    let watch = Order::WatchFleet { fleet: 1, on: true };
+    game.staff.order(&watch).unwrap();
+    game.look();
+    assert_eq!((game.sailed, game.staff.shut_ports().len()), (0, 1));
+    let watch = game.staff.fleets()[0].watch.as_ref().unwrap();
+    assert_eq!(watch.out.map(|out| out.at), Some(p(4)));
+}
+
 /// 막힌 항구로는 떠나는 항구를 바꿔 가며 다시 보내지 않는다. 막은 군함이 보이면 처음부터 보내지 않고, 보이지 않으면 하루에 조금만
 /// 보내 본다. 군함이 없어지거나 내 군함이 함께 서면 하루 안에 다시 흐른다.
 #[test]
@@ -1510,4 +1527,28 @@ fn nothing_goes_to_a_lost_shore() {
     game.look();
     game.run(8);
     assert_eq!(game.voyages(), []);
+}
+
+/// 첫 항구를 지을 것이 갈 길을 막은 군함에게도 지키는 함대가 나선다.
+#[test]
+fn a_fleet_clears_the_way_to_a_first_port() {
+    let mut game = first_port(|world| {
+        world.rules.vision_range = 3;
+        for (faction, at) in [(0, 2), (1, 3)] {
+            add_division(world, faction, at, None);
+            world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        }
+    });
+    let foe = game.state.divisions.last_mut().unwrap();
+    assert_eq!(foe.faction, side(1));
+    foe.org = 1;
+    // 섬의 사단은 채울 것이 없다. 바다를 건널 것은 공사의 몫뿐이다.
+    for d in &mut game.state.divisions {
+        d.strength = game.engine.world().unit_types[d.unit_type.index()].max_strength;
+    }
+    let watch = Order::WatchFleet { fleet: 1, on: true };
+    game.staff.order(&watch).unwrap();
+    game.look();
+    let watch = game.staff.fleets()[0].watch.as_ref().unwrap();
+    assert_eq!(watch.out.map(|out| out.at), Some(p(3)));
 }

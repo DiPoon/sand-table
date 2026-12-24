@@ -101,7 +101,7 @@ impl Game {
     /// 함대마다의 번호와 든 군함.
     fn fleets(&self) -> Vec<(u32, Vec<u32>)> {
         let fleets = self.staff.fleets().iter();
-        let fleets = fleets.map(|Fleet { number, ships }| {
+        let fleets = fleets.map(|Fleet { number, ships, .. }| {
             let ships = ships.iter().map(|ship| ship.0);
             (*number, ships.collect())
         });

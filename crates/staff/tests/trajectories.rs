@@ -196,6 +196,7 @@ impl Old {
             | O::MoveFleet { .. }
             | O::MoveFleetNext { .. }
             | O::RecallFleet { .. }
+            | O::WatchFleet { .. }
             | O::SetProduction(_)
             | O::TakeWorks { .. }
             | O::Rally { .. }

@@ -166,6 +166,22 @@ impl Supply {
         }
     }
 
+    /// 이 길에서 적 군함이 보이는 바다.
+    fn raiders_on(&self, path: &[ProvinceId]) -> impl Iterator<Item = ProvinceId> {
+        let raided = |at: &ProvinceId| self.raiders.contains_key(at);
+        path.iter().copied().filter(raided)
+    }
+
+    /// 내 보급이 위험한 바다: 지난 하루에 잃은 바다와, 보내고 있거나 보내려던 길에 적 군함이 보이는 바다.
+    pub(crate) fn troubled(&self, view: &View) -> BTreeSet<ProvinceId> {
+        let going = view.sends.iter().filter(|send| send.left > 0);
+        let mut troubled: BTreeSet<_> = self.waters.keys().copied().collect();
+        troubled.extend(going.flat_map(|send| self.raiders_on(&send.path)));
+        let barred = self.barred.iter().copied();
+        troubled.extend(barred.filter(|at| self.raiders.contains_key(at)));
+        troubled
+    }
+
     fn is_in(&self, at: ProvinceId, phase: Phase) -> bool {
         self.waters.get(&at).is_some_and(|w| w.phase == phase)
     }
@@ -508,6 +524,7 @@ impl Shipping<'_, '_> {
             let way = seaway.way(from);
             let untried = supply.trial(&way).is_some()
                 && (!supply.may_try(self.view.tick) || self.is_trying(supply));
+            self.barred.extend(supply.raiders_on(&way));
             if supply.is_closed(self.map, &way) || untried {
                 shut = true;
                 continue;
@@ -574,6 +591,7 @@ impl Shipping<'_, '_> {
                 break;
             }
             let way = seaways.to(self.map, to).way(from);
+            self.barred.extend(supply.raiders_on(&way));
             if supply.is_shut(self.map, &way) {
                 continue;
             }

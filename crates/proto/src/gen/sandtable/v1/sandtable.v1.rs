@@ -1476,7 +1476,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1537,6 +1537,8 @@ pub mod staff_order {
         MoveFleet(super::MoveFleet),
         #[prost(message, tag="25")]
         RecallFleet(super::RecallFleet),
+        #[prost(message, tag="26")]
+        WatchFleet(super::WatchFleet),
     }
 }
 /// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
@@ -1565,6 +1567,15 @@ pub struct MoveFleet {
 pub struct RecallFleet {
     #[prost(uint32, tag="1")]
     pub fleet: u32,
+}
+/// Has a fleet keep the sea lanes near where it lies, or no more. RecallFleet ends it too, and MoveFleet
+/// has it do so from there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchFleet {
+    #[prost(uint32, tag="1")]
+    pub fleet: u32,
+    #[prost(bool, tag="2")]
+    pub on: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProductionLine {
@@ -1790,6 +1801,28 @@ pub struct FleetPlan {
     /// division IDs, one at least
     #[prost(uint32, repeated, tag="2")]
     pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// set while it keeps the sea lanes
+    #[prost(message, optional, tag="3")]
+    pub watch: ::core::option::Option<WatchPlan>,
+}
+/// What a fleet does that keeps the sea lanes.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchPlan {
+    /// province ID: the sea it goes out from
+    #[prost(uint32, tag="1")]
+    pub home: u32,
+    /// it goes out over this many seas at most
+    #[prost(uint32, tag="2")]
+    pub reach: u32,
+    /// province ID: the sea it has gone out to
+    #[prost(uint32, optional, tag="3")]
+    pub out: ::core::option::Option<u32>,
+    /// division IDs: worn out, they stay at home till they are fit
+    #[prost(uint32, repeated, tag="4")]
+    pub resting: ::prost::alloc::vec::Vec<u32>,
+    /// province IDs: enemies are too strong there to go
+    #[prost(uint32, repeated, tag="5")]
+    pub outmatched: ::prost::alloc::vec::Vec<u32>,
 }
 /// What the automatic supply goes by, and why something does not get what it takes.
 #[derive(Clone, PartialEq, ::prost::Message)]

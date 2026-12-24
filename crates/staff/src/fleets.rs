@@ -11,6 +11,7 @@ use crate::desk::Desk;
 use crate::map::Map;
 use crate::order::Refusal;
 use crate::path::Pathfinder;
+use crate::watch::Watch;
 
 /// 함대 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub struct Fleet {
     pub number: u32,
     /// 든 군함. 번호 순이고 비어 있지 않다.
     pub ships: Vec<DivisionId>,
+    /// 걸어 둔 지키기.
+    pub watch: Option<Watch>,
 }
 
 impl Fleet {
@@ -37,8 +40,12 @@ pub(crate) struct Fleets {
 }
 
 impl Fleets {
-    fn get(&self, number: u32) -> Option<&Fleet> {
+    pub(crate) fn get(&self, number: u32) -> Option<&Fleet> {
         self.list.iter().find(|fleet| fleet.number == number)
+    }
+
+    pub(crate) fn get_mut(&mut self, number: u32) -> Option<&mut Fleet> {
+        self.list.iter_mut().find(|fleet| fleet.number == number)
     }
 
     /// 군함들을 이 함대로 옮긴다. 없던 함대면 새로 만들고, `None`이면 어느 함대에도 두지 않는다.
@@ -49,8 +56,12 @@ impl Fleets {
         if let Some(number) = number {
             let at = self.list.binary_search_by_key(&number, |f| f.number);
             let at = at.unwrap_or_else(|at| {
-                let ships = Vec::new();
-                self.list.insert(at, Fleet { number, ships });
+                let fleet = Fleet {
+                    number,
+                    ships: Vec::new(),
+                    watch: None,
+                };
+                self.list.insert(at, fleet);
                 at
             });
             let fleet = &mut self.list[at];
@@ -87,7 +98,10 @@ impl Desk {
                     .is_some_and(|d| d.path.is_empty() && d.waypoints.is_empty())
             };
             let mut there = fleets.list.iter();
-            let there = there.find(|fleet| fleet.ships.iter().any(stands));
+            let there = there.find(|fleet| {
+                let home = fleet.watch.as_ref().map(|watch| watch.home);
+                home == Some(new.location) || fleet.ships.iter().any(stands)
+            });
             if let Some(number) = there.map(|fleet| fleet.number) {
                 fleets.put(&[new.id], Some(number));
             }
@@ -158,12 +172,29 @@ impl Desk {
         self.each_ship(fleet, |desk, ship| match append {
             true => desk.send_division_next(map, pathfinder, ship, to),
             false => desk.send_division(map, pathfinder, ship, to),
-        })
+        })?;
+        // 지키던 함대는 거기를 제자리로 삼아 이어서 지킨다.
+        let watch = self.fleets.get_mut(fleet).and_then(|f| f.watch.as_mut());
+        if let Some(watch) = watch {
+            watch.settle(to);
+        }
+        Ok(())
     }
 
-    /// 함대의 `X`: 군함마다 직접 받은 명령과 쌓아 둔 목적지를 거둔다.
+    /// 함대의 `X`: 군함마다 직접 받은 명령과 쌓아 둔 목적지를 거둔다. 지키기도 그만둔다.
     pub(crate) fn recall_fleet(&mut self, map: &Map, fleet: u32) -> Result<(), Refusal> {
-        self.each_ship(fleet, |desk, ship| desk.recall(map, ship))
+        let watched = self.fleets.get_mut(fleet).and_then(|f| f.watch.take());
+        let recalled = self.each_ship(fleet, |desk, ship| desk.recall(map, ship));
+        // 모두 물러나는 중이라 거둘 이동이 없어도, 지키기는 그만뒀다.
+        if watched.is_some() { Ok(()) } else { recalled }
+    }
+
+    /// 이 군함이 든 함대의 지키기를 그만둔다. 지키는 함대의 군함 하나에 `X`를 누르면 그렇게 된다: 그 배만 멈추면 지키기가 다시 부른다.
+    pub(crate) fn unwatch(&mut self, ship: DivisionId) {
+        let mut fleets = self.fleets.list.iter_mut();
+        if let Some(fleet) = fleets.find(|fleet| fleet.ships.contains(&ship)) {
+            fleet.watch = None;
+        }
     }
 
     fn each_ship(

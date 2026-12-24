@@ -136,10 +136,17 @@ pub enum Order {
         /// 다음 목적지.
         destination: ProvinceId,
     },
-    /// 함대의 군함마다 직접 내린 명령을 거둔다. 군함마다의 [`Order::Recall`]과 같다.
+    /// 함대의 군함마다 직접 내린 명령을 거둔다. 군함마다의 [`Order::Recall`]과 같고, 지키기도 그만둔다.
     RecallFleet {
         /// 함대의 번호.
         fleet: u32,
+    },
+    /// 함대에 바닷길 지키기를 걸거나 그만두게 한다. 지금 있는 바다가 제자리가 된다.
+    WatchFleet {
+        /// 함대의 번호.
+        fleet: u32,
+        /// 거는가.
+        on: bool,
     },
     /// 군단의 성향을 고른다.
     SetStance {
