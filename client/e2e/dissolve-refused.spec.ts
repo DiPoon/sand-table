@@ -11,6 +11,9 @@ import { sendTo } from "./two-browsers";
 
 const PORT = 8149;
 
+/** The first two corps get to both through Italy. HOME is a few provinces from where the first one starts, AWAY is further. */
+const [HOME, AWAY] = [72, 1268];
+
 /** What the server takes of one nation in a tick. */
 const LIMIT = 256;
 
@@ -69,16 +72,17 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
   const troops = await page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.id), third);
 
   // Told to gather and dissolved before it set out, a corps stands still. It is to go on through its own land, not a neighbour's.
-  for (const [corps, how] of [[second, "cut off"], [third, "reloaded"]] as const) {
+  // (The third corps is overseas: there is no way to it but through others.)
+  for (const [corps, how] of [[second, "cut off"], [first, "reloaded"]] as const) {
     await test.step(`${how} before it hears of the refusal, a corps that was to gather does so through its own land`, async () => {
       const held = await holds(page);
-      await fill(page, first, LIMIT);
+      await fill(page, third, LIMIT);
       await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
       relay.holdDown();
       const kept = relay.kept.length;
       await page.evaluate((id) => {
         const g = window.sandtable as unknown as { sendToArmy(cmd: unknown): void };
-        g.sendToArmy({ case: "moveArmy", value: { armyId: id, destination: 72 } });
+        g.sendToArmy({ case: "moveArmy", value: { armyId: id, destination: HOME } });
       }, corps);
       await dissolve(page, corps);
       await expect.poll(() => relay.kept.length).toBeGreaterThan(kept);
@@ -98,10 +102,10 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
       }
       await settled(page);
       await expect(card(page, corps)).toBeVisible();
-      expect((await plan(page, corps)).destination).toBe(72);
+      expect((await plan(page, corps)).destination).toBe(HOME);
       await advance(page, 5);
       expect(await abroad(page, corps)).toEqual([]);
-      const gathered = `s.divisions.filter((d) => d.own && d.army === ${corps} && d.province === 72).length === 8`;
+      const gathered = `s.divisions.filter((d) => d.own && d.army === ${corps} && d.province === ${HOME}).length === 8`;
       expect((await run(page, 200, gathered)).ok).toBe(true);
       expect(await holds(page)).toBe(held); // nothing was taken on the way
     });
@@ -112,10 +116,10 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
     await page.locator(".corps-tools .receive").click();
     await page.evaluate((id) => {
       const g = window.sandtable as unknown as { sendToArmy(cmd: unknown): void };
-      g.sendToArmy({ case: "moveArmy", value: { armyId: id, destination: 72 } });
+      g.sendToArmy({ case: "moveArmy", value: { armyId: id, destination: AWAY } });
       g.sendToArmy({ case: "favorCorps", value: { armyId: id, on: true } });
     }, first);
-    const before = { queue: [], running: false, destination: 72, receives: true, favored: true, shown: true };
+    const before = { queue: [], running: false, destination: AWAY, receives: true, favored: true, shown: true };
     await expect.poll(() => plan(page, first)).toEqual(before);
     await fill(page, second, LIMIT);
     await dissolve(page, first);
@@ -137,7 +141,7 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
     const [founder, joined] = await corpsOf(page, troops.slice(0, 2));
     expect(founder).not.toBe(third);
     expect(joined).toBe(founder);
-    expect((await plan(page, first)).destination).toBe(72);
+    expect((await plan(page, first)).destination).toBe(AWAY);
   });
 
   await test.step("and once it is taken, the corps and its plans are gone", async () => {
