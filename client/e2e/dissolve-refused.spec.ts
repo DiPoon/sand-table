@@ -21,6 +21,7 @@ const card = (page: Page, corps: number) => page.locator(`.army-cards .army[data
 const corpsOf = (page: Page, divisions: number[]) =>
   page.evaluate((ids) => ids.map((id) => window.sandtable.store.division(id)!.army), divisions);
 const refused = (page: Page) => page.locator(".toast", { hasText: "명령 거부" });
+const stranded = (page: Page, n: number) => page.locator(".toast", { hasText: `거기에 넣으려던 사단 ${n}개를 넣지 않았습니다` });
 
 /** What the corps is to do, and what is set for it, as the staff has it. */
 const plan = (page: Page, corps: number) => page.evaluate((id) => {
@@ -154,6 +155,37 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
     await advance(page);
     expect(await corpsOf(page, [troops[2]])).toEqual([first]);
     expect(await plan(page, first)).toEqual({ queue: [], running: false, destination: undefined, receives: false, favored: false, shown: true });
+  });
+
+  // By now the player's corps are the first four, and the fourth is the one founded above.
+  await test.step("the player is told at once who does not join a corps that is refused", async () => {
+    await fill(page, second, LIMIT);
+    await sendTo(page, [troops[3]], 5);
+    await sendTo(page, [troops[4], troops[5]], 5);
+    await expect(stranded(page, 2)).toBeVisible(); // the match stands still: no view comes to tell it from
+    await advance(page);
+    expect(await corpsOf(page, troops.slice(3, 6))).toEqual([third, third, third]);
+  });
+
+  await test.step("and who does not join one that came in another place than the player was told", async () => {
+    // Another corps goes first, and the page does not know when it founds the fifth: that one becomes the second.
+    await page.evaluate(({ second, founder, waits }) => {
+      const g = window.sandtable as unknown as {
+        session: { command(cmd: unknown): void }; selected: Set<number>; selectArmy(id: number): void; assignByNumber(n: number): void;
+      };
+      g.session.command({ case: "dissolveCorps", value: { armyId: second } });
+      for (const id of [founder, waits]) {
+        g.selectArmy(0);
+        g.selected.add(id);
+        g.assignByNumber(5);
+      }
+    }, { second, founder: troops[3], waits: troops[4] });
+    await expect(stranded(page, 1)).toHaveCount(0);
+    await advance(page);
+    await expect(stranded(page, 1)).toBeVisible();
+    const [founder, waits] = await corpsOf(page, troops.slice(3, 5));
+    expect(await page.evaluate((id) => window.sandtable.store.corps().find((c) => c.id === id)!.place, founder)).toBe(2);
+    expect(waits).toBe(third);
   });
 
   await context.close();

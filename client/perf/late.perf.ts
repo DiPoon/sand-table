@@ -77,7 +77,7 @@ const START_MS = 30_000;
  */
 async function serve(scenario: string): Promise<{ server: ChildProcess; log: () => string }> {
   const server = spawn("bin/sandtable-server", [
-    "--addr", `127.0.0.1:${port}`, "--in-memory", "--data", env("PERF_DATA", ""), "--scenario", scenario, "--web", env("PERF_WEB", "client/dist"),
+    "--addr", `127.0.0.1:${port}`, "--in-memory", "--seed", "42", "--data", env("PERF_DATA", ""), "--scenario", scenario, "--web", env("PERF_WEB", "client/dist"),
   ], { cwd: root, stdio: ["ignore", "ignore", "pipe"] });
   const kill = () => void server.kill("SIGKILL");
   process.once("exit", kill); // whatever becomes of us

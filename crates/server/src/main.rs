@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use clap::Parser;
 use server::http::{self, Hosted, Server};
 use server::room::{Room, RoomConfig};
@@ -38,9 +38,9 @@ struct Options {
     /// Match ID: letters, digits, - and _
     #[arg(long = "match", default_value = "default")]
     match_id: String,
-    /// Seed for a new match (an existing match keeps its own)
-    #[arg(long, default_value_t = 42)]
-    seed: u64,
+    /// Seed for a new match (an existing match keeps its own). Left out, each start picks another
+    #[arg(long)]
+    seed: Option<u64>,
     /// Directory for command logs and snapshots; the match lives in STATE_DIR/MATCH
     #[arg(long, default_value = "var")]
     state_dir: PathBuf,
@@ -62,19 +62,23 @@ struct Options {
     /// Directory of the built web client, served at / if it exists
     #[arg(long, default_value = "client/dist")]
     web: PathBuf,
+    /// Least important lines to log: error, warn, info, debug or trace. debug gives away the policies of opponents
+    #[arg(long, default_value = "info")]
+    log_level: tracing::Level,
 }
 
 /// HTTP 서버가 열린 연결을 정리하기를 기다리는 시간.
 const HTTP_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn main() -> ExitCode {
+    let options = Options::parse();
     // 터미널이 아니면(파일이나 다른 프로그램으로 넘기면) 색 코드를 넣지 않는다.
     let colors = std::io::stderr().is_terminal();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(colors)
+        .with_max_level(options.log_level)
         .init();
-    let options = Options::parse();
     match run(options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -91,11 +95,18 @@ fn run(options: Options) -> anyhow::Result<()> {
     let static_data = Arc::new(proto::convert::static_data(&world));
     let (provinces, divisions) = (world.provinces.len(), world.initial_divisions.len());
 
+    // 새 판의 시드. 판의 난수는 모두 이 수 하나에서 나온다. 주지 않으면 운영체제의 난수로 고른다. 저장된 판이
+    // 있으면 방이 이것을 버리고 로그의 시드를 쓴다.
+    let seed = match options.seed {
+        Some(seed) => seed,
+        None => getrandom::u64().map_err(|e| anyhow!("no random seed from the system: {e}"))?,
+    };
+
     // 방을 연다. 로그가 있으면 복구한다. 디스크를 읽으므로 런타임을 만들기 전에 한다.
     let room = Room::open(RoomConfig {
         id: options.match_id.clone(),
         world,
-        seed: options.seed,
+        seed,
         dir: (!options.in_memory).then(|| options.state_dir.join(&options.match_id)),
         hash_interval: options.hash_interval,
         snapshot_interval: options.snapshot_interval,
@@ -105,9 +116,11 @@ fn run(options: Options) -> anyhow::Result<()> {
             .copied()
             .map(Duration::from_millis)
             .collect(),
-        policies: policies.into_iter().map(policy).collect(),
+        policies: policies.into_iter().map(server::seat::written).collect(),
         fill: !options.no_opponents,
     })?;
+    // 복구한 판이면 옵션이 아니라 로그에 있던 시드다. 같은 판을 다시 만들려면 이 수를 `--seed`로 준다.
+    tracing::info!(r#match = %options.match_id, seed = room.state().seed, "the seed of this match");
 
     // 방의 루프가 디스크를 기다릴 때 `block_in_place`를 쓰므로 여러 스레드의 런타임이어야
     // 한다(room_loop 모듈의 맨 위 주석).
@@ -164,14 +177,6 @@ fn run(options: Options) -> anyhow::Result<()> {
         tracing::info!("stopped");
         result.context("the match stopped")
     })
-}
-
-/// 시나리오에 적힌 방침을 상대의 것으로. 데이터 로더는 상대를 모른다.
-fn policy(written: data::Policy) -> opponent::Policy {
-    match written {
-        data::Policy::Attack => opponent::Policy::Attack,
-        data::Policy::Defend => opponent::Policy::Defend,
-    }
 }
 
 /// Ctrl-C나 SIGTERM을 기다린다.

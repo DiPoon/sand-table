@@ -35,7 +35,7 @@ pub use geometry::validate_geometry;
 /// 부동소수점 키로 찾는데, (2^24)²이 2^53보다 작아야 정확하다.
 pub const MAX_PROVINCES: usize = 1 << 24;
 
-/// 사람이 없는 나라를 상대가 맡을 때의 방침(docs/opponents.md). 시나리오가 나라마다 하나씩 정한다.
+/// 사람이 없는 나라를 상대가 맡을 때의 방침(docs/opponents.md). 시나리오가 나라마다 하나씩 적는다.
 ///
 /// 판의 규칙이 아니라 [`World`]에 넣지 않는다. 그래서 방침을 고쳐도 데이터의 해시가 그대로이고, 하던 판을
 /// 이어 갈 수 있다.
@@ -47,6 +47,8 @@ pub enum Policy {
     /// 국경을 지키면서 한 번에 한 나라를 골라 친다. 시나리오에 적지 않은 나라도 이렇다.
     #[default]
     Attack,
+    /// 자유: 위의 둘 가운데 무엇인지를 판마다 정한다. 정하는 일은 `opponent` 크레이트가 한다.
+    Free,
 }
 
 /// `dir`의 `rules.yaml`, `units.yaml`, `commanders.yaml`과 시나리오 `scenario`, 그 시나리오의
