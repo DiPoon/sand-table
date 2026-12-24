@@ -4,7 +4,7 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join, pause, resume } from "./army-match";
+import { goesOn, join, pause, resume } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8132", viewport: { width: 1440, height: 860 } });
 
@@ -105,7 +105,7 @@ test("a corps is dissolved, and the next new one takes its place", async ({ page
     expect(await ids(page)).toEqual([first, third]);
     expect(await troops(page, 0)).toEqual(away);
     await expect(page.locator(".field-frame .army[data-army]")).toHaveCount(2);
-    if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page); // it stops when its only player leaves
+    await goesOn(page);
   });
 
   await test.step("the next new corps takes its place, also when there are nine and the match stands still", async () => {

@@ -88,8 +88,8 @@ export class Guide {
    * Whether to pause the match, or to let it go on, if either. One corps alone is too weak (docs/first-match-plan.md), so
    * against the computer the match stands still from the start until every corps is ready. A match with another person is left
    * alone, also while that one is away. A player who lets it go on before that is not stopped again, and what they pause
-   * after that is theirs. One that stands still when the page comes to it goes on at the end as well: a reload leaves it so, as
-   * the server pauses a match that nobody is in.
+   * after that is theirs. One that stands still when the page comes to it goes on at the end as well: a reload leaves it so, and
+   * the server pauses a match that nobody comes back to.
    */
   hold(followed: Followed | null, { computer, paused }: { computer: boolean; paused: boolean }): boolean | null {
     if (this.asked === paused) this.asked = null;

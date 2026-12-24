@@ -237,9 +237,7 @@ test("a first match is followed along, and then not again", async ({ browser }) 
       await expect(page.locator(".result h2")).toHaveText("패배");
       await page.locator(".result .primary").click();
     };
-    // The server has paused this one while nobody was there: that is the player's to end, as ever.
-    await paused(page, true);
-    await page.locator(".pause").click();
+    // This one goes on through the reload: nothing stops it any more, neither the guide nor the server.
     await paused(page, false);
     await surrender();
     await offer(page).click();

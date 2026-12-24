@@ -6,7 +6,7 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { applied, clickCell, focus, join, pause, planned, pointAt, redrawn, resume, stroke } from "./army-match";
+import { applied, clickCell, focus, goesOn, join, pause, planned, pointAt, redrawn, resume, stroke } from "./army-match";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8112", viewport: { width: 1280, height: 760 } });
 
@@ -131,7 +131,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     await expect.poll(uncovered).toBe(0);
     await page.reload();
     await page.waitForFunction(() => window.sandtable?.store.joined);
-    await resume(page); // with nobody in it the match had stopped
+    await goesOn(page);
     expect((await applied(page, first)).queue[0]).toMatchObject({ nations: [soviet], everyone: false });
     await expect.poll(uncovered).toBe(0);
   });

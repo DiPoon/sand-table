@@ -76,9 +76,13 @@ test.describe("on the map of Europe", () => {
     await page.waitForFunction(() => !window.sandtable.store.status!.paused);
     await page.goto("about:blank");
     await expect.poll(async () => (await match(page)).factions.find((f) => f.key === "poland")!.taken).toBe(false);
-    const { tick } = await match(page);
-    await page.waitForTimeout(500); // twenty-five ticks at this speed
-    expect((await match(page)).tick).toBe(tick);
+    // It waits a moment for them to come back. Half a second is ten ticks at this speed.
+    let tick = -1;
+    await expect.poll(async () => {
+      const before = tick;
+      ({ tick } = await match(page));
+      return tick === before;
+    }, { intervals: [500], timeout: 15_000 }).toBe(true);
     await page.goto("/"); // the same tab goes back in by itself
     await page.waitForFunction(() => window.sandtable?.store.joined);
     await expect(page.locator(".player.opponents")).toHaveText("상대 9");

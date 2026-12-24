@@ -58,6 +58,11 @@ export async function resume(page: Page) {
   await expect(page.locator(".pause")).toHaveAttribute("data-paused", "false");
 }
 
+/** After a reload the match goes on by itself, unless the reload took longer than the server waits for its only player. */
+export async function goesOn(page: Page) {
+  if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
+}
+
 export async function startMatch(page: Page) {
   const other = await page.context().newPage();
   await join(page, "alice", "starerkbom");
