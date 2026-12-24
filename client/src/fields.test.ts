@@ -209,6 +209,7 @@ describe("the check of the fields", () => {
       "Snapshot.scores[0]",
       "Snapshot.scores[1]",
       ...[0, 1].flatMap((i) => ["id", "path[0]", "path[1]", "left", "moved"].map((f) => `Snapshot.sends[${i}].${f}`)),
+      "Snapshot.whole",
     ]);
   });
 
@@ -224,6 +225,7 @@ describe("the check of the fields", () => {
       ...[0, 1].flatMap((i) => ["factionId", "cause", "heir", "left"].map((f) => `Welcome.status.defeats[${i}].${f}`)),
       "Welcome.status.result.winner",
       ...[0, 1].flatMap((i) => ["factionId", "output", "lost"].map((f) => `Welcome.status.result.factions[${i}].${f}`)),
+      "Welcome.status.result.stopped",
       "Welcome.status.fillWithOpponents",
       "Welcome.status.opponents[0]",
       "Welcome.status.opponents[1]",

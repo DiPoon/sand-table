@@ -372,6 +372,33 @@ fn the_seat_of_an_opponent_never_names_the_state() {
     assert!(sight.contains("pub struct Sight"));
 }
 
+/// 안개 없는 뷰를 만드는 곳은 둘뿐이다: 끝난 판의 다시 보기(`film.rs`)와, 상대만 남은 판을 보이는 방의 문 하나
+/// (`Room::view_for`). 방에서 사람의 뷰를 만드는 곳도 그 문 하나다. 다른 데서 만들면 그 문의 조건을 지나지 않는다.
+#[test]
+fn the_whole_map_is_made_in_two_places() {
+    let count = |source: &str, name: &str| source.matches(name).count();
+    let mut files = Vec::new();
+    rust_files(&crates_dir().join("server/src"), &mut files);
+    let mut doors = Vec::new();
+    for file in files {
+        let source = fs::read_to_string(&file).unwrap();
+        // 불러서 쓰는 것도, 이름만 넘기는 것도 센다. 문서에서 가리키는 것은 세지 않는다.
+        let code: String = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        if count(&code, "::whole") > 0 {
+            doors.push((name.clone(), count(&code, "::whole")));
+        }
+        if name == "room.rs" {
+            assert_eq!(count(&code, "View::build"), 1);
+        }
+    }
+    doors.sort();
+    assert_eq!(doors, [("film.rs".into(), 1), ("room.rs".into(), 1)]);
+}
+
 /// 서버가 도는 코드에는 길 찾기와 작전이 없다: 칸 목록을 받아 걷게 할 뿐이고, 계획은 참모의 일이다
 /// (operations.md). 길 찾기에는 싼 곳부터 꺼내는 큐가 있어야 하고, 작전에는 그 이름이 있다.
 /// 시험 도구(`testkit`)는 서버의 빌드에 들어가지 않으므로 보지 않는다.

@@ -75,6 +75,8 @@ pub struct RecoveryNotes {
     pub records: usize,
     /// 판의 제한 시간을 어디에서 알았는가.
     pub limit_from: LimitFrom,
+    /// 그 제한 시간. 호스트가 끝낸 판이면 다시 돌린 엔진의 것은 끝낸 틱이라 이것과 다르다.
+    pub limit: Option<u64>,
 }
 
 /// 방 하나의 명령 로그와 스냅샷.
@@ -177,6 +179,7 @@ impl Storage {
                 records.clear();
             }
             notes.limit_from = set_limit(&records, engine)?;
+            notes.limit = engine.world().time_limit;
             let last_tick = records.last().map_or(0, Record::tick);
             notes.set_aside = set_aside_snapshots_after(&snapshot_dir, last_tick)?;
             let (snapshot, skipped) =
@@ -214,6 +217,7 @@ impl Storage {
             notes.limit_from = set_limit(&[], engine)?;
             // 로그만 지운 자리에는 지난 판의 스냅샷이 남아 있다. 그대로 두면 새 판이 그 틱을 지난 뒤에 골라진다.
             notes.set_aside = set_aside_snapshots_after(&snapshot_dir, 0)?;
+            notes.limit = engine.world().time_limit;
             let log = CommandLog::create(&log_path, &header)?;
             let state = engine.initial_state(header.seed);
             (log, header, state, 0, 0, false)
@@ -435,6 +439,18 @@ impl Storage {
             self.queue_snapshot(state.tick, hash, encoded);
         }
         Ok(())
+    }
+
+    /// 호스트가 이 틱에서 판을 끝냈다고 적는다. 디스크에 닿은 뒤에 돌아온다. `limit`은 그 전까지의 제한 시간이다.
+    pub fn stop(&mut self, state: &State, limit: Option<u64>) -> Result<(), PersistError> {
+        if !self.limit_recorded {
+            // 제한 시간을 적지 않던 때의 기록이다. 원래의 것이 먼저 있어야 어느 것이 끝낸 것인지 안다.
+            self.log.append_limit(state.tick, limit)?;
+            self.limit_recorded = true;
+        }
+        self.log.append_limit(state.tick, Some(state.tick))?;
+        self.log.sync()?;
+        self.seal(state)
     }
 
     /// 정상 종료: 마지막 틱을 남기고([`Storage::seal`]), 스냅샷이 다 쓰이기를 기다린 뒤 로그를

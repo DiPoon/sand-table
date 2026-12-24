@@ -22,9 +22,10 @@ export function fallsText(falls: readonly Defeat[], mine: number, name: (id: num
   return [S.end.fellMany(falls.map((f) => name(f.factionId))), inherited ? S.end.inherited(inherited) : ""].filter(Boolean).join(" ");
 }
 
-/** Why a match is over: the time was up, or one side or none is left. */
-export function ending({ result, defeats }: Status): "time" | "last" | "nobody" | null {
+/** Why a match is over: the host ended it, the time was up, or one side or none is left. */
+export function ending({ result, defeats }: Status): "stopped" | "time" | "last" | "nobody" | null {
   if (!result) return null;
+  if (result.stopped) return "stopped";
   const standing = result.factions.length - defeats.length;
   return standing <= 0 ? "nobody" : standing === 1 && result.winner ? "last" : "time";
 }
@@ -44,6 +45,7 @@ export function endText(status: Status, name: (id: number) => string): string {
     case null: return S.end.playOn;
     case "nobody": return S.end.nobody;
     case "last": return S.end.last(name(result!.winner));
+    case "stopped": return result!.winner ? S.end.stopped : S.end.stoppedDraw;
     case "time":
       if (!result!.winner) return S.end.timeDraw;
       // Who fell before the end is not among those compared.

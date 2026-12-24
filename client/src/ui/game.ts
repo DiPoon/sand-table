@@ -24,6 +24,7 @@ import {
 } from "../store";
 import { clock, missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
+import { CellsPanel, cellsAt, nationsList } from "./cells";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { GuideCard } from "./guide";
@@ -100,6 +101,16 @@ export class Game {
   private readonly result: ResultCard;
   /** The match that is over, watched again: a screen of its own over this one, whose map has no input meanwhile. */
   replay: ReplayScreen | null = null;
+  /** Only opponents are left, and the map is without fog: who stands in the provinces clicked, and the bar below the map. */
+  private cells: CellsPanel | null = null;
+  private readonly watchBar: HTMLElement;
+  private readonly watchText: HTMLElement;
+  private readonly watchEnd: HTMLButtonElement;
+  private nationsKey: HTMLElement | null = null;
+  /** The provinces under the button when it went down. */
+  private pressedCells: readonly number[] = [];
+  /** The last snapshot was of the whole map. */
+  private whole = false;
   private readonly attach: () => () => void;
   private detach: () => void;
   private readonly played = new Played(localStorage);
@@ -269,6 +280,14 @@ export class Game {
       send: (cmd) => this.sendToArmy(cmd),
       pick: (ids) => this.pick(ids),
     });
+    this.watchBar = el("div", "watch-bar", this.root);
+    this.watchBar.hidden = true;
+    this.watchText = el("span", "", this.watchBar);
+    this.watchEnd = el("button", "primary end-here", this.watchBar, S.watch.end);
+    this.watchEnd.type = "button";
+    this.watchEnd.title = S.watch.endHint;
+    this.watchEnd.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
+    this.watchEnd.addEventListener("click", () => this.askEnd());
     this.marquee = el("div", "marquee", wrap);
     this.marquee.hidden = true;
     this.held = el("div", "held-tool", wrap);
@@ -371,7 +390,7 @@ export class Game {
         this.requestDraw();
       },
       // The tools that take a click leave the drag to the map.
-      picking: () => this.tool === null,
+      picking: () => this.tool === null && !this.store.whole,
       pickStart: () => this.setBox({ from: this.ground, to: this.cam.toScreen(this.ground) }),
       pickMove: (p) => this.box && this.setBox({ ...this.box, to: p }),
       pickEnd: (p, add) => this.pickBox(p, add),
@@ -380,6 +399,7 @@ export class Game {
       over: (x, y) => this.toasts.follow(x, y),
       press: (p) => {
         this.pressed = this.renderer.hit(p);
+        if (this.store.whole && this.geo) this.pressedCells = cellsAt(p, this.renderer, this.cam, this.geo, this.store);
         this.ground = this.cam.toWorld(p);
         this.spot = p;
       },
@@ -429,10 +449,14 @@ export class Game {
         const lapsed = this.plans.takeLapsed();
         if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
         else {
-          if (lapsed.divisions) this.announce(S.lapsedDivisions(lapsed.divisions), "error", 10_000);
-          if (lapsed.corps) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
+          if (this.store.whole) this.beginWatching();
+          else if (lapsed.divisions) this.announce(S.lapsedDivisions(lapsed.divisions), "error", 10_000);
+          if (lapsed.corps && !this.store.whole) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
         }
         this.matchKey = this.store.matchKey;
+        if (this.whole && !this.store.whole) this.look([]);
+        if (this.store.whole && this.hl.mode === "economy") this.setMode("political");
+        this.whole = this.store.whole;
         this.watch.reset();
         for (const note of this.untimed.splice(0)) note();
       }
@@ -468,7 +492,7 @@ export class Game {
 
   private tellAim() {
     const { status, timeLimit, matchKey, joined } = this.store;
-    if (!joined || !timeLimit || status?.phase !== MatchPhase.RUNNING || this.aimOf === matchKey) return;
+    if (!joined || this.store.whole || !timeLimit || status?.phase !== MatchPhase.RUNNING || this.aimOf === matchKey) return;
     this.aimOf = matchKey;
     this.toasts.show(S.aim, "info", 10_000);
   }
@@ -519,6 +543,57 @@ export class Game {
     });
   }
 
+  /** The map is without fog now. Nothing that the player had in hand is of use, and nothing on it is the player's own. */
+  private beginWatching() {
+    if (this.whole) return; // joined again
+    this.setBox(null);
+    this.setBuildTool(null);
+    this.clearSelection();
+    // Whoever comes back to such a match finds the bar.
+    if (this.matchKey) this.announce(S.watch.news(this.store.isHost), "info", 15_000);
+  }
+
+  /** Whether the match goes on with opponents only. */
+  private get watching(): boolean {
+    return this.store.whole && this.store.status?.phase === MatchPhase.RUNNING;
+  }
+
+  /** Lists who stands in these provinces of the map without fog. */
+  private look(cells: readonly number[]) {
+    if (this.store.whole) this.cells ??= new CellsPanel(this.hint.parentElement!, this.hl, () => this.look([]));
+    this.cells?.pick(cells, this.store);
+    this.requestDraw();
+  }
+
+  private updateWatching() {
+    const { static: st, isHost, whole } = this.store;
+    this.root.classList.toggle("whole", whole);
+    this.staffless.classList.toggle("idle", whole); // the staff has no part in this; the next match needs it again
+    this.watchBar.hidden = !this.watching;
+    this.watchEnd.hidden = !isHost;
+    const text = isHost ? S.watch.left : `${S.watch.left} · ${S.watch.wait}`;
+    if (this.watchText.textContent !== text) this.watchText.textContent = text;
+    this.modeButtons.get("economy")!.hidden = whole;
+    if (whole && st) this.nationsKey ??= nationsList(this.hint.parentElement!, st);
+    if (this.nationsKey?.hidden === whole) this.nationsKey.hidden = !whole;
+    this.clearNations();
+  }
+
+  /** The notices stand over the names of the nations, which take more rows on a narrow screen. */
+  private clearNations() {
+    if (this.nationsKey && this.store.whole) this.root.style.setProperty("--nations", `${this.nationsKey.offsetHeight}px`);
+  }
+
+  private askEnd() {
+    this.confirm.ask({
+      title: S.watch.ask,
+      text: () => (this.watching && this.store.isHost ? S.watch.text : null),
+      yes: S.watch.yes,
+      no: S.watch.no,
+      then: () => this.control({ case: "endMatch", value: {} }),
+    });
+  }
+
   private askSurrender() {
     const canStill = () => {
       const { status, factionId } = this.store;
@@ -554,6 +629,10 @@ export class Game {
   private tell(news: Happening[], armies: ArmyEvent[] = []) {
     this.news.push(...news);
     this.armyNews.push(...armies);
+    if (this.store.whole) { // none of it is the player's
+      this.news = [];
+      this.armyNews = [];
+    }
     if ((!this.news.length && !this.armyNews.length) || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
@@ -727,6 +806,7 @@ export class Game {
   /** Brings a province to the middle of the map and opens its panel. */
   private showProvince(province: number) {
     if (!this.centre(province)) return;
+    if (this.store.whole) return this.look([province]);
     this.setBuildTool(null);
     this.clearSelection();
     this.raiseInto = 0;
@@ -1398,6 +1478,7 @@ export class Game {
     const army = this.hl.armies.find((a) => a.id === this.army);
     let text = this.tool ? (this.erasing ? S.eraseHint : S.hintTool[this.tool])
       : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy
+      : this.store.whole ? S.watch.pick
       : this.selected.size ? (this.listedArmies().length ? `${S.hintDivision} · ${S.hintListed}` : S.hintDivision) : S.hintSelect;
     let invalid = false;
     let costly = false;
@@ -1476,6 +1557,7 @@ export class Game {
     }
     const mine = this.played.has(matchKey, factionId);
     this.topbar.update(this.store, this.conn, this.surrender > 0, mine);
+    this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
     this.nations.update(this.store);
@@ -1484,6 +1566,7 @@ export class Game {
   }
 
   setMode(mode: MapMode) {
+    if (mode === "economy" && this.store.whole) return; // stocks and what is on the way are nobody's to see
     this.hl.mode = mode;
     for (const [m, b] of this.modeButtons) {
       b.classList.toggle("active", m === mode);
@@ -1514,6 +1597,7 @@ export class Game {
 
   private click(p: Point, add: boolean) {
     if (!this.geo) return;
+    if (this.store.whole) return this.look(this.pressedCells);
     this.raiseInto = 0;
     if (this.army && this.tool) {
       const province = this.geo.find(this.ground);
@@ -1697,7 +1781,7 @@ export class Game {
    * stop and stay in the list. With Shift they go there after the orders they have.
    */
   private order(p: Point, append: boolean) {
-    if (!this.geo || this.stroke) return;
+    if (!this.geo || this.stroke || this.store.whole) return;
     if (this.buildTool) return this.setBuildTool(null);
     // With a tool in hand it only puts the tool down: nobody sends a corps away in the middle of painting.
     if (this.tool) return this.setTool(null);
@@ -1808,8 +1892,11 @@ export class Game {
     const letter = letterOf(e);
     // Held down, these would swap the brush back and forth, or say again and again that nothing is left to do.
     if (e.repeat && ["e", "v", "c", "x"].includes(letter)) return;
+    // There is nothing to command: what is left is the time, and the map.
+    if (this.store.whole && e.key !== "Escape" && e.code !== "Space" && e.key !== " " && !"+=-_".includes(e.key)) return;
     if (e.key === "Escape") {
-      if (this.box) this.setBox(null);
+      if (this.store.whole) this.look([]);
+      else if (this.box) this.setBox(null);
       else if (this.buildTool && (this.site || this.railFrom >= 0)) {
         if (this.site) this.resetStroke(); // only what is being drawn
         else this.railFrom = -1;
@@ -1856,9 +1943,10 @@ export class Game {
   // ---- Drawing ----
 
   private updatePanel() {
+    if (this.store.whole) this.cells?.fill(this.store);
     const corps = this.store.army(this.army)?.field === false ? this.army : this.raiseInto;
     const { listing } = this.panel;
-    this.panel.update(this.store, this.selected, this.hl.province, corps, this.listed);
+    this.panel.update(this.store, this.selected, this.store.whole ? -1 : this.hl.province, corps, this.listed);
     // A list shows all that is picked: one that leaves it another way than by
     // the player's hand, unseen, must not go along with the next move. The last
     // corps or division to leave takes the list itself away.
@@ -1881,6 +1969,7 @@ export class Game {
 
   private layout() {
     this.renderer.resize();
+    this.clearNations();
     // Expanding the controls changes the viewport. Refit only while the
     // player still has the original overview, preserving every pan and zoom.
     const fit = this.fitted;
@@ -1910,7 +1999,7 @@ export class Game {
     this.canvas.style.cursor = notice ? "pointer"
       : this.buildTool || (this.tool && this.army)
         ? "crosshair"
-        : own || (hit && ("overflow" in hit || ("stack" in hit && hit.own)))
+        : own || (hit && (this.store.whole || "overflow" in hit || ("stack" in hit && hit.own)))
           ? "pointer"
           : this.selected.size > 0 && id >= 0
             ? "crosshair"

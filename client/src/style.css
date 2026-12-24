@@ -2629,6 +2629,53 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
+/* Only opponents are left in the match: below the map of the game, in the place of the corps. */
+.watch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+/* The map is what there is to see: the card lies over it in one row under the banner, and the notices over the names of the nations. */
+.game.whole .banner {
+  width: max-content;
+  max-width: calc(100% - 24px);
+}
+.game.whole .result.folded:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  top: 76px;
+  width: auto;
+  padding: 8px 14px;
+}
+.game.whole .result.folded h2 {
+  margin: 0;
+  font-size: 18px;
+  white-space: nowrap;
+}
+.game.whole .toasts {
+  bottom: calc(54px + var(--nations, 36px));
+}
+/* Side by side there is no room for them: what the player opened lies over the card until it is closed. */
+@media (max-width: 880px) {
+  .game.whole .replay-panel,
+  .game.whole .notice-log {
+    z-index: 3;
+  }
+}
+.game .staffless.idle {
+  display: none;
+}
+.watch-bar[hidden],
+.watch-bar [hidden],
+.replay-nations[hidden] {
+  display: none;
+}
 .replay-bar input[type="range"] {
   flex: 1 1 140px;
   min-width: 0;

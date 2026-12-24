@@ -45,7 +45,7 @@ pub use log::{
     CommandLog, Header, LogContents, MAX_HEADER_LEN, NewLog, OpenedLog, Record, new_log,
     read_header, read_log,
 };
-pub use replay::{Report, replay, verify_dir};
+pub use replay::{Report, replay, stop_now, verify_dir};
 pub use snapshot::{
     Snapshot, load_latest_snapshot, read_snapshot, set_aside_snapshots_after, snapshot_files,
     write_snapshot,
