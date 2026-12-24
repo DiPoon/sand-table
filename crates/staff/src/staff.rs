@@ -49,6 +49,10 @@ pub struct Staff {
     segments: Segments,
     /// 새로 시작할 때 직접 보낸 곳까지 잇지 못한 사단.
     cut_short: Vec<DivisionId>,
+    /// 이동마다 서버의 답을 듣기로 했는가([`Staff::expect_answers`]).
+    answers: bool,
+    /// 지금까지 낸 이동과 정지의 수. 마지막 것의 번호이기도 하다.
+    given: u32,
 }
 
 /// 사단에게 낸 이동이나 정지.
@@ -60,6 +64,21 @@ struct Sent {
     afresh: bool,
     /// 뷰가 지났는데 적용된 것이 보이지 않아, 아직 서버에서 틱을 기다리는지 모른다. 그런 사단에게는 바라는 것을 한 번 더 낸다.
     late: bool,
+    /// 몇 번째로 낸 것인가.
+    number: u32,
+    /// 서버의 답을 듣기로 했는데 아직 오지 않았다. 답은 이 이동을 적용한 뷰보다 먼저 오므로, 지금 보는 뷰는 이것이 닿기 전의 것이다.
+    awaited: bool,
+    /// 낸 뒤에 새 뷰를 봤는데, 그것도 이 이동이 닿기 전의 것이었다.
+    carried: bool,
+}
+
+impl Sent {
+    /// 이것을 냈으면 `route`를 또 내지 않아도 되는가.
+    fn covers(&self, route: &[ProvinceId], afresh: bool) -> bool {
+        // 처음부터 걷게 한 것도 닿기 전의 뷰에는 걸어온 만큼이 남아 있다. 그 뷰를 보고, 이어 걸으라고 다시 내지 않는다.
+        let same_start = self.afresh == afresh || (self.carried && self.afresh);
+        !self.late && self.path == route && same_start
+    }
 }
 
 impl Staff {
@@ -82,6 +101,28 @@ impl Staff {
             sent: BTreeMap::new(),
             postings: Vec::new(),
             cut_short: Vec::new(),
+            answers: false,
+            given: 0,
+        }
+    }
+
+    /// 앞으로 낼 이동과 정지마다 서버의 답을 [`Staff::hear`]로 들려주겠다고 한다.
+    ///
+    /// 뷰가 늦게 읽히는 접속에서는 방금 낸 것이 다음 뷰에 보이지 않아도 잃은 것이 아니다. 답을 들으면 그 둘을 가릴 수 있어, 가는
+    /// 중인 것을 틱마다 다시 내지 않는다. 듣지 않으면 뷰에 한 번 보이지 않은 것을 다시 낸다.
+    ///
+    /// 답은 반드시 온다. 오기 전에 접속이 끊겼으면 이 참모를 버리고 [`Staff::restart`]로 새로 시작한다.
+    pub fn expect_answers(&mut self) {
+        self.answers = true;
+    }
+
+    /// 낸 것 가운데 `number`번째 이동이나 정지([`Staff::commands`]가 낸 차례로 1부터)에 서버의 답이 왔다. 그것을 적용한 뷰를
+    /// 보기 전에 들려준다. 접수했는지 거부했는지는 다음 뷰에서 드러나므로 묻지 않는다: 보이지 않으면 잃은 것이다.
+    pub fn hear(&mut self, number: u32) {
+        // 그 뒤에 같은 사단에 새로 냈으면 앞의 것이 어떻게 됐든 상관없다.
+        let mut sent = self.sent.values_mut();
+        if let Some(sent) = sent.find(|sent| sent.number == number) {
+            sent.awaited = false;
         }
     }
 
@@ -115,8 +156,15 @@ impl Staff {
         // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.
         let waiting = restart::marches(pending).into_iter();
         let waiting = waiting.map(|(id, (path, afresh))| {
-            let (path, late) = (path.to_vec(), false);
-            (id, Sent { path, afresh, late })
+            let sent = Sent {
+                path: path.to_vec(),
+                afresh,
+                late: false,
+                number: 0,
+                awaited: false,
+                carried: false,
+            };
+            (id, sent)
         });
         staff.sent = waiting.collect();
         staff.note_marching(view);
@@ -173,6 +221,11 @@ impl Staff {
     /// 앞서 낸 명령이 새 뷰에 닿았는지 본다. 사단이 그 길에 있지 않으면 틱에 늦어 다음 틱을 기다리고 있을 수 있다.
     fn recall(&mut self, view: &View) {
         self.sent.retain(|&id, sent| {
+            if sent.awaited && view.division(id).is_some() {
+                sent.carried = true;
+                return true;
+            }
+            sent.carried = false;
             let path = &sent.path;
             let applied = view.division(id).is_none_or(|d| {
                 let left = d.own.as_ref().map_or(&[][..], |own| &own.path);
@@ -280,8 +333,16 @@ impl Staff {
                     afresh,
                 }
             });
-            let (path, late) = (route, false);
-            self.sent.insert(division, Sent { path, afresh, late });
+            self.given += 1;
+            let sent = Sent {
+                path: route,
+                afresh,
+                late: false,
+                number: self.given,
+                awaited: self.answers,
+                carried: false,
+            };
+            self.sent.insert(division, sent);
         }
         out
     }
@@ -304,7 +365,7 @@ impl Staff {
                     && !route.is_empty()
                     && route.first() == seen.first();
                 let known = match self.sent.get(&d.id) {
-                    Some(sent) => !sent.late && sent.path == route && sent.afresh == afresh,
+                    Some(sent) => sent.covers(&route, afresh),
                     None => *seen == route && !afresh,
                 };
                 (!known).then_some((d.id, route, afresh))
@@ -453,7 +514,8 @@ impl Staff {
             let end = |path: &Vec<ProvinceId>| path.last().copied().unwrap_or(d.location);
             let last = self.sent.get(&d.id);
             let sent = last.map(|sent| end(&sent.path));
-            // 곧 낼 것이 없으면 앞서 낸 것이 마지막이고, 그 앞의 것은 이미 닿았거나 덮였다.
+            // 곧 낼 것이 없으면 앞서 낸 것이 마지막이다. 그 앞의 것은 적지 않는다. 대개 이미 닿았거나 덮였지만, 뷰를 늦게 읽는
+            // 동안 둘을 이어 내고 뒤의 것만 잃었으면 앞의 것이 닿은 것을 알아보지 못한다.
             let (to, before) = match due.get(&d.id) {
                 Some(route) => (end(route), sent),
                 None => (sent.filter(|_| last.is_some_and(|sent| !sent.late))?, None),

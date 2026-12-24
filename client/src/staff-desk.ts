@@ -8,6 +8,8 @@ import type { Staff } from "./staff";
 import type { StaffPort } from "./staff-link";
 
 export interface Request {
+  /** The marches of the staff that the server answered before the message, by number (Staff.hear). */
+  heard?: number[];
   /** A ServerMessage, as it came. */
   message?: Uint8Array;
   /** With a Snapshot: the server keeps no plans of this match yet. They begin with the production list switched on. */
@@ -50,6 +52,7 @@ function switchOn(staff: Staff) {
 export function answer(staff: Staff, request: Request): Answer {
   const out: Answer = {};
   let changed = false;
+  for (const number of request.heard ?? []) staff.hear(number);
   if (request.message) {
     changed = staff.receive(request.message);
     if (request.begins) switchOn(staff);
@@ -97,7 +100,9 @@ export class StaffDesk implements StaffPort {
     this.waiting = [];
     const loading: Promise<void> = this.load().then(
       (staff) => {
-        if (this.loading === loading) this.staff = staff;
+        if (this.loading !== loading) return;
+        staff.expectAnswers(); // the line tells of them (Request.heard)
+        this.staff = staff;
       },
       (e: unknown) => {
         if (this.loading !== loading) return;
