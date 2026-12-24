@@ -115,10 +115,25 @@ impl Desk {
         to: ProvinceId,
     ) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
+        let before = self.divisions[index].clone();
         self.take_out(index);
+        let sent = self.add_waypoint(map, pathfinder, index, to);
+        if sent.is_err() {
+            self.divisions[index] = before; // 받지 않은 명령은 아무것도 바꾸지 않는다
+        }
+        sent
+    }
+
+    fn add_waypoint(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        index: usize,
+        to: ProvinceId,
+    ) -> Result<(), Refusal> {
         let d = &self.divisions[index];
         if d.assignment != Assignment::Manual {
-            return self.send_division(map, pathfinder, id, to);
+            return self.send_division(map, pathfinder, d.id, to);
         }
         let last = d.waypoints.last().or(d.path.back()).copied();
         let last = last.unwrap_or(d.location);
