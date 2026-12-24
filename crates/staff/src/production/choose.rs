@@ -37,6 +37,13 @@ const MOST_AT_ONCE: usize = 32;
 /// 높다. 아니면 그 둘레에는 늘 짓지 않게 된다. 처음 정한 값이다.
 const CROWDED: i64 = 970;
 
+/// 사단은 들어올 것을 믿고 시작하거나 이을 때, 만들고 있는 사단이 모두 이만큼(틱) 받을 것이 재고의 목표 위에 쌓여
+/// 있어야 한다. 목표를 넘자마자 하면 몇 틱 만에 다시 목표 아래로 내려가, 멈추고 잇기를 되풀이한다. 길게 두면 그만큼 덜 만든다.
+///
+/// 유럽의 열 나라로 4,800틱을 재서 정했다(economy.md §12): 0이면 한 창설이 열일곱 번까지, 여섯이면 세 번까지 멈추고, 스물넷이면
+/// 사단이 덜 나온다.
+const HEADROOM: i64 = 12;
+
 /// 막힌 일의 몫으로 떼어 두는 기간(틱). 그사이에 여러 번 다시 따진다.
 const JAMMED_FOR: i64 = 24;
 
@@ -58,6 +65,10 @@ pub(super) struct Judgement<'a> {
     short: Vec<bool>,
     /// 무리마다, 목표를 넘어 더 쌓을 수 있는 재고.
     above: Vec<i64>,
+    /// 무리마다, 만들고 있는 사단이 모두 틱당 받을 수 있는 양.
+    raising_pace: Vec<i64>,
+    /// 무리마다, 지금 줄에 아직 잇지 못한 창설이 있는가. 그것을 두고 새로 시키지 않는다.
+    waiting: Vec<bool>,
     /// 무리마다, 지금 줄의 일이 이미 벌여져 있는가.
     busy: Vec<bool>,
     /// 둘레의 일이 좁은 구간에 막혀 있는 허브.
@@ -107,6 +118,27 @@ impl Production {
         let homes = net.homes(view);
         let pools = books.pools();
         let works = &view.faction.works;
+        // 이으라고 냈으면 아직 멈춰 보여도 도는 것으로 친다.
+        let resuming = |h: &Held| matches!(h.stage, Stage::Resuming(_));
+        let goes = |w: &&Work| {
+            let mut held = self.held.iter();
+            !w.paused() || held.any(|h| h.id == w.id && resuming(h))
+        };
+        let mut raising_pace = vec![0; pools];
+        for work in works.iter().filter(goes) {
+            if let (Job::Raise { unit_type, .. }, Some(pool)) =
+                (&work.job, books.pool_of(&work.job))
+            {
+                raising_pace[pool] += map.unit_type(*unit_type).raise_pace;
+            }
+        }
+        for asked in &self.asked {
+            if let Task::Raise { at, unit_type, .. } = asked.task
+                && let Some(pool) = books.pool(at)
+            {
+                raising_pace[pool] += map.unit_type(unit_type).raise_pace;
+            }
+        }
         let mut judgement = Judgement {
             map,
             desk,
@@ -116,6 +148,8 @@ impl Production {
             guarded: false,
             short: vec![false; pools],
             above: vec![0; pools],
+            raising_pace,
+            waiting: vec![false; pools],
             busy: vec![false; pools],
             jammed: works
                 .iter()
@@ -235,6 +269,12 @@ impl Production {
         view: &View,
         out: &mut Vec<Order>,
     ) -> bool {
+        // 위의 줄에 아직 잇지 못한 창설이 있으면 아래의 줄은 그것이 이어질 때까지 기다린다.
+        for pool in 0..judgement.waiting.len() {
+            if core::mem::take(&mut judgement.waiting[pool]) {
+                judgement.save_up(pool);
+            }
+        }
         judgement.busy.fill(false);
         judgement.choked.fill(false);
         for (left, later) in judgement.left.iter_mut().zip(&mut judgement.later) {
@@ -282,8 +322,7 @@ impl Production {
                 None | Some(Stage::Resuming(_) | Stage::Freed) => true,
                 Some(Stage::Pausing(_)) => false,
                 Some(Stage::Paused) => {
-                    // 멈춰 둔 것을 이을 때는 들어올 것을 세지 않는다. 다시 멈출 일이 적게 한다.
-                    let go = !guarded || pool.is_none_or(|p| judgement.spares(p, cost, 0));
+                    let go = !guarded || pool.is_none_or(|p| judgement.resumes(p, &work.job, cost));
                     if go {
                         resume.push(id);
                     }
@@ -746,6 +785,9 @@ impl Judgement<'_> {
     pub(super) fn begin(&mut self, line: Line, task: Task, pool: Pool) {
         self.left[pool] -= self.cost(task);
         self.busy[pool] = true;
+        if let Task::Raise { unit_type, .. } = task {
+            self.raising_pace[pool] += self.map.unit_type(unit_type).raise_pace;
+        }
         self.room -= 1;
         self.line_room -= 1;
         self.note(task);
@@ -760,8 +802,8 @@ impl Judgement<'_> {
     /// 재고를 채우는 줄의 아래에서, 목표를 넘은 재고로 이 값의 일을 하는가.
     ///
     /// 값을 다 대면 한다. 작은 무리에서는 가득 차도 목표를 넘은 것이 값에 못 미칠 수 있다. 그래서 줄마다
-    /// 하나는, 목표 위의 자리가 절반 차면 시작한다. 도중에 재고가 목표 아래로 내려가면 멈췄다가, 다시 그만큼
-    /// 차면 잇는다([`Production::overdrawn`]).
+    /// 하나는, 목표 위의 자리가 절반 차면 시작한다. 도중에 재고가 목표 아래로 내려가면 멈췄다가
+    /// ([`Production::overdrawn`]), 다시 차면 잇는다([`Self::resumes`]).
     ///
     /// 끝없이 쓰는 줄(사단 창설)은 일을 하는 동안(`ticks`) 들어올 것도 센다. 벌인 일들이 들어오는 만큼만 쓰면 재고는
     /// 줄지 않는다. 이미 쌓인 것만 세면, 들어오는 것이 많은 나라에서도 만드는 사단이 몇뿐이라 남는 것이 쌓여 공장이 선다.
@@ -769,12 +811,40 @@ impl Judgement<'_> {
     fn spares(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
         let left = self.left[pool];
         let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
-        let coming = if self.endless {
-            wide(self.books.income[pool]) * wide(ticks)
-        } else {
-            0
+        let pays = left >= cost || first;
+        let pace = cost / ticks.max(1);
+        !self.short[pool] && (pays || self.endless && self.comes_in(pool, cost, pace, ticks))
+    }
+
+    /// 남은 재고에 `ticks` 동안 들어올 것을 더하면 틱당 `pace`를 받는 사단 하나의 값을 다 대는가. 들어올 것은 목표 위에 반나절
+    /// 치([`HEADROOM`])가 쌓여 있을 때만 믿는다.
+    fn comes_in(&self, pool: Pool, cost: i64, pace: i64, ticks: i64) -> bool {
+        let pace = self.raising_pace[pool] + pace;
+        let over = self.books.stock[pool] + self.above[pool] - self.books.storage[pool];
+        let coming = wide(self.books.income[pool]) * wide(ticks);
+        let piled = wide(over) >= wide(pace) * wide(HEADROOM);
+        piled && wide(self.left[pool]) + coming >= wide(cost)
+    }
+
+    /// 재고를 채우느라 멈춰 둔 일을 이제 잇는가. `cost`는 남은 값이다.
+    ///
+    /// 창설이면 어느 줄의 것이든 새로 시작하는 사단과 같은 자로 잰다. 이을 때만 쌓인 것으로 재면 새것이 늘 먼저 문턱을 넘어,
+    /// 반쯤 만든 사단이 쌓인다. 벌인 일이 먼저이므로 위의 줄이 모으는 중이어도 잇는다. 잇지 못하면 이 무리에서는 새로 시키지
+    /// 않는다.
+    fn resumes(&mut self, pool: Pool, job: &Job, cost: i64) -> bool {
+        let Job::Raise { unit_type, .. } = *job else {
+            return self.spares(pool, cost, 0);
         };
-        !self.short[pool] && (wide(left) + coming >= wide(cost) || first)
+        let unit = self.map.unit_type(unit_type);
+        let (pace, ticks) = (unit.raise_pace, unit.raise_cost / unit.raise_pace);
+        let pays = self.spares(pool, cost, 0) || self.comes_in(pool, cost, pace, ticks);
+        let go = !self.short[pool] && pays;
+        match go {
+            true => self.raising_pace[pool] += pace,
+            // 들어오는 것이 없으면 기다려도 더 쌓이지 않는다.
+            false => self.waiting[pool] |= self.books.income[pool] > 0,
+        }
+        go
     }
 
     /// 모자란 생산품이 모일 동안 아래의 줄은 기다린다. 이 줄의 일이 철도에 막혀 있으면 그러지 않는다:
@@ -788,7 +858,7 @@ impl Judgement<'_> {
     /// 들어오는 것이 적은 무리에서는 그 줄에 벌인 일이 하나도 없으면 하나를 먼저 시킨다: 들어오는
     /// 것을 받을 곳이 있어야 한다. 재고를 채우는 줄의 아래는 [`Self::spares`]가 정한다.
     pub(super) fn affords(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
-        if self.dry[pool] {
+        if self.dry[pool] || self.waiting[pool] {
             return false;
         }
         if self.guarded {
