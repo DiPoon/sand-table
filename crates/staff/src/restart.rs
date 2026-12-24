@@ -152,11 +152,7 @@ pub(crate) fn resume(
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
         if by_hand == Some(Way::CutShort) {
-            if !unheard && goals.is_some_and(|goals| desk.called_back(d, end, goals)) {
-                d.assignment = Assignment::Idle; // 아래에서 군단의 일로 읽는다
-            } else {
-                cut_short.push(d.id);
-            }
+            cut_short.push(d.id);
         }
         if d.assignment != Assignment::Manual {
             desk.recognize(map, pathfinder, d, unheard);
@@ -257,21 +253,6 @@ impl Desk {
         d.path.extend(rest);
         d.waypoints = goals[1..].to_vec();
         Way::GoesOn
-    }
-
-    /// 보낸 곳에 이미 닿아 군단이 다시 부른 사단인가. 다 간 이동은 늦게 맡기므로([`Change::Ground`](crate::plans::Change::Ground)),
-    /// 맡아 둔 계획에는 아직 가는 중으로 적혀 있을 수 있다. 보낸 곳이 우리 땅이고, 사단이 지금 가거나 선 칸(`end`)이 군단이 맡길
-    /// 만한 곳이면 그렇게 본다. 적의 칸을 치라고 보낸 것이면 공격이 깨져 돌아온 것이다.
-    fn called_back(&self, d: &Division, end: ProvinceId, goals: &[ProvinceId]) -> bool {
-        let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
-        let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
-        let work = owner.is_some_and(|owner| match owner.destination {
-            Some(to) => end == to,
-            None => owner.queue.first().is_some_and(|mission| {
-                guards(mission, end) || mission.targets().binary_search(&end).is_ok()
-            }),
-        });
-        work && goals.last().is_some_and(|&goal| self.ours(goal))
     }
 
     /// 서버에는 길의 앞부분([`MAX_PATH`])만 있을 수 있다. 서버에 남은 길이 `to`로 가는 가장 싼 길의 앞부분이면 그 나머지다.

@@ -410,3 +410,29 @@ fn a_division_whose_change_of_corps_was_refused_goes_on_with_its_own() {
         assert_eq!(division.corps, Some(corps[0]), "delay {delay}");
     }
 }
+
+/// 옮겨 갈 군단이 편입의 답보다 먼저 없어진 것을 보면, 사단을 없는 군단에 두지 않는다.
+#[test]
+fn a_division_does_not_wait_for_a_corps_that_is_gone() {
+    for delay in DELAYS {
+        let (mut game, corps) = two_corps(delay, [28, 5]);
+        game.lead(25);
+        let army = corps[1].since(0);
+        game.order(&Order::DissolveCorps { army });
+        game.lead(1);
+        // 늦게 읽으면 군단이 아직 뷰에 있어 넣을 수 있다. 서버는 거부한다.
+        let taken = game.staff.order(&join(corps[1])).is_ok();
+        assert_eq!(taken, delay > 0, "delay {delay}");
+        for tick in 0..60 {
+            game.lead(1);
+            let corps: Vec<_> = game.staff.armies().map(|a| a.id).collect();
+            let of = game.staff.divisions()[1].corps.unwrap();
+            assert!(corps.contains(&of), "delay {delay}, {tick} ticks later");
+        }
+        game.lead(300);
+        // 더 늦으면 지나온 칸에서 시작하는 길이 거부되는 일(이슈 #133)이 섞여, 집결지 앞에 서기도 한다.
+        if delay <= 5 {
+            assert_eq!(game.places()[1], p(28), "delay {delay}");
+        }
+    }
+}

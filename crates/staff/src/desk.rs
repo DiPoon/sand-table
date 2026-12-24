@@ -276,8 +276,13 @@ impl Desk {
                 self.divisions[i].strength = 0;
                 continue;
             };
-            if !joining.contains(&self.divisions[i].id) {
+            let waits = joining.contains(&self.divisions[i].id);
+            let corps = self.divisions[i].corps;
+            if !waits {
                 self.follow_corps(i, own.army, gone);
+            } else if corps.is_some_and(|id| gone.contains(&id)) {
+                // 옮겨 갈 군단이 먼저 없어졌다. 거기 든 적이 없으므로, 해체된 군단의 사단처럼 걷던 길을 마저 걷지 않고 제 군단의 일을 한다.
+                self.follow_corps(i, own.army, &[]);
             }
             let d = &mut self.divisions[i];
             let was_retreating = d.retreating;

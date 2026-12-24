@@ -1009,13 +1009,12 @@ fn a_return_moves_only_the_corps_that_stands_unevenly() {
     }
 }
 
-/// 직접 보낸 곳에 닿은 사단을 군단이 이미 다시 불렀는데, 맡긴 계획은 닿기 전의 것이다. 보낸 곳까지 가지 못했다고 알리지 않고, 군단이
-/// 시킨 일을 잇는다.
+/// 직접 보낸 곳에 닿은 사단을 군단이 다시 부른다. 바로 맡기지 않아도 되는 계획([`Change::Ground`])이 서버에 닿지 않았더라도, 어느
+/// 틱에 돌아오든 가다가 끊겼다고 알리지 않는다. 옆 칸에 잠깐 다녀올 때도 그렇다.
 #[test]
-fn a_division_that_arrived_before_the_plans_were_kept_again_is_not_cut_short() {
+fn a_division_that_got_there_and_was_called_back_is_not_cut_short() {
     for rally in [false, true] {
-        // 닿은 때, 군단이 막 불렀을 때, 돌아가는 길, 돌아가 선 때.
-        for since in [0, 1, 5, 30, 100] {
+        for destination in [p(8), p(2)] {
             let (mut game, army) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
             if rally {
                 let destination = p(3);
@@ -1026,59 +1025,100 @@ fn a_division_that_arrived_before_the_plans_were_kept_again_is_not_cut_short() {
             }
             game.run(30);
             let division = game.state.divisions[0].id;
-            let destination = p(8);
             let order = Order::Move {
                 division,
                 destination,
             };
             game.staff.order(&order).unwrap();
-            game.run(1);
-            let plans = game.staff.plans();
-            while game.state.divisions[0].location != destination {
-                game.run(1);
+            let mut kept = game.staff.plans();
+            let (mut arrived, mut back) = (false, false);
+            for tick in 0..200 {
+                // 명령을 정하고, 계획을 맡기고, 명령을 보낸다.
+                let faction = Away::us();
+                let given = game.staff.commands().into_iter();
+                let given: Vec<_> = given.map(|order| Command { faction, order }).collect();
+                let plans = game.staff.plans();
+                if plans.since(&kept) == Change::Decisions {
+                    kept = plans;
+                }
+                game.engine.step(&mut game.state, &given);
+                let at = game.state.divisions[0].location;
+                arrived |= at == destination;
+                back |= arrived && at == p(3);
+                let (view, map) = (game.view(), Map::of(game.engine.world()));
+                let again = Staff::restart(map, faction, &view, &[], Some(&kept));
+                let what = format!("to {destination:?}, {tick} ticks later, rally {rally}");
+                assert_eq!(again.cut_short(), [], "{what}");
+                game.staff.observe(&view);
             }
-            game.run(since);
-            let _ = game.staff.commands();
-            let (view, map) = (game.view(), Map::of(game.engine.world()));
-            let mut again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
-            let what = format!("{since} ticks later, rally {rally}");
-            assert_eq!(again.cut_short(), [], "{what}");
-            if since > 0 {
-                let work = |staff: &mut Staff| {
-                    let d = &staff.divisions()[0];
-                    (d.assignment, d.post, d.path.clone())
-                };
-                assert_eq!(work(&mut again), work(&mut game.staff), "{what}");
-            }
+            // 집결을 마친 군단은 다시 부르지 않는다.
+            assert!(arrived && back != rally, "{destination:?}, rally {rally}");
         }
     }
 }
 
-/// 같은 군단의 사단이라도, 직접 보낸 이동이 정말 닿지 않았거나, 치라고 보낸 적의 칸을 차지하지 못했거나, 군단의 자리가 아닌 길
-/// 한가운데에 섰으면 알린다.
+/// 같은 군단의 사단이라도 직접 보낸 곳에 정말 가지 못했으면 알린다. 선 칸이 군단의 자리여도 그렇다.
 #[test]
 fn a_division_of_a_corps_that_did_not_get_there_is_cut_short() {
-    for (to, lost, halfway) in [(8, true, false), (4, false, false), (8, false, true)] {
+    #[derive(Debug, PartialEq)]
+    enum How {
+        /// 명령이 닿지 않았다.
+        Lost,
+        /// 나서다 무너져 전선의 칸에 섰다.
+        Broken,
+        /// 길 한가운데에 섰다.
+        Halfway,
+        /// 서버가 되살아나며 판이 명령 전으로 되돌아갔다.
+        Rewound,
+    }
+    let (rear, enemy) = (&[8][..], &[4][..]);
+    let scenes = [
+        (rear, How::Lost),
+        (rear, How::Broken),
+        (rear, How::Halfway),
+        (rear, How::Rewound),
+        (enemy, How::Broken),
+        (&[4, 8], How::Broken), // 적의 칸을 들러 우리 칸으로
+    ];
+    for (to, how) in scenes {
+        let what = format!("to {to:?}, {how:?}");
         let (mut game, army) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
         game.start(army, Task::Front(p(3)));
         game.run(30);
+        let before = game.state.clone();
         let division = game.state.divisions[0].id;
-        let destination = p(to);
-        let order = Order::Move {
-            division,
-            destination,
-        };
-        game.staff.order(&order).unwrap();
-        game.run(u64::from(!lost));
-        let plans = game.staff.plans();
-        while halfway && game.state.divisions[0].location != p(1) {
+        for (n, &to) in to.iter().enumerate() {
+            let destination = p(to);
+            let order = match n {
+                0 => Order::Move {
+                    division,
+                    destination,
+                },
+                _ => Order::MoveNext {
+                    division,
+                    destination,
+                },
+            };
+            game.staff.order(&order).unwrap();
+        }
+        if how != How::Lost {
             game.run(1);
         }
-        // 닿았는데 선 채로 돌아왔으면 공격이 깨진 것이다.
-        game.state.divisions[0].path.clear();
+        let plans = game.staff.plans();
+        match how {
+            How::Lost => {}
+            How::Broken => game.state.divisions[0].path.clear(),
+            How::Halfway => {
+                while game.state.divisions[0].location != p(1) {
+                    game.run(1);
+                }
+                game.state.divisions[0].path.clear();
+            }
+            How::Rewound => game.state = before,
+        }
         let (view, map) = (game.view(), Map::of(game.engine.world()));
         let again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
-        assert_eq!(again.cut_short(), [division], "to {to}, halfway {halfway}");
+        assert_eq!(again.cut_short(), [division], "{what}");
     }
 }
 
