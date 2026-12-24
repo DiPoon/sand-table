@@ -40,7 +40,7 @@ import { SPEEDS, TopBar } from "./topbar";
 import { FLEET, sections } from "../roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
+import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -457,7 +457,7 @@ export class Game {
         this.cancelled = [];
         this.pending.clear(); // a reconnect: earlier results will not come
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
-        this.surrender = 0;
+        this.surrender = this.store.surrendering ? -1 : 0;
         this.guide.rejoined();
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
@@ -474,6 +474,7 @@ export class Game {
         this.watch.reset();
         this.seaWatch.reset();
         for (const note of this.untimed.splice(0)) note();
+        if (this.surrender && this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
       }
       timed("notices", () => {
         this.seaNews.push(...this.seaWatch.observe(this.store));
@@ -507,7 +508,7 @@ export class Game {
   private matchKey = "";
   /** The defeats already told. */
   private fallen: Status["defeats"] | null = null;
-  /** The surrender sent and not refused: once is enough. */
+  /** The surrender sent and not refused, or -1 for one from before the page joined again: once is enough. */
   private surrender = 0;
 
   /** The match whose aim has been told. */
@@ -693,9 +694,10 @@ export class Game {
     });
   }
 
-  /** Selects these organizations and brings the first to the middle of the map. Several corps are picked together. */
-  private showArmies(ids: readonly number[]) {
-    const armies = ids.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.dissolved) as Army[];
+  /** Selects these organizations, as far as they are still there, and brings the first to the middle of the map. Several corps are picked together. */
+  private showArmies(whom: ArmyNotice["armies"]) {
+    const same = whom.filter(({ id, founded }) => this.store.army(id)?.founded === founded);
+    const armies = same.map(({ id }) => this.ordersOf(id)).filter((a) => a !== null && !a.dissolved) as Army[];
     if (!armies.length) return;
     this.selectArmy(armies[0].id);
     const corps = armies.filter((a) => !a.field);
@@ -1674,7 +1676,7 @@ export class Game {
       this.played.mark(matchKey, factionId);
     }
     const mine = this.played.has(matchKey, factionId);
-    this.topbar.update(this.store, this.conn, this.surrender > 0, mine);
+    this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on);

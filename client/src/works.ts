@@ -211,6 +211,8 @@ export class Works {
           break;
       }
     }
+    // What is raised for a corps goes on without one once the corps is dissolved.
+    for (const w of works) if (w.army && this.#store.plans.dissolving(w.army)) w.army = 0;
     return works;
   }
 

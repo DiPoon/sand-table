@@ -203,4 +203,67 @@ test("a corps is dissolved, and the next new one takes its place", async ({ page
       }
     }
   });
+
+  await test.step("what is raised for a corps is for none as soon as it is told to dissolve, also while the match stands still", async () => {
+    await page.setViewportSize({ width: 1440, height: 860 });
+    await page.keyboard.press("Escape");
+    await pause(page);
+    const last = (await ids(page)).at(-1)!;
+    const name = await page.evaluate((id) => {
+      const g = window.sandtable as unknown as { store: typeof window.sandtable.store; sendWorks(cmds: unknown[]): void };
+      const province = g.store.provinces.findIndex((p) => p.own && p.hub > 0 && !p.inBattle);
+      g.sendWorks([{ case: "raise", value: { province, unitType: 0, armyId: id, count: 1 } }]);
+      return g.store.army(id)!.name;
+    }, last);
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    const raised = (whom: string) => page.locator(".job-name", { hasText: `· ${whom}` });
+    await expect(raised(name)).toHaveCount(1);
+    await page.evaluate((id) => {
+      (window.sandtable as unknown as { sendToArmy(cmd: unknown): void }).sendToArmy({ case: "dissolveCorps", value: { armyId: id } });
+    }, last);
+    await expect(raised("군단 없음")).toHaveCount(1);
+    await expect(raised(name)).toHaveCount(0);
+    expect(await page.evaluate(() => window.sandtable.store.status!.paused)).toBe(true);
+    await page.locator('.mapmodes button[data-mode="political"]').click();
+    await resume(page);
+    await expect.poll(() => ids(page)).toHaveLength(4);
+  });
+
+  await test.step("an old notice of a corps that is gone does not lead to the new one that has its ID", async () => {
+    const chosen = () => page.evaluate(() => window.sandtable.army);
+    /** Founds the next corps with this one division. */
+    const found = async (division: number) => {
+      await pick(page, [division]);
+      await page.keyboard.press("Control+9");
+      await expect.poll(() => ids(page)).toHaveLength(5);
+      const id = await page.evaluate((d) => window.sandtable.store.division(d)!.army, division);
+      return page.evaluate((id) => {
+        const { founded, name } = window.sandtable.store.army(id)!;
+        return { id, founded, name };
+      }, id);
+    };
+    const old = await found(away[0]);
+    await page.evaluate((id) => {
+      const g = window.sandtable, s = g.store;
+      const { province } = s.divisions.find((d) => d.own && d.army === id)!;
+      const next = s.static!.neighbours[province].find((p) => s.provinces[p].own && s.static!.passable(p))!;
+      (g as unknown as { sendToArmy(cmd: unknown): void }).sendToArmy({ case: "moveArmy", value: { armyId: id, destination: next } });
+    }, old.id);
+    // Its division may still be on a march of its own, from before: then there is nobody to gather, which is told as well.
+    const notice = page.locator(".notice-log button", { hasText: new RegExp(`^${old.name} · (모두 모였습니다|모을 사단이 없습니다)`) });
+    await page.locator(".log-button").click();
+    await expect(notice).toHaveCount(1, { timeout: 60_000 });
+    await page.keyboard.press("Escape");
+    await notice.click();
+    expect(await chosen()).toBe(old.id);
+    await dissolve(page).click();
+    await question(page).getByRole("button", { name: "군단 해체" }).click();
+    await expect.poll(() => ids(page)).toHaveLength(4);
+    const later = await found(away[1]);
+    expect(later.id).toBe(old.id);
+    expect(later.founded).toBeGreaterThan(old.founded);
+    await page.keyboard.press("Escape");
+    await notice.click();
+    expect(await chosen()).toBe(0);
+  });
 });

@@ -868,6 +868,8 @@ export class Store {
   /** Construction and new divisions, with the orders outstanding. */
   readonly building = new Works(this);
   private pendingCommands: Command[] = [];
+  /** Whether the snapshot came while a surrender of ours waited to be applied, as it does while the match stands still. */
+  surrendering = false;
   /** Every railway, in (a, b) order. */
   rails: Rail[] = [];
   /** What the player's products do on the way, ascending ID. */
@@ -1068,6 +1070,7 @@ export class Store {
     this.plans.joined();
     this.plans.restore(this.pendingCommands, this.tick);
     this.building.restore(this.pendingCommands, this.tick);
+    this.surrendering = this.pendingCommands.some(({ cmd }) => cmd.case === "surrender");
     this.pendingCommands = [];
     this.lastRemoved = [];
     this.emit("snapshot");

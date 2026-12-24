@@ -231,6 +231,8 @@ export type ArmyEventKind =
 export interface ArmyEvent {
   kind: ArmyEventKind;
   army: number;
+  /** When it was founded: a later corps can have the ID of this one. */
+  founded: number;
   name: string;
   field: boolean;
   /** Orders are left that the player has to start again. */
@@ -279,7 +281,7 @@ export class ArmyWatch {
       const before = this.seen.get(a.id);
       const last = before?.founded === a.founded ? before : undefined; // the ID of a dissolved corps is used again
       const tell = (kind: ArmyEventKind) =>
-        out.push({ kind, army: a.id, name: a.name, field: a.field, more: a.queue.length > 0 });
+        out.push({ kind, army: a.id, founded: a.founded, name: a.name, field: a.field, more: a.queue.length > 0 });
       const failed = a.wait === Wait.FAILED;
       if (failed && !last?.failed) tell("breach");
       if (a.sweepLost && !last?.lost) tell("sweep");
@@ -331,7 +333,7 @@ export interface ArmyNotice {
   text: string;
   urgent: boolean;
   /** Whom it is about, in the order they came. */
-  armies: number[];
+  armies: Pick<Army, "id" | "founded">[];
 }
 
 /** One line for each kind of thing that happened, however many it happened to. */
@@ -341,14 +343,14 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
     const key = `${e.kind}:${e.more}`;
     const group = groups.get(key);
     if (!group) groups.set(key, [e]);
-    else if (!group.some((o) => o.army === e.army)) group.push(e);
+    else if (!group.some((o) => o.army === e.army && o.founded === e.founded)) group.push(e);
   }
   return [...groups.values()].map((group) => {
     const [{ kind, more }] = group;
     const fields = group.filter((e) => e.field).length;
     const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
     const urgent = ["breach", "sweep", "apart", "cutOff", "repelled", "nobody"].includes(kind);
-    return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => e.army) };
+    return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => ({ id: e.army, founded: e.founded })) };
   });
 }
 

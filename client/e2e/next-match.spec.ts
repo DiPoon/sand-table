@@ -3,7 +3,8 @@
 // test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join } from "./army-match";
+import { join, pause, resume } from "./army-match";
+import { rejoin } from "./two-browsers";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8141", viewport: { width: 1280, height: 760 } });
 
@@ -85,8 +86,23 @@ test("the result stays until it is closed, and a newcomer finds the lobby", asyn
     await expect(a.locator(".toast", { hasText: "생산이 많은 쪽이 이깁니다" })).toBeVisible();
   });
 
-  await test.step("a reload shows the own result again; one who was not there sees no result", async () => {
+  await test.step("a surrender in a paused match still waits after joining again, and after a reload", async () => {
+    const waits = b.locator(".toast", { hasText: "멈춘 판이 다시 흐르면 적용됩니다" });
+    await pause(a);
+    await expect(b.locator(".surrender")).toBeEnabled();
     await surrender(b);
+    await expect(waits).toBeVisible();
+    await expect(waits).toHaveCount(0, { timeout: 15_000 }); // the next one is another
+    for (const again of [() => rejoin(b), () => b.reload()]) {
+      await again();
+      await expect(waits).toBeVisible();
+      await expect(b.locator(".surrender")).toBeDisabled();
+    }
+    await expect(b.locator(".result")).toBeHidden();
+    await resume(a);
+  });
+
+  await test.step("a reload shows the own result again; one who was not there sees no result", async () => {
     await expect(b.locator(".result h2")).toHaveText("패배");
     // Both were in it, in two tabs of one browser.
     for (const [page, verdict] of [[a, "승리"], [b, "패배"]] as const) {
@@ -109,7 +125,7 @@ test("the result stays until it is closed, and a newcomer finds the lobby", asyn
     await expect(c.locator(".lobby")).not.toContainText("끝난 판입니다");
     await c.getByRole("button", { name: "시작", exact: true }).click();
     await expect(c.locator(".lobby")).toBeHidden();
-    await expect(c.locator(".surrender")).toBeVisible();
+    await expect(c.locator(".surrender")).toBeEnabled(); // nothing is left of the one before
     await stranger.close();
   });
 });
