@@ -730,10 +730,13 @@ test("in a running match the rectangle stays, and takes what stands in it when i
   expect(ids).not.toContain(walk.id);
   expect(await selected()).toEqual(ids);
 
-  // The whole map, at the full speed, over and over: always those that stood there when it was let go.
+  // The whole map, at the full speed, over and over: a drag takes what stands in the rectangle at the moment it is let go,
+  // whatever stood there when it was drawn or a moment later. So what it is held against is written down as the button goes up
+  // (`release`). What the checks before this one sent off walks meanwhile, and the counters give way to it: each time the
+  // rectangle is drawn anew around half of them or more, and it is let go a few ticks later: some may have left it, not all.
   await look();
-  const [c, d] = await corners((within) => within.filter((m) => m.own.length).length >= 2);
   for (let i = 0; i < 5; i++) {
+    const [c, d] = await corners((within, all) => within.filter((m) => m.own.length).length * 2 >= all.filter((m) => m.own.length).length);
     await drag(c, d);
     const ids = await released(c, d);
     expect(ids.length).toBeGreaterThan(1);
@@ -942,6 +945,7 @@ test("a list that was unfolded and closed leaves the arrow keys to the map, and 
 });
 
 test("whatever the mouse was last used on, the keys of the map are the map's", async () => {
+  test.setTimeout(360_000); // well over a thousand presses, one by one: three minutes on a busy machine
   const seen = new Set<string>();
   const kinds = new Set<string>();
   for (const [view, show] of Object.entries(VIEWS)) {

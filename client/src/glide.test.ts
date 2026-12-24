@@ -78,6 +78,88 @@ describe("moving the map by keys", () => {
     expect(by.x).toBeLessThan(300);
   });
 
+  it("moves with every tap, however many come before the next frame", () => {
+    const tap = (g: Glide, k: string) => {
+      const from = { ...by };
+      g.press(k, wayOf(k)!);
+      now += 20;
+      g.release(k);
+      return { x: by.x - from.x, y: by.y - from.y };
+    };
+    const g = glide();
+    const step = tap(g, "s").y;
+    expect(step).toBeGreaterThan(0);
+    expect(tap(g, "d"), "another key").toEqual({ x: step, y: 0 });
+    expect(tap(g, "d"), "the same key again").toEqual({ x: step, y: 0 });
+    const at = { ...by };
+    frames(3, 100);
+    expect(by, "nothing is down any more").toEqual(at);
+    expect(next).toBeNull();
+  });
+
+  it("gives that first step to a key that goes down while nothing moves, and to no other", () => {
+    const g = glide();
+    g.press("KeyD", wayOf("d")!);
+    const step = by.x;
+    for (let i = 0; i < 9; i++) g.press("KeyD", wayOf("d")!); // held down, it repeats
+    g.press("KeyS", wayOf("s")!);
+    expect(by).toEqual({ x: step, y: 0 });
+    frames(1, 100);
+    const aslant = by.x - step;
+    expect(by.y).toBeCloseTo(aslant, 6);
+    // From one key to the other before the next frame: the step, and then only the time that the other one is down.
+    g.stop();
+    now += 80;
+    [by.x, by.y] = [0, 0];
+    g.press("KeyA", wayOf("a")!);
+    frames(1, 10);
+    expect(by.x).toBeCloseTo(-step * (1 + 10 / 16), 6);
+    expect(by.y).toBe(0);
+  });
+
+  it("goes on with the keys that are left when one that held it still goes up", () => {
+    const way = (g: Glide, up: string) => {
+      const from = { ...by };
+      g.release(up);
+      frames(1);
+      const first = Math.max(Math.abs(by.x - from.x), Math.abs(by.y - from.y));
+      expect(first, "no first step on top").toBeLessThanOrEqual((900 * 20) / 1000 + 1e-6);
+      frames(9);
+      return [Math.sign(Math.round(by.x - from.x)), Math.sign(Math.round(by.y - from.y))];
+    };
+    for (const [held, over, up, x, y] of [["a", "d", "a", 1, 0], ["d", "a", "d", -1, 0], ["w", "s", "w", 0, 1], ["s", "w", "s", 0, -1], ["a", "d", "d", -1, 0]] as const) {
+      const g = glide();
+      g.press(held, wayOf(held)!);
+      frames(3);
+      g.press(over, wayOf(over)!);
+      const at = { ...by };
+      frames(10);
+      expect(by, "both down, it stands").toEqual(at);
+      expect(way(g, up), `${held}, ${over}, ${up} up`).toEqual([x, y]);
+      g.release(up === held ? over : held);
+      const end = { ...by };
+      frames(3);
+      expect(by, "none down").toEqual(end);
+      expect(next).toBeNull();
+    }
+    // Aslant, with another one over it for a moment.
+    const g = glide();
+    for (const k of ["w", "d"]) g.press(k, wayOf(k)!);
+    frames(3);
+    g.press("a", wayOf("a")!);
+    frames(3);
+    expect(way(g, "a")).toEqual([1, -1]);
+    // Nothing is left of the keys once the window has lost the focus.
+    g.press("a", wayOf("a")!);
+    g.press("s", wayOf("s")!);
+    frames(3);
+    g.stop();
+    const at = { ...by };
+    g.release("a");
+    frames(3);
+    expect(by).toEqual(at);
+  });
+
   it("knows only its keys", () => {
     for (const key of ["x", "toString", "Enter", ""]) expect(wayOf(key)).toBeUndefined();
   });
