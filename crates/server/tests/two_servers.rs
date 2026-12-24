@@ -37,6 +37,7 @@ impl Process {
         let said = home.join(format!("{name}.txt"));
         let child = Command::new(env!("CARGO_BIN_EXE_sandtable-server"))
             .args(["--addr", addr, "--match", "m", "--no-opponents"])
+            .args(["--seed", "42"])
             .args(["--speeds", "5", "--hash-interval", "4"])
             // 스냅샷은 두지 않는다. 도는 판을 읽는 사이에 서버가 오래된 것을 지울 수 있다.
             .args(["--snapshot-interval", "100000"])

@@ -21,6 +21,8 @@ bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매�
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
 bin/sandtable-server --no-opponents            # 빈 진영을 상대에게 맡기지 않는 것으로 시작한다(대기실에서 바꿀 수 있다)
 bin/sandtable-server --in-memory              # 명령 로그와 스냅샷을 남기지 않는 판 (테스트용)
+bin/sandtable-server --seed 42                # 새 판의 시드를 정한다. 주지 않으면 새 판마다 다르게 고르고 서버의 로그에 찍는다. 저장된 판은 제 시드를 지킨다
+bin/sandtable-server --scenario europe --in-memory --log-level debug   # 상대의 방침과 깨어나는 틱까지 로그에 찍는다. 보통은 찍지 않는다
 bin/sandtable-cli --faction azure             # 터미널 클라이언트. crimson도 같은 방식
 bin/sandtable-replay --dir var/default        # 명령 로그를 틱 0부터 재생해 해시와 스냅샷 검증
 bin/sandtable-mapgen                          # data/maps, data/scenarios에 generated.yaml을 만든다 (기본 맵: 시드 1)
@@ -58,7 +60,7 @@ bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 �
 
 **점대칭 지도**  맵을 가운데에서 반 바퀴 돌리면 자기 자신과 겹친다. 경계, 거리, 지형, 강, 영토, 시설, 철도, 사단과 군단이 모두 짝을 이룬다(`crates/mapgen/tests/symmetry.rs`). 짝인 두 칸은 붙은 번호를 받는다. 시뮬레이션은 같은 값이면 번호가 작은 쪽을 고르는데, 그렇게 고른 것도 짝을 이루게 하려는 것이다.
 
-**실제 땅의 지도**  `europe`은 공개된 지리 자료에서 뽑은 작은 자료(`data/geo/europe/`)로 만든다. 자료의 출처와 다시 뽑는 법은 [data/geo/README.md](../data/geo/README.md)에 있다.
+**실제 땅의 지도**  `europe`은 공개된 지리 자료에서 뽑은 작은 자료(`data/geo/europe/`)로 만든다. 자료의 출처와 다시 뽑는 법은 [data/geo/README.md](../data/geo/README.md)에 있다. 사람이 없는 나라의 방침은 판마다 새로 정한다([opponents.md §1](opponents.md#자유인-나라)).
 
 - **축척**: 실제 60km를 지도의 40km로 줄였다. 그래서 이웃한 칸의 간격이 다른 지도와 같고, 사단이 한 칸을 걷는 시간도 같다. 육지 한 칸은 실제로 4,900km² 안팎이다.
 - **해안**: 육지 칸의 자리는 땅에, 물 칸의 자리는 물에 놓고, 둘 사이의 변을 실제 해안에 맞춰 휜다.
@@ -214,7 +216,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에 p
 
 - **클린룸.** 특정 상용 게임의 바이너리·에셋·코드·고유 명칭·맵 데이터를 쓰지 않는다. 규칙은 일반적인 워게임 개념(프로빈스 그래프, 이동, 전투, 보급)으로 직접 설계한다.
 - 레포·코드 어디에도 특정 게임명(상표)을 넣지 않는다.
-- **결정론.** 같은 데이터 + 같은 시드 + 같은 명령 = 같은 상태 해시. CPU 아키텍처가 달라도 같아야 한다 (CI가 x64와 arm64에서 확인한다).
+- **결정론.** 같은 데이터 + 같은 시드 + 같은 명령 = 같은 상태 해시. CPU 아키텍처가 달라도 같아야 한다 (CI가 x64와 arm64에서 확인한다). 시드는 서버가 새 판을 열 때 한 번 고르고(`--seed`로 정해 줄 수 있다) 로그에 적는다.
 - **데이터 주도.** 프로빈스·유닛 타입·전투 수치는 코드가 아니라 `data/`의 YAML에서 읽는다.
 
 ## 문서

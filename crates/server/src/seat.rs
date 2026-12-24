@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use opponent::{Opponent, Policy};
+use opponent::{Opponent, Policy, Written};
 use sim::{FactionId, Order, World};
 use tokio::sync::mpsc;
 use view::View;
@@ -76,6 +76,15 @@ impl Seat {
     /// 앉아 있는 상대.
     pub fn opponent(&self) -> &Opponent {
         &self.opponent
+    }
+}
+
+/// 시나리오에 적힌 방침을 상대의 것으로 옮긴다. 데이터 로더는 상대를 모르고, 상대는 파일을 모른다.
+pub fn written(policy: data::Policy) -> Written {
+    match policy {
+        data::Policy::Attack => Written::Fixed(Policy::Attack),
+        data::Policy::Defend => Written::Fixed(Policy::Defend),
+        data::Policy::Free => Written::Free,
     }
 }
 
