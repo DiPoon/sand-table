@@ -15,9 +15,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{Army, ArmyId, DivisionId, Job, Membership, ProvinceId, UnitTypeId};
-use staff::{Mission, Order, Staff, Task};
-use view::DivisionView;
+use sim::{Army, ArmyId, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
+use staff::{Map, Mission, Order, Staff, Task};
+use view::{DivisionView, View};
 
 use crate::ground::{Ground, full_power, power};
 use crate::organize::{self, Corps, bound_for};
@@ -71,6 +71,8 @@ pub struct Landing {
 pub(crate) struct Navy {
     /// 항구에 세워 둔 사단과 그 항구. 군단에 들지 않는다.
     guards: Vec<(DivisionId, ProvinceId)>,
+    /// 우리 해안의 앞바다에 적의 사단이 한 번이라도 보였는가. 그때부터 항구에 사단을 세운다.
+    alarmed: bool,
     /// 국경이 없는 땅에서 항구를 맡은 군단.
     coast: Vec<ArmyId>,
     /// 고치러 돌아간 군함.
@@ -225,6 +227,17 @@ impl Navy {
 
     // ---- 항구 지키기 ----
 
+    /// 앞바다에 적의 사단이 뜨는지 틱마다 본다. 한 칸짜리 바다는 따지는 간격보다 빨리 건널 수 있다.
+    pub fn watch(&mut self, map: &Map, view: &View, us: FactionId) {
+        let at = |p: ProvinceId| &map.provinces[p.index()];
+        let ours = |p: ProvinceId| view.provinces[p.index()].controller == Some(us);
+        self.alarmed = self.alarmed
+            || view.divisions.iter().any(|d| {
+                let boat = at(d.province).sea && !map.unit_types[d.unit_type.index()].naval;
+                boat && d.faction != us && at(d.province).lanes.iter().any(|lane| ours(lane.to))
+            });
+    }
+
     /// 항구를 지킬 사단을 세운다. 앞바다의 적에게로 부른 사단을 돌려준다.
     fn guard(
         &mut self,
@@ -265,11 +278,13 @@ impl Navy {
         for (shore, foes) in alarms(ground) {
             self.rush(ground, staff, shore, foes, &busy, &mut called);
         }
-        self.post_guards(ground, corps, staff, ports, &called, &busy);
+        if self.alarmed {
+            self.post_guards(ground, corps, staff, ports, &called, &busy);
+        }
         called
     }
 
-    /// 국경이 있는 땅에서 값진 항구마다 사단 하나를 세운다. 그 땅의 군의 [`tuning::PORT_SHARE`]까지다.
+    /// 적이 바다로 온 적이 있으면([`Navy::alarmed`]), 국경이 있는 땅에서 값진 항구마다 사단 하나를 세운다. 그 땅의 군의 [`tuning::PORT_SHARE`]까지다.
     fn post_guards(
         &mut self,
         ground: &Ground,

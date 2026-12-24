@@ -77,10 +77,17 @@ pub(crate) fn corps(ground: &Ground) -> Vec<Corps> {
         corps.piece = on.iter().position(|&n| n == most && n > 0);
         let Some(home) = corps.piece else { continue };
         let ids = corps.divisions.iter();
-        let bound = ids
+        // 우리 땅이 끊겨 떨어진 데에 선 사단은 건너가는 것이 아니다. 배에 있거나 배를 탈 사단만 센다.
+        let away = ids
             .filter_map(|&id| ground.view.division(id))
-            .map(bound_for);
-        let away = bound.filter(|p| ground.piece_of[p.index()].is_some_and(|to| to != home));
+            .filter(|d| {
+                let path = d.own.iter().flat_map(|own| &own.path);
+                path.copied().chain([d.province]).any(|p| ground.sea(p))
+            })
+            .filter(|d| {
+                let to = ground.piece_of[bound_for(d).index()];
+                to.is_some_and(|to| to != home)
+            });
         corps.crossing = away.count();
         // 건너간 사단은 거기 군단에 든다. 그때까지는 사단을 옮기는 중인 군단이다.
         corps.moving = corps.crossing > 0;

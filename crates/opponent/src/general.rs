@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use sim::{ArmyId, FactionId, ProvinceId};
-use staff::{Order, Staff};
+use staff::{Map, Order, Staff};
 use view::View;
 
 use crate::ground::Ground;
@@ -89,6 +89,11 @@ impl General {
     /// 벌이고 있는 상륙.
     pub fn landing(&self) -> Option<&Landing> {
         self.navy.landing.as_ref()
+    }
+
+    /// 따질 때가 아니어도 틱마다 보는 것.
+    pub(crate) fn watch(&mut self, map: &Map, view: &View) {
+        self.navy.watch(map, view, self.us);
     }
 
     /// 이 뷰에서 따질 때인가.

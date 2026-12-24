@@ -109,6 +109,7 @@ impl Opponent {
     /// 된다.
     pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {
         self.staff.observe(view);
+        self.general.watch(&self.map, view);
         let due = self.general.is_due(view);
         let ground = due.then(|| ground::Ground::new(&self.map, view, self.us));
         if let Some(ground) = &ground {

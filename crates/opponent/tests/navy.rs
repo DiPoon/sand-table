@@ -419,7 +419,7 @@ fn a_landing_on_a_guarded_island_is_thrown_back() {
     );
 }
 
-/// 국경이 있는 땅에서는 값진 항구에 사단 하나를 세우고, 나머지는 국경에 선다. 세워 둔 사단은 다시 군단에 넣지 않는다.
+/// 국경이 있는 땅에서는, 앞바다에 적의 사단이 한 번 보인 뒤부터 값진 항구에 사단 하나를 세우고 나머지는 국경에 선다. 세워 둔 사단은 다시 군단에 넣지 않는다.
 #[test]
 fn a_port_behind_a_border_gets_one_guard() {
     let mut world = chart(&["~1AABBB", "~AAABBB", "~~~~~~~"]);
@@ -427,7 +427,12 @@ fn a_port_behind_a_border_gets_one_guard() {
     for _ in 0..14 {
         add_division(&mut world, 0, 3, None);
     }
+    add_division(&mut world, 1, 6, None);
     let mut g = Match::new(world, [DEFEND, None]);
+    // 앞바다에 적의 사단이 보이기 전에는 모두 군단에 있다.
+    g.run(200);
+    assert!(g.of(0, false).all(|d| d.army.is_some()));
+    scare(&mut g, 0);
     g.run(200);
     let guards: Vec<_> = g.of(0, false).filter(|d| d.location == p(1)).collect();
     assert_eq!(guards.len(), 1);
@@ -577,6 +582,7 @@ fn a_division_is_called_to_one_shore_at_a_time() {
     }
     add_division(&mut world, 1, 7, None);
     let mut g = Match::new(world, [DEFEND, None]);
+    scare(&mut g, 0);
     g.run(150);
     let guard = g.of(0, false).find(|d| d.location == p(1)).unwrap().id;
     let foe = g.of(1, false).next().unwrap().id;
@@ -589,6 +595,16 @@ fn a_division_is_called_to_one_shore_at_a_time() {
     // 적이 가면 항구로 돌아온다.
     put(&mut g, foe, 7);
     g.until("the guard is back", 60, |g| at(g) == p(1));
+}
+
+/// 적의 사단 하나가 한 틱 동안 `sea`에 보인다. 진영 0의 상대가 항구를 지키기 시작한다.
+fn scare(g: &mut Match, sea: usize) {
+    let (id, at) = (g.of(1, false).next())
+        .map(|d| (d.id, d.location.index()))
+        .unwrap();
+    put(g, id, sea);
+    g.tick(&[]);
+    put(g, id, at);
 }
 
 fn put(g: &mut Match, id: DivisionId, at: usize) {
@@ -682,9 +698,8 @@ fn troops_are_shared_between_lands_across_a_strait() {
             );
             // 건너간 뒤에는 오락가락하지 않는다.
             assert!(counts.is_sorted(), "{strait}: {counts:?}");
-            // 건너간 사단은 그 땅의 군단에 들어 국경에 선다. 항구에 세워 둔 것만 군단이 없다.
-            let free = g.of(0, false).filter(|d| d.army.is_none()).count();
-            assert!(free <= 2, "{strait}: {free}");
+            // 건너간 사단은 그 땅의 군단에 들어 국경에 선다.
+            assert!(g.of(0, false).all(|d| d.army.is_some()), "{strait}");
         } else {
             assert_eq!(counts.iter().max(), Some(&0), "{strait} {blocked}");
         }
@@ -827,6 +842,33 @@ fn a_landing_corps_is_not_called_to_a_land_offensive() {
     assert!(both > 0, "함께 벌인 적이 없다");
 }
 
+/// 떠날 항구에서 먼 국경에 선 군단은 때맞춰 모이지 못하므로 상륙에 부르지 않는다.
+#[test]
+fn a_corps_far_from_the_port_is_not_sent_to_land() {
+    for (inland, goes) in [(3, true), (18, false)] {
+        let row = format!("2b~~~a{}B2", "A".repeat(inland));
+        let mut world = chart(&[&row]);
+        world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
+        world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+        for _ in 0..24 {
+            add_division(&mut world, 0, 5 + inland, None);
+        }
+        for _ in 0..24 {
+            add_division(&mut world, 1, 6 + inland, None);
+        }
+        for _ in 0..3 {
+            add_ship(&mut world, 0, 4);
+        }
+        let mut g = Match::new(world, [ATTACK, None]);
+        let mut planned = false;
+        for _ in 0..200 {
+            g.tick(&[]);
+            planned |= g.opponent(0).general().landing().is_some();
+        }
+        assert_eq!(planned, goes, "{inland}");
+    }
+}
+
 /// 항구에 세울 사단은 작은 군단에서 빼지 않는다.
 #[test]
 fn a_small_corps_gives_no_guard() {
@@ -840,8 +882,10 @@ fn a_small_corps_gives_no_guard() {
     for _ in 0..6 {
         add_division(&mut world, 0, 3, Some(large));
     }
+    add_division(&mut world, 1, 6, None);
     world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
     let mut g = Match::new(world, [DEFEND, None]);
+    scare(&mut g, 0);
     g.run(100);
     let free: Vec<_> = g.of(0, false).filter(|d| d.army.is_none()).collect();
     assert_eq!(free.len(), 1);
@@ -970,6 +1014,7 @@ fn a_guard_is_not_sent_over_the_sea() {
     }
     add_division(&mut world, 1, 4 * width - 1, None);
     let mut g = Match::new(world, [DEFEND, None]);
+    scare(&mut g, 1);
     let mut crossed = false;
     for _ in 0..100 {
         g.tick(&[]);
