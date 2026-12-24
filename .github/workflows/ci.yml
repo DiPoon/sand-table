@@ -161,8 +161,9 @@ jobs:
     needs: e2e-build
     strategy:
       fail-fast: false
-      # Whole files go to a shard, in the order of their names, about as many
-      # checks to each. When one comes near its time limit, add a shard.
+      # Whole files go to a shard, so that each takes about as long
+      # (client/e2e/split.ts). When one takes much longer than the others, set
+      # the times there right; when all come near the time limit, add a shard.
       matrix:
         shard: [1, 2, 3]
     runs-on: ubuntu-24.04
@@ -184,7 +185,9 @@ jobs:
       # the fonts that this adds have taken apt 8 minutes.
       - run: npx playwright install chromium
         working-directory: client
-      - run: npm run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --add-reporter=json
+      - name: Choose the files of this shard
+        run: node client/e2e/split.ts all.json ${{ matrix.shard }}/${{ strategy.job-total }} > files.txt
+      - run: npm run e2e -- $(cat ../files.txt) --add-reporter=json
         working-directory: client
         timeout-minutes: 15 # less than the job's: a job that runs out of time is cancelled, and skips the upload
         env:
