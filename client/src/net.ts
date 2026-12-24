@@ -22,6 +22,7 @@ import type { Decided, LinePort, Seen, StaffNews, Told } from "./line";
 import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
 import { StaffThread } from "./staff-link";
+import { metered, timed } from "./perf";
 import type { Store } from "./store";
 
 export const PROTOCOL_VERSION = 16;
@@ -358,7 +359,10 @@ export class Session {
         // What is not a view is passed on still: a refusal to tell, the last error before the end.
         if (t.view && t.generation < this.skipBelow) break;
         this.generation = t.generation;
-        this.handle(decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan));
+        const [message, plan] = timed("decode", () => [decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan)] as const);
+        timed("store", () => this.handle(message, plan));
+        if (message.msg.case === "delta") metered()?.viewed(this.store.tick, t.at, t.answered ?? 0, t.posted);
+        else metered()?.aside(message.msg.case !== "commandResult");
         if (!t.view) break;
         note(this.measured.shown, clock() - t.at);
         this.keepUp(t.posted, t.generation);
@@ -373,6 +377,7 @@ export class Session {
         if (t.refusal !== undefined) this.given(t.seq, CommandStatus.REJECTED, t.refusal);
         else if (!t.posts) this.given(t.seq, CommandStatus.ACCEPTED);
         if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
+        metered()?.aside(false);
         break;
       case "staff":
         if (t.what === "broken" || t.what === "unstarted") this.staffBroken = true;

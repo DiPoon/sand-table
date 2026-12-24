@@ -11,6 +11,7 @@
 ```sh
 make test          # 서버 전체 검사 (CI의 rust 작업과 같다: 형식, 린트, 결정론, 규칙, 영속성, 프로토콜, 문서, wasm32 빌드)
 make bench         # 틱당 소요 시간 등 벤치마크 (cargo bench)
+make perf          # 처음과 후반의 시간을 서버와 브라우저에서 잰다 (late-game.md). make build 다음에
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm과 rustup이 필요하다
 
 bin/sandtable-server                          # http://127.0.0.1:8080, 상태는 var/default/
@@ -233,6 +234,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에 p
 | [operations.md](operations.md) | 작전과 참모 — 전선, 지역 점령, 섬멸, 예약, 야전군, 집결, 성향. 그것을 브라우저에서 사단의 이동으로 바꾸는 프로그램, 다시 접속해 이어 하기 |
 | [opponents.md](opponents.md) | 상대 — 사람이 없는 나라를 맡는 프로그램. 방침, 언제 어디를 치고 거두는가, 방에 앉는 법 |
 | [economy.md](economy.md) | 경제 — 칸마다의 재고와 보내기, 철도, 회복, 건설, 사단 창설, 참모의 자동 보급과 자동 생산 목록. 수치와 근거, 비용 |
+| [late-game.md](late-game.md) | 후반의 시간 — `?perf=1`과 `make perf`로 재는 법, 잰 값 |
 | [persistence.md](persistence.md) | 영속성 — 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](client-plan.md) | 2단계 — 웹 뷰어 클라이언트 (구현 완료, 계획과 달라진 점은 문서 끝) |
 | [product-direction.md](product-direction.md) | 제품 방향 — 지휘관 수집과 네 가지 모드, 만드는 순서 (초안) |

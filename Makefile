@@ -1,6 +1,6 @@
 NODE_BIN := $(CURDIR)/client/node_modules/.bin
 
-.PHONY: test bench reference build client client-dev client-sync staff-wasm proto tools
+.PHONY: perf perf-data test bench reference build client client-dev client-sync staff-wasm proto tools
 
 # The same checks as CI's rust job: format, lints as errors, tests, docs with
 # warnings as errors, and the crates of the browser built for it.
@@ -64,6 +64,25 @@ client-sync: client/node_modules
 	{ bin/sandtable-server --addr 127.0.0.1:8093 --in-memory & trap "kill $$!" EXIT; \
 		sleep 1; kill -0 $$! && cd client && \
 		SANDTABLE_WS=ws://127.0.0.1:8093/ws npx vitest run src/sync.integration.test.ts && kill -0 $$!; }
+
+# Where the time goes early, halfway and late in a match (docs/late-game.md): the server's part of a
+# tick, then the page and the staff in a browser. Run `make build` first, on a machine that does
+# nothing else: about half an hour. PERF_SIZES, PERF_ORDERS and PERF_SCENES pick a part of it.
+PERF_SIZES ?= early,middle,late
+PERF_DATA ?= $(CURDIR)/var/perf
+export PERF_SIZES PERF_DATA
+
+perf-data:
+	cargo build --release --locked -p data --example late
+	"$(CARGO_TARGET_DIR)/release/examples/late" "$(PERF_DATA)" early 0 0
+	"$(CARGO_TARGET_DIR)/release/examples/late" "$(PERF_DATA)" middle 350 400
+	"$(CARGO_TARGET_DIR)/release/examples/late" "$(PERF_DATA)" late 800 1000
+
+perf: client/node_modules perf-data
+	cargo build --release --locked -p server --example late_tick
+	set -e; for s in $$(echo "$$PERF_SIZES" | tr , ' '); do \
+		"$(CARGO_TARGET_DIR)/release/examples/late_tick" "$(PERF_DATA)" $$s; done
+	cd client && npx playwright test -c playwright.perf.config.ts
 
 # Regenerate crates/proto/src/gen and client/src/gen from proto/. Generated code
 # is committed, so this is only needed after changing the schema. buf and
