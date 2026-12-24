@@ -10,10 +10,11 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { type Crossing, dangers, elsewhere, waysOver } from "../crossing";
+import { type Crossing, dangers, elsewhere, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
+import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
 import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
@@ -1668,12 +1669,18 @@ export class Game {
     if (boards < 0 && lands < 0) return null; // on the water and to stay there
     const way = lands < 0 ? S.boardingPreview(name(boards), ticks)
       : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
-    const sailing = ways.reduce((n, w) => n + w.divisions.length, 0);
     const { unseen, ships } = dangers(store, ways);
+    const ashore = ways.filter((w) => w.lands >= 0);
+    // Those that land at one place go on by one way.
+    const bare = new Map(ashore.map((w) => [w.lands, w]));
+    for (const [at, w] of bare) if (!landsWithoutPort(store, w)) bare.delete(at);
+    const count = (of: Way[]) => of.reduce((n, w) => n + w.divisions.length, 0);
+    const unfed = count(ashore.filter((w) => bare.has(w.lands)));
     const text = [
-      (sailing < ids.length ? S.ofThem(sailing) : "") + way,
+      (count(ways) < ids.length ? S.ofThem(count(ways)) : "") + way,
       lands >= 0 && lands !== dest ? S.onwards(name(dest), ticks) : "",
       S.landElsewhere(elsewhere(ways).map(([p, n]) => [name(p), n])),
+      unfed ? S.noPortThere(unfed < count(ashore) ? unfed : 0) : "",
       ships ? S.shipsOnTheWay(ships) : "",
       unseen ? S.unseenSeas(unseen) : "",
       spent ? S.someSpent(spent) : "",

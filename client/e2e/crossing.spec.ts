@@ -53,6 +53,16 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
     await page.screenshot({ path: "test-results/screens/crossing.png" });
   });
 
+  await test.step("land without a port says so before they go, and land with one does not", async () => {
+    await expect(hint(page)).not.toContainText("항구가 없음");
+    const dublin = await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "더블린")!.id);
+    await point(page, dublin);
+    await expect(hint(page)).toContainText("내릴 땅에는 보급이 올 항구가 없음 · 그 해안에 보급 허브를 지으면 배로 옴");
+    await page.screenshot({ path: "test-results/screens/crossing-no-port.png" });
+    await point(page, bordeaux);
+    await expect(hint(page)).toContainText("보르도에 내림");
+  });
+
   await test.step("a warship of an enemy in sight on the way is told of, also while the match runs", async () => {
     await page.evaluate(() => {
       const { store } = window.sandtable;
@@ -138,6 +148,8 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
       return { own: ports.filter((p) => store.isPort(p)).length, others: ports.filter((p) => !store.isPort(p)).length };
     });
     await page.keyboard.press("Escape");
+    await fitted(page);
+    await redrawn(page);
     await page.evaluate(() => {
       const { cam, geo } = window.sandtable as unknown as { cam: typeof window.sandtable.cam; geo: { spacing: number[] } };
       const cell = [...geo.spacing].sort((a, b) => a - b)[geo.spacing.length >> 1] * cam.scale;
@@ -161,12 +173,16 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
       const map = document.querySelector("canvas.map")!.getBoundingClientRect();
       return Math.hypot(x - map.left - map.width / 2, y - map.top - map.height / 2);
     }, id);
+    await fitted(page);
+    await redrawn(page);
     await page.evaluate(() => window.sandtable.cam.pan(400, 0));
     expect(await off()).toBeGreaterThan(300);
     await row.dblclick();
     await expect.poll(off).toBeLessThan(60);
     // Close by the ports of others are marked too, whatever is in hand.
     await page.keyboard.press("Escape");
+    await fitted(page);
+    await redrawn(page);
     await page.evaluate(() => {
       const g = window.sandtable;
       const { store } = g;

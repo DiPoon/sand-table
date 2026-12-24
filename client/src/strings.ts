@@ -364,6 +364,8 @@ export const S = {
     ...at.slice(0, 2).map(([name, count]) => `${count}개는 ${name}에 내림`),
     ...(at.length > 2 ? [`${at.slice(2).reduce((n, [, count]) => n + count, 0)}개는 다른 ${at.length - 2}곳에 내림`] : []),
   ].join(" · "),
+  /** `n`: how many of them, or 0 for all. In the words of `lackPortless`, which the panel shows once they are there. */
+  noPortThere: (n: number) => `${n ? `${n}개가 ` : ""}내릴 땅에는 보급이 올 항구가 없음 · 그 해안에 보급 허브를 지으면 배로 옴`,
   /** Only what is in sight is counted; of the seas out of sight it says no more than that they are. */
   shipsOnTheWay: (n: number) => `지나는 바다에 적 군함 ${n}척이 보임`,
   unseenSeas: (n: number) => `보이지 않는 바다 ${n}칸을 지남`,

@@ -1728,7 +1728,7 @@ export class Renderer {
     store.provinces.forEach((view, i) => {
       if (view.hub <= 0) return;
       const cell = spacing[i] * cam.scale;
-      if (cell < PORT_CELL) return;
+      if (cell < PORT_CELL || this.offScreen(cam.toScreen(sites[i]), 2 * cell)) return; // the shore is about a cell away
       const sea = st.harborSea(i);
       if (sea < 0) return;
       const shore = movementRoute(sites, i, [sea], st.geometry ? this.segments : undefined).crossing;
