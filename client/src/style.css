@@ -1720,9 +1720,6 @@ button.danger {
 .shipyard .raise-ship {
   flex: 1;
 }
-.shipyard > select {
-  flex: none;
-}
 .raise-last {
   display: flex;
   gap: 8px;
@@ -1751,6 +1748,10 @@ button.danger {
   background: #1a1f25;
   border: 1px solid #4b5969;
   border-radius: 5px;
+}
+/* Only as wide as its number: the button beside it needs the room for one line. */
+.shipyard > select {
+  flex: none;
 }
 .divlist li.selected {
   box-shadow: inset 0 0 0 2px #fff6c8;

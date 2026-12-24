@@ -115,6 +115,8 @@ export interface Highlight {
   loose: boolean;
   /** The ways that the units in hand would take over the sea if they were sent where the pointer is. */
   crossing?: readonly Crossing[] | null;
+  /** The seas on them where supplies were sunk of late. */
+  lost?: readonly number[];
 }
 
 /**
@@ -390,7 +392,7 @@ export class Renderer {
     this.drawIndustry(store, cam, (p) => industry(p) && numbered.has(p), bars);
     this.drawOrders(store, cam, hl);
     this.drawIndustry(store, cam, (p) => industry(p) && !numbered.has(p), bars);
-    if (hl.crossing) this.drawCrossing(cam, hl.crossing);
+    if (hl.crossing) this.drawCrossing(cam, hl.crossing, hl.lost ?? []);
     if (field) this.drawCounters(store, cam, hl, field);
     else this.drawStacks(store, cam, hl, marks);
     const last = () => this.drawNames(store, this.names.filter((n) => n.over), on);
@@ -1336,8 +1338,8 @@ export class Renderer {
     return line;
   }
 
-  /** The way of an order that is not given yet: dotted, with a ring where they get on and one where they get off. */
-  private drawCrossing(cam: Camera, ways: readonly Crossing[]) {
+  /** The way of an order that is not given yet: dotted, with a ring where they get on and one where they get off, and a cross where supplies were `lost`. */
+  private drawCrossing(cam: Camera, ways: readonly Crossing[], lost: readonly number[]) {
     const c = this.ctx;
     const { sites } = this.geo!;
     const line = new Path2D();
@@ -1371,6 +1373,19 @@ export class Renderer {
       c.stroke(line);
     }
     c.setLineDash([]);
+    const crosses = new Path2D();
+    for (const p of lost) {
+      const { x, y } = cam.toScreen(sites[p]);
+      for (const side of [-1, 1]) {
+        crosses.moveTo(x - 6, y - 6 * side);
+        crosses.lineTo(x + 6, y + 6 * side);
+      }
+    }
+    for (const [width, style] of [[6.5, "#ffffff"], [3.5, RAIL_COLORS.cut]] as const) {
+      c.lineWidth = width;
+      c.strokeStyle = style;
+      c.stroke(crosses);
+    }
     for (const p of new Set(ways.flatMap(({ boards, lands }) => [boards, lands]))) {
       if (p < 0) continue;
       const s = cam.toScreen(sites[p]);

@@ -63,6 +63,26 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
     await expect(hint(page)).toContainText("보르도에 내림");
   });
 
+  await test.step("where supplies were sunk of late on the way is marked and told of", async () => {
+    await expect(hint(page)).not.toContainText("보급을 잃은");
+    const lost = await page.evaluate(() => {
+      const { store } = window.sandtable;
+      const seas = window.sandtable["hl"].crossing![0].path.filter((p) => store.static!.isSea(p)).slice(2, 5);
+      store.lostAt = (sea) => (seas.includes(sea) ? 25 : 0);
+      return seas;
+    });
+    await page.mouse.move(5, 400);
+    await point(page, bordeaux);
+    await expect(hint(page)).toContainText("지난 하루에 보급을 잃은 바다 3칸을 지남 · 보이지 않는 바다");
+    expect(await page.evaluate(() => window.sandtable["hl"].lost)).toEqual(lost);
+    await redrawn(page);
+    await page.screenshot({ path: "test-results/screens/crossing-lost.png" });
+    // Gone with the preview.
+    await page.mouse.move(5, 400);
+    await expect.poll(() => page.evaluate(() => window.sandtable["hl"].lost)).toEqual([]);
+    await point(page, bordeaux);
+  });
+
   await test.step("a warship of an enemy in sight on the way is told of, also while the match runs", async () => {
     await page.evaluate(() => {
       const { store } = window.sandtable;
