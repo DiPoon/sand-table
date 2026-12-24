@@ -29,7 +29,7 @@ use view::View;
 
 use super::supply::{Lack, Shipping, Supply};
 use crate::map::Map;
-use crate::supply::{DAY, LOT, Pool, Way};
+use crate::supply::{DAY, LOT, Pool, Way, lands};
 
 /// 바닷길의 폭 가운데 이만큼(몇 분의 1)을 넘게 가라앉힐 적 군함이 길에 보이면 보내지 않는다. 성한 군함 하나가 꼭 이만큼이다.
 const TOO_MANY: i64 = 4;
@@ -298,7 +298,7 @@ pub(super) struct Quay {
     missing: i64,
     /// 땅에서 얻은 양. 서버의 공사는 이것부터 쓰고, 그동안 배는 내리지 못하고 서 있다.
     by_land: i64,
-    /// 배가 올 수 있는가. 길이 모두 막혔으면 아니다.
+    /// 배가 올 수 있는가. 길이 모두 막혔고 내리고 있는 배도 없으면 아니다.
     pub open: bool,
 }
 
@@ -418,8 +418,12 @@ impl Shipping<'_, '_> {
             let seaway = seaways.to(self.map, at);
             let reached = harbours.iter().filter(|h| seaway.length(h.0).is_some());
             let mut open = reached.map(|h| !supply.is_closed(self.map, &seaway.way(h.0)));
+            // 조금씩 잃어도 내리고 있는 배가 있으면 그것이 다 내릴 때까지는 열린 것이다.
+            let to_here = |s: &&Send| s.path.last() == Some(&at) && lands(self.map, &s.path);
+            let mut ships = self.view.sends.iter().filter(to_here);
+            let landing = ships.any(|s| s.left > 0 && s.moved > s.lost);
             if let Some(first) = open.next() {
-                landings.insert(at, first || open.any(|open| open));
+                landings.insert(at, landing || first || open.any(|open| open));
             }
         }
         landings

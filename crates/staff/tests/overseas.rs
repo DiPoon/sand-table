@@ -1337,6 +1337,35 @@ fn a_hungry_division_does_not_hold_the_first_port_up() {
     panic!("no port");
 }
 
+/// 다친 군함이 조금씩 가라앉혀도, 배가 내리는 동안에는 공사를 멈춰 두지 않는다.
+#[test]
+fn a_hub_that_ships_land_at_is_not_held_back() {
+    let mut game = first_port(|world| {
+        world.initial_control[FRONT] = Some(side(1));
+        world.initial_divisions[0].location = p(PORT);
+        world.rules.vision_range = 0;
+        world.rules.naval.raid = 10 * PRODUCT;
+        add_division(world, 1, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    });
+    let list = ProductionList::standard(&Map::of(game.engine.world()));
+    assert!(game.staff.order(&Order::SetProduction(list)).is_ok());
+    let mut lost = 0;
+    for _ in 0..40 {
+        game.advance();
+        game.state.provinces[PORT].stock = 100 * PRODUCT;
+        game.hurt(2, 1000);
+        game.look();
+        lost += game.state.factions[0].sunk.len();
+        let landing = game.state.sends[0].list.iter();
+        if landing.clone().any(|s| s.left > 0 && s.moved > s.lost) {
+            let works = &game.state.factions[0].works;
+            assert!(works.iter().all(|w| !w.paused()));
+        }
+    }
+    assert!(lost > 10, "{lost}");
+}
+
 /// 배가 올 수 없으면 여느 공사다: 위의 줄이 칸의 재고를 다 쓰는 동안 멈춰 둔다. 땅이 하나뿐인 나라의 명령은 그래서 전과 같다.
 #[test]
 fn without_a_ship_to_come_the_first_port_waits_its_turn() {

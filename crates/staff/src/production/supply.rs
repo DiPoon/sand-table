@@ -703,7 +703,7 @@ impl Production {
         }
         // 반나절 쓸 것이 있으면 잇는다. 작은 허브는 비축을 빼면 그만큼 쌓이지 않으므로, 그때는 저장량의 4분의 1이다.
         let enough = need.want.min(day / 2).min(s.storage(need.at) / 4);
-        // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀릴 것이 없다. 멈춰 두면 서버가 내려 주지 않는다.
+        // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀려도 짓게 둔다. 멈춰 두면 서버가 내려 주지 않는다.
         let ferried = quay.is_some_and(|quay| quay.open);
         if turn && (ferried || served.got >= enough) {
             resume.push(work.id);
