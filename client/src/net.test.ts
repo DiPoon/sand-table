@@ -252,6 +252,26 @@ describe("Session", () => {
     expect(FakeSocket.all.length).toBe(32);
   });
 
+  it("does not mind being told on the connection it gave up that its place was taken over: that was itself", () => {
+    const old = FakeSocket.all[0];
+    old.open();
+    welcomeAndSnapshot(old, "tok1", 5n);
+    old.silent = true;
+    vi.advanceTimersByTime(5000); // the network was only slow: the server still has the old connection
+    const next = FakeSocket.all[1];
+    next.open();
+    welcomeAndSnapshot(next, "tok2", 6n);
+    old.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    old.drop();
+    vi.advanceTimersByTime(4000);
+    expect([fatal, session.state, FakeSocket.all.length]).toEqual([[], "open", 2]);
+    expect(loadSession(storage)?.token).toBe("tok2");
+    // Nor is the new one ended by that error when it goes later.
+    next.drop();
+    vi.advanceTimersByTime(2000);
+    expect([fatal, FakeSocket.all.length]).toEqual([[], 3]);
+  });
+
   it("does not doubt who has the faction when no Hello of ours went out", () => {
     FakeSocket.all[0].drop(); // never opened
     vi.advanceTimersByTime(2000);
