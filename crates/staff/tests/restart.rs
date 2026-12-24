@@ -1008,3 +1008,76 @@ fn a_return_moves_only_the_corps_that_stands_unevenly() {
         assert_ne!(going(&game, corps[1]), moved, "{ticks}");
     }
 }
+
+/// 직접 보낸 곳에 닿은 사단을 군단이 이미 다시 불렀는데, 맡긴 계획은 닿기 전의 것이다. 보낸 곳까지 가지 못했다고 알리지 않고, 군단이
+/// 시킨 일을 잇는다.
+#[test]
+fn a_division_that_arrived_before_the_plans_were_kept_again_is_not_cut_short() {
+    for rally in [false, true] {
+        // 닿은 때, 군단이 막 불렀을 때, 돌아가는 길, 돌아가 선 때.
+        for since in [0, 1, 5, 30, 100] {
+            let (mut game, army) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
+            if rally {
+                let destination = p(3);
+                let order = Order::MoveArmy { army, destination };
+                game.staff.order(&order).unwrap();
+            } else {
+                game.start(army, Task::Front(p(3)));
+            }
+            game.run(30);
+            let division = game.state.divisions[0].id;
+            let destination = p(8);
+            let order = Order::Move {
+                division,
+                destination,
+            };
+            game.staff.order(&order).unwrap();
+            game.run(1);
+            let plans = game.staff.plans();
+            while game.state.divisions[0].location != destination {
+                game.run(1);
+            }
+            game.run(since);
+            let _ = game.staff.commands();
+            let (view, map) = (game.view(), Map::of(game.engine.world()));
+            let mut again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+            let what = format!("{since} ticks later, rally {rally}");
+            assert_eq!(again.cut_short(), [], "{what}");
+            if since > 0 {
+                let work = |staff: &mut Staff| {
+                    let d = &staff.divisions()[0];
+                    (d.assignment, d.post, d.path.clone())
+                };
+                assert_eq!(work(&mut again), work(&mut game.staff), "{what}");
+            }
+        }
+    }
+}
+
+/// 같은 군단의 사단이라도, 직접 보낸 이동이 정말 닿지 않았거나, 치라고 보낸 적의 칸을 차지하지 못했거나, 군단의 자리가 아닌 길
+/// 한가운데에 섰으면 알린다.
+#[test]
+fn a_division_of_a_corps_that_did_not_get_there_is_cut_short() {
+    for (to, lost, halfway) in [(8, true, false), (4, false, false), (8, false, true)] {
+        let (mut game, army) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
+        game.start(army, Task::Front(p(3)));
+        game.run(30);
+        let division = game.state.divisions[0].id;
+        let destination = p(to);
+        let order = Order::Move {
+            division,
+            destination,
+        };
+        game.staff.order(&order).unwrap();
+        game.run(u64::from(!lost));
+        let plans = game.staff.plans();
+        while halfway && game.state.divisions[0].location != p(1) {
+            game.run(1);
+        }
+        // 닿았는데 선 채로 돌아왔으면 공격이 깨진 것이다.
+        game.state.divisions[0].path.clear();
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        let again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        assert_eq!(again.cut_short(), [division], "to {to}, halfway {halfway}");
+    }
+}
