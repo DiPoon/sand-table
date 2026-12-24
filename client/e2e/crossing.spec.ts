@@ -2,7 +2,7 @@
 // Great Britain: every way that a corps would take, where each part of it lands, and what is in sight on the way.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join, pause, resume } from "./army-match";
+import { fitted, join, pause, redrawn, resume } from "./army-match";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 test.use({ baseURL: "http://127.0.0.1:8152", viewport: { width: 1280, height: 800 } });
@@ -13,6 +13,9 @@ const ticks = async (page: Page, n: number) => {
   await page.waitForFunction((t) => window.sandtable.store.tick >= t, now + n);
 };
 const point = async (page: Page, province: number) => {
+  // Choosing a corps opens its orders, and the map is fitted anew in a later frame: until then the place is another one.
+  await fitted(page);
+  await redrawn(page);
   const p = (await page.evaluate((id) => window.sandtable.screenOf(id), province))!;
   await page.mouse.move(p.x, p.y, { steps: 3 });
 };
