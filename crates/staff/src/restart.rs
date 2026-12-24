@@ -118,9 +118,7 @@ pub(crate) fn resume(
         .iter()
         .filter_map(|d| Some((d, d.own.as_ref()?)));
     desk.divisions = own.map(|(d, own)| Division::seen(d, own)).collect();
-    let (dissolved, bereft) = desk.realign(view, pending);
-    gone.extend(dissolved);
-    again.extend(bereft);
+    gone.extend(desk.realign(view, pending));
     let marches = marches(pending);
     let mut cut_short = Vec::new();
     let mut settled = true;

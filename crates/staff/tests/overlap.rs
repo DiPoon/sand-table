@@ -447,3 +447,50 @@ fn a_division_without_a_place_rests_after_joining_again_as_well() {
         assert_eq!(game.doing(&corps), before);
     }
 }
+
+/// 제 전선을 따로 맡은 군단은 야전군에 들어가거나 빠지거나 그 야전군이 해체돼도 하던 대로 한다. 걷던 사단끼리 자리를 바꾸지 않는다.
+#[test]
+fn a_corps_with_a_front_of_its_own_does_not_move_when_its_field_army_changes() {
+    type Change = fn(ArmyId, ArmyId) -> Order;
+    let changes: [(&str, bool, Change); 3] = [
+        ("야전군 해체", true, |_, field| Order::DisbandField {
+            army: field,
+        }),
+        ("떼어 냄", true, |army, _| Order::AttachCorps {
+            army,
+            field: None,
+        }),
+        ("넣음", false, |army, field| Order::AttachCorps {
+            army,
+            field: Some(field),
+        }),
+    ];
+    for (what, inside, change) in changes {
+        for at in 1..60 {
+            let start = || {
+                let mut game = Game::grid(17, &[&[60, 66, 72], &[0, 6, 12, 18]]);
+                let [a, b] = game.corps()[..] else {
+                    panic!("군단 둘을 만들었다")
+                };
+                let field = match inside {
+                    true => game.group(&[a, b]),
+                    false => game.group(&[a]),
+                };
+                game.hold(field, p(0));
+                game.hold(b, p(0));
+                (game, b, field)
+            };
+            let ((mut game, b, field), (mut control, ..)) = (start(), start());
+            game.wait(at);
+            control.wait(at);
+            game.step(vec![change(b, field)]);
+            control.wait(1);
+            for tick in 0..5 {
+                let what = format!("{what} {at}, {tick}틱 뒤");
+                assert_eq!(game.doing(&[b]), control.doing(&[b]), "{what}");
+                game.wait(1);
+                control.wait(1);
+            }
+        }
+    }
+}

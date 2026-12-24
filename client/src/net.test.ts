@@ -1309,6 +1309,23 @@ describe("Session with the staff", () => {
     expect(staff.asked.at(-1)!.heard).toEqual([1]);
   });
 
+  it("counts the player's changes of corps among them, as the staff does", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    while (staff.waits) staff.answer();
+    const seq = session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
+    staff.answer({ refusal: 0, plan: {}, commands: [assign(1), march(1)] });
+    const result = (clientSeq: number) =>
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 7n } } });
+    result(seq);
+    delta(ws, 7n);
+    result(sent(ws).at(-1)!.clientSeq);
+    delta(ws, 8n);
+    while (staff.waits) staff.answer();
+    expect(staff.asked.filter((r) => r.message).slice(-2).map((r) => r.heard)).toEqual([[1], [2]]);
+  });
+
   it("keeps quiet about marches the server refuses when applying them too, and tells the console when it is odd", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const ws = connect();

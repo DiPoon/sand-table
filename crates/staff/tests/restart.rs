@@ -1009,6 +1009,181 @@ fn a_return_moves_only_the_corps_that_stands_unevenly() {
     }
 }
 
+/// 직접 보낸 곳에 닿은 사단을 군단이 다시 부른다. 바로 맡기지 않아도 되는 계획([`Change::Ground`])이 서버에 닿지 않았더라도, 어느
+/// 틱에 돌아오든 가다가 끊겼다고 알리지 않는다. 옆 칸에 잠깐 다녀올 때도 그렇다.
+#[test]
+fn a_division_that_got_there_and_was_called_back_is_not_cut_short() {
+    for rally in [false, true] {
+        for destination in [p(8), p(2)] {
+            let (mut game, army) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
+            if rally {
+                let destination = p(3);
+                let order = Order::MoveArmy { army, destination };
+                game.staff.order(&order).unwrap();
+            } else {
+                game.start(army, Task::Front(p(3)));
+            }
+            game.run(30);
+            let division = game.state.divisions[0].id;
+            let order = Order::Move {
+                division,
+                destination,
+            };
+            game.staff.order(&order).unwrap();
+            let mut kept = game.staff.plans();
+            let (mut arrived, mut back) = (false, false);
+            for tick in 0..200 {
+                // 명령을 정하고, 계획을 맡기고, 명령을 보낸다.
+                let faction = Away::us();
+                let given = game.staff.commands().into_iter();
+                let given: Vec<_> = given.map(|order| Command { faction, order }).collect();
+                let plans = game.staff.plans();
+                if plans.since(&kept) == Change::Decisions {
+                    kept = plans;
+                }
+                game.engine.step(&mut game.state, &given);
+                let at = game.state.divisions[0].location;
+                arrived |= at == destination;
+                back |= arrived && at == p(3);
+                let (view, map) = (game.view(), Map::of(game.engine.world()));
+                let again = Staff::restart(map, faction, &view, &[], Some(&kept));
+                let what = format!("to {destination:?}, {tick} ticks later, rally {rally}");
+                assert_eq!(again.cut_short(), [], "{what}");
+                game.staff.observe(&view);
+            }
+            // 집결을 마친 군단은 다시 부르지 않는다.
+            assert!(arrived && back != rally, "{destination:?}, rally {rally}");
+        }
+    }
+}
+
+/// 같은 군단의 사단이라도 직접 보낸 곳에 정말 가지 못했으면 알린다. 선 칸이 군단의 자리여도 그렇다.
+#[test]
+fn a_division_of_a_corps_that_did_not_get_there_is_cut_short() {
+    #[derive(Debug, PartialEq)]
+    enum How {
+        /// 명령이 닿지 않았다.
+        Lost,
+        /// 나서다 무너져 전선의 칸에 섰다.
+        Broken,
+        /// 길 한가운데에 섰다.
+        Halfway,
+        /// 서버가 되살아나며 판이 명령 전으로 되돌아갔다.
+        Rewound,
+    }
+    let (rear, enemy) = (&[8][..], &[4][..]);
+    let scenes = [
+        (rear, How::Lost),
+        (rear, How::Broken),
+        (rear, How::Halfway),
+        (rear, How::Rewound),
+        (enemy, How::Broken),
+        (&[4, 8], How::Broken), // 적의 칸을 들러 우리 칸으로
+    ];
+    for (to, how) in scenes {
+        let what = format!("to {to:?}, {how:?}");
+        let (mut game, army) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
+        game.start(army, Task::Front(p(3)));
+        game.run(30);
+        let before = game.state.clone();
+        let division = game.state.divisions[0].id;
+        for (n, &to) in to.iter().enumerate() {
+            let destination = p(to);
+            let order = match n {
+                0 => Order::Move {
+                    division,
+                    destination,
+                },
+                _ => Order::MoveNext {
+                    division,
+                    destination,
+                },
+            };
+            game.staff.order(&order).unwrap();
+        }
+        if how != How::Lost {
+            game.run(1);
+        }
+        let plans = game.staff.plans();
+        match how {
+            How::Lost => {}
+            How::Broken => game.state.divisions[0].path.clear(),
+            How::Halfway => {
+                while game.state.divisions[0].location != p(1) {
+                    game.run(1);
+                }
+                game.state.divisions[0].path.clear();
+            }
+            How::Rewound => game.state = before,
+        }
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        let again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        assert_eq!(again.cut_short(), [division], "{what}");
+    }
+}
+
+/// 야전군의 군단을 해체하라고 하고 끊겼다. 명령이 아직 기다리든 끊긴 사이에 적용됐든, 돌아오면 끊기지 않은 판처럼 남은 군단이 야전군의
+/// 전선을 다 맡는다. 명령이 계획보다 먼저 가므로, 맡긴 계획은 해체를 모를 수도 있다(`told`가 거짓).
+#[test]
+fn a_field_army_covers_for_a_corps_that_was_dissolved_around_a_return() {
+    for (applied, told) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut world = grid(8, 4, 2, 0);
+        let corps = [(); 2].map(|()| add_army(&mut world, Away::US, "A"));
+        for (n, at) in [3, 3, 3, 3, 27, 27].into_iter().enumerate() {
+            add_division(&mut world, Away::US, at, Some(corps[usize::from(n >= 4)]));
+        }
+        let mut game = Away::of(world, 8, 4);
+        game.staff
+            .order(&Order::CreateField { army: corps[0] })
+            .unwrap();
+        let field = game.staff.armies().find(|a| a.field).unwrap().id;
+        let army = corps[1];
+        let into = Some(field);
+        game.staff
+            .order(&Order::AttachCorps { army, field: into })
+            .unwrap();
+        game.start(field, Task::Front(p(3)));
+        game.run(60);
+        let before = game.stands();
+        let earlier = game.staff.plans();
+        let gone = corps[1].since(0);
+        game.staff
+            .order(&Order::DissolveCorps { army: gone })
+            .unwrap();
+        let given = game.staff.commands();
+        assert!(given.contains(&Basic::DissolveCorps { army: gone }));
+        let plans = if told { game.staff.plans() } else { earlier };
+        let faction = Away::us();
+        let commands = given.iter().cloned();
+        let commands: Vec<_> = commands.map(|order| Command { faction, order }).collect();
+        // 끊기지 않은 판.
+        let state = game.state.clone();
+        let staff = game.staff.clone();
+        game.engine.step(&mut game.state, &commands);
+        let view = game.view();
+        game.staff.observe(&view);
+        game.run(100);
+        let expected = game.stands();
+        assert_ne!(expected, before, "남은 군단이 빈 구간으로 가야 한다");
+        // 끊긴 판.
+        (game.state, game.staff) = (state, staff);
+        if applied {
+            game.engine.step(&mut game.state, &commands);
+        }
+        let pending: &[Basic] = if applied { &[] } else { &given };
+        let map = Map::of(game.engine.world());
+        game.staff = Staff::restart(map, faction, &game.view(), pending, Some(&plans));
+        if !applied {
+            let _ = game.staff.commands();
+            game.engine.step(&mut game.state, &commands);
+            let view = game.view();
+            game.staff.observe(&view);
+        }
+        game.run(100);
+        assert_eq!(game.stands(), expected, "applied {applied}, told {told}");
+    }
+}
+
 /// 한 군단이 흐트러졌을 때 다른 군단의 사단들이 아직 걷고 있어도, 저마다 가던 칸으로 간다. 함께 다시 나누면 걷던 사단끼리 자리를
 /// 바꾸는 때가 있다.
 #[test]
