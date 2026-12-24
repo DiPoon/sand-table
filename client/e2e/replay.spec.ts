@@ -96,6 +96,20 @@ test("a match that is over is watched again, without fog", async ({ context }) =
     await shot(a, "1-start");
   });
 
+  await test.step("what the paces mean can be read, also where the window is narrow", async () => {
+    const { width, height } = a.viewportSize()!;
+    for (const narrow of [380, 820, width]) {
+      await a.setViewportSize({ width: narrow, height });
+      await expect(a.locator(".replay-paces")).toHaveText(/^1초에\s*6시간\s*1일\s*5일\s*20일$/);
+      const boxes = await a.locator(".replay-bar > *, .replay-paces > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((b) => [b.left, b.right, b.height]));
+      expect(Math.min(...boxes.map(([left]) => left)), `${narrow}`).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...boxes.map(([, right]) => right)), `${narrow}`).toBeLessThanOrEqual(narrow);
+      const middles = await a.locator(".replay-paces > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((b) => (b.top + b.bottom) / 2));
+      expect(Math.max(...middles) - Math.min(...middles), `${narrow}: in one row`).toBeLessThan(2);
+      await shot(a, `paces-${narrow}`);
+    }
+  });
+
   await test.step("the bar goes to any moment, each player to their own", async () => {
     await drag(a, 1);
     // The last tick is after the surrender: whose divisions are gone.

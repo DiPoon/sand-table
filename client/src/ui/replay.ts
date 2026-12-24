@@ -107,6 +107,7 @@ export class ReplayScreen {
     const paces = el("div", "replay-paces", row);
     paces.setAttribute("role", "group");
     paces.setAttribute("aria-label", S.replay.pace);
+    el("span", "", paces, S.replay.paceUnit);
     PACES.forEach((_, i) => {
       const what = S.replay.paces[i];
       this.paceButtons.push(button("", paces, what, S.replay.paceHint(what), () => this.replay.setPace(i)));

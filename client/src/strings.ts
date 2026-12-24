@@ -236,6 +236,8 @@ export const S = {
     bar: "시간",
     of: (now: string, end: string) => `${now} / ${end}`,
     pace: "빠르기",
+    /** Before the paces: how much of the match goes by in that time. */
+    paceUnit: "1초에",
     paces: ["6시간", "1일", "5일", "20일"],
     paceHint: (what: string) => `1초에 ${what}씩 · + -`,
     leave: "그만 보기",
