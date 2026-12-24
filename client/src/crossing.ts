@@ -52,12 +52,16 @@ export function waysOver(
   return any || left === "missing" ? ways : null;
 }
 
-/** The seas on these ways that are out of sight, and the enemy's warships in sight on them. What is out of sight may hold some or none. */
-export function dangers(store: Store, ways: readonly Crossing[]): { unseen: number; ships: number } {
+/**
+ * The seas on these ways that are out of sight, the enemy's warships in sight on them, and the seas where supplies of the
+ * player's were sunk in the last day. What is out of sight may hold some or none.
+ */
+export function dangers(store: Store, ways: readonly Crossing[]): { unseen: number; ships: number; lost: number[] } {
   const seas = new Set(ways.flatMap((w) => w.path).filter((p) => store.static!.isSea(p)));
   return {
     unseen: [...seas].filter((p) => !store.provinces[p].visible).length,
     ships: store.divisions.filter((d) => !d.own && store.isShip(d) && seas.has(d.province)).length,
+    lost: [...seas].filter((p) => store.lostAt(p) > 0),
   };
 }
 

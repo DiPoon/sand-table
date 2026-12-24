@@ -1682,6 +1682,7 @@ export class Game {
     let costly = false;
     this.hl.stroke = null;
     this.hl.crossing = null;
+    this.hl.lost = [];
     this.hl.site = null;
     this.hl.watched = this.store.fleets.filter((f) => f.watch && f.ships.some((id) => this.selected.has(id))).flatMap((f) => watched(this.store, f));
     this.hl.havens = [...this.selected].some((id) => this.store.naval(id)) ? this.store.havens() : [];
@@ -1718,7 +1719,7 @@ export class Game {
     }
     if (!this.tool && !this.buildTool && hover >= 0) {
       const way = this.wayTo(hover);
-      if (way) ({ text, invalid = false, crossing: this.hl.crossing = null } = way);
+      if (way) ({ text, invalid = false, crossing: this.hl.crossing = null, lost: this.hl.lost = [] } = way);
     }
     this.hint.classList.toggle("invalid", invalid);
     this.hint.classList.toggle("costly", costly);
@@ -1732,7 +1733,7 @@ export class Game {
    * a ship and what is in sight on the way, or how long warships sail. Of several ways the one with the most divisions
    * tells, and where the others land. With Shift they start from the end of what is ordered so far.
    */
-  private wayTo(dest: number): { text: string; invalid?: boolean; crossing?: Crossing[] } | null {
+  private wayTo(dest: number): { text: string; invalid?: boolean; crossing?: Crossing[]; lost?: number[] } | null {
     const { store } = this;
     const st = store.static;
     const troops = this.army ? sections(store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : this.troops();
@@ -1761,7 +1762,7 @@ export class Game {
     if (boards < 0 && lands < 0) return null; // on the water and to stay there
     const way = lands < 0 ? S.boardingPreview(name(boards), ticks)
       : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
-    const { unseen, ships } = dangers(store, ways);
+    const { unseen, ships, lost } = dangers(store, ways);
     const ashore = ways.filter((w) => w.lands >= 0);
     // Those that land at one place go on by one way.
     const bare = new Map(ashore.map((w) => [w.lands, w]));
@@ -1774,11 +1775,12 @@ export class Game {
       S.landElsewhere(elsewhere(ways).map(([p, n]) => [name(p), n])),
       unfed ? S.noPortThere(unfed < count(ashore) ? unfed : 0) : "",
       ships ? S.shipsOnTheWay(ships) : "",
+      lost.length ? S.lostOnTheWay(lost.length) : "",
       unseen ? S.unseenSeas(unseen) : "",
       spent ? S.someSpent(spent) : "",
       this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : S.shipsStayBehind,
     ].filter(Boolean).join(" · ");
-    return { text, crossing: ways };
+    return { text, crossing: ways, lost };
   }
 
   /** The preview once more, for the ways it had no time to ask for. */
