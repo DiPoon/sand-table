@@ -1959,6 +1959,70 @@ fn a_match_pauses_when_nobody_is_heard_from() {
     );
 }
 
+/// `Welcome`이 닿은 것을 알기 전에는 들어올 때 낸 토큰으로도 돌아온다. 한 자리에 듣는 토큰은 그것과 가장 새것, 둘까지다.
+#[test]
+fn who_never_got_the_welcome_comes_back_with_the_token_they_had() {
+    let mut room = sample_room(None);
+    let welcomed = |room: &mut Room, player: &Client| {
+        room.handle(Event::Welcomed { client: player.id });
+    };
+    // 들어갔으면 새 토큰, 거부됐으면 `None`.
+    let enter = |room: &mut Room, id: u64, token: &str| {
+        let mut player = join(room, id, "azure", token, 256);
+        let (messages, _) = player.drain();
+        match &messages[0] {
+            Outgoing::Welcome { token, .. } => Some((player, token.clone())),
+            Outgoing::Error(e) => {
+                assert_eq!((e.code, e.fatal), (ErrorCode::FactionTaken, true));
+                None
+            }
+            other => panic!("the first message is {other:?}"),
+        }
+    };
+    let (first, had) = enter(&mut room, 1, "").unwrap();
+    assert!(enter(&mut room, 2, "").is_none(), "토큰 없이는 못 들어간다");
+    welcomed(&mut room, &first);
+
+    // 다시 들어갔는데 `Welcome`을 두 번 잃는다.
+    let (_, lost) = enter(&mut room, 3, &had).unwrap();
+    let (_, lost_too) = enter(&mut room, 4, &had).unwrap();
+    assert!(enter(&mut room, 5, &lost).is_none(), "앞 연결의 새 토큰");
+    assert!(enter(&mut room, 6, "").is_none());
+    assert!(enter(&mut room, 7, "bogus").is_none());
+    // 가장 새것은 늘 듣는다. 그러면 그것이 들어올 때 낸 토큰이 된다.
+    let (_, new) = enter(&mut room, 8, &lost_too).unwrap();
+    assert!(enter(&mut room, 9, &had).is_none(), "하나 더 앞의 토큰");
+    enter(&mut room, 10, &lost_too).unwrap();
+    assert!(enter(&mut room, 11, &new).is_none());
+
+    // 닿은 것을 알면 가장 새것만 듣는다. 앞 연결의 늦은 소식은 아무것도 바꾸지 않는다.
+    welcomed(&mut room, &first);
+    let (last, newest) = enter(&mut room, 12, &lost_too).unwrap();
+    welcomed(&mut room, &last);
+    assert!(enter(&mut room, 13, &lost_too).is_none());
+    let (last, newest) = enter(&mut room, 14, &newest).unwrap();
+
+    // 빈 자리에 들어온 연결도 같다.
+    room.handle(Event::Leave { client: last.id });
+    enter(&mut room, 15, &newest).unwrap();
+    assert!(enter(&mut room, 16, "").is_none());
+    enter(&mut room, 17, &newest).unwrap();
+}
+
+/// 자리를 넘긴 연결에는 까닭을 알린다. 그 창이 다시 접속해 도로 밀어내지 않게 한다.
+#[test]
+fn a_connection_whose_place_was_taken_over_is_told() {
+    let mut room = sample_room(None);
+    let mut old = join(&mut room, 1, "azure", "", 256);
+    let (token, _) = welcome(&old.drain().0);
+    let mut new = join(&mut room, 2, "azure", &token, 256);
+    let reason = old.drop_reason.try_recv().unwrap();
+    assert_eq!((reason.code, reason.fatal), (ErrorCode::FactionTaken, true));
+    assert!(old.drain().1, "the old connection is still seated");
+    assert!(new.drop_reason.try_recv().is_err());
+    assert!(!new.drain().1);
+}
+
 /// 마지막 사람이 나가면 돌아오기를 기다린다. 그 안에 돌아오면 판은 멈춘 적이 없고, 돌아오지 않으면 멈춘다.
 #[test]
 fn a_match_goes_on_when_its_only_player_is_soon_back() {

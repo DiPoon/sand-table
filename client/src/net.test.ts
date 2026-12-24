@@ -212,6 +212,53 @@ describe("Session", () => {
     expect(FakeSocket.all).toHaveLength(1);
   });
 
+  const taken = (ws: FakeSocket) => {
+    ws.open();
+    ws.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    ws.drop();
+  };
+
+  it("goes on trying a first join whose welcome was lost, until the server lets the lost connection go", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    ws.drop(); // the server may have seated us
+    for (let i = 1; i <= 25; i++) {
+      vi.advanceTimersByTime(2000);
+      taken(FakeSocket.all[i]);
+    }
+    expect(fatal).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[26];
+    back.open();
+    expect(hello(back).sessionToken).toBe("");
+    welcomeAndSnapshot(back, "tok1", 5n);
+    expect(session.state).toBe("open");
+    // Let in, it has a token: who has the faction now is another, or another window of ours.
+    back.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    back.drop();
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+  });
+
+  it("says that the faction is taken when it still is a minute after the lost welcome", () => {
+    FakeSocket.all[0].open();
+    FakeSocket.all[0].drop();
+    for (let i = 1; i <= 40 && !fatal.length; i++) {
+      vi.advanceTimersByTime(2000);
+      taken(FakeSocket.all[i]);
+    }
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+    expect(FakeSocket.all.length).toBe(32);
+    vi.advanceTimersByTime(10_000);
+    expect(FakeSocket.all.length).toBe(32);
+  });
+
+  it("does not doubt who has the faction when no Hello of ours went out", () => {
+    FakeSocket.all[0].drop(); // never opened
+    vi.advanceTimersByTime(2000);
+    taken(FakeSocket.all[1]);
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+  });
+
   it("rejoins after the server shut down", () => {
     const ws = FakeSocket.all[0];
     ws.open();
