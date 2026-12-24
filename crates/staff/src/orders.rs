@@ -227,12 +227,22 @@ impl Desk {
         let (progress, ends) = (d.progress, d.off_duty() || d.retreating || path.is_empty());
         // 배를 탄 사단은 처음 닿는 땅까지만 간다. `transfer`가 정한 길을 그대로 둔다.
         let ends = ends || self.is_sailing(map, d) || self.awaits_at_sea(map, d);
+        let mut onward = self.onward(d.corps);
         self.transfer(map, index, None);
         if !ends {
             let d = &mut self.divisions[index];
             d.post = None;
             d.assignment = Assignment::Manual;
             (d.path, d.progress) = (path, progress);
+            // 걷던 길이 거쳐 갈 바다 칸에서 끝나면, 거기 서지 않고 다음 해안까지 간다.
+            let ashore = onward.iter().position(|&p| !map.is_sea(p));
+            if let Some(ashore) = ashore
+                && d.path.back().is_some_and(|&p| map.is_sea(p))
+            {
+                onward.truncate(ashore + 1);
+                d.waypoints = onward;
+                d.landing = true;
+            }
         }
     }
 
@@ -282,7 +292,11 @@ impl Desk {
     }
 
     /// 이 군단이 지금 가는 곳 다음에 들르기로 한 곳들. 야전군을 따르면 야전군의 것이다.
-    fn onward(&self, corps: Option<ArmyId>) -> Vec<ProvinceId> {
+    pub(crate) fn onward(&self, corps: Option<ArmyId>) -> Vec<ProvinceId> {
+        let gone = self.bereaved.iter().find(|(id, _)| Some(*id) == corps);
+        if let Some((_, onward)) = gone {
+            return onward.clone();
+        }
         corps
             .and_then(|id| army::effective(&self.armies, id))
             .map_or(Vec::new(), |i| self.armies[i].waypoints.clone())

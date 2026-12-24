@@ -640,6 +640,36 @@ fn who_waits_at_sea_for_the_others_lands_too() {
     }
 }
 
+/// 바다의 한 칸을 거쳐 해안으로 가던 군단을 해체하면, 아직 땅에서 항구로 걷던 사단도 그 바다 칸에 서지 않고 다음 해안까지 간다. 다른
+/// 브라우저에서 해체해 뷰로 알게 돼도 같다. 바다까지만 가라고 한 것이면 거기까지 간다.
+#[test]
+fn whoever_still_walked_to_the_port_lands_too_when_the_corps_is_dissolved() {
+    for elsewhere in [false, true] {
+        for (next, ends) in [(Some(9), 8), (None, 6)] {
+            // 1번은 바다에 떠 있고, 2번은 아직 걷고 있다.
+            let mut g = Game::new(&["AAAAAA~~AAAB"], &[5, 0], &[]);
+            assert_eq!(g.order(&[gather(6)]), []);
+            if let Some(to) = next {
+                let (army, destination) = (A, p(to));
+                let order = Order::MoveArmyNext { army, destination };
+                assert_eq!(g.order(&[order]), []);
+            }
+            g.until("the first is at sea", |g| g.d(1).location == p(6));
+            assert!(g.d(2).location < p(5), "{:?}", g.d(2).location);
+            let army = g.state.army(A).unwrap().named();
+            if elsewhere {
+                let order = sim::Order::DissolveCorps { army };
+                g.state.give_elsewhere(side(0), order);
+            } else {
+                assert_eq!(g.order(&[Order::DissolveCorps { army }]), []);
+            }
+            g.wait(300);
+            let stand = [1, 2].map(|id| (g.d(id).location.index(), g.path(id).len()));
+            assert_eq!(stand, [(ends, 0); 2], "{elsewhere} {next:?}");
+        }
+    }
+}
+
 /// 명령을 거둔 다음 새로 집결시키면, 내리러 가던 사단도 바다에서 바로 돌아선다. 플레이어가 직접 보낸 사단은 집결이 부르지 않는다.
 #[test]
 fn a_new_gathering_calls_whoever_was_to_land_first() {

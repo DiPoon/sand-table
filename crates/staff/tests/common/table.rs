@@ -130,6 +130,12 @@ impl std::fmt::Debug for State {
 }
 
 impl State {
+    /// 이 참모를 거치지 않고 낸 명령. 다른 브라우저에서 낸 것이 그렇다. 다음 틱에 적용된다.
+    #[allow(dead_code)] // 이것을 쓰지 않는 검사 파일도 있다
+    pub fn give_elsewhere(&mut self, faction: FactionId, order: sim::Order) {
+        self.waiting.push(sim::Command { faction, order });
+    }
+
     pub fn division(&self, id: DivisionId) -> Option<&Division> {
         self.divisions.iter().find(|d| d.id == id)
     }

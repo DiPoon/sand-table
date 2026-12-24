@@ -44,6 +44,8 @@ pub(crate) struct Desk {
     pub put_off: Vec<ArmyId>,
     /// 이 뷰에서 다 모였는지를 이미 본 조직. 다시 접속했을 때만 있고, 다음 뷰까지 또 보지 않는다.
     pub gathering: Vec<ArmyId>,
+    /// 방금 본 뷰에서 없어진 군단이 다음에 가려던 곳들. 그 사단을 내보낼 때까지만 있다.
+    pub bereaved: Vec<(ArmyId, Vec<ProvinceId>)>,
 }
 
 /// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.
@@ -99,6 +101,7 @@ impl Desk {
             founding: 0,
             put_off: Vec::new(),
             gathering: Vec::new(),
+            bereaved: Vec::new(),
         }
     }
 
@@ -143,6 +146,7 @@ impl Desk {
             strayed,
             diverged,
         } = self.follow_divisions(map, view, missed, &gone);
+        self.bereaved.clear();
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
         self.call_off(diverged);
@@ -188,6 +192,8 @@ impl Desk {
     /// 해체한 군단의 번호로 새 군단이 생겼으면 걸어 둔 것을 잇지 않는다. 해체한 군단들을 돌려준다.
     pub(crate) fn meet_corps(&mut self, view: &View) -> Vec<ArmyId> {
         let gone = self.dissolved(view);
+        let onward = gone.iter().map(|&id| (id, self.onward(Some(id))));
+        self.bereaved = onward.collect();
         for &id in &gone {
             if let Some(i) = army::find(&self.armies, id) {
                 attach(&mut self.armies, i, None);
@@ -241,6 +247,7 @@ impl Desk {
                 self.follow_corps(map, index, own.army, &gone);
             }
         }
+        self.bereaved.clear();
         for order in pending {
             // 서버가 접수한 것이므로 거부될 일이 없다. 거부되면 다음 뷰가 맞춘다.
             match order {
