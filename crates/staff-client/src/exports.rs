@@ -78,6 +78,19 @@ pub extern "C" fn receive() -> i32 {
     })
 }
 
+/// 다음 스냅샷부터 이동마다 서버의 답을 [`hear`]로 알려 주겠다고 한다.
+#[unsafe(no_mangle)]
+pub extern "C" fn expect_answers() {
+    with(|i| i.session.expect_answers());
+}
+
+/// 이 접속에서 [`commands`]가 낸 것 가운데 `number`번째(1부터) 이동이나 정지에 서버의 답이 왔다. 그것을 적용한 뷰를 넣기 전에
+/// 부른다.
+#[unsafe(no_mangle)]
+pub extern "C" fn hear(number: u32) {
+    with(|i| i.session.hear(number));
+}
+
 /// 계획을 고치는 명령 하나(`StaffOrder`). 받았으면 0, 아니면 `RejectReason`의 번호다.
 #[unsafe(no_mangle)]
 pub extern "C" fn order() -> i32 {

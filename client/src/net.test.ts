@@ -13,7 +13,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { MOST_KEPT, here, Line, LINE_SEQ, type Told } from "./line";
-import { BEHIND_MS, loadSession, Session, type SessionStorageLike, STOP_MS } from "./net";
+import { BEHIND_MS, loadSession, RETRY_MS, Session, type SessionStorageLike, STOP_MS } from "./net";
 import type { ArmyOrder } from "./ops";
 import type { Answer, Request } from "./staff-desk";
 import { NO_STAFF, type StaffPort } from "./staff-link";
@@ -1116,6 +1116,41 @@ describe("Session with the staff", () => {
     staff.answer({ forgotten: "damaged" });
     staff.answer({ plan: {}, short: 3 });
     expect(trouble).toEqual(["forgotten", "short 3"]);
+  });
+
+  it("tells the staff which of its marches the server has answered, with the next message", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ws = connect();
+    enter(ws, RUNNING);
+    const result = (clientSeq: number, status: CommandStatus) =>
+      ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status, reason: RejectReason.INVALID_ROUTE, applyTick: 7n } } });
+    delta(ws, 6n);
+    const halt = { cmd: { case: "haltDivision" as const, value: { divisionId: 3 } } };
+    const send = { cmd: { case: "send" as const, value: { path: [0, 1], amount: 1n } } };
+    staff.answer({ plan: {}, commands: [march(1), send, march(2), halt] });
+    const [a, s, b, c] = sent(ws).map((x) => x.clientSeq);
+    delta(ws, 7n); // nothing is answered yet
+    result(a, CommandStatus.ACCEPTED);
+    result(s, CommandStatus.ACCEPTED); // no march: it has no number
+    result(b, CommandStatus.REJECTED);
+    delta(ws, 8n);
+    result(c, CommandStatus.ACCEPTED);
+    delta(ws, 9n);
+    delta(ws, 10n);
+    expect(staff.asked.slice(-4).map((r) => r.heard)).toEqual([undefined, [1, 2], [3], undefined]);
+    // Another connection has another staff, which counts from 1 again.
+    result(c, CommandStatus.REJECTED);
+    ws.drop();
+    vi.advanceTimersByTime(RETRY_MS);
+    const next = FakeSocket.all.at(-1)!;
+    expect(next).not.toBe(ws);
+    while (staff.waits) staff.answer();
+    enter(next, RUNNING);
+    delta(next, 6n);
+    staff.answer({ plan: {}, commands: [march(1)] });
+    next.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(next)[0].clientSeq, status: CommandStatus.ACCEPTED, applyTick: 7n } } });
+    delta(next, 7n);
+    expect(staff.asked.slice(-3).map((r) => r.heard)).toEqual([undefined, undefined, [1]]);
   });
 
   it("keeps quiet about marches the server refuses when applying them too, and tells the console when it is odd", () => {

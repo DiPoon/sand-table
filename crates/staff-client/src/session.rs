@@ -28,6 +28,8 @@ pub enum Error {
 #[derive(Default)]
 pub struct Session {
     game: Option<Game>,
+    /// 이동마다 서버의 답을 들려주기로 했는가.
+    answers: bool,
 }
 
 /// 판 하나.
@@ -53,6 +55,19 @@ impl Session {
         Self::default()
     }
 
+    /// 다음 스냅샷부터, 참모가 낸 이동마다 서버의 답을 [`Session::hear`]로 들려주겠다고 한다([`Staff::expect_answers`]).
+    pub fn expect_answers(&mut self) {
+        self.answers = true;
+    }
+
+    /// 이 접속에서 참모가 낸 것 가운데 `number`번째 이동이나 정지에 서버의 답이 왔다([`Staff::hear`]). 그것을 적용한 뷰보다 먼저
+    /// 넣는다.
+    pub fn hear(&mut self, number: u32) {
+        if let Some(staff) = self.staff() {
+            staff.hear(number);
+        }
+    }
+
     /// 서버가 보낸 `ServerMessage` 하나. 새 뷰가 되었으면 참이고, 그러면 [`Session::commands`]를 부를
     /// 때다. 참모가 쓰지 않는 메시지는 거짓이다.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<bool, Error> {
@@ -64,7 +79,12 @@ impl Session {
             }
             Some(Msg::Snapshot(snapshot)) => {
                 let view = view_from_message(&snapshot)?;
-                self.game()?.see(view)?;
+                let answers = self.answers;
+                let game = self.game()?;
+                game.see(view)?;
+                if let Some(staff) = game.staff.as_mut().filter(|_| answers) {
+                    staff.expect_answers();
+                }
                 Ok(true)
             }
             Some(Msg::Delta(delta)) => {
