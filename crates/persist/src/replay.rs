@@ -88,7 +88,8 @@ pub fn replay(
             // 이미 반영된 틱의 것도 본다: 스냅샷에는 제한 시간이 없다.
             Record::Limit { tick, limit } => {
                 let used = engine.world().time_limit;
-                if *limit != used {
+                let stops = *limit == Some(*tick); // 호스트가 이 틱에서 끝냈다
+                if *limit != used && !stops {
                     return Err(PersistError::LimitChanged {
                         tick: *tick,
                         log: limit.unwrap_or(0),
@@ -98,10 +99,23 @@ pub fn replay(
                 while state.tick < *tick {
                     advance(engine, state, &[], *tick)?;
                 }
+                // 여기까지는 원래의 제한 시간으로 돌았다. 이제부터 끝난 판이다.
+                if stops {
+                    stop_now(engine, state);
+                }
             }
         }
     }
     Ok(())
+}
+
+/// 판의 제한 시간을 `state`의 틱으로 당긴다. 제한 시간이 다 된 것과 똑같이 끝난 판이 되고, 판정도 같다(rules.md §10.3).
+///
+/// 제한 시간은 상태에 들지 않으므로 상태와 그 해시는 그대로다.
+pub fn stop_now(engine: &mut Engine, state: &State) {
+    let mut world = engine.world().clone();
+    world.time_limit = Some(state.tick);
+    *engine = Engine::new(world);
 }
 
 /// [`verify_dir`]의 결과.
@@ -121,6 +135,8 @@ pub struct Report {
     pub final_hash: Hash,
     /// 제한 시간을 어디에서 알았는가. 로그에 없었으면 맞는 값인지 대조하지 못했다.
     pub limit_from: LimitFrom,
+    /// 제한 시간이 되기 전에 호스트가 끝낸 판인가.
+    pub stopped: bool,
 }
 
 /// 방 디렉토리의 명령 로그를 틱 0부터 다시 돌려, 모든 `HASH` 레코드와 모든 스냅샷을
@@ -133,6 +149,7 @@ pub fn verify_dir(mut world: World, dir: &Path) -> Result<Report, PersistError> 
         return Err(PersistError::DataHash);
     }
     let limit_from = settle_time_limit(dir, &log.records, &mut world)?;
+    let limit = world.time_limit;
 
     // 오래된 것부터 차례로 대조하며 앞에서 뺀다.
     let mut snapshots = Pending::new();
@@ -151,6 +168,7 @@ pub fn verify_dir(mut world: World, dir: &Path) -> Result<Report, PersistError> 
         snapshots: 0,
         final_hash: state.hash(),
         limit_from,
+        stopped: false,
     };
     for (i, record) in log.records.iter().enumerate() {
         if i > 0 {
@@ -187,6 +205,7 @@ pub fn verify_dir(mut world: World, dir: &Path) -> Result<Report, PersistError> 
     }
     report.last_tick = state.tick;
     report.final_hash = state.hash();
+    report.stopped = engine.world().time_limit != limit;
     Ok(report)
 }
 

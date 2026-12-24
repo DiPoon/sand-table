@@ -236,6 +236,7 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
                 Event::SetOpponents { client, fill }
             }
             Some(Msg::Rematch(_)) => Event::Rematch { client },
+            Some(Msg::EndMatch(_)) => Event::Stop { client },
             Some(Msg::SetTimeLimit(pb::SetTimeLimit { ticks })) => {
                 Event::SetTimeLimit { client, ticks }
             }

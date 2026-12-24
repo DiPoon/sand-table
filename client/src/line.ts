@@ -189,7 +189,7 @@ export const LINE_SEQ = 2 ** 31;
 /**
  * One player's connection: keeps it open, rejoins with the session token after any disconnect, and
  * reconnects when a delta skips a tick. Every message passes the staff first, and what the staff
- * gives for it goes to the server at once.
+ * gives for it goes to the server at once. Views of the whole map are kept from it.
  */
 export class Line implements LinePort {
   private ws: WebSocket | null = null;
@@ -211,6 +211,11 @@ export class Line implements LinePort {
   private fed = -1;
   /** The server keeps no plans of this match yet, so the next snapshot begins them: the first time in it, not a return to it. */
   private begins = false;
+  /**
+   * The views are the whole map (Snapshot.whole): only opponents are left in the match. The staff sees no more than its own
+   * faction does, so from here on nothing gets to it, and nothing that it still gives goes out.
+   */
+  private whole = false;
   /** The match has not started: the server takes no sends. */
   private lobby = false;
   /** The match stands still: paused, not started or over. */
@@ -468,6 +473,7 @@ export class Line implements LinePort {
    * it dissolves, and with the plans alone the corps would come back without any.
    */
   private take(answer: Answer, posting?: number): { plan?: Uint8Array; unsent: boolean } {
+    if (this.whole) return { plan: answer.plan, unsent: posting !== undefined };
     let unsent = false;
     const { keep } = answer;
     if (keep && posting === undefined) this.keep(keep.plans, keep.decided);
@@ -629,6 +635,7 @@ export class Line implements LinePort {
     if (msg.case === "matchStatus") this.follow(msg.value);
     if (msg.case === "welcome") {
       this.match = msg.value.matchKey;
+      this.whole = false; // the snapshot that follows says
       this.key = `${msg.value.matchKey}.${msg.value.factionId}`;
       if (!this.listening) {
         this.joinMs = JOIN_MS;
@@ -651,6 +658,8 @@ export class Line implements LinePort {
     // A view that skips one is not handed on: the staff would follow a view that went wrong.
     if (msg.case === "snapshot") {
       this.fed = Number(msg.value.tick);
+      this.whole = msg.value.whole;
+      if (this.whole) this.dropLater();
       for (const [seq, built] of this.byHand) if (seq < 0) built.applied = this.fed + 1;
       const count = this.missing.filter((applied) => applied < 0 || applied > this.fed).length;
       this.missing = [];
@@ -667,7 +676,8 @@ export class Line implements LinePort {
     const { key } = this;
     const begins = msg.case === "snapshot" && this.begins;
     if (begins) this.begins = false;
-    this.staff.ask({ message: bytes, begins }, (answer) => {
+    // An empty request keeps the turn: the page is told in the order things came.
+    this.staff.ask(this.whole ? {} : { message: bytes, begins }, (answer) => {
       if (ws !== this.ws) return;
       if (this.past(ws, key)) {
         // The next match is open already. The page is still to be told how this one went.

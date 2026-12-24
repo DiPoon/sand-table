@@ -759,3 +759,98 @@ fn a_tape_notices_a_divergence() {
         Err(PersistError::Mismatch { tick: 24, .. })
     ));
 }
+
+/// 호스트가 틱 `T`에서 끝낸 판은 `LIMIT{T, T}`가 하나 더 있다. 원래의 제한 시간이 있든 없든 처음부터 돌려도, 도중의
+/// 상태에서 이어도, 메모리의 기록으로도 그 틱에서 끝나고 판정은 제한 시간이 다 된 것과 같다.
+#[test]
+fn a_match_the_host_stopped_ends_there_again() {
+    for limit in [None, Some(500)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut world = world();
+        world.time_limit = limit;
+        let header = header(&world);
+        let path = dir.path().join(LOG_FILE);
+        let mut log = CommandLog::create(&path, &header).unwrap();
+        log.append_limit(0, limit).unwrap();
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(header.seed);
+        let mut halfway = None;
+        while state.tick < 60 {
+            engine.step(&mut state, &[]);
+            if state.tick == 24 {
+                log.append_hash(24, state.hash()).unwrap();
+            }
+            if state.tick == 40 {
+                halfway = Some(state.clone());
+            }
+        }
+        log.append_limit(60, Some(60)).unwrap();
+        log.append_hash(60, state.hash()).unwrap();
+        log.sync().unwrap();
+
+        let mut timed = world.clone();
+        timed.time_limit = Some(60);
+        let outcome = state.outcome(&timed);
+        assert!(outcome.is_some());
+        let records = read_log(&path).unwrap().records;
+        for start in [
+            engine.initial_state(header.seed),
+            halfway.unwrap(),
+            state.clone(),
+        ] {
+            let mut engine = Engine::new(world.clone());
+            let mut again = start;
+            replay(&mut engine, &mut again, &records).unwrap();
+            assert_eq!((again.tick, again.hash()), (60, state.hash()));
+            assert_eq!(again.outcome(engine.world()), outcome);
+        }
+        let report = verify_dir(world.clone(), dir.path()).unwrap();
+        assert_eq!((report.last_tick, report.stopped), (60, true));
+        let tape = Tape::read(&path).unwrap();
+        let mut engine = Engine::new(world.clone());
+        let mut again = engine.initial_state(header.seed);
+        tape.play(&mut 0, &mut engine, &mut again, 60).unwrap();
+        assert_eq!(again.outcome(engine.world()), outcome);
+
+        // 끝낸 틱 뒤에는 아무것도 올 수 없다.
+        let later = Record::Commands {
+            tick: 61,
+            commands: Vec::new(),
+        };
+        log.append(&later).unwrap();
+        log.sync().unwrap();
+        assert!(matches!(
+            verify_dir(world, dir.path()),
+            Err(PersistError::AfterTheEnd {
+                ended: 60,
+                tick: 61
+            })
+        ));
+    }
+}
+
+/// 그 밖에는 도중에 제한 시간이 달라지는 기록을 받지 않는다. 원래의 제한 시간 뒤에서 끝낼 수도 없다.
+#[test]
+fn a_time_limit_only_changes_to_the_tick_it_is_written_in() {
+    let mut world = world();
+    world.time_limit = Some(50);
+    let play = |tick, limit| {
+        let mut engine = Engine::new(world.clone());
+        let mut state = engine.initial_state(1);
+        replay(&mut engine, &mut state, &[Record::Limit { tick, limit }])
+    };
+    play(0, Some(50)).unwrap();
+    play(50, Some(50)).unwrap();
+    for (tick, limit) in [(20, None), (20, Some(19)), (20, Some(21))] {
+        let played = play(tick, limit);
+        assert!(matches!(
+            played,
+            Err(PersistError::LimitChanged { tick: 20, .. })
+        ));
+    }
+    let played = play(51, Some(51));
+    assert!(matches!(
+        played,
+        Err(PersistError::AfterTheEnd { ended: 50, .. })
+    ));
+}

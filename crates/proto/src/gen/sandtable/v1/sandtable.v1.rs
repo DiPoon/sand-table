@@ -8,7 +8,7 @@ pub struct ClientMessage {
     /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -33,6 +33,8 @@ pub mod client_message {
         SetTimeLimit(super::SetTimeLimit),
         #[prost(message, tag="9")]
         KeepPlans(super::KeepPlans),
+        #[prost(message, tag="11")]
+        EndMatch(super::EndMatch),
     }
 }
 /// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
@@ -289,6 +291,11 @@ pub struct SetSpeed {
 /// Everybody gets a new Welcome and Snapshot on the same connection.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Rematch {
+}
+/// Ends a match that nobody can play on: every faction still in it is led by an opponent, and everybody sees the whole
+/// map (Snapshot.whole). Host only; at any other time it does nothing. Who wins is decided as at the time limit.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EndMatch {
 }
 /// Whether opponents (docs/opponents.md) take the factions that nobody holds when the match starts.
 /// The host, in the lobby.
@@ -753,6 +760,10 @@ pub struct Snapshot {
     /// the viewer's own, in the order of their IDs
     #[prost(message, repeated, tag="8")]
     pub sends: ::prost::alloc::vec::Vec<SendView>,
+    /// The whole map without fog, and nobody's own: only opponents are left in the match. So are the deltas until the next
+    /// Snapshot.
+    #[prost(bool, tag="9")]
+    pub whole: bool,
 }
 /// The books of the viewer's own faction for the last tick, in thousandths of a
 /// product. Other factions' are never sent.
@@ -963,6 +974,9 @@ pub struct MatchResult {
     /// in the order of their IDs
     #[prost(message, repeated, tag="2")]
     pub factions: ::prost::alloc::vec::Vec<FactionResult>,
+    /// the host ended it (EndMatch), before time was up
+    #[prost(bool, tag="3")]
+    pub stopped: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FactionResult {

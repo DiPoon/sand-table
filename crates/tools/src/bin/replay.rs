@@ -58,6 +58,9 @@ fn main() -> ExitCode {
                 report.snapshots,
                 &report.final_hash.to_string()[..16]
             );
+            if report.stopped {
+                println!("the host ended the match at tick {}", report.last_tick);
+            }
             let used = match report.limit_from {
                 LimitFrom::Log => None,
                 LimitFrom::File => Some("the time-limit file"),

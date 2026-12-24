@@ -116,7 +116,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(15);
+    expect(h.protocolVersion).toBe(16);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -407,6 +407,46 @@ describe("Session with the staff", () => {
     staff.answer({ plan: {}, commands: [march(1)] });
     expect(store.tick).toBe(6);
     expect(sent(ws)).toHaveLength(1);
+  });
+
+  it("keeps the whole map from the staff, and sends nothing more that it gives, until the next match", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    const whole = (tick: bigint) =>
+      ws.deliver({ msg: { case: "snapshot", value: { tick, whole: true, provinces: [{ id: 0, controller: 2 }], divisions: [{ id: 7, faction: 2 }] } } });
+    /** What the staff was told since. */
+    const heard = () => staff.asked.map(({ message, order }) => order ? "order" : message && fromBinary(ServerMessageSchema, message).msg.case);
+    delta(ws, 6n);
+    staff.answer({ plan: {}, keep: kept(1, false) });
+    delta(ws, 7n);
+    staff.answer({ plan: {}, keep: kept(2, false) }); // waits for its second
+    delta(ws, 8n);
+    const before = ws.sent.length;
+    const told = staff.asked.length;
+    whole(8n);
+    delta(ws, 9n);
+    ws.deliver({ msg: { case: "matchStatus", value: { ...PAUSED, tick: 9n } } });
+    expect(heard().slice(told)).toEqual([undefined, undefined, undefined]);
+    // The page is told in turn: what came before the whole map is still being answered.
+    expect([store.tick, store.whole]).toEqual([7, false]);
+    staff.answer({ plan: {}, commands: [march(1)], keep: kept(3) });
+    expect([store.tick, store.whole]).toEqual([8, false]);
+    staff.answer({ plan: {}, commands: [march(1)], keep: kept(4) });
+    expect([store.tick, store.whole, store.divisions.map((d) => d.id)]).toEqual([8, true, [7]]);
+    staff.answer({ error: "it stopped" }); // nobody needs it
+    staff.answer();
+    expect([store.tick, store.status?.paused, trouble]).toEqual([9, true, []]);
+    vi.advanceTimersByTime(5000);
+    session.leave();
+    expect([FakeSocket.all.length, ws.sent.length]).toEqual([1, before]);
+
+    // The next match has its fog and its staff again.
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m2" } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 0n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
+    expect(heard().slice(-2)).toEqual(["welcome", "snapshot"]);
+    staff.answer();
+    staff.answer({ plan: {}, commands: [march(1)] });
+    expect([store.whole, sent(ws).length]).toEqual([false, 1]);
   });
 
   it("leaves to the player what the player builds, until the staff has seen it", () => {

@@ -17,7 +17,7 @@ const status = (output: number[], winner: number | null, fell: number[] = []): S
   fillWithOpponents: false,
   opponents: [],
   defeats: fell.map((factionId) => ({ factionId, cause: DefeatCause.SURRENDERED, heir: 0, left: 0 })),
-  result: winner === null ? undefined : { winner, factions: output.map((n, i) => ({ factionId: i + 1, output: n, lost: 0 })) },
+  result: winner === null ? undefined : { winner, stopped: false, factions: output.map((n, i) => ({ factionId: i + 1, output: n, lost: 0 })) },
 });
 
 test("who won, lost or drew", () => {
@@ -40,6 +40,19 @@ test("how it ended is true of everybody in the table", () => {
   expect(endText(status([5, 9], 1, [2]), name)).toBe(S.end.last("F1"));
   expect(endText(status([0, 0], 0, [1, 2]), name)).toBe(S.end.nobody);
   expect(endText(status([5, 9, 5], null, [2]), name)).toBe(S.end.playOn);
+});
+
+test("a match the host ended says so, and names the same winner", () => {
+  const name = (id: number) => `F${id}`;
+  const stopped = (winner: number) => {
+    const s = status([0, 9, 5], winner, [1]);
+    s.result!.stopped = true;
+    return s;
+  };
+  expect(ending(stopped(2))).toBe("stopped");
+  expect(endText(stopped(2), name)).toBe(S.end.stopped);
+  expect(endText(stopped(0), name)).toBe(S.end.stoppedDraw);
+  expect([1, 2, 3].map((f) => verdict(stopped(2), f))).toEqual(["lost", "won", "lost"]);
 });
 
 test("the score has the own side first, and no more sides than fit", () => {

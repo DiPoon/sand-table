@@ -713,6 +713,7 @@ pub fn snapshot_message(view: &View) -> pb::Snapshot {
             .collect(),
         divisions: divisions.iter().map(division_view_message).collect(),
         armies: armies.iter().map(army_view_message).collect(),
+        whole: false, // 뷰는 모른다. 안개를 걷은 쪽이 켠다
     }
 }
 
@@ -1139,6 +1140,7 @@ pub fn view_from_message(message: &pb::Snapshot) -> Result<View, WireError> {
         rails,
         scores,
         sends,
+        whole: _, // 뷰의 모양은 같다
     } = message;
     let faction = faction
         .as_ref()

@@ -113,6 +113,8 @@ pub struct MatchResult {
     pub outcome: Outcome,
     /// 진영마다 싸우다 잃은 사단의 수. 진영 번호 순.
     pub lost: Vec<u32>,
+    /// 호스트가 끝냈는가. 판정은 제한 시간이 다 된 것과 같다.
+    pub stopped: bool,
 }
 
 /// 방이 세션 하나에 보내는 것.
@@ -133,8 +135,13 @@ pub enum Outgoing {
         /// 이 판에서 이 진영이 마지막으로 맡긴 계획.
         kept_plans: Option<Kept>,
     },
-    /// 보이는 것 전체. 접속 직후에 한 번.
-    Snapshot(View),
+    /// 보이는 것 전체. 접속 직후에, 그리고 보이는 것의 범위가 달라질 때.
+    Snapshot {
+        /// 뷰.
+        view: View,
+        /// 안개 없는 전체 지도인가. 그러면 다음 스냅샷까지의 델타도 그렇다.
+        whole: bool,
+    },
     /// 직전 틱과의 차이. 틱마다.
     Delta(Delta),
     /// 명령의 결과.
