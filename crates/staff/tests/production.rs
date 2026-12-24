@@ -4239,6 +4239,48 @@ fn only_the_corps_that_receive_get_divisions() {
     assert_eq!(troops, [1, 4, 5, 0]);
 }
 
+/// 왼쪽 땅에만 군단이 있고, 오른쪽 땅에는 작은 공장과 지을 자리가 있는 판([`split_rows`]). `above`면 창설을 생산 시설보다
+/// 위에 둔다.
+fn overseas_land(above: bool) -> Match {
+    let (mut world, corps) = split_rows(4, &[&[0, 6]]);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        if index % 6 > 3 {
+            (province.hub, province.factory) = (1, 2);
+        }
+    }
+    let mut game = chosen(world, &corps);
+    let mut list = game.list(&[Line::Stock, Line::Raise, Line::Factories]);
+    if above {
+        let at = |line| list.lines.iter().position(|l| l.0 == line).unwrap();
+        let (raise, factories) = (at(Line::Raise), at(Line::Factories));
+        list.lines.swap(raise, factories);
+    }
+    game.give(&list);
+    game
+}
+
+/// 군단이 없는 떨어진 땅에서는 사단을 만들지 못한다. 끝없는 창설의 줄이 거기서는 아래의 줄을 막지 않는다(이슈 #168).
+#[test]
+fn a_land_without_a_corps_builds_factories_instead_of_waiting_for_divisions() {
+    for above in [true, false] {
+        let mut game = overseas_land(above);
+        let right = |game: &Match| -> u32 {
+            let provinces = game.state.provinces.iter().enumerate();
+            let there = provinces.filter(|(index, _)| index % 6 > 3);
+            there.map(|(_, p)| u32::from(p.factory)).sum()
+        };
+        let before = right(&game);
+        game.run(2_000);
+        println!(
+            "above {above}: {before} -> {}, wasted {}, {:?} {:?}",
+            right(&game),
+            game.state.factions[0].wasted / sim::PRODUCT,
+            game.staff.standing(Line::Factories),
+            game.staff.standing(Line::Raise).progress,
+        );
+    }
+}
+
 /// 받는 군단이 없으면 만든 허브에 군단 없이 둔다. 군단의 구성은 바뀌지 않고, 군단마다의 수에 묶이지 않는다.
 #[test]
 fn with_no_corps_to_receive_them_divisions_stay_in_none() {

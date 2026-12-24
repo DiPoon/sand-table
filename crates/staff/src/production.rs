@@ -14,6 +14,7 @@
 //! 시킨 일을 따라가는 것은 `follow.rs`다. 플레이어가 손댄 일은 그때부터 플레이어의 것이고, 취소한 일은
 //! 다시 시키지 않는다. 다시 접속했을 때 되살리는 것은 `resume.rs`다.
 
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use sim::{ArmyId, ByList, Job, ProvinceId, UnitTypeId, WorkId};
@@ -534,6 +535,8 @@ pub(crate) struct Production {
     pub supply: Supply,
     /// 공장이 얼마나 멈춰 있는가.
     pub idle: Idle,
+    /// 사단 창설의 줄이 마지막으로 따질 때 쓸 수 있던 허브. 이 허브가 든 땅에서만 그 줄이 남는 것을 쓴다.
+    pub musters: BTreeSet<ProvinceId>,
     /// 줄마다 지금 어떤가. 칸 번호는 [`Line::index`]다.
     pub standings: [Standing; 9],
 }
@@ -563,6 +566,7 @@ impl Production {
             all_receive: false,
             supply: Supply::default(),
             idle: Idle::default(),
+            musters: BTreeSet::new(),
             standings: Default::default(),
         }
     }

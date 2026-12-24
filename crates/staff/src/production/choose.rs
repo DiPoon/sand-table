@@ -81,6 +81,8 @@ pub(super) struct Judgement<'a> {
     choked: Vec<bool>,
     /// 지금 따지는 줄이 사단 창설인가.
     endless: bool,
+    /// 무리마다, 끝없는 줄이 남는 것을 다 쓰는가. 그 아래의 줄은 거기서 새로 시키지 않는다.
+    taken: Vec<bool>,
     /// 이 줄의 조금씩만 받는 일의 몫으로 떼어 뒀지만, 하루 안에 쓰지 못하는 것. 다음 줄로 넘어갈 때 돌려준다.
     later: Vec<i64>,
     /// 새로 시킨 것.
@@ -162,6 +164,7 @@ impl Production {
             avoided: self.avoided.iter().map(|a| (a.line, a.hub)).collect(),
             choked: vec![false; pools],
             endless: false,
+            taken: vec![false; pools],
             later: vec![0; pools],
             tasks: Vec::new(),
             room: MOST_IN_ALL
@@ -193,8 +196,10 @@ impl Production {
         // 막힌 철도를 푸는 줄이 이번에 따지면 다시 적는다.
         self.supply.walled.clear();
         self.supply.unpaid.clear();
-        let mut unreached = false;
         for (line, on) in self.list.lines.clone() {
+            // 끝없는 줄이 쓰지 못하는 땅이 없으면, 그 아래로는 차례가 오지 않는다.
+            let below = judgement.taken.contains(&true);
+            let unreached = below && !judgement.leaves_some();
             let mut standing = Standing {
                 unreached,
                 ..Standing::default()
@@ -216,8 +221,20 @@ impl Production {
                         Line::Raise => self.raise(&mut judgement, &mut standing),
                         Line::Stock => {}
                     }
+                    // 끝없는 줄이 쓰지 못하는 땅에서도 할 것이 없으면, 차례가 오지 않는 것과 같다.
+                    let does = matches!(standing.progress, Progress::Working | Progress::Saving);
+                    if below && !does {
+                        standing = Standing {
+                            unreached: true,
+                            ..Standing::default()
+                        };
+                    }
                     // 짓던 것은 마저 짓는다. 그래도 더 짓지 않는다는 말을 앞세운다.
-                    if running && line.switchable() && standing.progress != Progress::Idle {
+                    if !standing.unreached
+                        && running
+                        && line.switchable()
+                        && standing.progress != Progress::Idle
+                    {
                         standing.progress = Progress::Working;
                     }
                 }
@@ -229,7 +246,9 @@ impl Production {
                 standing.progress,
                 Progress::NoHub | Progress::NoCorps | Progress::GivenUp
             );
-            unreached |= endless && able;
+            if endless && able && !unreached {
+                judgement.take_the_rest(&self.musters);
+            }
             self.standings[line.index()] = standing;
         }
         let tick = view.tick;
@@ -559,12 +578,13 @@ impl Production {
         // 켜 두고 아직 따지지 않았으면 쓸 것으로 본다.
         let untried = raising == Progress::Off && self.list.on(Line::Raise);
         let spends = untried || matches!(raising, Progress::Working | Progress::Saving);
-        if self.idle.holding && spends {
-            standing.progress = Progress::Idle;
-            return;
+        // 사단을 만들 수 없는 땅에서는 창설이 아무것도 쓰지 않는다.
+        let mut mustering = vec![untried || self.musters.is_empty(); j.books.pools()];
+        for pool in self.musters.iter().filter_map(|&hub| j.books.pool(hub)) {
+            mustering[pool] = true;
         }
         let mut outcome = Outcome::default();
-        let mut brimming = false;
+        let mut brimming = self.idle.holding && spends && mustering.contains(&true);
         let economy = &j.map.economy;
         let depth = depth(j.map, j.desk);
         let mut places = Vec::new();
@@ -589,8 +609,9 @@ impl Production {
             if more <= 0 || j.jammed.contains(&hub) || j.sites.contains(&(at, None)) {
                 continue;
             }
-            // 거기서 만든 것이 갈 허브가 이미 넘치면 그 둘레에는 짓지 않는다. 지어 봐야 그 칸에서 선다.
-            if spends && j.brims(hub) {
+            // 거기서 만든 것이 갈 허브가 이미 넘치면 그 둘레에는 짓지 않는다. 지어 봐야 그 칸에서 선다. 멈춰 있는 공장이 많을
+            // 때도 그렇다.
+            if spends && mustering[pool] && (self.idle.holding || j.brims(hub)) {
                 brimming = true;
                 continue;
             }
@@ -637,6 +658,7 @@ impl Production {
     ///
     /// 저마다 제 땅([`Judgement::hubs_for`])에서만 만든다. 거기서 만들 수 없는 군단은 건너뛰고 그 까닭을 적는다.
     fn raise(&mut self, j: &mut Judgement<'_>, standing: &mut Standing) {
+        self.musters.clear();
         if self.raises_loose() {
             return self.raise_loose(j, standing);
         }
@@ -677,6 +699,7 @@ impl Production {
                 break;
             }
             let hubs = j.hubs_for(&lands, id);
+            self.musters.extend(&hubs);
             let raised = j.raise(Line::Raise, self.list.raise, Some(id), hubs);
             let of = each.iter_mut().find(|e| e.0 == id);
             of.into_iter().for_each(|e| _ = e.1.add(raised));
@@ -697,6 +720,7 @@ impl Production {
                 continue;
             };
             let hubs = j.hubs_for(&lands, id);
+            self.musters.extend(&hubs);
             own.add(j.hopeless(self.list.raise, &hubs));
         }
         for receiver in &mut self.receivers {
@@ -711,10 +735,11 @@ impl Production {
     }
 
     /// 받는 군단이 없을 때: 큰 허브부터 만들어 거기에 둔다.
-    fn raise_loose(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
+    fn raise_loose(&mut self, j: &mut Judgement<'_>, standing: &mut Standing) {
         let mut outcome = Outcome::refused(self.gave_up(GivenUp::Corps(Line::Raise, None)));
         while !outcome.given_up {
             let hubs = hubs_near(j.map, j.desk.faction, j.view, &[]);
+            self.musters.extend(&hubs);
             if !outcome.add(j.raise(Line::Raise, self.list.raise, None, hubs))
                 || !outcome.last_started
             {
@@ -796,6 +821,20 @@ impl Judgement<'_> {
         self.line_room -= 1;
         self.note(task);
         self.tasks.push((line, task));
+    }
+
+    /// 끝없는 줄이 `hubs`가 있는 땅에서 남는 것을 다 쓴다.
+    fn take_the_rest(&mut self, hubs: &BTreeSet<ProvinceId>) {
+        for pool in hubs.iter().filter_map(|&hub| self.books.pool(hub)) {
+            (self.taken[pool], self.dry[pool]) = (true, true);
+        }
+    }
+
+    /// 끝없는 줄이 쓰지 못하는데 생산품은 모이는 땅이 있는가.
+    fn leaves_some(&self) -> bool {
+        let mut pools = 0..self.books.pools();
+        let gathers = |p: Pool| self.books.income[p] > 0 && self.books.storage[p] > 0;
+        pools.any(|p| !self.taken[p] && gathers(p))
     }
 
     /// 이 무리에서 지금 줄의 차례가 왔는가. 위의 줄이 다 쓰거나, 재고가 아직 목표에 차지 않았으면 아니다.
