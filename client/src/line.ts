@@ -436,9 +436,9 @@ export class Line implements LinePort {
   }
 
   /** Tells the staff what it cannot see in a view. Nobody waits for its word. */
-  private inform(order: StaffOrder["order"]) {
+  private inform(order: Uint8Array) {
     const { ws, key } = this;
-    this.staff.ask({ order: news(order) }, (answer) => {
+    this.staff.ask({ order }, (answer) => {
       if (!this.past(ws, key)) this.take(answer);
     });
   }
@@ -453,7 +453,7 @@ export class Line implements LinePort {
 
   /** Tells the staff that something it ordered does not come: it would take the player's own for it later. */
   private drop(cmd: Command["cmd"]) {
-    this.inform({ case: "droppedCommand", value: create(DroppedCommandSchema, { command: { cmd } }) });
+    this.inform(dropped(cmd));
   }
 
   /** Sends one command with the line's next number. Returns the number, or 0 if not sent. */
@@ -473,8 +473,8 @@ export class Line implements LinePort {
    * It does not go with the next connection: much may have happened that nobody here saw.
    *
    * The plans go first. If the connection goes in between, a march that arrived without them would have no goal, and they
-   * without it are seen to be ahead. But a change of corps goes before them: the staff has dropped the operations of a corps
-   * it dissolves, and with the plans alone the corps would come back without any.
+   * without it are seen to be ahead. But a change of corps goes before them: if it does not arrive, neither do plans that count
+   * on it. A corps that is to be dissolved is in them as it was, until the server has dissolved it.
    */
   private take(answer: Answer, posting?: number): { plan?: Uint8Array; unsent: boolean } {
     if (this.whole) return { plan: answer.plan, unsent: posting !== undefined };
@@ -741,6 +741,7 @@ export class Line implements LinePort {
   private result(r: CommandResult, bytes: Uint8Array, at: number) {
     const said = this.unheard.get(r.clientSeq);
     if (said && r.status === CommandStatus.ACCEPTED) said.applied = Number(r.applyTick);
+    else if (said?.cmd.case === "dissolveCorps") return this.stays(said.cmd, r.clientSeq, bytes, at);
     else this.unheard.delete(r.clientSeq);
     const built = this.byHand.get(r.clientSeq);
     if (built && r.status === CommandStatus.ACCEPTED) built.applied = Number(r.applyTick);
@@ -750,7 +751,7 @@ export class Line implements LinePort {
     this.cancels.delete(r.clientSeq);
     if (workIds) {
       const stage = r.status === CommandStatus.ACCEPTED ? CancelStage.ACCEPTED : CancelStage.REFUSED;
-      this.inform({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage, applyTick: r.applyTick }) });
+      this.inform(news({ case: "cancelledWorks", value: create(CancelledWorksSchema, { workIds, stage, applyTick: r.applyTick }) }));
     }
     if (r.clientSeq <= LINE_SEQ) return this.show(bytes, at); // the player's own
     const asked = this.quiet.get(r.clientSeq);
@@ -767,6 +768,20 @@ export class Line implements LinePort {
     const why = RejectReason[r.reason] ?? String(r.reason);
     this.refused[why] = (this.refused[why] ?? 0) + 1;
     if (!EXPECTED.has(r.reason)) console.warn(`an order of the staff was refused: ${asked.what}, ${RejectReason[r.reason]}`);
+  }
+
+  /**
+   * The server did not dissolve the corps: the staff goes on with what it was to do, and the page is told with the plan that
+   * has it. Should the connection go first, the command counts as one that nobody heard of (`joined`).
+   */
+  private stays(cmd: Command["cmd"], seq: number, bytes: Uint8Array, at: number) {
+    const { ws, key } = this;
+    this.staff.ask({ order: dropped(cmd) }, (answer) => {
+      if (this.past(ws, key)) return;
+      this.unheard.delete(seq);
+      const { plan } = this.take(answer);
+      this.show(bytes, at, false, plan);
+    });
   }
 
   private reconnectNow() {
@@ -795,6 +810,9 @@ const written = (cmd: Command["cmd"]) => toBinary(CommandSchema, create(CommandS
 
 /** A word to the staff, as an order. */
 const news = (order: StaffOrder["order"]) => toBinary(StaffOrderSchema, create(StaffOrderSchema, { order }));
+
+/** The word that a command of the staff did not go, or was refused. */
+const dropped = (cmd: Command["cmd"]) => news({ case: "droppedCommand", value: create(DroppedCommandSchema, { command: { cmd } }) });
 
 /** A line in this very thread, for checks: on a socket of theirs if they like, with the staff they give. */
 export const here = (staff: StaffPort, socket?: (url: string) => WebSocket) => (tell: (told: Told) => void) =>

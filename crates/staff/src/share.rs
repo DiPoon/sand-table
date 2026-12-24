@@ -32,8 +32,10 @@ pub(crate) fn front_cells(mission: Option<&Mission>) -> Option<Vec<ProvinceId>> 
 }
 
 /// 조직이 지금 지키고 있는 전선의 칸. 실행 중이 아니거나 전선이 아니면 `None`이다.
+///
+/// 해체하라고 했고 답을 기다리는 군단의 전선도 돌려준다. 해체가 끝난 조직에는 작전이 남아 있지 않다.
 pub(crate) fn held_front(army: &Army) -> Option<Vec<ProvinceId>> {
-    let holding = army.running && !army.dissolved && army.destination.is_none();
+    let holding = army.running && army.destination.is_none();
     front_cells(army.queue.first().filter(|_| holding))
 }
 
