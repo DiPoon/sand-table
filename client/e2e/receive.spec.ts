@@ -389,14 +389,15 @@ test("in a low window the panel leaves the cards of the corps free, and division
     seen.cancelled = 0;
     document.querySelector(".panel .cancel-orders")!.addEventListener("click", () => seen.cancelled++);
   });
-  /** Shows a province with all that can be in its panel, a factory, a hub and divisions, and picks these. The match is paused. */
-  const show = async (width: number, height: number) => {
+  /** Shows a province with all that can be in its panel, a factory, a hub, a port if there is one, and divisions, and picks these. The match is paused. */
+  const show = async (width: number, height: number, at?: number) => {
     await page.setViewportSize({ width, height });
     await page.keyboard.press("Escape");
-    await open(page, await page.evaluate(() => {
+    await open(page, at ?? await page.evaluate(() => {
       const s = window.sandtable.store;
       const standing = (p: number) => s.divisionsIn(p).filter((d) => d.own && !d.retreating && !d.path.length).length;
-      return s.provinces.findIndex((p, id) => p.own && p.factory > 0 && p.hub > 0 && standing(id) >= 2);
+      const full = s.provinces.flatMap((p, id) => (p.own && p.factory > 0 && p.hub > 0 && standing(id) >= 2 ? [id] : []));
+      return full.find((id) => s.isPort(id)) ?? full[0]; // a port has the most in it
     }));
     await page.locator(".pick-here").click();
     await expect(page.locator(".panel .cancel-orders")).toBeVisible();
@@ -408,13 +409,32 @@ test("in a low window the panel leaves the cards of the corps free, and division
 
   await test.step("where there is room every part is where it was without this", async () => {
     await pause(page);
-    await show(1440, 860);
-    expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
-    const now = await parts();
-    const before = await page.addStyleTag({ content: ".panel { overflow: visible } .panel .division-controls { position: static; margin: 12px 0 0; padding: 0 }" });
-    expect(await parts()).toEqual(now);
-    await before.evaluate((e) => (e as Element).remove());
-    await shot(page, "panel-1440");
+    // A port has more in it than other provinces, and takes a higher window. Where divisions stand differs from match to
+    // match: in the view of the page two are put there, and back.
+    for (const [port, height] of [[false, 860], [true, 960]] as const) {
+      const { at, moved } = await page.evaluate((port) => {
+        const s = window.sandtable.store;
+        const at = s.provinces.findIndex((p, id) => p.own && p.factory > 0 && p.hub > 0 && s.isPort(id) === port);
+        const two = s.divisions.filter((d) => d.own && !s.isShip(d) && !d.retreating && !d.path.length && d.province !== at).slice(0, 2);
+        const moved = two.map((d) => [d.id, d.province]);
+        for (const d of two) d.province = at;
+        return { at, moved };
+      }, port);
+      await show(1440, height, at);
+      await expect(page.locator(".panel .raise-ship")).toBeVisible({ visible: port });
+      expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight), port ? "a port" : "no port").toBe(0);
+      const now = await parts();
+      const before = await page.addStyleTag({ content: ".panel { overflow: visible } .panel .division-controls { position: static; margin: 12px 0 0; padding: 0 }" });
+      expect(await parts()).toEqual(now);
+      await before.evaluate((e) => (e as Element).remove());
+      await shot(page, `panel-1440${port ? "-port" : ""}`);
+      if (port) {
+        // How many ships takes no room from the button beside it: that stays one line.
+        const [ship, raise] = await page.evaluate(() => [".raise-ship", ".raise-button"].map((e) => document.querySelector(`.panel ${e}`)!.getBoundingClientRect().height));
+        expect(ship).toBeLessThan(1.4 * raise);
+      }
+      await page.evaluate((moved) => { for (const [id, province] of moved) window.sandtable.store.division(id)!.province = province; }, moved);
+    }
   });
 
   await test.step("where there is none it ends above the cards, with what the divisions can be told in view", async () => {
