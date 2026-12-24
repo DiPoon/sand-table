@@ -1146,9 +1146,10 @@ fn retreat(state: &mut sim::State, to: ProvinceId) {
     d.path.push_back(to);
 }
 
-/// 직접 보낸 곳에 닿은 다음 거기서 무너져 물러나는 것은 끊긴 이동이 아니다.
+/// 함께 치던 사단이 그 칸을 차지해도, 도중에 무너져 물러나는 사단은 거기 닿은 것이 아니다. 물러나는 동안 돌아오든 다 물러난 다음에
+/// 돌아오든 똑같이 알린다.
 #[test]
-fn a_division_driven_out_of_where_it_was_sent_is_not_cut_short() {
+fn a_division_that_broke_where_the_others_won_is_cut_short() {
     let (mut game, _) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
     game.run(1);
     let (division, destination) = (game.state.divisions[0].id, p(2));
@@ -1162,10 +1163,19 @@ fn a_division_driven_out_of_where_it_was_sent_is_not_cut_short() {
     while game.state.divisions[0].location != destination {
         game.run(1);
     }
-    retreat(&mut game.state, p(1));
-    let (view, map) = (game.view(), Map::of(game.engine.world()));
-    let again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
-    assert_eq!(again.cut_short(), []);
+    retreat(&mut game.state, p(1)); // 선 칸은 우리 것이다
+    let mut during = 0;
+    loop {
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        let again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        assert_eq!(again.cut_short(), [division]);
+        if !game.state.divisions[0].retreating {
+            break;
+        }
+        during += 1;
+        game.engine.step(&mut game.state, &[]);
+    }
+    assert!(during > 0);
 }
 
 /// 야전군의 군단을 해체하라고 하고 끊겼다. 명령이 아직 기다리든 끊긴 사이에 적용됐든, 돌아오면 끊기지 않은 판처럼 남은 군단이 야전군의
