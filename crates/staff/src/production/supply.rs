@@ -110,6 +110,8 @@ pub(crate) struct Supply {
     pub raiders: BTreeMap<ProvinceId, i64>,
     /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순.
     pub shut: Vec<ProvinceId>,
+    /// 바다로 보급을 받아야 하는데 플레이어가 막은 바다 때문에 올 길이 없는 항구. 번호 순.
+    pub severed: Vec<ProvinceId>,
     /// 바다 건너로 보내려고 본 길 위에 적 군함이 보이는 바다. 막혀서 보내지 않은 길의 것도 든다.
     pub barred: BTreeSet<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
@@ -133,6 +135,8 @@ pub enum Lack {
     Coming,
     /// 바다 건너에서 와야 하는데, 오는 길에 적 군함에게 많이 잃어 쉬고 있다.
     Raided,
+    /// 바다 건너에서 와야 하는데, 플레이어가 막은 바다를 지나지 않고는 올 길이 없다.
+    Forbidden,
     /// 아직 따지지 못했다. 이번에 걸 수 있는 보내기가 찼고, 다음에 따질 때 건다.
     Waiting,
 }
@@ -209,6 +213,8 @@ pub(super) struct Shipping<'a, 'n> {
     pub(super) crossed: BTreeMap<Pool, i64>,
     /// 오는 바닷길이 모두 막힌 항구들. 짓고 있는 첫 항구도 든다.
     pub(super) shut: BTreeSet<ProvinceId>,
+    /// 막은 바다 때문에 올 길이 없는 항구들([`Supply::severed`]).
+    pub(super) severed: BTreeSet<ProvinceId>,
     /// 보내려고 본 길 위의 적 군함([`Supply::barred`]).
     pub(super) barred: BTreeSet<ProvinceId>,
     /// 이번에 시험해 볼 바닷길.
@@ -424,7 +430,10 @@ impl Production {
         let stale = |send: &&Send| {
             let (from, to) = (send.from(), send.to());
             let gone = |&p: &ProvinceId| province(p).own.is_none() && !map.is_sea(p);
-            let lost = send.path.iter().any(gone) || self.supply.is_hopeless(map, send);
+            // 막은 바다로 가던 것도 거둔다. 아직 싣지 않은 것은 떠나는 칸에 그대로 있어, 돌아가는 길로 다시 보낸다.
+            let lost = send.path.iter().any(gone)
+                || self.supply.is_hopeless(map, send)
+                || self.seaways.is_forbidden(&send.path);
             // 받는 칸에서만 싸우고 있으면 끝나기를 기다린다.
             let blocked = send.path.iter().any(|&p| p != to && province(p).in_battle);
             let unwanted =
@@ -521,6 +530,7 @@ impl Production {
             landings: BTreeMap::new(),
             crossed: BTreeMap::new(),
             shut: BTreeSet::new(),
+            severed: BTreeSet::new(),
             barred: BTreeSet::new(),
             trial: None,
             cut_short: Cell::new(false),
@@ -628,6 +638,7 @@ impl Production {
         let cut_short = s.cut_short.get();
         self.supply.pent = s.pent();
         self.supply.shut = core::mem::take(&mut s.shut).into_iter().collect();
+        self.supply.severed = core::mem::take(&mut s.severed).into_iter().collect();
         self.supply.barred = core::mem::take(&mut s.barred);
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();

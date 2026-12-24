@@ -413,6 +413,7 @@ impl Desk {
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
             | Order::Rally { .. }
+            | Order::ForbidWaters { .. }
             | Order::Favor { .. }
             | Order::Receive { .. }
             | Order::DissolveCorps { .. }
@@ -635,6 +636,7 @@ impl Desk {
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
             | Order::Rally { .. }
+            | Order::ForbidWaters { .. }
             | Order::Favor { .. }
             | Order::Receive { .. }
             | Order::DissolveCorps { .. }

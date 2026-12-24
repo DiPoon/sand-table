@@ -33,6 +33,8 @@ pub(crate) struct Wishes {
     pub cancelled: Vec<Cancelled>,
     pub rally: Vec<ProvinceId>,
     pub favored: Vec<ArmyId>,
+    /// 보급을 막은 바다. 번호 순이다.
+    pub forbidden: Vec<ProvinceId>,
     /// 보급을 많이 잃어 쉬고 있는 곳. 번호 순이다.
     pub shut: Vec<ShutWater>,
     /// 마지막으로 시험 삼아 보낸 것을 잃은 틱.
@@ -99,6 +101,7 @@ impl Production {
             cancelled: cancelled.collect(),
             rally: self.supply.rally.clone(),
             favored: self.supply.favored.clone(),
+            forbidden: self.seaways.forbidden().to_vec(),
             shut: shut.collect(),
             failed: self.supply.failed,
         }
@@ -157,7 +160,7 @@ impl Production {
         let (mine, theirs) = (&mut self.supply, trial.supply);
         (mine.queued, mine.pent, mine.saving) = (theirs.queued, theirs.pent, theirs.saving);
         (mine.walled, mine.unpaid) = (theirs.walled, theirs.unpaid);
-        mine.shut = theirs.shut;
+        (mine.shut, mine.severed) = (theirs.shut, theirs.severed);
         (mine.divisions, mine.works) = (theirs.divisions, theirs.works);
     }
 
@@ -172,6 +175,7 @@ impl Production {
             cancelled: _, // 뷰를 본 다음에 가린다
             rally,
             favored,
+            forbidden,
             shut: _,   // 틱을 뷰에 맞춰 넣는다
             failed: _, // 틱을 뷰에 맞춰 넣는다
         } = wishes;
@@ -187,6 +191,7 @@ impl Production {
         self.unrelieved.clone_from(unrelieved);
         self.supply.rally.clone_from(rally);
         self.supply.favored.clone_from(favored);
+        self.seaways.forbid(forbidden, true);
     }
 
     /// 취소하라고 냈던 일이 보이지 않으면, 다 된 것인지 취소된 것인지 가려 다시 시키지 않는다. 가릴 수 없으면 취소된 것으로 본다.

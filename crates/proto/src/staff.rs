@@ -333,6 +333,10 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
             province: ProvinceId(*province),
             on: *on,
         },
+        Wire::ForbidWaters(pb::ForbidWaters { provinces, on }) => Order::ForbidWaters {
+            waters: provinces.iter().copied().map(ProvinceId).collect(),
+            on: *on,
+        },
         Wire::DissolveCorps(pb::DissolveCorps {
             army_id,
             army_founded,
@@ -537,6 +541,10 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 province: province.0,
                 on: *on,
             }),
+            Order::ForbidWaters { waters, on } => Wire::ForbidWaters(pb::ForbidWaters {
+                provinces: ids(waters),
+                on: *on,
+            }),
             Order::DissolveCorps { army } => Wire::DissolveCorps(dissolve_message(*army)),
             Order::Receive { army, on } => Wire::ReceiveDivisions(pb::ReceiveDivisions {
                 army_id: army.0,
@@ -704,6 +712,7 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
             Lack::Coming => pb::Lack::Coming,
             Lack::Waiting => pb::Lack::Waiting,
             Lack::Raided => pb::Lack::Raided,
+            Lack::Forbidden => pb::Lack::Forbidden,
         }),
     };
     let divisions = staff.lacking_divisions().iter();
@@ -719,6 +728,8 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
         walled: ids(staff.walled()),
         unpaid: ids(staff.unpaid()),
         shut: ids(staff.shut_ports()),
+        forbidden: ids(staff.forbidden_waters()),
+        severed: ids(staff.severed_ports()),
     }
 }
 

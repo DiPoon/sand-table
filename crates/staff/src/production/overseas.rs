@@ -16,6 +16,9 @@
 //!   하나도 조금씩 지나가는 것은 모두 가라앉히므로, 그 칸으로는 한 틱에
 //!   [`BULK`]씩 지나갈 수 있을 때만 보내고 자투리는 거둔다.
 //!
+//! **플레이어가 막은 바다로는 보내지 않는다**([`Seaways::forbid`]). 막은 칸을 피해 가장 짧은 길로 돌아가고, 돌아갈 길이 없으면 보내지 않고
+//! 어느 항구인지를 알린다([`Supply::severed`]). 보급에만 거는 것이라 사단과 군함은 그대로 지난다.
+//!
 //! 하루를 쉰 다음에는 [`BULK`]만 보내 보고, 그것이 닿으면 다시 연다. 막힌 바다가 여럿이어도 시험은 나라 전체에서 한
 //! 번에 하나이고, 잃으면 반나절([`RETRY`])을 기다려 가장 오래 기다린 곳을 시험한다.
 
@@ -236,11 +239,15 @@ fn is_heavy(map: &Map, power: i64) -> bool {
     power * TOO_MANY > map.rules.lane_capacity
 }
 
-/// 항구마다, 거기서 다른 해안들로 가는 바닷길. 바다에는 주인이 없어 판이 도는 동안 바뀌지 않으므로, 처음 물을 때 한 번
-/// 넓혀 두고 다시 쓴다.
+/// 항구마다, 거기서 다른 해안들로 가는 바닷길. 바다에는 주인이 없어 막은 칸이 달라질 때만 바뀌므로, 처음 물을 때 한 번 넓혀
+/// 두고 다시 쓴다.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Seaways {
+    /// 플레이어가 보급을 막은 바다. 번호 순.
+    forbidden: Vec<ProvinceId>,
     from: BTreeMap<ProvinceId, Seaway>,
+    /// 막은 칸이 없다면 갔을 길. 막아서 끊긴 것인지를 가릴 때만 넓힌다.
+    unbound: BTreeMap<ProvinceId, Seaway>,
 }
 
 /// 항구 하나에서 넓힌 길. 칸마다 바닷길의 길이와, 항구 쪽의 다음 칸이다.
@@ -251,13 +258,55 @@ struct Seaway {
 
 impl Seaways {
     fn to(&mut self, map: &Map, port: ProvinceId) -> &Seaway {
-        let new = || Seaway::new(map, port);
+        let new = || Seaway::new(map, port, &self.forbidden);
         self.from.entry(port).or_insert_with(new)
+    }
+
+    pub(crate) fn forbidden(&self) -> &[ProvinceId] {
+        &self.forbidden
+    }
+
+    /// 이 바다들로 보급을 보내지 않거나, 다시 보낸다.
+    pub(crate) fn forbid(&mut self, waters: &[ProvinceId], on: bool) {
+        let mut forbidden: BTreeSet<_> = self.forbidden.iter().copied().collect();
+        for at in waters {
+            if on {
+                forbidden.insert(*at);
+            } else {
+                forbidden.remove(at);
+            }
+        }
+        self.forbidden = forbidden.into_iter().collect();
+        self.from.clear();
+    }
+
+    /// 막은 바다를 지나는 길인가.
+    pub(super) fn is_forbidden(&self, path: &[ProvinceId]) -> bool {
+        path.iter()
+            .any(|at| self.forbidden.binary_search(at).is_ok())
+    }
+
+    /// `from`에서 이 항구까지의 길이. 막은 바다를 돌아가는 길이 서버가 받는 것보다 길어지면 길이 없는 것이다.
+    fn length(&mut self, map: &Map, port: ProvinceId, from: ProvinceId) -> Option<i64> {
+        let free = self.forbidden.is_empty();
+        let seaway = self.to(map, port);
+        let length = seaway.length(from)?;
+        (free || seaway.way(from).len() < map.economy.max_route).then_some(length)
+    }
+
+    /// 막은 바다만 아니면 `from`에서 이 항구로 갈 수 있는가.
+    fn is_severed(&mut self, map: &Map, port: ProvinceId, from: ProvinceId) -> bool {
+        if self.forbidden.is_empty() || self.length(map, port, from).is_some() {
+            return false;
+        }
+        let new = || Seaway::new(map, port, &[]);
+        let unbound = self.unbound.entry(port).or_insert_with(new);
+        unbound.length(from).is_some()
     }
 }
 
 impl Seaway {
-    fn new(map: &Map, port: ProvinceId) -> Self {
+    fn new(map: &Map, port: ProvinceId, forbidden: &[ProvinceId]) -> Self {
         let mut best = vec![None; map.provinces.len()];
         best[port.index()] = Some((0, port));
         let mut queue = BinaryHeap::from([Reverse((0, port))]);
@@ -268,6 +317,9 @@ impl Seaway {
                 continue;
             }
             for lane in map.lanes(here) {
+                if forbidden.binary_search(&lane.to).is_ok() {
+                    continue;
+                }
                 let total = so_far + lane.cost.unwrap_or(0);
                 let known = &mut best[lane.to.index()];
                 if known.is_none_or(|(known, _)| total < known) {
@@ -327,6 +379,8 @@ enum Passage {
     Coming,
     /// 남는 재고가 있는 땅은 있지만, 거기서 오는 길이 모두 쉰다.
     Resting,
+    /// 남는 재고가 있는 땅은 있지만, 플레이어가 막은 바다를 지나지 않고는 오지 못한다.
+    Forbidden,
 }
 
 impl Shipping<'_, '_> {
@@ -381,6 +435,7 @@ impl Shipping<'_, '_> {
             match (state, &lack) {
                 (Some(Passage::Coming), Lack::Empty) => *lack = Lack::Coming,
                 (Some(Passage::Resting), Lack::Empty) => *lack = Lack::Raided,
+                (Some(Passage::Forbidden), Lack::Empty) => *lack = Lack::Forbidden,
                 _ => {}
             }
         };
@@ -433,9 +488,14 @@ impl Shipping<'_, '_> {
             if harbours.iter().any(|h| h.1 == pool) {
                 continue;
             }
-            let seaway = seaways.to(self.map, at);
-            let reached = harbours.iter().filter(|h| seaway.length(h.0).is_some());
-            let mut open = reached.map(|h| !supply.is_closed(self.map, &seaway.way(h.0)));
+            // 막은 바다 때문에 끊긴 것도 배를 기다리는 공사다. 풀면 이어진다.
+            let ways = harbours.iter().filter_map(|&(from, _)| {
+                if seaways.length(self.map, at, from).is_some() {
+                    return Some(Some(seaways.to(self.map, at).way(from)));
+                }
+                seaways.is_severed(self.map, at, from).then_some(None)
+            });
+            let mut open = ways.map(|way| way.is_some_and(|way| !supply.is_closed(self.map, &way)));
             // 조금씩 잃어도 내리고 있는 배가 있으면 그것이 다 내릴 때까지는 열린 것이다.
             let to_here = |s: &&Send| s.path.last() == Some(&at) && lands(self.map, &s.path);
             let mut ships = self.view.sends.iter().filter(to_here);
@@ -512,11 +572,16 @@ impl Shipping<'_, '_> {
         supply: &Supply,
         seaways: &mut Seaways,
     ) -> Option<Lack> {
-        let seaway = seaways.to(self.map, to);
         let reached = harbours
             .iter()
-            .filter_map(|&(from, pool)| Some((seaway.length(from)?, from, pool)));
+            .filter_map(|&(from, pool)| Some((seaways.length(self.map, to, from)?, from, pool)));
         let mut froms: Vec<_> = reached.collect();
+        let severed = |h: &(ProvinceId, Pool)| seaways.is_severed(self.map, to, h.0);
+        if froms.is_empty() && harbours.iter().any(severed) {
+            self.severed.insert(to);
+            return Some(Lack::Forbidden);
+        }
+        let seaway = seaways.to(self.map, to);
         // 이어진 항구가 있으면, 못 보내는 까닭은 길이 아니라 재고다.
         let mut why = (!froms.is_empty()).then_some(Lack::Empty);
         froms.retain(|f| self.net.has_spare(f.2));
@@ -579,12 +644,22 @@ impl Shipping<'_, '_> {
             return None;
         }
         let mut pairs: Vec<(i64, ProvinceId, ProvinceId)> = Vec::new();
+        let mut severed: Vec<ProvinceId> = Vec::new();
         for &(to, _) in harbours.iter().filter(|h| h.1 == pool) {
             let abroad = harbours
                 .iter()
                 .filter(|h| h.1 != pool && self.net.has_spare(h.1));
-            let seaway = seaways.to(self.map, to);
-            pairs.extend(abroad.filter_map(|&(from, _)| Some((seaway.length(from)?, from, to))));
+            for &(from, _) in abroad {
+                if let Some(length) = seaways.length(self.map, to, from) {
+                    pairs.push((length, from, to));
+                } else if seaways.is_severed(self.map, to, from) {
+                    severed.push(to);
+                }
+            }
+        }
+        if pairs.is_empty() && !severed.is_empty() {
+            self.severed.extend(severed);
+            return Some(Passage::Forbidden);
         }
         pairs.sort_unstable();
         let (mut sent, mut open, mut gathering) = (0, false, None);

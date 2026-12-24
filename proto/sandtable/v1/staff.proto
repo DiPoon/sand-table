@@ -38,6 +38,7 @@ message StaffOrder {
     MoveFleet move_fleet = 24;
     RecallFleet recall_fleet = 25;
     WatchFleet watch_fleet = 26;
+    ForbidWaters forbid_waters = 27;
   }
 }
 
@@ -108,6 +109,13 @@ message DroppedCommand {
 // Pile up products in this province before most others, until it is taken back or the province is lost.
 message RallyStock {
   uint32 province = 1;
+  bool on = 2;
+}
+
+// Send no products over these seas, or send them there again. They go around, or not at all when there
+// is no way around. Divisions and warships go there as before.
+message ForbidWaters {
+  repeated uint32 provinces = 1; // province IDs, all of them sea
   bool on = 2;
 }
 
@@ -286,6 +294,10 @@ message SupplyPlan {
   repeated uint32 unpaid = 9;
   // Own ports that need supplies over the sea and get none: warships of an enemy close every way there.
   repeated uint32 shut = 10;
+  // Seas the player closed to products (ForbidWaters).
+  repeated uint32 forbidden = 11;
+  // Own ports that need supplies over the sea and get none: no way there goes around those seas.
+  repeated uint32 severed = 12;
 }
 
 message Lacking {
@@ -303,6 +315,7 @@ enum Lack {
   LACK_COMING = 5; // on the way
   LACK_WAITING = 6; // not looked at this time: as many sends as may be are given already
   LACK_RAIDED = 7; // it has to cross the sea, where warships sank too much of it: no more is sent for a day
+  LACK_FORBIDDEN = 8; // it has to cross the sea, and every way there goes over seas the player closed
 }
 
 message ProductionPlan {

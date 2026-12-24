@@ -1585,3 +1585,133 @@ fn a_fleet_clears_the_way_to_a_first_port() {
     let watch = game.staff.fleets()[0].watch.as_ref().unwrap();
     assert_eq!(watch.out.map(|out| out.at), Some(p(3)));
 }
+
+// ---- 막은 바다
+
+/// [`island`]에, 곧은 길보다 한 칸 먼 바닷길을 하나 더 놓는다.
+///
+/// ```text
+///   ┌ 2 ─ 3 ─ 4 ┐
+/// 1 ┤            ├ 5
+///   └ 8 9 10 11 ┘
+/// ```
+fn two_ways() -> World {
+    let mut world = island();
+    add_way(&mut world);
+    world
+}
+
+fn add_way(world: &mut World) {
+    for index in 8..12 {
+        world
+            .provinces
+            .push(sim::testkit::province(format!("sea{index}")));
+        world.initial_control.push(None);
+    }
+    flood(world, 8, &[HOME]);
+    for index in 9..12 {
+        flood(world, index, &[index - 1]);
+    }
+    flood(world, 11, &[PORT]);
+}
+
+impl Match {
+    fn forbid(&mut self, waters: &[usize], on: bool) {
+        let waters = waters.iter().map(|&at| p(at)).collect();
+        let order = Order::ForbidWaters { waters, on };
+        self.staff.order(&order).unwrap();
+    }
+
+    /// 지금 보급이 지나는 바다 칸들.
+    fn waters(&self) -> Vec<usize> {
+        let world = self.engine.world();
+        let sends = self.state.sends[0].list.iter().filter(|s| s.left > 0);
+        let cells = sends.flat_map(|s| s.path.iter().filter(|&&at| world.is_sea(at)));
+        let cells: std::collections::BTreeSet<_> = cells.map(|at| at.index()).collect();
+        cells.into_iter().collect()
+    }
+}
+
+/// 막은 바다로는 보내지 않고 돌아간다. 이미 걸어 둔 것도 거두고 돌아가는 길로 다시 건다. 풀면 곧은 길로 돌아온다. 군함은 그대로 지난다.
+#[test]
+fn supplies_go_around_the_seas_the_player_closed() {
+    let mut world = two_ways();
+    world.rules.naval.lane_capacity = 20 * PRODUCT; // 건 것이 오래 걸려 있게
+    add_division(&mut world, 0, 2, None);
+    world.initial_divisions[1].unit_type = UnitTypeId(1);
+    let mut game = Match::new(world);
+    game.hurt(1, 2000);
+    game.look();
+    game.until("a ship leaves", 10, |g| g.waters() == [2, 3, 4]);
+    game.forbid(&[3], true);
+    assert_eq!(game.staff.forbidden_waters(), [p(3)]);
+    game.until("it goes around", 10, |g| g.waters() == [8, 9, 10, 11]);
+    for _ in 0..60 {
+        game.step();
+        assert!(!game.waters().contains(&3), "{:?}", game.waters());
+    }
+    assert_eq!(game.staff.severed_ports(), []);
+    let goal = Order::Move {
+        division: DivisionId(2),
+        destination: p(4),
+    };
+    game.staff.order(&goal).unwrap();
+    game.until("the warship passes", 60, |g| {
+        g.state.divisions[g.index(2)].location == p(4)
+    });
+    game.forbid(&[3], false);
+    game.until("it goes straight again", 60, |g| g.waters().contains(&3));
+}
+
+/// 돌아갈 길이 없으면 보내지 않고, 끊긴 항구와 까닭을 말한다. 다시 접속해도 막은 채이고, 풀면 저절로 이어진다.
+#[test]
+fn a_port_cut_off_by_closed_seas_is_named_and_waits() {
+    let mut game = Match::new(two_ways());
+    game.hurt(1, 2000);
+    game.look();
+    game.until("a ship leaves", 10, |g| !g.voyages().is_empty());
+    game.forbid(&[3, 9], true);
+    game.until("nothing sails", 10, |g| g.voyages().is_empty());
+    game.run(12);
+    for _ in 0..2 {
+        assert_eq!(game.voyages(), []);
+        assert_eq!(game.staff.severed_ports(), [p(PORT)]);
+        assert_eq!(game.lack(1), Some(Lack::Forbidden));
+        assert_eq!(game.staff.shut_ports(), [], "군함이 막은 것이 아니다");
+        game.reload();
+        game.run(12);
+    }
+    game.forbid(&[9], false);
+    game.until("it sails again", 12, |g| g.waters() == [8, 9, 10, 11]);
+    assert_eq!(game.staff.severed_ports(), []);
+}
+
+/// 첫 항구를 짓는 해안도 같다. 풀면 배가 온다.
+#[test]
+fn a_first_port_waits_behind_closed_seas() {
+    let mut game = first_port(add_way);
+    game.forbid(&[3, 9], true);
+    game.run(30);
+    assert_eq!(game.voyages(), []);
+    assert_eq!(game.staff.severed_ports(), [p(PORT)]);
+    assert_eq!(work_lack(&game), Some(Lack::Forbidden));
+    game.forbid(&[9], false);
+    game.until("the ships come", 12, |g| g.waters() == [8, 9, 10, 11]);
+}
+
+/// 바다가 아닌 칸은 막지 못한다. 하나라도 섞이면 아무것도 막지 않는다.
+#[test]
+fn only_seas_can_be_closed() {
+    let mut game = Match::new(two_ways());
+    for (at, why) in [
+        (PORT, staff::Refusal::InvalidTarget),
+        (99, staff::Refusal::UnknownProvince),
+    ] {
+        let order = Order::ForbidWaters {
+            waters: vec![p(3), p(at)],
+            on: true,
+        };
+        assert_eq!(game.staff.order(&order), Err(why));
+    }
+    assert_eq!(game.staff.forbidden_waters(), []);
+}

@@ -308,6 +308,17 @@ impl Staff {
                 self.production.supply.rally_at(province, on);
                 return Ok(());
             }
+            Order::ForbidWaters { waters, on } => {
+                if waters.iter().any(|p| p.index() >= self.map.provinces.len()) {
+                    return Err(Refusal::UnknownProvince);
+                }
+                if waters.iter().any(|&p| !self.map.is_sea(p)) {
+                    return Err(Refusal::InvalidTarget);
+                }
+                self.production.seaways.forbid(waters, *on);
+                self.production.supply.judged = None;
+                return Ok(());
+            }
             &Order::Favor { army, on } => {
                 let known = |a: &&Army| a.id == army && !a.field && !a.dissolved;
                 if !self.desk.armies.iter().any(|a| known(&a)) {
@@ -573,6 +584,16 @@ impl Staff {
     /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순이다.
     pub fn shut_ports(&self) -> &[ProvinceId] {
         &self.production.supply.shut
+    }
+
+    /// 플레이어가 보급을 막은 바다. 번호 순이다.
+    pub fn forbidden_waters(&self) -> &[ProvinceId] {
+        self.production.seaways.forbidden()
+    }
+
+    /// 바다로 보급을 받아야 하는데 막은 바다 때문에 올 길이 없는 항구. 번호 순이다.
+    pub fn severed_ports(&self) -> &[ProvinceId] {
+        &self.production.supply.severed
     }
 
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.

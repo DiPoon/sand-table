@@ -27,7 +27,7 @@ use crate::watch::{Outmatched, Sortie, Watch};
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 14;
+const FORMAT: u32 = 15;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -586,6 +586,7 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
         cancelled,
         rally,
         favored,
+        forbidden,
         shut,
         failed,
     } = wishes;
@@ -646,6 +647,7 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
     });
     write_line(e, rally);
     write_all(e, favored, |e, army| e.u32(army.0));
+    write_line(e, forbidden);
     write_all(e, shut, |e, &ShutWater { at, phase, since }| {
         e.u32(at.0);
         e.u8(match phase {
@@ -709,6 +711,7 @@ fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
         })?,
         rally: read_line(d, map)?,
         favored: read_all(d, 4, |d| Ok(ArmyId(d.u32()?)))?,
+        forbidden: read_line(d, map)?,
         shut: read_all(d, 13, |d| {
             Ok(ShutWater {
                 at: read_province(d, map)?,
@@ -730,6 +733,7 @@ fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
         && wishes.receivers.is_sorted_by(|a, b| a < b)
         && wishes.rally.is_sorted_by(|a, b| a < b)
         && wishes.favored.is_sorted_by(|a, b| a < b)
+        && wishes.forbidden.is_sorted_by(|a, b| a < b)
         && wishes.shut.is_sorted_by(|a, b| a.at < b.at);
     sound
         .then_some(wishes)
@@ -1080,6 +1084,7 @@ mod tests {
             }]),
             rally: Vec::from([ProvinceId(1), ProvinceId(2)]),
             favored: Vec::from([ArmyId(1), ArmyId(2)]),
+            forbidden: Vec::from([ProvinceId(0), ProvinceId(3)]),
             shut: Vec::from(
                 [(0, Phase::Raided), (1, Phase::Resting), (2, Phase::Trial)].map(|(at, phase)| {
                     ShutWater {
@@ -1092,11 +1097,12 @@ mod tests {
             failed: Some(80),
         };
         assert_eq!(again(&map, &kept).unwrap(), kept);
-        let swaps: [fn(&mut Plans); 5] = [
+        let swaps: [fn(&mut Plans); 6] = [
             |p| p.marches.reverse(),
             |p| p.wishes.receivers.reverse(),
             |p| p.wishes.rally.reverse(),
             |p| p.wishes.favored.reverse(),
+            |p| p.wishes.forbidden.reverse(),
             |p| p.wishes.shut.reverse(),
         ];
         for swap in swaps {

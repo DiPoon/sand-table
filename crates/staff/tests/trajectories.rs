@@ -200,6 +200,7 @@ impl Old {
             | O::SetProduction(_)
             | O::TakeWorks { .. }
             | O::Rally { .. }
+            | O::ForbidWaters { .. }
             | O::Dropped(_)
             | O::Cancelled { .. } => {}
             O::Assign { to, .. } => {
