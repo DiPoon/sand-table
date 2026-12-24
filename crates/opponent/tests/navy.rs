@@ -285,6 +285,26 @@ fn a_beachhead_without_a_port_is_given_up() {
     g.until("they are home", 500, |g| ashore(g) == 0);
 }
 
+/// 내린 군단이 지치지 않아도, 정한 때까지 항구를 따지 못하면 돌아온다.
+#[test]
+fn a_beachhead_that_makes_no_way_is_given_up_in_time() {
+    let mut g = Match::new(two_islands(16, 1, 3), [ATTACK, None]);
+    let phase = |g: &Match| g.opponent(0).general().landing().map(|l| l.phase);
+    g.until("they are ashore", 700, |g| phase(g) == Some(Phase::Ashore));
+    let start = g.state.tick;
+    while phase(&g) == Some(Phase::Ashore) {
+        // 싸움이 끝나지 않는다.
+        for d in &mut g.state.divisions {
+            if d.unit_type != SHIP {
+                (d.org, d.strength) = (1000, 10_000);
+            }
+        }
+        g.tick(&[]);
+        assert!(g.state.tick <= start + tuning::WIDEN + tuning::JUDGE_EVERY);
+    }
+    assert_eq!(phase(&g), Some(Phase::Returning));
+}
+
 /// 땅으로 돌아갈 수 있는 항구에도 배로 간다.
 #[test]
 fn a_landing_goes_by_sea_though_a_road_leads_there() {

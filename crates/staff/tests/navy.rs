@@ -744,6 +744,19 @@ fn a_division_called_back_at_sea_forgets_what_follows() {
     assert!(g.path(3).is_empty());
 }
 
+/// 군단이 모으는 중이면, 다른 데로 가던 사단은 바다에서도 부른 때 바로 모이는 곳으로 돌아선다. 가던 해안에 먼저 내리지 않는다.
+#[test]
+fn a_gathering_corps_calls_its_division_back_at_once() {
+    let mut g = half_ashore();
+    assert_eq!(g.order(&[go(3, 2)]), []);
+    assert_eq!(g.path(3).last(), Some(&2));
+    let division = DivisionId(3);
+    assert_eq!(g.order(&[Order::Recall { division }]), []);
+    g.until("it turns", |g| g.path(3).last() == Some(&5));
+    assert!([3, 4].contains(&g.d(3).location.index()));
+    g.until("it is there", |g| g.d(3).location == p(5));
+}
+
 /// 아직 땅에 있는 사단은 배를 타려던 참이어도 부르면 타지 않는다.
 #[test]
 fn a_division_called_back_on_the_quay_does_not_sail() {
