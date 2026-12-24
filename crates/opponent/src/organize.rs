@@ -30,9 +30,16 @@ pub(crate) struct Corps {
     pub piece: Option<usize>,
     /// 이번에 사단을 옮기라고 했다. 크기와 힘이 곧 달라지므로 다음에 따질 때까지 새로 치러 보내지 않는다.
     pub moving: bool,
+    /// 바다 건너의 다른 우리 땅으로 가고 있는 사단의 수. 아직 여기 있어도 이 땅에 남는 군이 아니다.
+    pub crossing: usize,
 }
 
 impl Corps {
+    /// 이 땅에 남는 사단의 수.
+    pub fn staying(&self) -> usize {
+        self.divisions.len() - self.crossing
+    }
+
     /// 명령이 이 군단을 가리키는 법.
     fn named(&self) -> CorpsRef {
         self.id.since(self.founded)
@@ -51,6 +58,7 @@ pub(crate) fn corps(ground: &Ground) -> Vec<Corps> {
             divisions: Vec::new(),
             piece: None,
             moving: false,
+            crossing: 0,
         })
         .collect();
     let mut on = vec![vec![0; ground.pieces.len()]; all.len()];
@@ -67,8 +75,25 @@ pub(crate) fn corps(ground: &Ground) -> Vec<Corps> {
     for (corps, on) in all.iter_mut().zip(on) {
         let most = on.iter().copied().max().unwrap_or(0);
         corps.piece = on.iter().position(|&n| n == most && n > 0);
+        let Some(home) = corps.piece else { continue };
+        let ids = corps.divisions.iter();
+        let bound = ids
+            .filter_map(|&id| ground.view.division(id))
+            .map(bound_for);
+        let away = bound.filter(|p| ground.piece_of[p.index()].is_some_and(|to| to != home));
+        corps.crossing = away.count();
+        // 건너간 사단은 거기 군단에 든다. 그때까지는 사단을 옮기는 중인 군단이다.
+        corps.moving = corps.crossing > 0;
     }
     all
+}
+
+/// 가려는 곳. 멈춰 있으면 선 칸이다.
+pub(crate) fn bound_for(d: &DivisionView) -> ProvinceId {
+    let own = d.own.as_ref();
+    own.and_then(|own| own.path.last())
+        .copied()
+        .unwrap_or(d.province)
 }
 
 /// 한 번 누른다. 참모가 받지 않으면 거짓이고, 다음에 따질 때 그때의 형편에서 다시 정한다.

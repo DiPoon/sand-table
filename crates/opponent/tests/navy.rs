@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use opponent::{Opponent, Phase, Policy, tuning};
 use sim::testkit::{add_army, add_division, flood, grid, infantry, warship};
 use sim::{
-    Command, Division, DivisionId, Engine, FactionId, Job, Order, ProvinceId, State, UnitTypeId,
-    World,
+    Command, Division, DivisionId, Engine, Entry, FactionId, Job, Order, ProvinceId, Role, State,
+    UnitTypeId, World,
 };
 use view::View;
 
@@ -1099,4 +1099,152 @@ fn a_corps_on_the_attack_is_not_counted_as_staying() {
         least = least.min(staying(&g));
     }
     assert!((2..before).contains(&least), "{before} -> {least}");
+}
+
+/// 바다 건너로 떠난 사단은 아직 여기 있어도 남는 군이 아니다. 그것을 믿고 나머지로 상륙하면 땅이 빈다.
+#[test]
+fn a_landing_does_not_count_on_divisions_that_are_crossing() {
+    // 왼쪽 위가 본토, 아래가 국경이 있는 다른 땅, 오른쪽이 상륙할 섬이다.
+    let mut world = chart(&[
+        "A1Aa~~~~bBBB",
+        "AAAA~~~~BB2B",
+        "~~~~~~~~~~~~",
+        "AaAB........",
+    ]);
+    for i in 0..16 {
+        add_division(&mut world, 0, [1, 2, 13, 14][i % 4], None);
+    }
+    for _ in 0..32 {
+        add_division(&mut world, 0, 37, None);
+    }
+    add_division(&mut world, 1, 39, None);
+    for _ in 0..3 {
+        add_ship(&mut world, 0, 4);
+    }
+    world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
+    let lands = |g: &Match| g.opponent(0).general().landing().map(|l| l.army);
+    let mut g = Match::new(world.clone(), [ATTACK, None]);
+    g.until("a landing", 600, |g| lands(g).is_some());
+    let first = g.state.tick;
+    // 상륙할 군단을 고르기 바로 앞에 아래 땅의 군이 없어져, 나누는 것이 먼저다. 같은 때와 한 번, 두 번 앞이다.
+    for before in [3, 9, 15] {
+        let mut g = Match::new(world.clone(), [ATTACK, None]);
+        g.run(first - before);
+        let ours = |d: &Division| d.faction == side(1) || d.location.index() < 36;
+        g.state.divisions.retain(ours);
+        let mut crossed = false;
+        for _ in 0..60 {
+            g.tick(&[]);
+            let to = |d: &Division| d.path.back().copied().unwrap_or(d.location);
+            let crossing = |d: &Division| to(d).index() >= 36 && d.location.index() < 36;
+            let crossing = g.of(0, false).any(crossing);
+            crossed |= crossing;
+            let landing = lands(&g).is_some();
+            assert!(!(crossing && landing), "{before}: tick {}", g.state.tick);
+        }
+        assert!(crossed);
+    }
+}
+
+/// 군단 하나가 통째로 건너가고 있으면, 남은 군단까지 상륙에 보내지 않는다.
+#[test]
+fn a_land_whose_other_corps_is_crossing_does_not_send_its_last() {
+    let mut world = chart(&[
+        "A1Aa~~~~bBBB",
+        "AAAA~~~~BB2B",
+        "~~~~~~~~~~~~",
+        "AaAB........",
+    ]);
+    for i in 0..16 {
+        add_division(&mut world, 0, [1, 2, 13, 14][i % 4], None);
+    }
+    for _ in 0..32 {
+        add_division(&mut world, 0, 37, None);
+    }
+    add_division(&mut world, 1, 39, None);
+    for _ in 0..3 {
+        add_ship(&mut world, 0, 4);
+    }
+    world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
+    let lands = |g: &Match| g.opponent(0).general().landing().map(|l| l.army);
+    let mut g = Match::new(world.clone(), [ATTACK, None]);
+    g.until("a landing", 600, |g| lands(g).is_some());
+    let (first, army) = (g.state.tick, lands(&g));
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.run(first - 1);
+    // 아래 땅의 군을 열둘로 줄인다. 건너가는 군단을 더하면 두 땅이 고르게 되어, 더 나눌 것이 없다.
+    let mut below = 0;
+    g.state.divisions.retain(|d| {
+        let here = d.faction == side(0) && d.location.index() >= 36;
+        below += usize::from(here);
+        !here || below <= 12
+    });
+    for d in &mut g.state.divisions {
+        if d.faction == side(0) && d.location.index() < 36 && d.army != army && d.unit_type != SHIP
+        {
+            (d.location, d.progress) = (p(12), 0);
+            d.path = [p(24), p(36)].into();
+        }
+    }
+    g.tick(&[]);
+    assert_eq!(lands(&g), None);
+}
+
+/// 군단이 통째로 적의 칸에 들어가 있어도 떠나온 땅의 군이다.
+#[test]
+fn a_corps_wholly_in_hostile_land_still_holds_its_own() {
+    let rows = ["AA1~1AB", "AAA~AAB", "AAA~AAB", "~~~B~~~"];
+    let width = rows[0].len();
+    let mut world = chart(&rows);
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let port = &mut world.provinces[2];
+    (port.factory, port.hub) = (6, 2);
+    for _ in 0..3 {
+        add_division(&mut world, 0, 1, None);
+    }
+    for _ in 0..9 {
+        add_division(&mut world, 0, width + 5, None);
+    }
+    for _ in 0..12 {
+        add_division(&mut world, 1, width + 6, None);
+    }
+    let mut g = Match::new(world, [ATTACK, None]);
+    // 바로 다음 틱에 따진다.
+    g.run(17);
+    let left = |g: &Match| {
+        let to = |d: &Division| d.path.back().copied().unwrap_or(d.location);
+        let here = |d: &&Division| to(d).index() % width < 3;
+        g.of(0, false).filter(here).count()
+    };
+    let before = left(&g);
+    // 오른쪽의 군단이 모두 적의 칸에서 싸운다.
+    for d in &mut g.state.divisions {
+        if d.faction == side(0) && d.location.index() % width > 3 {
+            let (from, tick) = (p(width + 5), g.state.tick);
+            (d.location, d.entry) = (p(width + 6), Some(Entry { from, tick }));
+            d.role = Some(Role::Front);
+            d.path.clear();
+            d.progress = 0;
+        }
+    }
+    g.run(4);
+    assert_eq!(left(&g), before);
+}
+
+/// 지킬 것이 없는 땅에서도 항구가 있으면 하나는 남는다.
+#[test]
+fn a_land_with_a_port_is_never_left_empty() {
+    let rows = ["AA1~1AB", "AAA~AAB", "AAA~AAB"];
+    let width = rows[0].len();
+    let mut world = chart(&rows);
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let port = &mut world.provinces[2];
+    (port.factory, port.hub) = (0, 1);
+    for _ in 0..6 {
+        add_division(&mut world, 0, 1, None);
+    }
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.run(400);
+    let left = g.of(0, false).filter(|d| d.location.index() % width < 3);
+    assert_eq!(left.count(), 1);
 }

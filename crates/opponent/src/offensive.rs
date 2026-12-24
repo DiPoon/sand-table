@@ -145,7 +145,7 @@ fn muster(
             }
             // 사단을 옮기는 중인 군단은 지친 군단처럼 남긴다.
             let now = if c.moving { 0 } else { now };
-            (walk / count.max(1), c.id, c.divisions.len(), now, full)
+            (walk / count.max(1), c.id, c.staying(), now, full)
         })
         .collect();
     near.sort_unstable();

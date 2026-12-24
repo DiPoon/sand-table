@@ -20,7 +20,7 @@ use staff::{Mission, Order, Staff, Task};
 use view::DivisionView;
 
 use crate::ground::{Ground, full_power, power};
-use crate::organize::{self, Corps};
+use crate::organize::{self, Corps, bound_for};
 use crate::{Policy, tuning};
 
 /// 우리 항구 하나와 그 값.
@@ -160,14 +160,6 @@ fn is_troop(ground: &Ground, d: &DivisionView) -> bool {
     !ground.map.unit_types[d.unit_type.index()].naval
 }
 
-/// 가려는 곳. 멈춰 있으면 선 칸이다.
-fn bound_for(d: &DivisionView) -> ProvinceId {
-    let own = d.own.as_ref();
-    own.and_then(|own| own.path.last())
-        .copied()
-        .unwrap_or(d.province)
-}
-
 /// 거기로 가고 있거나 거기 서 있지 않으면 보낸다.
 fn send(staff: &mut Staff, d: &DivisionView, to: ProvinceId) {
     if bound_for(d) != to {
@@ -222,8 +214,11 @@ impl Navy {
         }
         let ports = ports(ground);
         let called = self.guard(ground, corps, staff, &ports, &busy);
-        self.ferry(ground, corps, staff, &ports, &called, &busy);
-        self.land(ground, corps, staff, &ports, policy, &busy, &home);
+        let sent = self.ferry(ground, corps, staff, &ports, &called, &busy);
+        // 방금 건너보낸 사단은 이 뷰에서 아직 남아 있는 것으로 보인다. 새 상륙은 다음에 따질 때 고른다.
+        if !sent || self.landing.is_some() {
+            self.land(ground, corps, staff, &ports, policy, &busy, &home);
+        }
         self.call_home(ground, staff);
         self.station(ground, staff, &ports, policy);
     }
@@ -359,7 +354,7 @@ impl Navy {
 
     // ---- 떨어진 제 땅 사이 ----
 
-    /// 가까운 바다를 사이에 둔 제 땅끼리 병력을 고르게 나눈다. 한 번에 한 곳에서 한 곳으로 보낸다.
+    /// 가까운 바다를 사이에 둔 제 땅끼리 병력을 고르게 나눈다. 한 번에 한 곳에서 한 곳으로 보낸다. 보냈으면 참이다.
     ///
     /// 땅으로 이어져 있으면 야전군의 전선이 국경의 길이대로 사단을 나눈다. 바다로 갈라진 땅은 전선이 따로라 이것이 그
     /// 일을 한다: 땅마다 국경의 칸과 값진 항구를 더한 만큼 사단이 있게 한다. 건너간 사단은 거기 군단에 든다
@@ -372,7 +367,7 @@ impl Navy {
         ports: &[Port],
         called: &[DivisionId],
         busy: impl Fn(ArmyId) -> bool,
-    ) {
+    ) -> bool {
         // 상륙하거나 공세에 나설 군단은 곧 떠난다. 보내는 땅에서 남는 사단으로 세면 떠난 뒤에 땅이 빈다. 받는 땅에서는 그대로
         // 센다: 빼면 거기 군단이 싸우러 나설 때마다 빈 땅으로 보여 더 보낸다.
         let leaving = |d: &DivisionView| {
@@ -392,13 +387,19 @@ impl Navy {
                 lands[piece].need += 1;
             }
         }
-        // 가고 있는 사단은 갈 땅의 것으로 센다. 적의 칸을 치고 있으면 제 군단이 있는 땅의 것이다.
+        // 가고 있는 사단은 갈 땅의 것으로 센다. 적의 칸을 치러 가면 선 땅의 것이고, 이미 들어가 있으면 떠나온 땅의 것이다.
+        // 상륙하러 바다에 떠 있으면 제 군단이 있는 땅의 것이다.
+        let land = |p: ProvinceId| ground.piece_of[p.index()];
         let home = |d: &DivisionView| {
             let army = d.own.as_ref().and_then(|own| own.army);
             corps.iter().find(|c| Some(c.id) == army)?.piece
         };
         for d in ground.troops().filter(|d| is_troop(ground, d)) {
-            if let Some(piece) = ground.piece_of[bound_for(d).index()].or_else(|| home(d)) {
+            if let Some(piece) = land(bound_for(d))
+                .or_else(|| land(d.province))
+                .or_else(|| land(d.own.as_ref()?.entered_from?))
+                .or_else(|| home(d))
+            {
                 lands[piece].troops += 1;
                 lands[piece].leaving += usize::from(leaving(d));
             }
@@ -417,7 +418,9 @@ impl Navy {
             for (b, to) in lands.iter().enumerate() {
                 // 옮긴 뒤에도 떠난 쪽이 더 촘촘할 만큼까지다. 그래서 곧바로 되돌아오지 않는다.
                 let spare = (staying * to.need).saturating_sub(to.troops * from.need);
+                // 지킬 것이 없는 땅에서도 항구가 있으면 하나는 남아 지킨다.
                 let count = spare / (from.need + to.need).max(1);
+                let count = count.min(staying.saturating_sub(usize::from(supplied(a))));
                 let least = if to.troops == 0 {
                     1
                 } else {
@@ -460,9 +463,10 @@ impl Navy {
                 send(staff, d, to);
             }
             if !going.is_empty() {
-                return;
+                return true;
             }
         }
+        false
     }
 
     // ---- 바다로 물러난 사단 ----
@@ -824,7 +828,7 @@ fn plan(
     // 보낼 수 있는 군단: 힘이 차 있고, 빠져도 그 땅에 군의 대부분이 남는다.
     let total = |piece| -> usize {
         let here = corps.iter().filter(|c| c.piece == Some(piece));
-        here.map(|c| c.divisions.len()).sum()
+        here.map(Corps::staying).sum()
     };
     let force = |c: &Corps| -> Option<(usize, i64)> {
         let piece = c.piece?;
@@ -835,7 +839,7 @@ fn plan(
         let (now, full) = all.fold((0, 0), |(now, full), d| {
             (now + power(ground.map, d), full + full_power(ground.map, d))
         });
-        let left = total(piece) - c.divisions.len();
+        let left = total(piece) - c.staying();
         let ready = !c.moving
             && !busy(c.id)
             && c.divisions.len() >= tuning::LANDING_SIZE
