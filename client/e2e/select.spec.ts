@@ -730,9 +730,12 @@ test("in a running match the rectangle stays, and takes what stands in it when i
   expect(ids).not.toContain(walk.id);
   expect(await selected()).toEqual(ids);
 
-  // The whole map, at the full speed, over and over: always those that stood there when it was let go.
+  // The whole map, at the full speed, over and over: a drag takes what stands in the rectangle at the moment it is let go,
+  // whatever stood there when it was drawn or a moment later. So what it is held against is written down as the button goes up
+  // (`release`). What the checks before this one sent off walks meanwhile, and the counters give way to it: a rectangle around
+  // at least half of them never runs empty, though some leave it and some come in.
   await look();
-  const [c, d] = await corners((within) => within.filter((m) => m.own.length).length >= 2);
+  const [c, d] = await corners((within, all) => within.filter((m) => m.own.length).length * 2 >= all.filter((m) => m.own.length).length);
   for (let i = 0; i < 5; i++) {
     await drag(c, d);
     const ids = await released(c, d);
