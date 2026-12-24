@@ -40,7 +40,11 @@ impl Desk {
             &Order::MoveNext {
                 division,
                 destination,
-            } => self.send_division_next(map, pathfinder, division, destination),
+            } => {
+                self.send_division_next(map, pathfinder, division, destination)?;
+                self.fleets.detach(division);
+                Ok(())
+            }
             Order::Assign { divisions, to } => self.assign(map, divisions, *to),
             Order::DissolveCorps { army } => self.dissolve(*army),
             Order::AssignShips { ships, fleet } => self.assign_ships(map, ships, *fleet),

@@ -50,6 +50,8 @@ impl Fleets {
 
     /// 군함들을 이 함대로 옮긴다. 없던 함대면 새로 만들고, `None`이면 어느 함대에도 두지 않는다.
     fn put(&mut self, ships: &[DivisionId], number: Option<u32>) {
+        let had = number.and_then(|number| self.get(number));
+        let grows = !had.is_some_and(|fleet| ships.iter().all(|ship| fleet.ships.contains(ship)));
         for fleet in &mut self.list {
             fleet.ships.retain(|ship| !ships.contains(ship));
         }
@@ -65,8 +67,10 @@ impl Fleets {
                 at
             });
             let fleet = &mut self.list[at];
-            if let Some(watch) = &mut fleet.watch {
-                watch.reconsider(); // 배가 늘었다
+            if let Some(watch) = &mut fleet.watch
+                && grows
+            {
+                watch.reconsider();
             }
             fleet.ships.extend_from_slice(ships);
             fleet.ships.sort_unstable();

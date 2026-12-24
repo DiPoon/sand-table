@@ -203,6 +203,14 @@ fn enroll(staff: &mut Staff, ships: &[&DivisionView], fleet: Option<u32>) {
     }
 }
 
+/// 이 바다에 `count`척을 세우려면 필요한 척수. 적 군함이 보이면 그보다 하나는 많아야 한다.
+fn needed(ground: &Ground, at: ProvinceId, count: usize) -> usize {
+    match hostile_ships(ground, at) {
+        0 => count,
+        foes => count.max(foes + 1),
+    }
+}
+
 /// `free`에서 이 바다에 세울 군함을 가까운 것부터 꺼낸다. 모두 `count`척이 서게 하고, `there`척은 이미 거기를 맡고 있다.
 ///
 /// 적 군함이 서 있는 바다에는 그보다 많을 때만 간다. 하나씩 보내면 하나씩 잃는다. 이미 거기 선 배는 남는다: 떠나면 호위하던
@@ -215,10 +223,9 @@ fn pick<'a>(
     count: usize,
 ) -> Vec<&'a DivisionView> {
     let hops = sea_hops(ground, [at]);
-    let foes = hostile_ships(ground, at);
-    let count = if foes > 0 { count.max(foes + 1) } else { count };
+    let count = needed(ground, at, count);
     let near = free.iter().filter(|d| hops[d.province.index()].is_some());
-    let few = foes > 0 && there + near.count() < count;
+    let few = hostile_ships(ground, at) > 0 && there + near.count() < count;
     let mut picked = Vec::new();
     for _ in there..count {
         let near = free.iter().enumerate();
@@ -619,14 +626,17 @@ impl Navy {
         let mut kept = Vec::new();
         for (at, count) in &stations {
             let usable = |id: &DivisionId| free.iter().any(|d| d.id == *id);
-            let mut fleets = staff.fleets().iter();
-            let fleet = fleets.find(|f| is_watching(f, *at) && f.ships.iter().any(usable));
-            let Some(fleet) = fleet else { continue };
-            let is_out = fleet
-                .watch
-                .as_ref()
-                .is_some_and(|watch| watch.out.is_some());
-            let count = if is_out { fleet.ships.len() } else { *count };
+            let is_out = |f: &Fleet| f.watch.as_ref().is_some_and(|watch| watch.out.is_some());
+            let fleets = staff.fleets().iter();
+            let fleets = fleets.filter(|f| is_watching(f, *at) && f.ships.iter().any(usable));
+            let Some(fleet) = fleets.min_by_key(|f| !is_out(f)) else {
+                continue;
+            };
+            let count = if is_out(fleet) {
+                fleet.ships.len()
+            } else {
+                needed(ground, *at, *count)
+            };
             let ships = fleet.ships.iter().copied();
             let ships: Vec<_> = ships.filter(usable).take(count).collect();
             if !ships.is_empty() {

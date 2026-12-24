@@ -1596,8 +1596,10 @@ fn a_ship_that_stands_in_is_left_to_its_work() {
         fleets.any(|f| f.watch.as_ref().is_some_and(|w| w.out.is_some()))
     };
     let mut ticks = 0;
-    for _ in 0..30 {
-        beaten(&mut g);
+    for tick in 0..30 {
+        if tick < 20 {
+            beaten(&mut g); // 그 뒤로는 다시 쓸 수 있다
+        }
         g.tick(&[]);
         assert!(ticks == 0 || out(&g), "{ticks}");
         ticks += usize::from(out(&g));

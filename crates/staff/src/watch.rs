@@ -320,7 +320,7 @@ impl Desk {
         if watch.ordered {
             let under_way = |&ship: &DivisionId| {
                 let d = self.find_division(ship).map(|i| &self.divisions[i]);
-                d.is_some_and(|d| !d.retreating && !d.path.is_empty())
+                d.is_some_and(|d| !d.retreating && !(d.path.is_empty() && d.waypoints.is_empty()))
             };
             watch.ordered = ships.iter().any(under_way);
         }
@@ -478,14 +478,13 @@ impl Desk {
             if near.iter().any(at_home) || all().any(|w| w.out.is_some_and(|out| out.at == at)) {
                 continue;
             }
-            // 다른 함대가 거기서 돌아서며 본 것도 안다. 보이지 않게 되었다고 비었다고 보지 않는다.
+            // 어느 함대든 전에 돌아서며 본 것을 안다. 보이지 않게 되었다고 비었다고 보지 않는다.
             let seen = all().flat_map(|watch| &watch.outmatched);
-            let seen = seen.filter(|o| o.at == at && !look.visible(o.by));
-            let seen = seen.map(|o| Peril {
+            let seen = seen.filter(|o| !look.visible(o.by)).map(|o| Peril {
                 at: o.by,
                 might: o.might,
             });
-            let seen = seen.max_by_key(|peril| peril.might);
+            let seen: Vec<_> = seen.collect();
             let told = near
                 .iter()
                 .any(|&(_, i)| watching(i).is_some_and(|w| w.is_outmatched(at)));
@@ -499,8 +498,10 @@ impl Desk {
                 let Some(way) = self.way_to(look, pathfinder, &ready, at) else {
                     continue;
                 };
-                let peril = look.peril(way.into_iter().chain([at])).into_iter();
-                let peril = peril.chain(seen).max_by_key(|peril| peril.might);
+                let known = seen.iter().filter(|p| p.at == at || way.contains(&p.at));
+                let known = known.copied();
+                let peril = look.peril(way.iter().copied().chain([at])).into_iter();
+                let peril = peril.chain(known).max_by_key(|peril| peril.might);
                 match peril.filter(|peril| peril.might > self.might_of(&ready)) {
                     Some(peril) => refused = refused.or(Some((i, peril))),
                     None => {
@@ -542,7 +543,11 @@ impl Desk {
         // 플레이어가 보낸 길이면 끼어들지 않는다.
         let away = on_watch.iter().map(|&(_, i)| i);
         let away: Vec<_> = away.filter(|i| !holds(self, i)).collect();
-        if watch.out.is_none() && !watch.ordered && away.len() == on_watch.len() {
+        if watch.out.is_none()
+            && !watch.ordered
+            && !watch.is_outmatched(home)
+            && away.len() == on_watch.len()
+        {
             let way = self.way_to(look, pathfinder, &away, home);
             let peril = way.and_then(|way| look.peril(way));
             let ours = self.might_for(ships, watch, home);

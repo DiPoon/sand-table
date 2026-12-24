@@ -682,3 +682,65 @@ fn a_lost_order_to_return_is_given_again() {
     g2.step();
     assert_eq!(g2.own(1).path.back().copied().unwrap_or(p(2)), p(2));
 }
+
+/// 다른 함대가 본 적이 내 길에 없으면 상관하지 않는다. 내 길에 있으면 그 너머의 어느 바다로도 가지 않는다.
+#[test]
+fn what_was_seen_counts_only_on_the_way() {
+    let mut g = Game::watching(&[2, 20]);
+    for id in 0..3 {
+        g.foe(FOE + id, SHIP, 7);
+    }
+    let fleet = 2;
+    g.order(Order::WatchFleet { fleet, on: false }).unwrap();
+    g.sunk = vec![10];
+    g.step();
+    assert_eq!(g.out(1), Some(10));
+    g.until("it turns back", |g| g.out(1).is_none());
+    g.until("home", |g| g.at(1) == 2);
+    // 이미 든 배를 다시 넣어도 함대가 세진 것이 아니다.
+    let (ships, fleet) = (vec![DivisionId(1)], Some(1));
+    g.order(Order::AssignShips { ships, fleet }).unwrap();
+    assert_eq!(g.outmatched(1), [10]);
+    let fleet = 2;
+    g.order(Order::WatchFleet { fleet, on: true }).unwrap();
+    g.sunk = vec![10];
+    g.step();
+    assert_eq!(g.out(2), Some(10));
+    g.sunk = vec![9];
+    g.wait(3);
+    assert_eq!((g.out(1), g.at(1)), (None, 2));
+}
+
+/// `Shift`로 이은 길도 다 갈 때까지 끼어들지 않는다. 전에 나섰던 바다로 한 척을 이어 보내도 돌려세우지 않는다.
+#[test]
+fn queued_orders_are_carried_out_to_the_end() {
+    let mut g = Game::watching(&[3]);
+    let fleet = 1;
+    let destination = p(5);
+    g.order(Order::MoveFleet { fleet, destination }).unwrap();
+    let destination = p(9);
+    g.order(Order::MoveFleetNext { fleet, destination })
+        .unwrap();
+    for _ in 0..200 {
+        g.sunk = vec![4];
+        g.step();
+        if g.at(1) == 9 {
+            break;
+        }
+        assert_eq!(g.out(1), None);
+    }
+    assert_eq!(g.at(1), 9);
+
+    let mut g = Game::watching(&[4, 4]);
+    g.sunk = vec![8];
+    g.until("it is there", |g| g.at(1) == 8);
+    g.until("it is home", |g| g.at(1) == 4 && g.at(2) == 4);
+    let division = DivisionId(1);
+    let destination = p(8);
+    g.order(Order::MoveNext {
+        division,
+        destination,
+    })
+    .unwrap();
+    g.until("it goes there", |g| g.at(1) == 8);
+}
