@@ -288,7 +288,15 @@ export const S = {
   },
   // What happened at sea
   seaNews: {
-    sunk: (amount: string, at: string, seas: number) => `바다에서 잃은 보급 ${amount} · ${at}${seas > 1 ? ` 외 ${seas - 1}곳` : ""} · 내 군함이 함께 있으면 맞지 않습니다`,
+    sighted: (nation: string, ships: boolean, n: number, at: string) => `${nation} ${ships ? `군함 ${n}척` : `사단 ${n}개`}${ships ? "이" : "가"} ${at} 가까운 바다에 보입니다`,
+    sunk: (amount: string, at: string, seas: number, days: number, ports: string[], seen: number) => [
+      `바다에서 잃은 보급 ${days > 1 ? `${days}일째, 모두 ` : ""}${amount}`,
+      `${at}${seas > 1 ? ` 외 ${seas - 1}곳` : ""}`,
+      ports.length ? `${ports[0]}${ports.length > 1 ? ` 외 ${ports.length - 1}곳` : ""}(으)로 가던 것` : "",
+      seen ? `보이는 적 군함 ${seen}척` : "적이 보이지 않음",
+      "내 군함이 함께 있으면 맞지 않습니다",
+    ].filter(Boolean).join(" · "),
+    arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
     struck: (who: string, at: string) => `${who}이(가) ${at}에서 적 군함에 맞고 있습니다`,

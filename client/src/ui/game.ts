@@ -38,7 +38,7 @@ import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { FLEET, sections } from "../roster";
-import { type SeaEvent, seaNotices, SeaWatch } from "../sea-news";
+import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
@@ -125,6 +125,8 @@ export class Game {
   private armyNews: ArmyEvent[] = [];
   private readonly seaWatch = new SeaWatch();
   private seaNews: SeaEvent[] = [];
+  /** The notices of what goes on at sea: where each leads now, the one that is up, and its line in the list. */
+  private readonly seaStories = new Map<number, { province: number; toast?: HTMLElement; line?: HTMLElement }>();
   /** What was told before there was a view to tell the time by. */
   private untimed: (() => void)[] = [];
   private telling: ReturnType<typeof setTimeout> | null = null;
@@ -545,6 +547,7 @@ export class Game {
     this.news = [];
     this.armyNews = [];
     this.seaNews = [];
+    this.seaStories.clear();
     this.log.clear();
     this.toasts.show(S.end.newMatch);
   }
@@ -670,7 +673,12 @@ export class Game {
       const { status, factionId } = this.store;
       if (status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId)) return;
       this.tellNews(news);
-      for (const { text, urgent, province, divisions } of seaNotices(seaNews, (p) => provinceName(this.store, p), whole)) {
+      for (const notice of seaNotices(seaNews, (p) => provinceName(this.store, p), whole)) {
+        const { text, urgent, province, divisions } = notice;
+        if (notice.story !== undefined) {
+          this.tellStory(notice.story, notice);
+          continue;
+        }
         this.announce(text, urgent ? "error" : "info", 8000, () => {
           const ids = divisions.filter((id) => this.store.division(id)?.own);
           this.showProvince(ids.length ? this.store.division(ids[0])!.province : province);
@@ -681,6 +689,19 @@ export class Game {
         this.announce(text, urgent ? "error" : "info", 8000, () => this.showArmies(armies));
       }
     }, NOTICE_MS);
+  }
+
+  /** One notice for something that goes on: what it says changes, and it comes up again when that is worth it. */
+  private tellStory(id: number, { text, urgent, province, again }: SeaNotice) {
+    const story = this.seaStories.get(id) ?? { province };
+    this.seaStories.set(id, story);
+    story.province = province;
+    const kind = urgent ? "error" : "info";
+    const go = () => void this.showProvince(story.province);
+    const now = clock(this.store.tick);
+    if (!story.line || !this.log.rewrite(story.line, text, again ? now : undefined)) story.line = this.log.add(text, kind, now, go);
+    if (this.toasts.rewrite(story.toast, text) || !again) return;
+    story.toast = this.toasts.show(text, kind, 8000, go, () => this.log.missed());
   }
 
   private tellNews(news: Happening[]) {
