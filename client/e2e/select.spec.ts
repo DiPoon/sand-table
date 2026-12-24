@@ -4,7 +4,7 @@
 // each other, but they share a page: the match goes on. Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { fitted, pause, redrawn, resume } from "./army-match";
+import { fitted, listOff, pause, redrawn, resume } from "./army-match";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 
@@ -50,6 +50,7 @@ test.beforeAll(async ({ browser }) => {
   await page.locator('.faction[data-key="germany"]').click();
   await page.getByRole("button", { name: "참가하기" }).click();
   await page.waitForFunction(() => window.sandtable?.store.joined);
+  await listOff(page);
   const start = page.locator(".lobby button.primary");
   if (await start.isVisible()) await start.click();
   await expect(page.locator(".lobby")).toBeHidden();

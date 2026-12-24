@@ -1,6 +1,8 @@
 // Shared controls for the two fresh generated matches. Only read game state
 // from the page. All orders go through the same controls as a player's.
 import { expect, type Page } from "@playwright/test";
+import { MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
+import { ProductionKind } from "../src/gen/sandtable/v1/staff_pb";
 import type { Game } from "../src/ui/game";
 
 declare global {
@@ -9,12 +11,34 @@ declare global {
   }
 }
 
+/** Joins as one who knows the game (no guide, playwright.config.ts) and builds by hand: the production list is switched off. */
 export async function join(page: Page, name: string, faction: string) {
   await page.goto("/");
   await page.getByLabel("이름").fill(name);
   await page.locator(`.faction[data-key="${faction}"]`).click();
   await page.getByRole("button", { name: "참가하기" }).click();
   await page.waitForFunction(() => window.sandtable?.store.joined);
+  await listOff(page);
+}
+
+/**
+ * Switches the production list off, as each new match begins with it on: what a check does not order itself is not to happen.
+ * The page takes no orders in the lobby, but by the first tick the list has ordered something. So this one goes past that.
+ */
+export async function listOff(page: Page) {
+  // Nothing is built in a match that is over, and its staff takes no orders.
+  if (await page.evaluate((ended) => window.sandtable.store.status!.phase === ended, MatchPhase.ENDED)) return;
+  const fixed = [ProductionKind.FIGHTING, ProductionKind.RESTING, ProductionKind.MANUAL];
+  await page.evaluate(({ fixed, phase }) => {
+    const g = window.sandtable as unknown as { store: Game["store"]; sendList(list: object): void };
+    const { store } = g;
+    const { status } = store;
+    const list = store.building.list();
+    store.status = { ...status!, phase };
+    g.sendList({ ...list, lines: list.lines.map(({ kind }) => ({ kind, on: fixed.includes(kind) })) });
+    store.status = status;
+  }, { fixed, phase: MatchPhase.RUNNING });
+  await page.waitForFunction((fixed) => window.sandtable.store.production.list.lines.every((l) => l.on === fixed.includes(l.kind)), fixed);
 }
 
 export async function settled(page: Page) {

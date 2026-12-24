@@ -3,6 +3,7 @@
 // the host opens the next one.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
+import { teaches } from "../guide";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { S } from "../strings";
@@ -18,6 +19,8 @@ export interface LobbyActions {
   limit(ticks: number): void;
   /** Pick whether opponents take the nations that nobody holds at the start. */
   fill(fill: boolean): void;
+  /** Pick whether this player is led through the match. It is no matter of the others. */
+  guide(on: boolean): void;
 }
 
 /** Ticks of a minute at speed 2, which a match with a limit opens with. */
@@ -29,6 +32,8 @@ export class Lobby {
   private readonly list: HTMLElement;
   private readonly filling: HTMLElement;
   private readonly fill: HTMLInputElement;
+  private readonly guiding: HTMLElement;
+  private readonly guide: HTMLInputElement;
   private readonly ended: HTMLElement;
   private readonly limit: HTMLFieldSetElement;
   private readonly choices: HTMLElement;
@@ -62,6 +67,12 @@ export class Lobby {
       const ticks = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset.ticks;
       if (ticks !== undefined) actions.limit(Number(ticks));
     });
+    const guide = (this.guiding = el("label", "lobby-guide", card));
+    guide.title = S.guide.offerHint;
+    this.guide = el("input", "", guide);
+    this.guide.type = "checkbox";
+    el("span", "", guide, S.guide.title);
+    this.guide.addEventListener("change", () => actions.guide(this.guide.checked));
     this.hint = el("p", "lobby-hint", card);
     const row = this.buttons = el("div", "lobby-buttons", card);
     this.watch = el("button", "watch", row, S.replay.open);
@@ -73,8 +84,8 @@ export class Lobby {
     this.start.addEventListener("click", () => (this.over ? actions.next : actions.start)());
   }
 
-  /** `mine`: the player took part in the match. `later`: something else is to be read first. */
-  update(store: Store, mine: boolean, later: boolean) {
+  /** `mine`: the player took part in the match. `later`: something else is to be read first. `guided`: this player is led through it. */
+  update(store: Store, mine: boolean, later: boolean, guided: boolean) {
     const status = store.status;
     const st = store.static;
     this.over = status?.phase === MatchPhase.ENDED && !mine;
@@ -86,6 +97,7 @@ export class Lobby {
     if (this.root.hidden) {
       this.start.blur();
       this.watch.blur();
+      this.guide.blur();
     }
     if (this.root.hidden || !status || !st) return;
     this.list.replaceChildren();
@@ -100,6 +112,8 @@ export class Lobby {
     }
     // The host picks again in the lobby of the next match.
     this.filling.hidden = this.over;
+    this.guiding.hidden = this.over || !teaches(st);
+    this.guide.checked = guided;
     if (status.fillWithOpponents && !this.over) {
       const held = new Set(status.players.map((p) => p.factionId));
       for (const f of st.factions.filter((f) => !held.has(f.id))) {

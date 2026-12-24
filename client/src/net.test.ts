@@ -329,6 +329,7 @@ describe("Session with the staff", () => {
     staff.answer();
     staff.answer({ plan });
   }
+  const begun = () => staff.asked.map((r) => !!r.begins);
   const sent = (ws: FakeSocket) => ws.sent.flatMap((m) => (m.msg.case === "command" ? [m.msg.value] : []));
   const delta = (ws: FakeSocket, tick: bigint) => ws.deliver({ msg: { case: "delta", value: { tick } } });
   const kept = (n: number, decided = true) => ({ plans: new Uint8Array([n]), decided });
@@ -343,6 +344,51 @@ describe("Session with the staff", () => {
   afterEach(() => {
     session.stop();
     vi.useRealTimers();
+  });
+
+  it("begins the plans with the first snapshot of a match that the server keeps none of, and has them kept at once", () => {
+    let ws = connect();
+    ws.open();
+    const welcome = (matchKey: string, keptPlans?: { serial: number; plans: Uint8Array<ArrayBuffer> }) =>
+      ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: PAUSED, matchKey, keptPlans } } });
+    const snapshot = () => ws.deliver({ msg: { case: "snapshot", value: { tick: 5n } } });
+    const again = () => {
+      ws.drop();
+      vi.advanceTimersByTime(2000);
+      ws = FakeSocket.all.at(-1)!;
+      ws.open();
+      staff.asked = [];
+    };
+    welcome("m1");
+    snapshot();
+    delta(ws, 6n);
+    expect(begun()).toEqual([false, true, false]);
+    staff.answer();
+    staff.answer({ plan: {}, keep: kept(1) });
+    staff.answer();
+    expect(keeps(ws)).toEqual([[0, 1]]);
+
+    // Lost on the way: there is nothing yet to come back to.
+    again();
+    welcome("m1");
+    snapshot();
+    expect(begun()).toEqual([false, true]);
+    // There is, or was: emptied ones, too, are no beginning.
+    for (const plans of [[1], []]) {
+      again();
+      welcome("m1", { serial: 0, plans: new Uint8Array(plans) });
+      snapshot();
+      expect(begun(), `${plans}`).toEqual([false, false]);
+    }
+    // The next match in the same connection.
+    staff.asked = [];
+    welcome("m2");
+    snapshot();
+    expect(begun()).toEqual([false, true]);
+    // Everybody gets another snapshot when the host picks a time limit: only the first one begins the plans.
+    snapshot();
+    expect(begun()).toEqual([false, true, false]);
+    expect(trouble).toEqual([]);
   });
 
   it("shows a view only together with the plan that fits it, and sends what the staff gives for it", () => {

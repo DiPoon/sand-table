@@ -3,6 +3,7 @@
 // Screenshots go to test-results/screens for a person to look at.
 
 import { expect, type Page, test } from "@playwright/test";
+import { listOff } from "./army-match";
 
 type Pt = { x: number; y: number };
 
@@ -28,6 +29,7 @@ async function joinAs(page: Page, name: string, faction: string) {
   await button.click();
   await page.getByRole("button", { name: "참가하기" }).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
+  await listOff(page);
 }
 
 async function clickCounter(page: Page, division: number, shift = false) {
