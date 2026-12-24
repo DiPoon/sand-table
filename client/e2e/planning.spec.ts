@@ -24,11 +24,11 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
     return [f.id, f.name || f.key] as const;
   });
-  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [], everyone: true };
-  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy], everyone: false };
-  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [], everyone: false };
+  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [], everyone: true, ports: expect.any(Array), coast: expect.any(Array), shore: false };
+  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy], everyone: false, ports: [], coast: [], shore: false };
+  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false };
   const targets = [south, ...ring].sort((a, b) => a - b);
-  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [], everyone: false };
+  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false };
 
   await test.step("reserve a front and a mainland while seeing actual control only", async () => {
     await page.keyboard.press("r");

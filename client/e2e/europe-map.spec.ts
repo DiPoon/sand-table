@@ -572,13 +572,19 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       const [first, second] = s.static!.neighbours[home];
       const other = s.static!.neighbours[home].at(-1)!;
       const [one, two] = s.corps();
-      const front = { kind: 1, targets: [], territory: [], nations: [], borders: [{ friendly: home, hostile: first }, { friendly: home, hostile: other }] };
-      const area = { kind: 2, targets: [first], territory: [second], nations: [], borders: [] };
-      const army = (over: object) => ({ ...one, field: true, queue: [front], orderIds: [1n], sectors: [], pins: [], waypoints: [], destination: undefined, ...over });
+      const front = { kind: 1, targets: [], territory: [], nations: [], borders: [{ friendly: home, hostile: first }, { friendly: home, hostile: other }], ports: [] as number[], coast: [] as number[] };
+      const area = { kind: 2, targets: [first], territory: [second], nations: [], borders: [], ports: [], coast: [] };
+      const at = s.static!.provinces[home];
+      const far = (p: { x: number; y: number }) => (p.x - at.x) ** 2 + (p.y - at.y) ** 2;
+      const [shore, beside] = s.static!.provinces.filter((p) => s.static!.lanes[p.id].length && s.static!.passable(p.id)).sort((a, b) => far(a) - far(b)).map((p) => p.id);
+      const army = (over: object) => ({ ...one, field: true, queue: [front], orderIds: [1n], sectors: [], pins: [], due: [], waypoints: [], destination: undefined, ...over });
       const was = { ...g.hl };
       const base = { armies: [army({})], army: one.id, stroke: null, hover: -1, picked: new Set<number>() };
       const changes: Record<string, object> = {
         "the front": { armies: [army({ queue: [{ ...front, borders: front.borders.slice(1) }] })] },
+        "a coast": { armies: [army({ queue: [{ ...front, coast: [shore] }] })] },
+        "more of the coast": { armies: [army({ queue: [{ ...front, coast: [shore, beside] }] })] },
+        "a port on it": { armies: [army({ queue: [{ ...front, coast: [beside], ports: [shore] }] })] },
         "a corps on a sector": { armies: [army({ sectors: [{ province: home, corps: two.id }] })] },
         "another corps on it": { armies: [army({ sectors: [{ province: home, corps: one.id }] })] },
         "a pinned sector": { armies: [army({ pins: [{ province: home, corps: two.id }] })] },
