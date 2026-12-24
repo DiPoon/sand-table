@@ -32,6 +32,7 @@ import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { GuideCard } from "./guide";
 import { Lobby } from "./lobby";
+import { EnemyShipsList } from "./enemy-ships";
 import { NoticeLog } from "./log";
 import { Nations, percent } from "./nations";
 import { InfoPanel } from "./panel";
@@ -39,6 +40,7 @@ import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
+import { EnemyShips } from "../enemy-ships";
 import { FLEET, fleetNumber, isFleet, wholeFleets } from "../fleets";
 import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
@@ -99,6 +101,8 @@ export class Game {
   readonly selected = new Set<number>();
   readonly toasts: Toasts;
   private readonly log: NoticeLog;
+  private readonly enemyShips = new EnemyShips();
+  private readonly enemyList: EnemyShipsList;
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: Renderer;
   private readonly panel: InfoPanel;
@@ -339,7 +343,9 @@ export class Game {
       rally: (province, on) => this.sendRally(province, on),
     });
     this.setMode("political");
-    this.log = new NoticeLog(bar, wrap);
+    // They open in the same place.
+    this.log = new NoticeLog(bar, wrap, () => this.enemyList.open(false));
+    this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), () => this.log.open(false));
     this.toasts = new Toasts(wrap);
     this.guideCard = new GuideCard(wrap, () => this.followAlong(false));
     this.nations = new Nations(wrap, () => this.showNations(false));
@@ -485,12 +491,14 @@ export class Game {
         this.whole = this.store.whole;
         this.watch.reset();
         this.seaWatch.reset();
+        this.enemyShips.reset();
         for (const note of this.untimed.splice(0)) note();
         if (this.surrender && this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
       }
       timed("notices", () => {
         this.seaNews.push(...this.seaWatch.observe(this.store));
         this.tell(this.watch.observe(this.store));
+        this.enemyList.update(this.store, this.enemyShips.observe(this.store));
       });
     }
     if (c === "plan") {
@@ -881,6 +889,12 @@ export class Game {
     this.hl.province = province;
     this.updatePanel();
     this.requestDraw();
+  }
+
+  /** Goes to where enemies are at sea. What is picked stays picked, as it may be what goes after them. */
+  private showEnemies(province: number) {
+    if (this.selected.size) this.centre(province);
+    else this.showProvince(province);
   }
 
   /** Brings a province to the middle of the map, at least `room` pixels wide. */
