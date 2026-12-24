@@ -2783,6 +2783,182 @@ fn losing_the_land_is_not_cancelling() {
     assert_eq!(game.staff.given_up(Line::Factories), 0);
 }
 
+/// 플레이어가 이 칸의 허브를 철거하라고 낸다.
+fn raze(at: ProvinceId) -> Basic {
+    Basic::Demolish {
+        facility: Build::Hub,
+        provinces: vec![at],
+    }
+}
+
+/// 이 줄 하나가 사단이 하나인 군단에 사단을 더 만들기 시작한 판. 허브는 모두 레벨 1이라 하루면 철거된다.
+fn raising_by(line: Line) -> (Match, ArmyId) {
+    let (mut world, army) = rich(1);
+    for province in &mut world.provinces {
+        province.hub = province.hub.min(1);
+    }
+    let mut game = Match::new(world);
+    let mut list = game.list(&[line]);
+    if line == Line::Raise {
+        list.per_corps = Some(2);
+    }
+    game.give(&list);
+    if line == Line::Front {
+        game.hold_front(army, 3);
+    }
+    game.until("it is begun", 8, |g| !g.works().is_empty());
+    (game, army)
+}
+
+/// 만들던 허브가 철거되어 사라진 창설은 플레이어가 취소한 것이 아니다. 다른 허브에서 다시 만든다.
+#[test]
+fn a_division_lost_with_its_razed_hub_is_raised_at_another() {
+    for line in [Line::Raise, Line::Front] {
+        let (mut game, army) = raising_by(line);
+        let at = game.works()[0].job.sites().0;
+        let goal = game.works().len() + 1;
+        game.step(vec![raze(at)]);
+        game.until("the hub is gone", 30, |g| {
+            g.state.provinces[at.index()].hub == 0
+        });
+        assert!(game.troops(army) < goal, "{line:?}: 아직 다 만들지 못했다");
+        game.until("the corps is full", 1000, |g| g.troops(army) == goal);
+        assert_eq!(game.staff.given_up(line), 0, "{line:?}");
+    }
+}
+
+/// 직접 시킨 사단이 허브와 함께 사라져도, 똑같은 것을 만드는 줄이 그 군단을 건너뛰지 않는다.
+#[test]
+fn a_division_ordered_by_hand_and_lost_with_its_hub_is_no_cancel_either() {
+    let (mut world, army) = rich(1);
+    world.provinces[1].hub = 1;
+    let mut game = Match::new(world);
+    let raise = Basic::Raise {
+        at: p(1),
+        unit_type: UnitTypeId(0),
+        army: Some(army.since(0)),
+        count: 1,
+        by: None,
+    };
+    game.step(vec![raise]);
+    game.step(vec![raze(p(1))]);
+    let mut list = game.list(&[Line::Raise]);
+    list.per_corps = Some(2);
+    game.give(&list);
+    game.until("the hub is gone", 30, |g| g.state.provinces[1].hub == 0);
+    assert_eq!(game.staff.given_up(Line::Raise), 0);
+    game.until("another is raised", 1000, |g| g.troops(army) == 2);
+}
+
+/// 허브를 철거하고 있어도, 없어진 그 틱이어도, 플레이어가 취소하라고 낸 사단은 취소한 것이다. 다시 접속해도 같다.
+#[test]
+fn a_division_cancelled_at_a_hub_being_razed_is_given_up() {
+    for (at_the_end, reload) in [(false, false), (true, false), (true, true)] {
+        let (mut game, army) = raising_by(Line::Raise);
+        let (id, at) = (game.works()[0].id, game.works()[0].job.sites().0);
+        game.step(vec![raze(at)]);
+        if at_the_end {
+            let last = game.world().rules.economy.demolish_ticks - 1;
+            game.until("the hub is all but gone", 30, |g| {
+                let razing =
+                    |w: &Work| matches!(w.job, Job::Demolish { ticks, .. } if ticks == last);
+                g.works().iter().any(razing)
+            });
+        }
+        let cancel = Basic::CancelWorks {
+            works: vec![id],
+            by: None,
+        };
+        if reload {
+            // 취소하라고 내고 답을 듣기 전에 새로고침했다. 돌아오니 허브도 사단도 없다.
+            game.order(Order::Cancelled {
+                works: vec![id],
+                stage: CancelStage::Sent,
+            });
+            let plans = game.plans();
+            let command = Command {
+                faction: us(),
+                order: cancel,
+            };
+            game.engine.step(&mut game.state, &[command]);
+            game.come_back(&plans, &[]);
+        } else {
+            game.step(vec![cancel]);
+        }
+        assert_eq!(game.state.provinces[at.index()].hub == 0, at_the_end);
+        let what = format!("at the end: {at_the_end}, reload: {reload}");
+        game.run(60);
+        assert_eq!(game.staff.given_up(Line::Raise), 1, "{what}");
+        assert_eq!(game.progress(Line::Raise), Progress::GivenUp, "{what}");
+        assert_eq!(game.troops(army), 1, "{what}");
+    }
+}
+
+/// 허브를 철거하고 있어도 아직 있으면, 다른 브라우저에서 취소해 듣지 못한 사단도 취소한 것으로 본다.
+#[test]
+fn a_cancel_unheard_at_a_hub_still_being_razed_is_seen() {
+    let (mut game, _) = raising_by(Line::Raise);
+    let (id, at) = (game.works()[0].id, game.works()[0].job.sites().0);
+    game.step(vec![raze(at)]);
+    let elsewhere = Command {
+        faction: us(),
+        order: Basic::CancelWorks {
+            works: vec![id],
+            by: None,
+        },
+    };
+    game.engine.step(&mut game.state, &[elsewhere]);
+    game.look();
+    assert!(game.state.provinces[at.index()].hub > 0);
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+}
+
+/// 철거하는 허브에서는 새로 만들지 않는다. 다른 허브가 있으면 거기서 만들고, 없으면 허브가 없다고 말한다. 철거를 그만두면
+/// 다시 쓴다.
+#[test]
+fn no_division_is_begun_at_a_hub_being_razed() {
+    for line in [Line::Raise, Line::Front] {
+        for army_receives in [true, false] {
+            let (world, army) = rich(1);
+            let mut game = Match::new(world);
+            if !army_receives {
+                let map = Map::of(game.world());
+                game.staff = Staff::new(map, us()); // 아무 군단도 받지 않는다
+                game.look();
+            }
+            let hubs = [1, 9, 17, 25].map(p);
+            // 첫 허브는 전선과 사단에서 가장 가깝거나 번호가 가장 작다.
+            game.step(vec![raze(hubs[0])]);
+            if line == Line::Front {
+                game.hold_front(army, 3);
+            }
+            game.turn_on(&[line]);
+            game.run(JUDGE_EVERY + 2);
+            let at = raised_at(&game);
+            let what = format!("{line:?}, a corps receives: {army_receives}");
+            assert!(!at.is_empty() && !at.contains(&hubs[0]), "{what}: {at:?}");
+        }
+    }
+
+    let (mut world, _) = rich(1);
+    for at in [9, 17, 25] {
+        world.provinces[at].hub = 0;
+    }
+    let mut game = Match::new(world);
+    game.step(vec![raze(p(1))]);
+    game.turn_on(&[Line::Raise]);
+    game.run(JUDGE_EVERY + 2);
+    assert_eq!(raised_at(&game), []);
+    assert_eq!(game.progress(Line::Raise), Progress::NoHub);
+    let razing = game.works()[0].id;
+    game.step(vec![Basic::CancelWorks {
+        works: vec![razing],
+        by: None,
+    }]);
+    game.run(JUDGE_EVERY + 2);
+    assert!(!raised_at(&game).is_empty());
+}
+
 /// 목록의 사단에 손댄 뒤 취소하면, 시킨 줄만 그 군단을 건너뛴다.
 #[test]
 fn only_the_line_that_ordered_a_division_gives_the_corps_up() {

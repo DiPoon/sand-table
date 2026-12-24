@@ -433,7 +433,7 @@ struct Gone<'a> {
 /// 일이 왜 없어졌는가.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Why {
-    /// 다 됐거나 땅을 잃었다.
+    /// 다 됐거나, 땅이나 허브를 잃었다.
     Done,
     /// 취소했다. 뷰만 봐도 안다.
     Cancelled,
@@ -446,6 +446,9 @@ impl Gone<'_> {
     ///
     /// 시설은 레벨을 보면 안다. 사단은 마지막 한 틱에 취소한 것과 다 만든 것이 똑같아 보이므로 플레이어가 취소하라고 냈는지
     /// 본다. 그것도 듣지 못했으면(다른 브라우저에서 취소한 것) 다 만든 것으로 본다.
+    ///
+    /// 허브가 없어진 칸의 창설은 서버가 거둔다. 플레이어가 그 사단을 그만두라고 한 것이 아니므로, 취소하라고 낸 것이 아니면
+    /// 취소로 세지 않는다.
     fn why(&self, id: WorkId, task: Task, progress: i64) -> Why {
         let province = |p: ProvinceId| &self.view.provinces[p.index()];
         let ours = |p| province(p).controller == Some(self.faction);
@@ -460,13 +463,15 @@ impl Gone<'_> {
                 let unit = self.map.unit_type(unit_type);
                 let ticks = i64::try_from(self.elapsed).unwrap_or(i64::MAX);
                 let most = unit.raise_pace.saturating_mul(ticks);
+                let maybe_done = unit.raise_cost - progress <= most;
+                let hub_gone = ours(at) && province(at).hub == 0;
                 let told = self.told.iter().find(|t| t.0 == id);
                 if let Some(&(id, heard)) = told
-                    && unit.raise_cost - progress <= most
+                    && (maybe_done || hub_gone)
                 {
                     return Why::Told(id, heard);
                 }
-                ours(at) && unit.raise_cost - progress > most
+                ours(at) && !hub_gone && !maybe_done
             }
         };
         if cancelled { Why::Cancelled } else { Why::Done }
