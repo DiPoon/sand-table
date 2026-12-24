@@ -117,6 +117,11 @@ export class Relay {
     this.up.held = true;
   }
 
+  /** The browser hears nothing from now on, while what it sends still gets there. */
+  holdDown() {
+    this.down.held = true;
+  }
+
   /** Nothing gets through either way, and no connection closes: as when the network goes without a word. */
   hold() {
     this.up.held = this.down.held = true;

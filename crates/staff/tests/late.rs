@@ -38,6 +38,8 @@ struct Late {
     log: Vec<Vec<sim::Order>>,
     /// 이 번호의 이동은 답이 왔는데 적용되지 않는다.
     lost: Option<u32>,
+    /// 서버가 해체를 거부한다.
+    refuses: bool,
 }
 
 impl Late {
@@ -58,6 +60,7 @@ impl Late {
             again: 0,
             log: Vec::new(),
             lost: None,
+            refuses: false,
         }
     }
 
@@ -82,6 +85,9 @@ impl Late {
             let orders = self.staff.commands();
             self.log.push(orders.clone());
             for order in orders {
+                if self.refuses && matches!(order, sim::Order::DissolveCorps { .. }) {
+                    continue;
+                }
                 if let Some(division) = order.division() {
                     self.given += 1;
                     answered.push(self.given);
@@ -278,4 +284,61 @@ fn without_an_answer_a_march_is_on_its_way() {
     game.staff.hear(1);
     look(&mut game);
     assert_eq!(marches(&mut game.staff), 1);
+}
+
+/// 모이는 군단을 해체하라고 했는데 서버가 거부했다. 뷰가 늦어도 사단들은 모이라고 한 곳에 서고, 같은 이동을 거듭 내지 않는다.
+#[test]
+fn a_corps_that_is_not_dissolved_gathers_however_late_the_views() {
+    for turn in [0, 1, 7, 16, 24] {
+        for heard_after in [0, 1, 3] {
+            for delay in DELAYS {
+                let case = format!("delay {delay}, turned at {turn}, heard after {heard_after}");
+                let mut game = Late::corps(delay);
+                let army = ArmyId(1);
+                game.order(&Order::MoveArmy {
+                    army,
+                    destination: p(48),
+                });
+                game.lead(turn);
+                let before = game.again;
+                game.refuses = true;
+                game.order(&Order::DissolveCorps {
+                    army: army.since(0),
+                });
+                game.lead(heard_after);
+                game.order(&Order::Dropped(sim::Order::DissolveCorps {
+                    army: army.since(0),
+                }));
+                game.lead(250);
+                assert_eq!(game.places(), [p(48); 3], "{case}");
+                assert!(game.standing(), "{case}");
+                assert!(game.again <= before + 1, "{case}: {} again", game.again);
+            }
+        }
+    }
+}
+
+/// 해체되면 사단들이 서는 곳은 뷰가 늦어도 같다.
+#[test]
+fn a_corps_that_is_dissolved_leaves_its_divisions_where_they_would_be_on_time() {
+    for turn in [0, 1, 7, 16, 24] {
+        let mut on_time = None;
+        for delay in DELAYS {
+            let mut game = Late::corps(delay);
+            let army = ArmyId(1);
+            game.order(&Order::MoveArmy {
+                army,
+                destination: p(48),
+            });
+            game.lead(turn);
+            game.order(&Order::DissolveCorps {
+                army: army.since(0),
+            });
+            game.lead(250);
+            assert!(game.standing(), "delay {delay}, turned at {turn}");
+            let places = game.places();
+            let expected = on_time.get_or_insert_with(|| places.clone());
+            assert_eq!(places, *expected, "delay {delay}, turned at {turn}");
+        }
+    }
 }

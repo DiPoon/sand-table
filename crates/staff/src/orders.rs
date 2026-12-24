@@ -74,6 +74,7 @@ impl Desk {
                 .find_direct(map, |p| self.ours(p), from, to)
                 .ok_or(Refusal::NoPath)?
         };
+        self.take_out(index);
         let d = &mut self.divisions[index];
         if let Some(corps) = d.corps.and_then(|id| find(&self.armies, id)) {
             self.armies[corps].redeploy = true;
@@ -94,6 +95,7 @@ impl Desk {
     /// 사단은 스스로 물러나는데, 군단의 작전이 그 칸을 치고 있으면 다음 배치가 그 싸움을 맡긴다.
     fn recall(&mut self, id: DivisionId) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
+        self.take_out(index);
         let d = &mut self.divisions[index];
         // 다시 나누라고 따로 적지 않는다: 직접 명령을 거둔 사단은 자리를 지키는 사단이 아니므로
         // 다음 배치가 그 군단을 늘 다시 나눈다.
@@ -113,9 +115,25 @@ impl Desk {
         to: ProvinceId,
     ) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
+        let before = self.divisions[index].clone();
+        self.take_out(index);
+        let sent = self.add_waypoint(map, pathfinder, index, to);
+        if sent.is_err() {
+            self.divisions[index] = before; // 받지 않은 명령은 아무것도 바꾸지 않는다
+        }
+        sent
+    }
+
+    fn add_waypoint(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        index: usize,
+        to: ProvinceId,
+    ) -> Result<(), Refusal> {
         let d = &self.divisions[index];
         if d.assignment != Assignment::Manual {
-            return self.send_division(map, pathfinder, id, to);
+            return self.send_division(map, pathfinder, d.id, to);
         }
         let last = d.waypoints.last().or(d.path.back()).copied();
         let last = last.unwrap_or(d.location);
@@ -167,13 +185,13 @@ impl Desk {
         }
         self.founding += u32::from(to == Membership::New);
         for index in own {
+            self.take_out(index);
             self.transfer(index, corps);
         }
         Ok(())
     }
 
-    /// 군단을 해체한다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과 야전군의 소속은 없어진다. 야전군에는 군단이 하나도
-    /// 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
+    /// 군단을 해체하기로 한다. 서버가 해체할 때까지 걸어 둔 것은 남겨 둔다([`Desk::leaving`]).
     pub(crate) fn dissolve(&mut self, corps: CorpsRef) -> Result<(), Refusal> {
         let CorpsRef { id, founded } = corps;
         let i = self.own(id)?;
@@ -183,14 +201,54 @@ impl Desk {
         if self.armies[i].founded != Some(founded) {
             return Err(Refusal::Stale);
         }
-        for index in 0..self.divisions.len() {
-            if self.divisions[index].corps == Some(id) {
-                self.release(index);
-            }
-        }
-        self.armies[i].clear();
         self.armies[i].dissolved = true;
+        self.leaving.push(id);
         Ok(())
+    }
+
+    /// 해체하라고 한 군단을 해체하지 않는다. 서버가 거부했거나, 아직 뷰에 있다. 해체하라고 한 군단이 아니면 거짓이다.
+    pub(crate) fn keep(&mut self, corps: ArmyId) -> bool {
+        let Some(at) = self.leaving.iter().position(|&id| id == corps) else {
+            return false;
+        };
+        self.leaving.remove(at);
+        if let Some(i) = find(&self.armies, corps) {
+            self.armies[i].dissolved = false;
+        }
+        true
+    }
+
+    /// 해체하라고 한 군단들이 해체된 모습으로 바꾼다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과
+    /// 야전군의 소속은 없어진다. 야전군에는 군단이 하나도 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
+    ///
+    /// 그래서 지키는 군단이 없어진 전선의 칸을 돌려준다. 그 칸을 함께 맡은 다른 전선은 자리를 다시 정한다.
+    pub(crate) fn disband(&mut self) -> Vec<ProvinceId> {
+        let mut left = Vec::new();
+        for id in core::mem::take(&mut self.leaving) {
+            let Some(i) = find(&self.armies, id) else {
+                continue;
+            };
+            self.armies[i].dissolved = false; // 무엇을 지키고 있었는지 본다
+            left.extend(self.front_left_by(i));
+            for index in 0..self.divisions.len() {
+                if self.divisions[index].corps == Some(id) {
+                    self.release(index);
+                }
+            }
+            self.armies[i].clear();
+            self.armies[i].dissolved = true;
+        }
+        self.reopen(left.clone());
+        left
+    }
+
+    /// 해체를 기다리는 군단의 사단이면 먼저 군단에서 뺀다. 따로 명령을 받는 사단이고, 해체가 거부돼도 그 명령은 남는다. 거부되면
+    /// 다음 뷰에서 군단으로 돌아온다.
+    fn take_out(&mut self, index: usize) {
+        let corps = self.divisions[index].corps;
+        if corps.is_some_and(|id| self.leaving.contains(&id)) {
+            self.release(index);
+        }
     }
 
     /// 해체한 군단의 사단을 군단에서 뺀다. 걷고 있던 길은 직접 받은 명령처럼 끝까지 걷는다. 다음 일을 줄 군단이 없으므로,
@@ -506,6 +564,10 @@ impl Desk {
             let Some(corps) = d.corps else {
                 continue;
             };
+            // 해체를 기다리는 군단의 사단은 이제 이 조직들을 따르지 않는다. 해체가 거부되면 다음에 정할 때 새 계획을 따른다.
+            if self.leaving.contains(&corps) {
+                continue;
+            }
             // 후퇴 중인 사단에 남은 것은 집결에 복귀할 때의 회복 대기뿐이다.
             if d.off_duty() {
                 continue;
@@ -557,15 +619,23 @@ impl Desk {
     }
 
     /// 이 칸들을 맡은 전선은 자리를 다시 정한다.
-    pub(crate) fn reopen(&mut self, mut cells: Vec<ProvinceId>) {
+    pub(crate) fn reopen(&mut self, cells: Vec<ProvinceId>) {
+        for id in self.holders(cells) {
+            if let Some(i) = find(&self.armies, id) {
+                self.armies[i].redeploy = true;
+            }
+        }
+    }
+
+    /// 이 칸들 가운데 하나라도 지키는 전선을 맡은 조직. 번호 순이다.
+    pub(crate) fn holders(&self, mut cells: Vec<ProvinceId>) -> Vec<ArmyId> {
         if cells.is_empty() {
-            return;
+            return Vec::new();
         }
         cells.sort_unstable();
-        for a in &mut self.armies {
-            let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
-            a.redeploy |= held_front(a).is_some_and(|cells| cells.iter().any(touches));
-        }
+        let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
+        let holds = |a: &&Army| held_front(a).is_some_and(|cells| cells.iter().any(touches));
+        self.armies.iter().filter(holds).map(|a| a.id).collect()
     }
 }
 

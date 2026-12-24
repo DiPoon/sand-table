@@ -40,6 +40,9 @@ pub(crate) struct Desk {
     pub armies: Vec<Army>,
     /// 마지막 뷰 뒤에 만들게 한 군단의 수. 번호는 서버가 붙이므로 아직 목록에 없다.
     pub founding: u32,
+    /// 서버에 해체하라고 했고, 아직 해체되지 않은 군단. 서버가 거부할 수 있으므로 여기서는 걸어 둔 작전도 사단의 일도 그대로
+    /// 둔다. 해체된 모습은 다음 틱의 일을 정하는 사본에서 만든다([`Desk::disband`]). 거부되면 표시만 지운다([`Desk::keep`]).
+    pub leaving: Vec<ArmyId>,
     /// 새로 시작하며 이동을 다음 뷰로 미룬 조직. 달라진 것이 없어도 한 번 더 정한다.
     pub put_off: Vec<ArmyId>,
     /// 이 뷰에서 다 모였는지를 이미 본 조직. 다시 접속했을 때만 있고, 다음 뷰까지 또 보지 않는다.
@@ -92,6 +95,7 @@ impl Desk {
             divisions: Vec::new(),
             armies: Vec::new(),
             founding: 0,
+            leaving: Vec::new(),
             put_off: Vec::new(),
             gathering: Vec::new(),
         }
@@ -183,12 +187,15 @@ impl Desk {
     /// 해체한 군단의 번호로 새 군단이 생겼으면 걸어 둔 것을 잇지 않는다. 해체한 군단들을 돌려준다.
     pub(crate) fn meet_corps(&mut self, view: &View) -> Vec<ArmyId> {
         let gone = self.dissolved(view);
+        let mut left = Vec::new();
         for &id in &gone {
             if let Some(i) = army::find(&self.armies, id) {
+                left.extend(self.front_left_by(i));
                 attach(&mut self.armies, i, None);
                 self.armies.remove(i);
             }
         }
+        self.reopen(left);
         for seen in &view.armies {
             let known = self.armies.binary_search_by_key(&seen.id, |a| a.id);
             let i = known.unwrap_or_else(|i| {
@@ -201,10 +208,18 @@ impl Desk {
                 army.name.clone_from(&seen.name);
             }
             army.founded = Some(seen.founded);
-            // 해체하라고 했는데 아직 있으면 명령이 닿는 중이거나 거부된 것이다. 작전은 이미 거뒀다.
+            // 끊기기 전에 해체하라고 했는데 아직 있으면, 접수된 명령이 기다리고 있거나 거부된 것이다.
             army.dissolved = false;
         }
         gone
+    }
+
+    /// 이 군단이 따르는 조직(군단 자신이나 야전군)이 지키는 전선의 칸. 군단이 없어지면 그만큼 비므로, 그 칸을 맡은 조직은 모두
+    /// 자리를 다시 정한다. 야전군에 다른 군단이 남아도 그렇다: 남은 사단이 모자라 야전군이 다 지키지 못할 수 있다.
+    pub(crate) fn front_left_by(&self, index: usize) -> Vec<ProvinceId> {
+        let owner = army::effective(&self.armies, self.armies[index].id);
+        let front = owner.and_then(|owner| held_front(&self.armies[owner]));
+        front.unwrap_or_default()
     }
 
     /// 사단의 소속을 서버의 것으로 고친다. `gone`은 해체된 군단들이다. 그 번호로 새로 생긴 군단의 사단일 수 있다.
@@ -221,9 +236,16 @@ impl Desk {
     }
 
     /// 다시 접속했다. 사단의 소속, 군단의 목록, 만들고 있는 군단의 수를 뷰의 것으로 되돌리고, 그 위에 `pending`의 편성을
-    /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다. 해체된 군단들을 돌려준다.
-    pub(crate) fn realign(&mut self, view: &View, pending: &[sim::Order]) -> Vec<ArmyId> {
+    /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다.
+    ///
+    /// 해체된 군단들과, 그 해체 때문에 자리를 다시 나눌 조직들을 돌려준다.
+    pub(crate) fn realign(
+        &mut self,
+        view: &View,
+        pending: &[sim::Order],
+    ) -> (Vec<ArmyId>, Vec<ArmyId>) {
         let mut gone = self.meet_corps(view);
+        let mut again = Vec::new();
         self.founding = 0;
         for index in 0..self.divisions.len() {
             let seen = view.division(self.divisions[index].id);
@@ -236,12 +258,14 @@ impl Desk {
             match order {
                 sim::Order::Assign { divisions, to } => drop(self.assign(divisions, *to)),
                 &sim::Order::DissolveCorps { army } if self.dissolve(army).is_ok() => {
+                    let left = self.disband();
                     gone.push(army.id);
+                    again.extend(self.holders(left));
                 }
                 _ => {}
             }
         }
-        gone
+        (gone, again)
     }
 
     /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로
