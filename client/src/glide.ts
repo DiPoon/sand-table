@@ -37,12 +37,14 @@ export class Glide {
 
   press(code: string, way: Point) {
     if (this.keys.has(code)) return; // it repeats
+    const still = !this.way();
     this.keys.set(code, way);
-    this.start(FIRST_MS);
+    this.start(FIRST_MS, still);
   }
 
   release(code: string) {
     this.keys.delete(code);
+    this.start(0); // the one that is up may have held the others still
   }
 
   /** The pointer is at this point of the window. */
@@ -64,11 +66,12 @@ export class Glide {
     this.edge = NONE;
   }
 
-  private start(ms: number) {
-    if (this.frame || !this.way()) return;
+  /** `still`: nothing moved it until now. The frame that is on its way may then be left from a key that is up again. */
+  private start(ms: number, still = false) {
+    if ((this.frame && !still) || !this.way()) return;
     this.last = performance.now();
     if (ms) this.go(ms);
-    this.frame = requestAnimationFrame(this.step);
+    this.frame ||= requestAnimationFrame(this.step);
   }
 
   private readonly step = () => {

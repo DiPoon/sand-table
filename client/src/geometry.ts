@@ -266,6 +266,19 @@ export function progressRatio(st: StaticInfo, d: Division): number {
   return Math.min(1, d.progress / cost);
 }
 
+/** The middle of the widest opening between two provinces, by the sides they share. These stay as long as the map does. */
+const openings = new WeakMap<readonly Border[], Point>();
+
+function opening(sides: readonly Border[]): Point {
+  let mid = openings.get(sides);
+  if (!mid) {
+    // A pair can share several sides. Use the widest opening in either direction.
+    const { a, b } = sides.reduce((best, s) => dist(s.a, s.b) > dist(best.a, best.b) ? s : best);
+    openings.set(sides, (mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }));
+  }
+  return mid;
+}
+
 /** Follow each shared polygon side on the way to the next site. The first
  * crossing also anchors the counter and attack arrow. Site-only maps omit
  * segments and retain the straight route between sites. */
@@ -278,9 +291,7 @@ export function movementRoute(
   for (const to of path) {
     const sides = segments?.get(edgeKey(from, to, sites.length));
     if (sides?.length) {
-      // A pair can share several sides. Use the widest opening in either direction.
-      const { a, b } = sides.reduce((best, s) => dist(s.a, s.b) > dist(best.a, best.b) ? s : best);
-      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const mid = opening(sides);
       if (!points.length) crossing = mid;
       points.push(mid);
     }
