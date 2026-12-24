@@ -116,6 +116,7 @@ it("the staff tells which way a division would go over the sea, and that a lake 
   expect(way(INFANTRY, 0, 7)).toBeNull();
   expect(way(SHIP, 2, 4)).toEqual([3, 4]);
   expect(way(SHIP, 2, 1)).toBeNull();
+  expect(way(INFANTRY, 2, 1)).toEqual([1]); // the same places, and another kind
   // The same question has the same answer, and who holds the land is part of it.
   expect(way(INFANTRY, 0, 6)).toBe(way(INFANTRY, 0, 6));
   const before = way(INFANTRY, 0, 1);
