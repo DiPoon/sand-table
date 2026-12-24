@@ -15,7 +15,6 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
-use crate::share::front_cells;
 
 /// (이동 비용, 사단 번호, 줄에서의 순번, 사단의 군 내 순번).
 type Pair = (i64, u32, usize, usize);
@@ -71,8 +70,25 @@ struct ResultCounts {
 pub(crate) type Party<'a> = (&'a [usize], Vec<ProvinceId>);
 pub(crate) type Sectors = Vec<(ProvinceId, ArmyId)>;
 
+/// 전선의 아군 칸. 번호 순이다.
+pub(crate) fn front_cells(mission: Option<&Mission>) -> Option<Vec<ProvinceId>> {
+    let Some(Mission::Front { edges, .. }) = mission else {
+        return None;
+    };
+    let mut cells: Vec<_> = edges.iter().map(|&(p, _)| p).collect();
+    cells.dedup();
+    Some(cells)
+}
+
+/// 두 조직이 저마다 맡은 전선에 같은 칸이 있는가. 실행 중인지는 따지지 않는다.
+pub(crate) fn share_border(one: &Army, other: &Army) -> bool {
+    let cells = |army: &Army| front_cells(army.queue.first()).unwrap_or_default();
+    let theirs = cells(other);
+    cells(one).iter().any(|p| theirs.binary_search(p).is_ok())
+}
+
 impl Deployment<'_> {
-    pub(crate) fn ours(&self, p: ProvinceId) -> bool {
+    fn ours(&self, p: ProvinceId) -> bool {
         self.control[p.index()] == Some(self.faction)
     }
 
@@ -183,7 +199,7 @@ impl Deployment<'_> {
 
     /// 아군 경로와 명령 안의 목표만(`allowed`) 따라갔을 때에도 끊겨 있는 구간이 있는가. 현재 한 걸음
     /// 뒤에 있는 목표는 앞 칸을 확보하면 닿을 수 있으므로 단절이 아니다.
-    pub(crate) fn cut_off(
+    fn cut_off(
         &self,
         troops: &[usize],
         area: &[ProvinceId],
@@ -700,7 +716,7 @@ impl Deployment<'_> {
     }
 
     /// 같은 구간을 계속 갈 때에는 진행도를 유지한다.
-    pub(crate) fn send(&mut self, division: &mut Division, post: Option<Post>) {
+    fn send(&mut self, division: &mut Division, post: Option<Post>) {
         let Some((assignment, to)) = post else {
             division.stop();
             return;
@@ -731,7 +747,7 @@ impl Deployment<'_> {
 }
 
 /// 칸의 집합을 이웃을 따라 줄 세운다([`sim::line_up`]).
-pub(crate) fn line_up(map: &Map, members: &[ProvinceId]) -> Vec<ProvinceId> {
+fn line_up(map: &Map, members: &[ProvinceId]) -> Vec<ProvinceId> {
     let indices: Vec<usize> = members.iter().map(|p| p.index()).collect();
     sim::line_up(&indices, |p| {
         let roads = map.roads(ProvinceId::from_index(p));
@@ -855,7 +871,7 @@ fn pieces(
 
 /// 전선이 갈라졌을 때 긴 구간에만 사단이 몰리지 않게 구간마다 한 자리를 먼저 배정한다.
 /// 나머지는 각 구간의 빈 칸 수에 비례해 나누고, 구간 안에서는 기존대로 균등하게 놓는다.
-pub(crate) fn quotas(
+fn quotas(
     map: &Map,
     line: &[ProvinceId],
     ranks: &[usize],

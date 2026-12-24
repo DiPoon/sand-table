@@ -394,12 +394,12 @@ fn the_front_line_counts_a_province_that_several_fronts_share_once() {
         let posts: BTreeSet<_> = divisions.filter_map(|d| d.post).collect();
         posts
     };
-    // 두 사단은 서로 비켜 서 있고, 셋째 군단은 비어 있다. 따로 세면 3 + 3 + 4다.
+    // 두 사단은 서로 보지 않고 같은 칸에 서 있고, 셋째 군단은 비어 있다. 따로 세면 3 + 3 + 4다.
     let empty = 4 - posts(&mut game).len();
-    assert_eq!(empty, 2);
+    assert_eq!(empty, 3);
     assert_eq!(game.auto(Line::Front).len(), empty);
     let standing = game.staff.standing(Line::Front);
-    assert_eq!((standing.done, standing.goal), (2, 2));
+    assert_eq!((standing.done, standing.goal), (3, 3));
     game.run(400);
     // 네 칸에 모두 서고, 거기서 그친다.
     assert_eq!(posts(&mut game).len(), 4);
@@ -802,11 +802,12 @@ fn a_field_army_fills_both_lands_wherever_its_divisions_stand() {
     }
 }
 
-/// 야전군 없이 군단마다 전선을 맡아도 같다. 한 군단은 왼쪽의 국경만, 다른 군단은 두 땅을 모두 맡아 칸이 일부만 겹친다.
+/// 야전군 없이 군단마다 전선을 맡아도 다 채운다. 한 군단은 왼쪽의 국경만, 다른 군단은 두 땅을 모두 맡아 칸이 일부만 겹친다. 첫
+/// 장면에서는 새 사단이 다른 군단이 선 칸에 서서, 빈 칸보다 하나를 더 만든다.
 #[test]
 fn corps_with_fronts_of_their_own_fill_both_lands() {
     let scenes = [
-        ([&[4][..], &[1]], [2, 2], 2),
+        ([&[4][..], &[1]], [2, 2], 3),
         ([&[1], &[4]], [0, 2], 2),
         ([&[], &[]], [0, 2], 4),
     ];
@@ -4679,10 +4680,10 @@ fn stands(game: &Match, army: ArmyId) -> Vec<ProvinceId> {
     at
 }
 
-/// 같은 전선을 맡은 군단 하나가 없어지면, 남은 군단이 그 칸까지 나눠 선다. 전선 채우기는 그 사단들로 찰 칸에 사단을 더 만들지
+/// 같은 전선을 맡은 군단 하나가 없어져도, 남은 군단은 처음부터 그 칸까지 맡고 있었다. 그래서 전선 채우기는 사단을 더 만들지
 /// 않는다. 어떻게 해체했든 작전을 먼저 취소한 것과 같다(이슈 #103).
 #[test]
-fn the_corps_that_stays_takes_over_the_front_of_a_dissolved_one() {
+fn the_corps_that_stays_holds_the_whole_front_when_another_is_dissolved() {
     for how in LEAVING {
         for fill in [false, true] {
             let (mut game, corps) = split(&[&[1, 1], &[7, 7]]);
@@ -4719,9 +4720,9 @@ fn the_corps_that_stays_takes_over_the_sector_of_a_dissolved_one() {
     }
 }
 
-/// 야전군의 마지막 군단이 없어지면 그 전선에 설 사단이 없다. 같은 전선을 따로 맡은 군단이 나눠 선다.
+/// 야전군의 마지막 군단이 없어져도, 같은 전선을 따로 맡은 군단은 처음부터 그 전선 전체에 서 있다.
 #[test]
-fn the_front_of_a_field_army_left_without_corps_is_taken_over_as_well() {
+fn a_front_is_still_whole_when_a_field_army_beside_it_is_left_without_corps() {
     for how in LEAVING {
         if how == Leaving::CancelledFirst {
             continue; // 작전은 야전군의 것이다
@@ -4941,56 +4942,70 @@ fn a_corps_that_is_still_there_keeps_its_plans_whatever_was_heard() {
     }
 }
 
-/// 야전군에 다른 군단이 남아도, 같은 칸을 맡은 야전군 밖의 전선은 자리를 다시 정한다. 남은 군단에 사단이 없거나 모자랄 수 있다.
+/// 사단마다 맡은 칸.
+fn posts_of(game: &mut Match, army: ArmyId) -> Vec<(sim::DivisionId, Option<ProvinceId>)> {
+    let own = game.staff.divisions().iter();
+    let own = own.filter(|d| d.corps == Some(army));
+    own.map(|d| (d.id, d.post)).collect()
+}
+
+/// 야전군의 군단이 해체돼도, 같은 칸을 맡은 야전군 밖의 군단은 자리를 바꾸지 않는다. 어떻게 해체했든, 그사이에 끊겼든 같다.
 #[test]
-fn a_front_beside_a_field_army_takes_its_share_of_what_a_dissolved_corps_left() {
-    let cases: [(usize, [&[usize]; 3], usize); 2] = [
-        (2, [&[1, 1], &[7, 7], &[]], 2),
-        (6, [&[1, 1, 13, 31], &[7, 7, 13, 19], &[25]], 5),
+fn a_corps_beside_a_field_army_stays_when_one_of_the_field_is_dissolved() {
+    let cases: [(usize, [&[usize]; 3]); 2] = [
+        (2, [&[1, 1], &[7, 7], &[]]),
+        (6, [&[1, 1, 13, 31], &[7, 7, 13, 19], &[25]]),
     ];
-    for (rows, corps, most) in cases {
+    for (rows, corps) in cases {
         for how in LEAVING {
             if how == Leaving::CancelledFirst {
                 continue; // 야전군의 작전은 그대로다
             }
             let (world, corps) = split_rows(rows, &corps);
             let mut game = Match::new(world);
-            if rows == 2 {
-                game.turn_on(&[Line::Front]);
-            }
             game.hold_front(corps[0], 0);
             hold_as_field(&mut game, &corps[1..], p(0));
             game.run(5);
+            let before = posts_of(&mut game, corps[0]);
             dissolve_and_clear(&mut game, corps[1], how);
-            game.run(200);
-            let both = [stands(&game, corps[0]), stands(&game, corps[2])].concat();
-            let held: BTreeSet<_> = both.iter().collect();
-            assert_eq!(held.len(), most, "{how:?}: {both:?}");
-            assert_eq!(raised_at(&game), [], "{how:?}");
+            for tick in 0..100 {
+                game.run(1);
+                let now = posts_of(&mut game, corps[0]);
+                assert_eq!(now, before, "{rows}줄, {how:?}, {tick}");
+            }
         }
     }
 }
 
-/// 해체가 거부된 것을 듣기 전에 끊기면, 남은 군단은 이미 빈 곳으로 걷고 있다. 다시 접속하면 군단이 있는 것으로 자리를 다시 나눈다.
+/// 해체가 거부된 것을 듣기 전에 끊겨도, 같은 전선을 맡은 군단은 해체하라고 한 때에도 돌아온 뒤에도 움직이지 않는다. 아무 명령도
+/// 없었던 판과 틱마다 같다.
 #[test]
-fn a_corps_that_was_not_dissolved_while_the_page_was_away_shares_its_front_again() {
-    let (world, corps) = split_rows(4, &[&[1, 7], &[13, 19]]);
-    let mut game = Match::new(world);
-    game.turn_on(&[Line::Front]);
-    for &army in &corps {
-        game.hold_front(army, 0);
-    }
-    game.run(5);
+fn a_dissolution_nobody_heard_refused_moves_no_corps_on_the_same_front() {
+    let begin = || {
+        let (world, corps) = split_rows(4, &[&[1, 7], &[13, 19]]);
+        let mut game = Match::new(world);
+        for &army in &corps {
+            game.hold_front(army, 0);
+        }
+        game.run(5);
+        (game, corps)
+    };
+    let ((mut game, corps), (mut control, _)) = (begin(), begin());
     let army = corps[1].since(0);
     game.order(Order::DissolveCorps { army });
     let given = without_dissolving(game.staff.commands());
-    assert!(given.iter().any(|o| matches!(o, Basic::March { .. })));
     game.rejoin(&given);
     game.step(given);
-    game.run(200);
-    let all: BTreeSet<_> = corps.iter().flat_map(|&a| stands(&game, a)).collect();
-    assert_eq!(all, [1, 7, 13, 19].map(p).into());
-    assert_eq!(raised_at(&game), []);
+    control.run(1);
+    for tick in 0..200 {
+        let of = |g: &Match| -> Vec<_> {
+            let all = g.state.divisions.iter();
+            all.filter(|d| d.army == Some(corps[0])).cloned().collect()
+        };
+        assert_eq!(of(&game), of(&control), "{tick}");
+        game.run(1);
+        control.run(1);
+    }
 }
 
 /// 야전군이 지역 점령을 맡았을 때도 같다. 접수됐으면 남은 군단이 모두 맡고, 거부됐으면 둘이 나눠 맡아, 어느 쪽이든 다 차지한다.
@@ -5154,29 +5169,37 @@ fn a_division_resting_before_enemy_land_goes_on_resting_after_a_refusal_nobody_h
     assert_eq!(left[0], left[1]);
 }
 
-/// 야전군의 군단을 해체하라고 하면, 같은 전선을 맡은 야전군 밖의 군단도 자리를 다시 정한다. 그것이 거부된 것을 듣지 못하고 다시
-/// 접속하면 그 군단까지 도로 나눠야 빈칸이 남지 않는다.
+/// 야전군의 군단을 해체하라고 한 것이 거부됐는데 듣지 못하고 다시 접속하면, 야전군은 구간을 도로 나눈다. 같은 전선을 맡은
+/// 야전군 밖의 군단은 그동안에도 뒤에도 그대로다.
 #[test]
-fn a_corps_beside_a_field_army_shares_the_front_again_after_a_refusal_nobody_heard() {
+fn a_refusal_nobody_heard_divides_the_field_army_again_and_leaves_the_corps_beside_it() {
     let cases: [(u64, [&[usize]; 3]); 2] = [
         (3, [&[13, 1], &[7, 19, 19, 7], &[31]]),
         (30, [&[13, 19], &[31, 1], &[7, 19]]),
     ];
+    let mut marched = false;
     for (ticks, at) in cases {
         let (world, corps) = split_rows(6, &at);
         let mut game = Match::new(world);
         game.hold_front(corps[0], 0);
         hold_as_field(&mut game, &corps[1..], p(0));
         game.run(ticks);
+        let before = posts_of(&mut game, corps[0]);
         let army = corps[1].since(0);
         game.order(Order::DissolveCorps { army });
         let given = without_dissolving(game.staff.commands());
+        marched |= given.iter().any(|o| matches!(o, Basic::March { .. }));
         game.rejoin(&given);
         game.step(given);
-        game.run(200);
-        let held: BTreeSet<_> = corps.iter().flat_map(|&a| stands(&game, a)).collect();
-        assert_eq!(held, [1, 7, 13, 19, 25, 31].map(p).into(), "{at:?}");
+        for tick in 0..200 {
+            game.run(1);
+            assert_eq!(posts_of(&mut game, corps[0]), before, "{at:?}, {tick}");
+        }
+        let own = [stands(&game, corps[1]), stands(&game, corps[2])].concat();
+        let held: BTreeSet<_> = own.iter().collect();
+        assert_eq!(held.len(), own.len(), "{at:?}: {own:?}");
     }
+    assert!(marched, "남은 군단이 걷기 시작한 뒤라야 한다");
 }
 
 /// 해체를 접수시킨 채 다시 접속해도, 남은 사단들은 끊기지 않았을 때와 같은 자리로 간다.
