@@ -1410,6 +1410,8 @@ impl Room {
 
     /// 명령을 접수한다(tick.md §4). 지금 상태로 검증해 결과를 바로 알리고, 통과하면 다음
     /// 틱의 큐에 넣는다. 다음 틱에 엔진이 다시 검증하며, 그때의 검증이 권위다.
+    /// 자리에 앉은 사람의 명령에는 반드시 답한다. 브라우저의 참모는 답이 오지 않은 이동을 가는 중으로 보고 다시 내지 않는다
+    /// (operations.md §7).
     fn command(&mut self, client: ClientId, seq: u32, order: Option<Order>) {
         let seated = |s: &Option<Seated>| s.as_ref().is_some_and(|s| s.client == client);
         let seat = self.seats.iter().position(seated);
