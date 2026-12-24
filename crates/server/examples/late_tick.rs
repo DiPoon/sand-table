@@ -40,18 +40,23 @@ fn main() {
         .map(FactionId::from_index)
         .map(|f| (f, Staff::new(Map::of(&world), f)))
         .collect();
+    // 브라우저의 참모처럼, 재는 나라의 참모는 낸 이동마다 서버의 답을 듣는다.
+    staffs[us.index()].1.expect_answers();
+    let mut given_marches = 0;
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(1);
     let mut last = View::build(&world, &state, us);
     let mut times: [Vec<Duration>; PARTS.len()] = Default::default();
     let mut sizes = Vec::new();
     // 아직 서버에 닿지 않은 명령. 맨 앞이 이번 틱에 닿는다.
-    let mut under_way: VecDeque<Vec<Command>> = vec![Vec::new(); late].into();
+    let mut under_way: VecDeque<Vec<(u32, Command)>> = vec![Vec::new(); late].into();
     let mut counts = BTreeMap::from([("march", 0), ("same march", 0), ("other", 0)]);
     let mut marches = BTreeMap::new();
 
     for tick in 0..ticks {
         let mut commands = Vec::new();
+        // 재는 나라의 이동 가운데 이번 틱에 닿는 것들의 번호.
+        let mut arrived = Vec::new();
         for (f, staff) in &mut staffs {
             let given = attack(&world, &state, *f, staff);
             if *f != us {
@@ -75,8 +80,17 @@ fn main() {
                     *counts.entry(kind).or_insert(0) += 1;
                 }
             }
-            under_way.push_back(given);
-            commands.extend(under_way.pop_front().unwrap_or_default());
+            let given = given.into_iter().map(|command| {
+                given_marches += u32::from(command.order.division().is_some());
+                (given_marches, command)
+            });
+            under_way.push_back(given.collect());
+            for (number, command) in under_way.pop_front().unwrap_or_default() {
+                if command.order.division().is_some() {
+                    arrived.push(number);
+                }
+                commands.push(command);
+            }
         }
 
         let start = Instant::now();
@@ -91,6 +105,9 @@ fn main() {
         let bytes = message.encode_to_vec();
         let written = Instant::now();
 
+        for number in arrived {
+            staffs[us.index()].1.hear(number);
+        }
         last = view;
         if tick < ticks / 10 {
             continue;

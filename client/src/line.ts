@@ -206,7 +206,11 @@ export class Line implements LinePort {
    * Marches and halts of the staff whose results are still to come, with the tick they were to be
    * applied in, -1 until accepted, and what they are. Nobody asked for them one by one.
    */
-  private readonly quiet = new Map<number, { applied: number; what: string }>();
+  private readonly quiet = new Map<number, { applied: number; what: string; march: number }>();
+  /** How many marches and halts the staff has given since the last welcome. It counts them as well: `march` above is one's number, 0 for the rest. */
+  private marched = 0;
+  /** Those that the server has answered since the staff last got a message. */
+  private heard: number[] = [];
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
   private fed = -1;
   /** The server keeps no plans of this match yet, so the next snapshot begins them: the first time in it, not a return to it. */
@@ -497,8 +501,9 @@ export class Line implements LinePort {
           const seq = this.command(cmd);
           if (!seq) continue; // the socket is closing
           if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise" || cmd.case === "send") this.works.set(seq, cmd);
-          this.quiet.set(seq, { applied: -1, what: cmd.case });
-          if (cmd.case === "marchDivision" || cmd.case === "haltDivision") this.marches++;
+          const marches = cmd.case === "marchDivision" || cmd.case === "haltDivision";
+          if (marches) this.marches++;
+          this.quiet.set(seq, { applied: -1, what: cmd.case, march: marches ? ++this.marched : 0 });
         }
       }
     }
@@ -646,6 +651,7 @@ export class Line implements LinePort {
       this.follow(msg.value.status);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
+      this.marched = 0;
       this.works.clear();
       this.byHand.clear();
       // What the server took and has yet to apply: the next view does not show it either. It has no number any more.
@@ -677,7 +683,8 @@ export class Line implements LinePort {
     const begins = msg.case === "snapshot" && this.begins;
     if (begins) this.begins = false;
     // An empty request keeps the turn: the page is told in the order things came.
-    this.staff.ask(this.whole ? {} : { message: bytes, begins }, (answer) => {
+    const heard = this.heard.length ? this.heard.splice(0) : undefined;
+    this.staff.ask(this.whole ? {} : { message: bytes, begins, heard }, (answer) => {
       if (ws !== this.ws) return;
       if (this.past(ws, key)) {
         // The next match is open already. The page is still to be told how this one went.
@@ -748,6 +755,7 @@ export class Line implements LinePort {
     if (r.clientSeq <= LINE_SEQ) return this.show(bytes, at); // the player's own
     const asked = this.quiet.get(r.clientSeq);
     if (!asked) return; // given in the last match, and this one opened before it got to the server
+    if (asked.march) this.heard.push(asked.march);
     if (r.status === CommandStatus.ACCEPTED) {
       asked.applied = Number(r.applyTick);
       return;
