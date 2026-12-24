@@ -392,6 +392,10 @@ export const S = {
   },
   fleetsSelected: (n: number) => `함대 ${n}`,
   shipCount: (n: number) => `군함 ${n}척`,
+  /** On the card of a fleet. */
+  wearyShips: (n: number) => `${n}척 지침`,
+  fleetOrg: (org: number, weary: number) =>
+    `함대의 조직력 ${org}%${weary ? ` · ${weary}척은 조직력이 모자라 지나는 사단과 보급을 치지 못함. 내 항구 앞바다에서 쉬어야 합니다` : ""}`,
   shipsSelected: (n: number) => `군함 ${n}척 선택`,
   hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · V 바닷길 지키기 · X 명령 취소",
   unitCount: (n: number) => `부대 ${n}`,

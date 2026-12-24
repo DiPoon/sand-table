@@ -2295,8 +2295,25 @@ canvas.map.drawing {
   overflow-x: auto;
   padding: 2px;
 }
+/* What is in it lies in one row with all the rest. */
+.card-row {
+  display: contents;
+}
 .armybar:has(.selected) .army-cards {
   max-width: min(50%, calc(100% - 584px));
+}
+/* Beside the tools of a corps there is little room, but as much height as two rows take. */
+.army-cards.stacked {
+  flex-direction: column;
+  gap: 4px;
+  overflow: visible;
+}
+.army-cards.stacked .card-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 2px;
 }
 .army {
   display: flex;
@@ -2390,7 +2407,28 @@ canvas.map.drawing {
 }
 /* Two short lines: the room beside the cards is for the tools. */
 .army.fleet {
+  position: relative;
   min-width: 0;
+}
+/* Along the lower edge, where it takes no height. */
+.army-org {
+  position: absolute;
+  inset: auto 0 0 0;
+}
+.mini.org.weary {
+  background: var(--danger);
+}
+.army-weary {
+  color: #ffb35c;
+}
+/* In two rows a fleet has two lines at the most, and only what says most of it. */
+.stacked .army.fleet {
+  max-width: 104px;
+  padding-block: 3px 5px;
+}
+.stacked .army.fleet .army-number,
+.stacked .army.fleet:has(.army-watch) .army-line {
+  display: none;
 }
 .army.drop {
   border-color: var(--accent);

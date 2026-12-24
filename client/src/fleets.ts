@@ -52,6 +52,13 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: bool
   return { text: S.lanes.on, stuck: false };
 }
 
+/** How much organization these warships have of all they can have, in percent, and how many are too worn to strike what passes. */
+export function organization(store: Store, ships: readonly Division[]): { org: number; weary: number } {
+  const most = ships.reduce((n, d) => n + (store.static!.unitTypes[d.type]?.maxOrg ?? 0), 0);
+  const org = most ? Math.floor((100 * ships.reduce((n, d) => n + d.org, 0)) / most) : 0;
+  return { org, weary: ships.filter((d) => store.isWeary(d)).length };
+}
+
 const allRest = ({ ships, watch }: Fleet) => !!watch && ships.every((id) => watch.resting.includes(id));
 
 /**

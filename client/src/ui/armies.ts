@@ -5,7 +5,7 @@ import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/sta
 import { placeName } from "../names";
 import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
-import { FLEET, fleetNumber, isFleet, MAX_FLEETS, watchOf } from "../fleets";
+import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, watchOf } from "../fleets";
 import { type Doing, doing, groupOf } from "../roster";
 import type { Army, Mission, Store } from "../store";
 import { directlyLed, standing } from "../standing";
@@ -129,6 +129,8 @@ export class ArmyBar {
   private readonly ghost: HTMLElement;
   /** The divisions in no corps, after the cards. */
   private readonly loose: HTMLElement;
+  /** The cards of the corps, and those of the fleets: one row, or two while a corps is selected and its tools take the room beside. */
+  private readonly rows: readonly [corps: HTMLElement, fleets: HTMLElement];
   /** One for every fleet there can be, and the last for the warships in none. */
   private readonly fleets: readonly HTMLElement[];
   private drag: { corps: number; x: number; y: number; id: number; ghost?: HTMLElement } | null = null;
@@ -149,21 +151,23 @@ export class ArmyBar {
     this.cards.setAttribute("role", "group");
     this.cards.setAttribute("aria-label", S.armies);
     this.ghost = el("div", "army founding");
-    this.loose = button(this.cards, "army loose");
+    this.rows = [el("div", "card-row", this.cards), el("div", "card-row", this.cards)];
+    this.loose = button(this.rows[0], "army loose");
     this.loose.dataset.army = "0";
     this.loose.title = S.roster.looseHint;
     this.loose.onclick = () => actions.loose();
     this.fleets = [...Array.from({ length: MAX_FLEETS }, (_, i) => FLEET + 1 + i), FLEET].map((fleet) => {
-      const card = button(this.cards, "army fleet");
+      const card = button(this.rows[1], "army fleet");
       card.dataset.army = String(fleet);
       card.title = fleet === FLEET ? S.roster.looseShipsHint : S.roster.fleetHint;
       card.onclick = (e) => actions.fleet(fleet, e.ctrlKey || e.metaKey);
       return card;
     });
     this.cards.addEventListener("wheel", (e) => {
-      if (this.cards.scrollWidth <= this.cards.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const box = this.cards.classList.contains("stacked") ? this.rows.find((r) => r.contains(e.target as Node)) : this.cards;
+      if (!box || box.scrollWidth <= box.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
-      this.cards.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      box.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     }, { passive: false });
 
     this.actionsRow = el("div", "army-actions", this.root);
@@ -303,7 +307,8 @@ export class ArmyBar {
 
   /** Frames with the cards of their corps in them, and the cards of the others, by the number of the first corps. */
   private buildCards(store: Store, plans: Army[]) {
-    this.cards.replaceChildren();
+    const [row] = this.rows;
+    row.replaceChildren();
     this.boxes.clear();
     const card = (parent: HTMLElement, a: Army) => {
       const b = button(parent, "army");
@@ -320,9 +325,9 @@ export class ArmyBar {
     const first = (a: Army) => a.field ? store.corpsNumber(plans.find((c) => c.parent === a.id)?.id ?? 0) || Infinity : store.corpsNumber(a.id);
     const tops = plans.filter((a) => !a.parent).sort((a, b) => first(a) - first(b) || a.id - b.id);
     for (const a of tops) {
-      let parent = this.cards;
+      let parent = row;
       if (a.field) {
-        parent = el("div", "field-frame", this.cards);
+        parent = el("div", "field-frame", row);
         parent.dataset.field = String(a.id);
         parent.style.setProperty("--army", armyColor(store, a.id));
         this.boxes.set(a.id, parent);
@@ -341,10 +346,11 @@ export class ArmyBar {
         b.onpointercancel = (e) => this.endDrag(e, false);
       }
     }
-    this.cards.append(this.loose, ...this.fleets);
+    row.append(this.loose);
   }
 
   private showCards(store: Store, state: ArmyBarState) {
+    this.cards.classList.toggle("stacked", state.selected !== 0 && store.divisions.some((d) => d.own && store.isShip(d)));
     const st = store.static!;
     const { plans, picked } = state;
     const troops = new Map<number, number>();
@@ -438,12 +444,17 @@ export class ArmyBar {
       }
       const own = store.fleets.find((f) => f.number === n);
       const watch = own && watchOf(store, own);
+      const { org, weary } = organization(store, ships);
+      const bar = el("span", weary ? "mini org weary" : "mini org", el("span", "army-org", box));
+      bar.style.width = `${org}%`;
+      bar.parentElement!.title = S.fleetOrg(org, weary);
+      if (weary) el("span", "army-weary", box.querySelector<HTMLElement>(".army-line")!, S.wearyShips(weary));
       if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.text);
       const busy = pressing(ships.map((d) => doing(store, d).what));
       // The word on the watch says where it is out to, and that it rests.
       const more = busy === "fighting" || busy === "retreating" || (busy === "moving" && own?.watch?.out === -1);
       if (busy && (!watch?.text || more)) {
-        el("span", "army-exec", box.lastElementChild as HTMLElement, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
+        el("span", "army-exec", (box.querySelector(".army-watch") ?? box.querySelector(".army-line")) as HTMLElement, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
       }
     }
   }

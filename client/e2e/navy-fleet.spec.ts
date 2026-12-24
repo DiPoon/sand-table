@@ -230,4 +230,54 @@ test("warships go in fleets", async ({ page }) => {
     await expect(card(page, "8함대")).toContainText("지키는 중");
     expect((await watch())?.home).toBe(beyond);
   });
+
+  await test.step("a card says how much organization the fleet has, and how many are too worn to strike", async () => {
+    const bar = card(page, "8함대").locator(".army-org");
+    /** Gives the first of the fleet so much organization, in thousandths, in the view of the page: the match is paused. */
+    const wear = (org: number) => page.evaluate((org) => {
+      const g = window.sandtable;
+      const ships = g.store.fleets.find((f) => f.number === 8)!.ships.map((id) => g.store.division(id)!);
+      const most = g.store.static!.unitTypes[ships[0].type].maxOrg;
+      for (const [i, d] of ships.entries()) d.org = i ? most : (most * org) / 1000;
+      g["updateArmies"]();
+      return Math.floor((100 * (ships.length - 1) + org / 10) / ships.length);
+    }, org);
+    for (const [org, weary] of [[1000, false], [250, false], [249, true]] as const) {
+      const percent = await wear(org);
+      await expect(bar).toHaveAttribute("title", weary ? new RegExp(`^함대의 조직력 ${percent}% · 1척은 .*치지 못함`) : `함대의 조직력 ${percent}%`);
+      const [is, whole] = await bar.evaluate((e) => [e.firstElementChild!, e].map((b) => b.getBoundingClientRect().width));
+      expect(Math.abs(is / whole - percent / 100)).toBeLessThan(0.02);
+      await expect(card(page, "8함대").locator(".army-weary")).toHaveText(weary ? ["1척 지침"] : []);
+    }
+    await shot(page, "worn");
+    await wear(1000);
+  });
+
+  await test.step("beside the tools of a corps every fleet can be reached, though the window is narrow", async () => {
+    const ids = await page.evaluate(() => {
+      const { store } = window.sandtable;
+      return store.divisions.filter((d) => d.own && store.isShip(d)).map((d) => d.id).slice(0, 8);
+    });
+    expect(ids).toHaveLength(8);
+    for (const [i, id] of ids.entries()) {
+      await page.keyboard.press("Escape");
+      await page.evaluate((id) => window.sandtable.selectOnly(id), id);
+      await page.keyboard.press(`Control+${i + 1}`);
+      await expect.poll(async () => (await fleets(page)).some(([n, ...of]) => n === i + 1 && of.includes(id))).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("1");
+    await expect(page.locator(".corps-tools")).toBeVisible();
+    await redrawn(page);
+    await shot(page, "beside-corps");
+    // In sight as far as the last of its edges.
+    const covered = await page.locator(".army.fleet:visible").evaluateAll((all) => all.flatMap((e) => {
+      const { left, right, top, bottom } = e.getBoundingClientRect();
+      const seen = [[left + 6, top + 6], [right - 3, bottom - 6]].every(([x, y]) => e.contains(document.elementFromPoint(x, y)));
+      return seen ? [] : [e.textContent];
+    }));
+    expect(covered).toEqual([]);
+    await card(page, "7함대").click();
+    expect(await selected(page)).toEqual((await fleets(page)).find(([n]) => n === 7)!.slice(1).sort((a, b) => a - b));
+  });
 });
