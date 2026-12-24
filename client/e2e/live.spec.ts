@@ -4,7 +4,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { join, pause, resume } from "./army-match";
+import { advance, join, resume } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8101", viewport: { width: 1280, height: 760 } });
 
@@ -175,5 +175,60 @@ test("what is held down survives the ticks", async ({ context }) => {
     await expect(commander).toBeFocused();
     await a.keyboard.press("Escape");
   });
-  await pause(a);
+
+  await test.step("a key that is held down does what one press does; the speed and the brush go on", async () => {
+    // As a keyboard does it: the key goes down again and again until it is let go.
+    const hold = async (key: string, times = 20) => {
+      for (let i = 0; i < times; i++) {
+        await a.keyboard.down(key);
+        await a.waitForTimeout(20);
+      }
+      await a.keyboard.up(key);
+    };
+    // What is asked of the server, and the tools that were in hand.
+    await a.evaluate(() => {
+      const g = window.sandtable as unknown as {
+        control(cmd: { case: string; value: unknown }): unknown; setTool(tool: string | null): void; asked: string[]; tools: (string | null)[];
+      };
+      const [control, setTool] = [g.control.bind(g), g.setTool.bind(g)];
+      [g.asked, g.tools] = [[], []];
+      g.control = (cmd) => (g.asked.push(`${cmd.case} ${Object.values(cmd.value as object)}`), control(cmd));
+      g.setTool = (tool) => (g.tools.push(tool), setTool(tool));
+    });
+    const told = (what: "asked" | "tools") => a.evaluate((what) => (window.sandtable as unknown as Record<string, unknown[]>)[what].splice(0), what);
+
+    await a.keyboard.press("Escape");
+    await a.locator('.army[data-army="1"]').click();
+    await told("tools"); // Escape and the card put away what was in hand
+    for (const [key, tool] of [["f", "front"], ["r", "destroy"], ["g", "occupy"]]) {
+      await hold(key);
+      expect(await told("tools"), key).toEqual([tool]);
+    }
+    const size = () => a.evaluate(() => (window.sandtable as unknown as { size: number }).size);
+    await hold("BracketLeft", 9);
+    expect(await size()).toBe(1);
+    await hold("BracketRight", 9);
+    expect(await size()).toBe(3);
+    await a.keyboard.press("Escape");
+
+    await hold("Space");
+    await expect(a.locator(".pause")).toHaveAttribute("data-paused", "true");
+    expect(await told("asked")).toEqual(["setPause true"]);
+    await hold("Minus", 9);
+    expect(await told("asked")).toEqual(["setSpeed 4", "setSpeed 3", "setSpeed 2", "setSpeed 1"]);
+
+    // While it stands still, so that no corps comes between the presses but by them.
+    const corps = () => a.evaluate(() => window.sandtable.store.corps().length);
+    const before = await corps();
+    await a.evaluate(() => {
+      const g = window.sandtable as unknown as { selectArmy(id: number): void; selected: Set<number> };
+      g.selectArmy(0);
+      g.selected.add(window.sandtable.store.divisions.find((d) => d.own)!.id);
+    });
+    await a.keyboard.down("Control");
+    await hold("9");
+    await a.keyboard.up("Control");
+    await advance(a, 2);
+    expect(await corps()).toBe(before + 1);
+  });
 });
