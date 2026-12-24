@@ -470,7 +470,7 @@ pub struct Receiver {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Aside {
     army: ArmyId,
-    receives: bool,
+    receiver: Option<Receiver>,
     favored: bool,
     given_up: Vec<GivenUp>,
 }
@@ -615,7 +615,7 @@ impl Production {
         let given_up = self.given_up.iter().copied();
         let aside = Aside {
             army,
-            receives: self.receivers.iter().any(|r| r.army == army),
+            receiver: self.receivers.iter().find(|r| r.army == army).copied(),
             favored: self.supply.favored.contains(&army),
             given_up: given_up.filter(|g| g.of_corps(army)).collect(),
         };
@@ -629,8 +629,13 @@ impl Production {
             return;
         };
         let aside = self.aside.remove(at);
-        if aside.receives {
+        if let Some(receiver) = aside.receiver {
             self.receive(army, true);
+            // 다음 뷰까지 앞서 따진 까닭을 그대로 보인다.
+            let mut all = self.receivers.iter_mut();
+            if let Some(own) = all.find(|r| r.army == army) {
+                *own = receiver;
+            }
         }
         if aside.favored {
             self.supply.favor(army, true);

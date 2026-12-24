@@ -69,7 +69,7 @@ pub(crate) fn resume(
     // 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아갔으면, 자리를 나눠 준 명령도 없던 일이 됐다. 실행 중인 조직은 모두 지금의
     // 사단들에서 다시 나눈다.
     let rewound = plans.is_some_and(|plans| plans.tick > view.tick);
-    // 끊기기 전의 참모가 해체하라고 한 군단. 그때 남은 조직의 자리까지 다시 정했다.
+    // 끊기기 전의 참모가 해체하라고 한 군단. 그때 이미 남은 조직의 자리를 다시 정해 걷게 했다.
     let told = desk.armies.iter().filter(|a| !a.field && a.dissolved);
     let told: Vec<_> = told.map(|a| a.id).collect();
     // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다. 같은 칸을 맡은 다른 전선도 그렇다.
@@ -81,6 +81,13 @@ pub(crate) fn resume(
         .filter(|a| bereft(a))
         .map(|a| a.id)
         .collect();
+    // 그 군단이 아직 있으면 서버가 거부했거나, 해체가 틱을 기다리고 있다. 거부됐으면 군단이 있는 것으로 자리를 도로 나눠야 한다.
+    for i in told
+        .into_iter()
+        .filter_map(|id| army::find(&desk.armies, id))
+    {
+        again.extend(desk.holders(desk.front_left_by(i)));
+    }
 
     // 맡던 땅이 달라졌거나 작전이 끝나 다음 것으로 넘어간 조직은 자리를 다시 나눈다.
     let current = |desk: &Desk| -> Vec<_> {
@@ -113,7 +120,7 @@ pub(crate) fn resume(
         .iter()
         .filter_map(|d| Some((d, d.own.as_ref()?)));
     desk.divisions = own.map(|(d, own)| Division::seen(d, own)).collect();
-    let (dissolved, bereft) = desk.realign(view, pending, &told);
+    let (dissolved, bereft) = desk.realign(view, pending);
     gone.extend(dissolved);
     again.extend(bereft);
     let marches = marches(pending);

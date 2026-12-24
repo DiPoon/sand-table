@@ -266,7 +266,8 @@ export const SetProductionSchema: GenMessage<SetProduction> = /*@__PURE__*/
   messageDesc(file_sandtable_v1_staff, 3);
 
 /**
- * A build, a raise or a send of the staff that was not sent, or that the server refused.
+ * A build, a raise or a send of the staff that was not sent, or that the server refused. Or the
+ * dissolution of a corps that the server refused: the corps goes on as it was.
  *
  * @generated from message sandtable.v1.DroppedCommand
  */

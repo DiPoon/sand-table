@@ -214,18 +214,12 @@ impl Desk {
         gone
     }
 
-    /// 이 군단이 없어지면 아무도 지키지 않게 되는 전선의 칸. 군단이 제 전선을 맡았거나, 그 전선을 맡은 야전군의 하나 남은
-    /// 군단일 때다. 야전군에 다른 군단이 남으면 야전군이 구간을 다시 나누므로 비지 않는다.
+    /// 이 군단이 따르는 조직(군단 자신이나 야전군)이 지키는 전선의 칸. 군단이 없어지면 그만큼 비므로, 그 칸을 맡은 조직은 모두
+    /// 자리를 다시 정한다. 야전군에 다른 군단이 남아도 그렇다: 남은 사단이 모자라 야전군이 다 지키지 못할 수 있다.
     pub(crate) fn front_left_by(&self, index: usize) -> Vec<ProvinceId> {
-        let id = self.armies[index].id;
-        let Some(owner) = army::effective(&self.armies, id) else {
-            return Vec::new();
-        };
-        let mut others = self.armies.iter().filter(|a| !a.field && a.id != id);
-        if others.any(|a| army::effective(&self.armies, a.id) == Some(owner)) {
-            return Vec::new();
-        }
-        held_front(&self.armies[owner]).unwrap_or_default()
+        let owner = army::effective(&self.armies, self.armies[index].id);
+        let front = owner.and_then(|owner| held_front(&self.armies[owner]));
+        front.unwrap_or_default()
     }
 
     /// 사단의 소속을 서버의 것으로 고친다. `gone`은 해체된 군단들이다. 그 번호로 새로 생긴 군단의 사단일 수 있다.
@@ -242,15 +236,13 @@ impl Desk {
     }
 
     /// 다시 접속했다. 사단의 소속, 군단의 목록, 만들고 있는 군단의 수를 뷰의 것으로 되돌리고, 그 위에 `pending`의 편성을
-    /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다. `known`은 그 가운데 끊기기 전의 참모가 해체하기로
-    /// 하고 남은 조직의 자리까지 다시 정해 둔 군단이다.
+    /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다.
     ///
     /// 해체된 군단들과, 그 해체 때문에 자리를 다시 나눌 조직들을 돌려준다.
     pub(crate) fn realign(
         &mut self,
         view: &View,
         pending: &[sim::Order],
-        known: &[ArmyId],
     ) -> (Vec<ArmyId>, Vec<ArmyId>) {
         let mut gone = self.meet_corps(view);
         let mut again = Vec::new();
@@ -265,17 +257,10 @@ impl Desk {
             // 서버가 접수한 것이므로 거부될 일이 없다. 거부되면 다음 뷰가 맞춘다.
             match order {
                 sim::Order::Assign { divisions, to } => drop(self.assign(divisions, *to)),
-                &sim::Order::DissolveCorps { army } => {
-                    let owner = army::effective(&self.armies, army.id);
-                    let owner = owner.map(|i| self.armies[i].id);
-                    if self.dissolve(army).is_ok() {
-                        let left = self.disband();
-                        gone.push(army.id);
-                        if !known.contains(&army.id) {
-                            again.extend(owner);
-                            again.extend(self.holders(left));
-                        }
-                    }
+                &sim::Order::DissolveCorps { army } if self.dissolve(army).is_ok() => {
+                    let left = self.disband();
+                    gone.push(army.id);
+                    again.extend(self.holders(left));
                 }
                 _ => {}
             }
