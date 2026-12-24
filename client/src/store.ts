@@ -876,6 +876,11 @@ export class Store {
   /** The corps as the server knows them. */
   private corpsViews: Corps[] = [];
   private plan: StaffPlan | undefined;
+  /** Whether the staff has said anything yet: without it there are no fleets. */
+  get hasPlan(): boolean {
+    return !!this.plan;
+  }
+
   /** Says what an order would take on. */
   readonly designator = new Designator();
   /** Outstanding inputs are for the preview only. The armies above are always the staff's last plan. */

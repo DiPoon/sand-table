@@ -204,6 +204,18 @@ test("warships go in fleets", async ({ page }) => {
     expect(await lit()).toBe(0);
     await button.click();
     await expect.poll(async () => (await watch())?.home).toBe(beyond);
+    // What keeps it from its watch comes with a tick, not with an answer to the player. The next one says so here.
+    await page.evaluate((sea) => {
+      const { store } = window.sandtable;
+      const delta = store.delta.bind(store);
+      store.delta = (d, plan) => {
+        plan?.fleets.find((f) => f.number === 8)?.watch?.outmatched.push(sea);
+        store.delta = delta;
+        return delta(d, plan);
+      };
+    }, sea);
+    await run(page, 1);
+    await expect(page.locator(".toast", { hasText: "더 세서 8함대가 나서지 않습니다" })).toBeVisible();
     // Of one of its warships alone there is nothing to ask.
     await page.locator(".roster-list li[data-division]").first().click();
     await expect(button).toBeHidden();

@@ -9,7 +9,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { dangers, elsewhere, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
-import { Lack } from "./gen/sandtable/v1/staff_pb";
+import { Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { FLEET, FleetWatch, isFleet, vacantFleets, watched, watchOf, wholeFleets } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
@@ -643,18 +643,28 @@ describe("a fleet that keeps the sea lanes", () => {
     number: 1, ships: [2, 3], ...(watch && { watch: { home: 2, reach: 1, out: -1, resting: [], outmatched: [], ...watch } }),
   });
 
-  beforeEach(() => start([ship(2, 2), ship(3, 2)]));
+  beforeEach(() => {
+    start([ship(2, 2), ship(3, 2)]);
+    store.planned(create(StaffPlanSchema, {}));
+  });
 
   it("says what it does, and stands out where it waits for the player", () => {
     const says = (watch?: Partial<Watch>) => watchOf(store, fleet(watch));
     expect(says()).toEqual({ text: "", stuck: false });
     expect(says({})).toEqual({ text: S.lanes.on, stuck: false });
     expect(says({ out: 3, outmatched: [4] })).toEqual({ text: S.lanes.out("먼바다"), stuck: false });
-    expect(says({ outmatched: [4] })).toEqual({ text: S.lanes.outmatched("p5 앞바다"), stuck: true });
+    expect(says({ outmatched: [4] })).toEqual({ text: S.lanes.outmatched("p5 앞바다", 0), stuck: true });
     // One that rests leaves the other to keep the watch. By a port both come back on their own.
     expect(says({ resting: [2] }).text).toBe(S.lanes.on);
     expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.resting, stuck: false });
     expect(says({ resting: [2, 3], home: 3 })).toEqual({ text: S.lanes.spent, stuck: true });
+    // One that has left the fleet does not count for one that rests.
+    expect(says({ resting: [2, 5], home: 3 }).text).toBe(S.lanes.on);
+    expect(says({ outmatched: [2, 4] })).toEqual({ text: S.lanes.shutOut, stuck: true });
+    expect(says({ outmatched: [3, 4], home: 2 }).text).toBe(S.lanes.outmatched("먼바다", 1));
+    // An enemy warship at the port, or a fight, does not send it to look for another.
+    store.provinces[1].inBattle = true;
+    expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.resting, stuck: false });
   });
 
   it("reaches over the sea alone, as far as the staff says", () => {
@@ -670,10 +680,15 @@ describe("a fleet that keeps the sea lanes", () => {
       return news.observe(store).map(({ text, sea }) => [text, sea]);
     };
     expect(told({ outmatched: [4] })).toEqual([]);
+    store.tick += 24;
     expect(told({ outmatched: [3, 4] })).toEqual([[S.lanes.toldOutmatched("1함대", "먼바다"), 3]]);
     expect(told({ outmatched: [3, 4] })).toEqual([]);
     expect(told({ outmatched: [3] })).toEqual([]);
-    expect(told({ outmatched: [3, 4] })).toHaveLength(1);
+    expect(told({ outmatched: [3, 4] })).toEqual([]);
+    expect(told({})).toEqual([]);
+    store.tick += 24;
+    expect(told({ outmatched: [3] })).toHaveLength(1);
+    expect(told({ outmatched: [2] })).toEqual([[S.lanes.toldShutOut("1함대"), 2]]);
     expect(told({ home: 3, resting: [2, 3] })).toEqual([[S.lanes.toldSpent("1함대"), 3]]);
     expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
     expect(told({ resting: [2, 3] })).toEqual([]);

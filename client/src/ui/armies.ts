@@ -440,8 +440,9 @@ export class ArmyBar {
       const watch = own && watchOf(store, own);
       if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.text);
       const busy = pressing(ships.map((d) => doing(store, d).what));
-      // The word on the watch says where it goes and that it rests.
-      if (busy && (!watch?.text || busy === "fighting" || busy === "retreating")) {
+      // The word on the watch says where it is out to, and that it rests.
+      const more = busy === "fighting" || busy === "retreating" || (busy === "moving" && own?.watch?.out === -1);
+      if (busy && (!watch?.text || more)) {
         el("span", "army-exec", box.lastElementChild as HTMLElement, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
       }
     }

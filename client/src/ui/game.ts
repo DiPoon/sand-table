@@ -505,7 +505,7 @@ export class Game {
     if (c === "snapshot" || c === "delta" || c === "plan") {
       timed("notices", () => {
         this.followFleets();
-        if (c === "plan") this.tellWatches();
+        this.tellWatches();
         this.syncPending();
         this.followUp();
         this.alertChanges();
@@ -1235,7 +1235,10 @@ export class Game {
   }
 
   private tellWatches() {
-    for (const { text, fleet, sea } of this.fleetWatch.observe(this.store)) {
+    const { status, factionId, whole } = this.store;
+    const news = this.fleetWatch.observe(this.store);
+    if (whole || status?.phase === MatchPhase.ENDED || status?.defeats.some((d) => d.factionId === factionId)) return;
+    for (const { text, fleet, sea } of news) {
       this.announce(text, "error", 8000, () => {
         this.showProvince(sea);
         this.pickFleet(FLEET + fleet);
@@ -1494,7 +1497,7 @@ export class Game {
    */
   cancelDivisionOrders() {
     const { fleets, others } = this.wholeFleets(this.selected);
-    const able = this.store.fleets.filter((f) => fleets.includes(f.number) && this.leaving(f.ships).length < f.ships.length);
+    const able = this.store.fleets.filter((f) => fleets.includes(f.number) && (f.watch || this.leaving(f.ships).length < f.ships.length));
     for (const { number: fleet } of able) if (!this.session.order({ case: "recallFleet", value: { fleet } })) return this.unsent();
     for (const id of others) {
       const d = this.store.division(id);

@@ -40,16 +40,24 @@ export function wholeFleets(store: Store, ids: Iterable<number>): { fleets: numb
 export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: boolean } {
   const { watch } = fleet;
   if (!watch) return { text: "", stuck: false };
-  const name = (sea: number) => placeName(store.static, sea);
-  if (watch.out >= 0) return { text: S.lanes.out(name(watch.out)), stuck: false };
+  if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
-  if (watch.resting.length === fleet.ships.length) return { text: S.lanes.resting, stuck: false };
-  if (watch.outmatched.length) return { text: S.lanes.outmatched(watch.outmatched.map(name).join(", ")), stuck: true };
+  if (allRest(fleet)) return { text: S.lanes.resting, stuck: false };
+  if (watch.outmatched.includes(watch.home)) return { text: S.lanes.shutOut, stuck: true };
+  if (watch.outmatched.length) {
+    const names = [...new Set(watch.outmatched.map((sea) => placeName(store.static, sea)))]; // the open sea has but one
+    return { text: S.lanes.outmatched(names[0], names.length - 1), stuck: true };
+  }
   return { text: S.lanes.on, stuck: false };
 }
 
-/** Whether all of it is worn out, and nothing mends it where it goes to rest. */
-const spent = (store: Store, { ships, watch }: Fleet) => !!watch && watch.resting.length === ships.length && !store.havens().includes(watch.home);
+const allRest = ({ ships, watch }: Fleet) => !!watch && ships.every((id) => watch.resting.includes(id));
+
+/**
+ * Whether all of it is worn out and its home is by no port, so that it will not come back on its own. A fight or an enemy
+ * warship at the port holds up the mending only while it lasts.
+ */
+const spent = (store: Store, fleet: Fleet) => allRest(fleet) && !store.static!.lanes[fleet.watch!.home].some((p) => store.isPort(p));
 
 /** The seas that the fleet goes out to, its own among them. */
 export function watched(store: Store, { watch }: Fleet): number[] {
@@ -69,26 +77,41 @@ export interface WatchNews {
   sea: number;
 }
 
+/** Ticks for which nothing of the kind is told of the same fleet again: a match in strength tips back and forth, enemies move. */
+const TOLD = 24;
+
 /** Tells what keeps a fleet from its watch, once for each time it does. */
 export class FleetWatch {
-  private before: Map<number, { spent: boolean; outmatched: readonly number[] }> | null = null;
+  private before: Set<string> | null = null;
+  private readonly told = new Map<string, number>();
 
   /** Another match, or a connection anew: what it finds there is not news. */
   reset() {
     this.before = null;
+    this.told.clear();
   }
 
   observe(store: Store): WatchNews[] {
-    const { before } = this;
-    this.before = new Map(store.fleets.map((f) => [f.number, { spent: spent(store, f), outmatched: f.watch?.outmatched ?? [] }]));
-    if (!before) return [];
-    return store.fleets.flatMap(({ number, watch }) => {
-      if (!watch) return [];
-      const [was, is] = [before.get(number), this.before!.get(number)!];
-      const news = is.outmatched.filter((sea) => !was?.outmatched.includes(sea))
-        .map((sea) => ({ text: S.lanes.toldOutmatched(S.fleet(number), placeName(store.static, sea)), fleet: number, sea }));
-      if (is.spent && !was?.spent) news.push({ text: S.lanes.toldSpent(S.fleet(number)), fleet: number, sea: watch.home });
-      return news;
+    if (!store.hasPlan) return [];
+    const now = new Map<string, WatchNews & { kind: string }>();
+    for (const fleet of store.fleets) {
+      const { number, watch } = fleet;
+      if (!watch) continue;
+      const name = S.fleet(number);
+      for (const sea of watch.outmatched) {
+        const kind = sea === watch.home ? "home" : "out";
+        const text = kind === "home" ? S.lanes.toldShutOut(name) : S.lanes.toldOutmatched(name, placeName(store.static, sea));
+        now.set(`${number} ${sea}`, { text, fleet: number, sea, kind });
+      }
+      if (spent(store, fleet)) now.set(`${number} spent`, { text: S.lanes.toldSpent(name), fleet: number, sea: watch.home, kind: "spent" });
+    }
+    const { before, told } = this;
+    this.before = new Set(now.keys());
+    return [...now].flatMap(([key, { kind, ...news }]) => {
+      const last = told.get(`${news.fleet} ${kind}`);
+      if (before?.has(key) || (last !== undefined && store.tick < last + TOLD)) return [];
+      told.set(`${news.fleet} ${kind}`, store.tick);
+      return before ? [news] : [];
     });
   }
 }

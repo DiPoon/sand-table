@@ -206,7 +206,8 @@ export class InfoPanel {
       this.watch.setAttribute("aria-pressed", String(on));
     }
     if (troops.length || this.listing) this.assignment(store, troops);
-    this.cancel.hidden = !this.listing && own.every((d) => d.retreating);
+    this.cancel.hidden = !this.listing && own.every((d) => d.retreating) && !fleets.some((f) => f.watch);
+    this.cancel.title = troops.length || !ships.length ? S.cancelOrdersHint : S.cancelShipsHint;
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {
