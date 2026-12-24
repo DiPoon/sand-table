@@ -529,7 +529,12 @@ impl Desk {
             while !d.waypoints.is_empty() && d.path.is_empty() && d.entered_from.is_none() {
                 let to = d.waypoints.remove(0);
                 let unit = map.unit_type(d.unit_type);
-                if let Some(path) = pathfinder.find_direct(map, unit, ours, d.location, to) {
+                if let Some(mut path) = pathfinder.find_direct(map, unit, ours, d.location, to) {
+                    if d.landing {
+                        // 안쪽을 찍어 두었어도 내린 데서 멈춘다.
+                        let shore = path.iter().position(|&p| !map.is_sea(p));
+                        path.truncate(shore.map_or(path.len(), |i| i + 1));
+                    }
                     d.walk(path);
                 } else if to != d.location {
                     d.waypoints.clear();

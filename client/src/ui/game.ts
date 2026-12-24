@@ -452,6 +452,9 @@ export class Game {
       // Only own divisions that still exist stay selected.
       for (const id of this.selected) if (!this.store.division(id)?.own) this.selected.delete(id);
       if (c === "snapshot") {
+        // What was not answered before the connection broke never will be.
+        this.cancels.clear();
+        this.cancelled = [];
         this.pending.clear(); // a reconnect: earlier results will not come
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = 0;
@@ -479,8 +482,7 @@ export class Game {
     }
     if (c === "plan") {
       this.tellRecalled(this.recalled.splice(0));
-      const landing = this.landingFirst(this.cancelled.splice(0)).length;
-      if (landing) this.toasts.show(S.landThenStop(landing));
+      this.tellCancelled();
     }
     if (c === "snapshot" || c === "delta" || c === "plan") {
       timed("notices", () => {
@@ -1407,6 +1409,13 @@ export class Game {
     this.requestDraw();
   }
 
+  /** Told once for all the corps that had it cancelled together: when the last of them is answered. */
+  private tellCancelled() {
+    if (this.cancels.size) return;
+    const landing = this.landingFirst(this.cancelled.splice(0)).length;
+    if (landing) this.toasts.show(S.landThenStop(landing));
+  }
+
   /** Those of `ids` that are on the water and go on to a shore though nobody sends them any more. */
   private landingFirst(ids: number[]): Division[] {
     const { static: st } = this.store;
@@ -1955,7 +1964,7 @@ export class Game {
       this.updatePanel();
     }
     this.recalls.delete(r.clientSeq);
-    this.cancels.delete(r.clientSeq);
+    if (this.cancels.delete(r.clientSeq)) this.tellCancelled();
     // Refused by the staff or by the server: on receipt, or (rarely) later when it was applied.
     this.pending.delete(r.clientSeq);
     this.syncPending();

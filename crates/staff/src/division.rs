@@ -57,6 +57,9 @@ pub struct Division {
     pub post: Option<ProvinceId>,
     /// 자리와 길의 까닭.
     pub assignment: Assignment,
+    /// 직접 받은 명령이 아니라, 거둬진 명령의 배를 타고 내릴 데까지만 가는 중인가([`Division::finish_crossing`]).
+    /// 처음 닿는 땅에서 멈추고, 그 전에 군단이 새로 집결하면 바다에서 바로 따른다.
+    pub(crate) landing: bool,
 }
 
 impl Division {
@@ -81,6 +84,7 @@ impl Division {
             } else {
                 Assignment::Idle
             },
+            landing: false,
         }
     }
 
@@ -130,6 +134,7 @@ impl Division {
         }
         self.post = None;
         self.assignment = Assignment::Manual;
+        self.landing = true;
         if let Some(landing) = self.path.iter().position(ashore) {
             self.path.truncate(landing + 1);
             self.waypoints.clear();
@@ -140,6 +145,7 @@ impl Division {
 
     /// 조직에서 받은 자리를 지운다. 길은 그대로라 후퇴 중인 사단에도 쓴다.
     pub(crate) fn forget(&mut self) {
+        self.landing = false;
         self.post = None;
         self.assignment = Assignment::Idle;
     }

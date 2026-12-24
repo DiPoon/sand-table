@@ -567,7 +567,7 @@ fn a_cancelled_corps_stops_ashore() {
 }
 
 /// 명령이 거둬진 바다 위의 사단은 가던 해안에 내린 다음에 선다. 바다의 한 칸을 거쳐 그 해안으로 가던 군단이어도 같고, 그 뒤에 더
-/// 갈 곳은 없어진다. 바다까지만 가라고 한 것은 그 자리에 서고, 해체할 때만 땅에서처럼 가던 칸까지 간다.
+/// 갈 곳은 없어진다. 바다까지만 가라고 한 것은 그 자리에 선다.
 #[test]
 fn whatever_takes_its_orders_back_a_crossing_ends_ashore() {
     const B: ArmyId = ArmyId(3);
@@ -607,13 +607,106 @@ fn whatever_takes_its_orders_back_a_crossing_ends_ashore() {
             g.until("it is at sea", |g| g.d(1).location == p(3));
             act(&mut g);
             g.wait(120);
-            let ends = if (what, ends) == ("dissolve", 3) {
-                4
-            } else {
-                ends
-            };
             let stands = (g.d(1).location.index(), g.path(1).len());
             assert_eq!(stands, (ends, 0), "{what}");
+        }
+    }
+}
+
+/// 거쳐 갈 바다 칸에 먼저 닿아 나머지를 기다리던 사단도, 명령이 거둬지면 바다에 남지 않고 그다음 해안에 내린다.
+#[test]
+fn who_waits_at_sea_for_the_others_lands_too() {
+    for dissolves in [false, true] {
+        // 1번은 부두 옆에서, 2번은 멀리서 떠난다.
+        let mut g = Game::new(&["AAAAAA~~AAAB"], &[5, 0], &[]);
+        let destination = p(6);
+        let army = A;
+        assert_eq!(g.order(&[Order::MoveArmy { army, destination }]), []);
+        let destination = p(8);
+        assert_eq!(g.order(&[Order::MoveArmyNext { army, destination }]), []);
+        g.until("the first waits at sea", |g| {
+            g.d(1).location == p(6) && g.path(1).is_empty()
+        });
+        assert_ne!(g.d(2).location, p(6));
+        let army = g.state.army(A).unwrap().named();
+        let order = if dissolves {
+            Order::DissolveCorps { army }
+        } else {
+            Order::Cancel { army: A }
+        };
+        assert_eq!(g.order(&[order]), []);
+        g.wait(200);
+        assert_eq!((g.d(1).location, g.path(1)), (p(8), vec![]), "{dissolves}");
+    }
+}
+
+/// 명령을 거둔 다음 새로 집결시키면, 내리러 가던 사단도 바다에서 바로 돌아선다. 플레이어가 직접 보낸 사단은 집결이 부르지 않는다.
+#[test]
+fn a_new_gathering_calls_whoever_was_to_land_first() {
+    for direct in [false, true] {
+        let mut g = Game::new(&["AAA~~~BBB"], &[1], &[]);
+        assert_eq!(g.order(&[if direct { go(1, 6) } else { gather(6) }]), []);
+        g.until("it is at sea", |g| g.d(1).location == p(4));
+        if !direct {
+            assert_eq!(g.order(&[Order::Cancel { army: A }]), []);
+            assert_eq!(g.path(1), [5, 6]);
+        }
+        assert_eq!(g.order(&[gather(1)]), []);
+        let way = if direct { vec![5, 6] } else { vec![3, 2, 1] };
+        assert_eq!(g.path(1), way, "{direct}");
+    }
+}
+
+/// 내리러 가던 사단에 직접 내린 명령은 새 명령이다. 이어서 찍어도 그렇다: 첫 해안에서 멈추지 않고, 집결이 부르지도 않는다.
+#[test]
+fn a_direct_order_to_whoever_was_to_land_first_is_a_new_one() {
+    for next in [false, true] {
+        let mut g = Game::new(&["AAA~~AAAB"], &[1], &[]);
+        assert_eq!(g.order(&[gather(5)]), []);
+        g.until("it is at sea", |g| g.d(1).location == p(3));
+        assert_eq!(g.order(&[Order::Cancel { army: A }]), []);
+        let (division, destination) = (DivisionId(1), p(7));
+        let order = if next {
+            Order::MoveNext {
+                division,
+                destination,
+            }
+        } else {
+            go(1, 7)
+        };
+        assert_eq!(g.order(&[order]), []);
+        assert_eq!(g.order(&[gather(1)]), []);
+        g.until("it is where it was sent", |g| g.d(1).location == p(7));
+    }
+}
+
+/// 안쪽의 칸으로 가던 길이었어도 처음 닿는 해안에서 선다.
+#[test]
+fn a_crossing_whose_orders_are_gone_goes_no_further_than_the_shore() {
+    for by_sea in [false, true] {
+        for dissolves in [false, true] {
+            let mut g = Game::new(&["AAA~~AAAB"], &[1], &[]);
+            if by_sea {
+                let (army, destination) = (A, p(7));
+                assert_eq!(g.order(&[gather(4)]), []);
+                assert_eq!(g.order(&[Order::MoveArmyNext { army, destination }]), []);
+            } else {
+                assert_eq!(g.order(&[gather(7)]), []);
+            }
+            g.until("it is at sea", |g| g.d(1).location == p(3));
+            let army = g.state.army(A).unwrap().named();
+            let order = if dissolves {
+                Order::DissolveCorps { army }
+            } else {
+                Order::Cancel { army: A }
+            };
+            assert_eq!(g.order(&[order]), []);
+            g.wait(200);
+            assert_eq!(
+                (g.d(1).location, g.path(1)),
+                (p(5), vec![]),
+                "{by_sea} {dissolves}"
+            );
         }
     }
 }

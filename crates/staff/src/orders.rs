@@ -87,6 +87,7 @@ impl Desk {
         } else {
             Assignment::Manual
         };
+        d.landing = false;
         d.walk(path);
         Ok(())
     }
@@ -129,7 +130,8 @@ impl Desk {
     ) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
         let d = &self.divisions[index];
-        if d.assignment != Assignment::Manual {
+        // 거둬진 길에 잇는 것이 아니다. 새 명령이다.
+        if d.assignment != Assignment::Manual || d.landing {
             return self.send_division(map, pathfinder, id, to);
         }
         let last = d.waypoints.last().or(d.path.back()).copied();
@@ -215,7 +217,7 @@ impl Desk {
     /// 해체한 군단의 사단을 군단에서 뺀다. 걷고 있던 길은 직접 받은 명령처럼 끝까지 걷는다. 다음 일을 줄 군단이 없으므로,
     /// 거두면 길 한가운데에 흩어져 선다.
     ///
-    /// 무너진 뒤 회복을 기다리는 사단은 적지 앞까지만 간다. 다시 공격하게 하는 것은 군단의 일이었다.
+    /// 무너진 뒤 회복을 기다리는 사단은 적지 앞까지만 간다. 다시 공격하게 하는 것은 군단의 일이었다. 배를 탄 사단은 내린 데서 선다.
     pub(crate) fn release(&mut self, map: &Map, index: usize) {
         let d = &self.divisions[index];
         let path = match d.assignment {
@@ -223,6 +225,8 @@ impl Desk {
             _ => d.path.clone(),
         };
         let (progress, ends) = (d.progress, d.off_duty() || d.retreating || path.is_empty());
+        // 배를 탄 사단은 처음 닿는 땅까지만 간다. `transfer`가 정한 길을 그대로 둔다.
+        let ends = ends || self.is_sailing(map, d) || self.awaits_at_sea(map, d);
         self.transfer(map, index, None);
         if !ends {
             let d = &mut self.divisions[index];
@@ -242,7 +246,8 @@ impl Desk {
                 && d.next_province()
                     .is_some_and(|p| !self.ours(p) && !map.is_sea(p))
         };
-        let sailing = self.is_sailing(map, &self.divisions[index]);
+        let d = &self.divisions[index];
+        let sailing = self.is_sailing(map, d) || self.awaits_at_sea(map, d);
         let onward = self.onward(self.divisions[index].corps);
         let d = &mut self.divisions[index];
         if d.corps == corps {
@@ -287,6 +292,12 @@ impl Desk {
     fn is_sailing(&self, map: &Map, d: &Division) -> bool {
         let boarding = d.progress > 0 && d.next_province().is_some_and(|p| map.is_sea(p));
         !d.retreating && (map.is_sea(d.location) || boarding) && !self.route(map, d).is_empty()
+    }
+
+    /// 군단이 거쳐 가는 바다 칸에 먼저 닿아 나머지를 기다리는가. 갈 길은 비어 있지만 아직 건너는 중이다.
+    fn awaits_at_sea(&self, map: &Map, d: &Division) -> bool {
+        let there = d.path.is_empty() && d.post == Some(d.location);
+        !d.retreating && map.is_sea(d.location) && d.assignment == Assignment::Rally && there
     }
 
     /// 우리 조직의 칸 번호.
@@ -543,22 +554,30 @@ impl Desk {
             _ => None,
         };
         let cancelled = matches!(order, Order::Cancel { .. });
-        let sails =
-            |d: &Division| self.is_sailing(map, d) && (!cancelled || map.is_sea(d.location));
+        let sails = |d: &Division| {
+            let sailing = self.is_sailing(map, d) || self.awaits_at_sea(map, d);
+            sailing && (!cancelled || map.is_sea(d.location))
+        };
         let sailing: Vec<bool> = self.divisions.iter().map(sails).collect();
         for (d, sailing) in self.divisions.iter_mut().zip(sailing) {
             let Some(corps) = d.corps else {
                 continue;
             };
+            let new = army::effective(&armies, corps).map(|i| &armies[i]);
+            // 이 명령으로 집결하는 사단의 길은 이번 배치가 새로 정한다. 여기서 세우면 같은 적을
+            // 계속 치라는 명령에도 하던 공격이 끊긴다.
+            let rallied = target.is_some() && new.map(|a| a.id) == target;
+            // 앞의 명령이 거둬져 내리러 가던 사단은 바다에서 바로 새 집결을 따른다.
+            if rallied && d.landing {
+                d.waypoints.clear();
+                d.landing = false;
+                d.assignment = Assignment::Rally;
+            }
             // 후퇴 중인 사단에 남은 것은 집결에 복귀할 때의 회복 대기뿐이다.
             if d.off_duty() {
                 continue;
             }
             let old = army::effective(&self.armies, corps).map(|i| &self.armies[i]);
-            let new = army::effective(&armies, corps).map(|i| &armies[i]);
-            // 이 명령으로 집결하는 사단의 길은 이번 배치가 새로 정한다. 여기서 세우면 같은 적을
-            // 계속 치라는 명령에도 하던 공격이 끊긴다.
-            let rallied = target.is_some() && new.map(|a| a.id) == target;
             if rallied {
                 // 새 명령을 받으면 군단의 문턱을 기다리지 않고 공통의 최소 조직력부터 나선다.
                 if d.retreating {
