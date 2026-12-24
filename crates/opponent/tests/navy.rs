@@ -1500,3 +1500,107 @@ fn a_land_with_a_port_is_never_left_empty() {
     let left = g.of(0, false).filter(|d| d.location.index() % width < 3);
     assert_eq!(left.count(), 1);
 }
+
+/// 자리에 세운 군함은 그 바다를 지킨다: 내 해안에 다가온 적의 사단에게 나섰다가 돌아온다. 그동안 다른 자리로 뽑히지 않는다.
+#[test]
+fn a_ship_on_its_station_meets_a_landing_and_comes_back() {
+    let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 6, None);
+    add_ship(&mut world, 0, 1);
+    world.rules.vision_range = 2;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(40);
+    let at = |g: &Match| g.of(0, true).next().unwrap().location;
+    assert_eq!(at(&g), p(8));
+    let foe = g.of(1, false).next().unwrap().id;
+    put(&mut g, foe, 2);
+    g.until("it goes there", 20, |g| at(g) == p(2));
+    for _ in 0..20 {
+        g.tick(&[]);
+        let watch = g.opponent(0).staff().fleets()[0].watch.as_ref().unwrap();
+        assert_eq!((at(&g), watch.out.map(|out| out.at)), (p(2), Some(p(2))));
+    }
+    assert!(g.of(1, false).next().unwrap().org < 100);
+    put(&mut g, foe, 6);
+    g.until("it is back", 60, |g| at(g) == p(8));
+    g.run(40);
+    assert_eq!(at(&g), p(8));
+}
+
+/// 적 때문에 여럿을 세운 자리에서 함대가 나서 있으면, 적이 그 자리를 떠났어도 도중에 쪼개지 않는다.
+#[test]
+fn a_fleet_that_is_out_is_not_split() {
+    let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 6, None);
+    for _ in 0..3 {
+        add_ship(&mut world, 0, 1);
+    }
+    for _ in 0..2 {
+        add_ship(&mut world, 1, 8);
+    }
+    world.rules.vision_range = 2;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [DEFEND, None]);
+    let foes: Vec<_> = g.of(1, true).map(|d| d.id).collect();
+    let fleet = |g: &Match| {
+        let fleets = g.opponent(0).staff().fleets().iter();
+        fleets.map(|f| f.ships.len()).max().unwrap_or(0)
+    };
+    g.until("three go together", 40, |g| fleet(g) == 3);
+    for foe in foes {
+        put(&mut g, foe, 12);
+    }
+    let troop = g.of(1, false).next().unwrap().id;
+    put(&mut g, troop, 2);
+    let is_out = |g: &Match| {
+        let mut fleets = g.opponent(0).staff().fleets().iter();
+        fleets.any(|f| f.watch.as_ref().is_some_and(|w| w.out.is_some()))
+    };
+    g.until("it goes out", 60, is_out);
+    assert_eq!(fleet(&g), 3, "split before it went");
+    for _ in 0..20 {
+        g.tick(&[]);
+        assert_eq!((is_out(&g), fleet(&g)), (true, 3));
+    }
+}
+
+/// 같은 자리를 지키던 함대의 배가 물러나는 동안 대신 선 배도, 나서 있으면 그대로 둔다.
+#[test]
+fn a_ship_that_stands_in_is_left_to_its_work() {
+    let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 6, None);
+    for _ in 0..2 {
+        add_ship(&mut world, 0, 1);
+    }
+    world.rules.vision_range = 2;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(40);
+    let first = g.opponent(0).staff().fleets()[0].ships[0];
+    let beaten = |g: &mut Match| {
+        let mut ships = g.state.divisions.iter_mut();
+        ships.find(|d| d.id == first).unwrap().retreating = true;
+    };
+    for _ in 0..12 {
+        beaten(&mut g);
+        g.tick(&[]);
+    }
+    let troop = g.of(1, false).next().unwrap().id;
+    put(&mut g, troop, 2);
+    let out = |g: &Match| {
+        let mut fleets = g.opponent(0).staff().fleets().iter();
+        fleets.any(|f| f.watch.as_ref().is_some_and(|w| w.out.is_some()))
+    };
+    let mut ticks = 0;
+    for _ in 0..30 {
+        beaten(&mut g);
+        g.tick(&[]);
+        assert!(ticks == 0 || out(&g), "{ticks}");
+        ticks += usize::from(out(&g));
+    }
+    assert!(ticks > 20, "{ticks}");
+}

@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use sim::{Army, ArmyId, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
-use staff::{Map, Mission, Order, Staff, Task};
+use staff::{Fleet, Map, Mission, Order, Staff, Task};
 use view::{DivisionView, View};
 
 use crate::ground::{Ground, full_power, power};
@@ -185,6 +185,49 @@ fn send(staff: &mut Staff, d: &DivisionView, to: ProvinceId) {
             },
         );
     }
+}
+
+/// 이 바다를 제자리로 지키는 함대인가.
+fn is_watching(fleet: &Fleet, at: ProvinceId) -> bool {
+    fleet.watch.as_ref().is_some_and(|watch| watch.home == at)
+}
+
+/// 군함들의 함대를 바꾼다. 이미 그런 배는 두고, 바꿀 것이 없으면 내지 않는다.
+fn enroll(staff: &mut Staff, ships: &[&DivisionView], fleet: Option<u32>) {
+    let of = |id| staff.fleets().iter().find(|f| f.ships.contains(&id));
+    let moved = ships.iter().map(|d| d.id);
+    let moved = moved.filter(|&id| of(id).map(|f| f.number) != fleet);
+    let ships: Vec<_> = moved.collect();
+    if !ships.is_empty() {
+        organize::press(staff, Order::AssignShips { ships, fleet });
+    }
+}
+
+/// `free`에서 이 바다에 세울 군함을 가까운 것부터 꺼낸다. 모두 `count`척이 서게 하고, `there`척은 이미 거기를 맡고 있다.
+///
+/// 적 군함이 서 있는 바다에는 그보다 많을 때만 간다. 하나씩 보내면 하나씩 잃는다. 이미 거기 선 배는 남는다: 떠나면 호위하던
+/// 사단이 맞는다.
+fn pick<'a>(
+    ground: &Ground,
+    free: &mut Vec<&'a DivisionView>,
+    at: ProvinceId,
+    there: usize,
+    count: usize,
+) -> Vec<&'a DivisionView> {
+    let hops = sea_hops(ground, [at]);
+    let foes = hostile_ships(ground, at);
+    let count = if foes > 0 { count.max(foes + 1) } else { count };
+    let near = free.iter().filter(|d| hops[d.province.index()].is_some());
+    let few = foes > 0 && there + near.count() < count;
+    let mut picked = Vec::new();
+    for _ in there..count {
+        let near = free.iter().enumerate();
+        let near = near.filter_map(|(i, d)| Some((hops[d.province.index()]?, d.id, i)));
+        let near = near.filter(|&(hops, ..)| !few || hops == 0);
+        let Some((_, _, i)) = near.min() else { break };
+        picked.push(free.remove(i));
+    }
+    picked
 }
 
 /// 이 칸들의 지역 점령을 맡긴다. 이미 그것을 하고 있으면 그대로 둔다. `cells`는 번호 순이다.
@@ -564,23 +607,56 @@ impl Navy {
                 send(staff, d, dock);
             }
         }
-        for (at, count) in self.stations(ground, ports, strikes, free.len()) {
+        let mut stations = self.stations(ground, ports, strikes, free.len());
+        let landing = usize::from(self.landing.is_some()).min(stations.len());
+        for (at, count) in stations.drain(..landing) {
+            // 상륙의 호위는 지키던 배도 부른다. 함대에 두면 제자리로 돌아간다.
+            let escorts = pick(ground, &mut free, at, 0, count);
+            enroll(staff, &escorts, None);
+            escorts.iter().for_each(|d| send(staff, d, at));
+        }
+        // 자리를 지키던 함대는 그 자리에 둔다. 나서 있는 배를 다른 자리로 뽑지 않는다.
+        let mut kept = Vec::new();
+        for (at, count) in &stations {
+            let usable = |id: &DivisionId| free.iter().any(|d| d.id == *id);
+            let mut fleets = staff.fleets().iter();
+            let fleet = fleets.find(|f| is_watching(f, *at) && f.ships.iter().any(usable));
+            let Some(fleet) = fleet else { continue };
+            let is_out = fleet
+                .watch
+                .as_ref()
+                .is_some_and(|watch| watch.out.is_some());
+            let count = if is_out { fleet.ships.len() } else { *count };
+            let ships = fleet.ships.iter().copied();
+            let ships: Vec<_> = ships.filter(usable).take(count).collect();
+            if !ships.is_empty() {
+                free.retain(|d| !ships.contains(&d.id));
+                kept.push((*at, fleet.number, ships.len()));
+            }
+        }
+        // 남은 배와 고치러 가는 배는 함대에서 뺀다. 빈 함대의 번호를 다시 쓴다.
+        let mending = ships.iter().filter(|d| self.mending.contains(&d.id));
+        let loose: Vec<_> = free.iter().chain(mending).copied().collect();
+        enroll(staff, &loose, None);
+        for (at, count) in stations {
             if free.is_empty() {
                 break; // 자리는 배보다 훨씬 많다
             }
-            let hops = sea_hops(ground, [at]);
-            // 적 군함이 서 있는 바다에는 그보다 많을 때만 간다. 하나씩 보내면 하나씩 잃는다. 이미 거기 선 배는 남는다: 떠나면
-            // 호위하던 사단이 맞는다.
-            let foes = hostile_ships(ground, at);
-            let count = if foes > 0 { count.max(foes + 1) } else { count };
-            let near = free.iter().filter(|d| hops[d.province.index()].is_some());
-            let few = foes > 0 && near.count() < count;
-            for _ in 0..count {
-                let near = free.iter().enumerate();
-                let near = near.filter_map(|(i, d)| Some((hops[d.province.index()]?, d.id, i)));
-                let near = near.filter(|&(hops, ..)| !few || hops == 0);
-                let Some((_, _, i)) = near.min() else { break };
-                send(staff, free.remove(i), at);
+            let here = kept.iter().find(|&&(sea, ..)| sea == at);
+            let there = here.map_or(0, |&(_, _, there)| there);
+            let ships = pick(ground, &mut free, at, there, count);
+            if ships.is_empty() {
+                continue;
+            }
+            let numbers = staff.fleets().iter().map(|f| f.number);
+            let taken: Vec<_> = numbers.collect();
+            let vacant = (1..=Fleet::MAX).find(|n| !taken.contains(n));
+            let fleet = here.map(|&(_, number, _)| number).or(vacant);
+            enroll(staff, &ships, fleet);
+            ships.iter().for_each(|d| send(staff, d, at));
+            if let Some(fleet) = fleet {
+                // 가고 있는 바다가 제자리가 된다.
+                organize::press(staff, Order::WatchFleet { fleet, on: true });
             }
         }
     }
