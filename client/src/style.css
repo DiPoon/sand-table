@@ -115,10 +115,12 @@ canvas.map {
   border: 1px solid #4b5969;
   border-radius: 5px;
 }
+.panel .watch-lanes,
 .panel .cancel-orders {
   padding: 5px 9px;
   border-radius: 5px;
 }
+.panel .watch-lanes kbd,
 .panel .cancel-orders kbd {
   margin-left: 5px;
   padding: 0 4px;
@@ -2377,6 +2379,13 @@ canvas.map.drawing {
 }
 .army-exec {
   color: var(--text);
+}
+.army-watch {
+  font-size: 11px;
+  color: var(--accent);
+}
+.army-watch.stuck {
+  color: #ffb35c;
 }
 .army.waiting .army-line::after {
   content: "…";

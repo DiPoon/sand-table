@@ -7,7 +7,7 @@ import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { placeName } from "../names";
-import { FLEET, fleetNumber, fleetOf, isFleet, vacantFleets } from "../fleets";
+import { FLEET, fleetNumber, fleetOf, isFleet, vacantFleets, wholeFleets } from "../fleets";
 import { countOf, doing, portOf } from "../roster";
 import { S } from "../strings";
 import { el, Press, swatch, whole } from "./dom";
@@ -23,6 +23,8 @@ export interface PanelActions extends RosterActions, SiteActions {
   selectHere(province: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
+  /** Have the fleets picked keep the sea lanes, or no more if all of them do. */
+  watch(): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   assign(corps: number | "new"): void;
 }
@@ -92,6 +94,13 @@ export class InfoPanel {
       this.fleet.blur();
       if (value !== MIXED) actions.assign(Number(value));
     };
+    const w = el("button", "watch-lanes", this.controls);
+    w.type = "button";
+    this.watchText = el("span", "", w);
+    el("kbd", "", w, S.lanes.key);
+    w.addEventListener("pointerdown", (e) => e.preventDefault());
+    w.addEventListener("click", () => this.actions.watch());
+    this.watch = w;
     const b = el("button", "cancel-orders", this.controls);
     b.type = "button";
     b.title = S.cancelOrdersHint;
@@ -107,6 +116,8 @@ export class InfoPanel {
   /** Whether it lists the divisions of a corps, rather than show a province or the divisions picked on the map. */
   listing = false;
   private readonly fleet: HTMLSelectElement;
+  private readonly watch: HTMLButtonElement;
+  private readonly watchText: HTMLElement;
   private ofShips = false; // the list is of warships
 
   /** The picked divisions were moved to another corps. */
@@ -185,6 +196,15 @@ export class InfoPanel {
     this.corps.parentElement!.hidden = this.ofShips || (own.length > 0 && !troops.length);
     this.fleet.parentElement!.hidden = !this.corps.parentElement!.hidden; // of a mixed selection the divisions
     if (!this.fleet.parentElement!.hidden) this.joinFleet(store, ships);
+    const whole = troops.length ? [] : wholeFleets(store, ships.map((d) => d.id)).fleets;
+    const fleets = store.fleets.filter((f) => whole.includes(f.number));
+    this.watch.hidden = !fleets.length;
+    if (fleets.length) {
+      const on = fleets.every((f) => f.watch);
+      this.watchText.textContent = on ? S.lanes.stop : S.lanes.start;
+      this.watch.title = on ? S.lanes.stopHint : S.lanes.hint;
+      this.watch.setAttribute("aria-pressed", String(on));
+    }
     if (troops.length || this.listing) this.assignment(store, troops);
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating);
   }

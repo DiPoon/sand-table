@@ -39,7 +39,7 @@ import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
-import { FLEET, fleetNumber, isFleet, wholeFleets } from "../fleets";
+import { FLEET, FleetWatch, fleetNumber, isFleet, watched, wholeFleets } from "../fleets";
 import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
@@ -131,6 +131,7 @@ export class Game {
   private armyNews: ArmyEvent[] = [];
   private readonly seaWatch = new SeaWatch();
   private seaNews: SeaEvent[] = [];
+  private readonly fleetWatch = new FleetWatch();
   /** The notices of what goes on at sea: where each leads now, the one that is up, and its line in the list. */
   private readonly seaStories = new Map<number, { province: number; toast?: HTMLElement; line?: HTMLElement }>();
   /** What was told before there was a view to tell the time by. */
@@ -159,6 +160,7 @@ export class Game {
     site: null,
     offered: [],
     havens: [],
+    watched: [],
     loose: false,
     mode: "political",
     armies: [],
@@ -271,6 +273,7 @@ export class Game {
       selectDivision: (id, add) => (add ? this.toggle([id], true) : this.selectOnly(id)),
       selectHere: (province, add) => this.selectHere(province, add),
       cancelOrders: () => this.cancelDivisionOrders(),
+      watch: () => this.watchLanes(),
       assign: (corps) => this.assign(corps),
       works: (cmds) => this.sendWorks(cmds),
       raze: (kind, province, other) => this.askRaze(kind, province, other),
@@ -485,6 +488,7 @@ export class Game {
         this.whole = this.store.whole;
         this.watch.reset();
         this.seaWatch.reset();
+        this.fleetWatch.reset();
         for (const note of this.untimed.splice(0)) note();
         if (this.surrender && this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
       }
@@ -501,6 +505,7 @@ export class Game {
     if (c === "snapshot" || c === "delta" || c === "plan") {
       timed("notices", () => {
         this.followFleets();
+        if (c === "plan") this.tellWatches();
         this.syncPending();
         this.followUp();
         this.alertChanges();
@@ -1229,6 +1234,15 @@ export class Game {
     this.crews = new Map(this.store.fleets.map((f) => [f.number, f.ships]));
   }
 
+  private tellWatches() {
+    for (const { text, fleet, sea } of this.fleetWatch.observe(this.store)) {
+      this.announce(text, "error", 8000, () => {
+        this.showProvince(sea);
+        this.pickFleet(FLEET + fleet);
+      });
+    }
+  }
+
   /** Makes a field army of the picked corps, or of the selected one. */
   private group() {
     const corps = [...(this.picked.size ? this.picked : [this.army])].sort((a, b) => a - b);
@@ -1496,6 +1510,14 @@ export class Game {
     this.requestDraw();
   }
 
+  /** Has the fleets that are picked keep the sea lanes, or no more if all of them do. */
+  private watchLanes() {
+    const { fleets } = this.wholeFleets(this.selected);
+    if (!fleets.length) return this.toasts.show(S.lanes.whole);
+    const on = !this.store.fleets.every((f) => f.watch || !fleets.includes(f.number));
+    for (const fleet of fleets) if (!this.session.order({ case: "watchFleet", value: { fleet, on } })) return this.unsent();
+  }
+
   /** Those of these that retreat, and take no orders. */
   private leaving(ids: readonly number[]): Division[] {
     return ids.flatMap((id) => this.store.division(id) ?? []).filter((d) => d.retreating);
@@ -1647,6 +1669,7 @@ export class Game {
     this.hl.stroke = null;
     this.hl.crossing = null;
     this.hl.site = null;
+    this.hl.watched = this.store.fleets.filter((f) => f.watch && f.ships.some((id) => this.selected.has(id))).flatMap((f) => watched(this.store, f));
     this.hl.havens = [...this.selected].some((id) => this.store.naval(id)) ? this.store.havens() : [];
     this.hl.offered = this.buildTool === "raise" ? this.store.building.raisingHubs() : [];
     if (this.buildTool) ({ text, invalid, costly = false } = this.buildPreview());
@@ -2167,6 +2190,8 @@ export class Game {
       if (this.army) this.cancelArmyOrders();
       else if (e.shiftKey && this.listedArmies().length) this.cancelListedOrders();
       else this.cancelDivisionOrders();
+    } else if (letter === "v" && !this.army && this.selected.size && !this.troops().length) {
+      this.watchLanes();
     } else if (letter === "v" || letter === "c") {
       this.run(letter === "v");
     } else if (space) {

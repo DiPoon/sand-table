@@ -180,12 +180,42 @@ test("warships go in fleets", async ({ page }) => {
     expect(await fleets(page)).toEqual(before);
   });
 
+  const watch = () => page.evaluate(() => window.sandtable.store.fleets.find((f) => f.number === 8)?.watch);
+  const lit = () => page.evaluate(() => (window.sandtable as unknown as { hl: { watched: number[] } }).hl.watched.length);
+
+  await test.step("a fleet keeps the sea lanes from where it lies, and from where it is sent", async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Shift+Digit8");
+    const button = page.locator(".panel .watch-lanes");
+    await expect(button).toContainText("바닷길 지키기");
+    expect(await lit()).toBe(0);
+    await page.keyboard.press("v");
+    await expect(card(page, "8함대")).toContainText("지키는 중");
+    await expect(button).toContainText("지키기 그만");
+    expect(await lit()).toBeGreaterThan(20);
+    await look(page, (await watch())!.home);
+    await shot(page, "watch");
+    const p = await look(page, beyond);
+    await page.mouse.click(p.x, p.y, { button: "right" });
+    await expect.poll(async () => (await watch())?.home).toBe(beyond);
+    await button.click();
+    await expect.poll(watch).toBeUndefined();
+    await expect(card(page, "8함대")).not.toContainText("지키는 중");
+    expect(await lit()).toBe(0);
+    await button.click();
+    await expect.poll(async () => (await watch())?.home).toBe(beyond);
+    // Of one of its warships alone there is nothing to ask.
+    await page.locator(".roster-list li[data-division]").first().click();
+    await expect(button).toBeHidden();
+  });
+
   await test.step("all of it is there after a reload", async () => {
     const before = await fleets(page);
     await run(page, 2);
     await page.reload();
     await settled(page);
     expect(await fleets(page)).toEqual(before);
-    await expect(card(page, "8함대")).toBeVisible();
+    await expect(card(page, "8함대")).toContainText("지키는 중");
+    expect((await watch())?.home).toBe(beyond);
   });
 });

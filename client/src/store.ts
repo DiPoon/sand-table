@@ -531,6 +531,14 @@ export interface Books {
   wasted: number; // not made for want of room in the province
 }
 
+/** Warships under one number. */
+export interface Fleet {
+  number: number;
+  ships: number[];
+  /** Its orders to keep the sea lanes, if it has them: from where, how far, and where it is out to, or -1. */
+  watch?: { home: number; reach: number; out: number; resting: number[]; outmatched: number[] };
+}
+
 export interface Division {
   id: number;
   faction: number;
@@ -864,7 +872,7 @@ export class Store {
   /** The player's corps and then the field armies, ascending ID. */
   armies: Army[] = [];
   /** The fleets, by their numbers. None is empty. */
-  fleets: { number: number; ships: number[] }[] = [];
+  fleets: Fleet[] = [];
   /** The corps as the server knows them. */
   private corpsViews: Corps[] = [];
   private plan: StaffPlan | undefined;
@@ -1008,7 +1016,11 @@ export class Store {
     for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, { commander: 0, founded: 0, place: 0 }));
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
-    this.fleets = (this.plan?.fleets ?? []).map(({ number, ships }) => ({ number, ships: [...ships] }));
+    this.fleets = (this.plan?.fleets ?? []).map(({ number, ships, watch }) => ({
+      number,
+      ships: [...ships],
+      watch: watch && { home: watch.home, reach: watch.reach, out: watch.out ?? -1, resting: [...watch.resting], outmatched: [...watch.outmatched] },
+    }));
     this.production = productionFrom(this.plan?.production);
     const at = this.plan?.supply;
     const all = (list: readonly number[] | undefined) => [...(list ?? [])];

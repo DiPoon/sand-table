@@ -47,6 +47,7 @@ export { factionColor, type MapMode } from "./palette";
 const BACKGROUND = "#1d2228";
 const PORT = "#1d4f7c";
 const HAVEN = "#7fe0c8";
+const WATCHED = "#ffffff";
 /** From this width of a cell on, in pixels, every port shows. */
 const PORT_CELL = 24;
 const INK = "#1b1d21";
@@ -108,6 +109,8 @@ export interface Highlight {
   offered: readonly number[];
   /** The seas where warships in hand would be mended. */
   havens: readonly number[];
+  /** The seas that the fleets in hand go out to on their own. */
+  watched: readonly number[];
   /** The divisions in no corps are listed: the map marks the hubs they stand at. */
   loose: boolean;
   /** The ways that the units in hand would take over the sea if they were sent where the pointer is. */
@@ -374,6 +377,7 @@ export class Renderer {
 
     const on = Math.floor(now / BLINK_MS) % 2 === 0;
     const battles = this.drawBattles(store, cam, on);
+    if (hl.watched.length) this.markCells(cam, [...new Set(hl.watched)], WATCHED, 0.16, 0);
     if (hl.havens.length) this.markCells(cam, [...hl.havens], HAVEN, 0.45, 1.5);
     this.drawMarkers(store, cam, hl.mode);
     this.drawPorts(store, cam);

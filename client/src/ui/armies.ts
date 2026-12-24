@@ -5,7 +5,7 @@ import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/sta
 import { placeName } from "../names";
 import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
-import { FLEET, fleetNumber, isFleet, MAX_FLEETS } from "../fleets";
+import { FLEET, fleetNumber, isFleet, MAX_FLEETS, watchOf } from "../fleets";
 import { type Doing, doing, groupOf } from "../roster";
 import type { Army, Mission, Store } from "../store";
 import { directlyLed, standing } from "../standing";
@@ -436,8 +436,14 @@ export class ArmyBar {
         key.title = S.fleetKey(n);
         box.firstElementChild!.prepend(key);
       }
+      const own = store.fleets.find((f) => f.number === n);
+      const watch = own && watchOf(store, own);
+      if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.text);
       const busy = pressing(ships.map((d) => doing(store, d).what));
-      if (busy) el("span", "army-exec", box.lastElementChild as HTMLElement, S.roster.doing[busy]);
+      // The word on the watch says where it goes and that it rests.
+      if (busy && (!watch?.text || busy === "fighting" || busy === "retreating")) {
+        el("span", "army-exec", box.lastElementChild as HTMLElement, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
+      }
     }
   }
 
