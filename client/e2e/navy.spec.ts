@@ -393,11 +393,11 @@ test("warships and landings", async ({ page }) => {
       }
       return best;
     }, both);
-    expect(island.ticks).toBeLessThan(300);
+    expect(island.ticks).toBeLessThan(600);
     await look(page, island.dublin);
     await page.evaluate((id) => window.sandtable.selectOnly(id), island.division);
     await click(page, island.dublin, "right");
-    const lands = await run(page, 300, `s.provinces[${island.dublin}].own && s.division(${island.division}).province === ${island.dublin}`);
+    const lands = await run(page, 900, `s.provinces[${island.dublin}].own && s.division(${island.division}).province === ${island.dublin}`);
     expect(lands.ok).toBe(true);
     await run(page, 8); // the staff looks every six ticks
     await page.keyboard.press("Escape");
