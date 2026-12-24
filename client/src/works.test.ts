@@ -122,6 +122,22 @@ describe("tearing down", () => {
   });
 });
 
+describe("a work that is held", () => {
+  it("says so when it is for what is gathered there, and whether it goes on by itself", () => {
+    const store = makeStore([], [
+      { kind: WorkKind.RAISE, province: 1, paused: true }, { kind: WorkKind.RAISE, province: 1, paused: true },
+      { kind: WorkKind.RAISE, province: 2, paused: true }, { kind: WorkKind.RAISE, province: 1, paused: true },
+    ]);
+    store.production = { ...store.production, held: new Set([1, 2, 3]), works: new Map([[2, Line.RAISE]]) };
+    const said = () => store.works.map((w) => jobStatus(store, store.building.jobs([w])[0]).text);
+    expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
+    store.supply = { ...store.supply, rally: [1] };
+    expect(said()).toEqual([S.work.heldToGather, S.work.heldForGood, S.work.held, S.work.paused]);
+    store.supply = { ...store.supply, rally: [0] }; // the other end of none of these
+    expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
+  });
+});
+
 describe("what was spent before", () => {
   it("counts toward the next level, unless a higher one is asked for", () => {
     const store = makeStore([rail(0, 1, 1, 25), rail(1, 2, 0, 10)]);

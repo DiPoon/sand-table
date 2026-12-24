@@ -945,6 +945,76 @@ fn a_rally_fills_its_province_before_the_other_hubs() {
     assert_eq!(refused, Err(staff::Refusal::InvalidTarget));
 }
 
+/// 먼저 모으는 허브에서도 직접 시킨 창설은 절반을 넘은 재고를 쓴다(이슈 #176). 절반은 늘 남고, 멈춤과 재개를 되풀이하지 않는다.
+#[test]
+fn a_division_ordered_where_products_are_gathered_is_raised() {
+    for hub in [1, 3] {
+        let mut world = field(12);
+        world.provinces[5].hub = hub;
+        let mut game = Match::new(world);
+        let full = game.world().rules.economy.storage(hub) / PRODUCT;
+        game.set_stock(1, 4000);
+        game.set_stock(5, full);
+        game.look();
+        // 목록을 한 번이라도 정한 판이어야 참모가 일을 멈춰 둔다. 켠 줄은 없다.
+        let list = ProductionList::standard(&Map::of(game.world()));
+        let (province, on) = (p(5), true);
+        for order in [Order::SetProduction(list), Order::Rally { province, on }] {
+            game.staffs[0].order(&order).unwrap();
+        }
+        game.step(vec![Basic::Raise {
+            at: p(5),
+            unit_type: UnitTypeId(0),
+            count: 1,
+            army: None,
+            by: None,
+        }]);
+        let (mut ticks, mut least, mut turns, mut paused) = (0, full, 0, false);
+        while let Some(work) = game.state.factions[0].works.first() {
+            turns += u32::from(work.paused() != paused);
+            paused = work.paused();
+            least = least.min(game.stock(5));
+            assert!(ticks < 1_000, "hub {hub}: {work:?}");
+            game.run(1);
+            ticks += 1;
+        }
+        // 여섯 틱마다 따지므로 그동안 쓰는 것(틱당 100)만큼은 절반 아래로 내려간다.
+        assert!(least >= full / 2 - 600, "hub {hub}: {least} of {full}");
+        assert!(turns <= 8, "hub {hub}: {turns}");
+    }
+}
+
+/// 자동 생산 목록이 시킨 창설은 플레이어가 모아 둔 것을 쓰지 않는다. 거두면 쓴다.
+#[test]
+fn a_division_of_the_list_leaves_what_is_gathered() {
+    let mut world = field(12);
+    (world.provinces[1].hub, world.provinces[9].hub) = (0, 0);
+    world.provinces[5].hub = 3;
+    let army = add_army(&mut world, 0, "A");
+    world.initial_divisions[0].army = Some(army);
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(3) / PRODUCT;
+    game.set_stock(5, full);
+    game.look();
+    let mut list = ProductionList::standard(&Map::of(game.world()));
+    for (line, on) in &mut list.lines {
+        *on |= *line == Line::Raise;
+    }
+    let order = Order::SetProduction(list);
+    game.staffs[0].order(&order).unwrap();
+    let rally = |on| Order::Rally { province: p(5), on };
+    game.staffs[0].order(&rally(true)).unwrap();
+    for _ in 0..200 {
+        game.set_stock(5, full);
+        game.run(1);
+        assert!(game.stock(5) >= full - 200, "{}", game.stock(5));
+    }
+    let works = &game.state.factions[0].works;
+    assert!(!works.is_empty() && works.iter().all(|w| w.received == 0));
+    game.staffs[0].order(&rally(false)).unwrap();
+    game.until("it goes on", 48, |g| g.stock(5) < full - 200);
+}
+
 /// 먼저 채울 군단의 사단이 선 칸에 먼저 보낸다.
 #[test]
 fn a_favored_corps_is_supplied_before_the_others() {

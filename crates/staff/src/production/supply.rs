@@ -490,7 +490,8 @@ impl Production {
                     }
                     if front {
                         for &at in &self.supply.rally {
-                            s.fill(at, Line::Stock);
+                            let kept = self.gathered(&s, at);
+                            s.fill(at, Line::Stock, kept);
                         }
                     }
                 }
@@ -577,6 +578,26 @@ impl Production {
         self.supply.judged = Some(tick.saturating_sub(wait));
     }
 
+    /// 먼저 모으는 칸에서 비축으로 잡을 양. 플레이어가 직접 시킨 일이 거기 있으면 절반을 그 일에 내준다. 목록의 일에는 내주지
+    /// 않는다: 플레이어가 모아 두라고 한 것을 목록이 헐지 않는다.
+    fn gathered(&self, s: &Shipping<'_, '_>, at: ProvinceId) -> i64 {
+        let ordered = |work: &Work| {
+            let turn = |h: &Held| h.id == work.id && h.cause == Cause::Turn;
+            let goes = !work.paused() || self.held.iter().any(turn);
+            goes && self.line_of(work.id) == Line::Manual
+        };
+        let here = |work: &Work| {
+            let cost = remaining(s.map, s.view, &work.job);
+            let need = s.work(&work.job, cost, Line::Manual);
+            need.is_some_and(|need| need.at == at && need.want > 0)
+        };
+        let mut works = s.view.faction.works.iter();
+        match works.any(|work| ordered(work) && here(work)) {
+            true => s.storage(at) / 2,
+            false => s.storage(at),
+        }
+    }
+
     /// 앞세운 일인가. 제 줄에서 한 번 더 보지 않는다.
     fn leads(&self, id: WorkId) -> bool {
         let own = self.auto(id).map(|at| &self.own[at]);
@@ -626,13 +647,15 @@ impl Production {
         }
         // 반나절 쓸 것이 있으면 잇는다. 작은 허브는 비축을 빼면 그만큼 쌓이지 않으므로, 그때는 저장량의 4분의 1이다.
         let enough = need.want.min(day / 2).min(s.storage(need.at) / 4);
-        if turn && served.got >= enough {
+        // 먼저 모으는 칸이면 절반은 비축으로 남긴다. 오고 있는 것을 믿고 지금 있는 것을 다 쓰지 않는다.
+        let rallied = self.supply.rally.binary_search(&need.at).is_ok();
+        let kept = if rallied { s.storage(need.at) / 2 } else { 0 };
+        if turn && served.got >= enough && (!rallied || stock >= kept + enough) {
             resume.push(work.id);
         } else if held.is_none()
             && !work.paused()
             && self.engaged
-            && served.got == 0
-            && (above || stock >= LOT)
+            && (stock < kept || served.got == 0 && (above || stock >= LOT))
         {
             pause.push(work.id);
         }
@@ -900,10 +923,10 @@ impl Shipping<'_, '_> {
         goal - self.stock(at) - self.net.bound[at.index()]
     }
 
-    /// 칸 하나를 저장량까지 채운다.
-    fn fill(&mut self, at: ProvinceId, line: Line) {
+    /// 칸 하나를 저장량까지 채운다. 그 가운데 `kept`까지만 비축으로 잡고, 그 위의 것은 그 칸에서 하는 일이 쓴다.
+    fn fill(&mut self, at: ProvinceId, line: Line, kept: i64) {
         let goal = self.storage(at);
-        let missing = self.set_aside(at, goal);
+        let missing = self.set_aside(at, kept) + goal - kept;
         if self.net.open[at.index()] && missing > (goal / 10).max(2 * LOT) {
             self.fetch(at, line, missing, false);
         }

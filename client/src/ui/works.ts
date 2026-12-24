@@ -97,7 +97,14 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   const first = job.works[0];
   if (first.id === 0) return { text: S.work.leftOff, urgent: false };
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
-  if (first.paused) return { text: store.production.held.has(first.id) ? S.work.held : S.work.paused, urgent: false };
+  if (first.paused) {
+    if (!store.production.held.has(first.id)) return { text: S.work.paused, urgent: false };
+    // What is gathered there comes first: a work of the player's own takes what is over half, one of the list nothing.
+    const { rally } = store.supply;
+    const gathers = job.works.some((w) => rally.includes(w.province) || (w.kind === WorkKind.RAIL && rally.includes(w.other)));
+    const byList = store.production.works.has(first.id);
+    return { text: !gathers ? S.work.held : byList ? S.work.heldForGood : S.work.heldToGather, urgent: false };
+  }
   if (job.works.every((w) => halted(store, w))) return { text: S.work.halted, urgent: true };
   if (tearsDown(first.kind)) {
     const { province: at, other } = first;
