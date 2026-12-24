@@ -10,7 +10,7 @@ import {
 import { dangers, elsewhere, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
-import { lackText, landsWithoutPort, portHint, shortIn, urgent } from "./lack";
+import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { FLEET, isFleet, vacantFleets, wholeFleets } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
@@ -615,6 +615,14 @@ describe("land over the sea without a port", () => {
       expect(status().text).toBe(S.work.lackQuay[lack]);
       expect(status().urgent).toBe(lack !== Lack.COMING);
     }
+    // The panel says once that enemy warships stop it: beside the work, or by itself.
+    expect(portHint(store, 5)).toBe(S.lackPortless.building);
+    store.supply.shut = [5];
+    store.works = [work({ lack: Lack.RAIDED })];
+    expect([portHint(store, 5), shutHint(store, 5)]).toEqual(["", ""]);
+    store.works = [work()];
+    expect([portHint(store, 5), shutHint(store, 5)]).toEqual(["", S.seaNews.quay("p5")]);
+    store.supply.shut = [];
     // A hub where there is a port already, and a factory, are built like any other.
     store.works = [work({ kind: WorkKind.FACTORY })];
     expect(status().text).toBe(S.work.lack[Lack.COMING]);
