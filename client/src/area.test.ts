@@ -241,5 +241,9 @@ describe("the coast a front guards", () => {
     expect(S.front(37, 5, 0)).toBe("국경 37칸, 값진 항구 5곳");
     expect(S.front(0, 8, 40)).toBe("값진 항구 8곳, 나머지 해안 40칸");
     expect(S.front(0, 0, 3)).toBe("해안 3칸");
+    expect(S.front(0, 0, 0)).toBe("남은 곳 없음");
+    expect(S.coastCoverage(0, false, true, 5, 49)).toBe("항구에 모두 배치 · 그 밖의 해안 5/49칸에 배치");
+    expect(S.coastCoverage(0, true, true, 0, 60)).toBe("국경과 맡은 항구에 모두 배치 · 그 밖의 해안 0/60칸에 배치");
+    expect(S.coastCoverage(2, true, false, 0, 0)).toBe("사단 없는 곳 2칸");
   });
 });

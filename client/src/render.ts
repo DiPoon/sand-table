@@ -898,25 +898,31 @@ export class Renderer {
     const sectors = new Map(army?.sectors.map(({ province, corps }) => [province, corps]));
     const pins = new Set(army?.pins.map((pin) => pin.province));
     const paths = new Map<string, Path2D>();
+    const thin = new Map<string, Path2D>();
+    const pathOf = (all: Map<string, Path2D>, friendly: number) => {
+      const corps = sectors.get(friendly);
+      const tint = army?.field && corps ? armyColor(store, corps) : color;
+      let path = all.get(tint);
+      if (!path) all.set(tint, (path = new Path2D()));
+      return path;
+    };
     const vacant = new Path2D();
     const pinned = new Path2D();
     const shores = (cells: readonly number[]) => cells.flatMap((friendly) =>
       (store.static!.lanes[friendly] ?? []).map((hostile) => ({ friendly, hostile })));
-    const thin = new Path2D();
     for (const { friendly, hostile } of shores(coast)) {
       for (const b of this.segments.get(edgeKey(friendly, hostile, this.geo!.cells.length)) ?? []) {
         const a = cam.toScreen(b.a), z = cam.toScreen(b.b);
         if (this.lineOff(a, z)) continue;
-        thin.moveTo(a.x, a.y);
-        thin.lineTo(z.x, z.y);
+        const path = pathOf(thin, friendly);
+        path.moveTo(a.x, a.y);
+        path.lineTo(z.x, z.y);
+        if (pins.has(friendly)) pinned.rect((a.x + z.x) / 2 - 3, (a.y + z.y) / 2 - 3, 6, 6);
       }
     }
     for (const { friendly, hostile } of [...borders, ...shores(ports)]) {
       const key = edgeKey(friendly, hostile, this.geo!.cells.length);
-      const corps = sectors.get(friendly);
-      const tint = army?.field && corps ? armyColor(store, corps) : color;
-      let path = paths.get(tint);
-      if (!path) paths.set(tint, (path = new Path2D()));
+      const path = pathOf(paths, friendly);
       for (const b of this.segments.get(key) ?? []) {
         const a = cam.toScreen(b.a), z = cam.toScreen(b.b);
         if (this.lineOff(a, z)) continue;
@@ -933,9 +939,11 @@ export class Renderer {
     c.save();
     c.lineCap = "round";
     if (dashed) c.setLineDash([5, 6]);
-    c.strokeStyle = color;
     c.lineWidth = Math.max(1, width / 3);
-    c.stroke(thin);
+    for (const [tint, path] of thin) {
+      c.strokeStyle = tint;
+      c.stroke(path);
+    }
     for (const [tint, path] of paths) {
       c.strokeStyle = INK;
       c.lineWidth = width + 2.5;

@@ -92,7 +92,7 @@ export const S = {
     target: (enemy: string) => `지도에서 ${enemy}의 땅을 클릭하세요. 어디를 클릭해도 거기서 이어진 땅 전체가 목표가 됩니다. 지도는 방향키나 WASD로 움직입니다.`,
     clear: (mission: MissionKind): string => (mission === MissionKind.SWEEP
       ? "내 땅을 클릭해서 섬멸이 아니라 소탕이 됐습니다. 소탕은 적을 에워싼 다음에 씁니다."
-      : mission === MissionKind.FRONT ? "먼저 맡은 전선이 있습니다. 전선은 국경이 남아 있는 동안 끝나지 않아, 뒤에 찍은 섬멸은 시작하지 못합니다."
+      : mission === MissionKind.FRONT ? "먼저 맡은 전선이 있습니다. 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 뒤에 찍은 섬멸은 시작하지 못합니다."
       : `먼저 맡은 “${S.mission[mission]}” 때문에 섬멸을 시작하지 못합니다.`)
       + ` “${S.cancelOrders}”(${S.runKeys.cancel})로 지우고 적의 땅에 섬멸을 찍으세요.`,
     run: (): string => `명령은 적어 두었지만 군단은 아직 나서지 않았습니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
@@ -756,7 +756,7 @@ export const S = {
       [ProductionKind.FIGHTING]: "적과 맞댄 칸의 사단에 먼저 보냅니다. 늘 켜져 있고, 재고를 채우는 동안에도 받습니다",
       [ProductionKind.RESTING]: "나머지 사단의 칸에 보냅니다. 늘 켜져 있고, 재고를 채우는 동안에도 받습니다",
       [ProductionKind.MANUAL]: "짓기와 창설로 하나씩 시킨 일입니다. 끝나거나 취소할 때까지 갑니다",
-      [ProductionKind.FRONT]: "전선을 실행 중인 군단의 지킬 칸이 사단보다 많으면, 가까운 허브에서 보병을 만들어 넣습니다",
+      [ProductionKind.FRONT]: "전선을 실행 중인 군단의 국경과 맡은 항구에 사단이 모자라면, 가까운 허브에서 보병을 만들어 넣습니다",
       [ProductionKind.CONNECT]: "철도로 이어지지 않은 허브를 가장 싼 길로 다른 허브에 잇습니다. 교전 중인 허브는 싸움이 끝난 다음에 잇습니다",
       [ProductionKind.RAILS]: "길이 좁아 하루 내내 다 보내지 못하는 곳이 있으면, 그 길을 넓히거나 지름길을 놓습니다. 싼 쪽을 고릅니다",
       [ProductionKind.STOCK]: "허브의 재고가 정한 만큼 찰 때까지, 이 아래의 줄은 생산품을 쓰지 않습니다",
@@ -868,8 +868,14 @@ export const S = {
     ...(borders ? [`국경 ${borders}칸`] : []),
     ...(ports ? [`값진 항구 ${ports}곳`] : []),
     ...(coast ? [`${borders || ports ? "나머지 " : ""}해안 ${coast}칸`] : []),
-  ].join(", "),
+  ].join(", ") || "남은 곳 없음",
   coverage: (n: number) => n ? `사단 없는 곳 ${n}칸` : "전 구간 배치",
+  /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
+  coastCoverage: (n: number, border: boolean, ports: boolean, held: number, rest: number) => [
+    n ? `사단 없는 곳 ${n}칸` : border ? `국경${ports ? "과 맡은 항구" : ""}에 모두 배치` : ports ? "항구에 모두 배치" : "",
+    rest ? `그 밖의 해안 ${held}/${rest}칸에 배치` : "",
+  ].filter(Boolean).join(" · "),
+  coastHint: "공장이나 허브가 크거나 그 땅에 하나뿐인 항구가 값진 항구이고, 사단이 여기에 먼저 섭니다. 국경이 있는 땅에서는 사단의 15%까지만 항구에 서고 나머지는 국경에 섭니다. 앞바다에 적의 사단이 보이면 가까운 사단이 그 해안으로 갑니다.",
   progress: (have: number, total: number) => `${have}/${total}칸 확보`,
   noTasks: "등록된 명령 없음",
   pending: "적용 대기",
@@ -960,7 +966,7 @@ export const S = {
   held: (tool: string, size: string) => `${tool} · ${size}`,
   sizes: ["한 칸", "인접 1칸까지", "인접 2칸까지"],
   hintTool: {
-    front: "아군 땅을 클릭하면 이어진 땅의 국경과 항구·해안을, 적의 땅을 클릭하면 그 땅과의 국경만, 바다를 클릭하면 거기에 닿은 내 해안만 맡습니다.",
+    front: "아군 땅을 클릭하면 이어진 땅의 국경과 항구·해안을, 적의 땅을 클릭하면 그 땅과의 국경만, 바다를 클릭하면 거기에 닿은 내 땅의 해안 전체만 맡습니다.",
     occupy: "지키거나 점령할 땅을 칠하세요 · Shift를 누른 동안 지우개 · E 브러시와 지우개 바꾸기 · [ ] 크기",
     destroy: "아군 칸을 클릭하면 주변 포위 지역을 계속 소탕합니다. 적군 칸은 해당 포위 지역이나 본토를 섬멸합니다.",
     sector: "담당 군단을 고르고 야전군 전선의 아군 칸을 클릭하세요.",
@@ -969,8 +975,8 @@ export const S = {
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
   already: "같은 명령이 이미 목록의 끝에 있습니다. 하나로 둡니다.",
   /** `fields`: a field army is among them, or a corps of one. */
-  sharedFront: (names: string[], cells: number, fields: boolean, shore = false) =>
-    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}${shore ? "도 이 해안을" : "도 이 국경을"} 맡고 있습니다(겹치는 곳 ${cells}칸). ${fields
+  sharedFront: (names: string[], cells: number, fields: boolean, on: "border" | "coast" | "both" = "border") =>
+    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}${{ border: "도 이 국경을", coast: "도 이 해안을", both: "도 이 국경과 해안을" }[on]} 맡고 있습니다(겹치는 곳 ${cells}칸). ${fields
       ? "야전군의 작전을 따르는 군단끼리만 구간을 나누므로 같은 칸에 겹쳐 섭니다. 함께 나누려면 한 야전군에 넣고, 군단에 따로 건 전선은 취소하세요."
       : "군단마다 맡은 곳 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요."}`,
   noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
@@ -998,7 +1004,7 @@ export const S = {
   independent: "독립 군단",
   sector: "담당 군단",
   sectorAuto: "자동 분배",
-  sectorInvalid: "야전군 전선에서 적과 접한 아군 칸이나 지키는 해안을 고르세요.",
+  sectorInvalid: "야전군 전선에서 적과 접한 아군 칸이나, 지금 군단이 나눠 맡은 해안 칸을 고르세요.",
   assignment: (name: string, pinned: string) => `현재 담당 · ${name} / 지정 · ${pinned}`,
   unassigned: "미분담",
   legend: "전선과 명령 표시",
@@ -1024,6 +1030,7 @@ export const S = {
   currentTarget: "현재 목표",
   nextTarget: "예약 목표",
   unmanned: "사단 미배치",
+  restCoast: "나머지 해안",
   pinned: "수동 지정",
   previewTarget: "미리보기",
   // Notifications
@@ -1055,7 +1062,7 @@ export const S = {
     [RejectReason.QUEUE_FULL]: "대기 중인 명령이 너무 많습니다",
     [RejectReason.MATCH_NOT_STARTED]: "게임이 아직 시작되지 않았습니다",
     [RejectReason.NOT_YOUR_ARMY]: "내 군이 아닙니다",
-    [RejectReason.INVALID_LINE]: "전선을 세울 국경이 없습니다. 적과 맞댄 땅을 고르세요.",
+    [RejectReason.INVALID_LINE]: "거기에는 맡을 국경이나 해안이 없습니다. 해안을 지키려면 내 땅을 클릭하세요.",
     [RejectReason.UNKNOWN_COMMANDER]: "없는 지휘관입니다",
     [RejectReason.INVALID_TARGET]: "통행 가능한 영토를 선택하세요.",
     [RejectReason.PLAN_FULL]: "예약 한도에 도달했습니다. 현재 명령이 끝나면 추가할 수 있습니다.",

@@ -328,7 +328,7 @@ export class Plans {
             out.lastOrderId = orderId;
           } else {
             out.queue[index] = mission;
-            if (index === 0) out.pins = out.sectors = [];
+            if (index === 0) out.pins = out.sectors = out.due = [];
           }
           forgetEnding(out);
           break;
@@ -366,6 +366,7 @@ export class Plans {
           out.running = false;
           out.wait = Wait.UNSPECIFIED;
           out.sectors = [];
+          out.due = [];
           forgetEnding(out);
           break;
         case "setCommander":
@@ -416,6 +417,7 @@ function clearOrders(army: Army) {
   army.waypoints = [];
   army.pins = [];
   army.sectors = [];
+  army.due = [];
   forgetEnding(army);
 }
 
@@ -535,6 +537,20 @@ export function borderCells(front: Mission): Set<number> {
   return new Set(front.borders.map((b) => b.friendly));
 }
 
+/** How many provinces a front takes on, as the player is told: one that is on a border counts as such only. */
+export function frontSize(front: Mission): [borders: number, ports: number, coast: number] {
+  const borders = borderCells(front);
+  const others = (cells: readonly number[]) => cells.filter((p) => !borders.has(p)).length;
+  return [borders.size, others(front.ports), others(front.coast)];
+}
+
+/** Whether a corps can be told, or no longer told, to hold a province of the front of its field army. */
+export function assignable(field: Army, province: number): boolean {
+  return !!field.queue[0]?.borders.some((b) => b.friendly === province) ||
+    // On the coast only where divisions are to stand now: the rest is left empty.
+    [...field.sectors, ...field.pins].some((s) => s.province === province);
+}
+
 /** All that a front may have divisions on: its borders and the coast it guards. */
 function frontCells(front: Mission): Set<number> {
   return new Set([...borderCells(front), ...front.ports, ...front.coast]);
@@ -550,14 +566,14 @@ export function covers(one: Mission, other: Mission): boolean {
 }
 
 /**
- * How many of the own provinces of one front another holds as well. The coast between the ports counts only for one that
+ * The own provinces of one front that another holds as well. The coast between the ports counts only for one that
  * has nothing else: with a border hardly any division gets there.
  */
-export function shared(one: Mission, other: Mission): number {
-  if (one.kind !== MissionKind.FRONT || other.kind !== MissionKind.FRONT) return 0;
+export function shared(one: Mission, other: Mission): number[] {
+  if (one.kind !== MissionKind.FRONT || other.kind !== MissionKind.FRONT) return [];
   const main = (m: Mission) => (m.borders.length ? new Set([...borderCells(m), ...m.ports]) : frontCells(m));
   const held = main(other);
-  return [...main(one)].filter((p) => held.has(p)).length;
+  return [...main(one)].filter((p) => held.has(p));
 }
 
 /**
@@ -565,13 +581,16 @@ export function shared(one: Mission, other: Mission): number {
  * Only the corps of one field army share a border out: any other two have their divisions on the same
  * provinces, a field army and one of its corps with a front of its own among them.
  */
-export function sharers(army: Army, front: Mission, armies: readonly Army[]): { others: Army[]; cells: number; fields: boolean } {
+export function sharers(army: Army, front: Mission, armies: readonly Army[]): { others: Army[]; cells: number; fields: boolean; on: "border" | "coast" | "both" } {
   // A field army stands there only with corps that follow it: not the one that is told this front.
   const stands = (a: Army) => !a.field || armies.some((c) => c.parent === a.id && c.id !== army.id && !independent(c));
   // Not one that only waits its turn, or was stopped.
-  const cells = (a: Army) => (a.queue.length && (a.running || a.wait === Wait.START) && stands(a) ? shared(front, a.queue[0]) : 0);
-  const others = stands(army) ? armies.filter((a) => a.id !== army.id && cells(a) > 0) : [];
-  return { others, cells: Math.max(0, ...others.map(cells)), fields: [army, ...others].some((a) => a.field || !!a.parent) };
+  const cells = (a: Army) => (a.queue.length && (a.running || a.wait === Wait.START) && stands(a) ? shared(front, a.queue[0]) : []);
+  const others = stands(army) ? armies.filter((a) => a.id !== army.id && cells(a).length > 0) : [];
+  const borders = borderCells(front);
+  const both = others.flatMap(cells);
+  const on = both.every((p) => borders.has(p)) ? "border" : both.some((p) => borders.has(p)) ? "both" : "coast";
+  return { others, cells: Math.max(0, ...others.map((a) => cells(a).length)), on, fields: [army, ...others].some((a) => a.field || !!a.parent) };
 }
 
 /** Our provinces of the front that the divisions of a corps hold; none if they hold none. In a field army it is their sector. */
@@ -590,7 +609,19 @@ function heldBy(corps: Army, holder: Army): Set<number> {
  */
 export function unmanned(store: Store, army: Army): Set<number> {
   const front = army.queue[0];
-  const empty = new Set(front && [...borderCells(front), ...army.due]);
+  return withoutTroops(store, army, front ? [...borderCells(front), ...army.due] : []);
+}
+
+/** The coast of a front beyond what {@link unmanned} looks at: how much of it has a division, and how much there is. */
+export function restOfCoast(store: Store, army: Army): [held: number, all: number] {
+  const front = army.queue[0];
+  const counted = new Set([...borderCells(front), ...army.due]);
+  const rest = [...front.ports, ...front.coast].filter((p) => !counted.has(p));
+  return [rest.length - withoutTroops(store, army, rest).size, rest.length];
+}
+
+function withoutTroops(store: Store, army: Army, cells: readonly number[]): Set<number> {
+  const empty = new Set(cells);
   if (!empty.size) return empty;
   const sectors = new Map(army.sectors.map(({ province, corps }) => [province, corps]));
   const fronts = new Map<number, Set<number>>();

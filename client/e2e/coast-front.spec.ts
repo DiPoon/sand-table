@@ -52,7 +52,7 @@ test("a click on our own island guards its ports, then its coast", async ({ page
     await expect(hint).toContainText(/해안 전선 · 값진 항구 \d+곳, 나머지 해안 \d+칸/);
     await focus(page, paris);
     await pointAt(page, paris);
-    await expect(hint).not.toContainText("해안");
+    await expect(hint).toContainText("해안을 지키려면 내 땅을 클릭하세요");
   });
 
   await test.step("the corps goes to the ports, the most worth first", async () => {
@@ -72,6 +72,7 @@ test("a click on our own island guards its ports, then its coast", async ({ page
     const troops = await page.evaluate((corps) => window.sandtable.store.divisions.filter((d) => d.own && d.army === corps).length, corps);
     expect(manned.filter(Boolean)).toHaveLength(Math.min(troops, manned.length));
     expect(manned.slice(0, troops).every(Boolean)).toBe(true);
+    await expect(page.locator(".task-status")).toContainText(/항구에 모두 배치 · 그 밖의 해안 [1-9]\d*\/\d+칸에 배치/);
     await focus(page, inland);
     await shot(page, "held");
   });
