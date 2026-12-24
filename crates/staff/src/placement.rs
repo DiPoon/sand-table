@@ -10,7 +10,7 @@ use core::cmp::Reverse;
 use sim::{ArmyId, FactionId, ProvinceId};
 
 use crate::army::{Army, Stance, Wait, find};
-use crate::coast::{self, Stand};
+use crate::coast::{self, Seat, Stand};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
@@ -73,8 +73,6 @@ struct ResultCounts {
 /// 자리를 함께 나눠 받는 사단들(칸 번호)과 그들이 맡은 칸. 군단 하나다.
 pub(crate) type Party<'a> = (&'a [usize], Vec<ProvinceId>);
 pub(crate) type Sectors = Vec<(ProvinceId, ArmyId)>;
-/// 칸과 거기에 설 사단의 수.
-type Seat = (ProvinceId, usize);
 
 /// 해안도 지키는 전선의 자리([`Deployment::deal`]). 사단은 모두 칸 번호로 적는다.
 #[derive(Default)]
@@ -215,19 +213,26 @@ impl Deployment<'_> {
         let stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
         let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
         let called = coast::call(self.map, ours, coast, self.landings, &stands);
-        let mut covered: Vec<_> = called.iter().map(|c| c.1).collect();
-        covered.dedup();
-        let mut guard = Guard {
-            called: called.iter().map(|&(i, p)| (troops[i], p)).collect(),
-            ..Guard::default()
-        };
+        let mut guard = Guard::default();
         let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
         all.dedup();
         for stretch in coast::stretches(self.map, ours, mission, &at) {
+            let (called, mut seats) = stretch.seats_with(self.map, &called);
             let free = |i: &usize| called.iter().all(|c| c.0 != *i);
             let here = stretch.troops.iter().copied().filter(free);
             let here: Vec<_> = here.map(|i| troops[i]).collect();
-            let mut seats = stretch.seats(self.map, here.len(), &covered);
+            let called: Vec<_> = called.into_iter().map(|(i, p)| (troops[i], p)).collect();
+            if army.field {
+                // 부른 칸의 구간은 가장 많이 부른 군단의 것이다.
+                for same in called.chunk_by(|a, b| a.1 == b.1) {
+                    let corps: Vec<_> = same.iter().map(|s| divisions[s.0].corps).collect();
+                    let sends = |c: ArmyId| corps.iter().filter(|of| **of == Some(c)).count();
+                    let most = all.iter().map(|&c| (sends(c), Reverse(c))).max();
+                    guard.sectors.extend(most.map(|m| (same[0].1, m.1.0)));
+                }
+            }
+            guard.cells.extend(called.iter().map(|c| c.1));
+            guard.called.extend(called);
             guard.cells.extend(seats.iter().map(|s| s.0));
             guard.cells.extend(stretch.due);
             if !army.field {

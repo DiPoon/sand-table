@@ -21,6 +21,11 @@ const BORDER_FULL: usize = 2;
 /// 앞바다에 적의 사단이 보일 때 부르는 사단은 그 해안에서 걸어서 이만큼의 칸 안에 있다.
 const CALL: u32 = 5;
 
+/// 칸과 거기에 설 사단의 수.
+pub(crate) type Seat = (ProvinceId, usize);
+/// 부른 사단(호출자가 준 목록에서의 순번)과 갈 해안.
+pub(crate) type Call = (usize, ProvinceId);
+
 /// 전선이 맡은 이어진 땅 하나.
 pub(crate) struct Stretch {
     /// 여기 선 사단. 호출자가 준 목록에서의 순번이다.
@@ -98,14 +103,35 @@ pub(crate) fn stretches(
 }
 
 impl Stretch {
+    /// 앞바다의 적에게 갈 사단과, 나머지가 앉을 자리. `called`([`call`])는 온 적보다 하나 많은 사단이다. 평소에 그만큼 서는 칸이면 부르지
+    /// 않고 평소대로 둔다: 적이 왔다고 수비가 줄지 않게 한다.
+    pub(crate) fn seats_with(&self, map: &Map, called: &[Call]) -> (Vec<Call>, Vec<Seat>) {
+        let here = called.iter().filter(|c| self.troops.contains(&c.0));
+        let mut waiting: Vec<_> = here.copied().collect();
+        waiting.sort_by_key(|c| c.1);
+        let mut sent: Vec<Call> = Vec::new();
+        loop {
+            let covered: Vec<_> = sent.iter().map(|c| c.1).collect();
+            let seats = self.seats(map, self.troops.len() - sent.len(), &covered);
+            // 부른 사단을 빼면 다른 칸의 자리도 줄 수 있으므로, 모자란 칸이 없을 때까지 다시 본다.
+            let usual = |p| seats.iter().find(|s| s.0 == p).map_or(0, |s| s.1);
+            let short = waiting.chunk_by(|a, b| a.1 == b.1);
+            let short: Vec<_> = short
+                .filter(|same| usual(same[0].1) < same.len())
+                .flatten()
+                .copied()
+                .collect();
+            if short.is_empty() {
+                return (sent, seats);
+            }
+            waiting.retain(|c| !short.contains(c));
+            sent.extend(short);
+        }
+    }
+
     /// `n`사단이 설 칸과 칸마다의 수. 줄을 따라 이웃한 칸끼리 이어지고, 더하면 `n`이다(칸이 하나도 없으면 비어 있다). 국경의 칸은 설
     /// 사단이 없어도 0으로 든다. `covered`는 앞바다의 적에게 부른 사단이 이미 가는 칸이라 뺀다.
-    pub(crate) fn seats(
-        &self,
-        map: &Map,
-        n: usize,
-        covered: &[ProvinceId],
-    ) -> Vec<(ProvinceId, usize)> {
+    fn seats(&self, map: &Map, n: usize, covered: &[ProvinceId]) -> Vec<Seat> {
         let open = |p: &ProvinceId| !covered.contains(p);
         let nothing_else = !self
             .border
@@ -277,10 +303,10 @@ impl Desk {
                 .map(|&i| Stand::of(&self.divisions[i]))
                 .collect();
             let called = call(map, |p| self.ours(p), coast, &self.landings, &stands);
-            let new = called
-                .iter()
-                .any(|&(i, shore)| stands[i].holds != Some(shore));
-            self.armies[index].redeploy = new;
+            // 멀리서 오고 있는 사단도 그 해안의 것으로 센다.
+            let hold = |p| stands.iter().filter(|s| s.holds == Some(p)).count();
+            let come = |p| called.iter().filter(|c| c.1 == p).count();
+            self.armies[index].redeploy = called.iter().any(|c| hold(c.1) < come(c.1));
         }
     }
 }
@@ -317,13 +343,13 @@ pub(crate) fn call(
     coast: &Coast,
     landings: &[(ProvinceId, usize)],
     stands: &[Stand],
-) -> Vec<(usize, ProvinceId)> {
+) -> Vec<Call> {
     let alarms: Vec<_> = landings.iter().filter(|l| coast.contains(l.0)).collect();
     let mut near: Vec<_> = alarms
         .iter()
         .map(|&&(shore, _)| within_call(map, &ours, shore, stands))
         .collect();
-    let mut called: Vec<(usize, ProvinceId)> = Vec::new();
+    let mut called: Vec<Call> = Vec::new();
     for already in [true, false] {
         for (&&(shore, foes), near) in alarms.iter().zip(&mut near) {
             let there = called.iter().filter(|c| c.1 == shore).count();

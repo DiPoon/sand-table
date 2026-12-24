@@ -518,6 +518,46 @@ fn a_port_under_alarm_is_not_manned_twice() {
     }
 }
 
+/// 이미 여럿이 선 칸의 앞바다에 적이 와도 수비를 줄이지 않는다. 바다에도 닿은 국경이 한 칸뿐이어도 육지의 국경을 비우지 않는다.
+#[test]
+fn an_alarm_never_thins_out_those_who_stand_there() {
+    let narrow = || chart(&["AAAB", "~~~~", "~~~~", "BBBB"], &[(0, 1, 3), (3, 1, 0)]);
+    let long = || {
+        let rows = ["AAABBB", "AAABBB", "AAABBB", "AAABBB", "AAABBB", "~~~~~~"];
+        chart(&rows, &[(3, 1, 0), (0, 1, 0)])
+    };
+    // 지도, 떠나는 칸, 적이 처음 있는 칸, 적이 오는 바다, 그 바다가 닿은 칸
+    let cases = [
+        (narrow(), 1, 12, 6, 2),
+        (long(), 7, 5, 32, 26),
+        (island(), 15, 6, 18, 17),
+    ];
+    for (world, from, home, sea, shore) in cases {
+        for corps in [vec![10], vec![20], vec![7, 13]] {
+            let mut g = field(world.clone(), &corps, from, from, &[home]);
+            let before = g.stands();
+            assert!(g.count(shore) > 1);
+            put(&mut g, sea);
+            g.wait(100);
+            assert_eq!(g.stands(), before, "{shore} {corps:?}");
+        }
+    }
+}
+
+/// 야전군에서 부른 칸의 구간도 거기 선 군단의 것이다. 구간이 없으면 화면이 그 칸을 빈 곳으로 본다.
+#[test]
+fn a_shore_under_alarm_has_a_corps() {
+    let mut g = field(mixed(), &[7, 7], 8, 6, &[2]);
+    put(&mut g, 22);
+    g.wait(100);
+    assert_eq!(g.count(16), 2);
+    let field = g.state.armies.iter().find(|a| a.field && !a.dissolved);
+    let mut sectors = field.unwrap().sectors.iter();
+    let corps = sectors.find(|s| s.0 == p(16)).unwrap().1;
+    let mut there = g.state.divisions.iter().filter(|d| d.location == p(16));
+    assert!(there.any(|d| d.army == Some(corps)));
+}
+
 /// 적이 앞바다에 머무는 동안 다섯 칸 안으로 온 사단도 부른다. 그래서 다시 접속해도 달라질 것이 없다.
 #[test]
 fn those_who_come_near_later_are_called_too() {
