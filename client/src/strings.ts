@@ -619,6 +619,7 @@ export const S = {
     raiseButton: "창설",
     ship: (cost: string) => `군함 만들기 (${cost})`,
     shipHint: "이 항구의 앞바다에 나옵니다. 바다를 우클릭해 세우면 거기서 적의 군함, 건너는 사단, 보급을 저절로 칩니다. 군단에는 들어가지 않습니다",
+    shipByHand: "군함은 자동 생산 목록이 만들지 않습니다. 항구마다 직접 만듭니다",
     shipJob: (type: string, at: string) => `${type} · ${at} 항구`,
     raiseElsewhere: "사단은 허브가 있는 칸에서 만듭니다",
     raiseAt: (name: string) => `${name}에서 사단을 만듭니다 · 클릭`,

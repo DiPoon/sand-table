@@ -130,6 +130,7 @@ test("warships and landings", async ({ page }) => {
     await look(page, place.london);
     await click(page, place.london);
     await expect(page.locator(".panel dd", { hasText: "항구" })).toBeVisible();
+    await expect(page.locator(".panel")).toContainText("군함은 자동 생산 목록이 만들지 않습니다");
     await page.locator(".panel .raise-ship").click();
     await run(page, 2); // the match stands: a command waits for a tick
     await expect.poll(() => page.evaluate((kind) => {
@@ -156,6 +157,17 @@ test("warships and landings", async ({ page }) => {
     await expect(page.locator(".panel dt", { hasText: "오다 잃은 보급" }).locator("+ dd")).toHaveText("7");
     await click(page, place.home);
     await expect(page.locator(".panel dt", { hasText: "지난 하루에 잃은 보급" }).locator("+ dd")).toHaveText("7");
+    // A port that nothing gets to says so.
+    const cutOff = (ports: number[]) => page.evaluate((ports) => {
+      const { store } = window.sandtable;
+      (store.supply as { shut: number[] }).shut = ports;
+      store["emit"]("plan");
+    }, ports);
+    await click(page, place.london);
+    await expect(page.locator(".panel .shortage", { hasText: "바닷길이 끊겨" })).toHaveCount(0);
+    await cutOff([place.london]);
+    await expect(page.locator(".panel .shortage", { hasText: "바닷길이 끊겨" })).toBeVisible();
+    await cutOff([]);
     // A hub that no ship gets to builds none.
     const inland = await page.evaluate(() => {
       const { provinces, static: st } = window.sandtable.store;
@@ -176,12 +188,44 @@ test("warships and landings", async ({ page }) => {
     const shown = await page.evaluate(() => window.sandtable["hl"].crossing!);
     expect(shown).toMatchObject({ from: place.from, boards: place.boards, lands: place.shore });
     await shot(page, "preview");
+    // Those too worn to attack do not get off at a shore of another. One is told of them, and all of them are stopped.
+    const mate = await page.evaluate(([id, from]) => {
+      const { store } = window.sandtable;
+      return store.divisions.find((d) => d.own && d.id !== id && !store.isShip(d) && d.province === from)?.id ?? 0;
+    }, [place.division, place.from] as const);
+    expect(mate).toBeGreaterThan(0);
+    const org = await page.evaluate((id) => {
+      const d = window.sandtable.store.division(id)!;
+      const { org } = d;
+      d.org = 0;
+      return org;
+    }, place.division);
+    await point(page, place.home);
+    await point(page, place.shore);
+    await expect(hint(page)).toHaveText(/^조직력이 모자라 .*내리지 못함/);
+    await expect(hint(page)).toHaveClass(/invalid/);
+    await page.evaluate((ids) => window.sandtable["pick"](ids), [place.division, mate]);
+    await point(page, place.home);
+    await point(page, place.shore);
+    await expect(hint(page)).toHaveText(/에 내림 .*조직력이 모자란 사단 1개는 내리지 못함/);
+    await page.evaluate(([id, org]) => { window.sandtable.store.division(id)!.org = org; }, [place.division, org] as const);
     // With a warship in hand too the divisions go alone, and the preview says so.
     await page.evaluate((ids) => window.sandtable["pick"](ids), [place.division, ship]);
     await point(page, place.home);
     await point(page, place.shore);
     await expect(hint(page)).toHaveText(/에 내림 .*군함은 남고 사단만 갑니다/);
+    await page.evaluate(() => {
+      const { session } = window.sandtable;
+      const g = window.sandtable as unknown as { told: number[] };
+      const move = session.move.bind(session);
+      g.told = [];
+      session.move = (id, ...rest) => {
+        g.told.push(id);
+        return move(id, ...rest);
+      };
+    });
     await click(page, place.shore, "right");
+    expect(await page.evaluate(() => (window.sandtable as unknown as { told: number[] }).told)).toEqual([place.division]);
     await expect.poll(() => path(page, place.division)).toEqual(shown.path);
     expect(await path(page, ship)).toEqual([]);
     const sails = await run(page, 100, `s.static.isSea(s.division(${place.division}).province)`);

@@ -37,6 +37,7 @@ export class SiteControls {
   private readonly count: HTMLSelectElement;
   private readonly raise: HTMLButtonElement;
   private readonly ship: HTMLButtonElement;
+  private readonly byHand: HTMLElement;
   private readonly elsewhere: HTMLElement;
   private readonly rally: HTMLButtonElement;
   private readonly razing: HTMLDetailsElement;
@@ -81,6 +82,7 @@ export class SiteControls {
     this.raise.textContent = S.work.raiseButton;
     this.ship = button(this.root, "raise-ship");
     this.ship.title = S.work.shipHint;
+    this.byHand = el("p", "raise-elsewhere muted", this.root, S.work.shipByHand);
     this.elsewhere = el("p", "raise-elsewhere muted", this.root, S.work.raiseElsewhere);
     this.razing = el("details", "site-raze", this.root);
     const summary = el("summary", "", this.razing, S.work.raze);
@@ -125,6 +127,7 @@ export class SiteControls {
     // Warships are built in a port alone, for no corps: there is nothing to choose.
     const naval = st.unitTypes.findIndex((u) => u.naval);
     this.ship.hidden = naval < 0 || !store.isPort(province);
+    this.byHand.hidden = this.ship.hidden;
     if (!this.ship.hidden) {
       const text = S.work.ship(whole(st.unitTypes[naval].raiseCost));
       if (this.ship.textContent !== text) this.ship.textContent = text;
