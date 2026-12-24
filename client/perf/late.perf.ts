@@ -7,7 +7,7 @@
 //   PERF_SCENES  which scenes, all at first: see SCENES
 //   PERF_PORT    where its server listens, 8070 at first
 //   PERF_WEB     the built client, client/dist at first
-//   PERF_WARM    ticks before the first scene, 300 at first
+//   PERF_WARM    ticks before the first scene, 150 at first
 //   PERF_OUT     where the numbers go as JSON, one file for each match
 //   PERF_TRACE   "1": also a CPU profile of each scene (read it with perf/profile.mjs)
 
@@ -222,7 +222,7 @@ const rank = (all: readonly number[], share: number) => [...all].sort((a, b) => 
 const ms = (x: number) => x.toFixed(x < 9.95 ? 1 : 0);
 
 const HEAD = ["scene", "ticks", "gap", "staff 50/95/max", "page/tick 50/95", ...["decode", "store", "notices", "panel", "chrome", "armies", "works"],
-  "draw", "paint", "draw+paint 50/95", "draws/s", "undrawn", "behind 50/95", ">50ms", "busy", "MB", "first"];
+  "draw", "paint", "draw+paint 50/95", "draws/s", "undrawn", "behind 50/95", ">50ms", "busy", "MB", "first", "walking", "marches/tick"];
 
 function row(name: string, t: Taken): string[] {
   const n = Math.max(1, t.ticks.length);
@@ -237,9 +237,17 @@ function row(name: string, t: Taken): string[] {
   ];
 }
 
+/**
+ * An attack changes the match while it is measured: it is won sooner or later, and what comes last
+ * would look light. So each scene has a match of its own, at the same tick. Where the corps stand,
+ * one match does for all.
+ */
+const chosen = SCENES.filter((s) => wanted.includes(s.name));
+const matches = (order: string) => (order === "attack" ? chosen.map((s) => ({ name: `-${s.name}`, scenes: [s] })) : [{ name: "", scenes: chosen }]);
+
 for (const size of sizes) {
-  for (const order of orders) {
-    test(`${size}, ${order}`, async ({ browser, page, context }) => {
+  for (const { order, name, scenes } of orders.flatMap((order) => matches(order).map((m) => ({ order, ...m })))) {
+    test(`${size}, ${order}${name}`, async ({ browser, page, context }) => {
       mkdirSync(out, { recursive: true });
       const { server, log } = await serve(size);
       const says: string[] = [];
@@ -255,11 +263,11 @@ for (const size of sizes) {
         await ticks(page, 2);
         await command(page, order === "attack");
         await page.evaluate(() => window.sandtable.session.send({ case: "setSpeed", value: { speed: 5 } }));
-        await ticks(page, Number(env("PERF_WARM", "300")));
+        await ticks(page, Number(env("PERF_WARM", "150")));
         const cdp = await context.newCDPSession(page);
         const results = [];
         const rows = [HEAD];
-        for (const scene of SCENES.filter((s) => wanted.includes(s.name))) {
+        for (const scene of scenes) {
           await settle(page);
           await page.evaluate((speed) => window.sandtable.session.send({ case: "setSpeed", value: { speed } }), scene.speed);
           await page.evaluate(() => void window.sandtablePerf.take());
@@ -279,16 +287,18 @@ for (const size of sizes) {
           else await page.waitForTimeout(scene.seconds * 1000);
           const taken = await page.evaluate(() => window.sandtablePerf.take());
           if (trace) await browser.stopTracing();
-          results.push({ scene, before, after: await census(page), load: loadavg()[0], opening, taken });
-          rows.push([...row(scene.name, taken), ms(Math.max(0, ...opening.draws, ...opening.long))]);
+          const after = await census(page);
+          results.push({ scene, before, after, load: loadavg()[0], opening, taken });
+          rows.push([...row(scene.name, taken), ms(Math.max(0, ...opening.draws, ...opening.long)),
+            `${before.walking}>${after.walking}`, ((after.marches - before.marches) / Math.max(1, after.tick - before.tick)).toFixed(0)]);
         }
-        if (process.env.PERF_SHOT) await page.screenshot({ path: `${out}/${size}-${order}.png` });
+        if (process.env.PERF_SHOT) await page.screenshot({ path: `${out}/${size}-${order}${name}.png` });
         const timing = log().split("\n").filter((l) => l.includes("tick timing"));
-        writeFileSync(`${out}/${size}-${order}.json`, JSON.stringify({ size, order, results, timing, says }));
+        writeFileSync(`${out}/${size}-${order}${name}.json`, JSON.stringify({ size, order, results, timing, says }));
         const widths = HEAD.map((_, i) => Math.max(...rows.map((r) => r[i].length)));
         const [{ before }] = results;
         const last = results[results.length - 1].after;
-        console.log(`\n== ${size}, ${order} (load ${loadavg().map((n) => n.toFixed(1)).join(" ")})`);
+        console.log(`\n== ${size}, ${order}${name} (load ${loadavg().map((n) => n.toFixed(1)).join(" ")})`);
         console.log(`first: ${JSON.stringify(before)}\nlast:  ${JSON.stringify(last)}`);
         for (const r of rows) console.log(r.map((c, i) => (i ? c.padStart(widths[i]) : c.padEnd(widths[i]))).join("  "));
         for (const text of says) console.log(`the page: ${text}`);

@@ -20,8 +20,6 @@ export interface Taken {
   gaps: number[];
   /** How long the staff took over each. */
   staff: number[];
-  /** Views that came in while the staff was still at the one before. */
-  queued: number;
   /** From when the line posted each view until the page got to it, and until it was in the store and the panels. */
   waited: number[];
   shown: number[];
@@ -42,7 +40,7 @@ export interface Taken {
 const zero = () => Object.fromEntries(PARTS.map((p) => [p, 0])) as Record<Part, number>;
 
 const nothing = () => ({
-  gaps: [] as number[], staff: [] as number[], queued: 0, waited: [] as number[], shown: [] as number[], ticks: [] as number[],
+  gaps: [] as number[], staff: [] as number[], waited: [] as number[], shown: [] as number[], ticks: [] as number[],
   parts: zero(), draws: [] as number[], undrawn: 0, long: [] as number[],
 });
 
@@ -65,7 +63,6 @@ export class Perf implements Meter {
   /** Of the view being applied. */
   private tick = 0;
   private lastAt = 0;
-  private lastDone = 0;
   private lastDrawn = -1;
 
   constructor(parent: HTMLElement) {
@@ -115,14 +112,10 @@ export class Perf implements Meter {
     const spent = this.tick;
     this.tick = 0;
     const gap = this.lastAt ? at - this.lastAt : 0;
-    // The thread of the staff reads the next message as soon as it is done with one.
-    const queued = this.lastDone > 0 && at - this.lastDone < 0.5;
     this.lastAt = at;
-    this.lastDone = at + answered;
     this.note((s) => {
       if (gap) s.gaps.push(gap);
       s.staff.push(answered);
-      if (queued) s.queued++;
       s.waited.push(Math.max(0, now - posted - spent));
       s.shown.push(now - at);
       s.ticks.push(spent);
@@ -155,7 +148,6 @@ export class Perf implements Meter {
     const { at } = this.recent[0];
     for (const { seen } of this.recent) {
       for (const key of ["gaps", "staff", "waited", "shown", "ticks", "draws", "long"] as const) all[key].push(...seen[key]);
-      all.queued += seen.queued;
       all.undrawn += seen.undrawn;
       for (const p of PARTS) all.parts[p] += seen.parts[p];
     }

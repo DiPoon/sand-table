@@ -1,19 +1,22 @@
 //! 서버가 틱 하나에 하는 일의 시간을 나눠 잰다(docs/late-game.md): 엔진의 틱, 한 나라의 뷰, 직전 뷰와의 델타,
 //! 와이어 메시지로 바꾸고 바이트로 쓰기. 델타와 스냅샷의 크기도 찍는다.
 //!
-//! `cargo run --release -p server --example late_tick <데이터 디렉토리> <시나리오> [나라] [틱]`
+//! `cargo run --release -p server --example late_tick <데이터 디렉토리> <시나리오> [나라] [틱] [늦음]`
 //!
 //! 판은 전송 없이 이 프로세스 안에서 돈다. 모든 나라의 군단이 가장 가까운 적의 본토를 섬멸하게 하고, 명령은 나라마다의
 //! 참모가 제 뷰만 보고 만든다. 명령을 만드는 시간은 재지 않는다(진짜 판에서는 브라우저의 일이다). 앞의 십 분의 일은
 //! 자리를 잡는 동안이라 버린다.
+//!
+//! `늦음`은 그 나라의 명령이 서버에 닿기까지 더 걸리는 틱이다(없으면 0). 브라우저가 뷰를 제때 읽지 못하는 판을 흉내 낸다:
+//! 그동안 참모가 보는 뷰에는 제가 낸 명령이 아직 없다. 틱마다 나간 명령의 수를 함께 찍는다.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use prost::Message;
 use proto::convert::{delta_message, snapshot_message};
-use sim::{Command, Engine, FactionId, ProvinceId, State, World};
+use sim::{Command, Engine, FactionId, Order as Basic, ProvinceId, State, World};
 use staff::{Map, Order, Staff, Task, Wait};
 use view::{Delta, View};
 
@@ -23,11 +26,12 @@ const PARTS: [&str; 5] = ["step", "view", "delta", "message", "bytes"];
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [dir, scenario, rest @ ..] = &args[..] else {
-        eprintln!("late_tick <data dir> <scenario> [nation] [ticks]");
+        eprintln!("late_tick <data dir> <scenario> [nation] [ticks] [late]");
         std::process::exit(2);
     };
     let nation = rest.first().map_or("iberia", String::as_str);
     let ticks: usize = rest.get(1).map_or(600, |t| t.parse().expect("틱의 수"));
+    let late: usize = rest.get(2).map_or(0, |t| t.parse().expect("늦는 틱의 수"));
     let world = data::load(Path::new(dir), scenario).expect("시나리오는 읽힌다");
     let us = world.factions.iter().position(|f| f.key == nation);
     let us = FactionId::from_index(us.expect("시나리오에 있는 나라"));
@@ -41,12 +45,39 @@ fn main() {
     let mut last = View::build(&world, &state, us);
     let mut times: [Vec<Duration>; PARTS.len()] = Default::default();
     let mut sizes = Vec::new();
+    // 아직 서버에 닿지 않은 명령. 맨 앞이 이번 틱에 닿는다.
+    let mut under_way: VecDeque<Vec<Command>> = vec![Vec::new(); late].into();
+    let mut counts = BTreeMap::from([("march", 0), ("same march", 0), ("other", 0)]);
+    let mut marches = BTreeMap::new();
 
     for tick in 0..ticks {
-        let commands: Vec<_> = staffs
-            .iter_mut()
-            .flat_map(|(f, staff)| attack(&world, &state, *f, staff))
-            .collect();
+        let mut commands = Vec::new();
+        for (f, staff) in &mut staffs {
+            let given = attack(&world, &state, *f, staff);
+            if *f != us {
+                commands.extend(given);
+                continue;
+            }
+            for command in &given {
+                let kind = match &command.order {
+                    // 앞서 이 사단에 낸 것과 똑같은 것인가.
+                    Basic::March { division, path, .. } => {
+                        let before = marches.insert(*division, path.clone());
+                        if before.as_ref() == Some(path) {
+                            "same march"
+                        } else {
+                            "march"
+                        }
+                    }
+                    _ => "other",
+                };
+                if tick >= ticks / 10 {
+                    *counts.entry(kind).or_insert(0) += 1;
+                }
+            }
+            under_way.push_back(given);
+            commands.extend(under_way.pop_front().unwrap_or_default());
+        }
 
         let start = Instant::now();
         let result = engine.step(&mut state, &commands);
@@ -86,6 +117,7 @@ fn main() {
             at(part, 100),
         );
     }
+    println!("  orders in {} ticks, {late} late: {counts:?}", sizes.len());
     sizes.sort_unstable();
     println!(
         "  a delta is {} bytes (99% {}), a snapshot {}",
