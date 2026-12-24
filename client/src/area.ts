@@ -35,6 +35,8 @@ const painted = ({ provinces }: Task): Mission =>
 
 /** Waits this long before it asks again for a staff that did not come. */
 const AGAIN_MS = 2000;
+/** So many ways are kept before they are asked for again. */
+const MOST_WAYS = 1000;
 
 /**
  * Asks the staff what an order would take on, and which way a division would go. It holds the map only: the control and the factories
@@ -60,8 +62,8 @@ export class Designator {
     this.fetch();
   }
 
-  /** The last way that was asked for. */
-  private way: { question: Uint8Array; path: number[] | null } | null = null;
+  /** The ways that were asked for since who holds what last changed. The preview asks again with every view, mostly the same. */
+  private ways: { control: Uint8Array; paths: Map<string, number[] | null> } | null = null;
 
   /** Takes a staff that is there already. */
   use(staff: Staff) {
@@ -102,7 +104,7 @@ export class Designator {
 
   private chart() {
     this.cells = 0;
-    this.way = null;
+    this.ways = null;
     if (this.staff && this.map && this.ask((staff) => staff.chart(this.map!)) !== undefined) {
       this.cells = this.size;
       this.down = false;
@@ -161,13 +163,18 @@ export class Designator {
     head.setUint32(2, from, true);
     head.setUint32(6, to, true);
     for (let i = 0; i < this.cells; i++) question[10 + i] = provinces[i].controller;
-    // The preview asks again with every view, mostly the same.
-    if (this.way && question.every((byte, i) => byte === this.way!.question[i])) return this.way.path;
+    const control = question.subarray(10);
+    if (!this.ways || this.ways.paths.size >= MOST_WAYS || control.some((c, i) => c !== this.ways!.control[i])) {
+      this.ways = { control, paths: new Map() };
+    }
+    const key = [faction, type, from, to].join();
+    const known = this.ways.paths.get(key);
+    if (known !== undefined) return known;
     const answer = this.ask((staff) => staff.route(question));
     if (!answer) return undefined;
     const steps = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
     const path = answer.length ? Array.from({ length: answer.length / 4 }, (_, i) => steps.getUint32(4 * i, true)) : null;
-    this.way = { question, path };
+    this.ways?.paths.set(key, path);
     return path;
   }
 }

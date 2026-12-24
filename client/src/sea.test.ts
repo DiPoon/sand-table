@@ -7,6 +7,7 @@ import { designatorOf, mapOf } from "./testkit";
 import {
   type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, SnapshotSchema, WelcomeSchema, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
+import { dangers, elsewhere, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
 import { lackText, portHint, shortIn, urgent } from "./lack";
@@ -116,11 +117,50 @@ it("the staff tells which way a division would go over the sea, and that a lake 
   expect(way(INFANTRY, 0, 7)).toBeNull();
   expect(way(SHIP, 2, 4)).toEqual([3, 4]);
   expect(way(SHIP, 2, 1)).toBeNull();
+  expect(way(INFANTRY, 2, 1)).toEqual([1]); // the same places, and another kind
   // The same question has the same answer, and who holds the land is part of it.
   expect(way(INFANTRY, 0, 6)).toBe(way(INFANTRY, 0, 6));
   const before = way(INFANTRY, 0, 1);
   store.provinces[1].controller = 0;
   expect(way(INFANTRY, 0, 1)).not.toBe(before);
+});
+
+describe("the ways over the sea of an order about to be given", () => {
+  const from = (id: number) => store.division(id)?.province ?? -1;
+  const ways = (ids: number[], dest: number) => waysOver(store, ids, dest, from);
+
+  it("are one for each place they start from, the one with the most divisions first", async () => {
+    start([ours(1, 0), ours(2, 1), ours(3, 1), ours(4, 3), ours(5, 5)]);
+    expect(ways([1, 2], 6)).toBeUndefined(); // nobody here can tell yet
+    Object.assign(store, { designator: await designatorOf(map) });
+    expect(ways([1, 2, 3, 4], 6)).toEqual([
+      { type: INFANTRY, from: 1, path: [2, 3, 4, 5, 6], boards: 1, lands: 5, divisions: [2, 3] },
+      { type: INFANTRY, from: 0, path: [1, 2, 3, 4, 5, 6], boards: 1, lands: 5, divisions: [1] },
+      { type: INFANTRY, from: 3, path: [4, 5, 6], boards: -1, lands: 5, divisions: [4] },
+    ]);
+    // Those that walk, or are there, take no ship.
+    expect(ways([5], 6)).toEqual([]);
+    expect(ways([5], 5)).toEqual([]);
+    expect(ways([2, 5], 6)).toMatchObject([{ divisions: [2] }]);
+    expect(ways([1, 2], 7)).toBeNull();
+  });
+
+  it("say what is in sight on them, and of the seas out of sight only that they are", () => {
+    const enemy = (id: number, province: number) => ship(id, province, { faction: 2, own: false });
+    start([enemy(1, 3), enemy(2, 4), ship(3, 3), ours(4, 3, { faction: 2, own: false })]);
+    store.provinces[2].visible = false;
+    store.provinces[6].visible = false;
+    const way = { from: 1, boards: 1, lands: -1 };
+    expect(dangers(store, [{ ...way, path: [2, 3] }])).toEqual({ unseen: 1, ships: 1 });
+    expect(dangers(store, [{ ...way, path: [2, 3] }, { ...way, path: [2, 3, 4, 5, 6] }])).toEqual({ unseen: 1, ships: 2 });
+  });
+
+  it("tell how many land elsewhere than most of them", () => {
+    const way = (lands: number, ...divisions: number[]): Way => ({ type: INFANTRY, from: 1, path: [], boards: 1, lands, divisions });
+    expect(elsewhere([way(5, 1, 2, 3), way(6, 4), way(5, 5), way(0, 6, 7), way(6, 8, 9), way(-1, 10)])).toEqual([[6, 3], [0, 2]]);
+    expect(S.landElsewhere([["A", 3], ["B", 2]])).toBe("3개는 A에 내림 · 2개는 B에 내림");
+    expect(S.landElsewhere([["A", 3], ["B", 2], ["C", 1], ["D", 1]])).toBe("3개는 A에 내림 · 2개는 B에 내림 · 2개는 다른 2곳에 내림");
+  });
 });
 
 describe("what those at sea are doing", () => {

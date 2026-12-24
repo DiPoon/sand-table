@@ -158,6 +158,7 @@ canvas.map {
 }
 
 .panel dd {
+  word-break: keep-all;
   margin: 0;
 }
 

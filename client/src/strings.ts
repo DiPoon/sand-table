@@ -26,6 +26,9 @@ export function span(ticks: number): string {
   return parts.filter(Boolean).join(" ");
 }
 
+/** Where they get off, to go before what they do there. */
+const ashore = (shores: string[]) => (shores.length ? `${shores[0]}${shores.length > 1 ? ` 외 ${shores.length - 1}곳` : ""}에 ` : "");
+
 export const S = {
   appTitle: "sandtable",
 
@@ -329,6 +332,7 @@ export const S = {
   offshore: (shore: string) => `${shore} 앞바다`,
   openSea: "먼바다",
   port: "항구",
+  unguarded: "지키는 사단 없음",
   portHint: "허브가 바다에 닿아 있습니다. 군함을 만들고 고치며, 바다를 건너는 보급이 드나듭니다",
   unitsHere: "부대",
   lostHere: "지난 하루에 잃은 보급",
@@ -345,14 +349,24 @@ export const S = {
   fleet: "함대",
   shipCount: (n: number) => `군함 ${n}척`,
   shipsSelected: (n: number) => `군함 ${n}척 선택`,
-  hintFleet: "바다를 우클릭하면 거기로 가서 지나는 적을 칩니다 · Shift+우클릭으로 이어 갈 곳 쌓기 · 항구 앞바다에서 고침 · X 명령 취소",
+  hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · X 명령 취소",
   unitCount: (n: number) => `부대 ${n}`,
   unitsSelected: (n: number) => `부대 ${n}개 선택`,
   /** The way of an order that is about to be given. */
   crossingPreview: (from: string, to: string, ticks: number) => `${from}에서 배를 타고 ${to}에 내림 · ${span(ticks)}`,
   /** Where it goes on to once it is off the ship. */
-  onwards: (to: string, ticks: number) => ` · ${to}까지 ${span(ticks)}`,
-  someSpent: (n: number) => ` · 조직력이 모자란 사단 ${n}개는 내리지 못함`,
+  onwards: (to: string, ticks: number) => `${to}까지 ${span(ticks)}`,
+  someSpent: (n: number) => `조직력이 모자란 사단 ${n}개는 내리지 못함`,
+  /** Of a way that only some of them take over the sea. */
+  ofThem: (n: number) => `사단 ${n}개는 `,
+  /** Where the others land, most of them first. */
+  landElsewhere: (at: readonly [name: string, count: number][]) => [
+    ...at.slice(0, 2).map(([name, count]) => `${count}개는 ${name}에 내림`),
+    ...(at.length > 2 ? [`${at.slice(2).reduce((n, [, count]) => n + count, 0)}개는 다른 ${at.length - 2}곳에 내림`] : []),
+  ].join(" · "),
+  /** Only what is in sight is counted; of the seas out of sight it says no more than that they are. */
+  shipsOnTheWay: (n: number) => `지나는 바다에 적 군함 ${n}척이 보임`,
+  unseenSeas: (n: number) => `보이지 않는 바다 ${n}칸을 지남`,
   tooSpent: (name: string) => `조직력이 모자라 ${name}에 내리지 못함 · 내 해안에서 쉬어야 함`,
   boardingPreview: (from: string, ticks: number) => `${from}에서 배를 타고 바다로 · ${span(ticks)}`,
   landingPreview: (to: string, ticks: number) => `${to}에 내림 · ${span(ticks)}`,
@@ -489,8 +503,8 @@ export const S = {
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
   // Until the server can hand a fighting division back to its corps (issue #43), the stay order that takes back the queue is an order of the player's own.
-  landThenStop: (count: number) => `바다를 건너는 사단 ${count}개는 내린 다음에 멈춥니다`,
-  landsFirst: (name: string, count: number) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, 내린 다음에 명령을 거둡니다`,
+  landThenStop: (count: number, shores: string[]) => `바다를 건너는 사단 ${count}개는 ${ashore(shores)}내린 다음에 멈춥니다 · 돌아오려면 내 해안을 우클릭하세요`,
+  landsFirst: (name: string, count: number, shores: string[]) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, ${ashore(shores)}내린 다음에 명령을 거둡니다 · 돌아오려면 내 해안을 우클릭하세요`,
   noWayOut: (name: string) => `${name} — 물러날 곳이 없어 계속 싸웁니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 끌어서 고르고, 숫자키로 군단을 선택하세요 · 방향키나 WASD로 지도 이동 · Space 일시정지 · + − 배속",
