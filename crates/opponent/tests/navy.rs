@@ -452,22 +452,22 @@ fn a_landing_on_a_guarded_island_is_thrown_back() {
     );
 }
 
-/// 국경이 있는 땅에서는, 앞바다에 적의 사단이 한 번 보인 뒤부터 값진 항구에 사단 하나를 세우고 나머지는 국경에 선다. 세워 둔 사단은 다시 군단에 넣지 않는다.
+/// 국경이 있는 땅의 전선은, 앞바다에 적의 사단이 한 번 보인 뒤부터 값진 항구에도 사단을 하나 세운다. 나머지는 국경에 선다.
 #[test]
-fn a_port_behind_a_border_gets_one_guard() {
+fn a_port_behind_a_border_is_guarded_once_the_enemy_came_by_sea() {
     let mut world = chart(&["~1AABBB", "~AAABBB", "~~~~~~~"]);
     world.provinces[6].factory = 5;
-    for _ in 0..14 {
+    for _ in 0..12 {
         add_division(&mut world, 0, 3, None);
     }
     add_division(&mut world, 1, 6, None);
     add_ship(&mut world, 1, 20);
     add_ship(&mut world, 0, 16); // 남의 앞바다(18)까지 보이게
+    world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
     let mut g = Match::new(world, [DEFEND, None]);
-    // 앞바다에 적의 사단이 보이기 전에는 모두 군단에 있다.
+    // 앞바다에 적의 사단이 보이기 전에는 모두 국경에 선다.
     g.run(200);
-    let guards = |g: &Match| g.of(0, false).filter(|d| d.army.is_none()).count();
-    assert_eq!(guards(&g), 0);
+    assert_eq!(g.at(0, 1), 0);
     // 적의 군함이 앞바다에 와도, 적의 사단이 남의 해안 앞(18)에 떠도 그대로다.
     let warship = g.of(1, true).next().unwrap().id;
     put(&mut g, warship, 0);
@@ -477,18 +477,14 @@ fn a_port_behind_a_border_gets_one_guard() {
     put(&mut g, eyes, 17);
     scare(&mut g, 18);
     g.run(100);
-    assert_eq!(guards(&g), 0);
+    assert_eq!(g.at(0, 1), 0);
     scare(&mut g, 0);
     g.run(200);
-    let guards: Vec<_> = g.of(0, false).filter(|d| d.location == p(1)).collect();
-    assert_eq!(guards.len(), 1);
-    let guard = guards[0].id;
-    assert_eq!(guards[0].army, None);
+    assert_eq!(g.at(0, 1), 1);
     let at_border = [3, 10].map(|at| g.at(0, at)).iter().sum::<usize>();
-    assert!(at_border >= 12, "{at_border}");
-    g.run(200);
-    let still = g.state.divisions.iter().find(|d| d.id == guard).unwrap();
-    assert_eq!((still.location, still.army), (p(1), None));
+    assert!(at_border >= 4, "{at_border}");
+    // 모두 군단에 있다.
+    assert!(g.of(0, false).all(|d| d.army.is_some()));
 }
 
 /// 바다로 물러난 사단은 제 해안으로 돌아와 군단의 일을 다시 한다.
@@ -602,7 +598,7 @@ fn a_nation_with_ships_alone_raises_a_division() {
 #[test]
 fn a_division_is_called_to_one_shore_at_a_time() {
     // 국경이 없는 섬의 두 해안 앞에 적의 사단이 하나씩 떠 있다.
-    let mut world = chart(&["1Aa~bBBBBb~", "AAA~BBB2BB~"]);
+    let mut world = chart(&["1Aa~bBBBBb~", "AAA~BBB2BB~", "~~~~~~~~~~~"]);
     for _ in 0..2 {
         add_division(&mut world, 0, 0, None);
     }
@@ -630,17 +626,15 @@ fn a_division_is_called_to_one_shore_at_a_time() {
     let mut g = Match::new(world, [DEFEND, None]);
     scare(&mut g, 0);
     g.run(150);
-    let guard = g.of(0, false).find(|d| d.location == p(1)).unwrap().id;
+    assert_eq!(g.at(0, 1), 1);
     let foe = g.of(1, false).next().unwrap().id;
     put(&mut g, foe, 16);
-    let at = |g: &Match| {
-        let guard = g.state.divisions.iter().find(|d| d.id == guard);
-        guard.unwrap().location
-    };
-    g.until("the guard goes to the shore", 40, |g| at(g) != p(1));
+    g.until("two go to the shore", 40, |g| g.at(0, 17) >= 2);
     // 적이 가면 항구로 돌아온다.
     put(&mut g, foe, 7);
-    g.until("the guard is back", 60, |g| at(g) == p(1));
+    g.until("one is at the port", 60, |g| {
+        g.at(0, 1) == 1 && g.at(0, 17) < 2
+    });
 }
 
 /// 적의 사단 하나가 한 틱 동안 `sea`에 보인다. 진영 0의 상대가 항구를 지키기 시작한다.
@@ -1040,30 +1034,6 @@ fn a_corps_far_from_the_port_is_not_sent_to_land() {
     }
 }
 
-/// 항구에 세울 사단은 작은 군단에서 빼지 않는다.
-#[test]
-fn a_small_corps_gives_no_guard() {
-    let mut world = chart(&["~1AABBB", "~AAABBB", "~~~~~~~"]);
-    world.provinces[6].factory = 5;
-    let small = add_army(&mut world, 0, "small");
-    let large = add_army(&mut world, 0, "large");
-    for _ in 0..2 {
-        add_division(&mut world, 0, 1, Some(small));
-    }
-    for _ in 0..6 {
-        add_division(&mut world, 0, 3, Some(large));
-    }
-    add_division(&mut world, 1, 6, None);
-    world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
-    let mut g = Match::new(world, [DEFEND, None]);
-    scare(&mut g, 0);
-    g.run(100);
-    let free: Vec<_> = g.of(0, false).filter(|d| d.army.is_none()).collect();
-    assert_eq!(free.len(), 1);
-    // 처음 둘은 항구에 서 있었어도 군단에 남는다.
-    assert!(free[0].id.0 > 2, "{:?}", free[0].id);
-}
-
 /// 상륙하는 동안 적 군함이 우리만큼 나타나도, 앞바다에 이미 선 배는 사단을 두고 떠나지 않는다.
 #[test]
 fn escorts_stay_with_the_divisions_that_cross() {
@@ -1176,25 +1146,29 @@ fn a_division_does_not_storm_a_shore_that_was_lost_meanwhile() {
     assert_eq!(at_sea(&g), 0);
 }
 
-/// 항구에 세우기로 한 사단은 건너보내지 않는다.
+/// 앞바다에 적의 사단이 보이는 땅에서는 건너보내지 않는다. 전선이 그 해안으로 부르고 있다.
 #[test]
-fn a_guard_is_not_sent_over_the_sea() {
-    let (mut world, width) = divided(1);
-    for _ in 0..12 {
-        add_division(&mut world, 0, width, None);
-    }
-    add_division(&mut world, 1, 4 * width - 1, None);
-    let mut g = Match::sharing(world, [DEFEND, None]);
-    scare(&mut g, 1);
-    let mut crossed = false;
-    for _ in 0..100 {
-        g.tick(&[]);
-        for d in g.of(0, false).filter(|d| g.world.is_sea(d.location)) {
-            crossed = true;
-            assert!(d.army.is_some(), "{}", g.state.tick);
+fn a_threatened_land_sends_nobody_over_the_sea() {
+    let crossed = |threatened: bool| {
+        let (mut world, width) = divided(1);
+        for _ in 0..12 {
+            add_division(&mut world, 0, width, None);
         }
-    }
-    assert!(crossed);
+        add_division(&mut world, 1, 4 * width - 1, None);
+        let mut g = Match::sharing(world, [DEFEND, None]);
+        let foe = g.of(1, false).next().unwrap().id;
+        if threatened {
+            put(&mut g, foe, 1);
+        }
+        let mut crossed = false;
+        for _ in 0..60 {
+            g.tick(&[]);
+            crossed |= g.of(0, false).any(|d| g.world.is_sea(d.location));
+        }
+        crossed
+    };
+    assert!(crossed(false));
+    assert!(!crossed(true));
 }
 
 /// 군단의 자리가 모두 찼으면, 건너가서 들 군단이 없는 땅으로는 보내지 않는다.

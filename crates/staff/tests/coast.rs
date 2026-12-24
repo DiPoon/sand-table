@@ -363,3 +363,39 @@ fn a_field_army_shares_the_coast_out() {
     g.wait(200);
     assert_eq!(g.stands(), [3, 10, 17, 24, 31]);
 }
+
+/// 국경이 한 칸뿐이어서 해안의 구간만 받은 군단도, 해안에 하나씩 세우고 남는 사단은 국경에 선다. 다시 접속해도 그대로다.
+#[test]
+fn a_corps_with_only_coast_sends_its_rest_to_the_border() {
+    let mut world = chart(&["AAAB", "~~~~", "~~~~", "BBBB"], &[(0, 1, 3), (3, 1, 0)]);
+    let b = add_army(&mut world, 0, "C");
+    for corps in [A, b] {
+        for _ in 0..7 {
+            add_division(&mut world, 0, 1, Some(corps));
+        }
+    }
+    let mut g = Game::new(world, &[], &[]);
+    g.ours = 14;
+    assert_eq!(g.order(0, Order::CreateField { army: A }), []);
+    let armies = g.state.armies.iter();
+    let field = armies.clone().find(|a| a.field && !a.dissolved).unwrap().id;
+    let attach = Order::AttachCorps {
+        army: b,
+        field: Some(field),
+    };
+    assert_eq!(g.order(0, attach), []);
+    let queue = Order::Queue {
+        army: field,
+        order_id: 1,
+        task: Task::Front(p(0)),
+    };
+    assert_eq!(g.order(0, queue), []);
+    assert_eq!(g.order(0, Order::Start { army: field }), []);
+    g.wait(100);
+    assert_eq!([0, 1, 2].map(|at| g.count(at)), [1, 1, 12]);
+    g.state = g.state.reloaded();
+    g.wait(1);
+    let walking = g.state.divisions.iter().filter(|d| !d.path.is_empty());
+    assert_eq!(walking.count(), 0);
+    assert_eq!([0, 1, 2].map(|at| g.count(at)), [1, 1, 12]);
+}

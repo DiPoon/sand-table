@@ -242,17 +242,19 @@ impl Deployment<'_> {
             let parties;
             (parties, sectors) = self.parties(army, &rest, &area, divisions);
             for (party, cells) in parties {
-                let border = |p: &ProvinceId| border.binary_search(p).is_ok();
-                let line: Vec<_> = cells.iter().copied().filter(border).collect();
+                let on_border = |p: &ProvinceId| border.binary_search(p).is_ok();
+                let mut line: Vec<_> = cells.iter().copied().filter(on_border).collect();
+                if line.is_empty() {
+                    // 해안의 구간만 받은 군단도 해안의 자리를 채우고 남으면 가까운 국경에 선다.
+                    line.clone_from(&border);
+                }
                 let mut free = party.to_vec();
                 for stretch in &stretches {
                     let here = |i: &usize| stretch.troops.iter().any(|&slot| troops[slot] == *i);
                     let posts = stretch.posts.iter().copied();
                     let posts: Vec<_> = posts.filter(|p| cells.binary_search(p).is_ok()).collect();
-                    // 국경을 하나도 맡지 않은 군단은 모두 해안에 선다.
-                    let all = stretch.only_coast || line.is_empty();
                     let (mine, others): (Vec<_>, Vec<_>) = free.iter().partition(|i| here(i));
-                    let left = self.man(&mine, &posts, all, divisions, &mut counts);
+                    let left = self.man(&mine, &posts, stretch.only_coast, divisions, &mut counts);
                     free = others;
                     free.extend(left);
                 }

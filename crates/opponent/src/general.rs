@@ -125,14 +125,13 @@ impl General {
         self.note_losses(ground, &before);
 
         let mut corps = organize::corps(ground);
-        let posted = |id| self.navy.posted(id);
         let busy = |id| self.attacks(id) || self.navy.uses(id);
-        organize::enlist(ground, &mut corps, staff, posted, busy);
+        organize::enlist(ground, &mut corps, staff, busy);
         // 상륙하러 나간 군단은 땅에서 치는 데 부르지 않는다.
         for c in corps.iter_mut().filter(|c| self.navy.uses(c.id)) {
             c.moving = true;
         }
-        organize::hold_borders(ground, &corps, staff);
+        organize::hold_borders(ground, &corps, staff, self.navy.alarmed);
         if ground.view.tick >= self.list_due {
             self.list_due = ground.view.tick + tuning::LIST_EVERY;
             let list = organize::production(ground, staff, self.home_factories);
@@ -147,7 +146,7 @@ impl General {
         let strikes = self.policy.strikes(tick);
         navy.judge(ground, &corps, staff, strikes, attacks, home);
         self.navy = navy;
-        organize::release(staff, |id| self.attacks(id) || self.navy.holds(id));
+        organize::release(staff, |id| self.attacks(id) || self.navy.uses(id));
     }
 
     /// 땅에서 치러 나간 군단인가.

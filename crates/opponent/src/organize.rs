@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use sim::{ArmyId, CorpsRef, DivisionId, FactionId, Job, Membership, ProvinceId, UnitTypeId};
-use staff::{Army, Line, Map, Mission, Order, ProductionList, Staff, Task};
+use staff::{Against, Army, Line, Map, Mission, Order, ProductionList, Staff, Task};
 use view::{DivisionView, View};
 
 use crate::ground::Ground;
@@ -155,8 +155,7 @@ impl Slots {
 }
 
 /// 사단을 쓸 만한 크기의 군단으로 묶는다. 새 군단의 번호는 다음 뷰에 있다. `busy`는 치러 나가 있는
-/// 군단인가다: 그런 군단에서는 빼지 않고, 달리 넣을 군단이 없을 때만 거기 넣는다. `posted`는 항구에 세워 두어 군단에 넣지
-/// 않는 사단인가다.
+/// 군단인가다: 그런 군단에서는 빼지 않고, 달리 넣을 군단이 없을 때만 거기 넣는다.
 ///
 /// - 군단이 없는 사단과, 제 군단의 나머지와 이어지지 않은 땅에 선 사단을 그 땅의 군단에 넣는다. 군단 하나가
 ///   두 땅에 걸쳐 있으면 한쪽의 사단은 맡을 자리가 없다.
@@ -168,10 +167,9 @@ pub(crate) fn enlist(
     ground: &Ground,
     corps: &mut [Corps],
     staff: &mut Staff,
-    posted: impl Fn(DivisionId) -> bool,
     busy: impl Fn(ArmyId) -> bool,
 ) {
-    let moved = transfer(ground, corps, staff, posted, busy);
+    let moved = transfer(ground, corps, staff, busy);
     for c in corps.iter_mut().filter(|c| moved.contains(&c.id)) {
         c.moving = true;
     }
@@ -182,7 +180,6 @@ fn transfer(
     ground: &Ground,
     corps: &[Corps],
     staff: &mut Staff,
-    posted: impl Fn(DivisionId) -> bool,
     busy: impl Fn(ArmyId) -> bool,
 ) -> Vec<ArmyId> {
     let mut moved = Vec::new();
@@ -206,7 +203,7 @@ fn transfer(
         new: Army::MAX_CORPS.saturating_sub(corps.len()),
     };
     let mut loose: Vec<Vec<DivisionId>> = vec![Vec::new(); ground.pieces.len()];
-    for d in ground.troops().filter(|d| !posted(d.id)) {
+    for d in ground.troops() {
         let Some(piece) = ground.piece_of[d.province.index()] else {
             continue;
         };
@@ -283,25 +280,28 @@ pub(crate) fn release(staff: &mut Staff, busy: impl Fn(ArmyId) -> bool) {
 
 /// 전선이 맡은 이어진 땅들의 번호.
 fn covered(ground: &Ground, army: &Army) -> Vec<usize> {
-    let Some(Mission::Front { edges, .. }) = army.queue.first() else {
+    let Some(Mission::Front { edges, coast, .. }) = army.queue.first() else {
         return Vec::new();
     };
-    let mut pieces: Vec<_> = edges
-        .iter()
-        .filter_map(|(p, _)| ground.piece_of[p.index()])
-        .collect();
+    let cells = edges.iter().map(|e| e.0).chain(coast.cells());
+    let mut pieces: Vec<_> = cells.filter_map(|p| ground.piece_of[p.index()]).collect();
     pieces.sort_unstable();
     pieces.dedup();
     pieces
 }
 
 /// 이어진 우리 땅마다 야전군 하나가 국경 전체를 맡게 한다.
-pub(crate) fn hold_borders(ground: &Ground, corps: &[Corps], staff: &mut Staff) {
+///
+/// 국경이 없는 땅의 전선은 늘 해안을 지킨다. 국경이 있는 땅에서는 `alarmed`일 때부터, 곧 적의 사단이 바다로 온 적이 있을 때부터
+/// 해안도 함께 지킨다: 그 전에는 사단을 국경에서 빼지 않는다.
+pub(crate) fn hold_borders(ground: &Ground, corps: &[Corps], staff: &mut Staff, alarmed: bool) {
     for (piece, land) in ground.pieces.iter().enumerate() {
         let here: Vec<_> = corps.iter().filter(|c| c.piece == Some(piece)).collect();
-        let (Some(&at), Some(first)) = (land.border.first(), here.first()) else {
+        let at = land.border.first().or(land.cells.first());
+        let (Some(&at), Some(first)) = (at, here.first()) else {
             continue;
         };
+        let guards = alarmed || land.border.is_empty();
         // 떨어져 있던 땅이 이어져 야전군이 둘이면 군단이 많은 쪽으로 합친다. 군단을 잃은 쪽은 아래에서 지운다.
         // 하나도 없으면, 이 땅의 군단이 할 일 없는 야전군에 묶여 있으면 그것을 쓰고, 아니면 새로 만든다.
         let field = fields_at(ground, staff, piece).first().copied();
@@ -324,8 +324,16 @@ pub(crate) fn hold_borders(ground: &Ground, corps: &[Corps], staff: &mut Staff) 
             let land = covered(ground, a);
             !land.contains(&piece) || land.iter().any(|p| *p != piece && manned(p))
         };
-        if army(staff, field).is_some_and(split) {
-            assign(staff, field, Task::Front(at));
+        let other = |a: &Army| {
+            let border = Against::Border;
+            matches!(a.queue.first(), Some(Mission::Front { against, .. }) if (*against == border) == guards)
+        };
+        if army(staff, field).is_some_and(|a| split(a) || other(a)) {
+            let task = match guards {
+                true => Task::Front(at),
+                false => Task::Border(at),
+            };
+            assign(staff, field, task);
         }
     }
     // 군단을 모두 다른 곳에 보낸 야전군은 지운다.

@@ -11,7 +11,7 @@ use sim::{ArmyId, CorpsRef, DivisionId, FactionId, MAX_PATH, ProvinceId};
 use view::View;
 
 use crate::army::{self, Army, Wait};
-use crate::coast::Landings;
+use crate::coast::{self, Landings};
 use crate::costs::HomeCosts;
 use crate::division::{Assignment, Division};
 use crate::fleets::Fleets;
@@ -20,7 +20,7 @@ use crate::map::Map;
 use crate::objectives::{Enemy, Mission, Sites};
 use crate::orders::attach;
 use crate::path::Pathfinder;
-use crate::placement::{self, Deployment, Pairs, share_border};
+use crate::placement::{self, Deployment, Pairs, front_cells, share_border};
 
 /// 지난 뷰까지에서 아는 판과 계획.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -782,15 +782,22 @@ impl Desk {
             }
             let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
             // 제 군단의 구간이 아닌 칸에 선 사단은 맡은 칸이 없다. 전선의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
+            let guards = coast::guarded(army.queue.first()).is_some_and(|c| !c.is_empty());
+            let border = front_cells(army.queue.first().filter(|_| guards)).unwrap_or_default();
+            let on_border = |corps: Option<ArmyId>| {
+                let mut own = sectors.iter().filter(|s| Some(s.1) == corps);
+                own.any(|s| border.binary_search(&s.0).is_ok())
+            };
             for &i in troops.iter().filter(|_| army.running) {
                 let d = &mut self.divisions[i];
                 let posted = sectors
                     .iter()
                     .any(|s| (Some(s.0), Some(s.1)) == (d.post, d.corps));
-                // 앞바다의 적에게로 부른 사단은 제 군단의 구간 밖에 선다.
-                let called = d
-                    .post
-                    .is_some_and(|p| self.landings.iter().any(|l| l.0 == p));
+                // 앞바다의 적에게로 부른 사단과, 해안의 구간만 받은 군단에서 국경에 선 사단은 제 구간 밖에 선다.
+                let called = d.post.is_some_and(|p| {
+                    let lent = border.binary_search(&p).is_ok() && !on_border(d.corps);
+                    lent || self.landings.iter().any(|l| l.0 == p)
+                });
                 if !posted && !called && d.assignment == Assignment::Hold && d.path.is_empty() {
                     d.stop();
                 }

@@ -82,11 +82,15 @@ pub(crate) fn stretches(
             border[piece] += 1;
         }
     }
+    // 국경의 칸이기도 한 해안에는 국경을 맡은 사단이 이미 선다.
+    let bordering = |p: ProvinceId| edges.binary_search_by_key(&p, |e| e.0).is_ok();
     (0..count)
         .map(|piece| {
             let here = |cells: &[ProvinceId]| -> Vec<ProvinceId> {
                 let cells = cells.iter().copied();
-                cells.filter(|p| land[p.index()] == Some(piece)).collect()
+                cells
+                    .filter(|p| land[p.index()] == Some(piece) && !bordering(*p))
+                    .collect()
             };
             let troops = (0..at.len()).filter(|&i| home(at[i]) == Some(piece));
             let troops: Vec<_> = troops.collect();

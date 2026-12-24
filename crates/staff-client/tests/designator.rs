@@ -244,7 +244,7 @@ fn bytes_that_do_not_fit_are_errors() {
     let ask = |us: u8, cells: usize, task: &[u8]| {
         let mut bytes = vec![us];
         bytes.extend(vec![1; cells]);
-        bytes.extend(vec![0; cells]);
+        bytes.extend(vec![0; 2 * cells]);
         bytes.extend(task);
         designator.designate(&bytes)
     };
