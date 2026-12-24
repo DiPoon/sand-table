@@ -87,11 +87,11 @@ const corpsOf = (page: Page, ids: number[]) => page.evaluate((ids) => {
   const { store } = window.sandtable;
   return ids.map((id) => store.plans.corpsOf(store.division(id)!));
 }, ids);
-/** The province with the most divisions of the player that does not fight, whatever corps they are in. */
+/** The province where the most divisions of the player stand, whatever corps they are in. One on the march would leave. */
 const stack = (page: Page, least: number) => page.evaluate((least) => {
   const s = window.sandtable.store;
   const at = new Map<number, number[]>();
-  for (const d of s.divisions) if (d.own && !d.retreating) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
+  for (const d of s.divisions) if (d.own && !d.retreating && !d.path.length) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
   const [province, ids] = [...at].sort((a, b) => b[1].length - a[1].length)[0];
   if (ids.length < least) throw new Error(`only ${ids.length} divisions in one province`);
   return { province, ids };
@@ -352,7 +352,13 @@ test("with a corps picked, a row and the button drag the divisions of others", a
     // One of them is of the picked corps by now, the others are not.
     expect(new Set(await corpsOf(page, ids)).size).toBeGreaterThan(1);
     const to = corps.find((c) => c !== picked)!;
-    expect(await dragTo(page, ".pick-here", to)).toEqual([...ids].sort((a, b) => a - b));
-    await expect.poll(() => corpsOf(page, ids)).toEqual(ids.map(() => to));
+    // All that are there go along. While the match runs one may come or go meanwhile: that one may be with them or not.
+    const here = () => page.evaluate((id) => window.sandtable.store.divisionsIn(id).filter((d) => d.own).map((d) => d.id), province);
+    const before = await here();
+    const dragged = await dragTo(page, ".pick-here", to);
+    const after = await here();
+    expect(dragged).toEqual(expect.arrayContaining(before.filter((id) => after.includes(id))));
+    expect([...before, ...after]).toEqual(expect.arrayContaining(dragged));
+    await expect.poll(() => corpsOf(page, dragged)).toEqual(dragged.map(() => to));
   });
 });
