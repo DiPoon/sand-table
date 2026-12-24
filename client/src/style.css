@@ -2695,7 +2695,13 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
 }
 .replay-paces {
   display: flex;
+  align-items: center;
   gap: 2px;
+}
+.replay-paces > span {
+  margin-right: 5px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .replay-paces button {
   padding: 4px 9px;
