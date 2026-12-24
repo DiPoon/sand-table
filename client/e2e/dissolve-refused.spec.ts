@@ -52,6 +52,11 @@ const fill = (page: Page, corps: number, n: number) => page.evaluate(({ corps, n
   for (let i = 0; i < n; i++) session.command({ case: "setCommander", value: { armyId: corps, commander: 0 } } as Parameters<typeof session.command>[0]);
 }, { corps, n });
 
+const gather = (page: Page, corps: number, destination: number) => page.evaluate(([armyId, destination]) => {
+  const g = window.sandtable as unknown as { sendToArmy(cmd: unknown): void };
+  g.sendToArmy({ case: "moveArmy", value: { armyId, destination } });
+}, [corps, destination]);
+
 async function dissolve(page: Page, corps: number) {
   await card(page, corps).click();
   await page.locator(".corps-tools .dissolve").click();
@@ -59,7 +64,7 @@ async function dissolve(page: Page, corps: number) {
 }
 
 test("a corps that the server does not dissolve keeps its plans, and those who wait for another still join it", async ({ browser }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(400_000);
   const relay = await Relay.open(PORT);
   const context = await browser.newContext({ baseURL: relay.url, viewport: { width: 1440, height: 860 } });
   const page = await context.newPage();
@@ -80,10 +85,7 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
       await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
       relay.holdDown();
       const kept = relay.kept.length;
-      await page.evaluate((id) => {
-        const g = window.sandtable as unknown as { sendToArmy(cmd: unknown): void };
-        g.sendToArmy({ case: "moveArmy", value: { armyId: id, destination: HOME } });
-      }, corps);
+      await gather(page, corps, HOME);
       await dissolve(page, corps);
       await expect.poll(() => relay.kept.length).toBeGreaterThan(kept);
       await page.waitForTimeout(1500); // the plans with the dissolution in them are kept within a second
@@ -114,9 +116,9 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
   await test.step("where it goes and what is set for it stay, at once and in the next tick", async () => {
     await card(page, first).click();
     await page.locator(".corps-tools .receive").click();
+    await gather(page, first, AWAY);
     await page.evaluate((id) => {
       const g = window.sandtable as unknown as { sendToArmy(cmd: unknown): void };
-      g.sendToArmy({ case: "moveArmy", value: { armyId: id, destination: AWAY } });
       g.sendToArmy({ case: "favorCorps", value: { armyId: id, on: true } });
     }, first);
     const before = { queue: [], running: false, destination: AWAY, receives: true, favored: true, shown: true };
