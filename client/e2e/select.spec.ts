@@ -942,6 +942,7 @@ test("a list that was unfolded and closed leaves the arrow keys to the map, and 
 });
 
 test("whatever the mouse was last used on, the keys of the map are the map's", async () => {
+  test.setTimeout(360_000); // well over a thousand presses, one by one: three minutes on a busy machine
   const seen = new Set<string>();
   const kinds = new Set<string>();
   for (const [view, show] of Object.entries(VIEWS)) {
