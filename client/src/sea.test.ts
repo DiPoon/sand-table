@@ -250,6 +250,19 @@ describe("news of the sea", () => {
     const raider = ship(9, 3, { faction: 2, own: false });
     const news = after({ ...lose(6), faction: create(FactionViewSchema, { sunk }), divisions: [raider] });
     expect(news.filter((e) => e.kind === "sunk")).toMatchObject([{ amount: 6, province: 3, seas: 2, seen: 1 }]);
+    // Warships of the player's that are there are not enemies.
+    begin([ship(8, 3)]);
+    expect(after(lose(6))).toMatchObject([{ kind: "sunk", seen: 0 }]);
+  });
+
+  it("keeps losses in waters that are far from each other apart", () => {
+    begin([]);
+    const { lanes } = store.static!;
+    [lanes[2], lanes[3]] = [[1], [4]];
+    const sunk = [{ province: 2, amount: 1000n }, { province: 3, amount: 5000n }];
+    expect(after({ ...lose(6), faction: create(FactionViewSchema, { sunk }) })).toMatchObject([
+      { story: 1, amount: 1, province: 2, seas: 1 }, { story: 2, amount: 5, province: 3, seas: 1 },
+    ]);
   });
 
   it("tells of enemies that show off the player's coast, once for all that come together", () => {
@@ -288,7 +301,9 @@ describe("news of the sea", () => {
 
   it("tells again of others that come a day later, and not of what the first view shows", () => {
     const enemy = (id: number, province: number) => ours(id, province, { faction: 2, own: false });
-    begin([enemy(1, 2)]);
+    start([enemy(1, 2)]);
+    watch = new SeaWatch();
+    expect(watch.observe(store)).toEqual([]);
     expect(after({})).toEqual([]);
     after({ removed: [{ id: 1 }] });
     for (let i = 0; i < 30; i++) after({});
@@ -300,6 +315,9 @@ describe("news of the sea", () => {
     expect(after({ divisions: [ship(1, 4), ship(2, 3, { path: [4] }), ship(3, 2)] })).toEqual([]);
     expect(after({ divisions: [ship(2, 4)] })).toEqual([{ kind: "arrived", ships: [1, 2], name: "1함", province: 4 }]);
     expect(after({})).toEqual([]);
+    // One that is beaten off from there has not arrived.
+    begin([ship(1, 3, { path: [4] })]);
+    expect(after({ divisions: [ship(1, 4, { retreating: true })] })).toEqual([]);
   });
 
   it("tells of nothing once the whole map is seen", () => {
