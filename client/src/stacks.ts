@@ -135,9 +135,9 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
   boxes.forEach((box, i) => {
     // Only what one of the places could touch: most of the map is out of reach.
     const reach = (b: Box) =>
-      b !== box && Math.abs(b.x - home[i].x) < most + 1 + (b.w + box.w) / 2 && Math.abs(b.y - home[i].y) < most + 1 + (b.h + box.h) / 2;
+      Math.abs(b.x - home[i].x) < most + 1 + (b.w + box.w) / 2 && Math.abs(b.y - home[i].y) < most + 1 + (b.h + box.h) / 2;
     const names = fixed.filter(reach);
-    const others = boxes.filter(reach);
+    const others = boxes.filter((b) => b !== box && reach(b));
     const off = clear(box, names);
     if (off && clear(box, others)) return;
     let best: Point | null = null;

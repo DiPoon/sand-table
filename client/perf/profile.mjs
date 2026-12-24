@@ -1,4 +1,4 @@
-// Reads a trace of late.perf.ts (PERF_TRACE=1) and prints where the time of each thread went:
+// Reads a trace of late.perf.ts (PERF_TRACE=1 or first) and prints where the time of each thread went:
 //
 //   node perf/profile.mjs <file.trace.json> [rows]
 //
