@@ -209,7 +209,7 @@ export class Game {
    */
   private readonly painted = new MessageChannel();
   private drawnAt = 0;
-  /** How long the drawing itself took, without the painting. */
+  /** How long the drawing itself took, without the painting. Only with `?perf=1`. */
   private drawnFor = 0;
   private again = false;
   private finished = 0;
@@ -2103,7 +2103,7 @@ export class Game {
     this.seen = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
     if (this.box) this.setBox(this.box);
     const animating = timed("draw", () => this.renderer.draw(this.store, this.cam, this.hl, start, hurry));
-    this.drawnFor = performance.now() - start;
+    if (metered()) this.drawnFor = performance.now() - start;
     if (hurry && !this.settle) {
       this.settle = setTimeout(() => {
         this.settle = null;
