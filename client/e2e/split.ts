@@ -5,7 +5,10 @@
 
 import { readFileSync } from "node:fs";
 
-/** What a file takes on CI, in seconds, where that is long. These need not be exact: a shard is as much longer as they are off. */
+/**
+ * What a file takes on CI, in seconds, where that is long. These need not be exact: when they are off one shard takes longer
+ * than another, and nothing is left out. To measure again, add up the times behind the checks of a file in the logs of a run.
+ */
 const SECONDS: Record<string, number> = {
   "dissolve-refused.spec.ts": 160,
   "select.spec.ts": 80,
