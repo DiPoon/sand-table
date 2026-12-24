@@ -120,7 +120,15 @@ impl Desk {
     ///
     /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
     /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
-    pub(crate) fn observe(&mut self, map: &Map, pathfinder: &mut Pathfinder, view: &View) {
+    ///
+    /// `joining`은 편입을 냈고 그것이 닿기 전의 뷰를 보고 있는 사단이다.
+    pub(crate) fn observe(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        view: &View,
+        joining: &[DivisionId],
+    ) {
         let missed = self
             .tick
             .is_some_and(|tick| view.tick != tick.saturating_add(1));
@@ -140,7 +148,7 @@ impl Desk {
             broken,
             strayed,
             diverged,
-        } = self.follow_divisions(view, missed, &gone);
+        } = self.follow_divisions(view, missed, &gone, joining);
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
         self.call_off(diverged);
@@ -258,7 +266,14 @@ impl Desk {
     /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로
     /// 둔다. 보이지 않는 사단은 잃은 것이고, 병력을 0으로 적는다. `missed`는 지난 뷰와 이번 뷰 사이에
     /// 보지 못한 틱이 있는가다. `gone`은 그사이에 해체된 군단들이다.
-    fn follow_divisions(&mut self, view: &View, missed: bool, gone: &[ArmyId]) -> Followed {
+    /// `joining`의 사단은 소속을 고치지 않는다: 되돌리면 새 군단의 일로 걷던 길을 거뒀다가 또 낸다.
+    fn follow_divisions(
+        &mut self,
+        view: &View,
+        missed: bool,
+        gone: &[ArmyId],
+        joining: &[DivisionId],
+    ) -> Followed {
         let (mut broken, mut strayed, mut diverged) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..self.divisions.len() {
             let seen = view.division(self.divisions[i].id);
@@ -266,7 +281,9 @@ impl Desk {
                 self.divisions[i].strength = 0;
                 continue;
             };
-            self.follow_corps(i, own.army, gone);
+            if !joining.contains(&self.divisions[i].id) {
+                self.follow_corps(i, own.army, gone);
+            }
             let d = &mut self.divisions[i];
             let was_retreating = d.retreating;
             let left = d.location;

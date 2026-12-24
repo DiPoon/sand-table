@@ -39,7 +39,7 @@ export class Staff {
   }
 
   /**
-   * From the next Snapshot on hear() will tell of the answer to every march. Without this the staff gives a march again that
+   * From the next Snapshot on hear() will tell of the answer to every march and change of corps. Without this the staff gives a march again that
    * the next view does not show.
    */
   expectAnswers() {
@@ -47,7 +47,7 @@ export class Staff {
   }
 
   /**
-   * The server has answered a march or halt, by its number among those that commands() gave since the last Welcome, from 1.
+   * The server has answered a march, a halt or a change of corps, by its number among those that commands() gave since the last Welcome, from 1.
    * Until then it is taken to be on the way, and is not given again. After it the next view shows whether it was applied.
    */
   hear(number: number) {

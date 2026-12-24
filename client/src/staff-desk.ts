@@ -8,7 +8,7 @@ import type { Staff } from "./staff";
 import type { StaffPort } from "./staff-link";
 
 export interface Request {
-  /** The marches of the staff that the server answered before the message, by number (Staff.hear). */
+  /** The marches and changes of corps of the staff that the server answered before the message, by number (Staff.hear). */
   heard?: number[];
   /** A ServerMessage, as it came. */
   message?: Uint8Array;
