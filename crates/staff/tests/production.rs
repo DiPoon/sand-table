@@ -2724,10 +2724,95 @@ fn a_held_division_does_not_keep_a_jammed_railway_from_being_widened() {
     assert!(game.works().iter().any(Work::paused));
 }
 
-/// 들어오는 것이 없는 땅에서는 재고가 더 쌓이지 않으므로, 잇지 못하는 사단이 아래의 줄을 붙잡아 두지 않는다. 공장을 지어야 다시
-/// 만들 수 있다.
+/// 그 줄이 철도에 막혀 있어도, 다른 줄의 새 사단은 멈춘 것을 앞지르지 않는다. 그 아래에 있는 철도의 줄은
+/// 기다리지 않고 막힌 철도를 넓힌다.
 #[test]
-fn a_held_division_does_not_keep_factories_from_a_land_that_makes_nothing() {
+fn a_new_division_does_not_go_past_a_held_one_of_a_jammed_line() {
+    let mut world = narrow(8);
+    let stores = [2000, 4000, 6000, 8000, 60_000];
+    world.rules.economy.hub_storage = stores.map(|n| n * PRODUCT).to_vec();
+    world.rules.economy.factory_output = vec![40 * PRODUCT; 10];
+    world.rules.economy.rail_capacity[0] = 50 * PRODUCT;
+    world.rules.economy.road_capacity = PRODUCT;
+    (world.provinces[0].hub, world.provinces[8].hub) = (5, 1);
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 0, Some(army));
+    let mut game = Match::new(world);
+    // 생산하는 곳의 허브에 이만큼 붙들어 두고 돌린다.
+    let hold = |game: &mut Match, ticks: u64, home: i64, front: Option<i64>| {
+        for _ in 0..ticks {
+            game.state.provinces[0].stock = home * PRODUCT;
+            if let Some(front) = front {
+                game.state.provinces[8].stock = front * PRODUCT;
+            }
+            game.look();
+            game.step(Vec::new());
+        }
+    };
+    let mut list = game.list(&[]);
+    let last = [Line::Stock, Line::Manual, Line::Raise, Line::Rails];
+    list.lines.retain(|l| !last.contains(&l.0));
+    list.lines.extend(last.map(|l| (l, true)));
+    (list.per_corps, list.stock) = (Some(1), 500);
+    game.give(&list);
+    // 하나는 좁은 길의 끝에서, 하나는 생산하는 곳에서 만든다. 목표는 31,000이다.
+    let raise = |at| Basic::Raise {
+        at: p(at),
+        unit_type: UnitTypeId(0),
+        army: None,
+        count: 1,
+        by: None,
+    };
+    game.step(vec![raise(8), raise(0)]);
+    hold(&mut game, 12, 60_000, Some(2000));
+    hold(&mut game, 12, 20_000, Some(1000));
+    assert!(game.works().iter().all(Work::paused));
+    hold(&mut game, 6, 33_000, Some(100));
+    hold(&mut game, 54, 33_000, None);
+    list.per_corps = Some(3);
+    game.give(&list);
+    let [far, near] = [game.works()[0].id, game.works()[1].id];
+    let (mut jammed, mut widened) = (false, false);
+    for over in (2000..=28_000).step_by(1000) {
+        hold(&mut game, 12, 31_000 + over, None);
+        let paused = |id| game.works().iter().any(|w| w.id == id && w.paused());
+        let newer = |w: &&Work| w.id > near && matches!(w.job, Job::Raise { .. });
+        let newer = game.works().iter().any(|w| newer(&w));
+        widened |= paused(near) && !game.auto(Line::Rails).is_empty();
+        jammed |= !paused(far) && paused(near);
+        assert!(!(paused(near) && newer), "{:?}", game.works());
+        if newer {
+            assert!(jammed, "the far one went on while the near one could not");
+            assert!(widened, "the railway did not wait");
+            return;
+        }
+    }
+    panic!("nothing new was begun: {:?}", game.works());
+}
+
+/// 들어오는 것이 없는 땅에서는 멈춘 사단을 이을 만큼 쌓일 일이 없으므로, 있는 재고로 만들 수 있는 싼 사단을 막지 않는다.
+#[test]
+fn a_held_division_does_not_keep_a_new_one_from_a_land_that_makes_nothing() {
+    let (mut game, begun) = raising_held_for_stock(with_a_cheap_type(1).0, 500);
+    let mut list = game.staff.production().clone();
+    list.raise = UnitTypeId(1);
+    game.give(&list);
+    for province in &mut game.state.provinces {
+        if province.controller == Some(us()) {
+            province.factory = 0;
+        }
+    }
+    // 싼 것의 값(2,000)은 대지만, 멈춘 것의 남은 값(12,000쯤)에는 못 미친다.
+    hold_stock(&mut game, 5000 * PRODUCT);
+    let held = |id: &WorkId| game.works().iter().any(|w| w.id == *id && w.paused());
+    assert!(begun.iter().all(held), "{:?}", game.works());
+    assert!(!going(&game).is_empty(), "a cheap one is begun");
+}
+
+/// 재고 채우기, 사단 창설, 생산 시설의 차례로 하는 판. 사단은 군단마다의 수를 채워 더 시작하지 않고, 시작한 것은 모두 재고를
+/// 기다리느라 멈춰 있다. 재고는 목표보다 5,000 많다: 공장은 지을 수 있지만, 들어오는 것이 적어 사단은 아직 잇지 못한다.
+/// 공장은 `level`짜리 하나만 남긴다.
+fn factories_below_held_divisions(level: u8) -> Match {
     let (world, _) = rich(1);
     let (mut game, begun) = raising_held_for_stock(world, 500);
     let mut list = game.staff.production().clone();
@@ -2740,7 +2825,24 @@ fn a_held_division_does_not_keep_factories_from_a_land_that_makes_nothing() {
             province.factory = 0;
         }
     }
+    game.state.provinces[0].factory = level;
     hold_stock(&mut game, 5000 * PRODUCT);
+    game
+}
+
+/// 들어오는 것이 있으면, 아래의 줄은 멈춘 사단이 이어질 만큼 쌓일 때까지 기다린다.
+#[test]
+fn lines_below_a_held_division_let_the_stock_pile_up_for_it() {
+    let game = factories_below_held_divisions(1);
+    assert_eq!(going(&game), []);
+    assert_eq!(game.progress(Line::Factories), Progress::Waiting);
+}
+
+/// 들어오는 것이 없는 땅에서는 재고가 더 쌓이지 않으므로, 잇지 못하는 사단이 아래의 줄을 붙잡아 두지 않는다. 공장을 지어야 다시
+/// 만들 수 있다.
+#[test]
+fn a_held_division_does_not_keep_factories_from_a_land_that_makes_nothing() {
+    let game = factories_below_held_divisions(0);
     assert_eq!(going(&game).len(), game.auto(Line::Factories).len());
     assert!(!game.auto(Line::Factories).is_empty());
 }
