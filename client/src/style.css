@@ -2788,3 +2788,17 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
 .lobby-buttons button {
   flex: 1;
 }
+/* The numbers of ?perf=1. */
+.perf {
+  position: fixed;
+  right: 12px;
+  bottom: 104px;
+  z-index: 50;
+  margin: 0;
+  padding: 6px 9px;
+  font: 12px/1.45 ui-monospace, Consolas, "Malgun Gothic", monospace;
+  color: #e8edf2;
+  background: rgba(15, 18, 24, 0.82);
+  border-radius: 5px;
+  pointer-events: none;
+}
