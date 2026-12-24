@@ -9,7 +9,7 @@ export default defineConfig({
   timeout: 600_000,
   workers: 1,
   reporter: "list",
-  outputDir: "test-results/perf",
+  outputDir: "test-results/perf-run", // emptied at each start, so not where the numbers go
   // Without the flag the browser rounds the memory in use to steps too coarse to compare.
   use: { viewport: { width: 1600, height: 900 }, launchOptions: { args: ["--enable-precise-memory-info"] } },
 });

@@ -209,8 +209,6 @@ export class Game {
    */
   private readonly painted = new MessageChannel();
   private drawnAt = 0;
-  /** How long the drawing itself took, without the painting. Only with `?perf=1`. */
-  private drawnFor = 0;
   private again = false;
   private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
@@ -2078,9 +2076,7 @@ export class Game {
     const end = performance.now();
     const busy = end - this.drawnAt;
     note(this.session.measured.draws, busy);
-    const meter = metered();
-    meter?.add("paint", busy - this.drawnFor);
-    meter?.drew(this.store.tick, busy);
+    metered()?.painted(busy);
     this.finished++;
     // While paused no view comes: the page is the player's alone.
     const running = this.store.status ? !this.store.status.paused : false;
@@ -2103,7 +2099,7 @@ export class Game {
     this.seen = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
     if (this.box) this.setBox(this.box);
     const animating = timed("draw", () => this.renderer.draw(this.store, this.cam, this.hl, start, hurry));
-    if (metered()) this.drawnFor = performance.now() - start;
+    metered()?.drawn(this.store.tick);
     if (hurry && !this.settle) {
       this.settle = setTimeout(() => {
         this.settle = null;

@@ -67,14 +67,14 @@ client-sync: client/node_modules
 
 # Where the time goes early, halfway and late in a match (docs/late-game.md): the server's part of a
 # tick, then the page and the staff in a browser. Run `make build` first, on a machine that does
-# nothing else: about twelve minutes. PERF_SIZES, PERF_ORDERS and PERF_SCENES pick a part of it.
+# nothing else: about half an hour. PERF_SIZES, PERF_ORDERS and PERF_SCENES pick a part of it.
 PERF_SIZES ?= early,middle,late
 PERF_DATA ?= $(CURDIR)/var/perf
 export PERF_SIZES PERF_DATA
 
 perf-data:
 	cargo build --release --locked -p data --example late
-	"$(CARGO_TARGET_DIR)/release/examples/late" "$(PERF_DATA)" early 0 16
+	"$(CARGO_TARGET_DIR)/release/examples/late" "$(PERF_DATA)" early 0 0
 	"$(CARGO_TARGET_DIR)/release/examples/late" "$(PERF_DATA)" middle 350 400
 	"$(CARGO_TARGET_DIR)/release/examples/late" "$(PERF_DATA)" late 800 1000
 

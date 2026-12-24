@@ -8,7 +8,7 @@
 //!
 //! 나라는 제 땅에서 걸어서 가까운 칸부터 차지해, 여러 나라와 긴 국경을 맞댄다. 차지한 땅에 있던 상대의
 //! 사단은 남은 제 땅으로 물러서고, 땅이 하나도 남지 않은 나라는 사라진다.
-//! 난수를 쓰지 않으므로 같은 인자면 같은 파일이 나온다.
+//! 난수를 쓰지 않으므로 같은 인자면 같은 파일이 나온다. 땅이 0이면 시나리오를 그대로 옮긴다: 처음의 판이다.
 
 // 재는 도구다. 실패하면 그 자리에서 멈추는 것이 맞다.
 #![allow(clippy::unwrap_used)]
@@ -67,7 +67,6 @@ fn main() {
     conquer(&world, &mut control, us, land * share / 1000);
     let border = border(&world, &control, us);
     assert!(!border.is_empty(), "맞닿은 적이 남아 있어야 한다");
-    let ours = place(&world, &control, us, &border, divisions);
 
     // 시나리오의 머리(지도, 재고, 항복의 기준)는 적힌 그대로 옮긴다.
     let text = fs::read_to_string(from.join(format!("scenarios/{scenario}.yaml"))).unwrap();
@@ -75,7 +74,12 @@ fn main() {
     let head: Vec<&str> = head.lines().filter(|l| !l.starts_with('#')).collect();
     let map = head.iter().find_map(|l| l.strip_prefix("map: ")).unwrap();
     let map = map.trim_matches('"').to_string();
-    let written = write(&world, &policies, &control, us, &ours, &head.join("\n"));
+    let written = if share == 0 {
+        text
+    } else {
+        let ours = place(&world, &control, us, &border, divisions);
+        write(&world, &policies, &control, us, &ours, &head.join("\n"))
+    };
 
     let out = Path::new(out);
     for dir in ["maps", "scenarios"] {

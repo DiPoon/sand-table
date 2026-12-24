@@ -3,6 +3,7 @@
 //
 //   PERF_DATA    the data directory with the scenarios of crates/data/examples/late.rs
 //   PERF_SIZES   which of them, "early,middle,late" at first
+//   PERF_NATION  the nation that has grown, iberia at first
 //   PERF_ORDERS  "stand": every corps holds the border. "attack": every corps conquers the nation next to it
 //   PERF_SCENES  which scenes, all at first: see SCENES
 //   PERF_PORT    where its server listens, 8070 at first
@@ -10,6 +11,7 @@
 //   PERF_WARM    ticks before the first scene, 150 at first
 //   PERF_OUT     where the numbers go as JSON, one file for each match
 //   PERF_TRACE   "1": also a CPU profile of each scene (read it with perf/profile.mjs)
+//   PERF_SHOT    "1": also a picture of the last scene
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -18,7 +20,8 @@ import { resolve } from "node:path";
 import { type Page, test } from "@playwright/test";
 import { TaskKind } from "../src/gen/sandtable/v1/staff_pb";
 import type { Game } from "../src/ui/game";
-import type { Perf, Taken } from "../src/ui/perf";
+import type { Taken } from "../src/counter";
+import type { Perf } from "../src/ui/perf";
 
 declare global {
   interface Window {
@@ -65,15 +68,31 @@ const sizes = env("PERF_SIZES", "early,middle,late").split(",");
 const orders = env("PERF_ORDERS", "stand,attack").split(",");
 const wanted = env("PERF_SCENES", SCENES.map((s) => s.name).join(",")).split(",");
 
-/** Starts a server of our own. With the port taken it ends at once, and so do we: that one is somebody else's. */
+const START_MS = 30_000;
+
+/**
+ * Starts a server of our own. With the port taken it ends at once, and so do we: the one that answers there is somebody
+ * else's. Its last words then name the port too, so what counts is the line that it writes once it has it.
+ */
 async function serve(scenario: string): Promise<{ server: ChildProcess; log: () => string }> {
   const server = spawn("bin/sandtable-server", [
     "--addr", `127.0.0.1:${port}`, "--in-memory", "--data", env("PERF_DATA", ""), "--scenario", scenario, "--web", env("PERF_WEB", "client/dist"),
   ], { cwd: root, stdio: ["ignore", "ignore", "pipe"] });
+  const kill = () => void server.kill("SIGKILL");
+  process.once("exit", kill); // whatever becomes of us
+  server.once("exit", () => process.off("exit", kill));
   let log = "";
+  let failed = "";
+  server.once("error", (e) => (failed = `${e.message} (make build?)`));
   server.stderr!.on("data", (d) => (log += d));
-  while (!log.includes("listening")) {
-    if (server.exitCode !== null) throw new Error(`the server did not start: ${log}`);
+  const until = Date.now() + START_MS;
+  while (!log.includes(`listening addr=127.0.0.1:${port}`)) {
+    if (server.exitCode !== null) failed = "it ended";
+    else if (Date.now() > until) failed = "it took too long";
+    if (failed) {
+      kill();
+      throw new Error(`the server did not start: ${failed}\n${log}`);
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
   return { server, log: () => log };
@@ -239,7 +258,7 @@ function row(name: string, t: Taken): string[] {
 
 /**
  * An attack changes the match while it is measured: it is won sooner or later, and what comes last
- * would look light. So each scene has a match of its own, at the same tick. Where the corps stand,
+ * would look light. So each scene has a match of its own, begun at about the same tick. Where the corps stand,
  * one match does for all.
  */
 const chosen = SCENES.filter((s) => wanted.includes(s.name));

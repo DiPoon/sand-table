@@ -1,6 +1,6 @@
 // Where the time of the page goes, for `?perf=1` (docs/late-game.md). Without that there is no
 // meter, and what is `timed` just runs: a null check for each part of a tick. The meter itself is in
-// ui/perf.ts, which is only fetched when it is asked for.
+// counter.ts and ui/perf.ts, which are only fetched when they are asked for.
 
 /** What the page does with a tick, in turn. */
 export const PARTS = ["decode", "store", "notices", "panel", "chrome", "armies", "works", "draw", "paint"] as const;
@@ -19,12 +19,14 @@ export type Part = (typeof PARTS)[number];
 export interface Meter {
   /** Runs it and counts the time for the part. What it does of another part counts for that one alone. */
   time<T>(part: Part, work: () => T): T;
-  /** Time that went by without a function of ours. */
-  add(part: Part, ms: number): void;
   /** A view is in the store and the panels: when it came in to the thread of the staff, how long the staff took, and when it was posted to the page. */
   viewed(tick: number, at: number, answered: number, posted: number): void;
-  /** The page has drawn the view of this tick. */
-  drew(tick: number, ms: number): void;
+  /** What was timed since the last view was for something else: it is no part of the next. `breaks`: the views may have stood still. */
+  aside(breaks: boolean): void;
+  /** The orders for a drawing of this tick's view are given. */
+  drawn(tick: number): void;
+  /** The page is free again after it, this long after the drawing began. */
+  painted(ms: number): void;
 }
 
 let meter: Meter | null = null;

@@ -361,8 +361,9 @@ export class Session {
         this.generation = t.generation;
         const [message, plan] = timed("decode", () => [decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan)] as const);
         timed("store", () => this.handle(message, plan));
-        if (!t.view) break;
         if (message.msg.case === "delta") metered()?.viewed(this.store.tick, t.at, t.answered ?? 0, t.posted);
+        else metered()?.aside(message.msg.case !== "commandResult");
+        if (!t.view) break;
         note(this.measured.shown, clock() - t.at);
         this.keepUp(t.posted, t.generation);
         break;
@@ -376,6 +377,7 @@ export class Session {
         if (t.refusal !== undefined) this.given(t.seq, CommandStatus.REJECTED, t.refusal);
         else if (!t.posts) this.given(t.seq, CommandStatus.ACCEPTED);
         if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
+        metered()?.aside(false);
         break;
       case "staff":
         if (t.what === "broken" || t.what === "unstarted") this.staffBroken = true;

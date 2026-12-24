@@ -23,9 +23,10 @@ it("with it the meter runs the work, and gives back what it gave", () => {
       parts.push(part);
       return work();
     },
-    add: () => {},
     viewed: () => {},
-    drew: () => {},
+    aside: () => {},
+    drawn: () => {},
+    painted: () => {},
   };
   measure(meter);
   expect(timed("panel", () => timed("chrome", () => "done"))).toBe("done");
