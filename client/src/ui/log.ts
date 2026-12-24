@@ -17,8 +17,8 @@ export class NoticeLog {
   /** How many went by before they could be read. */
   private unread = 0;
 
-  /** The button goes into `bar`, the list over `map`. */
-  constructor(bar: HTMLElement, map: HTMLElement) {
+  /** The button goes into `bar`, the list over `map`. `opened` makes room for it. */
+  constructor(bar: HTMLElement, map: HTMLElement, private readonly opened: () => void) {
     this.button = el("button", "log-button", bar, S.log.title);
     this.button.type = "button";
     this.button.title = S.log.hint;
@@ -80,6 +80,7 @@ export class NoticeLog {
     this.button.setAttribute("aria-expanded", String(open));
     this.button.classList.toggle("active", open);
     if (!open) return;
+    this.opened();
     this.unread = 0;
     this.mark();
     this.list.scrollTop = this.list.scrollHeight;

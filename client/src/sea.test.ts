@@ -11,6 +11,7 @@ import { dangers, elsewhere, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
+import { byDanger, danger, EnemyShips, supplied } from "./enemy-ships";
 import { FLEET, isFleet, vacantFleets, wholeFleets } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
@@ -634,5 +635,79 @@ describe("land over the sea without a port", () => {
     store.provinces[5].hub = 1;
     store.works = [work({ level: 2 })];
     expect(status().text).toBe(S.work.lack[Lack.COMING]);
+  });
+});
+
+describe("the enemies at sea that are in sight", () => {
+  const enemy = (id: number, province: number, more: Troop = {}) => ship(id, province, { faction: 2, own: false, ...more });
+  let enemies: EnemyShips;
+  const begin = (divisions: Troop[]) => {
+    start(divisions);
+    enemies = new EnemyShips();
+    return enemies.observe(store);
+  };
+  const after = (delta: MessageInitShape<typeof Delta>) => {
+    next(delta);
+    return enemies.observe(store);
+  };
+
+  it("are the warships and the divisions of others on the water, by nation", () => {
+    const troops = { type: INFANTRY };
+    expect(begin([ship(1, 2), enemy(2, 3), enemy(3, 3), enemy(4, 4, troops), enemy(5, 5, troops), enemy(6, 3, { faction: 3 })])).toMatchObject([
+      { id: 1, faction: 2, ships: 2, divisions: 1, hidden: 0, province: 3 },
+      { id: 2, faction: 3, ships: 1, divisions: 0, hidden: 0, province: 3 },
+    ]);
+    store.whole = true;
+    expect(enemies.observe(store)).toEqual([]);
+  });
+
+  it("are remembered for a day where they were last seen, and not once they are ashore", () => {
+    begin([enemy(1, 3), enemy(2, 4), enemy(3, 4, { type: INFANTRY })]);
+    expect(after({ removed: [{ id: 2 }] })).toMatchObject([{ id: 1, ships: 1, divisions: 1, hidden: 1, province: 3 }]);
+    expect(after({ divisions: [enemy(3, 5, { type: INFANTRY })] })).toMatchObject([{ id: 1, ships: 1, divisions: 0, hidden: 1 }]);
+    expect(after({ removed: [{ id: 1 }] })).toMatchObject([{ id: 1, ships: 0, divisions: 0, hidden: 2, province: 3 }]);
+    for (let i = 0; i < 22; i++) after({});
+    expect(after({})).toMatchObject([{ id: 1, hidden: 1, province: 3 }]);
+    expect(after({})).toEqual([]);
+  });
+
+  it("are one line where they are near each other, which stays the same as they move", () => {
+    // A sea of nine in a row.
+    begin([]);
+    const st = store.static!;
+    const sea = Array.from({ length: 9 }, (_, i) => 100 + i);
+    const isSea = st.isSea.bind(st);
+    st.isSea = (p) => sea.includes(p) || isSea(p);
+    sea.forEach((p, i) => (st.lanes[p] = sea.filter((_, j) => Math.abs(i - j) === 1)));
+    const at = (...where: number[]) => {
+      store.divisions = where.map((i, id) => ({ ...store.divisions[0], id, faction: 2, type: SHIP, own: false, province: sea[i] }));
+      store.tick++;
+      return enemies.observe(store).map((g) => [g.id, g.units.map((u) => u.id)]);
+    };
+    expect(at(0, 0, 3, 8)).toEqual([[1, [0, 1, 2]], [2, [3]]]);
+    // One that leaves the others is on its own, and one that comes to others is theirs.
+    expect(at(0, 0, 4, 8)).toEqual([[1, [0, 1]], [2, [3]], [3, [2]]]);
+    expect(at(1, 1, 4, 7)).toEqual([[1, [0, 1, 2]], [2, [3]]]);
+    expect(at(5, 5, 5, 8)).toEqual([[1, [0, 1, 2, 3]]]);
+  });
+
+  it("come first where supplies of the player's go through, then by how near his land is, and those out of sight last", () => {
+    const st = store.static!;
+    begin([enemy(1, 4), enemy(2, 2, { faction: 3 })]);
+    const all = () => enemies.observe(store).map((g) => [g, danger(store, store.static!, g, supplied(store))] as const).sort(byDanger);
+    expect(st.isSea(4)).toBe(true);
+    expect(all().map(([g, d]) => [g.faction, d])).toEqual([
+      [3, { near: { land: 1, steps: 1 }, supply: false }],
+      [2, { near: { land: 1, steps: 3 }, supply: false }],
+    ]);
+    const send = { id: 1, path: [1, 2, 3, 4, 5], left: 9_000n, moved: 1_000n, lost: 0n };
+    after({ sends: [{ ...send, path: [4, 5] }] });
+    expect(all().map(([g, d]) => [g.faction, d.supply])).toEqual([[2, true], [3, false]]);
+    // A province away they can be there at any time; those two away are not at it.
+    after({ divisions: [enemy(1, 3)] });
+    expect(all().map(([g, d]) => [g.faction, d.supply])).toEqual([[2, true], [3, false]]);
+    // A division takes nothing from supplies, and neither does what is not seen there.
+    after({ divisions: [enemy(3, 3, { faction: 3, type: INFANTRY })], removed: [{ id: 1 }, { id: 2 }], sends: [send] });
+    expect(all().map(([g, d]) => [g.faction, g.ships + g.divisions, d.supply])).toEqual([[3, 1, false], [2, 0, false]]);
   });
 });
