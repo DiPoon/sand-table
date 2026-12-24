@@ -321,6 +321,8 @@ pub struct Room {
     paused: bool,
     /// 멈춘 까닭이 지휘하는 사람이 없어서인가([`Status::unattended`]).
     unattended: bool,
+    /// 듣고 있던 마지막 사람이 막 나가, 돌아오기를 기다리는 중인가([`Room::awaits_return`]).
+    awaiting: bool,
     speed: u32,
     /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
     players: Vec<Option<Player>>,
@@ -463,6 +465,7 @@ impl Room {
             },
             paused: resumed && !over,
             unattended: resumed && !over,
+            awaiting: false,
             speed: 0,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
@@ -819,6 +822,7 @@ impl Room {
     fn drop_player(&mut self, index: usize) {
         if let Some(left) = self.players[index].take() {
             self.status_dirty = true;
+            self.awaiting = true; // 기다릴 까닭이 없으면 `settle`이 끈다
             // 먼저 올린다. 접속이 닫힌 것을 본 사람이 곧바로 물어도 자리가 잡혔다고 답하지 않게.
             self.publish_info();
             drop(left);
@@ -880,8 +884,28 @@ impl Room {
         factions.filter_map(|(index, f)| Some((FactionId::from_index(index), f.defeat?)))
     }
 
-    /// 일(메시지 하나나 틱 하나)을 마친다. 진행 중인 판에 아무도 없거나 모두 조용하면 일시정지하고, 바뀐
-    /// 상태를 모두에게 한 번 보낸다.
+    /// 판을 지휘할 사람이 없는가: 아무도 앉아 있지 않거나, 앉은 사람이 모두 조용하다.
+    fn is_unheard(&self) -> bool {
+        self.players.iter().flatten().all(|p| p.quiet)
+    }
+
+    /// 듣고 있던 마지막 사람이 막 나갔는데 판은 아직 흐르는가.
+    ///
+    /// 새로고침한 사람과, 화면이 뒤처져 스스로 다시 접속하는 사람은 곧 돌아온다. 그래서 바로 멈추지 않고
+    /// 기다린다. 방은 시계를 보지 않는다. 얼마나 기다릴지는 루프가 정하고, 다 기다렸으면
+    /// [`Room::stop_awaiting`]을 부른다.
+    pub fn awaits_return(&self) -> bool {
+        self.awaiting
+    }
+
+    /// 돌아오기를 그만 기다린다. 이어서 부르는 [`Room::settle`]이 판을 멈춘다.
+    pub fn stop_awaiting(&mut self) {
+        self.awaiting = false;
+        self.status_dirty = true;
+    }
+
+    /// 일(메시지 하나나 틱 하나)을 마친다. 진행 중인 판에 지휘할 사람이 없으면 일시정지하고(막 나간 사람을
+    /// 기다리는 동안은 두고 본다), 바뀐 상태를 모두에게 한 번 보낸다.
     ///
     /// 일하는 도중에는 "바뀌었다"고 표시만 한다. 참가자를 차례로 도는 중에 누가 끊기면 그
     /// 뒤의 참가자에게 낡은 상태가 새 상태보다 늦게 갈 수 있기 때문이다. 보내다가 또 누가
@@ -889,7 +913,7 @@ impl Room {
     pub fn settle(&mut self) {
         while self.status_dirty {
             self.status_dirty = false;
-            if self.is_running() && self.players.iter().flatten().all(|p| p.quiet) {
+            if self.is_running() && self.is_unheard() && !self.awaiting {
                 self.paused = true;
                 self.unattended = true;
                 tracing::info!(room = %self.id, tick = self.state.tick, "paused: nobody is heard from");
@@ -903,6 +927,9 @@ impl Room {
                 }
             }
         }
+        // 누가 돌아왔거나, 남은 사람의 소식이 있거나, 판이 멈췄거나 끝났으면 기다릴 것이 없다. 켠 채로 두면 다음에
+        // 모두 조용해졌을 때 바로 멈추지 않는다.
+        self.awaiting &= self.is_running() && self.is_unheard();
         self.publish_info();
     }
 
