@@ -155,6 +155,12 @@ const JOIN_MS = 20_000;
 const LONGEST_JOIN_MS = 160_000;
 const WELCOMED_MS = 180_000;
 
+/**
+ * How long a first join is tried again although the faction is taken, once a Hello went without an answer: the server may have
+ * seated us on that connection, and holds the seat until it gives the connection up, after 50 s of silence.
+ */
+const DOUBT_MS = 60_000;
+
 /** Why a march of the staff may be refused in the normal run of things: its division broke, died, walked on, or the match ended. */
 const EXPECTED = new Set([
   RejectReason.DIVISION_RETREATING, RejectReason.NOT_YOUR_DIVISION, RejectReason.MATCH_OVER,
@@ -198,6 +204,12 @@ export class Line implements LinePort {
   private fatalError: ServerError | null = null;
   private begin: Begin | null = null;
   private token = "";
+  /** A Hello went out, and nothing has come of it yet. */
+  private asked = false;
+  /** The server let us in on this connection. */
+  private seated = false;
+  /** Until then the one who took the faction may be ourselves ({@link DOUBT_MS}). */
+  private doubtUntil = -Infinity;
   private seq = LINE_SEQ;
   /** When the staff last failed. */
   private staffFailed = -Infinity;
@@ -583,6 +595,9 @@ export class Line implements LinePort {
     this.hush();
     this.dropLater(); // of a staff that is to start over
     this.expect(this.joinMs);
+    if (this.asked && !this.token) this.doubtUntil = Date.now() + DOUBT_MS;
+    this.asked = false;
+    this.seated = false;
     this.fatalError = null;
     this.generation++;
     this.setState("connecting");
@@ -597,6 +612,7 @@ export class Line implements LinePort {
         case: "hello",
         value: { protocolVersion: PROTOCOL_VERSION, matchId, faction, playerName, sessionToken: this.token },
       });
+      this.asked = true;
     };
     ws.onmessage = (ev) => {
       if (ws !== this.ws || !(ev.data instanceof ArrayBuffer)) return;
@@ -632,6 +648,7 @@ export class Line implements LinePort {
       this.listen();
     }
     // These two are no news to the staff. The last error must be known before the connection closes.
+    if (msg.case === "error" || msg.case === "welcome") this.asked = false;
     if (msg.case === "error") {
       if (msg.value.fatal) this.fatalError = msg.value; // the server closes the connection next
       return this.show(bytes, at);
@@ -639,6 +656,8 @@ export class Line implements LinePort {
     if (msg.case === "commandResult") return this.result(msg.value, bytes, at);
     if (msg.case === "matchStatus") this.follow(msg.value);
     if (msg.case === "welcome") {
+      this.seated = true;
+      this.doubtUntil = -Infinity;
       this.match = msg.value.matchKey;
       this.whole = false; // the snapshot that follows says
       this.key = `${msg.value.matchKey}.${msg.value.factionId}`;
@@ -795,7 +814,12 @@ export class Line implements LinePort {
   private closed() {
     this.setState("closed");
     const f = this.fatalError;
-    if (f && !RETRYABLE.has(f.code)) {
+    const taken = f?.code === ErrorCode.FACTION_TAKEN;
+    // Another window of the player has our place now. Without the token we do not take it back, but get in once it is free.
+    const replaced = taken && this.seated;
+    if (replaced) this.token = "";
+    const doubt = taken && Date.now() < this.doubtUntil;
+    if (f && !replaced && !doubt && !RETRYABLE.has(f.code)) {
       this.stopped = true;
       this.tell({ kind: "fatal" });
       return;
