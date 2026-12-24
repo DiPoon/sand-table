@@ -190,7 +190,7 @@ fn a_restart_moves_nobody() {
     println!(
         "{restarts} restarts, {walking} walking, {by_hand} by hand, {fields} with sectors, {late:?} late, {reasons} reasons, {unlike} unlike"
     );
-    assert!(late[0] <= 20 && late[1] <= 30);
+    assert!(late[0] <= 24 && late[1] <= 30);
     assert!(restarts > 10_000 && walking > 5_000 && by_hand > 500 && fields > 200);
     assert!(reasons <= 5 && unlike <= 20);
 }

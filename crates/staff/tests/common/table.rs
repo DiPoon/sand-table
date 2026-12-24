@@ -431,7 +431,10 @@ impl Engine {
         for command in &given {
             let basic = matches!(
                 command.order,
-                sim::Order::March { .. } | sim::Order::Halt { .. } | sim::Order::Assign { .. }
+                sim::Order::March { .. }
+                    | sim::Order::Halt { .. }
+                    | sim::Order::Assign { .. }
+                    | sim::Order::DissolveCorps { .. }
             ) || command.order.ships();
             assert!(basic, "not a basic order: {command:?}");
         }

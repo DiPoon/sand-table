@@ -27,7 +27,7 @@ use super::{
 use crate::army;
 use crate::desk::Desk;
 use crate::map::Map;
-use crate::share::front_cells;
+use crate::placement::front_cells;
 use crate::supply::{Homes, Net, Pool};
 
 /// 한 번에 새로 시키는 일의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
@@ -439,8 +439,9 @@ impl Production {
                 }
             }
         }
-        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 함께 맡은 칸이면 어느 군단에 넣어도 새 사단은 빈
-        // 칸에 선다(operations.md §4). 좁은 전선에만 있는 칸이 먼저 채워지게 하려는 차례다.
+        // 제 칸을 다 채우기까지 조금 남은 전선부터 넣는다. 좁은 전선에만 있는 칸이 먼저 채워지게 하려는 차례다. 새 사단은 제
+        // 군단의 자리만 보므로 다른 군단이 이미 선 칸에 설 수도 있다(operations.md §4). 그러면 빈 칸이 남아 하나를 더 만든다.
+        // 넣은 군단의 사단이 제 칸만큼 되면 그 칸은 모두 차므로, 군단마다의 칸보다 많이 만들지는 않는다.
         fronts.sort_by_key(|f| f.cells.len().saturating_sub(f.divisions()));
         let mut outcome = Outcome::default();
         for front in fronts {

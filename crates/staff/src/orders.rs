@@ -13,7 +13,7 @@ use crate::map::Map;
 use crate::objectives::{self, Mission, Task};
 use crate::order::{MAX_WAYPOINTS, Order, Refusal};
 use crate::path::{self, Pathfinder};
-use crate::share::held_front;
+use crate::placement::share_border;
 
 impl Desk {
     /// 명령 하나를 지금의 전황에서 검사하고 적용한다.
@@ -221,15 +221,16 @@ impl Desk {
     /// 해체하라고 한 군단들이 해체된 모습으로 바꾼다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과
     /// 야전군의 소속은 없어진다. 야전군에는 군단이 하나도 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
     ///
-    /// 그래서 지키는 군단이 없어진 전선의 칸을 돌려준다. 그 칸을 함께 맡은 다른 전선은 자리를 다시 정한다.
-    pub(crate) fn disband(&mut self) -> Vec<ProvinceId> {
-        let mut left = Vec::new();
+    /// 없어진 군단이 따르던 야전군들을 돌려준다. 남은 군단으로 자리를 다시 나눈다. 다른 조직의 자리는 그대로다.
+    pub(crate) fn disband(&mut self) -> Vec<ArmyId> {
+        let mut bereft = Vec::new();
         for id in core::mem::take(&mut self.leaving) {
             let Some(i) = find(&self.armies, id) else {
                 continue;
             };
-            self.armies[i].dissolved = false; // 무엇을 지키고 있었는지 본다
-            left.extend(self.front_left_by(i));
+            self.armies[i].dissolved = false; // 누구를 따르고 있었는지 본다
+            let owner = army::effective(&self.armies, id).map(|owner| &self.armies[owner]);
+            bereft.extend(owner.filter(|owner| owner.field).map(|field| field.id));
             for index in 0..self.divisions.len() {
                 if self.divisions[index].corps == Some(id) {
                     self.release(index);
@@ -238,8 +239,7 @@ impl Desk {
             self.armies[i].clear();
             self.armies[i].dissolved = true;
         }
-        self.reopen(left.clone());
-        left
+        bereft
     }
 
     /// 해체를 기다리는 군단의 사단이면 먼저 군단에서 뺀다. 따로 명령을 받는 사단이고, 해체가 거부돼도 그 명령은 남는다. 거부되면
@@ -344,6 +344,12 @@ impl Desk {
             | Order::SetStance { army, .. } => *army,
         };
         let i = own(armies, id)?;
+        // 야전군의 국경을 따로 맡은 군단인가. 명령 뒤에도 그대로면 야전군에게는 달라진 것이 없다.
+        let apart = |armies: &[Army]| {
+            let field = armies[i].parent.and_then(|f| find(armies, f));
+            field.is_some_and(|f| share_border(&armies[i], &armies[f]))
+        };
+        let was_apart = apart(armies);
         let army = &armies[i];
         let designate = |task: &Task| {
             let mission =
@@ -542,7 +548,9 @@ impl Desk {
             | Order::Dropped(_)
             | Order::Cancelled { .. } => {}
         }
-        if let Some(j) = armies[i].parent.and_then(|f| find(armies, f)) {
+        if let Some(j) = armies[i].parent.and_then(|f| find(armies, f))
+            && !(was_apart && apart(armies))
+        {
             armies[j].redeploy = true;
         }
         Ok(())
@@ -601,41 +609,7 @@ impl Desk {
                 }
             }
         }
-        let before = core::mem::replace(&mut self.armies, armies);
-        self.regroup(&before);
-    }
-
-    /// 전선이 새로 서거나 없어지거나 바뀌었으면, 그 칸을 함께 맡은 다른 전선도 자리를 다시 정하게 한다.
-    fn regroup(&mut self, before: &[Army]) {
-        let old = |id| find(before, id).and_then(|i| held_front(&before[i]));
-        let mut touched = Vec::new();
-        for a in &self.armies {
-            let (then, now) = (old(a.id), held_front(a));
-            if then != now {
-                touched.extend([then, now].into_iter().flatten().flatten());
-            }
-        }
-        self.reopen(touched);
-    }
-
-    /// 이 칸들을 맡은 전선은 자리를 다시 정한다.
-    pub(crate) fn reopen(&mut self, cells: Vec<ProvinceId>) {
-        for id in self.holders(cells) {
-            if let Some(i) = find(&self.armies, id) {
-                self.armies[i].redeploy = true;
-            }
-        }
-    }
-
-    /// 이 칸들 가운데 하나라도 지키는 전선을 맡은 조직. 번호 순이다.
-    pub(crate) fn holders(&self, mut cells: Vec<ProvinceId>) -> Vec<ArmyId> {
-        if cells.is_empty() {
-            return Vec::new();
-        }
-        cells.sort_unstable();
-        let touches = |p: &ProvinceId| cells.binary_search(p).is_ok();
-        let holds = |a: &&Army| held_front(a).is_some_and(|cells| cells.iter().any(touches));
-        self.armies.iter().filter(holds).map(|a| a.id).collect()
+        self.armies = armies;
     }
 }
 
