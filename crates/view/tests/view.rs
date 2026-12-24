@@ -920,6 +920,15 @@ fn the_whole_view_shows_every_division_and_nobodys_own() {
         let mut commands = script.commands(engine.world(), &state, 30);
         commands.extend(script.sends(engine.world(), &state, 2));
         engine.step(&mut state, &commands);
+        // 바다에서 보급을 잃은 나라가 있어도 싣지 않는다.
+        let mut raided = state.clone();
+        for faction in &mut raided.factions {
+            faction.sunk = vec![sim::Loss {
+                at: ProvinceId(0),
+                amount: 60,
+            }];
+        }
+        assert_eq!(View::whole(&raided).faction.sunk, []);
         let whole = View::whole(&state);
         assert_eq!(whole.tick, state.tick);
         let seen: Vec<_> = whole

@@ -94,8 +94,10 @@ pub(crate) struct Net<'a> {
     pub pools: Vec<Option<Pool>>,
     /// 이어진 땅마다의 남는 재고의 합.
     spare: Vec<i64>,
-    /// 칸마다, 아직 쓸 곳을 정하지 않은 재고.
+    /// 칸마다, 아직 쓸 곳을 정하지 않은 재고. 허브의 공장이 곧 만들 것(`soon`)까지 친다.
     pub free: Vec<i64>,
+    /// 칸마다, `free`에 든 것 가운데 아직 만들지 않은 것.
+    soon: Vec<i64>,
     /// 칸마다, 그 칸의 사단과 일이 쓸 몫으로 떼어 둔 재고. 다른 곳의 필요가 먼저 와도 가져가지 않는다.
     kept: Vec<i64>,
     /// 칸마다, 하루 안에 오고 있는 양 가운데 아직 쓸 곳을 정하지 않은 것.
@@ -159,6 +161,7 @@ impl<'a> Net<'a> {
             segments,
             spare: vec![0; count],
             free: vec![0; size],
+            soon: vec![0; size],
             kept: vec![0; size],
             coming: vec![0; size],
             bound: vec![0; size],
@@ -212,7 +215,8 @@ impl<'a> Net<'a> {
         // 허브에 있는 공장이 반나절 동안 만들 것은 그 허브의 재고로 친다. 다른 공장의 것은 허브로 오는 중이다.
         for (index, province) in view.provinces.iter().enumerate() {
             if province.hub > 0 && net.open[index] {
-                net.free[index] += making[index] / 2;
+                net.soon[index] = making[index] / 2;
+                net.free[index] += net.soon[index];
             }
         }
         for (index, &free) in net.free.iter().enumerate() {
@@ -291,6 +295,11 @@ impl<'a> Net<'a> {
             }
         }
         (self.spares, self.roomy) = (spares, roomy);
+    }
+
+    /// 이 칸에 지금 쌓여 있는, 쓸 곳을 정하지 않은 재고. 앞으로 만들 것은 세지 않는다.
+    pub(crate) fn in_hand(&self, at: ProvinceId) -> i64 {
+        (self.free[at.index()] - self.soon[at.index()]).max(0)
     }
 
     /// 이 칸의 재고에서 `most`까지, 그 칸에서 쓸 몫으로 떼어 둔다.

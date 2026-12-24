@@ -5,13 +5,15 @@
 //! 땅이 하나뿐인 나라에서는 아무것도 하지 않는다.
 //!
 //! **많이 잃는 바다는 쉰다.** 서버는 적 군함이 있는 바다로도 보내 주고, 거기서 가라앉은 것은 사라진다. 군함 하나는 견디고
-//! 둘부터는 보내지 않는다([`is_too_much`]). 칸마다가 아니라 보내기의 길 전체로 본다: 한 척씩 여러 칸에 서 있어도 둘은
-//! 둘이다.
+//! 둘부터는 보내지 않는다. 한 칸에 둘이 있으면 그 칸을 지나는 길이 모두 쉬고, 한 척씩 두 칸에 있으면 두 칸을 다 지나는 길만
+//! 쉰다. 그 가운데 한 칸만 지나는 길은 군함 하나를 만날 뿐이라 계속 흐른다.
 //!
 //! - **길에 적 군함이 보이면** 보내 보지 않고도 안다. 막고 서 있는 동안은 보내지 않고, 물러나거나 우리 군함이 함께 서면 바로
 //!   잇는다.
-//! - **보이지 않는 데서 많이 잃으면** 잃은 바다 칸이 하루를 쉰다. 그 칸이 보이고 적 군함이 없으면 쉴 까닭이 없어 바로 연다.
-//! - **적게 잃으면** 군함 하나로 보고 잇는다. 군함 하나도 조금씩 지나가는 것은 모두 가라앉히므로, 그 칸으로는 한 틱에
+//! - **보이지 않는 칸 하나에서 많이 잃으면**([`is_too_much`]) 그 칸이 하루를 쉰다. 그 칸이 보이고 적 군함이 없으면 쉴 까닭이
+//!   없어 바로 연다.
+//! - **적게 잃으면** 그 칸에 군함 하나가 있다고 보고 잇는다. 하루가 지나거나, 다른 보내기가 거기서 잃지 않고 지나가면 잊는다. 군함
+//!   하나도 조금씩 지나가는 것은 모두 가라앉히므로, 그 칸으로는 한 틱에
 //!   [`BULK`]씩 지나갈 수 있을 때만 보내고 자투리는 거둔다.
 //!
 //! 하루를 쉰 다음에는 [`BULK`]만 보내 보고, 그것이 닿으면 다시 연다. 막힌 바다가 여럿이어도 시험은 나라 전체에서 한
@@ -63,7 +65,7 @@ impl Water {
     }
 }
 
-/// 보내기 하나가 한 틱에 잃은 양이 군함 하나의 것보다 많은가.
+/// 바다 칸 하나에서 한 틱에 잃은 양이 군함 하나의 것보다 많은가.
 ///
 /// 군함 하나는 굴림이 가장 높아도 한 틱에 폭의 3할(240 가운데 72)을 가라앉히고, 둘은 가장 낮아도 4할이다.
 fn is_too_much(map: &Map, sunk: i64) -> bool {
@@ -114,25 +116,30 @@ impl Supply {
     pub(super) fn follow_waters(&mut self, map: &Map, us: FactionId, view: &View) {
         let tick = view.tick;
         self.raiders = raiders(map, view, us);
+        let sunk = &view.faction.sunk;
         for send in view.sends.iter().filter(|s| s.moved > 0) {
-            // 서버는 먼저 건 보내기부터 가라앉힌다. 여럿이 한 길을 나눠 써도, 군함 둘이면 앞의 것이 많이 잃거나 거의 다 잃는다.
-            let heavy = is_too_much(map, send.lost);
-            let trial = |at: &ProvinceId| self.is_in(*at, Phase::Trial);
-            let trials: Vec<_> = send.path.iter().copied().filter(trial).collect();
-            if !trials.is_empty() && (heavy || is_wasted(send)) {
-                self.failed = Some(tick);
-            } else {
-                for at in trials {
-                    self.waters.remove(&at); // 닿았다
+            for &at in &send.path {
+                let loss = sunk.iter().find(|loss| loss.at == at);
+                let phase = self.waters.get(&at).map(|w| w.phase);
+                if phase == Some(Phase::Trial)
+                    && loss.is_some_and(|loss| is_too_much(map, loss.amount))
+                {
+                    self.failed = Some(tick);
+                    continue;
+                }
+                // 닿은 것이 있으면 길의 모든 칸을 지났다. 거기서 잃은 것이 없는 칸에는 이제 군함이 없다.
+                let clear = loss.is_none() && send.moved > send.lost;
+                if phase == Some(Phase::Trial) || (phase == Some(Phase::Raided) && clear) {
+                    self.waters.remove(&at);
                 }
             }
-            let losses = view.faction.sunk.iter();
-            for loss in losses.filter(|loss| send.lost > 0 && send.path.contains(&loss.at)) {
-                let known = self.waters.get(&loss.at).map(|w| w.phase);
+        }
+        for loss in sunk {
+            let heavy = is_too_much(map, loss.amount);
+            if heavy || !(self.is_in(loss.at, Phase::Resting) || self.is_in(loss.at, Phase::Trial))
+            {
                 let phase = if heavy { Phase::Resting } else { Phase::Raided };
-                if heavy || !matches!(known, Some(Phase::Resting | Phase::Trial)) {
-                    self.waters.insert(loss.at, Water::new(phase, tick));
-                }
+                self.waters.insert(loss.at, Water::new(phase, tick));
             }
         }
         let day = DAY.unsigned_abs();
@@ -163,19 +170,22 @@ impl Supply {
     }
 
     /// 이 길에서 적 군함에게 맞을 것으로 보는가. 그러면 한꺼번에 보내야 한다.
-    fn is_raided(&self, path: &[ProvinceId]) -> bool {
-        self.raid_on(path) > 0 || path.iter().any(|&at| self.is_in(at, Phase::Raided))
+    fn is_raided(&self, map: &Map, path: &[ProvinceId]) -> bool {
+        self.raid_on(map, path) > 0
     }
 
-    /// 이 길에 보이는 적 군함들이 한 틱에 가라앉힐 양.
-    fn raid_on(&self, path: &[ProvinceId]) -> i64 {
-        path.iter().filter_map(|at| self.raiders.get(at)).sum()
+    /// 이 길의 적 군함들이 한 틱에 가라앉힐 양. 보이지 않아도 지난 하루에 적게 잃은 칸에는 군함이 하나씩 있다고 본다.
+    fn raid_on(&self, map: &Map, path: &[ProvinceId]) -> i64 {
+        let unseen = |at| self.is_in(at, Phase::Raided).then_some(map.rules.raid);
+        path.iter()
+            .filter_map(|&at| self.raiders.get(&at).copied().or_else(|| unseen(at)))
+            .sum()
     }
 
-    /// 이 길이 쉬는 바다를 지나거나, 보이는 적 군함이 막고 섰는가.
+    /// 이 길이 쉬는 바다를 지나거나, 지나는 칸들의 적 군함을 더하면 둘이 넘는가.
     pub(super) fn is_shut(&self, map: &Map, path: &[ProvinceId]) -> bool {
         let resting = |at: &ProvinceId| self.is_in(*at, Phase::Resting);
-        path.iter().any(resting) || is_heavy(map, self.raid_on(path))
+        path.iter().any(resting) || is_heavy(map, self.raid_on(map, path))
     }
 
     /// 이 길이 시험 삼아 보내 볼 바다를 지나면, 거기가 시험할 차례가 된 틱.
@@ -397,9 +407,10 @@ impl Shipping<'_, '_> {
             };
             path.extend(way);
             let mut most = missing.min(self.space(to));
-            if trial.is_some() || supply.is_raided(&path) {
-                // 모자란 것이 그보다 적어도 이만큼 보낸다. 지금 있는 것만 싣는다: 나중에 생기는 것은 조금씩 따라간다.
-                let ready = self.net.free[path[0].index()];
+            if trial.is_some() || supply.is_raided(self.map, &path) {
+                // 모자란 것이 그보다 적어도 이만큼 보낸다. 지금 쌓여 있는 것만 싣는다: 앞으로 만들 것은 조금씩 따라가다
+                // 가라앉는다.
+                let ready = self.net.in_hand(path[0]);
                 most = most.max(self.bulk()).min(self.space(to)).min(ready);
                 if most.min(self.pace(&path)) < self.bulk() {
                     continue;

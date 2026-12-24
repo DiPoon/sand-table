@@ -891,6 +891,111 @@ fn one_warship_does_not_stop_a_lane_from_a_dry_port() {
     }
 }
 
+/// 항구의 공장이 많이 만들어도, 다 쌓인 다음에 보낸다. 만들 것을 믿고 보내면 틱마다 만든 만큼만 떠나 모두 가라앉는다.
+#[test]
+fn a_dry_port_that_makes_much_waits_for_a_full_load_too() {
+    for seed in 1..=6 {
+        let mut world = island();
+        world.rules.vision_range = 0;
+        (world.provinces[0].factory, world.provinces[HOME].factory) = (0, 3);
+        add_division(&mut world, 1, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        let mut game = Match::new(world);
+        game.state.seed = seed;
+        game.state.provinces[HOME].stock = 0;
+        let mut days = Vec::new();
+        for _ in 0..10 {
+            days.push(day(&mut game, |g| {
+                g.hurt(1, 1000);
+                g.state.provinces[PORT].stock = 0;
+                g.state.provinces[FRONT].stock = 0;
+            }));
+        }
+        let flows = |&(arrived, lost): &(i64, i64)| arrived * 2 > lost;
+        assert!(
+            days[0].0 > 0 && days[1..].iter().all(flows),
+            "{seed}: {days:?}"
+        );
+    }
+}
+
+/// 군함 하나가 길의 칸들을 옮겨 다녀도 둘로 세지 않는다. 앞에 있던 칸을 잃지 않고 지나가면 그 칸은 잊는다.
+#[test]
+fn a_warship_that_moves_along_the_lane_counts_once() {
+    let mut world = island();
+    world.rules.vision_range = 0;
+    add_division(&mut world, 1, 3, None);
+    world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    let mut game = Match::new(world);
+    let (mut at, mut arrived) = (0, 0);
+    for _ in 0..6 {
+        let (came, lost) = day(&mut game, |g| {
+            g.hurt(1, 1000);
+            g.state.provinces[HOME].stock = 5000 * PRODUCT;
+            g.state.provinces[PORT].stock = 0;
+            g.state.divisions[1].location = p([2, 3, 4][at / 9 % 3]);
+            at += 1;
+        });
+        assert!(lost > 0 && game.staff.shut_ports().is_empty());
+        arrived += came;
+    }
+    assert!(arrived > 6 * 24 * 100, "{arrived}");
+}
+
+/// 먼 길이 군함 하나씩 있는 두 칸을 지나면 그 길만 쉰다. 그 가운데 한 칸만 지나는 가까운 길은 군함 하나를 만날 뿐이라 계속
+/// 흐른다. 두 척이 그 함께 지나는 칸에 모이면 둘 다 쉰다.
+#[test]
+fn a_long_way_past_two_warships_does_not_close_a_short_one_past_one() {
+    for together in [false, true] {
+        let mut world = grid(8, 1, 2, 0);
+        world.unit_types = vec![infantry(), warship()];
+        world.unit_types[0].raise_cost = 2000 * PRODUCT;
+        world.rules.vision_range = 0;
+        world.initial_stock = 0;
+        for (index, province) in world.provinces.iter_mut().enumerate() {
+            (province.factory, province.hub) = (0, 0);
+            for edge in &mut province.edges {
+                edge.rail = None;
+            }
+            world.initial_control[index] = Some(side(usize::from(index == 7)));
+        }
+        // 0 - 3 - 5와 1 - 2 - 3 - 5
+        flood(&mut world, 2, &[1, 3]);
+        flood(&mut world, 3, &[0, 5]);
+        flood(&mut world, 4, &[]);
+        (world.provinces[0].factory, world.provinces[7].factory) = (10, 1);
+        for port in [0, 1, 5] {
+            world.provinces[port].hub = 2;
+        }
+        add_division(&mut world, 0, 5, None);
+        for at in [if together { 3 } else { 2 }, 3] {
+            add_division(&mut world, 1, at, None);
+            world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        }
+        let mut game = Match::new(world);
+        let (mut long, mut shut) = (Vec::new(), 0);
+        for tick in 0..120 {
+            game.hurt(1, 1000);
+            game.state.provinces[0].stock = 120 * PRODUCT;
+            game.state.provinces[1].stock = 5000 * PRODUCT;
+            game.state.provinces[5].stock = 0;
+            game.step();
+            let sends = &game.state.sends[0].list;
+            if sends.iter().any(|s| s.moved > 0 && s.path.contains(&p(2))) {
+                long.push(tick);
+            }
+            shut += usize::from(!game.staff.shut_ports().is_empty());
+        }
+        if together {
+            assert!(shut > 90, "{shut}");
+            continue;
+        }
+        assert_eq!(shut, 0);
+        // 먼 길은 날마다 한두 틱 가 보고 쉰다.
+        assert!((1..=12).contains(&long.len()), "{long:?}");
+    }
+}
+
 /// 조금씩 잘 지나가던 길이 막히면 바로 거둔다. 그때까지 닿은 것이 많아도 그렇다.
 #[test]
 fn a_trickle_that_is_cut_stops_at_once() {
