@@ -416,6 +416,11 @@ describe("news of the sea", () => {
     // One that is beaten off from there has not arrived.
     begin([ship(1, 3, { path: [4] })]);
     expect(after({ divisions: [ship(1, 4, { retreating: true })] })).toEqual([]);
+    // A fleet on watch comes and goes on its own.
+    begin([ship(1, 4, { path: [3] }), ship(2, 4, { path: [3] })]);
+    next({ divisions: [ship(1, 3), ship(2, 3)] });
+    store.fleets = [{ number: 1, ships: [1, 2], watch: { home: 4, reach: 1, out: 3, resting: [], outmatched: [], barred: false } }];
+    expect(watch.observe(store)).toEqual([]);
   });
 
   it("tells of nothing once the whole map is seen", () => {
@@ -658,7 +663,10 @@ describe("a fleet that keeps the sea lanes", () => {
     // One that rests leaves the other to keep the watch. By a port both come back on their own.
     expect(says({ resting: [2] }).text).toBe(S.lanes.on);
     expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.resting, stuck: false });
+    start([ship(2, 3), ship(3, 3)]);
+    expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.returning, stuck: false });
     expect(says({ resting: [2, 3], home: 3 })).toEqual({ text: S.lanes.spent, stuck: true });
+    start([ship(2, 2), ship(3, 2)]);
     // One that has left the fleet does not count for one that rests.
     expect(says({ resting: [2, 5], home: 3 }).text).toBe(S.lanes.on);
     expect(says({ barred: true, outmatched: [4], resting: [2, 3] })).toEqual({ text: S.lanes.shutOut, stuck: true });

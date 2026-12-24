@@ -378,6 +378,7 @@ export const S = {
     on: "지키는 중",
     out: (sea: string) => `${sea}로 나섬`,
     resting: "쉬는 중",
+    returning: "지쳐서 돌아가는 중",
     spent: "멈춤: 지쳤음",
     outmatched: (sea: string, others: number) => `지키는 중 · ${sea}${others ? ` 외 ${others}곳` : ""}의 적이 더 셈`,
     shutOut: "멈춤: 돌아갈 길에 더 센 적",

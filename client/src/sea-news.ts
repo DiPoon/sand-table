@@ -227,9 +227,10 @@ export class SeaWatch {
     return out;
   }
 
-  /** Warships that are where the player sent them, once all that were sent there are. */
+  /** Warships that are where the player sent them, once all that were sent there are. Those on watch come and go on their own. */
   private arrived(store: Store): SeaEvent[] {
     const own = new Map(store.divisions.filter((d) => d.own && store.isShip(d)).map((d) => [d.id, d]));
+    const watching = new Set(store.fleets.filter((f) => f.watch).flatMap((f) => f.ships));
     for (const [id, goal] of this.bound) {
       const d = own.get(id);
       if (d && stopsOf(store, d).length) continue;
@@ -245,7 +246,7 @@ export class SeaWatch {
     for (const [province, ids] of this.there) {
       if (awaited.has(province)) continue;
       this.there.delete(province);
-      const ships = [...new Set(ids)].filter((id) => own.get(id)?.province === province);
+      const ships = [...new Set(ids)].filter((id) => own.get(id)?.province === province && !watching.has(id));
       if (ships.length) out.push({ kind: "arrived", ships, name: own.get(ships[0])!.name, province });
     }
     return out;

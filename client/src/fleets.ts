@@ -43,6 +43,7 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: bool
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
+  if (allRest(fleet) && fleet.ships.some((id) => store.division(id)?.province !== watch.home)) return { text: S.lanes.returning, stuck: false };
   if (allRest(fleet)) return { text: S.lanes.resting, stuck: false };
   if (watch.outmatched.length) {
     const names = [...new Set(watch.outmatched.map((sea) => placeName(store.static, sea)))]; // the open sea has but one
