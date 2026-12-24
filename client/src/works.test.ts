@@ -135,6 +135,12 @@ describe("a work that is held", () => {
     expect(said()).toEqual([S.work.heldToGather, S.work.heldForGood, S.work.held, S.work.paused]);
     store.supply = { ...store.supply, rally: [0] }; // the other end of none of these
     expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
+    // A railway takes from the end that holds more. One of the list is not held for this.
+    store.works = [1, 2].map((id) => ({ ...work(id, WorkKind.RAIL, 0), other: 1, paused: true }));
+    store.provinces[1] = { ...store.provinces[1], own: own({ stock: 9 }) };
+    expect(said()).toEqual([S.work.held, S.work.held]);
+    store.supply = { ...store.supply, rally: [1] };
+    expect(said()).toEqual([S.work.heldToGather, S.work.held]);
   });
 });
 

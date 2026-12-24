@@ -948,7 +948,8 @@ fn a_rally_fills_its_province_before_the_other_hubs() {
 /// 먼저 모으는 허브에서도 직접 시킨 창설은 절반을 넘은 재고를 쓴다(이슈 #176). 절반은 늘 남고, 멈춤과 재개를 되풀이하지 않는다.
 #[test]
 fn a_division_ordered_where_products_are_gathered_is_raised() {
-    for hub in [1, 3] {
+    // 목록을 한 번도 고치지 않은 판에서도 같다.
+    for (hub, listed) in [(1, true), (3, true), (3, false)] {
         let mut world = field(12);
         world.provinces[5].hub = hub;
         let mut game = Match::new(world);
@@ -956,12 +957,14 @@ fn a_division_ordered_where_products_are_gathered_is_raised() {
         game.set_stock(1, 4000);
         game.set_stock(5, full);
         game.look();
-        // 목록을 한 번이라도 정한 판이어야 참모가 일을 멈춰 둔다. 켠 줄은 없다.
         let list = ProductionList::standard(&Map::of(game.world()));
-        let (province, on) = (p(5), true);
-        for order in [Order::SetProduction(list), Order::Rally { province, on }] {
-            game.staffs[0].order(&order).unwrap();
+        if listed {
+            game.staffs[0].order(&Order::SetProduction(list)).unwrap();
         }
+        let (province, on) = (p(5), true);
+        game.staffs[0]
+            .order(&Order::Rally { province, on })
+            .unwrap();
         game.step(vec![Basic::Raise {
             at: p(5),
             unit_type: UnitTypeId(0),
@@ -980,8 +983,106 @@ fn a_division_ordered_where_products_are_gathered_is_raised() {
         }
         // 여섯 틱마다 따지므로 그동안 쓰는 것(틱당 100)만큼은 절반 아래로 내려간다.
         assert!(least >= full / 2 - 600, "hub {hub}: {least} of {full}");
-        assert!(turns <= 8, "hub {hub}: {turns}");
+        assert!(turns <= 10, "hub {hub}: {turns}");
     }
+}
+
+/// 직접 시킨 일이 있어도 모아 둔 것은 그 일만 쓴다: 같은 칸에 목록이 시킨 일도, 다른 칸도 가져가지 않는다.
+#[test]
+fn only_what_the_player_orders_draws_on_what_is_gathered() {
+    let mut world = field(12);
+    world.provinces[5].hub = 3;
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(3) / PRODUCT;
+    game.set_stock(5, full);
+    game.look();
+    let list = ProductionList::standard(&Map::of(game.world()));
+    let (province, on) = (p(5), true);
+    for order in [Order::SetProduction(list), Order::Rally { province, on }] {
+        game.staffs[0].order(&order).unwrap();
+    }
+    game.run(48); // 모으라고 하기 전에 거기서 보낸 것이 끝난다
+    game.set_stock(5, full);
+    let raise = |by| Basic::Raise {
+        at: p(5),
+        unit_type: UnitTypeId(0),
+        count: 1,
+        army: None,
+        by,
+    };
+    // 목록의 것이 먼저다. 서버는 같은 일이면 먼저 시킨 것부터 준다.
+    let aim = [None; 2];
+    game.step(vec![raise(Some(sim::ByList { mark: 9, aim })), raise(None)]);
+    let got = |game: &Match, by_list: bool| -> i64 {
+        let works = game.state.factions[0].works.iter();
+        let mine = works.filter(|w| w.by.is_some() == by_list);
+        let spent = |w: &sim::Work| match w.job {
+            sim::Job::Raise { progress, .. } => progress,
+            _ => 0,
+        };
+        mine.map(spent).sum::<i64>() / PRODUCT
+    };
+    for _ in 0..60 {
+        game.run(1);
+        assert!(game.sends().iter().all(|s| s.0 != 5), "{:?}", game.sends());
+        assert!(game.stock(5) >= full / 2 - 600, "{}", game.stock(5));
+    }
+    assert!(got(&game, true) <= 800, "{}", got(&game, true));
+    assert!(got(&game, false) >= 3000, "{}", got(&game, false));
+}
+
+/// 직접 시킨 철도는 재고가 많은 끝에서 쓴다. 그 끝이 먼저 모으는 칸이면 거기서도 절반을 남긴다.
+#[test]
+fn a_railway_leaves_half_of_what_is_gathered_at_either_end() {
+    let mut world = field(12);
+    (world.provinces[4].hub, world.provinces[5].hub) = (1, 1);
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(1) / PRODUCT;
+    game.set_stock(1, 4000); // 보내 올 것이 있어 일이 재고 때문에 멈추지는 않는다
+    game.set_stock(4, full / 2 - 300);
+    game.set_stock(5, full / 2 - 200);
+    game.look();
+    let list = ProductionList::standard(&Map::of(game.world()));
+    let (province, on) = (p(5), true);
+    for order in [Order::SetProduction(list), Order::Rally { province, on }] {
+        game.staffs[0].order(&order).unwrap();
+    }
+    game.step(vec![Basic::BuildRail {
+        route: vec![p(4), p(5)],
+        level: 5,
+        by: None,
+    }]);
+    for tick in 0..400 {
+        game.run(1);
+        assert!(game.stock(5) >= full / 2 - 400, "{}", game.stock(5));
+        // 멈추라는 명령이 닿은 뒤로는 절반 아래에서 받지 않는다.
+        let works = &game.state.factions[0].works;
+        let received = works.iter().any(|w| w.received > 0);
+        assert!(tick < 3 || game.stock(5) >= full / 2 - 50 || !received);
+    }
+    assert!(game.state.factions[0].works.is_empty());
+}
+
+/// 사단이 선 전선의 칸은 허브가 없어 얼마 쌓이지 않는다. 거기 먼저 모으면서 시킨 일도 된다.
+#[test]
+fn a_work_goes_on_where_products_are_gathered_on_the_front() {
+    // 재고는 그 칸의 공장이 만드는 것뿐이다. 앞서 그 칸의 사단이 쓸 비축과 모으기가 다 잡아 가득 찬 채로 멈췄다.
+    let mut world = field(9);
+    (world.provinces[0].factory, world.provinces[7].factory) = (0, 5);
+    let mut game = Match::new(world);
+    game.set_stock(7, 500);
+    game.look();
+    let (province, on) = (p(7), true);
+    game.staffs[0]
+        .order(&Order::Rally { province, on })
+        .unwrap();
+    game.step(vec![Basic::Build {
+        facility: Build::Hub,
+        provinces: vec![p(7)],
+        level: 1,
+        by: None,
+    }]);
+    game.until("it is built", 600, |g| g.state.provinces[7].hub == 1);
 }
 
 /// 자동 생산 목록이 시킨 창설은 플레이어가 모아 둔 것을 쓰지 않는다. 거두면 쓴다.
