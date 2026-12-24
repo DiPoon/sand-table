@@ -853,7 +853,17 @@ fn a_front_is_manned_evenly_after_moves_that_ended_out_of_sight() {
             expected,
             "{what}: 돌아오기 전에 고르지 않게 서 있어야 한다"
         );
-        game.staff = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        // 판이 멈춘 채로 새로고침을 거듭한다. 그때마다 맡긴 계획은 이 틱의 것이 된다.
+        let mut plans = plans;
+        for _ in 0..3 {
+            game.staff = Staff::restart(map.clone(), Away::us(), &view, &[], Some(&plans));
+            assert_eq!(
+                moves(&game.staff.commands()),
+                Vec::<&Basic>::new(),
+                "{what}"
+            );
+            plans = game.staff.plans();
+        }
         game.run(300);
         assert_eq!(game.stands(), expected, "{what}");
         // 고르게 선 다음에는 다시 접속해도 아무도 움직이지 않는다.
