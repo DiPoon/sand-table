@@ -1388,8 +1388,11 @@ export class Game {
     this.requestDraw();
   }
 
-  /** Recalled divisions that still fight: for their corps, or with no way out. */
+  /** Recalled divisions that go on: over the sea to where they land, or fighting for their corps or with no way out. */
   private tellRecalled(ids: number[]) {
+    const { static: st } = this.store;
+    const sailing = ids.map((id) => this.store.division(id)).filter((d) => d && this.store.afloat(d) && d.path.some((p) => !st?.isSea(p)));
+    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0]!.name, sailing.length));
     for (const id of ids) {
       const d = this.store.division(id);
       if (!d || !this.store.attacks(d) || d.retreating) continue;

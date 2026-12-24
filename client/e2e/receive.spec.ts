@@ -169,6 +169,9 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
 
     const [corps] = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
     const was = (await sizes(page)).corps[0];
+    // Some that stand there may be of that corps already.
+    const joining = (await corpsOf(page, await selected(page))).filter((army) => army !== corps).length;
+    expect(joining).toBeGreaterThanOrEqual(2);
     // In one go: every tick writes the rows anew.
     const [from, to] = await page.evaluate((corps) => [".panel .divlist li.own", `.army[data-army="${corps}"]`].map((selector) => {
       const { x, y } = document.querySelector(selector)!.getBoundingClientRect();
@@ -184,7 +187,7 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     await ticks(page, 6);
     await page.mouse.up();
     const moved = await selected(page);
-    await expect.poll(async () => (await sizes(page)).corps[0]).toBe(was + moved.length);
+    await expect.poll(async () => (await sizes(page)).corps[0]).toBe(was + joining);
     expect(moved.length).toBeGreaterThanOrEqual(2);
   });
 

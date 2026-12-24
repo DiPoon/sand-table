@@ -130,7 +130,7 @@ test("warships and landings", async ({ page }) => {
     await look(page, place.london);
     await click(page, place.london);
     await expect(page.locator(".panel dd", { hasText: "항구" })).toBeVisible();
-    await expect(page.locator(".panel")).toContainText("군함은 자동 생산 목록이 만들지 않습니다");
+    await expect(page.locator(".panel .raise-elsewhere", { hasText: "군함은 자동 생산 목록이 만들지 않습니다" })).toBeVisible();
     await page.locator(".panel .raise-ship").click();
     await run(page, 2); // the match stands: a command waits for a tick
     await expect.poll(() => page.evaluate((kind) => {
@@ -233,6 +233,9 @@ test("warships and landings", async ({ page }) => {
     await page.evaluate((id) => window.sandtable.selectOnly(id), place.division);
     await expect(page.locator(".panel .status-line").first()).toHaveText(/바다를 건너는 중/);
     await shot(page, "crossing");
+    // X does not leave it at sea, and says so.
+    await page.keyboard.press("x");
+    await expect(page.locator(".toast", { hasText: "내린 다음에 명령을 거둡니다" })).toBeVisible();
     const lands = await run(page, 100, `s.division(${place.division}).province === ${place.shore}`);
     expect(lands.ok).toBe(true);
     expect((await page.evaluate((p) => window.sandtable.store.provinces[p].controller, place.shore))).toBe(place.factionId);

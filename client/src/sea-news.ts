@@ -43,6 +43,10 @@ export class SeaWatch {
   }
 
   observe(store: Store): SeaEvent[] {
+    if (store.whole) { // the whole map is nobody's own
+      this.reset();
+      return [];
+    }
     const { seen: last, ours } = this;
     const unfit = (d: Division) => d.halt === Halt.ORGANIZATION && store.afloat(d);
     this.seen = new Map(store.divisions.map((d) => [d.id, { strength: d.strength, retreating: d.retreating, unfit: unfit(d), afloat: store.afloat(d) }]));

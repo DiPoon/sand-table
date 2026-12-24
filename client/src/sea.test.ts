@@ -245,6 +245,15 @@ describe("news of the sea", () => {
     expect(news).toEqual([{ kind: "sunk", amount: 6, province: 3, seas: 2 }]);
   });
 
+  it("tells of nothing once the whole map is seen", () => {
+    begin([]);
+    next(lose(4));
+    store.supply.shut = [1];
+    store.whole = true;
+    expect(watch.observe(store)).toEqual([]);
+    store.whole = false;
+  });
+
   it("tells of a port that is cut off once for as long as it lasts", () => {
     begin([]);
     const shut = (...ports: number[]) => {
