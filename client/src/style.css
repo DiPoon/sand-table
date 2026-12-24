@@ -60,6 +60,9 @@ canvas.map {
   display: flex;
   flex-direction: column;
   padding: 12px 14px;
+  /* Where the window is so low that no part of it can give way any more, all of it scrolls: it must not reach over the cards of the corps. */
+  overflow-y: auto;
+  scroll-padding-bottom: 92px; /* the height of .division-controls */
   background: rgba(30, 36, 44, 0.94);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -91,12 +94,17 @@ canvas.map {
 .panel-head + .site-controls {
   margin: 10px 0;
 }
+/* What can be done with the divisions that are picked stays at the foot of the panel while the rest scrolls behind it. */
 .division-controls {
+  position: sticky;
+  bottom: -12px; /* over the padding of the panel, as the margins */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  margin-top: 12px;
+  margin: 0 -14px -12px;
+  padding: 12px 14px;
+  background: #1e242c;
 }
 .assign {
   display: flex;
