@@ -22,6 +22,7 @@
 //! 양쪽에서 기다릴 수 있는 채널이 따로 필요하다.
 
 use std::future::Future;
+use std::time::Duration;
 
 use persist::PersistError;
 use tokio::sync::{mpsc, watch};
@@ -39,6 +40,10 @@ const INBOX_CAPACITY: usize = 1024;
 /// 틱과 틱 사이에 처리하는 일의 수. 이만큼 했는데 틱의 때가 되었으면 남은 일은 그 틱 뒤로 미룬다. 명령을 끝없이
 /// 쏟아붓는 세션이 판을 세우지 못하게 한다.
 const MOST_BETWEEN_TICKS: usize = 2048;
+
+/// 지휘하던 마지막 사람이 나간 뒤로 돌아오기를 기다리는 시간. 그 안에 돌아오면 판은 멈추지 않는다. 새로고침으로
+/// 돌아오는 데 걸리는 시간을 덮는다. 길수록 정말 나간 사람의 판이 지휘 없이 더 흐른다.
+const RETURN_WAIT: Duration = Duration::from_secs(3);
 
 /// 세션이 방에 말하는 통로. 복제해서 세션마다 하나씩 쥔다.
 #[derive(Debug, Clone)]
@@ -98,10 +103,15 @@ async fn run(
     let mut next_tick = Instant::now();
     let mut handled = 0; // 지난 틱 뒤로 처리한 일의 수
     let mut failure = None;
+    let mut wait_until: Option<Instant> = None; // 나간 사람을 언제까지 기다리는가
     loop {
         // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
         seat::fill(&mut room, &seats);
         room.settle();
+        // 기다리기 시작할 때 한 번 정하고, 그동안의 틱마다 미루지 않는다.
+        wait_until = room
+            .awaits_return()
+            .then(|| wait_until.unwrap_or_else(|| Instant::now() + RETURN_WAIT));
         let running = room.is_running();
         let tick_first = running && handled >= MOST_BETWEEN_TICKS && Instant::now() >= next_tick;
         tokio::select! {
@@ -136,6 +146,10 @@ async fn run(
                     next_tick = Instant::now() + room.interval();
                 }
             }
+            // 틱보다 먼저 본다. 틱이 늘 늦는 판도 제때 멈춘다.
+            () = tokio::time::sleep_until(wait_until.unwrap_or(next_tick)), if wait_until.is_some() => {
+                room.stop_awaiting();
+            }
             () = tokio::time::sleep_until(next_tick), if running => {
                 let started = Instant::now();
                 handled = 0;
@@ -166,7 +180,6 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::time::Duration;
 
     use sim::{DivisionId, Order};
     use tokio::sync::oneshot;
@@ -274,6 +287,56 @@ mod tests {
         drop(room);
         let again = late_room(dir.path());
         assert_eq!((again.state().tick, again.state().hash()), (tick, hash));
+    }
+
+    /// 혼자 하던 사람이 나갔다가 곧 돌아오면 판은 계속 흐른다. 다시 나가면 그때부터 새로 기다린 다음에 멈춘다.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_match_waits_for_the_last_player_a_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, task) = spawn(late_room(dir.path()), std::future::pending());
+        let join = async |client| {
+            let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
+            let (dropped, reason) = oneshot::channel();
+            let event = Event::Join {
+                client,
+                name: "a".into(),
+                faction: "azure".into(),
+                token: String::new(),
+                outbox,
+                dropped,
+            };
+            assert!(handle.send(event).await);
+            (queue, reason)
+        };
+        let short = RETURN_WAIT * 2 / 3;
+        let _first = join(HOST).await;
+        assert!(handle.send(Event::Start { client: HOST }).await);
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+        tokio::time::sleep(short).await;
+        let _second = join(GUEST).await;
+        // 자리가 잡혔다고 올라온 다음에 나간다. 그래야 틱이 도는 채로 돌아온 것을 본다.
+        while handle.info().factions[0].player.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let left = Instant::now();
+        assert!(handle.send(Event::Leave { client: GUEST }).await);
+
+        // 틱의 간격은 1ms다. 500ms 동안 그대로면 멈춘 것이다.
+        let mut at = (handle.info().tick, Instant::now());
+        while at.1.elapsed() < Duration::from_millis(500) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let tick = handle.info().tick;
+            if tick != at.0 {
+                at = (tick, Instant::now());
+            }
+        }
+        let flowed = at.1 - left;
+        assert!(flowed > short, "앞의 기다림에 이어 세지 않는다: {flowed:?}");
+        assert!(flowed < RETURN_WAIT * 2, "{flowed:?}");
+        drop(handle);
+        let (room, result) = task.await.unwrap();
+        result.unwrap();
+        assert!(!room.is_running() && !room.awaits_return());
     }
 
     /// 한 참가자가 명령을 끝없이 쏟아도 틱은 돈다.
