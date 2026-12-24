@@ -201,6 +201,8 @@ pub(super) struct Shipping<'a, 'n> {
     pub(super) unmet: BTreeMap<Pool, i64>,
     /// 항구가 하나도 없는 땅의 해안에 짓는 허브들. 바다 건너에서 바로 공사로 보낸다.
     pub(super) quays: Vec<Quay>,
+    /// 첫 항구를 짓고 있는 해안마다, 배가 올 수 있는가([`Shipping::landings`]).
+    pub(super) landings: BTreeMap<ProvinceId, bool>,
     /// 이번에 바다 건너에서 이어진 땅마다 보내기로 한 양.
     pub(super) crossed: BTreeMap<Pool, i64>,
     /// 오는 바닷길이 모두 막힌 항구들. 짓고 있는 첫 항구도 든다.
@@ -512,6 +514,7 @@ impl Production {
             passed: Vec::new(),
             unmet: BTreeMap::new(),
             quays: Vec::new(),
+            landings: BTreeMap::new(),
             crossed: BTreeMap::new(),
             shut: BTreeSet::new(),
             trial: None,
@@ -521,6 +524,7 @@ impl Production {
             kept: BTreeMap::new(),
             net,
         };
+        s.landings = s.landings(&self.supply, &mut self.seaways);
         let mut cells: BTreeMap<ProvinceId, Option<Lack>> = BTreeMap::new();
         let mut works: Vec<(WorkId, Lack)> = Vec::new();
         let (mut pause, mut resume) = (Vec::new(), Vec::new());
@@ -688,14 +692,8 @@ impl Production {
         let stock = s.view.provinces[need.at.index()].own.map_or(0, |o| o.stock);
         let above = s.short.get(&need.at).is_some_and(|&l| l != line);
         let served = s.serve(&need);
-        let quay = s.quay(work, need.want - served.got);
-        if let Some(quay) = quay {
-            // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀릴 것이 없다. 멈춰 두면 서버가 내려 주지 않는다.
-            s.quays.push(quay);
-            if turn {
-                resume.push(work.id);
-            }
-        }
+        let quay = s.quay(work, need.want, served.got);
+        s.quays.extend(quay);
         if served.got < need.want {
             s.short.entry(need.at).or_insert(line);
         }
@@ -705,13 +703,14 @@ impl Production {
         }
         // 반나절 쓸 것이 있으면 잇는다. 작은 허브는 비축을 빼면 그만큼 쌓이지 않으므로, 그때는 저장량의 4분의 1이다.
         let enough = need.want.min(day / 2).min(s.storage(need.at) / 4);
-        if quay.is_some() {
-            // 위에서 정했다.
-        } else if turn && served.got >= enough {
+        // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀릴 것이 없다. 멈춰 두면 서버가 내려 주지 않는다.
+        let ferried = quay.is_some_and(|quay| quay.open);
+        if turn && (ferried || served.got >= enough) {
             resume.push(work.id);
         } else if held.is_none()
             && !work.paused()
             && self.engaged
+            && !ferried
             && served.got == 0
             && (above || stock >= LOT)
         {

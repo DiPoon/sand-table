@@ -194,6 +194,11 @@ impl Supply {
         path.iter().any(resting) || is_heavy(map, self.raid_on(map, path))
     }
 
+    /// 첫 항구의 공사로 보낼 수 없는 길인가. 조금씩 가는 것은 군함 하나가 다 가라앉힌다.
+    fn is_closed(&self, map: &Map, path: &[ProvinceId]) -> bool {
+        self.is_shut(map, path) || self.is_raided(map, path)
+    }
+
     /// 이 길이 시험 삼아 보내 볼 바다를 지나면, 거기가 시험할 차례가 된 틱.
     fn trial(&self, path: &[ProvinceId]) -> Option<u64> {
         let waters = path.iter().filter_map(|at| self.waters.get(at));
@@ -289,8 +294,12 @@ pub(super) struct Trial {
 pub(super) struct Quay {
     work: WorkId,
     at: ProvinceId,
-    /// 더 있어야 할 양. 이미 오고 있는 것은 빼지 않았다.
+    /// 땅에서 얻지 못해 배로 더 와야 할 양. 이미 배로 오고 있는 것은 빼지 않았다.
     missing: i64,
+    /// 땅에서 얻은 양. 서버의 공사는 이것부터 쓰고, 그동안 배는 내리지 못하고 서 있다.
+    by_land: i64,
+    /// 배가 올 수 있는가. 길이 모두 막혔으면 아니다.
+    pub open: bool,
 }
 
 /// 땅 하나로 오는 바다 보급의 사정.
@@ -327,7 +336,9 @@ impl Shipping<'_, '_> {
         let going = self.view.sends.iter().filter(|s| s.left > 0 && !stale(s));
         let going = going.map(|s| &s.path);
         for path in going.chain(supply.asked.iter().map(|a| &a.path)) {
+            // 첫 항구를 짓는 데로 가는 것은 그 땅의 다른 곳에 쓰이지 않는다.
             if let Some((_, to)) = ports(self.map, path)
+                && self.view.provinces[to.index()].hub > 0
                 && let Some(pool) = self.net.pools[to.index()]
             {
                 states.insert(pool, Passage::Coming);
@@ -377,27 +388,60 @@ impl Shipping<'_, '_> {
             .collect()
     }
 
-    /// 이 일이 [`Quay`]인가. 그 땅에 항구가 하나라도 있으면 여느 공사다: 거기로 내린 것을 땅으로 나른다.
-    pub(super) fn quay(&self, work: &sim::Work, missing: i64) -> Option<Quay> {
+    /// 첫 항구를 짓고 있는 해안마다, 거기로 배가 올 수 있는가. 바다로 이어진 우리 항구가 다른 땅에 있을 때만 적는다: 없으면
+    /// 올 배도 없어 여느 공사다. 그 땅에 항구가 하나라도 있어도 여느 공사다: 거기로 내린 것을 땅으로 나른다.
+    pub(super) fn landings(
+        &self,
+        supply: &Supply,
+        seaways: &mut Seaways,
+    ) -> BTreeMap<ProvinceId, bool> {
+        let mut landings = BTreeMap::new();
+        let shore = |work: &sim::Work| match work.job {
+            Job::Hub { at, .. } => {
+                let first = self.view.provinces[at.index()].hub == 0 && self.map.is_harbor(at);
+                first.then_some(at)
+            }
+            _ => None,
+        };
+        let shores: BTreeSet<_> = self.view.faction.works.iter().filter_map(shore).collect();
+        if shores.is_empty() {
+            return landings;
+        }
+        let harbours = self.harbours();
+        for at in shores {
+            let Some(pool) = self.net.pools[at.index()] else {
+                continue;
+            };
+            if harbours.iter().any(|h| h.1 == pool) {
+                continue;
+            }
+            let seaway = seaways.to(self.map, at);
+            let reached = harbours.iter().filter(|h| seaway.length(h.0).is_some());
+            let mut open = reached.map(|h| !supply.is_closed(self.map, &seaway.way(h.0)));
+            if let Some(first) = open.next() {
+                landings.insert(at, first || open.any(|open| open));
+            }
+        }
+        landings
+    }
+
+    /// 이 일이 [`Quay`]인가.
+    pub(super) fn quay(&self, work: &sim::Work, want: i64, by_land: i64) -> Option<Quay> {
         let Job::Hub { at, .. } = work.job else {
             return None;
         };
+        let open = *self.landings.get(&at)?;
         let province = &self.view.provinces[at.index()];
-        if province.hub > 0 || !self.map.is_harbor(at) {
-            return None;
-        }
-        let pool = self.net.pools[at.index()]?;
-        if self.harbours().iter().any(|h| h.1 == pool) {
-            return None;
-        }
         // 첫 레벨이 서면 항구가 된다. 그다음 레벨의 몫은 여느 바다 보급이 나른다.
         let work_done = province.own.map_or(0, |own| own.hub_work);
         let first = self.map.economy.hub_cost.first().copied().unwrap_or(0) - work_done;
-        let missing = missing.min(first);
+        let missing = want.min(first) - by_land;
         (missing > 0).then_some(Quay {
             work: work.id,
             at,
             missing,
+            by_land,
+            open,
         })
     }
 
@@ -425,7 +469,7 @@ impl Shipping<'_, '_> {
             let missing = quay.missing - coming;
             let mut passage = (coming > 0).then_some(Lack::Coming);
             // 공사는 한 틱에 조금씩만 받는다. 앞의 것이 반나절 치도 남지 않았을 때 다음 것을 건다: 일찍 걸면 서서 기다리다 거둬진다.
-            if missing > 0 && coming < self.map.economy.hub_pace * DAY / 2 {
+            if missing > 0 && coming + quay.by_land < self.map.economy.hub_pace * DAY / 2 {
                 passage = self
                     .found_port(quay.at, missing, &harbours, supply, seaways)
                     .or(passage);
@@ -452,7 +496,7 @@ impl Shipping<'_, '_> {
             .filter_map(|&(from, pool)| Some((seaway.length(from)?, from, pool)));
         let mut froms: Vec<_> = reached.collect();
         // 이어진 항구가 있으면, 못 보내는 까닭은 길이 아니라 재고다.
-        let empty = (!froms.is_empty()).then_some(Lack::Empty);
+        let mut why = (!froms.is_empty()).then_some(Lack::Empty);
         froms.retain(|f| self.net.has_spare(f.2));
         froms.sort_unstable();
         let mut shut = false;
@@ -460,7 +504,7 @@ impl Shipping<'_, '_> {
             let way = seaway.way(from);
             let untried = supply.trial(&way).is_some()
                 && (!supply.may_try(self.view.tick) || self.is_trying(supply));
-            if supply.is_shut(self.map, &way) || supply.is_raided(self.map, &way) || untried {
+            if supply.is_closed(self.map, &way) || untried {
                 shut = true;
                 continue;
             }
@@ -473,19 +517,29 @@ impl Shipping<'_, '_> {
             } else {
                 match self.net.nearest_spare(from, false) {
                     Way::Found(path) => path,
-                    Way::Narrow | Way::Empty => continue,
+                    Way::Narrow => {
+                        why = Some(Lack::Narrow);
+                        continue;
+                    }
+                    Way::Empty => continue,
                 }
             };
             path.extend(way);
-            if path.len() <= self.map.economy.max_route && self.send(path, missing) > 0 {
+            if path.len() > self.map.economy.max_route {
+                continue;
+            }
+            let sent = self.send(path, missing);
+            if sent > 0 {
+                self.net.bound[to.index()] -= sent; // 칸의 재고가 되지 않는다
                 return Some(Lack::Coming);
             }
+            why = Some(Lack::Narrow);
         }
         if shut {
             self.shut.insert(to);
             return Some(Lack::Raided);
         }
-        empty
+        why
     }
 
     /// 땅 하나에 `missing`만큼을 보낸다. 가장 가까운 두 항구 사이부터 쓴다. 새로 걸었거나 모든 길이 막혔으면 그렇다고

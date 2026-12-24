@@ -37,6 +37,11 @@ pub(crate) fn least(map: &Map) -> i64 {
     (map.economy.capacity(0) * DAY / 4).max(LOT)
 }
 
+/// 이 길의 끝이 배에서 내리는 곳인가.
+pub(crate) fn lands(map: &Map, path: &[ProvinceId]) -> bool {
+    path.iter().rev().nth(1).is_some_and(|&p| map.is_sea(p))
+}
+
 /// 이어진 땅 하나의 번호. 바다 건너 땅의 재고로는 본토에서 아무것도 하지 못한다.
 pub(crate) type Pool = usize;
 
@@ -200,8 +205,11 @@ impl<'a> Net<'a> {
             // 받는 칸이 차서 서 있는 것은 구간도 떠나는 칸의 재고도 쓰지 않는다. 자리가 나면 간다.
             let to = &view.provinces[send.to().index()];
             let full = to.own.is_some_and(|o| o.stock >= economy.storage(to.hub));
-            net.coming[send.to().index()] += amount;
-            net.bound[send.to().index()] += amount;
+            // 바다에서 항구가 아닌 해안에 내리는 것은 거기 짓는 첫 항구에 바로 들어간다. 칸의 재고가 되지 않는다.
+            if to.hub > 0 || !lands(map, &send.path) {
+                net.coming[send.to().index()] += amount;
+                net.bound[send.to().index()] += amount;
+            }
             if full && send.moved == 0 && send.id.0 > 0 {
                 continue;
             }

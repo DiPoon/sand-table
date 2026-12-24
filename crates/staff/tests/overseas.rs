@@ -1337,6 +1337,77 @@ fn a_hungry_division_does_not_hold_the_first_port_up() {
     panic!("no port");
 }
 
+/// 배가 올 수 없으면 여느 공사다: 위의 줄이 칸의 재고를 다 쓰는 동안 멈춰 둔다. 땅이 하나뿐인 나라의 명령은 그래서 전과 같다.
+#[test]
+fn without_a_ship_to_come_the_first_port_waits_its_turn() {
+    for cut in ["no port", "a lake", "a warship"] {
+        let mut game = first_port(|world| {
+            world.initial_control[FRONT] = Some(side(1));
+            world.initial_divisions[0].location = p(PORT);
+            match cut {
+                "no port" => world.provinces[HOME].hub = 0,
+                "a lake" => {
+                    world.provinces[2].lanes.retain(|l| l.to != p(3));
+                    world.provinces[3].lanes.retain(|l| l.to != p(2));
+                }
+                _ => {
+                    add_division(world, 1, 3, None);
+                    world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+                }
+            }
+        });
+        if cut == "no port" {
+            game.state.provinces[HOME].stock = 100 * PRODUCT; // 허브가 없으면 쌓을 수 있는 만큼
+        }
+        let list = ProductionList::standard(&Map::of(game.engine.world()));
+        assert!(game.staff.order(&Order::SetProduction(list)).is_ok());
+        let mut paused = false;
+        for _ in 0..30 {
+            game.advance();
+            game.state.provinces[PORT].stock = 100 * PRODUCT;
+            game.hurt(2, 1000);
+            game.look();
+            paused |= game.state.factions[0].works.iter().any(|w| w.paused());
+        }
+        assert!(paused, "{cut}");
+        if cut == "a warship" {
+            game.state.divisions.retain(|d| d.faction == side(0));
+            game.look();
+            game.until("the port is built", 150, is_port);
+        }
+    }
+}
+
+/// 공사로 가는 배는 거기 선 사단의 보급이 아니다. 사단은 다른 데서 올 것을 그대로 받고, 없으면 없다고 한다.
+#[test]
+fn ships_for_the_first_port_bring_the_divisions_nothing() {
+    // 섬에 허브가 없으면 길이 끊긴 것이고, 안쪽에 빈 허브가 있으면 재고가 없는 것이다.
+    for (hub, why) in [(1, Lack::Empty), (0, Lack::Cut)] {
+        let mut game = first_port(|world| {
+            flood(world, 7, &[FRONT, 4]); // 안쪽 허브가 전선에 닿지 않게
+            world.initial_control[7] = None;
+            world.provinces[7].factory = 0;
+            world.provinces[7].lanes.clear();
+            world.provinces[FRONT].lanes.clear();
+            world.provinces[FRONT].hub = hub;
+        });
+        game.until("a ship leaves", 10, |g| !g.voyages().is_empty());
+        for _ in 0..24 {
+            game.step();
+            let lacking = game.staff.lacking_divisions();
+            assert!(!lacking.is_empty());
+            assert!(lacking.iter().all(|l| l.1 == why), "{lacking:?}");
+        }
+    }
+    let mut game = first_port(|_| {});
+    game.until("a ship leaves", 10, |g| !g.voyages().is_empty());
+    // 섬의 안쪽에 재고가 생기면 땅으로 온다.
+    game.hurt(1, 10_000);
+    game.state.provinces[FRONT].stock = 400 * PRODUCT;
+    game.until("the division is fed by land", 48, |g| g.strength(2) > 5000);
+    assert!(!is_port(&game));
+}
+
 /// 공사가 받는 만큼은 군함 하나가 다 가라앉힌다. 보이면 보내지 않고, 보이지 않으면 조금 잃고 그친다. 물러나면 다시 보낸다.
 #[test]
 fn a_warship_keeps_the_first_port_from_being_built() {
