@@ -139,6 +139,31 @@ test("a match that only opponents are left in is watched on the whole map, and t
       expect(over).toEqual([false, false]);
       await shot(a, `3-${width}`);
     }
+    // Nor does it cover what the player opens, the divisions of a province and the old news, however narrow the window is.
+    const covered = (of: string) => a.evaluate((of) => {
+      const panel = document.querySelector<HTMLElement>(of)!;
+      const { left, right, top, bottom } = panel.getBoundingClientRect();
+      for (let x = left + 10; x < right; x += 10)
+        for (let y = top + 10; y < bottom; y += 10) if (!panel.contains(document.elementFromPoint(x, y))) return [x, y];
+      return null;
+    }, of);
+    for (const width of [380, 820]) {
+      await a.setViewportSize({ width, height: 860 });
+      await a.evaluate(() => {
+        const g = window.sandtable as unknown as { store: { divisions: { province: number }[] }; look(cells: number[]): void };
+        g.look([g.store.divisions[0].province]);
+      });
+      await expect(a.locator(".replay-panel")).toBeVisible();
+      expect(await covered(".game > * .replay-panel")).toBeNull();
+      await shot(a, `3-${width}-province`);
+      await a.locator(".replay-panel .close").click();
+      await a.locator(".log-button").click();
+      await expect(a.locator(".notice-log")).toBeVisible();
+      expect(await covered(".notice-log")).toBeNull();
+      await shot(a, `3-${width}-news`);
+      await a.locator(".log-button").click();
+      await expect(a.locator(".notice-log")).toBeHidden();
+    }
     await a.setViewportSize({ width: 1440, height: 860 });
     await a.keyboard.press("Space");
     await a.waitForFunction(() => !window.sandtable.store.status?.paused);

@@ -2661,6 +2661,13 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
 .game.whole .toasts {
   bottom: calc(54px + var(--nations, 36px));
 }
+/* Side by side there is no room for them: what the player opened lies over the card until it is closed. */
+@media (max-width: 880px) {
+  .game.whole .replay-panel,
+  .game.whole .notice-log {
+    z-index: 3;
+  }
+}
 .game .staffless.idle {
   display: none;
 }

@@ -19,7 +19,7 @@ import { defineConfig } from "@playwright/test";
 // opponents, the sample map on 8141 for what follows a match, and Europe on 8131 for where new divisions go
 // on 8132 and 8133 for corps that are dissolved, on 8134 for what is let go when a page joins again and
 // on 8142 for the plans the server keeps, and the symmetric map on 8143 for orders to a match that is over,
-// and Europe on 8146 for a match that only opponents are left in),
+// and Europe on 8148 for a match that only opponents are left in),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;

@@ -909,7 +909,7 @@ export const S = {
   error: {
     [ErrorCode.UNSPECIFIED]: "알 수 없는 오류",
     [ErrorCode.BAD_MESSAGE]: "서버가 메시지를 해석하지 못했습니다",
-    [ErrorCode.UNSUPPORTED_VERSION]: "서버와 프로토콜 버전이 다릅니다",
+    [ErrorCode.UNSUPPORTED_VERSION]: "서버와 프로토콜 버전이 다릅니다. 페이지를 새로고침해 주세요.",
     [ErrorCode.UNKNOWN_MATCH]: "없는 방입니다",
     [ErrorCode.UNKNOWN_FACTION]: "없는 진영입니다",
     [ErrorCode.FACTION_TAKEN]: "이미 다른 사람이 잡은 진영입니다",
