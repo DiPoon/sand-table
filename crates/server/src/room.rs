@@ -1104,8 +1104,8 @@ impl Room {
             // 서버가 아직 살아 있다고 여기는 연결 위로 같은 참가자가 다시 접속했다. 들어온
             // 순서를 이어받으므로 호스트는 그대로 호스트다.
             order = Some(old.order);
-            // 옛 연결이 다른 창의 것이면 그 창에 알린다. 알리지 않으면 그 창이 다시 접속해, `Welcome`이 아직 닿지
-            // 않은 이 연결을 도로 밀어낼 수 있다.
+            // 옛 연결이 다른 창의 것이면 그 창에 알린다. 그 창은 토큰을 버린다. 알리지 않으면 그 토큰으로 다시
+            // 접속해, `Welcome`이 아직 닿지 않은 이 연결을 도로 밀어낼 수 있다.
             if let Some(dropped) = old.dropped.take() {
                 let _ = dropped.send(ErrorMessage {
                     code: ErrorCode::FactionTaken,

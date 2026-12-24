@@ -206,6 +206,8 @@ export class Line implements LinePort {
   private token = "";
   /** A Hello went out, and nothing has come of it yet. */
   private asked = false;
+  /** The server let us in on this connection. */
+  private seated = false;
   /** Until then the one who took the faction may be ourselves ({@link DOUBT_MS}). */
   private doubtUntil = -Infinity;
   private seq = LINE_SEQ;
@@ -595,6 +597,7 @@ export class Line implements LinePort {
     this.expect(this.joinMs);
     if (this.asked && !this.token) this.doubtUntil = Date.now() + DOUBT_MS;
     this.asked = false;
+    this.seated = false;
     this.fatalError = null;
     this.generation++;
     this.setState("connecting");
@@ -653,6 +656,8 @@ export class Line implements LinePort {
     if (msg.case === "commandResult") return this.result(msg.value, bytes, at);
     if (msg.case === "matchStatus") this.follow(msg.value);
     if (msg.case === "welcome") {
+      this.seated = true;
+      this.doubtUntil = -Infinity;
       this.match = msg.value.matchKey;
       this.whole = false; // the snapshot that follows says
       this.key = `${msg.value.matchKey}.${msg.value.factionId}`;
@@ -809,9 +814,12 @@ export class Line implements LinePort {
   private closed() {
     this.setState("closed");
     const f = this.fatalError;
-    // Without a token: one who has it was let in before, and is let in by it again.
-    const doubt = f?.code === ErrorCode.FACTION_TAKEN && !this.token && Date.now() < this.doubtUntil;
-    if (f && !doubt && !RETRYABLE.has(f.code)) {
+    const taken = f?.code === ErrorCode.FACTION_TAKEN;
+    // Another window of the player has our place now. Without the token we do not take it back, but get in once it is free.
+    const replaced = taken && this.seated;
+    if (replaced) this.token = "";
+    const doubt = taken && Date.now() < this.doubtUntil;
+    if (f && !replaced && !doubt && !RETRYABLE.has(f.code)) {
       this.stopped = true;
       this.tell({ kind: "fatal" });
       return;

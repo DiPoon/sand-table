@@ -233,9 +233,32 @@ describe("Session", () => {
     expect(hello(back).sessionToken).toBe("");
     welcomeAndSnapshot(back, "tok1", 5n);
     expect(session.state).toBe("open");
-    // Let in, it has a token: who has the faction now is another, or another window of ours.
+    // Let in, there is no doubt any more: who has the faction now is another, or another window of ours.
     back.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
     back.drop();
+    vi.advanceTimersByTime(2000);
+    taken(FakeSocket.all[27]);
+    expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
+  });
+
+  it("does not take its place back from another window, and gets in again once that one is gone", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    welcomeAndSnapshot(ws, "tok1", 5n);
+    ws.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    ws.drop();
+    expect(fatal).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    const next = FakeSocket.all[1];
+    next.open();
+    expect(hello(next).sessionToken).toBe("");
+    welcomeAndSnapshot(next, "tok2", 9n);
+    expect([session.state, store.tick, loadSession(storage)?.token]).toEqual(["open", 9, "tok2"]);
+    // The other window is still there this time.
+    next.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });
+    next.drop();
+    vi.advanceTimersByTime(2000);
+    taken(FakeSocket.all[2]);
     expect(fatal).toEqual([ErrorCode.FACTION_TAKEN]);
   });
 

@@ -2009,7 +2009,7 @@ fn who_never_got_the_welcome_comes_back_with_the_token_they_had() {
     enter(&mut room, 17, &newest).unwrap();
 }
 
-/// 자리를 넘긴 연결에는 까닭을 알린다. 그 창이 다시 접속해 도로 밀어내지 않게 한다.
+/// 자리를 넘긴 연결에는 까닭을 알린다. 그 창은 토큰을 버리고, 도로 밀어내지 않는다.
 #[test]
 fn a_connection_whose_place_was_taken_over_is_told() {
     let mut room = sample_room(None);
