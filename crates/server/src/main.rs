@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use clap::Parser;
-use opponent::{Policy, Written};
 use server::http::{self, Hosted, Server};
 use server::room::{Room, RoomConfig};
 use server::room_loop;
@@ -92,8 +91,8 @@ fn run(options: Options) -> anyhow::Result<()> {
     let static_data = Arc::new(proto::convert::static_data(&world));
     let (provinces, divisions) = (world.provinces.len(), world.initial_divisions.len());
 
-    // 시드를 주지 않으면 켤 때마다 다른 판이다. 판의 난수는 모두 이 수 하나에서 나오므로, 운영체제의 난수는
-    // 여기서 한 번만 읽는다.
+    // 새 판의 시드. 판의 난수는 모두 이 수 하나에서 나온다. 주지 않으면 운영체제의 난수로 고른다. 저장된 판이
+    // 있으면 방이 이것을 버리고 로그의 시드를 쓴다.
     let seed = match options.seed {
         Some(seed) => seed,
         None => getrandom::u64().map_err(|e| anyhow!("no random seed from the system: {e}"))?,
@@ -113,7 +112,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             .copied()
             .map(Duration::from_millis)
             .collect(),
-        policies: policies.into_iter().map(written).collect(),
+        policies: policies.into_iter().map(server::seat::written).collect(),
         fill: !options.no_opponents,
     })?;
     // 복구한 판이면 옵션이 아니라 로그에 있던 시드다. 같은 판을 다시 만들려면 이 수를 `--seed`로 준다.
@@ -174,15 +173,6 @@ fn run(options: Options) -> anyhow::Result<()> {
         tracing::info!("stopped");
         result.context("the match stopped")
     })
-}
-
-/// 시나리오에 적힌 방침을 상대의 것으로. 데이터 로더는 상대를 모른다.
-fn written(policy: data::Policy) -> Written {
-    match policy {
-        data::Policy::Attack => Written::Fixed(Policy::Attack),
-        data::Policy::Defend => Written::Fixed(Policy::Defend),
-        data::Policy::Free => Written::Free,
-    }
 }
 
 /// Ctrl-C나 SIGTERM을 기다린다.

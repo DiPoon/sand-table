@@ -15,7 +15,7 @@ use persist::{LOG_FILE, Record, read_log, verify_dir};
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::room_loop;
-use server::seat::{News, SEAT_CAPACITY, Seat};
+use server::seat::{News, SEAT_CAPACITY, Seat, written};
 use sim::{FactionId, Order, World};
 use tokio::sync::{mpsc, oneshot};
 
@@ -294,11 +294,22 @@ fn a_restarted_match_goes_on_and_its_log_alone_gives_it_again() {
     assert_eq!((verified.last_tick, verified.final_hash), (120, last));
 }
 
-/// 나라 열이 모두 자유인 유럽의 방. 시드는 `seed`다.
+/// 시나리오에 적힌 방침이 뜻 그대로 상대에게 간다.
+#[test]
+fn a_written_policy_reaches_the_opponents() {
+    let fixed = Written::Fixed;
+    assert_eq!(written(data::Policy::Attack), fixed(Policy::Attack));
+    assert_eq!(written(data::Policy::Defend), fixed(Policy::Defend));
+    assert_eq!(written(data::Policy::Free), Written::Free);
+}
+
+/// 시나리오에 적힌 대로 연 유럽의 방. 나라 열이 모두 자유다. 시드는 `seed`다.
 fn free_room(seed: u64, dir: Option<PathBuf>) -> Room {
-    let mut settings = config(world("europe"), dir);
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let (world, policies) = data::load_with_policies(&data, "europe").unwrap();
+    let mut settings = config(world, dir);
     settings.seed = seed;
-    settings.policies = vec![Written::Free; 10];
+    settings.policies = policies.into_iter().map(written).collect();
     Room::open(settings).unwrap()
 }
 

@@ -8,10 +8,10 @@ scale: {map: 40, real: 60}
 # Rough groups along today's borders, after who held what around 1936. land: countries by their
 # three letters, or a division of one by its code in frame.yaml, which goes first. Small countries
 # go with a larger neighbour or a group. policy: how an opponent leads the country when no person does:
-# attack, defend, or free, which each match settles for itself (docs/opponents.md). Land nobody is given, and islands no strait reaches, belong
-# to no one. factories: the level at each city, which also gets a hub and a railway to the center.
-# corps: how many stand on the border with a neighbour, on the piece of land that the city `near` is on
-# (the center's if it is left out).
+# attack, defend, or free, which each match settles for itself (docs/opponents.md). Land nobody is
+# given, and islands no strait reaches, belong to no one. factories: the level at each city, which
+# also gets a hub and a railway to the center. corps: how many stand on the border with a neighbour,
+# on the piece of land that the city `near` is on (the center's if it is left out).
 countries:
   - id: britain
     name: 영국

@@ -4,8 +4,9 @@
 //! `cargo run --release -p opponent --example policies <방식> [첫 시드] [끝 시드] [틱 수] [가만히 있는 나라] [시나리오] [데이터 디렉토리]`
 //! (레포의 루트에서. 기본은 1, 20, 4800, 없음, `europe`, `data`)
 //!
-//! 방식은 `written`(시나리오에 적힌 대로), `free`(모두 자유), `attack`(모두 치는 나라), `defend`다. 가만히 있는
-//! 나라는 열쇠로 적는다. 아무 명령도 내지 않으므로, 앉아서 보기만 하는 사람을 대신한다. 없으면 `-`다.
+//! 방식은 `written`(시나리오에 적힌 대로), `free`(모두 자유), `drawn`(모두 자유이되, 처음부터 치지 않는
+//! 나라는 깨어나지 않고 끝까지 지킴), `attack`(모두 치는 나라), `defend`다. 가만히 있는 나라는 열쇠로 적는다. 아무
+//! 명령도 내지 않으므로, 앉아서 보기만 하는 사람을 대신한다. 없으면 `-`다.
 //!
 //! 판마다 한 줄에 나라마다 `이름[*]:처음 치러 나선 틱/처음 남의 칸을 얻은 틱/진 틱/끝의 생산 몫(‰)`을 적는다. `*`는
 //! 처음부터 치는 나라이고, 없던 일은 `-`다. 남의 칸은 시작할 때 다른 나라의 것이던 칸이다.
@@ -114,7 +115,11 @@ fn main() {
 
     let (mut asleep, mut lost, mut halves) = (0, 0, 0);
     for seed in first..=last {
-        let policies = settle(&written, seed);
+        let mut policies = settle(&written, seed);
+        if mode == "drawn" {
+            let asleep = policies.iter_mut().filter(|p| **p != Policy::Attack);
+            asleep.for_each(|p| *p = Policy::Defend);
+        }
         let played = play(&world, &policies, idle, seed, ticks);
         print!("{mode} seed {seed} end {}", played.end);
         match played.half {
@@ -150,7 +155,7 @@ fn main() {
 /// 시나리오에 적힌 것을 재는 방식대로 바꾼다.
 fn rule(written: data::Policy, mode: &str) -> Written {
     match (mode, written) {
-        ("free", _) => Written::Free,
+        ("free" | "drawn", _) => Written::Free,
         ("attack", _) => Written::Fixed(Policy::Attack),
         ("defend", _) => Written::Fixed(Policy::Defend),
         (_, data::Policy::Attack) => Written::Fixed(Policy::Attack),
