@@ -58,6 +58,16 @@ export class Toasts {
     return t;
   }
 
+  /**
+   * Says something else in one that is up. False if there is none. While the pointer is on the stack it stays as it is:
+   * a longer text would move the others.
+   */
+  rewrite(t: HTMLElement | undefined, text: string): boolean {
+    if (!t || !up(t) || t.classList.contains("leaving")) return false;
+    if (!this.under() && t.textContent !== text) t.textContent = text;
+    return true;
+  }
+
   /** Takes one down before its time. */
   dismiss(t: HTMLElement | undefined) {
     if (t && up(t)) this.drop(t);

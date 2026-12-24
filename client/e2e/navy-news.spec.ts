@@ -1,0 +1,93 @@
+// What the player is told of the sea while the match runs, on the map of Europe as Great Britain: an enemy that shows off
+// the coast, and supplies that are sunk day after day in one notice. Nobody else plays, so what the server would tell
+// of is put into the view of the page.
+
+import { expect, type Page, test } from "@playwright/test";
+import { join, pause } from "./army-match";
+
+test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
+test.use({ baseURL: "http://127.0.0.1:8151", viewport: { width: 1280, height: 800 } });
+
+const ticks = async (page: Page, n: number) => {
+  const now = await page.evaluate(() => window.sandtable.store.tick);
+  await page.waitForFunction((t) => window.sandtable.store.tick >= t, now + n);
+};
+/** How far a province is from the middle of the map, in pixels. */
+const offCentre = (page: Page, id: number) => page.evaluate((id) => {
+  const { x, y } = window.sandtable.screenOf(id)!;
+  const map = document.querySelector("canvas.map")!.getBoundingClientRect();
+  return Math.hypot(x - map.left - map.width / 2, y - map.top - map.height / 2);
+}, id);
+const toast = (page: Page, text: string) => page.locator(".toast:not(.gone):not(.leaving)", { hasText: text });
+const line = (page: Page, text: string) => page.locator(".notice-log li", { hasText: text });
+
+test("what happens at sea is one notice each, and leads there while the match runs", async ({ page }) => {
+  await join(page, "alice", "britain");
+  await page.locator(".lobby button.primary").click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await page.locator(".speed", { hasText: "5" }).click();
+  // How long a notice stays is not looked at here, and a busy machine may take longer to get to it.
+  const { sea, name } = await page.evaluate(() => {
+    const { toasts, store } = window.sandtable as unknown as {
+      toasts: { show(text: string, kind?: string, ms?: number, ...rest: unknown[]): unknown };
+      store: typeof window.sandtable.store;
+    };
+    const show = toasts.show.bind(toasts);
+    toasts.show = (text, kind, _ms, ...rest) => show(text, kind, 600_000, ...rest);
+    const dover = store.static!.provinces.find((p) => p.name === "도버")!.id;
+    const sea = store.static!.lanes[dover].find((p) => store.static!.isSea(p) && store.static!.lanes[p].some((q) => store.static!.isSea(q)))!;
+    return { sea, name: "가까운 바다에 보입니다" };
+  });
+
+  /** Puts divisions of France on the water there. */
+  const show = (n: number, first: number) => page.evaluate(([sea, n, first]) => {
+    const { store } = window.sandtable;
+    const faction = store.static!.factions.find((f) => f.key === "france")!.id;
+    const like = store.divisions.find((d) => d.own && !store.isShip(d))!;
+    for (let i = 0; i < n; i++) store.divisions.push({ ...like, id: first + i, own: false, faction, province: sea, path: [], waypoints: [], army: 0, post: -1 });
+  }, [sea, n, first] as const);
+
+  await test.step("an enemy off the coast, once however many come and however long they stay", async () => {
+    await show(1, 900_001);
+    await expect(toast(page, name)).toHaveText(/사단 1개가/);
+    await show(7, 900_002);
+    await expect(toast(page, name)).toHaveText(/사단 8개가/);
+    await ticks(page, 30);
+    await expect(toast(page, name)).toHaveCount(1);
+  });
+
+  await test.step("the pointer on it holds what it says, and a click goes to that sea", async () => {
+    const box = (await toast(page, name).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await show(4, 900_010);
+    await expect(line(page, name)).toHaveText(/사단 12개가/); // told by now
+    await expect(toast(page, name)).toHaveText(/사단 8개가/);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(toast(page, name)).toHaveCount(0);
+    expect(await offCentre(page, sea)).toBeLessThan(5);
+    await page.mouse.move(5, 400);
+  });
+
+  await test.step("supplies sunk day after day are one notice and one line, that say what it has come to", async () => {
+    await page.evaluate((sea) => {
+      const { store } = window.sandtable;
+      store.lostIn = () => new Map([[sea, 10]]);
+    }, sea);
+    await expect(toast(page, "바다에서 잃은 보급 10 ")).toHaveCount(1);
+    await expect(toast(page, "바다에서 잃은 보급 4일째")).toHaveCount(1);
+    await page.locator(".log-button").click();
+    await expect(line(page, "바다에서 잃은 보급")).toHaveCount(1);
+    await expect(line(page, "가까운 바다에 보입니다")).toHaveCount(1);
+    // While it is read what is written in it changes, and the line stays.
+    const text = await line(page, "바다에서 잃은 보급").textContent();
+    const at = (await line(page, "바다에서 잃은 보급").boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await expect(line(page, "바다에서 잃은 보급")).not.toHaveText(text!);
+    await page.evaluate(() => window.sandtable.cam.pan(300, 0));
+    await page.mouse.up();
+    await expect.poll(() => offCentre(page, sea)).toBeLessThan(5);
+    await page.screenshot({ path: "test-results/screens/navy-news.png" });
+  });
+  await pause(page);
+});

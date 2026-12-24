@@ -1,14 +1,27 @@
-// What happens at sea on its own and the player should hear of: supplies are sunk, a port is cut off, a crossing is shot
-// at, a division was driven into the water or cannot land, an enemy came ashore. Compares each view
-// with the one before. Knows the store, not the DOM.
+// What happens at sea on its own and the player should hear of: an enemy shows off the player's coast or comes ashore,
+// supplies are sunk, a port is cut off, a crossing is shot at, a division was driven into the water or cannot land,
+// warships are where they were sent. Compares each view with the one before. Knows the store, not the DOM.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
-import { type Division, RAIL_DAY, type Store } from "./store";
+import { stopsOf } from "./ops";
+import { type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
 import { S } from "./strings";
 
+/** Something that goes on for a while and is told in one notice, which is written anew as it does. */
+interface Goes {
+  story: number;
+  /** Worth another look: a notice that is gone by now comes up again. Otherwise only what it says changes. */
+  again: boolean;
+}
+
 export type SeaEvent =
-  // `province`: where most of it was, of so many `seas`.
-  | { kind: "sunk"; amount: number; province: number; seas: number }
+  // Units of an enemy on the water near the player's coast: how many are in sight, where most of them are, and the land
+  // of the player's that is nearest to there.
+  | ({ kind: "sighted"; nation: string; ships: boolean; count: number; province: number; shore: number } & Goes)
+  // All that was lost there so far. `province`: where most of it was, of so many `seas`; `ports`: where it was bound for;
+  // `seen`: the enemy's warships in sight where the last of it was lost.
+  | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number } & Goes)
+  | { kind: "arrived"; ships: number[]; name: string; province: number }
   | { kind: "shut"; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
@@ -17,6 +30,14 @@ export type SeaEvent =
 
 /** The same thing is not told again for so many ticks after it was. */
 const QUIET = RAIL_DAY;
+/** What is out of sight, or loses nothing, for so many ticks is over: after that it is news again. */
+const OVER = 3 * RAIL_DAY;
+/** Warships come and go along a coast all the time: the same ones are news again only after so long. */
+const PATROL = 10 * RAIL_DAY;
+/** Divisions this many provinces of sea from the player's land are near it. Warships are when they lie right off it. */
+const NEAR = 2;
+/** What happens within so many of each other is one story. */
+const TOGETHER = 3;
 
 interface Seen {
   strength: number;
@@ -25,11 +46,41 @@ interface Seen {
   afloat: boolean;
 }
 
+/** Units of one nation and kind that came near together. */
+interface Sighting {
+  story: number;
+  faction: number;
+  ships: boolean;
+  units: Set<number>;
+  seas: Set<number>;
+  at: number; // when one of them was last in sight
+  /** How many were in sight when that was last told, and how many had been when it was last worth another look. */
+  told: number;
+  loud: number;
+}
+
+/** Supplies that were sunk around one place. */
+interface Losses {
+  story: number;
+  seas: Map<number, number>;
+  ports: Set<number>;
+  from: number;
+  at: number;
+  /** What it came to, and when, when it was last worth another look; and when it was last told at all. */
+  loud: number;
+  loudAt: number;
+  toldAt: number;
+}
+
 export class SeaWatch {
   private seen: Map<number, Seen> | null = null;
   private ours: boolean[] = [];
-  /** What was lost since that was last told, by the sea where it was. */
-  private lost = new Map<number, number>();
+  private stories = 0;
+  private sightings: Sighting[] = [];
+  private losses: Losses[] = [];
+  /** Where each of the player's warships was sent, and those that are there while others are still on their way. */
+  private bound = new Map<number, number>();
+  private there = new Map<number, number[]>();
   /** The ports that no ship gets to, and when each was last seen so. */
   private shut = new Map<number, number>();
   /** When each thing was last told, by what it is about. */
@@ -38,7 +89,10 @@ export class SeaWatch {
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
     this.seen = null;
-    this.lost.clear();
+    this.sightings = [];
+    this.losses = [];
+    this.bound.clear();
+    this.there.clear();
     this.told.clear();
     this.shut.clear();
   }
@@ -59,6 +113,7 @@ export class SeaWatch {
       if (last && !this.shut.has(province)) news.push({ kind: "shut", province });
       this.shut.set(province, store.tick);
     }
+    news.push(...this.sighted(store, !last), ...this.arrived(store));
     if (!last) return news;
     const due = (key: string) => {
       const at = this.told.get(key);
@@ -66,13 +121,7 @@ export class SeaWatch {
       this.told.set(key, store.tick);
       return true;
     };
-    for (const [sea, amount] of store.lostIn()) this.lost.set(sea, (this.lost.get(sea) ?? 0) + amount);
-    // The first loss at once, and then what a day came to, also if the ships have stopped by then.
-    if (this.lost.size && due("sunk")) {
-      const [province] = [...this.lost].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
-      news.push({ kind: "sunk", amount: [...this.lost.values()].reduce((n, x) => n + x, 0), province, seas: this.lost.size });
-      this.lost.clear();
-    }
+    news.push(...this.sunk(store));
     const landings = new Map<string, { nation: string; divisions: number; province: number; taken: boolean }>();
     for (const d of store.divisions) {
       const before = last.get(d.id);
@@ -97,13 +146,154 @@ export class SeaWatch {
     for (const [key, landing] of landings) if (due(`landed ${key}`)) news.push({ kind: "landed", ...landing });
     return news;
   }
+
+  /**
+   * Enemies that come near the player's coast, as far as they are in sight: where they are, not where they go. Those
+   * that come together are one story, which is told again when twice as many have come. Others that come a day after
+   * the last was in sight are another one. Those that are there from the `first` view on are no news.
+   */
+  private sighted(store: Store, first: boolean): SeaEvent[] {
+    const st = store.static;
+    if (!st) return [];
+    this.sightings = this.sightings.filter((s) => store.tick - s.at <= (s.ships ? PATROL : OVER));
+    const now = new Map<Sighting, Division[]>();
+    for (const d of store.divisions) {
+      if (d.own || !st.isSea(d.province)) continue;
+      const ships = store.isShip(d);
+      if (shoreNear(store, st, d.province, ships ? 1 : NEAR) < 0) continue;
+      const theirs = this.sightings.filter((s) => s.faction === d.faction && s.ships === ships);
+      let of = theirs.find((s) => s.units.has(d.id));
+      of ??= theirs.find((s) => (ships || store.tick - s.at <= QUIET) && [...reach(st, d.province, TOGETHER)].some((p) => s.seas.has(p)));
+      if (!of) {
+        of = { story: ++this.stories, faction: d.faction, ships, units: new Set(), seas: new Set(), at: store.tick, told: 0, loud: 0 };
+        this.sightings.push(of);
+      }
+      of.units.add(d.id);
+      of.seas.add(d.province); // the next of them may come with it
+      now.set(of, [...(now.get(of) ?? []), d]);
+    }
+    const out: SeaEvent[] = [];
+    for (const [s, units] of now) {
+      s.at = store.tick;
+      if (!s.ships) s.seas = new Set(units.map((d) => d.province)); // warships go to and fro
+      const again = s.units.size >= 2 * s.loud;
+      if (!again && units.length <= s.told) continue;
+      s.told = units.length;
+      if (again) s.loud = s.units.size;
+      if (first) continue;
+      const nation = st.faction(s.faction);
+      const province = most(tally(units.map((d) => [d.province, 1])));
+      out.push({
+        kind: "sighted", story: s.story, again, nation: nation?.name || nation?.key || "?", ships: s.ships,
+        count: units.length, province, shore: shoreNear(store, st, province, NEAR),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * What was sunk, a story for each place where it goes on. The first loss is told at once, and then each day what it
+   * has come to. It is worth another look when that is twice as much, some days after the last time.
+   */
+  private sunk(store: Store): SeaEvent[] {
+    const st = store.static!;
+    const { tick } = store;
+    this.losses = this.losses.filter((l) => tick - l.at <= OVER);
+    for (const [sea, amount] of store.lostIn()) {
+      let of = this.losses.find((l) => [...reach(st, sea, TOGETHER)].some((p) => l.seas.has(p)));
+      if (!of) {
+        of = { story: ++this.stories, seas: new Map(), ports: new Set(), from: tick, at: tick, loud: 0, loudAt: tick, toldAt: -1 };
+        this.losses.push(of);
+      }
+      of.at = tick;
+      of.seas.set(sea, (of.seas.get(sea) ?? 0) + amount);
+      for (const port of store.boundOver(sea)) of.ports.add(port);
+    }
+    const out: SeaEvent[] = [];
+    for (const l of this.losses) {
+      if (l.toldAt >= 0 && (tick - l.toldAt < QUIET || l.at <= l.toldAt)) continue;
+      const amount = [...l.seas.values()].reduce((n, x) => n + x, 0);
+      const again = l.toldAt < 0 || (amount >= 2 * l.loud && tick - l.loudAt >= OVER);
+      l.toldAt = tick;
+      if (again) [l.loud, l.loudAt] = [amount, tick];
+      const province = most(l.seas);
+      const seen = store.divisions.filter((d) => !d.own && store.isShip(d) && l.seas.has(d.province)).length;
+      out.push({
+        kind: "sunk", story: l.story, again, amount, days: Math.floor((l.at - l.from) / RAIL_DAY) + 1,
+        province, seas: l.seas.size, ports: [...l.ports], seen,
+      });
+    }
+    return out;
+  }
+
+  /** Warships that are where the player sent them, once all that were sent there are. */
+  private arrived(store: Store): SeaEvent[] {
+    const own = new Map(store.divisions.filter((d) => d.own && store.isShip(d)).map((d) => [d.id, d]));
+    for (const [id, goal] of this.bound) {
+      const d = own.get(id);
+      if (d && stopsOf(store, d).length) continue;
+      this.bound.delete(id);
+      if (d && !d.retreating && d.province === goal) this.there.set(goal, [...(this.there.get(goal) ?? []), id]);
+    }
+    for (const [id, d] of own) {
+      const goal = stopsOf(store, d).at(-1);
+      if (goal !== undefined) this.bound.set(id, goal);
+    }
+    const out: SeaEvent[] = [];
+    const awaited = new Set(this.bound.values());
+    for (const [province, ids] of this.there) {
+      if (awaited.has(province)) continue;
+      this.there.delete(province);
+      const ships = [...new Set(ids)].filter((id) => own.get(id)?.province === province);
+      if (ships.length) out.push({ kind: "arrived", ships, name: own.get(ships[0])!.name, province });
+    }
+    return out;
+  }
+}
+
+/** The provinces of the sea within so many steps, with the one it starts from. */
+function reach(st: StaticInfo, sea: number, steps: number): Set<number> {
+  const seen = new Set([sea]);
+  let edge = [sea];
+  for (let i = 0; i < steps && edge.length; i++) {
+    edge = edge.flatMap((p) => st.lanes[p].filter((q) => st.isSea(q) && !seen.has(q) && seen.add(q)));
+  }
+  return seen;
+}
+
+/** The land of the player's that is so many steps from a province of the sea, or nearer: the nearest, one with a name before others. -1 if there is none. */
+function shoreNear(store: Store, st: StaticInfo, sea: number, steps: number): number {
+  for (let i = 0; i < steps; i++) {
+    const land = [...reach(st, sea, i)].flatMap((p) => st.lanes[p].filter((q) => store.provinces[q]?.own));
+    if (land.length) return land.find((p) => st.provinces[p].name) ?? land[0];
+  }
+  return -1;
+}
+
+function tally(pairs: readonly (readonly [number, number])[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [key, n] of pairs) out.set(key, (out.get(key) ?? 0) + n);
+  return out;
+}
+
+/** The one with the most, of two alike the first in number. */
+const most = (of: ReadonlyMap<number, number>) => [...of].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0][0];
+
+export interface SeaNotice {
+  text: string;
+  urgent: boolean;
+  province: number;
+  divisions: number[];
+  /** The notice of something that goes on: a later one takes its place. */
+  story?: number;
+  again?: boolean;
 }
 
 /** One line for each kind of thing that happened, and where it leads: the first place, or the divisions it is about. */
 export function seaNotices(
   events: readonly SeaEvent[], nameOf: (province: number) => string, amountOf: (products: number) => string,
-): { text: string; urgent: boolean; province: number; divisions: number[] }[] {
-  const out: { text: string; urgent: boolean; province: number; divisions: number[] }[] = [];
+): SeaNotice[] {
+  const out: SeaNotice[] = [];
   const landed = events.filter((e) => e.kind === "landed");
   for (const first of landed) {
     const theirs = landed.filter((e) => e.nation === first.nation && e.taken === first.taken);
@@ -124,11 +314,24 @@ export function seaNotices(
     const [{ province }] = shut;
     out.push({ text: S.seaNews.shut(shut.map((e) => nameOf(e.province)).join(", ")), urgent: true, province, divisions: [] });
   }
-  const sunk = events.filter((e) => e.kind === "sunk");
-  if (sunk.length) {
-    const amount = sunk.reduce((n, e) => n + e.amount, 0);
-    const [{ province, seas }] = sunk;
-    out.push({ text: S.seaNews.sunk(amountOf(Math.max(1, amount)), nameOf(province), seas), urgent: true, province, divisions: [] });
+  const arrived = events.filter((e) => e.kind === "arrived");
+  if (arrived.length) {
+    const [{ name, province }] = arrived;
+    const ships = arrived.flatMap((e) => e.ships);
+    out.push({ text: S.seaNews.arrived(name, ships.length, nameOf(province), arrived.length), urgent: false, province, divisions: ships });
+  }
+  // Of each story what it has come to.
+  const stories = new Map<number, Extract<SeaEvent, Goes>>();
+  for (const e of events) {
+    if (e.kind !== "sighted" && e.kind !== "sunk") continue;
+    const again = e.again || !!stories.get(e.story)?.again;
+    stories.set(e.story, { ...e, again });
+  }
+  for (const e of stories.values()) {
+    const { province, story, again } = e;
+    const text = e.kind === "sighted" ? S.seaNews.sighted(e.nation, e.ships, e.count, nameOf(e.shore))
+      : S.seaNews.sunk(amountOf(Math.max(1, e.amount)), nameOf(province), e.seas, e.days, e.ports.map(nameOf), e.seen);
+    out.push({ text, urgent: true, province, divisions: [], story, again });
   }
   return out;
 }
