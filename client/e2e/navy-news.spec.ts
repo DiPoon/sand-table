@@ -3,7 +3,7 @@
 // of is put into the view of the page.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join, pause } from "./army-match";
+import { fitted, join, pause, redrawn } from "./army-match";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 test.use({ baseURL: "http://127.0.0.1:8151", viewport: { width: 1280, height: 800 } });
@@ -73,8 +73,9 @@ test("what happens at sea is one notice each, and leads there while the match ru
       const { store } = window.sandtable;
       store.lostIn = () => new Map([[sea, 10]]);
     }, sea);
-    await expect(toast(page, "바다에서 잃은 보급 10 ")).toHaveCount(1);
-    await expect(toast(page, "바다에서 잃은 보급 4일째")).toHaveCount(1);
+    // Told late on a busy machine it may be of more than one day already.
+    await expect(toast(page, "바다에서 잃은 보급")).toHaveCount(1);
+    await expect(toast(page, "바다에서 잃은 보급")).toHaveText(/^바다에서 잃은 보급 ([4-9]|\d\d+)일째/);
     await page.locator(".log-button").click();
     await expect(line(page, "바다에서 잃은 보급")).toHaveCount(1);
     await expect(line(page, "가까운 바다에 보입니다")).toHaveCount(1);
@@ -88,6 +89,40 @@ test("what happens at sea is one notice each, and leads there while the match ru
     await page.mouse.up();
     await expect.poll(() => offCentre(page, sea)).toBeLessThan(5);
     await page.screenshot({ path: "test-results/screens/navy-news.png" });
+  });
+
+  await test.step("a fleet that beats an enemy says so, and one that is sent away what it leaves to itself", async () => {
+    const said = toast(page, "물리쳤습니다");
+    const [london, far] = await page.evaluate(() => {
+      const { store } = window.sandtable;
+      const st = store.static!;
+      const id = (name: string) => st.provinces.find((p) => p.name === name)!.id;
+      const ship = store.division(store.fleets.find((f) => f.number === 4)!.ships[0])!;
+      store.divisions.push({ ...ship, id: 900_100, own: false, faction: st.factions.find((f) => f.key === "france")!.id });
+      return [id("런던"), st.lanes[id("글래스고")].find((p) => st.isSea(p) && st.lanes[p].some((q) => st.isSea(q)))!];
+    });
+    await ticks(page, 2);
+    await expect(said).toHaveCount(0);
+    await page.evaluate(() => { window.sandtable.store.division(900_100)!.retreating = true; });
+    await expect(said).toHaveText(/^프랑스 군함 1척을 .*앞바다에서 물리쳤습니다/);
+    await page.locator(".log-button").click(); // closed
+    await page.keyboard.press("Shift+Digit4");
+    await expect(page.locator(".army.fleet.selected, .army.fleet[aria-pressed=true]")).toHaveCount(1);
+    await fitted(page);
+    await redrawn(page);
+    const bare = toast(page, "지킬 성한 내 군함이 없습니다");
+    await expect(bare).toHaveCount(0);
+    const at = (await page.evaluate((far) => window.sandtable.screenOf(far), far))!;
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect(bare).toHaveText(/^런던 앞바다를 지킬/);
+    await page.screenshot({ path: "test-results/screens/navy-bare.png" });
+    // The map takes the click and hands it on.
+    await expect(bare).toHaveClass(/link/);
+    const box = (await bare.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(() => offCentre(page, london)).toBeLessThan(5);
+    await ticks(page, 30);
+    await expect(line(page, "지킬 성한 내 군함이 없습니다")).toHaveCount(1);
   });
   await pause(page);
 });

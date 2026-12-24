@@ -316,6 +316,8 @@ export const S = {
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
+    bare: (ports: string[]) => `${ports[0]}${ports.length > 1 ? ` 외 ${ports.length - 1}곳` : ""} 앞바다를 지킬 성한 내 군함이 없습니다 · 적의 배가 오면 막을 것은 해안의 사단뿐입니다`,
+    beaten: (nation: string, n: number, sunk: number, at: string) => `${nation} 군함 ${n}척을 ${at}에서 물리쳤습니다${sunk ? ` · ${sunk}척은 가라앉음` : ""}`,
     struck: (who: string, at: string) => `${who}이(가) ${at}에서 적 군함에 맞고 있습니다`,
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
     unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
@@ -345,6 +347,7 @@ export const S = {
   // The sea
   offshore: (shore: string) => `${shore} 앞바다`,
   openSea: "먼바다",
+  farOff: (land: string) => `${land} 먼바다`,
   port: "항구",
   unguarded: "지키는 사단 없음",
   portHint: "허브가 바다에 닿아 있습니다. 군함을 만들고 고치며, 바다를 건너는 보급이 드나듭니다",
@@ -409,6 +412,7 @@ export const S = {
   noPortThere: (n: number) => `${n ? `${n}개가 ` : ""}내릴 땅에는 보급이 올 항구가 없음 · 그 해안에 보급 허브를 지으면 배로 옴`,
   /** Only what is in sight is counted; of the seas out of sight it says no more than that they are. */
   shipsOnTheWay: (n: number) => `지나는 바다에 적 군함 ${n}척이 보임`,
+  lostOnTheWay: (n: number) => `지난 하루에 보급을 잃은 바다 ${n}칸을 지남`,
   unseenSeas: (n: number) => `보이지 않는 바다 ${n}칸을 지남`,
   tooSpent: (name: string) => `조직력이 모자라 ${name}에 내리지 못함 · 내 해안에서 쉬어야 함`,
   boardingPreview: (from: string, ticks: number) => `${from}에서 배를 타고 바다로 · ${span(ticks)}`,
@@ -1011,7 +1015,7 @@ export const S = {
   economyLegend: {
     rail: "나르는 철도",
     idle: "쉬는 철도",
-    road: "철도 없이 나르는 길",
+    road: "철도 없이 나르는 길과 뱃길",
     full: "한도까지 찬 길",
     cut: "끊긴 철도",
     stock: "허브의 재고 · 10% 아래면 주황",

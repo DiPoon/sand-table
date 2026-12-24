@@ -1,6 +1,6 @@
 // What happens at sea on its own and the player should hear of: an enemy shows off the player's coast or comes ashore,
 // supplies are sunk, a port is cut off, a crossing is shot at, a division was driven into the water or cannot land,
-// warships are where they were sent. Compares each view with the one before. Knows the store, not the DOM.
+// warships are where they were sent, have beaten others, or leave a port to itself. Compares each view with the one before. Knows the store, not the DOM.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { stopsOf } from "./ops";
@@ -24,6 +24,10 @@ export type SeaEvent =
   | { kind: "arrived"; ships: number[]; name: string; province: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
   | { kind: "shut" | "quay"; province: number }
+  // The seas off these ports, the most valuable first, have lost the last warship that held them.
+  | { kind: "bare"; ports: number[] }
+  // Warships of an enemy were driven off by the player's, and `sunk` of them went down.
+  | { kind: "beaten"; nation: string; count: number; sunk: number; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
   // `taken`: the province is lost already. Otherwise they still fight for it.
@@ -37,6 +41,8 @@ const OVER = 3 * RAIL_DAY;
 const PATROL = 10 * RAIL_DAY;
 /** Divisions this many provinces of sea from the player's land are near it. Warships are when they lie right off it. */
 const NEAR = 2;
+/** A warship holds the sea off the ports that it is so many provinces of the sea from, or nearer. */
+const HELD = 5;
 /** What happens within so many of each other is one story. */
 const TOGETHER = 3;
 
@@ -84,6 +90,12 @@ export class SeaWatch {
   private there = new Map<number, number[]>();
   /** The ports that no ship gets to, and when each was last seen so. */
   private shut = new Map<number, number>();
+  /** The valuable ports that warships of the player's held in the last view, and when each was last told to be bare. */
+  private held: ReadonlySet<number> | null = null;
+  private bared = new Map<number, number>();
+  /** The warships of others in the last view, and those beaten in the seas that are still fought for. */
+  private foes = new Map<number, { faction: number; province: number }>();
+  private beaten = new Map<number, Map<number, { faction: number; sunk: boolean }>>();
   /** When each thing was last told, by what it is about. */
   private told = new Map<string, number>();
 
@@ -96,6 +108,10 @@ export class SeaWatch {
     this.there.clear();
     this.told.clear();
     this.shut.clear();
+    this.held = null;
+    this.bared.clear();
+    this.foes.clear();
+    this.beaten.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -114,7 +130,7 @@ export class SeaWatch {
       if (last && !this.shut.has(province)) news.push({ kind: store.isPort(province) ? "shut" : "quay", province });
       this.shut.set(province, store.tick);
     }
-    news.push(...this.sighted(store, !last), ...this.arrived(store));
+    news.push(...this.sighted(store, !last), ...this.arrived(store), ...this.bare(store), ...this.won(store));
     if (!last) return news;
     const due = (key: string) => {
       const at = this.told.get(key);
@@ -251,6 +267,59 @@ export class SeaWatch {
     }
     return out;
   }
+
+  /**
+   * The ports that count, by a factory or a larger hub, off which no warship of the player's is left: told as soon as the
+   * last one is sent away. Not of those that had none, and of each only now and then.
+   */
+  private bare(store: Store): SeaEvent[] {
+    const st = store.static;
+    if (!st || !store.hasPlan) return []; // where they are bound for is not known yet
+    const near = new Set([...posts(store)].flatMap((sea) => [...reach(st, sea, HELD)]));
+    const worth = (p: number) => 10 * store.provinces[p].factory + store.provinces[p].hub;
+    const ports = store.provinces.flatMap((p, id) => (store.isPort(id) && (p.factory > 0 || p.hub > 1) ? [id] : []));
+    const before = this.held;
+    this.held = new Set(ports.filter((p) => st.lanes[p].some((sea) => near.has(sea))));
+    const bare = ports.filter((p) => before?.has(p) && !this.held!.has(p) && store.tick - (this.bared.get(p) ?? -Infinity) > PATROL);
+    for (const p of bare) this.bared.set(p, store.tick);
+    return bare.length ? [{ kind: "bare", ports: bare.sort((a, b) => worth(b) - worth(a) || a - b) }] : [];
+  }
+
+  /** Warships of others that were with the player's and now retreat or went down, once none is left to fight there. One that sails on was not beaten. */
+  private won(store: Store): SeaEvent[] {
+    const ships = store.divisions.filter((d) => store.isShip(d) && !d.retreating);
+    const ours = new Set(ships.filter((d) => d.own).map((d) => d.province));
+    const now = new Map(ships.filter((d) => !d.own).map((d) => [d.id, { faction: d.faction, province: d.province }]));
+    const sunk = new Set(store.lastRemoved.filter((r) => r.destroyed).map((r) => r.id));
+    for (const [id, { faction, province }] of this.foes) {
+      if (now.has(id) || !(sunk.has(id) || store.division(id)?.retreating)) continue;
+      const there = this.beaten.get(province) ?? new Map<number, { faction: number; sunk: boolean }>();
+      this.beaten.set(province, there.set(id, { faction, sunk: sunk.has(id) }));
+    }
+    this.foes = now;
+    const contested = new Set([...now.values()].map((d) => d.province));
+    const out: SeaEvent[] = [];
+    for (const [province, foes] of this.beaten) {
+      if (ours.has(province) && contested.has(province)) continue;
+      this.beaten.delete(province);
+      if (!ours.has(province)) continue;
+      for (const [faction, count] of tally([...foes.values()].map((d) => [d.faction, 1]))) {
+        const nation = store.static?.faction(faction);
+        const down = [...foes.values()].filter((d) => d.faction === faction && d.sunk).length;
+        out.push({ kind: "beaten", nation: nation?.name || nation?.key || "?", count, sunk: down, province });
+      }
+    }
+    return out;
+  }
+}
+
+/** The seas where warships of the player's stand or are bound for. Those on watch are at home, and the worn out hold nothing. */
+function posts(store: Store): Set<number> {
+  const home = new Map(store.fleets.flatMap((f) => (f.watch ? f.ships.map((id) => [id, f.watch!.home] as const) : [])));
+  return new Set(store.divisions.flatMap((d) => {
+    if (!d.own || !store.isShip(d)) return [];
+    return home.get(d.id) ?? (store.isSpent(d) ? [] : stopsOf(store, d).at(-1) ?? d.province);
+  }));
 }
 
 /** The provinces of the sea within so many steps, with the one it starts from. */
@@ -312,10 +381,15 @@ export function seaNotices(
     out.push({ text: S.seaNews[kind](S.seaNews.several(name, divisions.length), nameOf(province)), urgent: true, province, divisions });
   }
   for (const kind of ["shut", "quay"] as const) {
-    const shut = events.filter((e) => e.kind === kind);
+    const shut = events.flatMap((e) => (e.kind === kind ? [e] : []));
     if (!shut.length) continue;
-    const [{ province }] = shut;
-    out.push({ text: S.seaNews[kind](shut.map((e) => nameOf(e.province)).join(", ")), urgent: true, province, divisions: [] });
+    const ports = shut.map((e) => e.province);
+    out.push({ text: S.seaNews[kind](ports.map(nameOf).join(", ")), urgent: true, province: ports[0], divisions: [] });
+  }
+  const bare = [...new Set(events.flatMap((e) => (e.kind === "bare" ? e.ports : [])))];
+  if (bare.length) out.push({ text: S.seaNews.bare(bare.map(nameOf)), urgent: true, province: bare[0], divisions: [] });
+  for (const e of events) {
+    if (e.kind === "beaten") out.push({ text: S.seaNews.beaten(e.nation, e.count, e.sunk, nameOf(e.province)), urgent: false, province: e.province, divisions: [] });
   }
   const arrived = events.filter((e) => e.kind === "arrived");
   if (arrived.length) {
