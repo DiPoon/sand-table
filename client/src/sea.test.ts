@@ -440,6 +440,20 @@ describe("land over the sea without a port", () => {
     const { shore } = land([ours(1, 5)]);
     shore.lack = Lack.UNSPECIFIED;
     expect([portHint(store, 5), portHint(store, 6), portHint(store, 1)]).toEqual([S.lackPortless.here, "", ""]);
+    // With a hub inland there may be all that it takes.
+    store.provinces[6].hub = 1;
+    expect(portHint(store, 5)).toBe("");
+  });
+
+  it("does not take a port that is fought over for none", () => {
+    const { shore, inland } = land();
+    store.provinces[5] = { ...store.provinces[5], hub: 1, inBattle: true };
+    expect(lackText(store, inland)).toBe(S.lack[Lack.CUT]);
+    // Nor can ships come from one.
+    store.provinces[5] = { ...store.provinces[5], hub: 0, inBattle: false };
+    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    store.provinces[1] = { ...store.provinces[1], inBattle: true };
+    expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
   });
 
   it("says so too where a factory or a hub inland has nothing left", () => {
