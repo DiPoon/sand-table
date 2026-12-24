@@ -362,3 +362,87 @@ test("with a corps picked, a row and the button drag the divisions of others", a
     await expect.poll(() => corpsOf(page, dragged)).toEqual(dragged.map(() => to));
   });
 });
+
+test("in a low window the panel leaves the cards of the corps free, and divisions are dragged to them", async ({ page }) => {
+  test.setTimeout(120_000);
+  await back(page);
+  // It has stopped already if nobody was in it for a while.
+  if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
+  // Nine corps: their cards reach under the panel.
+  const alone = await page.evaluate(() => {
+    const { store } = window.sandtable;
+    return store.divisions.filter((d) => d.own && !d.retreating).slice(0, 9 - store.corps().length).map((d) => d.id);
+  });
+  for (const [i, id] of alone.entries()) {
+    await page.evaluate((id) => {
+      const { selected } = window.sandtable;
+      selected.clear();
+      selected.add(id);
+    }, id);
+    await page.keyboard.press(`Control+${9 - alone.length + 1 + i}`);
+  }
+  await resume(page);
+  await page.waitForFunction(() => window.sandtable.store.corps().filter((a) => a.id > 0).length === 9);
+  const corps = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
+  await page.evaluate(() => {
+    const seen = window as unknown as { cancelled: number };
+    seen.cancelled = 0;
+    document.querySelector(".panel .cancel-orders")!.addEventListener("click", () => seen.cancelled++);
+  });
+  /** Shows a province with all that can be in its panel, a factory, a hub and divisions, and picks these. The match is paused. */
+  const show = async (width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    await page.keyboard.press("Escape");
+    await open(page, await page.evaluate(() => {
+      const s = window.sandtable.store;
+      const standing = (p: number) => s.divisionsIn(p).filter((d) => d.own && !d.retreating && !d.path.length).length;
+      return s.provinces.findIndex((p, id) => p.own && p.factory > 0 && p.hub > 0 && standing(id) >= 2);
+    }));
+    await page.locator(".pick-here").click();
+    await expect(page.locator(".panel .cancel-orders")).toBeVisible();
+  };
+  const parts = () => page.evaluate(() => [...document.querySelectorAll(".panel, .panel-head, .site-controls, .pick-here, .panel-here, .panel-body, .assign, .cancel-orders")].map((e) => {
+    const { x, y, width, height } = e.getBoundingClientRect();
+    return [e.className, x, y, width, height];
+  }));
+
+  await test.step("where there is room every part is where it was without this", async () => {
+    await pause(page);
+    await show(1440, 860);
+    expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
+    const now = await parts();
+    const before = await page.addStyleTag({ content: ".panel { overflow: visible } .panel .division-controls { position: static; margin: 12px 0 0; padding: 0 }" });
+    expect(await parts()).toEqual(now);
+    await before.evaluate((e) => (e as Element).remove());
+    await shot(page, "panel-1440");
+  });
+
+  await test.step("where there is none it ends above the cards, with what the divisions can be told in view", async () => {
+    for (const [width, height] of [[1024, 768], [1100, 760], [1280, 720], [1366, 768]]) {
+      await show(width, height);
+      expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight), `${width}: more than there is room for`).toBeGreaterThan(0);
+      const [end, cancel, bar] = await page.evaluate(() => [".panel", ".panel .cancel-orders", ".armybar"].map((e) => document.querySelector(e)!.getBoundingClientRect()).map((b, i) => (i < 2 ? b.bottom : b.top)));
+      expect(cancel, `${width}`).toBeLessThan(end);
+      expect(end, `${width}`).toBeLessThan(bar);
+      // The rest is reached by scrolling.
+      await page.locator(".panel-body").evaluate((e) => e.scrollIntoView({ block: "nearest" }));
+      const [body, controls] = await page.evaluate(() => [document.querySelector(".panel-body")!.getBoundingClientRect().bottom, document.querySelector(".division-controls")!.getBoundingClientRect().top]);
+      expect(body, `${width}`).toBeLessThanOrEqual(controls + 1);
+      await shot(page, `panel-${width}`);
+    }
+  });
+
+  await test.step("while the match runs all of a province go to the cards that the panel reached over", async () => {
+    for (const [width, height] of [[1024, 768], [1100, 760]]) {
+      for (const place of [7, 8, 9]) {
+        await show(width, height);
+        await resume(page);
+        const ids = await dragTo(page, ".pick-here", corps[place - 1]);
+        expect(ids.length).toBeGreaterThanOrEqual(2);
+        await expect.poll(() => corpsOf(page, ids), `${width}: to the ${place}th`).toEqual(ids.map(() => corps[place - 1]));
+        await pause(page);
+      }
+    }
+    expect(await page.evaluate(() => (window as unknown as { cancelled: number }).cancelled)).toBe(0);
+  });
+});

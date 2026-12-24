@@ -177,7 +177,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.waitForFunction(() => !window.sandtable.store.armies.some((a) => a.field));
   });
 
-  await test.step("two corps told the whole border each make way for the other, and show the same gaps", async () => {
+  await test.step("two corps told the whole border each spread over it as if alone", async () => {
     for (const key of ["1", "3"]) {
       await page.keyboard.press(key);
       await page.keyboard.press("f");
@@ -187,14 +187,18 @@ test("a front takes every piece of the border, and painting changes tools on the
       await page.locator(".attack").click();
       await page.keyboard.press("Escape");
     }
-    // Eight divisions on more provinces than that: no two of them on one.
-    const posts = () => page.evaluate(([one, two]) => {
+    // Fourteen provinces, and four divisions in each corps: no two of the same corps on one province.
+    // Which of them they are goes by where its divisions come from, not by where the other corps stands.
+    const posts = () => page.evaluate((corps) => {
       const s = window.sandtable.store;
-      const cells = new Set(s.army(one)!.queue[0].borders.map((b) => b.friendly));
-      const posts = s.divisions.filter((d) => d.own && (d.army === one || d.army === two)).map((d) => d.post);
-      return { cells: cells.size, divisions: posts.length, held: new Set(posts.filter((p) => cells.has(p))).size };
+      return corps.map((id) => {
+        const cells = new Set(s.army(id)!.queue[0].borders.map((b) => b.friendly));
+        const posts = s.divisions.filter((d) => d.own && d.army === id).map((d) => d.post);
+        return { cells: cells.size, divisions: posts.length, held: new Set(posts.filter((p) => cells.has(p))).size };
+      });
     }, [first, third]);
-    await expect.poll(posts).toEqual({ cells: 14, divisions: 8, held: 8 });
+    const spread = { cells: 14, divisions: 4, held: 4 };
+    await expect.poll(posts).toEqual([spread, spread]);
     const gaps = async (key: string) => {
       await page.keyboard.press(key);
       return page.locator(".task-status").first().textContent();

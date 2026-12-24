@@ -16,8 +16,8 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
+use crate::placement::front_cells;
 use crate::plans::{Plans, left_to_take, owners};
-use crate::share::front_cells;
 
 /// 돌아온 책상과, 그러면서 알게 된 것.
 pub(crate) struct Resumed {
@@ -73,7 +73,7 @@ pub(crate) fn resume(
     // 끊기기 전의 참모가 해체하라고 한 군단. 그때 이미 남은 조직의 자리를 다시 정해 걷게 했다.
     let told = desk.armies.iter().filter(|a| !a.field && a.dissolved);
     let told: Vec<_> = told.map(|a| a.id).collect();
-    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다. 같은 칸을 맡은 다른 전선도 그렇다.
+    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다.
     let mut gone = desk.meet_corps(view);
     let bereft = |army: &Army| army.redeploy;
     let mut again: Vec<_> = desk
@@ -86,7 +86,6 @@ pub(crate) fn resume(
     for i in told.iter().filter_map(|&id| army::find(&desk.armies, id)) {
         let owner = army::effective(&desk.armies, desk.armies[i].id);
         again.extend(owner.map(|owner| desk.armies[owner].id));
-        again.extend(desk.holders(desk.front_left_by(i)));
     }
 
     // 맡던 땅이 달라졌거나 작전이 끝나 다음 것으로 넘어간 조직은 자리를 다시 나눈다.

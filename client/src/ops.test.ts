@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { ArmyViewSchema, CommandSchema, DeltaSchema, SnapshotSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { blocked, covers, independent, orderCommand, orderMarkers, shared, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
+import { blocked, covers, independent, orderCommand, orderMarkers, shared, sharers, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
 import type { Staff } from "./staff";
 import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
@@ -715,6 +715,33 @@ describe("orders for the same land", () => {
     expect(shared(front([1, 5], [1, 6], [2, 6], [3, 7]), front([1, 9], [3, 7]))).toBe(2);
     expect(shared(front([1, 5]), front([2, 5]))).toBe(0);
     expect(shared(front([1, 5]), mission(MissionKind.OCCUPY, { targets: [1] }))).toBe(0);
+  });
+
+  it("names who else stands on the border of a front, and whether a field army is among them", () => {
+    const front = mission(MissionKind.FRONT, { borders: [border(1, 5), border(2, 6)] });
+    const holding = (id: number, more: Partial<Army> = {}): Army => ({ ...corps(), id, queue: [front], running: true, ...more });
+    const names = (army: Army, armies: Army[]) => {
+      const { others, cells, fields } = sharers(army, front, armies);
+      return { others: others.map((a) => a.id), cells, fields };
+    };
+    const none = { others: [], cells: 0, fields: false };
+    const [one, two] = [holding(1), holding(2)];
+    expect(names(one, [one, two])).toEqual({ others: [2], cells: 2, fields: false });
+    expect(names(one, [one, { ...two, running: false, wait: Wait.PAUSED }])).toEqual(none);
+    expect(names(one, [one, { ...two, running: false, wait: Wait.START }]).others).toEqual([2]);
+
+    // A field army with a corps that follows it, and one with a front of its own.
+    const field = holding(3, { field: true });
+    const follower = { ...corps(), id: 4, parent: 3 };
+    const own = holding(5, { parent: 3 });
+    const all = [one, field, follower, own];
+    expect(names(field, all)).toEqual({ others: [1, 5], cells: 2, fields: true });
+    expect(names(own, all)).toEqual({ others: [1, 3], cells: 2, fields: true });
+    expect(names(one, all)).toEqual({ others: [3, 5], cells: 2, fields: true });
+    // Nobody is left to stand there for the field army.
+    expect(names(own, [field, own]).others).toEqual([]);
+    expect(names(field, [field, own]).others).toEqual([]);
+    expect(names({ ...follower, queue: [front] }, [field, follower]).others).toEqual([]);
   });
 });
 

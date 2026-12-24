@@ -20,7 +20,7 @@ import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
-import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, covers, independent, type Move, orderCommand, sharers, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
   type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
@@ -1609,11 +1609,8 @@ export class Game {
 
   /** Others that hold the same border with a front of their own, rather than as one field army. */
   private tellShared(army: Army, front: Mission) {
-    // Not one that only waits its turn, or was stopped; nor the field army of a corps, or a corps of
-    // this field army, that the player gave a front of its own.
-    const cells = (a: Army) => (a.queue.length && (a.running || a.wait === Wait.START) ? shared(front, a.queue[0]) : 0);
-    const others = this.hl.armies.filter((a) => a.id !== army.id && a.id !== army.parent && a.parent !== army.id && cells(a) > 0);
-    if (others.length) this.toasts.show(S.sharedFront(others.map((a) => a.name), Math.max(...others.map(cells))), "info", 10_000);
+    const { others, cells, fields } = sharers(army, front, this.hl.armies);
+    if (others.length) this.toasts.show(S.sharedFront(others.map((a) => a.name), cells, fields), "info", 10_000);
   }
 
   private editedMission() {
