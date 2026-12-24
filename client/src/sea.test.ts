@@ -226,23 +226,98 @@ describe("news of the sea", () => {
     return watch.observe(store);
   };
 
-  it("tells of losses at once, and then what a day came to", () => {
+  it("tells of losses at once, and then each day what they have come to, as one story", () => {
     begin([]);
-    expect(after(lose(4))).toEqual([{ kind: "sunk", amount: 4, province: 3, seas: 1 }]);
+    const sunk = { kind: "sunk", story: 1, province: 3, seas: 1, ports: [5], seen: 0 };
+    expect(after(lose(4))).toEqual([{ ...sunk, again: true, amount: 4, days: 1 }]);
     for (let i = 0; i < 23; i++) expect(after(lose(1))).toEqual([]);
-    expect(after(lose(1))).toEqual([{ kind: "sunk", amount: 24, province: 3, seas: 1 }]);
+    expect(after(lose(1))).toEqual([{ ...sunk, again: false, amount: 28, days: 2 }]);
     // The rest of a day is told even if nothing more is lost after it.
     expect(after(lose(7))).toEqual([]);
     for (let i = 0; i < 22; i++) expect(after(lose(0))).toEqual([]);
-    expect(after(lose(0))).toEqual([{ kind: "sunk", amount: 7, province: 3, seas: 1 }]);
-    for (let i = 0; i < 30; i++) expect(after(lose(0))).toEqual([]);
+    expect(after(lose(0))).toEqual([{ ...sunk, again: false, amount: 35, days: 2 }]);
+    for (let i = 0; i < 47; i++) expect(after(lose(0))).toEqual([]);
+    // It goes on, some days after it was last worth a look, and has come to more than twice as much.
+    expect(after(lose(1))).toEqual([{ ...sunk, again: true, amount: 36, days: 5 }]);
+    // After days without any loss it is another one.
+    for (let i = 0; i < 73; i++) expect(after(lose(0))).toEqual([]);
+    expect(after(lose(2))).toEqual([{ ...sunk, story: 2, again: true, amount: 2, days: 1 }]);
   });
 
-  it("puts losses in more than one sea in one line, with the sea where most of it was", () => {
+  it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {
     begin([]);
     const sunk = [{ province: 2, amount: 1000n }, { province: 3, amount: 5000n }];
-    const news = after({ ...lose(6), faction: create(FactionViewSchema, { sunk }) });
-    expect(news).toEqual([{ kind: "sunk", amount: 6, province: 3, seas: 2 }]);
+    const raider = ship(9, 3, { faction: 2, own: false });
+    const news = after({ ...lose(6), faction: create(FactionViewSchema, { sunk }), divisions: [raider] });
+    expect(news.filter((e) => e.kind === "sunk")).toMatchObject([{ amount: 6, province: 3, seas: 2, seen: 1 }]);
+    // Warships of the player's that are there are not enemies.
+    begin([ship(8, 3)]);
+    expect(after(lose(6))).toMatchObject([{ kind: "sunk", seen: 0 }]);
+  });
+
+  it("keeps losses in waters that are far from each other apart", () => {
+    begin([]);
+    const { lanes } = store.static!;
+    [lanes[2], lanes[3]] = [[1], [4]];
+    const sunk = [{ province: 2, amount: 1000n }, { province: 3, amount: 5000n }];
+    expect(after({ ...lose(6), faction: create(FactionViewSchema, { sunk }) })).toMatchObject([
+      { story: 1, amount: 1, province: 2, seas: 1 }, { story: 2, amount: 5, province: 3, seas: 1 },
+    ]);
+  });
+
+  it("tells of enemies that show off the player's coast, once for all that come together", () => {
+    const enemy = (id: number, province: number, more: Troop = {}) => ours(id, province, { faction: 2, own: false, ...more });
+    begin([enemy(1, 4)]);
+    // Far out, where a ship of the player's sees them, is not near.
+    expect(after({ divisions: [enemy(2, 4)] })).toEqual([]);
+    expect(after({ divisions: [enemy(1, 3)] })).toMatchObject([{ kind: "sighted", story: 1, again: true, ships: false, count: 1, province: 3 }]);
+    expect(after({ divisions: [enemy(2, 3)] })).toMatchObject([{ kind: "sighted", story: 1, again: true, count: 2 }]);
+    expect(after({ divisions: [enemy(3, 3)] })).toMatchObject([{ story: 1, again: false, count: 3 }]);
+    // It says where they are as long as they are more than before, and nothing when they go or come back.
+    expect(after({ divisions: [enemy(1, 2), enemy(2, 2)] })).toEqual([]);
+    expect(after({ removed: [{ id: 1 }, { id: 2 }, { id: 3 }] })).toEqual([]);
+    for (let i = 0; i < 30; i++) expect(after({})).toEqual([]);
+    expect(after({ divisions: [enemy(1, 3)] })).toEqual([]);
+    // Warships are told by themselves when they lie right off it, and those of the player not at all.
+    expect(after({ divisions: [enemy(7, 3, { type: SHIP })] })).toEqual([]);
+    expect(after({ divisions: [enemy(7, 2, { type: SHIP }), ship(8, 2)] })).toMatchObject([{ kind: "sighted", story: 2, ships: true, count: 1, province: 2, shore: 1 }]);
+  });
+
+  it("puts those that show in the same tick in one notice", () => {
+    const enemy = (id: number, province: number) => ours(id, province, { faction: 2, own: false });
+    begin([]);
+    expect(after({ divisions: [enemy(1, 3), enemy(2, 3), enemy(3, 2)] })).toMatchObject([{ story: 1, count: 3, province: 3, shore: 1 }]);
+  });
+
+  it("does not tell of the same warships each time they come by", () => {
+    const enemy = (id: number, province: number) => ship(id, province, { faction: 2, own: false });
+    begin([]);
+    expect(after({ divisions: [enemy(1, 2)] })).toHaveLength(1);
+    after({ removed: [{ id: 1 }] });
+    for (let i = 0; i < 200; i++) after({});
+    expect(after({ divisions: [enemy(1, 2)] })).toEqual([]);
+    expect(after({ divisions: [enemy(2, 2)] })).toMatchObject([{ again: true, count: 2 }]);
+  });
+
+  it("tells again of others that come a day later, and not of what the first view shows", () => {
+    const enemy = (id: number, province: number) => ours(id, province, { faction: 2, own: false });
+    start([enemy(1, 2)]);
+    watch = new SeaWatch();
+    expect(watch.observe(store)).toEqual([]);
+    expect(after({})).toEqual([]);
+    after({ removed: [{ id: 1 }] });
+    for (let i = 0; i < 30; i++) after({});
+    expect(after({ divisions: [enemy(2, 2)] })).toMatchObject([{ kind: "sighted", again: true, count: 1 }]);
+  });
+
+  it("tells that warships are where they were sent once all of them are, and not of those stopped on the way", () => {
+    begin([ship(1, 2, { path: [3, 4] }), ship(2, 2, { path: [3, 4] }), ship(3, 2, { path: [3] })]);
+    expect(after({ divisions: [ship(1, 4), ship(2, 3, { path: [4] }), ship(3, 2)] })).toEqual([]);
+    expect(after({ divisions: [ship(2, 4)] })).toEqual([{ kind: "arrived", ships: [1, 2], name: "1함", province: 4 }]);
+    expect(after({})).toEqual([]);
+    // One that is beaten off from there has not arrived.
+    begin([ship(1, 3, { path: [4] })]);
+    expect(after({ divisions: [ship(1, 4, { retreating: true })] })).toEqual([]);
   });
 
   it("tells of nothing once the whole map is seen", () => {
@@ -309,7 +384,10 @@ describe("news of the sea", () => {
 
   it("puts all of a kind in one line, that leads to them", () => {
     const events: SeaEvent[] = [
-      { kind: "sunk", amount: 4, province: 3, seas: 1 },
+      { kind: "sunk", story: 1, again: true, amount: 4, days: 1, province: 3, seas: 1, ports: [], seen: 0 },
+      { kind: "sunk", story: 1, again: false, amount: 9, days: 2, province: 3, seas: 1, ports: [5, 6], seen: 2 },
+      { kind: "sighted", story: 2, again: true, nation: "A", ships: true, count: 2, province: 4, shore: 1 },
+      { kind: "arrived", ships: [8, 9], name: "8함", province: 2 },
       { kind: "struck", name: "1사단", division: 1, province: 3 },
       { kind: "struck", name: "2사단", division: 2, province: 4 },
       { kind: "landed", nation: "A", divisions: 2, province: 1, taken: false },
@@ -318,11 +396,14 @@ describe("news of the sea", () => {
       { kind: "landed", nation: "B", divisions: 1, province: 5, taken: false },
     ];
     const lines = seaNotices(events, (p) => `P${p}`, String);
-    expect(lines.map(({ province, divisions }) => [province, divisions])).toEqual([[1, []], [5, []], [5, []], [3, [1, 2]], [3, []]]);
+    expect(lines.map(({ province, divisions }) => [province, divisions])).toEqual([[1, []], [5, []], [5, []], [3, [1, 2]], [2, [8, 9]], [3, []], [4, []]]);
     expect(lines[0].text).toBe("A 사단 3개가 P1 외 1곳에 상륙하고 있습니다");
     expect(lines[1].text).toBe("A 사단 4개가 P5에 상륙했습니다");
     expect(lines[2].text).toBe(S.seaNews.landed("B", 1, "P5", 1, false));
     expect(lines[3].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
-    expect(lines[4].text).toBe(S.seaNews.sunk("4", "P3", 1));
+    expect(lines[4].text).toBe("8함 외 1척 · P2에 다 왔습니다");
+    expect(lines[5]).toMatchObject({ story: 1, again: true });
+    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳(으)로 가던 것 · 보이는 적 군함 2척 · 내 군함이 함께 있으면 맞지 않습니다");
+    expect(lines[6].text).toBe("A 군함 2척이 P1 가까운 바다에 보입니다");
   });
 });

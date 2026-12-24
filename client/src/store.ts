@@ -917,13 +917,23 @@ export class Store {
     const bound = new Map<number, number>();
     for (const { path, lost } of this.sends) {
       if (lost <= 0) continue;
-      let last = path.length - 1; // the port where it leaves the water
-      while (last > 0 && !this.static?.isSea(path[last - 1])) last--;
-      const to = path[last];
+      const to = this.landing(path);
       bound.set(to, (bound.get(to) ?? 0) + lost);
     }
     this.losses.push({ sunk: new Map(this.sunk.map(({ province, amount }) => [province, amount])), bound });
     if (this.losses.length > RAIL_DAY) this.losses.shift();
+  }
+
+  /** The port where a send leaves the water. */
+  private landing(path: readonly number[]): number {
+    let last = path.length - 1;
+    while (last > 0 && !this.static?.isSea(path[last - 1])) last--;
+    return path[last];
+  }
+
+  /** The ports that what was lost in the last tick was bound for, of what goes over this sea. */
+  boundOver(sea: number): number[] {
+    return [...new Set(this.sends.filter((s) => s.lost > 0 && s.path.includes(sea)).map((s) => this.landing(s.path)))];
   }
 
   /** Supplies of the player's that were sunk in a sea province in the last day. */
