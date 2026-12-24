@@ -39,7 +39,7 @@ import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { sections } from "../roster";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
+import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -664,9 +664,10 @@ export class Game {
     });
   }
 
-  /** Selects these organizations and brings the first to the middle of the map. Several corps are picked together. */
-  private showArmies(ids: readonly number[]) {
-    const armies = ids.map((id) => this.ordersOf(id)).filter((a) => a !== null && !a.dissolved) as Army[];
+  /** Selects these organizations, as far as they are still there, and brings the first to the middle of the map. Several corps are picked together. */
+  private showArmies(whom: ArmyNotice["armies"]) {
+    const same = whom.filter(({ id, founded }) => this.store.army(id)?.founded === founded);
+    const armies = same.map(({ id }) => this.ordersOf(id)).filter((a) => a !== null && !a.dissolved) as Army[];
     if (!armies.length) return;
     this.selectArmy(armies[0].id);
     const corps = armies.filter((a) => !a.field);
