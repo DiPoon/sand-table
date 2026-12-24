@@ -236,6 +236,49 @@ pub(crate) fn need(world: &World, provinces: &[ProvinceState], rails: &[Rail], j
     (build.cost[usize::from(level)] - work).min(build.pace)
 }
 
+/// 이 칸에 허브를 짓는 일이 이번 틱에 더 받을 수 있는 양. 짓고 있지 않거나 멈춰 두었으면 없다.
+pub(crate) fn hub_share(
+    world: &World,
+    province: &ProvinceState,
+    books: &FactionState,
+    at: ProvinceId,
+) -> Option<i64> {
+    let here = |w: &&Work| matches!(w.job, Job::Hub { at: site, .. } if site == at);
+    let work = books.works.iter().find(here).filter(|w| !w.paused())?;
+    let rules = &world.rules.economy.hub_build;
+    let left = rules.cost[usize::from(province.hub)] - province.hub_work;
+    Some(left.min(rules.pace - work.received).max(0))
+}
+
+/// 배에서 내린 `amount`를 이 해안에 허브를 짓는 일에 바로 넣는다. 다 지어지면 이번 틱에 항구가 된다.
+pub(crate) fn land(
+    world: &World,
+    state: &mut State,
+    faction: FactionId,
+    at: ProvinceId,
+    amount: i64,
+) {
+    let rules = &world.rules.economy.hub_build;
+    let books = &mut state.factions[faction.index()];
+    books.built += amount;
+    let province = &mut state.provinces[at.index()];
+    books.works.retain_mut(|work| {
+        let Job::Hub { at: site, level } = work.job else {
+            return true;
+        };
+        if site != at {
+            return true;
+        }
+        work.received += amount;
+        province.hub_work += amount;
+        if province.hub_work >= rules.cost[usize::from(province.hub)] {
+            province.hub += 1;
+            province.hub_work = 0;
+        }
+        province.hub < level
+    });
+}
+
 /// 한 진영의 일들이 받은 만큼 나아간다. 다음 레벨에 닿은 시설은 그 레벨이 되고, 목표에 닿은 일은 끝난다.
 /// 다 만든 사단은 틱이 끝날 때 나온다([`muster`]). 철거가 생산 시설을 줄였으면 참이다.
 pub(crate) fn progress(

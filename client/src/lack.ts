@@ -1,10 +1,11 @@
 // Why a division does not get what it needs, and a factory stands still for want of room, in words.
 // Knows the store, not the DOM.
 
+import { WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { placeName } from "./names";
 import { portOf } from "./roster";
-import type { Division, ProvinceState, Store } from "./store";
+import type { Division, ProvinceState, Store, Work } from "./store";
 import { S } from "./strings";
 
 /** Below this share of its strength a division that is not refilled needs the player. */
@@ -16,8 +17,55 @@ const abroad = (store: Store, d: Division) => d.lack === Lack.FIGHTING && store.
 export function lackText(store: Store, d: Division): string {
   const port = store.isShip(d) && d.lack === Lack.EMPTY ? portOf(store, d) : -1;
   if (port >= 0) return S.lackPort(placeName(store.static, port));
+  if (d.lack === Lack.CUT || d.lack === Lack.EMPTY) {
+    const shore = portless(store, d.province);
+    if (shore) return S.lackPortless[shore];
+  }
   if (!abroad(store, d)) return S.lack[d.lack];
   return d.retreating ? S.lackLeaving : S.lackAbroad;
+}
+
+/**
+ * What there is to do on land without a port that ships of the player's could come to (rules.md
+ * section 11.4), or "" on other land.
+ * - building, paused: the first port of this land is being built, or would be
+ * - here, coast: a hub in this province, or on the coast of this land, would be its first port
+ */
+function portless(store: Store, province: number): "building" | "paused" | "here" | "coast" | "" {
+  const { provinces, static: st } = store;
+  if (store.isPort(province) || !provinces.some((_, p) => store.isPort(p))) return "";
+  const land = [province];
+  const seen = new Set(land);
+  for (const here of land) {
+    for (const next of st!.neighbours[here]) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      // One that is fought over is this land's too: it is a port again when that ends.
+      if (provinces[next]?.own && store.isPort(next)) return "";
+      if (isOpen(store, next)) land.push(next);
+    }
+  }
+  const ports = provinces.flatMap((p, id) => (store.isPort(id) && !p.inBattle ? [id] : []));
+  const seas = new Set(ports.flatMap((p) => st!.lanes[p]));
+  for (const sea of seas) for (const next of st!.lanes[sea]) if (st!.isSea(next)) seas.add(next);
+  const shores = land.filter((p) => st!.isHarbor(p) && st!.lanes[p].some((sea) => seas.has(sea)));
+  if (!shores.length) return "";
+  const works = store.works.filter((w) => w.kind === WorkKind.HUB && shores.includes(w.province));
+  if (works.length) return works.some((w) => !w.paused) ? "building" : "paused";
+  return shores.includes(province) ? "here" : "coast";
+}
+
+/** Whether a hub that is being built here is the first port of its land: ships bring what it takes straight to the work. */
+export const isFirstPort = (store: Store, w: Pick<Work, "kind" | "province">): boolean =>
+  w.kind === WorkKind.HUB && !store.provinces[w.province]?.hub && ["building", "paused"].includes(portless(store, w.province));
+
+/** What a province of the player's over the sea needs before the divisions there go short, or "". */
+export function portHint(store: Store, province: number): string {
+  if (!store.provinces[province]?.own || !store.divisionsIn(province).some((d) => d.own)) return "";
+  // Where there is a hub or a factory there may be all that it takes: then only a division that goes short says so.
+  if (joined(store, province).some((p) => store.provinces[p].hub > 0 || store.provinces[p].factory > 0)) return "";
+  const shore = portless(store, province);
+  return shore && S.lackPortless[shore];
 }
 
 /** The same in a word or two, or "". */
@@ -40,19 +88,23 @@ export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
 
-/** Whether a province reaches another hub of which this is so. Products go through own land without a battle. */
-function reaches(store: Store, province: number, hub: (p: ProvinceState) => boolean): boolean {
-  const { provinces, static: st } = store;
+/** Whether products go through a province: own land without a battle. */
+function isOpen({ provinces, static: st }: Store, id: number): boolean {
+  return !!provinces[id]?.own && !provinces[id].inBattle && st!.passable(id);
+}
+
+/** A province and all that products get to from there. */
+function joined(store: Store, province: number): number[] {
   const seen = new Set([province]);
   for (const here of seen) {
-    if (here !== province && provinces[here].hub > 0 && hub(provinces[here])) return true;
-    for (const next of st!.neighbours[here]) {
-      const p = provinces[next];
-      if (p?.own && !p.inBattle && st!.passable(next)) seen.add(next);
-    }
+    for (const next of store.static!.neighbours[here]) if (isOpen(store, next)) seen.add(next);
   }
-  return false;
+  return [...seen];
 }
+
+/** Whether a province reaches another hub of which this is so. */
+const reaches = (store: Store, province: number, hub: (p: ProvinceState) => boolean): boolean =>
+  joined(store, province).some((p) => p !== province && store.provinces[p].hub > 0 && hub(store.provinces[p]));
 
 /** Whether a factory that stands still has no way out at all, and nothing else holds it up. */
 const isCutOff = (store: Store, province: number): boolean =>
@@ -66,7 +118,7 @@ const isCutOff = (store: Store, province: number): boolean =>
 export function cutOff(store: Store, stopped: readonly number[]): number[] {
   if (!stopped.length) return [];
   const { provinces, static: st } = store;
-  const open = (id: number) => !!provinces[id]?.own && !provinces[id].inBattle && st!.passable(id);
+  const open = (id: number) => isOpen(store, id);
   const land = new Map<number, { hubs: number }>(); // by province: what it is connected to
   const landOf = (from: number) => {
     const known = land.get(from);
@@ -128,7 +180,9 @@ export function fullText(store: Store, province: number): string {
  */
 export function urgent(store: Store, d: Division): boolean {
   const worn = d.strength < WORN * (store.static?.unitTypes[d.type]?.maxStrength ?? 0);
-  return d.lack === Lack.CUT || (worn && (d.lack === Lack.EMPTY || d.lack === Lack.NARROW || d.lack === Lack.RAIDED));
+  if (d.lack === Lack.CUT) return portless(store, d.province) !== "building";
+  if (d.lack === Lack.EMPTY && portless(store, d.province) === "building") return false;
+  return (worn && (d.lack === Lack.EMPTY || d.lack === Lack.NARROW || d.lack === Lack.RAIDED));
 }
 
 /** Own divisions in a province by why they go short, the most first. Warships are supplied by the port they lie off. */

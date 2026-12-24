@@ -5,16 +5,17 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { beforeEach, describe, expect, it } from "vitest";
 import { designatorOf, mapOf } from "./testkit";
 import {
-  type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, SnapshotSchema, WelcomeSchema,
+  type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, SnapshotSchema, WelcomeSchema, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { dangers, elsewhere, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
-import { lackText, shortIn } from "./lack";
+import { lackText, portHint, shortIn, urgent } from "./lack";
 import { countOf, doing, FLEET, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
-import { Store } from "./store";
+import { Store, type Work } from "./store";
 import { S } from "./strings";
+import { jobStatus } from "./ui/works";
 
 const [INFANTRY, SHIP] = [0, 1];
 // West(0) - port(1) ~ near(2) ~ open(3) ~ far(4) ~ landing(5) - east(6), and a lake(7).
@@ -421,13 +422,15 @@ describe("news of the sea", () => {
     };
     expect(shut(1)).toEqual([{ kind: "shut", province: 1 }]);
     for (let i = 0; i < 60; i++) expect(shut(...(i % 24 ? [1] : []))).toEqual([]);
-    expect(shut(1, 0)).toEqual([{ kind: "shut", province: 0 }]);
+    expect(shut(1, 0)).toEqual([{ kind: "quay", province: 0 }]); // no port, but one that is being built
     for (let i = 0; i < 26; i++) expect(shut()).toEqual([]);
     expect(shut(1)).toEqual([{ kind: "shut", province: 1 }]);
     // Joining again shows a port that was cut off before: no news.
     watch.reset();
     expect([shut(1), shut(1)]).toEqual([[], []]);
     expect(seaNotices([{ kind: "shut", province: 1 }], (p) => `P${p}`, String)[0]).toMatchObject({ text: S.seaNews.shut("P1"), province: 1 });
+    const both = seaNotices([{ kind: "shut", province: 1 }, { kind: "quay", province: 5 }], (p) => `P${p}`, String);
+    expect(both.map((n) => [n.text, n.province])).toEqual([[S.seaNews.shut("P1"), 1], [S.seaNews.quay("P5"), 5]]);
   });
 
   it("tells of a division under fire at sea once a day, and not of one that fights ashore", () => {
@@ -487,5 +490,90 @@ describe("news of the sea", () => {
     expect(lines[5]).toMatchObject({ story: 1, again: true });
     expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳(으)로 가던 것 · 보이는 적 군함 2척 · 내 군함이 함께 있으면 맞지 않습니다");
     expect(lines[6].text).toBe("A 군함 2척이 P1 가까운 바다에 보입니다");
+  });
+});
+
+describe("land over the sea without a port", () => {
+  // The player holds the far shore too: 5 by the sea, 6 inland.
+  const land = (cut: Troop[] = [ours(1, 5), ours(2, 6)]) => {
+    start(cut);
+    for (const id of [5, 6]) store.provinces[id] = { ...store.provinces[id], controller: 1, own: { ...store.provinces[0].own! } };
+    for (const d of store.divisions) d.lack = Lack.CUT;
+    const [shore, inland] = store.divisions;
+    return { shore, inland };
+  };
+  const work = (more: Partial<Work> = {}): Work =>
+    ({ id: 1, kind: WorkKind.HUB, province: 5, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: Lack.COMING, ...more });
+  const status = () => jobStatus(store, store.building.jobs(store.works)[0]);
+
+  it("says what gives it one", () => {
+    const { shore, inland } = land();
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.here, S.lackPortless.coast]);
+    expect(urgent(store, shore)).toBe(true);
+    store.works = [work()];
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.building, S.lackPortless.building]);
+    expect(urgent(store, inland)).toBe(false);
+    store.works = [work({ paused: true })];
+    expect(lackText(store, shore)).toBe(S.lackPortless.paused);
+    expect(urgent(store, shore)).toBe(true);
+  });
+
+  it("says so before a division there goes short, and nothing where none stands", () => {
+    const { shore } = land([ours(1, 5)]);
+    shore.lack = Lack.UNSPECIFIED;
+    expect([portHint(store, 5), portHint(store, 6), portHint(store, 1)]).toEqual([S.lackPortless.here, "", ""]);
+    // With a hub inland there may be all that it takes.
+    store.provinces[6].hub = 1;
+    expect(portHint(store, 5)).toBe("");
+  });
+
+  it("does not take a port that is fought over for none", () => {
+    const { shore, inland } = land();
+    store.provinces[5] = { ...store.provinces[5], hub: 1, inBattle: true };
+    expect(lackText(store, inland)).toBe(S.lack[Lack.CUT]);
+    // Nor can ships come from one.
+    store.provinces[5] = { ...store.provinces[5], hub: 0, inBattle: false };
+    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    store.provinces[1] = { ...store.provinces[1], inBattle: true };
+    expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
+  });
+
+  it("says so too where a factory or a hub inland has nothing left", () => {
+    const { shore, inland } = land();
+    store.provinces[6].hub = 1;
+    for (const d of [shore, inland]) d.lack = Lack.EMPTY;
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.here, S.lackPortless.coast]);
+    store.works = [work()];
+    expect(status().text).toBe(S.work.lackQuay[Lack.COMING]);
+  });
+
+  it("is only cut off where no port would help: the player has no other, it is on another sea, or there is a port", () => {
+    const { shore } = land();
+    store.provinces[1].hub = 0;
+    expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
+    store.provinces[1].hub = 1;
+    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    const { lanes } = store.static!;
+    const [near, open] = [lanes[2], lanes[3]];
+    [lanes[2], lanes[3]] = [near.filter((p) => p !== 3), open.filter((p) => p !== 2)];
+    expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
+    [lanes[2], lanes[3]] = [near, open];
+    store.provinces[5].hub = 1;
+    expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
+  });
+
+  it("tells whether the ships for its first port come, are stopped, or have nothing to bring", () => {
+    land();
+    for (const lack of [Lack.COMING, Lack.RAIDED, Lack.EMPTY] as const) {
+      store.works = [work({ lack })];
+      expect(status().text).toBe(S.work.lackQuay[lack]);
+      expect(status().urgent).toBe(lack !== Lack.COMING);
+    }
+    // A hub where there is a port already, and a factory, are built like any other.
+    store.works = [work({ kind: WorkKind.FACTORY })];
+    expect(status().text).toBe(S.work.lack[Lack.COMING]);
+    store.provinces[5].hub = 1;
+    store.works = [work({ level: 2 })];
+    expect(status().text).toBe(S.work.lack[Lack.COMING]);
   });
 });

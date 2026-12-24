@@ -8,7 +8,7 @@ mod common;
 use common::{Game, p, send, side, world};
 use sim::testkit::{add_division, armor, faction, flood, grid, idle_factories, warship};
 use sim::{
-    Command, DefeatCause, Division, FactionId, Membership, Order, PRODUCT, ProvinceId,
+    Build, Command, DefeatCause, Division, FactionId, Membership, Order, PRODUCT, ProvinceId,
     RejectReason, SplitMix64, State, UnitTypeId, World,
 };
 
@@ -1000,6 +1000,186 @@ fn supplies_wait_for_a_port_at_both_ends() {
     }
 }
 
+fn build_hub(at: usize, level: u8) -> Order {
+    Order::Build {
+        facility: Build::Hub,
+        provinces: vec![p(at)],
+        level,
+        by: None,
+    }
+}
+
+/// 허브가 없는 섬의 해안 4에 허브를 짓는 판. 하나에 1,000이 들고 한 틱에 30까지 받는다.
+fn first_port(ships: &[(usize, usize)], level: u8) -> Game {
+    let mut world = navy(&[(0, 4)], ships);
+    world.initial_control[4] = Some(side(0));
+    world.provinces[5].edges.clear();
+    world.provinces[4].edges.clear();
+    world.provinces[1].hub = 1;
+    world.rules.economy.hub_build.cost.fill(1000 * PRODUCT);
+    world.rules.economy.hub_build.pace = 30 * PRODUCT;
+    let mut g = Game::new(world);
+    g.set_stock(1, 3000);
+    g.order(vec![build_hub(4, level), send(&ACROSS, 2000)]);
+    g
+}
+
+fn hub(g: &Game, at: usize) -> (u8, i64) {
+    let province = &g.state.provinces[at];
+    (province.hub, province.hub_work / PRODUCT)
+}
+
+/// 허브를 짓고 있는 해안에는 항구가 아니어도 내린다. 공사가 한 틱에 받는 만큼이고, 다 지어지면 항구가 되어 그 뒤로는 재고로
+/// 내린다.
+#[test]
+fn the_first_port_is_built_from_the_sea() {
+    let mut g = first_port(&[], 1);
+    assert_eq!((hub(&g, 4), g.stock(4), g.moved()), ((0, 30), 0, vec![30]));
+    assert_eq!(g.state.factions[0].works[0].received, 30 * PRODUCT);
+    g.wait(32);
+    assert_eq!((hub(&g, 4), g.stock(1)), ((0, 990), 3000 - 990));
+    g.step();
+    assert_eq!((hub(&g, 4), g.stock(4)), ((1, 0), 0));
+    assert!(g.state.factions[0].works.is_empty());
+    g.step();
+    assert_eq!((g.moved(), g.stock(4)), (vec![240], 240));
+}
+
+/// 첫 레벨만 바다에서 바로 짓는다. 다음 레벨은 여느 허브처럼 칸의 재고로 짓는다.
+#[test]
+fn the_next_level_is_built_from_the_stock() {
+    let mut g = first_port(&[], 2);
+    g.wait(33);
+    assert_eq!((hub(&g, 4), g.stock(4)), ((1, 0), 0));
+    assert_eq!(g.state.factions[0].works.len(), 1);
+    g.wait(2);
+    assert_eq!(hub(&g, 4), (1, 30));
+    assert!(g.stock(4) > 0);
+}
+
+/// 내린 것은 그 공사의 몫이다. 거기 선 사단은 쓰지 못한다.
+#[test]
+fn what_lands_for_the_port_feeds_no_division() {
+    let mut g = first_port(&[], 1);
+    let strength = 5000;
+    g.state.divisions[0].strength = strength;
+    g.wait(20);
+    assert_eq!((g.d(1).strength, g.stock(4)), (strength, 0));
+    assert_eq!(hub(&g, 4).1, 21 * 30);
+    g.until("the port is there", |g| hub(g, 4).0 == 1);
+    g.wait(3);
+    assert!(g.d(1).strength > strength);
+}
+
+/// 짓지 않거나, 멈췄거나, 다른 것을 짓는 해안에는 내리지 않는다.
+#[test]
+fn nothing_lands_where_no_port_is_being_built() {
+    let paused = |paused| Order::PauseWorks {
+        works: vec![sim::WorkId(1)],
+        paused,
+        by: None,
+    };
+    let mut g = first_port(&[], 1);
+    g.order(vec![paused(true)]);
+    let before = (hub(&g, 4), g.stock(1));
+    g.wait(5);
+    assert_eq!(
+        (hub(&g, 4), g.stock(1), g.moved()),
+        (before.0, before.1, vec![0])
+    );
+    g.order(vec![paused(false)]);
+    g.step();
+    assert!(hub(&g, 4) > before.0);
+
+    let mut g = two_ports(&[]);
+    g.state.provinces[4].hub = 0;
+    let factory = Order::Build {
+        facility: Build::Factory,
+        provinces: vec![p(4)],
+        level: 1,
+        by: None,
+    };
+    g.order(vec![factory, send(&ACROSS, 500)]);
+    g.wait(3);
+    assert_eq!((g.stock(1), g.stock(4)), (3000, 0));
+}
+
+/// 그 배도 적 군함에게 맞는다. 공사가 한 틱에 받는 만큼은 군함 하나가 다 가라앉힌다. 군함이 물러나면 이어 짓는다.
+#[test]
+fn a_warship_stops_the_first_port() {
+    let mut g = first_port(&[(1, 3)], 1);
+    g.wait(5);
+    assert_eq!(hub(&g, 4), (0, 0));
+    assert_eq!(sunk(&g, 0), [(3, 30 * PRODUCT)]);
+    g.state.divisions.retain(|d| d.faction == side(0));
+    g.step();
+    assert_eq!(hub(&g, 4), (0, 30));
+}
+
+/// 공사 중에 빼앗긴 해안에는 내리지 않는다. 지은 만큼은 칸에 남는다.
+#[test]
+fn a_lost_shore_keeps_what_was_built() {
+    let mut g = first_port(&[], 1);
+    g.wait(3);
+    g.state.provinces[4].controller = Some(side(1));
+    g.state.divisions.clear();
+    let (built, stock) = (hub(&g, 4), g.stock(1));
+    g.state.factions[0].works.clear();
+    g.wait(3);
+    assert_eq!((hub(&g, 4), g.stock(1)), (built, stock));
+    assert_eq!(built, (0, 120));
+}
+
+/// 막힌 바다의 해안은 허브를 놓아도 항구가 아니다. 짓고 있어도 내리지 않는다.
+#[test]
+fn nothing_lands_on_a_closed_bay() {
+    let mut world = navy(&[(0, 4)], &[]);
+    // 3은 1과 4에만 닿은 막힌 바다다. 1은 2와 6으로 나갈 수 있어 항구이고, 4는 아니다.
+    world.provinces.push(sim::testkit::province("open".into()));
+    world.initial_control.push(None);
+    flood_alone(&mut world);
+    flood(&mut world, 3, &[1, 4]);
+    flood(&mut world, 6, &[2]);
+    world.initial_control[4] = Some(side(0));
+    world.provinces[1].hub = 1;
+    let mut g = Game::new(world);
+    assert_eq!(
+        [1, 4].map(|at| g.engine.world().is_harbor(p(at))),
+        [true, false]
+    );
+    g.set_stock(1, 3000);
+    g.order(vec![build_hub(4, 1), send(&[1, 3, 4], 500)]);
+    g.wait(5);
+    assert_eq!((hub(&g, 4), g.stock(1)), ((0, 0), 3000));
+}
+
+/// 보내기가 여럿이어도 공사가 받는 만큼만 내린다. 땅에서 받은 것도 함께 센다.
+#[test]
+fn the_first_port_takes_no_more_than_its_share() {
+    let mut g = first_port(&[], 1);
+    g.set_stock(4, 20);
+    g.order(vec![send(&ACROSS, 500)]);
+    // 칸에 있던 20과 배로 온 10.
+    assert_eq!(
+        (hub(&g, 4), g.moved(), g.stock(4)),
+        ((0, 60), vec![10, 0], 0)
+    );
+}
+
+/// 두 보내기가 같은 공사로 와도 마지막 몫까지만 내리고, 다 지어진 틱에 남는 것은 떠나지 않는다.
+#[test]
+fn two_sends_share_the_last_of_the_first_port() {
+    let mut g = first_port(&[], 1);
+    g.order(vec![send(&ACROSS, 500)]);
+    g.wait(31);
+    assert_eq!(hub(&g, 4), (0, 990));
+    // 앞의 보내기에 남은 것이 마지막 몫 10보다 적다.
+    g.state.sends[0].list[0].left = 4 * PRODUCT;
+    g.step();
+    assert_eq!((hub(&g, 4), g.moved(), g.stock(4)), ((1, 0), vec![4, 6], 0));
+    assert_eq!(g.stock(1), 3000 - 1000);
+}
+
 /// 싣거나 내릴 항구에서 싸우는 동안에는 기다린다.
 #[test]
 fn supplies_wait_while_a_port_is_fought_over() {
@@ -1238,7 +1418,8 @@ fn what_is_afloat_cannot_be_sent_on_or_overfill_the_port() {
 
 // ---- 무작위 판
 
-/// 두 대륙 사이의 바다. 12×8 격자의 가운데 두 줄이 바다이고, 바다에 닿은 칸은 모두 항구다.
+/// 두 대륙 사이의 바다. 12×8 격자의 가운데 두 줄이 바다이고, 바다에 닿은 칸의 절반은 항구이고, 나머지에는 허브가
+/// 없다.
 fn two_continents() -> World {
     const WIDTH: usize = 12;
     let mut world = grid(WIDTH, 8, 2, 16);
@@ -1261,7 +1442,7 @@ fn two_continents() -> World {
         add_ship(&mut world, at % 2, at);
     }
     for at in (0..cells).filter(|at| [4, 7].contains(&(at % WIDTH))) {
-        world.provinces[at].hub = 1;
+        world.provinces[at].hub = u8::from((at / WIDTH).is_multiple_of(2));
         world.provinces[at].factory = 5;
     }
     world
@@ -1323,6 +1504,17 @@ fn random_orders(world: &World, state: &State, rng: &mut SplitMix64) -> Vec<Comm
         }
     }
     for faction in [side(0), side(1)] {
+        // 허브가 없는 해안에는 허브를 짓는다. 철거는 섞지 않는다: 허브가 작아지며 버리는 재고는 장부에 없다.
+        let bare = |p: ProvinceId| {
+            let shore = state.controller(p) == Some(faction) && world.is_harbor(p);
+            shore && state.provinces[p.index()].hub == 0
+        };
+        for at in (0..world.provinces.len()).filter(|&at| bare(p(at))) {
+            if pick(rng, 40) == 0 {
+                let order = build_hub(at, 1);
+                out.push(Command { faction, order });
+            }
+        }
         let port = |p: ProvinceId| {
             state.controller(p) == Some(faction) && world.is_harbor(p) && !world.is_sea(p)
         };
@@ -1349,7 +1541,7 @@ fn random_orders(world: &World, state: &State, rng: &mut SplitMix64) -> Vec<Comm
 /// 무작위로 건너고, 싸우고, 보내도 엔진이 멈추지 않고, 생산품은 잃은 것까지 더해 늘 맞는다([`Game::give`]가 본다).
 #[test]
 fn random_matches_at_sea_hold_together() {
-    let (mut lost, mut waited, mut landed, mut routed) = (0, 0, 0, 0);
+    let (mut lost, mut waited, mut landed, mut routed, mut founded) = (0, 0, 0, 0, 0);
     for seed in 1..=6 {
         let world = two_continents();
         let mut rng = SplitMix64::new(seed);
@@ -1361,12 +1553,15 @@ fn random_matches_at_sea_hold_together() {
                 .iter()
                 .map(|d| (d.id, d.location))
                 .collect();
+            let hubs: Vec<_> = g.state.provinces.iter().map(|p| p.hub).collect();
             let orders = random_orders(&world, &g.state, &mut rng);
             g.give(&orders);
             for send in g.state.sends.iter().flat_map(|s| &s.list) {
                 assert!(send.lost <= send.moved, "{send:?}");
                 lost += send.lost;
                 waited += usize::from(send.moved == 0);
+                // 이 틱을 허브 없이 시작한 해안에 닿았다.
+                founded += usize::from(send.moved > send.lost && hubs[send.to().index()] == 0);
             }
             for (id, from) in before {
                 let Some(d) = g.state.division(id) else {
@@ -1379,5 +1574,9 @@ fn random_matches_at_sea_hold_together() {
         }
     }
     let seen = [lost > 0, waited > 0, landed > 0, routed > 0];
-    assert_eq!(seen, [true; 4], "볼 것이 있는 판이다");
+    assert_eq!(
+        (seen, founded > 0),
+        ([true; 4], true),
+        "볼 것이 있는 판이다"
+    );
 }

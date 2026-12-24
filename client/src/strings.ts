@@ -301,6 +301,7 @@ export const S = {
     ].filter(Boolean).join(" · "),
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다`,
+    quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
     struck: (who: string, at: string) => `${who}이(가) ${at}에서 적 군함에 맞고 있습니다`,
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
     unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
@@ -464,6 +465,13 @@ export const S = {
   } satisfies Record<Lack, string>,
   /** Of a warship: it takes from the port it lies off. */
   lackPort: (port: string) => `${port} 항구에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,
+  /** On land without a port, which the player can give one. */
+  lackPortless: {
+    building: "보급이 올 항구를 짓는 중 · 다 지어지면 배로 옴",
+    paused: "항구가 없어 보급이 오지 못함 · 짓던 보급 허브가 멈춰 있음 · 다 지어지면 배로 옴",
+    here: "항구가 없어 보급이 오지 못함 · 이 해안에 보급 허브를 지으면 배로 옴",
+    coast: "항구가 없어 보급이 오지 못함 · 이 땅의 해안에 보급 허브를 지으면 배로 옴",
+  },
   /** Where a division fights in land that is not its own: nothing gets in, and nothing there is its own. */
   lackAbroad: "적의 칸이라 들어오지 못함 · 이기면 받음",
   lackLeaving: "적의 칸을 지나는 동안에는 받지 못함",
@@ -618,6 +626,14 @@ export const S = {
       [Lack.WAITING]: "보낼 차례를 기다림",
       [Lack.RAIDED]: "바닷길이 막힘",
     } satisfies Record<Lack, string>,
+    /** The first port of its land: what it takes comes by ship. */
+    lackQuay: {
+      [Lack.COMING]: "배로 오는 중",
+      [Lack.EMPTY]: "배를 기다림 · 다른 항구에 보낼 재고가 없음",
+      [Lack.CUT]: "배를 기다림 · 바다로 이어진 항구가 없음",
+      [Lack.NARROW]: "배를 기다림 · 항구까지 오는 길이 좁음",
+      [Lack.RAIDED]: "적 군함에 막혀 멈춤 · 내 군함을 세우거나 적을 몰아내면 이어 지음",
+    } as Partial<Record<Lack, string>>,
     demolish: (what: string) => `${what} 철거`,
     demolishing: (level: number, ticks: number) => `레벨 ${level}에서 내리는 중 · 약 ${span(ticks)}`,
     cancelRaze: "그만 철거합니다. 이미 내려간 레벨은 돌아오지 않습니다",
