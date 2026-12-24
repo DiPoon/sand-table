@@ -1160,7 +1160,9 @@ impl Room {
         // 세션의 번호는 1부터 세므로 겹치지 않는다.
         let client = ClientId(u64::MAX - self.joins);
         let name = &self.engine.world().factions[index].name;
-        tracing::info!(faction = %name, policy = ?self.policies()[index], "opponent seated");
+        tracing::info!(faction = %name, "opponent seated");
+        // 혼자 하는 사람은 이 로그를 제 터미널에서 본다. 누가 언제 치러 나서는지는 켜야만 보인다(`--log-level`).
+        tracing::debug!(faction = %name, policy = ?self.policies()[index], "the policy of an opponent");
         let scene = self
             .scene
             .get_or_insert_with(|| Arc::new(self.engine.world().clone()));

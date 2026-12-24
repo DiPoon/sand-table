@@ -62,19 +62,23 @@ struct Options {
     /// Directory of the built web client, served at / if it exists
     #[arg(long, default_value = "client/dist")]
     web: PathBuf,
+    /// Least important lines to log: error, warn, info, debug or trace. debug gives away the policies of opponents
+    #[arg(long, default_value = "info")]
+    log_level: tracing::Level,
 }
 
 /// HTTP 서버가 열린 연결을 정리하기를 기다리는 시간.
 const HTTP_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn main() -> ExitCode {
+    let options = Options::parse();
     // 터미널이 아니면(파일이나 다른 프로그램으로 넘기면) 색 코드를 넣지 않는다.
     let colors = std::io::stderr().is_terminal();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(colors)
+        .with_max_level(options.log_level)
         .init();
-    let options = Options::parse();
     match run(options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

@@ -50,6 +50,7 @@ bin/sandtable-server --scenario generated --state-dir var/generated-v14   # 생�
 bin/sandtable-server --scenario lifeline --in-memory                 # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵
 bin/sandtable-server --scenario europe --in-memory                   # 실제 유럽. 나라 열 가운데 하나를 고른다
 bin/sandtable-server --in-memory                                     # 파일에 남기지 않는 판
+bin/sandtable-server --scenario europe --in-memory --log-level debug # 어느 나라가 언제 치러 나서는지까지 로그에 찍는다
 ```
 
 **v14 저장 호환성**  서버와 클라이언트를 함께 빌드한 뒤 브라우저를 새로 고치세요. v14에서는 v13까지의 저장 게임과 명령 로그를 불러올 수 없습니다. 기존 방의 기록을 보존하고 새 판을 시작하려면 `bin/sandtable-server --state-dir var/v14`처럼 새 경로를 지정하세요.
