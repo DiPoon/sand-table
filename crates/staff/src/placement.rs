@@ -80,9 +80,9 @@ type Seat = (ProvinceId, usize);
 #[derive(Default)]
 pub(crate) struct Guard {
     /// 앞바다의 적에게 부른 사단과 갈 해안.
-    pub called: Vec<(usize, ProvinceId)>,
+    called: Vec<(usize, ProvinceId)>,
     /// 이 전선이 사단을 세우는 칸.
-    pub cells: Vec<ProvinceId>,
+    cells: Vec<ProvinceId>,
     /// 함께 자리를 받는 사단들과 그 자리.
     parties: Vec<(Vec<usize>, Vec<Seat>)>,
     /// 야전군의 담당 구간.

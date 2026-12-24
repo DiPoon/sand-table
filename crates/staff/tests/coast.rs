@@ -543,3 +543,54 @@ fn those_who_come_near_later_are_called_too() {
         returns_quietly(&mut g, &format!("{corps:?} again"));
     }
 }
+
+/// 해안의 칸을 어느 군단에 지정하면 그 군단의 사단이 거기 선다.
+#[test]
+fn a_port_is_held_by_the_corps_it_is_assigned_to() {
+    let mut g = field(mixed(), &[9, 9], 8, 6, &[]);
+    let armies = g.state.armies.iter();
+    let army = armies.clone().find(|a| a.field && !a.dissolved).unwrap().id;
+    let corps: Vec<_> = armies.filter(|a| a.parent == Some(army)).collect();
+    let corps: Vec<_> = corps.iter().map(|a| a.id).collect();
+    let before = g.stands();
+    for corps in corps {
+        let assign = Order::AssignSector {
+            army,
+            province: p(16),
+            corps: Some(corps),
+        };
+        assert_eq!(g.order(0, assign), []);
+        g.wait(200);
+        let at_port = g.state.divisions.iter().filter(|d| d.location == p(16));
+        let at_port: Vec<_> = at_port.map(|d| d.army).collect();
+        assert_eq!(at_port, [Some(corps)]);
+        assert_eq!(g.stands(), before);
+    }
+}
+
+/// 한 해안으로 부른 사단은 옆 해안에 다른 적이 와도 그대로 있는다.
+#[test]
+fn those_called_to_one_shore_stay_when_another_is_in_danger() {
+    for n in [5, 6, 9] {
+        let mut g = Game::new(island(), &vec![15; n], &[6, 6]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(200);
+        put(&mut g, 18);
+        g.wait(100);
+        let there = |g: &Game| -> Vec<_> {
+            let ours = g.state.divisions.iter().filter(|d| d.faction.index() == 0);
+            let there = ours.filter(|d| d.location == p(17) && d.path.is_empty());
+            there.map(|d| d.id).collect()
+        };
+        let called = there(&g);
+        assert_eq!(called.len(), 2);
+        // 번호가 더 작은 해안이라 먼저 부른다.
+        let mut foes = g.state.divisions.iter_mut();
+        let second = foes.rfind(|d| d.faction.index() == 1).unwrap();
+        second.location = p(11);
+        g.wait(1);
+        assert_eq!(there(&g), called, "{n}");
+        g.wait(100);
+        assert_eq!((g.count(10), there(&g)), (2, called), "{n}");
+    }
+}
