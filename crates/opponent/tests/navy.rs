@@ -88,6 +88,13 @@ impl Match {
         }
     }
 
+    /// 진영 0이 제 땅 사이로 병력을 나눈다. 처음에는 꺼져 있는 것이다.
+    fn sharing(world: World, policies: [Option<Policy>; 2]) -> Self {
+        let mut g = Self::new(world, policies);
+        g.opponents[0] = g.opponents[0].take().map(|o| o.sharing_over_sea(3));
+        g
+    }
+
     /// 한 틱. `extra`는 사람이 낸 명령이다.
     fn tick(&mut self, extra: &[Command]) {
         let mut commands = extra.to_vec();
@@ -689,7 +696,7 @@ fn troops_are_shared_between_lands_across_a_strait() {
                 add_ship(&mut world, 1, row * width + 1);
             }
         }
-        let mut g = Match::new(world, [DEFEND, None]);
+        let mut g = Match::sharing(world, [DEFEND, None]);
         for d in &mut g.state.divisions {
             if d.faction == side(1) {
                 d.org = 600;
@@ -726,11 +733,24 @@ fn a_land_sends_only_what_it_can_spare() {
             add_division(&mut world, 0, width, None);
         }
         add_division(&mut world, 1, 4 * width - 1, None);
-        let mut g = Match::new(world, [DEFEND, None]);
+        let mut g = Match::sharing(world, [DEFEND, None]);
         g.run(400);
         let over = |d: &&Division| d.location.index() % width > 1;
         assert_eq!(g.of(0, false).filter(over).count(), sent, "{troops}");
     }
+}
+
+/// 켜지 않으면 아무도 보내지 않는다.
+#[test]
+fn nobody_is_shared_unless_asked() {
+    let (mut world, width) = divided(1);
+    for _ in 0..9 {
+        add_division(&mut world, 0, width, None);
+    }
+    add_division(&mut world, 1, 4 * width - 1, None);
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(400);
+    assert!(g.of(0, false).all(|d| d.location.index() % width <= 1));
 }
 
 /// 하나만 모자란 땅에는 보내지 않고, 보급이 바다로 닿지 못하는(항구가 없는) 땅에도 보내지 않는다.
@@ -747,7 +767,7 @@ fn a_land_short_of_one_or_without_a_port_gets_nobody() {
             let there = &mut world.provinces[width + 2];
             (there.factory, there.hub) = (0, 0);
         }
-        let mut g = Match::new(world, [DEFEND, None]);
+        let mut g = Match::sharing(world, [DEFEND, None]);
         g.run(200);
         let over = |d: &&Division| d.location.index() % width > 1;
         let over = g.of(0, false).filter(over).count();
@@ -1036,7 +1056,7 @@ fn troops_do_not_go_by_a_strait_that_is_watched() {
                 add_ship(&mut world, 1, sea);
             }
         }
-        let mut g = Match::new(world, [DEFEND, None]);
+        let mut g = Match::sharing(world, [DEFEND, None]);
         let mut crossed = false;
         for _ in 0..200 {
             for d in &mut g.state.divisions {
@@ -1072,7 +1092,7 @@ fn a_division_does_not_storm_a_shore_that_was_lost_meanwhile() {
         add_division(&mut world, 0, width, None);
     }
     add_division(&mut world, 1, 4 * width - 1, None);
-    let mut g = Match::new(world, [DEFEND, None]);
+    let mut g = Match::sharing(world, [DEFEND, None]);
     let at_sea = |g: &Match| {
         g.of(0, false)
             .filter(|d| g.world.is_sea(d.location))
@@ -1098,7 +1118,7 @@ fn a_guard_is_not_sent_over_the_sea() {
         add_division(&mut world, 0, width, None);
     }
     add_division(&mut world, 1, 4 * width - 1, None);
-    let mut g = Match::new(world, [DEFEND, None]);
+    let mut g = Match::sharing(world, [DEFEND, None]);
     scare(&mut g, 1);
     let mut crossed = false;
     for _ in 0..100 {
@@ -1122,7 +1142,7 @@ fn nobody_crosses_to_a_land_without_a_corps_to_join() {
         }
     }
     add_division(&mut world, 1, 4 * width - 1, None);
-    let mut g = Match::new(world, [DEFEND, None]);
+    let mut g = Match::sharing(world, [DEFEND, None]);
     for _ in 0..100 {
         g.tick(&[]);
         assert!(g.of(0, false).all(|d| d.location.index() % width == 0));
@@ -1152,7 +1172,7 @@ fn a_corps_about_to_land_is_not_counted_as_staying() {
         add_ship(&mut world, 0, 4);
     }
     world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
-    let mut g = Match::new(world, [ATTACK, None]);
+    let mut g = Match::sharing(world, [ATTACK, None]);
     let gathering = |g: &Match| {
         let landing = g.opponent(0).general().landing()?;
         (landing.phase == Phase::Gathering).then_some(landing.army)
@@ -1194,7 +1214,7 @@ fn a_land_whose_corps_attacks_is_not_filled_again() {
             add_division(&mut world, 0, width, None);
         }
         add_division(&mut world, 1, 3 * width - 1, None);
-        let mut g = Match::new(world, [ATTACK, None]);
+        let mut g = Match::sharing(world, [ATTACK, None]);
         let mut least = all;
         for _ in 0..300 {
             g.tick(&[]);
@@ -1224,7 +1244,7 @@ fn a_corps_on_the_attack_is_not_counted_as_staying() {
         add_division(&mut world, 0, width + 7, None);
     }
     add_division(&mut world, 1, width, None);
-    let mut g = Match::new(world, [ATTACK, None]);
+    let mut g = Match::sharing(world, [ATTACK, None]);
     let over = |d: &Division| d.location.index() % width > 5;
     let armies = |g: &Match| {
         let offensive = g.opponent(0).general().offensive();
@@ -1286,12 +1306,12 @@ fn a_landing_does_not_count_on_divisions_that_are_crossing() {
     }
     world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
     let lands = |g: &Match| g.opponent(0).general().landing().map(|l| l.army);
-    let mut g = Match::new(world.clone(), [ATTACK, None]);
+    let mut g = Match::sharing(world.clone(), [ATTACK, None]);
     g.until("a landing", 600, |g| lands(g).is_some());
     let first = g.state.tick;
     // 상륙할 군단을 고르기 바로 앞에 아래 땅의 군이 없어져, 나누는 것이 먼저다. 같은 때와 한 번, 두 번 앞이다.
     for before in [3, 9, 15] {
-        let mut g = Match::new(world.clone(), [ATTACK, None]);
+        let mut g = Match::sharing(world.clone(), [ATTACK, None]);
         g.run(first - before);
         let ours = |d: &Division| d.faction == side(1) || d.location.index() < 36;
         g.state.divisions.retain(ours);
@@ -1330,10 +1350,10 @@ fn a_land_whose_other_corps_is_crossing_does_not_send_its_last() {
     }
     world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
     let lands = |g: &Match| g.opponent(0).general().landing().map(|l| l.army);
-    let mut g = Match::new(world.clone(), [ATTACK, None]);
+    let mut g = Match::sharing(world.clone(), [ATTACK, None]);
     g.until("a landing", 600, |g| lands(g).is_some());
     let (first, army) = (g.state.tick, lands(&g));
-    let mut g = Match::new(world, [ATTACK, None]);
+    let mut g = Match::sharing(world, [ATTACK, None]);
     g.run(first - 1);
     // 아래 땅의 군을 열둘로 줄인다. 건너가는 군단을 더하면 두 땅이 고르게 되어, 더 나눌 것이 없다.
     let mut below = 0;
@@ -1371,7 +1391,7 @@ fn a_corps_wholly_in_hostile_land_still_holds_its_own() {
     for _ in 0..12 {
         add_division(&mut world, 1, width + 6, None);
     }
-    let mut g = Match::new(world, [ATTACK, None]);
+    let mut g = Match::sharing(world, [ATTACK, None]);
     // 바로 다음 틱에 따진다.
     g.run(17);
     let left = |g: &Match| {
@@ -1409,7 +1429,7 @@ fn a_land_with_a_port_is_never_left_empty() {
     for _ in 0..3 {
         add_division(&mut world, 0, 1, None);
     }
-    let mut g = Match::new(world, [ATTACK, None]);
+    let mut g = Match::sharing(world, [ATTACK, None]);
     g.run(400);
     let left = g.of(0, false).filter(|d| d.location.index() % width < 3);
     assert_eq!(left.count(), 1);

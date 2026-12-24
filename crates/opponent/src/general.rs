@@ -77,8 +77,13 @@ impl General {
             shunned: Vec::new(),
             losses: Vec::new(),
             list_due: 0,
-            navy: Navy::default(),
+            navy: Navy::new(),
         }
+    }
+
+    /// 바다 `most`칸 안의 제 땅끼리 남는 사단을 나눈다. 0이면 나누지 않는다.
+    pub(crate) fn share_over_sea(&mut self, most: u32) {
+        self.navy.ferry = most;
     }
 
     /// 벌이고 있는 공세.

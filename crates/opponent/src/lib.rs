@@ -105,6 +105,13 @@ impl Opponent {
         Self::new(Map::of(world), us, policy, &Start::of(world))
     }
 
+    /// 바다로 갈라진 제 땅끼리, 배로 `most`칸 안이면 남는 사단을 나눈다. 처음에는 꺼져 있다: 재 볼 때 켠다(docs/opponents.md §6).
+    #[must_use]
+    pub fn sharing_over_sea(mut self, most: u32) -> Self {
+        self.general.share_over_sea(most);
+        self
+    }
+
     /// 새 뷰를 보고 참모에게 지시한 다음, 이번 틱에 서버로 보낼 기본 명령을 낸다. 늦었으면 틱을 건너뛰어도
     /// 된다.
     pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {

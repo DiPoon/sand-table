@@ -5,7 +5,7 @@
 //! - **항구 지키기**: 국경이 없는 땅의 군단은 그 땅의 항구를 지역 점령으로 맡는다. 국경이 있는 땅에서는 값진
 //!   항구마다 사단 하나를 군단에서 빼 세워 둔다([`Navy::guard`]). 앞바다에 적의 사단이 보이면 가까운 사단을 그 해안으로
 //!   부른다.
-//! - **제 땅 사이**: 좁은 바다로 갈라진 제 땅끼리 국경과 항구에 맞춰 사단을 나눈다([`Navy::ferry`]).
+//! - **제 땅 사이**: 좁은 바다로 갈라진 제 땅끼리 국경과 항구에 맞춰 사단을 나눈다([`Navy::ferry`]). 지금은 꺼 두었다([`tuning::FERRY`]).
 //! - **군함**: 값진 항구의 앞바다와 적의 해안을 마주한 바다에 나눠 세운다. 상륙할 때는 내릴 곳의 앞바다로 먼저 간다.
 //! - **상륙**([`Landing`]): 한 번에 하나다. 군단 하나를 항구에 모으고, 군함이 앞바다에 서면 건너보내고, 내린 다음에는
 //!   그 둘레를 지역 점령으로 넓힌다. 정한 때까지 항구를 따내지 못하면 거둔다.
@@ -75,6 +75,8 @@ pub(crate) struct Navy {
     alarmed: bool,
     /// 국경이 없는 땅에서 항구를 맡은 군단.
     coast: Vec<ArmyId>,
+    /// 남는 병력을 배로 보내는 거리. 처음 값은 [`tuning::FERRY`]다.
+    pub ferry: u32,
     /// 고치러 돌아간 군함.
     mending: Vec<DivisionId>,
     pub landing: Option<Landing>,
@@ -82,6 +84,15 @@ pub(crate) struct Navy {
     rest: u64,
     /// 상륙하지 못한 항구와, 다시 고를 수 있는 틱.
     shunned: Vec<(ProvinceId, u64)>,
+}
+
+impl Navy {
+    pub fn new() -> Self {
+        Self {
+            ferry: tuning::FERRY,
+            ..Self::default()
+        }
+    }
 }
 
 /// 바다로만 퍼지며 닿는 칸까지의 거리(칸).
@@ -450,11 +461,11 @@ impl Navy {
         let mut waters = vec![None; lands.len()]; // 한 땅에서 여러 땅을 볼 때 한 번만 센다
         for (Reverse(count), a, b) in moves {
             let cells = |piece: usize| &ground.pieces[piece].cells;
-            let hops = waters[a].get_or_insert_with(|| ferry_waters(ground, cells(a)));
+            let hops = waters[a].get_or_insert_with(|| ferry_waters(ground, self.ferry, cells(a)));
             let Some(to) = nearest_shore(ground, cells(b), hops) else {
                 continue;
             };
-            let back = ferry_waters(ground, &[to]);
+            let back = ferry_waters(ground, self.ferry, &[to]);
             let Some(from) = nearest_shore(ground, cells(a), &back) else {
                 continue;
             };
@@ -765,11 +776,11 @@ struct Land {
     leaving: usize,
 }
 
-/// `from`의 해안에서 배로 [`tuning::FERRY`]칸 안에 있는 바다와 거리. 적 군함이 보이는 바다는 지나지 않는다.
-fn ferry_waters(ground: &Ground, from: &[ProvinceId]) -> Vec<Option<u32>> {
+/// `from`의 해안에서 배로 `most`칸 안에 있는 바다와 거리. 적 군함이 보이는 바다는 지나지 않는다.
+fn ferry_waters(ground: &Ground, most: u32, from: &[ProvinceId]) -> Vec<Option<u32>> {
     let mut hops = vec![None; ground.view.provinces.len()];
     let mut edge: Vec<_> = from.iter().flat_map(|&p| ground.lanes(p)).collect();
-    for n in 1..=tuning::FERRY {
+    for n in 1..=most {
         let mut next = Vec::new();
         for sea in edge {
             let new = ground.sea(sea) && hops[sea.index()].is_none();
