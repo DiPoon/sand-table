@@ -1166,6 +1166,20 @@ fn the_first_port_takes_no_more_than_its_share() {
     );
 }
 
+/// 두 보내기가 같은 공사로 와도 마지막 몫까지만 내리고, 다 지어진 틱에 남는 것은 떠나지 않는다.
+#[test]
+fn two_sends_share_the_last_of_the_first_port() {
+    let mut g = first_port(&[], 1);
+    g.order(vec![send(&ACROSS, 500)]);
+    g.wait(31);
+    assert_eq!(hub(&g, 4), (0, 990));
+    // 앞의 보내기에 남은 것이 마지막 몫 10보다 적다.
+    g.state.sends[0].list[0].left = 4 * PRODUCT;
+    g.step();
+    assert_eq!((hub(&g, 4), g.moved(), g.stock(4)), ((1, 0), vec![4, 6], 0));
+    assert_eq!(g.stock(1), 3000 - 1000);
+}
+
 /// 싣거나 내릴 항구에서 싸우는 동안에는 기다린다.
 #[test]
 fn supplies_wait_while_a_port_is_fought_over() {
