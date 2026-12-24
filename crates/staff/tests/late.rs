@@ -34,6 +34,8 @@ struct Late {
     last: BTreeMap<DivisionId, Vec<ProvinceId>>,
     /// 사단마다 바로 앞에 낸 것과 길이 똑같은 것을 다시 낸 수.
     again: usize,
+    /// 낸 것을 틱마다.
+    log: Vec<Vec<sim::Order>>,
     /// 이 번호의 이동은 답이 왔는데 적용되지 않는다.
     lost: Option<u32>,
 }
@@ -54,6 +56,7 @@ impl Late {
             given: 0,
             last: BTreeMap::new(),
             again: 0,
+            log: Vec::new(),
             lost: None,
         }
     }
@@ -76,7 +79,9 @@ impl Late {
         for _ in 0..ticks {
             let mut answered = Vec::new();
             let mut commands = Vec::new();
-            for order in self.staff.commands() {
+            let orders = self.staff.commands();
+            self.log.push(orders.clone());
+            for order in orders {
                 if let Some(division) = order.division() {
                     self.given += 1;
                     answered.push(self.given);
@@ -177,6 +182,36 @@ fn a_division_sent_elsewhere_gets_there_however_late_the_views() {
             }
         }
     }
+}
+
+/// 뷰가 제때 오면, 답을 듣는 참모가 내는 것은 듣지 않는 참모와 틱마다 똑같다.
+#[test]
+fn on_time_the_answers_change_nothing() {
+    let play = |answers: bool| {
+        let mut game = Late::corps(0);
+        if !answers {
+            game.staff = Staff::new(Map::of(game.engine.world()), us());
+            let view = View::build(game.engine.world(), &game.state, us());
+            game.staff.observe(&view);
+        }
+        game.lost = Some(2);
+        let army = ArmyId(1);
+        game.order(&Order::MoveArmy {
+            army,
+            destination: p(48),
+        });
+        game.lead(20);
+        game.order(&Order::Cancel { army });
+        game.order(&Order::Move {
+            division: DivisionId(2),
+            destination: p(29),
+        });
+        game.lead(120);
+        game.log
+    };
+    let heard = play(true);
+    assert!(heard.iter().flatten().any(|o| o.division().is_some()));
+    assert_eq!(heard, play(false));
 }
 
 /// 답이 왔는데 다음 뷰에 보이지 않는 이동은 잃은 것이다. 다시 낸다.

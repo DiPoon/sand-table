@@ -1151,6 +1151,14 @@ describe("Session with the staff", () => {
     next.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(next)[0].clientSeq, status: CommandStatus.ACCEPTED, applyTick: 7n } } });
     delta(next, 7n);
     expect(staff.asked.slice(-3).map((r) => r.heard)).toEqual([undefined, undefined, [1]]);
+    // So has the next match on the same one.
+    while (staff.waits) staff.answer();
+    enter(next, RUNNING, "m2");
+    delta(next, 6n);
+    staff.answer({ plan: {}, commands: [march(2)] });
+    next.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(next).at(-1)!.clientSeq, status: CommandStatus.ACCEPTED, applyTick: 7n } } });
+    delta(next, 7n);
+    expect(staff.asked.at(-1)!.heard).toEqual([1]);
   });
 
   it("keeps quiet about marches the server refuses when applying them too, and tells the console when it is odd", () => {

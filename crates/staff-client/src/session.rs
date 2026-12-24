@@ -60,7 +60,7 @@ impl Session {
         self.answers = true;
     }
 
-    /// 이 접속에서 참모가 낸 것 가운데 `number`번째 이동이나 정지에 서버의 답이 왔다([`Staff::hear`]). 그것을 적용한 뷰보다 먼저
+    /// 마지막 `Welcome` 뒤로 참모가 낸 것 가운데 `number`번째 이동이나 정지에 서버의 답이 왔다([`Staff::hear`]). 그것을 적용한 뷰보다 먼저
     /// 넣는다.
     pub fn hear(&mut self, number: u32) {
         if let Some(staff) = self.staff() {

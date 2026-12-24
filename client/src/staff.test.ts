@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { KeepPlansSchema, ServerMessageSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffCommandsSchema, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { Staff, staffLoader } from "./staff";
-import { type Answer, answer, StaffDesk } from "./staff-desk";
+import { type Answer, answer, type Request, StaffDesk } from "./staff-desk";
 
 const wasm = readFileSync(join(import.meta.dirname, "staff.wasm"));
 const tape = readFileSync(join(import.meta.dirname, "../../testdata/reference/staff-client/session.bin"));
@@ -108,6 +108,34 @@ describe("the staff in the thread of the line", () => {
     old(await Staff.load(wasm));
     await vi.waitFor(() => expect(answers.at(-1)).toBe("new"));
     expect(answers).not.toContain("never");
+  });
+
+  it("gives a march again only when the server has answered it and the next view does not show it", async () => {
+    const desk = new StaffDesk(() => Staff.load(wasm));
+    const ask = (request: Request) => new Promise<Answer>((done) => desk.ask(request, done));
+    const marches = ({ commands }: Answer) => {
+      const given = commands ? fromBinary(StaffCommandsSchema, commands).commands : [];
+      return given.filter(({ cmd }) => cmd.case === "marchDivision" || cmd.case === "haltDivision").length;
+    };
+    // The recorded match up to the first marches.
+    let tick = 0n;
+    let given = 0;
+    for (const { kind, bytes } of calls()) {
+      if (kind !== "receive" && kind !== "order") continue;
+      if (kind === "receive") {
+        const { msg } = fromBinary(ServerMessageSchema, bytes);
+        if (msg.case === "snapshot" || msg.case === "delta") tick = msg.value.tick;
+      }
+      given = marches(await ask(kind === "receive" ? { message: bytes } : { order: bytes }));
+      if (given) break;
+    }
+    expect(given).toBeGreaterThan(0);
+    // From here on nothing that was given is applied.
+    const next = () => toBinary(ServerMessageSchema, create(ServerMessageSchema, { msg: { case: "delta", value: { tick: ++tick } } }));
+    for (let i = 0; i < 5; i++) expect(marches(await ask({ message: next() })), "on the way").toBe(0);
+    const heard = Array.from({ length: given }, (_, i) => i + 1);
+    expect(marches(await ask({ message: next(), heard })), "lost").toBe(given);
+    expect(marches(await ask({ message: next() })), "on the way again").toBe(0);
   });
 
   it("answers every request with the error once it failed, or never loaded", async () => {

@@ -84,7 +84,7 @@ pub extern "C" fn expect_answers() {
     with(|i| i.session.expect_answers());
 }
 
-/// 이 접속에서 [`commands`]가 낸 것 가운데 `number`번째(1부터) 이동이나 정지에 서버의 답이 왔다. 그것을 적용한 뷰를 넣기 전에
+/// 마지막 `Welcome` 뒤로 [`commands`]가 낸 것 가운데 `number`번째(1부터) 이동이나 정지에 서버의 답이 왔다. 그것을 적용한 뷰를 넣기 전에
 /// 부른다.
 #[unsafe(no_mangle)]
 pub extern "C" fn hear(number: u32) {

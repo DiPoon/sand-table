@@ -514,7 +514,8 @@ impl Staff {
             let end = |path: &Vec<ProvinceId>| path.last().copied().unwrap_or(d.location);
             let last = self.sent.get(&d.id);
             let sent = last.map(|sent| end(&sent.path));
-            // 곧 낼 것이 없으면 앞서 낸 것이 마지막이고, 그 앞의 것은 이미 닿았거나 덮였다.
+            // 곧 낼 것이 없으면 앞서 낸 것이 마지막이다. 그 앞의 것은 적지 않는다. 대개 이미 닿았거나 덮였지만, 뷰를 늦게 읽는
+            // 동안 둘을 이어 내고 뒤의 것만 잃었으면 앞의 것이 닿은 것을 알아보지 못한다.
             let (to, before) = match due.get(&d.id) {
                 Some(route) => (end(route), sent),
                 None => (sent.filter(|_| last.is_some_and(|sent| !sent.late))?, None),

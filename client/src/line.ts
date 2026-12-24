@@ -207,7 +207,7 @@ export class Line implements LinePort {
    * applied in, -1 until accepted, and what they are. Nobody asked for them one by one.
    */
   private readonly quiet = new Map<number, { applied: number; what: string; march: number }>();
-  /** How many marches and halts the staff has given on this connection. It counts them as well: `march` above is one's number, 0 for the rest. */
+  /** How many marches and halts the staff has given since the last welcome. It counts them as well: `march` above is one's number, 0 for the rest. */
   private marched = 0;
   /** Those that the server has answered since the staff last got a message. */
   private heard: number[] = [];
