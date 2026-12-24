@@ -1,12 +1,15 @@
 // Why a division does not get what it needs, and a factory stands still for want of room, in words.
 // Knows the store, not the DOM.
 
+import type { Way } from "./crossing";
 import { WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { placeName } from "./names";
 import { portOf } from "./roster";
 import type { Division, ProvinceState, Store, Work } from "./store";
 import { S } from "./strings";
+
+const NOTHING: ReadonlySet<number> = new Set();
 
 /** Below this share of its strength a division that is not refilled needs the player. */
 const WORN = 0.9;
@@ -30,10 +33,12 @@ export function lackText(store: Store, d: Division): string {
  * section 11.4), or "" on other land.
  * - building, paused: the first port of this land is being built, or would be
  * - here, coast: a hub in this province, or on the coast of this land, would be its first port
+ * `taken` is what the player would hold as well: a hub of another by the sea there is a port then.
  */
-function portless(store: Store, province: number): "building" | "paused" | "here" | "coast" | "" {
+function portless(store: Store, province: number, taken: ReadonlySet<number> = NOTHING): "building" | "paused" | "here" | "coast" | "" {
   const { provinces, static: st } = store;
-  if (store.isPort(province) || !provinces.some((_, p) => store.isPort(p))) return "";
+  const falls = (p: number) => taken.has(p) && provinces[p].hub > 0 && st!.isHarbor(p);
+  if (store.isPort(province) || !provinces.some((_, p) => store.isPort(p)) || [...taken].some(falls)) return "";
   const land = [province];
   const seen = new Set(land);
   for (const here of land) {
@@ -42,7 +47,7 @@ function portless(store: Store, province: number): "building" | "paused" | "here
       seen.add(next);
       // One that is fought over is this land's too: it is a port again when that ends.
       if (provinces[next]?.own && store.isPort(next)) return "";
-      if (isOpen(store, next)) land.push(next);
+      if (isOpen(store, next) || taken.has(next)) land.push(next);
     }
   }
   const ports = provinces.flatMap((p, id) => (store.isPort(id) && !p.inBattle ? [id] : []));
@@ -53,6 +58,19 @@ function portless(store: Store, province: number): "building" | "paused" | "here
   const works = store.works.filter((w) => w.kind === WorkKind.HUB && shores.includes(w.province));
   if (works.length) return works.some((w) => !w.paused) ? "building" : "paused";
   return shores.includes(province) ? "here" : "coast";
+}
+
+/**
+ * Whether those that go ashore on this way, and on to its end, would stand on land that no ship brings supplies to until
+ * a hub is built on its coast. Not where no hub would help, or one is being built.
+ */
+export function landsWithoutPort(store: Store, { path, lands }: Pick<Way, "path" | "lands">): boolean {
+  if (lands < 0) return false;
+  const st = store.static!;
+  const walked = path.slice(path.indexOf(lands));
+  const sea = walked.findIndex((p) => st.isSea(p));
+  const shore = portless(store, lands, new Set(sea < 0 ? walked : walked.slice(0, sea)));
+  return shore !== "" && shore !== "building";
 }
 
 /** Whether a hub that is being built here is the first port of its land: ships bring what it takes straight to the work. */

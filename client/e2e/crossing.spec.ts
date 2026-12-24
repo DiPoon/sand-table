@@ -53,6 +53,16 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
     await page.screenshot({ path: "test-results/screens/crossing.png" });
   });
 
+  await test.step("land without a port says so before they go, and land with one does not", async () => {
+    await expect(hint(page)).not.toContainText("항구가 없음");
+    const dublin = await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "더블린")!.id);
+    await point(page, dublin);
+    await expect(hint(page)).toContainText("내릴 땅에는 보급이 올 항구가 없음 · 그 해안에 보급 허브를 지으면 배로 옴");
+    await page.screenshot({ path: "test-results/screens/crossing-no-port.png" });
+    await point(page, bordeaux);
+    await expect(hint(page)).toContainText("보르도에 내림");
+  });
+
   await test.step("a warship of an enemy in sight on the way is told of, also while the match runs", async () => {
     await page.evaluate(() => {
       const { store } = window.sandtable;
@@ -101,5 +111,85 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
     await open(ports.other);
     await expect(panel).toContainText("항구");
     await expect(panel).not.toContainText("지키는 사단 없음");
+  });
+
+  await test.step("several warships are ordered at once, and choosing how many is not broken off by the ticks", async () => {
+    const port = await page.evaluate(() => {
+      const { store } = window.sandtable;
+      const id = store.static!.provinces.find((p) => p.name === "런던")!.id;
+      window.sandtable["showProvince"](id);
+      return id;
+    });
+    const ship = page.locator(".panel .raise-ship");
+    const one = await ship.textContent();
+    await resume(page);
+    const count = page.getByLabel("군함 수");
+    await count.focus();
+    await ticks(page, 3);
+    await expect(count).toBeFocused();
+    await count.selectOption("3");
+    await expect(ship).toHaveText(/^군함 3척 만들기 \(48,000\)$/);
+    await ticks(page, 3);
+    await expect(ship).toHaveText(/^군함 3척/);
+    await ship.click();
+    await expect(ship).toHaveText(one!); // the next is one again
+    const works = () => page.evaluate((port) => {
+      const { works, static: st } = window.sandtable.store;
+      return works.filter((w) => w.province === port && st!.unitTypes[w.unitType]?.naval).length;
+    }, port);
+    await expect.poll(works).toBe(3);
+    await pause(page);
+  });
+
+  await test.step("ports are marked close by, and warships in hand show the seas where they are mended", async () => {
+    const marked = () => page.evaluate(() => {
+      const { store } = window.sandtable;
+      const ports = (window.sandtable["renderer"] as unknown as { ports: number[] }).ports;
+      return { own: ports.filter((p) => store.isPort(p)).length, others: ports.filter((p) => !store.isPort(p)).length };
+    });
+    await page.keyboard.press("Escape");
+    await fitted(page);
+    await redrawn(page);
+    await page.evaluate(() => {
+      const { cam, geo } = window.sandtable as unknown as { cam: typeof window.sandtable.cam; geo: { spacing: number[] } };
+      const cell = [...geo.spacing].sort((a, b) => a - b)[geo.spacing.length >> 1] * cam.scale;
+      cam.zoomAt({ x: 640, y: 300 }, 8 / cell);
+      window.sandtable["requestDraw"]();
+    });
+    await expect.poll(marked).toEqual({ own: 0, others: 0 });
+    const havens = () => page.evaluate(() => window.sandtable["hl"].havens);
+    expect(await havens()).toEqual([]);
+    await page.locator(".army.fleet").click();
+    await page.locator(".roster-list li[data-division]").first().click();
+    await expect.poll(havens).not.toEqual([]);
+    expect(await havens()).toEqual(await page.evaluate(() => window.sandtable.store.havens()));
+    await page.screenshot({ path: "test-results/screens/ports-far.png" });
+    // Two clicks on its row go to the ship.
+    const row = page.locator(".roster-list li[data-division]").nth(2);
+    const id = Number(await row.getAttribute("data-division"));
+    const off = () => page.evaluate((id) => {
+      const g = window.sandtable;
+      const { x, y } = g.screenOf(g.store.division(id)!.province)!;
+      const map = document.querySelector("canvas.map")!.getBoundingClientRect();
+      return Math.hypot(x - map.left - map.width / 2, y - map.top - map.height / 2);
+    }, id);
+    await fitted(page);
+    await redrawn(page);
+    await page.evaluate(() => window.sandtable.cam.pan(400, 0));
+    expect(await off()).toBeGreaterThan(300);
+    await row.dblclick();
+    await expect.poll(off).toBeLessThan(60);
+    // Close by the ports of others are marked too, whatever is in hand.
+    await page.keyboard.press("Escape");
+    await fitted(page);
+    await redrawn(page);
+    await page.evaluate(() => {
+      const g = window.sandtable;
+      const { store } = g;
+      const port = store.provinces.findIndex((p, id) => p.hub > 0 && !p.own && store.static!.isHarbor(id));
+      g["centre"](port, 90);
+    });
+    await expect.poll(async () => (await marked()).others).toBeGreaterThan(0);
+    await page.screenshot({ path: "test-results/screens/ports-near.png" });
   });
 });

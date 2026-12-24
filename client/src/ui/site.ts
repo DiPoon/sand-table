@@ -28,6 +28,9 @@ function options(select: HTMLSelectElement, items: [string, string][]) {
   if (items.some(([id]) => id === value)) select.value = value;
 }
 
+/** How many can be raised at once. */
+const COUNTS = [1, 2, 3, 5].map((n): [string, string] => [String(n), String(n)]);
+
 export class SiteControls {
   readonly root: HTMLElement;
   private readonly build: Record<"factory" | "hub", HTMLButtonElement>;
@@ -36,6 +39,8 @@ export class SiteControls {
   private readonly army: HTMLSelectElement;
   private readonly count: HTMLSelectElement;
   private readonly raise: HTMLButtonElement;
+  private readonly shipyard: HTMLElement;
+  private readonly ships: HTMLSelectElement;
   private readonly ship: HTMLButtonElement;
   private readonly byHand: HTMLElement;
   private readonly elsewhere: HTMLElement;
@@ -77,10 +82,15 @@ export class SiteControls {
     this.army = list(S.work.raiseArmy);
     const last = el("div", "raise-last", this.form);
     this.count = list(S.work.raiseCount, last);
-    options(this.count, [1, 2, 3, 5].map((n) => [String(n), String(n)]));
+    options(this.count, COUNTS);
     this.raise = button(last, "raise-button");
     this.raise.textContent = S.work.raiseButton;
-    this.ship = button(this.root, "raise-ship");
+    this.shipyard = el("div", "shipyard", this.root);
+    this.ships = el("select", "", this.shipyard);
+    this.ships.setAttribute("aria-label", S.work.shipCount);
+    this.ships.title = S.work.shipCount;
+    options(this.ships, COUNTS);
+    this.ship = button(this.shipyard, "raise-ship");
     this.ship.title = S.work.shipHint;
     this.byHand = el("p", "raise-elsewhere muted", this.root, S.work.shipByHand);
     this.elsewhere = el("p", "raise-elsewhere muted", this.root, S.work.raiseElsewhere);
@@ -124,16 +134,29 @@ export class SiteControls {
       b.onclick = () => this.actions.works(building.extend(kinds[key], [province]).cmds);
     }
     this.form.hidden = view.hub <= 0;
-    // Warships are built in a port alone, for no corps: there is nothing to choose.
+    // Warships are built in a port alone, for no corps: there is only the number to choose.
     const naval = st.unitTypes.findIndex((u) => u.naval);
-    this.ship.hidden = naval < 0 || !store.isPort(province);
-    this.byHand.hidden = this.ship.hidden;
-    if (!this.ship.hidden) {
-      const text = S.work.ship(whole(st.unitTypes[naval].raiseCost));
-      if (this.ship.textContent !== text) this.ship.textContent = text;
+    this.shipyard.hidden = naval < 0 || !store.isPort(province);
+    this.byHand.hidden = this.shipyard.hidden;
+    if (!this.shipyard.hidden) {
+      const label = () => {
+        const count = Number(this.ships.value);
+        const text = S.work.ship(count, whole(count * st.unitTypes[naval].raiseCost));
+        if (this.ship.textContent !== text) this.ship.textContent = text;
+      };
+      label();
+      this.ships.onchange = () => {
+        label();
+        this.ships.blur(); // the keys belong to the map again
+      };
       this.ship.disabled = view.inBattle;
       this.ship.title = view.inBattle ? S.work.halted : S.work.shipHint;
-      this.ship.onclick = () => this.actions.works([{ case: "raise", value: { province, unitType: naval, armyId: 0, count: 1 } }]);
+      this.ship.onclick = () => {
+        const count = Number(this.ships.value);
+        this.ships.value = "1"; // as for divisions
+        label();
+        this.actions.works([{ case: "raise", value: { province, unitType: naval, armyId: 0, count } }]);
+      };
     }
     this.elsewhere.hidden = !this.form.hidden;
     if (this.form.hidden) return;

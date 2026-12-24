@@ -10,7 +10,7 @@ import {
 import { dangers, elsewhere, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
-import { lackText, portHint, shortIn, urgent } from "./lack";
+import { lackText, landsWithoutPort, portHint, shortIn, urgent } from "./lack";
 import { countOf, doing, FLEET, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store, type Work } from "./store";
@@ -108,6 +108,19 @@ describe("a map with a sea", () => {
   });
 });
 
+it("warships are mended by a port that is not fought over, where no enemy warship is in sight", () => {
+  start([ship(1, 2)]);
+  expect(store.havens()).toEqual([2]);
+  expect([store.naval(1), store.naval(2)]).toEqual([true, false]);
+  next({ divisions: [ship(2, 2, { faction: 2, own: false })] });
+  expect(store.havens()).toEqual([]);
+  start([]);
+  store.provinces[1].inBattle = true;
+  expect(store.havens()).toEqual([]);
+  start([], 0);
+  expect(store.havens()).toEqual([]);
+});
+
 it("the staff tells which way a division would go over the sea, and that a lake is out of reach", async () => {
   start([]);
   const designator = await designatorOf(map);
@@ -143,6 +156,35 @@ describe("the ways over the sea of an order about to be given", () => {
     expect(ways([5], 5)).toEqual([]);
     expect(ways([2, 5], 6)).toMatchObject([{ divisions: [2] }]);
     expect(ways([1, 2], 7)).toBeNull();
+  });
+
+  it("are asked for a few at a time, and the oldest answers are the first to be renewed", async () => {
+    start([ours(1, 0), ours(2, 1), ours(3, 3)]);
+    Object.assign(store, { designator: await designatorOf(map) });
+    const asked: number[] = [];
+    const { designator } = store;
+    const ask = designator["askWay"].bind(designator);
+    designator["askWay"] = (faction, type, from, to) => {
+      asked.push(from);
+      return ask(faction, type, from, to);
+    };
+    const later: string[] = [];
+    const few = () => waysOver(store, [1, 2, 3], 6, from, 0, (left) => later.push(left))?.map((w) => w.from);
+    // One each time, until all are there.
+    expect([few(), few(), few(), few()]).toEqual([[0], [0, 1], [0, 1, 3], [0, 1, 3]]);
+    expect([asked, later]).toEqual([[0, 1, 3], ["missing", "missing"]]);
+    // Whoever holds what changes, all of them still show. What is out of date is asked for again in turn.
+    for (const holder of [2, 1, 2]) {
+      store.provinces[4].controller = holder;
+      expect(few()).toEqual([0, 1, 3]);
+    }
+    expect(asked.slice(3)).toEqual([0, 1, 3]);
+    expect(later.slice(2)).toEqual(["old", "old", "old"]);
+    few();
+    few();
+    expect(few()).toEqual([0, 1, 3]);
+    expect(later.slice(5)).toEqual(["old"]);
+    expect(asked).toHaveLength(8);
   });
 
   it("say what is in sight on them, and of the seas out of sight only that they are", () => {
@@ -483,6 +525,38 @@ describe("land over the sea without a port", () => {
     // With a hub inland there may be all that it takes.
     store.provinces[6].hub = 1;
     expect(portHint(store, 5)).toBe("");
+  });
+
+  it("is told of before they go there", () => {
+    start([ours(1, 1)]);
+    const to = (...path: number[]) => landsWithoutPort(store, { path, lands: 5 });
+    const over = [2, 3, 4, 5];
+    expect([to(...over), to(...over, 6)]).toEqual([true, true]);
+    expect(landsWithoutPort(store, { path: [2, 3], lands: -1 })).toBe(false);
+    // A way that goes to sea once more does not hold what comes after that.
+    expect(to(4, 5, 4, 3, 2, 1)).toBe(true);
+    // Walking on they may join land that has a port.
+    const { neighbours } = store.static!;
+    const apart = [neighbours[0], neighbours[6]];
+    [neighbours[0], neighbours[6]] = [[1, 6], [5, 0]];
+    expect([to(...over), to(...over, 6)]).toEqual([true, false]);
+    [neighbours[0], neighbours[6]] = apart;
+    // Another's hub on the shore where they land is a port once they are there; one inland is not.
+    store.provinces[6].hub = 1;
+    expect(to(...over, 6)).toBe(true);
+    store.provinces[5].hub = 1;
+    expect(to(...over)).toBe(false);
+    store.provinces[5].hub = 0;
+    // Nor where one is being built already, but for one that stands still.
+    store.provinces[5] = { ...store.provinces[5], controller: 1, own: { ...store.provinces[0].own! } };
+    store.works = [work()];
+    expect(to(...over)).toBe(false);
+    store.works = [work({ paused: true })];
+    expect(to(...over)).toBe(true);
+    // Back home there is one, and without any no hub would help.
+    expect(landsWithoutPort(store, { path: [3, 2, 1], lands: 1 })).toBe(false);
+    store.provinces[1].hub = 0;
+    expect(to(...over)).toBe(false);
   });
 
   it("does not take a port that is fought over for none", () => {

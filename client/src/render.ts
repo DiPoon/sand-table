@@ -45,6 +45,10 @@ export { factionColor, type MapMode } from "./palette";
 // ---- Colours ----
 
 const BACKGROUND = "#1d2228";
+const PORT = "#1d4f7c";
+const HAVEN = "#7fe0c8";
+/** From this width of a cell on, in pixels, every port shows. */
+const PORT_CELL = 24;
 const INK = "#1b1d21";
 /** What is selected. */
 const CHOSEN = "#fff6c8";
@@ -102,6 +106,8 @@ export interface Highlight {
   site: { cells: readonly number[]; route: readonly number[]; invalid: boolean } | null;
   /** The hubs to choose from for a new division. */
   offered: readonly number[];
+  /** The seas where warships in hand would be mended. */
+  havens: readonly number[];
   /** The divisions in no corps are listed: the map marks the hubs they stand at. */
   loose: boolean;
   /** The ways that the units in hand would take over the sea if they were sent where the pointer is. */
@@ -210,6 +216,8 @@ export class Renderer {
   /** From the site of each province to its furthest corner, on the map. */
   private extents: number[] = [];
   private readonly segments = new Map<number, Border[]>();
+  /** The provinces whose ports the last picture shows. */
+  private ports: number[] = [];
   private readonly rails = new Rails();
   /** Typical distance between neighbouring provinces, in world units. */
   private typical = 1;
@@ -366,7 +374,9 @@ export class Renderer {
 
     const on = Math.floor(now / BLINK_MS) % 2 === 0;
     const battles = this.drawBattles(store, cam, on);
+    if (hl.havens.length) this.markCells(cam, [...hl.havens], HAVEN, 0.45, 1.5);
     this.drawMarkers(store, cam, hl.mode);
+    this.drawPorts(store, cam);
     this.drawNames(store, this.names.filter((n) => !n.over), on);
     this.drawPending(cam, hl.rings);
     // Over the areas of operations, as what is worth taking lies in them, but under their numbers.
@@ -1705,6 +1715,46 @@ export class Renderer {
       c.strokeStyle = "#ffffff";
       c.stroke();
     });
+  }
+
+  /** Ports, on the shore where they open to the sea. From far the map has no room for them. */
+  private drawPorts(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const { sites, spacing } = this.geo!;
+    const st = this.st!;
+    this.ports = [];
+    c.save();
+    c.lineCap = "round";
+    store.provinces.forEach((view, i) => {
+      if (view.hub <= 0) return;
+      const cell = spacing[i] * cam.scale;
+      if (cell < PORT_CELL || this.offScreen(cam.toScreen(sites[i]), 2 * cell)) return; // the shore is about a cell away
+      const sea = st.harborSea(i);
+      if (sea < 0) return;
+      const shore = movementRoute(sites, i, [sea], st.geometry ? this.segments : undefined).crossing;
+      const { x, y } = cam.toScreen(shore ?? { x: (sites[i].x + sites[sea].x) / 2, y: (sites[i].y + sites[sea].y) / 2 });
+      const r = Math.max(6, Math.min(11, cell * 0.1));
+      if (this.offScreen({ x, y }, r)) return;
+      this.ports.push(i);
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fillStyle = PORT;
+      c.fill();
+      c.lineWidth = 1.2;
+      c.strokeStyle = "#ffffff";
+      c.stroke();
+      // An anchor: the shank, the stock across it, and the arms below.
+      c.lineWidth = Math.max(1.2, r * 0.18);
+      c.beginPath();
+      c.moveTo(x, y - r * 0.6);
+      c.lineTo(x, y + r * 0.6);
+      c.moveTo(x - r * 0.3, y - r * 0.3);
+      c.lineTo(x + r * 0.3, y - r * 0.3);
+      c.moveTo(x + r * 0.55, y + r * 0.1);
+      c.arc(x, y + r * 0.05, r * 0.55, 0, Math.PI);
+      c.stroke();
+    });
+    c.restore();
   }
 
   /** How wide a text is in a font. Names are measured once, not on every frame. */
