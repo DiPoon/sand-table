@@ -352,10 +352,12 @@ dd.rail-cut {
 
 /* ---- The notices that went by ---- */
 
-.log-button {
+.log-button,
+.enemies-button {
   background: rgba(30, 36, 44, 0.9);
 }
-.log-button .badge {
+.log-button .badge,
+.enemies-button .badge {
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 8px;
@@ -366,10 +368,15 @@ dd.rail-cut {
 }
 .notice-log[hidden],
 .notice-log [hidden],
-.log-button [hidden] {
+.log-button [hidden],
+.enemies-button[hidden],
+.enemies-button [hidden],
+.enemies[hidden],
+.enemies [hidden] {
   display: none;
 }
-.notice-log {
+.notice-log,
+.enemies {
   position: absolute;
   z-index: 1;
   top: 54px;
@@ -384,10 +391,12 @@ dd.rail-cut {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 /* Beside the list of the economy map. */
-.works:not([hidden]) ~ .notice-log {
+.works:not([hidden]) ~ .notice-log,
+.works:not([hidden]) ~ .enemies {
   left: 324px;
 }
-.notice-log p {
+.notice-log p,
+.enemies p {
   margin: 0;
   padding: 10px 12px;
 }
@@ -427,6 +436,45 @@ dd.rail-cut {
 }
 .notice-log .link:hover {
   text-decoration: underline;
+}
+
+.enemies ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+.enemies li + li {
+  border-top: 1px solid var(--line);
+}
+.enemies li button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  word-break: keep-all;
+}
+.enemies li button:hover {
+  background: var(--panel-2);
+}
+.enemies .place,
+.enemies .supply {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--muted);
+}
+.enemies .supply {
+  color: #ff9d6b;
+}
+.enemies .lost {
+  opacity: 0.55;
 }
 
 /* ---- Buttons and fields ---- */
@@ -1991,7 +2039,7 @@ canvas.drawing ~ .panel.listing {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  max-width: calc(100% - 330px);
+  max-width: calc(100% - 420px);
   color: #e6edf5;
   background: rgba(21, 25, 30, 0.93);
   border: 1px solid var(--line);

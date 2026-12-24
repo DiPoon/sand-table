@@ -253,7 +253,7 @@ export class SeaWatch {
 }
 
 /** The provinces of the sea within so many steps, with the one it starts from. */
-function reach(st: StaticInfo, sea: number, steps: number): Set<number> {
+export function reach(st: StaticInfo, sea: number, steps: number): Set<number> {
   const seen = new Set([sea]);
   let edge = [sea];
   for (let i = 0; i < steps && edge.length; i++) {
@@ -263,7 +263,7 @@ function reach(st: StaticInfo, sea: number, steps: number): Set<number> {
 }
 
 /** The land of the player's that is so many steps from a province of the sea, or nearer: the nearest, one with a name before others. -1 if there is none. */
-function shoreNear(store: Store, st: StaticInfo, sea: number, steps: number): number {
+export function shoreNear(store: Store, st: StaticInfo, sea: number, steps: number): number {
   for (let i = 0; i < steps; i++) {
     const land = [...reach(st, sea, i)].flatMap((p) => st.lanes[p].filter((q) => store.provinces[q]?.own));
     if (land.length) return land.find((p) => st.provinces[p].name) ?? land[0];

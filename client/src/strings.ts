@@ -264,6 +264,20 @@ export const S = {
     none: "아직 알림이 없습니다",
   },
 
+  // The enemies at sea that are in sight
+  enemies: {
+    title: "적의 배",
+    hint: "보이는 적 군함과 배에 탄 적 사단이 어디에 있는지 봅니다",
+    none: "보이는 적의 배가 없습니다",
+    units: (ships: number, divisions: number) => [ships && `군함 ${ships}척`, divisions && `배에 탄 사단 ${divisions}개`].filter(Boolean).join(" · "),
+    offMine: (land: string) => `내 땅 ${land} 앞바다`,
+    near: (land: string, seas: number) => `내 땅 ${land}에서 바다로 ${seas}칸`,
+    supply: "내 보급이 배로 지나는 길목",
+    hidden: (n: number) => `그 밖에 보이지 않게 된 것 ${n}`,
+    lastSeen: (at: string) => `보이지 않음 · 마지막으로 본 곳 ${at}`,
+    go: "누르면 그 바다로 갑니다 · 고른 부대는 그대로입니다",
+  },
+
   // What happened on its own, at the bottom of the map
   notice: {
     lost: (name: string) => `${name} 소멸`,
