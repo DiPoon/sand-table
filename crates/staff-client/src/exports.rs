@@ -119,7 +119,7 @@ pub extern "C" fn plan() -> usize {
 }
 
 /// 서버에 맡길 계획을 낸다. 길이는 [`output_len`]이다. 달라진 것이 없으면 0, 작전이 맡은 땅처럼 저절로 달라진 것뿐이면 1, 정한 것이
-/// 달라졌으면 2다.
+/// 달라졌거나 직접 이동이 끝났으면 2다.
 #[unsafe(no_mangle)]
 pub extern "C" fn keep() -> i32 {
     with(|i| {
