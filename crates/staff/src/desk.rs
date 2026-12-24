@@ -645,10 +645,12 @@ impl Desk {
                 costs,
             };
             let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
-            // 구간을 받지 못한 군단의 사단은 맡은 칸이 없다. 야전군의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
+            // 제 군단의 구간이 아닌 칸에 선 사단은 맡은 칸이 없다. 전선의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
             for &i in troops.iter().filter(|_| army.running) {
                 let d = &mut self.divisions[i];
-                let posted = sectors.iter().any(|s| Some(s.1) == d.corps);
+                let posted = sectors
+                    .iter()
+                    .any(|s| (Some(s.0), Some(s.1)) == (d.post, d.corps));
                 if !posted && d.assignment == Assignment::Hold && d.path.is_empty() {
                     d.stop();
                 }

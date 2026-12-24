@@ -236,6 +236,12 @@ impl Desk {
                     self.release(index);
                 }
             }
+            // 야전군의 국경을 따로 맡던 군단이면 먼저 뺀다. 작전을 비운 다음에는 그랬는지 알 수 없어, 야전군이 자리를 다시 나눈다.
+            let parent = self.armies[i].parent;
+            let parent = parent.and_then(|field| find(&self.armies, field));
+            if parent.is_some_and(|field| share_border(&self.armies[i], &self.armies[field])) {
+                attach(&mut self.armies, i, None);
+            }
             self.armies[i].clear();
             self.armies[i].dissolved = true;
         }
@@ -548,7 +554,10 @@ impl Desk {
             | Order::Dropped(_)
             | Order::Cancelled { .. } => {}
         }
+        // 편입과 차출은 `attach`가 따로 정했다.
+        let attached = matches!(order, Order::AttachCorps { .. });
         if let Some(j) = armies[i].parent.and_then(|f| find(armies, f))
+            && !attached
             && !(was_apart && apart(armies))
         {
             armies[j].redeploy = true;
@@ -619,19 +628,20 @@ fn own(armies: &[Army], id: ArmyId) -> Result<usize, Refusal> {
         .ok_or(Refusal::NotYourArmy)
 }
 
-/// 군단을 야전군에 넣거나(`None`이면) 뺀다.
+/// 군단을 야전군에 넣거나(`None`이면) 뺀다. 그 야전군의 국경을 따로 맡은 군단이면, 야전군은 자리를 다시 나누지 않는다.
 pub(crate) fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
     let id = armies[i].id;
     if let Some(old) = armies[i].parent.and_then(|f| find(armies, f)) {
+        let apart = share_border(&armies[i], &armies[old]);
         let previous = &mut armies[old];
         previous.pins.retain(|&(_, c)| c != id);
         previous.sectors.retain(|&(_, c)| c != id);
-        previous.redeploy = true;
+        previous.redeploy |= !apart;
     }
     armies[i].parent = field;
     armies[i].redeploy = true;
     if let Some(new) = field.and_then(|f| find(armies, f)) {
-        armies[new].redeploy = true;
+        armies[new].redeploy |= !share_border(&armies[i], &armies[new]);
     }
 }
 

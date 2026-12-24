@@ -369,3 +369,81 @@ fn a_member_with_orders_of_its_own_moves_nobody_of_its_field_army() {
         assert!(game.posts_of(b).is_empty());
     }
 }
+
+/// 같은 국경을 따로 맡은 군단이 해체되거나 야전군에서 빠지거나 들어와도, 야전군의 사단은 움직이지 않는다.
+#[test]
+fn a_corps_with_a_front_of_its_own_comes_and_goes_without_moving_the_field_army() {
+    let dissolve = |b: ArmyId, _| Order::DissolveCorps { army: b.since(0) };
+    let detach = |army, _| Order::AttachCorps { army, field: None };
+    let attach = |army, field| Order::AttachCorps {
+        army,
+        field: Some(field),
+    };
+    type Change = fn(ArmyId, ArmyId) -> Order;
+    let changes: [(&str, bool, Change); 3] = [
+        ("해체", true, dissolve),
+        ("떼어 냄", true, detach),
+        ("넣음", false, attach),
+    ];
+    for (what, inside, change) in changes {
+        for at in [5, 60] {
+            let start = || {
+                let member: &[usize] = &[60, 66, 72, 78, 84];
+                let mut game = Game::grid(17, &[&[0, 6, 12, 18], member]);
+                let [a, b] = game.corps()[..] else {
+                    panic!("군단 둘을 만들었다")
+                };
+                let field = match inside {
+                    true => game.group(&[a, b]),
+                    false => game.group(&[a]),
+                };
+                game.hold(field, p(0));
+                game.hold(b, p(0));
+                (game, a, b, field)
+            };
+            let ((mut game, a, b, field), (mut control, ..)) = (start(), start());
+            for tick in 0..100 {
+                let orders = (tick == at).then(|| change(b, field));
+                game.step(orders.into_iter().collect());
+                control.wait(1);
+                let what = format!("{what} {at}, {tick}틱");
+                assert_eq!(game.doing(&[a]), control.doing(&[a]), "{what}");
+            }
+        }
+    }
+}
+
+/// 야전군의 군단이 떨어진 두 땅에 있으면, 구간을 받지 못한 땅의 사단은 쉰다. 다시 접속해도 쉰다: 선 칸이 전선에 있다고 그 칸을
+/// 지키는 것으로 읽지 않는다.
+#[test]
+fn a_division_without_a_place_rests_after_joining_again_as_well() {
+    for (rows, first, second) in [
+        (2, &[1, 1, 7, 4][..], &[4, 10, 10][..]),
+        (4, &[1, 7, 13, 19, 4], &[4, 10, 16, 22, 10, 16]),
+    ] {
+        let mut world = grid(6, rows, 2, 0);
+        for (cell, control) in world.initial_control.iter_mut().enumerate() {
+            let enemy = matches!(cell % 6, 2 | 3);
+            *control = Some(FactionId::from_index(usize::from(enemy)));
+        }
+        for cells in [first, second] {
+            let army = add_army(&mut world, 0, "A");
+            for &cell in cells {
+                add_division(&mut world, 0, cell, Some(army));
+            }
+        }
+        let mut game = Game::new(world, FactionId::from_index(0));
+        let corps = game.corps();
+        let field = game.group(&corps);
+        game.hold(field, p(2));
+        game.wait(40);
+        let all = game.state.divisions.iter();
+        let resting = all.filter(|d| d.assignment == Assignment::Idle).count();
+        assert!(resting > 0, "쉬는 사단이 있어야 한다");
+        let before = game.doing(&corps);
+        game.state = game.state.reloaded();
+        assert_eq!(game.doing(&corps), before);
+        game.wait(5);
+        assert_eq!(game.doing(&corps), before);
+    }
+}
