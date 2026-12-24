@@ -18,10 +18,13 @@ export interface Way extends Crossing {
 
 /**
  * The ways of those divisions that go over the sea to `dest`, the one that most of them take first. Those that start
- * at one place go together. `start` says where a division sets out from. Null if none can get there, and undefined
- * while nobody here can tell.
+ * at one place go together, by the way of the first of them. `start` says where a division sets out from. Null if none
+ * can get there, and undefined while nobody here can tell. In a large nation that is many ways: they are asked for in
+ * about so many `ms`, and `later` is called if some are left for the next time, those of the most divisions first.
  */
-export function waysOver(store: Store, ids: readonly number[], dest: number, start: (id: number) => number): Way[] | null | undefined {
+export function waysOver(
+  store: Store, ids: readonly number[], dest: number, start: (id: number) => number, ms = Infinity, later?: (left: "old" | "missing") => void,
+): Way[] | null | undefined {
   const st = store.static!;
   const groups = new Map<number, number[]>();
   for (const id of ids) {
@@ -29,15 +32,15 @@ export function waysOver(store: Store, ids: readonly number[], dest: number, sta
     if (from >= 0) groups.set(from, [...(groups.get(from) ?? []), id]);
   }
   const ways: Way[] = [];
-  let any = false;
-  for (const [from, divisions] of groups) {
-    if (from === dest) {
-      any = true;
-      continue;
-    }
-    const { type } = store.division(divisions[0])!;
-    const path = store.designator.route(store.provinces, store.factionId, type, from, dest);
-    if (path === undefined) return undefined;
+  let any = groups.delete(dest);
+  const starts = [...groups].sort((a, b) => b[1].length - a[1].length || a[0] - b[0])
+    .map(([from, divisions]) => ({ from, divisions, type: store.division(divisions[0])!.type }));
+  if (!starts.length) return ways;
+  const { paths, left } = store.designator.routes(store.provinces, store.factionId, starts, dest, ms);
+  if (left) later?.(left);
+  if (paths.every((p) => p === undefined)) return undefined;
+  for (const [i, { from, divisions, type }] of starts.entries()) {
+    const path = paths[i];
     if (!path) continue;
     any = true;
     const first = path.findIndex((p) => st.isSea(p));
@@ -46,8 +49,7 @@ export function waysOver(store: Store, ids: readonly number[], dest: number, sta
     const lands = path.find((p, i) => i >= Math.max(0, first) && !st.isSea(p)) ?? -1;
     ways.push({ from, path, boards, lands, type, divisions });
   }
-  if (!any) return null;
-  return ways.sort((a, b) => b.divisions.length - a.divisions.length || a.from - b.from);
+  return any || left === "missing" ? ways : null;
 }
 
 /** The seas on these ways that are out of sight, and the enemy's warships in sight on them. What is out of sight may hold some or none. */

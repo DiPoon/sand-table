@@ -63,6 +63,9 @@ interface SiteStroke {
 /** What happens within this time is told in one notice. */
 const NOTICE_MS = 400;
 
+/** So long, in ms, a preview asks for ways over the sea. A corps at many places has as many, and the match goes on meanwhile. */
+const WAYS_MS = 3;
+
 const ROOM = 80; // px across a province where a division is looked for, so that its counter stands apart from those next door
 
 const SLIP = 6; // px a press with a building tool may move and still be a click
@@ -153,6 +156,7 @@ export class Game {
     rings: new Set(),
     site: null,
     offered: [],
+    havens: [],
     loose: false,
     mode: "political",
     armies: [],
@@ -187,6 +191,7 @@ export class Game {
   /** The building tool in hand, on the economy map. */
   buildTool: BuildTool | null = null;
   private site: SiteStroke | null = null;
+  private asking = 0; // the timer of a preview that is not complete
   /** The corps that was selected when the player turned to raising divisions: they join it. */
   private raiseInto = 0;
   /** When each organization that the screen knows was founded, by its number: one with another is a new one. */
@@ -1586,6 +1591,7 @@ export class Game {
     this.hl.stroke = null;
     this.hl.crossing = null;
     this.hl.site = null;
+    this.hl.havens = [...this.selected].some((id) => this.store.naval(id)) ? this.store.havens() : [];
     this.hl.offered = this.buildTool === "raise" ? this.store.building.raisingHubs() : [];
     if (this.buildTool) ({ text, invalid, costly = false } = this.buildPreview());
     if (this.tool && army && (hover >= 0 || this.stroke)) {
@@ -1647,7 +1653,7 @@ export class Game {
       const d = store.division(id)!;
       return (this.holding && !this.army ? stopsOf(store, d, this.hl.pending).at(-1) : undefined) ?? d.province;
     };
-    const ways = waysOver(store, ids, dest, start);
+    const ways = waysOver(store, ids, dest, start, WAYS_MS, (left) => this.askLater(left === "missing" ? 0 : 200));
     if (ways === null) return none;
     if (!ways?.length) return null; // nobody here can tell yet, or they walk
     const [{ type, from, path, boards, lands }] = ways;
@@ -1674,6 +1680,12 @@ export class Game {
       this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : S.shipsStayBehind,
     ].filter(Boolean).join(" · ");
     return { text, crossing: ways };
+  }
+
+  /** The preview once more, for the ways it had no time to ask for. */
+  private askLater(ms: number) {
+    clearTimeout(this.asking);
+    this.asking = window.setTimeout(() => this.showPreview(), ms);
   }
 
   /** The painting tool in hand, beside the pointer. */
@@ -2291,6 +2303,7 @@ export class Game {
     if (this.blink) clearTimeout(this.blink);
     if (this.settle) clearTimeout(this.settle);
     if (this.telling) clearTimeout(this.telling);
+    clearTimeout(this.asking);
     this.root.remove();
     const w = window as unknown as { sandtable?: unknown };
     if (w.sandtable === this) delete w.sandtable;

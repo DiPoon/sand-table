@@ -107,6 +107,19 @@ describe("a map with a sea", () => {
   });
 });
 
+it("warships are mended by a port that is not fought over, where no enemy warship is in sight", () => {
+  start([ship(1, 2)]);
+  expect(store.havens()).toEqual([2]);
+  expect([store.naval(1), store.naval(2)]).toEqual([true, false]);
+  next({ divisions: [ship(2, 2, { faction: 2, own: false })] });
+  expect(store.havens()).toEqual([]);
+  start([]);
+  store.provinces[1].inBattle = true;
+  expect(store.havens()).toEqual([]);
+  start([], 0);
+  expect(store.havens()).toEqual([]);
+});
+
 it("the staff tells which way a division would go over the sea, and that a lake is out of reach", async () => {
   start([]);
   const designator = await designatorOf(map);
@@ -142,6 +155,35 @@ describe("the ways over the sea of an order about to be given", () => {
     expect(ways([5], 5)).toEqual([]);
     expect(ways([2, 5], 6)).toMatchObject([{ divisions: [2] }]);
     expect(ways([1, 2], 7)).toBeNull();
+  });
+
+  it("are asked for a few at a time, and the oldest answers are the first to be renewed", async () => {
+    start([ours(1, 0), ours(2, 1), ours(3, 3)]);
+    Object.assign(store, { designator: await designatorOf(map) });
+    const asked: number[] = [];
+    const { designator } = store;
+    const ask = designator["askWay"].bind(designator);
+    designator["askWay"] = (faction, type, from, to) => {
+      asked.push(from);
+      return ask(faction, type, from, to);
+    };
+    const later: string[] = [];
+    const few = () => waysOver(store, [1, 2, 3], 6, from, 0, (left) => later.push(left))?.map((w) => w.from);
+    // One each time, until all are there.
+    expect([few(), few(), few(), few()]).toEqual([[0], [0, 1], [0, 1, 3], [0, 1, 3]]);
+    expect([asked, later]).toEqual([[0, 1, 3], ["missing", "missing"]]);
+    // Whoever holds what changes, all of them still show. What is out of date is asked for again in turn.
+    for (const holder of [2, 1, 2]) {
+      store.provinces[4].controller = holder;
+      expect(few()).toEqual([0, 1, 3]);
+    }
+    expect(asked.slice(3)).toEqual([0, 1, 3]);
+    expect(later.slice(2)).toEqual(["old", "old", "old"]);
+    few();
+    few();
+    expect(few()).toEqual([0, 1, 3]);
+    expect(later.slice(5)).toEqual(["old"]);
+    expect(asked).toHaveLength(8);
   });
 
   it("say what is in sight on them, and of the seas out of sight only that they are", () => {
