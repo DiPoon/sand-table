@@ -5,11 +5,12 @@ use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use sim::{ArmyId, FactionId, ProvinceId};
 
 use crate::army::{Army, Stance, Wait, find};
-use crate::coast::{self, Stretch};
+use crate::coast::{self, Stand};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
@@ -72,6 +73,21 @@ struct ResultCounts {
 /// 자리를 함께 나눠 받는 사단들(칸 번호)과 그들이 맡은 칸. 군단 하나다.
 pub(crate) type Party<'a> = (&'a [usize], Vec<ProvinceId>);
 pub(crate) type Sectors = Vec<(ProvinceId, ArmyId)>;
+/// 칸과 거기에 설 사단의 수.
+type Seat = (ProvinceId, usize);
+
+/// 해안도 지키는 전선의 자리([`Deployment::deal`]). 사단은 모두 칸 번호로 적는다.
+#[derive(Default)]
+pub(crate) struct Guard {
+    /// 앞바다의 적에게 부른 사단과 갈 해안.
+    pub called: Vec<(usize, ProvinceId)>,
+    /// 이 전선이 사단을 세우는 칸.
+    pub cells: Vec<ProvinceId>,
+    /// 함께 자리를 받는 사단들과 그 자리.
+    parties: Vec<(Vec<usize>, Vec<Seat>)>,
+    /// 야전군의 담당 구간.
+    pub sectors: Sectors,
+}
 
 /// 전선이 맡은 국경의 아군 칸. 번호 순이다. 해안은 들지 않는다([`crate::coast`]).
 pub(crate) fn front_cells(mission: Option<&Mission>) -> Option<Vec<ProvinceId>> {
@@ -185,35 +201,89 @@ impl Deployment<'_> {
         (wait, sectors)
     }
 
-    /// 이 사단들이 전선을 지킬 때 땅마다 해안의 어디에 서는가.
-    fn stretches(
+    /// 해안도 지키는 전선에서 누가 어디에 설지 정한다. 앞바다의 적에게 갈 사단을 먼저 부르고, 나머지를 땅마다 그 땅의 국경과 해안에 앉힌다
+    /// ([`coast::Stretch::seats`]). 야전군이면 그 자리의 줄을 군단마다 제 사단의 수만큼 끊어 나눈다.
+    pub(crate) fn deal(
         &self,
+        army: &Army,
         mission: &Mission,
         troops: &[usize],
         divisions: &[Division],
-    ) -> Vec<Stretch> {
+    ) -> Guard {
+        let ours = |p: ProvinceId| self.ours(p);
         let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
-        coast::stretches(self.map, |p| self.ours(p), mission, &at)
-    }
-
-    /// 해안도 지키는 전선을 이 사단들이 맡을 때 설 칸: 국경의 모든 칸과 이번에 채울 해안. 야전군은 이것을 군단끼리 나눈다.
-    pub(crate) fn guarded_cells(
-        &self,
-        mission: &Mission,
-        troops: &[usize],
-        divisions: &[Division],
-    ) -> Vec<ProvinceId> {
-        let mut cells = front_cells(Some(mission)).unwrap_or_default();
-        for stretch in self.stretches(mission, troops, divisions) {
-            cells.extend(stretch.posts);
+        let stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
+        let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
+        let called = coast::call(self.map, ours, coast, self.landings, &stands);
+        let mut covered: Vec<_> = called.iter().map(|c| c.1).collect();
+        covered.dedup();
+        let mut guard = Guard {
+            called: called.iter().map(|&(i, p)| (troops[i], p)).collect(),
+            ..Guard::default()
+        };
+        let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
+        all.dedup();
+        for stretch in coast::stretches(self.map, ours, mission, &at) {
+            let free = |i: &usize| called.iter().all(|c| c.0 != *i);
+            let here = stretch.troops.iter().copied().filter(free);
+            let here: Vec<_> = here.map(|i| troops[i]).collect();
+            let mut seats = stretch.seats(self.map, here.len(), &covered);
+            guard.cells.extend(seats.iter().map(|s| s.0));
+            guard.cells.extend(stretch.due);
+            if !army.field {
+                guard.parties.push((here, seats));
+                continue;
+            }
+            let groups = here.chunk_by(|&a, &b| divisions[a].corps == divisions[b].corps);
+            let mut groups: Vec<_> = groups
+                .map(|group| {
+                    let corps = divisions[group[0]]
+                        .corps
+                        .expect("가용 사단에는 군단이 있다");
+                    (corps, group.to_vec(), Vec::new())
+                })
+                .collect();
+            let mut need: Vec<_> = groups.iter().map(|g| g.1.len()).collect();
+            // 지정한 칸의 자리는 그 군단이 먼저 받는다.
+            for (p, left) in &mut seats {
+                let wants = |c: ArmyId| army.pins.binary_search(&(*p, c)).is_ok();
+                if let Some(g) = groups.iter().position(|g| wants(g.0)) {
+                    let some = need[g].min(*left);
+                    (need[g], *left) = (need[g] - some, *left - some);
+                    groups[g].2.push((*p, some));
+                }
+            }
+            let mut next = 0;
+            for (rank, &(p, mut left)) in seats.iter().enumerate() {
+                while left > 0 && next < groups.len() {
+                    let some = need[next].min(left);
+                    if some > 0 {
+                        (need[next], left) = (need[next] - some, left - some);
+                        groups[next].2.push((p, some));
+                    }
+                    next += usize::from(need[next] == 0);
+                }
+                // 구간은 거기에 가장 많이 세우는 군단의 것이다. 아무도 서지 않으면 지정한 군단, 그다음은 줄의 차례다.
+                let stands = |g: &(ArmyId, _, Vec<Seat>)| -> usize {
+                    g.2.iter().filter(|s| s.0 == p).map(|s| s.1).sum()
+                };
+                let most = groups.iter().map(|g| (stands(g), Reverse(g.0))).max();
+                let most = most.filter(|m| m.0 > 0).map(|m| m.1.0);
+                let pinned = army.pins.iter().find(|pin| pin.0 == p).map(|pin| pin.1);
+                let turn = match groups.get(next.min(groups.len().saturating_sub(1))) {
+                    Some(group) => group.0,
+                    None => all[rank * all.len() / seats.len()],
+                };
+                let pinned = pinned.filter(|c| all.contains(c));
+                guard.sectors.push((p, most.or(pinned).unwrap_or(turn)));
+            }
+            guard.parties.extend(groups.into_iter().map(|g| (g.1, g.2)));
         }
-        cells.sort_unstable();
-        cells.dedup();
-        cells
+        guard.sectors.sort_unstable();
+        guard
     }
 
-    /// 해안도 지키는 전선. 앞바다에 온 적에게 가까운 사단을 부르고, 해안의 자리를 가까운 사단으로 채우고, 나머지를 전처럼 국경에
-    /// 나눈다.
+    /// 해안도 지키는 전선. 저마다 [`Deployment::deal`]이 정한 자리로 보낸다.
     fn guard(
         &mut self,
         army: &Army,
@@ -221,98 +291,51 @@ impl Deployment<'_> {
         troops: &[usize],
         divisions: &mut [Division],
     ) -> (Option<Wait>, Sectors) {
-        let stretches = self.stretches(mission, troops, divisions);
-        let mut area = self.guarded_cells(mission, troops, divisions);
-        let mut counts = ResultCounts::default();
-        let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
-        let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
-        let called = coast::call(self.map, |p| self.ours(p), coast, self.landings, &at);
-        for &(slot, shore) in &called {
+        let guard = self.deal(army, mission, troops, divisions);
+        let mut posts: Vec<_> = guard.called;
+        for (party, seats) in &guard.parties {
+            posts.extend(self.man(party, seats, divisions));
+        }
+        for &i in troops {
+            let post = posts.iter().find(|post| post.0 == i);
             self.send(
-                &mut divisions[troops[slot]],
-                Some((Assignment::Hold, shore)),
+                &mut divisions[i],
+                post.map(|post| (Assignment::Hold, post.1)),
             );
-            counts.posted += 1;
         }
-        let is_called = |i: usize| called.iter().any(|&(slot, _)| troops[slot] == i);
-        let rest: Vec<_> = troops.iter().copied().filter(|&i| !is_called(i)).collect();
-        let border = front_cells(Some(mission)).unwrap_or_default();
-        let mut sectors = Vec::new();
-        if !rest.is_empty() {
-            let parties;
-            (parties, sectors) = self.parties(army, &rest, &area, divisions);
-            for (party, cells) in parties {
-                let on_border = |p: &ProvinceId| border.binary_search(p).is_ok();
-                let mut line: Vec<_> = cells.iter().copied().filter(on_border).collect();
-                if line.is_empty() {
-                    // 해안의 구간만 받은 군단도 해안의 자리를 채우고 남으면 가까운 국경에 선다.
-                    line.clone_from(&border);
-                }
-                let mut free = party.to_vec();
-                for stretch in &stretches {
-                    let here = |i: &usize| stretch.troops.iter().any(|&slot| troops[slot] == *i);
-                    let posts = stretch.posts.iter().copied();
-                    let posts: Vec<_> = posts.filter(|p| cells.binary_search(p).is_ok()).collect();
-                    let (mine, others): (Vec<_>, Vec<_>) = free.iter().partition(|i| here(i));
-                    let left = self.man(&mine, &posts, stretch.only_coast, divisions, &mut counts);
-                    free = others;
-                    free.extend(left);
-                }
-                free.sort_unstable();
-                if !free.is_empty() {
-                    self.place(&free, &line, mission, divisions, None, &mut counts);
-                }
-            }
-        }
-        // 사단이 하나도 없는 땅의 꼭 지킬 항구까지 다 닿는가.
-        area.extend(stretches.into_iter().flat_map(|stretch| stretch.due));
-        let cut = self.cut_off(troops, &area, divisions, |p| self.ours(p));
-        let wait = if counts.posted == 0 {
+        let cut = self.cut_off(troops, &guard.cells, divisions, |p| self.ours(p));
+        let wait = if posts.is_empty() {
             Some(Wait::NoPath)
         } else {
             cut.then_some(Wait::Partial)
         };
-        (wait, sectors)
+        (wait, guard.sectors)
     }
 
-    /// 해안의 칸마다 가까운 사단을 하나씩 세우고, 남은 사단을 돌려준다. `all`이면 남는 사단도 고르게 겹쳐 세운다.
+    /// 자리마다 가까운 사단을 앉힌다: (비용, 사단 번호, 자리의 순번)의 차례다.
     fn man(
         &mut self,
         troops: &[usize],
-        posts: &[ProvinceId],
-        all: bool,
-        divisions: &mut [Division],
-        counts: &mut ResultCounts,
-    ) -> Vec<usize> {
-        let mut pairs: Vec<(i64, u32, usize, usize)> = Vec::new();
+        seats: &[Seat],
+        divisions: &[Division],
+    ) -> Vec<(usize, ProvinceId)> {
+        let mut pairs: Vec<Pair> = Vec::new();
         for &i in troops {
             let costs = self.costs.from(divisions[i].location);
-            let to = posts.iter().enumerate();
-            let to = to.filter_map(|(rank, &p)| Some((costs.to(p)?, divisions[i].id.0, rank, i)));
+            let to = seats.iter().enumerate();
+            let to = to.filter_map(|(rank, s)| Some((costs.to(s.0)?, divisions[i].id.0, rank, i)));
             pairs.extend(to);
         }
         pairs.sort_unstable();
-        let mut free: Vec<_> = troops.to_vec();
-        // 모자라면 앞의 칸부터 채운다. 먼저 채울 것부터 적혀 있다.
-        let mut quota: Vec<_> = (0..posts.len())
-            .map(|rank| match all {
-                true => (troops.len() + posts.len() - 1 - rank) / posts.len(),
-                false => usize::from(rank < troops.len()),
-            })
-            .collect();
+        let mut left: Vec<_> = seats.iter().map(|s| s.1).collect();
+        let mut posts: Vec<(usize, ProvinceId)> = Vec::new();
         for (_, _, rank, i) in pairs {
-            if quota[rank] == 0 {
-                continue;
+            if left[rank] > 0 && posts.iter().all(|post| post.0 != i) {
+                left[rank] -= 1;
+                posts.push((i, seats[rank].0));
             }
-            let Some(slot) = free.iter().position(|&f| f == i) else {
-                continue;
-            };
-            free.remove(slot);
-            quota[rank] -= 1;
-            counts.posted += 1;
-            self.send(&mut divisions[i], Some((Assignment::Hold, posts[rank])));
         }
-        free
+        posts
     }
 
     /// 자리를 따로 나눠 줄 사단들과 저마다 맡은 칸, 그리고 야전군의 담당 구간. 군단이면 하나이고,
@@ -1020,6 +1043,12 @@ fn pieces(
             (of.collect(), troops.count())
         })
         .collect()
+}
+
+/// 지킬 사단 `n`을 줄의 칸마다 나눈 수.
+pub(crate) fn spread(map: &Map, line: &[ProvinceId], n: usize) -> Vec<usize> {
+    let ranks: Vec<_> = (0..line.len()).collect();
+    quotas(map, line, &ranks, n, Assignment::Hold)
 }
 
 /// 전선이 갈라졌을 때 긴 구간에만 사단이 몰리지 않게 구간마다 한 자리를 먼저 배정한다.

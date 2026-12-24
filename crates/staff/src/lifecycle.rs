@@ -32,9 +32,10 @@ impl Desk {
     pub(crate) fn appraise_coasts(&mut self, map: &Map) {
         let mut armies = core::mem::take(&mut self.armies);
         for army in &mut armies {
-            for mission in &mut army.queue {
+            for (place, mission) in army.queue.iter_mut().enumerate() {
                 let (sites, us) = (self.sites(), self.faction);
-                army.redeploy |= objectives::appraise(map, &self.control, sites, us, mission);
+                let changed = objectives::appraise(map, &self.control, sites, us, mission);
+                army.redeploy |= changed && place == 0;
             }
         }
         self.armies = armies;

@@ -772,33 +772,35 @@ impl Desk {
                 pairs,
                 costs,
             };
-            let area = match army.queue.first() {
-                Some(Mission::Occupy(area)) => area.clone(),
-                Some(front) => deployment.guarded_cells(front, &troops, &self.divisions),
-                None => continue,
+            let mission = army.queue.first();
+            let guards = coast::guarded(mission).is_some_and(|coast| !coast.is_empty());
+            let (stands, sectors): (Vec<_>, _) = if let Some(front) = mission.filter(|_| guards) {
+                // 어느 군단이 어느 칸에 몇을 세우는지는 [`Desk::mark_uneven`]이 견준다. 여기서는 전선에 서 있는지만 본다.
+                let guard = deployment.deal(army, front, &troops, &self.divisions);
+                let on_front = |p| front.holds(p) || guard.called.iter().any(|c| c.1 == p);
+                let posts = troops.iter().map(|&i| self.divisions[i].post);
+                let stands = posts.map(|post| post.is_some_and(on_front));
+                (stands.collect(), guard.sectors)
+            } else {
+                let area = match mission {
+                    Some(Mission::Occupy(area)) => area.clone(),
+                    front => front_cells(front).unwrap_or_default(),
+                };
+                if area.is_empty() {
+                    continue;
+                }
+                let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
+                // 제 군단의 구간이 아닌 칸에 선 사단은 맡은 칸이 없다. 전선의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
+                let posted = |d: &Division| {
+                    let mut own = sectors.iter();
+                    own.any(|s| (Some(s.0), Some(s.1)) == (d.post, d.corps))
+                };
+                let stands = troops.iter().map(|&i| posted(&self.divisions[i]));
+                (stands.collect(), sectors)
             };
-            if area.is_empty() {
-                continue;
-            }
-            let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
-            // 제 군단의 구간이 아닌 칸에 선 사단은 맡은 칸이 없다. 전선의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
-            let guards = coast::guarded(army.queue.first()).is_some_and(|c| !c.is_empty());
-            let border = front_cells(army.queue.first().filter(|_| guards)).unwrap_or_default();
-            let on_border = |corps: Option<ArmyId>| {
-                let mut own = sectors.iter().filter(|s| Some(s.1) == corps);
-                own.any(|s| border.binary_search(&s.0).is_ok())
-            };
-            for &i in troops.iter().filter(|_| army.running) {
+            for (&i, stands) in troops.iter().zip(stands).filter(|_| army.running) {
                 let d = &mut self.divisions[i];
-                let posted = sectors
-                    .iter()
-                    .any(|s| (Some(s.0), Some(s.1)) == (d.post, d.corps));
-                // 앞바다의 적에게로 부른 사단과, 해안의 구간만 받은 군단에서 국경에 선 사단은 제 구간 밖에 선다.
-                let called = d.post.is_some_and(|p| {
-                    let lent = border.binary_search(&p).is_ok() && !on_border(d.corps);
-                    lent || self.landings.iter().any(|l| l.0 == p)
-                });
-                if !posted && !called && d.assignment == Assignment::Hold && d.path.is_empty() {
+                if !stands && d.assignment == Assignment::Hold && d.path.is_empty() {
                     d.stop();
                 }
             }

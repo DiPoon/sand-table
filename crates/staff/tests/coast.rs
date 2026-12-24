@@ -399,3 +399,147 @@ fn a_corps_with_only_coast_sends_its_rest_to_the_border() {
     assert_eq!(walking.count(), 0);
     assert_eq!([0, 1, 2].map(|at| g.count(at)), [1, 1, 12]);
 }
+
+/// 군단마다의 사단 수로 야전군을 세우고 전선을 맡긴다. 사단은 모두 `from`에서 떠난다.
+fn field(mut world: World, corps: &[usize], from: usize, at: usize, foes: &[usize]) -> Game {
+    let more: Vec<_> = (1..corps.len())
+        .map(|_| add_army(&mut world, 0, "C"))
+        .collect();
+    let ids: Vec<_> = [A].into_iter().chain(more.iter().copied()).collect();
+    for (&id, &n) in ids.iter().zip(corps) {
+        for _ in 0..n {
+            add_division(&mut world, 0, from, Some(id));
+        }
+    }
+    let mut g = Game::new(world, &[], foes);
+    g.ours = corps.iter().sum();
+    assert_eq!(g.order(0, Order::CreateField { army: A }), []);
+    let mut armies = g.state.armies.iter();
+    let army = armies.find(|a| a.field && !a.dissolved).unwrap().id;
+    for b in more {
+        let attach = Order::AttachCorps {
+            army: b,
+            field: Some(army),
+        };
+        assert_eq!(g.order(0, attach), []);
+    }
+    let queue = Order::Queue {
+        army,
+        order_id: 1,
+        task: Task::Front(p(at)),
+    };
+    assert_eq!(g.order(0, queue), []);
+    assert_eq!(g.order(0, Order::Start { army }), []);
+    g.wait(300);
+    g
+}
+
+/// 적의 첫 사단을 이 칸에 놓는다.
+fn put(g: &mut Game, to: usize) {
+    let mut divisions = g.state.divisions.iter_mut();
+    let foe = divisions.find(|d| d.faction.index() == 1).unwrap();
+    foe.location = p(to);
+}
+
+/// 다시 접속해도 아무도 움직이지 않는다.
+fn returns_quietly(g: &mut Game, note: &str) {
+    let before = g.stands();
+    g.state = g.state.reloaded();
+    g.wait(1);
+    let mut walking = g.state.divisions.iter().filter(|d| !d.path.is_empty());
+    assert_eq!(walking.next().map(|d| d.id), None, "{note}");
+    g.wait(20);
+    assert_eq!(g.stands(), before, "{note}");
+}
+
+/// 군단이 몇이든 국경과 해안에는 군단 하나일 때와 같은 수가 선다. 작은 군단도 놀지 않는다.
+#[test]
+fn corps_of_any_size_stand_as_one_would() {
+    for (n, splits) in [
+        (18, [vec![9, 9], vec![2, 16], vec![1, 8, 9]]),
+        (16, [vec![8, 8], vec![1, 15], vec![5, 5, 6]]),
+        (7, [vec![1, 6], vec![4, 3], vec![1, 2, 4]]),
+    ] {
+        for (world, from, at) in [(mixed(), 8, 6), (island(), 15, 0)] {
+            let mut one = Game::new(world.clone(), &vec![from; n], &[]);
+            assert_eq!(one.operate(Task::Front(p(at))), []);
+            one.wait(300);
+            for corps in &splits {
+                let mut g = field(world.clone(), corps, from, at, &[]);
+                assert_eq!(g.stands(), one.stands(), "{corps:?}");
+                returns_quietly(&mut g, &format!("{corps:?}"));
+            }
+        }
+    }
+    // 국경의 여섯 칸에 둘씩 차고 나서 해안에 선다.
+    let g = field(mixed(), &[9, 9], 8, 6, &[]);
+    assert_eq!((6..12).map(|at| g.count(at)).collect::<Vec<_>>(), [2; 6]);
+}
+
+/// 땅으로 국경을 친 적에게는 해안으로 부르지 않는다. 바다로 온 적이 그 칸에 내렸으면 부른 사단이 남는다.
+#[test]
+fn an_attack_over_land_is_no_landing() {
+    // 국경은 2, 8, 14, 20, 26이고, 26은 바다(32)에도 닿는다.
+    let rows = ["AAABBB", "AAABBB", "AAABBB", "AAABBB", "AAABBB", "~~~~~~"];
+    let world = chart(&rows, &[(3, 1, 0), (0, 1, 0)]);
+    let mut g = Game::new(world, &[7; 5], &[5]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(100);
+    assert_eq!(g.stands(), [2, 8, 14, 20, 26]);
+    put(&mut g, 26);
+    g.wait(1);
+    let walking = |g: &Game| {
+        let ours = g.state.divisions.iter().filter(|d| d.faction.index() == 0);
+        ours.filter(|d| !d.path.is_empty()).count()
+    };
+    assert_eq!(walking(&g), 0);
+    put(&mut g, 5);
+    g.wait(30);
+    put(&mut g, 32);
+    g.wait(3);
+    let called = walking(&g);
+    assert!(called > 0);
+    put(&mut g, 26);
+    g.wait(1);
+    assert_eq!(walking(&g), called);
+}
+
+/// 부른 해안이 항구여도 보이는 적보다 하나만 많다. 나머지는 그 항구를 채워진 것으로 본다.
+#[test]
+fn a_port_under_alarm_is_not_manned_twice() {
+    for n in [6, 7, 13, 14, 16] {
+        let mut g = Game::new(mixed(), &vec![8; n], &[2]);
+        assert_eq!(g.operate(Task::Front(p(6))), []);
+        g.wait(200);
+        put(&mut g, 22);
+        g.wait(100);
+        assert_eq!(g.count(16), 2, "{n}");
+        returns_quietly(&mut g, &format!("{n}"));
+    }
+}
+
+/// 적이 앞바다에 머무는 동안 다섯 칸 안으로 온 사단도 부른다. 그래서 다시 접속해도 달라질 것이 없다.
+#[test]
+fn those_who_come_near_later_are_called_too() {
+    let rows = ["BAAAAAAA~~B"; 6];
+    let world = chart(&rows, &[(7, 1, 3), (29, 2, 3), (62, 1, 3), (1, 1, 0)]);
+    // 국경은 여섯 칸 떨어져 있어, 항구에 선 사단만 부른다. 사단이 적으면 항구에 하나뿐이라 더 부를 사단이 없다.
+    for (corps, there) in [
+        (vec![7], 1),
+        (vec![12], 1),
+        (vec![14], 2),
+        (vec![3, 11], 2),
+        (vec![8, 8, 4], 2),
+    ] {
+        // 적이 처음부터 떠 있을 때와, 자리를 잡은 뒤에 왔을 때.
+        let mut g = field(world.clone(), &corps, 1, 1, &[30]);
+        assert_eq!(g.count(29), there, "{corps:?}");
+        returns_quietly(&mut g, &format!("{corps:?}"));
+        put(&mut g, 65);
+        g.wait(200);
+        put(&mut g, 30);
+        g.wait(200);
+        assert_eq!(g.count(29), there, "{corps:?}");
+        returns_quietly(&mut g, &format!("{corps:?} again"));
+    }
+}
