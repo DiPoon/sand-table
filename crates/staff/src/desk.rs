@@ -824,6 +824,7 @@ impl Desk {
                 control: &self.control,
                 enemies: &self.enemies,
                 armies: &self.armies,
+                landings: &self.landings,
                 pathfinder,
                 pairs,
                 costs,

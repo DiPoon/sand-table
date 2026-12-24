@@ -863,7 +863,12 @@ export const S = {
     [MissionKind.BREACHED]: "포위 해제 · 실패",
   } satisfies Record<MissionKind, string>,
   cells: (n: number) => `${n}칸`,
-  borders: (n: number) => `경계 ${n}개`,
+  /** What a front takes on. */
+  front: (borders: number, ports: number, coast: number) => [
+    ...(borders ? [`국경 ${borders}칸`] : []),
+    ...(ports ? [`값진 항구 ${ports}곳`] : []),
+    ...(coast ? [`${borders || ports ? "나머지 " : ""}해안 ${coast}칸`] : []),
+  ].join(", "),
   coverage: (n: number) => n ? `사단 없는 곳 ${n}칸` : "전 구간 배치",
   progress: (have: number, total: number) => `${have}/${total}칸 확보`,
   noTasks: "등록된 명령 없음",
@@ -919,7 +924,7 @@ export const S = {
   armyNews: {
     breach: (name: string) => `${name}의 섬멸 실패 · 포위가 풀려 작전을 중지했습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
     sweep: (name: string) => `${name}의 담당 아군 영토를 모두 잃어 소탕 명령이 취소됐습니다.`,
-    front: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 땅의 국경으로 옮겨 가지 않습니다.`,
+    front: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경과 해안이 남지 않았습니다. 다른 땅의 국경으로 옮겨 가지 않습니다.`,
     destroy: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
     resumed: (name: string) => `${name} · 모두 모였습니다. 하던 작전으로 돌아갑니다.`,
     gathered: (name: string, more: boolean) => `${name} · 모두 모였습니다.${more ? " 작전 실행(V)을 누르면 남은 작전으로 돌아갑니다." : ""}`,
@@ -935,6 +940,8 @@ export const S = {
     [corps ? `군단 ${corps}개` : "", fields ? `야전군 ${fields}개` : ""].filter(Boolean).join("와 "),
   unclaimed: "주인 없는 땅",
   everyFront: "전체 국경 전선",
+  homeFront: "국경과 해안 전선",
+  shoreFront: "해안 전선",
   tools: "작전 명령",
   tool: {
     front: "전선",
@@ -953,7 +960,7 @@ export const S = {
   held: (tool: string, size: string) => `${tool} · ${size}`,
   sizes: ["한 칸", "인접 1칸까지", "인접 2칸까지"],
   hintTool: {
-    front: "아군 땅을 클릭하면 이어진 땅의 국경 전체를, 적의 땅을 클릭하면 그 땅과의 국경 전체를 맡습니다.",
+    front: "아군 땅을 클릭하면 이어진 땅의 국경과 항구·해안을, 적의 땅을 클릭하면 그 땅과의 국경만, 바다를 클릭하면 거기에 닿은 내 해안만 맡습니다.",
     occupy: "지키거나 점령할 땅을 칠하세요 · Shift를 누른 동안 지우개 · E 브러시와 지우개 바꾸기 · [ ] 크기",
     destroy: "아군 칸을 클릭하면 주변 포위 지역을 계속 소탕합니다. 적군 칸은 해당 포위 지역이나 본토를 섬멸합니다.",
     sector: "담당 군단을 고르고 야전군 전선의 아군 칸을 클릭하세요.",
@@ -962,10 +969,10 @@ export const S = {
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
   already: "같은 명령이 이미 목록의 끝에 있습니다. 하나로 둡니다.",
   /** `fields`: a field army is among them, or a corps of one. */
-  sharedFront: (names: string[], cells: number, fields: boolean) =>
-    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 이 국경을 맡고 있습니다(겹치는 곳 ${cells}칸). ${fields
+  sharedFront: (names: string[], cells: number, fields: boolean, shore = false) =>
+    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}${shore ? "도 이 해안을" : "도 이 국경을"} 맡고 있습니다(겹치는 곳 ${cells}칸). ${fields
       ? "야전군의 작전을 따르는 군단끼리만 구간을 나누므로 같은 칸에 겹쳐 섭니다. 함께 나누려면 한 야전군에 넣고, 군단에 따로 건 전선은 취소하세요."
-      : "군단마다 국경 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요."}`,
+      : "군단마다 맡은 곳 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요."}`,
   noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
   previewFailed: "미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.",
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",
@@ -991,7 +998,7 @@ export const S = {
   independent: "독립 군단",
   sector: "담당 군단",
   sectorAuto: "자동 분배",
-  sectorInvalid: "야전군 전선에서 적과 접한 아군 칸을 고르세요.",
+  sectorInvalid: "야전군 전선에서 적과 접한 아군 칸이나 지키는 해안을 고르세요.",
   assignment: (name: string, pinned: string) => `현재 담당 · ${name} / 지정 · ${pinned}`,
   unassigned: "미분담",
   legend: "전선과 명령 표시",
@@ -1134,8 +1141,10 @@ function signed(n: number): string {
 }
 
 /** A mission's name after the nations it is about, as in "폴란드·발트 본토 섬멸". */
-export function missionName({ kind, everyone }: Pick<Mission, "kind" | "everyone">, nations: string[] | null): string {
-  if (everyone) return S.everyFront;
+export function missionName({ kind, everyone, shore, borders, ports, coast }: Mission, nations: string[] | null): string {
+  const guards = ports.length + coast.length > 0;
+  if (shore || (everyone && guards && !borders.length)) return S.shoreFront;
+  if (everyone) return guards ? S.homeFront : S.everyFront;
   if (!nations) return S.mission[kind];
   return (nations.length ? nations.join(", ") : S.unclaimed) + " " + S.mission[kind];
 }

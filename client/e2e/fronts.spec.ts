@@ -77,7 +77,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.keyboard.press("f");
     await focus(page, moscow);
     await pointAt(page, moscow);
-    await expect(page.locator(".hint")).toContainText("소련 전선 · 경계 26개");
+    await expect(page.locator(".hint")).toContainText("소련 전선 · 국경 ");
     const seen = (await preview(page))!;
     expect(seen.borders).toHaveLength(26);
     expect(await owners(seen.borders.map((b) => b.hostile))).toEqual([soviet]);
@@ -86,7 +86,7 @@ test("a front takes every piece of the border, and painting changes tools on the
     // What the pointer showed is what was ordered.
     expect(army.queue[0].borders).toEqual(seen.borders);
     expect(army.queue[0]).toMatchObject({ nations: [soviet], everyone: false });
-    await expect(page.locator(".queue .task-name").first()).toContainText("소련 전선 · 경계 26개");
+    await expect(page.locator(".queue .task-name").first()).toContainText("소련 전선 · 국경 ");
     await page.locator(".attack").click();
     await focus(page, seen.borders[0].friendly);
     await shot(page, "66-soviet");
@@ -97,10 +97,10 @@ test("a front takes every piece of the border, and painting changes tools on the
     await page.keyboard.press("f");
     await focus(page, kolding);
     await pointAt(page, kolding);
-    await expect(page.locator(".hint")).toContainText("전체 국경 전선 · 경계 2개");
+    await expect(page.locator(".hint")).toContainText("국경과 해안 전선 · 국경 ");
     await focus(page, stockholm);
     await pointAt(page, stockholm);
-    await expect(page.locator(".hint")).toContainText("전체 국경 전선 · 경계 26개");
+    await expect(page.locator(".hint")).toContainText("국경과 해안 전선 · 국경 ");
     await shot(page, "66-whole-preview");
     await clickCell(page, stockholm);
     const army = await applied(page, second);

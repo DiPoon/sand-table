@@ -3,7 +3,7 @@
 import { nationNames } from "../area";
 import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
 import { placeName } from "../names";
-import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
+import { type ArmyCommand, type Tool, borderCells, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
 import { FLEET, fleetNumber, isFleet, MAX_FLEETS, watchOf } from "../fleets";
 import { type Doing, doing, groupOf } from "../roster";
@@ -613,9 +613,9 @@ export class ArmyBar {
 }
 
 function taskLabel(store: Store, mission: Mission): string {
-  const { kind, targets, borders } = mission;
+  const { kind, targets, ports, coast } = mission;
   if (kind === MissionKind.BREACHED) return S.mission[kind];
-  const detail = kind === MissionKind.FRONT ? S.borders(borders.length)
+  const detail = kind === MissionKind.FRONT ? S.front(borderCells(mission).size, ports.length, coast.length)
     : kind === MissionKind.OCCUPY ? S.progress(targets.filter((p) => store.provinces[p]?.controller === store.factionId).length, targets.length)
     : S.cells(targets.length);
   return missionName(mission, store.static ? nationNames(store.static, mission) : null) + " · " + detail;

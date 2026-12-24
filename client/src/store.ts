@@ -573,6 +573,9 @@ export interface Mission {
   borders: { friendly: number; hostile: number }[];
   nations: number[]; // faction IDs a front or a destroy is about; none: it takes unclaimed land, or everyone's
   everyone: boolean; // a front along every hostile border of the own land that was clicked
+  ports: number[]; // that a front guards: those worth a division, the most worth first
+  coast: number[]; // the rest of the coast it guards
+  shore: boolean; // a front of the sea that was clicked: only the coast beside it
 }
 
 export interface Sector {
@@ -599,6 +602,8 @@ export interface Army {
   waypoints: number[]; // where that takes it next, in turn
   pins: Sector[];
   sectors: Sector[];
+  /** The ports its front sets divisions aside for: with few divisions not all that are worth one. */
+  due: number[];
   sweepLost: boolean;
   /** It goes to its destination, and on with the mission queue, or its field army's, once all are there. */
   resumes: boolean;
@@ -779,6 +784,7 @@ const unplanned = ({ id, name, commander, founded, place }: Corps): Army => ({
   waypoints: [],
   pins: [],
   sectors: [],
+  due: [],
   sweepLost: false,
   resumes: false,
   gathered: false,
@@ -806,6 +812,7 @@ function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "comma
     waypoints: [...a.waypoints],
     pins: a.pins.map(({ province, corps }) => ({ province, corps })),
     sectors: a.sectors.map(({ province, corps }) => ({ province, corps })),
+    due: [...a.due],
     sweepLost: a.sweepLost,
     resumes: a.resumes,
     gathered: a.gathered,

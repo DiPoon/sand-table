@@ -516,9 +516,9 @@ export class Stroke {
 /** Keep every ordinal visible when several missions point at the same province. */
 export function orderMarkers(queue: readonly Mission[], hidden = -1) {
   const groups = new Map<number, number[]>();
-  queue.forEach(({ borders, targets, territory }, i) => {
+  queue.forEach(({ borders, ports, coast, targets, territory }, i) => {
     if (i === hidden) return;
-    const area = targets.length ? targets : territory;
+    const area = [targets, territory, ports.slice(0, 1), coast].find((cells) => cells.length) ?? [];
     const p = borders.length ? borders[borders.length >> 1].friendly : area[area.length >> 1];
     if (p === undefined) return;
     const group = groups.get(p);
@@ -530,19 +530,34 @@ export function orderMarkers(queue: readonly Mission[], hidden = -1) {
   ).flat();
 }
 
+/** The own provinces that lie on the borders of a front. */
+export function borderCells(front: Mission): Set<number> {
+  return new Set(front.borders.map((b) => b.friendly));
+}
+
+/** All that a front may have divisions on: its borders and the coast it guards. */
+function frontCells(front: Mission): Set<number> {
+  return new Set([...borderCells(front), ...front.ports, ...front.coast]);
+}
+
 /** Whether an operation takes up all that another of the same kind, and about the same nation, would. */
 export function covers(one: Mission, other: Mission): boolean {
-  if (one.kind !== other.kind || one.everyone !== other.everyone || one.nations.join() !== other.nations.join()) return false;
+  if (one.kind !== other.kind || one.everyone !== other.everyone || one.shore !== other.shore || one.nations.join() !== other.nations.join()) return false;
   const borders = new Set(one.borders.map((b) => `${b.friendly}-${b.hostile}`));
-  return other.borders.every((b) => borders.has(`${b.friendly}-${b.hostile}`)) &&
+  const held = frontCells(one);
+  return [...other.ports, ...other.coast].every((p) => held.has(p)) && other.borders.every((b) => borders.has(`${b.friendly}-${b.hostile}`)) &&
     other.targets.every((p) => one.targets.includes(p)) && other.territory.every((p) => one.territory.includes(p));
 }
 
-/** How many of the own provinces of one front another holds as well. */
+/**
+ * How many of the own provinces of one front another holds as well. The coast between the ports counts only for one that
+ * has nothing else: with a border hardly any division gets there.
+ */
 export function shared(one: Mission, other: Mission): number {
   if (one.kind !== MissionKind.FRONT || other.kind !== MissionKind.FRONT) return 0;
-  const held = new Set(other.borders.map((b) => b.friendly));
-  return new Set(one.borders.map((b) => b.friendly).filter((p) => held.has(p))).size;
+  const main = (m: Mission) => (m.borders.length ? new Set([...borderCells(m), ...m.ports]) : frontCells(m));
+  const held = main(other);
+  return [...main(one)].filter((p) => held.has(p)).length;
 }
 
 /**
@@ -563,17 +578,19 @@ export function sharers(army: Army, front: Mission, armies: readonly Army[]): { 
 function heldBy(corps: Army, holder: Army): Set<number> {
   if (!holder.running || holder.queue[0]?.kind !== MissionKind.FRONT) return new Set();
   if (holder.field) return new Set(holder.sectors.filter((s) => s.corps === corps.id).map((s) => s.province));
-  return new Set(holder.queue[0].borders.map((edge) => edge.friendly));
+  return frontCells(holder.queue[0]);
 }
 
 /**
  * The provinces of a front where nobody stands who holds it. Each corps takes its places without
  * regard to the others (docs/operations.md section 4), but what the player looks for is a province
  * that lies open: one that another front of ours holds with a division does not. So where fronts
- * overlap, all show the same gaps.
+ * overlap, all show the same gaps. Of the ports only those count that it sets divisions aside for:
+ * the others are left empty on purpose.
  */
 export function unmanned(store: Store, army: Army): Set<number> {
-  const empty = new Set(army.queue[0]?.borders.map((edge) => edge.friendly));
+  const front = army.queue[0];
+  const empty = new Set(front && [...borderCells(front), ...army.due]);
   if (!empty.size) return empty;
   const sectors = new Map(army.sectors.map(({ province, corps }) => [province, corps]));
   const fronts = new Map<number, Set<number>>();

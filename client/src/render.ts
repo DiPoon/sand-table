@@ -727,6 +727,8 @@ export class Renderer {
       for (const { friendly, hostile } of m.borders) key.push(friendly, hostile);
       list(m.targets);
       list(m.territory);
+      list(m.ports);
+      list(m.coast);
     };
     const start = key.length;
     for (const army of hl.armies) {
@@ -767,7 +769,7 @@ export class Renderer {
         const mission = army.queue[i];
         const color = tint(i);
         if (mission.kind === MissionKind.FRONT) {
-          this.drawFront(store, cam, mission.borders, color, selected ? 5 : 3, i > 0,
+          this.drawFront(store, cam, mission, color, selected ? 5 : 3, i > 0,
             i ? undefined : army, !i && selected ? unmanned(store, army) : undefined);
         } else {
           if (mission.territory.length) this.markCells(cam, mission.territory, color, 0.1, 0);
@@ -784,7 +786,7 @@ export class Renderer {
     if (hl.stroke) {
       const { mission, invalid } = hl.stroke;
       if (invalid || !mission) this.markCells(cam, [hl.hover], "#ff4d40", 0.44, 2);
-      else if (mission.kind === MissionKind.FRONT) this.drawFront(store, cam, mission.borders, "#ffffff", 3, false);
+      else if (mission.kind === MissionKind.FRONT) this.drawFront(store, cam, mission, "#ffffff", 3, false);
       else {
         if (mission.territory.length) this.markCells(cam, mission.territory, "#ffffff", 0.12, 0);
         this.markTargets(cam, mission.targets, "#ffffff", 0.85, 2);
@@ -887,10 +889,10 @@ export class Renderer {
     c.restore();
   }
 
-  /** Draw only the mission's friendly-hostile edges. Corps colours show the
-   * field army's actual allocation. Dots mark positions without troops. */
+  /** Draw the mission's friendly-hostile edges, and the shore of the ports and the coast it guards: a line for a port, a thin one
+   * for the rest. Corps colours show the field army's actual allocation. Dots mark positions without troops. */
   private drawFront(
-    store: Store, cam: Camera, borders: Mission["borders"], color: string, width: number, dashed: boolean,
+    store: Store, cam: Camera, { borders, ports, coast }: Mission, color: string, width: number, dashed: boolean,
     army?: Army, empty?: Set<number>,
   ) {
     const sectors = new Map(army?.sectors.map(({ province, corps }) => [province, corps]));
@@ -898,7 +900,18 @@ export class Renderer {
     const paths = new Map<string, Path2D>();
     const vacant = new Path2D();
     const pinned = new Path2D();
-    for (const { friendly, hostile } of borders) {
+    const shores = (cells: readonly number[]) => cells.flatMap((friendly) =>
+      (store.static!.lanes[friendly] ?? []).map((hostile) => ({ friendly, hostile })));
+    const thin = new Path2D();
+    for (const { friendly, hostile } of shores(coast)) {
+      for (const b of this.segments.get(edgeKey(friendly, hostile, this.geo!.cells.length)) ?? []) {
+        const a = cam.toScreen(b.a), z = cam.toScreen(b.b);
+        if (this.lineOff(a, z)) continue;
+        thin.moveTo(a.x, a.y);
+        thin.lineTo(z.x, z.y);
+      }
+    }
+    for (const { friendly, hostile } of [...borders, ...shores(ports)]) {
       const key = edgeKey(friendly, hostile, this.geo!.cells.length);
       const corps = sectors.get(friendly);
       const tint = army?.field && corps ? armyColor(store, corps) : color;
@@ -920,6 +933,9 @@ export class Renderer {
     c.save();
     c.lineCap = "round";
     if (dashed) c.setLineDash([5, 6]);
+    c.strokeStyle = color;
+    c.lineWidth = Math.max(1, width / 3);
+    c.stroke(thin);
     for (const [tint, path] of paths) {
       c.strokeStyle = INK;
       c.lineWidth = width + 2.5;
