@@ -1183,3 +1183,42 @@ fn a_field_army_covers_for_a_corps_that_was_dissolved_around_a_return() {
         assert_eq!(game.stands(), expected, "applied {applied}, told {told}");
     }
 }
+
+/// 한 군단이 흐트러졌을 때 다른 군단의 사단들이 아직 걷고 있어도, 저마다 가던 칸으로 간다. 함께 다시 나누면 걷던 사단끼리 자리를
+/// 바꾸는 때가 있다.
+#[test]
+fn a_return_leaves_the_divisions_of_another_corps_on_their_way() {
+    for ticks in 1..60 {
+        let mut world = grid(8, 6, 2, 0);
+        let corps = [(); 2].map(|()| add_army(&mut world, Away::US, "A"));
+        for (at, army) in [(0, 0), (8, 0), (16, 0), (3, 1), (19, 1), (43, 1)] {
+            add_division(&mut world, Away::US, at, Some(corps[army]));
+        }
+        let mut game = Away::of(world, 8, 4);
+        for army in corps {
+            game.start(army, Task::Front(p(3)));
+        }
+        game.run(ticks);
+        let _ = game.staff.commands();
+        let plans = game.staff.plans();
+        let going = |game: &Away| -> Vec<_> {
+            let divisions = game.state.divisions.iter();
+            let mine = divisions.filter(|d| d.army == Some(corps[0]));
+            mine.map(|d| d.path.back().copied().unwrap_or(d.location))
+                .collect()
+        };
+        let before = going(&game);
+        // 끊긴 사이에 한 틱이 흐르고, 둘째 군단의 새 사단이 전선의 칸에 나왔다.
+        game.engine.step(&mut game.state, &[]);
+        let own = |d: &&sim::Division| d.army == Some(corps[1]);
+        let mut new = game.state.divisions.iter().find(own).unwrap().clone();
+        (new.id, new.location, new.path) = (DivisionId(99), p(35), Default::default());
+        game.state.divisions.push(new);
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        game.staff = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        for _ in 0..100 {
+            game.run(1);
+            assert_eq!(going(&game), before, "{ticks}");
+        }
+    }
+}
