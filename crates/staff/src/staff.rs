@@ -152,6 +152,11 @@ impl Staff {
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
         let divided = plans.map_or(&[][..], |plans| &plans.divided);
         staff.desk.draw_sectors(&staff.map, buffers, divided);
+        // 맡긴 뒤로 틱이 흘렀다.
+        if plans.is_some_and(|plans| plans.tick != view.tick) {
+            let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
+            staff.desk.mark_uneven(&staff.map, buffers);
+        }
         let (ground, desk) = ((&staff.map, &staff.segments), &staff.desk);
         staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
         // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.
