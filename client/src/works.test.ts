@@ -145,6 +145,9 @@ describe("a work that is held", () => {
     const [stock, rest] = [store.production.list.lines.filter((l) => l.kind === Line.STOCK), store.production.list.lines.filter((l) => l.kind !== Line.STOCK)];
     store.production = { ...store.production, list: { ...store.production.list, lines: [...stock.map((l) => ({ ...l, on: true })), ...rest] } };
     expect(said()).toEqual([S.work.held]);
+    const met = { kind: Line.STOCK, progress: ProductionProgress.MET } as (typeof store.production.standings)[number];
+    store.production = { ...store.production, standings: [met] };
+    expect(said()).toEqual([S.work.heldToGather]);
   });
 });
 

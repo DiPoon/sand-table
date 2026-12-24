@@ -99,14 +99,15 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) {
     if (!store.production.held.has(first.id)) return { text: S.work.paused, urgent: false };
-    // Where products are gathered first, that is what holds it, unless the line of the stock stands above its own.
+    // Where products are gathered first, that is what holds it, unless the line of the stock stands above its own and is not full yet.
     // A railway takes from the end that holds more.
     const stock = (id: number) => store.provinces[id]?.own?.stock ?? 0;
     const from = first.kind === WorkKind.RAIL && stock(first.other) > stock(first.province) ? first.other : first.province;
     const own = store.production.works.get(first.id);
     const { lines } = store.production.list;
     const at = (kind: ProductionKind) => lines.findIndex((l) => l.kind === kind && l.on);
-    const forStock = at(ProductionKind.STOCK) >= 0 && at(ProductionKind.STOCK) < at(own ?? ProductionKind.MANUAL);
+    const full = store.production.standings.some((s) => s.kind === ProductionKind.STOCK && s.progress === ProductionProgress.MET);
+    const forStock = !full && at(ProductionKind.STOCK) >= 0 && at(ProductionKind.STOCK) < at(own ?? ProductionKind.MANUAL);
     if (forStock || !store.supply.rally.includes(from)) return { text: S.work.held, urgent: false };
     return { text: own === undefined ? S.work.heldToGather : S.work.heldForGood, urgent: false };
   }
