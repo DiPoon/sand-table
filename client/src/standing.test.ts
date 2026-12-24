@@ -13,10 +13,10 @@ const st = new StaticInfo(create(StaticDataSchema, {
   unitTypes: [{ key: "infantry", maxStrength: 100, maxOrg: 100 }],
   operations: { thresholds: [{ minOrg: 900n, minStrength: 750n }, { minOrg: 650n, minStrength: 450n }, { minOrg: 300n, minStrength: 150n }] },
 }));
-const mission = (kind: MissionKind): Mission => ({ kind, targets: [2], territory: [], borders: [], nations: [], everyone: false });
+const mission = (kind: MissionKind): Mission => ({ kind, targets: [2], territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false });
 const army = (id: number, more: Partial<Army> = {}): Army => ({
   id, name: `${id}`, commander: 0, founded: 0, place: id, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
+  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], due: [], sweepLost: false, gathered: false, resumes: false,
   endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });
 const division = (id: number, more: Partial<Division> = {}): Division => ({

@@ -8,7 +8,8 @@ use prost::Message;
 use proto::convert::WireError;
 use proto::{pb, staff as wire};
 use sim::{FactionId, ProvinceId, UnitTypeId};
-use staff::{Map, objectives};
+use staff::Map;
+use staff::objectives::{self, Sites};
 
 use crate::Error;
 
@@ -27,8 +28,8 @@ impl Designator {
 
     /// 지금 이 작전(`Task`)을 맡기면 정해질 임무(`Mission`). 맡길 수 없는 곳이면 비어 있다.
     ///
-    /// 바이트의 차례: 내 진영의 번호 하나, 칸마다 통제하는 진영의 번호(0은 없음), 칸마다 공장의 레벨,
-    /// 그리고 남은 것이 `Task`다.
+    /// 바이트의 차례: 내 진영의 번호 하나, 칸마다 통제하는 진영의 번호(0은 없음), 칸마다 공장의 레벨과
+    /// 허브의 레벨, 그리고 남은 것이 `Task`다.
     pub fn designate(&self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         let short = Error::Wire(WireError("the ground of another map"));
         let cells = self.map.provinces.len();
@@ -38,14 +39,18 @@ impl Designator {
         let Some((control, rest)) = rest.split_at_checked(cells) else {
             return Err(short);
         };
-        let Some((factories, task)) = rest.split_at_checked(cells) else {
+        let Some((factories, rest)) = rest.split_at_checked(cells) else {
             return Err(short);
         };
+        let Some((hubs, task)) = rest.split_at_checked(cells) else {
+            return Err(short);
+        };
+        let sites = Sites { factories, hubs };
         let faction = FactionId::new(us).ok_or(WireError("no faction"))?;
         let control: Vec<_> = control.iter().map(|&owner| FactionId::new(owner)).collect();
         let task = wire::task_from_message(&pb::Task::decode(task)?);
-        let mission = task
-            .and_then(|task| objectives::designate(&self.map, &control, factories, faction, &task));
+        let mission =
+            task.and_then(|task| objectives::designate(&self.map, &control, sites, faction, &task));
         Ok(mission.map_or_else(Vec::new, |mission| {
             wire::mission_message(&mission).encode_to_vec()
         }))

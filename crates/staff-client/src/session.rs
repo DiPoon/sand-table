@@ -55,12 +55,12 @@ impl Session {
         Self::default()
     }
 
-    /// 다음 스냅샷부터, 참모가 낸 이동마다 서버의 답을 [`Session::hear`]로 들려주겠다고 한다([`Staff::expect_answers`]).
+    /// 다음 스냅샷부터, 참모가 낸 이동과 편입마다 서버의 답을 [`Session::hear`]로 들려주겠다고 한다([`Staff::expect_answers`]).
     pub fn expect_answers(&mut self) {
         self.answers = true;
     }
 
-    /// 마지막 `Welcome` 뒤로 참모가 낸 것 가운데 `number`번째 이동이나 정지에 서버의 답이 왔다([`Staff::hear`]). 그것을 적용한 뷰보다 먼저
+    /// 마지막 `Welcome` 뒤로 참모가 낸 것 가운데 `number`번째 이동이나 정지나 편입에 서버의 답이 왔다([`Staff::hear`]). 그것을 적용한 뷰보다 먼저
     /// 넣는다.
     pub fn hear(&mut self, number: u32) {
         if let Some(staff) = self.staff() {

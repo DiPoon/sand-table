@@ -2,9 +2,9 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { ArmyViewSchema, CommandSchema, DeltaSchema, SnapshotSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { blocked, covers, independent, orderCommand, orderMarkers, shared, sharers, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
+import { assignable, blocked, covers, frontSize, independent, orderCommand, orderMarkers, restOfCoast, shared, sharers, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
 import type { Staff } from "./staff";
-import { type Army, type Division, Store, StaticInfo, type Task } from "./store";
+import { type Army, type Mission, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
 import { designatorOf, gridEdges, mapOf } from "./testkit";
 
@@ -21,7 +21,7 @@ const map = mapOf({
 });
 const st = new StaticInfo(map);
 const designator = await designatorOf(map);
-const designate = (task: Task) => designator.designate(control.map((controller) => ({ controller, factory: 0 })), 1, task)!;
+const designate = (task: Task) => designator.designate(control.map((controller) => ({ controller, factory: 0, hub: 0 })), 1, task)!;
 const occupy = (...provinces: number[]): Task => ({ kind: TaskKind.OCCUPY, provinces });
 const destroy = (seed: number): Task => ({ kind: TaskKind.DESTROY, provinces: [seed] });
 const front: Task = { kind: TaskKind.FRONT, provinces: [1] };
@@ -45,7 +45,7 @@ function makeStore() {
 function corps(...tasks: Task[]): Army {
   return {
     id: armyId, name: "A", commander: 1, founded: 0, place: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
-    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
+    field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], due: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED,
     queue: tasks.map((t) => designate(t)),
     orderIds: tasks.map((_, i) => BigInt(i + 1)), lastOrderId: BigInt(tasks.length),
@@ -100,7 +100,7 @@ describe("overlapping mission markers", () => {
   it("separates two destroys of the same land and preserves queue positions", () => {
     const queue = [8, 2].map((p) => designate({ kind: TaskKind.DESTROY, provinces: [p] }));
     const province = queue[0].targets[queue[0].targets.length >> 1];
-    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [], nations: [], everyone: false });
+    queue.splice(1, 0, { kind: MissionKind.BREACHED, borders: [], territory: [], targets: [], nations: [], everyone: false, ports: [], coast: [], shore: false });
     expect(orderMarkers(queue)).toEqual([
       { province, index: 0, offset: -12 },
       { province, index: 2, offset: 12 },
@@ -131,6 +131,16 @@ describe("provinces of a front where nobody stands", () => {
     // On its way through the sector of another corps of the field army: none of them counts it.
     store.divisions = [at(7, 4)];
     for (const army of [one, two, field]) expect(unmanned(store, army)).toEqual(new Set([1, 7]));
+  });
+
+  it("counts a port that divisions are set aside for, and no other", () => {
+    const { store, one } = shared();
+    one.queue = [{ ...one.queue[0], ports: [3, 4], coast: [5] }];
+    one.due = [3];
+    expect(unmanned(store, one)).toEqual(new Set([1, 7, 3]));
+    expect(restOfCoast(store, one)).toEqual([0, 2]);
+    store.divisions = [at(3, 1)];
+    expect(unmanned(store, one)).toEqual(new Set([1, 7]));
   });
 
   it("does not count those who are only passing, retreating, or holding something else", () => {
@@ -695,7 +705,7 @@ describe("pending organization commands", () => {
 });
 
 describe("orders for the same land", () => {
-  const mission = (kind: MissionKind, more: object = {}) => ({ kind, targets: [], territory: [], borders: [], nations: [], everyone: false, ...more });
+  const mission = (kind: MissionKind, more: object = {}) => ({ kind, targets: [], territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false, ...more });
   const border = (friendly: number, hostile: number) => ({ friendly, hostile });
 
   it("says when another order would add nothing", () => {
@@ -712,9 +722,41 @@ describe("orders for the same land", () => {
 
   it("counts the own provinces two fronts hold together", () => {
     const front = (...borders: [number, number][]) => mission(MissionKind.FRONT, { borders: borders.map(([a, b]) => border(a, b)) });
-    expect(shared(front([1, 5], [1, 6], [2, 6], [3, 7]), front([1, 9], [3, 7]))).toBe(2);
-    expect(shared(front([1, 5]), front([2, 5]))).toBe(0);
-    expect(shared(front([1, 5]), mission(MissionKind.OCCUPY, { targets: [1] }))).toBe(0);
+    expect(shared(front([1, 5], [1, 6], [2, 6], [3, 7]), front([1, 9], [3, 7]))).toEqual([1, 3]);
+    expect(shared(front([1, 5]), front([2, 5]))).toEqual([]);
+    expect(shared(front([1, 5]), mission(MissionKind.OCCUPY, { targets: [1] }))).toEqual([]);
+  });
+
+  it("counts the ports two fronts hold together, and the rest of the coast only for one without a border", () => {
+    const land = mission(MissionKind.FRONT, { everyone: true, borders: [border(1, 5)], ports: [3], coast: [4, 6] });
+    const shore = mission(MissionKind.FRONT, { shore: true, ports: [3], coast: [4, 6] });
+    expect(shared(land, land)).toEqual([1, 3]);
+    expect(shared(land, shore)).toEqual([3]);
+    expect(shared(shore, shore)).toEqual([3, 4, 6]);
+    expect(covers(land, { ...land, coast: [4] })).toBe(true);
+    expect(covers({ ...land, coast: [4] }, land)).toBe(false);
+    expect(covers(land, shore)).toBe(false);
+  });
+
+  it("tells of a province on a border and on the coast once", () => {
+    const front = mission(MissionKind.FRONT, { everyone: true, borders: [border(1, 5), border(1, 6)], ports: [1, 3], coast: [4, 6] });
+    expect(frontSize(front)).toEqual([1, 1, 2]);
+  });
+
+  it("lets a corps be told to hold the coast where one stands, and its order be taken back anywhere", () => {
+    const front = mission(MissionKind.FRONT, { everyone: true, borders: [border(1, 5)], ports: [3], coast: [4, 6] });
+    const field = { ...corps(), field: true, queue: [front], sectors: [{ province: 3, corps: 2 }], pins: [{ province: 6, corps: 2 }] } as unknown as Army;
+    expect([1, 3, 4, 5, 6].map((p) => assignable(field, p))).toEqual([true, true, false, false, true]);
+  });
+
+  it("says whether others hold the border, the coast or both", () => {
+    const land = mission(MissionKind.FRONT, { everyone: true, borders: [border(1, 5)], ports: [3], coast: [4, 6] });
+    const shore = mission(MissionKind.FRONT, { shore: true, ports: [3], coast: [4, 6] });
+    const holding = (id: number, front: Mission): Army => ({ ...corps(), id, queue: [front], running: true });
+    const on = (front: Mission, other: Mission) => sharers(holding(1, front), front, [holding(2, other)]).on;
+    expect(on(land, shore)).toBe("coast");
+    expect(on(land, land)).toBe("both");
+    expect(on({ ...land, ports: [] }, land)).toBe("border");
   });
 
   it("names who else stands on the border of a front, and whether a field army is among them", () => {

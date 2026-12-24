@@ -8,7 +8,8 @@ use std::collections::VecDeque;
 
 use mapgen::Options;
 use sim::{FactionId, ProvinceId, World};
-use staff::{Map, Mission, Task, objectives::designate};
+use staff::objectives::{Sites, designate};
+use staff::{Map, Mission, Task};
 
 #[test]
 fn coast_and_bridges_are_one_piece() {
@@ -83,7 +84,12 @@ fn targets_to_the_sea_are_valid_on_the_generated_map() {
     let world = data::load(&common::data_dir(), "generated").unwrap();
     let map = Map::of(&world);
     let factories: Vec<_> = world.provinces.iter().map(|p| p.factory).collect();
-    let designate = |control, us, task: &Task| designate(&map, control, &factories, us, task);
+    let hubs: Vec<_> = world.provinces.iter().map(|p| p.hub).collect();
+    let sites = Sites {
+        factories: &factories,
+        hubs: &hubs,
+    };
+    let designate = |control, us, task: &Task| designate(&map, control, sites, us, task);
     let mut counts = Vec::new();
     for index in 0..world.factions.len() {
         let us = FactionId::from_index(index);

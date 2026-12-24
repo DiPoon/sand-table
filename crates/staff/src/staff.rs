@@ -51,9 +51,11 @@ pub struct Staff {
     segments: Segments,
     /// 새로 시작할 때 직접 보낸 곳까지 잇지 못한 사단.
     cut_short: Vec<DivisionId>,
-    /// 이동마다 서버의 답을 듣기로 했는가([`Staff::expect_answers`]).
+    /// 이동과 편입마다 서버의 답을 듣기로 했는가([`Staff::expect_answers`]).
     answers: bool,
-    /// 지금까지 낸 이동과 정지의 수. 마지막 것의 번호이기도 하다.
+    /// 답이 아직 오지 않은 편입의 번호와 사단들. 답은 편입을 적용한 뷰보다 먼저 오므로, 그때까지 보는 뷰에는 옛 소속이 적혀 있다.
+    joining: BTreeMap<u32, Vec<DivisionId>>,
+    /// 지금까지 낸 이동과 정지와 편입의 수. 마지막 것의 번호이기도 하다.
     given: u32,
 }
 
@@ -104,11 +106,12 @@ impl Staff {
             postings: Vec::new(),
             cut_short: Vec::new(),
             answers: false,
+            joining: BTreeMap::new(),
             given: 0,
         }
     }
 
-    /// 앞으로 낼 이동과 정지마다 서버의 답을 [`Staff::hear`]로 들려주겠다고 한다.
+    /// 앞으로 낼 이동과 정지와 편입마다 서버의 답을 [`Staff::hear`]로 들려주겠다고 한다.
     ///
     /// 뷰가 늦게 읽히는 접속에서는 방금 낸 것이 다음 뷰에 보이지 않아도 잃은 것이 아니다. 답을 들으면 그 둘을 가릴 수 있어, 가는
     /// 중인 것을 틱마다 다시 내지 않는다. 듣지 않으면 뷰에 한 번 보이지 않은 것을 다시 낸다.
@@ -118,9 +121,10 @@ impl Staff {
         self.answers = true;
     }
 
-    /// 낸 것 가운데 `number`번째 이동이나 정지([`Staff::commands`]가 낸 차례로 1부터)에 서버의 답이 왔다. 그것을 적용한 뷰를
+    /// 낸 것 가운데 `number`번째 이동이나 정지나 편입([`Staff::commands`]가 낸 차례로 1부터)에 서버의 답이 왔다. 그것을 적용한 뷰를
     /// 보기 전에 들려준다. 접수했는지 거부했는지는 다음 뷰에서 드러나므로 묻지 않는다: 보이지 않으면 잃은 것이다.
     pub fn hear(&mut self, number: u32) {
+        self.joining.remove(&number);
         // 그 뒤에 같은 사단에 새로 냈으면 앞의 것이 어떻게 됐든 상관없다.
         let mut sent = self.sent.values_mut();
         if let Some(sent) = sent.find(|sent| sent.number == number) {
@@ -153,6 +157,9 @@ impl Staff {
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
         let divided = plans.map_or(&[][..], |plans| &plans.divided);
         staff.desk.draw_sectors(&staff.map, buffers, divided);
+        // 맡긴 계획이 이 틱의 것이어도 본다. 돌아와서 이동을 다음 뷰로 미룬 채 또 끊겼을 수 있다.
+        let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
+        staff.desk.mark_uneven(&staff.map, buffers);
         let (ground, desk) = ((&staff.map, &staff.segments), &staff.desk);
         staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
         // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.
@@ -196,7 +203,9 @@ impl Staff {
             for &army in &gone {
                 self.production.forget_corps(army);
             }
-            self.desk.observe(&self.map, &mut self.pathfinder, view);
+            let joining: Vec<_> = self.joining.values().flatten().copied().collect();
+            let pathfinder = &mut self.pathfinder;
+            self.desk.observe(&self.map, pathfinder, view, &joining);
         }
         // 없어진 군단의 칸은 남은 군단이 이번에 나눠 맡는다. 자리를 정한 다음에 따져야 전선 채우기가 곧 찰 칸에 사단을 만들지 않는다.
         if !gone.is_empty() {
@@ -365,6 +374,14 @@ impl Staff {
     pub fn commands(&mut self) -> Vec<sim::Order> {
         let due = self.due();
         let mut out = core::mem::take(&mut self.postings);
+        for order in &out {
+            if let sim::Order::Assign { divisions, .. } = order {
+                self.given += 1;
+                if self.answers {
+                    self.joining.insert(self.given, divisions.clone());
+                }
+            }
+        }
         for (division, route, afresh) in due {
             out.push(if route.is_empty() {
                 sim::Order::Halt { division }
@@ -482,6 +499,15 @@ impl Staff {
             })
             .map(|d| d.id)
             .collect()
+    }
+
+    /// 전선을 맡은 조직이 지금의 사단으로 꼭 지킬 항구(operations.md §5.2). 조직의 번호 순이고, 없는 조직은 뺀다.
+    pub fn due_ports(&mut self) -> Vec<(ArmyId, Vec<ProvinceId>)> {
+        self.decide();
+        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        let armies = desk.armies.iter().enumerate();
+        let due = armies.map(|(i, army)| (army.id, desk.due_ports(&self.map, i)));
+        due.filter(|(_, ports)| !ports.is_empty()).collect()
     }
 
     /// 자동 생산 목록.

@@ -3,7 +3,7 @@
 import { nationNames } from "../area";
 import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
 import { placeName } from "../names";
-import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
+import { type ArmyCommand, type Tool, borderCells, frontSize, independent, MAX_WAYPOINTS, restOfCoast, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
 import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, watchOf } from "../fleets";
 import { type Doing, doing, groupOf } from "../roster";
@@ -600,7 +600,6 @@ export class ArmyBar {
         li.dataset.orderId = String(orderId);
         li.setAttribute("aria-label", i ? S.nextOrder : S.currentOrder);
         const edit = button(li, "edit");
-        edit.title = S.editHint;
         edit.onclick = () => this.actions.edit(orderId);
         item = li;
       }
@@ -615,18 +614,26 @@ export class ArmyBar {
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
         : mission !== actual.queue[actual.orderIds.indexOf(orderId)] ? S.pending
         : i > 0 ? S.waiting : destination !== undefined ? (army.resumes ? S.resumes : S.meanwhile) : text;
-      const coverage = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
-      el("span", "task-status", edit, status + coverage);
+      const stands = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + coverage(store, army) : "";
+      el("span", "task-status", edit, status + stands);
+      edit.title = mission.ports.length || mission.coast.length ? `${S.coastHint}\n${S.editHint}` : S.editHint;
     });
     this.append.hidden = !queue.length;
     this.append.setAttribute("aria-pressed", String(editing < 0));
   }
 }
 
+/** Where the front of an army has divisions, and where not. */
+function coverage(store: Store, army: Army): string {
+  const front = army.queue[0], empty = unmanned(store, army).size;
+  if (!front.ports.length && !front.coast.length) return S.coverage(empty);
+  return S.coastCoverage(empty, borderCells(front).size > 0, army.due.length > 0, ...restOfCoast(store, army));
+}
+
 function taskLabel(store: Store, mission: Mission): string {
-  const { kind, targets, borders } = mission;
+  const { kind, targets } = mission;
   if (kind === MissionKind.BREACHED) return S.mission[kind];
-  const detail = kind === MissionKind.FRONT ? S.borders(borders.length)
+  const detail = kind === MissionKind.FRONT ? S.front(...frontSize(mission))
     : kind === MissionKind.OCCUPY ? S.progress(targets.filter((p) => store.provinces[p]?.controller === store.factionId).length, targets.length)
     : S.cells(targets.length);
   return missionName(mission, store.static ? nationNames(store.static, mission) : null) + " · " + detail;

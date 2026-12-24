@@ -43,6 +43,7 @@ mod nearest;
 pub mod objectives;
 
 mod army;
+mod coast;
 mod codec;
 mod costs;
 mod desk;

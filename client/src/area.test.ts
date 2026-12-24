@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { create } from "@bufbuild/protobuf";
 import { checkTask, Designator, nationNames, persistent } from "./area";
-import { missionName } from "./strings";
-import { RejectReason } from "./gen/sandtable/v1/sandtable_pb";
+import { missionName, S } from "./strings";
+import { LaneSchema, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import type { Staff } from "./staff";
 import { type Mission, StaticInfo, type Task } from "./store";
@@ -19,7 +20,7 @@ async function boardOf(width: number, height: number, nations: number, control: 
     factions: Array.from({ length: nations }, (_, i) => ({ key: `f${i + 1}`, name: `Faction ${i + 1}` })),
     maxQueued: 7,
   });
-  const provinces = control.map((controller, i) => ({ controller, factory: factories[i] }));
+  const provinces = control.map((controller, i) => ({ controller, factory: factories[i], hub: 0 }));
   const designator = await designatorOf(map);
   return { st: new StaticInfo(map), control, provinces, designate: (task: Task) => designator.designate(provinces, 1, task) as Mission | null };
 }
@@ -106,7 +107,7 @@ describe("designation on actual territory", () => {
 describe("the staff on the page", () => {
   const task = front(0);
   const map = mapOf({ terrains: [{ passable: true, moveCost: 1000n }], provinces: [{}, {}], edges: gridEdges(2, 1), factions: [{ key: "a" }, { key: "b" }] });
-  const ground = (a: number, b: number) => [{ controller: a, factory: 0 }, { controller: b, factory: 0 }];
+  const ground = (a: number, b: number) => [{ controller: a, factory: 0, hub: 0 }, { controller: b, factory: 0, hub: 0 }];
 
   it("answers about the ground it is asked with, never an earlier one", async () => {
     const designator = await designatorOf(map);
@@ -204,5 +205,45 @@ describe("queued missions", () => {
     expect(check([line, preview(occupy(4))!], occupy(), 1)).toBeNull();
     const failed = { ...line, kind: MissionKind.BREACHED, borders: [] };
     expect(check([line, failed], destroy(5), 1)).toBe(RejectReason.NO_OBJECTIVE);
+  });
+});
+
+describe("the coast a front guards", () => {
+  // Land of ours, two seas, and theirs: 0 1 2 | 3 | 4 | 5, and 6 by a sea of its own.
+  const map = mapOf({
+    terrains: [{ passable: true, moveCost: 1000n }, { passable: false, sea: true, moveCost: 1000n }],
+    provinces: [{}, {}, {}, { terrain: 1 }, { terrain: 1 }, {}, { terrain: 1 }],
+    edges: [{ a: 0, b: 1, distance: 40n }, { a: 1, b: 2, distance: 40n }],
+    lanes: [[1, 3], [2, 3], [3, 4], [4, 5], [5, 6]].map(([a, b]) => create(LaneSchema, { a, b, distance: 40n })),
+    factions: [{ key: "a" }, { key: "b" }],
+  });
+  const ground = [1, 1, 1, 0, 0, 2, 0].map((controller, i) => ({ controller, factory: Number(i === 1), hub: Number(i === 1) }));
+  const st = new StaticInfo(map);
+  const named = (m: Mission) => missionName(m, nationNames(st, m));
+
+  it("comes with a front of the own land and of the sea, and is told apart by name", async () => {
+    const designator = await designatorOf(map);
+    const land = designator.designate(ground, 1, front(0))!;
+    expect(land).toMatchObject({ everyone: true, shore: false, ports: [1], coast: [2], borders: [] });
+    const sea = designator.designate(ground, 1, front(3))!;
+    expect(sea).toMatchObject({ everyone: false, shore: true, ports: [1], coast: [2], borders: [] });
+    expect([named(land), named(sea)]).toEqual(["해안 전선", "해안 전선"]);
+    expect(named({ ...land, borders: [{ friendly: 0, hostile: 9 }] })).toBe("국경과 해안 전선");
+    // A sea without land of ours beside it.
+    expect(designator.designate(ground, 1, front(6))).toBeNull();
+    // Without its hub it is a province by the sea with a factory.
+    const razed = ground.map((p) => ({ ...p, hub: 0 }));
+    expect(designator.designate(razed, 1, front(0))).toMatchObject({ ports: [], coast: [1, 2] });
+  });
+
+  it("is told in provinces and ports", () => {
+    expect(S.front(12, 0, 0)).toBe("국경 12칸");
+    expect(S.front(37, 5, 0)).toBe("국경 37칸, 값진 항구 5곳");
+    expect(S.front(0, 8, 40)).toBe("값진 항구 8곳, 나머지 해안 40칸");
+    expect(S.front(0, 0, 3)).toBe("해안 3칸");
+    expect(S.front(0, 0, 0)).toBe("남은 곳 없음");
+    expect(S.coastCoverage(0, false, true, 5, 49)).toBe("항구에 모두 배치 · 그 밖의 해안 5/49칸에 배치");
+    expect(S.coastCoverage(0, true, true, 0, 60)).toBe("국경과 맡은 항구에 모두 배치 · 그 밖의 해안 0/60칸에 배치");
+    expect(S.coastCoverage(2, true, false, 0, 0)).toBe("사단 없는 곳 2칸");
   });
 });

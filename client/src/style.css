@@ -2090,6 +2090,12 @@ canvas.drawing ~ .panel.listing {
   width: 20px;
   border-top: 3px solid white;
 }
+.legend .rest-coast::before {
+  content: "";
+  display: inline-block;
+  width: 20px;
+  border-top: 1px solid white;
+}
 .legend .unmanned::before {
   background: #ffce67;
   border-top: 3px dotted #1b1d21;

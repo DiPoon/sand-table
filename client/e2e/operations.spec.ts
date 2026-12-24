@@ -18,7 +18,7 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
     return f.name || f.key;
   });
-  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [], nations: [], everyone: true };
+  const front = { kind: MissionKind.FRONT, borders, targets: [], territory: [], nations: [], everyone: true, shore: false };
   const posts = [...new Set(borders.map((b) => b.friendly))];
   let field = 0;
 
@@ -26,14 +26,14 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     await page.keyboard.press("f");
     await expect(page.getByRole("button", { name: "전선", exact: true })).toHaveAttribute("aria-pressed", "true");
     await pointAt(page, first);
-    await expect(page.locator(".hint")).toContainText(`${name} 전선 · 경계 ${borders.length}개`);
+    await expect(page.locator(".hint")).toContainText(`${name} 전선 · 국경 ${posts.length}칸`);
     for (const p of [north, rear]) {
       await pointAt(page, p);
-      await expect(page.locator(".hint")).toContainText(`전체 국경 전선 · 경계 ${borders.length}개`);
+      await expect(page.locator(".hint")).toContainText(`국경과 해안 전선 · 국경 ${posts.length}칸, 값진 항구 1곳, 나머지 해안 `);
     }
     await clickCell(page, rear);
-    expect((await planned(page)).queue).toEqual([front]);
-    expect((await applied(page)).queue).toEqual([front]); // the plan does not wait for a tick
+    expect((await planned(page)).queue).toMatchObject([front]);
+    expect((await applied(page)).queue).toMatchObject([front]); // the plan does not wait for a tick
     expect(borders.filter((e) => e.friendly === north).length).toBeGreaterThan(1);
     expect(posts.length).toBeGreaterThan(10);
     await expect(page.locator(".task-status")).toContainText("사단 없는 곳");
@@ -68,7 +68,8 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     expect(await applied(page)).toMatchObject({ running: true });
     const assigned = await page.evaluate(() => window.sandtable.store.armyDivisions(2).map((d) => d.post));
     expect(assigned.some((p) => p >= 0)).toBe(true);
-    expect(assigned.every((p) => p < 0 || posts.includes(p))).toBe(true);
+    const { ports } = (await applied(page)).queue[0]; // a share of them goes to the port
+    expect(assigned.every((p) => p < 0 || posts.includes(p) || ports.includes(p))).toBe(true);
     await stop.click();
     await advance(page);
     expect(await applied(page)).toMatchObject({ queue: [front], running: false, wait: Wait.PAUSED });
@@ -93,7 +94,8 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     await advance(page, 6);
     const assigned = await applied(page, field);
     expect(assigned).toMatchObject({ field: true, running: true, queue: [front] });
-    expect(assigned.sectors.map((s) => s.province).sort((a, b) => a - b)).toEqual(posts);
+    const held = [...posts, ...assigned.due].sort((a, b) => a - b);
+    expect(assigned.sectors.map((s) => s.province).sort((a, b) => a - b)).toEqual(held);
     expect(assigned.sectors.every((s) => s.corps === 1)).toBe(true);
     expect(await applied(page)).toMatchObject({ parent: field, wait: Wait.PAUSED, queue: [front] });
     await settled(other);
@@ -146,7 +148,7 @@ test("field army sectors, stopped corps, and direct orders at all three levels",
     await resume(page);
     await page.waitForFunction((id) => window.sandtable.store.division(id)!.post >= 0, counter.id, { timeout: 15000 });
     await pause(page);
-    expect((await applied(page, field)).queue).toEqual([front]);
+    expect((await applied(page, field)).queue).toMatchObject([front]);
   });
 
   await test.step("a right-click stops only the selected organization's operations, and keeps them", async () => {

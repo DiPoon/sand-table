@@ -20,7 +20,7 @@ import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
-import { type ArmyCommand, covers, independent, type Move, orderCommand, sharers, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
+import { type ArmyCommand, assignable, covers, frontSize, independent, type Move, orderCommand, sharers, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
   type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
@@ -1148,6 +1148,7 @@ export class Game {
         }
       } else if (army.queue.length) el("span", "current", this.legend, S.currentTarget);
       if (army.queue.length > 1) el("span", "next", this.legend, S.nextTarget);
+      if (front && army.queue[0].coast.length) el("span", "rest-coast", this.legend, S.restCoast);
       if (front) el("span", "unmanned", this.legend, S.unmanned);
       if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
       if (this.tool) el("span", "preview", this.legend, S.previewTarget);
@@ -1609,8 +1610,8 @@ export class Game {
 
   /** Others that hold the same border with a front of their own, rather than as one field army. */
   private tellShared(army: Army, front: Mission) {
-    const { others, cells, fields } = sharers(army, front, this.hl.armies);
-    if (others.length) this.toasts.show(S.sharedFront(others.map((a) => a.name), cells, fields), "info", 10_000);
+    const { others, cells, fields, on } = sharers(army, front, this.hl.armies);
+    if (others.length) this.toasts.show(S.sharedFront(others.map((a) => a.name), cells, fields, on), "info", 10_000);
   }
 
   private editedMission() {
@@ -1692,12 +1693,13 @@ export class Game {
       if (this.tool === "sector") {
         const mission = army.queue[0];
         const borders = mission.borders.filter((b) => b.friendly === hover);
-        invalid = !borders.length;
+        invalid = !assignable(army, hover);
+        const ports = borders.length || invalid ? [] : [hover];
         const name = (id: number | undefined) => this.hl.armies.find((a) => a.id === id)?.name;
         const current = name(army.sectors.find((s) => s.province === hover)?.corps);
         const pin = name(army.pins.find((s) => s.province === hover)?.corps);
         text = invalid ? S.sectorInvalid : S.assignment(current || S.unassigned, pin || S.sectorAuto);
-        this.hl.stroke = { mission: { ...mission, borders }, invalid, index: -1 };
+        this.hl.stroke = { mission: { ...mission, borders, ports, coast: [] }, invalid, index: -1 };
       } else {
         const task = this.tool === "occupy" ? (this.stroke ?? this.begin(hover)).task() : this.clicked(hover);
         const { mission, fault, same } = this.preview(army, task);
@@ -1710,7 +1712,7 @@ export class Game {
         else if (!mission) text = S.emptyOccupation;
         else if (same) text = S.already;
         else {
-          const detail = mission.kind === MissionKind.FRONT ? S.borders(mission.borders.length)
+          const detail = mission.kind === MissionKind.FRONT ? S.front(...frontSize(mission))
             : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
             : S.cells(mission.targets.length);
           text = S.preview(missionName(mission, nationNames(this.store.static!, mission)), detail);
@@ -1871,8 +1873,8 @@ export class Game {
       if (province < 0) return;
       this.hl.hover = -1;
       if (this.tool === "sector") {
-        const front = this.ordersOf(this.army)?.queue[0];
-        if (!front?.borders.some((edge) => edge.friendly === province)) return this.warn(S.sectorInvalid);
+        const army = this.ordersOf(this.army);
+        if (!army || !assignable(army, province)) return this.warn(S.sectorInvalid);
         this.sendToArmy({ case: "assignSector", value: { armyId: this.army, province, corps: this.sector } });
       } else if (this.tool !== "occupy") this.queue(this.clicked(province));
       return;

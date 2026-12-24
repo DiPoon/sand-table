@@ -218,9 +218,11 @@ export class Line implements LinePort {
    * Marches and halts of the staff whose results are still to come, with the tick they were to be
    * applied in, -1 until accepted, and what they are. Nobody asked for them one by one.
    */
-  private readonly quiet = new Map<number, { applied: number; what: string; march: number }>();
-  /** How many marches and halts the staff has given since the last welcome. It counts them as well: `march` above is one's number, 0 for the rest. */
-  private marched = 0;
+  private readonly quiet = new Map<number, { applied: number; what: string }>();
+  /** The marches, halts and changes of corps of the staff that the server has yet to answer, each with its number among those: the staff counts them as well. */
+  private readonly numbers = new Map<number, number>();
+  /** How many of those the staff has given since the last welcome. */
+  private numbered = 0;
   /** Those that the server has answered since the staff last got a message. */
   private heard: number[] = [];
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
@@ -502,7 +504,10 @@ export class Line implements LinePort {
     if (answer.commands) {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
         if (reshapes(cmd.case)) {
-          if (!this.command(cmd, posting)) unsent = true;
+          const seq = this.command(cmd, posting);
+          const number = cmd.case === "assignDivisions" ? ++this.numbered : 0; // counted even if the socket is closing
+          if (seq && number) this.numbers.set(seq, number);
+          if (!seq) unsent = true;
           else if (posting !== undefined) this.unheard.set(posting, { cmd, applied: -1 });
         }
         // The server would take the goal of the list for that of the player, who was first.
@@ -514,8 +519,11 @@ export class Line implements LinePort {
           if (!seq) continue; // the socket is closing
           if (cmd.case === "build" || cmd.case === "buildRail" || cmd.case === "raise" || cmd.case === "send") this.works.set(seq, cmd);
           const marches = cmd.case === "marchDivision" || cmd.case === "haltDivision";
-          if (marches) this.marches++;
-          this.quiet.set(seq, { applied: -1, what: cmd.case, march: marches ? ++this.marched : 0 });
+          if (marches) {
+            this.marches++;
+            this.numbers.set(seq, ++this.numbered);
+          }
+          this.quiet.set(seq, { applied: -1, what: cmd.case });
         }
       }
     }
@@ -670,7 +678,8 @@ export class Line implements LinePort {
       this.follow(msg.value.status);
       this.token = msg.value.sessionToken;
       this.quiet.clear();
-      this.marched = 0;
+      this.numbers.clear();
+      this.numbered = 0;
       this.works.clear();
       this.byHand.clear();
       // What the server took and has yet to apply: the next view does not show it either. It has no number any more.
@@ -758,6 +767,9 @@ export class Line implements LinePort {
    * view and goes on from there: nothing the player has to know.
    */
   private result(r: CommandResult, bytes: Uint8Array, at: number) {
+    const number = this.numbers.get(r.clientSeq);
+    this.numbers.delete(r.clientSeq);
+    if (number) this.heard.push(number);
     const said = this.unheard.get(r.clientSeq);
     if (said && r.status === CommandStatus.ACCEPTED) said.applied = Number(r.applyTick);
     else if (said?.cmd.case === "dissolveCorps") return this.stays(said.cmd, r.clientSeq, bytes, at);
@@ -775,7 +787,6 @@ export class Line implements LinePort {
     if (r.clientSeq <= LINE_SEQ) return this.show(bytes, at); // the player's own
     const asked = this.quiet.get(r.clientSeq);
     if (!asked) return; // given in the last match, and this one opened before it got to the server
-    if (asked.march) this.heard.push(asked.march);
     if (r.status === CommandStatus.ACCEPTED) {
       asked.applied = Number(r.applyTick);
       return;
