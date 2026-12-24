@@ -184,11 +184,13 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     await page.keyboard.press((await told(page)).key);
     await expect(count(page)).toHaveText("준비한 군단 3/3");
     await step(page, "done");
-    // What the card says now is so: each goes for the enemy, with nothing before it.
-    const first = await page.evaluate(() => window.sandtable.store.corps().map((a) => {
-      const { queue, running, destination } = window.sandtable.store.army(a.id)!;
-      return { kind: queue[0]?.kind, running, destination };
-    }));
+    // What the card says now is so: each goes for the enemy, with nothing before it. The card counts what the player ordered,
+    // also before the staff has answered: what the staff made of it is what is looked at here.
+    const first = [];
+    for (const id of await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id))) {
+      const { queue, running, destination } = await applied(page, id);
+      first.push({ kind: queue[0]?.kind, running, destination });
+    }
     expect(first).toEqual(Array(3).fill({ kind: MissionKind.MAINLAND, running: true, destination: undefined }));
     await paused(page, false);
     await expect(text(page)).toContainText("생산이 많은 쪽이 이깁니다");
