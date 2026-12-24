@@ -12,6 +12,8 @@ interface Exports {
   output(): number;
   output_len(): number;
   receive(): number;
+  expect_answers(): void;
+  hear(number: number): void;
   order(): number;
   commands(): number;
   plan(): number;
@@ -35,6 +37,22 @@ export class Staff {
   receive(message: Uint8Array): boolean {
     this.put(message);
     return this.check(this.wasm.receive()) === 1;
+  }
+
+  /**
+   * From the next Snapshot on hear() will tell of the answer to every march. Without this the staff gives a march again that
+   * the next view does not show.
+   */
+  expectAnswers() {
+    this.wasm.expect_answers();
+  }
+
+  /**
+   * The server has answered a march or halt, by its number among those that commands() gave since the last Welcome, from 1.
+   * Until then it is taken to be on the way, and is not given again. After it the next view shows whether it was applied.
+   */
+  hear(number: number) {
+    this.wasm.hear(number);
   }
 
   /** Takes a StaffOrder, a change of the plan. Returns 0 or the RejectReason. */
