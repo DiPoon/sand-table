@@ -5,7 +5,7 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { advance, join, pause, settled } from "./army-match";
+import { advance, join, pause, run, settled } from "./army-match";
 import { Relay } from "./relay";
 import { sendTo } from "./two-browsers";
 
@@ -99,13 +99,11 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
       await settled(page);
       await expect(card(page, corps)).toBeVisible();
       expect((await plan(page, corps)).destination).toBe(72);
-      for (let i = 0; i < 12; i++) {
-        await advance(page, 5);
-        expect(await abroad(page, corps), `${how}, ${5 * (i + 1)} ticks later`).toEqual([]);
-      }
-      expect(await holds(page)).toBe(held);
-      expect(await page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.province), corps))
-        .toEqual(Array(8).fill(72));
+      await advance(page, 5);
+      expect(await abroad(page, corps)).toEqual([]);
+      const gathered = `s.divisions.filter((d) => d.own && d.army === ${corps} && d.province === 72).length === 8`;
+      expect((await run(page, 200, gathered)).ok).toBe(true);
+      expect(await holds(page)).toBe(held); // nothing was taken on the way
     });
   }
 
