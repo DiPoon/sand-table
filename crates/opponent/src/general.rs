@@ -7,6 +7,7 @@ use staff::{Map, Order, Staff};
 use view::View;
 
 use crate::ground::Ground;
+use crate::lanes::Lanes;
 use crate::navy::{Landing, Navy};
 use crate::offensive::{self, Course, Goal, Offensive, Plan};
 use crate::organize::{self, Corps};
@@ -53,6 +54,8 @@ pub struct General {
     list_due: u64,
     /// 바다의 일.
     navy: Navy,
+    /// 막아 둔 바닷길.
+    lanes: Lanes,
 }
 
 impl General {
@@ -78,6 +81,7 @@ impl General {
             losses: Vec::new(),
             list_due: 0,
             navy: Navy::new(),
+            lanes: Lanes::default(),
         }
     }
 
@@ -99,6 +103,7 @@ impl General {
     /// 따질 때가 아니어도 틱마다 보는 것.
     pub(crate) fn watch(&mut self, map: &Map, view: &View) {
         self.navy.watch(map, view, self.us);
+        self.lanes.watch(map, view);
     }
 
     /// 이 뷰에서 따질 때인가.
@@ -146,6 +151,7 @@ impl General {
         let strikes = self.policy.strikes(tick);
         navy.judge(ground, &corps, staff, strikes, attacks, home);
         self.navy = navy;
+        self.lanes.judge(ground, staff);
         organize::release(staff, |id| self.attacks(id) || self.navy.uses(id));
     }
 

@@ -1645,6 +1645,9 @@ fn supplies_go_around_the_seas_the_player_closed() {
     game.until("a ship leaves", 10, |g| g.waters() == [2, 3, 4]);
     game.forbid(&[3], true);
     assert_eq!(game.staff.forbidden_waters(), [p(3)]);
+    // 다음에 따질 차례를 기다리지 않는다.
+    game.run(3);
+    assert!(!game.waters().contains(&3), "{:?}", game.waters());
     game.until("it goes around", 10, |g| g.waters() == [8, 9, 10, 11]);
     for _ in 0..60 {
         game.step();
@@ -1684,6 +1687,22 @@ fn a_port_cut_off_by_closed_seas_is_named_and_waits() {
     game.forbid(&[9], false);
     game.until("it sails again", 12, |g| g.waters() == [8, 9, 10, 11]);
     assert_eq!(game.staff.severed_ports(), []);
+}
+
+/// 서버는 정해진 칸 수보다 긴 길을 받지 않는다. 돌아가는 길이 그보다 길면 길이 없는 것과 같다.
+#[test]
+fn a_way_around_too_long_for_the_server_is_no_way() {
+    for (most, around) in [(6, true), (5, false)] {
+        let mut world = two_ways();
+        world.rules.economy.max_route = most;
+        let mut game = Match::new(world);
+        game.hurt(1, 2000);
+        game.look();
+        game.forbid(&[3], true);
+        game.run(12);
+        assert_eq!(game.waters().contains(&9), around);
+        assert_eq!(game.staff.severed_ports().is_empty(), around);
+    }
 }
 
 /// 첫 항구를 짓는 해안도 같다. 풀면 배가 온다.
