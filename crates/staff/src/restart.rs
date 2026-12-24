@@ -180,6 +180,9 @@ pub(crate) fn resume(
     }
     desk.divisions = divisions;
     if plans.is_some() {
+        // 판이 되돌아갔으면 그때의 군함은 아직 나오지 않았고, 다시 나올 때 같은 번호를 받는다.
+        let last = desk.divisions.last().map(|d| d.id);
+        desk.fleets.newest = desk.fleets.newest.min(last);
         desk.keep_fleets(map);
     } else {
         desk.form_fleets(map);

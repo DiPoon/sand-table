@@ -200,6 +200,67 @@ fn an_order_to_a_fleet_is_the_same_as_to_each_of_its_ships() {
         each.order(order).unwrap();
     }
     assert_eq!(fleet.staff.commands(), each.staff.commands());
+
+    // 잇기와 거두기도 같다. 하나는 물러나는 중이다.
+    for g in [&mut fleet, &mut each] {
+        g.state.divisions[1].retreating = true;
+        g.state.divisions[1].path = [p(4)].into();
+        g.step();
+    }
+    let destination = p(5);
+    let next = |division| Order::MoveNext {
+        division,
+        destination,
+    };
+    fleet.order(then(1, 5)).unwrap();
+    let answers = ids(&[1, 2, 3]).into_iter().map(|id| each.order(next(id)));
+    let answers: Vec<_> = answers.collect();
+    assert_eq!(answers, [Ok(()), Err(Refusal::DivisionRetreating), Ok(())]);
+    for tick in 0..200 {
+        if tick == 100 {
+            fleet.order(send(1, 9)).unwrap();
+            fleet.order(then(1, 2)).unwrap();
+            for id in ids(&[1, 2, 3]) {
+                let destination = p(9);
+                let division = id;
+                let first = Order::Move {
+                    division,
+                    destination,
+                };
+                each.order(first).unwrap();
+                let destination = p(2);
+                each.order(Order::MoveNext {
+                    division,
+                    destination,
+                })
+                .unwrap();
+            }
+        }
+        if tick == 110 {
+            fleet.order(Order::RecallFleet { fleet: 1 }).unwrap();
+            for division in ids(&[1, 2, 3]) {
+                each.order(Order::Recall { division }).unwrap();
+            }
+        }
+        assert_eq!(fleet.staff.commands(), each.staff.commands(), "{tick}");
+        assert_eq!(fleet.state, each.state, "{tick}");
+        fleet.step();
+        each.step();
+    }
+}
+
+/// `Shift`로 이은 곳에는 앞의 곳을 거쳐 간다.
+#[test]
+fn what_is_added_to_a_fleet_comes_after_what_it_does() {
+    let mut g = Game::new(&[2, 2]);
+    g.order(send(1, 6)).unwrap();
+    g.order(then(1, 3)).unwrap();
+    let mut farthest = 0;
+    for _ in 0..200 {
+        g.step();
+        farthest = farthest.max(g.at(1)).max(g.at(2));
+    }
+    assert_eq!((farthest, g.at(1), g.at(2)), (6, 3, 3));
 }
 
 /// 물러나는 배는 두고 간다. 모두 물러나고 있으면 받지 않는다.
@@ -266,6 +327,58 @@ fn a_new_ship_joins_the_fleet_that_stands_where_it_came_out() {
     g.order(send(1, 9)).unwrap();
     g.wait(100);
     assert_eq!(g.fleets(), [(1, vec![1, 20]), (2, vec![2])]);
+}
+
+/// 경유지에 막 닿은 함대는 서 있는 것이 아니다. 물러나는 함대도 그렇고, 다시 접속해서 봐도 같다.
+#[test]
+fn a_new_ship_does_not_join_a_fleet_that_is_leaving() {
+    let mut g = Game::new(&[2]);
+    g.order(send(1, 5)).unwrap();
+    g.order(then(1, 9)).unwrap();
+    let mut ticks = 0;
+    let mut before = g.state.clone();
+    while g.at(1) != 5 {
+        before = g.state.clone();
+        g.step();
+        ticks += 1;
+    }
+    let mut g = Game::new(&[2]);
+    g.order(send(1, 5)).unwrap();
+    g.order(then(1, 9)).unwrap();
+    g.wait(ticks - 1);
+    assert_eq!(g.state, before);
+    g.launch(20, 5);
+    g.step();
+    assert_eq!(g.at(1), 5);
+    assert_eq!(g.fleets(), [(1, vec![1])]);
+
+    let mut g = Game::new(&[2]);
+    g.state.divisions[0].retreating = true;
+    g.state.divisions[0].path = [p(3), p(4)].into();
+    g.step();
+    g.launch(20, 2);
+    let mut back = Game::new(&[2]);
+    (back.state, back.staff) = (g.state.clone(), g.staff.clone());
+    back.restart();
+    g.step();
+    assert_eq!((g.at(1), g.fleets()), (2, vec![(1, vec![1])]));
+    assert_eq!(back.fleets(), g.fleets());
+}
+
+/// 서버가 죽어 판이 되돌아가면, 다시 나온 군함은 같은 번호를 받는다. 그래도 새 군함이다.
+#[test]
+fn a_ship_that_comes_out_again_after_a_rewind_is_new() {
+    let mut g = Game::new(&[2, 2]);
+    let old = g.state.clone();
+    g.launch(20, 2);
+    g.step();
+    assert_eq!(g.fleets(), [(1, vec![1, 2, 20])]);
+    g.state = old;
+    g.restart();
+    assert_eq!(g.fleets(), [(1, vec![1, 2])]);
+    g.launch(20, 2);
+    g.step();
+    assert_eq!(g.fleets(), [(1, vec![1, 2, 20])]);
 }
 
 #[test]

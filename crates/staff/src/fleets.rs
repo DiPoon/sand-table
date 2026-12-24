@@ -83,7 +83,8 @@ impl Desk {
             let stands = |&ship: &DivisionId| {
                 let at = self.find_division(ship);
                 at.map(|i| &self.divisions[i])
-                    .is_some_and(|d| d.location == new.location && d.path.is_empty())
+                    .filter(|d| d.location == new.location && !d.retreating)
+                    .is_some_and(|d| d.path.is_empty() && d.waypoints.is_empty())
             };
             let mut there = fleets.list.iter();
             let there = there.find(|fleet| fleet.ships.iter().any(stands));
