@@ -1823,6 +1823,9 @@ pub struct WatchPlan {
     /// province IDs: enemies there are too strong to go to, or to pass
     #[prost(uint32, repeated, tag="5")]
     pub outmatched: ::prost::alloc::vec::Vec<u32>,
+    /// it cannot go home for an enemy too strong there, or on the way
+    #[prost(bool, tag="6")]
+    pub barred: bool,
 }
 /// What the automatic supply goes by, and why something does not get what it takes.
 #[derive(Clone, PartialEq, ::prost::Message)]

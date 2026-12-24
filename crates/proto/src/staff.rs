@@ -668,11 +668,13 @@ fn fleet_message(fleet: &Fleet) -> pb::FleetPlan {
         out: watch.out.map(|sortie| sortie.at.0),
         resting: watch.resting.iter().map(|ship| ship.0).collect(),
         outmatched: {
-            let mut seas: Vec<_> = watch.outmatched.iter().map(|o| o.by.0).collect();
+            let abroad = watch.outmatched.iter().filter(|o| o.at != watch.home);
+            let mut seas: Vec<_> = abroad.map(|o| o.by.0).collect();
             seas.sort_unstable();
             seas.dedup();
             seas
         },
+        barred: watch.outmatched.iter().any(|o| o.at == watch.home),
     });
     pb::FleetPlan {
         number: *number,

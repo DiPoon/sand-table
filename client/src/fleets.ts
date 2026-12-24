@@ -41,9 +41,9 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: bool
   const { watch } = fleet;
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
+  if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
   if (allRest(fleet)) return { text: S.lanes.resting, stuck: false };
-  if (watch.outmatched.includes(watch.home)) return { text: S.lanes.shutOut, stuck: true };
   if (watch.outmatched.length) {
     const names = [...new Set(watch.outmatched.map((sea) => placeName(store.static, sea)))]; // the open sea has but one
     return { text: S.lanes.outmatched(names[0], names.length - 1), stuck: true };
@@ -99,19 +99,23 @@ export class FleetWatch {
       if (!watch) continue;
       const name = S.fleet(number);
       for (const sea of watch.outmatched) {
-        const kind = sea === watch.home ? "home" : "out";
-        const text = kind === "home" ? S.lanes.toldShutOut(name) : S.lanes.toldOutmatched(name, placeName(store.static, sea));
-        now.set(`${number} ${sea}`, { text, fleet: number, sea, kind });
+        now.set(`${number} ${sea}`, { text: S.lanes.toldOutmatched(name, placeName(store.static, sea)), fleet: number, sea, kind: "out" });
       }
+      if (watch.barred) now.set(`${number} home`, { text: S.lanes.toldShutOut(name), fleet: number, sea: watch.home, kind: "home" });
       if (spent(store, fleet)) now.set(`${number} spent`, { text: S.lanes.toldSpent(name), fleet: number, sea: watch.home, kind: "spent" });
     }
     const { before, told } = this;
     this.before = new Set(now.keys());
+    if (!before) return [];
     return [...now].flatMap(([key, { kind, ...news }]) => {
+      if (before.has(key)) return [];
       const last = told.get(`${news.fleet} ${kind}`);
-      if (before?.has(key) || (last !== undefined && store.tick < last + TOLD)) return [];
+      if (last !== undefined && store.tick < last + TOLD) {
+        this.before!.delete(key); // to be told later, if it lasts
+        return [];
+      }
       told.set(`${news.fleet} ${kind}`, store.tick);
-      return before ? [news] : [];
+      return [news];
     });
   }
 }

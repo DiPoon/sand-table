@@ -536,7 +536,7 @@ export interface Fleet {
   number: number;
   ships: number[];
   /** Its orders to keep the sea lanes, if it has them: from where, how far, and where it is out to, or -1. */
-  watch?: { home: number; reach: number; out: number; resting: number[]; outmatched: number[] };
+  watch?: { home: number; reach: number; out: number; resting: number[]; outmatched: number[]; barred: boolean };
 }
 
 export interface Division {
@@ -1024,7 +1024,7 @@ export class Store {
     this.fleets = (this.plan?.fleets ?? []).map(({ number, ships, watch }) => ({
       number,
       ships: [...ships],
-      watch: watch && { home: watch.home, reach: watch.reach, out: watch.out ?? -1, resting: [...watch.resting], outmatched: [...watch.outmatched] },
+      watch: watch && { home: watch.home, reach: watch.reach, out: watch.out ?? -1, resting: [...watch.resting], outmatched: [...watch.outmatched], barred: watch.barred },
     }));
     this.production = productionFrom(this.plan?.production);
     const at = this.plan?.supply;

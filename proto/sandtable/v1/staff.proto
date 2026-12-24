@@ -260,6 +260,7 @@ message WatchPlan {
   optional uint32 out = 3; // province ID: the sea it has gone out to
   repeated uint32 resting = 4; // division IDs: worn out, they stay at home till they are fit
   repeated uint32 outmatched = 5; // province IDs: enemies there are too strong to go to, or to pass
+  bool barred = 6; // it cannot go home for an enemy too strong there, or on the way
 }
 
 // What the automatic supply goes by, and why something does not get what it takes.

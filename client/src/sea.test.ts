@@ -641,7 +641,7 @@ describe("land over the sea without a port", () => {
 describe("a fleet that keeps the sea lanes", () => {
   type Watch = NonNullable<Store["fleets"][number]["watch"]>;
   const fleet = (watch?: Partial<Watch>) => ({
-    number: 1, ships: [2, 3], ...(watch && { watch: { home: 2, reach: 1, out: -1, resting: [], outmatched: [], ...watch } }),
+    number: 1, ships: [2, 3], ...(watch && { watch: { home: 2, reach: 1, out: -1, resting: [], outmatched: [], barred: false, ...watch } }),
   });
 
   beforeEach(() => {
@@ -661,7 +661,7 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(says({ resting: [2, 3], home: 3 })).toEqual({ text: S.lanes.spent, stuck: true });
     // One that has left the fleet does not count for one that rests.
     expect(says({ resting: [2, 5], home: 3 }).text).toBe(S.lanes.on);
-    expect(says({ outmatched: [2, 4] })).toEqual({ text: S.lanes.shutOut, stuck: true });
+    expect(says({ barred: true, outmatched: [4], resting: [2, 3] })).toEqual({ text: S.lanes.shutOut, stuck: true });
     expect(says({ outmatched: [3, 4], home: 2 }).text).toBe(S.lanes.outmatched("먼바다", 1));
     // An enemy warship at the port, or a fight, does not send it to look for another.
     store.provinces[1].inBattle = true;
@@ -681,7 +681,6 @@ describe("a fleet that keeps the sea lanes", () => {
       return news.observe(store).map(({ text, sea }) => [text, sea]);
     };
     expect(told({ outmatched: [4] })).toEqual([]);
-    store.tick += 24;
     expect(told({ outmatched: [3, 4] })).toEqual([[S.lanes.toldOutmatched("1함대", "먼바다"), 3]]);
     expect(told({ outmatched: [3, 4] })).toEqual([]);
     expect(told({ outmatched: [3] })).toEqual([]);
@@ -689,7 +688,12 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(told({})).toEqual([]);
     store.tick += 24;
     expect(told({ outmatched: [3] })).toHaveLength(1);
-    expect(told({ outmatched: [2] })).toEqual([[S.lanes.toldShutOut("1함대"), 2]]);
+    // Another soon after waits its turn, but is not lost.
+    expect(told({ outmatched: [3, 4] })).toEqual([]);
+    store.tick += 24;
+    expect(told({ outmatched: [3, 4] })).toEqual([[S.lanes.toldOutmatched("1함대", "p5 앞바다"), 4]]);
+    expect(told({ outmatched: [3, 4] })).toEqual([]);
+    expect(told({ barred: true })).toEqual([[S.lanes.toldShutOut("1함대"), 2]]);
     expect(told({ home: 3, resting: [2, 3] })).toEqual([[S.lanes.toldSpent("1함대"), 3]]);
     expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
     expect(told({ resting: [2, 3] })).toEqual([]);
