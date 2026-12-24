@@ -32,6 +32,7 @@ mod overseas;
 mod resume;
 mod supply;
 
+pub(crate) use overseas::Phase;
 pub(crate) use resume::{Cancelled, ShutWater, Wishes};
 pub use supply::Lack;
 pub(crate) use supply::{AskedSend, Supply};

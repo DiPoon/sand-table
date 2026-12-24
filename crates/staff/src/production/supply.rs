@@ -102,7 +102,7 @@ pub(crate) struct Supply {
     pub walled: Vec<ProvinceId>,
     /// 길이 막은 곳 가운데, 더 나를 길은 찾았지만 값을 댈 재고가 모자라 아직 넓히지 못하는 곳. 번호 순.
     pub unpaid: Vec<ProvinceId>,
-    /// 받는 항구마다 바다로 하루 동안 지나간 것과 잃은 것, 그리고 쉬는 바다 칸. 쉬는 칸만 맡긴다([`super::resume::ShutWater`]).
+    /// 하루 안에 보급을 잃었거나 쉬는 바다 칸. 다시 접속해도 잊지 않게 맡긴다([`super::resume::ShutWater`]).
     pub waters: BTreeMap<ProvinceId, Water>,
     /// 마지막으로 시험 삼아 보낸 것을 잃은 틱.
     pub failed: Option<u64>,

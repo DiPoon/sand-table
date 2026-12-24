@@ -112,6 +112,15 @@ impl Match {
         self.look();
     }
 
+    /// 다시 접속한다.
+    fn reload(&mut self) {
+        let map = Map::of(self.engine.world());
+        let kept = self.staff.plans().write(&map, side(0));
+        let kept = staff::Plans::read(&map, side(0), &kept).unwrap();
+        let view = View::build(self.engine.world(), &self.state, side(0));
+        self.staff = Staff::restart(map, side(0), &view, &[], Some(&kept));
+    }
+
     fn run(&mut self, ticks: usize) {
         for _ in 0..ticks {
             self.step();
@@ -452,11 +461,7 @@ fn coming_back_does_not_forget_a_blockade() {
             let sunk = &game.state.factions[0].sunk;
             days[tick / 24] += sunk.iter().map(|loss| loss.amount).sum::<i64>() / PRODUCT;
             if tick >= 24 && tick % every == 0 {
-                let map = Map::of(game.engine.world());
-                let kept = game.staff.plans().write(&map, side(0));
-                let kept = staff::Plans::read(&map, side(0), &kept).unwrap();
-                let view = View::build(game.engine.world(), &game.state, side(0));
-                game.staff = Staff::restart(map, side(0), &view, &[], Some(&kept));
+                game.reload();
                 assert_eq!(game.staff.shut_ports(), [p(PORT)], "{every} {tick}");
             }
         }
@@ -701,8 +706,7 @@ fn no_more_is_sent_than_the_port_can_hold() {
     assert!(sailed);
 }
 
-/// 바닷길 전체로 센다. 군함이 한 척씩 여러 칸에 흩어져 있어도 한 칸에 모인 것과 같다. 시험은 지나간 칸이 아니라 닿은 것으로
-/// 가린다.
+/// 바닷길 전체로 센다. 군함이 한 척씩 여러 칸에 흩어져 있어도 한 칸에 모인 것과 같다. 다시 접속해도 잊지 않는다.
 #[test]
 fn warships_spread_over_a_lane_stop_it_together() {
     for vision in [0, 3] {
@@ -722,6 +726,8 @@ fn warships_spread_over_a_lane_stop_it_together() {
             let sunk = &game.state.factions[0].sunk;
             days[tick / 24] += sunk.iter().map(|loss| loss.amount).sum::<i64>() / PRODUCT;
         }
+        assert_eq!(game.staff.shut_ports(), [p(PORT)], "{vision}");
+        game.reload();
         assert_eq!(game.staff.shut_ports(), [p(PORT)], "{vision}");
         let most = if vision == 0 { 200 } else { 0 };
         assert!(
@@ -1097,4 +1103,155 @@ fn a_trial_from_a_dry_port_waits_for_a_full_load() {
         let (arrived, lost) = day(&mut game, trickle);
         assert!(arrived * 2 > lost, "{arrived} {lost}");
     }
+}
+
+/// 시험할 만큼이 항구에 없고 안쪽의 철도가 가늘어도, 항구로 모은 다음에 시험한다. 그러지 않으면 군함이 떠난 뒤에도 바닷길이
+/// 끝내 열리지 않는다. 항구에 조금 남아 있어도 같다.
+#[test]
+fn a_trial_is_gathered_at_a_dry_port() {
+    // 섬에 자리가 100뿐이면, 60이 있을 때 채울 것이 가장 작은 보내기보다 적다.
+    for (left_at_port, room) in [(0, 3000), (60, 3000), (60, 100)] {
+        let mut world = island();
+        world.rules.economy.hub_storage[0] = room * PRODUCT;
+        world.rules.vision_range = 0;
+        (world.provinces[0].factory, world.provinces[0].hub) = (0, 2);
+        add_rail(&mut world, 0, HOME, 1);
+        for _ in 0..3 {
+            add_division(&mut world, 1, 3, None);
+            world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        }
+        let mut game = Match::new(world);
+        day(&mut game, |g| g.hurt(1, 1000));
+        assert_eq!(game.staff.shut_ports(), [p(PORT)]);
+        game.state.divisions.truncate(1);
+        game.state.provinces[HOME].stock = left_at_port * PRODUCT;
+        game.state.provinces[0].stock = 5000 * PRODUCT;
+        let mut arrived = 0;
+        for _ in 0..3 {
+            arrived += day(&mut game, |g| {
+                g.hurt(1, 1000);
+                g.state.provinces[PORT].stock = 0;
+                g.state.provinces[FRONT].stock = 0;
+            })
+            .0;
+        }
+        assert_eq!(game.staff.shut_ports(), [], "{left_at_port}");
+        assert!(arrived > 200, "{left_at_port}: {arrived}");
+    }
+}
+
+/// 시험 삼아 보낸 것이 앞의 칸에서 다 가라앉으면, 가 보지 못한 뒤의 칸은 열린 것이 아니다. 그 칸만 지나는 다른 길도 시험부터
+/// 한다.
+#[test]
+fn a_trial_lost_on_the_way_opens_nothing_beyond() {
+    const OTHER: usize = 20;
+    let mut world = archipelago(&[(10, 2)]);
+    flood(&mut world, 9, &[OTHER]);
+    flood(&mut world, 15, &[]); // 섬과 다른 항구는 땅으로 이어지지 않는다
+    world.provinces[OTHER].hub = 2;
+    for _ in 0..5 {
+        add_division(&mut world, 1, 2, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+    }
+    let mut game = Match::new(world);
+    // 앞의 칸은 첫날에 둘이고, 시험할 때는 다섯이라 남김없이 가라앉힌다.
+    let mut more = game.state.divisions.split_off(5);
+    game.look();
+    let mut crossed = false;
+    for tick in 0..96 {
+        game.hurt(1, 1000);
+        game.state.provinces[10].stock = 0;
+        if tick == 12 {
+            game.state.divisions.append(&mut more);
+            game.look();
+        }
+        game.step();
+        let sunk = &game.state.factions[0].sunk;
+        if crossed && !sunk.is_empty() {
+            assert!(sunk[0].amount <= 100 * PRODUCT, "{sunk:?}");
+            return;
+        }
+        // 첫 시험을 잃은 다음에야 다른 항구에 재고가 생긴다.
+        if tick > 24 && !crossed && !sunk.is_empty() {
+            assert_eq!((sunk.len(), sunk[0].at), (1, p(2)), "다 가라앉아야 한다");
+            crossed = true;
+            game.state.provinces[HOME].stock = 0;
+            game.state.provinces[0].stock = 0;
+            game.state.provinces[OTHER].stock = 3000 * PRODUCT;
+        }
+    }
+    panic!("다시 시험하지 않았다");
+}
+
+/// 받는 항구에 자리가 조금뿐이면 적 군함이 보이는 바다로 보내지 않는다. 조금씩 지나가는 것은 모두 가라앉는다.
+#[test]
+fn a_port_with_little_room_gets_nothing_past_a_warship() {
+    for (room, sails) in [(80, false), (300, true)] {
+        let mut world = island();
+        world.rules.vision_range = 3;
+        world.rules.economy.hub_storage[0] = room * PRODUCT;
+        add_division(&mut world, 1, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        let mut game = Match::new(world);
+        let (arrived, lost) = day(&mut game, |g| g.hurt(1, 1000));
+        assert_eq!((arrived > 0, lost > 0), (sails, sails), "{room}");
+    }
+}
+
+/// 땅 하나로 보낼 것은 항구 하나에 모은다. 항구마다 조금씩 나누어 모으면 어디서도 늦게 떠난다.
+#[test]
+fn what_goes_to_one_land_is_gathered_at_one_port() {
+    let mut world = archipelago(&[(10, 1)]);
+    world.provinces[0].factory = 0;
+    flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+    for port in [20, 22] {
+        flood(&mut world, 2, &[port]);
+        world.provinces[port].hub = 2;
+        add_rail(&mut world, port.min(21), port.max(21), 1);
+    }
+    world.provinces[21].hub = 2;
+    let mut game = Match::new(world);
+    game.state.provinces[HOME].stock = 0;
+    game.state.provinces[21].stock = 3000 * PRODUCT;
+    game.hurt(1, 1000);
+    let gathered = |g: &Match| [20, 22].map(|port| g.state.provinces[port].stock > 0);
+    game.until("the first gathering", 24, |g| gathered(g) != [false; 2]);
+    while game.state.provinces[20].stock < 100 * PRODUCT {
+        assert_eq!(gathered(&game), [true, false]);
+        game.step();
+    }
+}
+
+/// 같은 항구에서 다른 섬으로 먼저 실어 가서 시험할 만큼이 남지 않으면, 모자란 채로 시험하지 않는다.
+#[test]
+fn a_trial_is_never_smaller_than_it_must_be() {
+    let mut world = archipelago(&[(4, 3), (7, 0)]);
+    world.rules.economy.hub_storage[0] = 130 * PRODUCT;
+    world.provinces[7].hub = 1;
+    world.provinces[0].factory = 0;
+    flood(&mut world, 6, &[HOME]);
+    let mut game = Match::new(world);
+    day(&mut game, |g| {
+        (1..=2).for_each(|id| g.hurt(id, 1000));
+        g.state.provinces[HOME].stock = 3000 * PRODUCT;
+    });
+    // 7의 창고가 작아서 다 가져가지 않고 70을 남긴다.
+    assert_eq!(game.staff.shut_ports(), [p(4)]);
+    let mut both = false;
+    for tick in 0..72 {
+        game.hurt(1, 1000);
+        game.hurt(2, 1000);
+        for island in [4, 7] {
+            game.state.provinces[island].stock = 0;
+        }
+        game.state.provinces[HOME].stock = 200 * PRODUCT;
+        game.step();
+        let sends = &game.state.sends[0].list;
+        for send in sends.iter().filter(|s| s.path.contains(&p(3))) {
+            let all = send.moved + send.left;
+            assert!(all == 0 || all >= 100 * PRODUCT, "{tick}: {send:?}");
+        }
+        both |= sends.iter().any(|s| s.to() == p(7));
+    }
+    assert!(both);
 }

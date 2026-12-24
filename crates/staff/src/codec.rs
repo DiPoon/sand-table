@@ -18,8 +18,8 @@ use crate::map::Map;
 use crate::objectives::{Against, Mission};
 use crate::plans::{March, Plans, Waiting};
 use crate::production::{
-    Cancelled, GivenUp, Line, ProductionList, RefusedLink, RefusedRelief, ShutWater, Task as Job,
-    Wishes,
+    Cancelled, GivenUp, Line, Phase, ProductionList, RefusedLink, RefusedRelief, ShutWater,
+    Task as Job, Wishes,
 };
 
 /// 맨 앞의 네 글자.
@@ -482,9 +482,13 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
     });
     write_line(e, rally);
     write_all(e, favored, |e, army| e.u32(army.0));
-    write_all(e, shut, |e, &ShutWater { at, trial, since }| {
+    write_all(e, shut, |e, &ShutWater { at, phase, since }| {
         e.u32(at.0);
-        e.bool(trial);
+        e.u8(match phase {
+            Phase::Raided => 0,
+            Phase::Resting => 1,
+            Phase::Trial => 2,
+        });
         e.u64(since);
     });
     e.bool(failed.is_some());
@@ -544,7 +548,12 @@ fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
         shut: read_all(d, 13, |d| {
             Ok(ShutWater {
                 at: read_province(d, map)?,
-                trial: d.bool()?,
+                phase: match d.u8()? {
+                    0 => Phase::Raided,
+                    1 => Phase::Resting,
+                    2 => Phase::Trial,
+                    _ => return Err(DecodeError::Invalid("water of the staff plans")),
+                },
                 since: d.u64()?,
             })
         })?,
@@ -813,11 +822,15 @@ mod tests {
             }]),
             rally: Vec::from([ProvinceId(1), ProvinceId(2)]),
             favored: Vec::from([ArmyId(1), ArmyId(2)]),
-            shut: Vec::from([(1, false), (2, true)].map(|(at, trial)| ShutWater {
-                at: ProvinceId(at),
-                trial,
-                since: 90,
-            })),
+            shut: Vec::from(
+                [(0, Phase::Raided), (1, Phase::Resting), (2, Phase::Trial)].map(|(at, phase)| {
+                    ShutWater {
+                        at: ProvinceId(at),
+                        phase,
+                        since: 90,
+                    }
+                }),
+            ),
             failed: Some(80),
         };
         assert_eq!(again(&map, &kept).unwrap(), kept);

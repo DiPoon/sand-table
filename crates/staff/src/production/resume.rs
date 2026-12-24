@@ -39,13 +39,12 @@ pub(crate) struct Wishes {
     pub failed: Option<u64>,
 }
 
-/// 보급을 많이 잃어 쉬고 있는 바다 칸([`Water`]). 정한 것은 아니지만 뷰에 없다: 맡기지 않으면 다시 접속할 때마다 막힌
+/// 지난 하루에 보급을 잃었거나, 많이 잃어 쉬고 있는 바다 칸([`Water`]). 정한 것은 아니지만 뷰에 없다: 맡기지 않으면 다시 접속할 때마다 막힌
 /// 바다에 처음부터 다시 잃는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShutWater {
     pub at: ProvinceId,
-    /// 하루를 쉬고 시험해 볼 차례인가.
-    pub trial: bool,
+    pub phase: Phase,
     pub since: u64,
 }
 
@@ -80,10 +79,9 @@ impl Production {
             })
         });
         let waters = self.supply.waters.iter();
-        let shut = waters.filter(|(_, w)| w.phase != Phase::Raided);
-        let shut = shut.map(|(&at, water)| ShutWater {
+        let shut = waters.map(|(&at, water)| ShutWater {
             at,
-            trial: water.phase == Phase::Trial,
+            phase: water.phase,
             since: water.since,
         });
         Wishes {
@@ -117,8 +115,7 @@ impl Production {
         if let Some(plans) = plans {
             production.take(&plans.wishes);
             // 판이 계획보다 앞으로 되돌아갔으면 그때부터 쉰 것으로 친다.
-            for &ShutWater { at, trial, since } in &plans.wishes.shut {
-                let phase = if trial { Phase::Trial } else { Phase::Resting };
+            for &ShutWater { at, phase, since } in &plans.wishes.shut {
                 let water = Water::new(phase, since.min(view.tick));
                 production.supply.waters.insert(at, water);
             }

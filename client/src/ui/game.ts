@@ -1393,10 +1393,11 @@ export class Game {
     this.requestDraw();
   }
 
-  /** Recalled divisions that go on: over the sea to where they land, or fighting for their corps or with no way out. */
+  /** Recalled divisions that go on: over the sea to where they land (unless their corps is gathering, which calls them itself), or fighting for their corps or with no way out. */
   private tellRecalled(ids: number[]) {
     const { static: st } = this.store;
-    const sailing = ids.map((id) => this.store.division(id)).filter((d) => d && this.store.afloat(d) && d.path.some((p) => !st?.isSea(p)));
+    const sailing = ids.map((id) => this.store.division(id))
+      .filter((d) => d && d.post < 0 && this.store.afloat(d) && [...d.path, ...d.waypoints].some((p) => !st?.isSea(p)));
     if (sailing.length) this.toasts.show(S.landsFirst(sailing[0]!.name, sailing.length));
     for (const id of ids) {
       const d = this.store.division(id);
