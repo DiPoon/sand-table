@@ -291,7 +291,7 @@ export const S = {
     struck: (who: string, at: string) => `${who}이(가) ${at}에서 적 군함에 맞고 있습니다`,
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
     unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
-    landed: (nation: string, n: number, at: string, places: number) => `${nation} 사단 ${n}개가 ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 내렸습니다`,
+    landed: (nation: string, n: number, at: string, places: number) => `${nation} 사단 ${n}개가 ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 상륙하고 있습니다`,
     several: (name: string, n: number) => (n > 1 ? `${name} 외 ${n - 1}개 사단` : name),
   },
   reconnecting: "서버와 연결이 끊겼습니다. 2초마다 다시 연결합니다…",

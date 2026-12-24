@@ -949,6 +949,46 @@ fn a_crossing_that_is_given_up_turns_back_at_sea() {
     assert!(g.of(0, false).all(home));
 }
 
+/// 건너는 사이에 거두면, 뒤처져 아직 항구로 걷던 사단은 서지 않고 가던 걸음을 잇는다.
+#[test]
+fn a_crossing_that_is_given_up_does_not_stop_those_still_walking() {
+    let mut world = two_islands(16, 1, 3);
+    world.rules.naval.transport_speed = 2;
+    world.unit_types[0].speed = 1; // 거두는 틱에 걷던 칸의 가운데에 있게
+    let mut g = Match::new(world, [ATTACK, None]);
+    let phase = |g: &Match| g.opponent(0).general().landing().map(|l| l.phase);
+    g.until("they are at sea", 3000, |g| {
+        let sails = |d: &Division| g.world.is_sea(d.location);
+        phase(g) == Some(Phase::Crossing) && g.of(0, false).any(sails)
+    });
+    let army = g.opponent(0).general().landing().unwrap().army;
+    let of = |d: &Division| d.army == Some(army);
+    let late = g.state.divisions.iter().position(of).unwrap();
+    // 하나를 섬 안쪽에 떼어 놓고, 다음 칸에 닿으면 도로 데려다 놓는다.
+    let back = |d: &mut Division| (d.location, d.progress, d.path) = (p(0), 0, [].into());
+    back(&mut g.state.divisions[late]);
+    g.run(20);
+    for d in &mut g.state.divisions {
+        if d.army == Some(army) {
+            d.strength /= 4;
+        }
+    }
+    let mut walked = 0;
+    for _ in 0..200 {
+        if phase(&g) != Some(Phase::Crossing) {
+            break;
+        }
+        if g.state.divisions[late].location != p(0) {
+            back(&mut g.state.divisions[late]);
+        }
+        walked = g.state.divisions[late].progress;
+        g.tick(&[]);
+    }
+    assert_eq!(phase(&g), Some(Phase::Returning));
+    let d = &g.state.divisions[late];
+    assert!(walked > 0 && d.progress > walked, "{walked}, {d:?}");
+}
+
 /// 상륙하러 나선 군단은 땅의 공세에 불려 가지 않는다.
 #[test]
 fn a_landing_corps_is_not_called_to_a_land_offensive() {

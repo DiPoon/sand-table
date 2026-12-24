@@ -357,7 +357,8 @@ test("warships and landings", async ({ page }) => {
     await page.keyboard.press("x");
     await expect.poll(answered).toBe(0);
     await redrawn(page);
-    await expect(page.locator(".toast", { hasText: "내린 다음에" })).toHaveCount(0);
+    // Counted once: a line that should not be there goes away by itself before a wait for none would give up.
+    expect(await page.locator(".toast", { hasText: "내린 다음에" }).count()).toBe(0);
 
     await page.evaluate(([a, b]) => {
       window.sandtable.selectArmy(a);

@@ -57,7 +57,7 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
   const next = d.path.at(0);
   // On its way out of a battle, which it also takes when the operations of its corps are stopped.
   const leaving = attacks && next !== undefined && store.provinces[next]?.controller === d.faction;
-  const direct = d.army !== 0 && !leaving && !d.landing && stopsOf(store, d).length > 0;
+  const direct = d.army !== 0 && !leaving && stopsOf(store, d).length > 0;
   const worn = !!type && (d.org < type.maxOrg || d.strength < type.maxStrength);
   // Troops on the water do not fight, whoever is there with them: a province at sea is in battle for the warships.
   if (store.afloat(d) && !d.retreating && !(store.isShip(d) && store.provinces[d.province]?.inBattle)) return { what: atSea(store, d, worn), direct };

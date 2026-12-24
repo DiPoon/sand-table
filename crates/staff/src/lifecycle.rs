@@ -166,6 +166,8 @@ impl Desk {
             }
             d.stop();
             if let Some(owner) = owner {
+                // 집결지만 다음 곳으로 바뀌었으면 아직 가는 중이다.
+                d.onward = self.armies[owner].bound_for();
                 self.armies[owner].redeploy = true;
             }
         }

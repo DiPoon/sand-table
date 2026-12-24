@@ -47,8 +47,6 @@ pub(crate) struct Desk {
     pub put_off: Vec<ArmyId>,
     /// 이 뷰에서 다 모였는지를 이미 본 조직. 다시 접속했을 때만 있고, 다음 뷰까지 또 보지 않는다.
     pub gathering: Vec<ArmyId>,
-    /// 방금 본 뷰에서 없어진 군단이 가려던 곳들([`Desk::onward`]). 그 사단을 내보낼 때까지만 있다.
-    pub bereaved: Vec<(ArmyId, Vec<ProvinceId>)>,
 }
 
 /// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.
@@ -105,7 +103,6 @@ impl Desk {
             leaving: Vec::new(),
             put_off: Vec::new(),
             gathering: Vec::new(),
-            bereaved: Vec::new(),
         }
     }
 
@@ -150,10 +147,9 @@ impl Desk {
             strayed,
             diverged,
         } = self.follow_divisions(map, view, missed, &gone);
-        self.bereaved.clear();
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
-        self.call_off(diverged);
+        self.call_off(map, diverged);
         self.take_ground(&before);
         self.break_off(&broken);
         if before != self.control {
@@ -196,8 +192,6 @@ impl Desk {
     /// 해체한 군단의 번호로 새 군단이 생겼으면 걸어 둔 것을 잇지 않는다. 해체한 군단들을 돌려준다.
     pub(crate) fn meet_corps(&mut self, view: &View) -> Vec<ArmyId> {
         let gone = self.dissolved(view);
-        let onward = gone.iter().map(|&id| (id, self.onward(Some(id))));
-        self.bereaved = onward.collect();
         let mut left = Vec::new();
         for &id in &gone {
             if let Some(i) = army::find(&self.armies, id) {
@@ -265,7 +259,6 @@ impl Desk {
                 self.follow_corps(map, index, own.army, &gone);
             }
         }
-        self.bereaved.clear();
         for order in pending {
             // 서버가 접수한 것이므로 거부될 일이 없다. 거부되면 다음 뷰가 맞춘다.
             match order {
@@ -368,7 +361,7 @@ impl Desk {
     ///
     /// 직접 받은 명령은 서버에 남은 길까지만 간다. 남은 길이 없으면 세운다. 집결하던 사단은 군단의
     /// 문턱까지 회복한 것을 보고 나서게 한다. 군단의 자리는 거두고 다시 나눈다.
-    fn call_off(&mut self, diverged: Vec<(usize, Vec<ProvinceId>)>) {
+    fn call_off(&mut self, map: &Map, diverged: Vec<(usize, Vec<ProvinceId>)>) {
         for (i, given) in diverged {
             let d = &mut self.divisions[i];
             d.path.clear();
@@ -377,6 +370,9 @@ impl Desk {
                     d.waypoints.clear();
                     d.path = given.into();
                     d.assignment = Assignment::Manual;
+                    if d.landing {
+                        d.land_first(map);
+                    }
                     finish_orders(&mut self.armies, d);
                 }
                 Assignment::Withdraw => finish_orders(&mut self.armies, d),
@@ -580,7 +576,8 @@ impl Desk {
             .map(|&c| c == Some(self.faction))
             .collect();
         costs.follow(map, &ours);
-        let mut members = self.members();
+        let mut members = self.members(map);
+        self.note_ways(&members);
         // 조직마다, 저와 제 사단에 달라진 것이 있는가. 따로 명령을 받은 소속 군단의 변화는 야전군의 것이
         // 아니다.
         let mut changed: Vec<_> = self.armies.iter().map(|a| a.redeploy).collect();
@@ -853,21 +850,35 @@ impl Desk {
     }
 
     /// 조직마다 실제로 명령을 내릴 가용 사단의 칸 번호. 따를 명령이 없는 사단은 하던 자동 이동을
-    /// 거둔다: 중지된 군단은 야전군으로 복귀하지 않는다.
-    fn members(&mut self) -> Vec<Vec<usize>> {
+    /// 거둔다: 중지된 군단은 야전군으로 복귀하지 않는다. 바다를 건너는 중이면 내린 다음에 멈춘다.
+    fn members(&mut self, map: &Map) -> Vec<Vec<usize>> {
         let mut members = vec![Vec::new(); self.armies.len()];
-        for (i, d) in self.divisions.iter_mut().enumerate() {
+        for i in 0..self.divisions.len() {
+            let crossing = self.is_crossing(map, &self.divisions[i]);
+            let d = &mut self.divisions[i];
             let Some(corps) = d.corps.filter(|_| d.available()) else {
                 continue;
             };
             let owner = army::effective(&self.armies, corps);
             if let Some(owner) = owner.filter(|&owner| self.armies[owner].active()) {
                 members[owner].push(i);
+            } else if crossing {
+                d.finish_crossing(map);
             } else if d.assignment != Assignment::Idle {
                 d.stop();
             }
         }
         members
+    }
+
+    /// 사단마다 따르는 조직이 어디로 가는지 적는다([`Division::onward`]). 모으는 조직이 아니면 지운다.
+    fn note_ways(&mut self, members: &[Vec<usize>]) {
+        for (army, members) in self.armies.iter().zip(members) {
+            let bound = army.bound_for();
+            for &i in members {
+                self.divisions[i].onward.clone_from(&bound);
+            }
+        }
     }
 
     /// 적 칸에서 스스로 물러나는 사단의 길. 떠나온 칸이 아직 아군 땅이거나 바다면 그리로 가고, 빼앗겼으면

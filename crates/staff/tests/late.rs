@@ -528,3 +528,93 @@ fn a_corps_dissolved_at_sea_while_the_page_was_away_lands() {
     game.lead(250);
     assert_eq!(game.places()[..3], [p(16); 3]);
 }
+
+/// 안쪽으로 건너가던 군단을 거뒀는데, 계획만 닿고 길을 줄이는 이동은 닿지 않았다. 바다에 있을 때 돌아오든 이미 내려 안쪽으로 걷고 있을
+/// 때 돌아오든, 바다에 나갔던 사단은 처음 닿은 해안에서 멈춘다.
+#[test]
+fn a_crossing_whose_shorter_way_was_lost_still_stops_on_the_shore() {
+    let (mut at_sea, mut ashore) = (0, 0);
+    for away in 0..60 {
+        let mut game = Late::coast(0, false);
+        let army = ArmyId(1);
+        game.order(&Order::MoveArmy {
+            army,
+            destination: p(17),
+        });
+        game.sail();
+        game.order(&Order::Cancel { army });
+        let plans = game.staff.plans();
+        for _ in 0..away {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let map = Map::of(game.engine.world());
+        let view = View::build(game.engine.world(), &game.state, us());
+        let inland: Vec<_> = game.places().iter().map(|&at| at == p(17)).collect();
+        for d in &game.state.divisions[..3] {
+            at_sea += usize::from(game.engine.world().is_sea(d.location));
+            ashore += usize::from(d.location == p(16) && !d.path.is_empty());
+        }
+        game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+        assert_eq!(game.staff.cut_short(), [], "{away}"); // 뜻대로 멈추는 것이다
+        game.lead(250);
+        let world = game.engine.world();
+        for (&at, inland) in game.places()[..3].iter().zip(inland) {
+            assert!(
+                !world.is_sea(at) && (at == p(17)) == inland,
+                "{away}: {at:?}"
+            );
+        }
+    }
+    assert!(at_sea > 0 && ashore > 0, "{at_sea} {ashore}");
+}
+
+/// 페이지는 떠 있는데 길을 줄이는 이동만 잃었다. 서버의 길이 안쪽까지 남아 있어도 처음 닿는 해안에서 멈춘다.
+#[test]
+fn a_crossing_whose_shorter_way_never_arrived_stops_on_the_shore() {
+    let mut game = Late::coast(0, false);
+    let army = ArmyId(1);
+    game.order(&Order::MoveArmy {
+        army,
+        destination: p(17),
+    });
+    game.sail();
+    game.order(&Order::Cancel { army });
+    assert_ne!(game.staff.commands(), []);
+    for _ in 0..3 {
+        game.engine.step(&mut game.state, &[]); // 그사이의 뷰도 보지 못했다
+    }
+    game.lead(250);
+    assert!(game.places()[..3].iter().all(|&at| at != p(17)));
+    assert!(game.places().contains(&p(16)));
+}
+
+/// 바다 칸을 거쳐 모이던 야전군에서, 군단을 해체하라고 하고 바로 야전군의 명령도 거뒀다. 서버가 해체를 거부해도 바다에 남지 않는다.
+#[test]
+fn a_corps_that_was_not_dissolved_lands_when_its_field_army_is_called_off() {
+    for heard_after in [0, 1, 3] {
+        for steps in [0, 3, 6, 9, 12] {
+            let mut game = Late::coast(0, false);
+            let army = ArmyId(1);
+            game.order(&Order::CreateField { army });
+            let mut armies = game.staff.observed().0.iter();
+            let army = armies.find(|a| a.field && !a.dissolved).unwrap().id;
+            let destination = p(15);
+            game.order(&Order::MoveArmy { army, destination });
+            let destination = p(17);
+            game.order(&Order::MoveArmyNext { army, destination });
+            game.sail();
+            game.lead(steps);
+            let named = ArmyId(1).since(0);
+            game.refuses = true;
+            game.order(&Order::DissolveCorps { army: named });
+            game.order(&Order::Cancel { army });
+            game.lead(heard_after);
+            let refused = sim::Order::DissolveCorps { army: named };
+            game.order(&Order::Dropped(refused));
+            game.lead(250);
+            let places = &game.places()[..3];
+            let sea = places.iter().any(|&at| game.engine.world().is_sea(at));
+            assert!(!sea, "{heard_after}, {steps}: {places:?}");
+        }
+    }
+}

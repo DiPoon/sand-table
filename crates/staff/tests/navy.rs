@@ -314,6 +314,9 @@ fn a_division_driven_back_to_sea_waits_for_orders() {
             g.state = g.state.reloaded();
             waits(&mut g);
             assert_eq!(g.d(1).assignment, Assignment::Recovering);
+            // 거둬도 그 자리에 선다. 가던 해안에 내리러 가는 것은 지지 않고 건너던 사단이다.
+            assert_eq!(g.order(&[Order::Cancel { army: A }]), []);
+            waits(&mut g);
         } else {
             waits(&mut g);
             assert_eq!(g.d(1).assignment, Assignment::Idle);
@@ -321,6 +324,26 @@ fn a_division_driven_back_to_sea_waits_for_orders() {
         // 불러들이면 온다.
         assert_eq!(g.order(&[go(1, 0)]), []);
         g.until("it comes home", |g| g.d(1).location == p(0));
+    }
+}
+
+/// 상륙하다 져 물러나는 군단을 거두면, 언제 눌러도 떠나온 바다에 선다. 다시 내리러 가지 않는다.
+#[test]
+fn a_landing_that_failed_is_not_tried_again_when_called_off() {
+    for later in 0..40 {
+        let mut g = Game::new(&["A~BB"], &[0], &[2, 2, 2]);
+        g.order(&[gather(2)]);
+        g.until("the landing", |g| g.d(1).entry.is_some());
+        g.set_org(1, 1);
+        g.until("it is thrown back", |g| g.d(1).retreating);
+        g.wait(later);
+        assert_eq!(g.order(&[Order::Cancel { army: A }]), []);
+        g.set_org(1, 1000);
+        for _ in 0..60 {
+            g.step();
+            assert!(g.d(1).entry.is_none() && g.path(1) != [2], "{later}");
+        }
+        assert_eq!(g.d(1).location, p(1), "{later}");
     }
 }
 
@@ -650,6 +673,114 @@ fn no_tick_is_wrong_to_take_the_orders_back() {
             g.wait(120);
             let at = g.d(1).location.index();
             assert!(!(5..8).contains(&at), "{what}, {tick}: {at}");
+        }
+    }
+}
+
+/// 한 틱에 여러 명령을 이어 내려도, 어느 차례로 내려도 바다에 남지 않는다. 모으던 조직에 새로 시킨 것이나 거둔 것이 앞에 있어도 같다.
+/// `reload`면 끝에 다시 접속한다.
+#[test]
+fn no_run_of_orders_in_one_tick_leaves_anybody_at_sea() {
+    type Run<'a> = (&'a str, &'a dyn Fn(&mut Game));
+    // 야전군의 번호. 군단은 하나뿐이다.
+    let f = |g: &Game| {
+        let field = g.state.armies.iter().position(|a| a.field && !a.dissolved);
+        ArmyId::from_index(field.unwrap())
+    };
+    let give = |g: &mut Game, order: Order| {
+        let refused = g.order(std::slice::from_ref(&order));
+        assert_eq!(refused, [], "{order:?}");
+    };
+    let gathers = |army, at| Order::MoveArmy {
+        army,
+        destination: p(at),
+    };
+    let dissolve = |g: &Game| Order::DissolveCorps {
+        army: g.state.army(A).unwrap().named(),
+    };
+    let alone: [Run; 5] = [
+        ("gather, cancel", &|g| {
+            give(g, gathers(A, 1));
+            give(g, Order::Cancel { army: A });
+        }),
+        ("cancel, gather, cancel", &|g| {
+            give(g, Order::Cancel { army: A });
+            give(g, gathers(A, 1));
+            give(g, Order::Cancel { army: A });
+        }),
+        ("gather, dissolve", &|g| {
+            give(g, gathers(A, 1));
+            give(g, dissolve(g));
+        }),
+        ("gather, operate", &|g| {
+            give(g, gathers(A, 1));
+            assert_eq!(operate(g, A, Task::Occupy(vec![p(1)])), []);
+        }),
+        ("cancel, dissolve", &|g| {
+            give(g, Order::Cancel { army: A });
+            give(g, dissolve(g));
+        }),
+    ];
+    let under_a_field: [Run; 5] = [
+        ("dissolve, cancel the field army", &|g| {
+            give(g, dissolve(g));
+            give(g, Order::Cancel { army: f(g) });
+        }),
+        ("cancel the field army, dissolve", &|g| {
+            give(g, Order::Cancel { army: f(g) });
+            give(g, dissolve(g));
+        }),
+        ("dissolve, disband the field army", &|g| {
+            give(g, dissolve(g));
+            give(g, Order::DisbandField { army: f(g) });
+        }),
+        ("leave the field army, cancel", &|g| {
+            give(
+                g,
+                Order::AttachCorps {
+                    army: A,
+                    field: None,
+                },
+            );
+            give(g, Order::Cancel { army: f(g) });
+        }),
+        ("gather, disband the field army", &|g| {
+            give(g, gathers(f(g), 1));
+            give(g, Order::DisbandField { army: f(g) });
+        }),
+    ];
+    let runs = alone.iter().map(|run| (false, run));
+    for (field, (what, run)) in runs.chain(under_a_field.iter().map(|run| (true, run))) {
+        for tick in 0..45 {
+            for reload in [false, true] {
+                if reload && tick % 3 > 0 {
+                    continue; // 오래 걸린다
+                }
+                let case = format!("{what}, tick {tick}, reload {reload}");
+                // 하나는 부두에, 하나는 멀리 있다: 앞의 것이 바다 칸에서 기다린다.
+                let mut g = Game::new(&["AAAAAA~~AAAB"], &[5, 0], &[]);
+                let army = if field {
+                    give(&mut g, Order::CreateField { army: A });
+                    f(&g)
+                } else {
+                    A
+                };
+                give(&mut g, gathers(army, 6));
+                let destination = p(9);
+                give(&mut g, Order::MoveArmyNext { army, destination });
+                g.wait(tick);
+                run(&mut g);
+                g.wait(1);
+                if reload {
+                    g.state = g.state.reloaded();
+                }
+                g.wait(120);
+                for id in [1, 2] {
+                    let (at, path) = (g.d(id).location.index(), g.path(id));
+                    assert!(![6, 7].contains(&at), "{case}: {id} at {at}");
+                    assert!(path.is_empty(), "{case}: {id} goes {path:?}");
+                }
+            }
         }
     }
 }
@@ -1177,6 +1308,117 @@ fn no_mix_of_orders_leaves_a_division_at_sea() {
         }
     }
     assert!(called_at_sea > 30, "{called_at_sea}");
+}
+
+/// 바다의 한 칸을 거쳐 가라고도 하고, 한 틱에 셋까지 이어서도 내리고, 군단과 야전군을 만들고 없애고, 사이에 다시 접속도 한다. 바다까지만
+/// 가라고 한 적이 없으면 끝에는 모두 땅에 서 있다. `SEA_GAMES`로 판의 수를, `SEA_SEED`로 첫 시드를 정한다.
+#[test]
+fn no_run_of_orders_ends_at_sea() {
+    let number = |name: &str, usual: u64| {
+        let given = std::env::var(name).ok();
+        given.map_or(usual, |n| n.parse().expect("수"))
+    };
+    let first = number("SEA_SEED", 1);
+    let mut taken_back = 0;
+    for seed in first..first + number("SEA_GAMES", 300) {
+        let mut rng = SplitMix64::new(seed);
+        let mut roll = |n: usize| {
+            let n = u64::try_from(n).expect("작은 수");
+            usize::try_from(rng.below(n)).expect("작은 수")
+        };
+        // 땅 셋이 바다 하나를 함께 마주한다: 배는 한 번만 타므로, 바다 둘을 건너야 하는 곳은 갈 수 없다.
+        let mut world = chart(&["AAAA~~~AAAA", "AAA~~A~~AAB", "~~~~~~~~~~~"]);
+        add_army(&mut world, 0, "B");
+        for (at, corps) in [(0, Some(A)), (3, Some(A)), (2, Some(ArmyId(2))), (3, None)] {
+            add_division(&mut world, 0, at, corps);
+        }
+        let mut g = Game::of(world);
+        let mut told = Vec::new();
+        for _ in 0..60 {
+            let mut orders = Vec::new();
+            for _ in 0..[0, 0, 0, 0, 1, 1, 2, 3][roll(8)] {
+                let own = |a: &&common::table::Army| a.faction == side(0) && !a.dissolved;
+                let armies: Vec<_> = g.state.armies.iter().filter(own).collect();
+                if armies.is_empty() {
+                    continue;
+                }
+                let army = armies[roll(armies.len())];
+                let corps: Vec<_> = armies.iter().filter(|a| !a.field).collect();
+                let id = 1 + u32::try_from(roll(4)).expect("작은 수");
+                let division = DivisionId(id);
+                let at_sea = g.engine.world().is_sea(g.d(id).location);
+                let to = [0, 1, 3, 12, 7, 9, 19, 16][roll(8)];
+                let by = [4, 5, 15, 17, 26][roll(5)];
+                let (order_id, army) = (army.last_order_id + 1, army.id);
+                match roll(16) {
+                    0 | 1 => {
+                        taken_back += usize::from(at_sea);
+                        orders.push(Order::Cancel { army });
+                    }
+                    2 => {
+                        taken_back += usize::from(at_sea);
+                        orders.push(Order::Recall { division });
+                    }
+                    3 => orders.push(go(id, to)),
+                    4 => orders.extend([go(id, by), then(id, to)]),
+                    5 | 6 => {
+                        let destination = p(to);
+                        orders.push(Order::MoveArmy { army, destination });
+                    }
+                    7..=9 => {
+                        let destination = p(by);
+                        orders.push(Order::MoveArmy { army, destination });
+                        let destination = p(to);
+                        orders.push(Order::MoveArmyNext { army, destination });
+                    }
+                    10 => {
+                        let task = Task::Occupy(vec![p(to)]);
+                        orders.push(Order::Queue {
+                            army,
+                            order_id,
+                            task,
+                        });
+                        orders.push(Order::Start { army });
+                    }
+                    11 if !corps.is_empty() => {
+                        let army = corps[roll(corps.len())].named();
+                        orders.push(Order::DissolveCorps { army });
+                    }
+                    12 => {
+                        let to = match corps.get(roll(corps.len() + 1)) {
+                            Some(corps) => Membership::Corps(corps.named()),
+                            None => Membership::New,
+                        };
+                        let divisions = vec![division];
+                        orders.push(Order::Assign { divisions, to });
+                    }
+                    13 => orders.push(Order::CreateField { army }),
+                    14 => orders.push(Order::DisbandField { army }),
+                    _ => {
+                        let field = armies.iter().find(|a| a.field).map(|a| a.id);
+                        let field = field.filter(|_| roll(2) == 0);
+                        orders.push(Order::AttachCorps { army, field });
+                    }
+                }
+            }
+            g.order(&orders);
+            if !orders.is_empty() {
+                told.push((g.state.tick, orders));
+            }
+            if roll(20) == 0 {
+                g.state = g.state.reloaded();
+                told.push((g.state.tick, Vec::new()));
+            }
+        }
+        g.wait(250);
+        for d in g.state.divisions.iter().filter(|d| d.faction == side(0)) {
+            let sea = g.engine.world().is_sea(d.location);
+            let told: Vec<_> = told.iter().map(|told| format!("{told:?}")).collect();
+            let told = told.join("\n");
+            assert!(!sea && d.path.is_empty(), "seed {seed}, {d:?}:\n{told}");
+        }
+    }
+    assert!(first != 1 || taken_back > 100, "{taken_back}");
 }
 
 /// 배를 타는 데는 조직력이 들지 않는다. 내 땅으로 건너는 군단은 지쳐 있어도 해안에서 회복을 기다린다고 하지 않는다.

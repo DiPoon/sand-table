@@ -526,6 +526,10 @@ describe("queued moves", () => {
     expect(stopsOf(store, walking, [move(7, true), move(8, true), move(1, true, 2)])).toEqual([6, 7, 8]);
     expect(stopsOf(store, walking, [move(8, true), move(0, false), move(6, true)])).toEqual([0, 6]);
     expect(stopsOf(store, walking, [move(1, false)]), "stay where it is").toEqual([]);
+    // Its orders were taken back at sea: what comes next starts from where it is.
+    const landing = { ...walking, landing: true };
+    expect(stopsOf(store, landing)).toEqual([]);
+    expect(stopsOf(store, landing, [move(8, true)])).toEqual([8]);
     // Its corps sent this one: its path is not a direct order, and the first move replaces it.
     const posted = { ...walking, waypoints: [], post: 6 };
     expect(stopsOf(store, posted)).toEqual([]);

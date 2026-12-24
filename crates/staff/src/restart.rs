@@ -153,11 +153,13 @@ pub(crate) fn resume(
             d.corps.is_some_and(|id| told.contains(&id)) && desk.halted(map, pathfinder, d);
         let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
+        let lands = goals.is_some() && plans.lands(d.id);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
-        if by_hand.is_some() && plans.lands(d.id) {
+        if lands && d.assignment == Assignment::Manual {
             d.land_first(map);
         }
-        if by_hand == Some(Way::CutShort) {
+        // 처음 닿는 땅에서 멈출 사단의 길이 더 멀리 남아 있던 것은 끊긴 것이 아니다.
+        if by_hand == Some(Way::CutShort) && !lands {
             cut_short.push(d.id);
         }
         if d.assignment != Assignment::Manual {
@@ -312,6 +314,9 @@ impl Desk {
     fn recognize(&self, map: &Map, pathfinder: &mut Pathfinder, d: &mut Division, unheard: bool) {
         let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
         let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
+        if let Some(owner) = owner.filter(|_| !d.retreating) {
+            d.onward = owner.bound_for();
+        }
         if let Some(to) = owner.and_then(|owner| owner.destination) {
             if unheard {
                 return; // 마지막 명령을 잃었다. 서버의 길은 집결지와 상관이 없으므로 지금 있는 칸에서 새로 찾는다

@@ -446,7 +446,8 @@ export interface Move {
  */
 export function stopsOf(store: Store, d: Division, moves: Iterable<Move> = []): number[] {
   let stops: number[] = [];
-  if (!d.retreating && d.post < 0) {
+  // One that only goes ashore has no order to add to: the next one is new.
+  if (!d.retreating && d.post < 0 && !d.landing) {
     const fighting = !d.path.length && store.attacks(d);
     stops = [...(fighting ? [d.province] : d.path.slice(-1)), ...d.waypoints];
   }
