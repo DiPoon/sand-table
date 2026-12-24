@@ -645,6 +645,15 @@ impl Production {
                 corps.remove(index); // 이 군단에는 지금 만들 수 없다. 다음으로 적은 군단을 본다
             }
         }
+        // 자리가 다 차서 차례가 오지 않은 군단. 자리가 나도 만들지 못할 까닭이 있으면 그것을 적는다.
+        for (n, id) in corps {
+            let of = each.iter_mut().find(|e| e.0 == id);
+            let Some((_, own)) = of.filter(|e| n < limit && e.1.untried()) else {
+                continue;
+            };
+            let hubs = j.hubs_for(&lands, id);
+            own.add(j.hopeless(self.list.raise, &hubs));
+        }
         for receiver in &mut self.receivers {
             let own = each.iter().find(|e| e.0 == receiver.army);
             receiver.progress = match own {
@@ -879,6 +888,22 @@ impl Judgement<'_> {
         })
     }
 
+    /// 자리가 있어도 이 허브들에서는 사단을 만들 수 없는가. 그 까닭을 돌려준다. 아무것도 시키지 않고 재고도 떼지 않는다.
+    fn hopeless(&self, unit_type: UnitTypeId, hubs: &[ProvinceId]) -> Option<Raised> {
+        let cost = self.map.unit_type(unit_type).raise_cost;
+        let barren = |pool: Pool| self.books.income[pool] == 0 && self.books.stock[pool] < cost;
+        if hubs.is_empty() {
+            Some(Raised::NoHub)
+        } else if hubs
+            .iter()
+            .all(|&at| self.books.pool(at).is_some_and(barren))
+        {
+            Some(Raised::Tried(Try::Barren))
+        } else {
+            None
+        }
+    }
+
     /// 이 허브가 거의 찼는가([`CROWDED`]).
     fn brims(&self, hub: ProvinceId) -> bool {
         let province = &self.view.provinces[hub.index()];
@@ -945,6 +970,21 @@ impl Outcome {
             given_up,
             ..Self::default()
         }
+    }
+
+    /// 아직 하나도 시켜 보지 않았는가.
+    fn untried(&self) -> bool {
+        let Self {
+            started,
+            short,
+            no_hub,
+            busy,
+            full,
+            given_up: _, // 시켜 보기 전에 적는다
+            barren,
+            last_started: _,
+        } = *self;
+        !(started || short.is_some() || no_hub || busy || full || barren)
     }
 
     /// 결과 하나를 더한다. 더 시켜 볼 자리가 있으면 참이다. `None`은 벌인 일이 한도에 닿은 것이다.

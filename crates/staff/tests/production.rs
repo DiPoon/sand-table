@@ -3727,6 +3727,59 @@ fn the_corps_that_receive_are_kept_over_a_reload() {
     assert!(game.staff.order(&unknown).is_err());
 }
 
+/// 두 땅에 군단이 하나씩 있다. 왼쪽의 군단에는 사단 하나와 허브 열여섯 곳이, 오른쪽의 군단에는 사단 열다섯이 있다. `hub`이면
+/// 오른쪽에도 허브가 하나 있다.
+fn lopsided(hub: bool) -> (World, [ArmyId; 2]) {
+    let mut world = grid(6, 8, 2, 0);
+    world.initial_divisions.clear();
+    let corps = ["0", "1"].map(|name| add_army(&mut world, 0, name));
+    add_division(&mut world, 0, 0, Some(corps[0]));
+    for _ in 0..15 {
+        add_division(&mut world, 0, 5, Some(corps[1]));
+    }
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        let enemy = matches!(index % 6, 2 | 3);
+        world.initial_control[index] = Some(FactionId::from_index(usize::from(enemy)));
+        let left = index % 6 < 2;
+        province.hub = if left || (hub && index == 5) { 5 } else { 0 };
+        province.factory = if index == 0 || (hub && index == 5) {
+            1
+        } else {
+            0
+        };
+    }
+    world.initial_stock = 900;
+    (world, corps)
+}
+
+/// 다른 군단이 한꺼번에 만들 수 있는 자리를 먼저 다 채워도, 허브가 없는 군단은 처음부터 허브가 없다고 말한다. 자리만 기다리는
+/// 군단은 기다린다고 한다. 수를 채운 군단만 채웠다고 한다(이슈 #106).
+#[test]
+fn a_corps_whose_turn_does_not_come_does_not_say_that_it_is_full() {
+    let cases = [
+        (false, None, Progress::NoHub),
+        (false, Some(20), Progress::NoHub),
+        (false, Some(15), Progress::Met),
+        (true, None, Progress::Crowded),
+        (true, Some(20), Progress::Crowded),
+        (true, Some(15), Progress::Met),
+    ];
+    for (hub, per_corps, expected) in cases {
+        let (world, [first, second]) = lopsided(hub);
+        let mut game = chosen(world, &[first, second]);
+        let mut list = game.list(&[Line::Raise]);
+        list.per_corps = per_corps;
+        game.give(&list);
+        let what = format!("허브 {hub}, 목표 {per_corps:?}");
+        for tick in 1..=30 {
+            game.run(1);
+            assert_eq!(receives(&game, second), expected, "{what}, {tick}틱");
+        }
+        assert_eq!(raised_for(&game, Some(second)), [], "{what}");
+        assert_eq!(raised_for(&game, Some(first)).len(), list.works, "{what}");
+    }
+}
+
 // ---- 군단의 해체 ----
 
 fn army(game: &mut Match, id: ArmyId) -> staff::Army {
