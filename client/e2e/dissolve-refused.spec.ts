@@ -1,13 +1,15 @@
 // A corps that the server does not dissolve, on the map of Europe: it takes 256 commands of a nation in one tick, and what
 // comes after them is refused (QUEUE_FULL). The corps keeps what it was to do and what was set for it, and divisions that wait
-// for a corps the server did take still join it. Italy starts with three corps of eight divisions.
+// for a corps the server did take still join it. A page that is cut off before it hears of the refusal finds the corps as it
+// was, too: the network in between is relay.ts. Italy starts with three corps of eight divisions.
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { advance, join, pause } from "./army-match";
+import { advance, join, pause, settled } from "./army-match";
+import { Relay } from "./relay";
 import { sendTo } from "./two-browsers";
 
-test.use({ baseURL: "http://127.0.0.1:8149", viewport: { width: 1440, height: 860 } });
+const PORT = 8149;
 
 /** What the server takes of one nation in a tick. */
 const LIMIT = 256;
@@ -28,6 +30,19 @@ const plan = (page: Page, corps: number) => page.evaluate((id) => {
   };
 }, corps);
 
+/** How many provinces are ours. */
+const holds = (page: Page) => page.evaluate(() => {
+  const { store } = window.sandtable;
+  return store.provinces.filter((p) => p.controller === store.factionId).length;
+});
+
+/** The provinces of others that the divisions of a corps are in or on their way to. */
+const abroad = (page: Page, corps: number) => page.evaluate((id) => {
+  const { store } = window.sandtable;
+  const own = store.divisions.filter((d) => d.own && d.army === id);
+  return own.flatMap((d) => [d.province, ...d.path]).filter((at) => store.provinces[at].controller !== store.factionId);
+}, corps);
+
 /** Fills the tick with commands that change nothing, of another corps. */
 const fill = (page: Page, corps: number, n: number) => page.evaluate(({ corps, n }) => {
   const { session } = window.sandtable;
@@ -40,8 +55,11 @@ async function dissolve(page: Page, corps: number) {
   await page.locator("dialog.confirm").getByRole("button", { name: "군단 해체" }).click();
 }
 
-test("a corps that the server does not dissolve keeps its plans, and those who wait for another still join it", async ({ page }) => {
-  test.setTimeout(120_000);
+test("a corps that the server does not dissolve keeps its plans, and those who wait for another still join it", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const relay = await Relay.open(PORT);
+  const context = await browser.newContext({ baseURL: relay.url, viewport: { width: 1440, height: 860 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   await join(page, "alice", "italy");
   await page.locator(".lobby button.primary").click();
@@ -49,6 +67,47 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
   if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
   const [first, second, third] = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
   const troops = await page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.id), third);
+
+  // Told to gather and dissolved before it set out, a corps stands still. It is to go on through its own land, not a neighbour's.
+  for (const [corps, how] of [[second, "cut off"], [third, "reloaded"]] as const) {
+    await test.step(`${how} before it hears of the refusal, a corps that was to gather does so through its own land`, async () => {
+      const held = await holds(page);
+      await fill(page, first, LIMIT);
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+      relay.holdDown();
+      const kept = relay.kept.length;
+      await page.evaluate((id) => {
+        const g = window.sandtable as unknown as { sendToArmy(cmd: unknown): void };
+        g.sendToArmy({ case: "moveArmy", value: { armyId: id, destination: 72 } });
+      }, corps);
+      await dissolve(page, corps);
+      await expect.poll(() => relay.kept.length).toBeGreaterThan(kept);
+      await page.waitForTimeout(1500); // the plans with the dissolution in them are kept within a second
+      const back = how === "cut off" ? page.evaluate(() => new Promise<void>((done) => {
+        const off = window.sandtable.store.subscribe((c) => {
+          if (c !== "snapshot") return;
+          off();
+          done();
+        });
+      })) : undefined;
+      relay.cut();
+      if (back) await back;
+      else {
+        await page.reload();
+        await page.waitForFunction(() => window.sandtable?.store.joined);
+      }
+      await settled(page);
+      await expect(card(page, corps)).toBeVisible();
+      expect((await plan(page, corps)).destination).toBe(72);
+      for (let i = 0; i < 12; i++) {
+        await advance(page, 5);
+        expect(await abroad(page, corps), `${how}, ${5 * (i + 1)} ticks later`).toEqual([]);
+      }
+      expect(await holds(page)).toBe(held);
+      expect(await page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.province), corps))
+        .toEqual(Array(8).fill(72));
+    });
+  }
 
   await test.step("where it goes and what is set for it stay, at once and in the next tick", async () => {
     await card(page, first).click();
@@ -92,4 +151,7 @@ test("a corps that the server does not dissolve keeps its plans, and those who w
     expect(await corpsOf(page, [troops[2]])).toEqual([first]);
     expect(await plan(page, first)).toEqual({ queue: [], running: false, destination: undefined, receives: false, favored: false, shown: true });
   });
+
+  await context.close();
+  relay.close();
 });

@@ -82,10 +82,7 @@ pub(crate) fn resume(
         .map(|a| a.id)
         .collect();
     // 그 군단이 아직 있으면 서버가 거부했거나, 해체가 틱을 기다리고 있다. 거부됐으면 군단이 있는 것으로 자리를 도로 나눠야 한다.
-    for i in told
-        .into_iter()
-        .filter_map(|id| army::find(&desk.armies, id))
-    {
+    for i in told.iter().filter_map(|&id| army::find(&desk.armies, id)) {
         let owner = army::effective(&desk.armies, desk.armies[i].id);
         again.extend(owner.map(|owner| desk.armies[owner].id));
         again.extend(desk.holders(desk.front_left_by(i)));
@@ -152,7 +149,9 @@ pub(crate) fn resume(
             continue;
         };
         let end = d.path.back().copied().unwrap_or(d.location);
-        let unheard = !d.retreating && plans.unheard(d.id, end);
+        let halted =
+            d.corps.is_some_and(|id| told.contains(&id)) && desk.halted(map, pathfinder, d);
+        let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
         if by_hand == Some(Way::CutShort) {
@@ -283,6 +282,22 @@ impl Desk {
         let whole = cost(&mut whole.into_iter())?;
         let joined = cost(&mut d.path.iter().chain(&rest).copied())?;
         (joined == whole).then_some(rest)
+    }
+
+    /// 해체하라고 했던 군단의 사단이, 모이러 나서기 전에 그 때문에 서 있는가. 끊기기 전의 참모는 나서지 않은 사단을 세운다.
+    ///
+    /// 적지 앞에서 쉬는 사단도 길이 비어 있다. 그런 사단은 집결지로 가는 다음 칸이 적지다. 서버의 길만으로는 둘을 가리지 못하므로,
+    /// 해체와 상관없는 군단의 사단에는 묻지 않는다.
+    fn halted(&self, map: &Map, pathfinder: &mut Pathfinder, d: &Division) -> bool {
+        if !d.path.is_empty() || d.entered_from.is_some() || d.retreating {
+            return false;
+        }
+        let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+        let Some(to) = owner.and_then(|i| self.armies[i].destination) else {
+            return false;
+        };
+        let way = pathfinder.find_direct(map, |p| self.ours(p), d.location, to);
+        way.is_some_and(|way| way.front().is_some_and(|&p| self.ours(p)))
     }
 
     /// 직접 받은 이동이 아닌 사단이 무엇을 하고 있었는지, 군단의 작전과 길의 끝에서 읽는다.

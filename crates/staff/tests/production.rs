@@ -4481,6 +4481,61 @@ fn a_field_army_holding_an_area_shares_it_again_after_a_refusal_nobody_heard() {
     assert_eq!(all, area.into());
 }
 
+/// 모이라고 하자마자 해체하라고 하면 참모는 아직 나서지 않은 사단들을 세운다. 해체가 거부된 것을 듣지 못하고 다시 접속해도, 그
+/// 사단들을 적지 앞에서 쉬던 것으로 알고 이웃 나라의 칸으로 보내지 않는다.
+#[test]
+fn a_corps_told_to_gather_and_to_dissolve_at_once_keeps_to_its_own_land() {
+    // 다시 접속했을 때 서버가 어디까지 했는가.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Met {
+        Waiting,
+        Applied,
+        Nothing,
+    }
+    for met in [Met::Waiting, Met::Applied, Met::Nothing] {
+        // 0틱은 판이 막 시작됐을 때다. `sent`면 이동이 나간 뒤에 해체를 시켰다: 멈춘 판이거나, 같은 틱 안이다.
+        for (ticks, sent) in [(0, false), (0, true), (5, false), (5, true)] {
+            let what = format!("{met:?}, {ticks}틱, 이동이 나감 {sent}");
+            let (world, corps) = split_rows(6, &[&[1, 1, 7]]);
+            let mut game = Match::new(world);
+            game.run(ticks);
+            let (army, destination) = (corps[0], p(31));
+            game.order(Order::MoveArmy { army, destination });
+            let mut given = if sent { game.staff.commands() } else { vec![] };
+            let army = corps[0].since(0);
+            game.order(Order::DissolveCorps { army });
+            given.extend(without_dissolving(game.staff.commands()));
+            let plans = game.plans();
+            match met {
+                Met::Waiting => {
+                    game.come_back(&plans, &given);
+                    game.step(given);
+                }
+                Met::Applied => {
+                    game.step(given);
+                    game.come_back(&plans, &[]);
+                }
+                Met::Nothing => game.come_back(&plans, &[]),
+            }
+            let ours = |g: &Match| {
+                let own = g.state.provinces.iter();
+                own.filter(|p| p.controller == Some(us())).count()
+            };
+            let before = ours(&game);
+            for tick in 0..150 {
+                game.run(1);
+                for d in game.state.divisions.iter().filter(|d| d.faction == us()) {
+                    let abroad = |at: &ProvinceId| matches!(at.index() % 6, 2 | 3);
+                    let way = d.path.iter().chain([&d.location]);
+                    assert_eq!(way.copied().find(|at| abroad(at)), None, "{what}, {tick}");
+                }
+            }
+            assert_eq!(ours(&game), before, "{what}");
+            assert_eq!(stands(&game, corps[0]), [destination; 3], "{what}");
+        }
+    }
+}
+
 /// 해체를 접수시킨 채 다시 접속해도, 남은 사단들은 끊기지 않았을 때와 같은 자리로 간다.
 #[test]
 fn a_page_that_joins_again_while_a_corps_dissolves_gives_out_the_same_posts() {
