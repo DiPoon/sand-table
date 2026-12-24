@@ -9,7 +9,8 @@ import { S } from "./strings";
 export type SeaEvent =
   // `province`: where most of it was, of so many `seas`.
   | { kind: "sunk"; amount: number; province: number; seas: number }
-  | { kind: "shut"; province: number }
+  // `quay`: it is no port yet, but the first of its land that is being built.
+  | { kind: "shut" | "quay"; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
   // `taken`: the province is lost already. Otherwise they still fight for it.
@@ -56,7 +57,7 @@ export class SeaWatch {
     // Once for as long as it lasts: the staff tries again each day, and the way seems open while it does.
     for (const [port, at] of this.shut) if (store.tick - at > QUIET) this.shut.delete(port);
     for (const province of store.supply.shut) {
-      if (last && !this.shut.has(province)) news.push({ kind: "shut", province });
+      if (last && !this.shut.has(province)) news.push({ kind: store.isPort(province) ? "shut" : "quay", province });
       this.shut.set(province, store.tick);
     }
     if (!last) return news;
@@ -119,10 +120,11 @@ export function seaNotices(
     const divisions = [...new Set(about.map((e) => e.division))];
     out.push({ text: S.seaNews[kind](S.seaNews.several(name, divisions.length), nameOf(province)), urgent: true, province, divisions });
   }
-  const shut = events.filter((e) => e.kind === "shut");
-  if (shut.length) {
+  for (const kind of ["shut", "quay"] as const) {
+    const shut = events.filter((e) => e.kind === kind);
+    if (!shut.length) continue;
     const [{ province }] = shut;
-    out.push({ text: S.seaNews.shut(shut.map((e) => nameOf(e.province)).join(", ")), urgent: true, province, divisions: [] });
+    out.push({ text: S.seaNews[kind](shut.map((e) => nameOf(e.province)).join(", ")), urgent: true, province, divisions: [] });
   }
   const sunk = events.filter((e) => e.kind === "sunk");
   if (sunk.length) {

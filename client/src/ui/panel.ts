@@ -348,7 +348,7 @@ export class InfoPanel {
     if (used) this.row(t, S.usedHere, used);
     const full = fullText(store, id);
     if (full) el("p", "status-line shortage full-here", this.root, full);
-    if (store.supply.shut.includes(id)) el("p", "status-line shortage", this.root, S.seaNews.shut(placeName(store.static, id)));
+    if (store.supply.shut.includes(id)) el("p", "status-line shortage", this.root, S.seaNews[store.isPort(id) ? "shut" : "quay"](placeName(store.static, id)));
     for (const { why, divisions, urgent } of shortIn(store, id)) {
       el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
     }

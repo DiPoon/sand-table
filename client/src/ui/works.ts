@@ -5,6 +5,7 @@
 
 import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
+import { isFirstPort } from "../lack";
 import { placeName } from "../names";
 import { type ProductionList, type Store, switchable, tearsDown, type Work } from "../store";
 import { S } from "../strings";
@@ -107,7 +108,8 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   }
   const reasons = job.works.map((w) => w.lack).filter((lack) => lack !== Lack.UNSPECIFIED);
   const rate = job.received > 0 ? S.work.rate(whole(job.received), Math.ceil((job.total - job.done) / job.received)) : "";
-  if (reasons.length) return { text: [S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING && reasons[0] !== Lack.WAITING };
+  const quay = isFirstPort(store, first) ? S.work.lackQuay[reasons[0]] : undefined;
+  if (reasons.length) return { text: [quay ?? S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING && reasons[0] !== Lack.WAITING };
   return { text: rate || S.work.starting, urgent: false };
 }
 

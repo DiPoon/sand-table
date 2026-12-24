@@ -100,6 +100,7 @@ test("warships and landings", async ({ page }) => {
   });
 
   const [ship] = place.at;
+  let both: number[] = [];
   await test.step("a warship goes where the sea is clicked, and not ashore", async () => {
     await look(page, place.open);
     await page.locator(`.roster-list li[data-division="${ship}"]`).click();
@@ -336,7 +337,7 @@ test("warships and landings", async ({ page }) => {
     const split = await run(page, 10, `s.division(${half[0]}).army && s.division(${half[0]}).army !== ${first}`);
     expect(split.ok).toBe(true);
     const second = await page.evaluate((id) => window.sandtable.store.division(id)!.army, half[0]);
-    const both = [first, second];
+    both = [first, second];
 
     await look(page, place.shore, 40);
     await page.evaluate(([a, b]) => {
@@ -375,5 +376,47 @@ test("warships and landings", async ({ page }) => {
     expect(goes).toEqual(afloat.map((id) => [id, true]));
     // The list does not call it an order of the player's.
     await expect(page.locator(`.roster-list li[data-division="${afloat[0]}"] .doing`)).toHaveText("건너는 중 · 내리면 멈춤");
+  });
+
+  await test.step("an island without a hub is given its first port by ship", async () => {
+    await page.keyboard.press("Escape");
+    // Ireland is nobody's, and has no hub. The division nearest to it by sea goes.
+    const island = await page.evaluate((busy) => {
+      const { static: st, provinces, divisions, designator } = window.sandtable.store;
+      const dublin = st!.provinces.find((p) => p.name === "더블린")!.id;
+      const own = divisions.filter((d) => d.own && !st!.unitTypes[d.type].naval && !st!.isSea(d.province) && !busy.includes(d.army) && !d.path.length);
+      let best = { division: 0, dublin, ticks: Infinity };
+      for (const d of own) {
+        const path = designator.route(provinces, 1, d.type, d.province, dublin);
+        const ticks = path ? st!.ticks(d.type, d.province, path) : Infinity;
+        if (ticks < best.ticks) best = { division: d.id, dublin, ticks };
+      }
+      return best;
+    }, both);
+    expect(island.ticks).toBeLessThan(300);
+    await look(page, island.dublin);
+    await page.evaluate((id) => window.sandtable.selectOnly(id), island.division);
+    await click(page, island.dublin, "right");
+    const lands = await run(page, 300, `s.provinces[${island.dublin}].own && s.division(${island.division}).province === ${island.dublin}`);
+    expect(lands.ok).toBe(true);
+    await run(page, 8); // the staff looks every six ticks
+    await page.keyboard.press("Escape");
+    await click(page, island.dublin);
+    await expect(page.locator(".panel .status-line", { hasText: "이 해안에 보급 허브를 지으면 배로 옴" })).toBeVisible();
+    await shot(page, "no-port");
+    await page.locator(".panel .build-hub").click();
+    const job = page.locator(".panel .joblist .job-status");
+    const comes = await run(page, 30, `s.provinces[${island.dublin}].own.hubWork > 0`);
+    expect(comes.ok).toBe(true);
+    await expect(job).toHaveText(/배로 오는 중/);
+    await expect(page.locator(".panel .status-line", { hasText: "보급이 올 항구를 짓는 중" })).toBeVisible();
+    await shot(page, "first-port");
+    const port = await run(page, 150, `s.isPort(${island.dublin})`);
+    expect(port.ok).toBe(true);
+    // From then on the division there is supplied like any other.
+    const fed = await run(page, 100, `s.provinces[${island.dublin}].own.stock > 0`);
+    expect(fed.ok).toBe(true);
+    await expect(page.locator(".panel dd", { hasText: "항구" })).toBeVisible();
+    await shot(page, "first-port-done");
   });
 });
