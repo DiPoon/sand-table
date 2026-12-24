@@ -141,7 +141,10 @@ test("the plan stays in the browser and survives it, and the server gets marches
   });
 
   await test.step("however slow the drawing, the army keeps its pace, the map the last view, and a click goes through", async () => {
-    // Slower than a big map without a GPU: each drawing keeps the page as long as six ticks.
+    // What this keeps: the staff and its marches do not wait for the page, and the page does not drown in its drawings. Slower
+    // than a big map without a GPU: each drawing keeps the page as long as six ticks. The ticks are 100 ms long and not 20, as
+    // elsewhere here: in 20 ms a busy machine does not even get to the thread of the staff in time, whatever the page does, and
+    // the limits below would say more about the machine than about the game.
     type Slowed = { renderer: { draw: (...args: unknown[]) => boolean; fast?: (...args: unknown[]) => boolean } };
     type Watched = { stands: Map<number, number>; longest: number; stopWatching: () => void };
     const counts = () => a.evaluate(() => ({ marches: window.sandtable.measured.marches, late: window.sandtable.measured.refused.INVALID_ROUTE ?? 0 }));
@@ -149,7 +152,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
       const { renderer, store: s } = window.sandtable as unknown as Slowed & { store: typeof window.sandtable.store };
       renderer.fast = renderer.draw.bind(renderer);
       renderer.draw = (...args) => {
-        const end = performance.now() + 300;
+        const end = performance.now() + 600;
         while (performance.now() < end);
         return renderer.fast!(...args);
       };
@@ -170,14 +173,34 @@ test("the plan stays in the browser and survives it, and the server gets marches
       window.sandtable.measured.answers.length = 0;
       window.sandtable.measured.shown.length = 0;
     });
+    await a.locator(".speed", { hasText: "4" }).click();
     const before = await counts();
     await resume(a);
     const at = await a.evaluate(() => window.sandtable.store.tick);
     await a.waitForFunction((t) => window.sandtable.store.tick >= t, at + 100, { timeout: 60_000 });
-    const started = Date.now();
-    await a.locator(".army[data-army]", { has: a.locator(".army-number", { hasText: /^1$/ }) }).click();
-    await expect(a.locator(".roster-head strong")).toHaveText(/^1 · /);
-    const click = Date.now() - started;
+    // From when the button goes down to when the list shows the corps: a click of Playwright's first waits for some drawings
+    // to pass, which takes seconds here. So the mouse alone, at no chosen moment: in a drawing or between two.
+    const clicks: number[] = [];
+    for (const n of [2, 3, 1]) {
+      const card = (await a.locator(".army[data-army]", { has: a.locator(".army-number", { hasText: new RegExp(`^${n}$`) }) }).boundingBox())!;
+      await a.evaluate((n) => {
+        let down = 0;
+        addEventListener("pointerdown", (e) => (down = e.timeStamp), { capture: true, once: true });
+        const shown = new Promise<number>((done) => {
+          const look = new MutationObserver(() => {
+            if (!down || !document.querySelector(".roster-head strong")?.textContent?.startsWith(`${n} · `)) return;
+            look.disconnect();
+            done(performance.now() - down);
+          });
+          look.observe(document.body, { childList: true, subtree: true, characterData: true });
+        });
+        Object.assign(window, { shown });
+      }, n);
+      await a.waitForTimeout(n * 170);
+      await a.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
+      await expect(a.locator(".roster-head strong")).toHaveText(new RegExp(`^${n} · `));
+      clicks.push(await a.evaluate(() => (window as unknown as { shown: Promise<number> }).shown));
+    }
     await pause(a);
     const after = await counts();
     const sorted = (of: "answers" | "shown") => a.evaluate((of) => [...window.sandtable.measured[of]].sort((x, y) => x - y), of);
@@ -193,19 +216,20 @@ test("the plan stays in the browser and survives it, and the server gets marches
       const { renderer } = window.sandtable as unknown as Slowed;
       renderer.draw = renderer.fast!;
     });
-    // The staff answers every view as if nothing were drawn, and what it gives is in time. On this
-    // map a tick is 20 ms: a few marches come late even with nothing drawn (one in a hundred or so,
-    // and a division stands three ticks at the most). With the connection on the page instead, a
-    // quarter come late here and a division stands for more than ten ticks.
+    // The staff answers every view as if nothing were drawn, and what it gives is in time. With every core busy one march in a
+    // hundred comes late at the most, and a division stands four ticks at the most. With the connection on the page instead,
+    // eight in a hundred or more come late, and a division stands seven ticks or more.
     expect(answers.length).toBeGreaterThan(90);
     expect(answers[Math.floor(answers.length / 2)]).toBeLessThan(20);
     const marches = after.marches - before.marches;
     expect(marches).toBeGreaterThan(0);
     expect(after.late - before.late, "marches that came too late").toBeLessThanOrEqual(marches / 20);
-    expect(longest, "ticks a division with a way stood").toBeLessThan(5);
-    // The page keeps up with the views: no backlog that grows, only the drawing at the most.
+    expect(longest, "ticks a division with a way stood").toBeLessThan(6);
+    // The page keeps up with the views: no backlog that grows, only the drawing at the most. When the page does not rest
+    // between two drawings, half of the views wait for longer than this.
     expect(shown[Math.floor(shown.length / 2)]).toBeLessThan(300);
-    expect(click).toBeLessThan(1000);
+    expect(Math.max(...clicks)).toBeLessThan(1000);
+    await a.locator(".speed", { hasText: "5" }).click();
   });
 
   await test.step("a reload goes on with the plan, and breaks off no attack", async () => {
