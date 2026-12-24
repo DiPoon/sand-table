@@ -21,6 +21,7 @@ bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매�
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
 bin/sandtable-server --no-opponents            # 빈 진영을 상대에게 맡기지 않는 것으로 시작한다(대기실에서 바꿀 수 있다)
 bin/sandtable-server --in-memory              # 명령 로그와 스냅샷을 남기지 않는 판 (테스트용)
+bin/sandtable-server --seed 42                # 새 판의 시드를 정한다. 주지 않으면 켤 때마다 다른 판이다. 고른 시드는 서버의 로그에 찍힌다
 bin/sandtable-cli --faction azure             # 터미널 클라이언트. crimson도 같은 방식
 bin/sandtable-replay --dir var/default        # 명령 로그를 틱 0부터 재생해 해시와 스냅샷 검증
 bin/sandtable-mapgen                          # data/maps, data/scenarios에 generated.yaml을 만든다 (기본 맵: 시드 1)
@@ -214,7 +215,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에 p
 
 - **클린룸.** 특정 상용 게임의 바이너리·에셋·코드·고유 명칭·맵 데이터를 쓰지 않는다. 규칙은 일반적인 워게임 개념(프로빈스 그래프, 이동, 전투, 보급)으로 직접 설계한다.
 - 레포·코드 어디에도 특정 게임명(상표)을 넣지 않는다.
-- **결정론.** 같은 데이터 + 같은 시드 + 같은 명령 = 같은 상태 해시. CPU 아키텍처가 달라도 같아야 한다 (CI가 x64와 arm64에서 확인한다).
+- **결정론.** 같은 데이터 + 같은 시드 + 같은 명령 = 같은 상태 해시. CPU 아키텍처가 달라도 같아야 한다 (CI가 x64와 arm64에서 확인한다). 시드는 서버가 새 판을 열 때 한 번 고르고(`--seed`로 정해 줄 수 있다) 로그에 적는다.
 - **데이터 주도.** 프로빈스·유닛 타입·전투 수치는 코드가 아니라 `data/`의 YAML에서 읽는다.
 
 ## 문서
