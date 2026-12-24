@@ -2,6 +2,7 @@
 
 import type { ArmyEventKind } from "./notices";
 import type { Tool } from "./ops";
+import type { Part } from "./perf";
 import type { Advice } from "./lack";
 import type { Doing } from "./roster";
 import type { BuildTool } from "./works";
@@ -921,6 +922,44 @@ export const S = {
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
   } as Record<ErrorCode, string>,
   destroyed: (name: string) => `${name} 소멸`,
+  /** The numbers of `?perf=1`: mean and worst of the last seconds, in ms. */
+  perf: ({ gap, staff, tick, parts, draw, painting, perSecond, behind, undrawn, long, busy, heap, seconds }: PerfNumbers) => [
+    `최근 ${seconds}초 · 평균 / 최장 (ms)`,
+    `틱 간격     ${pair(gap)}`,
+    `참모        ${pair(staff)}`,
+    `화면, 틱마다 ${pair(tick)}`,
+    ...parts.map(([part, ms]) => `  ${PERF_PARTS[part]} ${ms.toFixed(1)}`),
+    `그리기      ${pair(draw)}  (칠하기 ${painting.toFixed(1)}) · 1초에 ${perSecond.toFixed(0)}번`,
+    `밀림        ${pair(behind)} · 그리지 못한 틱 ${undrawn}`,
+    `50ms 넘은 일 ${long}번 · 화면이 바쁜 몫 ${Math.round(busy * 100)}%${heap ? ` · 메모리 ${heap.toFixed(0)}MB` : ""}`,
+  ].join("\n"),
+};
+
+interface MeanMost {
+  mean: number;
+  most: number;
+}
+
+export interface PerfNumbers {
+  gap: MeanMost;
+  staff: MeanMost;
+  tick: MeanMost;
+  parts: [Part, number][];
+  draw: MeanMost;
+  painting: number;
+  perSecond: number;
+  behind: MeanMost;
+  undrawn: number;
+  long: number;
+  busy: number;
+  heap: number;
+  seconds: number;
+}
+
+const pair = ({ mean, most }: MeanMost) => `${mean.toFixed(1)} / ${most.toFixed(0)}`;
+
+const PERF_PARTS: Record<Part, string> = {
+  decode: "받아 풀기", store: "상태에 얹기", notices: "알림", panel: "패널", chrome: "위쪽 줄", armies: "군단", works: "생산 목록", draw: "그리기", paint: "칠하기",
 };
 
 /** What becomes of the operations of a corps that does not get to where it was sent. */

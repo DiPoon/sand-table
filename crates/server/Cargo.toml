@@ -34,6 +34,8 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 sim = { workspace = true, features = ["testkit"] }
+# examples/의 나라들이 참모를 거쳐 지휘한다.
+staff = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

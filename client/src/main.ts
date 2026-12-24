@@ -3,9 +3,19 @@
 
 import "./style.css";
 import { loadSession, type JoinInfo } from "./net";
+import { measure } from "./perf";
 import { S } from "./strings";
 import { Game } from "./ui/game";
 import { JoinScreen } from "./ui/join";
+
+// `?perf=1` shows where the time goes while the match runs (docs/late-game.md).
+if (new URLSearchParams(location.search).get("perf") === "1") {
+  void import("./ui/perf").then(({ Perf }) => {
+    const perf = new Perf(document.body);
+    measure(perf);
+    Object.assign(window, { sandtablePerf: perf });
+  });
+}
 
 const app = document.getElementById("app")!;
 const matchId = new URLSearchParams(location.search).get("match") || "default";

@@ -17,6 +17,7 @@ import { fallsText } from "../outcome";
 import { dropOldPlans, Played } from "../played";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
+import { metered, timed } from "../perf";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
@@ -208,6 +209,8 @@ export class Game {
    */
   private readonly painted = new MessageChannel();
   private drawnAt = 0;
+  /** How long the drawing itself took, without the painting. */
+  private drawnFor = 0;
   private again = false;
   private finished = 0;
   private blink: ReturnType<typeof setTimeout> | null = null;
@@ -460,23 +463,25 @@ export class Game {
         this.watch.reset();
         for (const note of this.untimed.splice(0)) note();
       }
-      this.tell(this.watch.observe(this.store));
+      timed("notices", () => this.tell(this.watch.observe(this.store)));
     }
     if (c === "plan") this.tellRecalled(this.recalled.splice(0));
     if (c === "snapshot" || c === "delta" || c === "plan") {
-      this.syncPending();
-      this.followUp();
-      this.alertChanges();
+      timed("notices", () => {
+        this.syncPending();
+        this.followUp();
+        this.alertChanges();
+      });
     }
     // Another match is open, or this one was brought back from before its end.
     if (this.replay && (this.store.matchKey !== this.replay.matchKey || this.store.status?.phase !== MatchPhase.ENDED)) this.replay.close();
     this.tellFallen();
     this.tellAim();
     this.confirm.update();
-    this.updatePanel();
-    this.updateChrome();
-    this.updateArmies();
-    this.updateWorks();
+    timed("panel", () => this.updatePanel());
+    timed("chrome", () => this.updateChrome());
+    timed("armies", () => this.updateArmies());
+    timed("works", () => this.updateWorks());
     this.requestDraw();
   }
 
@@ -2073,6 +2078,9 @@ export class Game {
     const end = performance.now();
     const busy = end - this.drawnAt;
     note(this.session.measured.draws, busy);
+    const meter = metered();
+    meter?.add("paint", busy - this.drawnFor);
+    meter?.drew(this.store.tick, busy);
     this.finished++;
     // While paused no view comes: the page is the player's alone.
     const running = this.store.status ? !this.store.status.paused : false;
@@ -2094,7 +2102,8 @@ export class Game {
     this.hl.loose = this.listed[0] === 0;
     this.seen = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
     if (this.box) this.setBox(this.box);
-    const animating = this.renderer.draw(this.store, this.cam, this.hl, start, hurry);
+    const animating = timed("draw", () => this.renderer.draw(this.store, this.cam, this.hl, start, hurry));
+    this.drawnFor = performance.now() - start;
     if (hurry && !this.settle) {
       this.settle = setTimeout(() => {
         this.settle = null;
