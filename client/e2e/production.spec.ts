@@ -151,7 +151,7 @@ test("Italy lives off the production list", async ({ page }) => {
     await shot(page, "7-without-end");
     // A number for each corps gives it an end, once there are corps that receive divisions.
     await expect(status(page, "raise")).toContainText("군단에 넣지 않고 허브에 둡니다");
-    const corps = page.locator(".army[data-army]:not(.loose)");
+    const corps = page.locator(".army[data-army]:not(.loose):not(.fleet)");
     for (let i = 0; i < await corps.count(); i++) {
       await corps.nth(i).click();
       await page.locator(".corps-tools .receive").click();

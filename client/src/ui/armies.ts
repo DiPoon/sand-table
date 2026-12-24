@@ -136,6 +136,7 @@ export class ArmyBar {
   private latest: Army[] = [];
   private picking = false; // several corps are picked
   private shownSelected = 0;
+  private shownFleets = "";
   private shownOrders = "";
   private readonly held: Press;
 
@@ -461,6 +462,13 @@ export class ArmyBar {
     if (state.selected !== this.shownSelected) {
       this.shownSelected = state.selected;
       this.boxes.get(state.selected)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    const fleet = state.fleets.join();
+    if (fleet !== this.shownFleets) {
+      this.shownFleets = fleet;
+      const box = this.fleets.find((b) => Number(b.dataset.army) === state.fleets.at(-1));
+      box?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
 
     const army = plans.find((a) => a.id === state.selected);

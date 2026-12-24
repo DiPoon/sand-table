@@ -91,8 +91,8 @@ export function portHint(store: Store, province: number): string {
 /** That enemy warships keep the ships from a port, or from a coast that builds one, or "". */
 export function shutHint(store: Store, province: number): string {
   if (!store.supply.shut.includes(province)) return "";
-  // The work in the panel says it of itself.
-  if (store.works.some((w) => w.province === province && w.kind === WorkKind.HUB && w.lack === Lack.RAIDED)) return "";
+  // The work of a first port says it of itself.
+  if (store.works.some((w) => w.province === province && isFirstPort(store, w) && w.lack === Lack.RAIDED)) return "";
   return S.seaNews[store.isPort(province) ? "shut" : "quay"](placeName(store.static, province));
 }
 

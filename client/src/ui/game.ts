@@ -211,6 +211,8 @@ export class Game {
   private cancelled: number[] = [];
   /** The warships of each fleet in the last plan. */
   private crews = new Map<number, number[]>();
+  /** Warships were given another fleet, and no plan has shown it yet: the last order that did, and whether it is answered. */
+  private regroup: { seq: number; answered: boolean } | null = null;
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
@@ -464,6 +466,7 @@ export class Game {
         // What was not answered before the connection broke never will be.
         this.cancels.clear();
         this.cancelled = [];
+        this.regroup = null;
         this.pending.clear(); // a reconnect: earlier results will not come
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = this.store.surrendering ? -1 : 0;
@@ -491,6 +494,7 @@ export class Game {
       });
     }
     if (c === "plan") {
+      if (this.regroup?.answered) this.regroup = null;
       this.tellRecalled(this.recalled.splice(0));
       this.tellCancelled();
     }
@@ -1204,10 +1208,14 @@ export class Game {
   /** The card of a fleet picks all of its warships. With Ctrl they come on top of the fleets picked already, or are taken out. */
   private pickFleet(fleet: number, add = false) {
     if (this.buildTool) this.setBuildTool(null);
-    const before = add ? this.listed.filter(isFleet) : [];
-    const fleets = before.includes(fleet) ? before.filter((f) => f !== fleet) : [...before, fleet];
-    this.selectArmy(0, fleets);
-    for (const d of this.store.divisions) if (d.own && this.store.isShip(d) && fleets.includes(groupOf(this.store, d))) this.selected.add(d.id);
+    const all = new Set(add ? this.selected : []);
+    const ships = this.store.divisions.filter((d) => d.own && this.store.isShip(d) && groupOf(this.store, d) === fleet);
+    const out = ships.length > 0 && ships.every((d) => all.has(d.id));
+    for (const { id } of ships) if (out) all.delete(id); else all.add(id);
+    // The list has the fleets of what is picked. With divisions among it there is no list, as when it is picked on the map.
+    const groups = new Set([...all].map((id) => groupOf(this.store, this.store.division(id)!)));
+    this.selectArmy(0, [...groups].every(isFleet) ? [...groups] : []);
+    for (const id of all) this.selected.add(id);
     this.updatePanel();
     this.showPreview();
   }
@@ -1249,8 +1257,15 @@ export class Game {
   private assignFleet(fleet: number) {
     const divisionIds = [...this.selected].filter((id) => this.store.isShip(this.store.division(id)!)).sort((a, b) => a - b);
     if (!divisionIds.length) return;
-    if (this.session.order({ case: "assignShips", value: { divisionIds, fleet } })) this.assigned();
-    else this.unsent();
+    const seq = this.session.order({ case: "assignShips", value: { divisionIds, fleet } });
+    if (!seq) return this.unsent();
+    this.regroup = { seq, answered: false };
+    this.assigned();
+  }
+
+  /** Of these, the fleets to order as a whole. None while the plan shows them as they were. */
+  private wholeFleets(ids: Iterable<number>): { fleets: number[]; others: number[] } {
+    return this.regroup ? { fleets: [], others: [...ids] } : wholeFleets(this.store, ids);
   }
 
   /** The selected divisions without the warships. */
@@ -1464,8 +1479,9 @@ export class Game {
    * with the plan that answers.
    */
   cancelDivisionOrders() {
-    const { fleets, others } = wholeFleets(this.store, this.selected);
-    for (const fleet of fleets) if (!this.session.order({ case: "recallFleet", value: { fleet } })) return this.unsent();
+    const { fleets, others } = this.wholeFleets(this.selected);
+    const able = this.store.fleets.filter((f) => fleets.includes(f.number) && this.leaving(f.ships).length < f.ships.length);
+    for (const { number: fleet } of able) if (!this.session.order({ case: "recallFleet", value: { fleet } })) return this.unsent();
     for (const id of others) {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
@@ -1478,6 +1494,11 @@ export class Game {
     }
     this.syncPending();
     this.requestDraw();
+  }
+
+  /** Those of these that retreat, and take no orders. */
+  private leaving(ids: readonly number[]): Division[] {
+    return ids.flatMap((id) => this.store.division(id) ?? []).filter((d) => d.retreating);
   }
 
   /** Told once for all the corps that had it cancelled together: when the last of them is answered. */
@@ -2005,7 +2026,7 @@ export class Game {
     const ashore = !!this.store.static?.passable(dest);
     const going = ashore ? this.troops() : [...this.selected];
     if (going.length < this.selected.size) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
-    const { fleets, others } = wholeFleets(this.store, going);
+    const { fleets, others } = this.wholeFleets(going);
     const move = (seq: number, ids: readonly number[]) => {
       if (seq) this.pending.set(seq, ids.map((division) => ({ division, dest, append })));
       else this.unsent();
@@ -2013,6 +2034,9 @@ export class Game {
     };
     for (const { number, ships } of this.store.fleets) {
       if (fleets.includes(number) && !move(this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } }), ships)) return;
+      // The fleet goes without those that retreat. When none can go, the refusal says it.
+      const left = fleets.includes(number) ? this.leaving(ships) : [];
+      if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
     }
     for (const id of others) if (!move(this.session.move(id, dest, append), [id])) return;
     this.syncPending();
@@ -2039,6 +2063,7 @@ export class Game {
   }
 
   private onCommandResult(r: CommandResult) {
+    if (this.regroup?.seq === r.clientSeq) this.regroup.answered = true;
     const moves = this.pending.get(r.clientSeq);
     if (r.status === CommandStatus.ACCEPTED) {
       this.pending.delete(r.clientSeq); // the plan that follows has it

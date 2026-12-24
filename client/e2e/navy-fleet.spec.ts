@@ -115,7 +115,6 @@ test("warships go in fleets", async ({ page }) => {
     await page.mouse.up();
     await expect(card(page, "8함대")).toContainText("군함 2척");
     expect((await fleets(page)).find(([n]) => n === 8)).toEqual([8, first, third]);
-    // The key of the corps still gives a division to a corps, and a warship to none.
     await card(page, "8함대").click();
     await card(page, "함대 없는 군함").click({ modifiers: ["Control"] });
     expect(await selected(page)).toEqual([first, second, third].sort((a, b) => a - b));
@@ -142,7 +141,43 @@ test("warships go in fleets", async ({ page }) => {
     const lies = await page.evaluate((id) => window.sandtable.store.division(id)!.province, born);
     const there = await page.evaluate((p) => window.sandtable.store.fleets.filter((f) => f.ships.some((id) => window.sandtable.store.division(id)!.province === p)).map((f) => f.number), lies);
     expect(home).toBe(there[0]);
-    expect((await selected(page)).includes(born)).toBe(home === 8);
+    expect(home).toBe(8);
+    expect(await selected(page)).toContain(born);
+  });
+
+  await test.step("a list of fleets that is open and a warship in hand outlast the ticks", async () => {
+    await page.locator(".pause").click();
+    const choice = page.locator(".panel .assign:visible select");
+    await choice.evaluate((e) => { (window as unknown as { kept: Element }).kept = e; });
+    const row = page.locator(".roster-list li[data-division]").first();
+    const id = Number(await row.getAttribute("data-division"));
+    await row.click(); // of several that are picked all go
+    const from = (await row.boundingBox())!;
+    const tick = () => page.evaluate(() => Number(window.sandtable.store.tick));
+    const before = await tick();
+    await page.mouse.move(from.x + 40, from.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 60, from.y + 60, { steps: 5 });
+    await expect.poll(tick).toBeGreaterThan(before + 3);
+    expect(await choice.evaluate((e) => (window as unknown as { kept: Element }).kept === e)).toBe(true);
+    const loose = (await card(page, "함대 없는 군함").boundingBox())!;
+    await page.mouse.move(loose.x + loose.width / 2, loose.y + loose.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => (await fleets(page)).some((f) => f.slice(1).includes(id))).toBe(false);
+    await pause(page);
+  });
+
+  await test.step("with a division among the warships the keys are those of the corps", async () => {
+    await page.keyboard.press("Escape");
+    const troop = await page.evaluate(() => {
+      const { store } = window.sandtable;
+      return store.divisions.find((d) => d.own && !store.isShip(d) && store.static!.passable(d.province))!.id;
+    });
+    const before = await fleets(page);
+    await page.evaluate((ids) => { for (const id of ids) window.sandtable.selected.add(id); }, [troop, first]);
+    await page.keyboard.press("Control+9");
+    await expect.poll(() => page.evaluate((id) => window.sandtable.store.plans.corpsOf(window.sandtable.store.division(id)!), troop)).not.toBe(1);
+    expect(await fleets(page)).toEqual(before);
   });
 
   await test.step("all of it is there after a reload", async () => {

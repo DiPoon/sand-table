@@ -383,6 +383,7 @@ export const S = {
   landingPreview: (to: string, ticks: number) => `${to}에 내림 · ${span(ticks)}`,
   sailingPreview: (to: string, ticks: number) => `${to}까지 ${span(ticks)}`,
   shipsStay: "군함은 바다로만 갑니다",
+  shipsLeft: (names: string) => `물러나는 중이라 두고 갑니다 · ${names}`,
   shipsStayBehind: "군함은 남고 사단만 갑니다",
   noCorpsForShips: "군함은 군단에 넣지 않습니다",
   controller: "통제",

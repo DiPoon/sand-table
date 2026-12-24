@@ -622,6 +622,11 @@ describe("land over the sea without a port", () => {
     expect([portHint(store, 5), shutHint(store, 5)]).toEqual(["", ""]);
     store.works = [work()];
     expect([portHint(store, 5), shutHint(store, 5)]).toEqual(["", S.seaNews.quay("p5")]);
+    // A port that is cut off tells what to do, though its hub is being widened too.
+    store.provinces[5].hub = 1;
+    store.works = [work({ level: 2, lack: Lack.RAIDED })];
+    expect(shutHint(store, 5)).toBe(S.seaNews.shut("p5"));
+    store.provinces[5].hub = 0;
     store.supply.shut = [];
     // A hub where there is a port already, and a factory, are built like any other.
     store.works = [work({ kind: WorkKind.FACTORY })];

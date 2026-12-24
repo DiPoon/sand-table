@@ -159,7 +159,7 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
     await expect.poll(marked).toEqual({ own: 0, others: 0 });
     const havens = () => page.evaluate(() => window.sandtable["hl"].havens);
     expect(await havens()).toEqual([]);
-    await page.locator(".army.fleet").click();
+    await page.locator(".army.fleet", { hasText: "군함 3척" }).first().click();
     await page.locator(".roster-list li[data-division]").first().click();
     await expect.poll(havens).not.toEqual([]);
     expect(await havens()).toEqual(await page.evaluate(() => window.sandtable.store.havens()));
