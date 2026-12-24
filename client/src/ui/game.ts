@@ -444,7 +444,7 @@ export class Game {
       if (c === "snapshot") {
         this.pending.clear(); // a reconnect: earlier results will not come
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
-        this.surrender = 0;
+        this.surrender = this.store.surrendering ? -1 : 0;
         this.guide.rejoined();
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
@@ -460,6 +460,7 @@ export class Game {
         this.whole = this.store.whole;
         this.watch.reset();
         for (const note of this.untimed.splice(0)) note();
+        if (this.surrender && this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
       }
       timed("notices", () => this.tell(this.watch.observe(this.store)));
     }
@@ -487,7 +488,7 @@ export class Game {
   private matchKey = "";
   /** The defeats already told. */
   private fallen: Status["defeats"] | null = null;
-  /** The surrender sent and not refused: once is enough. */
+  /** The surrender sent and not refused, or -1 for one from before the page joined again: once is enough. */
   private surrender = 0;
 
   /** The match whose aim has been told. */
@@ -1566,7 +1567,7 @@ export class Game {
       this.played.mark(matchKey, factionId);
     }
     const mine = this.played.has(matchKey, factionId);
-    this.topbar.update(this.store, this.conn, this.surrender > 0, mine);
+    this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
