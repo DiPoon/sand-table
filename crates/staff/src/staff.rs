@@ -1,5 +1,6 @@
 //! 참모 하나: 뷰를 보고, 계획을 고치고, 명령을 낸다.
 
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -137,10 +138,12 @@ impl Staff {
         // 더 지운다.
         let mut gone = Vec::new();
         if self.desk.tick != Some(view.tick) {
+            gone = self.desk.dissolved(view);
+            self.keep_those_still_there(&gone);
             if let Some(decided) = self.decided.take() {
                 self.desk = decided;
             }
-            gone = self.desk.dissolved(view);
+            self.desk.disband();
             for &army in &gone {
                 self.production.forget_corps(army);
             }
@@ -163,6 +166,28 @@ impl Staff {
         }
         self.recall(view);
         self.note_marching(view);
+    }
+
+    /// 해체하라고 했는데 아직 뷰에 있는 군단은 걸어 둔 것을 그대로 잇는다. 서버가 거부했거나 명령이 아직 닿지 않은 것이다. 닿으면
+    /// 그때의 뷰에서 없어진다. `gone`은 이 뷰에서 없어진 군단들이다.
+    fn keep_those_still_there(&mut self, gone: &[ArmyId]) {
+        let still = self.desk.leaving.iter().filter(|id| !gone.contains(id));
+        let still: Vec<_> = still.copied().collect();
+        if still.is_empty() {
+            return;
+        }
+        for army in still {
+            self.keep_corps(army);
+        }
+        self.decide(); // 이 틱에 하기로 한 일도 그 군단이 있는 것으로 다시 정한다
+    }
+
+    /// 해체하라고 한 군단을 해체하지 않는다. 걸어 둔 것이 모두 돌아온다.
+    fn keep_corps(&mut self, army: ArmyId) {
+        if self.desk.keep(army) {
+            self.production.give_back(army);
+            self.decided = None;
+        }
     }
 
     fn note_marching(&mut self, view: &View) {
@@ -231,6 +256,13 @@ impl Staff {
                 self.production.receive(army, on);
                 return Ok(());
             }
+            // 서버가 해체를 거부했다. 그사이 번호를 이어받은 다른 군단의 것이면 상관이 없다.
+            &Order::Dropped(sim::Order::DissolveCorps { army }) => {
+                if self.desk.named(army.id) == army {
+                    self.keep_corps(army.id);
+                }
+                return Ok(());
+            }
             Order::Dropped(order) => {
                 self.production.forget(order);
                 return Ok(());
@@ -249,7 +281,7 @@ impl Staff {
             });
         }
         if let &Order::DissolveCorps { army } = order {
-            self.production.forget_corps(army.id);
+            self.production.set_aside(army.id);
             self.postings.push(sim::Order::DissolveCorps { army });
         }
         self.decided = None;
@@ -320,6 +352,7 @@ impl Staff {
     fn decide(&mut self) {
         if self.decided.is_none() && self.desk.tick.is_some() {
             let mut desk = self.desk.clone();
+            desk.disband();
             let buffers = (&mut self.pathfinder, &mut self.pairs, &mut self.costs);
             desk.decide(&self.map, buffers);
             self.decided = Some(desk);
@@ -452,7 +485,16 @@ impl Staff {
         let due = self.due().into_iter().map(|(id, route, _)| (id, route));
         let due: BTreeMap<_, _> = due.collect();
         let wishes = self.production.wishes();
-        let mut plans = Plans::of(self.latest(), wishes);
+        // 해체하라고 한 군단에 걸어 둔 것은 서버가 해체할 때까지 맡겨 둔다. 거부된 것을 듣기 전에 끊겨도 돌아온다.
+        let mut desk = Cow::Borrowed(self.decided.as_ref().unwrap_or(&self.desk));
+        for &id in &self.desk.leaving {
+            let kept = army::find(&self.desk.armies, id).map(|i| &self.desk.armies[i]);
+            let at = army::find(&desk.armies, id);
+            if let (Some(at), Some(kept)) = (at, kept) {
+                desk.to_mut().armies[at].clone_from(kept);
+            }
+        }
+        let mut plans = Plans::of(&desk, wishes);
         // 이 틱에 이미 낸 것과 곧 낼 것.
         let waiting = self.desk.divisions.iter().filter_map(|d| {
             let end = |path: &Vec<ProvinceId>| path.last().copied().unwrap_or(d.location);

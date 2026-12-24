@@ -40,6 +40,9 @@ pub(crate) struct Desk {
     pub armies: Vec<Army>,
     /// 마지막 뷰 뒤에 만들게 한 군단의 수. 번호는 서버가 붙이므로 아직 목록에 없다.
     pub founding: u32,
+    /// 서버에 해체하라고 했고, 아직 해체되지 않은 군단. 서버가 거부할 수 있으므로 여기서는 걸어 둔 작전도 사단의 일도 그대로
+    /// 둔다. 해체된 모습은 다음 틱의 일을 정하는 사본에서 만든다([`Desk::disband`]). 거부되면 표시만 지운다([`Desk::keep`]).
+    pub leaving: Vec<ArmyId>,
     /// 새로 시작하며 이동을 다음 뷰로 미룬 조직. 달라진 것이 없어도 한 번 더 정한다.
     pub put_off: Vec<ArmyId>,
     /// 이 뷰에서 다 모였는지를 이미 본 조직. 다시 접속했을 때만 있고, 다음 뷰까지 또 보지 않는다.
@@ -92,6 +95,7 @@ impl Desk {
             divisions: Vec::new(),
             armies: Vec::new(),
             founding: 0,
+            leaving: Vec::new(),
             put_off: Vec::new(),
             gathering: Vec::new(),
         }
@@ -204,7 +208,7 @@ impl Desk {
                 army.name.clone_from(&seen.name);
             }
             army.founded = Some(seen.founded);
-            // 해체하라고 했는데 아직 있으면 명령이 닿는 중이거나 거부된 것이다. 작전은 이미 거뒀다.
+            // 끊기기 전에 해체하라고 했는데 아직 있으면, 접수된 명령이 기다리고 있거나 거부된 것이다.
             army.dissolved = false;
         }
         gone
@@ -264,7 +268,8 @@ impl Desk {
                 &sim::Order::DissolveCorps { army } => {
                     let owner = army::effective(&self.armies, army.id);
                     let owner = owner.map(|i| self.armies[i].id);
-                    if let Ok(left) = self.dissolve(army) {
+                    if self.dissolve(army).is_ok() {
+                        let left = self.disband();
                         gone.push(army.id);
                         if !known.contains(&army.id) {
                             again.extend(owner);

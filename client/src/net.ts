@@ -430,6 +430,7 @@ export class Session {
         s.setStatus(m.msg.value);
         break;
       case "commandResult":
+        if (plan) s.planned(plan); // of a corps that is not dissolved after all
         this.events.commandResult?.(m.msg.value);
         break;
       case "error":
