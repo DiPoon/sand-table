@@ -1001,7 +1001,7 @@ export type WatchPlan = Message<"sandtable.v1.WatchPlan"> & {
   resting: number[];
 
   /**
-   * province IDs: enemies are too strong there to go
+   * province IDs: enemies there are too strong to go to, or to pass
    *
    * @generated from field: repeated uint32 outmatched = 5;
    */

@@ -175,7 +175,9 @@ impl Supply {
     /// 내 보급이 위험한 바다: 지난 하루에 잃은 바다와, 보내고 있거나 보내려던 길에 적 군함이 보이는 바다.
     pub(crate) fn troubled(&self, view: &View) -> BTreeSet<ProvinceId> {
         let going = view.sends.iter().filter(|send| send.left > 0);
-        let mut troubled: BTreeSet<_> = self.waters.keys().copied().collect();
+        // 시험할 차례를 기다리는 바다는 잃은 지 하루가 넘었다.
+        let lost = self.waters.iter().filter(|(_, w)| w.phase != Phase::Trial);
+        let mut troubled: BTreeSet<_> = lost.map(|(&at, _)| at).collect();
         troubled.extend(going.flat_map(|send| self.raiders_on(&send.path)));
         let barred = self.barred.iter().copied();
         troubled.extend(barred.filter(|at| self.raiders.contains_key(at)));

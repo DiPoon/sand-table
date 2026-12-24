@@ -75,4 +75,4 @@ pub use production::{
     Standing,
 };
 pub use staff::Staff;
-pub use watch::{Sortie, WATCH_REACH, Watch};
+pub use watch::{Outmatched, Sortie, WATCH_REACH, Watch};

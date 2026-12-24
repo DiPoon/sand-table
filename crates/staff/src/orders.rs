@@ -27,7 +27,11 @@ impl Desk {
             &Order::Move {
                 division,
                 destination,
-            } => self.send_division(map, pathfinder, division, destination),
+            } => {
+                self.send_division(map, pathfinder, division, destination)?;
+                self.fleets.detach(division);
+                Ok(())
+            }
             &Order::Recall { division } => {
                 self.recall(map, division)?;
                 self.unwatch(division);

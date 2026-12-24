@@ -1529,6 +1529,39 @@ fn nothing_goes_to_a_lost_shore() {
     assert_eq!(game.voyages(), []);
 }
 
+/// 보급을 잃은 지 하루가 지난 바다로는 나서지 않는다. 그 뒤로 보낸 것이 없어 아직 시험할 차례를 기다리고 있어도 그렇다.
+#[test]
+fn a_fleet_does_not_go_after_old_losses() {
+    let mut game = blockaded_island(4, 0);
+    let out = |game: &mut Match| {
+        for on in [false, true] {
+            let watch = Order::WatchFleet { fleet: 1, on };
+            game.staff.order(&watch).unwrap();
+        }
+        game.look();
+        let watch = game.staff.fleets()[0].watch.as_ref().unwrap();
+        watch.out.map(|out| out.at)
+    };
+    game.until("something is lost", 40, |g| {
+        !g.state.factions[0].sunk.is_empty()
+    });
+    assert_eq!(out(&mut game), Some(p(4)));
+    let off = Order::WatchFleet {
+        fleet: 1,
+        on: false,
+    };
+    game.staff.order(&off).unwrap();
+    game.staff.order(&Order::RecallFleet { fleet: 1 }).unwrap();
+    // 이제 본토에는 보낼 것이 없다.
+    for _ in 0..72 {
+        for at in [0, HOME] {
+            game.state.provinces[at].stock = 0;
+        }
+        game.step();
+    }
+    assert_eq!(out(&mut game), None);
+}
+
 /// 첫 항구를 지을 것이 갈 길을 막은 군함에게도 지키는 함대가 나선다.
 #[test]
 fn a_fleet_clears_the_way_to_a_first_port() {

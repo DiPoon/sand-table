@@ -1820,7 +1820,7 @@ pub struct WatchPlan {
     /// division IDs: worn out, they stay at home till they are fit
     #[prost(uint32, repeated, tag="4")]
     pub resting: ::prost::alloc::vec::Vec<u32>,
-    /// province IDs: enemies are too strong there to go
+    /// province IDs: enemies there are too strong to go to, or to pass
     #[prost(uint32, repeated, tag="5")]
     pub outmatched: ::prost::alloc::vec::Vec<u32>,
 }

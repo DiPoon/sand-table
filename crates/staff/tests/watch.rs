@@ -166,7 +166,7 @@ impl Game {
 
     fn outmatched(&self, fleet: u32) -> Vec<usize> {
         let watch = self.watch(fleet).unwrap();
-        watch.outmatched.iter().map(|at| at.0.index()).collect()
+        watch.outmatched.iter().map(|o| o.at.index()).collect()
     }
 
     /// 적의 사단이나 군함을 이 바다에 둔다.
@@ -295,6 +295,13 @@ fn a_fleet_turns_back_and_does_not_go_again_and_again() {
         g.step();
     }
     assert_eq!((g.out(1), g.marches), (None, 2));
+    // 배를 더 넣으면 다시 견준다.
+    let mut ship = g.own(1).clone();
+    (ship.id, ship.location) = (DivisionId(50), p(2));
+    g.state.divisions.push(ship);
+    g.sunk = vec![12];
+    g.step();
+    assert_eq!((g.out(1), g.outmatched(1)), (Some(12), vec![]));
 }
 
 /// 바다 하나에는 가장 가까운 함대 하나가 나선다. 나선 함대는 더 가까운 일이 생겨도 갈아타지 않고, 그 일은 다른 함대가 맡는다.
@@ -414,6 +421,18 @@ fn orders_to_a_watching_fleet() {
     assert_eq!(g.at(2), 4);
     g.until("and comes back", |g| g.at(1) == 4);
 
+    // 함대가 전에 나섰던 바다로 보내도 도중에 돌려세우지 않는다.
+    g.sunk = vec![8];
+    g.until("it is over", |g| g.at(1) == 8);
+    g.until("it is home", |g| g.at(1) == 4 && g.at(2) == 4);
+    g.order(Order::Move {
+        division: DivisionId(1),
+        destination: p(8),
+    })
+    .unwrap();
+    g.until("it goes there again", |g| g.at(1) == 8);
+    g.until("and comes back again", |g| g.at(1) == 4);
+
     g.sunk = vec![9];
     g.wait(3);
     g.order(Order::RecallFleet { fleet: 1 }).unwrap();
@@ -523,4 +542,143 @@ fn a_fleet_is_not_drawn_away_and_does_not_wander() {
         }
     }
     assert!(out > 1000, "{out}");
+}
+
+/// 가는 길에 더 센 적이 버티고 있으면 그 너머로도 가지 않는다. 처음부터 보이면 나서지 않고, 가다가 보이면 돌아선다.
+#[test]
+fn a_fleet_does_not_pass_a_stronger_enemy() {
+    for (foe, starts) in [(4, false), (8, true)] {
+        let mut g = Game::watching(&[2]);
+        for id in 0..3 {
+            g.foe(FOE + id, SHIP, foe);
+        }
+        g.sunk = vec![12];
+        g.step();
+        assert_eq!(g.out(1).is_some(), starts);
+        g.until("it is given up", |g| g.out(1).is_none());
+        let outmatched = &g.watch(1).unwrap().outmatched;
+        let outmatched = outmatched.iter().map(|o| (o.at, o.by));
+        assert_eq!(outmatched.collect::<Vec<_>>(), [(p(12), p(foe))]);
+        assert!(g.at(1) < foe);
+        g.until("home", |g| g.at(1) == 2);
+        let marches = g.marches;
+        for _ in 0..40 {
+            g.sunk = vec![12];
+            g.step();
+        }
+        assert_eq!((g.at(1), g.marches), (2, marches));
+    }
+}
+
+/// 한 함대가 더 센 적을 보고 돌아선 바다로, 그보다 약한 다른 함대가 차례로 가지 않는다. 더 센 함대는 간다.
+#[test]
+fn what_one_fleet_saw_the_others_know() {
+    for (others, goes) in [(1, false), (4, true)] {
+        let mut ships = vec![2];
+        ships.resize(1 + others, 20);
+        let mut g = Game::watching(&ships);
+        for id in 0..3 {
+            g.foe(FOE + id, SHIP, 10);
+        }
+        // 10은 함대 1에게 더 가깝다.
+        g.sunk = vec![10];
+        g.step();
+        assert_eq!((g.out(1), g.out(2)), (Some(10), None));
+        g.until("it turns back", |g| g.out(1).is_none());
+        g.until("home", |g| g.at(1) == 2);
+        g.sunk = vec![10];
+        g.step();
+        assert_eq!(g.out(2).is_some(), goes);
+        assert_eq!(g.out(1), None);
+    }
+}
+
+/// 제자리의 주인이 나가 있는 동안 거기 온 적의 사단은 이웃 함대가 맡는다. 주인이 있으면 주인이 맡는다.
+#[test]
+fn a_neighbour_stands_in_for_a_fleet_that_is_out() {
+    for away in [true, false] {
+        let mut g = Game::watching(&[2, 5]);
+        if away {
+            g.sunk = vec![2 + 12];
+            g.order(Order::WatchFleet {
+                fleet: 2,
+                on: false,
+            })
+            .unwrap();
+            g.step();
+            g.order(Order::WatchFleet { fleet: 2, on: true }).unwrap();
+            assert_eq!(g.out(1), Some(14));
+            g.wait(12);
+        }
+        g.foe(FOE, TROOP, 2);
+        g.step();
+        assert_eq!(g.out(2), away.then_some(2));
+        assert_eq!(g.out(1), away.then_some(14));
+    }
+}
+
+/// 두 함대가 막으러 간 사단들이 한 바다로 모여도 함대까지 모이지는 않는다.
+#[test]
+fn two_fleets_do_not_follow_into_one_sea() {
+    let mut g = Game::watching(&[4, 7]);
+    g.foe(FOE, TROOP, 1);
+    g.foe(FOE + 1, TROOP, 2);
+    g.step();
+    let mut out = [g.out(1), g.out(2)];
+    out.sort_unstable();
+    assert_eq!(out, [Some(1), Some(2)]);
+    g.own(FOE + 1).location = p(1);
+    g.step();
+    let mut out = [g.out(1), g.out(2)];
+    out.sort_unstable();
+    assert_eq!(out, [Some(1), Some(2)]);
+}
+
+/// 플레이어가 더 센 적이 보이는 바다로 보냈으면 간다. 가는 동안 다른 일에 나서지도 않는다.
+#[test]
+fn an_order_is_carried_out_before_the_watch_goes_on() {
+    let mut g = Game::watching(&[3]);
+    for id in 0..3 {
+        g.foe(FOE + id, SHIP, 5);
+    }
+    g.wait(2);
+    let destination = p(5);
+    g.order(Order::MoveFleet {
+        fleet: 1,
+        destination,
+    })
+    .unwrap();
+    g.sunk = vec![2];
+    for _ in 0..200 {
+        g.step();
+        assert_eq!(g.out(1), None);
+        if g.at(1) == 5 {
+            return;
+        }
+    }
+    panic!("it never got there");
+}
+
+/// 돌아오라는 명령을 서버가 받지 못했어도, 나섰던 바다로 계속 가지 않는다.
+#[test]
+fn a_lost_order_to_return_is_given_again() {
+    let mut g = Game::watching(&[2]);
+    g.foe(FOE, TROOP, 1);
+    g.own(1).location = p(3);
+    g.step();
+    assert_eq!(g.out(1), Some(1));
+    g.step();
+    let path = g.own(1).path.clone();
+    assert_eq!(path.back(), Some(&p(1)));
+    g.remove(FOE);
+    let mut g2 = g;
+    g2.own(1).org = 100;
+    g2.step();
+    assert_eq!(g2.out(1), None);
+    // 돌아오라는 명령이 닿지 않았고, 다시 접속했다.
+    g2.own(1).path = path;
+    g2.restart();
+    g2.step();
+    g2.step();
+    assert_eq!(g2.own(1).path.back().copied().unwrap_or(p(2)), p(2));
 }

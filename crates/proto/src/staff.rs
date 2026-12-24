@@ -667,7 +667,12 @@ fn fleet_message(fleet: &Fleet) -> pb::FleetPlan {
         reach: staff::WATCH_REACH,
         out: watch.out.map(|sortie| sortie.at.0),
         resting: watch.resting.iter().map(|ship| ship.0).collect(),
-        outmatched: watch.outmatched.iter().map(|at| at.0.0).collect(),
+        outmatched: {
+            let mut seas: Vec<_> = watch.outmatched.iter().map(|o| o.by.0).collect();
+            seas.sort_unstable();
+            seas.dedup();
+            seas
+        },
     });
     pb::FleetPlan {
         number: *number,

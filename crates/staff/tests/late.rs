@@ -618,3 +618,26 @@ fn a_corps_that_was_not_dissolved_lands_when_its_field_army_is_called_off() {
         }
     }
 }
+
+/// 지키는 함대는 뷰를 늦게 읽어도 나서라는 이동과 돌아오라는 이동을 한 번씩만 낸다.
+#[test]
+fn a_late_view_does_not_repeat_the_moves_of_a_watch() {
+    for delay in DELAYS {
+        let mut game = Late::coast(delay, false);
+        // 왼쪽 해안 앞(24)에 적의 사단이 떠 있다.
+        let mut foe = game.state.divisions[0].clone();
+        (foe.id, foe.faction) = (DivisionId(9), FactionId::from_index(1));
+        (foe.location, foe.army) = (p(24), None);
+        game.state.divisions.push(foe);
+        game.order(&Order::WatchFleet { fleet: 1, on: true });
+        game.lead(30 + delay);
+        let at = |game: &Late| {
+            let ship = game.state.divisions.iter().find(|d| d.id.0 == 4);
+            ship.unwrap().location
+        };
+        assert_eq!((at(&game), game.given), (p(24), 1), "{delay}");
+        game.state.divisions.retain(|d| d.id.0 != 9);
+        game.lead(40 + 2 * delay);
+        assert_eq!((at(&game), game.given), (p(4), 2), "{delay}");
+    }
+}

@@ -22,7 +22,7 @@ use crate::production::{
     Cancelled, GivenUp, Line, Phase, ProductionList, RefusedLink, RefusedRelief, ShutWater,
     Task as Job, Wishes,
 };
-use crate::watch::{Sortie, Watch};
+use crate::watch::{Outmatched, Sortie, Watch};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
@@ -257,6 +257,7 @@ fn write_watch(e: &mut Encoder, watch: &Watch) {
         out,
         resting,
         outmatched,
+        ordered,
         bound,
     } = watch;
     write_place(e, Some(*home));
@@ -273,10 +274,19 @@ fn write_watch(e: &mut Encoder, watch: &Watch) {
         e.u64(quiet.unwrap_or(0));
     }
     write_all(e, resting, |e, ship| e.u32(ship.0));
-    write_all(e, outmatched, |e, (at, since)| {
+    write_all(e, outmatched, |e, o| {
+        let Outmatched {
+            at,
+            by,
+            might,
+            since,
+        } = o;
         write_place(e, Some(*at));
+        write_place(e, Some(*by));
+        e.i64(*might);
         e.u64(*since);
     });
+    e.bool(*ordered);
     write_place(e, *bound);
 }
 
@@ -300,9 +310,17 @@ fn read_watch(d: &mut Decoder<'_>, map: &Map) -> Result<Watch> {
         None
     };
     let resting = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
-    let outmatched = read_all(d, 9, |d| Ok((sea(read_place(d, map)?)?, d.u64()?)))?;
+    let outmatched = read_all(d, 18, |d| {
+        Ok(Outmatched {
+            at: sea(read_place(d, map)?)?,
+            by: sea(read_place(d, map)?)?,
+            might: d.i64()?,
+            since: d.u64()?,
+        })
+    })?;
+    let ordered = d.bool()?;
     let bound = read_place(d, map)?;
-    if !resting.is_sorted_by(|a, b| a < b) || !outmatched.is_sorted_by(|a, b| a.0 < b.0) {
+    if !resting.is_sorted_by(|a, b| a < b) || !outmatched.is_sorted_by(|a, b| a.at < b.at) {
         return Err(DecodeError::Invalid("watch of the staff plans"));
     }
     Ok(Watch {
@@ -310,6 +328,7 @@ fn read_watch(d: &mut Decoder<'_>, map: &Map) -> Result<Watch> {
         out,
         resting,
         outmatched,
+        ordered,
         bound,
     })
 }
@@ -880,7 +899,21 @@ mod tests {
                 quiet: Some(0),
             }),
             resting: Vec::from([DivisionId(3), DivisionId(5)]),
-            outmatched: Vec::from([(one, 4), (two, 0)]),
+            outmatched: Vec::from([
+                Outmatched {
+                    at: one,
+                    by: two,
+                    might: 7,
+                    since: 4,
+                },
+                Outmatched {
+                    at: two,
+                    by: two,
+                    might: 9,
+                    since: 0,
+                },
+            ]),
+            ordered: true,
             bound: Some(two),
         };
         let with = |change: fn(&mut Watch)| {
@@ -901,7 +934,8 @@ mod tests {
         let bad = [
             with(|w| w.home = ProvinceId(0)),
             with(|w| w.out.as_mut().unwrap().at = ProvinceId(3)),
-            with(|w| w.outmatched[0].0 = ProvinceId(0)),
+            with(|w| w.outmatched[0].at = ProvinceId(0)),
+            with(|w| w.outmatched[0].by = ProvinceId(0)),
             with(|w| w.outmatched.reverse()),
             with(|w| w.resting.reverse()),
         ];

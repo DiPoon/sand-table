@@ -65,11 +65,25 @@ impl Fleets {
                 at
             });
             let fleet = &mut self.list[at];
+            if let Some(watch) = &mut fleet.watch {
+                watch.reconsider(); // 배가 늘었다
+            }
             fleet.ships.extend_from_slice(ships);
             fleet.ships.sort_unstable();
             fleet.ships.dedup();
         }
         self.list.retain(|fleet| !fleet.ships.is_empty());
+    }
+
+    /// 플레이어가 이 군함을 따로 보냈다. 함대가 전에 나섰던 바다로 보냈더라도 지키기가 돌려세우지 않는다.
+    pub(crate) fn detach(&mut self, ship: DivisionId) {
+        let mut fleets = self.list.iter_mut();
+        let fleet = fleets.find(|fleet| fleet.ships.contains(&ship));
+        if let Some(watch) = fleet.and_then(|fleet| fleet.watch.as_mut())
+            && watch.out.is_none()
+        {
+            watch.bound = None;
+        }
     }
 }
 
