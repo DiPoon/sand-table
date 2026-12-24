@@ -234,14 +234,9 @@ impl Desk {
     /// 다시 접속했다. 사단의 소속, 군단의 목록, 만들고 있는 군단의 수를 뷰의 것으로 되돌리고, 그 위에 `pending`의 편성을
     /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다.
     ///
-    /// 해체된 군단들과, 그 해체 때문에 자리를 다시 나눌 야전군들을 돌려준다.
-    pub(crate) fn realign(
-        &mut self,
-        view: &View,
-        pending: &[sim::Order],
-    ) -> (Vec<ArmyId>, Vec<ArmyId>) {
+    /// 해체된 군단들을 돌려준다.
+    pub(crate) fn realign(&mut self, view: &View, pending: &[sim::Order]) -> Vec<ArmyId> {
         let mut gone = self.meet_corps(view);
-        let mut again = Vec::new();
         self.founding = 0;
         for index in 0..self.divisions.len() {
             let seen = view.division(self.divisions[index].id);
@@ -254,13 +249,13 @@ impl Desk {
             match order {
                 sim::Order::Assign { divisions, to } => drop(self.assign(divisions, *to)),
                 &sim::Order::DissolveCorps { army } if self.dissolve(army).is_ok() => {
-                    again.extend(self.disband());
+                    self.disband();
                     gone.push(army.id);
                 }
                 _ => {}
             }
         }
-        (gone, again)
+        gone
     }
 
     /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로

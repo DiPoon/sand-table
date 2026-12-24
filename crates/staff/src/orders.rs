@@ -220,17 +220,11 @@ impl Desk {
 
     /// 해체하라고 한 군단들이 해체된 모습으로 바꾼다. 사단들은 군단 없이 남아 하던 일을 마친다([`Desk::release`]). 걸어 둔 작전과
     /// 야전군의 소속은 없어진다. 야전군에는 군단이 하나도 남지 않아도 된다: 마지막 군단을 떼어 냈을 때와 같다.
-    ///
-    /// 없어진 군단이 따르던 야전군들을 돌려준다. 남은 군단으로 자리를 다시 나눈다. 다른 조직의 자리는 그대로다.
-    pub(crate) fn disband(&mut self) -> Vec<ArmyId> {
-        let mut bereft = Vec::new();
+    pub(crate) fn disband(&mut self) {
         for id in core::mem::take(&mut self.leaving) {
             let Some(i) = find(&self.armies, id) else {
                 continue;
             };
-            self.armies[i].dissolved = false; // 누구를 따르고 있었는지 본다
-            let owner = army::effective(&self.armies, id).map(|owner| &self.armies[owner]);
-            bereft.extend(owner.filter(|owner| owner.field).map(|field| field.id));
             for index in 0..self.divisions.len() {
                 if self.divisions[index].corps == Some(id) {
                     self.release(index);
@@ -245,7 +239,6 @@ impl Desk {
             self.armies[i].clear();
             self.armies[i].dissolved = true;
         }
-        bereft
     }
 
     /// 해체를 기다리는 군단의 사단이면 먼저 군단에서 뺀다. 따로 명령을 받는 사단이고, 해체가 거부돼도 그 명령은 남는다. 거부되면
@@ -504,7 +497,7 @@ impl Desk {
                 }
                 for child in armies.iter_mut().filter(|a| a.parent == Some(id)) {
                     child.parent = None;
-                    child.redeploy = true;
+                    child.redeploy |= !busy(child);
                 }
                 armies[i].clear();
                 armies[i].dissolved = true;
@@ -628,6 +621,12 @@ fn own(armies: &[Army], id: ArmyId) -> Result<usize, Refusal> {
         .ok_or(Refusal::NotYourArmy)
 }
 
+/// 군단이 직접 받은 일을 하고 있는가. 그러면 어느 야전군에 들든 사단이 할 일은 그대로이므로, 자리를 다시 나누지 않는다: 다시 나누면
+/// 걷던 사단끼리 자리를 바꾸기도 한다.
+fn busy(corps: &Army) -> bool {
+    corps.independent() && corps.active()
+}
+
 /// 군단을 야전군에 넣거나(`None`이면) 뺀다. 그 야전군의 국경을 따로 맡은 군단이면, 야전군은 자리를 다시 나누지 않는다.
 pub(crate) fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
     let id = armies[i].id;
@@ -639,7 +638,7 @@ pub(crate) fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
         previous.redeploy |= !apart;
     }
     armies[i].parent = field;
-    armies[i].redeploy = true;
+    armies[i].redeploy |= !busy(&armies[i]);
     if let Some(new) = field.and_then(|f| find(armies, f)) {
         armies[new].redeploy |= !share_border(&armies[i], &armies[new]);
     }
