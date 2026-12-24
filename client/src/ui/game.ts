@@ -1901,10 +1901,14 @@ export class Game {
     const status = this.store.status;
     const tools: Record<string, Tool> = { f: "front", g: "occupy", r: "destroy" };
     const letter = letterOf(e);
-    // Held down, these would swap the brush back and forth, or say again and again that nothing is left to do.
-    if (e.repeat && ["e", "v", "c", "x"].includes(letter)) return;
+    const digit = /^[1-9]$/.test(e.key);
+    const space = e.code === "Space" || e.key === " ";
     // There is nothing to command: what is left is the time, and the map.
-    if (this.store.whole && e.key !== "Escape" && e.code !== "Space" && e.key !== " " && !"+=-_".includes(e.key)) return;
+    if (this.store.whole && e.key !== "Escape" && !space && !"+=-_".includes(e.key)) return;
+    // Also when the key repeats: the browser would scroll, or change tabs.
+    if (space || (digit && (e.ctrlKey || e.metaKey))) e.preventDefault();
+    // Held down, a key does what one press does. Only the speed and the size of the brush go on, a step at a time.
+    if (e.repeat && !"+=-_".includes(e.key) && e.code !== "BracketLeft" && e.code !== "BracketRight") return;
     if (e.key === "Escape") {
       if (this.store.whole) this.look([]);
       else if (this.box) this.setBox(null);
@@ -1932,13 +1936,11 @@ export class Game {
       else this.cancelDivisionOrders();
     } else if (letter === "v" || letter === "c") {
       this.run(letter === "v");
-    } else if (e.code === "Space" || e.key === " ") {
-      e.preventDefault();
+    } else if (space) {
       if (status?.phase === MatchPhase.RUNNING) this.control({ case: "setPause", value: { paused: !status.paused } });
-    } else if (/^[1-9]$/.test(e.key)) {
+    } else if (digit) {
       const n = Number(e.key);
       if (e.ctrlKey || e.metaKey) {
-        e.preventDefault(); // the browser would change tabs
         this.assignByNumber(n);
         return;
       }
