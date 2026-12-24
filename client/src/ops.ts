@@ -70,10 +70,22 @@ export interface Stand {
   place: number;
 }
 
+/** Divisions for a corps that is still being founded. */
+interface Joining {
+  /** The order that founds it. */
+  seq: number;
+  /** The tick it is founded in, -1 until the server accepted the order. */
+  founded: number;
+  /** The place the player was told that it takes. */
+  place: number;
+  divisionIds: number[];
+}
+
 export class Plans {
   private pending = new Map<number, Pending>();
-  /** Divisions for corps that are still being founded, by the place of the corps. */
-  private joining: { place: number; divisionIds: number[] }[] = [];
+  private joining: Joining[] = [];
+  /** How many divisions were to join a corps that did not come, or not where the player was told. */
+  private stranded = 0;
   /** Corps for field armies that are still being made, by the corps each is made for. */
   private groups: { first: number; parent: number; rest: number[] }[] = [];
 
@@ -104,6 +116,13 @@ export class Plans {
     return lapsed;
   }
 
+  /** How many divisions do not join the corps they were to, since the last time it was asked, to tell the player once. */
+  takeStranded(): number {
+    const { stranded } = this;
+    this.stranded = 0;
+    return stranded;
+  }
+
   /** The welcome lists what the server accepted for the next tick in receipt order, without sequence numbers. */
   restore(commands: readonly Command[], snapshotTick: number) {
     this.pending.clear();
@@ -126,6 +145,7 @@ export class Plans {
     const p = this.pending.get(seq);
     if (p && applied(p.cmd.case)) p.applyTick = applyTick;
     else this.pending.delete(seq);
+    for (const j of this.joining) if (j.seq === seq) j.founded = applyTick;
   }
 
   /** An order not in the plan or the view yet. */
@@ -135,10 +155,18 @@ export class Plans {
 
   rejected(seq: number): boolean {
     const cmd = this.pending.get(seq)?.cmd;
-    // Without it the places are others than they were taken for.
-    if (cmd?.case === "dissolveCorps" || (cmd?.case === "assignDivisions" && cmd.value.newCorps)) this.joining = [];
     if (cmd?.case === "createField") this.groups = this.groups.filter((g) => g.first !== cmd.value.armyId);
-    return this.pending.delete(seq);
+    const known = this.pending.delete(seq);
+    if (this.joining.length) {
+      // Without it a corps may not come at all, or take another place than the player was told.
+      const { taken } = this.foresee();
+      this.joining = this.joining.filter((j) => {
+        const stays = j.seq !== seq && (!this.pending.has(j.seq) || taken.get(j.seq) === j.place);
+        if (!stays) this.stranded += j.divisionIds.length;
+        return stays;
+      });
+    }
+    return known;
   }
 
   /** The corps by their places, as they will be once the orders sent are applied. */
@@ -157,25 +185,27 @@ export class Plans {
     return false;
   }
 
-  /** Plays the orders not applied yet, in turn, as the server will. `taken` are the places of the new corps. */
-  private foresee(): { stands: Stand[]; taken: Map<ArmyCommand, number> } {
+  /** Plays the orders not applied yet, in turn, as the server will. `taken` are the places of the new corps, by the orders. */
+  private foresee(): { stands: Stand[]; taken: Map<number, number> } {
     let stands: Stand[] = this.#store.armies.filter((a) => !a.field && !a.dissolved).map(({ id, place }) => ({ id, place }));
-    const taken = new Map<ArmyCommand, number>();
-    for (const { cmd } of this.pending.values()) {
+    const taken = new Map<number, number>();
+    for (const [seq, { cmd }] of this.pending) {
       if (cmd.case === "dissolveCorps") stands = stands.filter((c) => c.id !== cmd.value.armyId);
       if (cmd.case !== "assignDivisions" || !cmd.value.newCorps) continue;
       const place = vacancy(stands);
       if (!place) continue;
-      taken.set(cmd, place);
+      taken.set(seq, place);
       stands.push({ id: unfounded(place), place });
     }
     return { stands: stands.sort((a, b) => a.place - b.place), taken };
   }
 
-  /** Send divisions to a corps once the server has founded it. */
+  /** Send divisions to the corps that is to take this place, once the server has founded it. */
   joinLater(place: number, divisionIds: number[]) {
     this.leave(divisionIds);
-    this.joining.push({ place, divisionIds });
+    const seq = [...this.foresee().taken].find(([, at]) => at === place)?.[0];
+    if (seq === undefined) return;
+    this.joining.push({ seq, founded: this.pending.get(seq)!.applyTick, place, divisionIds });
   }
 
   /** The last order for a division counts: it no longer waits for a corps it was sent to before. */
@@ -185,17 +215,18 @@ export class Plans {
   }
 
   /**
-   * Takes the divisions whose corps the server has founded by now. Those
-   * whose corps will not come are forgotten.
+   * Takes the divisions whose corps the server has founded by now. If it is not in its place once the order is done, or that
+   * is another corps, they do not join any.
    */
   founded(): { armyId: number; divisionIds: number[] }[] {
     const corps = this.#store.corps();
     const out: { armyId: number; divisionIds: number[] }[] = [];
-    const coming = this.joining.length ? this.lineup() : [];
-    this.joining = this.joining.filter(({ place, divisionIds }) => {
-      const made = corps.find((a) => a.place === place);
+    this.joining = this.joining.filter(({ seq, founded, place, divisionIds }) => {
+      if (this.pending.has(seq)) return true;
+      const made = corps.find((a) => a.place === place && a.founded === founded);
       if (made) out.push({ armyId: made.id, divisionIds });
-      return !made && coming.some((c) => c.place === place);
+      else this.stranded += divisionIds.length;
+      return false;
     });
     return out;
   }
@@ -219,11 +250,11 @@ export class Plans {
    */
   corpsOf(d: Division): number {
     let corps = d.army;
-    let taken: Map<ArmyCommand, number> | undefined;
-    for (const { cmd } of this.pending.values()) {
+    let taken: Map<number, number> | undefined;
+    for (const [seq, { cmd }] of this.pending) {
       if (cmd.case === "dissolveCorps" && cmd.value.armyId === corps) corps = 0;
       if (cmd.case !== "assignDivisions" || !cmd.value.divisionIds.includes(d.id)) continue;
-      corps = cmd.value.newCorps ? unfounded((taken ??= this.foresee().taken).get(cmd) ?? 0) : cmd.value.armyId;
+      corps = cmd.value.newCorps ? unfounded((taken ??= this.foresee().taken).get(seq) ?? 0) : cmd.value.armyId;
     }
     for (const j of this.joining) if (j.divisionIds.includes(d.id)) corps = unfounded(j.place);
     return corps;

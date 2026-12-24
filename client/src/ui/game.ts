@@ -988,6 +988,13 @@ export class Game {
       this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId, newCorps: false } });
     }
     for (const value of this.plans.grouped()) this.sendToArmy({ case: "attachCorps", value });
+    this.tellStranded();
+  }
+
+  /** Says which divisions stay where they are, though the player had them join a new corps. */
+  private tellStranded() {
+    const n = this.plans.takeStranded();
+    if (n) this.announce(S.strandedDivisions(n), "error", 10_000);
   }
 
   private alertChanges() {
@@ -1842,6 +1849,7 @@ export class Game {
       this.updateArmies();
       this.updateWorks();
       this.updatePanel();
+      this.tellStranded();
     }
     this.recalls.delete(r.clientSeq);
     // Refused by the staff or by the server: on receipt, or (rarely) later when it was applied.
