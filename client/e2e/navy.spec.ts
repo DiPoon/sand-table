@@ -318,4 +318,28 @@ test("warships and landings", async ({ page }) => {
     await page.keyboard.press("Escape");
     await pause(page);
   });
+
+  await test.step("X for a corps on its way over the sea stops it ashore, and says so once", async () => {
+    const corps = await page.evaluate(() => {
+      const { store } = window.sandtable;
+      return store.divisions.find((d) => d.own && d.army && !store.isShip(d) && !store.afloat(d) && !d.path.length)!.army;
+    });
+    await look(page, place.shore, 40);
+    await page.evaluate((id) => window.sandtable.selectArmy(id), corps);
+    await click(page, place.shore, "right");
+    const sails = await run(page, 200, `s.divisions.some((d) => d.army === ${corps} && d.post >= 0 && s.afloat(d))`);
+    expect(sails.ok).toBe(true);
+    const afloat = await page.evaluate((id) => {
+      const { store } = window.sandtable;
+      return store.divisions.filter((d) => d.army === id && d.post >= 0 && store.afloat(d)).map((d) => d.id);
+    }, corps);
+    await page.keyboard.press("x");
+    await expect(page.locator(".toast", { hasText: `바다를 건너는 사단 ${afloat.length}개는 내린 다음에 멈춥니다` })).toHaveCount(1);
+    const goes = await page.evaluate((id) => {
+      const { store } = window.sandtable;
+      const shore = (p?: number) => p !== undefined && !store.static!.isSea(p);
+      return store.divisions.filter((d) => d.army === id && d.path.length).map((d) => [d.id, store.afloat(d) && shore(d.path.at(-1))]);
+    }, corps);
+    expect(goes).toEqual(afloat.map((id) => [id, true]));
+  });
 });

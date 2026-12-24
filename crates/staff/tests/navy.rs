@@ -510,28 +510,110 @@ fn those_still_at_sea_land_before_they_join_the_operation() {
     }
 }
 
-/// 따르던 야전군이 바뀌거나 없어져도 바다 한가운데에 서지 않는다. 플레이어가 명령을 거두면 그 자리에 선다.
+/// 따르던 야전군의 명령을 거두거나 야전군이 없어져도 바다 한가운데에 서지 않는다.
 #[test]
 fn a_change_of_the_field_army_does_not_strand_a_crossing() {
-    for cancel in [false, true] {
+    // 바다의 한 칸을 거쳐 가도 같다.
+    for (cancel, by_sea) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut world = chart(&["AA~~BB"]);
         add_division(&mut world, 0, 1, Some(A));
         let mut g = Game::of(world);
         assert_eq!(g.order(&[Order::CreateField { army: A }]), []);
         let field = g.state.armies.iter().position(|a| a.field && !a.dissolved);
-        let (army, destination) = (ArmyId::from_index(field.unwrap()), p(5));
+        let army = ArmyId::from_index(field.unwrap());
+        let destination = p(if by_sea { 3 } else { 5 });
         assert_eq!(g.order(&[Order::MoveArmy { army, destination }]), []);
+        if by_sea {
+            let destination = p(4);
+            assert_eq!(g.order(&[Order::MoveArmyNext { army, destination }]), []);
+        }
         g.until("it is at sea", |g| g.d(1).location == p(2));
         let order = match cancel {
             true => Order::Cancel { army },
             false => Order::DisbandField { army },
         };
         assert_eq!(g.order(&[order]), []);
-        if cancel {
-            g.wait(60);
-            assert_eq!((g.d(1).location, g.path(1)), (p(2), vec![]));
-        } else {
-            g.until("it lands", |g| g.d(1).location == p(4));
+        g.until("it lands", |g| g.d(1).location == p(4));
+        g.wait(60);
+        assert_eq!(
+            (g.d(1).location, g.path(1)),
+            (p(4), vec![]),
+            "{cancel} {by_sea}"
+        );
+    }
+}
+
+/// 군단의 명령을 거두면(`X`) 땅의 사단은 바로 서고, 배를 타려던 사단은 타지 않고, 바다에 뜬 사단은 내린 다음에 선다.
+#[test]
+fn a_cancelled_corps_stops_ashore() {
+    let mut world = chart(&["AAA~~AAAB"]);
+    for at in [0, 2, 2] {
+        add_division(&mut world, 0, at, Some(A));
+    }
+    let mut g = Game::of(world);
+    let index = |g: &Game, id| g.state.division_index(DivisionId(id)).unwrap();
+    // 1은 땅에 있고, 2는 부두를 막 떠나려 하고, 3은 바다에 떠 있다.
+    let at = index(&g, 3);
+    g.state.divisions[at].location = p(3);
+    assert_eq!(g.order(&[gather(6)]), []);
+    g.until("2 boards", |g| g.d(2).progress > 0 && g.path(2)[0] == 3);
+    assert_eq!((g.d(1).location, g.d(3).location), (p(0), p(3)));
+    assert_eq!(g.order(&[Order::Cancel { army: A }]), []);
+    assert!(g.path(1).is_empty() && g.path(2).is_empty());
+    g.until("3 is ashore", |g| g.d(3).location == p(5));
+    g.wait(60);
+    let stand = [1, 2, 3].map(|id| (g.d(id).location.index(), g.path(id).len()));
+    assert_eq!(stand, [(0, 0), (2, 0), (5, 0)]);
+}
+
+/// 명령이 거둬진 바다 위의 사단은 가던 해안에 내린 다음에 선다. 바다의 한 칸을 거쳐 그 해안으로 가던 군단이어도 같고, 그 뒤에 더
+/// 갈 곳은 없어진다. 바다까지만 가라고 한 것은 그 자리에 서고, 해체할 때만 땅에서처럼 가던 칸까지 간다.
+#[test]
+fn whatever_takes_its_orders_back_a_crossing_ends_ashore() {
+    const B: ArmyId = ArmyId(3);
+    let named = |g: &Game, id| g.state.army(id).unwrap().named();
+    type Act<'a> = &'a dyn Fn(&mut Game);
+    let acts: [(&str, Act); 4] = [
+        ("cancel", &|g| {
+            assert_eq!(g.order(&[Order::Cancel { army: A }]), []);
+        }),
+        ("dissolve", &|g| {
+            let army = named(g, A);
+            assert_eq!(g.order(&[Order::DissolveCorps { army }]), []);
+        }),
+        ("into the other corps", &|g| {
+            let to = Membership::Corps(named(g, B));
+            let divisions = vec![DivisionId(1)];
+            assert_eq!(g.order(&[Order::Assign { divisions, to }]), []);
+        }),
+        ("operate", &|g| {
+            assert_eq!(operate(g, A, Task::Occupy(vec![p(5)])), []);
+        }),
+    ];
+    for (what, act) in acts {
+        for (next, ends) in [(vec![5, 7], 5), (vec![], 3)] {
+            let mut world = chart(&["AAA~~AAAB"]);
+            add_army(&mut world, 1, "enemy");
+            add_army(&mut world, 0, "B");
+            add_division(&mut world, 0, 2, Some(A));
+            let mut g = Game::of(world);
+            assert_eq!(g.order(&[gather(4)]), []);
+            for to in next {
+                let destination = p(to);
+                let army = A;
+                let order = Order::MoveArmyNext { army, destination };
+                assert_eq!(g.order(&[order]), []);
+            }
+            g.until("it is at sea", |g| g.d(1).location == p(3));
+            act(&mut g);
+            g.wait(120);
+            let ends = if (what, ends) == ("dissolve", 3) {
+                4
+            } else {
+                ends
+            };
+            let stands = (g.d(1).location.index(), g.path(1).len());
+            assert_eq!(stands, (ends, 0), "{what}");
         }
     }
 }
@@ -789,7 +871,7 @@ fn a_division_called_back_from_a_beach_returns_to_its_corps() {
 }
 
 /// 무슨 명령을 어떤 차례로 섞어 내려도, 바다에서 갈 길을 잃고 서 있는 사단은 없다. 싸움이 없는 땅이라 물러나는 일은 없고,
-/// 바다를 찍거나 [`Order::Cancel`]로 세우는 것은 뜻한 것이라 섞지 않는다.
+/// 바다를 찍는 것은 뜻한 것이라 섞지 않는다.
 #[test]
 fn no_mix_of_orders_leaves_a_division_at_sea() {
     const B: ArmyId = ArmyId(3);
@@ -817,7 +899,7 @@ fn no_mix_of_orders_leaves_a_division_at_sea() {
                     _ => Task::Destroy(p(8)),
                 };
                 let at_sea = [3, 4].contains(&g.d(id).location.index());
-                orders.push(match roll(10) {
+                orders.push(match roll(11) {
                     0 | 1 => {
                         called_at_sea += usize::from(at_sea);
                         Order::Recall { division }
@@ -839,6 +921,7 @@ fn no_mix_of_orders_leaves_a_division_at_sea() {
                     },
                     7 => Order::Start { army },
                     8 => Order::Stop { army },
+                    9 => Order::Cancel { army },
                     _ => Order::Assign {
                         divisions: vec![division],
                         to: Membership::Corps(g.state.army(army).unwrap().named()),

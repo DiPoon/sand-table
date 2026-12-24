@@ -116,11 +116,20 @@ impl Division {
     }
 
     /// 배를 타고 가던 길을 직접 받은 명령처럼 내릴 때까지 간다. 내리면 군단의 배치를 받는다. 바다를 거쳐 가라고 쌓아 둔
-    /// 목적지는 처음 내리는 곳까지 남긴다.
-    pub(crate) fn finish_crossing(&mut self, map: &Map) {
+    /// 목적지는 처음 내리는 곳까지 남긴다. 내릴 곳 없이 바다까지만 가던 길이면 그 자리에 선다.
+    ///
+    /// `onward`는 따르던 조직이 이 길 다음에 가려던 곳들이다. 바다의 한 칸을 거쳐 해안으로 가던 군단이면, 그 해안은 거기에만
+    /// 적혀 있다.
+    pub(crate) fn finish_crossing(&mut self, map: &Map, onward: &[ProvinceId]) {
+        let ashore = |&p: &ProvinceId| !map.is_sea(p);
+        self.waypoints.extend_from_slice(onward);
+        if !self.path.iter().chain(&self.waypoints).any(ashore) {
+            self.waypoints.clear();
+            self.stop();
+            return;
+        }
         self.post = None;
         self.assignment = Assignment::Manual;
-        let ashore = |&p: &ProvinceId| !map.is_sea(p);
         if let Some(landing) = self.path.iter().position(ashore) {
             self.path.truncate(landing + 1);
             self.waypoints.clear();

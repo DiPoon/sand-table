@@ -21,7 +21,7 @@ import { metered, timed } from "../perf";
 import { type ArmyCommand, covers, independent, type Move, orderCommand, shared, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Crossing, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import {
-  type Army, type Change, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
+  type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
 import { clock, missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
@@ -196,6 +196,9 @@ export class Game {
   /** Divisions whose orders are being taken back, by the number of the order, and those taken back since the last plan. */
   private recalls = new Map<number, number>();
   private recalled: number[] = [];
+  /** The same for those at sea whose corps, or field army, has its orders cancelled. */
+  private cancels = new Map<number, number[]>();
+  private cancelled: number[] = [];
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
@@ -474,7 +477,11 @@ export class Game {
         this.tell(this.watch.observe(this.store));
       });
     }
-    if (c === "plan") this.tellRecalled(this.recalled.splice(0));
+    if (c === "plan") {
+      this.tellRecalled(this.recalled.splice(0));
+      const landing = this.landingFirst(this.cancelled.splice(0)).length;
+      if (landing) this.toasts.show(S.landThenStop(landing));
+    }
     if (c === "snapshot" || c === "delta" || c === "plan") {
       timed("notices", () => {
         this.syncPending();
@@ -1356,7 +1363,14 @@ export class Game {
   private cancelArmyOrders(ids = this.commanded()): Army[] {
     const armies = ids.map((id) => this.ordersOf(id)).filter((a) => a !== null);
     const busy = armies.filter(independent);
-    const sent = busy.filter(({ id }) => this.sendToArmy({ case: "cancelOrders", value: { armyId: id } }));
+    const sent = busy.filter(({ id }) => {
+      // Those under its orders on the water, but not the ones with a direct order of their own: that one stays.
+      const under = (d: Division) => d.own && d.post >= 0 && (d.army === id || this.store.army(d.army)?.parent === id);
+      const afloat = this.store.divisions.filter((d) => under(d) && this.store.afloat(d)).map((d) => d.id);
+      const seq = this.sendToArmy({ case: "cancelOrders", value: { armyId: id } });
+      if (seq && afloat.length) this.cancels.set(seq, afloat);
+      return seq;
+    });
     if (!busy.length && armies.length) this.toasts.show(S.nothingToCancel(armies.map((a) => a.name).join(", ")));
     return sent;
   }
@@ -1393,12 +1407,18 @@ export class Game {
     this.requestDraw();
   }
 
+  /** Those of `ids` that are on the water and go on to a shore though nobody sends them any more. */
+  private landingFirst(ids: number[]): Division[] {
+    const { static: st } = this.store;
+    return ids.map((id) => this.store.division(id))
+      .filter((d) => d !== undefined)
+      .filter((d) => d.post < 0 && this.store.afloat(d) && [...d.path, ...d.waypoints].some((p) => !st?.isSea(p)));
+  }
+
   /** Recalled divisions that go on: over the sea to where they land (unless their corps is gathering, which calls them itself), or fighting for their corps or with no way out. */
   private tellRecalled(ids: number[]) {
-    const { static: st } = this.store;
-    const sailing = ids.map((id) => this.store.division(id))
-      .filter((d) => d && d.post < 0 && this.store.afloat(d) && [...d.path, ...d.waypoints].some((p) => !st?.isSea(p)));
-    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0]!.name, sailing.length));
+    const sailing = this.landingFirst(ids);
+    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length));
     for (const id of ids) {
       const d = this.store.division(id);
       if (!d || !this.store.attacks(d) || d.retreating) continue;
@@ -1921,6 +1941,8 @@ export class Game {
       const recalled = this.recalls.get(r.clientSeq);
       if (recalled !== undefined) this.recalled.push(recalled);
       this.recalls.delete(r.clientSeq);
+      this.cancelled.push(...this.cancels.get(r.clientSeq) ?? []);
+      this.cancels.delete(r.clientSeq);
       this.plans.accepted(r.clientSeq, Number(r.applyTick));
       this.store.building.accepted(r.clientSeq, Number(r.applyTick));
       return;
@@ -1933,6 +1955,7 @@ export class Game {
       this.updatePanel();
     }
     this.recalls.delete(r.clientSeq);
+    this.cancels.delete(r.clientSeq);
     // Refused by the staff or by the server: on receipt, or (rarely) later when it was applied.
     this.pending.delete(r.clientSeq);
     this.syncPending();

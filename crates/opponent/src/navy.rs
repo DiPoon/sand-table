@@ -1054,11 +1054,13 @@ impl Landing {
     /// 돌아오는 길에 나섰는가를 돌려준다.
     fn withdraw(&self, ground: &Ground, staff: &mut Staff) -> bool {
         let army = self.army;
-        organize::press(staff, Order::Cancel { army });
         let destination = self.from;
-        self.phase != Phase::Gathering
-            && ground.ours(destination)
-            && organize::press(staff, Order::MoveArmy { army, destination })
+        let home = self.phase != Phase::Gathering && ground.ours(destination);
+        // 거두면 바다에 뜬 사단은 가던 해안에 먼저 내린다. 건너는 중이면 거두지 않고 바로 돌린다.
+        if !(home && self.phase == Phase::Crossing) {
+            organize::press(staff, Order::Cancel { army });
+        }
+        home && organize::press(staff, Order::MoveArmy { army, destination })
     }
 
     /// 돌아오기를 마쳤는가: 모두 떠난 땅에 있거나, 더 기다리지 않을 때가 됐다.

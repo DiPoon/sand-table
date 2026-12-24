@@ -428,10 +428,23 @@ fn a_port_behind_a_border_gets_one_guard() {
         add_division(&mut world, 0, 3, None);
     }
     add_division(&mut world, 1, 6, None);
+    add_ship(&mut world, 1, 20);
+    add_ship(&mut world, 0, 16); // 남의 앞바다(18)까지 보이게
     let mut g = Match::new(world, [DEFEND, None]);
     // 앞바다에 적의 사단이 보이기 전에는 모두 군단에 있다.
     g.run(200);
-    assert!(g.of(0, false).all(|d| d.army.is_some()));
+    let guards = |g: &Match| g.of(0, false).filter(|d| d.army.is_none()).count();
+    assert_eq!(guards(&g), 0);
+    // 적의 군함이 앞바다에 와도, 적의 사단이 남의 해안 앞(18)에 떠도 그대로다.
+    let warship = g.of(1, true).next().unwrap().id;
+    put(&mut g, warship, 0);
+    g.run(20);
+    put(&mut g, warship, 20);
+    let eyes = g.of(0, true).next().unwrap().id;
+    put(&mut g, eyes, 17);
+    scare(&mut g, 18);
+    g.run(100);
+    assert_eq!(guards(&g), 0);
     scare(&mut g, 0);
     g.run(200);
     let guards: Vec<_> = g.of(0, false).filter(|d| d.location == p(1)).collect();
@@ -852,6 +865,42 @@ fn a_landing_past_its_time_is_given_up() {
         g.tick(&[]);
     }
     assert!(landing(&g).is_none_or(|l| l.port != port));
+}
+
+/// 건너는 사이에 힘이 떨어져 거두면, 바다에서 바로 돌아선다. 가던 적의 해안에 먼저 내리지 않는다.
+#[test]
+fn a_crossing_that_is_given_up_turns_back_at_sea() {
+    let mut world = two_islands(16, 1, 3);
+    world.rules.naval.transport_speed = 2; // 상대가 따지는 사이에 내려 버리지 않게
+    let mut g = Match::new(world, [ATTACK, None]);
+    let landing = |g: &Match| g.opponent(0).general().landing().cloned();
+    let crossing = |g: &Match| {
+        let landing = landing(g).filter(|l| l.phase == Phase::Crossing)?;
+        let mut corps = g
+            .of(0, false)
+            .filter(|d| d.army == Some(landing.army))
+            .peekable();
+        corps.peek()?;
+        corps
+            .all(|d| g.world.is_sea(d.location) && d.path.back() == Some(&landing.shore))
+            .then_some(landing.army)
+    };
+    g.until("all of them make for the shore", 700, |g| {
+        crossing(g).is_some()
+    });
+    let army = crossing(&g).unwrap();
+    for d in &mut g.state.divisions {
+        if d.army == Some(army) {
+            d.strength /= 4;
+        }
+    }
+    for _ in 0..150 {
+        g.tick(&[]);
+        let mut corps = g.of(0, false).filter(|d| d.army == Some(army));
+        assert!(corps.all(|d| d.location.index() % 12 < 8));
+    }
+    let home = |d: &Division| d.location.index() % 12 < 4;
+    assert!(g.of(0, false).all(home));
 }
 
 /// 상륙하러 나선 군단은 땅의 공세에 불려 가지 않는다.

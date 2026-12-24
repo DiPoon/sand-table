@@ -471,6 +471,7 @@ export const S = {
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
   // Until the server can hand a fighting division back to its corps (issue #43), the stay order that takes back the queue is an order of the player's own.
+  landThenStop: (count: number) => `바다를 건너는 사단 ${count}개는 내린 다음에 멈춥니다`,
   landsFirst: (name: string, count: number) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, 내린 다음에 명령을 거둡니다`,
   noWayOut: (name: string) => `${name} — 물러날 곳이 없어 계속 싸웁니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
