@@ -135,12 +135,16 @@ describe("a work that is held", () => {
     expect(said()).toEqual([S.work.heldToGather, S.work.heldForGood, S.work.held, S.work.paused]);
     store.supply = { ...store.supply, rally: [0] }; // the other end of none of these
     expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
-    // A railway takes from the end that holds more. One of the list is not held for this.
-    store.works = [1, 2].map((id) => ({ ...work(id, WorkKind.RAIL, 0), other: 1, paused: true }));
-    store.provinces[1] = { ...store.provinces[1], own: own({ stock: 9 }) };
-    expect(said()).toEqual([S.work.held, S.work.held]);
+    // A railway takes from the end that holds more.
+    store.works = [{ ...work(1, WorkKind.RAIL, 0), other: 1, paused: true }];
     store.supply = { ...store.supply, rally: [1] };
-    expect(said()).toEqual([S.work.heldToGather, S.work.held]);
+    expect(said()).toEqual([S.work.held]);
+    store.provinces[1] = { ...store.provinces[1], own: own({ stock: 9 }) };
+    expect(said()).toEqual([S.work.heldToGather]);
+    // It waits for the stock where that line is above its own.
+    const [stock, rest] = [store.production.list.lines.filter((l) => l.kind === Line.STOCK), store.production.list.lines.filter((l) => l.kind !== Line.STOCK)];
+    store.production = { ...store.production, list: { ...store.production.list, lines: [...stock.map((l) => ({ ...l, on: true })), ...rest] } };
+    expect(said()).toEqual([S.work.held]);
   });
 });
 

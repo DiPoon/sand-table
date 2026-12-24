@@ -99,14 +99,16 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) {
     if (!store.production.held.has(first.id)) return { text: S.work.paused, urgent: false };
-    // What is gathered there comes first: a work of the player's own takes what is over half, one of the list nothing.
-    // A railway takes from the end that holds more, and one of the list is not held for what is gathered.
-    const isRail = first.kind === WorkKind.RAIL;
+    // Where products are gathered first, that is what holds it, unless the line of the stock stands above its own.
+    // A railway takes from the end that holds more.
     const stock = (id: number) => store.provinces[id]?.own?.stock ?? 0;
-    const from = isRail && stock(first.other) > stock(first.province) ? first.other : first.province;
-    const byList = store.production.works.has(first.id);
-    const gathers = store.supply.rally.includes(from) && !(isRail && byList);
-    return { text: !gathers ? S.work.held : byList ? S.work.heldForGood : S.work.heldToGather, urgent: false };
+    const from = first.kind === WorkKind.RAIL && stock(first.other) > stock(first.province) ? first.other : first.province;
+    const own = store.production.works.get(first.id);
+    const { lines } = store.production.list;
+    const at = (kind: ProductionKind) => lines.findIndex((l) => l.kind === kind && l.on);
+    const forStock = at(ProductionKind.STOCK) >= 0 && at(ProductionKind.STOCK) < at(own ?? ProductionKind.MANUAL);
+    if (forStock || !store.supply.rally.includes(from)) return { text: S.work.held, urgent: false };
+    return { text: own === undefined ? S.work.heldToGather : S.work.heldForGood, urgent: false };
   }
   if (job.works.every((w) => halted(store, w))) return { text: S.work.halted, urgent: true };
   if (tearsDown(first.kind)) {

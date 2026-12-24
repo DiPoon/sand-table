@@ -1031,6 +1031,45 @@ fn only_what_the_player_orders_draws_on_what_is_gathered() {
     assert!(got(&game, false) >= 3000, "{}", got(&game, false));
 }
 
+/// 먼저 모으는 작은 허브에 여럿을 시키면 먼저 시킨 것부터 끝난다. 한꺼번에 이어져 비축을 다 쓰지 않는다.
+#[test]
+fn works_take_turns_where_products_are_gathered() {
+    let mut world = field(12);
+    world.provinces[5].hub = 1;
+    let mut game = Match::new(world);
+    let full = game.world().rules.economy.storage(1) / PRODUCT;
+    game.set_stock(1, 4000);
+    game.set_stock(5, full);
+    game.look();
+    let (province, on) = (p(5), true);
+    game.staffs[0]
+        .order(&Order::Rally { province, on })
+        .unwrap();
+    let raise = || Basic::Raise {
+        at: p(5),
+        unit_type: UnitTypeId(0),
+        count: 1,
+        army: None,
+        by: None,
+    };
+    let ids = |game: &Match| -> Vec<u32> {
+        let works = game.state.factions[0].works.iter();
+        works.map(|w| w.id.0).collect()
+    };
+    game.step(vec![raise(), raise(), raise()]);
+    let all = ids(&game);
+    let mut left = all.clone();
+    for _ in 0..1_500 {
+        game.run(1);
+        // 첫 틱에는 셋이 다 쓴다. 멈추라는 명령이 닿기 전이다.
+        assert!(game.stock(5) >= full / 2 - 600, "{}", game.stock(5));
+        let now = ids(&game);
+        assert!(all.ends_with(&now), "{now:?}");
+        left = now;
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// 직접 시킨 철도는 재고가 많은 끝에서 쓴다. 그 끝이 먼저 모으는 칸이면 거기서도 절반을 남긴다.
 #[test]
 fn a_railway_leaves_half_of_what_is_gathered_at_either_end() {
