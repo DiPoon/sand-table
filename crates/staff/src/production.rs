@@ -445,6 +445,10 @@ impl GivenUp {
         }
     }
 
+    fn of_corps(self, army: ArmyId) -> bool {
+        matches!(self, Self::Corps(_, Some(corps)) if corps == army)
+    }
+
     fn line(self) -> Line {
         match self {
             Self::Factory(_) => Line::Factories,
@@ -460,6 +464,15 @@ pub struct Receiver {
     pub army: ArmyId,
     /// 마지막으로 따졌을 때 어땠는가. 받지 못하고 있으면 그 까닭이다. 사단 창설의 줄이 꺼져 있으면 [`Progress::Off`]다.
     pub progress: Progress,
+}
+
+/// 군단 하나에 정해 둔 것. 서버가 그 군단을 해체하기를 기다리는 동안 치워 둔다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Aside {
+    army: ArmyId,
+    receiver: Option<Receiver>,
+    favored: bool,
+    given_up: Vec<GivenUp>,
 }
 
 /// 플레이어가 취소한 허브 잇기의 길. 양쪽은 어디로도 다시 잇지 않는다. 줄을 껐다 켜면 잊는다.
@@ -513,6 +526,8 @@ pub(crate) struct Production {
     pub unrelieved: Vec<RefusedRelief>,
     /// 새 사단을 받게 한 군단. 번호 순이다.
     pub receivers: Vec<Receiver>,
+    /// 서버에 해체하라고 한 군단에 정해 둔 것. 거부되면 되돌린다([`Production::give_back`]).
+    pub aside: Vec<Aside>,
     /// 모든 군단이 받는가. 상대 나라의 참모만 그렇다.
     pub all_receive: bool,
     /// 자동 보급.
@@ -544,6 +559,7 @@ impl Production {
             relieving: Vec::new(),
             unrelieved: Vec::new(),
             receivers: Vec::new(),
+            aside: Vec::new(),
             all_receive: false,
             supply: Supply::default(),
             idle: Idle::default(),
@@ -582,8 +598,7 @@ impl Production {
 
     /// 그 군단에 대해 그만둔 것(플레이어가 취소한 창설)을 잊는다.
     pub(crate) fn forget_given_up(&mut self, army: ArmyId) {
-        let of = |g: &GivenUp| matches!(g, GivenUp::Corps(_, Some(corps)) if *corps == army);
-        self.given_up.retain(|g| !of(g));
+        self.given_up.retain(|g| !g.of_corps(army));
     }
 
     /// 군단이 해체됐다. 그 군단에 정해 둔 것을 모두 잊는다.
@@ -591,7 +606,45 @@ impl Production {
         self.receivers.retain(|r| r.army != army);
         self.supply.favored.retain(|&a| a != army);
         self.forget_given_up(army);
+        self.aside.retain(|a| a.army != army);
         self.judged = None;
+    }
+
+    /// 서버에 군단을 해체하라고 했다. 정해 둔 것을 치워 둔다.
+    pub(crate) fn set_aside(&mut self, army: ArmyId) {
+        let given_up = self.given_up.iter().copied();
+        let aside = Aside {
+            army,
+            receiver: self.receivers.iter().find(|r| r.army == army).copied(),
+            favored: self.supply.favored.contains(&army),
+            given_up: given_up.filter(|g| g.of_corps(army)).collect(),
+        };
+        self.forget_corps(army);
+        self.aside.push(aside);
+    }
+
+    /// 군단이 해체되지 않았다. 치워 둔 것을 되돌린다.
+    pub(crate) fn give_back(&mut self, army: ArmyId) {
+        let Some(at) = self.aside.iter().position(|a| a.army == army) else {
+            return;
+        };
+        let aside = self.aside.remove(at);
+        if let Some(receiver) = aside.receiver {
+            self.receive(army, true);
+            // 다음 뷰까지 앞서 따진 까닭을 그대로 보인다.
+            let mut all = self.receivers.iter_mut();
+            if let Some(own) = all.find(|r| r.army == army) {
+                *own = receiver;
+            }
+        }
+        if aside.favored {
+            self.supply.favor(army, true);
+        }
+        for what in aside.given_up {
+            if !self.gave_up(what) {
+                self.given_up.push(what);
+            }
+        }
     }
 
     /// 새 뷰를 보고, 시킨 일을 따라가고, 때가 되었으면 다시 따져 보낼 것을 정한다. 서버에 시킬 것은 `out`에
