@@ -46,9 +46,9 @@ pub struct Plans {
 pub enum Change {
     /// 다시 맡길 것이 없다.
     Nothing,
-    /// 전황을 따라 저절로 달라진 것뿐이다: 작전이 맡은 땅, 다 간 이동, 적용된 명령. 잃어도 돌아온 뷰로 고쳐지므로 늦게 맡겨도 된다.
+    /// 전황을 따라 저절로 달라진 것뿐이다: 작전이 맡은 땅, 적용된 명령. 잃어도 돌아온 뷰로 고쳐지므로 늦게 맡겨도 된다.
     Ground,
-    /// 정한 것이나, 작전이 끝나고 멈춘 것이 달라졌다.
+    /// 정한 것이나, 작전이 끝나고 멈춘 것이나, 끝난 직접 이동이 달라졌다.
     Decisions,
 }
 
@@ -144,11 +144,18 @@ impl Plans {
         let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
         if same(self, kept) && !applied {
             Change::Nothing
-        } else if same(&self.decisions(), &kept.decisions()) {
+        } else if same(&self.decisions(), &kept.decisions()) && !self.ended_a_march(kept) {
             Change::Ground
         } else {
             Change::Decisions
         }
+    }
+
+    /// `kept`에 적힌 직접 이동 가운데 끝난 것이 있는가. 곧 군단이 그 사단을 다시 부르는데, 계획은 명령보다 먼저 가므로 바로 맡기면
+    /// 부른 것만 닿는 일이 없다. 그러지 않으면 돌아왔을 때, 다 갔다가 불려 간 사단이 가다가 끊긴 것으로 보인다.
+    fn ended_a_march(&self, kept: &Self) -> bool {
+        let mut marches = kept.marches.iter();
+        marches.any(|march| self.goals(march.division).is_none())
     }
 
     /// 저절로 달라지는 것을 비운 것.

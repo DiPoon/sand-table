@@ -78,13 +78,13 @@ pub extern "C" fn receive() -> i32 {
     })
 }
 
-/// 다음 스냅샷부터 이동마다 서버의 답을 [`hear`]로 알려 주겠다고 한다.
+/// 다음 스냅샷부터 이동과 편입마다 서버의 답을 [`hear`]로 알려 주겠다고 한다.
 #[unsafe(no_mangle)]
 pub extern "C" fn expect_answers() {
     with(|i| i.session.expect_answers());
 }
 
-/// 마지막 `Welcome` 뒤로 [`commands`]가 낸 것 가운데 `number`번째(1부터) 이동이나 정지에 서버의 답이 왔다. 그것을 적용한 뷰를 넣기 전에
+/// 마지막 `Welcome` 뒤로 [`commands`]가 낸 것 가운데 `number`번째(1부터) 이동이나 정지나 편입에 서버의 답이 왔다. 그것을 적용한 뷰를 넣기 전에
 /// 부른다.
 #[unsafe(no_mangle)]
 pub extern "C" fn hear(number: u32) {
@@ -119,7 +119,7 @@ pub extern "C" fn plan() -> usize {
 }
 
 /// 서버에 맡길 계획을 낸다. 길이는 [`output_len`]이다. 달라진 것이 없으면 0, 작전이 맡은 땅처럼 저절로 달라진 것뿐이면 1, 정한 것이
-/// 달라졌으면 2다.
+/// 달라졌거나 직접 이동이 끝났으면 2다.
 #[unsafe(no_mangle)]
 pub extern "C" fn keep() -> i32 {
     with(|i| {

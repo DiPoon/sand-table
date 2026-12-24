@@ -136,7 +136,15 @@ impl Desk {
     ///
     /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
     /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
-    pub(crate) fn observe(&mut self, map: &Map, pathfinder: &mut Pathfinder, view: &View) {
+    ///
+    /// `joining`은 편입을 냈고 그것이 닿기 전의 뷰를 보고 있는 사단이다.
+    pub(crate) fn observe(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        view: &View,
+        joining: &[DivisionId],
+    ) {
         let first = self.tick.is_none();
         let missed = self
             .tick
@@ -157,7 +165,7 @@ impl Desk {
             broken,
             strayed,
             diverged,
-        } = self.follow_divisions(map, view, missed, &gone);
+        } = self.follow_divisions(map, view, missed, &gone, joining);
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
         self.call_off(map, diverged);
@@ -260,15 +268,14 @@ impl Desk {
     /// 다시 접속했다. 사단의 소속, 군단의 목록, 만들고 있는 군단의 수를 뷰의 것으로 되돌리고, 그 위에 `pending`의 편성을
     /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다.
     ///
-    /// 해체된 군단들과, 그 해체 때문에 자리를 다시 나눌 야전군들을 돌려준다.
+    /// 해체된 군단들을 돌려준다.
     pub(crate) fn realign(
         &mut self,
         map: &Map,
         view: &View,
         pending: &[sim::Order],
-    ) -> (Vec<ArmyId>, Vec<ArmyId>) {
+    ) -> Vec<ArmyId> {
         let mut gone = self.meet_corps(view);
-        let mut again = Vec::new();
         self.founding = 0;
         for index in 0..self.divisions.len() {
             let seen = view.division(self.divisions[index].id);
@@ -281,24 +288,26 @@ impl Desk {
             match order {
                 sim::Order::Assign { divisions, to } => drop(self.assign(map, divisions, *to)),
                 &sim::Order::DissolveCorps { army } if self.dissolve(army).is_ok() => {
-                    again.extend(self.disband(map));
+                    self.disband(map);
                     gone.push(army.id);
                 }
                 _ => {}
             }
         }
-        (gone, again)
+        gone
     }
 
     /// 아는 사단마다 새 모습을 옮겨 적는다. 무너진 사단은 [`Desk::break_off`]까지 아직 싸우는 것으로
     /// 둔다. 보이지 않는 사단은 잃은 것이고, 병력을 0으로 적는다. `missed`는 지난 뷰와 이번 뷰 사이에
     /// 보지 못한 틱이 있는가다. `gone`은 그사이에 해체된 군단들이다.
+    /// `joining`의 사단은 소속을 고치지 않는다: 되돌리면 새 군단의 일로 걷던 길을 거뒀다가 또 낸다.
     fn follow_divisions(
         &mut self,
         map: &Map,
         view: &View,
         missed: bool,
         gone: &[ArmyId],
+        joining: &[DivisionId],
     ) -> Followed {
         let (mut broken, mut strayed, mut diverged) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..self.divisions.len() {
@@ -307,7 +316,14 @@ impl Desk {
                 self.divisions[i].strength = 0;
                 continue;
             };
-            self.follow_corps(map, i, own.army, gone);
+            let waits = joining.contains(&self.divisions[i].id);
+            let corps = self.divisions[i].corps;
+            if !waits {
+                self.follow_corps(map, i, own.army, gone);
+            } else if corps.is_some_and(|id| gone.contains(&id)) {
+                // 옮겨 갈 군단이 먼저 없어졌다. 거기 든 적이 없으므로, 해체된 군단의 사단처럼 걷던 길을 마저 걷지 않고 제 군단의 일을 한다.
+                self.follow_corps(map, i, own.army, &[]);
+            }
             let d = &mut self.divisions[i];
             let was_retreating = d.retreating;
             let left = d.location;
