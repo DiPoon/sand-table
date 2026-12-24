@@ -2608,6 +2608,79 @@ fn a_held_division_goes_on_where_there_is_little_room_over_the_goal() {
     assert_eq!(going(&game), begun[..1]);
 }
 
+/// 재고가 찬 뒤로, 멈춰 둔 창설이 있는 동안 새로 시작하지 않는지 본다. 처음의 것이 모두 다 만들어져야 한다.
+fn nothing_goes_past(game: &mut Match, begun: &[WorkId]) {
+    let mut last = begun.iter().max().copied();
+    for _ in 0..1500 {
+        let held = game.works().iter().any(Work::paused);
+        game.step(Vec::new());
+        let now = game.works().iter().map(|w| w.id).max();
+        assert!(!(held && now > last), "{:?}", game.works());
+        last = last.max(now);
+    }
+    let left = game.works().iter().filter(|w| begun.contains(&w.id));
+    assert_eq!(left.count(), 0, "{:?}", game.works());
+}
+
+/// 전선 채우기가 재고 채우기의 아래에 있고(컴퓨터 상대의 차례가 그렇다), 그 줄과 사단 창설이 시작한 것이 모두 재고를 기다리느라
+/// 멈춘 판과 그 일들. 사단 창설은 `raise`를 만든다.
+fn front_held_for_stock((world, army): (World, ArmyId), raise: UnitTypeId) -> (Match, Vec<WorkId>) {
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Stock, Line::Front, Line::Raise]);
+    let front = list.lines.iter().position(|l| l.0 == Line::Front).unwrap();
+    let front = list.lines.remove(front);
+    list.lines.insert(list.lines.len() - 1, front);
+    list.raise = raise;
+    game.give(&list);
+    game.hold_front(army, 7);
+    game.run(JUDGE_EVERY + 2);
+    let begun: Vec<_> = game.works().iter().map(|w| w.id).collect();
+    assert_eq!(game.auto(Line::Front).len(), 1);
+    hold_stock(&mut game, -100 * PRODUCT);
+    assert!(game.works().iter().all(Work::paused));
+    (game, begun)
+}
+
+/// 전선 채우기의 줄에서 멈춘 사단도 이어지고, 사단 창설의 새것이 앞지르지 않는다.
+#[test]
+fn a_held_division_of_the_front_line_goes_on_as_well() {
+    let (mut game, begun) = front_held_for_stock(rich(3), UnitTypeId(0));
+    assert!(begun.len() >= 2, "{begun:?}");
+    nothing_goes_past(&mut game, &begun);
+}
+
+/// [`rich`]에서 생산을 반으로 줄이고, 값이 훨씬 싸고 잘 지키지 못하는 종류(1번)를 더한 것. 들어올 것을 세면 싼 것은 재고가 조금만
+/// 넘어도 시작할 수 있고, 반쯤 만든 보병은 훨씬 더 쌓여야 이을 수 있다.
+fn with_a_cheap_type(troops: usize) -> (World, ArmyId) {
+    let (mut world, army) = rich(troops);
+    for province in &mut world.provinces {
+        province.factory /= 2;
+    }
+    let mut cheap = world.unit_types[0].clone();
+    cheap.key = "cheap".into();
+    cheap.raise_cost = 2000 * PRODUCT;
+    cheap.defense /= 2;
+    world.unit_types.push(cheap);
+    (world, army)
+}
+
+/// 만들 종류를 훨씬 싼 것으로 바꿔도, 그 줄에서 멈춘 것을 새것이 앞지르지 않는다.
+#[test]
+fn a_cheaper_division_does_not_go_past_a_held_one() {
+    let (mut game, begun) = raising_held_for_stock(with_a_cheap_type(1).0, 500);
+    let mut list = game.staff.production().clone();
+    list.raise = UnitTypeId(1);
+    game.give(&list);
+    nothing_goes_past(&mut game, &begun);
+}
+
+/// 위의 줄에서 멈춘 것도 마찬가지다.
+#[test]
+fn a_cheaper_division_does_not_go_past_a_held_one_of_the_front_line() {
+    let (mut game, begun) = front_held_for_stock(with_a_cheap_type(3), UnitTypeId(1));
+    nothing_goes_past(&mut game, &begun);
+}
+
 /// 많이 만드는 땅: 틱당 240이라, 만드는 동안 들어올 것이 사단 둘의 값을 댄다.
 fn busy_land() -> World {
     let (mut world, _) = rich(1);

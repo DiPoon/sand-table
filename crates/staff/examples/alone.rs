@@ -7,9 +7,9 @@
 //! 나라마다 판 하나다. 목록은 화면이 새 판에 주는 것(모두 켬, 처음 차례)이고, 받는 군단은 정하지 않고, 다른 나라는 가만히
 //! 있다. `raze`면 목록이 첫 사단을 만들기 시작할 때 플레이어가 그 칸의 허브를 철거한다.
 //!
-//! 줄마다 나온 사단, 끝에 재고를 기다리느라 멈춰 있는 창설과 거기 묶인 생산품, 끝에 돌고 있는
-//! 창설, 멈춘 횟수와 한 창설이 가장 많이 멈춘 횟수, 이은 횟수, 이은 것을 다시 멈추기까지 가장 짧았던 틱, 멈춘 것을 두고 새로
-//! 시작한 창설(떨어진 땅의 것도 센다), 끝의 공장 레벨의 합과 버린 생산품을 적는다.
+//! 줄마다 나온 사단, 재고를 기다리느라 멈춰 있는 창설과 거기 묶인 생산품(판 내내의 평균), 끝에 멈춰 있는 것과 돌고 있는 것, 멈춘
+//! 횟수, 멈춘 적이 있는 창설 하나가 멈춘 횟수의 평균과 가장 많은 것, 이은 것을 다시 멈추기까지 가장 짧았던 틱, 멈춘 것을 두고
+//! 새로 시작한 창설(떨어진 땅의 것도 센다), 끝의 공장 레벨의 합과 버린 생산품을 적는다.
 
 // 재는 도구다. 실패하면 그 자리에서 멈추는 것이 맞다.
 #![allow(clippy::unwrap_used)]
@@ -30,7 +30,9 @@ struct Tally {
     raised: usize,
     /// 창설마다 재고를 기다리느라 멈춘 횟수.
     pauses: BTreeMap<WorkId, usize>,
-    resumes: usize,
+    /// 틱마다 멈춰 있는 창설의 수와 거기 묶인 생산품을 더한 것.
+    held: i64,
+    tied: i64,
     /// 이은 것을 다시 멈추기까지 가장 짧았던 틱.
     shortest: Option<u64>,
     /// 멈춰 둔 창설이 있는데 새로 시작한 창설.
@@ -90,7 +92,6 @@ fn play(world: &World, us: FactionId, ticks: u64, seed: u64, raze: bool) -> (Tal
                 } if by.mark == FOR_STOCK => {
                     for id in works.iter().filter(|id| raising(id)) {
                         if !paused {
-                            tally.resumes += 1;
                             resumed.insert(*id, state.tick);
                             continue;
                         }
@@ -119,10 +120,22 @@ fn play(world: &World, us: FactionId, ticks: u64, seed: u64, raze: bool) -> (Tal
             .map(|order| Command { faction: us, order })
             .collect();
         engine.step(&mut state, &commands);
+        for work in held(&state, us) {
+            tally.held += 1;
+            tally.tied += progress(work);
+        }
         tally.wasted += View::build(world, &state, us).faction.wasted;
     }
     tally.raised = divisions(&state, us) - before;
     (tally, state)
+}
+
+/// 창설에 지금까지 들어간 생산품.
+fn progress(work: &Work) -> i64 {
+    match work.job {
+        Job::Raise { progress, .. } => progress,
+        _ => 0,
+    }
 }
 
 fn divisions(state: &State, us: FactionId) -> usize {
@@ -138,29 +151,31 @@ fn main() {
     let mut world = data::load(Path::new(&arg(5, "data")), &arg(3, "europe")).unwrap();
     world.time_limit = None;
     println!(
-        "nation raised held tied running pauses most-for-one resumes shortest started-past factories wasted"
+        "nation raised held tied held-at-end running pauses mean-for-one most-for-one shortest started-past factories wasted"
     );
     for key in arg(2, "britain,germany,italy,france").split(',') {
         let index = world.factions.iter().position(|f| f.key == key).unwrap();
         let us = FactionId::from_index(index);
         let (tally, state) = play(&world, us, ticks, seed, raze);
-        let tied: i64 = held(&state, us)
-            .map(|w| match w.job {
-                Job::Raise { progress, .. } => progress,
-                _ => 0,
-            })
-            .sum();
         let count = held(&state, us).count();
         let works = state.factions[index].works.iter().filter(raises);
         let own = state.provinces.iter().filter(|p| p.controller == Some(us));
+        // 소수 첫째 자리까지 적는다.
+        let tenths = |sum: i64, of: i64| format!("{}.{}", sum / of, sum * 10 / of % 10);
+        let ticks = i64::try_from(ticks).unwrap();
+        let pauses: usize = tally.pauses.values().sum();
+        let paused = tally.pauses.len().max(1);
         println!(
-            "{key} {} {count} {} {} {} {} {} {} {} {} {}",
+            "{key} {} {} {} {count} {} {pauses} {} {} {} {} {} {}",
             tally.raised,
-            tied / PRODUCT,
+            tenths(tally.held, ticks),
+            tally.tied / ticks / PRODUCT,
             works.count() - count,
-            tally.pauses.values().sum::<usize>(),
+            tenths(
+                i64::try_from(pauses).unwrap(),
+                i64::try_from(paused).unwrap()
+            ),
             tally.pauses.values().max().unwrap_or(&0),
-            tally.resumes,
             tally.shortest.map_or("-".to_string(), |s| s.to_string()),
             tally.past,
             own.map(|p| u32::from(p.factory)).sum::<u32>(),
