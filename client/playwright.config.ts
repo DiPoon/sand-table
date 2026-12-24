@@ -19,7 +19,7 @@ import { defineConfig } from "@playwright/test";
 // opponents, the sample map on 8141 for what follows a match, and Europe on 8131 for where new divisions go
 // on 8132 and 8133 for corps that are dissolved, on 8134 for what is let go when a page joins again and
 // on 8142 for the plans the server keeps, and the symmetric map on 8143 for orders to a match that is over,
-// and Europe on 8148 for a match that only opponents are left in),
+// and Europe on 8148 for a match that only opponents are left in, and on 8149 for corps that the server does not dissolve),
 // so run `make build` first. Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
@@ -68,6 +68,7 @@ const SERVERS: [scenario: string, port: number, speeds?: string, opponents?: str
   ["duel", 8146, FAST, OPPONENTS],
   ["duel", 8147, FAST],
   ["europe", 8148, FAST, OPPONENTS],
+  ["europe", 8149, FAST],
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */
@@ -105,6 +106,7 @@ export default defineConfig({
   // rejoin.spec.ts on 8134, and kept-plans.spec.ts on Europe on 8142 and on the symmetric map on 8143.
   // replay.spec.ts on the symmetric map on 8144, and guide.spec.ts on the symmetric map
   // on 8146, against an opponent, and 8147. watch.spec.ts on Europe on 8148, against opponents.
+  // dissolve-refused.spec.ts on Europe on 8149.
   webServer: external
     ? undefined
     : SERVERS.map(([scenario, port, speeds, opponents]) => ({
