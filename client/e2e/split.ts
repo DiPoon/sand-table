@@ -21,6 +21,7 @@ const SECONDS: Record<string, number> = {
   "receive.spec.ts": 40,
   "duel.spec.ts": 35,
   "staff.spec.ts": 25,
+  "crossing.spec.ts": 25,
 };
 /** Any other one, and one that is new. */
 const OTHERS = 13;
