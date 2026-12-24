@@ -17,7 +17,7 @@ const abroad = (store: Store, d: Division) => d.lack === Lack.FIGHTING && store.
 export function lackText(store: Store, d: Division): string {
   const port = store.isShip(d) && d.lack === Lack.EMPTY ? portOf(store, d) : -1;
   if (port >= 0) return S.lackPort(placeName(store.static, port));
-  if (d.lack === Lack.CUT) {
+  if (d.lack === Lack.CUT || d.lack === Lack.EMPTY) {
     const shore = portless(store, d.province);
     if (shore) return S.lackPortless[shore];
   }
@@ -26,25 +26,36 @@ export function lackText(store: Store, d: Division): string {
 }
 
 /**
- * What there is to do where no road leads to a hub, but the sea does, and the player has a port
- * elsewhere (rules.md section 11.4): nothing if this is not such land.
- * - building: the first port of this land is being built
+ * What there is to do on land without a port that ships of the player's could come to (rules.md
+ * section 11.4), or "" on other land.
+ * - building, paused: the first port of this land is being built, or would be
  * - here, coast: a hub in this province, or on the coast of this land, would be its first port
  */
-function portless(store: Store, province: number): "building" | "here" | "coast" | "" {
+function portless(store: Store, province: number): "building" | "paused" | "here" | "coast" | "" {
   const { provinces, static: st } = store;
-  if (!provinces.some((_, p) => store.isPort(p))) return "";
+  const ports = provinces.flatMap((_, p) => (store.isPort(p) ? [p] : []));
+  if (!ports.length) return "";
   const land = joined(store, province);
-  if (land.some((p) => provinces[p].hub > 0)) return "";
-  const shores = land.filter((p) => st!.isHarbor(p));
+  if (land.some((p) => ports.includes(p))) return "";
+  const seas = new Set(ports.flatMap((p) => st!.lanes[p]));
+  for (const sea of seas) for (const next of st!.lanes[sea]) if (st!.isSea(next)) seas.add(next);
+  const shores = land.filter((p) => st!.isHarbor(p) && st!.lanes[p].some((sea) => seas.has(sea)));
   if (!shores.length) return "";
-  if (store.works.some((w) => w.kind === WorkKind.HUB && shores.includes(w.province))) return "building";
+  const works = store.works.filter((w) => w.kind === WorkKind.HUB && shores.includes(w.province));
+  if (works.length) return works.some((w) => !w.paused) ? "building" : "paused";
   return shores.includes(province) ? "here" : "coast";
 }
 
 /** Whether a hub that is being built here is the first port of its land: ships bring what it takes straight to the work. */
 export const isFirstPort = (store: Store, w: Pick<Work, "kind" | "province">): boolean =>
-  w.kind === WorkKind.HUB && !store.provinces[w.province]?.hub && portless(store, w.province) === "building";
+  w.kind === WorkKind.HUB && !store.provinces[w.province]?.hub && ["building", "paused"].includes(portless(store, w.province));
+
+/** What a province of the player's over the sea needs before the divisions there go short, or "". */
+export function portHint(store: Store, province: number): string {
+  if (!store.provinces[province]?.own || !store.divisionsIn(province).some((d) => d.own)) return "";
+  const shore = portless(store, province);
+  return shore && S.lackPortless[shore];
+}
 
 /** The same in a word or two, or "". */
 export const lackWord = (store: Store, d: Division): string => (abroad(store, d) ? S.lackShortAbroad : S.lackShort[d.lack]);
@@ -158,6 +169,7 @@ export function fullText(store: Store, province: number): string {
 export function urgent(store: Store, d: Division): boolean {
   const worn = d.strength < WORN * (store.static?.unitTypes[d.type]?.maxStrength ?? 0);
   if (d.lack === Lack.CUT) return portless(store, d.province) !== "building";
+  if (d.lack === Lack.EMPTY && portless(store, d.province) === "building") return false;
   return (worn && (d.lack === Lack.EMPTY || d.lack === Lack.NARROW || d.lack === Lack.RAIDED));
 }
 

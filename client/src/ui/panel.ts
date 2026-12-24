@@ -2,7 +2,7 @@
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack } from "../gen/sandtable/v1/staff_pb";
-import { fullText, lackText, shortIn, urgent } from "../lack";
+import { fullText, lackText, portHint, shortIn, urgent } from "../lack";
 import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
@@ -349,9 +349,12 @@ export class InfoPanel {
     const full = fullText(store, id);
     if (full) el("p", "status-line shortage full-here", this.root, full);
     if (store.supply.shut.includes(id)) el("p", "status-line shortage", this.root, S.seaNews[store.isPort(id) ? "shut" : "quay"](placeName(store.static, id)));
-    for (const { why, divisions, urgent } of shortIn(store, id)) {
+    const short = shortIn(store, id);
+    for (const { why, divisions, urgent } of short) {
       el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
     }
+    const hint = portHint(store, id);
+    if (hint && short.every(({ why }) => why !== hint)) el("p", "status-line", this.root, hint);
     const lost = store.lostTo(id);
     if (lost > 0) {
       const row = this.row(t, S.lostTo, whole(Math.ceil(lost)));

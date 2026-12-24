@@ -9,7 +9,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { shoreOf, placeName } from "./names";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
-import { lackText, shortIn, urgent } from "./lack";
+import { lackText, portHint, shortIn, urgent } from "./lack";
 import { countOf, doing, FLEET, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store, type Work } from "./store";
@@ -431,14 +431,38 @@ describe("land over the sea without a port", () => {
     store.works = [work()];
     expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.building, S.lackPortless.building]);
     expect(urgent(store, inland)).toBe(false);
+    store.works = [work({ paused: true })];
+    expect(lackText(store, shore)).toBe(S.lackPortless.paused);
+    expect(urgent(store, shore)).toBe(true);
   });
 
-  it("is only cut off where no port would help: the player has no other, or there is a hub", () => {
+  it("says so before a division there goes short, and nothing where none stands", () => {
+    const { shore } = land([ours(1, 5)]);
+    shore.lack = Lack.UNSPECIFIED;
+    expect([portHint(store, 5), portHint(store, 6), portHint(store, 1)]).toEqual([S.lackPortless.here, "", ""]);
+  });
+
+  it("says so too where a factory or a hub inland has nothing left", () => {
+    const { shore, inland } = land();
+    store.provinces[6].hub = 1;
+    for (const d of [shore, inland]) d.lack = Lack.EMPTY;
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.here, S.lackPortless.coast]);
+    store.works = [work()];
+    expect(status().text).toBe(S.work.lackQuay[Lack.COMING]);
+  });
+
+  it("is only cut off where no port would help: the player has no other, it is on another sea, or there is a port", () => {
     const { shore } = land();
     store.provinces[1].hub = 0;
     expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
     store.provinces[1].hub = 1;
-    store.provinces[6].hub = 1;
+    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    const { lanes } = store.static!;
+    const [near, open] = [lanes[2], lanes[3]];
+    [lanes[2], lanes[3]] = [near.filter((p) => p !== 3), open.filter((p) => p !== 2)];
+    expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
+    [lanes[2], lanes[3]] = [near, open];
+    store.provinces[5].hub = 1;
     expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
   });
 
@@ -452,8 +476,8 @@ describe("land over the sea without a port", () => {
     // A hub where there is a port already, and a factory, are built like any other.
     store.works = [work({ kind: WorkKind.FACTORY })];
     expect(status().text).toBe(S.work.lack[Lack.COMING]);
-    store.provinces[6].hub = 1;
-    store.works = [work()];
+    store.provinces[5].hub = 1;
+    store.works = [work({ level: 2 })];
     expect(status().text).toBe(S.work.lack[Lack.COMING]);
   });
 });
