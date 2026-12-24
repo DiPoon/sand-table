@@ -269,12 +269,14 @@ impl Production {
         view: &View,
         out: &mut Vec<Order>,
     ) -> bool {
+        // 위의 줄에 아직 잇지 못한 창설이 있으면 아래의 줄은 그것이 이어질 때까지 기다린다.
+        for pool in 0..judgement.waiting.len() {
+            if core::mem::take(&mut judgement.waiting[pool]) {
+                judgement.save_up(pool);
+            }
+        }
         judgement.busy.fill(false);
         judgement.choked.fill(false);
-        // 위의 줄에 아직 잇지 못한 창설이 있으면 아래의 줄은 그것이 이어질 때까지 기다린다.
-        for (dry, waiting) in judgement.dry.iter_mut().zip(&mut judgement.waiting) {
-            *dry |= core::mem::take(waiting);
-        }
         for (left, later) in judgement.left.iter_mut().zip(&mut judgement.later) {
             *left += core::mem::take(later);
         }
@@ -839,7 +841,8 @@ impl Judgement<'_> {
         let go = !self.short[pool] && pays;
         match go {
             true => self.raising_pace[pool] += pace,
-            false => self.waiting[pool] = true,
+            // 들어오는 것이 없으면 기다려도 더 쌓이지 않는다.
+            false => self.waiting[pool] |= self.books.income[pool] > 0,
         }
         go
     }

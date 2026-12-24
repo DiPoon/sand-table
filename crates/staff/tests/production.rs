@@ -2681,6 +2681,70 @@ fn a_cheaper_division_does_not_go_past_a_held_one_of_the_front_line() {
     nothing_goes_past(&mut game, &begun);
 }
 
+/// 줄이 좁은 철도에 막혀 있으면, 그 줄에 아직 잇지 못한 사단이 있어도 그 철도를 넓히는 아래의 줄은 기다리지 않는다.
+#[test]
+fn a_held_division_does_not_keep_a_jammed_railway_from_being_widened() {
+    let mut world = narrow(8);
+    let stores = [2000, 4000, 6000, 8000, 20_000];
+    world.rules.economy.hub_storage = stores.map(|n| n * PRODUCT).to_vec();
+    world.rules.economy.factory_output = vec![40 * PRODUCT; 10];
+    (world.provinces[0].hub, world.provinces[8].hub) = (5, 2);
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 8, Some(army));
+    let mut game = Match::new(world);
+    // 만드는 곳의 허브와 전선의 허브에 쌓인 것.
+    let set = |game: &mut Match, home: i64, front: i64| {
+        game.state.provinces[0].stock = home * PRODUCT;
+        game.state.provinces[8].stock = front * PRODUCT;
+        game.look();
+    };
+    let mut list = game.list(&[Line::Raise]);
+    // 재고 채우기, 사단 창설, 막힌 철도의 차례로 한다.
+    let last = [Line::Stock, Line::Raise, Line::Rails];
+    list.lines.retain(|l| !last.contains(&l.0));
+    list.lines.extend(last.map(|l| (l, l != Line::Stock)));
+    (list.per_corps, list.stock) = (Some(3), 800);
+    game.give(&list);
+    for _ in 0..12 {
+        set(&mut game, 20_000, 4000);
+        game.step(Vec::new());
+    }
+    let stock = list.lines.len() - 3;
+    list.lines[stock].1 = true;
+    game.give(&list);
+    for _ in 0..12 {
+        set(&mut game, 14_000, 4000);
+        game.step(Vec::new());
+    }
+    assert_eq!(game.works().len(), 2);
+    assert!(game.works().iter().all(Work::paused));
+    // 목표를 조금 넘는다: 하나는 이어지지만 철도에 막히고, 하나는 값을 대지 못해 기다린다.
+    set(&mut game, 19_700, 1000);
+    game.until("the railway is widened", 100, |g| g.level(0, 1) >= 2);
+    assert!(game.works().iter().any(Work::paused));
+}
+
+/// 들어오는 것이 없는 땅에서는 재고가 더 쌓이지 않으므로, 잇지 못하는 사단이 아래의 줄을 붙잡아 두지 않는다. 공장을 지어야 다시
+/// 만들 수 있다.
+#[test]
+fn a_held_division_does_not_keep_factories_from_a_land_that_makes_nothing() {
+    let (world, _) = rich(1);
+    let (mut game, begun) = raising_held_for_stock(world, 500);
+    let mut list = game.staff.production().clone();
+    list.per_corps = Some(u32::try_from(begun.len()).unwrap() + 1);
+    list.lines.retain(|l| l.0 != Line::Factories);
+    list.lines.push((Line::Factories, true));
+    game.give(&list);
+    for province in &mut game.state.provinces {
+        if province.controller == Some(us()) {
+            province.factory = 0;
+        }
+    }
+    hold_stock(&mut game, 5000 * PRODUCT);
+    assert_eq!(going(&game).len(), game.auto(Line::Factories).len());
+    assert!(!game.auto(Line::Factories).is_empty());
+}
+
 /// 많이 만드는 땅: 틱당 240이라, 만드는 동안 들어올 것이 사단 둘의 값을 댄다.
 fn busy_land() -> World {
     let (mut world, _) = rich(1);
