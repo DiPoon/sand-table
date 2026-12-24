@@ -62,6 +62,15 @@ describe("room on the map", () => {
     for (const n of names) expect(overlap(boxes[0], n)).toBe(false);
   });
 
+  it("sees what stands at the far end of where it can go", () => {
+    // Only straight up or straight down does it clear the name, and below stands something just within reach.
+    const fixed = [box(0, 0, 90, 56), box(0, 55)];
+    const boxes = [box(0, 0)];
+    separate(boxes, fixed, 40);
+    for (const f of fixed) expect(overlap(boxes[0], f)).toBe(false);
+    expect(boxes[0].y).toBeLessThan(0);
+  });
+
   it("keeps a marker where it was moved to, until there is room where it belongs", () => {
     const name = [box(0, 12, 60, 16)];
     const frame = (slid: { x: number; y: number }[], y = 0, names = name) => {
