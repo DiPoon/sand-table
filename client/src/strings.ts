@@ -529,6 +529,7 @@ export const S = {
       holding: "정지",
     } satisfies Record<Doing, string>,
     direct: "직접 명령",
+    landing: "내리면 멈춤",
     condition: (strength: number, maxStrength: number, org: number, maxOrg: number) =>
       `병력 ${strength.toLocaleString("ko-KR")} / ${maxStrength.toLocaleString("ko-KR")} · 조직력 ${org.toLocaleString("ko-KR")} / ${maxOrg.toLocaleString("ko-KR")}`,
   },

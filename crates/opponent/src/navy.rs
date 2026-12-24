@@ -1067,10 +1067,8 @@ impl Landing {
         let army = self.army;
         let destination = self.from;
         let home = self.phase != Phase::Gathering && ground.ours(destination);
-        // 거두면 바다에 뜬 사단은 가던 해안에 먼저 내린다. 건너는 중이면 거두지 않고 바로 돌린다.
-        if !(home && self.phase == Phase::Crossing) {
-            organize::press(staff, Order::Cancel { army });
-        }
+        // 거두기만 하면 바다에 뜬 사단은 가던 해안에 먼저 내린다. 이어서 새로 집결시키면 바다에서 바로 돌아선다.
+        organize::press(staff, Order::Cancel { army });
         home && organize::press(staff, Order::MoveArmy { army, destination })
     }
 

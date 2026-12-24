@@ -55,6 +55,8 @@ pub(crate) struct March {
     pub division: DivisionId,
     /// 지금 가는 곳과, 그다음에 차례로 들를 곳. 적 칸에서 싸우고 있으면 첫째가 그 칸이다.
     pub goals: Vec<ProvinceId>,
+    /// 플레이어가 보낸 것이 아니라, 거둬진 명령의 배를 타고 내릴 데까지만 가는 중인가([`Division::landing`]).
+    pub landing: bool,
 }
 
 impl Plans {
@@ -75,6 +77,7 @@ impl Plans {
             Some(March {
                 division: d.id,
                 goals,
+                landing: d.landing,
             })
         });
         let paused = |a: &&Army| a.field && a.wait == Some(Wait::Paused);
@@ -96,6 +99,12 @@ impl Plans {
     pub(crate) fn goals(&self, id: DivisionId) -> Option<&[ProvinceId]> {
         let at = self.marches.binary_search_by_key(&id, |m| m.division);
         Some(&self.marches[at.ok()?].goals)
+    }
+
+    /// 이 사단은 처음 닿는 땅에서 멈추기로 했는가.
+    pub(crate) fn lands(&self, id: DivisionId) -> bool {
+        let at = self.marches.binary_search_by_key(&id, |m| m.division);
+        at.is_ok_and(|at| self.marches[at].landing)
     }
 
     /// 이 사단에게 마지막으로 낸 명령을 잃었는가. `end`는 돌아와 보니 가고 있는 곳이다. 기다리는 명령까지 얹은 것이다.

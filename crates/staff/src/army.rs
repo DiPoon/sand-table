@@ -118,6 +118,12 @@ pub struct Army {
 }
 
 impl Army {
+    /// 모이러 가는 곳과 그다음에 들를 곳들.
+    pub(crate) fn bound_for(&self) -> Vec<ProvinceId> {
+        let bound = self.destination.iter().chain(&self.waypoints);
+        bound.copied().collect()
+    }
+
     /// 한 진영이 둘 수 있는 군단의 수. 야전군의 수도 같다. 화면의 숫자키 1~9와 맞춘 값이다.
     pub const MAX_CORPS: usize = 9;
 

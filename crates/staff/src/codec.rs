@@ -58,9 +58,15 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         e.hash(owners);
     }
     write_all(&mut e, divided, |e, army| e.u32(army.0));
-    write_all(&mut e, marches, |e, March { division, goals }| {
+    write_all(&mut e, marches, |e, march| {
+        let March {
+            division,
+            goals,
+            landing,
+        } = march;
         e.u32(division.0);
         write_line(e, goals);
+        e.bool(*landing);
     });
     write_all(&mut e, waiting, |e, waiting| {
         let Waiting {
@@ -99,10 +105,11 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
         left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
         owners: d.bool()?.then(|| d.hash()).transpose()?,
         divided: read_all(&mut d, 4, |d| Ok(ArmyId(d.u32()?)))?,
-        marches: read_all(&mut d, 8, |d| {
+        marches: read_all(&mut d, 9, |d| {
             Ok(March {
                 division: DivisionId(d.u32()?),
                 goals: read_line(d, map)?,
+                landing: d.bool()?,
             })
         })?,
         waiting: read_all(&mut d, 14, |d| {
@@ -790,6 +797,7 @@ mod tests {
         kept.marches = Vec::from([1, 4].map(|id| March {
             division: DivisionId(id),
             goals: Vec::from([ProvinceId(2), ProvinceId(1)]),
+            landing: id == 4,
         }));
         let mut list = ProductionList::standard(&map);
         list.lines.reverse();

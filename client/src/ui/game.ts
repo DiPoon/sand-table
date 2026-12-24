@@ -1425,10 +1425,7 @@ export class Game {
 
   /** Those of `ids` that are on the water and go on to a shore though nobody sends them any more. */
   private landingFirst(ids: number[]): Division[] {
-    const { static: st } = this.store;
-    return ids.map((id) => this.store.division(id))
-      .filter((d) => d !== undefined)
-      .filter((d) => d.post < 0 && this.store.afloat(d) && [...d.path, ...d.waypoints].some((p) => !st?.isSea(p)));
+    return ids.map((id) => this.store.division(id)).filter((d) => d !== undefined && d.landing && this.store.afloat(d)) as Division[];
   }
 
   /** Recalled divisions that go on: over the sea to where they land (unless their corps is gathering, which calls them itself), or fighting for their corps or with no way out. */

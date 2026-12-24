@@ -394,4 +394,7 @@ message DivisionPlan {
   // Its attack broke off. It stands before enemy land until it has recovered as far as the stance
   // of its corps asks.
   bool resting = 5;
+  // Nobody sends it any more: its orders were taken back on the way over the sea, and it stops where
+  // it lands.
+  bool landing = 6;
 }

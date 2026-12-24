@@ -236,6 +236,7 @@ test("warships and landings", async ({ page }) => {
     // X does not leave it at sea, and says so.
     await page.keyboard.press("x");
     await expect(page.locator(".toast", { hasText: "내린 다음에 명령을 거둡니다" })).toBeVisible();
+    await expect.poll(() => page.evaluate((id) => window.sandtable.store.division(id)!.landing, place.division)).toBe(true);
     const lands = await run(page, 100, `s.division(${place.division}).province === ${place.shore}`);
     expect(lands.ok).toBe(true);
     expect((await page.evaluate((p) => window.sandtable.store.provinces[p].controller, place.shore))).toBe(place.factionId);

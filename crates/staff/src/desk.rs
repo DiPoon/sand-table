@@ -47,7 +47,7 @@ pub(crate) struct Desk {
     pub put_off: Vec<ArmyId>,
     /// 이 뷰에서 다 모였는지를 이미 본 조직. 다시 접속했을 때만 있고, 다음 뷰까지 또 보지 않는다.
     pub gathering: Vec<ArmyId>,
-    /// 방금 본 뷰에서 없어진 군단이 다음에 가려던 곳들. 그 사단을 내보낼 때까지만 있다.
+    /// 방금 본 뷰에서 없어진 군단이 가려던 곳들([`Desk::onward`]). 그 사단을 내보낼 때까지만 있다.
     pub bereaved: Vec<(ArmyId, Vec<ProvinceId>)>,
 }
 

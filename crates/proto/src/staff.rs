@@ -756,6 +756,7 @@ fn division_message(division: &Division, resting: bool) -> pb::DivisionPlan {
         waypoints: ids(&division.waypoints),
         post: division.post.map(|p| p.0),
         resting,
+        landing: division.landing(),
     }
 }
 

@@ -613,6 +613,116 @@ fn whatever_takes_its_orders_back_a_crossing_ends_ashore() {
     }
 }
 
+/// 언제 거둬도 바다에 남지 않는다. 바다 칸에 모두 모여 다음 길을 받기 직전의 한 틱도 그렇다.
+#[test]
+fn no_tick_is_wrong_to_take_the_orders_back() {
+    const B: ArmyId = ArmyId(2);
+    for what in [
+        "cancel",
+        "dissolve",
+        "another corps",
+        "operate",
+        "dissolve, assign",
+    ] {
+        for tick in 0..45 {
+            let mut world = chart(&["AAAAA~~~AAAAB"]);
+            add_army(&mut world, 0, "B");
+            add_division(&mut world, 0, 4, Some(A));
+            let mut g = Game::of(world);
+            assert_eq!(g.order(&[gather(6)]), []);
+            let (army, destination) = (A, p(9));
+            assert_eq!(g.order(&[Order::MoveArmyNext { army, destination }]), []);
+            g.wait(tick);
+            let named = |id| g.state.army(id).unwrap().named();
+            let dissolve = Order::DissolveCorps { army: named(A) };
+            let assign = Order::Assign {
+                divisions: vec![DivisionId(1)],
+                to: Membership::Corps(named(B)),
+            };
+            let refused = match what {
+                "cancel" => g.order(&[Order::Cancel { army }]),
+                "dissolve" => g.order(&[dissolve]),
+                "another corps" => g.order(&[assign]),
+                "operate" => operate(&mut g, A, Task::Occupy(vec![p(1)])),
+                _ => g.order(&[dissolve, assign]),
+            };
+            assert_eq!(refused, [], "{what}, {tick}");
+            g.wait(120);
+            let at = g.d(1).location.index();
+            assert!(!(5..8).contains(&at), "{what}, {tick}: {at}");
+        }
+    }
+}
+
+/// 사단의 `X`도 같다. 군단이 있든 없든, 바다 칸을 거쳐 가라고 했든 바로 가라고 했든, 가던 해안에 내린 다음에 선다. 바다까지만 가라고 한
+/// 사단은 그 자리에 선다.
+#[test]
+fn no_tick_is_wrong_to_call_a_division_back() {
+    for corps in [false, true] {
+        for (by_sea, ends) in [(true, true), (false, true), (true, false)] {
+            for tick in 0..45 {
+                let mut g = Game::new(&["AAA~~~AAAB"], &[1], &[]);
+                if !corps {
+                    let army = g.state.army(A).unwrap().named();
+                    assert_eq!(g.order(&[Order::DissolveCorps { army }]), []);
+                    g.wait(1);
+                }
+                let first = go(1, if by_sea { 4 } else { 6 });
+                assert_eq!(g.order(&[first]), []);
+                if ends {
+                    assert_eq!(g.order(&[then(1, 6), then(1, 8)]), []);
+                }
+                g.wait(tick);
+                let at = g.d(1).location;
+                let division = DivisionId(1);
+                assert_eq!(g.order(&[Order::Recall { division }]), []);
+                g.wait(120);
+                // 내린 뒤에 불렀으면 거기 서거나, 그다음 칸을 밟던 중이었으면 그 칸에 선다.
+                let stops = match at.index() {
+                    3..6 if ends => p(6),
+                    _ => at,
+                };
+                assert_eq!(g.d(1).location, stops, "{corps} {by_sea} {ends} {tick}");
+            }
+        }
+    }
+}
+
+/// 거둬진 명령의 배를 타고 있다는 것은 다시 접속해도 그대로다: 안쪽까지 가라던 명령이 되살아나지 않고, 새 집결에는 바다에서 바로
+/// 돌아선다. 직접 보낸 사단은 그렇지 않다.
+#[test]
+fn whoever_lands_first_still_does_after_joining_again() {
+    for (direct, by_sea) in [(false, false), (false, true), (true, false)] {
+        let begin = || {
+            let mut g = Game::new(&["AAA~~~AAAB"], &[1], &[]);
+            let to = if by_sea { 4 } else { 8 };
+            assert_eq!(g.order(&[if direct { go(1, to) } else { gather(to) }]), []);
+            if by_sea {
+                let (army, destination) = (A, p(8));
+                assert_eq!(g.order(&[Order::MoveArmyNext { army, destination }]), []);
+            }
+            g.until("it is at sea", |g| g.d(1).location == p(3));
+            if !direct {
+                assert_eq!(g.order(&[Order::Cancel { army: A }]), []);
+            }
+            g.state = g.state.reloaded();
+            g
+        };
+        let mut g = begin();
+        g.wait(200);
+        let ends = if direct { 8 } else { 6 };
+        assert_eq!(g.d(1).location, p(ends), "{direct} {by_sea}");
+        let mut g = begin();
+        assert_eq!(g.order(&[gather(1)]), []);
+        g.wait(1);
+        let turns = g.path(1) == [2, 1];
+        assert_eq!(turns, !direct, "{direct} {by_sea}: {:?}", g.path(1));
+        g.wait(200);
+        // 옛 명령이 다음에 가려던 곳은 잊는다.
+        assert_eq!(g.d(1).location, p(1));
+    }
+}
+
 /// 거쳐 갈 바다 칸에 먼저 닿아 나머지를 기다리던 사단도, 명령이 거둬지면 바다에 남지 않고 그다음 해안에 내린다.
 #[test]
 fn who_waits_at_sea_for_the_others_lands_too() {
@@ -651,6 +761,10 @@ fn whoever_still_walked_to_the_port_lands_too_when_the_corps_is_dissolved() {
             assert_eq!(g.order(&[gather(6)]), []);
             if let Some(to) = next {
                 let (army, destination) = (A, p(to));
+                let order = Order::MoveArmyNext { army, destination };
+                assert_eq!(g.order(&[order]), []);
+                // 그 뒤에 갈 곳은 없어진다.
+                let destination = p(10);
                 let order = Order::MoveArmyNext { army, destination };
                 assert_eq!(g.order(&[order]), []);
             }

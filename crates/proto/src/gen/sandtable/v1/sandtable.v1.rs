@@ -1959,6 +1959,10 @@ pub struct DivisionPlan {
     /// of its corps asks.
     #[prost(bool, tag="5")]
     pub resting: bool,
+    /// Nobody sends it any more: its orders were taken back on the way over the sea, and it stops where
+    /// it lands.
+    #[prost(bool, tag="6")]
+    pub landing: bool,
 }
 /// The lines of the production list: what is left of the products goes down them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

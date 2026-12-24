@@ -311,7 +311,7 @@ export class Roster {
     const type = store.static!.unitTypes[d.type];
     const { what, direct } = doing(store, d);
     write(name, d.name);
-    write(state, [S.roster.doing[what], SHORT.has(what) && lackWord(store, d), direct && S.roster.direct].filter(Boolean).join(" · "));
+    write(state, [S.roster.doing[what], SHORT.has(what) && lackWord(store, d), d.landing && S.roster.landing, direct && S.roster.direct].filter(Boolean).join(" · "));
     state.className = `doing ${what}`;
     const next = placeName(store.static, d.path[0]);
     const why = what === "unfit" ? S.unfit(next) : what === "adrift" ? S.adrift : store.isWeary(d) ? S.weary : what === "damaged" ? S.damaged

@@ -154,6 +154,9 @@ pub(crate) fn resume(
         let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
+        if by_hand.is_some() && plans.lands(d.id) {
+            d.land_first(map);
+        }
         if by_hand == Some(Way::CutShort) {
             cut_short.push(d.id);
         }

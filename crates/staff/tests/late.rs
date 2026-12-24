@@ -500,3 +500,31 @@ fn a_corps_on_the_quay_that_was_not_dissolved_sails_after_joining_again() {
         }
     }
 }
+
+/// 해체하라고 하고 바로 끊겼는데, 서버가 해체한 다음에 돌아왔다. 바다 칸을 거쳐 해안으로 가던 사단들은 그래도 첫 해안에 내린다.
+#[test]
+fn a_corps_dissolved_at_sea_while_the_page_was_away_lands() {
+    let mut game = Late::coast(0, false);
+    let army = ArmyId(1);
+    game.order(&Order::MoveArmy {
+        army,
+        destination: p(15),
+    });
+    game.order(&Order::MoveArmyNext {
+        army,
+        destination: p(17),
+    });
+    game.sail();
+    let army = army.since(0);
+    game.order(&Order::DissolveCorps { army });
+    let plans = game.staff.plans();
+    let order = sim::Order::DissolveCorps { army };
+    let faction = us();
+    let command = Command { faction, order };
+    game.engine.step(&mut game.state, &[command]);
+    let map = Map::of(game.engine.world());
+    let view = View::build(game.engine.world(), &game.state, us());
+    game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+    game.lead(250);
+    assert_eq!(game.places()[..3], [p(16); 3]);
+}

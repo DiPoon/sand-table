@@ -21,7 +21,7 @@ const army = (id: number, more: Partial<Army> = {}): Army => ({
 
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `제${id}보병사단`, province: 0, strength: 100, org: 60, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, lack: 0, received: 0, raided: false, army: 1, post: -1,
+  path: [], waypoints: [], progress: 0, lack: 0, received: 0, raided: false, army: 1, post: -1, landing: false,
   halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 
@@ -102,6 +102,7 @@ describe("doing", () => {
     expect(of({ path: [1] }).direct).toBe(true);
     expect(of({ province: 2, enteredFrom: 1 }).direct).toBe(true);
     expect(of({ path: [1], army: 0 }).direct).toBe(false); // it has no corps to set it apart from
+    expect(of({ path: [1], landing: true }).direct).toBe(false); // taken back at sea: only on its way ashore
     // Pulling out of a battle, as it does when its corps is stopped.
     expect(of({ province: 2, enteredFrom: 1, path: [1] })).toEqual({ what: "fighting", direct: false });
   });

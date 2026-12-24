@@ -96,8 +96,8 @@ impl Desk {
     /// 사단의 `X`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던
     /// 사단은 스스로 물러나는데, 군단의 작전이 그 칸을 치고 있으면 다음 배치가 그 싸움을 맡긴다.
     ///
-    /// 바다에 떠 있는 군단의 사단은 내릴 때까지 가던 길을 간다. 작전은 바다의 사단을 배치하지 않아, 거두면 바다 한가운데에
-    /// 남는다. 내릴 곳을 찍지 않았으면 거기 선다. 모으고 있는 군단은 바다에 있는 사단도 부르므로 바로 거둔다. 아직 땅에 있는
+    /// 바다에 떠 있는 사단은 내릴 때까지 가던 길을 간다. 군단이 있어도 작전은 바다의 사단을 배치하지 않아, 거두면 바다 한가운데에
+    /// 남는다. 바다에서는 조직력이 돌아오지 않는다. 내릴 곳을 찍지 않았으면 거기 선다. 모으고 있는 군단은 바다에 있는 사단도 부르므로 바로 거둔다. 아직 땅에 있는
     /// 사단은 배를 타지 않고 군단으로 돌아간다.
     fn recall(&mut self, map: &Map, id: DivisionId) -> Result<(), Refusal> {
         let index = self.commandable(id)?;
@@ -106,8 +106,9 @@ impl Desk {
         let gathers = |id| {
             army::effective(&self.armies, id).is_some_and(|i| self.armies[i].destination.is_some())
         };
-        let afloat = map.is_sea(d.location) && self.is_sailing(map, d);
-        let finishes = afloat && d.corps.is_some_and(|id| !gathers(id));
+        // 바다 칸에 막 닿아 쌓아 둔 다음 길을 받기 직전에는 갈 길이 비어 있다.
+        let goes_on = self.is_sailing(map, d) || !d.waypoints.is_empty();
+        let finishes = map.is_sea(d.location) && goes_on && !d.corps.is_some_and(gathers);
         let d = &mut self.divisions[index];
         // 다시 나누라고 따로 적지 않는다: 직접 명령을 거둔 사단은 자리를 지키는 사단이 아니므로
         // 다음 배치가 그 군단을 늘 다시 나눈다.
@@ -267,9 +268,18 @@ impl Desk {
     /// 다음 뷰에서 군단으로 돌아온다.
     fn take_out(&mut self, map: &Map, index: usize) {
         let corps = self.divisions[index].corps;
-        if corps.is_some_and(|id| self.leaving.contains(&id)) {
-            self.release(map, index);
-        }
+        let Some(id) = corps.filter(|id| self.leaving.contains(id)) else {
+            return;
+        };
+        // 어디로 가던 군단인지 볼 동안만 해체하지 않은 것으로 둔다.
+        let mark = |desk: &mut Self, dissolved| {
+            if let Some(i) = find(&desk.armies, id) {
+                desk.armies[i].dissolved = dissolved;
+            }
+        };
+        mark(self, false);
+        self.release(map, index);
+        mark(self, true);
     }
 
     /// 해체한 군단의 사단을 군단에서 뺀다. 걷고 있던 길은 직접 받은 명령처럼 끝까지 걷는다. 다음 일을 줄 군단이 없으므로,
@@ -285,7 +295,7 @@ impl Desk {
         let (progress, ends) = (d.progress, d.off_duty() || d.retreating || path.is_empty());
         // 배를 탄 사단은 처음 닿는 땅까지만 간다. `transfer`가 정한 길을 그대로 둔다.
         let ends = ends || self.is_sailing(map, d) || self.awaits_at_sea(map, d);
-        let mut onward = self.onward(d.corps);
+        let mut onward = d.beyond(&self.onward(d.corps)).to_vec();
         self.transfer(map, index, None);
         if !ends {
             let d = &mut self.divisions[index];
@@ -315,7 +325,8 @@ impl Desk {
                     .is_some_and(|p| !self.ours(p) && !map.is_sea(p))
         };
         let d = &self.divisions[index];
-        let sailing = self.is_sailing(map, d) || self.awaits_at_sea(map, d);
+        let waits = self.awaits_at_sea(map, d);
+        let sailing = self.is_sailing(map, d) || waits;
         let onward = self.onward(self.divisions[index].corps);
         let d = &mut self.divisions[index];
         if d.corps == corps {
@@ -327,7 +338,7 @@ impl Desk {
             }
         }
         d.corps = corps;
-        if d.off_duty() {
+        if d.off_duty() && !waits {
             return;
         }
         if d.retreating {
@@ -349,7 +360,7 @@ impl Desk {
         }
     }
 
-    /// 이 군단이 지금 가는 곳 다음에 들르기로 한 곳들. 야전군을 따르면 야전군의 것이다.
+    /// 이 군단이 모이러 가는 곳과 그다음에 들르기로 한 곳들. 야전군을 따르면 야전군의 것이다.
     pub(crate) fn onward(&self, corps: Option<ArmyId>) -> Vec<ProvinceId> {
         let gone = self.bereaved.iter().find(|(id, _)| Some(*id) == corps);
         if let Some((_, onward)) = gone {
@@ -357,7 +368,7 @@ impl Desk {
         }
         corps
             .and_then(|id| army::effective(&self.armies, id))
-            .map_or(Vec::new(), |i| self.armies[i].waypoints.clone())
+            .map_or(Vec::new(), |i| self.armies[i].bound_for())
     }
 
     /// 배를 타고 있거나 막 타는 중이고, 갈 길이 남았는가. 회복을 기다리는 사단은 배를 타고 있어도 갈 길이 없다.
@@ -366,10 +377,19 @@ impl Desk {
         !d.retreating && (map.is_sea(d.location) || boarding) && !self.route(map, d).is_empty()
     }
 
-    /// 군단이 거쳐 가는 바다 칸에 먼저 닿아 나머지를 기다리는가. 갈 길은 비어 있지만 아직 건너는 중이다.
+    /// 군단이 거쳐 가는 바다 칸에 닿아 나머지를 기다리거나, 모두 모여 다음 길을 받기 직전인가. 갈 길은 비어 있지만 아직 건너는
+    /// 중이다.
     fn awaits_at_sea(&self, map: &Map, d: &Division) -> bool {
-        let there = d.path.is_empty() && d.post == Some(d.location);
-        !d.retreating && map.is_sea(d.location) && d.assignment == Assignment::Rally && there
+        let stands = d.path.is_empty() && !d.retreating && map.is_sea(d.location);
+        let gathers = || {
+            let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+            owner.is_some_and(|i| self.armies[i].destination.is_some())
+        };
+        match d.assignment {
+            Assignment::Rally => stands && d.post == Some(d.location),
+            Assignment::Idle => stands && gathers(),
+            _ => false,
+        }
     }
 
     /// 우리 조직의 칸 번호.
@@ -630,8 +650,12 @@ impl Desk {
             let sailing = self.is_sailing(map, d) || self.awaits_at_sea(map, d);
             sailing && (!cancelled || map.is_sea(d.location))
         };
-        let sailing: Vec<bool> = self.divisions.iter().map(sails).collect();
-        for (d, sailing) in self.divisions.iter_mut().zip(sailing) {
+        let sailing = self
+            .divisions
+            .iter()
+            .map(|d| (sails(d), self.awaits_at_sea(map, d)));
+        let sailing: Vec<_> = sailing.collect();
+        for (d, (sailing, waits)) in self.divisions.iter_mut().zip(sailing) {
             let Some(corps) = d.corps else {
                 continue;
             };
@@ -650,7 +674,7 @@ impl Desk {
                 d.assignment = Assignment::Rally;
             }
             // 후퇴 중인 사단에 남은 것은 집결에 복귀할 때의 회복 대기뿐이다.
-            if d.off_duty() {
+            if d.off_duty() && !waits {
                 continue;
             }
             let old = army::effective(&self.armies, corps).map(|i| &self.armies[i]);
@@ -674,7 +698,7 @@ impl Desk {
                 if d.retreating {
                     d.forget();
                 } else if sailing {
-                    d.finish_crossing(map, old.map_or(&[], |a| &a.waypoints));
+                    d.finish_crossing(map, &old.map_or(Vec::new(), Army::bound_for));
                 } else {
                     d.stop();
                 }
