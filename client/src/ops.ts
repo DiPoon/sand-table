@@ -544,6 +544,20 @@ export function shared(one: Mission, other: Mission): number {
   return new Set(one.borders.map((b) => b.friendly).filter((p) => held.has(p))).size;
 }
 
+/**
+ * Who else stands on the border of a front the army is told, and on how many of its provinces at most.
+ * Only the corps of one field army share a border out: any other two have their divisions on the same
+ * provinces, a field army and one of its corps with a front of its own among them.
+ */
+export function sharers(army: Army, front: Mission, armies: readonly Army[]): { others: Army[]; cells: number; fields: boolean } {
+  // A field army stands there only with corps that follow it: not the one that is told this front.
+  const stands = (a: Army) => !a.field || armies.some((c) => c.parent === a.id && c.id !== army.id && !independent(c));
+  // Not one that only waits its turn, or was stopped.
+  const cells = (a: Army) => (a.queue.length && (a.running || a.wait === Wait.START) && stands(a) ? shared(front, a.queue[0]) : 0);
+  const others = stands(army) ? armies.filter((a) => a.id !== army.id && cells(a) > 0) : [];
+  return { others, cells: Math.max(0, ...others.map(cells)), fields: [army, ...others].some((a) => a.field || !!a.parent) };
+}
+
 /** Our provinces of the front that the divisions of a corps hold; none if they hold none. In a field army it is their sector. */
 function heldBy(corps: Army, holder: Army): Set<number> {
   if (!holder.running || holder.queue[0]?.kind !== MissionKind.FRONT) return new Set();
