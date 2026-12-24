@@ -373,7 +373,8 @@ impl Navy {
         called: &[DivisionId],
         busy: impl Fn(ArmyId) -> bool,
     ) {
-        // 상륙하거나 공세에 나설 군단은 곧 떠난다. 남는 사단으로 세면 떠난 뒤에 땅이 빈다.
+        // 상륙하거나 공세에 나설 군단은 곧 떠난다. 보내는 땅에서 남는 사단으로 세면 떠난 뒤에 땅이 빈다. 받는 땅에서는 그대로
+        // 센다: 빼면 거기 군단이 싸우러 나설 때마다 빈 땅으로 보여 더 보낸다.
         let leaving = |d: &DivisionView| {
             let army = d.own.as_ref().and_then(|own| own.army);
             army.is_some_and(|id| busy(id) || self.uses(id))
@@ -381,18 +382,25 @@ impl Navy {
         let mut lands: Vec<_> = ground
             .pieces
             .iter()
-            .map(|piece| (piece.border.len(), 0))
+            .map(|piece| Land {
+                need: piece.border.len(),
+                ..Land::default()
+            })
             .collect();
         for port in ports.iter().filter(|p| p.worth >= tuning::PORT_WORTH) {
             if let Some(piece) = ground.piece_of[port.at.index()] {
-                lands[piece].0 += 1;
+                lands[piece].need += 1;
             }
         }
-        // 가고 있는 사단은 갈 땅의 것으로 센다.
-        let staying = ground.troops().filter(|d| is_troop(ground, d));
-        for d in staying.filter(|d| !leaving(d)) {
-            if let Some(piece) = ground.piece_of[bound_for(d).index()] {
-                lands[piece].1 += 1;
+        // 가고 있는 사단은 갈 땅의 것으로 센다. 적의 칸을 치고 있으면 제 군단이 있는 땅의 것이다.
+        let home = |d: &DivisionView| {
+            let army = d.own.as_ref().and_then(|own| own.army);
+            corps.iter().find(|c| Some(c.id) == army)?.piece
+        };
+        for d in ground.troops().filter(|d| is_troop(ground, d)) {
+            if let Some(piece) = ground.piece_of[bound_for(d).index()].or_else(|| home(d)) {
+                lands[piece].troops += 1;
+                lands[piece].leaving += usize::from(leaving(d));
             }
         }
         // 항구가 없는 땅에는 보급이 바다로 오지 못한다.
@@ -404,12 +412,17 @@ impl Navy {
         let new = corps.len() < Army::MAX_CORPS || corps.iter().any(|c| c.divisions.is_empty());
         let joins = |piece: usize| new || corps.iter().any(|c| c.piece == Some(piece));
         let mut moves = Vec::new();
-        for (a, &(need, have)) in lands.iter().enumerate() {
-            for (b, &(their_need, theirs)) in lands.iter().enumerate() {
+        for (a, from) in lands.iter().enumerate() {
+            let staying = from.troops - from.leaving;
+            for (b, to) in lands.iter().enumerate() {
                 // 옮긴 뒤에도 떠난 쪽이 더 촘촘할 만큼까지다. 그래서 곧바로 되돌아오지 않는다.
-                let spare = (have * their_need).saturating_sub(theirs * need);
-                let count = spare / (need + their_need).max(1);
-                let least = if theirs == 0 { 1 } else { tuning::FERRY_LEAST };
+                let spare = (staying * to.need).saturating_sub(to.troops * from.need);
+                let count = spare / (from.need + to.need).max(1);
+                let least = if to.troops == 0 {
+                    1
+                } else {
+                    tuning::FERRY_LEAST
+                };
                 if a != b && count >= least && supplied(b) && joins(b) {
                     moves.push((Reverse(count), a, b));
                 }
@@ -720,6 +733,17 @@ fn alarms(ground: &Ground) -> Vec<(ProvinceId, usize)> {
         }
     }
     alarms
+}
+
+/// 병력을 나눌 땅 하나의 사정.
+#[derive(Clone, Copy, Default)]
+struct Land {
+    /// 지킬 것: 국경의 칸과 값진 항구.
+    need: usize,
+    /// 거기 있거나 가고 있는 사단.
+    troops: usize,
+    /// 그 가운데 상륙이나 공세로 곧 떠날 군단의 사단.
+    leaving: usize,
 }
 
 /// `from`의 해안에서 배로 [`tuning::FERRY`]칸 안에 있는 바다와 거리. 적 군함이 보이는 바다는 지나지 않는다.

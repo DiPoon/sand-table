@@ -1025,3 +1025,78 @@ fn a_corps_about_to_land_is_not_counted_as_staying() {
     }
     assert!((2..before).contains(&least), "{before} -> {least}");
 }
+
+/// 받을 땅의 군단이 싸우러 나서도 그 땅이 빈 것으로 보고 더 보내지 않는다. 적의 칸을 치고 있는 사단도 거기 군이다.
+#[test]
+fn a_land_whose_corps_attacks_is_not_filled_again() {
+    for (all, stay) in [(12, 2), (16, 4)] {
+        let width = 7;
+        let mut world = chart(&["AAA~ABB", "AA1~1BB", "AAA~AB2", "~~~B~~~"]);
+        world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+        // 왼쪽에서 지킬 것은 항구 하나다. 나머지는 국경이 있는 오른쪽으로 간다.
+        let port = &mut world.provinces[width + 2];
+        (port.factory, port.hub) = (6, 2);
+        for _ in 0..all {
+            add_division(&mut world, 0, width, None);
+        }
+        add_division(&mut world, 1, 3 * width - 1, None);
+        let mut g = Match::new(world, [ATTACK, None]);
+        let mut least = all;
+        for _ in 0..300 {
+            g.tick(&[]);
+            let left = |d: &&Division| d.location.index() % width < 3;
+            least = least.min(g.of(0, false).filter(left).count());
+        }
+        assert!((stay..all).contains(&least), "{all} -> {least}");
+    }
+}
+
+/// 땅에서 치러 나가는 군단도 곧 떠난다. 그것을 남는 사단으로 세어 지키던 나머지를 모두 건너보내지 않는다.
+#[test]
+fn a_corps_on_the_attack_is_not_counted_as_staying() {
+    let rows = ["BBAAA~AAB", "2BAA1~1AB", "BBAAA~AAB"];
+    let width = rows[0].len();
+    let mut world = chart(&rows);
+    world.unit_types[0].raise_cost = 1_000_000 * sim::PRODUCT;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    for _ in 0..16 {
+        add_division(&mut world, 0, width + 3, None);
+        add_division(&mut world, 0, width + 7, None);
+    }
+    add_division(&mut world, 1, width, None);
+    let mut g = Match::new(world, [ATTACK, None]);
+    let over = |d: &Division| d.location.index() % width > 5;
+    let armies = |g: &Match| {
+        let offensive = g.opponent(0).general().offensive();
+        offensive.map_or(Vec::new(), |o| {
+            o.corps.iter().map(|c| c.0).collect::<Vec<_>>()
+        })
+    };
+    let from_here = |g: &Match| {
+        let armies = armies(g);
+        let mut theirs = g
+            .of(0, false)
+            .filter(|d| d.army.is_some_and(|a| armies.contains(&a)));
+        !armies.is_empty() && !theirs.any(over)
+    };
+    g.until("a corps attacks", 600, from_here);
+    let attack = armies(&g);
+    // 건너편의 군이 없어진다.
+    g.state
+        .divisions
+        .retain(|d| d.faction == side(1) || !over(d));
+    let staying = |g: &Match| {
+        let here = g
+            .of(0, false)
+            .filter(|d| !over(d) && !g.world.is_sea(d.location));
+        here.filter(|d| d.army.is_none_or(|a| !attack.contains(&a)))
+            .count()
+    };
+    let before = staying(&g);
+    let mut least = before;
+    for _ in 0..80 {
+        g.tick(&[]);
+        least = least.min(staying(&g));
+    }
+    assert!((2..before).contains(&least), "{before} -> {least}");
+}
