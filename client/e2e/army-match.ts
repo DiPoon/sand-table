@@ -77,6 +77,8 @@ export async function startMatch(page: Page) {
   // The 2nd Army starts near Lewothsiark. Taking the three undefended
   // neighbours to its south cuts its last links to the rest of the enemy land.
   await page.locator('.army[data-army="2"]').click();
+  // The tools of the corps take room from the map, which is fitted to what is left a frame later: until then all is elsewhere.
+  await fitted(page);
   const cells = await page.evaluate(() => {
     const st = window.sandtable.store.static!;
     const id = (key: string) => st.provinces.find((p) => p.key === key)!.id;
