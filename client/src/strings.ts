@@ -347,8 +347,9 @@ export const S = {
     /** Some of those that chase, or go with a `convoy`, while so many are `left` to go on. */
     dropped: (name: string, n: number, at: string, { convoy, left, watched }: { convoy: boolean; left: number; watched: Watched }) =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 져서 ${convoy ? "호위" : "쫓기"}에서 빠졌습니다 · 나머지 ${left}척이 이어서 ${convoy ? "지킵니다" : "쫓습니다"} · ${mend(watched)}`,
-    attacked: (name: string, n: number, at: string, foe: Enemies, watched: Watched) =>
-      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}로 들어온 ${warshipsOf(foe)}에 맞고 있습니다 · ${watched === "all" ? "지면 물러나 쉬었다가 돌아옵니다" : "피하려면 내 항구 앞바다로 우클릭하세요"}`,
+    /** `watched`: empty where they have no better place to go to. */
+    attacked: (name: string, n: number, at: string, foe: Enemies, watched: Watched | "") =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}로 들어온 ${warshipsOf(foe)}에 맞고 있습니다${watched && (watched === "all" ? " · 지면 물러나 쉬었다가 돌아옵니다" : " · 피하려면 내 항구 앞바다로 우클릭하세요")}`,
     /** `to`: the sea they fall back to. */
     routed: (name: string, n: number, at: string, foe: Enemies, how: Fought, to: string, watched: Watched) =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${{ out: `지키러 나선 ${at}에서 ${warshipsOf(foe)}`, stood: `${at}로 들어온 ${warshipsOf(foe)}`, went: `${at}에서 ${warshipsOf(foe)}` }[how]}에 져서 ${to ? `${to}로 ` : ""}물러납니다 · ${mend(watched)}`,

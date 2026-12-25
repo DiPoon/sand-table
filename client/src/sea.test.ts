@@ -1524,7 +1524,7 @@ describe("news of the warships of the player's", () => {
       begin([ship(1, 3, { org: 900 }), ship(4, 3, { org: 900 }), enemy(2, 4)]);
       expect(fights([enemy(2, 3)])).toEqual([]); // it is here, and nothing is lost yet
       const news = fights([ship(1, 3, { org: 800 }), ship(4, 3, { org: 850 })]);
-      expect(news).toEqual([{ kind: "attacked", ships: [1, 4], name: "1함", province: 3, foe, watched: "none" }]);
+      expect(news).toEqual([{ kind: "attacked", ships: [1, 4], name: "1함", province: 3, foe, watched: "none", port: false }]);
       expect(text(news)).toEqual(["1함 외 1척 · P3로 들어온 crimson 군함 1척에 맞고 있습니다 · 피하려면 내 항구 앞바다로 우클릭하세요"]);
       expect(fights([ship(1, 3, { org: 700 })])).toEqual([]);
       for (let i = 0; i < 24; i++) expect(fights([])).toEqual([]);
@@ -1534,6 +1534,12 @@ describe("news of the warships of the player's", () => {
       expect(lost).toEqual([{ kind: "routed", ships: [1], name: "1함", province: 3, foe, how: "stood", to: 2, watched: "none" }]);
       expect(text(lost)).toEqual(["1함 · P3로 들어온 crimson 군함 1척에 져서 P2로 물러납니다 · 고치려면 내 항구 앞바다로 우클릭하세요"]);
       expect(fights([ship(1, 2, { org: 0 })])).toEqual([]);
+    });
+
+    it("are not sent to a port of the player's where they are off one", () => {
+      begin([ship(1, 2, { org: 900 }), enemy(2, 3)]);
+      fights([enemy(2, 2)]);
+      expect(text(fights([ship(1, 2, { org: 800 })]))).toEqual(["1함 · P2로 들어온 crimson 군함 1척에 맞고 있습니다"]);
     });
 
     it("are told to be beaten in the very tick that an enemy comes in", () => {
@@ -1606,6 +1612,13 @@ describe("news of the warships of the player's", () => {
       for (let j = 0; j < 12; j++) after();
       expect(comes()).toEqual([]);
     }
+    // Nor when it was there for a while, unless it goes down.
+    after({ divisions: [enemy(2, 3), ship(1, 3)] });
+    expect(after({ divisions: [enemy(2, 3, { retreating: true })] })).toEqual([]);
+    after({ divisions: [enemy(2, 3)] });
+    expect(after({ removed: [{ id: 2, reason: RemoveReason.DESTROYED }] })).toMatchObject([{ count: 1, sunk: 1 }]);
+    begin([ship(1, 3), enemy(2, 4)]);
+    expect(comes()).toHaveLength(1);
     for (let i = 0; i < 100; i++) after();
     expect(comes()).toHaveLength(1);
   });

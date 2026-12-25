@@ -51,8 +51,8 @@ export type SeaEvent =
   | { kind: "gaveIn"; ships: number[]; name: string; province: number; watched: Watched }
   | { kind: "dropped"; ships: number[]; name: string; province: number; watched: Watched; convoy: boolean; left: number }
   // Warships of the player's that go after nobody and with nobody: an enemy came to where they stand and hits them, or they
-  // were beaten and fall back `to` a sea. `foe`: who it is, as far as is in sight.
-  | { kind: "attacked"; ships: number[]; name: string; province: number; foe: Enemies; watched: Watched }
+  // were beaten and fall back `to` a sea. `foe`: who it is, as far as is in sight. `port`: they are off a port of the player's as it is.
+  | { kind: "attacked"; ships: number[]; name: string; province: number; foe: Enemies; watched: Watched; port: boolean }
   | { kind: "routed"; ships: number[]; name: string; province: number; foe: Enemies; how: Fought; to: number; watched: Watched }
   // No warships go with divisions any more. How many of them still land, stand on the water, and fight for a shore; the others stop, at so many `places`.
   | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number; places: number }
@@ -186,8 +186,8 @@ export class SeaWatch {
   private chases: readonly Chase[] = [];
   /** The warships of the player's that an enemy came to where they stood, and not they to him, for as long as he is there. */
   private readonly visited = new Set<number>();
-  /** When it was last told that an enemy was driven off as he came in, by who he is and where: he may try again and again. */
-  private readonly repelled = new Map<string, number>();
+  /** When each unit of others was last beaten: one that tries again and again is news once, until it is left alone for a while or goes down. */
+  private readonly repelled = new Map<number, number>();
   /** Who went along with whom. */
   private convoys: readonly Escort[] = [];
   /** The warships that went after an enemy on the way they are on, and where that leads. */
@@ -505,7 +505,7 @@ export class SeaWatch {
       const at = this.told.get(`attacked ${province}`);
       if (at !== undefined && store.tick - at < QUIET) return [];
       this.told.set(`attacked ${province}`, store.tick);
-      return [{ kind: "attacked", ...about }];
+      return [{ kind: "attacked", ...about, port: store.static!.lanes[province].some((p) => store.isPort(p)) }];
     });
   }
 
@@ -722,11 +722,10 @@ export class SeaWatch {
       if (now.has(id) || !(sunk.has(id) || store.division(id)?.retreating)) continue;
       // One that is beaten as it comes in was in another sea in the last view.
       const at = store.division(id)?.province ?? foe.province;
-      if (at !== foe.province) {
-        const key = `${id} ${at}`;
-        const told = this.repelled.get(key) ?? -Infinity;
-        this.repelled.set(key, store.tick);
-        if (store.tick - told < OVER) continue;
+      if (ours.has(at)) {
+        const last = this.repelled.get(id) ?? -Infinity;
+        this.repelled.set(id, store.tick);
+        if (!sunk.has(id) && store.tick - last < OVER) continue;
       }
       const there = this.beaten.get(at) ?? new Map<number, Beaten>();
       this.beaten.set(at, there.set(id, { ...foe, province: at, sunk: sunk.has(id) }));
@@ -875,7 +874,7 @@ export function seaNotices(
       if (ships.length) out.push({ text: S.seaNews.weary(name, ships.length, nameOf(e.province)), urgent: false, province: e.province, divisions: ships });
     }
     if (e.kind === "gaveIn") out.push({ text: S.seaNews.gaveIn(e.name, e.ships.length, nameOf(e.province), e.watched), urgent: true, province: e.province, divisions: e.ships });
-    if (e.kind === "attacked") out.push({ text: S.seaNews.attacked(e.name, e.ships.length, nameOf(e.province), e.foe, e.watched), urgent: true, province: e.province, divisions: e.ships });
+    if (e.kind === "attacked") out.push({ text: S.seaNews.attacked(e.name, e.ships.length, nameOf(e.province), e.foe, e.port ? "" : e.watched), urgent: true, province: e.province, divisions: e.ships });
     if (e.kind === "routed") out.push({ text: S.seaNews.routed(e.name, e.ships.length, nameOf(e.province), e.foe, e.how, e.to === e.province ? "" : nameOf(e.to), e.watched), urgent: true, province: e.province, divisions: e.ships });
     if (e.kind === "dropped") out.push({ text: S.seaNews.dropped(e.name, e.ships.length, nameOf(e.province), e), urgent: true, province: e.province, divisions: e.ships });
     if (e.kind === "gaveUp") out.push({ text: S.seaNews.gaveUp(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });
