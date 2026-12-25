@@ -1401,6 +1401,17 @@ mod tests {
             gathered: true,
             ended: Some((19, Ending::Destroy)),
         };
+        // 번호로 적는 값(성향, 기다리는 까닭, 집결 뒤, 끝난 까닭)이 저마다 한 번은 나오게 한다.
+        let other = |id, stance, wait, after_rally, ended| Army {
+            stance,
+            wait: Some(wait),
+            after_rally,
+            ended,
+            ..Army::corps(ArmyId(id), "B".into())
+        };
+        let front = Some((18, Ending::Front));
+        let second = other(2, Stance::Cautious, Wait::Start, AfterRally::Resume, front);
+        let third = other(3, Stance::Balanced, Wait::Failed, AfterRally::Start, None);
         let watch = Watch {
             home: at(1),
             out: Some(Sortie {
@@ -1521,7 +1532,7 @@ mod tests {
         };
         let plans = Plans {
             tick: 95,
-            armies: Vec::from([army]),
+            armies: Vec::from([army, second, third]),
             fleets,
             left: Vec::from([(ArmyId(1), Vec::from([at(3)]))]),
             owners: Some(Hash([9; 32])),
