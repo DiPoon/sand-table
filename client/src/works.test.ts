@@ -122,6 +122,35 @@ describe("tearing down", () => {
   });
 });
 
+describe("a work that is held", () => {
+  it("says so when it is for what is gathered there, and whether it goes on by itself", () => {
+    const store = makeStore([], [
+      { kind: WorkKind.RAISE, province: 1, paused: true }, { kind: WorkKind.RAISE, province: 1, paused: true },
+      { kind: WorkKind.RAISE, province: 2, paused: true }, { kind: WorkKind.RAISE, province: 1, paused: true },
+    ]);
+    store.production = { ...store.production, held: new Set([1, 2, 3]), works: new Map([[2, Line.RAISE]]) };
+    const said = () => store.works.map((w) => jobStatus(store, store.building.jobs([w])[0]).text);
+    expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
+    store.supply = { ...store.supply, rally: [1] };
+    expect(said()).toEqual([S.work.heldToGather, S.work.heldForGood, S.work.held, S.work.paused]);
+    store.supply = { ...store.supply, rally: [0] }; // the other end of none of these
+    expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
+    // A railway takes from the end that holds more.
+    store.works = [{ ...work(1, WorkKind.RAIL, 0), other: 1, paused: true }];
+    store.supply = { ...store.supply, rally: [1] };
+    expect(said()).toEqual([S.work.held]);
+    store.provinces[1] = { ...store.provinces[1], own: own({ stock: 9 }) };
+    expect(said()).toEqual([S.work.heldToGather]);
+    // It waits for the stock where that line is above its own.
+    const [stock, rest] = [store.production.list.lines.filter((l) => l.kind === Line.STOCK), store.production.list.lines.filter((l) => l.kind !== Line.STOCK)];
+    store.production = { ...store.production, list: { ...store.production.list, lines: [...stock.map((l) => ({ ...l, on: true })), ...rest] } };
+    expect(said()).toEqual([S.work.held]);
+    const met = { kind: Line.STOCK, progress: ProductionProgress.MET } as (typeof store.production.standings)[number];
+    store.production = { ...store.production, standings: [met] };
+    expect(said()).toEqual([S.work.heldToGather]);
+  });
+});
+
 describe("what was spent before", () => {
   it("counts toward the next level, unless a higher one is asked for", () => {
     const store = makeStore([rail(0, 1, 1, 25), rail(1, 2, 0, 10)]);
