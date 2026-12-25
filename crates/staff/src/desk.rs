@@ -777,7 +777,7 @@ impl Desk {
                 continue;
             }
             troops.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
-            let deployment = Deployment {
+            let mut deployment = Deployment {
                 map,
                 faction: self.faction,
                 control: &self.control,

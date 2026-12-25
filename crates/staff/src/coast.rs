@@ -103,35 +103,23 @@ pub(crate) fn stretches(
 }
 
 impl Stretch {
-    /// 앞바다의 적에게 갈 사단과, 나머지가 앉을 자리. `called`([`call`])는 온 적보다 하나 많은 사단이다. 평소에 그만큼 서는 칸이면 부르지
-    /// 않고 평소대로 둔다: 적이 왔다고 수비가 줄지 않게 한다.
-    pub(crate) fn seats_with(&self, map: &Map, called: &[Call]) -> (Vec<Call>, Vec<Seat>) {
+    /// 이 땅에서 앞바다의 적에게 갈 사단([`call`]). 해안마다 이어진다.
+    pub(crate) fn sent(&self, called: &[Call]) -> Vec<Call> {
         let here = called.iter().filter(|c| self.troops.contains(&c.0));
-        let mut waiting: Vec<_> = here.copied().collect();
-        waiting.sort_by_key(|c| c.1);
-        let mut sent: Vec<Call> = Vec::new();
-        loop {
-            let covered: Vec<_> = sent.iter().map(|c| c.1).collect();
-            let seats = self.seats(map, self.troops.len() - sent.len(), &covered);
-            // 부른 사단을 빼면 다른 칸의 자리도 줄 수 있으므로, 모자란 칸이 없을 때까지 다시 본다.
-            let usual = |p| seats.iter().find(|s| s.0 == p).map_or(0, |s| s.1);
-            let short = waiting.chunk_by(|a, b| a.1 == b.1);
-            let short: Vec<_> = short
-                .filter(|same| usual(same[0].1) < same.len())
-                .flatten()
-                .copied()
-                .collect();
-            if short.is_empty() {
-                return (sent, seats);
-            }
-            waiting.retain(|c| !short.contains(c));
-            sent.extend(short);
-        }
+        let mut sent: Vec<_> = here.copied().collect();
+        sent.sort_by_key(|c| c.1);
+        sent
+    }
+
+    /// 이 전선이 사단을 세울 수 있는 칸인가.
+    pub(crate) fn has(&self, p: ProvinceId) -> bool {
+        let mut cells = self.border.iter().chain(self.coast.iter().flatten());
+        cells.any(|&cell| cell == p)
     }
 
     /// `n`사단이 설 칸과 칸마다의 수. 줄을 따라 이웃한 칸끼리 이어지고, 더하면 `n`이다(칸이 하나도 없으면 비어 있다). 국경의 칸은 설
     /// 사단이 없어도 0으로 든다. `covered`는 앞바다의 적에게 부른 사단이 이미 가는 칸이라 뺀다.
-    fn seats(&self, map: &Map, n: usize, covered: &[ProvinceId]) -> Vec<Seat> {
+    pub(crate) fn seats(&self, map: &Map, n: usize, covered: &[ProvinceId]) -> Vec<Seat> {
         let open = |p: &ProvinceId| !covered.contains(p);
         let nothing_else = !self
             .border
@@ -238,7 +226,9 @@ impl Desk {
     /// 앞바다에 뜬 적의 사단과, 내려서 우리 해안에서 싸우고 있는 적의 사단을 센다. 바다 한 칸이 여러 해안에 닿으면 값진 쪽 하나로 온다고
     /// 본다: 항구, 공장이 큰 곳, 번호의 차례다. 남의 땅과 맞닿은 해안의 칸에 있는 적은 걸어서 왔을 수 있으므로, 그 앞바다에서 먼저 보았을
     /// 때만 센다.
-    pub(crate) fn see_landings(&mut self, map: &Map, view: &View) {
+    ///
+    /// 여러 해안 가운데서는 항구가 아니면 이미 사단을 많이 보낸 곳이 먼저다. 배가 한 칸 움직일 때마다 온 섬의 사단이 갈 곳을 바꾸지 않게 한다.
+    pub(crate) fn landings(&self, map: &Map, view: &View) -> Landings {
         let site = |p: ProvinceId| &view.provinces[p.index()];
         let ours = |p: &ProvinceId| site(*p).controller == Some(self.faction);
         let mut shores = Vec::new();
@@ -248,7 +238,11 @@ impl Desk {
             }
             let lands = map.lanes(d.province).iter().map(|lane| lane.to);
             if map.is_sea(d.province) {
-                let worth = |p: &ProvinceId| (site(*p).hub > 0, site(*p).factory);
+                let holds = |p: ProvinceId| {
+                    let there = self.divisions.iter().map(Stand::of);
+                    there.filter(|stand| stand.holds == Some(p)).count()
+                };
+                let worth = |p: &ProvinceId| (site(*p).hub > 0, holds(*p), site(*p).factory);
                 let best = lands.filter(ours);
                 shores.extend(best.max_by_key(|p| (worth(p), core::cmp::Reverse(*p))));
             } else if ours(&d.province)
@@ -263,10 +257,13 @@ impl Desk {
             }
         }
         shores.sort_unstable();
-        let landings: Landings = shores
-            .chunk_by(|a, b| a == b)
-            .map(|same| (same[0], same.len()))
-            .collect();
+        let shores = shores.chunk_by(|a, b| a == b);
+        shores.map(|same| (same[0], same.len())).collect()
+    }
+
+    /// 새 뷰에서 우리 해안에 온 적을 본다([`Desk::landings`]). 달라졌으면 그 해안을 맡은 전선이 자리를 다시 나눈다.
+    pub(crate) fn see_landings(&mut self, map: &Map, view: &View) {
+        let landings = self.landings(map, view);
         if landings == self.landings {
             self.call_newcomers(map);
             return;
@@ -315,7 +312,7 @@ impl Desk {
 #[derive(Clone, Copy)]
 pub(crate) struct Stand {
     at: ProvinceId,
-    holds: Option<ProvinceId>,
+    pub(crate) holds: Option<ProvinceId>,
 }
 
 impl Stand {
