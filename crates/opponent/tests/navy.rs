@@ -1581,3 +1581,114 @@ fn a_ship_that_stands_in_is_left_to_its_work() {
     }
     assert!(ticks > 20, "{ticks}");
 }
+
+// ---- 막은 바다
+
+/// 본토의 항구(1)에서 섬의 항구로, 다친 사단들에게 보급이 간다. 곧은 길의 가운데에 적 군함이 서 있다.
+fn raided(rows: &[&str], ship: usize, ships: usize) -> Match {
+    let mut world = chart(rows);
+    add_army(&mut world, 0, "A");
+    for _ in 0..6 {
+        add_division(&mut world, 0, 5, Some(sim::ArmyId(0)));
+    }
+    for _ in 0..ships {
+        add_ship(&mut world, 1, ship);
+    }
+    world.rules.vision_range = 0; // 적 군함이 보이지 않아 참모가 잃어 보고서야 안다
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.state.provinces[1].stock = 6000 * sim::PRODUCT;
+    g
+}
+
+/// `ticks` 동안 사단을 계속 다치게 두고, 막거나 푼 틱마다 막혀 있는 바다를 적는다. 바다에서 잃은 양도 준다.
+fn closings(g: &mut Match, ticks: u64) -> (Vec<(u64, Vec<ProvinceId>)>, i64) {
+    let mut lost = 0;
+    let mut seen: Vec<(u64, Vec<ProvinceId>)> = vec![(0, vec![])];
+    for _ in 0..ticks {
+        for d in g.state.divisions.iter_mut() {
+            if d.unit_type != SHIP {
+                d.strength = d.strength.min(4000);
+            }
+        }
+        g.state.factions[0].works.clear(); // 재고를 다른 데 쓰지 않는다
+        g.state.provinces[1].stock = g.state.provinces[1].stock.max(3000 * sim::PRODUCT);
+        g.tick(&[]);
+        let sunk = g.state.factions[0].sunk.iter();
+        lost += sunk.map(|loss| loss.amount / sim::PRODUCT).sum::<i64>();
+        let now = g.opponent(0).staff().forbidden_waters().to_vec();
+        if seen.last().unwrap().1 != now {
+            seen.push((g.state.tick, now));
+        }
+    }
+    seen.remove(0);
+    (seen, lost)
+}
+
+/// 며칠 동안 많이 잃은 바다는 막고 돌아간다. 닷새 뒤에 풀어 보고, 그래도 잃으면 다시 막는다. 하루에도 몇 번씩 오락가락하지 않는다.
+#[test]
+fn a_sea_that_loses_too_much_is_closed_for_some_days() {
+    let rows = ["A1~~~aAB", "AA~~~AAB", "AA~~~AAB", "AA~~~AAB"];
+    // 하나면 조금씩 잃으며 계속 보내고, 둘이면 참모가 길을 쉬게 해 하루에 한 번 시험하는 것만 잃는다.
+    for ships in [1, 2] {
+        let mut g = raided(&rows, 3, ships);
+        let (seen, _) = closings(&mut g, 720);
+        assert!(seen.len() >= 3, "{seen:?}");
+        assert!(seen[0].1.contains(&p(3)), "{seen:?}");
+        for pair in seen.windows(2) {
+            assert!(pair[0].1.is_empty() != pair[1].1.is_empty(), "{seen:?}");
+            let least = if pair[0].1.is_empty() { 2 } else { 120 };
+            assert!(pair[1].0 - pair[0].0 >= least, "{seen:?}");
+        }
+    }
+}
+
+/// 돌아갈 길이 없으면 아무리 잃어도 막지 않는다.
+#[test]
+fn the_only_way_is_never_closed() {
+    let mut g = raided(&["A1~~~aAB", "AAAA.AAB"], 3, 2);
+    let (seen, lost) = closings(&mut g, 480);
+    assert_eq!(seen, []);
+    assert!(lost > 500, "{lost}");
+}
+
+/// 실은 것에 견줘 조금 잃는 길은 그대로 두고, 잃은 양이 아직 적으면 기다려 본다.
+#[test]
+fn a_sea_that_takes_little_stays_open() {
+    let rows = ["A1~~~aAB", "AA~~~AAB", "AA~~~AAB"];
+    let mut g = raided(&rows, 3, 1);
+    g.engine = {
+        g.world.rules.naval.raid = 10 * sim::PRODUCT;
+        Engine::new(g.world.clone())
+    };
+    let (seen, lost) = closings(&mut g, 480);
+    assert_eq!(seen, []);
+    assert!(lost > 500, "{lost}");
+
+    let mut g = raided(&rows, 3, 1);
+    let mut lost = 0;
+    while g.opponent(0).staff().forbidden_waters().is_empty() {
+        lost += closings(&mut g, 1).1;
+        assert!(g.state.tick < 100);
+    }
+    assert!(lost >= 150, "{lost}");
+}
+
+/// 막은 바다 너머에 우리 항구가 새로 생기면, 닷새를 기다리지 않고 바로 푼다.
+#[test]
+fn a_closed_sea_opens_for_a_port_behind_it() {
+    let rows = ["A1~~~aAB", "A~.b.~AB", "A~...~AB", "A~~~~~AB"];
+    let mut g = raided(&rows, 3, 1);
+    while g.opponent(0).staff().forbidden_waters().is_empty() {
+        closings(&mut g, 1);
+        assert!(g.state.tick < 48);
+    }
+    let closed = g.state.tick;
+    g.state.provinces[11].controller = Some(side(0));
+    let id = g.of(0, false).next().unwrap().id;
+    put(&mut g, id, 11);
+    let (seen, _) = closings(&mut g, 48);
+    let (opened, now) = &seen[1];
+    assert!(now.is_empty() && opened - closed < 36, "{closed} {seen:?}");
+    // 풀고 나서 바로 다시 막지 않는다.
+    assert_eq!(seen.len(), 2, "{seen:?}");
+}

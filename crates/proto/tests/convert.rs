@@ -426,6 +426,14 @@ fn the_orders_of_the_plan_survive_the_wire() {
             province: p(13),
             on: false,
         },
+        Order::ForbidWaters {
+            waters: vec![p(3), p(13)],
+            on: true,
+        },
+        Order::ForbidWaters {
+            waters: vec![],
+            on: false,
+        },
         Order::Favor { army, on: true },
         Order::Favor { army, on: false },
         Order::DissolveCorps {

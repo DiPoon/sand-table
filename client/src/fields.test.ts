@@ -144,7 +144,7 @@ describe("the store takes every field of", () => {
     // The staff takes these straight from the bytes (staff.ts), the screen has no use for them.
     const staffs = [
       ...["visionRange"].map((f) => `Welcome.static.operations.${f}`),
-      ...["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend", "maxRoute"].map((f) => `Welcome.static.economy.${f}`),
+      ...["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend"].map((f) => `Welcome.static.economy.${f}`),
       ...["serial", "plans"].map((f) => `Welcome.keptPlans.${f}`), // the number the line reads too
     ];
     const left = unnoticed(WelcomeSchema, take).filter((path) => !staffs.includes(path));

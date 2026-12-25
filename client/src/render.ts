@@ -47,6 +47,7 @@ export { factionColor, type MapMode } from "./palette";
 const BACKGROUND = "#1d2228";
 const PORT = "#1d4f7c";
 const HAVEN = "#7fe0c8";
+const CLOSED = "#d8323c"; // a sea closed to supplies
 const WATCHED = "#ffffff";
 /** From this width of a cell on, in pixels, every port shows. */
 const PORT_CELL = 24;
@@ -117,6 +118,8 @@ export interface Highlight {
   crossing?: readonly Crossing[] | null;
   /** The seas on them where supplies were sunk of late. */
   lost?: readonly number[];
+  /** The seas closed to supplies as they would be, while the brush is over them. */
+  closed?: ReadonlySet<number> | null;
 }
 
 /**
@@ -349,6 +352,7 @@ export class Renderer {
     if (hl.mode === "economy") {
       this.rails.draw(c, store, cam, this.width, this.height, this.dpr, geo, this.ground.stretched);
     }
+    if (hl.mode === "economy") this.markTargets(cam, [...(hl.closed ?? store.supply.forbidden)], CLOSED, 0.8, 1);
     if (hl.hover >= 0 && hl.hover < geo.cells.length) {
       this.path(geo.cells[hl.hover], cam);
       c.fillStyle = "rgba(255, 255, 255, 0.12)";
@@ -392,6 +396,7 @@ export class Renderer {
     this.drawIndustry(store, cam, (p) => industry(p) && numbered.has(p), bars);
     this.drawOrders(store, cam, hl);
     this.drawIndustry(store, cam, (p) => industry(p) && !numbered.has(p), bars);
+    if (hl.mode === "economy") this.drawLosses(cam, store.lostSeas());
     if (hl.crossing) this.drawCrossing(cam, hl.crossing, hl.lost ?? []);
     if (field) this.drawCounters(store, cam, hl, field);
     else this.drawStacks(store, cam, hl, marks);
@@ -1362,6 +1367,28 @@ export class Renderer {
     return line;
   }
 
+  /** A cross on each sea where supplies were sunk of late. */
+  private drawLosses(cam: Camera, lost: readonly number[]) {
+    if (!lost.length) return;
+    const c = this.ctx;
+    const crosses = new Path2D();
+    for (const p of lost) {
+      const { x, y } = cam.toScreen(this.geo!.sites[p]);
+      for (const side of [-1, 1]) {
+        crosses.moveTo(x - 6, y - 6 * side);
+        crosses.lineTo(x + 6, y + 6 * side);
+      }
+    }
+    c.save();
+    c.lineCap = "round";
+    for (const [width, style] of [[6.5, "#ffffff"], [3.5, RAIL_COLORS.cut]] as const) {
+      c.lineWidth = width;
+      c.strokeStyle = style;
+      c.stroke(crosses);
+    }
+    c.restore();
+  }
+
   /** The way of an order that is not given yet: dotted, with a ring where they get on and one where they get off, and a cross where supplies were `lost`. */
   private drawCrossing(cam: Camera, ways: readonly Crossing[], lost: readonly number[]) {
     const c = this.ctx;
@@ -1397,19 +1424,7 @@ export class Renderer {
       c.stroke(line);
     }
     c.setLineDash([]);
-    const crosses = new Path2D();
-    for (const p of lost) {
-      const { x, y } = cam.toScreen(sites[p]);
-      for (const side of [-1, 1]) {
-        crosses.moveTo(x - 6, y - 6 * side);
-        crosses.lineTo(x + 6, y + 6 * side);
-      }
-    }
-    for (const [width, style] of [[6.5, "#ffffff"], [3.5, RAIL_COLORS.cut]] as const) {
-      c.lineWidth = width;
-      c.strokeStyle = style;
-      c.stroke(crosses);
-    }
+    this.drawLosses(cam, lost);
     for (const p of new Set(ways.flatMap(({ boards, lands }) => [boards, lands]))) {
       if (p < 0) continue;
       const s = cam.toScreen(sites[p]);

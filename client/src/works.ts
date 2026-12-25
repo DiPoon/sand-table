@@ -4,7 +4,8 @@ import { type Command, Facility, WorkKind } from "./gen/sandtable/v1/sandtable_p
 import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { LINES, type ProductionList, type Store, switchable, tearsDown, type Work } from "./store";
 
-export type BuildTool = "factory" | "hub" | "rail" | "raise";
+/** `waters` builds nothing: it paints the seas that supplies are not to go over. */
+export type BuildTool = "factory" | "hub" | "rail" | "raise" | "waters";
 
 export type WorksCommand =
   | { case: "build"; value: { facility: Facility; provinces: number[]; level: number } }

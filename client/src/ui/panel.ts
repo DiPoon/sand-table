@@ -358,6 +358,7 @@ export class InfoPanel {
     if (!sea) this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none); // the sea is nobody's
     if (view) this.facilities(store, t, id);
     const lost = store.lostAt(id);
+    if (sea && store.supply.forbidden.includes(id)) this.row(t, S.waters.row, S.waters.closed);
     if (sea) this.row(t, S.lostHere, lost > 0 ? whole(Math.ceil(lost)) : S.none).title = S.lostHereHint;
     if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);

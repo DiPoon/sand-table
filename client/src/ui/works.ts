@@ -23,9 +23,11 @@ export interface WorksActions {
   show(province: number): void;
   /** Pile up products in a province before most others, or no longer. */
   rally(province: number, on: boolean): void;
+  /** Open all the seas again that were closed to supplies. */
+  open(): void;
 }
 
-const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise"];
+const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise", "waters"];
 
 /** Keeps one element per key in a parent, in the order of the items. */
 class Keyed<T> {
@@ -211,6 +213,8 @@ export class WorksPanel {
   /** Where products pile up first. */
   private readonly rallies: HTMLElement;
   private readonly rallied: Keyed<number>;
+  /** How many seas are closed to supplies. */
+  private readonly closed: HTMLElement;
   private store: Store | null = null;
   private shown: Row[] = [];
   /** Lines whose works are listed. Those of the list itself are folded at first: there can be many. */
@@ -253,6 +257,13 @@ export class WorksPanel {
     this.rallies = el("div", "rallies", body);
     el("span", "label", this.rallies, S.rallies).title = S.rallyHint;
     this.rallied = new Keyed(el("span", "rallied", this.rallies), () => this.makeRally());
+    this.closed = el("div", "rallies closed-seas", body);
+    el("span", "label", this.closed, S.waters.label);
+    const box = el("span", "rally-at", this.closed);
+    el("span", "count", box);
+    const open = button(box, "rally-off", "✕", S.waters.open);
+    open.setAttribute("aria-label", S.waters.open);
+    open.onclick = () => actions.open();
     this.claims = el("ol", "claims", body);
     this.lines = new Keyed(this.claims, () => this.makeLine());
     this.root.addEventListener("pointerdown", (e) => {
@@ -484,9 +495,15 @@ export class WorksPanel {
       hub: S.work.storage(whole(worth.hub.storage)),
       rail: S.work.capacity(whole(worth.rail.capacity)),
       raise: S.work.fresh,
+      waters: "",
     };
     for (const [key, b] of this.tools) {
       b.setAttribute("aria-pressed", String(tool === key));
+      if (key === "waters") {
+        b.hidden = !store.static!.provinces.some((p) => store.static!.isSea(p.id));
+        setText(b.querySelector(".cost")!, S.waters.note);
+        continue;
+      }
       setText(b.querySelector(".cost")!, S.work.cost[key](whole(worth[key].cost)));
       const gain = b.querySelector<HTMLElement>(".worth")!;
       setText(gain, gains[key]);
@@ -502,6 +519,9 @@ export class WorksPanel {
     const { rally } = store.supply;
     this.rallies.hidden = !rally.length;
     this.rallied.sync(rally.map((item) => ({ key: String(item), item })));
+    const closed = store.supply.forbidden.length;
+    this.closed.hidden = !closed;
+    setText(this.closed.querySelector(".count")!, S.waters.cells(closed));
     this.automatic.hidden = store.building.isStandard();
     this.shown = store.building.rows();
     this.lines.sync(this.shown.map((item) => ({ key: String(item.line), item })));

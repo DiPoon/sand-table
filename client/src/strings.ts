@@ -324,6 +324,7 @@ export const S = {
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
+    severed: (at: string) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · 경제 지도의 "바닷길 막기"에서 지우개(E)로 풀면 다시 보냅니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
       const some = (of: { name: string }[]) => (of.length > 2 ? `${of[0].name}, ${of[1].name} 외 ${of.length - 2}곳` : both(of.map((p) => p.name)));
       const empty = ports.filter((p) => !p.divisions);
@@ -530,6 +531,7 @@ export const S = {
     [Lack.COMING]: "보급이 오는 중",
     [Lack.WAITING]: "차례를 기다림 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르는 중",
     [Lack.RAIDED]: "바닷길 막힘 · 적 군함이 지나는 보급을 가라앉힘 · 보급을 잃은 바다에 내 군함을 세우거나 적을 몰아내면 다시 옴",
+    [Lack.FORBIDDEN]: "내가 막은 바다뿐이라 배가 오지 못함 · 경제 지도의 \"바닷길 막기\"에서 풀면 다시 옴",
   } satisfies Record<Lack, string>,
   /** Of a warship: it takes from the port it lies off. */
   lackPort: (port: string) => `${port} 항구에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,
@@ -553,6 +555,7 @@ export const S = {
     [Lack.COMING]: "오는 중",
     [Lack.WAITING]: "차례 기다림",
     [Lack.RAIDED]: "바닷길 막힘",
+    [Lack.FORBIDDEN]: "막은 바다",
   } satisfies Record<Lack, string>,
   lackShortAbroad: "적의 칸",
   location: "위치",
@@ -639,19 +642,20 @@ export const S = {
   work: {
     title: "짓기와 차례",
     tools: "짓기",
-    tool: { factory: "생산 시설", hub: "허브", rail: "철도", raise: "사단 창설" } satisfies Record<BuildTool, string>,
+    tool: { factory: "생산 시설", hub: "허브", rail: "철도", raise: "사단 창설", waters: "바닷길 막기" } satisfies Record<BuildTool, string>,
     toolHint: {
       factory: "아군 칸을 클릭하면 생산 시설을 한 레벨 짓습니다. 누른 채 끌면 지나간 칸에 모두 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
       hub: "아군 칸을 클릭하면 보급 허브를 한 레벨 짓습니다. 누른 채 끌면 지나간 칸에 모두 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
       rail: "시작할 칸과 끝 칸을 차례로 클릭하거나, 지나갈 칸을 따라 끌면 철도를 놓습니다. Shift를 누른 채 클릭하면 이어서 놓습니다.",
       raise: "밝게 표시한 허브를 클릭하면 유형과 군단을 고릅니다.",
+      waters: "바다를 칠하면 내 보급이 그 칸을 피해 갑니다. 사단과 군함은 그대로 지납니다 · Shift를 누른 동안 지우개 · E 브러시와 지우개 바꾸기 · [ ] 크기",
     } satisfies Record<BuildTool, string>,
     cost: {
       factory: (n: string) => `${n}부터`,
       hub: (n: string) => `레벨마다 ${n}`,
       rail: (n: string) => `한 변에 ${n}`,
       raise: (n: string) => `${n}부터`,
-    } satisfies Record<BuildTool, (n: string) => string>,
+    } satisfies Record<Exclude<BuildTool, "waters">, (n: string) => string>,
     // What it is good for
     output: (n: string) => `생산 +${n}`,
     yields: (n: string) => `다 지으면 생산 +${n}`,
@@ -696,6 +700,7 @@ export const S = {
       [Lack.COMING]: "보내는 중",
       [Lack.WAITING]: "보낼 차례를 기다림",
       [Lack.RAIDED]: "바닷길이 막힘",
+      [Lack.FORBIDDEN]: "내가 막은 바다뿐임",
     } satisfies Record<Lack, string>,
     /** The first port of its land: what it takes comes by ship. */
     lackQuay: {
@@ -704,6 +709,7 @@ export const S = {
       [Lack.CUT]: "배를 기다림 · 바다로 이어진 항구가 없음",
       [Lack.NARROW]: "배를 기다림 · 항구까지 오는 길이 좁음",
       [Lack.RAIDED]: "적 군함에 막혀 멈춤 · 내 군함을 세우거나 적을 몰아내면 이어 지음",
+      [Lack.FORBIDDEN]: "내가 막은 바다뿐이라 배가 오지 못함 · 바다를 풀면 이어 지음",
     } as Partial<Record<Lack, string>>,
     demolish: (what: string) => `${what} 철거`,
     demolishing: (level: number, ticks: number) => `레벨 ${level}에서 내리는 중 · 약 ${span(ticks)}`,
@@ -997,6 +1003,20 @@ export const S = {
     destroy: "아군 칸을 클릭하면 주변 포위 지역을 계속 소탕합니다. 적군 칸은 해당 포위 지역이나 본토를 섬멸합니다.",
     sector: "담당 군단을 고르고 야전군 전선의 아군 칸을 클릭하세요.",
   } satisfies Record<Tool, string>,
+  // The seas closed to supplies
+  waters: {
+    note: "보급이 그 바다를 피해 감",
+    label: "막은 바다",
+    cells: (n: number) => `${n}칸`,
+    open: "막은 바다를 모두 풉니다",
+    onlySea: "바다 칸만 칠합니다",
+    painted: (n: number) => (n ? `막은 바다 ${n}칸 · 보급만 피해 갑니다` : "막은 바다가 없습니다"),
+    cut: (ports: string[]) => `이대로면 ${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 뱃길이 없어집니다`,
+    nothing: "풀 바다가 없습니다. 먼저 칠하세요.",
+    row: "내 보급",
+    closed: "막은 바다 · 피해 감",
+    sizes: ["한 칸", "인접 1칸까지", "인접 2칸까지", "인접 4칸까지", "인접 7칸까지"],
+  },
   eraseHint: "점령 대상에서 뺄 칸을 지우세요 · Shift를 누른 동안만 쓰거나 E로 바꾸기 · 마지막 칸을 지우면 이 명령만 취소",
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
   already: "같은 명령이 이미 목록의 끝에 있습니다. 하나로 둡니다.",
@@ -1052,6 +1072,8 @@ export const S = {
     factory: "생산 시설 · 숫자는 레벨",
     stopped: "칸이 가득 차 멈춘 생산 시설",
     enemy: "상대의 허브",
+    closed: "보급이 지나지 않게 막은 바다",
+    sunk: "지난 하루에 보급을 잃은 바다",
   },
   currentTarget: "현재 목표",
   nextTarget: "예약 목표",
