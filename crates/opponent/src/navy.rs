@@ -142,11 +142,15 @@ fn naval_foes(ground: &Ground, sea: ProvinceId) -> i64 {
         .sum()
 }
 
+/// 이 배가 적을 쫓고 있는가.
+fn is_chasing(staff: &Staff, ship: DivisionId) -> bool {
+    staff.chases().iter().any(|c| c.ships.contains(&ship))
+}
+
 /// 함대가 제자리를 떠나 있는가: 지키기로 나섰거나 적을 쫓고 있다.
 fn is_away(staff: &Staff, fleet: &Fleet) -> bool {
     let out = fleet.watch.as_ref().is_some_and(|w| w.out.is_some());
-    let mut chases = staff.chases().iter();
-    out || chases.any(|c| c.ships.iter().any(|ship| fleet.ships.contains(ship)))
+    out || fleet.ships.iter().any(|&ship| is_chasing(staff, ship))
 }
 
 /// 이 해안에서 배로 다른 나라의 해안에 닿는가. 닿는 대로 그친다.
@@ -198,9 +202,9 @@ fn is_troop(ground: &Ground, d: &DivisionView) -> bool {
     !ground.map.unit_types[d.unit_type.index()].naval
 }
 
-/// 거기로 가고 있거나 거기 서 있지 않으면 보낸다.
+/// 거기로 가고 있거나 거기 서 있지 않으면 보낸다. 적을 쫓는 배는 그 바다에 있어도 쫓기를 그치게 한다.
 fn send(staff: &mut Staff, d: &DivisionView, to: ProvinceId) {
-    if bound_for(d) != to {
+    if bound_for(d) != to || is_chasing(staff, d.id) {
         let (division, destination) = (d.id, to);
         organize::press(
             staff,
@@ -1116,14 +1120,16 @@ impl Landing {
                 let whole = !self.escorted || self.broken || troops.iter().any(guarded);
                 if !whole && !ground.ours(self.shore) {
                     // 호위가 깨졌다. 바다에 뜬 사단은 가던 해안에 내리고 땅에 남은 사단은 멈춰 있다. 아무도 떠나지 않았으면
-                    // 상륙을 거두고, 이미 떠났으면 남은 사단도 뒤따라 보낸다.
+                    // 상륙을 거두고, 이미 떠났으면 남은 사단만 뒤따라 보낸다.
                     self.broken = true;
                     let home = ground.piece_of[self.from.index()];
                     let left = |d: &&DivisionView| ground.piece_of[d.province.index()] != home;
                     if !troops.iter().any(left) {
                         return Course::Lost;
                     }
-                    self.cross(staff);
+                }
+                if self.escorted {
+                    self.follow(ground, staff, &troops);
                 }
                 // 첫 사단이 해안을 땄고 뒤따르는 사단이 바다에 없으면 넓힌다.
                 let afloat = troops
@@ -1148,6 +1154,43 @@ impl Landing {
         organize::press(staff, Order::MoveArmy { army, destination });
         let destination = self.shore;
         organize::press(staff, Order::MoveArmyNext { army, destination });
+    }
+
+    /// 군함과 함께 가지 못하고 떠난 땅에 남은 사단을 저마다 뒤따라 보낸다. 바다에 떴거나 해안에서 싸우는 사단은 건드리지 않는다:
+    /// 군단을 통째로 다시 보내면 막 딴 해안을 비우고 앞바다로 도로 나간다.
+    fn follow(&self, ground: &Ground, staff: &mut Staff, troops: &[&DivisionView]) {
+        let home = ground.piece_of[self.from.index()];
+        let sails = |id| staff.escorts().iter().any(|e| e.troops.contains(&id));
+        let stays = |d: &&&DivisionView| {
+            let at_home = ground.piece_of[d.province.index()] == home;
+            let path = d.own.iter().flat_map(|own| &own.path);
+            let crosses = path.copied().any(|p| ground.sea(p));
+            at_home && !d.retreating && !crosses && !sails(d.id)
+        };
+        let left: Vec<_> = troops.iter().filter(stays).map(|d| d.id).collect();
+        for division in left {
+            self.send_after(staff, division);
+        }
+    }
+
+    /// 사단 하나를 앞바다를 거쳐 내릴 해안으로 보낸다.
+    fn send_after(&self, staff: &mut Staff, division: DivisionId) {
+        let destination = self.waters;
+        organize::press(
+            staff,
+            Order::Move {
+                division,
+                destination,
+            },
+        );
+        let destination = self.shore;
+        organize::press(
+            staff,
+            Order::MoveNext {
+                division,
+                destination,
+            },
+        );
     }
 
     /// 배를 타는 바다에 남는 군함이 와 있으면, 떠날 항구에 모인 사단들과 함께 건너게 한다. 아직 오지 못한 사단은 저마다 뒤따른다.
@@ -1177,13 +1220,16 @@ impl Landing {
         // 앞바다에 선 배와 제 항구에 남길 한 척([`Navy::muster`])은 데려가지 않는다.
         let spare = ships.len().saturating_sub(tuning::ESCORT + 1);
         let here = ships.iter().filter(|d| d.province == sea);
-        let ships: Vec<_> = here.map(|d| d.id).take(spare).collect();
+        let ships: Vec<_> = here.copied().take(spare).collect();
         if ships.is_empty() {
             return false;
         }
-        // 모인 사단이 모두 직접 명령을 받으면 군단의 집결은 끝난다.
+        // 지키던 함대의 배도 데려간다. 함대에 두면 그 함대가 쫓으러 나서거나 제자리로 돌아간다.
+        enroll(staff, &ships, None);
+        // 집결을 거둔다. 두면 오지 못한 사단이 있을 때, 해안을 딴 사단을 떠난 항구로 도로 부른다.
+        organize::press(staff, Order::Cancel { army: self.army });
         let escort = Order::Escort {
-            ships,
+            ships: ships.iter().map(|d| d.id).collect(),
             troops: ready.iter().map(|d| d.id).collect(),
             to: self.shore,
         };
@@ -1191,23 +1237,7 @@ impl Landing {
             return false;
         }
         for d in late {
-            let division = d.id;
-            let destination = self.waters;
-            organize::press(
-                staff,
-                Order::Move {
-                    division,
-                    destination,
-                },
-            );
-            let destination = self.shore;
-            organize::press(
-                staff,
-                Order::MoveNext {
-                    division,
-                    destination,
-                },
-            );
+            self.send_after(staff, d.id);
         }
         true
     }
@@ -1247,7 +1277,13 @@ impl Landing {
                 is_troop(ground, d) && army == Some(self.army)
             });
             for d in crossing.filter(|d| !d.retreating) {
-                send(staff, d, destination);
+                // 떠날 항구에 서 있어도 명령을 낸다. 그래야 호위에서 빠져, 군함이 와도 떠나지 않는다.
+                let division = d.id;
+                let order = Order::Move {
+                    division,
+                    destination,
+                };
+                organize::press(staff, order);
             }
         }
         true
