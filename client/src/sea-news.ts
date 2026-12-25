@@ -52,7 +52,7 @@ export type SeaEvent =
   | { kind: "bare"; ports: number[]; guards: number[] }
   // Warships of an enemy were driven off by the player's, and `sunk` of them went down.
   | { kind: "beaten"; nation: string; ships: boolean; count: number; sunk: number; province: number }
-  // Divisions of an enemy that were with warships of the player's, at `province` last, are back on land of their own.
+  // Divisions of an enemy that were with warships of the player's, at `province` last, are on land of their own now.
   | { kind: "turned"; nation: string; count: number; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to. `guard`: warships
   // of the player's could go with it, and do not.
@@ -125,6 +125,8 @@ interface Losses {
 export class SeaWatch {
   private seen: Map<number, Seen> | null = null;
   private ours: boolean[] = [];
+  /** The land that was the player's in the view before: who lands there takes it in the same tick. */
+  private were: boolean[] = [];
   private stories = 0;
   private sightings: Sighting[] = [];
   private losses: Losses[] = [];
@@ -198,6 +200,7 @@ export class SeaWatch {
     const { seen: last, ours } = this;
     const unfit = (d: Division) => d.halt === Halt.ORGANIZATION && store.afloat(d);
     this.seen = new Map(store.divisions.map((d) => [d.id, { strength: d.strength, retreating: d.retreating, unfit: unfit(d), afloat: store.afloat(d) }]));
+    this.were = ours;
     this.ours = store.provinces.map((p) => !!p.own);
     const news: SeaEvent[] = [];
     // Once for as long as it lasts: the staff tries again each day, and the way seems open while it does.
@@ -381,13 +384,14 @@ export class SeaWatch {
       const keeps = there.filter((id) => store.fleets.some((f) => f.watch && f.ships.includes(id))).length;
       const home = keeps === there.length ? "all" : keeps ? "some" : "none";
       const landed = prey.flatMap((id) => store.division(id) ?? []).filter((foe) => !foe.retreating && !store.static!.isSea(foe.province));
-      const ashore = !landed.length ? "" : landed.every((foe) => isHome(store, foe)) ? "home" : "land";
+      const ashore = !landed.length ? "" : landed.every((foe) => this.isHome(store, foe)) ? "home" : "land";
+      if (ashore === "home" && kind === "lost") for (const foe of landed) this.met.delete(foe.id); // it is said of them here
       return [{ kind, ships: there, name: store.division(there[0])!.name, province: at, home, ashore }];
     };
     return [
       ...store.chases.filter((c) => c.wait && !c.wait.beaten && c.ships.some((id) => of(before, id)?.wait === null)).flatMap((c) => tell("lost", c)),
       // Called off before that there is nothing to tell.
-      ...before.filter((c) => c.ships.every((id) => !of(store.chases, id)) && c.ships.some((id) => store.division(id)?.retreating)).map((c): SeaEvent => {
+      ...before.filter((c) => c.ships.every((id) => !of(store.chases, id) && store.division(id)?.retreating !== false) && c.ships.some((id) => store.division(id))).map((c): SeaEvent => {
         const ships = c.ships.filter((id) => store.division(id));
         return { kind: "gaveIn", ships, name: store.division(ships[0])!.name, province: c.at };
       }),
@@ -395,11 +399,17 @@ export class SeaWatch {
     ];
   }
 
+  /** Whether it stands on land of its own nation that it did not take just now. */
+  private isHome(store: Store, d: Division): boolean {
+    return store.provinces[d.province].controller === d.faction && !this.were[d.province];
+  }
+
   /** Warships that go after an enemy, once the first of them is worn: they go on, and one order now lasts long. */
   private worn(store: Store, first: boolean): SeaEvent[] {
     const chasing = new Set(store.chases.flatMap((c) => c.ships));
     for (const id of this.weary) if (!chasing.has(id)) this.weary.delete(id);
-    return store.chases.flatMap(({ ships, at }): SeaEvent[] => {
+    return store.chases.flatMap(({ ships, at, wait }): SeaEvent[] => {
+      if (wait) return []; // nobody to go after for now
       const weary = ships.flatMap((id) => store.division(id) ?? []).filter((d) => store.isWeary(d));
       if (!weary.length || ships.some((id) => this.weary.has(id))) return [];
       for (const id of ships) this.weary.add(id);
@@ -543,8 +553,8 @@ export class SeaWatch {
   }
 
   /**
-   * Divisions of others that met warships of the player's and then went back to land of their own: they seldom fight until
-   * they are beaten. Told once none of that nation that was met is left at sea in sight.
+   * Divisions of others that met warships of the player's and then landed on land of their own: they seldom fight until
+   * they are beaten. Told once none of that nation that was met is left at sea in sight, and once a day at most.
    */
   private wentBack(store: Store): SeaEvent[] {
     const st = store.static!;
@@ -554,19 +564,23 @@ export class SeaWatch {
     for (const d of store.divisions) {
       if (d.own || store.isShip(d)) continue;
       const met = this.met.get(d.id);
+      if (d.retreating || st.isSea(d.province)) this.turned.delete(d.id); // it is out again
       if (d.retreating) this.met.delete(d.id); // that is a victory
       else if (!st.isSea(d.province)) {
-        if (met && isHome(store, d)) this.turned.set(d.id, met);
+        if (met && this.isHome(store, d)) this.turned.set(d.id, met);
         this.met.delete(d.id);
       } else if (ours.has(d.province)) this.met.set(d.id, { faction: d.faction, province: d.province, at: store.tick });
       if (this.met.has(d.id)) afloat.add(d.faction);
     }
     const back = [...this.turned.values()].filter((d) => !afloat.has(d.faction));
     for (const [id, { faction }] of this.turned) if (!afloat.has(faction)) this.turned.delete(id);
-    return [...tally(back.map((d) => [d.faction, 1]))].map(([faction, count]) => {
+    return [...tally(back.map((d) => [d.faction, 1]))].flatMap(([faction, count]): SeaEvent[] => {
+      const at = this.told.get(`turned ${faction}`);
+      if (at !== undefined && store.tick - at < QUIET) return [];
+      this.told.set(`turned ${faction}`, store.tick);
       const nation = st.faction(faction);
       const province = most(tally(back.filter((d) => d.faction === faction).map((d) => [d.province, 1])));
-      return { kind: "turned", nation: nation?.name || nation?.key || "?", count, province };
+      return [{ kind: "turned", nation: nation?.name || nation?.key || "?", count, province }];
     });
   }
 
@@ -601,9 +615,6 @@ export class SeaWatch {
     return out;
   }
 }
-
-/** Whether it stands on land of its own nation. */
-const isHome = (store: Store, d: Division) => store.provinces[d.province].controller === d.faction;
 
 /** The seas where warships of the player's stand or are bound for. Those on watch are at home, and the worn out hold nothing. */
 function posts(store: Store): Set<number> {

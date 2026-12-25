@@ -331,7 +331,7 @@ export const S = {
     shut: (at: string, first: boolean) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다${first ? ` · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"` : ""}`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
     lost: (name: string, n: number, at: string, ashore: "" | "home" | "land") =>
-      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 ${{ "": "적을 놓쳤습니다 · 하루 안에 다시 보이면", home: "쫓던 적이 제 땅으로 돌아갔습니다 · 하루 안에 바다로 나오면", land: "쫓던 적이 뭍에 내렸습니다 · 하루 안에 바다로 나오면" }[ashore]} 이어서 쫓습니다`,
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 ${{ "": "적을 놓쳤습니다 · 하루 안에 다시 보이면", home: "쫓던 적이 제 땅에 내렸습니다 · 하루 안에 바다로 나오면", land: "쫓던 적이 뭍에 내렸습니다 · 하루 안에 바다로 나오면" }[ashore]} 이어서 쫓습니다`,
     weary: (name: string, n: number, at: string) =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · 지쳤지만 ${at}의 적을 계속 쫓습니다 · 거두려면 골라서 X`,
     gaveIn: (name: string, n: number, at: string) =>
@@ -382,7 +382,7 @@ export const S = {
     },
     beaten: (nation: string, ships: boolean, n: number, sunk: number, at: string) =>
       `${nation} ${ships ? `군함 ${n}척을` : `사단 ${n}개를`} ${at}에서 물리쳤습니다${sunk ? ` · ${sunk}${ships ? "척은" : "개는"} 가라앉음` : ""}`,
-    turned: (nation: string, n: number, at: string) => `${nation} 사단 ${n}개가 제 땅으로 돌아갔습니다 · ${at}에서 내 군함과 싸운 사단입니다`,
+    turned: (nation: string, n: number, at: string) => `${nation} 사단 ${n}개가 제 땅에 내렸습니다 · ${at}에서 내 군함과 마주친 사단입니다`,
     struck: (who: string, at: string, guard: boolean) =>
       `${who}이(가) ${at}에서 적 군함에 맞고 있습니다${guard ? " · 사단과 함대(Ctrl+카드)를 함께 골라 가던 땅을 우클릭하면 군함이 지키며 건넙니다" : ""}`,
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,

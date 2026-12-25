@@ -114,10 +114,11 @@ export class Prey {
     const there = store.divisionsIn(sea).filter((d) => !d.own && !d.retreating).map((d) => d.id);
     if (there.length) return { ids: there, sea };
     const ids = [...this.slipped].filter(([, all]) => all.some((s) => s.from === sea && now - s.at <= SLIP)).map(([id]) => id).sort((a, b) => a - b);
+    const inSight = ids.filter((id) => this.seen.has(id));
     const seas = new Map<number, number>();
-    for (const id of ids) {
-      const at = this.seen.get(id);
-      if (at !== undefined) seas.set(at, (seas.get(at) ?? 0) + 1);
+    for (const id of inSight.length ? inSight : ids) {
+      const at = this.seen.get(id) ?? this.slipped.get(id)!.at(-1)!.from; // out of sight, where it was last
+      seas.set(at, (seas.get(at) ?? 0) + 1);
     }
     return { ids, sea: [...seas].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? sea };
   }
