@@ -49,6 +49,7 @@ test("a match that only opponents are left in is watched on the whole map, and t
   await join(a, "alice", "germany");
   await join(b, "bob", "poland");
   await a.locator(".lobby button.primary").click();
+  for (const page of [a, b]) await expect(page.locator(".lobby")).toBeHidden();
   await a.locator(".speed", { hasText: "5" }).click();
   // Each has a corps at war: its orders and the plans to keep go out all the time, so that none later means something.
   for (const [page, said] of [[a, saidA], [b, saidB]] as const) {
@@ -240,6 +241,7 @@ test("a match that only opponents are left in is watched on the whole map, and t
     }
     await expect(b.locator(".staffless")).toBeVisible();
     await a.locator(".lobby button.primary").click();
+    await expect(a.locator(".lobby")).toBeHidden();
     await a.locator(".speed", { hasText: "5" }).click();
     await later(a, 10);
     await expect(a.locator(".armybar")).toBeVisible();

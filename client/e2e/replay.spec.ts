@@ -4,7 +4,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
-import { join } from "./army-match";
+import { fitted, join } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8144", viewport: { width: 1440, height: 860 } });
 test.setTimeout(120_000);
@@ -36,6 +36,7 @@ async function drag(page: Page, share: number) {
 test("a match that is over is watched again, without fog", async ({ context }) => {
   const [a, b] = [await context.newPage(), await context.newPage()];
   await a.goto("/");
+  await expect(a.locator(".faction")).toHaveCount(2);
   const [first, second] = await a.locator(".faction").evaluateAll((f) => f.map((e) => (e as HTMLElement).dataset.key!));
   await join(a, "alice", first);
   await join(b, "bob", second);
@@ -55,9 +56,12 @@ test("a match that is over is watched again, without fog", async ({ context }) =
 
   await test.step("while it goes on there is no way in", async () => {
     await a.locator(".lobby button.primary").click();
+    // In the lobby the page takes no orders, and it is there until the server has answered.
+    await expect(a.locator(".lobby")).toBeHidden();
     for (const key of ["1", "2", "3"]) {
       await a.keyboard.press(key);
       await a.keyboard.press("r");
+      await fitted(a); // the tools of the corps take room from the map
       const at = await a.evaluate(() => {
         const g = window.sandtable;
         const enemy = g.store.provinces.map((p, id) => ({ id, ...p })).filter((p) => p.controller === 3 - g.store.factionId);

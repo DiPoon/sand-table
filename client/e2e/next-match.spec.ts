@@ -17,6 +17,7 @@ const surrender = async (page: Page) => {
 test("the result stays until it is closed, and a newcomer finds the lobby", async ({ context, browser }) => {
   const [a, b] = [await context.newPage(), await context.newPage()];
   await a.goto("/");
+  await expect(a.locator(".faction")).toHaveCount(2);
   const [azure, other] = await a.locator(".faction").evaluateAll((f) => f.map((e) => (e as HTMLElement).dataset.key!));
   await join(a, "alice", azure);
   await join(b, "bob", other);
