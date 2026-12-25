@@ -5,7 +5,7 @@ import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/sta
 import { placeName } from "../names";
 import { type ArmyCommand, type Tool, borderCells, frontSize, independent, MAX_WAYPOINTS, restOfCoast, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
-import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, watchOf } from "../fleets";
+import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, type Sorties, watchFacts, watchOf } from "../fleets";
 import { type Doing, doing, groupOf } from "../roster";
 import type { Army, Mission, Store } from "../store";
 import { directlyLed, standing } from "../standing";
@@ -142,7 +142,7 @@ export class ArmyBar {
   private shownOrders = "";
   private readonly held: Press;
 
-  constructor(parent: HTMLElement, private readonly actions: ArmyActions) {
+  constructor(parent: HTMLElement, private readonly actions: ArmyActions, private readonly sorties: Sorties) {
     this.root = el("nav", "armybar", parent);
     this.root.setAttribute("aria-label", S.armies);
     this.root.hidden = true;
@@ -448,7 +448,7 @@ export class ArmyBar {
       const { org, weary } = organization(store, ships);
       el("span", "mini org", el("span", "army-org", box)).style.width = `${org}%`;
       box.classList.toggle("weary", weary > 0);
-      box.title = S.fleetOrg(org, weary);
+      box.title = [S.fleetOrg(org, weary), ...(own ? watchFacts(store, own, this.sorties) : [])].join("\n");
       const busy = pressing(ships.map((d) => doing(store, d).what));
       const line = box.querySelector<HTMLElement>(".army-line")!;
       if (stacked && (busy === "fighting" || busy === "retreating")) { // room for one word: this, and the card is red as well

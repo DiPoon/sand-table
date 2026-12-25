@@ -48,7 +48,8 @@ test("the player closes seas to supplies and opens them again", async ({ page })
   await settled(page);
   await page.waitForFunction(() => window.sandtable.store.designator.route(window.sandtable.store.provinces, 1, 0, 0, 1) !== undefined);
 
-  // Palermo and all the seas right off it. The player has it filled up, so that ships go there.
+  // Palermo and all the seas right off it. The player has it filled up, and closes the seas before a ship
+  // gets there: a port that is full waits for nothing.
   const { port, name, off } = await page.evaluate(() => {
     const { store, session } = window.sandtable;
     const st = store.static!;
@@ -56,8 +57,6 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     session.order({ case: "rallyStock", value: { province: port, on: true } });
     return { port, name: st.provinces[port].name, off: st.lanes[port].filter((p) => st.isSea(p)) };
   });
-  const sent = await run(page, 60, `s.sends.some((x) => x.path.at(-1) === ${port} && x.path.some((p) => s.static.isSea(p)))`);
-  expect(sent.ok).toBe(true);
   await page.locator('.mapmodes [data-mode="economy"]').click();
   await look(page, port);
   const tool = page.locator('.build-tool[data-build="waters"]');
@@ -113,6 +112,12 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     await page.mouse.up();
     await page.keyboard.up("Shift");
     await expect.poll(() => closed(page)).toEqual([...off].filter((p) => p !== off[0]));
+    // The eraser stays in hand from one tick to the next.
+    await page.keyboard.press("e");
+    const then = await page.evaluate(() => window.sandtable.store.tick);
+    await page.waitForFunction((then) => window.sandtable.store.tick > then + 3, then);
+    await expect(page.locator(".held-tool")).toContainText("지우개");
+    await page.keyboard.press("e");
     await pause(page);
     const again = await run(page, 60, `s.sends.some((x) => x.path.includes(${off[0]})) && !s.supply.severed.length`);
     expect(again.ok).toBe(true);

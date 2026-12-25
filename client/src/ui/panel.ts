@@ -7,7 +7,7 @@ import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { placeName } from "../names";
-import { FLEET, fleetNumber, fleetOf, isFleet, vacantFleets, wholeFleets } from "../fleets";
+import { FLEET, fleetNumber, fleetOf, isFleet, type Sorties, vacantFleets, watchFacts, wholeFleets } from "../fleets";
 import { countOf, doing, portOf } from "../roster";
 import { S } from "../strings";
 import { el, Press, swatch, whole } from "./dom";
@@ -25,6 +25,8 @@ export interface PanelActions extends RosterActions, SiteActions {
   cancelOrders(): void;
   /** Have the fleets picked keep the sea lanes, or no more if all of them do. */
   watch(): void;
+  /** The pointer is on the button for it, or has left it. */
+  aimWatch(on: boolean): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   assign(corps: number | "new"): void;
 }
@@ -67,6 +69,7 @@ export class InfoPanel {
   constructor(
     parent: HTMLElement,
     private readonly actions: PanelActions,
+    private readonly sorties: Sorties,
   ) {
     this.box = el("aside", "panel", parent);
     this.box.hidden = true;
@@ -100,7 +103,10 @@ export class InfoPanel {
     el("kbd", "", w, S.lanes.key);
     w.addEventListener("pointerdown", (e) => e.preventDefault());
     w.addEventListener("click", () => this.actions.watch());
+    w.addEventListener("pointerenter", () => this.actions.aimWatch(true));
+    w.addEventListener("pointerleave", () => this.actions.aimWatch(false));
     this.watch = w;
+    this.facts = el("div", "watch-facts", this.controls);
     const b = el("button", "cancel-orders", this.controls);
     b.type = "button";
     b.title = S.cancelOrdersHint;
@@ -118,6 +124,7 @@ export class InfoPanel {
   private readonly fleet: HTMLSelectElement;
   private readonly watch: HTMLButtonElement;
   private readonly watchText: HTMLElement;
+  private readonly facts: HTMLElement;
   private ofShips = false; // the list is of warships
 
   /** The picked divisions were moved to another corps. */
@@ -204,6 +211,10 @@ export class InfoPanel {
       this.watchText.textContent = on ? S.lanes.stop : S.lanes.start;
       this.watch.title = on ? S.lanes.stopHint : S.lanes.hint;
       this.watch.setAttribute("aria-pressed", String(on));
+    }
+    this.facts.replaceChildren();
+    for (const fleet of fleets) {
+      for (const text of watchFacts(store, fleet, this.sorties)) el("div", "", this.facts, fleets.length > 1 ? `${S.fleet(fleet.number)} · ${text}` : text);
     }
     if (troops.length || this.listing) this.assignment(store, troops);
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating) && !fleets.some((f) => f.watch);

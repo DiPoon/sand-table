@@ -404,6 +404,14 @@ export const S = {
     toldShutOut: (fleet: string) => `더 센 적 군함이 막고 있어 ${fleet}가 제자리로 돌아가지 못합니다 · 군함을 더 넣거나 다른 바다로 보내세요`,
     toldSpent: (fleet: string) => `${fleet}가 지쳐서 지키기를 멈췄습니다 · 내 항구 앞바다로 보내면 쉬고 나서 다시 지킵니다`,
     whole: "함대를 통째로 골라야 지키기를 걸 수 있습니다",
+    lost: (near: number, beyond: number) =>
+      (near || beyond ? `지난 하루 이 둘레에서 잃은 보급 ${near.toLocaleString("ko-KR")} · 범위 밖 ${beyond.toLocaleString("ko-KR")}` : "지난 하루 바다에서 잃은 보급 없음"),
+    vain: (n: number) => `지난 하루에 나섰다가 빈손으로 돌아옴 ${n}번`,
+    /** Before it is told to: what it would keep from there. */
+    aim: (lane: { port: string; all: number; within: number; others: number } | null) =>
+      `여기서 지키면 밝은 바다까지 나섭니다 · ${!lane ? "지금 바다로 가는 보급은 없습니다"
+        : `${lane.port}(으)로 가는 뱃길 ${lane.all}칸 가운데 ${lane.within}칸${lane.others ? ` 외 뱃길 ${lane.others}곳` : ""}`}`,
+    dropped: (fleet: string) => `한 척을 거두어 ${fleet}가 바닷길 지키기를 그만둡니다 · 다시 걸려면 함대를 통째로 고르고 V`,
   },
   fleetsSelected: (n: number) => `함대 ${n}`,
   shipCount: (n: number) => `군함 ${n}척`,
@@ -414,7 +422,7 @@ export const S = {
   fleetOrg: (org: number, weary: number) =>
     `함대의 조직력 ${org}%${weary ? ` · ${weary}척은 조직력이 모자라 지나는 사단과 보급을 치지 못함. 내 항구 앞바다에서 쉬어야 합니다` : ""}`,
   shipsSelected: (n: number) => `군함 ${n}척 선택`,
-  hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · V 바닷길 지키기 · X 명령 취소",
+  hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · V를 누르면 둘레의 바닷길을 스스로 지킵니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · X 명령 취소",
   unitCount: (n: number) => `부대 ${n}`,
   unitsSelected: (n: number) => `부대 ${n}개 선택`,
   /** The way of an order that is about to be given. */

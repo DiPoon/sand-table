@@ -41,7 +41,7 @@ import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { EnemyShips } from "../enemy-ships";
-import { FLEET, FleetWatch, fleetNumber, isFleet, watched, wholeFleets } from "../fleets";
+import { FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
 import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
@@ -137,6 +137,9 @@ export class Game {
   private readonly seaWatch = new SeaWatch();
   private seaNews: SeaEvent[] = [];
   private readonly fleetWatch = new FleetWatch();
+  private readonly sorties = new Sorties();
+  /** The pointer is on the button that has a fleet keep the lanes. */
+  private aiming = false;
   /** The notices of what goes on at sea: where each leads now, the one that is up, and its line in the list. */
   private readonly seaStories = new Map<number, { province: number; toast?: HTMLElement; line?: HTMLElement }>();
   /** What was told before there was a view to tell the time by. */
@@ -286,7 +289,11 @@ export class Game {
       rally: (province, on) => this.sendRally(province, on),
       pick: (ids) => this.pick(ids),
       find: (id) => this.find(id),
-    });
+      aimWatch: (on) => {
+        this.aiming = on;
+        this.showPreview();
+      },
+    }, this.sorties);
     this.hint = el("div", "hint", wrap, S.hintSelect);
     // Below the map, not over it: the map fits the space above the bar.
     this.armyBar = new ArmyBar(this.root, {
@@ -310,7 +317,7 @@ export class Game {
       },
       send: (cmd) => this.sendToArmy(cmd),
       pick: (ids) => this.pick(ids),
-    });
+    }, this.sorties);
     this.watchBar = el("div", "watch-bar", this.root);
     this.watchBar.hidden = true;
     this.watchText = el("span", "", this.watchBar);
@@ -498,10 +505,12 @@ export class Game {
         this.watch.reset();
         this.seaWatch.reset();
         this.fleetWatch.reset();
+        this.sorties.reset();
         this.enemyShips.reset();
         for (const note of this.untimed.splice(0)) note();
         if (this.surrender && this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
       }
+      this.sorties.observe(this.store);
       timed("notices", () => {
         this.seaNews.push(...this.seaWatch.observe(this.store));
         this.tell(this.watch.observe(this.store));
@@ -1142,8 +1151,10 @@ export class Game {
     // A predecessor can finish during a brush stroke. Keep editing the same
     // mission wherever it moved, and drop the stroke if that mission vanished.
     const edited = army?.queue[this.editingIndex(army)];
-    if (!army || (this.editing !== undefined && (!edited || edited.kind === MissionKind.BREACHED)) ||
-        (this.tool === "sector" && army.queue[0]?.kind !== MissionKind.FRONT)) this.resetTool();
+    const over = !army || (this.editing !== undefined && (!edited || edited.kind === MissionKind.BREACHED)) ||
+      (this.tool === "sector" && army.queue[0]?.kind !== MissionKind.FRONT);
+    // Seas are painted without an army.
+    if (over && this.buildTool !== "waters") this.resetTool();
     this.hl.army = this.army;
     this.hl.armies = plans;
     this.hl.picked = this.picked;
@@ -1577,8 +1588,17 @@ export class Game {
       }
       this.recalls.set(seq, id);
     }
+    // A fleet keeps nothing any more once one of its warships alone is called off (docs/operations.md section 5.9).
+    const dropped = this.store.fleets.filter((f) => f.watch && others.some((id) => f.ships.includes(id) && !this.store.division(id)?.retreating));
+    if (dropped.length) this.toasts.show(S.lanes.dropped(dropped.map((f) => S.fleet(f.number)).join(", ")), "info", 8000);
     this.syncPending();
     this.requestDraw();
+  }
+
+  /** The fleets that are picked and do not keep the sea lanes yet. */
+  private watchable() {
+    const { fleets } = this.wholeFleets(this.selected);
+    return this.store.fleets.filter((f) => !f.watch && fleets.includes(f.number));
   }
 
   /** Has the fleets that are picked keep the sea lanes, or no more if all of them do. */
@@ -1789,6 +1809,13 @@ export class Game {
     if (!this.tool && !this.buildTool && hover >= 0) {
       const way = this.wayTo(hover);
       if (way) ({ text, invalid = false, crossing: this.hl.crossing = null, lost: this.hl.lost = [] } = way);
+    }
+    const aimed = this.aiming ? this.watchable() : [];
+    if (aimed.length) {
+      const seas = new Set(aimed.flatMap((f) => wouldWatch(this.store, f)));
+      this.hl.watched = [...seas];
+      const lane = laneWithin(this.store, seas);
+      text = S.lanes.aim(lane && { ...lane, port: provinceName(this.store, lane.port) });
     }
     this.hint.classList.toggle("invalid", invalid);
     this.hint.classList.toggle("costly", costly);

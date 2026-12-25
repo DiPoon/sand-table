@@ -12,7 +12,7 @@ import { shoreOf, placeName } from "./names";
 import { Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, supplied } from "./enemy-ships";
-import { FLEET, FleetWatch, isFleet, organization, vacantFleets, watched, watchOf, wholeFleets } from "./fleets";
+import { FLEET, FleetWatch, isFleet, laneWithin, organization, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store, type Work } from "./store";
@@ -695,6 +695,54 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(watched(store, fleet())).toEqual([]);
     expect(watched(store, fleet({}))).toEqual([2, 3]);
     expect(watched(store, fleet({ reach: 9 }))).toEqual([2, 3, 4]);
+  });
+
+  it("shows before it is told to how much of the lanes it would keep, from where it is bound for", () => {
+    const far = (more: Troop) => {
+      start([ship(2, 2, more), ship(3, 2)]);
+      return wouldWatch(store, fleet());
+    };
+    expect(far({})).toEqual([2, 3, 4]);
+    expect(laneWithin(store, new Set([2, 3]))).toBeNull();
+    next({ sends: [
+      { id: 1, path: [0, 1, 2, 3, 4, 5, 6], left: 1n },
+      { id: 2, path: [5, 4, 3, 2, 1, 0], left: 1n },
+      { id: 3, path: [0, 1], left: 1n },
+    ] });
+    // Both have two of their three seas there. The port with the lower number stands for them.
+    expect(laneWithin(store, new Set([2, 3]))).toEqual({ port: 1, all: 3, within: 2, others: 1 });
+    expect(laneWithin(store, new Set())).toEqual({ port: 1, all: 3, within: 0, others: 0 });
+  });
+
+  it("says what was lost around it and beyond, and how often it went out in vain", () => {
+    const sorties = new Sorties();
+    const facts = (watch?: Partial<Watch>) => {
+      store.fleets = [fleet(watch)];
+      sorties.observe(store);
+      return watchFacts(store, store.fleets[0], sorties);
+    };
+    expect(facts()).toEqual([]);
+    expect(facts({})).toEqual([S.lanes.lost(0, 0)]);
+    next(lose(4)); // in sea 3
+    store.planned(create(StaffPlanSchema, {}));
+    expect(facts({})).toEqual([S.lanes.lost(4, 0)]);
+    expect(facts({ reach: 0 })).toEqual([S.lanes.lost(0, 4)]);
+    expect(facts({ out: 3, reach: 0 })).toEqual([S.lanes.lost(0, 4)]);
+    expect(facts({ reach: 0 })).toEqual([S.lanes.lost(0, 4), S.lanes.vain(1)]);
+    // One that met an enemy, though it was gone again when the fleet turned back.
+    facts({ out: 3, reach: 0 });
+    store.division(2)!.faction = 2;
+    facts({ out: 3, reach: 0 });
+    store.division(2)!.faction = 1;
+    facts({ out: 3, reach: 0 });
+    expect(facts({ reach: 0 })).toEqual([S.lanes.lost(0, 4), S.lanes.vain(1)]);
+    store.tick += 24;
+    expect(facts({ reach: 0 })).toEqual([S.lanes.lost(0, 4)]);
+    // Another watch starts from nothing.
+    facts({ out: 3 });
+    facts({});
+    facts();
+    expect(facts({ reach: 0 })).toEqual([S.lanes.lost(0, 4)]);
   });
 
   it("is told of once for each time it is kept from its watch, and not on joining", () => {

@@ -67,15 +67,95 @@ const allRest = ({ ships, watch }: Fleet) => !!watch && ships.every((id) => watc
  */
 const spent = (store: Store, fleet: Fleet) => allRest(fleet) && !store.static!.lanes[fleet.watch!.home].some((p) => store.isPort(p));
 
+/** How far a fleet goes out that is told to keep the lanes. The staff says so of one that does (crates/staff/src/watch.rs, `WATCH_REACH`). */
+const REACH = 12;
+
 /** The seas that the fleet goes out to, its own among them. */
 export function watched(store: Store, { watch }: Fleet): number[] {
-  if (!watch) return [];
+  return watch ? around(store, watch.home, watch.reach) : [];
+}
+
+/** The seas that it would go out to if it were told to keep the lanes now: from where its first warship lies, or is bound for. */
+export function wouldWatch(store: Store, { ships }: Fleet): number[] {
+  const lead = store.division(ships[0]);
+  return lead ? around(store, lead.waypoints.at(-1) ?? lead.path.at(-1) ?? lead.province, REACH) : [];
+}
+
+function around(store: Store, home: number, reach: number): number[] {
   const st = store.static!;
-  const far = new Map([[watch.home, 0]]);
+  const far = new Map([[home, 0]]);
   for (const [at, steps] of far) {
-    if (steps < watch.reach) for (const next of st.lanes[at]) if (st.isSea(next) && !far.has(next)) far.set(next, steps + 1);
+    if (steps < reach) for (const next of st.lanes[at]) if (st.isSea(next) && !far.has(next)) far.set(next, steps + 1);
   }
   return [...far.keys()];
+}
+
+/**
+ * How much of a lane that supplies of the player's go over now is among these seas: of the lanes to each port the longest, and of
+ * those the one with the most of it there. `others`: to how many more ports some of the way is. Null if no supplies are at sea.
+ */
+export function laneWithin(store: Store, seas: ReadonlySet<number>): { port: number; all: number; within: number; others: number } | null {
+  const st = store.static!;
+  const lanes = new Map<number, { port: number; all: number; within: number }>();
+  for (const { path } of store.sends) {
+    const at = path.filter((p) => st.isSea(p));
+    if (!at.length) continue;
+    const port = store.landing(path);
+    if (at.length > (lanes.get(port)?.all ?? 0)) lanes.set(port, { port, all: at.length, within: at.filter((p) => seas.has(p)).length });
+  }
+  const [best] = [...lanes.values()].sort((a, b) => b.within - a.within || b.all - a.all || a.port - b.port);
+  return best ? { ...best, others: [...lanes.values()].filter((l) => l.within && l !== best).length } : null;
+}
+
+/** Ticks that a sortie is remembered for: as long as what was lost at sea. */
+const DAY = 24;
+
+/** Remembers which sorties of the fleets that keep the lanes met no enemy. It knows of those alone that it saw begin. */
+export class Sorties {
+  private readonly out = new Map<number, { met: boolean }>();
+  private readonly vain = new Map<number, number[]>();
+
+  /** Another match, or a connection anew. */
+  reset() {
+    this.out.clear();
+    this.vain.clear();
+  }
+
+  observe(store: Store) {
+    if (!store.hasPlan) return;
+    const enemies = new Set(store.divisions.filter((d) => d.faction !== store.factionId).map((d) => d.province));
+    for (const number of [...this.out.keys(), ...this.vain.keys()]) {
+      if (store.fleets.some((f) => f.number === number && f.watch)) continue;
+      this.out.delete(number);
+      this.vain.delete(number);
+    }
+    for (const { number, ships, watch } of store.fleets) {
+      if (!watch) continue;
+      const sortie = this.out.get(number);
+      if (watch.out >= 0) {
+        const met = ships.some((id) => enemies.has(store.division(id)?.province ?? -1));
+        this.out.set(number, { met: met || !!sortie?.met });
+      } else if (sortie) {
+        this.out.delete(number);
+        if (!sortie.met) this.vain.set(number, [...(this.vain.get(number) ?? []), store.tick]);
+      }
+    }
+  }
+
+  /** How many times in the last day the fleet came back without having met an enemy. */
+  inVain(store: Store, fleet: number): number {
+    return (this.vain.get(fleet) ?? []).filter((tick) => store.tick - tick < DAY).length;
+  }
+}
+
+/** What the watch of a fleet came to in the last day, in lines of text. */
+export function watchFacts(store: Store, fleet: Fleet, sorties: Sorties): string[] {
+  if (!fleet.watch) return [];
+  const near = new Set(watched(store, fleet));
+  const lost = { near: 0, beyond: 0 };
+  for (const sea of store.lostSeas()) lost[near.has(sea) ? "near" : "beyond"] += store.lostAt(sea);
+  const vain = sorties.inVain(store, fleet.number);
+  return [S.lanes.lost(lost.near, lost.beyond), ...(vain ? [S.lanes.vain(vain)] : [])];
 }
 
 /** Something the player has to see to: a fleet that waits, and the sea it is about. */

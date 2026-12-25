@@ -189,10 +189,20 @@ test("warships go in fleets", async ({ page }) => {
     const button = page.locator(".panel .watch-lanes");
     await expect(button).toContainText("바닷길 지키기");
     expect(await lit()).toBe(0);
+    // The pointer on the button shows what it would keep from there.
+    await button.hover();
+    await expect(page.locator(".hint")).toContainText("여기서 지키면 밝은 바다까지 나섭니다");
+    const would = await lit();
+    await shot(page, "aim");
+    await page.mouse.move(640, 300);
+    expect(await lit()).toBe(0);
+    await expect(page.locator(".panel .watch-facts")).toBeEmpty();
     await page.keyboard.press("v");
     await expect(card(page, "8함대")).toContainText("지키는 중");
     await expect(button).toContainText("지키기 그만");
-    expect(await lit()).toBeGreaterThan(20);
+    await expect(page.locator(".panel .watch-facts")).toContainText("지난 하루");
+    expect(await lit()).toBe(would);
+    expect(would).toBeGreaterThan(20);
     await look(page, (await watch())!.home);
     await shot(page, "watch");
     const p = await look(page, beyond);
@@ -219,6 +229,14 @@ test("warships go in fleets", async ({ page }) => {
     // Of one of its warships alone there is nothing to ask.
     await page.locator(".roster-list li[data-division]").first().click();
     await expect(button).toBeHidden();
+    // Called off alone it ends the watch of them all, and the page says so.
+    await page.keyboard.press("x");
+    await expect(page.locator(".toast", { hasText: "8함대가 바닷길 지키기를 그만둡니다" })).toBeVisible();
+    await expect.poll(watch).toBeUndefined();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Shift+Digit8");
+    await page.keyboard.press("v");
+    await expect.poll(async () => (await watch())?.home).toBe(beyond);
   });
 
   await test.step("all of it is there after a reload", async () => {
@@ -246,7 +264,7 @@ test("warships go in fleets", async ({ page }) => {
       const percent = await wear(org);
       // Wherever the pointer is on the card: the bar alone is three pixels high.
       await expect(bar).not.toHaveAttribute("title");
-      await expect(card(page, "8함대")).toHaveAttribute("title", weary ? new RegExp(`^함대의 조직력 ${percent}% · 1척은 .*치지 못함`) : `함대의 조직력 ${percent}%`);
+      await expect(card(page, "8함대")).toHaveAttribute("title", new RegExp(`^함대의 조직력 ${percent}%${weary ? " · 1척은 .*치지 못함" : "\\n"}`));
       const [is, whole] = await bar.evaluate((e) => [e.firstElementChild!, e].map((b) => b.getBoundingClientRect().width));
       expect(Math.abs(is / whole - percent / 100)).toBeLessThan(0.02);
       await expect(card(page, "8함대").locator(".army-weary")).toHaveText(weary ? ["1척 지침"] : []);
