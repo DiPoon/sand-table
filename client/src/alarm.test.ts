@@ -208,6 +208,11 @@ describe("the land that a landing leaves", () => {
     expect(run(watch, [holding], 30, all)).toEqual([3]);
     const sweep = army({ id: 2, queue: [{ ...front({ ports: [], coast: [] }), kind: MissionKind.SWEEP, targets: [3] }] });
     expect(run(new SeaWatch(), [holding, sweep], 30, all)).toEqual([0]);
+    // Nor what is left of it, unless that corps leaves off.
+    const later = new SeaWatch();
+    expect(run(later, [first, { ...sweep, queue: [{ ...sweep.queue[0], targets: [0] }] }], 30, north, [2, 1, 1, 1, 2, 2])).toEqual([]);
+    expect(run(later, [first, { ...sweep, queue: [{ ...sweep.queue[0], targets: [0] }] }], 30, north.slice(0, 2), [2, 1, 1, 1, 2, 2])).toEqual([]);
+    expect(run(later, [first], 2, north.slice(0, 2), [2, 1, 1, 1, 2, 2])).toEqual([0]);
     // Those who stand elsewhere are not around it.
     expect(run(new SeaWatch(), [holding], 30, [...north, division(3, 1), enemy(9, 3)])).toEqual([0]);
   });

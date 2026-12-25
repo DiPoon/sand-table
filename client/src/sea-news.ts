@@ -353,8 +353,8 @@ export class SeaWatch {
       }
       const since = foes ? ringed : first(this.ashore);
       if (since === undefined || store.tick - since < GONE) continue;
+      if (under) continue; // it is news if that corps leaves off
       if (!foes) for (const p of cells) this.ashore.delete(p);
-      if (under) continue;
       // One of them may go in and out of sight. Those who stay are told of once.
       const again = cells.some((p) => foes ? this.ringedTold.has(p) : store.tick - (this.emptied.get(p) ?? -Infinity) < QUIET);
       for (const p of cells) {
