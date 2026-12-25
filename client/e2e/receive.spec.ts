@@ -389,16 +389,11 @@ test("in a low window the panel leaves the cards of the corps free, and division
     seen.cancelled = 0;
     document.querySelector(".panel .cancel-orders")!.addEventListener("click", () => seen.cancelled++);
   });
-  /** Shows a province with all that can be in its panel, a factory, a hub, a port if there is one, and divisions, and picks these. The match is paused. */
-  const show = async (width: number, height: number, at?: number) => {
+  /** Shows a province where divisions stand and picks these. The match is paused. */
+  const show = async (width: number, height: number, at: number) => {
     await page.setViewportSize({ width, height });
     await page.keyboard.press("Escape");
-    await open(page, at ?? await page.evaluate(() => {
-      const s = window.sandtable.store;
-      const standing = (p: number) => s.divisionsIn(p).filter((d) => d.own && !d.retreating && !d.path.length).length;
-      const full = s.provinces.flatMap((p, id) => (p.own && p.factory > 0 && p.hub > 0 && standing(id) >= 2 ? [id] : []));
-      return full.find((id) => s.isPort(id)) ?? full[0]; // a port has the most in it
-    }));
+    await open(page, at);
     await page.locator(".pick-here").click();
     await expect(page.locator(".panel .cancel-orders")).toBeVisible();
   };
@@ -437,9 +432,36 @@ test("in a low window the panel leaves the cards of the corps free, and division
     }
   });
 
+  // A port with a factory has all that can be in the panel. Where divisions stand differs from match to match, and some are
+  // dragged from there while the match runs: the two nearest are sent, however many are there already.
+  const port = await page.evaluate(() => {
+    const s = window.sandtable.store;
+    return s.provinces.findIndex((p, id) => p.own && p.factory > 0 && p.hub > 0 && s.isPort(id));
+  });
+  await test.step("two divisions go to a port", async () => {
+    const two = await page.evaluate((port) => {
+      const { store: s, session } = window.sandtable;
+      const steps = new Map([[port, 0]]);
+      for (const [at, n] of steps) for (const next of s.static!.neighbours[at]) {
+        if (!steps.has(next) && s.provinces[next].own && s.static!.passable(next)) steps.set(next, n + 1);
+      }
+      const far = (d: { province: number }) => steps.get(d.province) ?? Infinity;
+      const two = s.divisions.filter((d) => d.own && !s.isShip(d) && !d.retreating && far(d) < Infinity).sort((a, b) => far(a) - far(b) || a.id - b.id).slice(0, 2);
+      for (const d of two) session.move(d.id, port);
+      return two.map((d) => d.id);
+    }, port);
+    expect(two).toHaveLength(2);
+    await resume(page);
+    await page.waitForFunction(([port, two]) => two.every((id) => {
+      const d = window.sandtable.store.division(id)!;
+      return d.province === port && !d.path.length;
+    }), [port, two] as const, { timeout: 60_000 });
+    await pause(page);
+  });
+
   await test.step("where there is none it ends above the cards, with what the divisions can be told in view", async () => {
     for (const [width, height] of [[1024, 768], [1100, 760], [1280, 720], [1366, 768]]) {
-      await show(width, height);
+      await show(width, height, port);
       expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight), `${width}: more than there is room for`).toBeGreaterThan(0);
       const [end, cancel, bar] = await page.evaluate(() => [".panel", ".panel .cancel-orders", ".armybar"].map((e) => document.querySelector(e)!.getBoundingClientRect()).map((b, i) => (i < 2 ? b.bottom : b.top)));
       expect(cancel, `${width}`).toBeLessThan(end);
@@ -455,7 +477,7 @@ test("in a low window the panel leaves the cards of the corps free, and division
   await test.step("while the match runs all of a province go to the cards that the panel reached over", async () => {
     for (const [width, height] of [[1024, 768], [1100, 760]]) {
       for (const place of [7, 8, 9]) {
-        await show(width, height);
+        await show(width, height, port);
         await resume(page);
         const ids = await dragTo(page, ".pick-here", corps[place - 1]);
         expect(ids.length).toBeGreaterThanOrEqual(2);

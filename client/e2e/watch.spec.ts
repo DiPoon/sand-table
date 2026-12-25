@@ -96,8 +96,13 @@ test("a match that only opponents are left in is watched on the whole map, and t
     const [saysA, saysB] = [saidA.length, saidB.length];
     const at = await a.evaluate(() => {
       const g = window.sandtable;
-      const d = g.store.divisions.find((d) => g.screenOf(d.province)!.x > 500 && g.screenOf(d.province)!.x < 900)!;
-      return g.screenOf(d.province)!;
+      // On land, where nothing lies over the map, and as many as there are: one alone may have left by the time of the click.
+      const free = g.store.divisions.map((d) => d.province).filter((p) => {
+        const { x, y } = g.screenOf(p)!;
+        return g.store.static!.passable(p) && x > 500 && x < 900 && document.elementFromPoint(x, y) instanceof HTMLCanvasElement;
+      });
+      const most = free.reduce((a, b) => (g.store.divisionsIn(b).length > g.store.divisionsIn(a).length ? b : a));
+      return g.screenOf(most)!;
     });
     await a.mouse.click(at.x, at.y);
     await expect(a.locator(".replay-panel h3").first()).toContainText("사단");

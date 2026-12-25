@@ -12,7 +12,7 @@ import { shoreOf, placeName } from "./names";
 import { Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, supplied } from "./enemy-ships";
-import { FLEET, FleetWatch, isFleet, vacantFleets, watched, watchOf, wholeFleets } from "./fleets";
+import { FLEET, FleetWatch, isFleet, organization, vacantFleets, watched, watchOf, wholeFleets } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store, type Work } from "./store";
@@ -251,6 +251,10 @@ describe("what those at sea are doing", () => {
   it("a warship too worn to hold anything up", () => {
     start([ship(1, 3, { org: 24 }), ship(2, 3, { org: 25 }), ours(3, 3, { org: 0 })]);
     expect(store.divisions.map((d) => store.isWeary(d))).toEqual([true, false, false]);
+    // On the card of a fleet: of all that they can have together, and how many cannot strike.
+    expect(organization(store, store.divisions.slice(0, 2))).toEqual({ org: 24, weary: 1 });
+    expect(organization(store, store.divisions.slice(1, 2))).toEqual({ org: 25, weary: 0 });
+    expect(organization(store, [])).toEqual({ org: 0, weary: 0 });
   });
 
   it("a warship goes short for the port it lies off, whose panel says so as well", () => {
