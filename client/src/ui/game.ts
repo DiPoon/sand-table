@@ -42,7 +42,7 @@ import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { EnemyShips } from "../enemy-ships";
-import { FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, preyAt, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
+import { FLEET, FleetWatch, fleetNumber, isFleet, isLed, laneWithin, Prey, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
 import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
@@ -136,6 +136,7 @@ export class Game {
   private readonly armyWatch = new ArmyWatch();
   private armyNews: ArmyEvent[] = [];
   private readonly seaWatch = new SeaWatch();
+  private readonly prey = new Prey();
   private seaNews: SeaEvent[] = [];
   private readonly fleetWatch = new FleetWatch();
   private readonly sorties = new Sorties();
@@ -510,6 +511,7 @@ export class Game {
         this.whole = this.store.whole;
         this.watch.reset();
         this.seaWatch.reset();
+        this.prey.reset();
         this.fleetWatch.reset();
         this.sorties.reset();
         this.enemyShips.reset();
@@ -517,6 +519,7 @@ export class Game {
         if (this.surrender && this.store.status?.paused) this.toasts.show(S.surrenderLater, "info", 8000);
       }
       this.sorties.observe(this.store);
+      this.prey.observe(this.store, performance.now());
       timed("notices", () => {
         this.seaNews.push(...this.seaWatch.observe(this.store));
         this.tell(this.watch.observe(this.store));
@@ -1654,8 +1657,11 @@ export class Game {
       }
       this.recalls.set(seq, id);
     }
+    // Called off from a chase or an escort they go home to their watch, which the next X ends (docs/operations.md section 5.10).
+    const led = this.store.fleets.filter((f) => f.watch && isLed(this.store, f) && (fleets.includes(f.number) || others.some((id) => f.ships.includes(id))));
+    if (led.length) this.toasts.show(S.lanes.calledOff(led.map((f) => S.fleet(f.number)).join(", ")), "info", 8000);
     // A fleet keeps nothing any more once one of its warships alone is called off (docs/operations.md section 5.9).
-    const dropped = this.store.fleets.filter((f) => f.watch && others.some((id) => f.ships.includes(id) && !this.store.division(id)?.retreating));
+    const dropped = this.store.fleets.filter((f) => f.watch && !led.includes(f) && others.some((id) => f.ships.includes(id) && !this.store.division(id)?.retreating));
     if (dropped.length) this.toasts.show(S.lanes.dropped(dropped.map((f) => S.fleet(f.number)).join(", ")), "info", 8000);
     this.syncPending();
     this.requestDraw();
@@ -1929,7 +1935,7 @@ export class Game {
     const [{ type, from, path, boards, lands }] = ways;
     const ticks = st.ticks(type, from, path);
     const name = (p: number) => provinceName(store, p);
-    if (fleet) return { text: S.sailingPreview(name(dest), ticks), crossing: ways };
+    if (fleet) return { text: (this.holding ? null : this.chasePreview(dest, ticks)) ?? S.sailingPreview(name(dest), ticks), crossing: ways };
     // Off the ship at a shore of another they need what it takes to attack, and at sea it does not come back.
     const hostile = ways.filter((w) => w.lands >= 0 && store.provinces[w.lands].controller !== store.factionId);
     const spent = hostile.flatMap((w) => w.divisions).filter((id) => store.isSpent(store.division(id)!)).length;
@@ -1957,6 +1963,17 @@ export class Game {
       convoy ? S.shipsEscort(name(convoy.gather), convoy.apart) : mixed ? S.shipsStayBehind : "",
     ].filter(Boolean).join(" · ");
     return { text, crossing: ways, lost };
+  }
+
+  /** That a click of the fleet there goes after an enemy, and which, or null. */
+  private chasePreview(sea: number, ticks: number): string | null {
+    const { store } = this;
+    const foes = this.prey.at(store, sea, performance.now()).ids.flatMap((id) => store.division(id) ?? []);
+    if (!foes.length) return null;
+    const nations = new Set(foes.map((d) => d.faction));
+    const nation = nations.size === 1 ? store.static!.faction(foes[0].faction) : undefined;
+    const ships = foes.filter((d) => store.isShip(d)).length;
+    return S.lanes.chasePreview(nation?.name || nation?.key || S.lanes.foes, ships, foes.length - ships, ticks);
   }
 
   /** The preview once more, for the ways it had no time to ask for. */
@@ -2246,10 +2263,10 @@ export class Game {
     const ways = together ? waysOver(this.store, going, dest, (id) => this.store.division(id)?.province ?? -1) : [];
     const escort = ways === undefined || !!ways?.length; // as long as nobody here can tell, the staff sees who walks
     if (going.length < this.selected.size && !escort) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
-    const prey = append || this.troops().length ? [] : preyAt(this.store, dest);
+    const { ids: prey, sea } = append || this.troops().length ? { ids: [], sea: dest } : this.prey.at(this.store, dest, performance.now());
     const { fleets, others } = this.wholeFleets(going);
-    const move = (seq: number, ids: readonly number[]) => {
-      if (seq) this.pending.set(seq, ids.map((division) => ({ division, dest, append })));
+    const move = (seq: number, ids: readonly number[], to = dest) => {
+      if (seq) this.pending.set(seq, ids.map((division) => ({ division, dest: to, append })));
       else this.unsent();
       return seq > 0;
     };
@@ -2262,7 +2279,7 @@ export class Game {
       return this.requestDraw();
     }
     if (prey.length) {
-      move(this.session.order({ case: "chaseShips", value: { divisionIds: going, prey, province: dest } }), going);
+      move(this.session.order({ case: "chaseShips", value: { divisionIds: going, prey, province: sea } }), going, sea);
       const left = this.leaving(going);
       if (left.length && left.length < going.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
       this.syncPending();
@@ -2270,6 +2287,8 @@ export class Game {
     }
     for (const { number, ships } of this.store.fleets) {
       if (fleets.includes(number) && !move(this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } }), ships)) return;
+      const home = this.store.fleets.find((f) => f.number === number)?.watch?.home ?? dest;
+      if (fleets.includes(number) && home !== dest) this.toasts.show(S.lanes.moved(S.fleet(number), provinceName(this.store, dest)));
       // The fleet goes without those that retreat. When none can go, the refusal says it.
       const left = fleets.includes(number) ? this.leaving(ships) : [];
       if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));

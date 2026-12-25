@@ -9,7 +9,7 @@ use sim::{
 use staff::{
     Against, Army, Broken, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack,
     Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules, Staff,
-    Stance, Standing, Task, Unguarded, UnitType, Wait,
+    Stance, Standing, Task, Unguarded, UnitType, Wait, Waits,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -740,11 +740,20 @@ fn escort_message(escort: &Escort) -> pb::EscortPlan {
 }
 
 fn chase_message(chase: &Chase) -> pb::ChasePlan {
-    let Chase { ships, prey, at } = chase;
+    let Chase {
+        ships,
+        prey,
+        at,
+        waits,
+    } = chase;
     pb::ChasePlan {
         ships: ships.iter().map(|ship| ship.0).collect(),
         prey: prey.iter().map(|ship| ship.0).collect(),
         at: at.0,
+        wait: waits.map(|Waits { since, beaten }| pb::chase_plan::Wait {
+            until: since.saturating_add(Waits::TICKS),
+            beaten,
+        }),
     }
 }
 

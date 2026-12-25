@@ -89,7 +89,7 @@ impl Plans {
         Self {
             tick: desk.tick.unwrap_or(0),
             armies: armies.collect(),
-            fleets: desk.fleets.clone(),
+            fleets: desk.fleets.to_keep(),
             left: left_to_take(desk),
             owners: owners(desk),
             divided: divided.map(|a| a.id).collect(),

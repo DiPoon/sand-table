@@ -34,9 +34,7 @@ impl Desk {
             }
             &Order::Recall { division } => {
                 self.recall(map, division)?;
-                self.fleets.end_chase(&[division]);
-                self.fleets.leave_escort(&[division]);
-                self.unwatch(division);
+                self.recall_ship(division);
                 Ok(())
             }
             &Order::MoveNext {

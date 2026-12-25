@@ -3,6 +3,8 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
 use sim::{Command, DivisionId, Engine, FactionId, ProvinceId, State, UnitTypeId, World};
 use staff::{Change, Fleet, Map, Order, Plans, Refusal, Staff};
@@ -76,6 +78,7 @@ impl Game {
     }
 
     fn step(&mut self) {
+        common::check_kept(&mut self.staff, &self.map, us());
         let orders = self.staff.commands().into_iter();
         let commands: Vec<_> = orders
             .map(|order| Command {
@@ -86,6 +89,7 @@ impl Game {
         let result = self.engine.step(&mut self.state, &commands);
         assert_eq!(result.rejections, []);
         self.staff.observe(&self.view());
+        common::check_kept(&mut self.staff, &self.map, us());
     }
 
     fn wait(&mut self, ticks: usize) {
@@ -95,7 +99,9 @@ impl Game {
     }
 
     fn order(&mut self, order: Order) -> Result<(), Refusal> {
-        self.staff.order(&order)
+        let answer = self.staff.order(&order);
+        common::check_kept(&mut self.staff, &self.map, us());
+        answer
     }
 
     /// 함대마다의 번호와 든 군함.

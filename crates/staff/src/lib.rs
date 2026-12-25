@@ -65,7 +65,7 @@ mod supply;
 mod watch;
 
 pub use army::{AfterRally, Army, Ending, Stance, Wait};
-pub use chase::Chase;
+pub use chase::{Chase, Waits};
 pub use division::{Assignment, Division};
 pub use escort::{Broken, Escort, Unguarded};
 pub use fleets::Fleet;

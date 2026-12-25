@@ -132,24 +132,36 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     await expect(page.locator(".notice-log")).toBeHidden();
   });
 
-  await test.step("a right click on them has the fleet go after them, and it says when they are lost", async () => {
+  await test.step("a right click on them has the fleet go after them, and wait for them a while when they are lost", async () => {
     const card = page.locator(".army.fleet:visible").first();
     await show("france", dover, 2, true);
     await row(page, "프랑스").locator("button").click();
     await expect.poll(() => offCentre(page, dover)).toBeLessThan(5);
     await pause(page);
     const at = await page.evaluate((id) => window.sandtable.screenOf(id)!, dover);
+    await page.mouse.move(at.x, at.y);
+    await expect(page.locator(".hint")).toContainText(/프랑스 군함 2척 쫓기 · /);
     await page.mouse.click(at.x, at.y, { button: "right" });
-    await expect(card).toContainText("의 적을 쫓는 중");
-    const chases = () => page.evaluate(() => window.sandtable.store.chases.map((c) => [c.ships.length, c.prey.length, c.at]));
+    await expect(card).toContainText("쫓는 중 · ");
+    const chases = () => page.evaluate(() => window.sandtable.store.chases.map((c) => [c.ships.length, c.prey.length, c.at, !!c.wait]));
     const picked = await page.evaluate(() => window.sandtable.selected.size);
-    expect(await chases()).toEqual([[picked, 2, dover]]);
+    expect(await chases()).toEqual([[picked, 2, dover, false]]);
+    await expect(page.locator(".panel")).toContainText("쫓는 중 · ");
     await page.screenshot({ path: "test-results/screens/enemies-chase.png" });
     await show("france", dover, 0, true);
     await resume(page);
-    await expect(page.locator(".toast", { hasText: "에서 적을 놓쳤습니다 · 거기 서 있습니다" })).toBeVisible({ timeout: 60_000 });
-    expect(await chases()).toEqual([]);
-    await expect(card).not.toContainText("쫓는 중");
+    // A day is over in a moment at this speed: stop as soon as they wait.
+    await page.waitForFunction(() => {
+      const waits = window.sandtable.store.chases.some((c) => c.wait);
+      if (waits) document.querySelector<HTMLElement>(".pause")!.click();
+      return waits;
+    }, null, { timeout: 60_000 });
+    await expect(page.locator(".toast", { hasText: "에서 적을 놓쳤습니다 · 하루 안에 다시 보이면 이어서 쫓습니다" })).toBeVisible();
+    expect(await chases()).toEqual([[picked, 2, dover, true]]);
+    await expect(card).toContainText("놓침 · 다시 보이면 쫓음");
+    await page.screenshot({ path: "test-results/screens/enemies-chase-waits.png" });
+    await page.keyboard.press("x");
+    await expect.poll(chases).toEqual([]);
+    await expect(card).not.toContainText("쫓");
   });
-  await pause(page);
 });

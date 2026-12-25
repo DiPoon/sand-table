@@ -1932,6 +1932,21 @@ pub struct ChasePlan {
     /// province ID: the sea where most of the prey was seen last
     #[prost(uint32, tag="3")]
     pub at: u32,
+    /// set while they stand there and none of the prey is in sight to fight
+    #[prost(message, optional, tag="4")]
+    pub wait: ::core::option::Option<chase_plan::Wait>,
+}
+/// Nested message and enum types in `ChasePlan`.
+pub mod chase_plan {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Wait {
+        /// the tick at which they give up
+        #[prost(uint64, tag="1")]
+        pub until: u64,
+        /// or else lost from sight
+        #[prost(bool, tag="2")]
+        pub beaten: bool,
+    }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FleetPlan {

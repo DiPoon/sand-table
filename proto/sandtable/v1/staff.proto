@@ -306,6 +306,12 @@ message ChasePlan {
   repeated uint32 ships = 1; // division IDs, one at least
   repeated uint32 prey = 2; // division IDs, one at least
   uint32 at = 3; // province ID: the sea where most of the prey was seen last
+  Wait wait = 4; // set while they stand there and none of the prey is in sight to fight
+
+  message Wait {
+    uint64 until = 1; // the tick at which they give up
+    bool beaten = 2; // or else lost from sight
+  }
 }
 
 message FleetPlan {

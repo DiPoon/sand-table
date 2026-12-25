@@ -3,12 +3,14 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
 use sim::{
     Command, DivisionId, Engine, FactionId, Loss, PRODUCT, ProvinceId, Send, SendId, State,
     UnitTypeId, World,
 };
-use staff::{Change, Map, Order, Plans, Refusal, Staff, WATCH_REACH, Watch};
+use staff::{Change, Map, Order, Plans, Refusal, Staff, WATCH_REACH, Waits, Watch};
 use view::View;
 
 const SHIP: UnitTypeId = UnitTypeId(1);
@@ -106,6 +108,7 @@ impl Game {
     }
 
     fn step(&mut self) {
+        common::check_kept(&mut self.staff, &self.map, side(0));
         let orders = self.staff.commands();
         self.marches += orders.len();
         let command = |order| Command {
@@ -117,6 +120,15 @@ impl Game {
         assert_eq!(result.rejections, []);
         let view = self.view();
         self.staff.observe(&view);
+        common::check_kept(&mut self.staff, &self.map, side(0));
+    }
+
+    /// 규칙을 돌리지 않고 다음 틱의 뷰만 보인다.
+    fn look(&mut self) {
+        self.state.tick += 1;
+        let view = self.view();
+        self.staff.observe(&view);
+        common::check_kept(&mut self.staff, &self.map, side(0));
     }
 
     fn wait(&mut self, ticks: usize) {
@@ -146,7 +158,9 @@ impl Game {
     }
 
     fn order(&mut self, order: Order) -> Result<(), Refusal> {
-        self.staff.order(&order)
+        let answer = self.staff.order(&order);
+        common::check_kept(&mut self.staff, &self.map, side(0));
+        answer
     }
 
     fn at(&self, id: u32) -> usize {
@@ -810,6 +824,10 @@ impl Game {
         chases.map(|chase| chase.at.index()).collect()
     }
 
+    fn waits(&self) -> Option<Waits> {
+        self.staff.chases().first()?.waits
+    }
+
     /// 적의 군함이 바로 거기로 옮겨 간다.
     fn slip(&mut self, id: u32, to: usize) {
         self.own(id).location = p(to);
@@ -824,15 +842,75 @@ fn a_chase_follows_what_is_seen_and_stops_where_it_was_seen_last() {
     assert_eq!(g.chase(&[1], &[FOE], 7), Ok(()));
     g.wait(2);
     assert_eq!((g.chasing(), g.marches), (vec![7], 1));
-    g.slip(FOE, 6);
+    g.slip(FOE, 8);
     g.wait(2);
-    assert_eq!((g.chasing(), g.marches), (vec![6], 2));
+    assert_eq!((g.chasing(), g.marches), (vec![8], 2));
     g.slip(FOE, 30);
-    g.until("there", |g| g.at(1) == 6);
-    g.wait(2);
-    assert_eq!((g.chasing(), g.marches), (vec![], 2));
-    g.wait(20);
-    assert_eq!((g.at(1), g.marches), (6, 2));
+    g.until("there", |g| g.at(1) == 8);
+    // 하루를 기다리고, 그래도 보이지 않으면 끝난다.
+    let since = g.state.tick;
+    g.wait(1);
+    let since = since..=since + 1;
+    assert!(since.contains(&g.waits().unwrap().since));
+    g.until("over", |g| g.chasing().is_empty());
+    assert!((24..=26).contains(&(g.state.tick - since.start())));
+    assert_eq!((g.at(1), g.marches), (8, 2));
+}
+
+/// 놓쳤든 물리쳤든 하루 안에 다시 보이면 스스로 이어서 쫓고, 다시 놓치면 하루를 새로 센다.
+#[test]
+fn a_chase_goes_on_when_the_prey_comes_back_within_a_day() {
+    for beaten in [false, true] {
+        let mut g = Game::new(&[7]);
+        g.foe(FOE, SHIP, 8);
+        g.chase(&[1], &[FOE], 8).unwrap();
+        for at in [8, 9] {
+            // 규칙을 돌리지 않고, 물리쳤거나 놓친 뷰와 거기 닿은 뷰를 보인다.
+            g.slip(FOE, if beaten { at + 1 } else { 30 });
+            g.own(FOE).retreating = beaten;
+            g.look();
+            let ship = g.own(1);
+            (ship.location, ship.progress) = (p(at), 0);
+            ship.path.clear();
+            g.look();
+            assert_eq!(g.waits().map(|waits| waits.beaten), Some(beaten));
+            // 물러나 보이지 않게 된 뒤에도 물리친 것이다.
+            g.slip(FOE, 30);
+            g.state.tick += 20;
+            g.look();
+            assert_eq!(g.waits().map(|waits| waits.beaten), Some(beaten));
+            g.own(FOE).retreating = false;
+            g.slip(FOE, at + 1);
+            g.look();
+            assert_eq!((g.chasing(), g.waits()), (vec![at + 1], None));
+        }
+    }
+}
+
+/// 가라앉힌 적은 기다리지 않는다. 남은 적이 있으면 그것을 쫓는다.
+#[test]
+fn nobody_waits_for_prey_that_went_down() {
+    let mut g = Game::new(&[7]);
+    g.foe(FOE, SHIP, 7);
+    g.foe(FOE + 1, SHIP, 7);
+    g.chase(&[1], &[FOE, FOE + 1], 7).unwrap();
+    g.look();
+    g.remove(FOE);
+    g.look();
+    assert_eq!(g.staff.chases()[0].prey, [DivisionId(FOE + 1)]);
+    g.own(FOE + 1).retreating = true;
+    g.look();
+    assert!(g.waits().unwrap().beaten);
+    g.remove(FOE + 1);
+    g.look();
+    assert!(g.chasing().is_empty());
+    // 다른 바다에서 보이지 않게 된 적은 달아났는지도 모른다.
+    g.foe(FOE, SHIP, 8);
+    g.chase(&[1], &[FOE], 7).unwrap();
+    g.look();
+    g.remove(FOE);
+    g.look();
+    assert_eq!(g.staff.chases().len(), 1);
 }
 
 /// 다 간 자리에서 다시 보이면 이어서 쫓는다.
@@ -876,6 +954,65 @@ fn a_chase_follows_most_of_them() {
     assert_eq!(g.chasing(), [6]);
 }
 
+/// 수가 같으면 쫓던 적이 옮겨 간 쪽을 따라간다. 번호가 작은 바다도, 새로 보인 다른 적도 아니다.
+#[test]
+fn a_chase_stays_with_those_it_was_after() {
+    for (after, to, other) in [(8, 9, 6), (6, 5, 8)] {
+        let mut g = Game::new(&[7]);
+        g.foe(FOE, SHIP, other);
+        g.foe(FOE + 1, SHIP, after);
+        g.chase(&[1], &[FOE, FOE + 1], after).unwrap();
+        g.look();
+        g.slip(FOE + 1, to);
+        g.look();
+        assert_eq!(g.chasing(), [to]);
+    }
+}
+
+/// 쫓던 적이 둘로 똑같이 갈리면 어느 쪽 번호도 늘 이기지는 않는다.
+#[test]
+fn a_chase_of_two_that_part_goes_either_way() {
+    let mut ways = Vec::new();
+    for wait in 1..=2 {
+        let mut g = Game::new(&[7]);
+        g.foe(FOE, SHIP, 8);
+        g.foe(FOE + 1, SHIP, 8);
+        g.chase(&[1], &[FOE, FOE + 1], 8).unwrap();
+        for _ in 0..wait {
+            g.look();
+        }
+        g.slip(FOE, 7);
+        g.slip(FOE + 1, 9);
+        g.look();
+        let at = g.chasing();
+        g.look();
+        assert_eq!(g.chasing(), at); // 정한 다음에는 그쪽이다
+        ways.extend(at);
+    }
+    ways.sort_unstable();
+    assert_eq!(ways, [7, 9]);
+}
+
+/// 계획이 묵은 채 끊겨도 쫓던 배는 돌아서지 않고, 가지 못했다고 알리지도 않는다.
+#[test]
+fn a_chase_goes_on_from_plans_that_are_some_ticks_old() {
+    let mut g = Game::new(&[5]);
+    g.foe(FOE, SHIP, 6);
+    g.chase(&[1], &[FOE], 6).unwrap();
+    g.wait(1);
+    let old = g.staff.plans();
+    g.slip(FOE, 7);
+    g.wait(2);
+    g.slip(FOE, 30);
+    let view = g.view();
+    g.staff = Staff::restart(g.map.clone(), side(0), &view, &[], Some(&old));
+    assert_eq!(g.staff.cut_short(), []);
+    let marches = g.marches;
+    g.until("there", |g| g.at(1) == 7);
+    g.wait(2);
+    assert_eq!((g.chasing(), g.marches), (vec![7], marches));
+}
+
 /// 지키던 함대는 쫓는 동안 다른 일에 나서지 않고, 놓치면 제자리로 돌아가 이어서 지킨다.
 #[test]
 fn a_watch_goes_on_from_its_home_after_a_chase() {
@@ -890,9 +1027,14 @@ fn a_watch_goes_on_from_its_home_after_a_chase() {
     g.wait(1);
     assert_eq!(g.chasing(), [7]);
     assert!(g.own(1).path.is_empty() && g.own(2).path.is_empty());
-    g.remove(FOE);
-    g.until("lost", |g| g.chasing().is_empty());
-    assert_eq!((g.at(1), g.at(2)), (7, 7));
+    g.slip(FOE, 8);
+    g.look();
+    g.slip(FOE, 30);
+    g.until("there", |g| g.at(1) == 8 && g.at(2) == 8);
+    g.wait(10);
+    assert_eq!((g.at(1), g.at(2), g.chasing()), (8, 8, vec![8])); // 기다린다
+    g.until("over", |g| g.chasing().is_empty());
+    assert_eq!((g.at(1), g.at(2)), (8, 8));
     g.until("home", |g| g.at(1) == 5 && g.at(2) == 5);
     assert_eq!(g.watch(1).unwrap().home, p(5));
     g.sunk = vec![9];
@@ -900,9 +1042,9 @@ fn a_watch_goes_on_from_its_home_after_a_chase() {
     assert_eq!(g.out(1), Some(9));
 }
 
-/// 배를 탄 사단도 쫓는다. 뭍에 내리거나 져서 물러나는 적은 놓친 것과 같다.
+/// 배를 탄 사단도 쫓는다. 뭍에 내렸거나 져서 물러나는 적은 다시 바다에 나오기를 기다린다.
 #[test]
-fn a_chase_ends_with_prey_that_is_ashore_or_beaten() {
+fn a_chase_waits_for_prey_that_is_ashore_or_beaten() {
     for (unit, lands) in [(TROOP, true), (TROOP, false), (SHIP, false)] {
         let mut g = Game::new(&[5]);
         g.foe(FOE, unit, 7);
@@ -918,14 +1060,13 @@ fn a_chase_ends_with_prey_that_is_ashore_or_beaten() {
         } else {
             g.own(FOE).retreating = true;
         }
-        g.state.tick += 1;
-        let view = g.view();
-        g.staff.observe(&view);
-        assert!(g.chasing().is_empty(), "{lands}");
+        g.look();
+        let beaten = !lands;
+        assert_eq!(g.waits().map(|waits| waits.beaten), Some(beaten));
     }
 }
 
-/// 다른 명령을 받은 배는 더 쫓지 않는다. X는 지키기도 그만두게 한다.
+/// 다른 명령을 받은 배는 더 쫓지 않는다. X는 쫓기만 그만두게 하고, 한 번 더 누르면 지키기도 그만두게 한다.
 #[test]
 fn another_order_ends_a_chase() {
     let start = || {
@@ -955,6 +1096,7 @@ fn another_order_ends_a_chase() {
         let mut g = start();
         g.order(order.clone()).unwrap();
         assert_eq!(chasers(&g), [2], "{order:?}");
+        assert!(g.watch(1).is_some(), "{order:?}");
     }
     let to_all = [
         Order::MoveFleet { fleet, destination },
@@ -965,8 +1107,16 @@ fn another_order_ends_a_chase() {
         let mut g = start();
         g.order(order.clone()).unwrap();
         assert!(chasers(&g).is_empty(), "{order:?}");
-        let stops = matches!(order, Order::RecallFleet { .. });
-        assert_eq!(g.watch(1).is_none(), stops, "{order:?}");
+        assert!(g.watch(1).is_some(), "{order:?}");
+    }
+    for order in [Order::Recall { division }, Order::RecallFleet { fleet }] {
+        let mut g = start();
+        g.wait(3);
+        assert_ne!(g.at(1), 5);
+        g.order(order.clone()).unwrap();
+        g.until("home", |g| g.at(1) == 5);
+        g.order(order.clone()).unwrap();
+        assert!(g.watch(1).is_none(), "{order:?}");
     }
     // 다른 배를 쫓으라는 것도 다른 명령이다.
     let mut g = start();
@@ -1001,6 +1151,22 @@ fn chases_outlast_a_restart_right_after_one_ship_leaves() {
     g.order(away).unwrap();
     g.restart();
     assert_eq!(g.chasing(), [3, 7]);
+}
+
+/// 어떤 차례로 고르고 어떤 배가 먼저 가라앉아도 맡긴 계획이 다시 읽힌다. 명령과 뷰마다 `check_kept`가 본다.
+#[test]
+fn chases_are_kept_in_order_whatever_happens() {
+    let mut g = Game::new(&[5, 5, 5]);
+    g.foe(FOE, SHIP, 7);
+    g.foe(FOE + 1, SHIP, 7);
+    g.foe(FOE + 2, SHIP, 3);
+    g.chase(&[3, 2, 3], &[FOE + 1, FOE, FOE], 7).unwrap();
+    g.chase(&[1], &[FOE + 2], 3).unwrap();
+    g.chase(&[3, 1], &[FOE + 1, FOE], 7).unwrap();
+    assert_eq!(g.staff.chases().len(), 2);
+    g.remove(1);
+    g.look();
+    assert_eq!(g.staff.chases().len(), 2);
 }
 
 /// 져서 물러나는 배는 빠지고 나머지는 이어서 쫓는다.
@@ -1044,7 +1210,13 @@ fn a_chase_outlasts_a_restart() {
     g.wait(2);
     assert_eq!((g.chasing(), g.marches), (vec![7], 2));
     assert_eq!(g.staff.plans().since(&kept), Change::Ground);
-    g.remove(FOE);
-    g.until("lost", |g| g.chasing().is_empty());
+    g.slip(FOE, 8);
+    g.look();
+    g.slip(FOE, 30);
+    g.until("there", |g| g.waits().is_some());
     assert_eq!(g.staff.plans().since(&kept), Change::Decisions);
+    let waits = g.waits();
+    g.restart();
+    g.wait(3);
+    assert_eq!(g.waits(), waits);
 }

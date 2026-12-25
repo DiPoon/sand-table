@@ -42,12 +42,23 @@ pub(crate) struct Fleets {
     pub escorts: Vec<Escort>,
     /// 이번 뷰에 깨진 호위.
     pub broken: Vec<Broken>,
+    /// 지난 뷰에 보인, 쫓기는 적과 있던 칸.
+    pub sighted: Vec<(DivisionId, ProvinceId)>,
     /// 지금까지 본 군함 가운데 가장 큰 번호. 그보다 큰 것은 새로 만든 군함이다. 함대에 없는 군함이 새것인지, 플레이어가 뺀 것인지를
     /// 다시 접속한 뒤에도 이것으로 가린다.
     pub newest: Option<DivisionId>,
 }
 
 impl Fleets {
+    /// 다시 접속할 때 이을 것. 뷰 하나에만 쓰는 것은 뺀다.
+    pub(crate) fn to_keep(&self) -> Self {
+        Self {
+            broken: Vec::new(),
+            sighted: Vec::new(),
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn get(&self, number: u32) -> Option<&Fleet> {
         self.list.iter().find(|fleet| fleet.number == number)
     }
@@ -85,6 +96,11 @@ impl Fleets {
             fleet.ships.dedup();
         }
         self.list.retain(|fleet| !fleet.ships.is_empty());
+    }
+
+    /// 쫓기나 호위가 이 군함을 부리는가. 그동안 지키기는 부리지 않는다.
+    pub(crate) fn is_led(&self, ship: DivisionId) -> bool {
+        self.is_chasing(ship) || self.is_escorting(ship)
     }
 
     /// 플레이어가 이 군함이나 사단을 따로 보냈다. 쫓기와 호위에서 빠진다. 함대가 전에 나섰던 바다로 보냈더라도 지키기가 돌려세우지 않는다.
@@ -149,6 +165,7 @@ impl Desk {
             chases: Vec::new(),
             escorts: Vec::new(),
             broken: Vec::new(),
+            sighted: Vec::new(),
             newest: left.last().map(|&(id, _)| id),
         };
         for number in 1..=Fleet::MAX {
@@ -215,8 +232,12 @@ impl Desk {
 
     /// 함대의 `X`: 군함마다 직접 받은 명령과 쌓아 둔 목적지를 거둔다. 지키기도 그만둔다.
     pub(crate) fn recall_fleet(&mut self, map: &Map, fleet: u32) -> Result<(), Refusal> {
+        let ships = self.fleets.get(fleet).map(|fleet| fleet.ships.clone());
+        let ordered = ships.is_some_and(|ships| ships.iter().any(|&ship| self.fleets.is_led(ship)));
         self.leave_chase(fleet);
-        let watched = self.fleets.get_mut(fleet).and_then(|f| f.watch.take());
+        // 쫓거나 호위하던 함대는 그것만 그만두고 제자리로 돌아간다. 거기서 한 번 더 누르면 지키기도 그만둔다.
+        let watch = self.fleets.get_mut(fleet).map(|fleet| &mut fleet.watch);
+        let watched = watch.and_then(|w| if ordered { w.clone() } else { w.take() });
         let recalled = self.each_ship(fleet, |desk, ship| desk.recall(map, ship));
         // 모두 물러나는 중이라 거둘 이동이 없어도, 지키기는 그만뒀다.
         if watched.is_some() { Ok(()) } else { recalled }
@@ -230,8 +251,18 @@ impl Desk {
         self.fleets.leave_escort(&ships);
     }
 
+    /// 군함 하나의 `X`: 쫓기나 호위에서 뺀다. 그런 것이 없었으면 함대의 지키기를 그만둔다.
+    pub(crate) fn recall_ship(&mut self, ship: DivisionId) {
+        let led = self.fleets.is_led(ship);
+        self.fleets.end_chase(&[ship]);
+        self.fleets.leave_escort(&[ship]);
+        if !led {
+            self.unwatch(ship);
+        }
+    }
+
     /// 이 군함이 든 함대의 지키기를 그만둔다. 지키는 함대의 군함 하나에 `X`를 누르면 그렇게 된다: 그 배만 멈추면 지키기가 다시 부른다.
-    pub(crate) fn unwatch(&mut self, ship: DivisionId) {
+    fn unwatch(&mut self, ship: DivisionId) {
         let mut fleets = self.fleets.list.iter_mut();
         if let Some(fleet) = fleets.find(|fleet| fleet.ships.contains(&ship)) {
             fleet.watch = None;

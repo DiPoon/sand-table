@@ -14,7 +14,7 @@ use sim::{
 };
 
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
-use crate::chase::Chase;
+use crate::chase::{Chase, Waits};
 use crate::escort::Escort;
 use crate::fleets::{Fleet, Fleets};
 use crate::map::Map;
@@ -29,7 +29,7 @@ use crate::watch::{Outmatched, Sortie, Watch};
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 16;
+const FORMAT: u32 = 17;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -211,7 +211,8 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
         list,
         chases,
         escorts,
-        broken: _, // 깨진 뷰에만 알린다
+        broken: _,  // 깨진 뷰에만 알린다
+        sighted: _, // 다음 뷰까지만 쓴다
         newest,
     } = fleets;
     write_all(e, list, |e, fleet| {
@@ -228,10 +229,20 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
         }
     });
     write_all(e, chases, |e, chase| {
-        let Chase { ships, prey, at } = chase;
+        let Chase {
+            ships,
+            prey,
+            at,
+            waits,
+        } = chase;
         write_all(e, ships, |e, ship| e.u32(ship.0));
         write_all(e, prey, |e, ship| e.u32(ship.0));
         write_place(e, Some(*at));
+        e.bool(waits.is_some());
+        if let Some(Waits { since, beaten }) = waits {
+            e.u64(*since);
+            e.bool(*beaten);
+        }
     });
     write_all(e, escorts, |e, escort| {
         let Escort {
@@ -260,13 +271,14 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
             watch: d.bool()?.then(|| read_watch(d, map)).transpose()?,
         })
     })?;
-    let chases = read_all(d, 14, |d| {
+    let chases = read_all(d, 15, |d| {
         Ok(Chase {
             ships: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
             prey: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
             at: read_place(d, map)?
                 .filter(|&p| map.is_sea(p))
                 .ok_or(DecodeError::Invalid("chases of the staff plans"))?,
+            waits: d.bool()?.then(|| read_waits(d)).transpose()?,
         })
     })?;
     check_chases(&chases)?;
@@ -307,6 +319,7 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
         chases,
         escorts,
         broken: Vec::new(),
+        sighted: Vec::new(),
         newest: (newest != 0).then_some(DivisionId(newest)),
     })
 }
@@ -334,6 +347,13 @@ fn check_escorts(map: &Map, escorts: &[Escort], chases: &[Chase]) -> Result<()> 
     } else {
         Err(DecodeError::Invalid("escorts of the staff plans"))
     }
+}
+
+fn read_waits(d: &mut Decoder<'_>) -> Result<Waits> {
+    Ok(Waits {
+        since: d.u64()?,
+        beaten: d.bool()?,
+    })
 }
 
 fn check_chases(chases: &[Chase]) -> Result<()> {
@@ -1024,13 +1044,19 @@ mod tests {
             ships: ids(ships),
             prey: ids(prey),
             at: sea,
+            waits: None,
         };
         let with = |chases: &[Chase]| {
             let mut desk = Desk::new(FactionId::from_index(0));
             desk.fleets.chases = chases.to_vec();
             plans(&map, &desk)
         };
-        let good = with(&[chase(&[3, 5], &[9]), chase(&[4], &[9, 10])]);
+        let (since, beaten) = (77, true);
+        let waiting = Chase {
+            waits: Some(Waits { since, beaten }),
+            ..chase(&[4], &[9, 10])
+        };
+        let good = with(&[chase(&[3, 5], &[9]), waiting]);
         assert_eq!(again(&map, &good).unwrap(), good);
         let ashore = Chase {
             at: ProvinceId(0),
@@ -1071,6 +1097,7 @@ mod tests {
                     ships: ids(chasing),
                     prey: ids(&[99]),
                     at: ProvinceId(1),
+                    waits: None,
                 });
             }
             plans(&map, &desk)

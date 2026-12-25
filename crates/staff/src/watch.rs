@@ -266,7 +266,7 @@ impl Desk {
         let ours = d.path.back().is_none_or(|&to| {
             to == watch.home || Some(to) == watch.bound // 지키기가 보낸 길이다
         });
-        let busy = self.fleets.is_chasing(ship) || self.fleets.is_escorting(ship);
+        let busy = self.fleets.is_led(ship);
         let free = d.waypoints.is_empty() && !busy;
         (!d.retreating && free && ours).then_some(index)
     }

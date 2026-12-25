@@ -161,7 +161,9 @@ pub(crate) fn resume(
         let repelled = d.retreating && plans.goals(d.id).is_some();
         // 처음 닿는 땅에서 멈출 사단의 길이 더 멀리 남아 있던 것은 끊긴 것이 아니다. 길이 바다에서 끝나면 내리지 못한다.
         let ashore = lands && !map.is_sea(d.path.back().copied().unwrap_or(d.location));
-        if repelled || (by_hand == Some(Way::CutShort) && !ashore) {
+        // 쫓거나 호위하는 군함이 갈 바다는 참모가 고친다. 처음 보낸 곳과 다른 것은 끊긴 것이 아니다.
+        let led = desk.fleets.is_led(d.id);
+        if !led && (repelled || (by_hand == Some(Way::CutShort) && !ashore)) {
             cut_short.push(d.id);
         }
         // 배를 탈 해안에서 기다리던 사단은 군단이 데려가지 않는다.
@@ -191,6 +193,7 @@ pub(crate) fn resume(
         let last = desk.divisions.last().map(|d| d.id);
         desk.fleets.newest = desk.fleets.newest.min(last);
         desk.keep_fleets(map);
+        desk.catch_up_chases(map);
     } else {
         desk.form_fleets(map);
     }

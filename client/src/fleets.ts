@@ -36,12 +36,64 @@ export function wholeFleets(store: Store, ids: Iterable<number>): { fleets: numb
   return { fleets: whole.map((f) => f.number), others: [...left] };
 }
 
-/** Where it goes after an enemy, or -1. */
-const chasing = (store: Store, { ships }: Fleet) => store.chases.find((c) => c.ships.some((id) => ships.includes(id)))?.at ?? -1;
+/** What those of a fleet that go after an enemy are doing, or "". */
+function chasing(store: Store, { ships }: Fleet): string {
+  const chase = store.chases.find((c) => c.ships.some((id) => ships.includes(id)));
+  if (!chase) return "";
+  const gone = chase.ships.filter((id) => ships.includes(id));
+  const ticks = gone.flatMap((id) => {
+    const d = store.division(id);
+    return d ? [store.static!.ticks(d.type, d.province, d.path)] : [];
+  });
+  return S.lanes.chasing(placeName(store.static, chase.at), Math.max(0, ...ticks), gone.length < ships.length ? gone.length : 0, chase.wait);
+}
 
-/** Enemies at sea in a province, that warships can go after. Those that retreat are beaten already. */
-export const preyAt = (store: Store, sea: number): number[] =>
-  store.static!.isSea(sea) ? store.divisionsIn(sea).filter((d) => !d.own && !d.retreating).map((d) => d.id) : [];
+/** Whether warships of the fleet go after an enemy or along with divisions: until that is over it keeps no watch. */
+export const isLed = (store: Store, { ships }: Fleet) =>
+  [...store.chases, ...store.escorts].some((order) => order.ships.some((id) => ships.includes(id)));
+
+/** For how long after an enemy sailed on, in milliseconds, a click on the sea where it was is still meant for it. */
+const SLIP = 1000;
+
+/** The enemies at sea that can be gone after, and where they were a moment ago: a click comes later than the eye. */
+export class Prey {
+  private seen = new Map<number, number>();
+  /** Those that sailed on, or out of sight: from where, and when. */
+  private slipped = new Map<number, { from: number; at: number }>();
+
+  reset() {
+    this.seen.clear();
+    this.slipped.clear();
+  }
+
+  /** After each view. `now`: the time on the wall. */
+  observe(store: Store, now: number) {
+    const st = store.static!;
+    const before = this.seen;
+    this.seen = new Map(store.divisions.filter((d) => !d.own && !d.retreating && st.isSea(d.province)).map((d) => [d.id, d.province]));
+    const down = new Set(store.lastRemoved.filter((r) => r.destroyed).map((r) => r.id));
+    for (const [id, from] of before) {
+      if (this.seen.get(id) === from) continue;
+      if (this.seen.has(id) || !(store.division(id) || down.has(id))) this.slipped.set(id, { from, at: now }); // else it is beaten, or ashore
+      else this.slipped.delete(id);
+    }
+    for (const [id, { at }] of this.slipped) if (now - at > SLIP) this.slipped.delete(id);
+  }
+
+  /** Those that an order to this sea is about, and where most of them are. */
+  at(store: Store, sea: number, now: number): { ids: number[]; sea: number } {
+    if (!store.static!.isSea(sea)) return { ids: [], sea };
+    const there = store.divisionsIn(sea).filter((d) => !d.own && !d.retreating).map((d) => d.id);
+    if (there.length) return { ids: there, sea };
+    const ids = [...this.slipped].filter(([, s]) => s.from === sea && now - s.at <= SLIP).map(([id]) => id).sort((a, b) => a - b);
+    const seas = new Map<number, number>();
+    for (const id of ids) {
+      const at = this.seen.get(id);
+      if (at !== undefined) seas.set(at, (seas.get(at) ?? 0) + 1);
+    }
+    return { ids, sea: [...seas].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? sea };
+  }
+}
 
 /** What a fleet that crosses the sea with divisions, chases an enemy or keeps the sea lanes is doing, or "" for one that does none of it. `stuck`: it waits for the player. */
 export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: boolean } {
@@ -52,7 +104,7 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: bool
     const n = convoy.troops.length;
     return { text: convoy.sailing ? S.lanes.escorting(n, placeName(store.static, convoy.to)) : S.lanes.gathering(n, placeName(store.static, convoy.gather)), stuck: false };
   }
-  if (after >= 0) return { text: S.lanes.chasing(placeName(store.static, after)), stuck: false };
+  if (after) return { text: after, stuck: false };
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
@@ -164,12 +216,15 @@ export class Sorties {
 
 /** What the watch of a fleet came to in the last day, in lines of text. */
 export function watchFacts(store: Store, fleet: Fleet, sorties: Sorties): string[] {
-  if (!fleet.watch) return [];
+  const led = isLed(store, fleet) ? [watchOf(store, fleet).text] : [];
+  if (!fleet.watch) return led;
+  const { home } = fleet.watch;
+  if (led.length && fleet.ships.every((id) => store.division(id)?.province !== home)) led.push(S.lanes.empty(placeName(store.static, home)));
   const near = new Set(watched(store, fleet));
   const lost = { near: 0, beyond: 0 };
   for (const sea of store.lostSeas()) lost[near.has(sea) ? "near" : "beyond"] += store.lostAt(sea);
   const vain = sorties.inVain(store, fleet.number);
-  return [S.lanes.lost(lost.near, lost.beyond), ...(vain ? [S.lanes.vain(vain)] : [])];
+  return [...led, S.lanes.lost(lost.near, lost.beyond), ...(vain ? [S.lanes.vain(vain)] : [])];
 }
 
 /** Something the player has to see to: a fleet that waits, and the sea it is about. */

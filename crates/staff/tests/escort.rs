@@ -3,6 +3,8 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
 use sim::{Command, DivisionId, Engine, FactionId, ProvinceId, State, UnitTypeId, World};
 use staff::{Broken, Escort, Map, Order, Plans, Refusal, Staff, Unguarded};
@@ -90,6 +92,7 @@ impl Game {
     }
 
     fn step(&mut self) {
+        common::check_kept(&mut self.staff, &self.map, side(0));
         let command = |order| Command {
             faction: side(0),
             order,
@@ -99,6 +102,7 @@ impl Game {
         assert_eq!(result.rejections, []);
         let view = self.view();
         self.staff.observe(&view);
+        common::check_kept(&mut self.staff, &self.map, side(0));
     }
 
     fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
@@ -372,7 +376,12 @@ fn who_is_routed_at_the_dock_is_told_of() {
         let routed = g.own_mut(1);
         (routed.retreating, routed.progress) = (true, 0);
         routed.path.clear();
-        assert_eq!(g.breaks(), [(vec![1], Unguarded::LeftBehind)]);
+        if !sailing {
+            g.step(); // 바로 안다. 그 사단을 기다리지 않는다
+            assert_eq!(g.broken(), [(vec![1], Unguarded::LeftBehind)]);
+        } else {
+            assert_eq!(g.breaks(), [(vec![1], Unguarded::LeftBehind)]);
+        }
         assert_eq!(g.only().troops, [DivisionId(2)]);
         g.until("the other one lands", |g| g.at(2) == BEACH);
         assert!(!is_at_sea(g.at(1)) && g.at(1) != BEACH);

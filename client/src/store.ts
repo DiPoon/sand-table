@@ -548,6 +548,8 @@ export interface Chase {
   ships: number[];
   prey: number[];
   at: number;
+  /** They stand there, with none of the prey in sight to fight, and give up at the tick `until`. `beaten`: they won, or else they lost sight of it. */
+  wait: { until: number; beaten: boolean } | null;
 }
 
 /** Warships under one number. */
@@ -1063,7 +1065,8 @@ export class Store {
       ships: [...ships],
       watch: watch && { home: watch.home, reach: watch.reach, out: watch.out ?? -1, resting: [...watch.resting], outmatched: [...watch.outmatched], barred: watch.barred },
     }));
-    this.chases = (this.plan?.chases ?? []).map(({ ships, prey, at }) => ({ ships: [...ships], prey: [...prey], at }));
+    this.chases = (this.plan?.chases ?? []).map(({ ships, prey, at, wait }) => (
+      { ships: [...ships], prey: [...prey], at, wait: wait ? { until: Number(wait.until), beaten: wait.beaten } : null }));
     this.escorts = (this.plan?.escorts ?? []).map(({ ships, troops, gather, waters, to, sailing }) => (
       { ships: [...ships], troops: [...troops], gather, waters, to, sailing }));
     this.brokenEscorts = (this.plan?.brokenEscorts ?? []).map(({ troops, reason }) => ({ troops: [...troops], reason }));
