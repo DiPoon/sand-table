@@ -199,6 +199,7 @@ pub(crate) fn resume(
         desk.fleets.newest = desk.fleets.newest.min(last);
         desk.keep_fleets(map);
         desk.catch_up_chases(map, &astray);
+        desk.leave_beaten(map, &astray);
     } else {
         desk.form_fleets(map);
     }

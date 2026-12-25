@@ -835,3 +835,46 @@ fn a_beaten_warship_is_not_called_back_to_the_convoy() {
         g.step();
     }
 }
+
+/// 사단이 아직 배를 타는 동안 진 군함도, 접속이 끊긴 사이에 진 군함도 다시 불려 가지 않는다.
+#[test]
+fn a_warship_beaten_during_boarding_or_while_away_stays_out() {
+    for away in [false, true] {
+        let mut world: World = grid(WIDTH, 1, 2, 0);
+        world.initial_control.fill(Some(side(0)));
+        for at in FIRST..=LAST {
+            flood(&mut world, at, &[at - 1, at + 1]);
+        }
+        for lane in &mut world.provinces[FIRST].lanes {
+            lane.distance = if lane.to == p(FIRST + 1) { 1 } else { 400 };
+        }
+        let mut g = Game::on(world, &[(PIER, UnitTypeId(0))], &[FIRST, FIRST, FIRST]);
+        g.escort(&[2, 3, 4], &[1], BEACH).unwrap();
+        g.until("boarding", |g| !g.own(1).path.is_empty());
+        assert!(g.only().sailing && !is_at_sea(g.at(1)));
+        if away {
+            // 사단은 다음 바다까지 갔고, 진 군함은 뒤의 바다에 있다.
+            g.own_mut(2).org = 0;
+            for id in [1, 3, 4] {
+                g.own_mut(id).location = p(FIRST + 1);
+            }
+            let past = g.own_mut(1).path.iter().position(|&at| at == p(FIRST + 1));
+            g.own_mut(1).path.drain(..=past.unwrap());
+            g.restart();
+        } else {
+            let full = g.own(2).org;
+            let mut foe = g.own(2).clone();
+            (foe.id, foe.faction) = (DivisionId(99), side(1));
+            g.state.divisions.push(foe);
+            g.own_mut(2).org = full / 20;
+            g.until("one is beaten", |g| g.own(2).retreating);
+            assert!(!is_at_sea(g.at(1)));
+            g.remove(99);
+        }
+        assert_eq!(g.only().ships, [DivisionId(3), DivisionId(4)]);
+        g.until("afloat", |g| is_at_sea(g.at(1)));
+        let refuge = g.at(2);
+        g.until("across", |g| g.at(1) == BEACH);
+        assert_eq!(g.at(2), refuge);
+    }
+}

@@ -1271,6 +1271,34 @@ fn a_ship_beaten_beside_a_near_sea_does_not_go_back() {
     }
 }
 
+/// 접속이 끊긴 사이에 지고 다 물러난 배도 쫓기에서 빠져 있다. 지쳤어도 적이 있는 바다에 선 배는 이어서 쫓는다.
+#[test]
+fn a_ship_beaten_while_away_does_not_go_back() {
+    let mut g = Game::new(&[5]);
+    g.foe(FOE, SHIP, 7);
+    g.chase(&[1], &[FOE], 7).unwrap();
+    g.until("there", |g| g.at(1) == 7);
+    let max = g.own(1).org;
+    g.own(1).org = max / 10;
+    g.restart();
+    assert_eq!(g.chasing().len(), 1);
+    // 끊긴 사이에 적을 따라 옆 바다로 갔다.
+    for d in &mut g.state.divisions {
+        d.location = p(8);
+    }
+    g.restart();
+    assert_eq!(g.chasing().len(), 1);
+    // 지치지 않은 배가 다른 바다에 있으면 진 것이 아니다.
+    (g.own(1).location, g.own(1).org) = (p(5), max);
+    g.restart();
+    assert_eq!(g.chasing().len(), 1);
+    g.own(1).org = 0;
+    g.restart();
+    assert!(g.chasing().is_empty());
+    g.wait(5);
+    assert_eq!(g.at(1), 5);
+}
+
 #[test]
 fn a_chase_that_cannot_be_is_refused() {
     let mut g = Game::new(&[5]);

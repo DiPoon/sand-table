@@ -15,11 +15,12 @@ use core::cmp::Reverse;
 use sim::{DivisionId, ProvinceId};
 use view::{DivisionView, View};
 
-use crate::desk::Desk;
+use crate::desk::{Desk, org_permille};
 use crate::fleets::Fleets;
 use crate::map::Map;
 use crate::order::Refusal;
 use crate::path::Pathfinder;
+use crate::watch::WORN;
 
 /// 쫓기 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +220,40 @@ impl Desk {
                 self.fleets.chases[i].at = end;
             }
         }
+    }
+
+    /// 다시 접속했다. 끊긴 사이에 져서 이미 다 물러난 군함은 쫓기와 호위에서 뺀다. 접속해 있었으면 물러날 때 빠졌다. 그런 군함은 가라고 한
+    /// 바다가 아닌 곳에 지친 채로 서 있다. `unheard`는 마지막 명령을 잃은 군함이라, 가지 못하고 선 것이다.
+    pub(crate) fn leave_beaten(&mut self, map: &Map, unheard: &[DivisionId]) {
+        let beaten = |ship: DivisionId, wanted: &[ProvinceId]| {
+            let d = self.find_division(ship).map(|i| &self.divisions[i]);
+            d.is_some_and(|d| {
+                let stands = d.path.is_empty() && !d.retreating && !unheard.contains(&ship);
+                stands && !wanted.contains(&d.location) && org_permille(map, d) < WORN
+            })
+        };
+        let mut left = Vec::new();
+        for chase in &self.fleets.chases {
+            // 맡겨 둔 계획이 묵었으면, 적이 보이는 바다에 선 배는 제대로 따라간 것이다.
+            let seen = self.enemies.iter().filter(|e| chase.prey.contains(&e.id));
+            let mut wanted: Vec<_> = seen.map(|e| e.location).collect();
+            wanted.push(chase.at);
+            left.extend(chase.ships.iter().filter(|&&ship| beaten(ship, &wanted)));
+        }
+        for escort in &self.fleets.escorts {
+            let beside = match escort.sailing {
+                true => self.beside_the_first(map, escort),
+                false => Some((escort.waters, None)),
+            };
+            // 떠 있는 사단이 없으면 군함이 어디 있어야 하는지 알 수 없다.
+            let Some((here, ahead)) = beside else {
+                continue;
+            };
+            let wanted = [here, ahead.map_or(here, |next| next.at)];
+            left.extend(escort.ships.iter().filter(|&&ship| beaten(ship, &wanted)));
+        }
+        self.fleets.end_chase(&left);
+        self.fleets.leave_escort(&left);
     }
 
     /// 우리 군함이 그 바다에 있는가.

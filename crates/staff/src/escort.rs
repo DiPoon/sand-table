@@ -368,6 +368,13 @@ impl Desk {
             }
             escort.sailing = true;
         }
+        // 져서 물러나는 군함은 빠진다. 물러날 바다가 한 틱 거리면 다음 뷰에서는 이미 다 물러났으므로, 사단이 아직 배를 타는 중이어도 지금
+        // 뺀다. 두면 다시 불려 간다.
+        let before = escort.ships.clone();
+        escort.ships.retain(|&ship| {
+            let at = self.find_division(ship);
+            at.is_some_and(|i| !self.divisions[i].retreating)
+        });
         let beside = match escort.sailing {
             true => self.beside_the_first(map, escort),
             false => Some((escort.waters, None)),
@@ -375,17 +382,12 @@ impl Desk {
         let Some((here, ahead)) = beside else {
             return true; // 떠 있는 사단이 없다. 군함은 있던 데서 기다린다.
         };
-        let before = escort.ships.clone();
-        // 거기로 갈 길이 없는 군함과 져서 물러나는 군함은 빠진다.
+        // 거기로 갈 길이 없는 군함도 빠진다.
         escort.ships.retain(|&ship| {
             let Some(i) = self.find_division(ship) else {
                 return false;
             };
             let d = &self.divisions[i];
-            // 물러날 바다가 한 틱 거리면 다음 뷰에서는 이미 다 물러났다. 지금 빼지 않으면 다시 불려 간다.
-            if d.retreating {
-                return false;
-            }
             // 저마다 제 빠르기로 그 사단과 같은 틱에 닿게 나선다. 이미 나선 군함은 남은 틱이 함께 줄어 가던 대로 간다.
             let speed = map.unit_type(d.unit_type).speed;
             let ahead = ahead.as_ref();
@@ -445,7 +447,11 @@ impl Desk {
     }
 
     /// 떠 있는 사단 가운데 맨 앞의 것이 있는 바다와, 거기서 바다로 더 가면 다음 바다.
-    fn beside_the_first(&self, map: &Map, escort: &Escort) -> Option<(ProvinceId, Option<Ahead>)> {
+    pub(crate) fn beside_the_first(
+        &self,
+        map: &Map,
+        escort: &Escort,
+    ) -> Option<(ProvinceId, Option<Ahead>)> {
         let troops = escort.troops.iter();
         let troops = troops.filter_map(|&id| self.find_division(id));
         let troops = troops.map(|i| &self.divisions[i]);
@@ -500,8 +506,8 @@ fn at_sea(map: &Map, d: &Division) -> Option<ProvinceId> {
 }
 
 /// 맨 앞의 사단이 가고 있는 다음 바다.
-struct Ahead {
-    at: ProvinceId,
+pub(crate) struct Ahead {
+    pub at: ProvinceId,
     /// 거기까지의 거리에 든 비용.
     cost: i64,
     /// 그 사단이 닿기까지 남은 틱.

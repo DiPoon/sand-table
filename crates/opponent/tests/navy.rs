@@ -1804,13 +1804,14 @@ fn a_sea_that_an_idle_port_needs_is_not_closed() {
 /// 사흘이 지난 손실은 잊는다. 조금씩 잃은 것이 몇 주에 걸쳐 쌓여도 막지 않는다.
 #[test]
 fn losses_of_long_ago_are_forgotten() {
-    for (pause, closes) in [(0, true), (80, false)] {
+    for (pause, closes) in [(12, true), (80, false)] {
         let mut g = raided(&["A1~~~aAB", "AA~~~AAB", "AA~~~AAB"], 3, 1);
         g.engine = {
             g.world.rules.naval.lane_capacity = 60 * sim::PRODUCT;
             g.world.rules.naval.raid = 20 * sim::PRODUCT;
             Engine::new(g.world.clone())
         };
+        g.state.provinces[1].factory = 0; // 쉬는 동안 새로 만들어 보내지 않는다
         let ship = g.of(1, true).next().unwrap().id;
         let mut closed = false;
         for _ in 0..2 {
@@ -1826,6 +1827,7 @@ fn losses_of_long_ago_are_forgotten() {
                 g.state.factions[0].works.clear();
                 g.state.provinces[1].stock = 0;
                 g.tick(&[]);
+                closed |= !g.opponent(0).staff().forbidden_waters().is_empty();
             }
             put(&mut g, ship, 3);
         }
