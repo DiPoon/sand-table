@@ -337,6 +337,7 @@ export const S = {
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
     unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
     landed: (nation: string, n: number, at: string, places: number, taken: boolean) => `${nation} 사단 ${n}개가 ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 ${taken ? "상륙했습니다" : "상륙하고 있습니다"}`,
+    left: (nation: string, n: number, at: string) => `${at}에 지키는 이가 보이지 않는 ${nation} 땅 ${n}칸이 남았습니다 · 전선은 스스로 되찾지 않습니다 · 사단을 우클릭으로 보내거나, X로 지우고 섬멸(R)을 찍은 다음 전선(F)을 맡기세요`,
     several: (name: string, n: number) => (n > 1 ? `${name} 외 ${n - 1}개 사단` : name),
   },
   reconnecting: "서버와 연결이 끊겼습니다. 2초마다 다시 연결합니다…",
@@ -913,12 +914,31 @@ export const S = {
     ...(coast ? [`${borders || ports ? "나머지 " : ""}해안 ${coast}칸`] : []),
   ].join(", ") || "남은 곳 없음",
   coverage: (n: number) => n ? `사단 없는 곳 ${n}칸` : "전 구간 배치",
+  /** Of the places without a division, those that are ports, by name. */
+  emptyPorts: (names: string[]) => (names.length ? `비어 있는 항구: ${names.join(", ")}` : ""),
+  /** The valuable ports of a front, by name, while they are few. */
+  portNames: (names: string[]) => (names.length && names.length <= 4 ? ` · 항구는 ${names.join(", ")}` : ""),
+  /** What so many divisions come to on a coast without a border, where each port has one first. */
+  reaches: (divisions: number, ports: number, coast: number) => {
+    const [first, rest] = [Math.min(divisions, ports), Math.min(Math.max(0, divisions - ports), coast)];
+    return ` · 사단 ${divisions}개로 ${[first ? `항구 ${first}곳` : "", rest ? `해안 ${rest}칸` : ""].filter(Boolean).join("과 ")}쯤`;
+  },
+  // Enemies off a coast that a front guards, and what it does about them.
+  alarm: {
+    short: (coming: number, at: string) => `${at}에 ${coming}개 가는 중`,
+    text: (foes: number, at: string, there: number, coming: number, lacks: number) => [
+      `${at} 앞바다에 적 ${foes}`,
+      there ? `${there}개가 지킴` : "",
+      coming ? `${coming}개가 가는 중` : "",
+      !there && !coming ? "갈 수 있는 사단이 없음" : lacks ? `${lacks}개 모자람` : "",
+    ].filter(Boolean).join(" · "),
+  },
   /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
   coastCoverage: (n: number, border: boolean, ports: boolean, held: number, rest: number) => [
     n ? `사단 없는 곳 ${n}칸` : border ? `국경${ports ? "과 맡은 항구" : ""}에 모두 배치` : ports ? "항구에 모두 배치" : "",
     rest ? `그 밖의 해안 ${held}/${rest}칸에 배치` : "",
   ].filter(Boolean).join(" · "),
-  coastHint: "공장이나 허브가 크거나 그 땅에 하나뿐인 항구가 값진 항구이고, 사단이 여기에 먼저 섭니다. 국경이 있는 땅에서는 사단의 15%까지만 항구에 서고 나머지는 국경에 섭니다. 앞바다에 적의 사단이 보이면 가까운 사단이 그 해안으로 갑니다.",
+  coastHint: "공장이나 허브가 크거나 그 땅에 하나뿐인 항구가 값진 항구이고, 사단이 여기에 먼저 섭니다. 국경이 있는 땅에서는 사단의 15%까지만 항구에 서고 나머지는 국경에 섭니다. 앞바다에 적의 사단이 보이면 가까운 사단부터 그 해안으로 가고, 값진 항구에는 하나를 남깁니다.",
   progress: (have: number, total: number) => `${have}/${total}칸 확보`,
   noTasks: "등록된 명령 없음",
   pending: "적용 대기",
@@ -1047,6 +1067,7 @@ export const S = {
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
   persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다. 목록에서 눌러 고치거나, 명령 취소(X)로 지우고 새로 맡기세요.`,
+  behindFront: `먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · 먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V`,
   appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   field: "야전군",
   createField: "야전군 생성",

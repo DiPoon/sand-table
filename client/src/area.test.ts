@@ -245,5 +245,10 @@ describe("the coast a front guards", () => {
     expect(S.coastCoverage(0, false, true, 5, 49)).toBe("항구에 모두 배치 · 그 밖의 해안 5/49칸에 배치");
     expect(S.coastCoverage(0, true, true, 0, 60)).toBe("국경과 맡은 항구에 모두 배치 · 그 밖의 해안 0/60칸에 배치");
     expect(S.coastCoverage(2, true, false, 0, 0)).toBe("사단 없는 곳 2칸");
+    expect(S.emptyPorts(["카디프", "글래스고"])).toBe("비어 있는 항구: 카디프, 글래스고");
+    expect(S.portNames(["런던", "카디프"])).toBe(" · 항구는 런던, 카디프");
+    expect(S.portNames(["a", "b", "c", "d", "e"])).toBe("");
+    expect(S.reaches(8, 3, 49)).toBe(" · 사단 8개로 항구 3곳과 해안 5칸쯤");
+    expect(S.reaches(2, 3, 49)).toBe(" · 사단 2개로 항구 2곳쯤");
   });
 });

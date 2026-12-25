@@ -46,6 +46,8 @@ test("a click on our own island guards its ports, then its coast", async ({ page
     await focus(page, inland);
     await pointAt(page, inland);
     await expect(hint).toContainText(/해안 전선 · 값진 항구 \d+곳, 나머지 해안 \d+칸/);
+    // The ports by name, and how far the divisions go: not all of that coast.
+    await expect(hint).toContainText(/항구는 .*런던.* · 사단 \d+개로 항구 \d+곳과 해안 \d+칸쯤/);
     await shot(page, "preview-land");
     await focus(page, sea);
     await pointAt(page, sea);
@@ -63,6 +65,8 @@ test("a click on our own island guards its ports, then its coast", async ({ page
     expect(queue[0].ports.length).toBeGreaterThan(2);
     expect(due).toEqual(queue[0].ports);
     await page.locator(".attack").click();
+    await run(page, 2);
+    await expect(page.locator(".task-status")).toContainText(/비어 있는 항구: \S+/);
     await run(page, 200);
     const manned = await page.evaluate(({ corps, ports }) => {
       const { store } = window.sandtable;
@@ -73,7 +77,38 @@ test("a click on our own island guards its ports, then its coast", async ({ page
     expect(manned.filter(Boolean)).toHaveLength(Math.min(troops, manned.length));
     expect(manned.slice(0, troops).every(Boolean)).toBe(true);
     await expect(page.locator(".task-status")).toContainText(/항구에 모두 배치 · 그 밖의 해안 [1-9]\d*\/\d+칸에 배치/);
+    await expect(page.locator(".task-status")).not.toContainText("비어 있는 항구");
     await focus(page, inland);
     await shot(page, "held");
+  });
+
+  await test.step("the page says how many go to the shore that enemies are off", async () => {
+    // Two enemies in the view of the page alone: the match is paused, and its next tick takes them away.
+    const at = await page.evaluate((corps) => {
+      const g = window.sandtable;
+      const { store } = g;
+      const st = store.static!;
+      const troops = store.divisions.filter((d) => d.own && d.army === corps);
+      const [port] = store.army(corps)!.queue[0].ports;
+      const enemy = store.divisions.find((d) => !d.own && !store.isShip(d)) ?? { ...troops[0], own: false, faction: store.factionId === 1 ? 2 : 1, army: 0, post: -1 };
+      for (const id of [900001, 900002]) store.divisions.push({ ...enemy, id, province: st.lanes[port][0], retreating: false });
+      troops.find((d) => d.post !== port)!.post = port;
+      g["updateArmies"]();
+      return st.provinces[port].name;
+    }, corps);
+    await expect(page.locator(".summary-line, .task-status").filter({ hasText: `${at} 앞바다에 적 2 · 1개가 지킴 · 1개가 가는 중 · 1개 모자람` }).first()).toBeVisible();
+    await expect(page.locator(`.army[data-army="${corps}"]`)).toContainText(`${at}에 1개 가는 중`);
+    await shot(page, "alarm");
+    await run(page, 1);
+    await expect(page.locator(`.army[data-army="${corps}"]`)).not.toContainText("가는 중");
+  });
+
+  await test.step("an order behind the front says that its turn will not come", async () => {
+    await page.keyboard.press("Escape");
+    await page.locator(`.army[data-army="${corps}"]`).click();
+    await page.keyboard.press("r");
+    await focus(page, paris);
+    await clickCell(page, paris);
+    await expect(page.locator(".toast", { hasText: "이 명령은 시작하지 않습니다" })).toBeVisible();
   });
 });

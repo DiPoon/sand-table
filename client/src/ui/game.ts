@@ -22,6 +22,7 @@ import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
 import { type ArmyCommand, assignable, covers, frontSize, independent, type Move, orderCommand, sharers, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
+import { followers } from "../standing";
 import {
   type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
@@ -1678,7 +1679,18 @@ export class Game {
       this.toasts.show(S.already);
       return;
     }
-    if (this.sendToArmy(orderCommand(army, task, this.editing)) && mission) this.tellShared(army, mission);
+    const behind = this.editing === undefined && army.queue.some((m) => m.kind === MissionKind.FRONT && (m.ports.length || m.coast.length));
+    if (!this.sendToArmy(orderCommand(army, task, this.editing))) return;
+    if (behind) this.toasts.show(S.behindFront, "info", 10_000);
+    if (mission) this.tellShared(army, mission);
+  }
+
+  /** What a front that is pointed at comes to: which ports it is about, and how far the divisions of the army go. */
+  private guards(army: Army, front: Mission): string {
+    const [borders, ports, coast] = frontSize(front);
+    const names = S.portNames(front.ports.map((p) => provinceName(this.store, p)));
+    const troops = followers(this.store, army, this.hl.armies).length;
+    return names + (borders || !troops || troops >= ports + coast ? "" : S.reaches(troops, ports, coast));
   }
 
   /** Others that hold the same border with a front of their own, rather than as one field army. */
@@ -1799,7 +1811,7 @@ export class Game {
         else if (!mission) text = S.emptyOccupation;
         else if (same) text = S.already;
         else {
-          const detail = mission.kind === MissionKind.FRONT ? S.front(...frontSize(mission))
+          const detail = mission.kind === MissionKind.FRONT ? S.front(...frontSize(mission)) + this.guards(army, mission)
             : mission.kind === MissionKind.SWEEP && !mission.targets.length ? S.wait[Wait.NO_TARGETS]
             : S.cells(mission.targets.length);
           text = S.preview(missionName(mission, nationNames(this.store.static!, mission)), detail);

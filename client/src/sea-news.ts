@@ -3,6 +3,7 @@
 // warships are where they were sent, have beaten others, or leave a port to itself. Compares each view with the one before. Knows the store, not the DOM.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
+import { foothold } from "./alarm";
 import { stopsOf } from "./ops";
 import { type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
 import { S } from "./strings";
@@ -32,9 +33,13 @@ export type SeaEvent =
   | { kind: "beaten"; nation: string; count: number; sunk: number; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
+  // Land that a landing took and nobody is seen to hold any more: a front does not take it back on its own.
+  | { kind: "left"; nation: string; cells: number; province: number }
   // `taken`: the province is lost already. Otherwise they still fight for it.
   | { kind: "landed"; nation: string; divisions: number; province: number; taken: boolean };
 
+/** An enemy that is out of sight for so many ticks has left the land where it was. */
+const GONE = RAIL_DAY / 2;
 /** The same thing is not told again for so many ticks after it was. */
 const QUIET = RAIL_DAY;
 /** What is out of sight, or loses nothing, for so many ticks is over: after that it is news again. */
@@ -99,6 +104,8 @@ export class SeaWatch {
   /** The warships of others in the last view, and those beaten in the seas that are still fought for. */
   private foes = new Map<number, { faction: number; province: number }>();
   private beaten = new Map<number, Map<number, { faction: number; sunk: boolean }>>();
+  /** By army: when an enemy was last seen on the land of a landing that its front stands around. */
+  private ashore = new Map<number, number>();
   /** When each thing was last told, by what it is about. */
   private told = new Map<string, number>();
 
@@ -116,6 +123,7 @@ export class SeaWatch {
     this.bared.clear();
     this.foes.clear();
     this.beaten.clear();
+    this.ashore.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -139,7 +147,7 @@ export class SeaWatch {
       if (last && !this.severed.has(province)) news.push({ kind: "severed", province });
       this.severed.set(province, store.tick);
     }
-    news.push(...this.sighted(store, !last), ...this.arrived(store), ...this.bare(store), ...this.won(store));
+    news.push(...this.sighted(store, !last), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.left(store));
     if (!last) return news;
     const due = (key: string) => {
       const at = this.told.get(key);
@@ -297,6 +305,31 @@ export class SeaWatch {
     return [{ kind: "bare", ports: bare, guards }];
   }
 
+  /** The land of a landing once nobody has been seen on it for a while. Of land where nobody ever was there is no news. */
+  private left(store: Store): SeaEvent[] {
+    const out: SeaEvent[] = [];
+    const told = new Set<number>();
+    for (const army of store.armies) {
+      const land = army.running ? foothold(store, army.queue[0]) : [];
+      if (!land.length) {
+        this.ashore.delete(army.id);
+        continue;
+      }
+      const cells = new Set(land);
+      if (store.divisions.some((d) => !d.own && cells.has(d.province))) this.ashore.set(army.id, store.tick);
+      const at = this.ashore.get(army.id);
+      if (at === undefined || store.tick - at < GONE) continue;
+      this.ashore.delete(army.id);
+      const theirs = land.filter((p) => store.provinces[p].controller);
+      if (!theirs.length || told.has(land[0])) continue; // two fronts stand around the same land
+      told.add(land[0]);
+      const province = theirs.find((p) => store.static?.provinces[p].name) ?? theirs[0];
+      const nation = store.static?.faction(store.provinces[province].controller);
+      out.push({ kind: "left", nation: nation?.name || nation?.key || "?", cells: theirs.length, province });
+    }
+    return out;
+  }
+
   /** Warships of others that were with the player's and now retreat or went down, once none is left to fight there. One that sails on was not beaten. */
   private won(store: Store): SeaEvent[] {
     const ships = store.divisions.filter((d) => store.isShip(d) && !d.retreating);
@@ -407,6 +440,9 @@ export function seaNotices(
   }
   for (const e of events) {
     if (e.kind === "beaten") out.push({ text: S.seaNews.beaten(e.nation, e.count, e.sunk, nameOf(e.province)), urgent: false, province: e.province, divisions: [] });
+  }
+  for (const e of events) {
+    if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province)), urgent: true, province: e.province, divisions: [] });
   }
   const arrived = events.filter((e) => e.kind === "arrived");
   if (arrived.length) {

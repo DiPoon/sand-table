@@ -3,6 +3,8 @@
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { alarms, alarmText } from "./alarm";
+import { placeName } from "./names";
 import { independent } from "./ops";
 import { doing } from "./roster";
 import type { Army, Division, Store } from "./store";
@@ -59,7 +61,12 @@ export function standing(store: Store, army: Army, plans: readonly Army[]): Stan
     return { short, text, waits: true };
   }
   if (destination !== undefined) return { short: S.standing.gathering, text: S.standing.gathering, waits: false };
-  if (kind !== undefined) return { short: S.mission[kind], text: S.running, waits: false };
+  if (kind !== undefined) {
+    const [alarm] = alarms(store, army, followers(store, army, plans));
+    const nameOf = (p: number) => placeName(store.static, p);
+    const short = alarm?.coming ? S.alarm.short(alarm.coming, nameOf(alarm.shore)) : S.mission[kind];
+    return { short, text: alarmText(alarm, nameOf) || S.running, waits: false };
+  }
   const parent = plans.find((a) => a.id === army.parent);
   const short = parent && independent(parent) ? S.followsField : S.holding;
   return { short, text: short, waits: false };

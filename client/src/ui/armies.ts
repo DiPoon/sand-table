@@ -633,9 +633,10 @@ export class ArmyBar {
 
 /** Where the front of an army has divisions, and where not. */
 function coverage(store: Store, army: Army): string {
-  const front = army.queue[0], empty = unmanned(store, army).size;
-  if (!front.ports.length && !front.coast.length) return S.coverage(empty);
-  return S.coastCoverage(empty, borderCells(front).size > 0, army.due.length > 0, ...restOfCoast(store, army));
+  const front = army.queue[0], empty = unmanned(store, army);
+  if (!front.ports.length && !front.coast.length) return S.coverage(empty.size);
+  const ports = S.emptyPorts(army.due.filter((p) => empty.has(p)).map((p) => placeName(store.static, p)));
+  return [S.coastCoverage(empty.size, borderCells(front).size > 0, army.due.length > 0, ...restOfCoast(store, army)), ports].filter(Boolean).join(" · ");
 }
 
 function taskLabel(store: Store, mission: Mission): string {
