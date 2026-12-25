@@ -1818,6 +1818,7 @@ fn what_little_still_comes_is_not_cut_off() {
         game.until("only the closed way is left", 200, |g| {
             let cut = !g.staff.severed_ports().is_empty();
             assert!(!(sails(g) && cut), "{:?}", g.voyages());
+            assert!(!sails(g) || work_lack(g) != Some(Lack::Empty));
             cut
         });
     }

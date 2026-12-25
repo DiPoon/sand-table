@@ -82,8 +82,8 @@ const SLIP = 1000;
 /** The enemies at sea that can be gone after, and where they were a moment ago: a click comes later than the eye. */
 export class Prey {
   private seen = new Map<number, number>();
-  /** Those that sailed on, or out of sight: from where, and when. */
-  private slipped = new Map<number, { from: number; at: number }>();
+  /** Those that sailed on, or out of sight: from where, and when. At high speed one passes several seas in that time. */
+  private slipped = new Map<number, { from: number; at: number }[]>();
 
   reset() {
     this.seen.clear();
@@ -98,10 +98,14 @@ export class Prey {
     const down = new Set(store.lastRemoved.filter((r) => r.destroyed).map((r) => r.id));
     for (const [id, from] of before) {
       if (this.seen.get(id) === from) continue;
-      if (this.seen.has(id) || !(store.division(id) || down.has(id))) this.slipped.set(id, { from, at: now }); // else it is beaten, or ashore
+      if (this.seen.has(id) || !(store.division(id) || down.has(id))) this.slipped.set(id, [...(this.slipped.get(id) ?? []), { from, at: now }]); // else it is beaten, or ashore
       else this.slipped.delete(id);
     }
-    for (const [id, { at }] of this.slipped) if (now - at > SLIP) this.slipped.delete(id);
+    for (const [id, all] of this.slipped) {
+      const late = all.filter(({ at }) => now - at <= SLIP);
+      if (late.length) this.slipped.set(id, late);
+      else this.slipped.delete(id);
+    }
   }
 
   /** Those that an order to this sea is about, and where most of them are. */
@@ -109,7 +113,7 @@ export class Prey {
     if (!store.static!.isSea(sea)) return { ids: [], sea };
     const there = store.divisionsIn(sea).filter((d) => !d.own && !d.retreating).map((d) => d.id);
     if (there.length) return { ids: there, sea };
-    const ids = [...this.slipped].filter(([, s]) => s.from === sea && now - s.at <= SLIP).map(([id]) => id).sort((a, b) => a - b);
+    const ids = [...this.slipped].filter(([, all]) => all.some((s) => s.from === sea && now - s.at <= SLIP)).map(([id]) => id).sort((a, b) => a - b);
     const seas = new Map<number, number>();
     for (const id of ids) {
       const at = this.seen.get(id);

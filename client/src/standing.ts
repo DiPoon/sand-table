@@ -108,7 +108,7 @@ function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standi
     const nameOf = (p: number) => placeName(store.static, p);
     const goes = all.find((alarm) => alarm.coming);
     const short = goes ? S.alarm.short(goes.coming, nameOf(goes.at)) : S.mission[kind];
-    return { short, text: alarmText(all, nameOf) || S.running, waits: false, ...(goes && { urgent: true }) };
+    return { short, text: alarmText(all, nameOf) || S.running, waits: false, ...(all.length && { urgent: true }) };
   }
   const parent = plans.find((a) => a.id === army.parent);
   const short = parent && independent(parent) ? S.followsField : S.holding;

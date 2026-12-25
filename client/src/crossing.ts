@@ -71,7 +71,8 @@ export function gathersIn(
     const { paths, left } = store.designator.routes(store.provinces, store.factionId, units, to, ms);
     if (left) later?.(left);
     if (paths.includes(undefined)) return undefined;
-    if (ids === ships && all.length && all.length === ids.length && paths.every((path) => !path)) return null;
+    const fit = ids.filter((id) => !store.division(id)?.retreating).length; // those that retreat are left behind
+    if (ids === ships && all.length && all.length === fit && paths.every((path) => !path)) return null;
     for (const [i, path] of paths.entries()) if (path) ticks = Math.max(ticks, st.ticks(units[i].type, units[i].from, path));
   }
   return ticks;

@@ -588,7 +588,8 @@ impl Shipping<'_, '_> {
             .filter_map(|&(from, pool)| Some((seaways.length(self.map, to, from)?, from, pool)));
         let mut froms: Vec<_> = reached.collect();
         // 이어진 항구가 있으면, 못 보내는 까닭은 길이 아니라 재고다. 다만 재고가 막은 바다 너머에 있으면 막은 것이 까닭이다.
-        let mut why = (!froms.is_empty()).then_some(Lack::Empty);
+        // 오고 있는 것이 있으면 그것을 말하면 된다.
+        let mut why = (!coming && !froms.is_empty()).then_some(Lack::Empty);
         froms.retain(|f| self.net.has_spare(f.2));
         let severed = |&(from, pool): &(ProvinceId, Pool)| {
             (why.is_none() || self.net.has_spare(pool)) && seaways.is_severed(self.map, to, from)
