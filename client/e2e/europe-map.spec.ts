@@ -388,7 +388,12 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       await pause(page);
       expect(await page.evaluate(both)).toBe(true);
     }).toPass({ timeout: 90_000 });
-    const at = await battle(page);
+    // One that the player's take part in, and the least crowded of those: of others alone, or under a "+N", there is nothing to see.
+    const at = await page.evaluate(() => {
+      const s = window.sandtable.store;
+      const fights = s.divisions.filter((d) => d.own && !d.retreating && s.provinces[d.province].visible && s.provinces[d.province].inBattle);
+      return fights.map((d) => d.province).sort((a, b) => s.divisionsIn(a).length - s.divisionsIn(b).length)[0] ?? -1;
+    });
     expect(at).toBeGreaterThanOrEqual(0);
     const states = new Set<string>();
     // The battle, and a division that walks or recovers somewhere else.
@@ -515,6 +520,9 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       const near = new Set([home, ...s.static!.neighbours[home]]);
       const rail = s.rails.findIndex((r) => near.has(r.a) && near.has(r.b) && r.level > 0 && r.flow !== undefined);
       const { a, b } = s.rails[rail];
+      // Not full yet, whatever the match made of it: it is to become so below.
+      const found = s.rails;
+      s.rails = found.map((r, i) => (i === rail ? { ...r, day: { state: "open", way: 1 } } : r));
       const cell = (change: (p: typeof s.provinces[0]) => object) => () => {
         const was = s.provinces[home];
         s.provinces[home] = { ...was, ...change(was) };
@@ -531,7 +539,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         fog: cell(() => ({ visible: false })),
         "a railway that a battle cuts": cell(() => ({ inBattle: true })),
         "a wider railway": track({ level: s.rails[rail].level + 1 }),
-        "a railway that turns": track({ day: { state: "open", way: s.rails[rail].day!.way > 0 ? -1 : 1 } }),
+        "a railway that turns": track({ day: { state: "open", way: -1 } }),
         "a railway that was full for a day": track({ day: { state: "full", way: 1 } }),
         "a railway that is gone": track(null),
         "what a railway carries in one tick": track({ flow: 1e6 }),
@@ -544,7 +552,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         const [x, y] = [Math.min(p.x, q.x) - 6, Math.min(p.y, q.y) - 6];
         return c.getImageData(x * dpr, y * dpr, (Math.abs(p.x - q.x) + 12) * dpr, (Math.abs(p.y - q.y) + 12) * dpr).data;
       };
-      return Object.entries(changes).map(([name, change]) => {
+      const results = Object.entries(changes).map(([name, change]) => {
         window.frame();
         const before = strip();
         const back = change();
@@ -555,6 +563,8 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         window.frame();
         return { name, part: blocks / of, wrong, shows: before.some((v, i) => Math.abs(v - after[i]) > 24) };
       });
+      s.rails = found;
+      return results;
     }, home);
     expect(results).toHaveLength(8);
     for (const r of results) {
