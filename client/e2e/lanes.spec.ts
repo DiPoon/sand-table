@@ -125,6 +125,7 @@ test("the player closes seas to supplies and opens them again", async ({ page })
 
   await test.step("a wide brush, Escape, and all of it opened at once", async () => {
     await look(page, off[0], 25);
+    await point(page, off[0]); // its size is told beside the pointer, which was left on the button that pauses
     for (let i = 0; i < 4; i++) await page.keyboard.press("]");
     await expect(page.locator(".held-tool")).toHaveText("브러시 · 인접 7칸까지");
     const before = await closed(page);

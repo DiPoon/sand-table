@@ -4,7 +4,7 @@
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type Advice, adviceFor, cutOff } from "./lack";
+import { type Advice, adviceFor, cutOff, walkable } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
@@ -134,7 +134,8 @@ export class Watch {
       // A list that spends all there is does what it was asked to.
       if (!auto.length) news.push({ kind: "empty" });
     } else if (stock >= storage * REFILLED) this.dry = false;
-    news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province) })));
+    const land = full.length ? walkable(store) : undefined;
+    news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province, land) })));
     return news;
   }
 

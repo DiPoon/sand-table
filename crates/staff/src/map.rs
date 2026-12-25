@@ -3,6 +3,7 @@
 //! 엔진의 [`World`]를 그대로 받지 않는다. 거기에는 상대의 처음 사단과 군단처럼 플레이어에게 보내지
 //! 않는 것이 들어 있다. 여기에 있는 것은 모두 접속할 때 받는 정적 데이터에 있다.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use sim::{Hash, ModeThreshold, ProvinceId, UnitTypeId, World};
@@ -14,6 +15,8 @@ pub struct Map {
     pub data_hash: Hash,
     /// 프로빈스. 번호가 곧 칸 번호다.
     pub provinces: Vec<Place>,
+    /// 칸마다 걸어서 이어진 땅덩어리의 번호. 주인을 가리지 않는다.
+    pub landmass: Vec<usize>,
     /// 진영의 수.
     pub factions: usize,
     /// 유닛 타입. 번호가 곧 칸 번호다.
@@ -148,6 +151,28 @@ pub struct Rules {
     pub modes: [ModeThreshold; 3],
 }
 
+/// 칸마다 걸어서 이어진 땅덩어리의 번호([`Map::landmass`]). 그 땅덩어리에서 번호가 가장 작은 칸의 번호다.
+pub fn landmasses(provinces: &[Place]) -> Vec<usize> {
+    let mut known: Vec<Option<usize>> = vec![None; provinces.len()];
+    for start in 0..provinces.len() {
+        if known[start].is_some() {
+            continue;
+        }
+        known[start] = Some(start);
+        let mut queue = vec![start];
+        while let Some(here) = queue.pop() {
+            for road in provinces[here].roads.iter().filter(|road| road.passable()) {
+                let to = road.to.index();
+                if known[to].is_none() {
+                    known[to] = Some(start);
+                    queue.push(to);
+                }
+            }
+        }
+    }
+    known.into_iter().flatten().collect()
+}
+
 impl Map {
     /// 엔진의 세계에서 공개된 것만 옮긴다.
     pub fn of(world: &World) -> Self {
@@ -170,9 +195,11 @@ impl Map {
         };
         let operations = &world.rules.operations;
         let economy = &world.rules.economy;
+        let provinces: Vec<_> = (0..world.provinces.len()).map(place).collect();
         Self {
             data_hash: world.data_hash(),
-            provinces: (0..world.provinces.len()).map(place).collect(),
+            landmass: landmasses(&provinces),
+            provinces,
             factions: world.factions.len(),
             unit_types: world
                 .unit_types

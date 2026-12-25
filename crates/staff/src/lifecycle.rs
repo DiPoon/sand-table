@@ -161,6 +161,7 @@ impl Desk {
                 continue;
             }
             // 해안을 지키는 전선에서 가던 칸만 잃었으면 걷던 길을 남겨 둔다. 곧 새 자리를 받고, 같은 쪽이면 걸음을 잇는다.
+            // 새 자리를 받지 못하더라도 적의 칸으로 걷거나 싸우던 데서 버티지 않게, 그런 길은 남기지 않는다.
             let guards = owner.is_some_and(|owner| {
                 let army = &self.armies[owner];
                 let coast = coast::guarded(army.queue.first());

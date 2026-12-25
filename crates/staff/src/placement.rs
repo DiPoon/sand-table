@@ -10,7 +10,7 @@ use core::cmp::Reverse;
 use sim::{ArmyId, FactionId, ProvinceId};
 
 use crate::army::{Army, Stance, Wait, find};
-use crate::coast::{self, Call, Seat, Stand, Stretch};
+use crate::coast::{self, Call, Owners, Seat, Stand, Stretch};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
@@ -230,17 +230,19 @@ impl Deployment<'_> {
         stands: &[Stand],
         divisions: &[Division],
     ) -> Result<Guard, Call> {
-        let (control, faction) = (self.control, Some(self.faction));
-        let ours = |p: ProvinceId| control[p.index()] == faction;
+        let owners = Owners {
+            control: self.control,
+            us: self.faction,
+        };
         let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
         let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
-        let stretches = coast::stretches(self.map, ours, mission, &at);
-        let called = coast::call(self.map, ours, coast, &stretches, self.landings, stands);
+        let stretches = coast::stretches(self.map, owners, mission, &at);
+        let called = coast::call(self.map, owners, coast, &stretches, self.landings, stands);
         let mut guard = Guard::default();
         let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
         all.dedup();
         for stretch in stretches {
-            let alarmed = called.iter().any(|c| stretch.troops.contains(&c.0));
+            let alarmed = self.landings.iter().any(|l| stretch.has(l.0));
             let sent = stretch.sent(&called);
             let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
             let here = stretch.troops.iter().copied().filter(free);
@@ -383,8 +385,11 @@ impl Deployment<'_> {
         };
         // 자리가 없는 사단은 모자란 칸으로, 메울 칸이 남으면 여유 있는 사단이 간다.
         let empty = |s: &&Seat| must(s.0) && s.1 > 0 && !shores.contains(&s.0);
-        let holes: Vec<Seat> = seats.iter().filter(empty).map(|s| (s.0, 1)).collect();
-        for (seats, spare) in [(&holes[..], true), (seats, false)] {
+        let holes = seats.iter().filter(empty).map(|s| (s.0, 1));
+        // 섬에서는 항구를 다 메운 다음에 경계를 본다. 항구로 간 사단이 비운 칸도 그때 메운다.
+        let first = |s: &Seat| stretch.island && stretch.due.contains(&s.0);
+        let (ports, holes): (Vec<Seat>, Vec<Seat>) = holes.partition(first);
+        for (seats, spare) in [(&ports[..], true), (&holes[..], true), (seats, false)] {
             let mut pairs: Vec<Pair> = Vec::new();
             for (slot, &(i, post)) in posts.iter().enumerate() {
                 if post.is_some() && !spare {
@@ -400,7 +405,12 @@ impl Deployment<'_> {
             let mut done = vec![false; posts.len()];
             for (_, _, rank, slot) in pairs {
                 let (to, want) = seats[rank];
-                let leaves = |p| !must(p) || count(&posts, p) > 1;
+                // 섬에서는 경계에 하나뿐인 사단도 빈 항구로 간다.
+                let first = first(&seats[rank]);
+                let leaves = |p| {
+                    let port = stretch.due.contains(&p);
+                    !must(p) || count(&posts, p) > 1 || first && !port
+                };
                 if !done[slot] && count(&posts, to) < want && posts[slot].1.is_none_or(leaves) {
                     posts[slot].1 = Some(to);
                     done[slot] = true;

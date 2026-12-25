@@ -65,7 +65,7 @@ mod watch;
 pub use army::{AfterRally, Army, Ending, Stance, Wait};
 pub use division::{Assignment, Division};
 pub use fleets::Fleet;
-pub use map::{Economy, Map, Place, Road, Rules, UnitType};
+pub use map::{Economy, Map, Place, Road, Rules, UnitType, landmasses};
 pub use objectives::{Against, Mission, Task};
 pub use order::{CancelStage, MAX_WAYPOINTS, Order, Refusal};
 pub use path::route;

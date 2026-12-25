@@ -5,7 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sim::ProvinceId;
+use sim::{FactionId, ProvinceId};
 use view::View;
 
 use crate::desk::Desk;
@@ -18,23 +18,59 @@ use crate::placement::{front_cells, line_up, spread};
 const PORT_SHARE: usize = 150;
 /// 국경의 칸마다 이만큼 서면 국경이 찼다고 본다. 그 뒤에 남는 사단이 나머지 해안으로 간다.
 const BORDER_FULL: usize = 2;
-/// 앞바다에 적의 사단이 보일 때 부르는 사단은 그 해안에서 걸어서 이만큼의 칸 안에 있다.
+/// 국경을 지키는 땅에서 앞바다에 적의 사단이 보일 때 부르는 사단은 그 해안에서 걸어서 이만큼의 칸 안에 있다.
 const CALL: u32 = 5;
+/// 섬이나 국경이 없는 땅에서는 이만큼의 칸 안에 있는 사단까지 부른다. 나흘쯤 걷는 거리이고, 큰 섬의 한쪽 끝의 항구에서 다른
+/// 끝의 해안까지다.
+const CALL_FAR: u32 = 10;
 
 /// 칸과 거기에 설 사단의 수.
 pub(crate) type Seat = (ProvinceId, usize);
 /// 부른 사단(호출자가 준 목록에서의 순번)과 갈 해안.
 pub(crate) type Call = (usize, ProvinceId);
 
+/// 칸마다의 주인과, 그 가운데 우리.
+#[derive(Clone, Copy)]
+pub(crate) struct Owners<'a> {
+    pub control: &'a [Option<FactionId>],
+    pub us: FactionId,
+}
+
+impl Owners<'_> {
+    pub(crate) fn ours(self, p: ProvinceId) -> bool {
+        self.control[p.index()] == Some(self.us)
+    }
+
+    /// 이 칸이 있는 땅덩어리에 제 땅의 절반 이상을 둔 다른 나라가 있는가. 없으면 그 땅덩어리의 적은 바다를 건너온 것이다.
+    fn shares_home(self, map: &Map, p: ProvinceId) -> bool {
+        // 나라마다 (여기 있는 칸, 모든 칸).
+        let mut land = vec![(0, 0); map.factions];
+        for (owner, mass) in self.control.iter().zip(&map.landmass) {
+            if let Some(owner) = owner {
+                let land = &mut land[owner.index()];
+                land.0 += usize::from(*mass == map.landmass[p.index()]);
+                land.1 += 1;
+            }
+        }
+        land[self.us.index()] = (0, 0);
+        land.iter().any(|&(here, all)| here > 0 && here * 2 >= all)
+    }
+}
+
 /// 전선이 맡은 이어진 땅 하나.
 pub(crate) struct Stretch {
     /// 여기 선 사단. 호출자가 준 목록에서의 순번이다.
     pub troops: Vec<usize>,
-    /// 맡은 국경의 칸. 번호 순이다. 비어 있으면 모든 사단이 해안에 선다.
+    /// 맡은 국경의 칸. 섬에서는 내린 적과 맞닿은 칸이다. 번호 순이다. 비어 있으면 모든 사단이 해안에 선다.
     pub border: Vec<ProvinceId>,
     /// 꼭 지킬 항구. 비어 있으면 "사단 없는 곳"이다.
     pub due: Vec<ProvinceId>,
-    /// 지킬 해안: 값진 항구, 먼저 채울 해안, 나머지. 국경이기도 한 칸은 국경을 맡은 사단이 이미 서므로 뺀다.
+    /// 경계보다 항구가 먼저인가. 다른 나라의 본토와 이어지지 않은 땅이다.
+    pub island: bool,
+    /// 이 땅의 해안에 온 적에게 부르는 사단은 걸어서 이만큼의 칸 안에 있다.
+    reach: u32,
+    /// 지킬 해안: 값진 항구, 먼저 채울 해안, 나머지. 국경이기도 한 칸은 국경을 맡은 사단이 이미 서므로 뺀다. 섬의 항구는
+    /// 거꾸로 여기에 두고 국경에서 뺀다.
     coast: [Vec<ProvinceId>; 3],
 }
 
@@ -43,10 +79,11 @@ pub(crate) struct Stretch {
 /// 땅은 우리 칸으로만 걸어서 이어진 것이고, 적의 칸에서 싸우는 사단은 번호가 가장 작은 이웃 땅의 것이다.
 pub(crate) fn stretches(
     map: &Map,
-    ours: impl Fn(ProvinceId) -> bool,
+    owners: Owners<'_>,
     mission: &Mission,
     at: &[ProvinceId],
 ) -> Vec<Stretch> {
+    let ours = |p| owners.ours(p);
     let coast = guarded(Some(mission)).filter(|coast| !coast.is_empty());
     let (Some(coast), Some(border)) = (coast, front_cells(Some(mission))) else {
         return Vec::new();
@@ -75,6 +112,7 @@ pub(crate) fn stretches(
         land[p.index()].or_else(|| beside.find_map(|road| land[road.to.index()]))
     };
     let homes: Vec<_> = at.iter().map(|&p| home(p)).collect();
+    let ports = &coast.ports;
     let stretch = |piece: usize| {
         let here = |cells: &[ProvinceId]| -> Vec<ProvinceId> {
             let cells = cells.iter().copied();
@@ -86,16 +124,26 @@ pub(crate) fn stretches(
             cells
         };
         let troops: Vec<_> = (0..at.len()).filter(|&i| homes[i] == Some(piece)).collect();
-        let border = here(&border);
-        let coast = [&coast.ports, &coast.near, &coast.rest].map(|cells| shore(cells));
-        let mut due = coast[0].clone();
-        if !border.is_empty() {
+        let mut border = here(&border);
+        let mut coast = [&coast.ports, &coast.near, &coast.rest].map(|cells| shore(cells));
+        let shared = border.first().is_some_and(|&p| owners.shares_home(map, p));
+        let mut due;
+        if shared {
+            due = coast[0].clone();
             due.truncate(troops.len() * PORT_SHARE / 1000);
+        } else {
+            // 섬에 내린 적과의 경계는 국경으로 치지 않는다. 거기에 매달리면 적이 옆의 빈 항구로 걸어 들어온다. 그 경계에 걸친
+            // 항구도 항구로 센다.
+            due = here(ports);
+            border.retain(|p| !due.contains(p));
+            coast[0].clone_from(&due);
         }
         Stretch {
             troops,
             border,
             due,
+            island: !shared,
+            reach: if shared { CALL } else { CALL_FAR },
             coast,
         }
     };
@@ -172,13 +220,8 @@ impl Stretch {
 }
 
 /// 전선의 사단이 지금의 수일 때 꼭 지킬 항구. 땅마다 값진 것부터다.
-fn due(
-    map: &Map,
-    ours: impl Fn(ProvinceId) -> bool,
-    mission: &Mission,
-    at: &[ProvinceId],
-) -> Vec<ProvinceId> {
-    let stretches = stretches(map, ours, mission, at).into_iter();
+fn due(map: &Map, owners: Owners<'_>, mission: &Mission, at: &[ProvinceId]) -> Vec<ProvinceId> {
+    let stretches = stretches(map, owners, mission, at).into_iter();
     stretches.flat_map(|stretch| stretch.due).collect()
 }
 
@@ -186,12 +229,12 @@ fn due(
 /// 전선이 아니면 `None`이다.
 pub(crate) fn wanted(
     map: &Map,
-    ours: impl Fn(ProvinceId) -> bool,
+    owners: Owners<'_>,
     mission: Option<&Mission>,
     at: &[ProvinceId],
 ) -> Option<Vec<ProvinceId>> {
     let mut cells = front_cells(mission)?;
-    cells.extend(due(map, ours, mission?, at));
+    cells.extend(due(map, owners, mission?, at));
     cells.sort_unstable();
     cells.dedup();
     Some(cells)
@@ -204,7 +247,7 @@ impl Desk {
     /// 이 조직의 전선이 꼭 지킬 칸([`wanted`]). 맨 앞의 작전이 전선이 아니면 `None`이다.
     pub(crate) fn wanted(&self, map: &Map, index: usize) -> Option<Vec<ProvinceId>> {
         let at = self.stand(index);
-        wanted(map, |p| self.ours(p), self.armies[index].queue.first(), &at)
+        wanted(map, self.owners(), self.armies[index].queue.first(), &at)
     }
 
     /// 그 가운데 항구.
@@ -212,8 +255,15 @@ impl Desk {
         let mission = self.armies[index].queue.first();
         let guards = guarded(mission).is_some_and(|coast| !coast.ports.is_empty());
         match mission.filter(|_| guards) {
-            Some(mission) => due(map, |p| self.ours(p), mission, &self.stand(index)),
+            Some(mission) => due(map, self.owners(), mission, &self.stand(index)),
             None => Vec::new(),
+        }
+    }
+
+    fn owners(&self) -> Owners<'_> {
+        Owners {
+            control: &self.control,
+            us: self.faction,
         }
     }
 
@@ -299,11 +349,17 @@ impl Desk {
                 .iter()
                 .map(|&i| Stand::of(&self.divisions[i]))
                 .collect();
-            let ours = |p: ProvinceId| self.ours(p);
             let at: Vec<_> = stands.iter().map(|s| s.at).collect();
             let mission = army.queue.first().expect("해안을 지키는 전선이다");
-            let stretches = stretches(map, ours, mission, &at);
-            let called = call(map, ours, coast, &stretches, &self.landings, &stands);
+            let stretches = stretches(map, self.owners(), mission, &at);
+            let called = call(
+                map,
+                self.owners(),
+                coast,
+                &stretches,
+                &self.landings,
+                &stands,
+            );
             // 멀리서 오고 있는 사단도 그 해안의 것으로 센다.
             let hold = |p| stands.iter().filter(|s| s.holds == Some(p)).count();
             let come = |p| called.iter().filter(|c| c.1 == p).count();
@@ -363,7 +419,7 @@ fn keepers(stretches: &[Stretch], stands: &[Stand]) -> Vec<usize> {
 /// 지키거나 그리로 가는 사단이 먼저이고, 그다음은 가까운 사단이다. 그래서 적이 그대로면 부른 사단도 그대로다. 부른 사단은 다른 해안으로 다시 부르지 않는다. 사단(`stands`에서의 순번)과 갈 해안의 짝을 돌려준다.
 pub(crate) fn call(
     map: &Map,
-    ours: impl Fn(ProvinceId) -> bool,
+    owners: Owners<'_>,
     coast: &Coast,
     stretches: &[Stretch],
     landings: &[(ProvinceId, usize)],
@@ -373,7 +429,11 @@ pub(crate) fn call(
     let alarms: Vec<_> = landings.iter().filter(|l| coast.contains(l.0)).collect();
     let mut near: Vec<_> = alarms
         .iter()
-        .map(|&&(shore, _)| within_call(map, &ours, shore, stands))
+        .map(|&&(shore, _)| {
+            let land = stretches.iter().find(|stretch| stretch.has(shore));
+            let reach = land.map_or(0, |stretch| stretch.reach);
+            within_call(map, owners, shore, reach, stands)
+        })
         .collect();
     let mut called: Vec<Call> = Vec::new();
     for already in [true, false] {
@@ -392,20 +452,21 @@ pub(crate) fn call(
     called
 }
 
-/// 이 해안에서 부를 만한 거리([`CALL`])에 있는 사단: 걸을 칸의 수와 순번. 가까운 것부터다.
+/// 이 해안에서 걸어서 `reach`칸 안에 있는 사단: 걸을 칸의 수와 순번. 가까운 것부터다.
 fn within_call(
     map: &Map,
-    ours: impl Fn(ProvinceId) -> bool,
+    owners: Owners<'_>,
     shore: ProvinceId,
+    reach: u32,
     stands: &[Stand],
 ) -> Vec<(u32, usize)> {
     let mut hops: Vec<Option<u32>> = vec![None; map.provinces.len()];
     hops[shore.index()] = Some(0);
     let mut ring = vec![shore];
-    for hop in 1..=CALL {
+    for hop in 1..=reach {
         let mut next = Vec::new();
         for road in ring.iter().flat_map(|&p| map.roads(p)) {
-            if road.passable() && ours(road.to) && hops[road.to.index()].is_none() {
+            if road.passable() && owners.ours(road.to) && hops[road.to.index()].is_none() {
                 hops[road.to.index()] = Some(hop);
                 next.push(road.to);
             }
