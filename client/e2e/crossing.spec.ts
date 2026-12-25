@@ -34,7 +34,7 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
   await test.step("where most of them land, where the others do, and how much of it is out of sight", async () => {
     await page.keyboard.press("1");
     await point(page, bordeaux);
-    await expect(hint(page)).toHaveText(/^브라이턴에서 배를 타고 보르도에 내림 · .* · \d개는 르아브르에 내림 · 보이지 않는 바다 \d+칸을 지남$/);
+    await expect(hint(page)).toHaveText(/^브라이턴에서 배를 타고 보르도에 내림 · .* · \d개는 르아브르에 내림 · 보이지 않는 바다 \d+칸을 지남 · 함대 카드를 Ctrl\+클릭해 함께 고르면 군함이 지킴$/);
     const { ways, unseen, starts } = await page.evaluate(() => {
       const { store } = window.sandtable;
       const ways = window.sandtable["hl"].crossing!;

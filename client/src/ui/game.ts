@@ -10,7 +10,7 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { type Crossing, dangers, elsewhere, gathersIn, together, type Way, waysOver } from "../crossing";
+import { type Crossing, dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
@@ -1962,10 +1962,13 @@ export class Game {
     const hostile = ways.filter((w) => w.lands >= 0 && store.provinces[w.lands].controller !== store.factionId);
     const spent = hostile.flatMap((w) => w.divisions).filter((id) => store.isSpent(store.division(id)!)).length;
     if (spent && spent === ids.length) return { text: S.tooSpent(name(hostile[0].lands)), invalid: true, crossing: ways };
-    const landed = lands < 0 ? ticks : st.ticks(type, from, path.slice(0, path.indexOf(lands) + 1));
+    // Of a convoy the time runs on from when all have gathered: the walk there is in `gathers`.
+    const sail = convoy ? onwardFrom(ways[0], convoy.gather) : { from, path };
+    const landed = lands < 0 ? ticks : st.ticks(type, sail.from, sail.path.slice(0, sail.path.indexOf(lands) + 1));
     if (boards < 0 && lands < 0) return null; // on the water and to stay there
     const guards = [...this.selected].filter((id) => !troops.includes(id));
     const gathers = convoy ? gathersIn(store, convoy, ways[0].divisions, guards, WAYS_MS, later) : undefined;
+    if (gathers === null) return { text: S.escortNoWay, invalid: true };
     const way = convoy && lands >= 0 ? S.escortPreview(name(convoy.gather), name(lands), gathers, landed)
       : lands < 0 ? S.boardingPreview(name(boards), ticks)
       : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
@@ -1978,7 +1981,7 @@ export class Game {
     const unfed = count(ashore.filter((w) => bare.has(w.lands)));
     const text = [
       (count(ways) < ids.length ? S.ofThem(count(ways)) : "") + way,
-      lands >= 0 && lands !== dest ? S.onwards(name(dest), ticks) : "",
+      lands >= 0 && lands !== dest ? S.onwards(name(dest), convoy ? (gathers ?? 0) + st.ticks(type, sail.from, sail.path) : ticks) : "",
       S.landElsewhere(elsewhere(ways).map(([p, n]) => [name(p), n])),
       unfed ? S.noPortThere(unfed < count(ashore) ? unfed : 0) : "",
       ships ? S.shipsOnTheWay(ships) : "",
@@ -1988,7 +1991,7 @@ export class Game {
       convoy ? (convoy.apart ? S.escortApart(convoy.apart) : "") : mixed ? S.shipsStayBehind : "",
       rest.walk ? S.restWalk(rest.walk, rest.ticks) : "",
       rest.stay ? S.restStay(rest.stay) : "",
-      !mixed && !this.holding && store.fleets.length && (unseen || ships || lost.length) ? S.escortHint : "",
+      !mixed && !this.holding && !st.isSea(dest) && store.fleets.length && (unseen || ships || lost.length) ? S.escortHint : "",
     ].filter(Boolean).join(" · ");
     return { text, crossing: ways, lost };
   }

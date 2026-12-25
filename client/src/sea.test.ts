@@ -7,7 +7,7 @@ import { designatorOf, mapOf } from "./testkit";
 import {
   type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, RemoveReason, SnapshotSchema, WelcomeSchema, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { dangers, elsewhere, gathersIn, together, type Way, waysOver } from "./crossing";
+import { dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
@@ -244,6 +244,9 @@ describe("the ways of divisions that warships go with", () => {
     // As many take it at either: where the first of them does. Those on the water gather there.
     expect(together(store, [way(0, 0, 2), way(1, 1, 1)]).gather).toBe(1);
     expect(together(store, [way(3, -1, 1, 2), way(4, -1, 3), way(1, 1, 5)])).toMatchObject({ gather: 3, apart: 1 });
+    // The walk to where they gather is not part of the way from there.
+    expect(onwardFrom({ from: 0, path: [1, 2, 5], boards: 1, lands: 5 }, 1)).toEqual({ from: 1, path: [2, 5] });
+    expect(onwardFrom(way(1, 1, 1), 1)).toEqual({ from: 1, path: [2, 5] });
     expect(S.escortPreview("A", "B", 15, 18)).toBe("A에 모두 모이면(15시간) 군함과 함께 떠남 · B에 내림(18시간 더)");
     expect(S.escortPreview("A", "B", undefined, 18)).toBe("A에 모두 모이면 군함과 함께 떠남 · B에 내림(18시간)");
   });
@@ -261,6 +264,7 @@ describe("the ways of divisions that warships go with", () => {
     expect(gathersIn(store, there, [1, 2], [9])).toBe(walk);
     expect(gathersIn(store, there, [1], [8, 9])).toBe(sail);
     expect(gathersIn(store, there, [1, 2], [8, 9])).toBe(Math.max(walk, sail));
+    expect(gathersIn(store, { gather: 1, waters: 6 }, [1], [9])).toBeNull(); // no warship gets onto the land
     Object.assign(store, { designator: before });
     expect(gathersIn(store, there, [1, 2], [9])).toBeUndefined(); // nobody here can tell yet
   });
@@ -534,8 +538,10 @@ describe("news of the sea", () => {
   it("tells that all are ashore, and where the warships go now", () => {
     begin([ours(1, 5), ship(8, 4, { path: [3] }), ship(9, 4)]);
     watch.observe(store); // the way of the first is known, and yet it is not told that it has arrived
+    let watched: object = {};
+    let members = [8, 9];
     const told = (home?: number, ...ships: number[]) => {
-      const fleets = home === undefined ? [] : [{ number: 1, ships: [8, 9], ...(home >= 0 && { watch: { home, reach: 12 } }) }];
+      const fleets = home === undefined ? [] : [{ number: 1, ships: members, ...(home >= 0 && { watch: { home, reach: 12, ...watched } }) }];
       next({ divisions: [ours(1, 5), ship(8, 4), ship(9, 4)] });
       store.planned(create(StaffPlanSchema, { fleets, landedEscorts: [{ ships, at: 5 }] }));
       const news = watch.observe(store).filter((e) => e.kind === "crossed" || e.kind === "arrived");
@@ -546,6 +552,18 @@ describe("news of the sea", () => {
     expect(told(4, 8, 9)).toBe("호위한 사단이 P5에 모두 내렸습니다 · 1함대는 P4를 이어서 지킵니다");
     expect(told(-1, 8, 9)).toBe("호위한 사단이 P5에 모두 내렸습니다 · 1함대는 앞바다에 서 있습니다 · V를 누르면 여기를 지킵니다");
     expect(told(undefined, 8, 9)).toBe("호위한 사단이 P5에 모두 내렸습니다 · 군함은 앞바다에 서 있습니다");
+    // A part of a fleet: the key would not have it keep this sea.
+    expect(told(-1, 8)).toBe("호위한 사단이 P5에 모두 내렸습니다 · 군함은 앞바다에 서 있습니다");
+    members = [8];
+    expect(told(4, 8, 9)).toBe("호위한 사단이 P5에 모두 내렸습니다 · 1함대는 P4를 이어서 지킵니다 · 나머지 군함은 앞바다에 서 있습니다");
+    members = [8, 9];
+    // It does not go home when an enemy is near it, or one too strong for it is there.
+    const here = " · 여기를 지키게 하려면 함대로 이 앞바다를 우클릭하세요";
+    watched = { out: 3 };
+    expect(told(2, 8, 9)).toBe(`호위한 사단이 P5에 모두 내렸습니다 · 1함대는 지키러 P3로 나섭니다${here}`);
+    for (watched of [{ outmatched: [2] }, { barred: true }]) {
+      expect(told(2, 8, 9)).toBe(`호위한 사단이 P5에 모두 내렸습니다 · 1함대는 지키던 P2로 돌아가지 않고 기다립니다: 더 센 적이 있습니다${here}`);
+    }
   });
 
   it("tells of divisions that no warships go with any more, and why", () => {

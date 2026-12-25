@@ -351,14 +351,20 @@ export const S = {
         landing + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? "그래도 건너려면 다시 우클릭하세요" : "",
       ].filter(Boolean).join(" · ");
     },
-    crossed: (at: string, home: { fleet: number; sea: string; there: boolean }[], stay: number[]) => {
+    crossed: (at: string, home: { fleet: number; sea: string; then: "back" | "keep" | "out" | "wait" }[], stay: number[], loose: boolean) => {
       const names = (fleets: number[]) => fleets.map((n) => S.fleet(n)).join(", ");
-      const back = home.filter((h) => !h.there);
+      const then = {
+        back: (sea: string) => `지키던 ${sea}로 돌아갑니다`,
+        keep: (sea: string) => `${sea}를 이어서 지킵니다`,
+        out: (sea: string) => `지키러 ${sea}로 나섭니다`,
+        wait: (sea: string) => `지키던 ${sea}로 돌아가지 않고 기다립니다: 더 센 적이 있습니다`,
+      };
       return [
         `호위한 사단이 ${at}에 모두 내렸습니다`,
-        ...home.map((h) => (h.there ? `${S.fleet(h.fleet)}는 ${h.sea}를 이어서 지킵니다` : `${S.fleet(h.fleet)}는 지키던 ${h.sea}로 돌아갑니다`)),
-        back.length ? "여기를 지키게 하려면 함대로 이 앞바다를 우클릭하세요" : "",
-        stay.length ? `${names(stay)}는 앞바다에 서 있습니다 · ${S.lanes.key}를 누르면 여기를 지킵니다` : home.length ? "" : "군함은 앞바다에 서 있습니다",
+        ...home.map((h) => `${S.fleet(h.fleet)}는 ${then[h.then](h.sea)}`),
+        home.some((h) => h.then !== "keep") ? "여기를 지키게 하려면 함대로 이 앞바다를 우클릭하세요" : "",
+        stay.length ? `${names(stay)}는 앞바다에 서 있습니다 · ${S.lanes.key}를 누르면 여기를 지킵니다` : "",
+        loose ? `${home.length || stay.length ? "나머지 " : ""}군함은 앞바다에 서 있습니다` : "",
       ].filter(Boolean).join(" · ");
     },
     /** `whole`: the button of the port is all it takes to open the way. */

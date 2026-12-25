@@ -56,6 +56,7 @@ function overLand(store: Store, army: Army, plans: readonly Army[]): boolean | u
   const led = followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct);
   if (!led.length) return undefined;
   const goals = new Set([...mission.targets, ...mission.borders.map((b) => b.hostile), ...mission.ports, ...mission.coast]);
+  if (!goals.size) return undefined;
   const land = new Set(led.map((d) => d.province).filter((p) => st.passable(p)));
   for (const p of land) {
     if (goals.has(p)) return true;
@@ -65,19 +66,29 @@ function overLand(store: Store, army: Army, plans: readonly Army[]): boolean | u
 }
 
 /** What a corps is at some of whose divisions cross the sea along with warships, or null. */
-function escorted(store: Store, army: Army): Standing | null {
+function escorted(store: Store, army: Army): (Standing & { all: boolean }) | null {
   const all = army.field ? [] : store.divisions.filter((d) => d.own && d.army === army.id).map((d) => d.id);
   const counted = store.escorts.map((e) => ({ e, n: e.troops.filter((id) => all.includes(id)).length }));
   const { e, n } = counted.reduce((a, b) => (b.n > a.n ? b : a), { e: undefined as Escort | undefined, n: 0 });
   if (!e || !n) return null;
   const some = n < all.length ? n : 0;
   const text = S.standing.convoy(convoyText(store, { ...e, troops: e.troops.filter((id) => all.includes(id)) }).text);
-  return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false };
+  return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false, all: !some };
 }
 
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
+  const { urgent, ...own } = withoutConvoy(store, army, plans);
   const convoy = escorted(store, army);
-  if (convoy) return convoy;
+  if (!convoy) return own;
+  const { all, ...crossing } = convoy;
+  // Of a few that cross it is told at length only, if the others wait for something or an enemy comes at them.
+  // That nobody is left to go may well be since they cross.
+  const others = !all && (urgent || (own.waits && army.wait !== Wait.NO_DIVISIONS));
+  return others ? { ...own, text: `${own.text} · ${convoy.short}` } : crossing;
+}
+
+/** The same but for its divisions that cross the sea along with warships. `urgent`: an enemy comes at it. */
+function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standing & { urgent?: boolean } {
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
@@ -97,7 +108,7 @@ export function standing(store: Store, army: Army, plans: readonly Army[]): Stan
     const nameOf = (p: number) => placeName(store.static, p);
     const goes = all.find((alarm) => alarm.coming);
     const short = goes ? S.alarm.short(goes.coming, nameOf(goes.at)) : S.mission[kind];
-    return { short, text: alarmText(all, nameOf) || S.running, waits: false };
+    return { short, text: alarmText(all, nameOf) || S.running, waits: false, ...(goes && { urgent: true }) };
   }
   const parent = plans.find((a) => a.id === army.parent);
   const short = parent && independent(parent) ? S.followsField : S.holding;

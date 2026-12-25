@@ -81,6 +81,11 @@ describe("what a corps is at", () => {
     expect(told(true, 1, 2).short).toBe("호위받아 건너는 중");
     expect(told(true, 1).short).toBe("1개 호위받아 건너는 중");
     expect(told(true, 3).short).toBe("나설 사단 없음");
+    // What the others wait for is not hidden by the few that cross.
+    a.wait = Wait.NO_PATH;
+    const stuck = told(true, 3);
+    expect(told(true, 1)).toEqual({ ...stuck, text: `${stuck.text} · 1개 호위받아 건너는 중` });
+    expect(told(true, 1, 2).short).toBe("호위받아 건너는 중");
   });
 
   it("counts the divisions that recover by the stance of their corps, not those that retreat or go by direct orders", () => {

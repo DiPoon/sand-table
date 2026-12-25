@@ -50,13 +50,19 @@ export function together(store: Store, ways: readonly Way[]): { gather: number; 
   };
 }
 
+/** The part of this way that begins at `gather`, for those that walk there first. */
+export function onwardFrom({ from, path }: Crossing, gather: number): { from: number; path: readonly number[] } {
+  const at = path.indexOf(gather);
+  return at < 0 ? { from, path } : { from: gather, path: path.slice(at + 1) };
+}
+
 /**
  * How long until those of a convoy stand where they gather, the divisions at `gather` and the warships in the `waters` off
- * it. Undefined while nobody here can tell. `later` as for {@link waysOver}.
+ * it. Undefined while nobody here can tell, and null if none of the warships can get there. `later` as for {@link waysOver}.
  */
 export function gathersIn(
   store: Store, { gather, waters }: { gather: number; waters: number }, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
-): number | undefined {
+): number | null | undefined {
   const st = store.static!;
   let ticks = 0;
   for (const [ids, to] of [[troops, gather], [ships, waters]] as const) {
@@ -65,6 +71,7 @@ export function gathersIn(
     const { paths, left } = store.designator.routes(store.provinces, store.factionId, units, to, ms);
     if (left) later?.(left);
     if (paths.includes(undefined)) return undefined;
+    if (ids === ships && all.length && all.length === ids.length && paths.every((path) => !path)) return null;
     for (const [i, path] of paths.entries()) if (path) ticks = Math.max(ticks, st.ticks(units[i].type, units[i].from, path));
   }
   return ticks;

@@ -18,6 +18,9 @@ interface Goes {
   again: boolean;
 }
 
+/** What a fleet that keeps a sea does once it has seen divisions over: go home, stay there, go out to a sea near it, or wait for a stronger enemy to leave. */
+export type Then = "back" | "keep" | "out" | "wait";
+
 export type SeaEvent =
   // Units of an enemy on the water near the player's coast: how many are in sight, where most of them are, and the land
   // of the player's that is nearest to there.
@@ -32,7 +35,7 @@ export type SeaEvent =
   | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number; places: number }
   // All the divisions that these warships went with are ashore, the last of them at `province`. `home`: the fleets that go
   // back to the sea they keep, or are there; `stay`: those that stand off the shore.
-  | { kind: "crossed"; ships: number[]; province: number; home: { fleet: number; sea: number; there: boolean }[]; stay: number[] }
+  | { kind: "crossed"; ships: number[]; province: number; home: { fleet: number; sea: number; then: Then }[]; stay: number[]; loose: boolean }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
   // `first`: it is the first time for this port. How to give it up is told once.
@@ -399,9 +402,17 @@ export class SeaWatch {
       if (!there.length) return [];
       for (const id of there) this.bound.delete(id); // this says where they are as well
       const fleets = store.fleets.filter((f) => f.ships.some((id) => there.includes(id)));
-      const home = fleets.flatMap(({ number: fleet, ships, watch }) =>
-        (watch ? [{ fleet, sea: watch.home, there: ships.every((id) => !there.includes(id) || store.division(id)!.province === watch.home) }] : []));
-      return [{ kind: "crossed", ships: there, province: at, home, stay: fleets.filter((f) => !f.watch).map((f) => f.number) }];
+      const home = fleets.flatMap(({ number: fleet, ships, watch }): { fleet: number; sea: number; then: Then }[] => {
+        if (!watch) return [];
+        if (watch.out >= 0) return [{ fleet, sea: watch.out, then: "out" }];
+        const back = ships.some((id) => there.includes(id) && store.division(id)!.province !== watch.home);
+        // The staff holds them where they are while an enemy too strong for them is at home, or on the way there.
+        return [{ fleet, sea: watch.home, then: !back ? "keep" : watch.barred || watch.outmatched.includes(watch.home) ? "wait" : "back" }];
+      });
+      // Only a fleet that is all here can be told to keep this sea by one key.
+      const stay = fleets.filter((f) => !f.watch && f.ships.every((id) => there.includes(id)));
+      const told = new Set([...stay, ...fleets.filter((f) => f.watch)].flatMap((f) => f.ships));
+      return [{ kind: "crossed", ships: there, province: at, home, stay: stay.map((f) => f.number), loose: there.some((id) => !told.has(id)) }];
     });
   }
 
@@ -633,7 +644,7 @@ export function seaNotices(
     if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, nameOf(e.province), { ...e, count: e.troops.length }), urgent: true, province: e.province, divisions: e.troops });
     if (e.kind === "crossed") {
       const home = e.home.map((h) => ({ ...h, sea: nameOf(h.sea) }));
-      out.push({ text: S.seaNews.crossed(nameOf(e.province), home, e.stay), urgent: false, province: e.province, divisions: e.ships });
+      out.push({ text: S.seaNews.crossed(nameOf(e.province), home, e.stay, e.loose), urgent: false, province: e.province, divisions: e.ships });
     }
     if (e.kind === "lost") out.push({ text: S.seaNews.lost(e.name, e.ships.length, nameOf(e.province), e.ashore), urgent: false, province: e.province, divisions: e.ships });
     if (e.kind === "gaveUp") out.push({ text: S.seaNews.gaveUp(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });

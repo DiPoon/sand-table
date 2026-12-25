@@ -58,6 +58,10 @@ describe("enemies off the coast that a front guards", () => {
     expect(standing(store, store.armies[0], store.armies)).toEqual({
       short: "항구에 2개 가는 중", text: "항구 앞바다에 적 3 · 1개가 지킴 · 2개가 가는 중 · 1개 모자람 · 1개는 항구를 지키는 중", waits: false,
     });
+    // One of its divisions that crosses the sea with warships does not hide that.
+    store.escorts = [{ ships: [], troops: [4], gather: 3, waters: 5, to: 0, sailing: true }];
+    expect(standing(store, store.armies[0], store.armies)).toMatchObject({ short: "항구에 2개 가는 중", text: expect.stringMatching(/ · 1개 호위받아 건너는 중$/) });
+    store.escorts = [];
     show([division(1, 1), division(2, 1), enemy(8, 4)]);
     expect(alarmText(told(), name)).toBe("P1 앞바다에 적 1 · 2개가 지킴");
     expect(standing(store, store.armies[0], store.armies).short).toBe(S.mission[MissionKind.FRONT]);
