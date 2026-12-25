@@ -1049,6 +1049,7 @@ export const S = {
     cells: (n: number) => `${n}칸`,
     open: "막은 바다를 모두 풉니다",
     onlySea: "바다 칸만 칠합니다",
+    size: "막을 바다의 붓 크기",
     brushHint: "칠한 바다를 막습니다 · E로 지우개와 바꾸기",
     eraseHint: "막은 바다를 풉니다 · Shift를 누른 동안만 쓰거나 E로 바꾸기",
     painted: (n: number) => (n ? `막은 바다 ${n}칸 · 보급만 피해 갑니다` : "막은 바다가 없습니다"),

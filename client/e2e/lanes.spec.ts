@@ -74,8 +74,8 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     await expect(page.locator(".held-tool")).toHaveText("브러시 · 한 칸");
     // The same by hand, without a keyboard.
     const brush = page.locator(".sea-brush");
-    await expect(brush.locator(".size")).toHaveValue("1");
-    await expect(brush.locator(".erase")).toBeDisabled();
+    await expect(brush.locator(".sea-size")).toHaveValue("1");
+    await expect(brush.locator(".sea-erase")).toBeDisabled();
     for (const [i, sea] of off.entries()) {
       await point(page, sea);
       await expect(hint).toContainText(`막은 바다 ${i + 1}칸`);
@@ -148,14 +148,14 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     await expect.poll(async () => (await closed(page)).length).toBeGreaterThan(20);
     await shot(page, "wide");
     const brush = page.locator(".sea-brush");
-    await brush.locator(".erase").click();
-    await expect(brush.locator(".erase")).toHaveAttribute("aria-pressed", "true");
-    await brush.locator(".size").selectOption({ label: "한 칸" });
+    await brush.locator(".sea-erase").click();
+    await expect(brush.locator(".sea-erase")).toHaveAttribute("aria-pressed", "true");
+    await brush.locator(".sea-size").selectOption({ label: "한 칸" });
     const wide = await closed(page);
     await paint(page, off[0]);
     await expect.poll(() => closed(page)).toEqual(wide.filter((p) => p !== off[0]));
     await shot(page, "eraser");
-    await page.locator(".closed-seas .rally-off").click();
+    await page.locator(".closed-seas .closed-off").click();
     await expect.poll(() => closed(page)).toEqual([]);
     await expect(page.locator(".closed-seas")).toBeHidden();
     await tool.click();

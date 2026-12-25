@@ -1392,7 +1392,7 @@ button.danger {
 .sea-brush[hidden] {
   display: none;
 }
-.sea-brush .size {
+.sea-brush .sea-size {
   flex: 1;
   min-width: 0;
 }
@@ -1402,7 +1402,7 @@ button.danger {
 .works .build-tool[hidden] {
   display: none;
 }
-.closed-seas .rally-at {
+.closed-seas .closed-at {
   border-left-color: #d8323c;
   padding-left: 5px;
 }
@@ -1667,6 +1667,7 @@ button.danger {
   gap: 4px;
   margin-top: 4px;
 }
+.closed-seas,
 .rallies {
   display: flex;
   flex-wrap: wrap;
@@ -1675,9 +1676,11 @@ button.danger {
   padding: 2px 5px 5px;
   font-size: 12px;
 }
+.closed-seas[hidden],
 .rallies[hidden] {
   display: none;
 }
+.closed-seas .label,
 .rallies .label {
   color: var(--muted);
 }
@@ -1686,11 +1689,13 @@ button.danger {
   flex-wrap: wrap;
   gap: 3px;
 }
+.closed-at,
 .rally-at {
   display: flex;
   border-left: 3px solid #1f9d55;
   background: var(--panel-2);
 }
+.closed-at .closed-off,
 .rally-at .rally-off {
   padding: 0 5px;
   font-size: 11px;
@@ -2615,7 +2620,7 @@ canvas.map.drawing {
 .run .cancel {
   color: #ffb5ac;
 }
-.sea-brush .erase[aria-pressed="true"],
+.sea-brush .sea-erase[aria-pressed="true"],
 .tools .erase[aria-pressed="true"] {
   background: #ffb5ac;
   border-color: #ffb5ac;
