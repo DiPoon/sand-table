@@ -295,20 +295,37 @@ mod tests {
         assert_eq!((again.state().tick, again.state().hash()), (tick, hash));
     }
 
-    /// 틱이 쉬지 않고 도는 판도 마지막 사람이 나가면 멈춘다: 틱마다 기다림을 새로 시작하지 않는다.
+    /// 다음 틱의 때가 늘 이미 되어 있는 판도 마지막 사람이 나가면 멈춘다: 기다림의 끝을 틱보다 먼저 보고, 틱마다 새로
+    /// 기다리지 않는다. 돌아왔다가 다시 나가면 앞의 기다림에 이어 세지 않는다.
     ///
-    /// 멈췄는지는 다시 들어가서 방이 알려 주는 상태로 본다. 틱이 그대로인 시간으로 짐작하면, 기계가 잠깐 멎었을 때
-    /// 흐르는 판을 멈춘 것으로 잘못 본다. 기다리는 시간이 얼마인지는 시계를 멈춰 두는 아래의 검사가 본다.
-    #[tokio::test(flavor = "multi_thread")]
+    /// 멈췄는지는 조용히 앉아 있는 사람이 받는 것으로 본다. 다시 들어가서 물으면, 기계가 오래 멎었다 깨어날 때 방이 그
+    /// 사람을 제때 돌아온 사람으로 볼 수 있다. 너무 늦게 멈추는지는 시간이 아니라 틱의 수로 본다: 한 바퀴가 `LAP`보다
+    /// 짧을 수 없으므로, 기계가 멎거나 느리면 틱은 줄기만 한다.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_match_that_ticks_all_the_time_stops_without_its_last_player() {
+        const LAP: Duration = Duration::from_millis(20);
+        // 때가 된 것을 런타임이 조금 늦게 알아도 되는 몫.
+        const SPARE: u128 = 25;
+
+        // 루프는 바퀴마다 종료를 먼저 본다. 거기서 시간을 끌면 1밀리초 간격인 틱의 때가 늘 지나 있다.
+        let slow = std::future::poll_fn(|_| {
+            std::thread::sleep(LAP);
+            std::task::Poll::Pending
+        });
+        // 타이머의 시계는 런타임이 타이머를 기다릴 때 앞으로 간다. 방이 시간을 끄는 동안에도 가게 한다.
+        tokio::spawn(async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        });
         let dir = tempfile::tempdir().unwrap();
-        let (handle, task) = spawn(late_room(dir.path()), std::future::pending());
-        let join = async |client| {
+        let (handle, task) = spawn(late_room(dir.path()), slow);
+        let join = async |client, faction: &str| {
             let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
             let event = Event::Join {
                 client,
-                name: "a".into(),
-                faction: "azure".into(),
+                name: faction.into(),
+                faction: faction.into(),
                 token: String::new(),
                 outbox,
                 dropped: oneshot::channel().0,
@@ -316,20 +333,53 @@ mod tests {
             assert!(handle.send(event).await);
             queue
         };
-        let _first = join(HOST).await;
+        let _first = join(HOST, "azure").await;
+        let mut seen = join(GUEST, "crimson").await;
+        let quiet = Event::Quiet {
+            client: GUEST,
+            quiet: true,
+        };
+        assert!(handle.send(quiet).await);
         assert!(handle.send(Event::Start { client: HOST }).await);
         assert!(handle.send(Event::Leave { client: HOST }).await);
-        tokio::time::sleep(RETURN_WAIT * 2).await;
+        tokio::time::sleep(RETURN_WAIT / 3).await;
 
-        let mut queue = join(GUEST).await;
+        let _second = join(HOST, "azure").await;
+        // 기계가 멎어 벌써 멈췄으면 다시 흐르게 한다. 흐르고 있으면 아무 일도 아니다.
+        let resume = Event::SetPause {
+            client: HOST,
+            paused: false,
+        };
+        assert!(handle.send(resume).await);
+        let left = Instant::now();
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+
+        // 두 번째로 나간 것을 본 뒤로, 멈출 때까지 돈 틱을 센다.
+        let most = RETURN_WAIT.as_millis() / LAP.as_millis() + SPARE;
+        let (mut leaves, mut together, mut ticks) = (0, false, 0);
         let status = loop {
-            let message = queue.recv().await.unwrap();
-            if let Some(status) = statuses(&[message]).last() {
-                break status.clone();
+            match seen.recv().await.unwrap() {
+                Outgoing::Status(status) => {
+                    let two = status.players.len() == 2;
+                    leaves += u32::from(together && !two);
+                    together = two;
+                    if leaves == 2 && status.paused {
+                        break status;
+                    }
+                }
+                Outgoing::Delta(_) if leaves == 2 => {
+                    ticks += 1;
+                    assert!(ticks <= most, "틱이 늘 늦는 판이 제때 멈추지 않는다");
+                }
+                _ => {}
             }
         };
-        assert!(status.paused && status.unattended);
+        assert!(status.unattended);
         assert!(status.tick > 0, "나간 다음에도 틱이 돌았다");
+        assert!(
+            left.elapsed() >= RETURN_WAIT,
+            "앞의 기다림에 이어 세지 않는다"
+        );
         drop(handle);
         let (room, result) = task.await.unwrap();
         result.unwrap();

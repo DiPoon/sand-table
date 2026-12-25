@@ -10,7 +10,7 @@ use core::cmp::Reverse;
 use sim::{ArmyId, FactionId, ProvinceId};
 
 use crate::army::{Army, Stance, Wait, find};
-use crate::coast::{self, Call, Owners, Seat, Stand, Stretch};
+use crate::coast::{self, Landing, Owners, Seat, Stand, Stretch};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
@@ -35,8 +35,8 @@ pub(crate) struct Deployment<'a> {
     pub control: &'a [Option<FactionId>],
     pub enemies: &'a [Enemy],
     pub armies: &'a [Army],
-    /// 우리 해안에 온 적의 사단.
-    pub landings: &'a [(ProvinceId, usize)],
+    /// 바다로 온 적의 사단.
+    pub landings: &'a [Landing],
     pub pathfinder: &'a mut Pathfinder,
     pub pairs: &'a mut Pairs,
     pub costs: &'a mut HomeCosts,
@@ -77,7 +77,7 @@ pub(crate) type Sectors = Vec<(ProvinceId, ArmyId)>;
 /// 해안도 지키는 전선의 자리([`Deployment::deal`]). 사단은 모두 칸 번호로 적는다.
 #[derive(Default)]
 pub(crate) struct Guard {
-    /// 갈 칸이 이미 정해진 사단: 앞바다의 적에게 부른 사단과, 그동안 제자리를 지키는 사단.
+    /// 갈 칸이 이미 정해진 사단: 온 적을 막으러 가는 사단과, 그동안 제자리를 지키는 사단.
     posts: Vec<(usize, ProvinceId)>,
     /// 이 전선이 사단을 세우는 칸.
     cells: Vec<ProvinceId>,
@@ -202,7 +202,7 @@ impl Deployment<'_> {
     /// 해안도 지키는 전선에서 누가 어디에 설지 정한다. 땅마다 그 땅의 국경과 해안에 앉힌다([`coast::Stretch::seats`]). 야전군이면 그 자리의
     /// 줄을 군단마다 제 사단의 수만큼 끊어 나눈다.
     ///
-    /// 앞바다에 적이 있는 땅에서는 부른 사단만 가고, 나머지는 하던 대로 둔다([`Deployment::stay`]).
+    /// 적이 와 있는 땅에서는 [`coast::Stretch::plan`]이 정한 사단만 가고, 나머지는 하던 대로 둔다([`Deployment::stay`]).
     pub(crate) fn deal(
         &mut self,
         army: &Army,
@@ -210,40 +210,20 @@ impl Deployment<'_> {
         troops: &[usize],
         divisions: &[Division],
     ) -> Guard {
-        let mut stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
-        // 부른 사단 하나를 빈 항구에 두면, 거기를 지키던 사단으로 보고 부름부터 다시 센다. 한 번 돌린 사단은 다시 고르지
-        // 않으므로, 많아야 사단의 수만큼 되풀이하고 끝난다.
-        loop {
-            match self.seat(army, mission, troops, &stands, divisions) {
-                Ok(guard) => return guard,
-                Err((i, port)) => stands[i].turn_to(port),
-            }
-        }
-    }
-
-    /// 사단마다 지키던 칸이 `stands`일 때의 [`Deployment::deal`]. 꼭 지킬 항구가 비면, 거기로 갈 사단과 그 항구를 돌려준다.
-    fn seat(
-        &mut self,
-        army: &Army,
-        mission: &Mission,
-        troops: &[usize],
-        stands: &[Stand],
-        divisions: &[Division],
-    ) -> Result<Guard, Call> {
+        let stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
         let owners = Owners {
             control: self.control,
             us: self.faction,
         };
         let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
-        let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
         let stretches = coast::stretches(self.map, owners, mission, &at);
-        let called = coast::call(self.map, owners, coast, &stretches, self.landings, stands);
         let mut guard = Guard::default();
         let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
         all.dedup();
         for stretch in stretches {
-            let alarmed = self.landings.iter().any(|l| stretch.has(l.0));
-            let sent = stretch.sent(&called);
+            let plan = stretch.plan(self.map, owners, self.landings, &stands);
+            let alarmed = plan.is_some();
+            let sent = plan.unwrap_or_default();
             let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
             let here = stretch.troops.iter().copied().filter(free);
             let held: Vec<_> = here.clone().map(|i| stands[i].holds).collect();
@@ -254,14 +234,6 @@ impl Deployment<'_> {
                 let mut posts: Vec<_> = sent.iter().map(|&(i, p)| (troops[i], p)).collect();
                 let here: Vec<_> = here.iter().copied().zip(held).collect();
                 posts.extend(self.stay(&stretch, &here, &seats, &shores, divisions));
-                let fresh: Vec<_> = sent
-                    .iter()
-                    .copied()
-                    .filter(|c| !stands[c.0].turned)
-                    .collect();
-                if let Some(back) = self.leave_one(&stretch, &fresh, &posts, troops, divisions) {
-                    return Err(back);
-                }
                 let mut cells: Vec<_> = posts.iter().map(|post| post.1).collect();
                 cells.extend(seats.iter().map(|s| s.0));
                 cells.sort_unstable();
@@ -338,35 +310,11 @@ impl Deployment<'_> {
             guard.parties.extend(groups.into_iter().map(|g| (g.1, g.2)));
         }
         guard.sectors.sort_unstable();
-        Ok(guard)
+        guard
     }
 
-    /// 다 앉힌 다음에도(`posts`) 빈 꼭 지킬 항구가 있으면, 부른 사단(`sent`: `troops`에서의 순번과 갈 칸) 가운데 가까운 하나와 그 항구를
-    /// 돌려준다. 부른 해안에는 하나를 남긴다.
-    fn leave_one(
-        &mut self,
-        stretch: &Stretch,
-        sent: &[Call],
-        posts: &[(usize, ProvinceId)],
-        troops: &[usize],
-        divisions: &[Division],
-    ) -> Option<Call> {
-        let count = |p: ProvinceId| posts.iter().filter(|post| post.1 == p).count();
-        for &port in stretch.due.iter().filter(|&&port| count(port) == 0) {
-            let near = sent.iter().filter(|c| count(c.1) > 1);
-            let near = near.filter_map(|c| {
-                let d = &divisions[troops[c.0]];
-                Some((self.costs.from(d.location).to(port)?, d.id, c.0))
-            });
-            if let Some((_, _, i)) = near.min() {
-                return Some((i, port));
-            }
-        }
-        None
-    }
-
-    /// 앞바다에 적이 있는 동안, 부르지 않은 사단(`troops`: 사단과 지키던 칸)이 설 칸. 지키거나 가고 있는 칸을 그대로 지킨다. 다 부른 뒤에 비는 국경 칸과 꼭
-    /// 지킬 항구만, 겹쳐 섰거나 덜 급한 해안에 선 사단 가운데 가까운 것이 메운다.
+    /// 적이 와 있는 동안, [`coast::Stretch::plan`]이 쓰지 않은 사단(`troops`: 사단과 지키던 칸)이 설 칸. 지키거나 가고 있는 칸을 그대로
+    /// 지킨다. 비는 국경 칸만, 겹쳐 섰거나 덜 급한 해안에 선 사단 가운데 가까운 것이 메운다.
     ///
     /// 배는 몇 틱마다 움직인다. 그때마다 온 땅의 자리를 새로 나누면 먼 데서 오던 사단이 걸음을 잃고 끝내 닿지 못한다.
     fn stay(
@@ -386,10 +334,8 @@ impl Deployment<'_> {
         // 자리가 없는 사단은 모자란 칸으로, 메울 칸이 남으면 여유 있는 사단이 간다.
         let empty = |s: &&Seat| must(s.0) && s.1 > 0 && !shores.contains(&s.0);
         let holes = seats.iter().filter(empty).map(|s| (s.0, 1));
-        // 섬에서는 항구를 다 메운 다음에 경계를 본다. 항구로 간 사단이 비운 칸도 그때 메운다.
-        let first = |s: &Seat| stretch.island && stretch.due.contains(&s.0);
-        let (ports, holes): (Vec<Seat>, Vec<Seat>) = holes.partition(first);
-        for (seats, spare) in [(&ports[..], true), (&holes[..], true), (seats, false)] {
+        let holes: Vec<Seat> = holes.collect();
+        for (seats, spare) in [(&holes[..], true), (seats, false)] {
             let mut pairs: Vec<Pair> = Vec::new();
             for (slot, &(i, post)) in posts.iter().enumerate() {
                 if post.is_some() && !spare {
@@ -405,12 +351,7 @@ impl Deployment<'_> {
             let mut done = vec![false; posts.len()];
             for (_, _, rank, slot) in pairs {
                 let (to, want) = seats[rank];
-                // 섬에서는 경계에 하나뿐인 사단도 빈 항구로 간다.
-                let first = first(&seats[rank]);
-                let leaves = |p| {
-                    let port = stretch.due.contains(&p);
-                    !must(p) || count(&posts, p) > 1 || first && !port
-                };
+                let leaves = |p| !must(p) || count(&posts, p) > 1;
                 if !done[slot] && count(&posts, to) < want && posts[slot].1.is_none_or(leaves) {
                     posts[slot].1 = Some(to);
                     done[slot] = true;

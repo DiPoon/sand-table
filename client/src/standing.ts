@@ -62,10 +62,11 @@ export function standing(store: Store, army: Army, plans: readonly Army[]): Stan
   }
   if (destination !== undefined) return { short: S.standing.gathering, text: S.standing.gathering, waits: false };
   if (kind !== undefined) {
-    const [alarm] = alarms(store, army, followers(store, army, plans));
+    const all = alarms(store, army, followers(store, army, plans));
     const nameOf = (p: number) => placeName(store.static, p);
-    const short = alarm?.coming ? S.alarm.short(alarm.coming, nameOf(alarm.shore)) : S.mission[kind];
-    return { short, text: alarmText(alarm, nameOf) || S.running, waits: false };
+    const goes = all.find((alarm) => alarm.coming);
+    const short = goes ? S.alarm.short(goes.coming, nameOf(goes.at)) : S.mission[kind];
+    return { short, text: alarmText(all, nameOf) || S.running, waits: false };
   }
   const parent = plans.find((a) => a.id === army.parent);
   const short = parent && independent(parent) ? S.followsField : S.holding;

@@ -1734,3 +1734,30 @@ fn only_seas_can_be_closed() {
     }
     assert_eq!(game.staff.forbidden_waters(), []);
 }
+
+/// 막은 바다 건너의 군단이 없는 땅은, 받지도 보내지도 못하는 동안 제 공장이 만든 것으로 공장을 짓는다. 바다가 열려 있을 때와 같다.
+#[test]
+fn a_land_behind_closed_seas_builds_with_what_it_makes() {
+    for closed in [true, false] {
+        let mut world = two_ways();
+        world.provinces[FRONT].factory = 3;
+        world.initial_divisions[0].location = p(HOME);
+        let mut game = Match::new(world);
+        let map = Map::of(game.engine.world());
+        let mut list = ProductionList::standard(&map);
+        for (line, on) in &mut list.lines {
+            *on |= matches!(line, Line::Raise | Line::Factories);
+        }
+        game.staff.order(&Order::SetProduction(list)).unwrap();
+        if closed {
+            game.forbid(&[3, 9], true);
+        }
+        let levels = |g: &Match| -> u32 {
+            let there = g.state.provinces[PORT..=FRONT].iter();
+            there.map(|p| u32::from(p.factory)).sum()
+        };
+        let before = levels(&game);
+        game.until("a factory rises", 1_500, |g| levels(g) >= before + 2);
+        assert!(!closed || game.voyages().is_empty());
+    }
+}

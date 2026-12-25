@@ -179,6 +179,7 @@ test("a paused match takes the surrender when it goes on", async ({ context }) =
   // The match of the test before has ended; its host has left. This one was not in it.
   await a.getByRole("button", { name: "새 판 열기" }).click();
   await a.getByRole("button", { name: "시작", exact: true }).click();
+  await expect(a.locator(".lobby")).toBeHidden();
   await a.locator(".pause").click();
   await settled(a);
   await a.locator(".surrender").click();

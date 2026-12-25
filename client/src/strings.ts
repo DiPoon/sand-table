@@ -926,20 +926,20 @@ export const S = {
   // Enemies off a coast that a front guards, and what it does about them.
   alarm: {
     short: (coming: number, at: string) => `${at}에 ${coming}개 가는 중`,
-    text: (foes: number, at: string, there: number, coming: number, lacks: number) => [
-      `${at} 앞바다에 적 ${foes}`,
-      there ? `${there}개가 지킴` : "",
+    text: (ashore: boolean, foes: number, at: string, there: number, coming: number, lacks: number) => [
+      ashore ? `${at}에 내린 적 ${foes}` : `${at} 앞바다에 적 ${foes}`,
+      there ? `${there}개가 ${ashore ? "막는 중" : "지킴"}` : "",
       coming ? `${coming}개가 가는 중` : "",
       !there && !coming ? "갈 수 있는 사단이 없음" : lacks ? `${lacks}개 모자람` : "",
     ].filter(Boolean).join(" · "),
-    busy: (n: number, at: string) => ` · ${n}개는 ${at}에 내린 적을 막는 중`,
+    ports: (n: number) => ` · ${n}개는 항구를 지키는 중`,
   },
   /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
   coastCoverage: (n: number, border: boolean, ports: boolean, held: number, rest: number) => [
     n ? `사단 없는 곳 ${n}칸` : border ? `국경${ports ? "과 맡은 항구" : ""}에 모두 배치` : ports ? "항구에 모두 배치" : "",
     rest ? `그 밖의 해안 ${held}/${rest}칸에 배치` : "",
   ].filter(Boolean).join(" · "),
-  coastHint: "공장이나 허브가 크거나 그 땅에 하나뿐인 항구가 값진 항구이고, 사단이 여기에 먼저 섭니다. 국경이 있는 땅에서는 사단의 15%까지만 항구에 서고 나머지는 국경에 섭니다. 앞바다에 적의 사단이 보이면 가까운 사단부터 그 해안으로 가고, 값진 항구에는 하나를 남깁니다.",
+  coastHint: "공장이나 허브가 크거나 그 땅에 하나뿐인 항구가 값진 항구이고, 사단이 여기에 먼저 섭니다. 국경이 있는 땅에서는 사단의 15%까지만 항구에 서고 나머지는 국경에 섭니다. 적이 오면 값진 항구에 하나씩 남기고, 내린 적을 먼저, 그다음 앞바다의 적을 가까운 사단부터 막습니다.",
   progress: (have: number, total: number) => `${have}/${total}칸 확보`,
   noTasks: "등록된 명령 없음",
   pending: "적용 대기",

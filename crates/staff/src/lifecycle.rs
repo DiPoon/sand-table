@@ -210,7 +210,7 @@ impl Desk {
         }
         match (d.assignment, mission) {
             (Assignment::Hold, Mission::Front { .. } | Mission::Occupy(_)) => {
-                self.ours(post) && mission.holds(post)
+                self.ours(post) && self.holds(mission, post)
             }
             (Assignment::Occupy, _) => {
                 !self.ours(post) && mission.targets().binary_search(&post).is_ok()
