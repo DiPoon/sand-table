@@ -314,16 +314,17 @@ export class StaticInfo {
 
   /**
    * Ticks that a unit takes along a way that begins at `from`, getting on and off included. A step
-   * always takes whole ticks.
+   * always takes whole ticks. `progress`: what it has done of the first step already.
    */
-  ticks(type: number, from: number, path: readonly number[]): number {
+  ticks(type: number, from: number, path: readonly number[], progress = 0): number {
     const unit = this.unitTypes[type];
     let ticks = 0;
     for (const to of path) {
       const ship = this.distance(from, to) === undefined;
       const speed = ship && !unit?.naval ? this.naval.transportSpeed : (unit?.speed ?? 0);
-      ticks += Math.ceil((this.stepCost(from, to) ?? 0) / Math.max(1, speed * 1000));
+      ticks += Math.ceil(Math.max(0, (this.stepCost(from, to) ?? 0) - progress) / Math.max(1, speed * 1000));
       from = to;
+      progress = 0;
     }
     return ticks;
   }

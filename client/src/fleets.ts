@@ -38,7 +38,7 @@ export function wholeFleets(store: Store, ids: Iterable<number>): { fleets: numb
 
 /** How long the last of these still marches. */
 const left = (store: Store, ids: readonly number[]) =>
-  Math.max(0, ...ids.flatMap((id) => store.division(id) ?? []).map((d) => store.static!.ticks(d.type, d.province, d.path)));
+  Math.max(0, ...ids.flatMap((id) => store.division(id) ?? []).map((d) => store.static!.ticks(d.type, d.province, d.path, d.progress)));
 
 /** What a convoy is at, `short` for a card. */
 export function convoyText(store: Store, { ships, troops, gather, to, sailing }: Escort): { short: string; text: string; stuck: boolean } {
@@ -49,6 +49,8 @@ export function convoyText(store: Store, { ships, troops, gather, to, sailing }:
   }
   const ticks = left(store, sailing ? troops : [...troops, ...ships]);
   const at = placeName(store.static, sailing ? to : gather);
+  // The last of them are on the shore already, but it is not theirs yet.
+  if (sailing && !ticks && waiting.some((d) => store.attacks(d))) return { short: S.lanes.storming(0, at), text: S.lanes.storming(troops.length, at), stuck: false };
   const { escorting, gathering } = S.lanes;
   return { short: (sailing ? escorting : gathering)(0, at, ticks), text: (sailing ? escorting : gathering)(troops.length, at, ticks), stuck: false };
 }

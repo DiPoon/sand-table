@@ -63,6 +63,17 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     const at = await look(page, shore);
     await page.mouse.move(at.x, at.y);
     await expect(page.locator(".hint")).toHaveText(/브라이턴에 모두 모이면\(.*\) 군함과 함께 떠남 · 르아브르에 내림\(.* 더\)/);
+    // Not when all of the warships are worn out: they could not keep anybody from harm.
+    const worn = (org: number | null) => page.evaluate(([ids, org]) => {
+      const { store } = window.sandtable;
+      for (const d of store.divisions) if (ids.includes(d.id)) d.org = org ?? store.static!.unitTypes[d.type].maxOrg;
+    }, [ships, org] as const);
+    await worn(0);
+    await page.mouse.move(at.x + 1, at.y);
+    await expect(page.locator(".hint")).toContainText("고른 군함이 모두 지쳐 지키지 못함");
+    await worn(null);
+    await page.mouse.move(at.x, at.y);
+    await expect(page.locator(".hint")).toContainText("군함과 함께 떠남");
     // Both cards are lit up, as what is ordered next is for both.
     await expect(page.locator(".army.picked")).toHaveCount(2);
     await shot(page, "preview");

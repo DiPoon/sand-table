@@ -1968,6 +1968,7 @@ export class Game {
     if (boards < 0 && lands < 0) return null; // on the water and to stay there
     const guards = [...this.selected].filter((id) => !troops.includes(id));
     const gathers = convoy ? gathersIn(store, convoy, ways[0].divisions, guards, WAYS_MS, later) : undefined;
+    if (convoy && guards.every((id) => store.isWeary(store.division(id)!))) return { text: S.escortWorn, invalid: true, crossing: ways };
     if (gathers === null) return { text: S.escortNoWay, invalid: true };
     const way = convoy && lands >= 0 ? S.escortPreview(name(convoy.gather), name(lands), gathers, landed)
       : lands < 0 ? S.boardingPreview(name(boards), ticks)
@@ -2335,7 +2336,13 @@ export class Game {
    * are. With a tool in hand it is the cell under the pointer, as the preview shows.
    */
   private aim(p: Point, hit = this.renderer.hit(p), ground = this.cam.toWorld(p)): number {
-    return !this.tool && !this.buildTool && hit && "stack" in hit ? this.crowded(hit.stack) : this.geo!.find(ground);
+    const cell = this.geo!.find(ground);
+    if (this.tool || this.buildTool || !hit || !("stack" in hit)) return cell;
+    const at = this.crowded(hit.stack);
+    // The marker of a fleet covers the seas next to it: warships that are sent there mean the enemy that lies under it.
+    const now = performance.now();
+    const under = cell >= 0 && cell !== at && this.selected.size > 0 && !this.army && !this.troops().length;
+    return under && !this.prey.at(this.store, at, now).ids.length && this.prey.at(this.store, cell, now).ids.length ? cell : at;
   }
 
   /** The province with the most of these divisions, the first of those with as many. */

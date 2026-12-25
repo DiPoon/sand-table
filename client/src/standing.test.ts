@@ -52,6 +52,15 @@ describe("what a corps is at", () => {
     expect(short(army(1, { parent: 9 }), [], [field])).toBe("야전군 작전");
   });
 
+  it("is not said to stand still while divisions of it are on the water", () => {
+    const at = (more: Partial<Division>) => {
+      const store = makeStore([division(1, more)], [army(1)]);
+      store.afloat = (d) => d.province === 3;
+      return standing(store, army(1), [army(1)]).short;
+    };
+    expect([at({ province: 3, path: [1] }), at({ province: 3 }), at({ path: [0] })]).toEqual(["건너는 중", "정지", "정지"]);
+  });
+
   it("says what bars the way by land, and speaks of the sea only where it lies between", () => {
     const text = (kind: MissionKind, more: Partial<Army> = {}) => {
       const a = army(1, { queue: [mission(kind)], wait: Wait.NO_PATH, ...more });

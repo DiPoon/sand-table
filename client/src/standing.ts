@@ -112,5 +112,7 @@ function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standi
   }
   const parent = plans.find((a) => a.id === army.parent);
   const short = parent && independent(parent) ? S.followsField : S.holding;
-  return { short, text: short, waits: false };
+  // A right click sends the divisions, not the corps: it has nothing to do, but it does not stand still.
+  const sailing = short === S.holding && store.divisions.some((d) => d.own && d.army === army.id && !d.retreating && d.path.length > 0 && store.afloat(d));
+  return sailing ? { short: S.standing.sailing, text: S.standing.sailing, waits: false } : { short, text: short, waits: false };
 }

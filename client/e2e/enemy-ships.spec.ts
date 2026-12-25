@@ -2,7 +2,7 @@
 // are put into the view of the page, and all that is done with them is done while the match runs.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join, pause, resume } from "./army-match";
+import { join, pause, redrawn, resume } from "./army-match";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 test.use({ baseURL: "http://127.0.0.1:8155", viewport: { width: 1280, height: 800 } });
@@ -163,5 +163,43 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     await page.keyboard.press("x");
     await expect.poll(chases).toEqual([]);
     await expect(card).not.toContainText("쫓");
+  });
+
+  await test.step("seen from far, a marker of the fleet over them does not keep the click from them", async () => {
+    const zoom = (by: number) => page.evaluate((by) => {
+      const { cam } = window.sandtable;
+      const { width, height } = document.querySelector("canvas.map")!.getBoundingClientRect();
+      cam.zoomAt({ x: width / 2, y: height / 2 }, by);
+      window.sandtable.requestDraw();
+    }, by);
+    /** A point on a marker of the picked fleet alone that lies over a sea next to it. */
+    const covered = () => page.evaluate(() => {
+      const g = window.sandtable;
+      const st = g.store.static!;
+      const ship = [...g.selected][0];
+      const box = g.counterOf(ship);
+      if (!box) return null;
+      for (let dy = -12; dy <= 12; dy += 2) {
+        for (let dx = -24; dx <= 24; dx += 2) {
+          const [x, y] = [box.x + dx, box.y + dy];
+          const { province, hit } = g.probe(x, y);
+          if (!hit || !("stack" in hit) || !hit.stack.every((id) => g.selected.has(id))) continue;
+          if (province !== g.store.division(ship)!.province && st.isSea(province)) return { x, y, province };
+        }
+      }
+      return null;
+    });
+    let spot = await covered();
+    for (let i = 0; i < 8 && !spot; i++) {
+      await zoom(0.8);
+      await redrawn(page);
+      spot = await covered();
+    }
+    const { x, y, province } = spot!;
+    await show("france", province, 1, true);
+    await page.mouse.move(x, y);
+    await expect(page.locator(".hint")).toContainText("프랑스 군함 1척 쫓기");
+    await page.mouse.click(x, y, { button: "right" });
+    await expect.poll(() => page.evaluate(() => window.sandtable.store.chases.map((c) => c.at))).toEqual([province]);
   });
 });
