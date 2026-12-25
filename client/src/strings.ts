@@ -29,6 +29,14 @@ export function span(ticks: number): string {
 /** Where they get off, to go before what they do there. */
 const ashore = (shores: string[]) => (shores.length ? `${shores[0]}${shores.length > 1 ? ` 외 ${shores.length - 1}곳` : ""}에 ` : "");
 
+/** One name, or two with the word between them that the end of the first asks for. */
+function both([first, second]: string[]): string {
+  if (!second) return first;
+  const end = first.charCodeAt(first.length - 1) - 0xac00;
+  if (end < 0 || end >= 11172) return `${first}, ${second}`; // no Hangul
+  return `${first}${end % 28 ? "과" : "와"} ${second}`;
+}
+
 export const S = {
   appTitle: "sandtable",
 
@@ -317,10 +325,11 @@ export const S = {
     shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
-      const some = (of: { name: string }[]) => `${of[0].name}${of.length > 1 ? ` 외 ${of.length - 1}곳` : ""}`;
+      const some = (of: { name: string }[]) => (of.length > 2 ? `${of[0].name}, ${of[1].name} 외 ${of.length - 2}곳` : both(of.map((p) => p.name)));
       const empty = ports.filter((p) => !p.divisions);
+      const where = ports.length > 1 && empty.length === ports.length ? "이 항구들" : empty.length ? some(empty) : "";
       const guarded = ports.length > 1 ? "항구마다 사단이 있습니다" : `${ports[0].name}에 사단 ${ports[0].divisions}개가 있습니다`;
-      return `${some(ports)} 앞바다를 지킬 성한 내 군함이 없습니다 · ${empty.length ? `${some(empty)}에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요` : guarded}`;
+      return `${some(ports)} 앞바다를 지킬 성한 내 군함이 없습니다 · ${where ? `${where}에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요` : guarded}`;
     },
     beaten: (nation: string, n: number, sunk: number, at: string) => `${nation} 군함 ${n}척을 ${at}에서 물리쳤습니다${sunk ? ` · ${sunk}척은 가라앉음` : ""}`,
     struck: (who: string, at: string) => `${who}이(가) ${at}에서 적 군함에 맞고 있습니다`,
@@ -399,6 +408,8 @@ export const S = {
   shipCount: (n: number) => `군함 ${n}척`,
   /** On the card of a fleet. */
   wearyShips: (n: number) => `${n}척 지침`,
+  /** The same with how many there are, where there is no room for both. */
+  wearyOf: (n: number, all: number) => (all > 1 ? `${n}/${all}척 지침` : "지침"),
   fleetOrg: (org: number, weary: number) =>
     `함대의 조직력 ${org}%${weary ? ` · ${weary}척은 조직력이 모자라 지나는 사단과 보급을 치지 못함. 내 항구 앞바다에서 쉬어야 합니다` : ""}`,
   shipsSelected: (n: number) => `군함 ${n}척 선택`,

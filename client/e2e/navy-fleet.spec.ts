@@ -244,7 +244,9 @@ test("warships go in fleets", async ({ page }) => {
     }, org);
     for (const [org, weary] of [[1000, false], [250, false], [249, true]] as const) {
       const percent = await wear(org);
-      await expect(bar).toHaveAttribute("title", weary ? new RegExp(`^함대의 조직력 ${percent}% · 1척은 .*치지 못함`) : `함대의 조직력 ${percent}%`);
+      // Wherever the pointer is on the card: the bar alone is three pixels high.
+      await expect(bar).not.toHaveAttribute("title");
+      await expect(card(page, "8함대")).toHaveAttribute("title", weary ? new RegExp(`^함대의 조직력 ${percent}% · 1척은 .*치지 못함`) : `함대의 조직력 ${percent}%`);
       const [is, whole] = await bar.evaluate((e) => [e.firstElementChild!, e].map((b) => b.getBoundingClientRect().width));
       expect(Math.abs(is / whole - percent / 100)).toBeLessThan(0.02);
       await expect(card(page, "8함대").locator(".army-weary")).toHaveText(weary ? ["1척 지침"] : []);
@@ -270,6 +272,39 @@ test("warships go in fleets", async ({ page }) => {
     await expect(page.locator(".corps-tools")).toBeVisible();
     await redrawn(page);
     await shot(page, "beside-corps");
+    // Of one that is worn out nothing is left of the bar, and still it is red; and what is most urgent is not cut off. In the
+    // view of the page, as the match is paused: the second fleet has no organization, the third retreats, the fourth has
+    // three ships and one of them is weary.
+    await page.evaluate((ids) => {
+      const g = window.sandtable;
+      const [ruin, flees, worn, ...fresh] = ids.slice(1).map((id) => g.store.division(id)!);
+      ruin.org = worn.org = flees.org = 0;
+      flees.retreating = true;
+      const fleet = (n: number) => g.store.fleets.find((f) => f.number === n)!;
+      Object.assign(window, { was: fleet(4).ships });
+      fleet(4).ships = [worn.id, fresh[0].id, fresh[1].id];
+      g["updateArmies"]();
+    }, ids);
+    const cards = await page.locator(".army.fleet:visible").evaluateAll((all) => all.map((e) => {
+      const { right } = e.getBoundingClientRect();
+      const words = [...e.querySelectorAll(".army-line span")];
+      const [r, g, b] = getComputedStyle(e).borderLeftColor.match(/\d+/g)!.map(Number);
+      return { name: e.querySelector(".army-name")!.lastChild!.textContent, words: words.map((w) => w.textContent), red: r > 2 * g && r > 2 * b, cut: words.some((w) => w.getBoundingClientRect().right > right - 1) };
+    }));
+    await shot(page, "worn-beside-corps");
+    const find = (n: number) => cards.find((c) => c.name === `${n}함대`);
+    expect(find(1)).toMatchObject({ red: false, cut: false });
+    expect(find(2)).toEqual({ name: "2함대", words: ["지침"], red: true, cut: false });
+    expect(find(3)).toEqual({ name: "3함대", words: ["후퇴 중"], red: true, cut: false });
+    expect(find(4)).toEqual({ name: "4함대", words: ["1/3척 지침"], red: true, cut: false });
+    const ground = await card(page, "2함대").locator(".army-org").evaluate((e) => [e.getBoundingClientRect().height, getComputedStyle(e).backgroundColor]);
+    expect(ground[0]).toBeGreaterThan(2);
+    expect(ground[1]).not.toBe("rgba(0, 0, 0, 0)");
+    await page.evaluate(() => {
+      const g = window.sandtable;
+      g.store.fleets.find((f) => f.number === 4)!.ships = (window as unknown as { was: number[] }).was;
+      g["updateArmies"]();
+    });
     // In sight as far as the last of its edges.
     const covered = await page.locator(".army.fleet:visible").evaluateAll((all) => all.flatMap((e) => {
       const { left, right, top, bottom } = e.getBoundingClientRect();
