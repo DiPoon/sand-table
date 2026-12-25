@@ -69,9 +69,11 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
       for (const d of store.divisions) if (ids.includes(d.id)) d.org = org ?? store.static!.unitTypes[d.type].maxOrg;
     }, [ships, org] as const);
     await worn(0);
-    await page.mouse.move(at.x + 1, at.y);
+    await page.mouse.move(at.x, at.y + 60);
+    await page.mouse.move(at.x, at.y);
     await expect(page.locator(".hint")).toContainText("고른 군함이 모두 지쳐 지키지 못함");
     await worn(null);
+    await page.mouse.move(at.x, at.y + 60);
     await page.mouse.move(at.x, at.y);
     await expect(page.locator(".hint")).toContainText("군함과 함께 떠남");
     // Both cards are lit up, as what is ordered next is for both.

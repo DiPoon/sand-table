@@ -167,24 +167,25 @@ test("the enemies at sea are listed while the match runs, and a click goes there
 
   await test.step("seen from far, a marker of the fleet over them does not keep the click from them", async () => {
     const zoom = (by: number) => page.evaluate((by) => {
-      const { cam } = window.sandtable;
-      const { width, height } = document.querySelector("canvas.map")!.getBoundingClientRect();
-      cam.zoomAt({ x: width / 2, y: height / 2 }, by);
+      const g = window.sandtable;
+      const { width, height, left, top } = document.querySelector("canvas.map")!.getBoundingClientRect();
+      const at = g.screenOf(g.store.division([...g.selected][0])!.province)!;
+      g.cam.pan(width / 2 - at.x + left, height / 2 - at.y + top);
+      g.cam.zoomAt({ x: width / 2, y: height / 2 }, by);
       window.sandtable.requestDraw();
     }, by);
-    /** A point on a marker of the picked fleet alone that lies over a sea next to it. */
+    /** A point on the marker with the picked fleet, which slides off other markers, that lies over a sea where none of those in it are. */
     const covered = () => page.evaluate(() => {
       const g = window.sandtable;
       const st = g.store.static!;
       const ship = [...g.selected][0];
-      const box = g.counterOf(ship);
-      if (!box) return null;
-      for (let dy = -12; dy <= 12; dy += 2) {
-        for (let dx = -24; dx <= 24; dx += 2) {
-          const [x, y] = [box.x + dx, box.y + dy];
+      const at = g.screenOf(g.store.division(ship)!.province)!;
+      for (let dy = -60; dy <= 60; dy += 2) {
+        for (let dx = -60; dx <= 60; dx += 2) {
+          const [x, y] = [at.x + dx, at.y + dy];
           const { province, hit } = g.probe(x, y);
-          if (!hit || !("stack" in hit) || !hit.stack.every((id) => g.selected.has(id))) continue;
-          if (province !== g.store.division(ship)!.province && st.isSea(province)) return { x, y, province };
+          if (!hit || !("stack" in hit) || !hit.stack.includes(ship)) continue;
+          if (st.isSea(province) && !hit.stack.some((id) => g.store.division(id)!.province === province)) return { x, y, province };
         }
       }
       return null;
