@@ -147,6 +147,11 @@ fn is_chasing(staff: &Staff, ship: DivisionId) -> bool {
     staff.chases().iter().any(|c| c.ships.contains(&ship))
 }
 
+/// 건너는 군단을 호위하는 배인가.
+fn is_escorting(staff: &Staff, ship: DivisionId) -> bool {
+    staff.escorts().iter().any(|e| e.ships.contains(&ship))
+}
+
 /// 함대가 제자리를 떠나 있는가: 지키기로 나섰거나 적을 쫓고 있다.
 fn is_away(staff: &Staff, fleet: &Fleet) -> bool {
     let out = fleet.watch.as_ref().is_some_and(|w| w.out.is_some());
@@ -208,9 +213,9 @@ fn is_spent(ground: &Ground, d: &DivisionView) -> bool {
     i64::from(d.org) * 1000 < i64::from(unit.max_org) * ground.map.rules.min_advance_org
 }
 
-/// 거기로 가고 있거나 거기 서 있지 않으면 보낸다. 적을 쫓는 배는 그 바다에 있어도 쫓기를 그치게 한다.
+/// 거기로 가고 있거나 거기 서 있지 않으면 보낸다. 쫓거나 호위하는 배는 그 바다에 있어도 하던 일을 그치게 한다.
 fn send(staff: &mut Staff, d: &DivisionView, to: ProvinceId) {
-    if bound_for(d) != to || is_chasing(staff, d.id) {
+    if bound_for(d) != to || is_chasing(staff, d.id) || is_escorting(staff, d.id) {
         let (division, destination) = (d.id, to);
         organize::press(
             staff,
@@ -506,8 +511,7 @@ impl Navy {
         let mut free = Vec::new();
         for &d in &ships {
             // 군단과 함께 건너는 배는 호위가 부린다. 다치면 그 배만 빠져 고치러 간다.
-            let sails = staff.escorts().iter().any(|e| e.ships.contains(&d.id));
-            if sails && !self.mending.contains(&d.id) {
+            if is_escorting(staff, d.id) && !self.mending.contains(&d.id) {
                 continue;
             }
             if !self.mending.contains(&d.id) {
@@ -1182,9 +1186,7 @@ impl Landing {
         let sails = |id| staff.escorts().iter().any(|e| e.troops.contains(&id));
         let stays = |d: &&&DivisionView| {
             let at_home = ground.piece_of[d.province.index()] == home;
-            let path = d.own.iter().flat_map(|own| &own.path);
-            let crosses = path.copied().any(|p| ground.sea(p));
-            at_home && !d.retreating && !is_spent(ground, d) && !crosses && !sails(d.id)
+            at_home && !d.retreating && !is_spent(ground, d) && !sails(d.id)
         };
         let left: Vec<_> = troops.iter().filter(stays).map(|d| d.id).collect();
         for division in left {

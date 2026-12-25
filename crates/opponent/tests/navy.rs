@@ -1305,6 +1305,26 @@ fn those_that_wait_for_the_ships_do_not_sail_once_it_is_given_up() {
     assert!(g.opponent(0).staff().escorts().is_empty());
 }
 
+/// 호위하다 크게 다친 배는, 조직력이 남아 있어도 그 배만 빠져 고치러 간다. 고칠 앞바다에 마침 서 있어도 그렇다. 나머지가 이어서 지킨다.
+#[test]
+fn an_escort_that_is_badly_hurt_goes_to_mend() {
+    let (mut g, _) = set_out(5, 0);
+    let ships = g.opponent(0).staff().escorts()[0].ships.clone();
+    assert!(ships.len() > 1);
+    let sails = |g: &Match, ship| {
+        let escorts = g.opponent(0).staff().escorts();
+        escorts.iter().any(|e| e.ships.contains(&ship))
+    };
+    // 따진 다음 틱에 빠진다.
+    for _ in 0..tuning::JUDGE_EVERY + 2 {
+        let mut all = g.state.divisions.iter_mut();
+        all.find(|d| d.id == ships[0]).unwrap().strength = 1000;
+        g.tick(&[]);
+    }
+    assert!(!sails(&g, ships[0]));
+    assert!(sails(&g, ships[1]));
+}
+
 /// 바다 한 칸만 건너면 앞바다에 선 군함이 이미 지킨다.
 #[test]
 fn a_strait_needs_no_escort() {
@@ -2318,6 +2338,28 @@ fn a_weak_ship_beside_a_strong_one_or_beside_ours_is_let_be() {
             g.tick(&[]);
             assert_eq!(chases(&g), 0, "{ours}");
         }
+    }
+}
+
+/// 지키러 나선 함대는, 명령이 아직 닿지 않아 배가 제자리에 있어도 다른 바다의 적을 새로 쫓지 않는다.
+#[test]
+fn a_fleet_that_has_gone_out_does_not_chase_another() {
+    let mut g = open_sea(1);
+    let ship = g.of(0, true).next().unwrap().id;
+    let troop = g.of(1, false).next().unwrap().id;
+    let is_out = |g: &Match| {
+        let mut fleets = g.opponent(0).staff().fleets().iter();
+        fleets.any(|f| f.watch.as_ref().is_some_and(|w| w.out.is_some()))
+    };
+    put(&mut g, troop, 14); // 내 해안 가까이 온 사단: 지키기가 나선다
+    g.tick(&[]);
+    for _ in 0..12 {
+        put(&mut g, troop, 14);
+        foe(&mut g, 16, 100); // 세 칸 밖의 군함: 쫓을 만하다
+        put(&mut g, ship, 13);
+        g.tick(&[]);
+        assert!(is_out(&g));
+        assert_eq!(chases(&g), 0);
     }
 }
 
