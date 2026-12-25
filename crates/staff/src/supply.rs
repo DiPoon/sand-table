@@ -45,8 +45,9 @@ pub(crate) type Pool = usize;
 pub(crate) struct Segments {
     /// 칸마다, `of`에서 그 칸의 길들이 시작하는 자리.
     first: Vec<usize>,
-    /// [`Map::roads`]의 차례로, 그 길이 지나는 구간. 양쪽에서 같은 번호다.
-    of: Vec<usize>,
+    /// [`Map::roads`]의 차례로, 이웃한 칸과 거기로 가는 길이 지나는 구간. 구간은 양쪽에서 같은 번호다. 넓혀 가는 탐색이
+    /// 이것만 읽도록 칸마다의 것을 한 줄로 이어 둔다.
+    of: Vec<(ProvinceId, usize)>,
     count: usize,
 }
 
@@ -65,7 +66,8 @@ impl Segments {
                 let known = (road.to < here)
                     .then(|| segments.between(map, road.to, here))
                     .flatten();
-                segments.of.push(known.unwrap_or(segments.count));
+                let segment = known.unwrap_or(segments.count);
+                segments.of.push((road.to, segment));
                 segments.count += usize::from(known.is_none());
             }
         }
@@ -74,13 +76,21 @@ impl Segments {
 
     /// 이 칸의 `nth`번째 길이 지나는 구간. 차례는 [`Map::roads`]의 것이다.
     pub(crate) fn at(&self, here: ProvinceId, nth: usize) -> usize {
-        self.of[self.first[here.index()] + nth]
+        self.of[self.first[here.index()] + nth].1
+    }
+
+    /// 이 칸의 길마다 이웃한 칸과 그 길이 지나는 구간. 차례는 [`Map::roads`]의 것이다.
+    pub(crate) fn from(&self, here: ProvinceId) -> &[(ProvinceId, usize)] {
+        let index = here.index();
+        let end = self.first.get(index + 1).copied();
+        &self.of[self.first[index]..end.unwrap_or(self.of.len())]
     }
 
     /// 이웃한 두 칸 사이의 구간.
     pub(crate) fn between(&self, map: &Map, from: ProvinceId, to: ProvinceId) -> Option<usize> {
         let at = map.roads(from).iter().position(|road| road.to == to)?;
-        self.of.get(self.first[from.index()] + at).copied()
+        let &(_, segment) = self.of.get(self.first[from.index()] + at)?;
+        Some(segment)
     }
 }
 
@@ -245,7 +255,7 @@ impl<'a> Net<'a> {
             let after = self.fitting(segment);
             self.mend(|nth, nearest, ground| {
                 if before[nth] && !after[nth] {
-                    nearest.close(ground, pair[0], pair[1]);
+                    nearest.close(ground, segment, (pair[0], pair[1]));
                 }
             });
         }
