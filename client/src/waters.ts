@@ -98,12 +98,16 @@ function seaways(store: Store) {
   return { live, home, landAt, fed };
 }
 
-/** The other ports of the same land, if it is one that gets supplies over the sea. */
+/** The other ports of the land that a port is in. */
+export function portsBeside(store: Store, port: number): number[] {
+  return [...landOf(store, port)].filter((p) => p !== port && store.isPort(p)).sort((a, b) => a - b);
+}
+
+/** The same, if it is a land that gets supplies over the sea. */
 function besides(store: Store, port: number) {
   const { live, home, landAt, fed } = seaways(store);
   const land = landAt(port);
-  const ports = [...land].filter((p) => p !== port && store.isPort(p)).sort((a, b) => a - b);
-  return { ports: land !== home || [...land].some((p) => live.has(p)) ? ports : [], fed };
+  return { ports: land !== home || [...land].some((p) => live.has(p)) ? portsBeside(store, port) : [], fed };
 }
 
 /** The other ports of its land that ships still get to with the seas right off this one closed as well: supplies go there instead. */
@@ -117,7 +121,7 @@ export function insteadOf(store: Store, port: number): number[] {
 export function closedBesides(store: Store, port: number): number[] {
   const off = new Set(offPort(store.static!, port));
   const left = new Set(store.supply.forbidden.filter((sea) => !off.has(sea)));
-  return besides(store, port).ports.filter((p) => offPort(store.static!, p).every((sea) => left.has(sea)));
+  return portsBeside(store, port).filter((p) => offPort(store.static!, p).every((sea) => left.has(sea)));
 }
 
 /** The other ports that are closed too, with nothing open right off them any more, once the seas off these are. */

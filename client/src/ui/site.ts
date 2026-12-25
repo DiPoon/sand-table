@@ -137,7 +137,7 @@ export class SiteControls {
     setText(this.lanes, closed ? S.waters.openPort : S.waters.closePort);
     this.lanes.onclick = () => this.actions.closePort(province, !closed);
     const lacks = shutHint(store, province);
-    const shut = lacks || (closed ? S.waters.portClosed(insteadOf(store, province).map((p) => placeName(st, p))) : "");
+    const shut = lacks || (closed ? portClosed(store, province) : "");
     if (this.shut.textContent !== shut) {
       this.shut.replaceChildren();
       if (shut) el("p", lacks ? "status-line shortage" : "status-line", this.shut, shut);
@@ -240,4 +240,11 @@ export class SiteControls {
       b.onclick = () => this.actions.raze(kind, province, other);
     }
   }
+}
+
+/** That the player closed a port, and where supplies for its land go instead. */
+function portClosed(store: Store, port: number): string {
+  const instead = insteadOf(store, port);
+  const open = instead.filter((p) => !store.supply.shut.includes(p));
+  return S.waters.portClosed((open.length ? open : instead).map((p) => placeName(store.static, p)), !open.length);
 }

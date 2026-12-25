@@ -10,7 +10,7 @@ import { seaNotices, SeaWatch } from "./sea-news";
 import { Store } from "./store";
 import { S } from "./strings";
 import { mapOf } from "./testkit";
-import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, isPortClosed, offPort, openedWith, opensAgain, severedBy, water } from "./waters";
+import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, isPortClosed, offPort, portsBeside, openedWith, opensAgain, severedBy, water } from "./waters";
 
 // home(0) ~ 1 ~ 2 ~ 3 ~ isle(4) the short way, and home(0) ~ 5 ~ 6 ~ 7 ~ 8 ~ isle(4) the long one. Land 9 lies behind home.
 const SEAS = [1, 2, 3, 5, 6, 7, 8];
@@ -239,6 +239,14 @@ describe("a port cut off by the player", () => {
       expect(closedBesides(store, 4)).toEqual([]);
       store.static!.lanes[10] = [3]; // it opens along with the first
       expect(closedBesides(store, 4)).toEqual([]);
+    });
+
+    it("names the others of its land, and says when ships are lost on the way there too", () => {
+      expect(portsBeside(store, 4)).toEqual([10]);
+      expect(S.waters.portInstead(["p10", "p11"], [])).not.toContain("끊겨");
+      expect(S.waters.portInstead(["p10", "p11"], ["p11"])).toContain("지금은 p11도 바닷길이 끊겨 있습니다");
+      expect(S.waters.portInstead(["p10"], ["p10"])).toContain("지금은 거기도 바닷길이 끊겨 있습니다");
+      expect(S.waters.portClosed(["p10"], true)).toContain("지금은 거기도 바닷길이 끊김");
     });
 
     it("counts what lies behind all that are closed together", () => {

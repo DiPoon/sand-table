@@ -47,7 +47,7 @@ import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
-import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, offPort, openedWith, severedBy, WATER_LAYERS, water } from "../waters";
+import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, offPort, openedWith, portsBeside, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -901,22 +901,24 @@ export class Game {
       const others = on ? closedWith(store, ports) : openedWith(store, ...ports);
       const off = new Set(ports.flatMap((p) => offPort(st, p)));
       if (this.closeWaters([...off].filter((p) => store.supply.forbidden.includes(p) !== on), on) && others.length) {
-        this.toasts.show(S.waters[on ? "portsClosed" : "portsOpened"](names(ports).join(", "), names(others)));
+        this.toasts.show(S.waters[on ? "portsClosed" : "portsOpened"](S.waters.names(names(ports)), names(others)));
       }
     };
     const land = on ? insteadOf(store, port) : closedBesides(store, port);
-    const behind = on ? behindPort(store, port) : [];
+    // The others of its land get by land what goes to those.
+    const beside = land.length ? portsBeside(store, port) : [];
+    const behind = on ? behindPort(store, port).filter((p) => !beside.includes(p)) : [];
     const further = on && land.length ? behindPort(store, port, ...land).filter((p) => !behind.includes(p)) : [];
     if (!land.length && !behind.length) return go([port])();
     const text = [
-      land.length ? S.waters[on ? "portInstead" : "portOpenText"](names(land)) : "",
+      land.length ? (on ? S.waters.portInstead(names(land), names(land.filter((p) => store.supply.shut.includes(p)))) : S.waters.portOpenText(names(land))) : "",
       behind.length ? S.waters.portText(names(behind)) : "",
       further.length ? S.waters.portTextAll(names(further)) : "",
     ].filter(Boolean).join(" ");
     this.confirm.ask({
       title: S.waters[on ? "portAsk" : "portOpenAsk"](provinceName(store, port)),
-      // It asks no more once the port is lost, or its seas are not as they were.
-      text: () => (store.provinces[port].own && store.supply.forbidden.length === forbidden.length && store.status?.phase === MatchPhase.RUNNING ? text : null),
+      // It asks no more once one of the ports is lost, or the closed seas are not as they were.
+      text: () => ([port, ...land].every((p) => store.isPort(p)) && store.supply.forbidden.length === forbidden.length && store.status?.phase === MatchPhase.RUNNING ? text : null),
       yes: land.length ? S.waters.portAll : S.waters.portYes,
       no: S.waters.portNo,
       then: go([port, ...land]),

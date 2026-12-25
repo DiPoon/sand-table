@@ -225,6 +225,17 @@ describe("the land that a landing leaves", () => {
     expect(run(later, [first, { ...taking, queue: [{ ...taking.queue[0], targets: [0] }] }], 30, north, [2, 1, 1, 1, 2, 2])).toEqual([]);
     expect(run(later, [first, { ...taking, queue: [{ ...taking.queue[0], targets: [0] }] }], 30, north.slice(0, 2), [2, 1, 1, 1, 2, 2])).toEqual([]);
     expect(run(later, [first], 2, north.slice(0, 2), [2, 1, 1, 1, 2, 2])).toEqual([0]);
+    // At a part of it: those in the rest are counted.
+    const wide = army({ queue: [front({ borders: [{ friendly: 2, hostile: 1 }], coast: [] })] });
+    const part = { ...taking, queue: [{ ...taking.queue[0], targets: [0] }] };
+    const told = new SeaWatch();
+    show([division(1, 2), division(2, 2), division(3, 2), enemy(8, 0), enemy(9, 1)], [wide, part] as Army[], [2, 2, 1, 1, 2, 2, 2]);
+    const heard = [];
+    for (let i = 0; i < 30; i++) {
+      store.tick++;
+      heard.push(...told.observe(store).filter((e) => e.kind === "left"));
+    }
+    expect(heard).toMatchObject([{ province: 1, cells: 1, foes: 1 }]);
     // Those who stand elsewhere are not around it.
     expect(run(new SeaWatch(), [holding], 30, [...north, division(3, 1), enemy(9, 3)])).toEqual([0]);
   });

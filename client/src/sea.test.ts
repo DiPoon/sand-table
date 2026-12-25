@@ -494,6 +494,15 @@ describe("news of the sea", () => {
     expect(shut(1, 0)).toEqual([{ kind: "quay", province: 0 }]); // no port, but one that is being built
     for (let i = 0; i < 26; i++) expect(shut()).toEqual([]);
     expect(shut(1)).toEqual([{ kind: "shut", province: 1, first: false }]);
+    // What was told of a port in the making did not say how to give it up.
+    watch.reset();
+    shut();
+    const { hub } = store.provinces[1];
+    store.provinces[1].hub = 0;
+    expect(shut(1)).toEqual([{ kind: "quay", province: 1 }]);
+    store.provinces[1].hub = hub;
+    for (let i = 0; i < 26; i++) expect(shut()).toEqual([]);
+    expect(shut(1)).toEqual([{ kind: "shut", province: 1, first: true }]);
     // Joining again shows a port that was cut off before: no news.
     watch.reset();
     expect([shut(1), shut(1)]).toEqual([[], []]);
