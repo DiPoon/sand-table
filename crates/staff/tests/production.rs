@@ -4328,6 +4328,46 @@ fn factories_use_all_that_comes_in_where_nothing_else_does() {
     assert!(takes >= made, "{there}: {takes} < {made}");
 }
 
+/// 그렇게 벌인 공장 일이 곧 다시 멈추지 않는다: 이미 벌인 것이 모두 반나절 동안 받을 만큼 쌓였을 때만 더 벌이고 잇는다.
+#[test]
+fn factories_that_use_what_comes_in_are_not_paused_again_at_once() {
+    let (mut world, corps) = split_rows(8, &[&[0, 6]]);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        match index % 6 {
+            0 | 1 => province.factory = 3,
+            4 => (province.hub, province.factory) = (0, 1),
+            5 => (province.hub, province.factory) = (1, 2),
+            _ => {}
+        }
+    }
+    for row in 0..7 {
+        add_rail(&mut world, row * 6 + 5, row * 6 + 11, 5);
+        add_rail(&mut world, row * 6 + 4, row * 6 + 5, 3);
+    }
+    let mut game = chosen(world, &corps);
+    let mut list = game.list(&[Line::Stock, Line::Raise, Line::Factories]);
+    list.stock = 800;
+    game.give(&list);
+    // 일마다 (멈췄는가, 그렇게 된 틱).
+    let mut seen: BTreeMap<WorkId, (bool, u32)> = BTreeMap::new();
+    let mut soon = 0;
+    for tick in 0..3_000 {
+        game.run(1);
+        for work in game.auto(Line::Factories) {
+            if work.job.sites().0.index() % 6 < 4 {
+                continue;
+            }
+            let last = seen.entry(work.id).or_insert((work.paused(), tick));
+            if last.0 != work.paused() {
+                soon += u32::from(work.paused() && tick - last.1 < 12);
+                *last = (work.paused(), tick);
+            }
+        }
+    }
+    assert!(seen.len() > 20, "{}", seen.len());
+    assert_eq!(soon, 0);
+}
+
 /// 땅이 하나뿐이면, 플레이어가 창설 하나를 취소하거나 만들고 있는 허브를 철거시켜도 끝없는 줄의 아래에는 차례가 오지 않는다.
 #[test]
 fn in_one_land_nothing_below_the_raising_gets_a_turn_when_a_work_or_the_hub_goes() {
