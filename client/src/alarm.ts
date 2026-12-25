@@ -14,6 +14,9 @@ export interface Alarm {
   /** Divisions of the army that stand there, and that are on their way. */
   there: number;
   coming: number;
+  /** Divisions that stand around enemies who have landed, whom the staff does not call away, and where those are. */
+  busy: number;
+  landed: number;
 }
 
 /** A front that takes more than so many provinces back is a war of its own, not what a landing left. */
@@ -44,17 +47,22 @@ export function alarms(store: Store, army: Army, troops: readonly Division[]): A
     const shore = off.reduce((a, b) => ((count(b) - count(a) || hub(b) - hub(a)) > 0 ? b : a));
     foes.set(shore, (foes.get(shore) ?? 0) + 1);
   }
+  const land = new Set(foothold(store, front));
+  const ashore = [...land].filter((p) => store.divisionsIn(p).some((d) => !d.own));
+  const landed = ashore.length ? ashore.reduce((a, b) => (st.provinces[b].name && !st.provinces[a].name ? b : a)) : -1;
+  const ring = troops.filter((d) => !d.retreating && ashore.some((p) => st.neighbours[p].includes(d.post)));
   return [...foes].map(([shore, foes]) => {
     const there = (held.get(shore) ?? []).filter((d) => d.province === shore).length;
-    return { shore, foes, there, coming: count(shore) - there };
+    return { shore, foes, there, coming: count(shore) - there, busy: ring.filter((d) => d.post !== shore).length, landed };
   }).sort((a, b) => b.foes - a.foes || a.shore - b.shore);
 }
 
 /** The same in words; empty without any. The staff sends one more than the enemies in sight, if it has them. */
 export function alarmText(alarm: Alarm | undefined, nameOf: (province: number) => string): string {
   if (!alarm) return "";
-  const { shore, foes, there, coming } = alarm;
-  return S.alarm.text(foes, nameOf(shore), there, coming, Math.max(0, foes + 1 - there - coming));
+  const { shore, foes, there, coming, busy, landed } = alarm;
+  const lacks = Math.max(0, foes + 1 - there - coming);
+  return S.alarm.text(foes, nameOf(shore), there, coming, lacks) + (lacks && busy ? S.alarm.busy(busy, nameOf(landed)) : "");
 }
 
 /** The enemy's land that a front with a coast has a border with, if it is no more than a landing may have taken. */

@@ -53,7 +53,7 @@ beforeEach(() => {
 describe("enemies off the coast that a front guards", () => {
   it("says how many come, how many stand there or go, and how many it takes yet", () => {
     show([division(1, 1), division(2, 3, { post: 1 }), division(3, 2, { post: 1 }), division(4, 3), enemy(8, 4), enemy(9, 4), enemy(10, 4)]);
-    expect(told()).toEqual([{ shore: 1, foes: 3, there: 1, coming: 2 }]);
+    expect(told()).toEqual([{ shore: 1, foes: 3, there: 1, coming: 2, busy: 0, landed: -1 }]);
     expect(alarmText(told()[0], name)).toBe("P1 앞바다에 적 3 · 1개가 지킴 · 2개가 가는 중 · 1개 모자람");
     expect(standing(store, store.armies[0], store.armies)).toEqual({
       short: "항구에 2개 가는 중", text: "항구 앞바다에 적 3 · 1개가 지킴 · 2개가 가는 중 · 1개 모자람", waits: false,
@@ -67,7 +67,18 @@ describe("enemies off the coast that a front guards", () => {
 
   it("counts them on the shore that the divisions are sent to, and by shore", () => {
     show([division(1, 1, { post: 0 }), division(2, 1, { post: 0 }), division(4, 3), enemy(8, 4), enemy(9, 5), enemy(10, 5)]);
-    expect(told()).toEqual([{ shore: 3, foes: 2, there: 1, coming: 0 }, { shore: 0, foes: 1, there: 0, coming: 2 }]);
+    expect(told()).toEqual([{ shore: 3, foes: 2, there: 1, coming: 0, busy: 0, landed: -1 }, { shore: 0, foes: 1, there: 0, coming: 2, busy: 0, landed: -1 }]);
+  });
+
+  it("says who stays around enemies that have landed while others come", () => {
+    // They took 2, between the ports; 1 and 3 are next to it.
+    const landed = [army({ queue: [front({ borders: [{ friendly: 1, hostile: 2 }, { friendly: 3, hostile: 2 }] })] })];
+    show([division(1, 1), division(2, 1), division(4, 3), enemy(7, 2), enemy(8, 5), enemy(9, 5)], landed, [1, 1, 2, 1, 0, 0]);
+    expect(told()).toEqual([{ shore: 3, foes: 2, there: 1, coming: 0, busy: 2, landed: 2 }]);
+    expect(alarmText(told()[0], name)).toBe("P3 앞바다에 적 2 · 1개가 지킴 · 2개 모자람 · 2개는 P2에 내린 적을 막는 중");
+    // Nobody is on the land any more: it holds nobody back.
+    show([division(1, 1), division(2, 1), division(4, 3), enemy(8, 5), enemy(9, 5)], landed, [1, 1, 2, 1, 0, 0]);
+    expect(told()[0].busy).toBe(0);
   });
 
   it("counts neither warships, nor those that retreat, nor any for a front that does not run or has no coast", () => {

@@ -932,6 +932,7 @@ export const S = {
       coming ? `${coming}개가 가는 중` : "",
       !there && !coming ? "갈 수 있는 사단이 없음" : lacks ? `${lacks}개 모자람` : "",
     ].filter(Boolean).join(" · "),
+    busy: (n: number, at: string) => ` · ${n}개는 ${at}에 내린 적을 막는 중`,
   },
   /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
   coastCoverage: (n: number, border: boolean, ports: boolean, held: number, rest: number) => [
