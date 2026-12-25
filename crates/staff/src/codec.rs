@@ -28,7 +28,7 @@ use crate::watch::{Outmatched, Sortie, Watch};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
-/// 형식의 번호. 모양이 바뀌면 올리고 `make reference`로 견본(`testdata/reference/staff-plans.txt`)을 다시 쓴다. 올리지 않으면 검사가
+/// 형식의 번호. 모양이 바뀌면 올리고 `make reference`로 견본(`testdata/reference/staff-plans/plans.txt`)을 다시 쓴다. 올리지 않으면 검사가
 /// 실패한다. 다른 번호로 쓴 것은 읽지 않는다.
 const FORMAT: u32 = 17;
 
@@ -1557,7 +1557,7 @@ mod tests {
 
     fn sample_file() -> std::path::PathBuf {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/reference");
-        std::path::Path::new(root).join("staff-plans.txt")
+        std::path::Path::new(root).join("staff-plans/plans.txt")
     }
 
     /// 형식의 번호가 그대로인데 저장소의 견본과 다르게 쓰면 멈춘다.
