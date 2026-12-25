@@ -275,7 +275,8 @@ export class SeaWatch {
       const { port } = l.advice;
       const shuts = port >= 0 && store.isPort(port);
       // It is written anew each day: what the player has done by then is not asked for again.
-      const advice = port >= 0 && isPortClosed(store, port) ? "" : l.advice.text === "all" && !shuts ? "ways" : l.advice.text === "port" && !shuts ? "" : l.advice.text;
+      const closed = (port >= 0 && isPortClosed(store, port)) || [...l.seas.keys()].every((sea) => store.supply.forbidden.includes(sea));
+      const advice = closed ? "" : l.advice.text === "all" && !shuts ? "ways" : l.advice.text === "port" && !shuts ? "" : l.advice.text;
       const province = most(l.seas);
       const seen = store.divisions.filter((d) => !d.own && store.isShip(d) && l.seas.has(d.province)).length;
       out.push({

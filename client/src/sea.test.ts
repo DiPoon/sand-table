@@ -383,6 +383,12 @@ describe("news of the sea", () => {
     next(lose(1));
     store.planned(create(StaffPlanSchema, { supply: { forbidden: all } }));
     expect(watch.observe(store)).toMatchObject([{ again: false, advice: "" }]);
+    // The same if it was the brush: all the seas where some was lost are closed, and the port is not.
+    expect(told([])).toMatchObject([{ advice: "all" }]);
+    for (let i = 0; i < 23; i++) expect(after(lose(1))).toEqual([]);
+    next(lose(1));
+    store.planned(create(StaffPlanSchema, { supply: { forbidden: [3] } }));
+    expect(watch.observe(store)).toMatchObject([{ again: false, advice: "" }]);
   });
 
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {

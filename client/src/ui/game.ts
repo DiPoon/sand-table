@@ -881,9 +881,11 @@ export class Game {
   }
 
   /** Tells the staff to send no supplies over these seas, or to do so again. */
-  private closeWaters(provinces: readonly number[], on: boolean) {
-    if (!provinces.length) return;
-    if (!this.session.order({ case: "forbidWaters", value: { provinces: [...provinces], on } })) this.unsent();
+  private closeWaters(provinces: readonly number[], on: boolean): boolean {
+    if (!provinces.length) return false;
+    const seq = this.session.order({ case: "forbidWaters", value: { provinces: [...provinces], on } });
+    if (!seq) this.unsent();
+    return !!seq;
   }
 
   /** The seas right off a port, all at once. That others lie behind them is worth a question. */
@@ -892,10 +894,11 @@ export class Game {
     const off = offPort(store.static!, port);
     if (!on) {
       const others = openedWith(store, port).map((p) => provinceName(store, p));
-      if (others.length) this.toasts.show(S.waters.portsOpened(provinceName(store, port), others));
-      return this.closeWaters(off.filter((p) => store.supply.forbidden.includes(p)), false);
+      const sent = this.closeWaters(off.filter((p) => store.supply.forbidden.includes(p)), false);
+      if (sent && others.length) this.toasts.show(S.waters.portsOpened(provinceName(store, port), others));
+      return;
     }
-    const close = () => this.closeWaters(off.filter((p) => !store.supply.forbidden.includes(p)), true);
+    const close = () => void this.closeWaters(off.filter((p) => !store.supply.forbidden.includes(p)), true);
     const others = behindPort(store, port);
     if (!others.length) return close();
     this.confirm.ask({

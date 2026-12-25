@@ -29,8 +29,8 @@ function landOf(store: Store, from: number): Set<number> {
   return land;
 }
 
-/** Whether a ship can get here from another land of the player's and stay out of the seas that are `closed`. */
-function reached(store: Store, port: number, land: ReadonlySet<number>, closed: ReadonlySet<number>): boolean {
+/** Whether a ship can get here from a port that sends supplies (`sends`) and stay out of the seas that are `closed`. */
+function reached(store: Store, port: number, sends: (from: number) => boolean, closed: ReadonlySet<number>): boolean {
   const st = store.static!;
   const seen = new Set([port]);
   let edge = [port];
@@ -42,7 +42,7 @@ function reached(store: Store, port: number, land: ReadonlySet<number>, closed: 
         if (seen.has(p) || closed.has(p)) continue;
         seen.add(p);
         if (st.isSea(p)) next.push(p);
-        else if (store.isPort(p) && !land.has(p)) return true;
+        else if (store.isPort(p) && sends(p)) return true;
       }
     }
     edge = next;
@@ -53,10 +53,14 @@ function reached(store: Store, port: number, land: ReadonlySet<number>, closed: 
 /**
  * The ports that no ship could get to with these seas closed, by their numbers: those that supplies go to now, and all that lie
  * over the sea from the land where the player makes the most, if ships get there otherwise.
+ *
+ * Supplies come from that land, and from where some are on their way now. That another land over the sea can be reached is no
+ * way: it waits for supplies itself. What goes to that land comes from any other where something is made.
  */
 export function severedBy(store: Store, closed: ReadonlySet<number>): number[] {
   const st = store.static!;
-  const over = store.sends.filter((s) => s.path.some((p) => st.isSea(p))).map((s) => store.landing(s.path));
+  const afloat = store.sends.filter((s) => s.path.some((p) => st.isSea(p)));
+  const over = afloat.map((s) => store.landing(s.path));
   const live = new Set([...over, ...store.supply.shut, ...store.supply.severed]);
   const lands: Set<number>[] = [];
   const landAt = (p: number) => {
@@ -69,11 +73,16 @@ export function severedBy(store: Store, closed: ReadonlySet<number>): number[] {
     if (own && factory > 0) makes.set(landAt(p), (makes.get(landAt(p)) ?? 0) + factory);
   }
   const home = [...makes].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const loading = new Set(afloat.map((s) => landAt(s.path[0])));
   return store.provinces.flatMap((_, p) => {
     if (!live.has(p) && (!store.isPort(p) || landAt(p) === home)) return [];
     const land = landAt(p);
-    if (reached(store, p, land, closed)) return [];
-    return live.has(p) || reached(store, p, land, new Set()) ? [p] : [];
+    const sends = (from: number) => {
+      const there = landAt(from);
+      return there !== land && (there === home || loading.has(there) || !home || (land === home && makes.has(there)));
+    };
+    if (reached(store, p, sends, closed)) return [];
+    return live.has(p) || reached(store, p, sends, new Set()) ? [p] : [];
   });
 }
 
@@ -84,11 +93,12 @@ export function opensAgain(store: Store, port: number): boolean {
   return !severedBy(store, new Set(store.supply.forbidden.filter((sea) => !off.has(sea)))).includes(port);
 }
 
-/** The other ports the player closed that are open as well once the seas right off this one are. */
+/** The other ports the player closed that ships get to again as well once the seas right off this one are open. */
 export function openedWith(store: Store, port: number): number[] {
   const off = new Set(offPort(store.static!, port));
+  const still = severedBy(store, new Set(store.supply.forbidden.filter((sea) => !off.has(sea))));
   return store.provinces.flatMap((_, p) => (
-    p !== port && store.isPort(p) && isPortClosed(store, p) && offPort(store.static!, p).some((sea) => off.has(sea)) ? [p] : []
+    p !== port && store.isPort(p) && isPortClosed(store, p) && !still.includes(p) && offPort(store.static!, p).some((sea) => off.has(sea)) ? [p] : []
   ));
 }
 

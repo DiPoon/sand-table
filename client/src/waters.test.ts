@@ -90,6 +90,13 @@ describe("the ports that a closed sea cuts off", () => {
     expect(severedBy(store, new Set([2, 6]))).toEqual([0, 4]);
   });
 
+  it("is home if it waits for what is made over the sea", () => {
+    start(20, []);
+    store.supply = { ...store.supply, shut: [0] };
+    expect(severedBy(store, new Set([2]))).toEqual([]);
+    expect(severedBy(store, new Set([2, 6]))).toEqual([0, 4]);
+  });
+
   it("is none that no ship gets to anyway", () => {
     start(4, []);
     expect(severedBy(store, new Set([2]))).toEqual([]);
@@ -149,6 +156,40 @@ describe("a port cut off by the player", () => {
     expect(behindPort(store, 4)).toEqual([]);
     plan([4], [1, 5]);
     expect(behindPort(store, 0)).toEqual([]);
+  });
+
+  it("is not saved by another land over the sea that is cut off as well", () => {
+    // A second isle at 10, that ships get to from the first by 11 alone, and from home by 2 as well.
+    const st = store.static!;
+    for (const [a, b] of [[4, 11], [11, 10], [2, 10]]) {
+      (st.lanes[a] ??= []).push(b);
+      (st.lanes[b] ??= []).push(a);
+    }
+    st.provinces[10] = { ...st.provinces[4], id: 10, key: "p10", name: "p10" };
+    st.provinces[11] = { ...st.provinces[3], id: 11 };
+    st.neighbours[10] = st.neighbours[11] = [];
+    store.provinces[10] = { ...store.provinces[4], factory: 0 };
+    store.provinces[11] = { ...store.provinces[3] };
+    expect(severedBy(store, new Set([2, 6]))).toEqual([4, 10]);
+    expect(behindPort(store, 0)).toEqual([4, 10]);
+    // Unless something is on its way from there now.
+    store.sends = [{ id: 2, path: [4, 11, 10], left: 5000, moved: 0, lost: 0 }];
+    expect(severedBy(store, new Set([2, 6]))).toEqual([4]);
+    store.sends = [];
+    plan([4, 10], [2, 6]);
+    expect(shutHint(store, 10)).toBe(S.seaNews.severed("p10", false));
+    plan([4, 10], [2, 6, 3, 8, 11]);
+    expect(isPortClosed(store, 4)).toBe(true);
+    expect(opensAgain(store, 4)).toBe(false);
+    expect(openedWith(store, 4)).toEqual([]);
+    expect(isPortClosed(store, 10)).toBe(true);
+    // The second one has the sea at 11 alone, which the seas off the first lead to.
+    st.lanes[2] = st.lanes[2].filter((p) => p !== 10);
+    st.lanes[10] = [11];
+    st.lanes[3].push(11);
+    st.lanes[11].push(3);
+    plan([4, 10], [3, 8, 11]);
+    expect(openedWith(store, 4)).toEqual([10]);
   });
 
   it("tells who goes another way for the seas that are painted", () => {
