@@ -1090,6 +1090,10 @@ fn a_watch_goes_on_from_its_home_after_a_chase() {
     assert_eq!((g.at(1), g.at(2), g.chasing()), (8, 8, vec![8])); // 기다린다
     g.until("over", |g| g.chasing().is_empty());
     assert_eq!((g.at(1), g.at(2)), (8, 8));
+    // 끝난 그 뷰에서 바로 돌아가라고 한다.
+    let homeward = g.staff.commands();
+    assert_eq!(homeward.len(), 2, "{homeward:?}");
+    g.look();
     g.until("home", |g| g.at(1) == 5 && g.at(2) == 5);
     assert_eq!(g.watch(1).unwrap().home, p(5));
     g.sunk = vec![9];

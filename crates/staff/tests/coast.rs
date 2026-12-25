@@ -1163,6 +1163,37 @@ fn a_border_with_a_nation_is_not_left_for_a_port() {
     assert_eq!(goes.map(|d| d.id), Some(spare));
 }
 
+/// 거기 선 사단이 싸우느라 남으면, 그 칸으로 오던 사단은 하나뿐인 것이 아니다. 빈 항구로 간다.
+#[test]
+fn who_comes_to_a_cell_where_another_fights_may_go_to_the_port() {
+    for fights in [true, false] {
+        let mut g = Game::new(mixed(), &[8; 7], &[2, 2]);
+        assert_eq!(g.operate(Task::Front(p(6))), []);
+        g.wait(200);
+        let keeper = g.state.divisions.iter().position(|d| d.location == p(16));
+        let keeper = keeper.unwrap();
+        // 지킬 항구가 없어지면 거기 있던 사단은 국경의 한 칸을 함께 맡으러 간다.
+        for port in [13, 16] {
+            g.state.provinces[port].hub = 0;
+        }
+        g.wait(1);
+        let cell = goals(&g)[keeper];
+        assert!((6..12).contains(&cell.index()), "{cell:?}");
+        while places(&g)[keeper] == p(16) {
+            g.wait(1);
+        }
+        assert_ne!(places(&g)[keeper], cell);
+        // 그사이 항구가 다시 생기고 앞바다에 적이 왔다.
+        g.state.provinces[16].hub = 3;
+        sail(&mut g, 0..1, 23);
+        if fights {
+            sail(&mut g, 1..2, cell.index());
+        }
+        g.wait(1);
+        assert_eq!(goals(&g)[keeper], p(16), "{fights}");
+    }
+}
+
 /// 가운데 항구의 남쪽 칸들(`lost`)을 빼앗기고, 적의 첫 `foes`가 `at`에 내려 있는 섬.
 fn landed(ours: usize, lost: &[usize], foes: usize, at: usize) -> Game {
     let mut g = Game::new(long_island(), &vec![73; ours], &vec![6; foes]);
@@ -1536,27 +1567,58 @@ fn those_who_met_a_ship_go_to_a_landing_elsewhere() {
 /// 대로 둔다.
 #[test]
 fn those_who_fight_are_not_called_away() {
-    for spare in [false, true] {
-        let mut ours = vec![17, 73, 129, 80, 80, 80];
+    // 해안에서 싸우든 전선의 자리가 아닌 안쪽에서 싸우든 같다.
+    for (spare, fight) in [(false, 80), (true, 80), (false, 79)] {
+        let mut ours = vec![17, 73, 129, fight, fight, fight];
         ours.extend(spare.then_some(120));
-        let mut g = Game::new(long_island(), &ours, &[87, 80]);
+        let mut g = Game::new(long_island(), &ours, &[87, fight]);
         give(&mut g, 87, 1);
         assert_eq!(g.operate(Task::Front(p(0))), []);
         for tick in 0..5 {
             let to = goals(&g);
-            assert_eq!(to[3..6], [p(80); 3], "{spare} {tick}");
+            assert_eq!(to[3..6], [p(fight); 3], "{spare} {tick}");
             let fills = to.get(6).is_none_or(|to| [86, 94].map(p).contains(to));
             assert!(fills, "{tick} {to:?}");
             g.wait(1);
         }
-        // 싸움이 끝났다. 이제 옆 칸도 막는다.
-        sail(&mut g, 1..2, 87);
+        // 싸움이 끝났다. 이제 옆 칸도 막는다. 안쪽의 적은 물러날 데가 없어 이미 없다.
+        if fight == 80 {
+            sail(&mut g, 1..2, 87);
+        }
         for d in &mut g.state.divisions {
             (d.path, d.retreating) = (vec![].into(), false);
         }
         g.wait(2);
-        assert!(to(&g, 80) < 3, "{spare} {:?}", goals(&g));
+        assert!(to(&g, fight) < 3, "{spare} {:?}", goals(&g));
     }
+}
+
+/// 져서 물러나는 적과는 싸우는 것이 아니다. 그 적이 아직 칸에 있어도 옆에 내린 적을 막으러 간다.
+#[test]
+fn an_enemy_that_leaves_holds_nobody() {
+    let mut g = Game::new(long_island(), &[17, 73, 129, 80, 80, 80], &[87, 80]);
+    give(&mut g, 87, 1);
+    let beaten = g.state.divisions.last_mut().unwrap();
+    beaten.retreating = true;
+    beaten.path = vec![p(81)].into();
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    let to = goals(&g);
+    assert!(to[3..6].iter().any(|&to| to != p(80)), "{to:?}");
+}
+
+/// 해안으로 불려 나서던 사단도, 그사이 서 있던 국경에서 싸움이 나면 남는다.
+#[test]
+fn a_fight_that_begins_keeps_those_about_to_leave() {
+    let world = chart(&["B~AAAB"], &[(2, 1, 3), (0, 1, 0)]);
+    let mut g = Game::new(world, &[4, 4, 4], &[5, 0, 0]);
+    assert_eq!(g.operate(Task::Front(p(3))), []);
+    sail(&mut g, 1..3, 1);
+    g.wait(2);
+    assert_eq!(places(&g), [p(4); 3]);
+    assert!(goals(&g).contains(&p(2)), "{:?}", goals(&g));
+    sail(&mut g, 0..1, 4);
+    g.wait(2);
+    assert_eq!(goals(&g), [p(4); 3]);
 }
 
 /// 앞바다의 적을 맞을 때도 같다. 대륙의 국경에서 싸우는 사단은 해안으로 불려 가지 않는다.

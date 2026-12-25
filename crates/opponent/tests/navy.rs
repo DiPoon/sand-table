@@ -1772,3 +1772,63 @@ fn a_sea_that_another_port_needs_stays_open() {
     }
     assert!(changes <= 4, "{changes}");
 }
+
+/// 많이 잃는 항구에서는 돌아갈 수 있어도, 지금 비어 있는 다른 항구가 그 바다로만 나갈 수 있으면 막지 않는다. 그 항구가 없으면 막는다.
+#[test]
+fn a_sea_that_an_idle_port_needs_is_not_closed() {
+    // 10에서는 3을 지나는 길이 짧고 18로 돌아갈 수도 있다. 1에서는 2로만 나간다.
+    let map = |first| [first, "A.a..~AB", "A.~~~~AB"];
+    for (first, closes) in [("Aa~~~aAB", false), ("AA~~~aAB", true)] {
+        let mut g = raided(&map(first), 3, 1);
+        g.state.provinces[1].stock = 0;
+        let mut lost = 0;
+        for _ in 0..240 {
+            for d in g.state.divisions.iter_mut().filter(|d| d.unit_type != SHIP) {
+                d.strength = d.strength.min(4000);
+            }
+            g.state.factions[0].works.clear();
+            g.state.provinces[10].stock = 3000 * sim::PRODUCT;
+            g.tick(&[]);
+            let sunk = g.state.factions[0].sunk.iter();
+            lost += sunk.map(|loss| loss.amount / sim::PRODUCT).sum::<i64>();
+            if !g.opponent(0).staff().forbidden_waters().is_empty() {
+                break;
+            }
+        }
+        let closed = !g.opponent(0).staff().forbidden_waters().is_empty();
+        assert_eq!(closed, closes, "{first} {lost}");
+        assert!(lost >= 150, "{first} {lost}");
+    }
+}
+
+/// 사흘이 지난 손실은 잊는다. 조금씩 잃은 것이 몇 주에 걸쳐 쌓여도 막지 않는다.
+#[test]
+fn losses_of_long_ago_are_forgotten() {
+    for (pause, closes) in [(0, true), (80, false)] {
+        let mut g = raided(&["A1~~~aAB", "AA~~~AAB", "AA~~~AAB"], 3, 1);
+        g.engine = {
+            g.world.rules.naval.lane_capacity = 60 * sim::PRODUCT;
+            g.world.rules.naval.raid = 20 * sim::PRODUCT;
+            Engine::new(g.world.clone())
+        };
+        let ship = g.of(1, true).next().unwrap().id;
+        let mut closed = false;
+        for _ in 0..2 {
+            let mut lost = 0;
+            while lost < 90 {
+                lost += closings(&mut g, 1).1;
+                closed |= !g.opponent(0).staff().forbidden_waters().is_empty();
+                assert!(g.state.tick < 400);
+            }
+            // 적 군함이 사라졌고, 보낼 것도 없다.
+            put(&mut g, ship, 20);
+            for _ in 0..pause {
+                g.state.factions[0].works.clear();
+                g.state.provinces[1].stock = 0;
+                g.tick(&[]);
+            }
+            put(&mut g, ship, 3);
+        }
+        assert_eq!(closed, closes, "{pause}");
+    }
+}

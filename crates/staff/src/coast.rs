@@ -208,7 +208,7 @@ impl Stretch {
         for &i in &self.troops {
             let Stand { at, fights, .. } = stands[i];
             let landed = |l: &Landing| l.lone && l.ashore > 0 && l.at == at;
-            if fights && (self.has(at) || self.guards(at) || landings.iter().any(landed)) {
+            if fights && (self.has(at) || landings.iter().any(landed)) {
                 plan.send(i, at);
             }
         }

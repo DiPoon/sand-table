@@ -1701,6 +1701,39 @@ fn what_was_sent_before_the_sea_was_closed_is_called_back() {
     assert!(!game.waters().contains(&3), "{:?}", game.waters());
 }
 
+/// 막거나 풀면 여섯 틱마다 따지는 차례를 기다리지 않는다. 어느 틱에 하든 같다.
+#[test]
+fn closing_and_opening_take_effect_at_once() {
+    for wait in 0..6 {
+        let mut world = two_ways();
+        world.rules.naval.lane_capacity = 20 * PRODUCT; // 건 것이 오래 걸려 있게
+        let mut game = Match::new(world);
+        game.hurt(1, 2000);
+        game.look();
+        game.until("a ship leaves", 10, |g| g.waters() == [2, 3, 4]);
+        game.run(wait);
+        game.forbid(&[3, 9], true);
+        game.run(2);
+        assert_eq!(game.voyages(), [], "{wait}");
+        assert_eq!(game.staff.severed_ports(), [p(PORT)], "{wait}");
+        game.run(6 + wait);
+        game.forbid(&[9], false);
+        game.run(2);
+        assert_eq!(game.staff.severed_ports(), [], "{wait}");
+        assert!(!game.voyages().is_empty(), "{wait}");
+    }
+}
+
+/// 막은 바다가 없으면, 가장 짧은 길도 서버가 받는 것보다 길 때 끊긴 것이 아니라 재고가 없는 것과 같다.
+#[test]
+fn a_store_too_far_away_is_no_store() {
+    let mut game = first_port(|world| world.rules.economy.max_route = 4);
+    game.run(12);
+    assert_eq!(game.voyages(), []);
+    assert_eq!(work_lack(&game), Some(Lack::Empty));
+    assert_eq!(game.staff.severed_ports(), []);
+}
+
 /// 돌아갈 길이 없으면 보내지 않고, 끊긴 항구와 까닭을 말한다. 다시 접속해도 막은 채이고, 풀면 저절로 이어진다.
 #[test]
 fn a_port_cut_off_by_closed_seas_is_named_and_waits() {

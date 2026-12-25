@@ -817,3 +817,18 @@ fn a_change_of_mind_that_never_arrived_costs_no_steps() {
     game.engine.step(&mut game.state, &commands);
     assert!(walked(&game) > before);
 }
+
+/// 쫓는 군함도 그렇다. 적이 그대로 보이지 않으면 늦은 뷰를 볼 때마다 이동을 다시 내지 않는다.
+#[test]
+fn a_chase_seen_late_does_not_repeat_its_orders() {
+    for delay in DELAYS {
+        let mut game = Late::coast(delay, true);
+        game.order(&Order::Chase {
+            ships: vec![DivisionId(4)],
+            prey: vec![DivisionId(5)],
+            at: p(24),
+        });
+        game.lead(40);
+        assert_eq!((game.given, game.again), (1, 0), "delay {delay}");
+    }
+}
