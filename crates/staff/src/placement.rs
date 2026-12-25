@@ -10,7 +10,7 @@ use core::cmp::Reverse;
 use sim::{ArmyId, FactionId, ProvinceId};
 
 use crate::army::{Army, Stance, Wait, find};
-use crate::coast::{self, Seat, Stand, Stretch};
+use crate::coast::{self, Call, Seat, Stand, Stretch};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
@@ -215,13 +215,15 @@ impl Deployment<'_> {
         let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
         let stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
         let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
-        let called = coast::call(self.map, ours, coast, self.landings, &stands);
+        let stretches = coast::stretches(self.map, ours, mission, &at);
+        let due = stretches.iter().flat_map(|s| s.due.iter().copied());
+        let called = coast::call(self.map, ours, coast, due, self.landings, &stands);
         let mut guard = Guard::default();
         let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
         all.dedup();
-        for stretch in coast::stretches(self.map, ours, mission, &at) {
+        for stretch in stretches {
             let alarmed = called.iter().any(|c| stretch.troops.contains(&c.0));
-            let sent = stretch.sent(&called);
+            let sent = self.leave_one(&stretch, stretch.sent(&called), troops, divisions);
             let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
             let here = stretch.troops.iter().copied().filter(free);
             let here: Vec<_> = here.map(|i| troops[i]).collect();
@@ -307,6 +309,41 @@ impl Deployment<'_> {
         }
         guard.sectors.sort_unstable();
         guard
+    }
+
+    /// 꼭 지킬 항구가 비어 있고 부르지 않은 사단으로는 메울 수 없으면, 부른 사단 가운데 가까운 하나를 거기에 세운다. 부른 해안에는 하나를
+    /// 남긴다. `sent`는 부른 사단(`troops`에서의 순번)과 갈 칸이다.
+    fn leave_one(
+        &mut self,
+        stretch: &Stretch,
+        mut sent: Vec<Call>,
+        troops: &[usize],
+        divisions: &[Division],
+    ) -> Vec<Call> {
+        let holds = |i: usize| Stand::of(&divisions[troops[i]]).holds;
+        for &port in &stretch.due {
+            let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
+            let mut rest = stretch.troops.iter().copied().filter(free);
+            // 다른 항구에 하나뿐인 사단과 국경에 선 사단이 아니면 메울 수 있다.
+            let mut fills = |i: usize| match holds(i) {
+                Some(p) => p == port || !(stretch.due.contains(&p) || stretch.border.contains(&p)),
+                None => true,
+            };
+            if sent.iter().any(|c| c.1 == port) || rest.any(&mut fills) {
+                continue;
+            }
+            let many = |p: ProvinceId| sent.iter().filter(|c| c.1 == p).count() > 1;
+            let near = sent.iter().enumerate().filter(|(_, c)| many(c.1));
+            let near = near.filter_map(|(at, c)| {
+                let d = &divisions[troops[c.0]];
+                Some((self.costs.from(d.location).to(port)?, d.id, at))
+            });
+            if let Some((_, _, at)) = near.min() {
+                sent[at].1 = port;
+            }
+        }
+        sent.sort_by_key(|c| c.1);
+        sent
     }
 
     /// 앞바다에 적이 있는 동안, 부르지 않은 사단(`troops`)이 설 칸. 지키거나 가고 있는 칸을 그대로 지킨다. 다 부른 뒤에 비는 국경 칸과 꼭

@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use sim::{FactionId, ProvinceId};
 
 use crate::army::{self, AfterRally, Army, Ending, Wait};
+use crate::coast;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -159,7 +160,22 @@ impl Desk {
                 d.forget();
                 continue;
             }
-            d.stop();
+            // 해안을 지키는 전선에서 가던 칸만 잃었으면 걷던 길을 남겨 둔다. 곧 새 자리를 받고, 같은 쪽이면 걸음을 잇는다.
+            let guards = owner.is_some_and(|owner| {
+                let army = &self.armies[owner];
+                let coast = coast::guarded(army.queue.first());
+                army.active() && army.destination.is_none() && coast.is_some_and(|c| !c.is_empty())
+            });
+            let ours = |p: ProvinceId| self.control[p.index()] == Some(self.faction);
+            let goes_on = guards
+                && d.assignment == Assignment::Hold
+                && d.entered_from.is_none()
+                && d.next_province().is_some_and(ours);
+            if goes_on {
+                d.post = None;
+            } else {
+                d.stop();
+            }
             if let Some(owner) = owner {
                 // 집결지만 다음 곳으로 바뀌었으면 아직 가는 중이다.
                 d.onward = self.armies[owner].bound_for();

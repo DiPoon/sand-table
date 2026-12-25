@@ -563,12 +563,12 @@ fn a_shore_under_alarm_has_a_corps() {
 fn those_who_come_near_later_are_called_too() {
     let rows = ["BAAAAAAA~~B"; 6];
     let world = chart(&rows, &[(7, 1, 3), (29, 2, 3), (62, 1, 3), (1, 1, 0)]);
-    // 국경은 여섯 칸 떨어져 있어, 항구에 선 사단만 부른다. 사단이 적으면 항구에 하나뿐이라 더 부를 사단이 없다.
+    // 국경은 여섯 칸 떨어져 있어, 항구에 선 사단만 부른다. 사단이 적으면 항구마다 하나뿐이라 더 부를 사단이 없다.
     for (corps, there) in [
         (vec![7], 1),
         (vec![12], 1),
-        (vec![14], 2),
-        (vec![3, 11], 2),
+        (vec![14], 1),
+        (vec![3, 11], 1),
         (vec![8, 8, 4], 2),
     ] {
         // 적이 처음부터 떠 있을 때와, 자리를 잡은 뒤에 왔을 때.
@@ -637,7 +637,7 @@ fn those_called_to_one_shore_stay_when_another_is_in_danger() {
 
 /// 스무 줄짜리 섬. 해안은 줄마다 네 번째 칸이고 값진 항구가 셋이다. 바다도 줄마다 하나씩 해안에 닿는다.
 fn long_island() -> World {
-    let ports = [(17, 1, 1), (73, 1, 1), (129, 1, 1), (6, 1, 0)];
+    let ports = [(17, 2, 1), (73, 2, 1), (129, 2, 1), (6, 1, 0)];
     chart(&["AAAA~~B"; 20], &ports)
 }
 
@@ -729,4 +729,107 @@ fn a_return_draws_the_same_sectors_for_a_ship_between_two_shores() {
     assert!(!before.is_empty());
     g.state = g.state.reloaded();
     assert_eq!(sectors(&g), before);
+}
+
+/// 옆 해안으로 부를 때도 값진 항구에 하나뿐인 사단은 데려가지 않는다. 적이 옆에 내려 걸어 들어올 항구를 비우지 않는다.
+#[test]
+fn a_call_leaves_the_last_one_in_each_port() {
+    for (ours, foes) in [(8, 5), (6, 5), (4, 2), (3, 1)] {
+        let mut g = Game::new(long_island(), &vec![73; ours], &vec![6; foes]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(400);
+        for d in &mut g.state.divisions[ours..] {
+            d.location = p(9 * 7 + 4);
+        }
+        for tick in 0..200 {
+            g.wait(1);
+            assert!(g.count(73) > 0, "{ours} {foes} {tick}");
+        }
+        assert_eq!([17, 129].map(|port| g.count(port).min(1)), [1, 1]);
+        // 항구마다 하나를 남기고도 가까이에 사단이 있으면 간다.
+        if ours > 4 {
+            assert!(g.count(66) > 0, "{ours} {foes} {:?}", g.stands());
+        }
+    }
+}
+
+/// 부름을 받아 다 가 있는 동안 항구를 지키던 사단이 없어지면, 부른 사단 가운데 가까운 하나가 거기로 간다.
+#[test]
+fn one_of_those_called_takes_an_empty_port() {
+    let mut g = Game::new(long_island(), &[73; 6], &[6; 5]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(400);
+    for d in &mut g.state.divisions[6..] {
+        d.location = p(9 * 7 + 4);
+    }
+    g.wait(100);
+    // 항구에 하나씩 남고 셋이 모두 가까이 와 있다.
+    let mut held = vec![17, 73, 129];
+    for d in g.state.divisions.iter_mut().take(6) {
+        match held.iter().position(|&port| d.location == p(port)) {
+            Some(at) => drop(held.remove(at)),
+            None => d.location = p(66),
+        }
+    }
+    g.wait(100);
+    assert_eq!([17, 66, 73, 129].map(|at| g.count(at)), [1, 3, 1, 1]);
+    // 잃은 칸과, 그 뒤에 서는 수. 적이 온 해안의 마지막 하나는 데려가지 않는다.
+    for (lost, then) in [(73, [1, 2, 1, 1]), (66, [1, 1, 1, 1]), (73, [1, 1, 0, 1])] {
+        let ours = g.state.divisions.iter().position(|d| d.location == p(lost));
+        g.state.divisions.remove(ours.unwrap());
+        g.wait(60);
+        assert_eq!([17, 66, 73, 129].map(|at| g.count(at)), then, "{lost}");
+        returns_quietly(&mut g, "after");
+    }
+}
+
+/// 항구에 남는 것은 거기 서 있는 사단이다. 그리로 오는 중인 사단을 믿고 서 있던 사단을 부르지 않는다.
+#[test]
+fn the_one_that_stands_in_the_port_stays() {
+    let world = chart(&["AAAA~B", "AAAA~B"], &[(3, 2, 1), (5, 1, 0)]);
+    let mut g = Game::new(world, &[3; 4], &[5; 5]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(100);
+    assert_eq!([3, 9].map(|at| g.count(at)), [2, 2]);
+    let first = g.state.divisions.iter_mut().find(|d| d.location == p(3));
+    first.unwrap().location = p(0);
+    g.wait(2);
+    for d in &mut g.state.divisions[4..] {
+        d.location = p(10);
+    }
+    for tick in 0..100 {
+        g.wait(1);
+        assert!(g.count(3) > 0, "{tick}");
+    }
+}
+
+/// 가던 해안을 적이 먼저 차지해 다른 곳으로 가게 되어도, 다음 칸이 그대로면 걸어온 만큼을 잇는다.
+#[test]
+fn a_shore_lost_on_the_way_costs_no_steps_on_the_same_road() {
+    let mut g = Game::new(long_island(), &[15; 8], &[6]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    let mut checked = 0;
+    for _ in 0..60 {
+        g.wait(1);
+        let ours = g.state.divisions.iter().take(g.ours);
+        let far = ours.clone().find(|d| d.path.len() > 3 && d.progress > 0);
+        let Some(goal) = far.and_then(|d| d.path.back().copied()) else {
+            continue;
+        };
+        let before: Vec<_> = ours
+            .map(|d| (d.location, d.path.clone(), d.progress))
+            .collect();
+        let mut state = g.state.clone();
+        state.provinces[goal.index()].controller = Some(FactionId::from_index(1));
+        core::mem::swap(&mut g.state, &mut state);
+        g.wait(2);
+        for (d, (at, path, progress)) in g.state.divisions.iter().zip(before) {
+            if path.back() == Some(&goal) && d.location == at && d.path.front() == path.front() {
+                assert!(d.progress > progress, "{:?}", d.id);
+                checked += 1;
+            }
+        }
+        g.state = state;
+    }
+    assert!(checked > 0);
 }
