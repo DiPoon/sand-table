@@ -40,6 +40,8 @@ impl Fleets {
             chase.ships.retain(|ship| !ships.contains(ship));
         }
         self.chases.retain(|chase| !chase.ships.is_empty());
+        // 첫 군함이 빠졌으면 차례가 달라진다. 이 차례가 아닌 계획은 다시 읽히지 않는다.
+        self.chases.sort_unstable_by(|a, b| a.ships.cmp(&b.ships));
     }
 
     /// 첫 군함의 번호 순으로 넣는다.

@@ -2228,6 +2228,8 @@ export class Game {
     };
     if (prey.length) {
       move(this.session.order({ case: "chaseShips", value: { divisionIds: going, prey, province: dest } }), going);
+      const left = this.leaving(going);
+      if (left.length && left.length < going.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
       this.syncPending();
       return this.requestDraw();
     }

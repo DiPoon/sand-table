@@ -404,10 +404,19 @@ describe("news of the sea", () => {
       return watch.observe(store).filter((e) => e.kind === "lost" || e.kind === "arrived");
     };
     chase([ship(8, 3), ship(9, 3), ship(20, 4, foe)]);
-    expect(over({ removed: [{ id: 20 }] })).toEqual([{ kind: "lost", ships: [8, 9], name: "8함", province: 3, home: false }]);
+    expect(over({ removed: [{ id: 20 }] })).toEqual([{ kind: "lost", ships: [8, 9], name: "8함", province: 3, home: "none" }]);
     const fleets = [{ number: 1, ships: [8, 9], watch: { home: 2, reach: 12 } }];
     chase([ship(8, 3), ship(9, 3), ship(20, 4, foe)], { fleets });
-    expect(over({ removed: [{ id: 20 }] }, { fleets })).toMatchObject([{ home: true }]);
+    expect(over({ removed: [{ id: 20 }] }, { fleets })).toMatchObject([{ home: "all" }]);
+    const one = [{ ...fleets[0], ships: [8] }];
+    chase([ship(8, 3), ship(9, 3), ship(20, 4, foe)], { fleets: one });
+    expect(over({ removed: [{ id: 20 }] }, { fleets: one })).toMatchObject([{ home: "some" }]);
+    // Sunk by the first of them, long before the last one is there.
+    chase([ship(8, 3), ship(9, 3), ship(20, 3, foe)]);
+    const on = { chases: [{ ships: [8, 9], prey: [20], at: 3 }] };
+    expect(over({ removed: [{ id: 20, reason: RemoveReason.DESTROYED }] }, on)).toEqual([]);
+    expect(over({}, on)).toEqual([]);
+    expect(over({})).toEqual([]);
     // It went down, or retreats: that is told as a victory. Called off on the way there is nothing to tell.
     chase([ship(8, 3), ship(9, 3), ship(20, 3, foe)]);
     expect(over({ removed: [{ id: 20, reason: RemoveReason.DESTROYED }] })).toEqual([]);

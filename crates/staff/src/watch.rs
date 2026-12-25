@@ -214,7 +214,7 @@ impl Desk {
                 Some(watch)
             }
         };
-        if on {
+        if on && fleet.watch.is_none() {
             self.leave_chase(number); // 가던 바다가 제자리가 된다
         }
         if let Some(fleet) = self.fleets.get_mut(number) {

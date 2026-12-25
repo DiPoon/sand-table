@@ -533,7 +533,6 @@ export interface Books {
   wasted: number; // not made for want of room in the province
 }
 
-/** Warships under one number. */
 /** `at`: the sea where most of the prey was seen last, and where the ships are bound for. */
 export interface Chase {
   ships: number[];
@@ -541,6 +540,7 @@ export interface Chase {
   at: number;
 }
 
+/** Warships under one number. */
 export interface Fleet {
   number: number;
   ships: number[];

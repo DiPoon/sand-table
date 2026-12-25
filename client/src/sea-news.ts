@@ -25,8 +25,8 @@ export type SeaEvent =
   // `seen`: the enemy's warships in sight where the last of it was lost.
   | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number; advice: "all" | "ways" | "port" | "" } & Goes)
   | { kind: "arrived"; ships: number[]; name: string; province: number }
-  // They went after an enemy, and it is gone from where they saw it last. `home`: they keep the sea lanes, and go back to that.
-  | { kind: "lost"; ships: number[]; name: string; province: number; home: boolean }
+  // They went after an enemy, and it is gone from where they saw it last. `home`: how many of them keep the sea lanes, and go back to that.
+  | { kind: "lost"; ships: number[]; name: string; province: number; home: "all" | "some" | "none" }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
   // `first`: it is the first time for this port. How to give it up is told once.
@@ -130,6 +130,8 @@ export class SeaWatch {
   private told = new Map<string, number>();
   /** Who went after whom in the last view. */
   private chases: readonly Chase[] = [];
+  /** Those of the prey that went down or retreated since: the last ship may get there long after that. */
+  private readonly downed = new Set<number>();
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -152,6 +154,7 @@ export class SeaWatch {
     this.ringedTold.clear();
     this.advised.clear();
     this.chases = [];
+    this.downed.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -324,11 +327,15 @@ export class SeaWatch {
     this.chases = store.chases;
     const still = new Set(store.chases.flatMap((c) => c.ships));
     const sunk = new Set(store.lastRemoved.filter((r) => r.destroyed).map((r) => r.id));
+    const prey = new Set(before.flatMap((c) => c.prey));
+    for (const id of prey) if (sunk.has(id) || store.division(id)?.retreating) this.downed.add(id);
+    for (const id of this.downed) if (!prey.has(id)) this.downed.delete(id);
     return before.flatMap(({ ships, prey, at }): SeaEvent[] => {
       const there = ships.filter((id) => store.division(id)?.province === at && !store.division(id)!.retreating);
-      if (!there.length || ships.some((id) => still.has(id)) || prey.some((id) => sunk.has(id) || store.division(id))) return [];
+      if (!there.length || ships.some((id) => still.has(id)) || prey.some((id) => this.downed.has(id) || store.division(id))) return [];
       for (const id of there) this.bound.delete(id); // this says that they are there as well
-      const home = store.fleets.some((f) => f.watch && f.ships.some((id) => there.includes(id)));
+      const keeps = there.filter((id) => store.fleets.some((f) => f.watch && f.ships.includes(id))).length;
+      const home = keeps === there.length ? "all" : keeps ? "some" : "none";
       return [{ kind: "lost", ships: there, name: store.division(there[0])!.name, province: at, home }];
     });
   }

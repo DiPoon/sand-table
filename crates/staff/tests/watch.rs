@@ -973,6 +973,34 @@ fn another_order_ends_a_chase() {
     g.foe(FOE + 1, SHIP, 3);
     g.chase(&[2], &[FOE + 1], 3).unwrap();
     assert_eq!((chasers(&g), g.chasing()), (vec![1, 2], vec![7, 3]));
+    // 지키던 함대에 다시 건 지키기는 아무것도 바꾸지 않는다. 새로 걸면 가던 바다가 제자리가 된다.
+    let watch = Order::WatchFleet { fleet, on: true };
+    let mut g = start();
+    g.order(watch.clone()).unwrap();
+    assert_eq!(chasers(&g), [1, 2]);
+    let mut g = Game::new(&[5]);
+    g.foe(FOE, SHIP, 7);
+    g.chase(&[1], &[FOE], 7).unwrap();
+    g.order(watch).unwrap();
+    assert!(chasers(&g).is_empty());
+    assert_eq!(g.watch(1).unwrap().home, p(7));
+}
+
+/// 첫 군함이 빠지면 쫓기의 차례가 달라진다. 다음 뷰를 보기 전에 끊겨도 맡긴 계획이 읽힌다.
+#[test]
+fn chases_outlast_a_restart_right_after_one_ship_leaves() {
+    let mut g = Game::new(&[5, 5, 5]);
+    g.foe(FOE, SHIP, 7);
+    g.foe(FOE + 1, SHIP, 3);
+    g.chase(&[1, 3], &[FOE], 7).unwrap();
+    g.chase(&[2], &[FOE + 1], 3).unwrap();
+    let away = Order::Move {
+        division: DivisionId(1),
+        destination: p(4),
+    };
+    g.order(away).unwrap();
+    g.restart();
+    assert_eq!(g.chasing(), [3, 7]);
 }
 
 /// 져서 물러나는 배는 빠지고 나머지는 이어서 쫓는다.
