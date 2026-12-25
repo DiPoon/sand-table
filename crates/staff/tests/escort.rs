@@ -836,6 +836,18 @@ fn a_beaten_warship_is_not_called_back_to_the_convoy() {
     }
 }
 
+/// 끊긴 사이에 군함이 모두 졌으면, 다른 명령을 내린 것이 아니라 지쳐서 끝난 것이다.
+#[test]
+fn an_escort_beaten_while_away_ends_as_beaten() {
+    let mut g = Game::new(&[PIER], &[FIRST]);
+    g.escort(&[2], &[1], BEACH).unwrap();
+    g.until("afloat", |g| is_at_sea(g.at(1)) && g.at(1) > FIRST);
+    g.own_mut(2).path.clear();
+    (g.own_mut(2).location, g.own_mut(2).org) = (p(FIRST), 0);
+    g.restart();
+    assert_eq!(g.breaks(), [(vec![1], Unguarded::Worn)]);
+}
+
 /// 사단이 아직 배를 타는 동안 진 군함도, 접속이 끊긴 사이에 진 군함도 다시 불려 가지 않는다.
 #[test]
 fn a_warship_beaten_during_boarding_or_while_away_stays_out() {

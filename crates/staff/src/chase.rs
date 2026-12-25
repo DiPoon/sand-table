@@ -250,7 +250,12 @@ impl Desk {
                 continue;
             };
             let wanted = [here, ahead.map_or(here, |next| next.at)];
-            left.extend(escort.ships.iter().filter(|&&ship| beaten(ship, &wanted)));
+            // 끊긴 동안 길이 끝나 뒤처진 지친 배도 진 배와 가려지지 않아 함께 빠진다. 모두 그러면 두어서, 지쳐서 끝난 호위로 거두게 한다.
+            let mut out = escort.ships.clone();
+            out.retain(|&ship| beaten(ship, &wanted));
+            if out.len() < escort.ships.len() {
+                left.extend(out);
+            }
         }
         self.fleets.end_chase(&left);
         self.fleets.leave_escort(&left);

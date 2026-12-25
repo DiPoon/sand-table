@@ -125,8 +125,8 @@ interface Losses {
 export class SeaWatch {
   private seen: Map<number, Seen> | null = null;
   private ours: boolean[] = [];
-  /** The land that was the player's in the view before: who lands there takes it in the same tick. */
-  private were: boolean[] = [];
+  /** When the player lost each province: who lands on empty land takes it in the same tick. */
+  private readonly lostAt = new Map<number, number>();
   private stories = 0;
   private sightings: Sighting[] = [];
   private losses: Losses[] = [];
@@ -190,6 +190,7 @@ export class SeaWatch {
     this.weary.clear();
     this.met.clear();
     this.turned.clear();
+    this.lostAt.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -200,8 +201,8 @@ export class SeaWatch {
     const { seen: last, ours } = this;
     const unfit = (d: Division) => d.halt === Halt.ORGANIZATION && store.afloat(d);
     this.seen = new Map(store.divisions.map((d) => [d.id, { strength: d.strength, retreating: d.retreating, unfit: unfit(d), afloat: store.afloat(d) }]));
-    this.were = ours;
     this.ours = store.provinces.map((p) => !!p.own);
+    if (last) this.ours.forEach((own, p) => !own && ours[p] && this.lostAt.set(p, store.tick));
     const news: SeaEvent[] = [];
     // Once for as long as it lasts: the staff tries again each day, and the way seems open while it does.
     for (const [port, at] of this.shut) if (store.tick - at > QUIET) this.shut.delete(port);
@@ -399,9 +400,9 @@ export class SeaWatch {
     ];
   }
 
-  /** Whether it stands on land of its own nation that it did not take just now. */
+  /** Whether it stands on land of its own nation that it did not take from the player within the day. */
   private isHome(store: Store, d: Division): boolean {
-    return store.provinces[d.province].controller === d.faction && !this.were[d.province];
+    return store.provinces[d.province].controller === d.faction && store.tick - (this.lostAt.get(d.province) ?? -Infinity) >= RAIL_DAY;
   }
 
   /** Warships that go after an enemy, once the first of them is worn: they go on, and one order now lasts long. */

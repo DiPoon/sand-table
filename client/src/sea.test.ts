@@ -525,6 +525,16 @@ describe("news of the sea", () => {
     store.planned(create(StaffPlanSchema, { chases: [chase()] }));
     watch.observe(store);
     expect(over({ chases: [chase({ until: store.tick + 24, beaten: false })] })).toMatchObject([{ kind: "lost", ashore: "home" }]);
+    // Land that they took from the player some ticks ago is not their own, though.
+    begin([ship(8, 3), ship(9, 3), ours(20, 3, { faction: 2, own: false })]);
+    store.planned(create(StaffPlanSchema, { chases: [chase()] }));
+    watch.observe(store);
+    for (let i = 0; i < 3; i++) {
+      next({ divisions: [ours(20, 1, { faction: 2, own: false })], provinces: [{ id: 1, controller: 2 }] });
+      store.planned(create(StaffPlanSchema, { chases: [chase()] }));
+      watch.observe(store);
+    }
+    expect(over({ chases: [chase({ until: store.tick + 24, beaten: false })] })).toMatchObject([{ kind: "lost", ashore: "land" }]);
     // That is said once, not of those that came home as well.
     begin([ship(8, 3), ship(9, 3), ours(20, 3, { faction: 2, own: false })]);
     store.planned(create(StaffPlanSchema, { chases: [chase()] }));
