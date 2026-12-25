@@ -5,7 +5,7 @@ import type { Tool } from "./ops";
 import type { Part } from "./perf";
 import type { Advice } from "./lack";
 import type { Doing } from "./roster";
-import type { Watched } from "./sea-news";
+import type { Enemies, Fought, Watched } from "./sea-news";
 import type { BuildTool } from "./works";
 import { DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
 import { BrokenEscort_Reason, Lack, MissionKind, ProductionKind, ProductionProgress, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
@@ -38,6 +38,8 @@ function both([first, second]: string[]): string {
   return `${first}${end % 28 ? "과" : "와"} ${second}`;
 }
 
+/** The warships of others in a fight, as far as they are in sight. */
+const warshipsOf = ({ nation, count, others }: Enemies) => (count ? `${nation}${others ? " 등의" : ""} 군함${others ? "" : ` ${count}척`}` : "적 군함");
 /** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
 const mend = (watched: Watched) =>
   ({ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대의 배는 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
@@ -345,6 +347,11 @@ export const S = {
     /** Some of those that chase, or go with a `convoy`, while so many are `left` to go on. */
     dropped: (name: string, n: number, at: string, { convoy, left, watched }: { convoy: boolean; left: number; watched: Watched }) =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 져서 ${convoy ? "호위" : "쫓기"}에서 빠졌습니다 · 나머지 ${left}척이 이어서 ${convoy ? "지킵니다" : "쫓습니다"} · ${mend(watched)}`,
+    attacked: (name: string, n: number, at: string, foe: Enemies, watched: Watched) =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}로 들어온 ${warshipsOf(foe)}에 맞고 있습니다 · ${watched === "all" ? "지면 물러나 쉬었다가 돌아옵니다" : "피하려면 내 항구 앞바다로 우클릭하세요"}`,
+    /** `to`: the sea they fall back to. */
+    routed: (name: string, n: number, at: string, foe: Enemies, how: Fought, to: string, watched: Watched) =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${{ out: `지키러 나선 ${at}에서 ${warshipsOf(foe)}`, stood: `${at}로 들어온 ${warshipsOf(foe)}`, went: `${at}에서 ${warshipsOf(foe)}` }[how]}에 져서 ${to ? `${to}로 ` : ""}물러납니다 · ${mend(watched)}`,
     gaveUp: (name: string, n: number, at: string, home: "all" | "some" | "none") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 하루를 기다려도 칠 적이 바다에 나오지 않아 쫓기를 마쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
