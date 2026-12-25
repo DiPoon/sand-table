@@ -1524,15 +1524,15 @@ describe("news of the warships of the player's", () => {
       begin([ship(1, 3, { org: 900 }), ship(4, 3, { org: 900 }), enemy(2, 4)]);
       expect(fights([enemy(2, 3)])).toEqual([]); // it is here, and nothing is lost yet
       const news = fights([ship(1, 3, { org: 800 }), ship(4, 3, { org: 850 })]);
-      expect(news).toEqual([{ kind: "attacked", ships: [1, 4], name: "1함", province: 3, foe, watched: "none", port: false }]);
+      expect(news).toEqual([{ kind: "attacked", ships: [1, 4], names: ["1함", "4함"], province: 3, foe, watched: "none", port: false }]);
       expect(text(news)).toEqual(["1함 외 1척 · P3로 들어온 crimson 군함 1척에 맞고 있습니다 · 피하려면 내 항구 앞바다로 우클릭하세요"]);
       expect(fights([ship(1, 3, { org: 700 })])).toEqual([]);
       for (let i = 0; i < 24; i++) expect(fights([])).toEqual([]);
       expect(fights([ship(1, 3, { org: 600 })])).toHaveLength(1);
       // Then it is beaten: that is told whatever was told before.
       const lost = fights([ship(1, 3, { org: 0, retreating: true, path: [2] })]);
-      expect(lost).toEqual([{ kind: "routed", ships: [1], name: "1함", province: 3, foe, how: "stood", to: 2, watched: "none" }]);
-      expect(text(lost)).toEqual(["1함 · P3로 들어온 crimson 군함 1척에 져서 P2로 물러납니다 · 고치려면 내 항구 앞바다로 우클릭하세요"]);
+      expect(lost).toEqual([{ kind: "routed", ships: [1], name: "1함", province: 3, foe, how: "stood", to: 2, watched: "none", port: true }]);
+      expect(text(lost)).toEqual(["1함 · P3로 들어온 crimson 군함 1척에 져서 P2로 물러납니다"]);
       expect(fights([ship(1, 2, { org: 0 })])).toEqual([]);
     });
 
@@ -1553,7 +1553,10 @@ describe("news of the warships of the player's", () => {
       expect(fights([ship(1, 3, { org: 800 })])).toEqual([]);
       const lost = fights([ship(1, 3, { org: 0, retreating: true, path: [2] })]);
       expect(lost).toMatchObject([{ kind: "routed", how: "went" }]);
-      expect(text(lost)[0]).toBe("1함 · P3에서 crimson 군함 1척에 져서 P2로 물러납니다 · 고치려면 내 항구 앞바다로 우클릭하세요");
+      expect(text(lost)[0]).toBe("1함 · P3에서 crimson 군함 1척에 져서 P2로 물러납니다");
+      // Where it falls back to a sea without a port of the player's, it is told how to mend.
+      begin([ship(1, 3), enemy(2, 3)]);
+      expect(text(fights([ship(1, 3, { org: 0, retreating: true, path: [4] })]))[0]).toContain("P4로 물러납니다 · 고치려면 내 항구 앞바다로 우클릭하세요");
       // One that was met on its way did not stand there either.
       begin([ship(1, 3, { path: [4] }), enemy(2, 4)]);
       fights([enemy(2, 3)]);
@@ -1564,13 +1567,22 @@ describe("news of the warships of the player's", () => {
     });
 
     it("of a fleet on watch are said to have gone out for it, or to be hit at home", () => {
-      const watched = (home: number, divisions: Troop[]) => fights(divisions, { fleets: [{ number: 1, ships: [1], watch: { home, reach: 3 } }] });
+      const watched = (home: number, divisions: Troop[], out?: number) => fights(divisions, { fleets: [{ number: 1, ships: [1], watch: { home, reach: 3, out } }] });
       begin([ship(1, 3), enemy(2, 4)]);
-      watched(2, [enemy(2, 3)]);
-      expect(watched(2, [ship(1, 3, { org: 5 })])).toEqual([]); // it went out to fight
+      watched(2, [enemy(2, 3)], 3);
+      expect(watched(2, [ship(1, 3, { org: 5 })], 3)).toEqual([]); // it went out to fight
       const lost = watched(2, [ship(1, 3, { org: 0, retreating: true, path: [2] })]);
       expect(lost).toMatchObject([{ kind: "routed", how: "out", watched: "all" }]);
       expect(text(lost)[0]).toBe("1함 · 지키러 나선 P3에서 crimson 군함 1척에 져서 P2로 물러납니다 · 지키던 자리로 돌아갑니다");
+      // One that waits away from home, and has gone out to nobody, is hit where it stands.
+      begin([ship(1, 3), enemy(2, 4)]);
+      watched(2, [enemy(2, 3)]);
+      expect(watched(2, [ship(1, 3, { org: 5 })])).toMatchObject([{ kind: "attacked", watched: "all" }]);
+      expect(watched(2, [ship(1, 3, { org: 0, retreating: true, path: [2] })])).toMatchObject([{ kind: "routed", how: "stood" }]);
+      // So is one that stays at home while others of its fleet are out.
+      begin([ship(1, 2), enemy(2, 3)]);
+      watched(2, [enemy(2, 2)], 4);
+      expect(watched(2, [ship(1, 2, { org: 5 })], 4)).toMatchObject([{ kind: "attacked" }]);
       begin([ship(1, 3), enemy(2, 4)]);
       watched(3, [enemy(2, 3)]);
       expect(text(watched(3, [ship(1, 3, { org: 5 })]))[0]).toContain("지면 물러나 쉬었다가 돌아옵니다");
@@ -1582,6 +1594,57 @@ describe("news of the warships of the player's", () => {
       fights([enemy(2, 3)], chase);
       expect(fights([ship(1, 3, { org: 5 })], chase)).toEqual([]);
       expect(fights([ship(1, 3, { org: 0, retreating: true, path: [2] })])).toMatchObject([{ kind: "gaveIn" }]);
+    });
+
+    it("are told of where they are beaten as they leave a chase or a convoy for another order", () => {
+      const beaten = ship(1, 3, { org: 0, retreating: true, path: [2] });
+      begin([ship(1, 3), ship(4, 3), enemy(2, 3)]);
+      fights([], { chases: [{ ships: [1, 4], prey: [2], at: 3 }] });
+      expect(fights([beaten])).toMatchObject([{ kind: "routed", ships: [1] }]);
+      const escort = { escorts: [{ ships: [1, 4], troops: [5], waters: 2, to: 1, sailing: true }] };
+      for (const [reason, times] of [[BrokenEscort_Reason.SENT_AWAY, 1], [BrokenEscort_Reason.WORN, 0]]) {
+        begin([ship(1, 3), ship(4, 3), ours(5, 3), enemy(2, 3)]);
+        fights([], escort);
+        expect(fights([beaten], { brokenEscorts: [{ troops: [5], reason }] }).filter((e) => e.kind === "routed")).toHaveLength(times);
+      }
+      // It is no news of its own while the others go on.
+      begin([ship(1, 3), ship(4, 3), enemy(2, 3)]);
+      fights([], { chases: [{ ships: [1, 4], prey: [2], at: 3 }] });
+      expect(fights([beaten], { chases: [{ ships: [4], prey: [2], at: 3 }] })).toMatchObject([{ kind: "dropped" }]);
+    });
+
+    it("are not said to be hit where they were beaten, or have won, by the time it is told", () => {
+      begin([ship(1, 3, { org: 900 }), ship(4, 3, { org: 900 }), enemy(2, 4)]);
+      fights([enemy(2, 3)]);
+      const hit = fights([ship(1, 3, { org: 800 }), ship(4, 3, { org: 800 })]);
+      const lost = fights([ship(1, 3, { org: 0, retreating: true, path: [2] })]);
+      const told = text([...hit, ...lost]);
+      expect(told).toHaveLength(2);
+      expect(told[0]).toMatch(/^4함 · P3로 들어온/);
+      const won: SeaEvent = { kind: "beaten", nation: "A", ships: true, count: 1, sunk: 0, province: 3 };
+      expect(text([...hit, won])).toHaveLength(1);
+      expect(text([won, ...hit])).toHaveLength(2);
+      expect(text([...hit, { ...won, province: 4 }])).toHaveLength(2);
+    });
+
+    it("name who was beaten together with them", () => {
+      begin([ship(1, 3), enemy(2, 4)]);
+      fights([enemy(2, 3)]);
+      expect(fights([enemy(2, 3, { retreating: true }), ship(1, 3, { org: 0, retreating: true, path: [2] })])).toMatchObject([{ kind: "routed", how: "stood", foe }]);
+      // It is hit no more by one that falls back.
+      begin([ship(1, 3, { org: 900 }), enemy(2, 4)]);
+      fights([enemy(2, 3)]);
+      expect(fights([enemy(2, 3, { retreating: true }), ship(1, 3, { org: 800 })])).toEqual([]);
+    });
+
+    it("are where the player sent them, though they went with a convoy till then", () => {
+      const escort = { escorts: [{ ships: [1], troops: [5], waters: 2, to: 1, sailing: true }] };
+      begin([ship(1, 2), ours(5, 2, { path: [3, 1] })]);
+      fights([], escort);
+      watch.sent([1]);
+      fights([], escort); // it is not on its way yet
+      fights([ship(1, 2, { path: [3] })]);
+      expect(fights([ship(1, 3)])).toMatchObject([{ kind: "arrived" }]);
     });
 
     it("name whom they can: the nation with the most there, or nobody", () => {
@@ -1621,6 +1684,26 @@ describe("news of the warships of the player's", () => {
     expect(comes()).toHaveLength(1);
     for (let i = 0; i < 100; i++) after();
     expect(comes()).toHaveLength(1);
+  });
+
+  it("counts all that were beaten together, and each landing that was kept off", () => {
+    const back = (id: number) => enemy(id, 3, { retreating: true });
+    begin([ship(1, 3), enemy(2, 3), enemy(6, 4)]);
+    expect(after({ divisions: [back(2)] })).toMatchObject([{ count: 1 }]);
+    after({ divisions: [enemy(2, 3), enemy(6, 3)] });
+    expect(after({ divisions: [back(2), back(6)] })).toMatchObject([{ count: 2 }]);
+    // Not told, since the player's left: then it is news the next time.
+    begin([ship(1, 3), enemy(2, 3), enemy(6, 3)]);
+    expect(after({ divisions: [back(2)] })).toEqual([]);
+    expect(after({ divisions: [ship(1, 4)] })).toEqual([]);
+    after({ divisions: [enemy(2, 3), enemy(6, 5), ship(1, 3)] });
+    expect(after({ divisions: [back(2)] })).toMatchObject([{ count: 1 }]);
+    const troop = (more: Troop = {}) => ours(7, 3, { faction: 2, own: false, ...more });
+    begin([ship(1, 3), troop()]);
+    for (let i = 0; i < 2; i++) {
+      expect(after({ divisions: [troop({ retreating: true })] })).toMatchObject([{ ships: false, count: 1 }]);
+      after({ divisions: [troop()] });
+    }
   });
 
   it("does not claim those that sailed on, went out of sight, or beat the player's", () => {
