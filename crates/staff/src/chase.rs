@@ -164,12 +164,16 @@ impl Desk {
                     return false;
                 };
                 let d = &self.divisions[i];
+                // 져서 물러나는 배는 여기서 빠진다. 물러날 바다가 한 틱 거리면 다음 뷰에서는 이미 다 물러났다.
+                if d.retreating {
+                    return false;
+                }
                 if d.path.back().copied().unwrap_or(d.location) == chase.at {
                     return true;
                 }
                 let went = self.send_division(map, pathfinder, ship, chase.at);
                 sent |= went.is_ok();
-                went.is_ok() // 갈 길이 없는 배와 져서 물러나는 배는 빠진다
+                went.is_ok() // 갈 길이 없는 배도 빠진다
             });
             let under_way = |&ship: &DivisionId| {
                 let at = self.find_division(ship);

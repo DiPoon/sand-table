@@ -5,7 +5,7 @@
 
 mod common;
 
-use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
+use sim::testkit::{add_division, edge, flood, grid, infantry, warship, without_products};
 use sim::{Command, DivisionId, Engine, FactionId, ProvinceId, State, UnitTypeId, World};
 use staff::{Broken, Escort, Landed, Map, Order, Plans, Refusal, Staff, Unguarded};
 use view::View;
@@ -458,6 +458,28 @@ fn who_can_walk_does_and_the_fleet_stays() {
     assert_eq!(g.at(2), LAST);
 }
 
+/// 우리 땅 둘을 끊은 적의 칸에서 싸우는 사단은 어느 쪽으로도 걸어갈 수 있다. 목적지로 걸어가고, 배를 타는 해안으로 불려 가지 않는다.
+#[test]
+fn who_fights_between_two_lands_walks_on() {
+    let mut world: World = grid(WIDTH + 1, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    for at in [11, 12] {
+        world.initial_control[at] = Some(side(1));
+    }
+    for at in FIRST..=LAST {
+        flood(&mut world, at, &[at - 1, at + 1]);
+    }
+    // 적의 칸 11은 건너편의 10에도, 이쪽의 0에도 닿는다.
+    world.provinces[0].edges.push(edge(11));
+    world.provinces[11].edges.insert(0, edge(0));
+    let infantry = UnitTypeId(0);
+    let mut g = Game::on(world, &[(PIER, infantry), (11, infantry)], &[LAST]);
+    g.escort(&[3], &[1, 2], BEACH).unwrap();
+    assert_eq!(g.only().troops, [DivisionId(1)]);
+    let walks = g.staff.divisions().iter().find(|d| d.id == DivisionId(2));
+    assert_eq!(walks.unwrap().path, [p(10), p(BEACH)]);
+}
+
 #[test]
 fn what_cannot_be_is_refused() {
     let mut g = Game::new(&[PIER], &[LAST]);
@@ -775,5 +797,41 @@ fn who_just_came_is_not_led_away_when_a_corps_is_dissolved() {
             assert!(!came || g.at(1) >= PIER, "after {wait}");
             is_at_sea(g.at(1))
         });
+    }
+}
+
+/// 져서 물러난 군함은 그 바다가 한 틱 거리여도 호위에서 빠진다. 남은 군함이 잇고, 진 배는 다시 불려 가지 않는다.
+#[test]
+fn a_beaten_warship_is_not_called_back_to_the_convoy() {
+    let mut world: World = grid(WIDTH, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    for at in [10, 11] {
+        world.initial_control[at] = Some(side(1));
+    }
+    for at in FIRST..=LAST {
+        flood(&mut world, at, &[at - 1, at + 1]);
+    }
+    // 5와 6 사이만 가깝다. 그다음 칸까지는 멀어, 6에서 오래 싸운다.
+    for (from, to, distance) in [(5, 6, 1), (6, 5, 1), (6, 7, 400), (7, 6, 400)] {
+        let mut lanes = world.provinces[from].lanes.iter_mut();
+        lanes.find(|lane| lane.to == p(to)).unwrap().distance = distance;
+    }
+    let mut g = Game::on(world, &[(PIER, UnitTypeId(0))], &[FIRST, FIRST, FIRST]);
+    // 셋 가운데 하나는 지쳐 있어 닿자마자 진다. 건너는 길에 적 군함 하나가 있다.
+    let full = g.own(2).org;
+    g.own_mut(2).org = full / 20;
+    let mut foe = g.own(2).clone();
+    (foe.id, foe.faction, foe.org, foe.location) = (DivisionId(99), side(1), full, p(6));
+    g.state.divisions.push(foe);
+    let view = g.view();
+    g.staff.observe(&view);
+    g.escort(&[2, 3, 4], &[1], BEACH).unwrap();
+    g.until("one is beaten", |g| g.own(2).retreating);
+    for _ in 0..40 {
+        for escort in g.staff.escorts() {
+            assert_eq!(escort.ships, [DivisionId(3), DivisionId(4)]);
+        }
+        assert!(g.own(2).retreating || g.own(2).path.is_empty());
+        g.step();
     }
 }

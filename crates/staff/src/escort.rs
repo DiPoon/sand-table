@@ -6,7 +6,7 @@
 //! 걸어 둔 명령이라 계획대로일 때만 저절로 잇는다. 나설 군함이 없어지면 사단의 명령을 거둔다: 땅에 있으면 멈추고, 바다에 있으면
 //! 가던 해안에 내린 다음 멈춘다. 왜 거뒀는지는 [`Broken`]으로 화면에 알린다.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
 use sim::{DivisionId, ProvinceId};
@@ -122,13 +122,13 @@ impl Desk {
         };
         let troops = in_order(troops.to_vec());
         // 사단마다 배를 타는 곳과 그 앞바다. 걸어가는 사단은 없다.
-        let boards: Vec<_> = troops
+        let boards: BTreeMap<_, _> = troops
             .iter()
-            .filter_map(|&id| self.boarding(map, pathfinder, id, to))
+            .filter_map(|&id| Some((id, self.boarding(map, pathfinder, id, to)?)))
             .collect();
-        let count = |at: &(ProvinceId, ProvinceId)| boards.iter().filter(|b| *b == at).count();
+        let count = |at: &(ProvinceId, ProvinceId)| boards.values().filter(|b| *b == at).count();
         // 같은 수면 번호가 작은 사단의 것이다(`max_by_key`는 뒤의 것을 고르므로 거꾸로 본다).
-        let Some(&(gather, waters)) = boards.iter().rev().max_by_key(|at| count(at)) else {
+        let Some(&(gather, waters)) = boards.values().rev().max_by_key(|at| count(at)) else {
             return self.each_goes(map, pathfinder, &troops, to);
         };
         let reaches = |desk: &Self, pathfinder: &mut Pathfinder, ship: DivisionId| {
@@ -148,9 +148,9 @@ impl Desk {
         if ships.is_empty() {
             return Err(Refusal::NoPath);
         }
-        let (together, apart): (Vec<_>, Vec<_>) = troops
-            .iter()
-            .partition(|&&id| self.walks_to(map, pathfinder, id, gather));
+        let (together, apart): (Vec<_>, Vec<_>) = troops.iter().partition(|&id| {
+            boards.contains_key(id) && self.walks_to(map, pathfinder, *id, gather)
+        });
         let left = self.each_goes(map, pathfinder, &apart, to);
         if together.is_empty() {
             return left;
@@ -382,6 +382,10 @@ impl Desk {
                 return false;
             };
             let d = &self.divisions[i];
+            // 물러날 바다가 한 틱 거리면 다음 뷰에서는 이미 다 물러났다. 지금 빼지 않으면 다시 불려 간다.
+            if d.retreating {
+                return false;
+            }
             // 저마다 제 빠르기로 그 사단과 같은 틱에 닿게 나선다. 이미 나선 군함은 남은 틱이 함께 줄어 가던 대로 간다.
             let speed = map.unit_type(d.unit_type).speed;
             let ahead = ahead.as_ref();

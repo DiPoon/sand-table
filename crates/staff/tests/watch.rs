@@ -70,7 +70,10 @@ struct Game {
 
 impl Game {
     fn new(ships: &[usize]) -> Self {
-        let world = world(ships);
+        Self::on(world(ships))
+    }
+
+    fn on(world: World) -> Self {
         let map = Map::of(&world);
         let mut engine = Engine::new(world);
         let mut state = engine.initial_state(1);
@@ -1239,6 +1242,33 @@ fn a_ship_that_retreats_gives_up_the_chase() {
     g.wait(1);
     let ships: Vec<_> = g.staff.chases()[0].ships.clone();
     assert_eq!(ships, [DivisionId(2)]);
+}
+
+/// 진 배가 물러날 바다가 한 틱 거리여도 그렇다. 다 물러난 다음에 같은 적에게 다시 가지 않는다. 가라앉을 때까지 되풀이하게 된다.
+#[test]
+fn a_ship_beaten_beside_a_near_sea_does_not_go_back() {
+    let mut world = world(&[5]);
+    for lane in world.provinces.iter_mut().flat_map(|p| &mut p.lanes) {
+        lane.distance = 1;
+    }
+    let mut g = Game::on(world);
+    for id in 0..4 {
+        g.foe(FOE + id, SHIP, 7);
+    }
+    let foes: Vec<_> = (0..4).map(|id| FOE + id).collect();
+    g.chase(&[1], &foes, 7).unwrap();
+    g.until("beaten", |g| {
+        let mut all = g.state.divisions.iter();
+        all.any(|d| d.id.0 == 1 && d.retreating)
+    });
+    assert!(g.chasing().is_empty());
+    g.wait(1);
+    assert!(!g.own(1).retreating, "한 틱에 물러났다");
+    let refuge = g.at(1);
+    for _ in 0..60 {
+        g.wait(1);
+        assert_eq!((g.at(1), g.chasing()), (refuge, vec![]));
+    }
 }
 
 #[test]
