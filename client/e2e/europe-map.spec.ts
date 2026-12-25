@@ -388,13 +388,15 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       await pause(page);
       expect(await page.evaluate(both)).toBe(true);
     }).toPass({ timeout: 90_000 });
-    // One that the player's take part in, and the least crowded of those: of others alone, or under a "+N", there is nothing to see.
+    // One that the player's take part in. A narrow province has room for one counter of theirs, the others are under a "+N", and one
+    // that retreats says nothing: those are out of the view of the page meanwhile.
     const at = await page.evaluate(() => {
       const s = window.sandtable.store;
-      const fights = s.divisions.filter((d) => d.own && !d.retreating && s.provinces[d.province].visible && s.provinces[d.province].inBattle);
-      return fights.map((d) => d.province).sort((a, b) => s.divisionsIn(a).length - s.divisionsIn(b).length)[0] ?? -1;
+      const at = s.divisions.find((d) => d.own && !d.retreating && s.provinces[d.province].visible && s.provinces[d.province].inBattle)!.province;
+      Object.assign(window, { was: s.divisions });
+      s.divisions = s.divisions.filter((d) => d.province !== at || !d.own || !d.retreating);
+      return at;
     });
-    expect(at).toBeGreaterThanOrEqual(0);
     const states = new Set<string>();
     // The battle, and a division that walks or recovers somewhere else.
     const places = await page.evaluate((battle) => {
@@ -438,6 +440,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       await shot(page, `6-states-${[...states].at(-1)}`);
     }
     for (const what of ["fighting", "moving"]) expect([...states]).toContain(what);
+    await page.evaluate(() => { window.sandtable.store.divisions = (window as unknown as { was: typeof window.sandtable.store.divisions }).was; });
   });
 
   await test.step("nothing covers the name of a province and the swords in a battle", async () => {
