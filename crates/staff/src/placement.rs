@@ -10,7 +10,7 @@ use core::cmp::Reverse;
 use sim::{ArmyId, FactionId, ProvinceId};
 
 use crate::army::{Army, Stance, Wait, find};
-use crate::coast::{self, Call, Seat, Stand, Stretch};
+use crate::coast::{self, Call, Owners, Seat, Stand, Stretch};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
@@ -230,17 +230,19 @@ impl Deployment<'_> {
         stands: &[Stand],
         divisions: &[Division],
     ) -> Result<Guard, Call> {
-        let (control, faction) = (self.control, Some(self.faction));
-        let ours = |p: ProvinceId| control[p.index()] == faction;
+        let owners = Owners {
+            control: self.control,
+            us: self.faction,
+        };
         let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
         let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
-        let stretches = coast::stretches(self.map, ours, mission, &at);
-        let called = coast::call(self.map, ours, coast, &stretches, self.landings, stands);
+        let stretches = coast::stretches(self.map, owners, mission, &at);
+        let called = coast::call(self.map, owners, coast, &stretches, self.landings, stands);
         let mut guard = Guard::default();
         let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
         all.dedup();
         for stretch in stretches {
-            let alarmed = called.iter().any(|c| stretch.troops.contains(&c.0));
+            let alarmed = self.landings.iter().any(|l| stretch.has(l.0));
             let sent = stretch.sent(&called);
             let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
             let here = stretch.troops.iter().copied().filter(free);

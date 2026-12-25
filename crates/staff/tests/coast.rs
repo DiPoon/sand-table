@@ -878,3 +878,89 @@ fn a_port_whose_keeper_is_cut_off_takes_another() {
     g.wait(60);
     assert_eq!([9, 10].map(|at| g.count(at)), [9, 1]);
 }
+
+/// 칸의 주인을 바꾼다.
+fn give(g: &mut Game, at: usize, to: usize) {
+    g.state.provinces[at].controller = Some(FactionId::from_index(to));
+}
+
+/// 섬에 내린 적이 칸을 남겨도 값진 항구가 먼저다. 사단이 몇이든, 적이 다시 오든, 칸을 되찾든 항구에 하나는 남는다.
+#[test]
+fn a_foothold_on_an_island_empties_no_port() {
+    // 잃은 칸은 가운데 항구의 옆이거나, 항구에서 한 칸 떨어진 곳이다.
+    for (ours, lost) in [(3, 66), (4, 80), (6, 59), (8, 66), (8, 59)] {
+        let note = format!("{ours} {lost}");
+        let mut g = Game::new(long_island(), &vec![73; ours], &[6]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(400);
+        let held = |g: &mut Game| {
+            for tick in 0..200 {
+                g.wait(1);
+                let ports = [17, 73, 129].map(|port| g.count(port).min(1));
+                assert_eq!(ports, [1, 1, 1], "{note} {tick} {:?}", g.stands());
+            }
+        };
+        // 거기 선 사단이 그대로 있으면 바로 되찾는다.
+        for d in g
+            .state
+            .divisions
+            .iter_mut()
+            .filter(|d| d.location == p(lost))
+        {
+            d.location = p(73);
+        }
+        give(&mut g, lost, 1);
+        held(&mut g);
+        assert_eq!(g.due().len(), 3, "{note}");
+        // 남는 사단은 잃은 칸의 둘레로 간다.
+        if ours > 3 {
+            let around = [lost - 7, lost - 1, lost + 7];
+            let near = around.iter().filter(|&&at| at != 73 && g.count(at) > 0);
+            assert!(near.count() > 0, "{note} {:?}", g.stands());
+        }
+        put(&mut g, 12 * 7 + 4);
+        held(&mut g);
+        put(&mut g, 6);
+        give(&mut g, lost, 0);
+        held(&mut g);
+    }
+}
+
+/// 섬에서는 멀리 있는 사단도 부른다. 보이는 적보다 하나 많아야 하는데 모자라면, 항구의 마지막 사단만 남기고 모두 간다.
+#[test]
+fn an_island_calls_from_afar() {
+    for (foes, there) in [(1, 2), (3, 4), (6, 5)] {
+        let mut g = Game::new(long_island(), &[73; 8], &vec![6; foes]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(400);
+        for d in &mut g.state.divisions[8..] {
+            d.location = p(9 * 7 + 4);
+        }
+        g.wait(250);
+        assert_eq!(g.count(66), there, "{foes} {:?}", g.stands());
+        assert_eq!([17, 73, 129].map(|port| g.count(port).min(1)), [1, 1, 1]);
+    }
+}
+
+/// 부를 사단이 없어도, 적의 배가 떠 있는 동안에는 저마다 선 항구를 지킨다. 더 값진 항구가 새로 생겨도 하나뿐인 항구를 비우고 옮겨 가지
+/// 않는다.
+#[test]
+fn too_few_to_be_called_stay_in_their_ports() {
+    let ports = [(17, 2, 1), (73, 0, 1), (129, 2, 1), (6, 1, 0)];
+    let mut g = Game::new(chart(&["AAAA~~B"; 20], &ports), &[17, 129], &[6]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(5);
+    put(&mut g, 4);
+    g.wait(3);
+    g.state.provinces[73].factory = 5;
+    for row in [0, 3, 5, 9, 12, 17, 18, 19] {
+        put(&mut g, row * 7 + 4);
+        g.wait(6);
+        assert_eq!(g.due(), [73, 17, 129]);
+        assert_eq!(goals(&g), [p(17), p(129)], "{row}");
+    }
+    // 배가 떠나면 값진 항구부터 다시 선다.
+    put(&mut g, 6);
+    g.wait(3);
+    assert!(goals(&g).contains(&p(73)));
+}
