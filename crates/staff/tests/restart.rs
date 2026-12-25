@@ -1070,6 +1070,8 @@ fn a_division_of_a_corps_that_did_not_get_there_is_cut_short() {
         Halfway,
         /// 서버가 되살아나며 판이 명령 전으로 되돌아갔다.
         Rewound,
+        /// 무너져 아직 물러나고 있다(이슈 #178).
+        Retreating,
     }
     let (rear, enemy) = (&[8][..], &[4][..]);
     let scenes = [
@@ -1079,6 +1081,9 @@ fn a_division_of_a_corps_that_did_not_get_there_is_cut_short() {
         (rear, How::Rewound),
         (enemy, How::Broken),
         (&[4, 8], How::Broken), // 적의 칸을 들러 우리 칸으로
+        (rear, How::Retreating),
+        (enemy, How::Retreating),
+        (&[2, 8], How::Retreating), // 들를 곳까지만 갔다
     ];
     for (to, how) in scenes {
         let what = format!("to {to:?}, {how:?}");
@@ -1115,11 +1120,62 @@ fn a_division_of_a_corps_that_did_not_get_there_is_cut_short() {
                 game.state.divisions[0].path.clear();
             }
             How::Rewound => game.state = before,
+            How::Retreating => {
+                while to.len() > 1 && game.state.divisions[0].location != p(to[0]) {
+                    game.run(1);
+                }
+                retreat(&mut game.state, p(11));
+            }
         }
         let (view, map) = (game.view(), Map::of(game.engine.world()));
-        let again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        let mut again = Staff::restart(map.clone(), Away::us(), &view, &[], Some(&plans));
         assert_eq!(again.cut_short(), [division], "{what}");
+        // 알린 것은 계획에서 빠져, 또 들어와도 다시 알리지 않는다.
+        if how == How::Retreating {
+            let once = Staff::restart(map, Away::us(), &view, &[], Some(&again.plans()));
+            assert_eq!(once.cut_short(), [], "{what}");
+        }
     }
+}
+
+/// 첫 사단이 무너져 `to`로 물러난다. 하던 이동은 서버가 거둔다.
+fn retreat(state: &mut sim::State, to: ProvinceId) {
+    let d = &mut state.divisions[0];
+    (d.retreating, d.org, d.progress) = (true, 0, 0);
+    d.path.clear();
+    d.path.push_back(to);
+}
+
+/// 함께 치던 사단이 그 칸을 차지해도, 도중에 무너져 물러나는 사단은 거기 닿은 것이 아니다. 물러나는 동안 돌아오든 다 물러난 다음에
+/// 돌아오든 똑같이 알린다.
+#[test]
+fn a_division_that_broke_where_the_others_won_is_cut_short() {
+    let (mut game, _) = Away::new(8, 4, 4, &[3, 11, 19, 27]);
+    game.run(1);
+    let (division, destination) = (game.state.divisions[0].id, p(2));
+    let order = Order::Move {
+        division,
+        destination,
+    };
+    game.staff.order(&order).unwrap();
+    game.run(1);
+    let plans = game.staff.plans();
+    while game.state.divisions[0].location != destination {
+        game.run(1);
+    }
+    retreat(&mut game.state, p(1)); // 선 칸은 우리 것이다
+    let mut during = 0;
+    loop {
+        let (view, map) = (game.view(), Map::of(game.engine.world()));
+        let again = Staff::restart(map, Away::us(), &view, &[], Some(&plans));
+        assert_eq!(again.cut_short(), [division]);
+        if !game.state.divisions[0].retreating {
+            break;
+        }
+        during += 1;
+        game.engine.step(&mut game.state, &[]);
+    }
+    assert!(during > 0);
 }
 
 /// 야전군의 군단을 해체하라고 하고 끊겼다. 명령이 아직 기다리든 끊긴 사이에 적용됐든, 돌아오면 끊기지 않은 판처럼 남은 군단이 야전군의

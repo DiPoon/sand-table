@@ -634,3 +634,99 @@ fn those_called_to_one_shore_stay_when_another_is_in_danger() {
         assert_eq!((g.count(10), there(&g)), (2, called), "{n}");
     }
 }
+
+/// 스무 줄짜리 섬. 해안은 줄마다 네 번째 칸이고 값진 항구가 셋이다. 바다도 줄마다 하나씩 해안에 닿는다.
+fn long_island() -> World {
+    let ports = [(17, 1, 1), (73, 1, 1), (129, 1, 1), (6, 1, 0)];
+    chart(&["AAAA~~B"; 20], &ports)
+}
+
+/// 사단마다 어디로 가는가. 서 있으면 선 칸이다.
+fn goals(g: &Game) -> Vec<ProvinceId> {
+    let ours = g.state.divisions.iter().take(g.ours);
+    ours.map(|d| d.path.back().copied().unwrap_or(d.location))
+        .collect()
+}
+
+/// 배가 해안을 따라 움직여도, 부르지 않은 사단은 가던 곳으로 간다. 먼 데서 오던 사단이 걸음을 잃지 않는다.
+#[test]
+fn those_not_called_walk_on_while_the_enemy_sails_along() {
+    let mut g = Game::new(long_island(), &[15; 8], &[6]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(5);
+    let mut before = goals(&g);
+    let mut turned = 0;
+    for row in [2, 3, 4, 5, 6, 7, 8] {
+        put(&mut g, row * 7 + 4);
+        g.wait(8);
+        let now = goals(&g);
+        // 배가 닿는 해안으로 가는 둘과, 그들이 비운 항구를 메우는 하나까지다.
+        let changed = before.iter().zip(&now).filter(|(a, b)| a != b).count();
+        assert!(changed <= 3, "{row}: {before:?} -> {now:?}");
+        turned += changed;
+        before = now;
+    }
+    assert!(turned <= 14, "{turned}");
+    // 맨 아래의 항구로 가던 사단은 그대로 닿는다.
+    g.wait(150);
+    assert_eq!(g.count(129), 1);
+}
+
+/// 배가 두 해안에 닿으면 이미 사단을 보낸 쪽을 지킨다. 다시 접속해도 그렇다.
+#[test]
+fn a_ship_between_two_shores_does_not_send_them_to_and_fro() {
+    let rows = ["AAAAAAB", "A~~~~~B", "AAAAAAB", "AAAAAAB"];
+    let world = chart(&rows, &[(27, 1, 0), (6, 1, 0)]);
+    let mut g = Game::new(world, &[21; 6], &[6]);
+    assert_eq!(g.operate(Task::Front(p(8))), []);
+    g.wait(100);
+    put(&mut g, 10);
+    g.wait(2);
+    let before = goals(&g);
+    assert_eq!(before.iter().filter(|&&to| to == p(3)).count(), 2);
+    g.state.provinces[17].factory = 5;
+    for _ in 0..3 {
+        g.wait(3);
+        assert_eq!(goals(&g), before);
+        g.state = g.state.reloaded();
+    }
+}
+
+/// 배가 왔다 가도, 자리가 그대로인 사단은 가던 곳으로 간다.
+#[test]
+fn places_are_not_swapped_when_the_enemy_has_gone() {
+    let mut g = Game::new(long_island(), &[15, 15, 71, 71, 71, 130, 131, 15], &[6]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    let mut before = vec![];
+    for round in 0..12 {
+        g.wait(9);
+        put(&mut g, 19 * 7 + 4);
+        g.wait(9);
+        put(&mut g, 6);
+        g.wait(9);
+        let now = goals(&g);
+        assert!(round == 0 || now == before, "{round} {before:?} {now:?}");
+        before = now;
+    }
+}
+
+/// 다시 접속한 바로 그때에도, 배가 두 해안에 닿는 바다의 구간은 끊기기 전과 같다.
+#[test]
+fn a_return_draws_the_same_sectors_for_a_ship_between_two_shores() {
+    let rows = ["AAAAAAB", "A~~~~~B", "AAAAAAB", "AAAAAAB"];
+    let world = chart(&rows, &[(27, 1, 0), (6, 1, 0)]);
+    let mut g = field(world, &[3, 3], 21, 8, &[6]);
+    put(&mut g, 10);
+    g.wait(2);
+    g.state.provinces[17].factory = 5;
+    g.wait(3);
+    let sectors = |g: &Game| {
+        let mut armies = g.state.armies.iter();
+        let field = armies.find(|a| a.field && !a.dissolved).unwrap();
+        field.sectors.clone()
+    };
+    let before = sectors(&g);
+    assert!(!before.is_empty());
+    g.state = g.state.reloaded();
+    assert_eq!(sectors(&g), before);
+}
