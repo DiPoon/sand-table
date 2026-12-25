@@ -905,6 +905,8 @@ export class Store {
   chases: Chase[] = [];
   /** Warships that cross the sea with divisions. */
   escorts: Escort[] = [];
+  /** Warships whose crossing with divisions ended this tick, and where the last of those landed. */
+  landedEscorts: { ships: number[]; at: number }[] = [];
   /** Divisions that no warships go with any more since this tick, and why. */
   brokenEscorts: { troops: number[]; reason: BrokenEscort_Reason }[] = [];
   /** The corps as the server knows them. */
@@ -1069,6 +1071,7 @@ export class Store {
       { ships: [...ships], prey: [...prey], at, wait: wait ? { until: Number(wait.until), beaten: wait.beaten } : null }));
     this.escorts = (this.plan?.escorts ?? []).map(({ ships, troops, gather, waters, to, sailing }) => (
       { ships: [...ships], troops: [...troops], gather, waters, to, sailing }));
+    this.landedEscorts = (this.plan?.landedEscorts ?? []).map(({ ships, at }) => ({ ships: [...ships], at }));
     this.brokenEscorts = (this.plan?.brokenEscorts ?? []).map(({ troops, reason }) => ({ troops: [...troops], reason }));
     this.production = productionFrom(this.plan?.production);
     const at = this.plan?.supply;

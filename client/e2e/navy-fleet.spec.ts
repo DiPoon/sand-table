@@ -250,7 +250,7 @@ test("warships go in fleets", async ({ page }) => {
     await page.reload();
     await settled(page);
     expect(await fleets(page)).toEqual(before);
-    await expect(card(page, "8함대")).toContainText("지키는 중");
+    await expect(card(page, "8함대")).toContainText("지키러 가는 중");
     expect((await watch())?.home).toBe(beyond);
   });
 

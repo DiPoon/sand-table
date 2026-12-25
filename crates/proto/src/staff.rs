@@ -8,8 +8,8 @@ use sim::{
 };
 use staff::{
     Against, Army, Broken, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack,
-    Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules, Staff,
-    Stance, Standing, Task, Unguarded, UnitType, Wait, Waits,
+    Landed, Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules,
+    Staff, Stance, Standing, Task, Unguarded, UnitType, Wait, Waits,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -702,6 +702,15 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
         chases: staff.chases().iter().map(chase_message).collect(),
         escorts: staff.escorts().iter().map(escort_message).collect(),
         broken_escorts: staff.broken_escorts().iter().map(broken_message).collect(),
+        landed_escorts: staff.landed_escorts().iter().map(landed_message).collect(),
+    }
+}
+
+fn landed_message(landed: &Landed) -> pb::LandedEscort {
+    let Landed { ships, at } = landed;
+    pb::LandedEscort {
+        ships: ships.iter().map(|id| id.0).collect(),
+        at: at.0,
     }
 }
 

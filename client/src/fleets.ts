@@ -2,7 +2,7 @@
 // section 5.8). Where a list of corps is asked for, a fleet stands among them by a number of its own.
 
 import { placeName } from "./names";
-import type { Division, Fleet, Store } from "./store";
+import type { Division, Escort, Fleet, Store } from "./store";
 import { S } from "./strings";
 
 /** As many as there are number keys. The staff has the same limit. */
@@ -36,16 +36,24 @@ export function wholeFleets(store: Store, ids: Iterable<number>): { fleets: numb
   return { fleets: whole.map((f) => f.number), others: [...left] };
 }
 
+/** How long the last of these still marches. */
+const left = (store: Store, ids: readonly number[]) =>
+  Math.max(0, ...ids.flatMap((id) => store.division(id) ?? []).map((d) => store.static!.ticks(d.type, d.province, d.path)));
+
+/** What a convoy is at, `short` for a card. */
+export function convoyText(store: Store, { ships, troops, gather, to, sailing }: Escort): { short: string; text: string } {
+  const ticks = left(store, sailing ? troops : [...troops, ...ships]);
+  const at = placeName(store.static, sailing ? to : gather);
+  const { escorting, gathering } = S.lanes;
+  return { short: (sailing ? escorting : gathering)(0, at, ticks), text: (sailing ? escorting : gathering)(troops.length, at, ticks) };
+}
+
 /** What those of a fleet that go after an enemy are doing, or "". */
 function chasing(store: Store, { ships }: Fleet): string {
   const chase = store.chases.find((c) => c.ships.some((id) => ships.includes(id)));
   if (!chase) return "";
   const gone = chase.ships.filter((id) => ships.includes(id));
-  const ticks = gone.flatMap((id) => {
-    const d = store.division(id);
-    return d ? [store.static!.ticks(d.type, d.province, d.path)] : [];
-  });
-  return S.lanes.chasing(placeName(store.static, chase.at), Math.max(0, ...ticks), gone.length < ships.length ? gone.length : 0, chase.wait);
+  return S.lanes.chasing(placeName(store.static, chase.at), left(store, gone), gone.length < ships.length ? gone.length : 0, chase.wait);
 }
 
 /** Whether warships of the fleet go after an enemy or along with divisions: until that is over it keeps no watch. */
@@ -111,15 +119,12 @@ export class Prey {
   }
 }
 
-/** What a fleet that crosses the sea with divisions, chases an enemy or keeps the sea lanes is doing, or "" for one that does none of it. `stuck`: it waits for the player. */
-export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: boolean } {
+/** What a fleet that crosses the sea with divisions, chases an enemy or keeps the sea lanes is doing, or "" for one that does none of it. `short`: the same for its card. `stuck`: it waits for the player. */
+export function watchOf(store: Store, fleet: Fleet): { text: string; short?: string; stuck: boolean } {
   const { watch } = fleet;
   const after = chasing(store, fleet);
   const convoy = store.escorts.find((e) => e.ships.some((id) => fleet.ships.includes(id)));
-  if (convoy) {
-    const n = convoy.troops.length;
-    return { text: convoy.sailing ? S.lanes.escorting(n, placeName(store.static, convoy.to)) : S.lanes.gathering(n, placeName(store.static, convoy.gather)), stuck: false };
-  }
+  if (convoy) return { ...convoyText(store, convoy), stuck: false };
   if (after) return { text: after, stuck: false };
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
@@ -131,7 +136,9 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: bool
     const names = [...new Set(watch.outmatched.map((sea) => placeName(store.static, sea)))]; // the open sea has but one
     return { text: S.lanes.outmatched(names[0], names.length - 1), stuck: true };
   }
-  return { text: S.lanes.on, stuck: false };
+  const home = placeName(store.static, watch.home);
+  const bound = fleet.ships.some((id) => store.division(id)?.path.length);
+  return { text: bound ? S.lanes.bound(home) : S.lanes.on(home), stuck: false };
 }
 
 /** How much organization these warships have of all they can have, in percent, and how many are too worn to strike what passes. */

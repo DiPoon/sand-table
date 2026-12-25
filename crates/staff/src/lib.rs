@@ -67,7 +67,7 @@ mod watch;
 pub use army::{AfterRally, Army, Ending, Stance, Wait};
 pub use chase::{Chase, Waits};
 pub use division::{Assignment, Division};
-pub use escort::{Broken, Escort, Unguarded};
+pub use escort::{Broken, Escort, Landed, Unguarded};
 pub use fleets::Fleet;
 pub use map::{Economy, Map, Place, Road, Rules, UnitType, landmasses};
 pub use objectives::{Against, Mission, Task};

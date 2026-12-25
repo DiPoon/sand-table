@@ -182,7 +182,7 @@ describe("the store takes every field of", () => {
       const store = new Store();
       store.snapshot(view, m);
       const { list, standings, works, held, receivers } = store.production;
-      return [store.supply, store.fleets, store.chases, store.escorts, store.brokenEscorts, store.works, store.armies, store.divisions, list, standings, [...works], [...held], receivers];
+      return [store.supply, store.fleets, store.chases, store.escorts, store.brokenEscorts, store.landedEscorts, store.works, store.armies, store.divisions, list, standings, [...works], [...held], receivers];
     };
     expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
   });

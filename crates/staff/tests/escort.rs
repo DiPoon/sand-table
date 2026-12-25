@@ -7,7 +7,7 @@ mod common;
 
 use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
 use sim::{Command, DivisionId, Engine, FactionId, ProvinceId, State, UnitTypeId, World};
-use staff::{Broken, Escort, Map, Order, Plans, Refusal, Staff, Unguarded};
+use staff::{Broken, Escort, Landed, Map, Order, Plans, Refusal, Staff, Unguarded};
 use view::View;
 
 const SHIP: UnitTypeId = UnitTypeId(1);
@@ -279,18 +279,30 @@ fn escorts_outlast_a_restart_right_after_one_leaves() {
     assert_eq!(troops, [2, 3]);
 }
 
+/// 모두 내리면 한 번 알리고, 지키던 함대는 지키던 자리로 돌아간다. 지키지 않던 함대는 그 앞바다에 선다.
 #[test]
-fn a_watching_fleet_goes_on_from_where_they_landed() {
-    let mut g = Game::new(&[PIER], &[FIRST]);
-    let watch = Order::WatchFleet { fleet: 1, on: true };
-    g.staff.order(&watch).unwrap();
-    g.escort(&[2], &[1], BEACH).unwrap();
-    g.until("it has landed", |g| g.at(1) == BEACH);
-    for _ in 0..30 {
-        g.step();
+fn a_watching_fleet_goes_home_once_they_landed() {
+    for (watching, stands) in [(true, FIRST), (false, LAST)] {
+        let mut g = Game::new(&[PIER, PIER], &[FIRST]);
+        if watching {
+            let watch = Order::WatchFleet { fleet: 1, on: true };
+            g.staff.order(&watch).unwrap();
+        }
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        let mut told = Vec::new();
+        for _ in 0..120 {
+            g.step();
+            told.extend(g.staff.landed_escorts().to_vec());
+        }
+        assert_eq!((g.at(1), g.at(2), g.at(3)), (BEACH, BEACH, stands));
+        let landed = Landed {
+            ships: vec![DivisionId(3)],
+            at: p(BEACH),
+        };
+        assert_eq!(told, [landed]);
+        let home = g.staff.fleets()[0].watch.as_ref().map(|w| w.home);
+        assert_eq!(home, watching.then_some(p(FIRST)));
     }
-    let home = g.staff.fleets()[0].watch.as_ref().unwrap().home;
-    assert_eq!((home, g.at(2)), (p(LAST), LAST));
 }
 
 #[test]
@@ -385,6 +397,26 @@ fn who_is_routed_at_the_dock_is_told_of() {
         assert_eq!(g.only().troops, [DivisionId(2)]);
         g.until("the other one lands", |g| g.at(2) == BEACH);
         assert!(!is_at_sea(g.at(1)) && g.at(1) != BEACH);
+    }
+}
+
+/// 아무도 내리지 못하고 끝난 호위는 모두 내렸다고 하지 않는다.
+#[test]
+fn nobody_is_said_to_have_landed_who_did_not() {
+    for lost in [false, true] {
+        let mut g = Game::new(&[PIER], &[FIRST]);
+        g.escort(&[2], &[1], BEACH).unwrap();
+        g.until("it sets out", |g| g.only().sailing);
+        g.step();
+        if lost {
+            g.remove(1);
+        } else {
+            let routed = g.own_mut(1);
+            (routed.retreating, routed.progress) = (true, 0);
+            routed.path.clear();
+        }
+        g.until("it is over", |g| g.staff.escorts().is_empty());
+        assert_eq!(g.staff.landed_escorts(), []);
     }
 }
 

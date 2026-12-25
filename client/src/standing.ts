@@ -4,10 +4,11 @@
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import { alarms, alarmText } from "./alarm";
+import { convoyText } from "./fleets";
 import { placeName } from "./names";
 import { independent } from "./ops";
 import { doing } from "./roster";
-import type { Army, Division, Store } from "./store";
+import type { Army, Division, Escort, Store } from "./store";
 import { S, waitLabel } from "./strings";
 
 export interface Standing {
@@ -47,12 +48,13 @@ function recovering(store: Store, army: Army, plans: readonly Army[]): number {
   return followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct && !ready(d)).length;
 }
 
-/** Whether some of what an operation is about lies on the same land as a division of it, whoever holds what is between. */
-function overLand(store: Store, army: Army, plans: readonly Army[]): boolean {
+/** Whether some of what an operation is about lies on the same land as a division of it, whoever holds what is between. Undefined if it is about nothing, or has nobody. */
+function overLand(store: Store, army: Army, plans: readonly Army[]): boolean | undefined {
   const st = store.static!;
   const mission = army.destination === undefined ? army.queue[0] : undefined;
-  if (!mission) return false;
+  if (!mission) return undefined;
   const led = followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct);
+  if (!led.length) return undefined;
   const goals = new Set([...mission.targets, ...mission.borders.map((b) => b.hostile), ...mission.ports, ...mission.coast]);
   const land = new Set(led.map((d) => d.province).filter((p) => st.passable(p)));
   for (const p of land) {
@@ -62,14 +64,28 @@ function overLand(store: Store, army: Army, plans: readonly Army[]): boolean {
   return false;
 }
 
+/** What a corps is at some of whose divisions cross the sea along with warships, or null. */
+function escorted(store: Store, army: Army): Standing | null {
+  const all = army.field ? [] : store.divisions.filter((d) => d.own && d.army === army.id).map((d) => d.id);
+  const counted = store.escorts.map((e) => ({ e, n: e.troops.filter((id) => all.includes(id)).length }));
+  const { e, n } = counted.reduce((a, b) => (b.n > a.n ? b : a), { e: undefined as Escort | undefined, n: 0 });
+  if (!e || !n) return null;
+  const some = n < all.length ? n : 0;
+  const text = S.standing.convoy(convoyText(store, { ...e, troops: e.troops.filter((id) => all.includes(id)) }).text);
+  return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false };
+}
+
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
+  const convoy = escorted(store, army);
+  if (convoy) return convoy;
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
-    const text = wait === Wait.NO_PATH && overLand(store, army, plans) ? S.noWayByLand(kind === MissionKind.OCCUPY) : waitLabel(wait, kind, n);
-    let short = S.standing.short[wait];
+    const over = wait === Wait.NO_PATH ? overLand(store, army, plans) : undefined;
+    const text = over ? S.noWayByLand(kind === MissionKind.OCCUPY) : over === false ? S.standing.overseasText : waitLabel(wait, kind, n);
+    let short = over === false ? S.standing.overseas : S.standing.short[wait];
     if (wait === Wait.RECOVERING && n) short = S.standing.recovering(n);
     else if (wait === Wait.PARTIAL && destination !== undefined) short = S.standing.gathering;
     else if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) short = S.standing.leaving;

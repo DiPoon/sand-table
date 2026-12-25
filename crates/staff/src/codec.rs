@@ -212,6 +212,7 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
         chases,
         escorts,
         broken: _,  // 깨진 뷰에만 알린다
+        landed: _,  // 끝난 뷰에만 알린다
         sighted: _, // 다음 뷰까지만 쓴다
         newest,
     } = fleets;
@@ -319,6 +320,7 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
         chases,
         escorts,
         broken: Vec::new(),
+        landed: Vec::new(),
         sighted: Vec::new(),
         newest: (newest != 0).then_some(DivisionId(newest)),
     })

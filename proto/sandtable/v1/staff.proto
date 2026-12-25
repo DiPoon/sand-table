@@ -276,6 +276,13 @@ message StaffPlan {
   repeated ChasePlan chases = 6; // in the order of the first of their warships
   repeated EscortPlan escorts = 7; // in the order of the first of their divisions
   repeated BrokenEscort broken_escorts = 8; // of this tick alone
+  repeated LandedEscort landed_escorts = 9; // of this tick alone
+}
+
+// Warships that crossed the sea with divisions, the last of which is ashore now.
+message LandedEscort {
+  repeated uint32 ships = 1; // division IDs, one at least
+  uint32 at = 2; // province ID: where the last division landed
 }
 
 // Divisions that no warships go with any more.

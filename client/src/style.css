@@ -321,7 +321,8 @@ dd.rail-cut {
 .toasts {
   position: absolute;
   left: 50%;
-  bottom: 44px;
+  /* Above the hint, which has two lines at the most. */
+  bottom: 64px;
   transform: translateX(-50%);
   display: flex;
   /* The newest on top: those below stay where they are. */
@@ -2482,6 +2483,7 @@ canvas.map.drawing {
 .army.fleet {
   position: relative;
   min-width: 0;
+  max-width: 215px;
 }
 /* Along the lower edge, where it takes no height. */
 .army-org {

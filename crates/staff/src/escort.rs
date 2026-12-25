@@ -45,6 +45,15 @@ pub struct Broken {
     pub why: Unguarded,
 }
 
+/// 이번 뷰에 마지막 사단이 내려 끝난 호위. [`Broken`]처럼 화면이 한 번 알리는 데만 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landed {
+    /// 함께 건넌 군함. 번호 순이다.
+    pub ships: Vec<DivisionId>,
+    /// 마지막 사단이 내린 칸.
+    pub at: ProvinceId,
+}
+
 /// 사단이 호위를 잃은 까닭.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unguarded {
@@ -263,6 +272,7 @@ impl Desk {
     /// 참이다.
     pub(crate) fn accompany(&mut self, map: &Map, pathfinder: &mut Pathfinder) -> bool {
         self.fleets.broken.clear();
+        self.fleets.landed.clear();
         if self.fleets.escorts.is_empty() {
             return false;
         }
@@ -317,8 +327,9 @@ impl Desk {
             let d = self.find_division(*id).map(|i| &self.divisions[i]);
             d.is_some_and(|d| !d.path.is_empty() || d.location == escort.to)
         };
-        let left = gone.into_iter();
-        let left: Vec<_> = left.filter(|id| !escort.sailing || !landed(id)).collect();
+        let (ashore, left): (Vec<_>, Vec<_>) = gone
+            .into_iter()
+            .partition(|id| escort.sailing && landed(id));
         if !left.is_empty() {
             self.fleets.broken.push(Broken {
                 troops: left,
@@ -326,9 +337,13 @@ impl Desk {
             });
         }
         if escort.troops.is_empty() {
-            if escort.sailing {
-                // 모두 내렸다. 지키던 함대는 여기를 제자리로 삼아 이어서 지킨다.
-                self.settle_fleets(escort);
+            // 모두 내렸다. 지키던 함대는 이제 지키기가 제자리로 부르고, 나머지는 여기 앞바다에 선다.
+            let last = ashore.first().and_then(|&id| self.find_division(id));
+            if let Some(i) = last.filter(|_| !escort.ships.is_empty()) {
+                self.fleets.landed.push(Landed {
+                    ships: escort.ships.clone(),
+                    at: self.divisions[i].location,
+                });
             }
             return false;
         }
@@ -471,22 +486,6 @@ impl Desk {
             why,
         });
         false
-    }
-
-    fn settle_fleets(&mut self, escort: &Escort) {
-        let lead = escort
-            .ships
-            .iter()
-            .find_map(|&ship| self.find_division(ship));
-        let Some(at) = lead.map(|i| self.divisions[i].location) else {
-            return;
-        };
-        for fleet in &mut self.fleets.list {
-            let all = fleet.ships.iter().all(|ship| escort.ships.contains(ship));
-            if let Some(watch) = fleet.watch.as_mut().filter(|_| all) {
-                watch.settle(at);
-            }
-        }
     }
 }
 

@@ -12,7 +12,7 @@ use crate::chase::Chase;
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
-use crate::escort::{Broken, Escort};
+use crate::escort::{Broken, Escort, Landed};
 use crate::fleets::Fleet;
 use crate::map::Map;
 use crate::order::{Order, Refusal};
@@ -513,6 +513,11 @@ impl Staff {
     /// 이번 뷰에 깨진 호위와 두고 간 사단.
     pub fn broken_escorts(&self) -> &[Broken] {
         &self.desk.fleets.broken
+    }
+
+    /// 마지막 뷰에 모두 내려 끝난 호위들.
+    pub fn landed_escorts(&self) -> &[Landed] {
+        &self.desk.fleets.landed
     }
 
     /// 적 군함을 쫓는 군함들.

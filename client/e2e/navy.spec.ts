@@ -104,7 +104,7 @@ test("warships and landings", async ({ page }) => {
     await page.locator(`.roster-list li[data-division="${ship}"]`).click();
     await expect(hint(page)).toHaveText(/^바다를 우클릭하면/);
     await point(page, place.london);
-    await expect(hint(page)).toHaveText("군함은 바다로만 갑니다");
+    await expect(hint(page)).toContainText("군함은 바다로만 갑니다 · Ctrl+카드로 군단과 함께 고르면");
     await expect(hint(page)).toHaveClass(/invalid/);
     await click(page, place.london, "right");
     expect(await path(page, ship)).toEqual([]);
@@ -212,7 +212,7 @@ test("warships and landings", async ({ page }) => {
     await page.evaluate((ids) => window.sandtable["pick"](ids), [place.division, ship]);
     await point(page, place.home);
     await point(page, place.shore);
-    await expect(hint(page)).toHaveText(/에 내림 .*모두 모이면 군함과 함께 떠남/);
+    await expect(hint(page)).toHaveText(/모두 모이면\(.*\) 군함과 함께 떠남 · .*에 내림/);
     await page.keyboard.down("Shift");
     await expect(hint(page)).toHaveText(/에 내림 .*군함은 남고 사단만 갑니다/);
     await page.keyboard.up("Shift");

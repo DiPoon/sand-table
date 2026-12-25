@@ -59,13 +59,28 @@ describe("what a corps is at", () => {
     };
     expect(text(MissionKind.OCCUPY)).toContain("이어서 칠해야 함");
     expect(text(MissionKind.MAINLAND)).toContain("다른 나라의 땅에 막힘");
-    expect(text(MissionKind.OCCUPY, { queue: [{ ...mission(MissionKind.OCCUPY), targets: [3] }] })).toContain("바다 건너라면");
+    expect(text(MissionKind.OCCUPY, { queue: [{ ...mission(MissionKind.OCCUPY), targets: [3] }] })).toContain("맡은 땅이 바다 건너에 있음");
     expect(text(MissionKind.OCCUPY, { destination: 2 })).toContain("바다 건너라면");
     expect(text(MissionKind.FRONT, { queue: [{ ...mission(MissionKind.FRONT), targets: [], coast: [2] }] })).toContain("다른 나라의 땅에 막힘");
     // One that was sent there on its own does not help the others over the sea.
     const a = army(1, { queue: [mission(MissionKind.OCCUPY)], wait: Wait.NO_PATH });
     const sent = [division(1, { province: 3 }), division(2, { post: -1, path: [0] })];
-    expect(standing(makeStore(sent, [a]), a, [a]).text).toContain("바다 건너라면");
+    expect(standing(makeStore(sent, [a]), a, [a]).text).toContain("맡은 땅이 바다 건너에 있음");
+    expect(standing(makeStore(sent, [a]), a, [a]).short).toBe("맡은 땅은 바다 건너");
+  });
+
+  it("says of a corps that crosses the sea with warships that it gathers, and that it crosses", () => {
+    const a = army(1, { ...destroy, wait: Wait.NO_DIVISIONS });
+    const told = (sailing: boolean, ...troops: number[]) => {
+      const store = makeStore([division(1), division(2), division(3, { army: 2 })], [a]);
+      store.escorts = [{ ships: [9], troops, gather: 1, waters: 3, to: 2, sailing }];
+      return standing(store, a, [a]);
+    };
+    expect(told(false, 1, 2, 3)).toMatchObject({ short: "모이는 중", waits: false });
+    expect(told(false, 1, 2, 3).text).toContain("사단 2개와 모이는 중");
+    expect(told(true, 1, 2).short).toBe("호위받아 건너는 중");
+    expect(told(true, 1).short).toBe("1개 호위받아 건너는 중");
+    expect(told(true, 3).short).toBe("나설 사단 없음");
   });
 
   it("counts the divisions that recover by the stance of their corps, not those that retreat or go by direct orders", () => {

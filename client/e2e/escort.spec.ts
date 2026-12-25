@@ -62,13 +62,16 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     expect(picked.filter((ship) => !ship).length).toBeGreaterThan(1);
     const at = await look(page, shore);
     await page.mouse.move(at.x, at.y);
-    await expect(page.locator(".hint")).toContainText("브라이턴에 모두 모이면 군함과 함께 떠남");
+    await expect(page.locator(".hint")).toHaveText(/브라이턴에 모두 모이면\(.*\) 군함과 함께 떠남 · 르아브르에 내림\(.* 더\)/);
+    // Both cards are lit up, as what is ordered next is for both.
+    await expect(page.locator(".army.picked")).toHaveCount(2);
     await shot(page, "preview");
     await page.mouse.click(at.x, at.y, { button: "right" });
   });
 
   await test.step("they gather at the shore first, and the card of the fleet says so", async () => {
     await expect(card(page, `${fleet}함대`)).toContainText("모이는 중 · 브라이턴");
+    await expect(card(page, corps.name)).toContainText("모이는 중");
     expect(await escorts(page)).toMatchObject([{ ships, to: shore, sailing: false }]);
     await shot(page, "gathers");
   });
@@ -101,9 +104,11 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
       return store.escorts[0]?.troops.some((id) => store.afloat(store.division(id)!));
     });
     await pause(page);
+    await expect(card(page, corps.name)).toContainText("호위받아 건너는 중");
     await shot(page, "crosses");
     await resume(page);
     await page.waitForFunction(() => !window.sandtable.store.escorts.length, undefined, { timeout: 60_000 });
+    await expect(page.locator(".toast", { hasText: "호위한 사단이 르아브르에 모두 내렸습니다" })).toBeVisible();
     const { alone, beside } = await page.evaluate(() => window.sandtable as unknown as { alone: number[]; beside: number });
     expect(alone).toEqual([]);
     expect(beside).toBeGreaterThan(3);

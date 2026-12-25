@@ -1846,6 +1846,19 @@ pub struct StaffPlan {
     /// of this tick alone
     #[prost(message, repeated, tag="8")]
     pub broken_escorts: ::prost::alloc::vec::Vec<BrokenEscort>,
+    /// of this tick alone
+    #[prost(message, repeated, tag="9")]
+    pub landed_escorts: ::prost::alloc::vec::Vec<LandedEscort>,
+}
+/// Warships that crossed the sea with divisions, the last of which is ashore now.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LandedEscort {
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// province ID: where the last division landed
+    #[prost(uint32, tag="2")]
+    pub at: u32,
 }
 /// Divisions that no warships go with any more.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

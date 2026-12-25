@@ -49,6 +49,7 @@ interface ArmyBarState {
   picked: ReadonlySet<number>;
   loose: boolean; // the divisions in no corps are listed
   fleets: readonly number[]; // or these fleets
+  marked: ReadonlySet<number>; // corps whose divisions are picked along with warships
   asked: readonly number[]; // the corps one of which is to be picked next, in a match that is followed along (guide.ts)
 }
 
@@ -369,8 +370,8 @@ export class ArmyBar {
       const under = army.parent !== 0 && army.parent === state.selected;
       box.classList.toggle("selected", selected);
       box.classList.toggle("under-selected", under);
-      box.classList.toggle("picked", picked.has(army.id));
-      card.setAttribute("aria-pressed", String(selected || picked.has(army.id)));
+      box.classList.toggle("picked", picked.has(army.id) || state.marked.has(army.id));
+      card.setAttribute("aria-pressed", String(selected || picked.has(army.id) || state.marked.has(army.id)));
       card.classList.toggle("waiting", army !== store.army(army.id));
       card.classList.toggle("asked", state.asked.includes(army.id));
       card.replaceChildren();
@@ -459,9 +460,9 @@ export class ArmyBar {
       }
       if (weary && stacked) line.replaceChildren();
       if (weary) el("span", "army-weary", line, stacked ? S.wearyOf(weary, ships.length) : S.wearyShips(weary));
-      if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.text);
-      // The word on the watch says where it is out to, and that it rests.
-      const more = busy === "fighting" || busy === "retreating" || (busy === "moving" && own?.watch?.out === -1);
+      if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.short ?? watch.text);
+      // The word on the watch says where it goes, and that it rests.
+      const more = busy === "fighting" || busy === "retreating";
       if (busy && (!watch?.text || more) && !(weary && stacked)) {
         el("span", "army-exec", box.querySelector<HTMLElement>(".army-watch") ?? line, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
       }

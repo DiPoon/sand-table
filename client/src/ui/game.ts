@@ -10,7 +10,7 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { type Crossing, dangers, elsewhere, together, type Way, waysOver } from "../crossing";
+import { type Crossing, dangers, elsewhere, gathersIn, together, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
@@ -190,6 +190,8 @@ export class Game {
   private refused = new Map<string, string[]>();
   /** Orders to cross the sea with warships that are not answered yet. */
   private readonly convoys = new Set<number>();
+  /** What the cards show as picked along with warships. */
+  private marked = "";
   readonly plans = this.store.plans;
   army = 0;
   tool: Tool | null = null;
@@ -1214,11 +1216,14 @@ export class Game {
     const asks = followed?.step.kind ?? "";
     if (this.root.dataset.guide !== asks) this.root.dataset.guide = asks;
     this.guideCard.update(this.store, followed, this.guide.stands(!!this.store.status?.paused));
+    const mixed = this.isMixed();
+    this.marked = this.marks();
     this.armyBar.update(this.store, {
       selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
       size: this.size, sector: this.sector, plans, picked: this.picked,
       loose: this.listed[0] === 0,
-      fleets: this.listed.filter(isFleet),
+      fleets: mixed ? this.wholeFleets(this.selected).fleets.map((n) => FLEET + n) : this.listed.filter(isFleet),
+      marked: new Set(mixed ? this.wholeCorps() : []),
       asked: followed?.step.kind === "pick" ? followed.step.corps : [],
     });
     this.legend.replaceChildren();
@@ -1331,6 +1336,23 @@ export class Game {
   /** The divisions and warships that are picked, those of the picked corps among them. */
   private pickedDivisions(): number[] {
     return this.army ? sections(this.store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : [...this.selected];
+  }
+
+  /** Whether divisions are picked along with warships, to cross the sea with them. */
+  private isMixed(): boolean {
+    const ashore = this.troops().length;
+    return !this.army && ashore > 0 && ashore < this.selected.size;
+  }
+
+  /** The corps all of whose divisions are picked. */
+  private wholeCorps(): number[] {
+    const corps = [...new Set(this.troops().map((id) => this.store.division(id)!.army))].filter((id) => id > 0);
+    return corps.filter((id) => this.store.divisions.every((d) => !d.own || d.army !== id || this.selected.has(d.id)));
+  }
+
+  /** What the cards show as picked when it is divisions and warships together. */
+  private marks(): string {
+    return this.isMixed() ? [...this.wholeCorps(), "", ...this.wholeFleets(this.selected).fleets].join() : "";
   }
 
   /** The list has the fleets of what is picked. With divisions among it there is no list, as when it is picked on the map. */
@@ -1924,7 +1946,9 @@ export class Game {
       const d = store.division(id)!;
       return (this.holding && !this.army ? stopsOf(store, d, this.hl.pending).at(-1) : undefined) ?? d.province;
     };
-    const own = waysOver(store, ids, dest, start, WAYS_MS, (left) => this.askLater(left === "missing" ? 0 : 200));
+    const later = (left: "old" | "missing") => this.askLater(left === "missing" ? 0 : 200);
+    const rest = { walk: 0, ticks: 0, stay: 0 };
+    const own = waysOver(store, ids, dest, start, WAYS_MS, later, rest);
     if (own === null) return none;
     if (!own?.length) return null; // nobody here can tell yet, or they walk
     const mixed = !this.army && !fleet && troops.length < this.selected.size && !st.isSea(dest);
@@ -1940,7 +1964,10 @@ export class Game {
     if (spent && spent === ids.length) return { text: S.tooSpent(name(hostile[0].lands)), invalid: true, crossing: ways };
     const landed = lands < 0 ? ticks : st.ticks(type, from, path.slice(0, path.indexOf(lands) + 1));
     if (boards < 0 && lands < 0) return null; // on the water and to stay there
-    const way = lands < 0 ? S.boardingPreview(name(boards), ticks)
+    const guards = [...this.selected].filter((id) => !troops.includes(id));
+    const gathers = convoy ? gathersIn(store, convoy, ways[0].divisions, guards, WAYS_MS, later) : undefined;
+    const way = convoy && lands >= 0 ? S.escortPreview(name(convoy.gather), name(lands), gathers, landed)
+      : lands < 0 ? S.boardingPreview(name(boards), ticks)
       : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
     const { unseen, ships, lost } = dangers(store, ways);
     const ashore = ways.filter((w) => w.lands >= 0);
@@ -1958,7 +1985,10 @@ export class Game {
       lost.length ? S.lostOnTheWay(lost.length) : "",
       unseen ? S.unseenSeas(unseen) : "",
       spent ? S.someSpent(spent) : "",
-      convoy ? S.shipsEscort(name(convoy.gather), convoy.apart) : mixed ? S.shipsStayBehind : "",
+      convoy ? (convoy.apart ? S.escortApart(convoy.apart) : "") : mixed ? S.shipsStayBehind : "",
+      rest.walk ? S.restWalk(rest.walk, rest.ticks) : "",
+      rest.stay ? S.restStay(rest.stay) : "",
+      !mixed && !this.holding && store.fleets.length && (unseen || ships || lost.length) ? S.escortHint : "",
     ].filter(Boolean).join(" · ");
     return { text, crossing: ways, lost };
   }
@@ -2465,6 +2495,7 @@ export class Game {
     // Once the last one has found a corps, or gone down, the list is over, not waiting for the next.
     if (this.listed[0] <= 0 && this.hl.province < 0 && !this.panel.listing) this.listed = [];
     this.showLegend();
+    if (this.marks() !== this.marked) this.updateArmies();
   }
 
   /** In the same corner as the panel, but beside a list of divisions. */

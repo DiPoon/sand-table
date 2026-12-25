@@ -17,11 +17,18 @@ export interface Way extends Crossing {
   divisions: number[];
 }
 
+/** Those that do not cross the sea: so many walk, the last of them in so many `ticks`, and so many have no way there. */
+export interface Rest {
+  walk: number;
+  ticks: number;
+  stay: number;
+}
+
 /**
  * The same ways when warships go with them: all gather where most of them take the ship and go over by the way from there.
- * Those that cannot walk there over the player's land go on their own, `apart`.
+ * Those that cannot walk there over the player's land go on their own, `apart`. `waters`: the sea off it, where the warships wait.
  */
-export function together(store: Store, ways: readonly Way[]): { gather: number; ways: Way[]; apart: number } {
+export function together(store: Store, ways: readonly Way[]): { gather: number; waters: number; ways: Way[]; apart: number } {
   const st = store.static!;
   const board = (w: Way) => (w.boards < 0 ? w.from : w.boards);
   // The staff counts them by the water they go out to as well: that is where the warships stand.
@@ -38,9 +45,29 @@ export function together(store: Store, ways: readonly Way[]): { gather: number; 
   const lead = ways.find((w) => board(w) === gather)!;
   const alone = ways.filter((w) => !comes(w));
   return {
-    gather, ways: [{ ...lead, divisions: ways.filter(comes).flatMap((w) => w.divisions) }, ...alone],
+    gather, waters: waters(lead), ways: [{ ...lead, divisions: ways.filter(comes).flatMap((w) => w.divisions) }, ...alone],
     apart: alone.reduce((n, w) => n + w.divisions.length, 0),
   };
+}
+
+/**
+ * How long until those of a convoy stand where they gather, the divisions at `gather` and the warships in the `waters` off
+ * it. Undefined while nobody here can tell. `later` as for {@link waysOver}.
+ */
+export function gathersIn(
+  store: Store, { gather, waters }: { gather: number; waters: number }, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
+): number | undefined {
+  const st = store.static!;
+  let ticks = 0;
+  for (const [ids, to] of [[troops, gather], [ships, waters]] as const) {
+    const all = ids.flatMap((id) => store.division(id) ?? []).filter((d) => d.province !== to && !d.retreating);
+    const units = [...new Map(all.map(({ type, province: from }) => [`${type} ${from}`, { type, from }])).values()];
+    const { paths, left } = store.designator.routes(store.provinces, store.factionId, units, to, ms);
+    if (left) later?.(left);
+    if (paths.includes(undefined)) return undefined;
+    for (const [i, path] of paths.entries()) if (path) ticks = Math.max(ticks, st.ticks(units[i].type, units[i].from, path));
+  }
+  return ticks;
 }
 
 /**
@@ -48,9 +75,10 @@ export function together(store: Store, ways: readonly Way[]): { gather: number; 
  * at one place go together, by the way of the first of them. `start` says where a division sets out from. Null if none
  * can get there, and undefined while nobody here can tell. In a large nation that is many ways: they are asked for in
  * about so many `ms`, and `later` is called if some are left for the next time, those of the most divisions first.
+ * `rest` is filled with what the others do.
  */
 export function waysOver(
-  store: Store, ids: readonly number[], dest: number, start: (id: number) => number, ms = Infinity, later?: (left: "old" | "missing") => void,
+  store: Store, ids: readonly number[], dest: number, start: (id: number) => number, ms = Infinity, later?: (left: "old" | "missing") => void, rest?: Rest,
 ): Way[] | null | undefined {
   const st = store.static!;
   const groups = new Map<number, number[]>();
@@ -68,10 +96,14 @@ export function waysOver(
   if (paths.every((p) => p === undefined)) return undefined;
   for (const [i, { from, divisions, type }] of starts.entries()) {
     const path = paths[i];
+    if (path === null && rest) rest.stay += divisions.length;
     if (!path) continue;
     any = true;
     const first = path.findIndex((p) => st.isSea(p));
-    if (first < 0 && !st.isSea(from)) continue;
+    if (first < 0 && !st.isSea(from)) {
+      if (rest) [rest.walk, rest.ticks] = [rest.walk + divisions.length, Math.max(rest.ticks, st.ticks(type, from, path))];
+      continue;
+    }
     const boards = st.isSea(from) ? -1 : path[first - 1] ?? from;
     const lands = path.find((p, i) => i >= Math.max(0, first) && !st.isSea(p)) ?? -1;
     ways.push({ from, path, boards, lands, type, divisions });

@@ -9,7 +9,7 @@ use sim::{DivisionId, ProvinceId};
 
 use crate::chase::Chase;
 use crate::desk::Desk;
-use crate::escort::{Broken, Escort};
+use crate::escort::{Broken, Escort, Landed};
 use crate::map::Map;
 use crate::order::Refusal;
 use crate::path::Pathfinder;
@@ -42,6 +42,8 @@ pub(crate) struct Fleets {
     pub escorts: Vec<Escort>,
     /// 이번 뷰에 깨진 호위.
     pub broken: Vec<Broken>,
+    /// 이번 뷰에 모두 내려 끝난 호위.
+    pub landed: Vec<Landed>,
     /// 지난 뷰에 보인, 쫓기는 적과 있던 칸.
     pub sighted: Vec<(DivisionId, ProvinceId)>,
     /// 지금까지 본 군함 가운데 가장 큰 번호. 그보다 큰 것은 새로 만든 군함이다. 함대에 없는 군함이 새것인지, 플레이어가 뺀 것인지를
@@ -54,6 +56,7 @@ impl Fleets {
     pub(crate) fn to_keep(&self) -> Self {
         Self {
             broken: Vec::new(),
+            landed: Vec::new(),
             sighted: Vec::new(),
             ..self.clone()
         }
@@ -165,6 +168,7 @@ impl Desk {
             chases: Vec::new(),
             escorts: Vec::new(),
             broken: Vec::new(),
+            landed: Vec::new(),
             sighted: Vec::new(),
             newest: left.last().map(|&(id, _)| id),
         };
