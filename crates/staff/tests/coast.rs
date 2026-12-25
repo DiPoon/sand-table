@@ -986,3 +986,38 @@ fn on_an_island_the_edge_gives_way_to_an_empty_port() {
         assert_eq!(ports, [1, 1, 1], "{ours} {:?}", g.stands());
     }
 }
+
+/// 경계의 사단이 항구로 가서 비운 칸은, 남는 사단이 있으면 그 사단이 메운다. 그때 다시 접속해도 같다.
+#[test]
+fn the_edge_left_for_a_port_is_filled_again() {
+    let mut g = Game::new(long_island(), &[73; 8], &[6]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(400);
+    for d in g
+        .state
+        .divisions
+        .iter_mut()
+        .filter(|d| d.location == p(114))
+    {
+        d.location = p(121);
+    }
+    give(&mut g, 114, 1);
+    g.wait(200);
+    put(&mut g, 4);
+    g.wait(3);
+    let edge = [107, 113, 115, 121];
+    assert!(edge.iter().all(|&at| g.count(at) > 0), "{:?}", g.stands());
+    let at_port = g.state.divisions.iter().position(|d| d.location == p(73));
+    g.state.divisions.remove(at_port.unwrap());
+    let mut returned = Game {
+        engine: Engine::new(long_island()),
+        state: g.state.reloaded(),
+        ours: g.ours,
+    };
+    for g in [&mut g, &mut returned] {
+        g.wait(150);
+        let held = |at: usize| g.count(at) > 0;
+        assert!([17, 73, 129].into_iter().all(held), "{:?}", g.stands());
+        assert!(edge.into_iter().all(held), "{:?}", g.stands());
+    }
+}

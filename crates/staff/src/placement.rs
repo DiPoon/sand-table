@@ -385,8 +385,11 @@ impl Deployment<'_> {
         };
         // 자리가 없는 사단은 모자란 칸으로, 메울 칸이 남으면 여유 있는 사단이 간다.
         let empty = |s: &&Seat| must(s.0) && s.1 > 0 && !shores.contains(&s.0);
-        let holes: Vec<Seat> = seats.iter().filter(empty).map(|s| (s.0, 1)).collect();
-        for (seats, spare) in [(&holes[..], true), (seats, false)] {
+        let holes = seats.iter().filter(empty).map(|s| (s.0, 1));
+        // 섬에서는 항구를 다 메운 다음에 경계를 본다. 항구로 간 사단이 비운 칸도 그때 메운다.
+        let first = |s: &Seat| stretch.island && stretch.due.contains(&s.0);
+        let (ports, holes): (Vec<Seat>, Vec<Seat>) = holes.partition(first);
+        for (seats, spare) in [(&ports[..], true), (&holes[..], true), (seats, false)] {
             let mut pairs: Vec<Pair> = Vec::new();
             for (slot, &(i, post)) in posts.iter().enumerate() {
                 if post.is_some() && !spare {
@@ -403,7 +406,7 @@ impl Deployment<'_> {
             for (_, _, rank, slot) in pairs {
                 let (to, want) = seats[rank];
                 // 섬에서는 경계에 하나뿐인 사단도 빈 항구로 간다.
-                let first = stretch.island && stretch.due.contains(&to);
+                let first = first(&seats[rank]);
                 let leaves = |p| {
                     let port = stretch.due.contains(&p);
                     !must(p) || count(&posts, p) > 1 || first && !port
