@@ -414,7 +414,7 @@ export class Ground {
         if (k === 2 * from[i]) to.moveTo(x, y);
         else to.lineTo(x, y);
       }
-      to.closePath();
+      // Not closed: a fill closes it, and closePath takes longer the more cells there are on the path.
     };
     for (let i = 0; i < geo.cells.length; i++) {
       if (from[i + 1] === from[i] || !this.touched(box[4 * i], box[4 * i + 1], box[4 * i + 2], box[4 * i + 3], 1)) continue;

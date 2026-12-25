@@ -13,7 +13,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { MOST_KEPT, here, Line, LINE_SEQ, type Told } from "./line";
-import { BEHIND_MS, loadSession, RETRY_MS, Session, type SessionStorageLike, STOP_MS } from "./net";
+import { BEHIND_MS, deltaTick, loadSession, RETRY_MS, Session, type SessionStorageLike, STOP_MS } from "./net";
 import type { ArmyOrder } from "./ops";
 import type { Answer, Request } from "./staff-desk";
 import { NO_STAFF, type StaffPort } from "./staff-link";
@@ -69,6 +69,26 @@ class FakeSocket {
     this.onclose?.();
   }
 }
+
+describe("deltaTick", () => {
+  const bytes = (msg: MessageInitShape<typeof ServerMessageSchema>["msg"]) => toBinary(ServerMessageSchema, create(ServerMessageSchema, { msg }));
+
+  it("reads the tick of a delta, whatever else is in it", () => {
+    for (const tick of [1n, 127n, 128n, 13_407n, 2n ** 40n]) {
+      expect(deltaTick(bytes({ case: "delta", value: { tick } }))).toBe(Number(tick));
+      expect(deltaTick(bytes({ case: "delta", value: { tick, provinces: [{ id: 3 }], divisions: Array.from({ length: 300 }, (_, id) => ({ id })) } }))).toBe(Number(tick));
+    }
+  });
+
+  it("leaves the rest to be decoded", () => {
+    expect(deltaTick(bytes({ case: "snapshot", value: { tick: 7n } }))).toBeNull();
+    expect(deltaTick(bytes({ case: "matchStatus", value: { tick: 7n } }))).toBeNull();
+    expect(deltaTick(bytes({ case: "alive", value: {} }))).toBeNull();
+    expect(deltaTick(bytes({ case: "delta", value: { provinces: [{ id: 3 }] } }))).toBeNull(); // no tick
+    const whole = bytes({ case: "delta", value: { tick: 300n, divisions: [{ id: 1 }] } });
+    for (let n = 0; n < whole.length; n++) expect(deltaTick(whole.subarray(0, n))).toBeNull();
+  });
+});
 
 const join = { matchId: "default", faction: "azure", playerName: "alice" };
 
@@ -1478,6 +1498,18 @@ describe("the line, as the page is told of it late", () => {
     staff.answer();
   }
   const sent = (ws: FakeSocket) => ws.sent.flatMap((m) => (m.msg.case === "command" ? [m.msg.value] : []));
+
+  it("hands a delta to the staff without decoding more of it than the tick", () => {
+    const [ws] = FakeSocket.all;
+    enter(ws);
+    const asked = staff.asked.length;
+    // Tick 6, then a division that ends in the middle: whoever decodes it all finds it broken.
+    const delta = new Uint8Array([0x1a, 5, 0x08, 6, 0x1a, 1, 0x08]);
+    expect(() => fromBinary(ServerMessageSchema, delta)).toThrow();
+    ws.onmessage?.({ data: delta.buffer });
+    expect(staff.asked.slice(asked).map((r) => r.message)).toEqual([delta]);
+    expect(FakeSocket.all).toHaveLength(1); // it did not join again
+  });
   const unsent = () => told.flatMap((t) => (t.kind === "unsent" ? [t.seq] : []));
   const at = (generation: number) => ({ generation, match: "m1" });
   const encodeCommand = (clientSeq: number) =>

@@ -213,6 +213,46 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
   expect(n.lines).toBeLessThan(n.borders);
 });
 
+test("the browser is not made to measure a path of many cells again for every cell", async ({ page, request }) => {
+  const info = await (await request.get("/api/match?id=default")).json();
+  await page.goto("/");
+  await page.getByLabel("이름").fill("tracer");
+  await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
+  await page.getByRole("button", { name: "참가하기" }).click();
+  await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
+  const n = await page.evaluate(() => {
+    const g = (window as any).sandtable;
+    const r = g.renderer;
+    const st = g.store.static;
+    // Everything on screen, painted anew, with an order that covers all land.
+    const targets = st.provinces.map((_: unknown, i: number) => i).filter((i: number) => st.passable(i));
+    const hl = { ...g.hl, stroke: { mission: { kind: 2, borders: [], targets, territory: targets }, invalid: false, index: -1 } };
+    r.ground.forget();
+    // closePath goes over the whole path it is on: many of them on one path take the square of their number.
+    const proto = Path2D.prototype;
+    const { closePath, addPath } = proto;
+    const closed = new Map<Path2D, number>();
+    let added = 0;
+    proto.closePath = function () {
+      closed.set(this, (closed.get(this) ?? 0) + 1);
+      return closePath.call(this);
+    };
+    proto.addPath = function (path: Path2D) {
+      added++;
+      return addPath.call(this, path);
+    };
+    try {
+      r.draw(g.store, g.cam, hl, performance.now());
+    } finally {
+      Object.assign(proto, { closePath, addPath });
+    }
+    return { most: Math.max(0, ...closed.values()), added, land: targets.length, blocks: r.ground.painted.blocks };
+  });
+  expect(n.blocks).toBeGreaterThan(0);
+  expect(n.most).toBeLessThanOrEqual(1);
+  expect(n.added).toBeGreaterThan(n.land / 2); // the order was drawn
+});
+
 test("railways are drawn by the size of a cell on screen, not by pixels a kilometre", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
