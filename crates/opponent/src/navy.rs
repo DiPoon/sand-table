@@ -1164,16 +1164,13 @@ impl Landing {
             .copied()
             .filter(|d| !d.retreating)
             .partition(|d| d.province == self.from);
-        let mut seas = ready
-            .iter()
-            .map(|d| boards(ground, d, self.from, self.shore));
-        // 병종마다 다른 바다로 가면 한 호위로 지킬 수 없다.
-        let Some(sea) = seas.next().flatten() else {
+        // 병종마다 다른 바다로 가면 참모가 가장 많은 쪽에 모은다.
+        let mut seas = ready.iter();
+        let sea = seas.find_map(|d| boards(ground, d, self.from, self.shore));
+        // 바로 앞바다로 건너면 거기 선 군함이 이미 지킨다.
+        let Some(sea) = sea.filter(|&sea| sea != self.waters) else {
             return false;
         };
-        if sea == self.waters || !seas.all(|other| other == Some(sea)) {
-            return false;
-        }
         let ships = ground.troops().filter(|d| !is_troop(ground, d));
         let ships = ships.filter(|d| !d.retreating && !mending.contains(&d.id));
         let ships: Vec<_> = ships.collect();
@@ -1184,8 +1181,7 @@ impl Landing {
         if ships.is_empty() {
             return false;
         }
-        // 집결을 거두고 건넌다. 두면 내린 사단을 떠난 항구로 도로 부른다.
-        organize::press(staff, Order::Cancel { army: self.army });
+        // 모인 사단이 모두 직접 명령을 받으면 군단의 집결은 끝난다.
         let escort = Order::Escort {
             ships,
             troops: ready.iter().map(|d| d.id).collect(),
