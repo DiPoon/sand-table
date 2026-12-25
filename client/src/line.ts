@@ -19,11 +19,14 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { CancelledWorksSchema, CancelStage, DroppedCommandSchema, StaffCommandsSchema, type StaffOrder, StaffOrderSchema } from "./gen/sandtable/v1/staff_pb";
 import {
-  type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
+  type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, deltaTick, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
 } from "./net";
 import { reshapes } from "./ops";
 import type { Answer, Request } from "./staff-desk";
 import type { StaffPort } from "./staff-link";
+
+/** What the line reads of a message. Of a delta that is the tick: the staff and the page decode it, each for itself. */
+type Read = Exclude<ServerMessage["msg"], { case: "delta" }> | { case: "delta"; value: { tick: bigint | number } };
 
 /** How the page starts a line. */
 export interface Begin {
@@ -626,15 +629,17 @@ export class Line implements LinePort {
       if (ws !== this.ws || !(ev.data instanceof ArrayBuffer)) return;
       const at = clock();
       this.heardAt = Date.now();
-      let m: ServerMessage;
+      const bytes = new Uint8Array(ev.data);
+      let msg: Read;
       try {
-        m = decodeServer(ev.data);
+        const tick = deltaTick(bytes);
+        msg = tick === null ? decodeServer(bytes).msg : { case: "delta", value: { tick } };
       } catch (err) {
         console.warn("undecodable message, reconnecting", err);
         this.reconnectNow();
         return;
       }
-      this.receive(m, new Uint8Array(ev.data), at);
+      this.receive(msg, bytes, at);
     };
     ws.onclose = () => {
       if (ws !== this.ws) return;
@@ -647,9 +652,8 @@ export class Line implements LinePort {
   }
 
   /** Hands a message to the staff, sends what it gives, and tells the page the message with the plan that fits it. */
-  private receive(m: ServerMessage, bytes: Uint8Array, at: number) {
+  private receive(msg: Read, bytes: Uint8Array, at: number) {
     const { ws } = this;
-    const { msg } = m;
     if (msg.case === "alive") return;
     if (msg.case === "snapshot" && !this.listening) {
       this.waited();
