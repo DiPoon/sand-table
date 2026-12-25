@@ -1504,6 +1504,37 @@ fn a_ship_on_its_station_meets_a_landing_and_comes_back() {
     assert_eq!(at(&g), p(8));
 }
 
+/// 자리를 지키던 배가 다치면 고칠 때까지 함대에서 뺀다. 지키기는 더 지쳐야 쉬게 하므로, 두면 다친 채로 나선다.
+#[test]
+fn a_damaged_ship_leaves_the_watch() {
+    let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 6, None);
+    add_ship(&mut world, 0, 1);
+    world.rules.vision_range = 2;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(40);
+    let ship = g.of(0, true).next().unwrap().id;
+    let watches = |g: &Match| {
+        let mut fleets = g.opponent(0).staff().fleets().iter();
+        fleets.any(|f| f.watch.is_some() && f.ships.contains(&ship))
+    };
+    assert!(watches(&g));
+    let hurt = g.state.divisions.iter_mut().find(|d| d.id == ship);
+    hurt.unwrap().org = 160;
+    // 상대는 몇 틱에 한 번 따진다.
+    g.until("it is out of the fleet", 12, |g| !watches(g));
+    let foe = g.of(1, false).next().unwrap().id;
+    put(&mut g, foe, 2);
+    for tick in 0..20 {
+        g.tick(&[]);
+        let at = g.of(0, true).next().unwrap().location;
+        assert_eq!((watches(&g), at), (false, p(8)), "{tick}");
+    }
+    g.until("it is mended and watches again", 400, watches);
+}
+
 /// 적 때문에 여럿을 세운 자리에서 함대가 나서 있으면, 적이 그 자리를 떠났어도 도중에 쪼개지 않는다.
 #[test]
 fn a_fleet_that_is_out_is_not_split() {

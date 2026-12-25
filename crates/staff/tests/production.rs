@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sim::testkit::{add_army, add_division, add_rail, armor, grid};
+use sim::testkit::{add_army, add_division, add_rail, armor, flood, grid};
 use sim::{
     ArmyId, Build, ByList, Command, Engine, FactionId, Job, Membership, Order as Basic, PRODUCT,
     ProvinceId, State, UnitTypeId, Work, WorkId, World,
@@ -374,6 +374,28 @@ fn the_front_line_raises_as_many_as_there_are_empty_provinces_and_stops() {
     game.until("the corps is full", 400, |g| g.troops(army) == 4);
     game.run(60);
     assert_eq!((game.troops(army), game.works()), (4, &[][..]));
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+/// 섬의 전선에서는 꼭 지킬 항구도 빈 칸으로 센다. 항구 둘에 사단이 하나면 하나를 더 만들고 멈춘다.
+#[test]
+fn the_front_line_fills_the_ports_of_an_island() {
+    let (mut world, army) = rich(1);
+    for row in 0..4 {
+        let at = row * 8 + 4;
+        let next = (row < 3).then_some(at + 8);
+        let near: Vec<_> = [at - 1, at + 1].into_iter().chain(next).collect();
+        flood(&mut world, at, &near);
+    }
+    for at in [3, 19] {
+        world.provinces[at].hub = 5;
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 0);
+    game.until("both ports are held", 400, |g| g.troops(army) == 2);
+    game.run(60);
+    assert_eq!((game.troops(army), game.works()), (2, &[][..]));
     assert_eq!(game.progress(Line::Front), Progress::Met);
 }
 

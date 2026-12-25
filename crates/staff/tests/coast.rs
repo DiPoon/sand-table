@@ -1609,3 +1609,85 @@ fn a_sweep_by_another_corps_takes_back_what_a_landing_took() {
     g.wait(300);
     assert!(!theirs(&g, 101));
 }
+
+/// 앞바다에 보이는 적의 군함은 내릴 수 없다. 떠나는 사단도 내리지 않는다. 둘 다 온 적으로 세지 않는다.
+#[test]
+fn warships_and_those_who_leave_call_nobody() {
+    for (ships, leaves, called) in [(false, false, 3), (true, false, 1), (false, true, 1)] {
+        let mut g = Game::new(island(), &[15; 5], &[6, 6]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(200);
+        for _ in 0..20 {
+            for d in &mut g.state.divisions[5..] {
+                d.unit_type.0 = u16::from(ships);
+                d.location = p(4);
+                (d.progress, d.retreating) = (0, leaves);
+                d.path = if leaves { vec![p(5), p(6)] } else { vec![] }.into();
+            }
+            g.wait(1);
+        }
+        let to = goals(&g).iter().filter(|&&to| to == p(3)).count();
+        assert_eq!(to, called, "{ships} {leaves}");
+    }
+}
+
+/// 배가 닿는 두 해안에 똑같이 서 있으면, 공장이 큰 쪽이 아니라 항구가 있는 쪽으로 온다고 본다.
+#[test]
+fn a_ship_between_two_shores_is_taken_to_come_to_the_port() {
+    let rows = ["AAAAAAB", "A~~~~~B", "AAAAAAB", "AAAAAAB"];
+    // 항구가 둘이라 어느 쪽도 값진 항구가 아니다.
+    let world = chart(
+        &rows,
+        &[(27, 1, 0), (6, 1, 0), (3, 5, 0), (17, 0, 1), (15, 0, 1)],
+    );
+    let mut g = Game::new(world, &[21; 6], &[6]);
+    assert_eq!(g.operate(Task::Front(p(8))), []);
+    g.wait(100);
+    assert_eq!([3, 17].map(|at| to(&g, at)), [1, 1]);
+    put(&mut g, 10);
+    g.wait(2);
+    assert_eq!([3, 17].map(|at| to(&g, at)), [1, 2]);
+}
+
+/// 값진 항구의 문턱: 공장 레벨마다 10, 허브 레벨마다 5를 더해 25부터다.
+#[test]
+fn a_port_is_worth_a_guard_from_twenty_five() {
+    let rows = ["BBBBBB", "AAAAAA", "AAAAAA", "~~~~~~", "~~~~~~", "BBBBBB"];
+    for (hub, ports) in [(2, vec![16]), (3, vec![16, 13])] {
+        let world = chart(&rows, &[(13, 1, hub), (16, 2, 3), (0, 1, 0)]);
+        let mut g = Game::new(world, &[8; 6], &[]);
+        assert_eq!(g.operate(Task::Front(p(6))), []);
+        assert_eq!(g.coast()[0], ports, "{hub}");
+    }
+}
+
+/// 내린 적의 둘레에 몫대로 서 있으면, 다른 곳에 또 내려도 거기서 빼 가지 않는다. 칸의 번호가 작은 쪽에 하나 적게 서 있어도 그렇다.
+#[test]
+fn those_who_stand_around_a_landing_are_not_drawn_to_the_next() {
+    let ours = [17, 73, 129, 38, 44, 44, 52, 52];
+    let mut g = Game::new(long_island(), &ours, &[45, 45, 45, 45, 6]);
+    give(&mut g, 45, 1);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(1);
+    assert_eq!(goals(&g), ours.map(p));
+    give(&mut g, 101, 1);
+    sail(&mut g, 4..5, 101);
+    g.wait(2);
+    assert_eq!(goals(&g), ours.map(p));
+}
+
+/// 내린 적의 둘레로 걸어가는 사단도 그렇다. 더 가까운 곳에 또 내려도 맡은 칸으로 마저 간다.
+#[test]
+fn those_who_walk_to_the_ring_are_not_drawn_to_the_next() {
+    let mut g = Game::new(long_island(), &[17, 73, 129, 72, 65], &[45, 6]);
+    give(&mut g, 45, 1);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    let walkers = |g: &Game| [goals(g)[3], goals(g)[4]];
+    assert_eq!(walkers(&g), [p(52), p(44)]);
+    give(&mut g, 80, 1);
+    sail(&mut g, 1..2, 80);
+    for tick in 0..5 {
+        g.wait(1);
+        assert_eq!(walkers(&g), [p(52), p(44)], "{tick}");
+    }
+}

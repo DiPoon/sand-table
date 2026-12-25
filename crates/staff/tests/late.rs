@@ -763,6 +763,14 @@ fn a_change_of_mind_that_never_arrived_costs_no_steps() {
         [sim::Order::March { afresh: false, .. }]
     ));
     assert_eq!(game.staff.commands(), []);
+    // 같은 틱에 몇 번을 더 바꿔도, 되돌리기 전의 다른 쪽을 잊지 않는다.
+    let mut back = back;
+    for at in [27, 28] {
+        game.order(&to(at));
+        back = game.staff.commands();
+        let keeps = matches!(&back[..], [sim::Order::March { afresh: false, .. }]);
+        assert!(keeps, "{at}: {back:?}");
+    }
     let commands = back.into_iter().map(|order| Command {
         faction: us(),
         order,

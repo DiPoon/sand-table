@@ -374,6 +374,52 @@ fn a_worn_fleet_goes_home_to_rest() {
     }
 }
 
+/// 별일 없이 돌아온 배도 덜 찼으면 쉰다. 다만 쉬어서 되찾는 바다일 때다. 아니면 쉬어도 차지 않으므로 다시 나선다.
+#[test]
+fn a_fleet_back_from_a_quiet_sea_rests_only_where_it_recovers() {
+    for (home, rests) in [(1, true), (4, false)] {
+        let mut g = Game::watching(&[home]);
+        g.sunk = vec![9];
+        g.until("there", |g| g.at(1) == 9);
+        g.own(1).org = 300; // 불러들일 만큼 지치지는 않았고, 다 차지도 않았다
+        g.until("turns home", |g| g.out(1).is_none());
+        let resting = &g.watch(1).unwrap().resting;
+        assert_eq!(resting.contains(&DivisionId(1)), rests, "{home}");
+    }
+}
+
+/// 한 바다를 두고는 한 함대만 더 센 적이 있다고 알린다. 손실이 이어져도 이웃 함대가 같은 말을 되풀이하지 않는다.
+#[test]
+fn one_fleet_tells_of_a_stronger_enemy() {
+    let mut g = Game::watching(&[8, 5]);
+    for id in 0..3 {
+        g.foe(FOE + id, SHIP, 10);
+    }
+    for _ in 0..5 {
+        g.sunk = vec![10];
+        g.step();
+    }
+    assert_eq!((g.outmatched(1), g.outmatched(2)), (vec![10], vec![]));
+    assert_eq!((g.out(1), g.out(2)), (None, None));
+}
+
+/// 제자리를 지키는 배가 하나라도 있으면, 나가 있던 배는 돌아가는 길에 더 센 적이 있어도 도우러 간다.
+#[test]
+fn a_ship_goes_back_to_the_one_that_holds_the_place() {
+    for (other, waits) in [(4, false), (9, true)] {
+        let mut g = Game::watching(&[4, 4]);
+        g.own(1).location = p(9);
+        g.own(2).location = p(other);
+        for id in 0..3 {
+            g.foe(FOE + id, SHIP, 7);
+        }
+        g.step();
+        assert_eq!(g.outmatched(1), if waits { vec![4] } else { vec![] });
+        g.step();
+        assert_eq!(g.own(1).path.back(), (!waits).then_some(&p(4)));
+    }
+}
+
 /// 조직력 없이 나온 새 군함은 제자리에서 쉬고, 나가 있는 함대를 불러들이지 않는다.
 #[test]
 fn a_new_ship_rests_and_joins_the_watch() {
