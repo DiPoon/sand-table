@@ -575,6 +575,44 @@ fn a_crossing_whose_shorter_way_was_lost_still_stops_on_the_shore() {
     assert!(at_sea > 0 && ashore > 0, "{at_sea} {ashore}");
 }
 
+/// 바다까지만 보낸 군단을 건너편으로 다시 보냈다가 거뒀는데, 그 이동이 모두 닿지 않았다. 서버의 길은 바다에서 끝난다. 가는 중에 돌아오면
+/// 해안까지 이어 간다. 이미 그 바다에 서 버렸으면 거기 남고, 그런 사단만 알린다.
+#[test]
+fn a_crossing_left_at_sea_by_a_lost_order_is_told() {
+    let mut most = 0;
+    for away in 0..60 {
+        let mut game = Late::coast(0, false);
+        let army = ArmyId(1);
+        let to = |at| Order::MoveArmy {
+            army,
+            destination: p(at),
+        };
+        game.order(&to(15));
+        game.sail();
+        game.order(&to(17));
+        assert_eq!(game.staff.commands().len(), 3); // 닿지 않는다
+        game.engine.step(&mut game.state, &[]);
+        let view = View::build(game.engine.world(), &game.state, us());
+        game.staff.observe(&view);
+        game.order(&Order::Cancel { army });
+        let plans = game.staff.plans();
+        for _ in 0..away {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let map = Map::of(game.engine.world());
+        let view = View::build(game.engine.world(), &game.state, us());
+        game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+        let told = game.staff.cut_short().to_vec();
+        most = most.max(told.len());
+        game.lead(250);
+        let world = game.engine.world();
+        let troops = game.state.divisions[..3].iter();
+        let left = troops.filter(|d| world.is_sea(d.location));
+        assert_eq!(left.map(|d| d.id).collect::<Vec<_>>(), told, "{away}");
+    }
+    assert_eq!(most, 3);
+}
+
 /// 페이지는 떠 있는데 길을 줄이는 이동만 잃었다. 서버의 길이 안쪽까지 남아 있어도 처음 닿는 해안에서 멈춘다.
 #[test]
 fn a_crossing_whose_shorter_way_never_arrived_stops_on_the_shore() {
