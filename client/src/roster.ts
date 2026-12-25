@@ -49,10 +49,12 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 
-export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "damaged" | "holding";
+export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "holding";
 
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */
 export function doing(store: Store, d: Division): { what: Doing; direct: boolean } {
+  // Where they gather to cross the sea with warships it stands still by the order of the player.
+  if (!d.retreating && !d.path.length && store.escorts.some((e) => !e.sailing && e.gather === d.province && e.troops.includes(d.id))) return { what: "waiting", direct: d.army !== 0 };
   const type = store.static?.unitTypes[d.type];
   const attacks = store.attacks(d);
   const next = d.path.at(0);

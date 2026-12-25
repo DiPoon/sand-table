@@ -275,6 +275,20 @@ message StaffPlan {
   repeated FleetPlan fleets = 5; // in the order of their numbers
   repeated ChasePlan chases = 6; // in the order of the first of their warships
   repeated EscortPlan escorts = 7; // in the order of the first of their divisions
+  repeated BrokenEscort broken_escorts = 8; // of this tick alone
+}
+
+// Divisions that no warships go with any more.
+message BrokenEscort {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_WORN = 1; // all the warships are beaten or worn
+    REASON_SENT_AWAY = 2; // the player ordered them elsewhere
+    REASON_NO_WAY = 3; // there is no way over the sea for them together any more
+    REASON_LEFT_BEHIND = 4; // the others go without these, that did not get to the shore
+  }
+  repeated uint32 troops = 1; // division IDs, one at least
+  Reason reason = 2;
 }
 
 // Warships and the divisions that they cross the sea with.

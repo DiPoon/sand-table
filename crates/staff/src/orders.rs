@@ -100,6 +100,12 @@ impl Desk {
                 .find_direct(map, unit, |p| self.ours(p), from, to)
                 .ok_or(Refusal::NoPath)?
         };
+        self.set_out(map, index, path);
+        Ok(())
+    }
+
+    /// 직접 받은 명령으로 이 길을 가게 한다. 하던 일과 쌓아 둔 목적지를 바꾼다.
+    pub(crate) fn set_out(&mut self, map: &Map, index: usize, path: VecDeque<ProvinceId>) {
         self.take_out(map, index);
         let d = &mut self.divisions[index];
         if let Some(corps) = d.corps.and_then(|id| find(&self.armies, id)) {
@@ -116,7 +122,6 @@ impl Desk {
         };
         d.landing = false;
         d.walk(path);
-        Ok(())
     }
 
     /// 사단의 `X`: 직접 내린 명령과 쌓아 둔 목적지를 거두고 군단의 지휘로 돌려보낸다. 적 칸에서 싸우던

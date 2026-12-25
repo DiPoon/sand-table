@@ -5,10 +5,12 @@
 
 use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
 use sim::{Command, DivisionId, Engine, FactionId, ProvinceId, State, UnitTypeId, World};
-use staff::{Escort, Map, Order, Plans, Refusal, Staff};
+use staff::{Broken, Escort, Map, Order, Plans, Refusal, Staff, Unguarded};
 use view::View;
 
 const SHIP: UnitTypeId = UnitTypeId(1);
+const SLOW: UnitTypeId = UnitTypeId(2);
+const FAST: UnitTypeId = UnitTypeId(3);
 /// 한 줄로 이어진 지도: 우리 땅 0~2, 바다 3~8, 건너편 9~11. 10과 11은 적의 땅이고 9는 판마다 다르다.
 const WIDTH: usize = 12;
 const PIER: usize = 2;
@@ -35,27 +37,39 @@ impl Game {
     /// 우리 사단들을 `troops`에, 군함들을 `ships`에 둔다. 번호는 이 차례로 1부터다.
     fn new(troops: &[usize], ships: &[usize]) -> Self {
         let mut world: World = grid(WIDTH, 1, 2, 0);
-        without_products(&mut world);
-        world.unit_types = vec![infantry(), warship()];
         world.initial_control.fill(Some(side(0)));
         for at in [10, 11] {
             world.initial_control[at] = Some(side(1));
         }
         for at in FIRST..=LAST {
-            world.initial_control[at] = None;
             flood(&mut world, at, &[at - 1, at + 1]);
         }
-        for &at in troops {
+        let troops: Vec<_> = troops.iter().map(|&at| (at, UnitTypeId(0))).collect();
+        Self::on(world, &troops, ships)
+    }
+
+    /// 병종까지 정해 둔다. 마지막 칸은 적의 땅이다.
+    fn on(mut world: World, troops: &[(usize, UnitTypeId)], ships: &[usize]) -> Self {
+        without_products(&mut world);
+        let of_speed = |speed| {
+            let mut unit = infantry();
+            unit.speed = speed;
+            unit
+        };
+        world.unit_types = vec![infantry(), warship(), of_speed(1), of_speed(8)];
+        let last = world.provinces.len() - 1;
+        for &(at, unit) in troops {
             add_division(&mut world, 0, at, None);
+            world.initial_divisions.last_mut().unwrap().unit_type = unit;
         }
         for &at in ships {
             add_division(&mut world, 0, at, None);
             world.initial_divisions.last_mut().unwrap().unit_type = SHIP;
         }
-        add_division(&mut world, 1, 11, None);
+        add_division(&mut world, 1, last, None);
         // 공장이 없는 나라는 땅에 사단이 하나도 없으면 진다.
         add_division(&mut world, 0, 0, None);
-        add_division(&mut world, 1, 11, None);
+        add_division(&mut world, 1, last, None);
         let map = Map::of(&world);
         let mut engine = Engine::new(world);
         let state = engine.initial_state(1);
@@ -87,7 +101,7 @@ impl Game {
         self.staff.observe(&view);
     }
 
-    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+    fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
         for _ in 0..400 {
             if done(self) {
                 return;
@@ -129,6 +143,37 @@ impl Game {
             panic!("{:?}", self.staff.escorts());
         };
         escort
+    }
+
+    /// 적의 사단 하나를 `at`에 두고 그 칸도 적의 것으로 한다.
+    fn foe_at(&mut self, at: usize) {
+        let foe = self.state.divisions.iter().find(|d| d.faction == side(1));
+        let foe = foe.unwrap().id.0;
+        self.own_mut(foe).location = p(at);
+        self.state.provinces[at].controller = Some(side(1));
+    }
+
+    fn move_to(&mut self, division: u32, to: usize) {
+        let order = Order::Move {
+            division: DivisionId(division),
+            destination: p(to),
+        };
+        self.staff.order(&order).unwrap();
+    }
+
+    fn broken(&self) -> Vec<(Vec<u32>, Unguarded)> {
+        let all = self.staff.broken_escorts().iter();
+        all.map(|Broken { troops, why }| (troops.iter().map(|id| id.0).collect(), *why))
+            .collect()
+    }
+
+    /// 깨질 때까지 간다.
+    fn breaks(&mut self) -> Vec<(Vec<u32>, Unguarded)> {
+        self.until("it breaks", |g| !g.staff.broken_escorts().is_empty());
+        let broken = self.broken();
+        self.step();
+        assert_eq!(self.broken(), []); // 한 번만 알린다
+        broken
     }
 
     fn restart(&mut self) {
@@ -288,10 +333,7 @@ fn a_division_driven_back_to_the_sea_is_not_left_alone() {
     g.escort(&[2], &[1], BEACH).unwrap();
     g.until("the last water", |g| g.at(1) == LAST);
     // 그 해안을 적이 차지했고, 내리다 진다.
-    let foe = g.state.divisions.iter().find(|d| d.faction == side(1));
-    let foe = foe.unwrap().id.0;
-    g.own_mut(foe).location = p(BEACH);
-    g.state.provinces[BEACH].controller = Some(side(1));
+    g.foe_at(BEACH);
     g.own_mut(1).org = 1;
     for _ in 0..60 {
         g.step();
@@ -366,6 +408,289 @@ fn an_escort_outlasts_a_restart() {
         g.until("all are ashore", |g| {
             assert!(!is_at_sea(g.at(1)) || g.at(1) == g.at(3));
             [1, 2].iter().all(|&id| g.at(id) == BEACH)
+        });
+    }
+}
+
+/// 빠른 병종은 옆 항구로 걸어가 짧은 바다를 건너는 것이 빠르다. 그래도 모인 데서 함께 떠난다.
+#[test]
+fn different_troops_go_one_way() {
+    // 0과 1이 우리 항구다. 0에서는 바다 2~6을, 1에서는 7을 지나 8에 내린다. 빠른 병종은 앞바다까지 나갔어도 되돌아가 옆 항구에서 타는
+    // 것이 빠르다.
+    let world = || {
+        let mut world = grid(10, 1, 2, 0);
+        world.initial_control.fill(Some(side(0)));
+        world.initial_control[9] = Some(side(1));
+        for (at, beside) in [
+            (2, [0, 3]),
+            (3, [2, 4]),
+            (4, [3, 5]),
+            (5, [4, 6]),
+            (6, [5, 8]),
+            (7, [1, 8]),
+        ] {
+            flood(&mut world, at, &beside);
+        }
+        world
+    };
+    for troops in [[FAST, SLOW, SLOW], [SLOW, SLOW, FAST]] {
+        let mut g = Game::on(world(), &troops.map(|unit| (0, unit)), &[4]);
+        g.escort(&[4], &[1, 2, 3], 8).unwrap();
+        assert_eq!(g.only().gather, p(0));
+        g.until("all are ashore", |g| {
+            assert_eq!(g.broken(), []);
+            let at = [1, 2, 3].map(|id| g.at(id));
+            assert!(at == [at[0]; 3], "{at:?}");
+            assert!(!(2..=7).contains(&at[0]) || g.at(4) == at[0], "{at:?}");
+            at[0] == 8
+        });
+    }
+}
+
+/// 모이는 동안 땅으로 길이 났으면 바다로 나갔다 되돌아와 걷지 않는다. 멈추고 알린다.
+#[test]
+fn nobody_sails_out_only_to_come_back_and_walk() {
+    // 0에서 2로 가는 땅의 길을 적의 칸 1이 막고 있다. 바다로는 3~6을 지난다.
+    let mut world = grid(8, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    for at in [1, 7] {
+        world.initial_control[at] = Some(side(1));
+    }
+    for (at, beside) in [(3, [0, 4]), (4, [3, 5]), (5, [4, 6]), (6, [5, 2])] {
+        flood(&mut world, at, &beside);
+    }
+    let mut g = Game::on(world, &[(0, FAST)], &[5]);
+    g.escort(&[2], &[1], 2).unwrap();
+    g.step();
+    g.state.provinces[1].controller = Some(side(0));
+    assert_eq!(g.breaks(), [(vec![1], Unguarded::NoWay)]);
+    assert_eq!(g.at(1), 0);
+    g.escort(&[2], &[1], 2).unwrap();
+    assert_eq!(g.staff.escorts(), []); // 이제 걸어간다
+    g.until("it is there", |g| g.at(1) == 2);
+}
+
+/// 군함이 얼마나 빠르든, 빠르기가 서로 달라도 모두 곁을 비우지 않는다.
+#[test]
+fn no_fleet_is_too_fast_or_too_slow_to_stay_beside_them() {
+    for speed in 8..=24 {
+        let mut g = Game::new(&[PIER, PIER], &[FIRST, FIRST]);
+        let mut world = g.engine.world().clone();
+        let mut other = warship();
+        other.speed = speed;
+        world.unit_types.push(other);
+        g.own_mut(4).unit_type = UnitTypeId(4);
+        g.map = Map::of(&world);
+        g.engine = Engine::new(world);
+        g.staff = Staff::new(g.map.clone(), side(0));
+        let view = g.view();
+        g.staff.observe(&view);
+        g.escort(&[3, 4], &[1, 2], BEACH).unwrap();
+        g.until("it is ashore", |g| {
+            let beside = [g.at(3), g.at(4)] == [g.at(1); 2];
+            assert!(!is_at_sea(g.at(1)) || beside, "speed {speed}");
+            g.at(1) == BEACH
+        });
+    }
+}
+
+/// 여러 칸에 나뉘면 군함은 가장 앞선 사단과 있다가, 그 사단이 내리면 뒤의 사단에게 간다.
+#[test]
+fn the_fleet_is_with_the_one_that_is_farthest() {
+    let mut g = Game::new(&[PIER, PIER], &[FIRST]);
+    g.escort(&[3], &[1, 2], BEACH).unwrap();
+    g.until("half of the way", |g| g.at(1) == 6);
+    let behind = g.own_mut(1);
+    behind.location = p(4);
+    behind.path.push_front(p(6));
+    behind.path.push_front(p(5));
+    g.until("the first lands", |g| {
+        assert!(!is_at_sea(g.at(2)) || g.at(2) == g.at(3));
+        g.at(2) == BEACH
+    });
+    assert_eq!(g.only().troops, [DivisionId(1)]);
+    g.until("the fleet is back", |g| g.at(3) == g.at(1));
+    g.until("the other lands", |g| g.at(1) == BEACH);
+}
+
+/// 적의 해안에서 싸우는 동안 군함은 떠나온 바다에 있다. 군함이 지쳐도 사단은 그 바다로 돌아 나오지 않는다.
+#[test]
+fn a_fight_ashore_goes_on_without_the_fleet() {
+    let mut g = Game::new(&[PIER, PIER], &[FIRST]);
+    g.escort(&[3], &[1, 2], 10).unwrap();
+    g.until("the last water", |g| g.at(1) == LAST);
+    g.foe_at(BEACH);
+    g.until("they fight", |g| g.own(1).entry.is_some());
+    for _ in 0..5 {
+        g.step();
+        assert_eq!(g.at(3), LAST);
+        assert_eq!(g.staff.escorts().len(), 1);
+    }
+    g.own_mut(3).org = 0;
+    assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::Worn)]);
+    // 그 칸까지만 간다.
+    for _ in 0..60 {
+        g.step();
+        assert_eq!([g.at(1), g.at(2)], [BEACH; 2]);
+        assert!(g.own(1).path.is_empty());
+    }
+    assert_eq!(g.state.provinces[BEACH].controller, Some(side(0)));
+}
+
+/// 내린 사단에게는 군함이 더 필요 없다. 뒤의 사단이 군함을 잃어도 가던 데까지 간다.
+#[test]
+fn who_has_landed_walks_on() {
+    let mut g = Game::new(&[PIER, PIER], &[FIRST]);
+    g.state.provinces[10].controller = Some(side(0));
+    g.escort(&[3], &[1, 2], 10).unwrap();
+    g.until("the last water", |g| g.at(1) == LAST);
+    let behind = g.own_mut(2);
+    behind.location = p(7);
+    behind.path.push_front(p(LAST));
+    g.until("the first is ashore", |g| g.at(1) == BEACH);
+    g.remove(3);
+    assert_eq!(g.breaks(), [(vec![2], Unguarded::Worn)]);
+    g.until("the first is there", |g| g.at(1) == 10);
+    g.until("the other lands", |g| g.at(2) == BEACH);
+}
+
+#[test]
+fn it_says_why_they_are_not_guarded() {
+    let away: [fn(&mut Game); 3] = [
+        |g| g.move_to(3, 7),
+        |g| {
+            let recall = Order::RecallFleet { fleet: 1 };
+            g.staff.order(&recall).unwrap();
+        },
+        |g| {
+            let watch = Order::WatchFleet { fleet: 1, on: true };
+            g.staff.order(&watch).unwrap();
+        },
+    ];
+    for away in away {
+        let mut g = Game::new(&[0, PIER], &[LAST]);
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        g.step();
+        away(&mut g);
+        assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::SentAway)]);
+    }
+    // 가라앉거나, 지거나, 지친다.
+    let lose: [fn(&mut Game); 3] = [
+        |g| g.remove(3),
+        |g| {
+            let ship = g.own_mut(3);
+            (ship.org, ship.retreating) = (200, true);
+        },
+        |g| g.own_mut(3).org = 100,
+    ];
+    for lose in lose {
+        let mut g = Game::new(&[0, PIER], &[LAST]);
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        g.step();
+        lose(&mut g);
+        assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::Worn)]);
+    }
+    // 모이다가, 또는 모인 데서 무너진 사단은 두고 간다.
+    for at in [0, PIER] {
+        let mut g = Game::new(&[0, PIER], &[LAST]);
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        g.step();
+        let routed = g.own_mut(1);
+        (routed.location, routed.retreating) = (p(at), true);
+        routed.path.clear();
+        assert_eq!(g.breaks(), [(vec![1], Unguarded::LeftBehind)]);
+        g.until("the other one lands", |g| g.at(2) == BEACH);
+    }
+}
+
+/// 명령마다 바로 끊겨도 맡긴 계획이 읽힌다: 군함과 사단은 호위 하나에만, 쫓기나 호위 하나에만 든다.
+#[test]
+fn every_change_of_an_escort_can_be_kept() {
+    let chase = |g: &mut Game| {
+        let prey = g.state.divisions.iter().find(|d| d.faction == side(1));
+        let prey = vec![prey.unwrap().id];
+        let ships = vec![DivisionId(4)];
+        let at = p(5);
+        g.staff.order(&Order::Chase { ships, prey, at }).unwrap();
+    };
+    let start = || {
+        let mut g = Game::new(&[0, 0, 0], &[LAST, LAST]);
+        g.escort(&[4], &[1, 2], BEACH).unwrap();
+        g
+    };
+    let mut g = start();
+    chase(&mut g);
+    assert_eq!((g.staff.chases().len(), g.only().ships.len()), (1, 0));
+    g.restart();
+    let mut g = start();
+    chase(&mut g);
+    g.escort(&[4], &[3], BEACH).unwrap();
+    assert_eq!(g.staff.chases(), []);
+    g.restart();
+    // 군함을, 그다음에는 사단을 다른 호위로 옮긴다.
+    let mut g = start();
+    g.escort(&[4], &[3], BEACH).unwrap();
+    g.restart();
+    assert_eq!(g.staff.escorts().len(), 2);
+    g.escort(&[5], &[2, 3], BEACH).unwrap();
+    g.restart();
+    let troops: Vec<_> = g.staff.escorts().iter().map(|e| e.troops.len()).collect();
+    assert_eq!(troops, [1, 2]);
+    // 걸어갈 수 있는 데로 다시 보낸 사단은 빠진다.
+    let mut g = start();
+    g.escort(&[5], &[1], 1).unwrap();
+    assert_eq!(g.only().troops, [DivisionId(2)]);
+    // 사단 하나, 군함 하나의 `X`.
+    let mut g = start();
+    for id in [2, 4] {
+        let division = DivisionId(id);
+        g.staff.order(&Order::Recall { division }).unwrap();
+    }
+    assert_eq!((g.only().troops.len(), g.only().ships.len()), (1, 0));
+    // 앞 번호의 사단을 잃는다.
+    let mut g = Game::new(&[0, 0, 0], &[LAST, LAST]);
+    g.escort(&[4], &[1, 3], BEACH).unwrap();
+    g.escort(&[5], &[2], BEACH).unwrap();
+    g.step();
+    g.remove(1);
+    g.step();
+    g.restart();
+    assert_eq!(g.staff.escorts().len(), 2);
+}
+
+/// 막 닿은 사단은, 그 틱에 다른 군단이 없어져 자리를 다시 나눠도 군단이 데려가지 않는다.
+#[test]
+fn who_just_came_is_not_led_away_when_a_corps_is_dissolved() {
+    for wait in 0..40 {
+        let mut g = Game::new(&[1, 0, 0, 0], &[LAST]);
+        for (divisions, to) in [
+            ([1, 2], sim::Membership::New),
+            ([3, 4], sim::Membership::New),
+        ] {
+            let divisions = divisions.map(DivisionId).to_vec();
+            g.staff.order(&Order::Assign { divisions, to }).unwrap();
+            g.step();
+            g.step();
+        }
+        let [army, other] = [1, 3].map(|id| g.own(id).army.unwrap());
+        let destination = p(1);
+        g.staff
+            .order(&Order::MoveArmy { army, destination })
+            .unwrap();
+        g.escort(&[5], &[1, 2], BEACH).unwrap();
+        for _ in 0..wait {
+            g.step();
+        }
+        let corps = g.state.armies.iter().find(|a| a.id == other).unwrap();
+        let dissolved = other.since(corps.founded);
+        g.staff
+            .order(&Order::DissolveCorps { army: dissolved })
+            .unwrap();
+        let mut came = false;
+        g.until("it sets out", |g| {
+            came |= g.at(1) == PIER;
+            assert!(!came || g.at(1) >= PIER, "after {wait}");
+            is_at_sea(g.at(1))
         });
     }
 }

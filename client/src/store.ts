@@ -25,7 +25,7 @@ import type {
 import { Halt, type MatchPhase, RemoveReason, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import {
   type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
-  type TaskKind, Wait,
+  type TaskKind, Wait, type BrokenEscort_Reason,
 } from "./gen/sandtable/v1/staff_pb";
 import { Designator, missionFrom } from "./area";
 import { Plans } from "./ops";
@@ -903,6 +903,8 @@ export class Store {
   chases: Chase[] = [];
   /** Warships that cross the sea with divisions. */
   escorts: Escort[] = [];
+  /** Divisions that no warships go with any more since this tick, and why. */
+  brokenEscorts: { troops: number[]; reason: BrokenEscort_Reason }[] = [];
   /** The corps as the server knows them. */
   private corpsViews: Corps[] = [];
   private plan: StaffPlan | undefined;
@@ -1064,6 +1066,7 @@ export class Store {
     this.chases = (this.plan?.chases ?? []).map(({ ships, prey, at }) => ({ ships: [...ships], prey: [...prey], at }));
     this.escorts = (this.plan?.escorts ?? []).map(({ ships, troops, gather, waters, to, sailing }) => (
       { ships: [...ships], troops: [...troops], gather, waters, to, sailing }));
+    this.brokenEscorts = (this.plan?.brokenEscorts ?? []).map(({ troops, reason }) => ({ troops: [...troops], reason }));
     this.production = productionFrom(this.plan?.production);
     const at = this.plan?.supply;
     const all = (list: readonly number[] | undefined) => [...(list ?? [])];

@@ -1843,6 +1843,60 @@ pub struct StaffPlan {
     /// in the order of the first of their divisions
     #[prost(message, repeated, tag="7")]
     pub escorts: ::prost::alloc::vec::Vec<EscortPlan>,
+    /// of this tick alone
+    #[prost(message, repeated, tag="8")]
+    pub broken_escorts: ::prost::alloc::vec::Vec<BrokenEscort>,
+}
+/// Divisions that no warships go with any more.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrokenEscort {
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="1")]
+    pub troops: ::prost::alloc::vec::Vec<u32>,
+    #[prost(enumeration="broken_escort::Reason", tag="2")]
+    pub reason: i32,
+}
+/// Nested message and enum types in `BrokenEscort`.
+pub mod broken_escort {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum Reason {
+        Unspecified = 0,
+        /// all the warships are beaten or worn
+        Worn = 1,
+        /// the player ordered them elsewhere
+        SentAway = 2,
+        /// there is no way over the sea for them together any more
+        NoWay = 3,
+        /// the others go without these, that did not get to the shore
+        LeftBehind = 4,
+    }
+    impl Reason {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "REASON_UNSPECIFIED",
+                Self::Worn => "REASON_WORN",
+                Self::SentAway => "REASON_SENT_AWAY",
+                Self::NoWay => "REASON_NO_WAY",
+                Self::LeftBehind => "REASON_LEFT_BEHIND",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "REASON_UNSPECIFIED" => Some(Self::Unspecified),
+                "REASON_WORN" => Some(Self::Worn),
+                "REASON_SENT_AWAY" => Some(Self::SentAway),
+                "REASON_NO_WAY" => Some(Self::NoWay),
+                "REASON_LEFT_BEHIND" => Some(Self::LeftBehind),
+                _ => None,
+            }
+        }
+    }
 }
 /// Warships and the divisions that they cross the sea with.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

@@ -211,6 +211,7 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
         list,
         chases,
         escorts,
+        broken: _, // 깨진 뷰에만 알린다
         newest,
     } = fleets;
     write_all(e, list, |e, fleet| {
@@ -305,6 +306,7 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
         list,
         chases,
         escorts,
+        broken: Vec::new(),
         newest: (newest != 0).then_some(DivisionId(newest)),
     })
 }
@@ -1046,7 +1048,6 @@ mod tests {
         }
     }
 
-    /// 지키기가 하던 일까지 남는다. 바다가 아닌 칸을 지키거나 차례가 틀린 것은 읽지 않는다.
     #[test]
     fn an_escort_is_kept_and_one_that_cannot_be_is_refused() {
         let mut world = grid(4, 1, 2, 0);
@@ -1096,6 +1097,7 @@ mod tests {
         }
     }
 
+    /// 지키기가 하던 일까지 남는다. 바다가 아닌 칸을 지키거나 차례가 틀린 것은 읽지 않는다.
     #[test]
     fn a_watch_is_kept_and_one_that_cannot_be_is_refused() {
         let mut world = grid(4, 1, 2, 0);

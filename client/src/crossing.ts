@@ -1,6 +1,7 @@
 // The ways over the sea of divisions that are about to be sent somewhere: where each of them gets on and
 // off a ship, and what the player can see on the way. Knows the store, not the DOM.
 
+import { walkable } from "./lack";
 import type { Store } from "./store";
 
 /** A way over the sea, from where it begins, and the shores where the divisions get on and off, or -1. */
@@ -14,6 +15,27 @@ export interface Crossing {
 export interface Way extends Crossing {
   type: number;
   divisions: number[];
+}
+
+/**
+ * The same ways when warships go with them: all gather where most of them take the ship and go over by the way from there.
+ * Those that cannot walk there over the player's land go on their own, `apart`.
+ */
+export function together(store: Store, ways: readonly Way[]): { gather: number; ways: Way[]; apart: number } {
+  const st = store.static!;
+  const board = (w: Way) => (w.boards < 0 ? w.from : w.boards);
+  const count = new Map<number, number>();
+  for (const w of ways) count.set(board(w), (count.get(board(w)) ?? 0) + w.divisions.length);
+  const first = (at: number) => Math.min(...ways.filter((w) => board(w) === at).flatMap((w) => w.divisions));
+  const [gather] = [...count].sort(([a, n], [b, m]) => m - n || first(a) - first(b))[0];
+  const land = walkable(store);
+  const comes = (w: Way) => board(w) === gather || (st.isSea(gather) ? st.isSea(w.from) : land.get(w.from) !== undefined && land.get(w.from) === land.get(gather));
+  const lead = ways.find((w) => board(w) === gather)!;
+  const alone = ways.filter((w) => !comes(w));
+  return {
+    gather, ways: [{ ...lead, divisions: ways.filter(comes).flatMap((w) => w.divisions) }, ...alone],
+    apart: alone.reduce((n, w) => n + w.divisions.length, 0),
+  };
 }
 
 /**

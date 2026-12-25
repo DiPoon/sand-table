@@ -2,11 +2,12 @@
 // supplies are sunk, a port is cut off, a crossing is shot at, a division was driven into the water or cannot land,
 // warships are where they were sent, have beaten others, or leave a port to itself. Compares each view with the one before. Knows the store, not the DOM.
 
+import type { BrokenEscort_Reason } from "./gen/sandtable/v1/staff_pb";
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { type Alarm, alarms, type Held, heldLands } from "./alarm";
 import { stopsOf } from "./ops";
 import { followers } from "./standing";
-import { type Chase, type Division, type Escort, RAIL_DAY, type StaticInfo, type Store } from "./store";
+import { type Chase, type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
 import { S } from "./strings";
 import { isPortClosed, onlyPort, opensAgain } from "./waters";
 
@@ -28,7 +29,7 @@ export type SeaEvent =
   // They went after an enemy, and it is gone from where they saw it last. `home`: how many of them keep the sea lanes, and go back to that.
   | { kind: "lost"; ships: number[]; name: string; province: number; home: "all" | "some" | "none" }
   // The warships that divisions cross the sea with are beaten or worn out. `afloat`: how many of them are on the water.
-  | { kind: "unguarded"; troops: number[]; province: number; afloat: number }
+  | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; afloat: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
   // `first`: it is the first time for this port. How to give it up is told once.
@@ -138,7 +139,6 @@ export class SeaWatch {
   private chases: readonly Chase[] = [];
   /** Those of the prey that went down or retreated since: the last ship may get there long after that. */
   private readonly downed = new Set<number>();
-  private escorts: readonly Escort[] = [];
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -162,7 +162,6 @@ export class SeaWatch {
     this.advised.clear();
     this.chases = [];
     this.downed.clear();
-    this.escorts = [];
   }
 
   observe(store: Store): SeaEvent[] {
@@ -361,20 +360,13 @@ export class SeaWatch {
     });
   }
 
-  /** Divisions that the staff has stop, since no warship with them can fight any more. Not those that were sent elsewhere. */
+  /** Divisions that stop, or are left behind, since no warships go with them any more. */
   private unguarded(store: Store): SeaEvent[] {
-    const before = this.escorts;
-    this.escorts = store.escorts;
-    const still = new Set(store.escorts.flatMap((e) => e.troops));
-    return before.flatMap(({ ships, troops }): SeaEvent[] => {
+    return store.brokenEscorts.flatMap(({ troops, reason }): SeaEvent[] => {
       const left = troops.filter((id) => store.division(id));
-      const fit = ships.some((id) => {
-        const d = store.division(id);
-        return d && !d.retreating && !store.isWeary(d);
-      });
-      if (!ships.length || fit || !left.length || troops.some((id) => still.has(id))) return [];
+      if (!left.length) return [];
       const afloat = left.filter((id) => store.afloat(store.division(id)!));
-      return [{ kind: "unguarded", troops: left, province: store.division((afloat[0] ?? left[0]))!.province, afloat: afloat.length }];
+      return [{ kind: "unguarded", why: reason, troops: left, province: store.division(afloat[0] ?? left[0])!.province, afloat: afloat.length }];
     });
   }
 
@@ -597,7 +589,7 @@ export function seaNotices(
     if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province), e.foes), urgent: true, province: e.province, divisions: [] });
   }
   for (const e of events) {
-    if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.troops.length, nameOf(e.province), e.afloat), urgent: true, province: e.province, divisions: e.troops });
+    if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, e.troops.length, nameOf(e.province), e.afloat), urgent: true, province: e.province, divisions: e.troops });
     if (e.kind === "lost") out.push({ text: S.seaNews.lost(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });
   }
   const arrived = events.filter((e) => e.kind === "arrived");

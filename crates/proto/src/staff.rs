@@ -7,9 +7,9 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack, Line, Map,
-    Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing,
-    Task, UnitType, Wait,
+    Against, Army, Broken, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack,
+    Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules, Staff,
+    Stance, Standing, Task, Unguarded, UnitType, Wait,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -701,6 +701,22 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
         fleets: staff.fleets().iter().map(fleet_message).collect(),
         chases: staff.chases().iter().map(chase_message).collect(),
         escorts: staff.escorts().iter().map(escort_message).collect(),
+        broken_escorts: staff.broken_escorts().iter().map(broken_message).collect(),
+    }
+}
+
+fn broken_message(broken: &Broken) -> pb::BrokenEscort {
+    use pb::broken_escort::Reason;
+    let Broken { troops, why } = broken;
+    let reason = match why {
+        Unguarded::Worn => Reason::Worn,
+        Unguarded::SentAway => Reason::SentAway,
+        Unguarded::NoWay => Reason::NoWay,
+        Unguarded::LeftBehind => Reason::LeftBehind,
+    };
+    pb::BrokenEscort {
+        troops: troops.iter().map(|id| id.0).collect(),
+        reason: reason.into(),
     }
 }
 

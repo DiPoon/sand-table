@@ -212,7 +212,7 @@ test("warships and landings", async ({ page }) => {
     await page.evaluate((ids) => window.sandtable["pick"](ids), [place.division, ship]);
     await point(page, place.home);
     await point(page, place.shore);
-    await expect(hint(page)).toHaveText(/에 내림 .*군함이 앞바다에 서면 함께 건넘/);
+    await expect(hint(page)).toHaveText(/에 내림 .*모두 모이면 군함과 함께 떠남/);
     await page.keyboard.down("Shift");
     await expect(hint(page)).toHaveText(/에 내림 .*군함은 남고 사단만 갑니다/);
     await page.keyboard.up("Shift");

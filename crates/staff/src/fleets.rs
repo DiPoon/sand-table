@@ -9,7 +9,7 @@ use sim::{DivisionId, ProvinceId};
 
 use crate::chase::Chase;
 use crate::desk::Desk;
-use crate::escort::Escort;
+use crate::escort::{Broken, Escort};
 use crate::map::Map;
 use crate::order::Refusal;
 use crate::path::Pathfinder;
@@ -40,6 +40,8 @@ pub(crate) struct Fleets {
     pub chases: Vec<Chase>,
     /// 함께 건너는 군함과 사단들. 첫 사단의 번호 순이다.
     pub escorts: Vec<Escort>,
+    /// 이번 뷰에 깨진 호위.
+    pub broken: Vec<Broken>,
     /// 지금까지 본 군함 가운데 가장 큰 번호. 그보다 큰 것은 새로 만든 군함이다. 함대에 없는 군함이 새것인지, 플레이어가 뺀 것인지를
     /// 다시 접속한 뒤에도 이것으로 가린다.
     pub newest: Option<DivisionId>,
@@ -146,6 +148,7 @@ impl Desk {
             list: Vec::new(),
             chases: Vec::new(),
             escorts: Vec::new(),
+            broken: Vec::new(),
             newest: left.last().map(|&(id, _)| id),
         };
         for number in 1..=Fleet::MAX {

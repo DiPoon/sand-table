@@ -62,13 +62,13 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     expect(picked.filter((ship) => !ship).length).toBeGreaterThan(1);
     const at = await look(page, shore);
     await page.mouse.move(at.x, at.y);
-    await expect(page.locator(".hint")).toContainText("함께 건넘");
+    await expect(page.locator(".hint")).toContainText("브라이턴에 모두 모이면 군함과 함께 떠남");
     await shot(page, "preview");
     await page.mouse.click(at.x, at.y, { button: "right" });
   });
 
   await test.step("they gather at the shore first, and the card of the fleet says so", async () => {
-    await expect(card(page, `${fleet}함대`)).toContainText("태울 차비 중");
+    await expect(card(page, `${fleet}함대`)).toContainText("모이는 중 · 브라이턴");
     expect(await escorts(page)).toMatchObject([{ ships, to: shore, sailing: false }]);
     await shot(page, "gathers");
   });

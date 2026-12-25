@@ -7,7 +7,7 @@ import type { Advice } from "./lack";
 import type { Doing } from "./roster";
 import type { BuildTool } from "./works";
 import { DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack, MissionKind, ProductionKind, ProductionProgress, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { BrokenEscort_Reason, Lack, MissionKind, ProductionKind, ProductionProgress, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Mission } from "./store";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
@@ -334,8 +334,13 @@ export const S = {
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 적을 놓쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
     another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
-    unguarded: (n: number, at: string, afloat: number) =>
-      `함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · ${afloat ? `바다의 사단 ${afloat}개는 가던 해안에 내린 다음 멈춥니다` : `사단 ${n}개는 ${at}에 멈췄습니다`} · ${afloat ? "돌아오려면 내 해안을" : "그래도 건너려면 다시"} 우클릭하세요`,
+    unguarded: (why: BrokenEscort_Reason, n: number, at: string, afloat: number) => {
+      if (why === BrokenEscort_Reason.LEFT_BEHIND) return `배를 탈 해안까지 오지 못한 사단 ${n}개를 두고 갑니다 · ${at}`;
+      const cause = why === BrokenEscort_Reason.SENT_AWAY ? "함께 건너던 군함에 다른 명령을 내려"
+        : why === BrokenEscort_Reason.NO_WAY ? "군함과 함께 갈 바닷길이 없어져" : "함께 건너던 군함이 지거나 지쳐";
+      const stop = [afloat ? `바다의 사단 ${afloat}개는 가던 해안에 내린 다음 멈춥니다` : "", n > afloat ? `사단 ${n - afloat}개는 ${afloat ? "" : `${at}에서 `}멈췄습니다` : ""];
+      return [`${cause} 호위가 끊겼습니다`, ...stop, `${afloat ? "돌아오려면 내 해안을" : "그래도 건너려면 다시"} 우클릭하세요`].filter(Boolean).join(" · ");
+    },
     /** `whole`: the button of the port is all it takes to open the way. */
     severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
@@ -412,7 +417,7 @@ export const S = {
     on: "지키는 중",
     out: (sea: string) => `${sea}로 나섬`,
     chasing: (sea: string) => `${sea}의 적을 쫓는 중`,
-    gathering: (n: number, at: string) => `사단 ${n}개 태울 차비 중 · ${at}`,
+    gathering: (n: number, at: string) => `사단 ${n}개와 모이는 중 · ${at}`,
     escorting: (n: number, to: string) => `사단 ${n}개 호위 중 · ${to}(으)로`,
     resting: "쉬는 중",
     returning: "지쳐서 돌아가는 중",
@@ -469,7 +474,10 @@ export const S = {
   shipsStay: "군함은 바다로만 갑니다",
   shipsLeft: (names: string) => `물러나는 중이라 두고 갑니다 · ${names}`,
   shipsStayBehind: "군함은 남고 사단만 갑니다",
-  shipsEscort: "사단이 해안에 다 모이고 군함이 앞바다에 서면 함께 건넘",
+  /** `apart`: how many cannot walk to where the others gather, and go on their own. */
+  shipsEscort: (at: string, apart: number) => `${at}에 모두 모이면 군함과 함께 떠남${apart ? ` · 거기로 걸어갈 수 없는 사단 ${apart}개는 군함 없이 따로 떠남` : ""}`,
+  escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",
+  awaits: "군함과 다른 사단이 다 모이면 함께 건넘 · X로 그만두기",
   noCorpsForShips: "군함은 군단에 넣지 않습니다",
   controller: "통제",
   yes: "예",
@@ -610,7 +618,7 @@ export const S = {
   hintSelect: "사단을 클릭하거나 끌어서 고르고, 숫자키로 군단을 선택하세요 · 방향키나 WASD로 지도 이동 · Space 일시정지 · + − 배속",
   hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · X 명령 취소",
   hintListed: "Shift+X 이 목록의 조직에 내린 명령 모두 취소",
-  hintArmy: "작전을 고르거나 우클릭으로 한곳에 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · X 명령 취소 · Ctrl+클릭으로 군단 여럿",
+  hintArmy: "작전을 고르거나 우클릭으로 한곳에 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · X 명령 취소 · Ctrl+클릭으로 군단 여럿, 또는 함대를 함께 골라 호위받아 건너기",
   hintArmies: "고른 군단을 모두 우클릭으로 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · X 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
   groupFirst: "전선, 지역 점령, 섬멸을 함께 맡기려면 야전군으로 묶으세요",
   army: "군단",
@@ -659,6 +667,7 @@ export const S = {
       sailing: "건너는 중",
       unfit: "내리지 못함",
       adrift: "바다에서 기다림",
+      waiting: "호위를 기다림",
       damaged: "항구 밖에서 상함",
       holding: "정지",
     } satisfies Record<Doing, string>,

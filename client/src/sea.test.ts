@@ -7,9 +7,9 @@ import { designatorOf, mapOf } from "./testkit";
 import {
   type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, RemoveReason, SnapshotSchema, WelcomeSchema, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { dangers, elsewhere, type Way, waysOver } from "./crossing";
+import { dangers, elsewhere, together, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
-import { Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, supplied } from "./enemy-ships";
 import { FLEET, FleetWatch, isFleet, laneWithin, organization, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
@@ -218,6 +218,22 @@ describe("the ways over the sea of an order about to be given", () => {
   });
 });
 
+describe("the ways of divisions that warships go with", () => {
+  const way = (from: number, boards: number, ...divisions: number[]): Way => ({ type: INFANTRY, from, path: [2, 5], boards, lands: 5, divisions });
+
+  it("begin where most of them take the ship, but for those that cannot walk there", () => {
+    start([]);
+    // 0 and 1 are the player's and lie side by side, 5 and 6 are the enemy's.
+    const near = together(store, [way(0, 0, 1), way(1, 1, 2, 3), way(6, 5, 4)]);
+    expect(near).toEqual({ gather: 1, ways: [way(1, 1, 2, 3, 1), way(6, 5, 4)].map((w, i) => (i ? w : { ...w, divisions: [1, 2, 3] })), apart: 1 });
+    // As many take it at either: where the first of them does. Those on the water gather there.
+    expect(together(store, [way(0, 0, 2), way(1, 1, 1)]).gather).toBe(1);
+    expect(together(store, [way(3, -1, 1, 2), way(4, -1, 3), way(1, 1, 5)])).toMatchObject({ gather: 3, apart: 1 });
+    expect(S.shipsEscort("A", 0)).toBe("A에 모두 모이면 군함과 함께 떠남");
+    expect(S.shipsEscort("A", 2)).toContain("사단 2개는 군함 없이 따로 떠남");
+  });
+});
+
 describe("what those at sea are doing", () => {
   const what = (d: Troop) => {
     start([d]);
@@ -238,6 +254,16 @@ describe("what those at sea are doing", () => {
       store.provinces[province].inBattle = true;
       expect(store.divisions.map((d) => doing(store, d).what)).toEqual([is, "fighting"]);
     }
+  });
+
+  it("of one that gathers with others: it waits for the warships by the order of the player", () => {
+    start([ours(1, 1, { army: 3 }), ours(2, 0, { army: 3 }), ours(3, 1, { army: 3, path: [0] })]);
+    const convoy = { ships: [9], troops: [1, 2, 3], gather: 1, waters: 2, to: 5, sailing: false };
+    store.escorts = [convoy];
+    const all = () => store.divisions.map((d) => doing(store, d));
+    expect(all()).toEqual([{ what: "waiting", direct: true }, { what: "holding", direct: false }, { what: "moving", direct: true }]);
+    store.escorts = [{ ...convoy, sailing: true }];
+    expect(all()[0]).toEqual({ what: "holding", direct: false });
   });
 
   it("of a warship: it is mended off a port alone", () => {
@@ -459,32 +485,25 @@ describe("news of the sea", () => {
     expect(over({ removed: [{ id: 20 }] })).toEqual([]);
   });
 
-  it("tells of divisions that stop because no warship with them can fight any more", () => {
-    const convoy = { escorts: [{ ships: [8, 9], troops: [1, 2], gather: 1, waters: 2, to: 5, sailing: true }] };
-    const go = () => {
-      begin([ours(1, 3, { path: [4, 5] }), ours(2, 1, { path: [2, 3, 4, 5] }), ship(8, 3), ship(9, 3)]);
-      store.planned(create(StaffPlanSchema, convoy));
-      watch.observe(store);
-    };
-    const over = (delta: MessageInitShape<typeof Delta>, more: MessageInitShape<typeof StaffPlanSchema> = {}) => {
-      next(delta);
-      store.planned(create(StaffPlanSchema, more));
+  it("tells of divisions that no warships go with any more, and why", () => {
+    begin([ours(1, 3, { path: [4, 5] }), ours(2, 1), ship(8, 3)]);
+    const told = (reason: BrokenEscort_Reason, ...troops: number[]) => {
+      next({});
+      store.planned(create(StaffPlanSchema, { brokenEscorts: [{ troops, reason }] }));
       return watch.observe(store).filter((e) => e.kind === "unguarded");
     };
-    go();
-    const beaten = [ship(8, 3, { retreating: true }), ship(9, 3, { org: 10 })];
-    const news = over({ divisions: beaten });
-    expect(news).toEqual([{ kind: "unguarded", troops: [1, 2], province: 3, afloat: 1 }]);
-    expect(seaNotices(news, (p) => `P${p}`, String)[0].text).toContain("바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다");
-    go();
-    expect(over({ removed: [{ id: 1 }], divisions: beaten })).toMatchObject([{ troops: [2], province: 1, afloat: 0 }]);
-    // One still fights: the player had them do something else. As long as it goes on there is nothing to tell, and when they are ashore.
-    go();
-    expect(over({ divisions: [beaten[0]] })).toEqual([]);
-    go();
-    expect(over({ divisions: beaten }, convoy)).toEqual([]);
-    go();
-    expect(over({ removed: [{ id: 1 }, { id: 2 }], divisions: beaten })).toEqual([]);
+    const text = (news: SeaEvent[]) => seaNotices(news, (p) => `P${p}`, String)[0].text;
+    const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND } = BrokenEscort_Reason;
+    const news = told(WORN, 1, 2);
+    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, afloat: 1 }]);
+    expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(text(told(SENT_AWAY, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 사단 1개는 P1에서 멈췄습니다 · 그래도 건너려면 다시 우클릭하세요");
+    expect(text(told(NO_WAY, 2))).toContain("바닷길이 없어져");
+    expect(text(told(LEFT_BEHIND, 2))).toBe("배를 탈 해안까지 오지 못한 사단 1개를 두고 갑니다 · P1");
+    expect(told(WORN, 99)).toEqual([]); // it is no more
+    next({});
+    store.planned(create(StaffPlanSchema, {}));
+    expect(watch.observe(store)).toEqual([]);
   });
 
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {

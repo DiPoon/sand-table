@@ -267,6 +267,7 @@ export class InfoPanel {
     const { what } = doing(store, d);
     if (d.own && what === "sailing") state.push(S.crossing);
     else if (d.own && what === "adrift") state.push(S.adrift);
+    else if (what === "waiting") state.push(S.awaits);
     else if (d.own && what === "unfit") state.push(S.unfit(this.provName(store, d.path[0])));
     else if (d.own && what === "damaged") state.push(S.damaged);
     else if (d.own && store.isShip(d) && what === "recovering") state.push(S.mending(this.provName(store, portOf(store, d))));

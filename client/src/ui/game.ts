@@ -10,7 +10,7 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { type Crossing, dangers, elsewhere, type Way, waysOver } from "../crossing";
+import { type Crossing, dangers, elsewhere, together, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
@@ -187,6 +187,8 @@ export class Game {
   private askedSpeed = 0;
   /** Divisions whose orders the server refused just now, by the reason shown. */
   private refused = new Map<string, string[]>();
+  /** Orders to cross the sea with warships that are not answered yet. */
+  private readonly convoys = new Set<number>();
   readonly plans = this.store.plans;
   army = 0;
   tool: Tool | null = null;
@@ -1918,9 +1920,12 @@ export class Game {
       const d = store.division(id)!;
       return (this.holding && !this.army ? stopsOf(store, d, this.hl.pending).at(-1) : undefined) ?? d.province;
     };
-    const ways = waysOver(store, ids, dest, start, WAYS_MS, (left) => this.askLater(left === "missing" ? 0 : 200));
-    if (ways === null) return none;
-    if (!ways?.length) return null; // nobody here can tell yet, or they walk
+    const own = waysOver(store, ids, dest, start, WAYS_MS, (left) => this.askLater(left === "missing" ? 0 : 200));
+    if (own === null) return none;
+    if (!own?.length) return null; // nobody here can tell yet, or they walk
+    const mixed = !this.army && !fleet && troops.length < this.selected.size && !st.isSea(dest);
+    const convoy = mixed && !this.holding ? together(store, own) : null;
+    const ways = convoy?.ways ?? own;
     const [{ type, from, path, boards, lands }] = ways;
     const ticks = st.ticks(type, from, path);
     const name = (p: number) => provinceName(store, p);
@@ -1949,7 +1954,7 @@ export class Game {
       lost.length ? S.lostOnTheWay(lost.length) : "",
       unseen ? S.unseenSeas(unseen) : "",
       spent ? S.someSpent(spent) : "",
-      this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : this.holding ? S.shipsStayBehind : S.shipsEscort,
+      convoy ? S.shipsEscort(name(convoy.gather), convoy.apart) : mixed ? S.shipsStayBehind : "",
     ].filter(Boolean).join(" · ");
     return { text, crossing: ways, lost };
   }
@@ -2249,7 +2254,10 @@ export class Game {
       return seq > 0;
     };
     if (escort) {
-      move(this.session.order({ case: "escortShips", value: { ships, troops: going, province: dest } }), going);
+      const seq = this.session.order({ case: "escortShips", value: { ships, troops: going, province: dest } });
+      if (move(seq, going)) this.convoys.add(seq);
+      const left = this.leaving(ships);
+      if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
       this.syncPending();
       return this.requestDraw();
     }
@@ -2291,6 +2299,7 @@ export class Game {
   }
 
   private onCommandResult(r: CommandResult) {
+    const convoy = this.convoys.delete(r.clientSeq);
     if (this.regroup?.seq === r.clientSeq) this.regroup.answered = true;
     const moves = this.pending.get(r.clientSeq);
     if (r.status === CommandStatus.ACCEPTED) {
@@ -2324,7 +2333,7 @@ export class Game {
       this.updateChrome();
       if (r.reason === RejectReason.MATCH_OVER) return; // it has ended another way by now
     }
-    const reason = refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown, paused: !!this.store.status?.paused });
+    const reason = convoy && r.reason === RejectReason.NO_PATH ? S.escortNoWay : refusal(r.reason, { queued: !!queued, unsent: this.session.unsent(r.clientSeq), staffDown: this.session.staffDown, paused: !!this.store.status?.paused });
     if (!names.length) {
       this.toasts.show(S.commandRejected(reason), "error");
       return;
