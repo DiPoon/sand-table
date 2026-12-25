@@ -211,6 +211,8 @@ test("warships go in fleets", async ({ page }) => {
     await button.click();
     await expect.poll(watch).toBeUndefined();
     await expect(card(page, "8함대")).not.toContainText("지키는 중");
+    // The pointer is still on the button, which shows what it would keep again.
+    await page.mouse.move(640, 300);
     expect(await lit()).toBe(0);
     await button.click();
     await expect.poll(async () => (await watch())?.home).toBe(beyond);
@@ -235,6 +237,9 @@ test("warships go in fleets", async ({ page }) => {
     await expect.poll(watch).toBeUndefined();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Shift+Digit8");
+    // Its order to sail went too, so all of them are sent again.
+    const back = await look(page, beyond);
+    await page.mouse.click(back.x, back.y, { button: "right" });
     await page.keyboard.press("v");
     await expect.poll(async () => (await watch())?.home).toBe(beyond);
   });
