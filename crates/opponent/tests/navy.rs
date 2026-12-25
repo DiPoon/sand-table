@@ -597,12 +597,12 @@ fn a_nation_with_ships_alone_raises_a_division() {
 /// 번갈아 당기지 않는다.
 #[test]
 fn a_division_is_called_to_one_shore_at_a_time() {
-    // 국경이 없는 섬의 두 해안 앞에 적의 사단이 하나씩 떠 있다.
+    // 국경이 없는 섬의 두 해안 앞에 적의 사단이 하나씩 떠 있다. 값진 항구(18)에는 하나가 남는다.
     let mut world = chart(&["1Aa~bBBBBb~", "AAA~BBB2BB~", "~~~~~~~~~~~"]);
     for _ in 0..2 {
         add_division(&mut world, 0, 0, None);
     }
-    for _ in 0..4 {
+    for _ in 0..5 {
         add_division(&mut world, 1, 7, None);
     }
     let mut g = Match::new(world, [None, DEFEND]);
@@ -615,6 +615,7 @@ fn a_division_is_called_to_one_shore_at_a_time() {
         let there = shore.iter().map(|&at| g.at(1, at)).sum::<usize>();
         assert!(there >= 2, "{shore:?}: {there}");
     }
+    assert!(g.at(1, 18) >= 1);
 
     // 국경이 있는 땅. 항구 1에 세워 둔 사단을, 앞바다 16에 적이 뜬 해안 17이 부른다.
     let mut world = chart(&["~1AAABBB", "~AAAABBB", "~AAAABBB", "~~~~~~~~"]);
