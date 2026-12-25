@@ -5,10 +5,12 @@
 // applied here to a Store together with the plan that fits it. See docs/protocol.md.
 
 import { create, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
+import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
 import {
   ClientMessageSchema,
   type CommandResult,
   CommandSchema,
+  DeltaSchema,
   type Error as ServerError,
   ServerMessageSchema,
   type ServerMessage,
@@ -68,6 +70,28 @@ export function encodeClient(msg: ClientMsg, matchKey = ""): Uint8Array<ArrayBuf
 
 export function decodeServer(data: ArrayBuffer | Uint8Array): ServerMessage {
   return fromBinary(ServerMessageSchema, data instanceof Uint8Array ? data : new Uint8Array(data));
+}
+
+/** The number of `Delta delta` in ServerMessage, and of `uint64 tick` in Delta. */
+const DELTA = ServerMessageSchema.field.delta.number;
+const TICK = DeltaSchema.field.tick.number;
+
+/**
+ * The tick of a Delta, read without the rest: late in a large match that is 150 KB with every tick.
+ * Null for any other message, and for one that does not begin with its tick or is cut short: those are to be decoded.
+ */
+export function deltaTick(data: Uint8Array): number | null {
+  try {
+    const reader = new BinaryReader(data);
+    const [message, wire] = reader.tag();
+    if (message !== DELTA || wire !== WireType.LengthDelimited) return null;
+    const length = reader.uint32();
+    if (reader.pos + length !== data.length) return null;
+    const [field, type] = reader.tag();
+    return field === TICK && type === WireType.Varint ? Number(reader.uint64()) : null;
+  } catch {
+    return null; // it ends in the middle of a number
+  }
 }
 
 /** URL of the WebSocket endpoint on the server that served the page. */
