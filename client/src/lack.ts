@@ -8,7 +8,7 @@ import { placeName } from "./names";
 import { portOf } from "./roster";
 import type { Division, ProvinceState, Store, Work } from "./store";
 import { S } from "./strings";
-import { opensAgain, severedBy } from "./waters";
+import { isPortClosed, opensAgain, severedBy } from "./waters";
 
 const NOTHING: ReadonlySet<number> = new Set();
 
@@ -95,10 +95,12 @@ export function shutHint(store: Store, province: number): string {
   if (store.supply.severed.includes(province) && severedBy(store, new Set(store.supply.forbidden)).includes(province)) {
     return S.seaNews.severed(placeName(store.static, province), opensAgain(store, province));
   }
-  if (!store.supply.shut.includes(province)) return "";
+  // What is said of a port on whose way ships are lost is over once the player closes it.
+  if (!store.supply.shut.includes(province) || (store.isPort(province) && isPortClosed(store, province))) return "";
   // The work of a first port says it of itself.
   if (store.works.some((w) => w.province === province && isFirstPort(store, w) && w.lack === Lack.RAIDED)) return "";
-  return S.seaNews[store.isPort(province) ? "shut" : "quay"](placeName(store.static, province));
+  const at = placeName(store.static, province);
+  return store.isPort(province) ? S.seaNews.shut(at, true) : S.seaNews.quay(at);
 }
 
 /** The same in a word or two, or "". */

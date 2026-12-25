@@ -47,7 +47,7 @@ import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
-import { behindPort, boundThrough, offPort, openedWith, severedBy, WATER_LAYERS, water } from "../waters";
+import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, offPort, openedWith, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -888,25 +888,39 @@ export class Game {
     return !!seq;
   }
 
-  /** The seas right off a port, all at once. That others lie behind them is worth a question. */
+  /**
+   * The seas right off a port, all at once. It is worth a question that supplies go to another port of the same land instead,
+   * or are still kept from one, and that others lie behind these seas.
+   */
   private closePort(port: number, on: boolean) {
     const { store } = this;
-    const off = offPort(store.static!, port);
-    if (!on) {
-      const others = openedWith(store, port).map((p) => provinceName(store, p));
-      const sent = this.closeWaters(off.filter((p) => store.supply.forbidden.includes(p)), false);
-      if (sent && others.length) this.toasts.show(S.waters.portsOpened(provinceName(store, port), others));
-      return;
-    }
-    const close = () => void this.closeWaters(off.filter((p) => !store.supply.forbidden.includes(p)), true);
-    const others = behindPort(store, port);
-    if (!others.length) return close();
+    const st = store.static!;
+    const names = (ports: readonly number[]) => ports.map((p) => provinceName(store, p));
+    const { forbidden } = store.supply;
+    const go = (ports: number[]) => () => {
+      const others = on ? closedWith(store, ports) : openedWith(store, ...ports);
+      const off = new Set(ports.flatMap((p) => offPort(st, p)));
+      if (this.closeWaters([...off].filter((p) => store.supply.forbidden.includes(p) !== on), on) && others.length) {
+        this.toasts.show(S.waters[on ? "portsClosed" : "portsOpened"](names(ports).join(", "), names(others)));
+      }
+    };
+    const land = on ? insteadOf(store, port) : closedBesides(store, port);
+    const behind = on ? behindPort(store, port) : [];
+    const further = on && land.length ? behindPort(store, port, ...land).filter((p) => !behind.includes(p)) : [];
+    if (!land.length && !behind.length) return go([port])();
+    const text = [
+      land.length ? S.waters[on ? "portInstead" : "portOpenText"](names(land)) : "",
+      behind.length ? S.waters.portText(names(behind)) : "",
+      further.length ? S.waters.portTextAll(names(further)) : "",
+    ].filter(Boolean).join(" ");
     this.confirm.ask({
-      title: S.waters.portAsk(provinceName(store, port)),
-      text: () => (store.provinces[port].own && store.status?.phase === MatchPhase.RUNNING ? S.waters.portText(others.map((p) => provinceName(store, p))) : null),
-      yes: S.waters.portYes,
+      title: S.waters[on ? "portAsk" : "portOpenAsk"](provinceName(store, port)),
+      // It asks no more once the port is lost, or its seas are not as they were.
+      text: () => (store.provinces[port].own && store.supply.forbidden.length === forbidden.length && store.status?.phase === MatchPhase.RUNNING ? text : null),
+      yes: land.length ? S.waters.portAll : S.waters.portYes,
       no: S.waters.portNo,
-      then: close,
+      then: go([port, ...land]),
+      ...(land.length && { less: { label: S.waters.portOne, then: go([port]) } }),
     });
   }
 
@@ -1711,7 +1725,7 @@ export class Game {
     }
     const behind = this.editing === undefined && army.queue.some((m) => m.kind === MissionKind.FRONT && (m.ports.length || m.coast.length));
     if (!this.sendToArmy(orderCommand(army, task, this.editing))) return;
-    if (behind) this.toasts.show(S.behindFront, "info", 10_000);
+    if (behind) this.toasts.show(S.behindFront(task.kind === TaskKind.OCCUPY), "info", 10_000);
     if (mission) this.tellShared(army, mission);
   }
 

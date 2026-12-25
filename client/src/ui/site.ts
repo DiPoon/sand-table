@@ -5,7 +5,8 @@ import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import type { Store } from "../store";
 import { S } from "../strings";
 import type { BuildKind, WorksCommand } from "../works";
-import { isPortClosed } from "../waters";
+import { insteadOf, isPortClosed } from "../waters";
+import { placeName } from "../names";
 import { shutHint } from "../lack";
 import { el, setText, whole } from "./dom";
 import { provinceName } from "./works";
@@ -73,7 +74,7 @@ export class SiteControls {
     this.rally.textContent = S.rally;
     this.lanes = button(stores, "port-lanes");
     this.lanes.title = S.waters.portHint;
-    this.shut = el("div", "", this.root);
+    this.shut = el("div", "port-shut", this.root);
     const row = el("div", "site-build", this.root);
     this.build = { factory: button(row, "build-factory"), hub: button(row, "build-hub") };
     this.form = el("div", "raise", this.root);
@@ -135,10 +136,11 @@ export class SiteControls {
     this.lanes.setAttribute("aria-pressed", String(closed));
     setText(this.lanes, closed ? S.waters.openPort : S.waters.closePort);
     this.lanes.onclick = () => this.actions.closePort(province, !closed);
-    const shut = shutHint(store, province);
+    const lacks = shutHint(store, province);
+    const shut = lacks || (closed ? S.waters.portClosed(insteadOf(store, province).map((p) => placeName(st, p))) : "");
     if (this.shut.textContent !== shut) {
       this.shut.replaceChildren();
-      if (shut) el("p", "status-line shortage", this.shut, shut);
+      if (shut) el("p", lacks ? "status-line shortage" : "status-line", this.shut, shut);
     }
     this.updateRazes(store, province);
     const kinds = { factory: WorkKind.FACTORY, hub: WorkKind.HUB } as const;

@@ -338,4 +338,41 @@ test("warships go in fleets", async ({ page }) => {
     await card(page, "7함대").click();
     expect(await selected(page)).toEqual((await fleets(page)).find(([n]) => n === 7)!.slice(1).sort((a, b) => a - b));
   });
+
+  await test.step("one press keeps supplies from a land with two ports, and one opens both", async () => {
+    await page.keyboard.press("Escape");
+    const [alexandria, beside] = await page.evaluate(() => ["알렉산드리아", "텔아비브"].map((name) => window.sandtable.store.static!.provinces.find((p) => p.name === name)!.id));
+    const closed = () => page.evaluate((ports) => {
+      const { store } = window.sandtable;
+      const st = store.static!;
+      return ports.map((port) => st.lanes[port].filter((p) => st.isSea(p)).every((p) => store.supply.forbidden.includes(p)));
+    }, [alexandria, beside]);
+    const at = await look(page, alexandria);
+    await page.mouse.click(at.x, at.y);
+    const lanes = page.locator(".panel .port-lanes");
+    const ask = page.locator(".confirm");
+    await lanes.click();
+    await expect(ask).toContainText("이 땅으로 가는 보급은 이제 텔아비브(으)로 갑니다");
+    await shot(page, "close-land");
+    await ask.getByRole("button", { name: "그만두기" }).click();
+    expect(await closed()).toEqual([false, false]);
+    await lanes.click();
+    await ask.getByRole("button", { name: "이 항구만" }).click();
+    await expect.poll(closed).toEqual([true, false]);
+    const note = page.locator(".panel .port-shut");
+    await expect(note).toHaveText("뱃길을 막아 둠 · 이 땅으로 가는 보급은 텔아비브(으)로 감");
+    // The whole of its name is in one line.
+    expect(await page.locator(".panel .rally").evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(36);
+    await shot(page, "closed-port");
+    await lanes.click(); // nothing to ask
+    await expect.poll(closed).toEqual([false, false]);
+    await lanes.click();
+    await ask.getByRole("button", { name: "이 땅의 항구 모두" }).click();
+    await expect.poll(closed).toEqual([true, true]);
+    await expect(note).toHaveText("뱃길을 막아 둠 · 배로 오가는 보급 없음");
+    await lanes.click();
+    await expect(ask).toContainText("같은 땅의 텔아비브도 막아 두었습니다");
+    await ask.getByRole("button", { name: "이 땅의 항구 모두" }).click();
+    await expect.poll(closed).toEqual([false, false]);
+  });
 });

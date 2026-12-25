@@ -642,9 +642,9 @@ function coverage(store: Store, army: Army): string {
   const ports = [S.emptyPorts(names(bare.filter((p) => !manned.has(p)))), S.portsOfOthers(names([...manned]))].filter(Boolean).join(" · ");
   // "All in place" would sound as if the land in the middle were theirs too.
   const lands = heldLands(store, front);
-  const [held] = [...lands.filter((land) => !land.under), ...lands];
-  const cells = lands.reduce((n, land) => n + land.cells.length, 0);
-  if (held) return [empty.size ? S.coverage(empty.size) : "", ports, S.alarm.held(placeName(store.static, held.province), cells, held.under)].filter(Boolean).join(" · ");
+  const [held] = [...lands.filter((land) => land.open.length), ...lands];
+  const count = (of: "cells" | "open") => lands.reduce((n, land) => n + land[of].length, 0);
+  if (held) return [empty.size ? S.coverage(empty.size) : "", ports, S.alarm.held(placeName(store.static, held.province), count("open"), count("cells") - count("open"))].filter(Boolean).join(" · ");
   return [S.coastCoverage(empty.size, borderCells(front).size > 0, army.due.length > 0, ...restOfCoast(store, army)), ports].filter(Boolean).join(" · ");
 }
 

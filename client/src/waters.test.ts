@@ -10,7 +10,7 @@ import { seaNotices, SeaWatch } from "./sea-news";
 import { Store } from "./store";
 import { S } from "./strings";
 import { mapOf } from "./testkit";
-import { behindPort, boundThrough, isPortClosed, offPort, openedWith, opensAgain, severedBy, water } from "./waters";
+import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, isPortClosed, offPort, openedWith, opensAgain, severedBy, water } from "./waters";
 
 // home(0) ~ 1 ~ 2 ~ 3 ~ isle(4) the short way, and home(0) ~ 5 ~ 6 ~ 7 ~ 8 ~ isle(4) the long one. Land 9 lies behind home.
 const SEAS = [1, 2, 3, 5, 6, 7, 8];
@@ -190,6 +190,77 @@ describe("a port cut off by the player", () => {
     st.lanes[11].push(3);
     plan([4, 10], [3, 8, 11]);
     expect(openedWith(store, 4)).toEqual([10]);
+  });
+
+  describe("of a land with two ports", () => {
+    // The isle has a second port at 10, with the sea 11 off it that home leads to by 2.
+    beforeEach(() => {
+      const st = store.static!;
+      for (const [a, b] of [[2, 11], [11, 10]]) {
+        (st.lanes[a] ??= []).push(b);
+        (st.lanes[b] ??= []).push(a);
+      }
+      st.provinces[10] = { ...st.provinces[4], id: 10, key: "p10", name: "p10" };
+      st.provinces[11] = { ...st.provinces[3], id: 11 };
+      st.neighbours[4].push(10);
+      st.neighbours[10] = [4];
+      st.neighbours[11] = [];
+      store.provinces[10] = { ...store.provinces[4], factory: 0 };
+      store.provinces[11] = { ...store.provinces[3] };
+    });
+
+    it("has supplies go to the other one, as long as ships get there", () => {
+      expect(insteadOf(store, 4)).toEqual([10]);
+      expect(insteadOf(store, 10)).toEqual([4]);
+      plan([], [11]);
+      expect(insteadOf(store, 4)).toEqual([]);
+      plan([], [2]); // 10 lies behind that
+      expect(insteadOf(store, 4)).toEqual([]);
+      expect(insteadOf(store, 0)).toEqual([]); // it has no other port
+    });
+
+    it("is not asked about where supplies come from", () => {
+      start(20, []);
+      const st = store.static!;
+      st.lanes[9] = [6];
+      st.lanes[6].push(9);
+      store.provinces[9] = { ...store.provinces[9], hub: 1 };
+      expect(insteadOf(store, 0)).toEqual([]);
+      expect(closedBesides(store, 0)).toEqual([]);
+      store.supply = { ...store.supply, shut: [0] }; // unless it waits for some itself
+      expect(insteadOf(store, 0)).toEqual([9]);
+    });
+
+    it("is opened as a whole if all of it was closed", () => {
+      plan([], [3, 8, 11]);
+      expect(closedBesides(store, 4)).toEqual([10]);
+      expect(closedBesides(store, 10)).toEqual([4]);
+      plan([], [3, 8]);
+      expect(closedBesides(store, 4)).toEqual([]);
+      store.static!.lanes[10] = [3]; // it opens along with the first
+      expect(closedBesides(store, 4)).toEqual([]);
+    });
+
+    it("counts what lies behind all that are closed together", () => {
+      expect(behindPort(store, 4)).toEqual([]);
+      plan([], [3, 8, 11]);
+      expect(openedWith(store, 4, 10)).toEqual([]);
+    });
+  });
+
+  it("closes a port as well that shares its seas", () => {
+    expect(closedWith(store, [4])).toEqual([]);
+    store.static!.lanes[0] = [3];
+    expect(closedWith(store, [4])).toEqual([0]);
+    plan([], [3]);
+    expect(closedWith(store, [4])).toEqual([]); // it was closed before
+  });
+
+  it("does not tell to close a port that is closed", () => {
+    store.planned(create(StaffPlanSchema, { supply: { shut: [4], forbidden: [2] } }));
+    expect(shutHint(store, 4)).toBe(S.seaNews.shut("p4", true));
+    store.planned(create(StaffPlanSchema, { supply: { shut: [4], forbidden: [3, 8] } }));
+    expect(shutHint(store, 4)).toBe("");
   });
 
   it("tells who goes another way for the seas that are painted", () => {

@@ -489,17 +489,21 @@ describe("news of the sea", () => {
       next({});
       return news;
     };
-    expect(shut(1)).toEqual([{ kind: "shut", province: 1 }]);
+    expect(shut(1)).toEqual([{ kind: "shut", province: 1, first: true }]);
     for (let i = 0; i < 60; i++) expect(shut(...(i % 24 ? [1] : []))).toEqual([]);
     expect(shut(1, 0)).toEqual([{ kind: "quay", province: 0 }]); // no port, but one that is being built
     for (let i = 0; i < 26; i++) expect(shut()).toEqual([]);
-    expect(shut(1)).toEqual([{ kind: "shut", province: 1 }]);
+    expect(shut(1)).toEqual([{ kind: "shut", province: 1, first: false }]);
     // Joining again shows a port that was cut off before: no news.
     watch.reset();
     expect([shut(1), shut(1)]).toEqual([[], []]);
-    expect(seaNotices([{ kind: "shut", province: 1 }], (p) => `P${p}`, String)[0]).toMatchObject({ text: S.seaNews.shut("P1"), province: 1 });
-    const both = seaNotices([{ kind: "shut", province: 1 }, { kind: "quay", province: 5 }], (p) => `P${p}`, String);
-    expect(both.map((n) => [n.text, n.province])).toEqual([[S.seaNews.shut("P1"), 1], [S.seaNews.quay("P5"), 5]]);
+    expect(seaNotices([{ kind: "shut", province: 1, first: true }], (p) => `P${p}`, String)[0]).toMatchObject({ text: S.seaNews.shut("P1", true), province: 1 });
+    // How to give it up is said once.
+    expect(S.seaNews.shut("P1", true)).toContain(S.waters.closePort);
+    expect(S.seaNews.shut("P1", false)).not.toContain(S.waters.closePort);
+    expect(seaNotices([{ kind: "shut", province: 1, first: false }], (p) => `P${p}`, String)[0].text).toBe(S.seaNews.shut("P1", false));
+    const both = seaNotices([{ kind: "shut", province: 1, first: true }, { kind: "quay", province: 5 }], (p) => `P${p}`, String);
+    expect(both.map((n) => [n.text, n.province])).toEqual([[S.seaNews.shut("P1", true), 1], [S.seaNews.quay("P5"), 5]]);
   });
 
   it("tells of a division under fire at sea once a day, and not of one that fights ashore", () => {
@@ -680,7 +684,7 @@ describe("land over the sea without a port", () => {
     // A port that is cut off tells what to do, though its hub is being widened too.
     store.provinces[5].hub = 1;
     store.works = [work({ level: 2, lack: Lack.RAIDED })];
-    expect(shutHint(store, 5)).toBe(S.seaNews.shut("p5"));
+    expect(shutHint(store, 5)).toBe(S.seaNews.shut("p5", true));
     store.provinces[5].hub = 0;
     store.supply.shut = [];
     // A hub where there is a port already, and a factory, are built like any other.

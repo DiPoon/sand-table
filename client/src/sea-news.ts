@@ -27,7 +27,9 @@ export type SeaEvent =
   | { kind: "arrived"; ships: number[]; name: string; province: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
-  | { kind: "shut" | "quay"; province: number }
+  // `first`: it is the first time for this port. How to give it up is told once.
+  | { kind: "shut"; province: number; first: boolean }
+  | { kind: "quay"; province: number }
   // `whole`: opening the seas right off it is all it takes.
   | { kind: "severed"; province: number; whole: boolean }
   // The seas off these ports, the most valuable first, have lost the last warship that held them. `guards`: how many
@@ -104,6 +106,7 @@ export class SeaWatch {
   private there = new Map<number, number[]>();
   /** The ports that no ship gets to, and when each was last seen so. */
   private shut = new Map<number, number>();
+  private readonly shutTold = new Set<number>();
   private severed = new Map<number, number>();
   /** The valuable ports that warships of the player's held in the last view, and when each was last told to be bare. */
   private held: ReadonlySet<number> | null = null;
@@ -133,6 +136,7 @@ export class SeaWatch {
     this.there.clear();
     this.told.clear();
     this.shut.clear();
+    this.shutTold.clear();
     this.severed.clear();
     this.held = null;
     this.bared.clear();
@@ -158,7 +162,10 @@ export class SeaWatch {
     // Once for as long as it lasts: the staff tries again each day, and the way seems open while it does.
     for (const [port, at] of this.shut) if (store.tick - at > QUIET) this.shut.delete(port);
     for (const province of store.supply.shut) {
-      if (last && !this.shut.has(province)) news.push({ kind: store.isPort(province) ? "shut" : "quay", province });
+      if (last && !this.shut.has(province)) {
+        news.push(store.isPort(province) ? { kind: "shut", province, first: !this.shutTold.has(province) } : { kind: "quay", province });
+        this.shutTold.add(province);
+      }
       this.shut.set(province, store.tick);
     }
     for (const [port, at] of this.severed) if (store.tick - at > QUIET) this.severed.delete(port);
@@ -377,7 +384,7 @@ export class SeaWatch {
     for (const times of [this.ashore, this.ringed]) for (const p of times.keys()) if (!all.has(p)) times.delete(p);
     // Land that is ours again may be lost anew.
     for (const p of this.ringedTold) if (store.provinces[p].controller === store.factionId) this.ringedTold.delete(p);
-    for (const { cells, province, under, met } of pieces.values()) {
+    for (const { cells, open, province, met } of pieces.values()) {
       const foes = store.divisions.filter((d) => !d.own && cells.includes(d.province)).length;
       const first = (times: Map<number, number>) => cells.reduce<number | undefined>((t, p) => (times.has(p) ? Math.min(t ?? Infinity, times.get(p)!) : t), undefined);
       const ringed = met && foes ? first(this.ringed) ?? store.tick : undefined;
@@ -388,7 +395,7 @@ export class SeaWatch {
       }
       const since = foes ? ringed : first(this.ashore);
       if (since === undefined || store.tick - since < GONE) continue;
-      if (under) continue; // it is news if that corps leaves off
+      if (!open.length) continue; // it is news if that corps leaves off
       if (!foes) for (const p of cells) this.ashore.delete(p);
       // One of them may go in and out of sight. Those who stay are told of once.
       const again = cells.some((p) => foes ? this.ringedTold.has(p) : store.tick - (this.emptied.get(p) ?? -Infinity) < QUIET);
@@ -398,7 +405,7 @@ export class SeaWatch {
       }
       if (again) continue;
       const nation = st.faction(store.provinces[province].controller);
-      out.push({ kind: "left", nation: nation?.name || nation?.key || "?", cells: cells.length, province, foes });
+      out.push({ kind: "left", nation: nation?.name || nation?.key || "?", cells: open.length, province, foes });
     }
     return out;
   }
@@ -503,7 +510,7 @@ export function seaNotices(
     if (!shut.length) continue;
     const ports = shut.map((e) => e.province);
     const names = ports.map(nameOf).join(", ");
-    const text = kind === "severed" ? S.seaNews.severed(names, shut.every((e) => e.kind === "severed" && e.whole)) : S.seaNews[kind](names);
+    const text = kind === "severed" ? S.seaNews.severed(names, shut.every((e) => e.kind === "severed" && e.whole)) : kind === "shut" ? S.seaNews.shut(names, shut.some((e) => e.kind === "shut" && e.first)) : S.seaNews.quay(names);
     out.push({ text, urgent: true, province: ports[0], divisions: [] });
   }
   const bare = new Map(events.flatMap((e) => (e.kind === "bare" ? e.ports.map((p, i) => [p, e.guards[i]] as const) : [])));

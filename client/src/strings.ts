@@ -37,6 +37,9 @@ function both([first, second]: string[]): string {
   return `${first}${end % 28 ? "과" : "와"} ${second}`;
 }
 
+/** The first of these names, and how many more there are. */
+const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""}`;
+
 export const S = {
   appTitle: "sandtable",
 
@@ -325,7 +328,7 @@ export const S = {
       (advice === "all" || advice === "port") && ports.length ? `${ports[0]}(으)로 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
     ].filter(Boolean).join(" · "),
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
-    shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다 · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
+    shut: (at: string, first: boolean) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다${first ? ` · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"` : ""}`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
     /** `whole`: the button of the port is all it takes to open the way. */
     severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
@@ -942,9 +945,9 @@ export const S = {
       !there && !coming ? "갈 수 있는 사단이 없음" : lacks ? `${lacks}개 모자람` : "",
     ].filter(Boolean).join(" · "),
     ports: (n: number) => ` · ${n}개는 항구를 지키는 중`,
-    /** What a front does not take back, and what does: words of the tools, as the page shows them. */
-    held: (at: string, cells: number, under: boolean): string => `적이 쥔 땅: ${at}${cells > 1 ? ` 외 ${cells - 1}칸` : ""} · ` +
-      (under ? "다른 군단이 치는 중" : `되찾으려면 다른 군단에 ${S.tool.occupy}(${S.toolKeys.occupy})으로 그 땅을 맡기세요`),
+    /** What a front does not take back, and what does. `open` provinces are left to nobody yet, `under` another corps is at. */
+    held: (at: string, open: number, under: number): string => `적이 쥔 땅: ${at}${(open || under) > 1 ? ` 외 ${(open || under) - 1}칸` : ""} · ` +
+      (!open ? "다른 군단이 치는 중" : `${under ? `다른 ${under}칸은 이미 다른 군단이 치는 중 · ` : ""}되찾으려면 다른 군단에 ${S.tool.occupy}(${S.toolKeys.occupy})으로 그 땅을 맡기세요`),
     retake: (): string => `되찾아 지키려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})으로 그 땅을 칠하고 실행하세요`,
   },
   /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
@@ -1054,9 +1057,19 @@ export const S = {
     openPort: "뱃길 다시 열기",
     portHint: "이 항구로 오가는 보급을 배로 보내지 않습니다. 바로 앞의 바다를 모두 막는 것과 같습니다 · 사단과 군함은 그대로 지납니다",
     portAsk: (at: string) => `${at}의 뱃길을 막을까요?`,
-    portText: (ports: string[]) => `그 앞바다를 지나는 ${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,
+    portText: (ports: string[]) => `그 앞바다를 지나는 ${some(ports)}(으)로 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,
+    /** Other ports of the same land take what the closed one does not. */
+    portInstead: (ports: string[]) => `이 땅으로 가는 보급은 이제 ${some(ports)}(으)로 갑니다. 이 땅으로 아예 보내지 않으려면 함께 막으세요.`,
+    portTextAll: (ports: string[]) => `이 땅의 항구를 모두 막으면 ${some(ports)}(으)로 가는 뱃길도 없어집니다.`,
+    portOpenAsk: (at: string) => `${at}의 뱃길을 다시 열까요?`,
+    portOpenText: (ports: string[]) => `같은 땅의 ${some(ports)}도 막아 두었습니다.`,
     portsOpened: (at: string, ports: string[]) => `${at}의 뱃길을 열어, 앞바다를 함께 쓰는 ${ports.join(", ")}의 뱃길도 열렸습니다`,
+    portsClosed: (at: string, ports: string[]) => `${at}의 뱃길을 막아, 앞바다를 함께 쓰는 ${ports.join(", ")}의 뱃길도 막혔습니다`,
+    /** In the panel of a port that is closed. */
+    portClosed: (instead: string[]) => (instead.length ? `뱃길을 막아 둠 · 이 땅으로 가는 보급은 ${some(instead)}(으)로 감` : "뱃길을 막아 둠 · 배로 오가는 보급 없음"),
     portYes: "막기",
+    portOne: "이 항구만",
+    portAll: "이 땅의 항구 모두",
     portNo: "그만두기",
     around: (ports: string[]) => `${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 보급은 다른 뱃길로 돌아갑니다`,
     note: "보급이 그 바다를 피해 감",
@@ -1093,7 +1106,8 @@ export const S = {
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
   persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다. 목록에서 눌러 고치거나, 명령 취소(X)로 지우고 새로 맡기세요.`,
-  behindFront: `먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · 먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V`,
+  behindFront: (occupy: boolean): string => "먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · " +
+    (occupy ? `전선을 두고 그 땅을 치려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})을 그 군단에 맡기세요` : "먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V"),
   appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   field: "야전군",
   createField: "야전군 생성",

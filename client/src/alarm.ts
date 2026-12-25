@@ -121,11 +121,11 @@ export function foothold(store: Store, front: Mission | undefined): number[] {
 
 /** A piece of the enemy's land that a front only stands around: it holds its line, and takes nothing back. */
 export interface Held {
-  /** The province in it that is worth the most. */
+  /** The province in it that is worth the most, of those that no other corps is at if there are any. */
   province: number;
   cells: number[];
-  /** Another corps is at it already. */
-  under: boolean;
+  /** Those of them that no other corps is at yet. */
+  open: number[];
 }
 
 /** The pieces of it, the one worth the most first. */
@@ -142,7 +142,8 @@ export function heldLands(store: Store, front: Mission | undefined): Held[] {
     for (const p of piece) for (const q of st.neighbours[p]) if (left.has(q)) piece.add(q);
     for (const p of piece) left.delete(p);
     const cells = [...piece].sort((a, b) => a - b);
-    out.push({ province: [...cells].sort(better)[0], cells, under: cells.every((p) => at.has(p)) });
+    const open = cells.filter((p) => !at.has(p));
+    out.push({ province: [...(open.length ? open : cells)].sort(better)[0], cells, open });
   }
   return out.sort((a, b) => better(a.province, b.province));
 }

@@ -181,7 +181,14 @@ describe("the land that a landing leaves", () => {
 
   it("is told by the province in it that is worth the most", () => {
     show([division(1, 2)], [army({ queue: [front({ borders: [{ friendly: 2, hostile: 1 }] })] })], [2, 2, 1, 1, 2, 2, 2]);
-    expect(heldLands(store, store.armies[0].queue[0])).toEqual([{ province: 1, cells: [0, 1], under: false }]);
+    expect(heldLands(store, store.armies[0].queue[0])).toEqual([{ province: 1, cells: [0, 1], open: [0, 1] }]);
+    // Another corps is at that one: the other one is what is left to take.
+    const taking = army({ id: 2, queue: [{ ...front({ ports: [], coast: [] }), kind: MissionKind.OCCUPY, targets: [1] }] });
+    store.armies.push(taking as Army);
+    expect(heldLands(store, store.armies[0].queue[0])).toEqual([{ province: 0, cells: [0, 1], open: [0] }]);
+    expect(S.alarm.held("P0", 1, 1)).toBe("적이 쥔 땅: P0 · 다른 1칸은 이미 다른 군단이 치는 중 · 되찾으려면 다른 군단에 지역 점령(G)으로 그 땅을 맡기세요");
+    expect(S.alarm.held("P0", 0, 2)).toBe("적이 쥔 땅: P0 외 1칸 · 다른 군단이 치는 중");
+    store.armies.pop();
     // Three of four there, but more elsewhere: it is we who landed, if we have more elsewhere too.
     const landed = (more: number[]) => {
       show([division(1, 2)], store.armies as Army[], [2, 2, 1, 2, 2, 2, 2, 2, ...more]);

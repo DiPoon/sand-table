@@ -1733,6 +1733,14 @@ button.danger {
   display: flex;
   gap: 6px;
 }
+.port-shut:empty {
+  display: none;
+}
+.site-stores button {
+  padding-inline: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+}
 .site-stores .rally {
   flex: 1;
 }
