@@ -108,7 +108,8 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
     const at = (kind: ProductionKind) => lines.findIndex((l) => l.kind === kind && l.on);
     const full = store.production.standings.some((s) => s.kind === ProductionKind.STOCK && s.progress === ProductionProgress.MET);
     const forStock = !full && at(ProductionKind.STOCK) >= 0 && at(ProductionKind.STOCK) < at(own ?? ProductionKind.MANUAL);
-    if (forStock || !store.supply.rally.includes(from)) return { text: S.work.held, urgent: false };
+    if (forStock) return { text: S.work.heldForStock, urgent: false };
+    if (!store.supply.rally.includes(from)) return { text: S.work.held, urgent: false };
     return { text: own === undefined ? S.work.heldToGather : S.work.heldForGood, urgent: false };
   }
   if (job.works.every((w) => halted(store, w))) return { text: S.work.halted, urgent: true };

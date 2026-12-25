@@ -1,9 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
+import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
 import { adviceFor, cutOff, fullText, lackText, shortIn, urgent } from "./lack";
-import { type Division, type Standing, StaticInfo, Store, type Work } from "./store";
+import { type Army, type Division, type Standing, StaticInfo, Store, type Work } from "./store";
 import { S } from "./strings";
 
 const division = (id: number, province: number, lack: Lack, strength = 100) =>
@@ -131,6 +131,26 @@ describe("what frees a factory without room", () => {
       store.divisions = corps(1, 3, at);
       expect(adviceFor(store, 0)).toBe("full");
     }
+    // Not where fewer of it stand, unless its front is there.
+    store.divisions = corps(1, 3, 3, 0);
+    expect(adviceFor(store, 0)).toBe("noCorps");
+    const front = (friendly: number) => [{ id: 1, queue: [{ kind: MissionKind.FRONT, borders: [{ friendly, hostile: 4 }] }] } as Army];
+    store.armies = front(2);
+    expect(adviceFor(store, 0)).toBe("full");
+    store.armies = front(3);
+    store.divisions = corps(1, 0);
+    expect(adviceFor(store, 0)).toBe("noCorps");
+    store.armies = [];
+    // Nor for one whose divisions the player cancelled.
+    store.production.receivers = [{ army: 1, progress: ProductionProgress.GIVEN_UP }];
+    expect(adviceFor(store, 0)).toBe("noCorps");
+    store.production.receivers = [{ army: 1, progress: ProductionProgress.WORKING }];
+    // A single hub that the enemy has cut off: a way back can be won.
+    store.provinces[3].controller = 2;
+    store.provinces[1].own = undefined;
+    store.divisions = corps(1, 0);
+    expect(adviceFor(store, 2)).toBe("cut");
+    store.provinces[1].own = { stock: 0, factoryWork: 0, hubWork: 0 };
     store.divisions = corps(1, 3);
     store.works = [{ kind: WorkKind.RAISE, province: 2 } as Work];
     expect(adviceFor(store, 0)).toBe("full");

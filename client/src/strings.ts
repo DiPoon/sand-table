@@ -518,6 +518,7 @@ export const S = {
     cancelRaiseNo: "계속 만듭니다",
     paused: "멈춤",
     held: "위의 줄을 기다림",
+    heldForStock: "재고가 목표에 차기를 기다림",
     heldToGather: "먼저 모으는 칸 · 더 쌓이면 이어짐",
     heldForGood: "이 칸은 먼저 모으기가 앞섬",
     byList: "자동",

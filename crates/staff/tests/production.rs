@@ -4242,7 +4242,15 @@ fn only_the_corps_that_receive_get_divisions() {
 /// 왼쪽 땅에만 군단이 있고, 오른쪽 땅에는 작은 공장과 지을 자리가 있는 판([`split_rows`]). `above`면 창설을 생산 시설보다
 /// 위에 둔다.
 fn overseas_land(above: bool) -> Match {
+    overseas(above, &[])
+}
+
+/// 적이 `foes`에 선 같은 판.
+fn overseas(above: bool, foes: &[usize]) -> Match {
     let (mut world, corps) = split_rows(4, &[&[0, 6]]);
+    for &at in foes {
+        add_division(&mut world, 1, at, None);
+    }
     for (index, province) in world.provinces.iter_mut().enumerate() {
         if index % 6 > 3 {
             (province.hub, province.factory) = (1, 2);
@@ -4331,6 +4339,80 @@ fn in_one_land_nothing_below_the_raising_gets_a_turn_when_a_work_or_the_hub_goes
             assert!(game.auto(Line::Factories).is_empty(), "{raze}");
         }
     }
+}
+
+/// 군단이 있어도, 플레이어가 그 군단의 창설을 취소했으면 그 땅에서는 아래의 줄에 차례가 온다.
+#[test]
+fn a_land_whose_corps_had_its_divisions_cancelled_builds_factories() {
+    let (mut world, corps) = split_rows(4, &[&[0, 6], &[4, 10]]);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        if index % 6 > 3 {
+            (province.hub, province.factory) = (1, 2);
+        }
+    }
+    let mut game = chosen(world, &corps);
+    let mut list = game.list(&[Line::Stock, Line::Raise, Line::Factories]);
+    let at = |line| list.lines.iter().position(|l| l.0 == line).unwrap();
+    let (raise, factories) = (at(Line::Raise), at(Line::Factories));
+    list.lines.swap(raise, factories);
+    game.give(&list);
+    let there = |game: &Match| -> Vec<WorkId> {
+        let works = game.auto(Line::Raise);
+        let right = works.iter().filter(|w| w.job.sites().0.index() % 6 > 3);
+        right.map(|w| w.id).collect()
+    };
+    for _ in 0..600 {
+        let works = there(&game);
+        if works.is_empty() {
+            game.run(1);
+        } else {
+            game.step(vec![Basic::CancelWorks { works, by: None }]);
+        }
+    }
+    let right = (0..24).filter(|at| at % 6 > 3);
+    let levels: u32 = right
+        .map(|at| u32::from(game.state.provinces[at].factory))
+        .sum();
+    assert_eq!(game.staff.given_up(Line::Raise), 1);
+    assert!(levels > 16, "{levels}");
+}
+
+/// 하나뿐인 허브에서 싸우는 동안에도 군단의 땅은 그대로다: 떨어진 땅의 줄이 섰다 갔다 하지 않는다.
+#[test]
+fn a_battle_at_the_hub_of_the_corps_leaves_the_turn_of_the_other_land() {
+    let mut game = overseas(true, &[2]);
+    for at in (0..24).filter(|at| at % 6 < 2 && *at != 1) {
+        game.state.provinces[at].hub = 0;
+    }
+    game.run(60);
+    assert!(!game.staff.standing(Line::Factories).unreached);
+    let foe = game
+        .state
+        .divisions
+        .iter()
+        .position(|d| d.faction != us())
+        .unwrap();
+    let mine = game
+        .state
+        .divisions
+        .iter()
+        .position(|d| d.faction == us())
+        .unwrap();
+    let mut fought = 0;
+    for _ in 0..60 {
+        let full = game.world().unit_types[0].max_strength;
+        let org = game.world().unit_types[0].max_org;
+        for at in [foe, mine] {
+            let d = &mut game.state.divisions[at];
+            (d.location, d.strength, d.org, d.retreating) = (p(1), full, org, false);
+        }
+        game.run(1);
+        if View::build(game.world(), &game.state, us()).provinces[1].in_battle {
+            fought += 1;
+            assert!(!game.staff.standing(Line::Factories).unreached, "{fought}");
+        }
+    }
+    assert!(fought > 40, "{fought}");
 }
 
 /// 군단마다의 수를 정한 창설도 같다: 떨어진 땅에서 버리는 것이 본토의 공장 짓기를 멈추지 않는다.

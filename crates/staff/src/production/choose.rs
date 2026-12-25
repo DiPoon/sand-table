@@ -735,26 +735,40 @@ impl Production {
         outcome.tell(j, standing);
     }
 
-    /// 무리마다 사단 창설이 쓸 수 있는가: 받는 군단이 걸어서 닿을 허브가 있는 땅이다. 지금 만들 것이 있는지는 보지 않는다.
+    /// 무리마다 사단 창설이 쓸 수 있는가: 새 사단을 받는 군단의 땅이고 거기에 허브가 있다. 플레이어가 창설을 취소한 군단은 뺀다.
+    /// 지금 만들 것이 있는지는 보지 않는다.
     ///
-    /// 땅은 걸어서 이어진 것으로 본다. 교전이 생산품의 길을 잠깐 끊어 무리가 갈라져도 같은 땅이다. 그런 땅이 하나도 없으면
-    /// 가르지 않고 모두 그렇다고 본다. 창설의 줄이 꺼져 있을 때도 그렇다.
+    /// 땅은 걸어서 이어진 것으로 보고, 교전 중인 허브도 센다. 교전이 생산품의 길과 허브를 잠깐 막아도 군단의 땅은 그대로다.
+    /// 그런 땅이 하나도 없으면 가르지 않고 모두 그렇다고 본다. 창설의 줄이 꺼져 있을 때도 그렇다.
     fn mustering(&self, j: &Judgement<'_>) -> Vec<bool> {
         if !self.list.on(Line::Raise) {
             return vec![true; j.books.pools()];
         }
         let lands = Lands::of(j.map, j.desk);
-        let hubs: Vec<ProvinceId> = if self.raises_loose() {
-            hubs_near(j.map, j.desk.faction, j.view, &[])
-        } else {
-            let corps = j.desk.armies.iter().filter(|a| !a.field);
-            let receives = |id| self.all_receive || self.receivers.iter().any(|r| r.army == id);
-            let corps = corps.map(|a| a.id).filter(|&id| receives(id));
-            corps.flat_map(|id| j.hubs_for(&lands, id)).collect()
-        };
-        let there: BTreeSet<Land> = hubs.iter().filter_map(|&hub| lands.of_cell(hub)).collect();
+        let cells = || (0..j.view.provinces.len()).map(ProvinceId::from_index);
+        let hubs = cells().filter(|p| j.view.provinces[p.index()].hub > 0);
+        let hubs: BTreeSet<Land> = hubs.filter_map(|p| lands.of_cell(p)).collect();
+        let mut there: BTreeSet<Land> = BTreeSet::new();
+        for id in j.desk.armies.iter().filter(|a| !a.field).map(|a| a.id) {
+            let receives = self.all_receive || self.receivers.iter().any(|r| r.army == id);
+            if !receives || self.gave_up(GivenUp::Corps(Line::Raise, Some(id))) {
+                continue;
+            }
+            let (home, from) = j.home_of(&lands, id);
+            if let Some(home) = home {
+                there.insert(home);
+            } else if from.is_empty() {
+                there.extend(&hubs); // 어디서 만들어도 된다
+            } else {
+                there.extend(from.iter().filter_map(|&p| lands.of_cell(p)));
+            }
+        }
+        if self.raises_loose() {
+            there.extend(&hubs);
+        }
+        there.retain(|land| hubs.contains(land));
         let mut mustering = vec![there.is_empty(); j.books.pools()];
-        for at in (0..j.view.provinces.len()).map(ProvinceId::from_index) {
+        for at in cells() {
             if let (Some(land), Some(pool)) = (lands.of_cell(at), j.books.pool(at)) {
                 mustering[pool] |= there.contains(&land);
             }
@@ -973,6 +987,14 @@ impl Judgement<'_> {
     /// 그런 땅에 선 사단도 만들고 있는 것도 없으면 어디든 그 군단의 땅이 될 수 있다. 전선의 어느 칸에서든 이어진 허브를, 전선도
     /// 없으면 큰 허브부터 본다.
     fn hubs_for(&self, lands: &Lands<'_>, corps: ArmyId) -> Vec<ProvinceId> {
+        let (home, from) = self.home_of(lands, corps);
+        let mut hubs = hubs_near(self.map, self.desk.faction, self.view, &from);
+        hubs.retain(|&hub| home.is_none_or(|home| lands.of_cell(hub) == Some(home)));
+        hubs
+    }
+
+    /// 군단의 땅과, 허브를 가까운 순으로 볼 때 떠나는 칸들([`Self::hubs_for`]). 땅이 `None`이면 아직 정해지지 않았다.
+    fn home_of(&self, lands: &Lands<'_>, corps: ArmyId) -> (Option<Land>, Vec<ProvinceId>) {
         let members = self.desk.divisions.iter();
         let members = members.filter(|d| d.corps == Some(corps));
         let stands: Vec<_> = members.map(|d| d.location).collect();
@@ -995,10 +1017,7 @@ impl Judgement<'_> {
         }
         let home = troops.iter().max_by_key(|&(&land, &n)| (n, Reverse(land)));
         let home = home.map(|(&land, _)| land);
-        let from = front.unwrap_or_else(|| [stands, raising].concat());
-        let mut hubs = hubs_near(self.map, self.desk.faction, self.view, &from);
-        hubs.retain(|&hub| home.is_none_or(|home| lands.of_cell(hub) == Some(home)));
-        hubs
+        (home, front.unwrap_or_else(|| [stands, raising].concat()))
     }
 
     /// 군단에 넣을 사단을 `hubs`의 앞에서부터 만든다. 허브가 한꺼번에 만들 수 있는 만큼을 다
