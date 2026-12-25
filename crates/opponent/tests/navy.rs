@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use opponent::{Opponent, Phase, Policy, tuning};
+use opponent::{Landing, Opponent, Phase, Policy, tuning};
 use sim::testkit::{add_army, add_division, flood, grid, infantry, warship};
 use sim::{
     Command, Division, DivisionId, Engine, Entry, FactionId, Job, Order, ProvinceId, Role, State,
@@ -982,6 +982,138 @@ fn a_crossing_that_is_given_up_does_not_stop_those_still_walking() {
     assert_eq!(phase(&g), Some(Phase::Returning));
     let d = &g.state.divisions[late];
     assert!(walked > 0 && d.progress > walked, "{walked}, {d:?}");
+}
+
+// ---- 군함과 함께 건너기
+
+/// 군함과 함께 떠나는 순간까지 둔 판과, 그 군단.
+fn set_out(ships: usize, theirs: usize) -> (Match, Landing) {
+    let mut world = two_islands(16, theirs, ships);
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [ATTACK, None]);
+    let phase = |g: &Match| g.opponent(0).general().landing().map(|l| l.phase);
+    g.until("they set out", 700, |g| phase(g) == Some(Phase::Crossing));
+    let landing = g.opponent(0).general().landing().unwrap().clone();
+    (g, landing)
+}
+
+/// 내릴 곳의 앞바다에 둘을 세우고도 군함이 남으면, 나머지는 떠나는 항구에서 군단과 함께 건넌다. 사단이 뜬 바다마다 군함이 있다.
+#[test]
+fn ships_to_spare_cross_with_the_corps() {
+    let (mut g, landing) = set_out(5, 0);
+    assert!(landing.escorted);
+    let [escort] = g.opponent(0).staff().escorts() else {
+        panic!("호위가 하나가 아니다");
+    };
+    assert_eq!((escort.ships.len(), escort.to), (2, landing.shore));
+    let ahead = g.of(0, true).filter(|d| d.location == landing.waters);
+    assert_eq!(ahead.count(), tuning::ESCORT);
+    let mut afloat = 0;
+    while g.state.controller(landing.shore) != Some(side(0)) {
+        g.tick(&[]);
+        assert!(g.state.tick < 1000, "내리지 못한다");
+        for d in g.of(0, false).filter(|d| g.world.is_sea(d.location)) {
+            let mut ships = g.of(0, true);
+            assert!(ships.any(|s| s.location == d.location), "{d:?}");
+            afloat += 1;
+        }
+    }
+    assert!(afloat > 0);
+    g.until("the island is taken", 1500, |g| {
+        g.state.controller(p(22)) == Some(side(0))
+    });
+}
+
+/// 군함이 넉넉하지 않으면 전처럼 앞바다에만 세우고 건넌다.
+#[test]
+fn a_landing_with_few_ships_goes_as_before() {
+    let (g, landing) = set_out(3, 0);
+    assert!(!landing.escorted && g.opponent(0).staff().escorts().is_empty());
+}
+
+/// 떠나자마자 군함이 져서 호위가 깨지면 아무도 바다로 나서지 않고, 군단은 상륙을 거두고 제 일로 돌아간다.
+#[test]
+fn a_convoy_beaten_before_it_sails_is_called_off() {
+    let (mut g, landing) = set_out(5, 0);
+    let escorts = g.opponent(0).staff().escorts()[0].ships.clone();
+    let retreat = |g: &mut Match| {
+        for d in &mut g.state.divisions {
+            if escorts.contains(&d.id) {
+                (d.retreating, d.org) = (true, 0);
+            }
+        }
+    };
+    let port = landing.port;
+    let shuns = |g: &Match| {
+        let landing = g.opponent(0).general().landing();
+        landing.is_none_or(|l| l.phase == Phase::Returning)
+    };
+    for _ in 0..2 * tuning::JUDGE_EVERY {
+        retreat(&mut g);
+        g.tick(&[]);
+        if shuns(&g) {
+            break;
+        }
+    }
+    assert!(shuns(&g));
+    g.run(30);
+    assert!(g.of(0, false).all(|d| !g.world.is_sea(d.location)));
+    // 놓아준 군단은 멈춰 있지 않는다: 다른 상륙이나 국경의 일을 한다. 그 항구는 한동안 고르지 않는다.
+    let army = g.opponent(0).staff().observed().0;
+    let army = army.iter().find(|a| a.id == landing.army).unwrap();
+    assert!(!army.independent(), "{army:?}");
+    let again = g.opponent(0).general().landing();
+    assert!(again.is_none_or(|l| l.port != port));
+}
+
+/// 건너는 사이에 군함을 모두 잃으면 바다에 뜬 사단은 가던 해안에 내리고, 상륙은 이어진다. 멈춘 채로 남지 않는다.
+#[test]
+fn a_convoy_that_loses_its_ships_at_sea_still_lands_and_spreads() {
+    let (mut g, landing) = set_out(5, 0);
+    let escorts = g.opponent(0).staff().escorts()[0].ships.clone();
+    let of = |d: &Division| d.army == Some(landing.army);
+    g.until("all are at sea", 60, |g| {
+        g.of(0, false)
+            .filter(|d| of(d))
+            .all(|d| g.world.is_sea(d.location))
+    });
+    g.state.divisions.retain(|d| !escorts.contains(&d.id));
+    g.until("it is noticed", 2 * tuning::JUDGE_EVERY, |g| {
+        let landing = g.opponent(0).general().landing();
+        landing.is_some_and(|l| l.broken || l.phase == Phase::Ashore)
+    });
+    g.until("the port is taken", 200, |g| {
+        g.state.controller(landing.port) == Some(side(0))
+    });
+    g.until("the island is taken", 1500, |g| {
+        g.state.controller(p(22)) == Some(side(0))
+    });
+}
+
+/// 군함과 함께 건너다 힘이 떨어져 거두면 사단도 군함도 돌아온다. 사단은 직접 받은 명령으로 건너고 있어 군단의 집결만으로는 돌아서지 않는다.
+#[test]
+fn a_convoy_that_is_given_up_turns_back() {
+    let mut world = two_islands(16, 1, 5);
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    world.rules.naval.transport_speed = 2;
+    let mut g = Match::new(world, [ATTACK, None]);
+    let landing = |g: &Match| g.opponent(0).general().landing().cloned();
+    g.until("they are at sea", 900, |g| {
+        landing(g).is_some_and(|l| l.phase == Phase::Crossing && l.escorted)
+            && g.of(0, false).any(|d| g.world.is_sea(d.location))
+    });
+    let army = landing(&g).unwrap().army;
+    for d in &mut g.state.divisions {
+        if d.army == Some(army) {
+            d.strength /= 4;
+        }
+    }
+    for _ in 0..200 {
+        g.tick(&[]);
+        assert!(g.of(0, false).all(|d| d.location.index() % 12 < 8));
+    }
+    assert!(g.of(0, false).all(|d| d.location.index() % 12 < 4));
+    assert!(g.opponent(0).staff().escorts().is_empty());
 }
 
 /// 상륙하러 나선 군단은 땅의 공세에 불려 가지 않는다.

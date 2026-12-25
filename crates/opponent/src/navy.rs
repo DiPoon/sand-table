@@ -7,7 +7,8 @@
 //! - **제 땅 사이**: 좁은 바다로 갈라진 제 땅끼리 국경과 항구에 맞춰 사단을 나눈다([`Navy::ferry`]). 지금은 꺼 두었다([`tuning::FERRY`]).
 //! - **군함**: 값진 항구의 앞바다와 적의 해안을 마주한 바다에 나눠 세운다. 상륙할 때는 내릴 곳의 앞바다로 먼저 간다.
 //! - **상륙**([`Landing`]): 한 번에 하나다. 군단 하나를 항구에 모으고, 군함이 앞바다에 서면 건너보내고, 내린 다음에는
-//!   그 둘레를 지역 점령으로 넓힌다. 정한 때까지 항구를 따내지 못하면 거둔다.
+//!   그 둘레를 지역 점령으로 넓힌다. 정한 때까지 항구를 따내지 못하면 거둔다. 앞바다에 세우고도 군함이 남으면 떠나는 항구에서
+//!   군단과 함께 건넌다(호위).
 
 use alloc::collections::VecDeque;
 use alloc::vec;
@@ -57,6 +58,12 @@ pub struct Landing {
     pub waters: ProvinceId,
     /// 떠나는 앞바다에서 거기까지의 바다 칸 수.
     way: u32,
+    /// 군단이 배를 타는 바다. 남는 군함이 여기서 기다렸다 함께 건넌다. 걸어서 갈 수 있는 해안이면 없다.
+    boarding: Option<ProvinceId>,
+    /// 군단이 군함과 함께 떠났는가.
+    pub escorted: bool,
+    /// 건너는 사이에 그 호위가 깨졌는가.
+    pub broken: bool,
     /// 어디까지 갔는가.
     pub phase: Phase,
     /// 이 단계를 마쳐야 하는 틱. 지나면 거둔다.
@@ -464,6 +471,11 @@ impl Navy {
         let docks: Vec<_> = open.flat_map(|p| ground.lanes(p.at)).collect();
         let mut free = Vec::new();
         for &d in &ships {
+            // 군단과 함께 건너는 배는 호위가 부린다. 다치면 그 배만 빠져 고치러 간다.
+            let sails = staff.escorts().iter().any(|e| e.ships.contains(&d.id));
+            if sails && !self.mending.contains(&d.id) {
+                continue;
+            }
             if !self.mending.contains(&d.id) {
                 free.push(d);
                 continue;
@@ -475,7 +487,7 @@ impl Navy {
             }
         }
         let mut stations = self.stations(ground, ports, strikes, free.len());
-        let landing = usize::from(self.landing.is_some()).min(stations.len());
+        let landing = self.muster(free.len()).len();
         for (at, count) in stations.drain(..landing) {
             // 상륙의 호위는 지키던 배도 부른다. 함대에 두면 제자리로 돌아간다.
             let escorts = pick(ground, &mut free, at, 0, count);
@@ -531,6 +543,20 @@ impl Navy {
         }
     }
 
+    /// 상륙하는 동안 군함이 설 바다와 척수. 모이는 동안에는 내릴 곳의 앞바다를 채우고 남는 배가 떠나는 항구로 온다.
+    fn muster(&self, ships: usize) -> Vec<(ProvinceId, usize)> {
+        let Some(l) = &self.landing else {
+            return Vec::new();
+        };
+        // 호위를 채우고도 남으면 한 척은 제 항구에 남긴다.
+        let count = ships.saturating_sub(1).max(tuning::ESCORT);
+        let boarding = l.boarding.filter(|&sea| sea != l.waters);
+        match boarding.filter(|_| l.phase == Phase::Gathering && count > tuning::ESCORT) {
+            Some(sea) => vec![(l.waters, tuning::ESCORT), (sea, count - tuning::ESCORT)],
+            None => vec![(l.waters, count)],
+        }
+    }
+
     /// 군함을 세울 바다와 척수. 앞의 것부터 채운다.
     fn stations(
         &self,
@@ -540,10 +566,7 @@ impl Navy {
         ships: usize,
     ) -> Vec<(ProvinceId, usize)> {
         let mut at = Vec::new();
-        if let Some(l) = &self.landing {
-            // 호위를 채우고도 남으면 한 척은 제 항구에 남긴다.
-            at.push((l.waters, ships.saturating_sub(1).max(tuning::ESCORT)));
-        }
+        at.extend(self.muster(ships));
         let mut alone = |p: Option<ProvinceId>| {
             if let Some(p) = p
                 && !at.iter().any(|&(q, _)| q == p)
@@ -864,6 +887,9 @@ fn plan(
                     shore,
                     waters,
                     way: n,
+                    boarding: None,
+                    escorted: false,
+                    broken: false,
                     phase: Phase::Gathering,
                     deadline: ground.view.tick + tuning::GATHER,
                     power,
@@ -872,7 +898,23 @@ fn plan(
             }
         }
     }
-    best.map(|(_, landing)| landing)
+    let (_, mut landing) = best?;
+    let of = corps.iter().find(|c| c.id == landing.army);
+    let troops = of.iter().flat_map(|c| &c.divisions);
+    let mut troops = troops.filter_map(|&id| ground.view.division(id));
+    landing.boarding = troops.find_map(|d| boards(ground, d, landing.from, landing.shore));
+    Some(landing)
+}
+
+/// 이 사단이 `from`에서 `to`로 우클릭으로 갈 때 처음 들어서는 바다. 땅으로 이어져 있으면 걸어가므로 없다.
+fn boards(
+    ground: &Ground,
+    d: &DivisionView,
+    from: ProvinceId,
+    to: ProvinceId,
+) -> Option<ProvinceId> {
+    let way = staff::route(ground.map, d.unit_type, |p| ground.ours(p), from, to)?;
+    way.into_iter().find(|&p| ground.sea(p))
 }
 
 /// `port`를 따러 내릴 해안과 그 앞바다, 거기까지의 바다 칸 수. 항구 둘레 두 칸 가운데 보이는 수비가 가장 적은 곳이고, 같으면 보이는 곳,
@@ -923,7 +965,6 @@ impl Landing {
         if now * 1000 < self.power * tuning::WORN || tick >= self.deadline {
             return Course::Lost;
         }
-        let army = self.army;
         match self.phase {
             Phase::Gathering => {
                 let here = |d: &&&DivisionView| d.province == self.from && !d.retreating;
@@ -951,13 +992,29 @@ impl Landing {
                 self.shore = shore;
                 self.phase = Phase::Crossing;
                 self.deadline = tick + tuning::CROSS + tuning::CROSS_CELL * u64::from(self.way);
-                // 바다 칸을 먼저 찍는다. 해안만 찍으면 땅으로 이어진 곳에는 걸어서 간다. 앞바다에 다 모인 다음 함께 내린다.
-                let destination = self.waters;
-                organize::press(staff, Order::MoveArmy { army, destination });
-                let destination = shore;
-                organize::press(staff, Order::MoveArmyNext { army, destination });
+                if self.set_out_together(ground, staff, &troops, mending) {
+                    self.escorted = true;
+                    return Course::Going;
+                }
+                self.cross(staff);
             }
             Phase::Crossing => {
+                let guarded = |d: &&DivisionView| {
+                    let mut escorts = staff.escorts().iter();
+                    escorts.any(|e| e.troops.contains(&d.id))
+                };
+                let whole = !self.escorted || self.broken || troops.iter().any(guarded);
+                if !whole && !ground.ours(self.shore) {
+                    // 호위가 깨졌다. 바다에 뜬 사단은 가던 해안에 내리고 땅에 남은 사단은 멈춰 있다. 아무도 떠나지 않았으면
+                    // 상륙을 거두고, 이미 떠났으면 남은 사단도 뒤따라 보낸다.
+                    self.broken = true;
+                    let home = ground.piece_of[self.from.index()];
+                    let left = |d: &&DivisionView| ground.piece_of[d.province.index()] != home;
+                    if !troops.iter().any(left) {
+                        return Course::Lost;
+                    }
+                    self.cross(staff);
+                }
                 // 첫 사단이 해안을 땄고 뒤따르는 사단이 바다에 없으면 넓힌다.
                 let afloat = troops
                     .iter()
@@ -972,6 +1029,81 @@ impl Landing {
             Phase::Returning => {} // `Navy::land`가 먼저 가른다
         }
         Course::Going
+    }
+
+    /// 군단을 건너보낸다. 바다 칸을 먼저 찍는다. 해안만 찍으면 땅으로 이어진 곳에는 걸어서 간다. 앞바다에 다 모인 다음 함께 내린다.
+    fn cross(&self, staff: &mut Staff) {
+        let army = self.army;
+        let destination = self.waters;
+        organize::press(staff, Order::MoveArmy { army, destination });
+        let destination = self.shore;
+        organize::press(staff, Order::MoveArmyNext { army, destination });
+    }
+
+    /// 배를 타는 바다에 남는 군함이 와 있으면, 떠날 항구에 모인 사단들과 함께 건너게 한다. 아직 오지 못한 사단은 저마다 뒤따른다.
+    /// 그럴 군함이 없거나 걸어서 갈 수 있으면 거짓이고 아무것도 바꾸지 않는다.
+    fn set_out_together(
+        &self,
+        ground: &Ground,
+        staff: &mut Staff,
+        troops: &[&DivisionView],
+        mending: &[DivisionId],
+    ) -> bool {
+        let (ready, late): (Vec<_>, Vec<_>) = troops
+            .iter()
+            .copied()
+            .filter(|d| !d.retreating)
+            .partition(|d| d.province == self.from);
+        let mut seas = ready
+            .iter()
+            .map(|d| boards(ground, d, self.from, self.shore));
+        // 병종마다 다른 바다로 가면 한 호위로 지킬 수 없다.
+        let Some(sea) = seas.next().flatten() else {
+            return false;
+        };
+        if sea == self.waters || !seas.all(|other| other == Some(sea)) {
+            return false;
+        }
+        let ships = ground.troops().filter(|d| !is_troop(ground, d));
+        let ships = ships.filter(|d| !d.retreating && !mending.contains(&d.id));
+        let ships: Vec<_> = ships.collect();
+        // 앞바다에 선 배와 제 항구에 남길 한 척([`Navy::muster`])은 데려가지 않는다.
+        let spare = ships.len().saturating_sub(tuning::ESCORT + 1);
+        let here = ships.iter().filter(|d| d.province == sea);
+        let ships: Vec<_> = here.map(|d| d.id).take(spare).collect();
+        if ships.is_empty() {
+            return false;
+        }
+        // 집결을 거두고 건넌다. 두면 내린 사단을 떠난 항구로 도로 부른다.
+        organize::press(staff, Order::Cancel { army: self.army });
+        let escort = Order::Escort {
+            ships,
+            troops: ready.iter().map(|d| d.id).collect(),
+            to: self.shore,
+        };
+        if !organize::press(staff, escort) {
+            return false;
+        }
+        for d in late {
+            let division = d.id;
+            let destination = self.waters;
+            organize::press(
+                staff,
+                Order::Move {
+                    division,
+                    destination,
+                },
+            );
+            let destination = self.shore;
+            organize::press(
+                staff,
+                Order::MoveNext {
+                    division,
+                    destination,
+                },
+            );
+        }
+        true
     }
 
     /// 내린 곳에서 항구까지와 그 둘레를 지역 점령으로 맡긴다.
@@ -999,7 +1131,20 @@ impl Landing {
         if !(home && self.phase == Phase::Crossing) {
             organize::press(staff, Order::Cancel { army });
         }
-        home && organize::press(staff, Order::MoveArmy { army, destination })
+        if !(home && organize::press(staff, Order::MoveArmy { army, destination })) {
+            return false;
+        }
+        // 군함과 함께 건너던 사단은 직접 받은 명령을 하고 있어 군단의 집결을 따르지 않는다. 저마다 불러들인다.
+        if self.phase == Phase::Crossing && self.escorted {
+            let crossing = ground.troops().filter(|d| {
+                let army = d.own.as_ref().and_then(|own| own.army);
+                is_troop(ground, d) && army == Some(self.army)
+            });
+            for d in crossing.filter(|d| !d.retreating) {
+                send(staff, d, destination);
+            }
+        }
+        true
     }
 
     /// 돌아오기를 마쳤는가: 모두 떠난 땅에 있거나, 더 기다리지 않을 때가 됐다.
