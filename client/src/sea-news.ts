@@ -387,18 +387,19 @@ export class SeaWatch {
     for (const { cells, open, province, met } of pieces.values()) {
       const held = (of: readonly number[]) => store.divisions.filter((d) => !d.own && of.includes(d.province)).length;
       const first = (times: Map<number, number>) => cells.reduce<number | undefined>((t, p) => (times.has(p) ? Math.min(t ?? Infinity, times.get(p)!) : t), undefined);
-      const ringed = met && held(cells) ? first(this.ringed) ?? store.tick : undefined;
+      const [all, foes] = [held(cells), held(open)];
+      const ringed = met && all ? first(this.ringed) ?? store.tick : undefined;
       for (const p of cells) {
-        if (held(cells)) this.ashore.set(p, store.tick);
+        if (all) this.ashore.set(p, store.tick);
         if (ringed === undefined) this.ringed.delete(p);
         else this.ringed.set(p, ringed);
       }
-      const since = held(cells) ? ringed : first(this.ashore);
+      const since = all ? ringed : first(this.ashore);
       if (since === undefined || store.tick - since < GONE) continue;
       if (!open.length) continue; // it is news if that corps leaves off
-      if (!held(cells)) for (const p of cells) this.ashore.delete(p);
+      if (!all) for (const p of cells) this.ashore.delete(p);
       // What another corps is at is not told of. One of them may go in and out of sight. Those who stay are told of once.
-      const foes = held(open);
+      if (all && !foes && cells.some((p) => this.ringedTold.has(p))) continue; // those who were told of went over to the rest of it
       const again = open.some((p) => foes ? this.ringedTold.has(p) : store.tick - (this.emptied.get(p) ?? -Infinity) < QUIET);
       for (const p of open) {
         if (foes) this.ringedTold.add(p);

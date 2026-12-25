@@ -236,6 +236,9 @@ describe("the land that a landing leaves", () => {
       heard.push(...told.observe(store).filter((e) => e.kind === "left"));
     }
     expect(heard).toMatchObject([{ province: 1, cells: 1, foes: 1 }]);
+    // Gone over to where that corps is: nobody has left.
+    show([division(1, 2), division(2, 2), division(3, 2), enemy(8, 0), enemy(9, 0)], [wide, part] as Army[], [2, 2, 1, 1, 2, 2, 2]);
+    expect(told.observe(store).filter((e) => e.kind === "left")).toEqual([]);
     // Those who stand elsewhere are not around it.
     expect(run(new SeaWatch(), [holding], 30, [...north, division(3, 1), enemy(9, 3)])).toEqual([0]);
   });
