@@ -117,9 +117,9 @@ export function insteadOf(store: Store, port: number): number[] {
   return ports.filter((p) => fed(p, closed));
 }
 
-/** The ports of its land that the player closed, if this one is the only way that is left for supplies over the sea. */
-export function onlyPort(store: Store, port: number): number[] {
-  const others = portsBeside(store, port);
+/** The ports of its land that the player closed, if there are no others but this one and those got with it (`won`), and ships get to it. */
+export function onlyPort(store: Store, port: number, won: readonly number[]): number[] {
+  const others = portsBeside(store, port).filter((p) => !won.includes(p));
   if (!others.length || !others.every((p) => isPortClosed(store, p))) return [];
   return insteadOf(store, others[0]).includes(port) ? others : [];
 }

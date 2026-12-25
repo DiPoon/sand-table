@@ -197,7 +197,7 @@ export class SeaWatch {
       return true;
     };
     for (const province of won) {
-      const closed = onlyPort(store, province);
+      const closed = onlyPort(store, province, won);
       if (closed.length && due(`another ${province}`)) news.push({ kind: "another", province, closed });
     }
     news.push(...this.sunk(store));
@@ -288,7 +288,7 @@ export class SeaWatch {
       of.seas.set(sea, (of.seas.get(sea) ?? 0) + amount);
       for (const port of store.boundOver(sea)) {
         // The others were closed, and now it goes on with one that nothing was said of.
-        if (of.ports.size && !of.ports.has(port) && [...of.ports].every((p) => isPortClosed(store, p))) [of.toldAt, of.loud] = [-1, 0];
+        if (of.ports.size && !of.ports.has(port) && !isPortClosed(store, port) && [...of.ports].every((p) => isPortClosed(store, p))) [of.toldAt, of.loud] = [-1, 0];
         of.ports.add(port);
       }
     }
@@ -344,10 +344,12 @@ export class SeaWatch {
     const sunk = new Set(store.lastRemoved.filter((r) => r.destroyed).map((r) => r.id));
     const prey = new Set(before.flatMap((c) => c.prey));
     for (const id of prey) if (sunk.has(id) || store.division(id)?.retreating) this.downed.add(id);
-    for (const id of this.downed) if (!prey.has(id)) this.downed.delete(id);
+    // One that comes back to fight is after all not gone.
+    for (const id of this.downed) if (!prey.has(id) || store.division(id)?.retreating === false) this.downed.delete(id);
     return before.flatMap(({ ships, prey, at }): SeaEvent[] => {
       const there = ships.filter((id) => store.division(id)?.province === at && !store.division(id)!.retreating);
-      if (!there.length || ships.some((id) => still.has(id)) || prey.some((id) => this.downed.has(id) || store.division(id))) return [];
+      const left = prey.filter((id) => !this.downed.has(id));
+      if (!there.length || ships.some((id) => still.has(id)) || !left.length || left.some((id) => store.division(id))) return [];
       for (const id of there) this.bound.delete(id); // this says that they are there as well
       const keeps = there.filter((id) => store.fleets.some((f) => f.watch && f.ships.includes(id))).length;
       const home = keeps === there.length ? "all" : keeps ? "some" : "none";

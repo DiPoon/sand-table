@@ -373,6 +373,11 @@ describe("news of the sea", () => {
     expect(lost(1, [])).toMatchObject([{ story: 1, again: true, advice: "all", ports: [1] }]);
     expect(lost(5, [2])).toMatchObject([{ story: 1, again: true, advice: "port", ports: [5, 1] }]);
     expect(lost(5, [2])).toEqual([]);
+    // Both were closed at once: what was on its way is no reason to tell it again.
+    begin([]);
+    harbour();
+    lost(1, []);
+    expect(lost(5, [2, 4])).toEqual([]);
     // The first is still open: it is the same story.
     begin([]);
     harbour();
@@ -436,6 +441,15 @@ describe("news of the sea", () => {
     expect(over({ removed: [{ id: 20, reason: RemoveReason.DESTROYED }] }, on)).toEqual([]);
     expect(over({}, on)).toEqual([]);
     expect(over({})).toEqual([]);
+    // One of two went down before the other was lost; or it had retreated, but came back to fight.
+    const two = { chases: [{ ships: [8, 9], prey: [20, 21], at: 3 }] };
+    chase([ship(8, 3), ship(9, 3), ship(20, 3, foe), ship(21, 3, foe)], two);
+    expect(over({ removed: [{ id: 20, reason: RemoveReason.DESTROYED }] }, two)).toEqual([]);
+    expect(over({ removed: [{ id: 21 }] })).toMatchObject([{ kind: "lost" }]);
+    chase([ship(8, 3), ship(9, 3), ship(20, 3, foe)]);
+    over({ divisions: [ship(20, 3, { ...foe, retreating: true })] }, on);
+    over({ divisions: [ship(20, 4, foe)] }, on);
+    expect(over({ removed: [{ id: 20 }] })).toMatchObject([{ kind: "lost" }]);
     // It went down, or retreats: that is told as a victory. Called off on the way there is nothing to tell.
     chase([ship(8, 3), ship(9, 3), ship(20, 3, foe)]);
     expect(over({ removed: [{ id: 20, reason: RemoveReason.DESTROYED }] })).toEqual([]);

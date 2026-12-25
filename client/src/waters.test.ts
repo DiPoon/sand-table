@@ -10,7 +10,7 @@ import { seaNotices, SeaWatch } from "./sea-news";
 import { Store } from "./store";
 import { S } from "./strings";
 import { mapOf } from "./testkit";
-import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, isPortClosed, offPort, portsBeside, openedWith, opensAgain, severedBy, water } from "./waters";
+import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, isPortClosed, offPort, onlyPort, portsBeside, openedWith, opensAgain, severedBy, water } from "./waters";
 
 // home(0) ~ 1 ~ 2 ~ 3 ~ isle(4) the short way, and home(0) ~ 5 ~ 6 ~ 7 ~ 8 ~ isle(4) the long one. Land 9 lies behind home.
 const SEAS = [1, 2, 3, 5, 6, 7, 8];
@@ -231,6 +231,20 @@ describe("a port cut off by the player", () => {
       expect(insteadOf(store, 0)).toEqual([9]);
     });
 
+    it("is told of when two are won at once, but not next to one that was open before", () => {
+      const st = store.static!;
+      st.provinces[12] = { ...st.provinces[10], id: 12 };
+      st.neighbours[12] = [4];
+      st.neighbours[4].push(12);
+      st.lanes[12] = [11];
+      st.lanes[11].push(12);
+      store.provinces[12] = { ...store.provinces[10] };
+      plan([], [3, 8]);
+      expect(onlyPort(store, 10, [10, 12])).toEqual([4]);
+      expect(onlyPort(store, 12, [10, 12])).toEqual([4]);
+      expect(onlyPort(store, 10, [10])).toEqual([]);
+    });
+
     it("is opened as a whole if all of it was closed", () => {
       plan([], [3, 8, 11]);
       expect(closedBesides(store, 4)).toEqual([10]);
@@ -253,7 +267,8 @@ describe("a port cut off by the player", () => {
       expect(tell(0)).toEqual([]);
       const news = tell(1);
       expect(news).toEqual([{ kind: "another", province: 10, closed: [4] }]);
-      expect(seaNotices(news, (p) => `P${p}`, String)[0].text).toContain("P10에 새 항구 · 뱃길을 막은 P4 대신");
+      expect(seaNotices(news, (p) => `P${p}`, String)[0].text).toContain("P10에 항구를 얻음 · 뱃길을 막은 P4 대신");
+      expect(onlyPort(store, 10, [10])).toEqual([4]);
       tell(0);
       expect(tell(1)).toEqual([]); // once a day
       for (const forbidden of [[3], [3, 8, 11], [3, 8, 2]]) { // one is open, it is closed too, no ship gets there

@@ -61,6 +61,11 @@ describe("what a corps is at", () => {
     expect(text(MissionKind.MAINLAND)).toContain("다른 나라의 땅에 막힘");
     expect(text(MissionKind.OCCUPY, { queue: [{ ...mission(MissionKind.OCCUPY), targets: [3] }] })).toContain("바다 건너라면");
     expect(text(MissionKind.OCCUPY, { destination: 2 })).toContain("바다 건너라면");
+    expect(text(MissionKind.FRONT, { queue: [{ ...mission(MissionKind.FRONT), targets: [], coast: [2] }] })).toContain("다른 나라의 땅에 막힘");
+    // One that was sent there on its own does not help the others over the sea.
+    const a = army(1, { queue: [mission(MissionKind.OCCUPY)], wait: Wait.NO_PATH });
+    const sent = [division(1, { province: 3 }), division(2, { post: -1, path: [0] })];
+    expect(standing(makeStore(sent, [a]), a, [a]).text).toContain("바다 건너라면");
   });
 
   it("counts the divisions that recover by the stance of their corps, not those that retreat or go by direct orders", () => {

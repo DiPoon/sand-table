@@ -52,8 +52,9 @@ function overLand(store: Store, army: Army, plans: readonly Army[]): boolean {
   const st = store.static!;
   const mission = army.destination === undefined ? army.queue[0] : undefined;
   if (!mission) return false;
-  const goals = new Set([...mission.targets, ...mission.borders.map((b) => b.hostile)]);
-  const land = new Set(followers(store, army, plans).map((d) => d.province).filter((p) => st.passable(p)));
+  const led = followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct);
+  const goals = new Set([...mission.targets, ...mission.borders.map((b) => b.hostile), ...mission.ports, ...mission.coast]);
+  const land = new Set(led.map((d) => d.province).filter((p) => st.passable(p)));
   for (const p of land) {
     if (goals.has(p)) return true;
     for (const q of st.neighbours[p]) if (st.passable(q)) land.add(q);
