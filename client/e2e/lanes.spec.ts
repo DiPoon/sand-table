@@ -66,11 +66,8 @@ test("the player closes seas to supplies and opens them again", async ({ page })
   await expect(hint).toContainText("바다를 칠하면");
   await point(page, port);
   await expect(hint).toHaveText("바다 칸만 칠합니다");
-  await expect(page.locator(".held-tool")).toHaveText("브러시 · 인접 2칸까지");
 
   await test.step("a single cell, and the port that it cuts off", async () => {
-    await page.keyboard.press("[");
-    await page.keyboard.press("[");
     await expect(page.locator(".held-tool")).toHaveText("브러시 · 한 칸");
     // The same by hand, without a keyboard.
     const brush = page.locator(".sea-brush");
@@ -101,6 +98,16 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     await page.mouse.click(s.x, s.y + 20);
     await expect(page.locator(".panel .status-line", { hasText: "막은 바다뿐이라" }).first()).toBeVisible();
     await shot(page, "severed");
+    // One press on the port does all of it, both ways.
+    const lanes = page.locator(".panel .port-lanes");
+    await expect(lanes).toHaveText("이 항구의 뱃길 다시 열기");
+    await lanes.click();
+    await expect.poll(() => closed(page)).toEqual([]);
+    await expect(lanes).toHaveText("이 항구의 뱃길 막기");
+    await shot(page, "port");
+    await lanes.click();
+    await expect.poll(async () => (await closed(page)).sort()).toEqual([...off].sort());
+    await expect(page.locator(".confirm")).toBeHidden(); // no other port lies behind these seas
     await page.keyboard.press("Escape");
   });
 

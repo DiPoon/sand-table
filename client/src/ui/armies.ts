@@ -636,12 +636,15 @@ export class ArmyBar {
 function coverage(store: Store, army: Army): string {
   const front = army.queue[0], empty = unmanned(store, army);
   if (!front.ports.length && !front.coast.length) return S.coverage(empty.size);
-  const ports = S.emptyPorts(army.due.filter((p) => empty.has(p)).map((p) => placeName(store.static, p)));
+  const bare = army.due.filter((p) => empty.has(p));
+  const manned = new Set(bare.filter((p) => store.divisionsIn(p).some((d) => d.own && !d.retreating && !store.isShip(d))));
+  const names = (of: number[]) => of.map((p) => placeName(store.static, p));
+  const ports = [S.emptyPorts(names(bare.filter((p) => !manned.has(p)))), S.portsOfOthers(names([...manned]))].filter(Boolean).join(" · ");
   // "All in place" would sound as if the land in the middle were theirs too.
   const lands = heldLands(store, front);
   const [held] = [...lands.filter((land) => !land.under), ...lands];
   const cells = lands.reduce((n, land) => n + land.cells.length, 0);
-  if (held) return [empty.size ? S.coverage(empty.size) : "", ports, S.alarm.held(placeName(store.static, held.province), cells, held.under, held.sweeps)].filter(Boolean).join(" · ");
+  if (held) return [empty.size ? S.coverage(empty.size) : "", ports, S.alarm.held(placeName(store.static, held.province), cells, held.under)].filter(Boolean).join(" · ");
   return [S.coastCoverage(empty.size, borderCells(front).size > 0, army.due.length > 0, ...restOfCoast(store, army)), ports].filter(Boolean).join(" · ");
 }
 

@@ -8,6 +8,7 @@ import { placeName } from "./names";
 import { portOf } from "./roster";
 import type { Division, ProvinceState, Store, Work } from "./store";
 import { S } from "./strings";
+import { isPortClosed } from "./waters";
 
 const NOTHING: ReadonlySet<number> = new Set();
 
@@ -90,7 +91,8 @@ export function portHint(store: Store, province: number): string {
 
 /** That enemy warships, or the seas the player closed, keep the ships from a port, or from a coast that builds one, or "". */
 export function shutHint(store: Store, province: number): string {
-  if (store.supply.severed.includes(province)) return S.seaNews.severed(placeName(store.static, province));
+  // Once all the seas are open again the staff has yet to look.
+  if (store.supply.severed.includes(province) && store.supply.forbidden.length) return S.seaNews.severed(placeName(store.static, province), isPortClosed(store, province));
   if (!store.supply.shut.includes(province)) return "";
   // The work of a first port says it of itself.
   if (store.works.some((w) => w.province === province && isFirstPort(store, w) && w.lack === Lack.RAIDED)) return "";

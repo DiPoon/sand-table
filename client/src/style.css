@@ -1644,11 +1644,13 @@ button.danger {
   white-space: nowrap;
 }
 .site-controls .rally,
+.site-controls .port-lanes,
 .site-razes button {
   padding: 5px 8px;
   font-size: 13px;
 }
 .site-controls .rally[aria-pressed="true"],
+.site-controls .port-lanes[aria-pressed="true"],
 .formation .favor[aria-pressed="true"],
 .corps-tools .receive[aria-pressed="true"],
 .pick-here[aria-pressed="true"] {

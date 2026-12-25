@@ -147,10 +147,10 @@ describe("the land that a landing leaves", () => {
     expect(wait([division(1, 1), enemy(8, 0)], 20)).toEqual([]);
     expect(wait([division(1, 1)], 11)).toEqual([]);
     const news = wait([division(1, 1)], 3);
-    expect(news).toEqual([{ kind: "left", nation: "crimson", cells: 1, province: 0, foes: 0, sweeps: false }]);
+    expect(news).toEqual([{ kind: "left", nation: "crimson", cells: 1, province: 0, foes: 0 }]);
     // It is not told again when one goes in and out of sight.
     expect([...wait([division(1, 1), enemy(8, 0)], 2), ...wait([division(1, 1)], 14)]).toEqual([]);
-    expect(seaNotices(news, name, String)).toEqual([{ text: S.seaNews.left("crimson", 1, "P0", 0, false), urgent: true, province: 0, divisions: [] }]);
+    expect(seaNotices(news, name, String)).toEqual([{ text: S.seaNews.left("crimson", 1, "P0", 0), urgent: true, province: 0, divisions: [] }]);
   });
 
   it("is news too once the front stands around those who hold it, and once for as long as they do", () => {
@@ -165,17 +165,15 @@ describe("the land that a landing leaves", () => {
       }
       return out.filter((e) => e.kind === "left");
     };
-    // A sweep would take what is not ours.
-    store.designate = () => ({ ...front(), kind: MissionKind.SWEEP, targets: [0] });
     // Too few, or still on their way.
     expect(wait([division(1, 1), enemy(8, 0)], 40)).toEqual([]);
     expect(wait([division(1, 1), division(2, 2, { post: 1 }), enemy(8, 0)], 40)).toEqual([]);
     const around = [division(1, 1), division(2, 1), enemy(8, 0)];
     expect(wait(around, 12)).toEqual([]);
     const news = wait(around, 3);
-    expect(news).toEqual([{ kind: "left", nation: "crimson", cells: 1, province: 0, foes: 1, sweeps: true }]);
+    expect(news).toEqual([{ kind: "left", nation: "crimson", cells: 1, province: 0, foes: 1 }]);
     expect([...wait(around, 100), ...wait([division(1, 1), enemy(8, 0)], 5), ...wait(around, 40)]).toEqual([]);
-    expect(seaNotices(news, name, String)[0].text).toBe("P0 · crimson 사단 1개가 쥐고 있고, 전선의 사단이 둘러서 있습니다 · 전선은 스스로 되찾지 않습니다 · 되찾으려면 사단 몇을 다른 군단으로 나눠 섬멸(R)로 내 땅을 누르고(포위 지역 소탕) 실행하세요");
+    expect(seaNotices(news, name, String)[0].text).toBe("P0 · crimson 사단 1개가 쥐고 있고, 전선의 사단이 둘러서 있습니다 · 전선은 스스로 되찾지 않습니다 · 되찾아 지키려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, 지역 점령(G)으로 그 땅을 칠하고 실행하세요");
     // Taken back, and lost again.
     expect(wait([division(1, 1)], 2, [1, 1, 1, 1, 2, 2])).toEqual([]);
     expect(wait(around, 20)).toHaveLength(1);
@@ -183,7 +181,7 @@ describe("the land that a landing leaves", () => {
 
   it("is told by the province in it that is worth the most", () => {
     show([division(1, 2)], [army({ queue: [front({ borders: [{ friendly: 2, hostile: 1 }] })] })], [2, 2, 1, 1, 2, 2, 2]);
-    expect(heldLands(store, store.armies[0].queue[0])).toEqual([{ province: 1, cells: [0, 1], under: false, sweeps: false }]);
+    expect(heldLands(store, store.armies[0].queue[0])).toEqual([{ province: 1, cells: [0, 1], under: false }]);
     // Three of four there, but more elsewhere: it is we who landed, if we have more elsewhere too.
     const landed = (more: number[]) => {
       show([division(1, 2)], store.armies as Army[], [2, 2, 1, 2, 2, 2, 2, 2, ...more]);
@@ -213,12 +211,12 @@ describe("the land that a landing leaves", () => {
     const first = army({ queue: [front({ borders: [both[0]], coast: [] })] });
     expect(run(watch, [first], 30, north, [2, 1, 1, 1, 2, 2])).toEqual([0]);
     expect(run(watch, [holding], 30, all)).toEqual([3]);
-    const sweep = army({ id: 2, queue: [{ ...front({ ports: [], coast: [] }), kind: MissionKind.SWEEP, targets: [3] }] });
-    expect(run(new SeaWatch(), [holding, sweep], 30, all)).toEqual([0]);
+    const taking = army({ id: 2, queue: [{ ...front({ ports: [], coast: [] }), kind: MissionKind.OCCUPY, targets: [3] }] });
+    expect(run(new SeaWatch(), [holding, taking], 30, all)).toEqual([0]);
     // Nor what is left of it, unless that corps leaves off.
     const later = new SeaWatch();
-    expect(run(later, [first, { ...sweep, queue: [{ ...sweep.queue[0], targets: [0] }] }], 30, north, [2, 1, 1, 1, 2, 2])).toEqual([]);
-    expect(run(later, [first, { ...sweep, queue: [{ ...sweep.queue[0], targets: [0] }] }], 30, north.slice(0, 2), [2, 1, 1, 1, 2, 2])).toEqual([]);
+    expect(run(later, [first, { ...taking, queue: [{ ...taking.queue[0], targets: [0] }] }], 30, north, [2, 1, 1, 1, 2, 2])).toEqual([]);
+    expect(run(later, [first, { ...taking, queue: [{ ...taking.queue[0], targets: [0] }] }], 30, north.slice(0, 2), [2, 1, 1, 1, 2, 2])).toEqual([]);
     expect(run(later, [first], 2, north.slice(0, 2), [2, 1, 1, 1, 2, 2])).toEqual([0]);
     // Those who stand elsewhere are not around it.
     expect(run(new SeaWatch(), [holding], 30, [...north, division(3, 1), enemy(9, 3)])).toEqual([0]);

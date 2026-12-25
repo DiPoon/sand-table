@@ -1578,36 +1578,48 @@ fn those_who_fight_at_the_border_are_not_called_to_the_coast() {
     assert!(goals(&g).contains(&p(2)), "{:?}", goals(&g));
 }
 
-/// 전선은 빼앗긴 칸을 되찾지 않는다. 다른 군단에 내 땅의 소탕을 맡기면 되찾고, 그 뒤에 빼앗긴 칸도 되찾는다. 화면이 그렇게 말한다.
+/// 전선은 빼앗긴 칸을 되찾지 않는다. 다른 군단에 그 칸의 지역 점령을 맡기면 되찾아 지키고, 다시 빼앗기면 다시 친다. 화면이 그렇게
+/// 말한다. 전선을 맡은 군단의 다음 차례로 걸면 시작되지 않는다: 전선이 끝나지 않는다.
 #[test]
-fn a_sweep_by_another_corps_takes_back_what_a_landing_took() {
-    let mut world = long_island();
-    let c = add_army(&mut world, 0, "C");
-    let mut g = Game::new(world, &[73; 8], &[80]);
-    give(&mut g, 80, 1);
-    assert_eq!(g.operate(Task::Front(p(0))), []);
-    g.wait(300);
-    let theirs = |g: &Game, at: usize| g.state.provinces[at].controller.unwrap().index() == 1;
-    assert!(theirs(&g, 80));
-    for id in 1..=4 {
-        let assign = Order::Assign {
-            divisions: vec![DivisionId(id)],
-            to: sim::Membership::Corps(c.since(0)),
+fn another_corps_told_to_occupy_takes_back_what_a_landing_took() {
+    for own_queue in [false, true] {
+        let mut world = long_island();
+        let c = add_army(&mut world, 0, "C");
+        let mut g = Game::new(world, &[73; 8], &[80]);
+        give(&mut g, 80, 1);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(300);
+        let theirs = |g: &Game| g.state.provinces[80].controller.unwrap().index() == 1;
+        assert!(theirs(&g));
+        for id in 1..=4 {
+            let assign = Order::Assign {
+                divisions: vec![DivisionId(id)],
+                to: sim::Membership::Corps(c.since(0)),
+            };
+            assert_eq!(g.order(0, assign), []);
+        }
+        let (army, order_id) = if own_queue { (A, 2) } else { (c, 1) };
+        let queue = Order::Queue {
+            army,
+            order_id,
+            task: Task::Occupy(vec![p(80)]),
         };
-        assert_eq!(g.order(0, assign), []);
+        assert_eq!(g.order(0, queue), []);
+        assert_eq!(g.order(0, Order::Start { army }), []);
+        g.wait(300);
+        assert_eq!(theirs(&g), own_queue);
+        if own_queue {
+            continue;
+        }
+        assert!(g.count(80) > 0, "nobody holds it: {:?}", g.stands());
+        // 거기 있던 사단이 비킨 사이에 다시 빼앗겼다.
+        for d in g.state.divisions.iter_mut().filter(|d| d.location == p(80)) {
+            d.location = p(66);
+        }
+        give(&mut g, 80, 1);
+        g.wait(300);
+        assert!(!theirs(&g) && g.count(80) > 0, "{:?}", g.stands());
     }
-    let queue = Order::Queue {
-        army: c,
-        order_id: 1,
-        task: Task::Destroy(p(0)),
-    };
-    assert_eq!(g.order(0, queue), []);
-    assert_eq!(g.order(0, Order::Start { army: c }), []);
-    g.wait(300);
-    assert!(!theirs(&g, 80));
-    give(&mut g, 101, 1);
-    g.wait(300);
-    assert!(!theirs(&g, 101));
 }
 
 /// 앞바다에 보이는 적의 군함은 내릴 수 없다. 떠나는 사단도 내리지 않는다. 둘 다 온 적으로 세지 않는다.

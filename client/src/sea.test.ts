@@ -339,9 +339,13 @@ describe("news of the sea", () => {
     return watch.observe(store);
   };
 
+  /** Makes the landing a port of the player's. */
+  const harbour = () => Object.assign(store.provinces[5], { controller: 1, hub: 1, own: store.provinces[1].own });
+
   it("tells of losses at once, and then each day what they have come to, as one story", () => {
     begin([]);
-    const sunk = { kind: "sunk", story: 1, province: 3, seas: 1, ports: [5], seen: 0 };
+    harbour();
+    const sunk = { kind: "sunk", story: 1, province: 3, seas: 1, ports: [5], seen: 0, advice: "all" };
     expect(after(lose(4))).toEqual([{ ...sunk, again: true, amount: 4, days: 1 }]);
     for (let i = 0; i < 23; i++) expect(after(lose(1))).toEqual([]);
     expect(after(lose(1))).toEqual([{ ...sunk, again: false, amount: 28, days: 2 }]);
@@ -351,10 +355,23 @@ describe("news of the sea", () => {
     expect(after(lose(0))).toEqual([{ ...sunk, again: false, amount: 35, days: 2 }]);
     for (let i = 0; i < 47; i++) expect(after(lose(0))).toEqual([]);
     // It goes on, some days after it was last worth a look, and has come to more than twice as much.
-    expect(after(lose(1))).toEqual([{ ...sunk, again: true, amount: 36, days: 5 }]);
+    expect(after(lose(1))).toEqual([{ ...sunk, again: true, amount: 36, days: 5, advice: "port" }]);
     // After days without any loss it is another one.
     for (let i = 0; i < 73; i++) expect(after(lose(0))).toEqual([]);
-    expect(after(lose(2))).toEqual([{ ...sunk, story: 2, again: true, amount: 2, days: 1 }]);
+    expect(after(lose(2))).toEqual([{ ...sunk, story: 2, again: true, amount: 2, days: 1, advice: "" }]);
+  });
+
+  it("does not tell the player again to close seas that are closed", () => {
+    const told = (forbidden: number[]) => {
+      begin([]);
+      harbour();
+      next(lose(4));
+      store.planned(create(StaffPlanSchema, { supply: { forbidden } })); // each view comes with a plan
+      return watch.observe(store);
+    };
+    expect(told([])).toMatchObject([{ kind: "sunk", advice: "all" }]);
+    expect(told([1])).toMatchObject([{ kind: "sunk", advice: "port" }]);
+    expect(told(store.static!.lanes[5].filter((p) => store.static!.isSea(p)))).toMatchObject([{ kind: "sunk", advice: "" }]);
   });
 
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {
@@ -504,8 +521,8 @@ describe("news of the sea", () => {
 
   it("puts all of a kind in one line, that leads to them", () => {
     const events: SeaEvent[] = [
-      { kind: "sunk", story: 1, again: true, amount: 4, days: 1, province: 3, seas: 1, ports: [], seen: 0 },
-      { kind: "sunk", story: 1, again: false, amount: 9, days: 2, province: 3, seas: 1, ports: [5, 6], seen: 2 },
+      { kind: "sunk", story: 1, again: true, amount: 4, days: 1, province: 3, seas: 1, ports: [], seen: 0, advice: "all" },
+      { kind: "sunk", story: 1, again: false, amount: 9, days: 2, province: 3, seas: 1, ports: [5, 6], seen: 2, advice: "all" },
       { kind: "sighted", story: 2, again: true, nation: "A", ships: true, count: 2, province: 4, shore: 1 },
       { kind: "arrived", ships: [8, 9], name: "8함", province: 2 },
       { kind: "struck", name: "1사단", division: 1, province: 3 },
@@ -523,7 +540,7 @@ describe("news of the sea", () => {
     expect(lines[3].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
     expect(lines[4].text).toBe("8함 외 1척 · P2에 다 왔습니다");
     expect(lines[5]).toMatchObject({ story: 1, again: true });
-    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳(으)로 가던 것 · 보이는 적 군함 2척 · 내 군함이 함께 있으면 맞지 않습니다 · 경제 지도의 \"바닷길 막기\"로 칠하면 피해 갑니다");
+    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳(으)로 가던 것 · 보이는 적 군함 2척 · 지키려면 함대에 바닷길 지키기(V) · 그 바다만 피하려면 경제 지도의 \"바닷길 막기\"로 칠하기 · P5(으)로 아예 보내지 않으려면 그 항구를 눌러 \"이 항구의 뱃길 막기\"");
     expect(lines[6].text).toBe("A 군함 2척이 P1 가까운 바다에 보입니다");
   });
 });

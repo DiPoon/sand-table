@@ -9,6 +9,19 @@ export const WATER_LAYERS = [1, 2, 3, 5, 8];
 /** What the brush paints on, and goes on to from there. */
 export const water = (st: StaticInfo) => ({ holds: (p: number) => st.isSea(p), next: (p: number) => st.lanes[p] });
 
+/** The seas right off a port: with these closed no ship goes there, or leaves from there. */
+export const offPort = (st: StaticInfo, port: number): number[] => st.lanes[port].filter((p) => st.isSea(p));
+
+/** Whether the player has closed all of them. */
+export function isPortClosed(store: Store, port: number): boolean {
+  const off = offPort(store.static!, port);
+  return off.length > 0 && off.every((sea) => store.supply.forbidden.includes(sea));
+}
+
+/** The ports that supplies are on their way to now over seas that are about to be closed. */
+export const boundThrough = (store: Store, closed: ReadonlySet<number>): number[] =>
+  [...new Set(store.sends.filter((s) => s.path.some((p) => closed.has(p))).map((s) => store.landing(s.path)))];
+
 /** The provinces of the player's that divisions walk to from this one without leaving their own land. */
 function landOf(store: Store, from: number): Set<number> {
   const land = new Set([from]);
@@ -62,4 +75,11 @@ export function severedBy(store: Store, closed: ReadonlySet<number>): number[] {
     if (reached(store, p, land, closed)) return [];
     return live.has(p) || reached(store, p, land, new Set()) ? [p] : [];
   });
+}
+
+/** The other ports that no ship could get to any more with the seas right off this one closed as well. */
+export function behindPort(store: Store, port: number): number[] {
+  const { forbidden } = store.supply;
+  const already = new Set(severedBy(store, new Set(forbidden)));
+  return severedBy(store, new Set([...forbidden, ...offPort(store.static!, port)])).filter((p) => p !== port && !already.has(p));
 }

@@ -10,7 +10,7 @@ import { placeName } from "../names";
 import { type ProductionList, type Store, switchable, tearsDown, type Work } from "../store";
 import { S } from "../strings";
 import { type BuildTool, type Job, moved, type Row, standard, switched, type WorksCommand } from "../works";
-import { el, whole } from "./dom";
+import { el, setText, whole } from "./dom";
 
 export interface WorksActions {
   tool(tool: BuildTool | null): void;
@@ -65,9 +65,6 @@ function button(parent: HTMLElement, cls: string, text: string, title: string) {
   return b;
 }
 
-const setText = (e: HTMLElement, text: string) => {
-  if (e.textContent !== text) e.textContent = text;
-};
 
 export const provinceName = (store: Store, id: number) => placeName(store.static, id);
 

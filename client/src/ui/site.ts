@@ -5,7 +5,9 @@ import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import type { Store } from "../store";
 import { S } from "../strings";
 import type { BuildKind, WorksCommand } from "../works";
-import { el, whole } from "./dom";
+import { isPortClosed } from "../waters";
+import { shutHint } from "../lack";
+import { el, setText, whole } from "./dom";
 import { provinceName } from "./works";
 
 export interface SiteActions {
@@ -15,6 +17,8 @@ export interface SiteActions {
   raze(kind: BuildKind, province: number, other: number): void;
   /** Pile up products in a province before most others, or no longer. */
   rally(province: number, on: boolean): void;
+  /** Send no supplies to a port or from it by ship, or do so again. */
+  closePort(province: number, on: boolean): void;
 }
 
 /** Sets the options of a list, and leaves an open one alone while they are the same. */
@@ -45,6 +49,9 @@ export class SiteControls {
   private readonly byHand: HTMLElement;
   private readonly elsewhere: HTMLElement;
   private readonly rally: HTMLButtonElement;
+  private readonly lanes: HTMLButtonElement;
+  /** Why no ship gets to it. */
+  private readonly shut: HTMLElement;
   private readonly razing: HTMLDetailsElement;
   private readonly razes: HTMLElement;
   /** The province and the selected corps the list of corps was last set for. */
@@ -63,6 +70,9 @@ export class SiteControls {
     };
     this.rally = button(this.root, "rally");
     this.rally.textContent = S.rally;
+    this.lanes = button(this.root, "port-lanes");
+    this.lanes.title = S.waters.portHint;
+    this.shut = el("p", "status-line shortage", this.root);
     const row = el("div", "site-build", this.root);
     this.build = { factory: button(row, "build-factory"), hub: button(row, "build-hub") };
     this.form = el("div", "raise", this.root);
@@ -119,6 +129,14 @@ export class SiteControls {
     this.rally.setAttribute("aria-pressed", String(rallied));
     this.rally.title = view.hub <= 0 && view.factory > 0 ? `${S.rallyHint} · ${S.rallyFactory}` : S.rallyHint;
     this.rally.onclick = () => this.actions.rally(province, !rallied);
+    const closed = isPortClosed(store, province);
+    this.lanes.hidden = !store.isPort(province);
+    this.lanes.setAttribute("aria-pressed", String(closed));
+    setText(this.lanes, closed ? S.waters.openPort : S.waters.closePort);
+    this.lanes.onclick = () => this.actions.closePort(province, !closed);
+    const shut = shutHint(store, province);
+    this.shut.hidden = !shut;
+    setText(this.shut, shut);
     this.updateRazes(store, province);
     const kinds = { factory: WorkKind.FACTORY, hub: WorkKind.HUB } as const;
     for (const key of ["factory", "hub"] as const) {

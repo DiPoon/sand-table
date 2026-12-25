@@ -8,6 +8,7 @@ import { stopsOf } from "./ops";
 import { followers } from "./standing";
 import { type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
 import { S } from "./strings";
+import { isPortClosed } from "./waters";
 
 /** Something that goes on for a while and is told in one notice, which is written anew as it does. */
 interface Goes {
@@ -22,11 +23,13 @@ export type SeaEvent =
   | ({ kind: "sighted"; nation: string; ships: boolean; count: number; province: number; shore: number } & Goes)
   // All that was lost there so far. `province`: where most of it was, of so many `seas`; `ports`: where it was bound for;
   // `seen`: the enemy's warships in sight where the last of it was lost.
-  | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number } & Goes)
+  | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number; advice: "all" | "port" | "" } & Goes)
   | { kind: "arrived"; ships: number[]; name: string; province: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
-  | { kind: "shut" | "quay" | "severed"; province: number }
+  | { kind: "shut" | "quay"; province: number }
+  // `whole`: by the seas right off it, all of them closed.
+  | { kind: "severed"; province: number; whole: boolean }
   // The seas off these ports, the most valuable first, have lost the last warship that held them. `guards`: how many
   // divisions of the player's stand in each.
   | { kind: "bare"; ports: number[]; guards: number[] }
@@ -36,7 +39,7 @@ export type SeaEvent =
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
   // Land that a landing took, with so many enemies in sight on it, around whom the front stands, or none: a front does
   // not take it back on its own.
-  | { kind: "left"; nation: string; cells: number; province: number; foes: number; sweeps: boolean }
+  | { kind: "left"; nation: string; cells: number; province: number; foes: number }
   // `taken`: the province is lost already. Otherwise they still fight for it.
   | { kind: "landed"; nation: string; divisions: number; province: number; taken: boolean };
 
@@ -80,6 +83,8 @@ interface Losses {
   story: number;
   seas: Map<number, number>;
   ports: Set<number>;
+  /** The port that the notice is about, and what it says can be done. It stays while the notice does. */
+  advice: { port: number; text: "all" | "port" | "" };
   from: number;
   at: number;
   /** What it came to, and when, when it was last worth another look; and when it was last told at all. */
@@ -114,6 +119,8 @@ export class SeaWatch {
   private readonly ringed = new Map<number, number>();
   /** Provinces that were told to be held so. */
   private readonly ringedTold = new Set<number>();
+  /** How often the player was told what to do about losses on the way to a port, and when last. */
+  private readonly advised = new Map<number, { times: number; at: number }>();
   /** When each thing was last told, by what it is about. */
   private told = new Map<string, number>();
 
@@ -135,6 +142,7 @@ export class SeaWatch {
     this.emptied.clear();
     this.ringed.clear();
     this.ringedTold.clear();
+    this.advised.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -155,7 +163,7 @@ export class SeaWatch {
     }
     for (const [port, at] of this.severed) if (store.tick - at > QUIET) this.severed.delete(port);
     for (const province of store.supply.severed) {
-      if (last && !this.severed.has(province)) news.push({ kind: "severed", province });
+      if (last && !this.severed.has(province)) news.push({ kind: "severed", province, whole: isPortClosed(store, province) });
       this.severed.set(province, store.tick);
     }
     news.push(...this.sighted(store, !last), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.left(store));
@@ -247,7 +255,7 @@ export class SeaWatch {
     for (const [sea, amount] of store.lostIn()) {
       let of = this.losses.find((l) => [...reach(st, sea, TOGETHER)].some((p) => l.seas.has(p)));
       if (!of) {
-        of = { story: ++this.stories, seas: new Map(), ports: new Set(), from: tick, at: tick, loud: 0, loudAt: tick, toldAt: -1 };
+        of = { story: ++this.stories, seas: new Map(), ports: new Set(), advice: { port: -1, text: "" }, from: tick, at: tick, loud: 0, loudAt: tick, toldAt: -1 };
         this.losses.push(of);
       }
       of.at = tick;
@@ -260,15 +268,35 @@ export class SeaWatch {
       const amount = [...l.seas.values()].reduce((n, x) => n + x, 0);
       const again = l.toldAt < 0 || (amount >= 2 * l.loud && tick - l.loudAt >= OVER);
       l.toldAt = tick;
-      if (again) [l.loud, l.loudAt] = [amount, tick];
+      if (again) {
+        [l.loud, l.loudAt] = [amount, tick];
+        l.advice = this.advise(store, l.ports);
+      }
+      const { port, text: advice } = l.advice;
       const province = most(l.seas);
       const seen = store.divisions.filter((d) => !d.own && store.isShip(d) && l.seas.has(d.province)).length;
       out.push({
         kind: "sunk", story: l.story, again, amount, days: Math.floor((l.at - l.from) / RAIL_DAY) + 1,
-        province, seas: l.seas.size, ports: [...l.ports], seen,
+        province, seas: l.seas.size, ports: [...l.ports].sort((a, b) => Number(b === port) - Number(a === port)), seen, advice,
       });
     }
     return out;
+  }
+
+  /**
+   * What to say of losses on the way to these ports, and of which one. All that can be done is told once for each port.
+   * After that, or once the player has closed seas and still loses, it is how to give up the port, once; and then
+   * nothing any more.
+   */
+  private advise(store: Store, ports: Iterable<number>): Losses["advice"] {
+    for (const [port, { at }] of this.advised) if (store.tick - at > PATROL) this.advised.delete(port);
+    const times = (port: number) => this.advised.get(port)?.times ?? (store.supply.forbidden.length ? 1 : 0);
+    const open = [...ports].filter((p) => store.isPort(p) && !isPortClosed(store, p));
+    const port = open.sort((a, b) => times(a) - times(b))[0];
+    if (port === undefined) return { port: -1, text: "" };
+    const n = times(port);
+    this.advised.set(port, { times: n + 1, at: store.tick });
+    return { port, text: n === 0 ? "all" : n === 1 ? "port" : "" };
   }
 
   /** Warships that are where the player sent them, once all that were sent there are. Those on watch come and go on their own. */
@@ -342,7 +370,7 @@ export class SeaWatch {
     for (const times of [this.ashore, this.ringed]) for (const p of times.keys()) if (!all.has(p)) times.delete(p);
     // Land that is ours again may be lost anew.
     for (const p of this.ringedTold) if (store.provinces[p].controller === store.factionId) this.ringedTold.delete(p);
-    for (const { cells, province, under, sweeps, met } of pieces.values()) {
+    for (const { cells, province, under, met } of pieces.values()) {
       const foes = store.divisions.filter((d) => !d.own && cells.includes(d.province)).length;
       const first = (times: Map<number, number>) => cells.reduce<number | undefined>((t, p) => (times.has(p) ? Math.min(t ?? Infinity, times.get(p)!) : t), undefined);
       const ringed = met && foes ? first(this.ringed) ?? store.tick : undefined;
@@ -363,7 +391,7 @@ export class SeaWatch {
       }
       if (again) continue;
       const nation = st.faction(store.provinces[province].controller);
-      out.push({ kind: "left", nation: nation?.name || nation?.key || "?", cells: cells.length, province, foes, sweeps });
+      out.push({ kind: "left", nation: nation?.name || nation?.key || "?", cells: cells.length, province, foes });
     }
     return out;
   }
@@ -467,7 +495,9 @@ export function seaNotices(
     const shut = events.flatMap((e) => (e.kind === kind ? [e] : []));
     if (!shut.length) continue;
     const ports = shut.map((e) => e.province);
-    out.push({ text: S.seaNews[kind](ports.map(nameOf).join(", ")), urgent: true, province: ports[0], divisions: [] });
+    const names = ports.map(nameOf).join(", ");
+    const text = kind === "severed" ? S.seaNews.severed(names, shut.every((e) => e.kind === "severed" && e.whole)) : S.seaNews[kind](names);
+    out.push({ text, urgent: true, province: ports[0], divisions: [] });
   }
   const bare = new Map(events.flatMap((e) => (e.kind === "bare" ? e.ports.map((p, i) => [p, e.guards[i]] as const) : [])));
   if (bare.size) {
@@ -480,7 +510,7 @@ export function seaNotices(
     if (e.kind === "beaten") out.push({ text: S.seaNews.beaten(e.nation, e.count, e.sunk, nameOf(e.province)), urgent: false, province: e.province, divisions: [] });
   }
   for (const e of events) {
-    if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province), e.foes, e.sweeps), urgent: true, province: e.province, divisions: [] });
+    if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province), e.foes), urgent: true, province: e.province, divisions: [] });
   }
   const arrived = events.filter((e) => e.kind === "arrived");
   if (arrived.length) {
@@ -498,8 +528,10 @@ export function seaNotices(
   for (const e of stories.values()) {
     const { province, story, again } = e;
     const text = e.kind === "sighted" ? S.seaNews.sighted(e.nation, e.ships, e.count, nameOf(e.shore))
-      : S.seaNews.sunk(amountOf(Math.max(1, e.amount)), nameOf(province), e.seas, e.days, e.ports.map(nameOf), e.seen);
-    out.push({ text, urgent: true, province, divisions: [], story, again });
+      : S.seaNews.sunk(amountOf(Math.max(1, e.amount)), nameOf(province), e.seas, e.days, e.ports.map(nameOf), e.seen, e.advice);
+    // What there is to press is in the panel of the port by then.
+    const to = e.kind === "sunk" && e.advice === "port" ? e.ports[0] : province;
+    out.push({ text, urgent: true, province: to, divisions: [], story, again });
   }
   return out;
 }

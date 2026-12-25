@@ -47,7 +47,7 @@ import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
-import { severedBy, WATER_LAYERS, water } from "../waters";
+import { behindPort, boundThrough, offPort, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -196,7 +196,7 @@ export class Game {
   private holding = false; // Shift is down: the eraser for as long
   private sector = 0;
   private landSize = 1;
-  private waterSize = 3; // a sea is wide
+  private waterSize = 1; // a few provinces of it are a strait
   private stroke: Stroke | null = null;
   private strokeLast: Point | null = null;
   private inputError?: HTMLElement;
@@ -288,6 +288,7 @@ export class Game {
       works: (cmds) => this.sendWorks(cmds),
       raze: (kind, province, other) => this.askRaze(kind, province, other),
       rally: (province, on) => this.sendRally(province, on),
+      closePort: (province, on) => this.closePort(province, on),
       pick: (ids) => this.pick(ids),
       find: (id) => this.find(id),
       aimWatch: (on) => {
@@ -885,6 +886,23 @@ export class Game {
     if (!this.session.order({ case: "forbidWaters", value: { provinces: [...provinces], on } })) this.unsent();
   }
 
+  /** The seas right off a port, all at once. That others lie behind them is worth a question. */
+  private closePort(port: number, on: boolean) {
+    const { store } = this;
+    const off = offPort(store.static!, port);
+    if (!on) return this.closeWaters(off.filter((p) => store.supply.forbidden.includes(p)), false);
+    const close = () => this.closeWaters(off.filter((p) => !store.supply.forbidden.includes(p)), true);
+    const others = behindPort(store, port);
+    if (!others.length) return close();
+    this.confirm.ask({
+      title: S.waters.portAsk(provinceName(store, port)),
+      text: () => (store.provinces[port].own && store.status?.phase === MatchPhase.RUNNING ? S.waters.portText(others.map((p) => provinceName(store, p))) : null),
+      yes: S.waters.portYes,
+      no: S.waters.portNo,
+      then: close,
+    });
+  }
+
   private sendWorks(cmds: WorksCommand[]) {
     for (const cmd of cmds) {
       const seq = this.session.command(cmd);
@@ -1031,7 +1049,9 @@ export class Game {
     const { painted } = this.stroke ?? this.begin(hover);
     this.hl.closed = painted;
     const cut = severedBy(this.store, painted).map((p) => provinceName(this.store, p));
-    return { text: [S.waters.painted(painted.size), cut.length > 0 && S.waters.cut(cut)].filter(Boolean).join(" · "), invalid: false, costly: cut.length > 0 };
+    const fresh = new Set([...painted].filter((p) => !this.store.supply.forbidden.includes(p)));
+    const around = boundThrough(this.store, fresh).map((p) => provinceName(this.store, p)).filter((name) => !cut.includes(name));
+    return { text: [S.waters.painted(painted.size), cut.length > 0 && S.waters.cut(cut), around.length > 0 && S.waters.around(around)].filter(Boolean).join(" · "), invalid: false, costly: cut.length > 0 };
   }
 
   /** What the building tool would do where the pointer is. */
@@ -2334,7 +2354,7 @@ export class Game {
       }
       const corps = this.plans.lineup().find((c) => c.place === n);
       if (corps && corps.id > 0) this.selectArmy(corps.id);
-      else this.toasts.show(S.noCorps(n));
+      else this.toasts.show(corps ? S.corpsSoon(n) : S.noCorps(n));
     } else if ("+=-_".includes(e.key) && status) {
       const speed = (this.askedSpeed || status.speed) + ("+=".includes(e.key) ? 1 : -1);
       if (!this.store.isHost || SPEEDS.includes(speed)) this.setSpeed(speed);

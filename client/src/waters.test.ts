@@ -10,7 +10,7 @@ import { seaNotices, SeaWatch } from "./sea-news";
 import { Store } from "./store";
 import { S } from "./strings";
 import { mapOf } from "./testkit";
-import { severedBy, water } from "./waters";
+import { behindPort, boundThrough, isPortClosed, offPort, severedBy, water } from "./waters";
 
 // home(0) ~ 1 ~ 2 ~ 3 ~ isle(4) the short way, and home(0) ~ 5 ~ 6 ~ 7 ~ 8 ~ isle(4) the long one. Land 9 lies behind home.
 const SEAS = [1, 2, 3, 5, 6, 7, 8];
@@ -104,7 +104,7 @@ describe("a port cut off by the player", () => {
   it("says so where the player looks", () => {
     plan([4]);
     expect(store.supply).toMatchObject({ forbidden: [2, 6], severed: [4] });
-    expect(shutHint(store, 4)).toBe(S.seaNews.severed("p4"));
+    expect(shutHint(store, 4)).toBe(S.seaNews.severed("p4", false));
     const [d] = store.divisions;
     expect(lackText(store, d)).toBe(S.lack[Lack.FORBIDDEN]);
     expect(urgent(store, d)).toBe(true);
@@ -112,12 +112,39 @@ describe("a port cut off by the player", () => {
     expect(shutHint(store, 4)).toBe("");
   });
 
+  it("is opened with its own button only if the seas right off it are all closed", () => {
+    plan([4], [3]);
+    expect(isPortClosed(store, 4)).toBe(false);
+    plan([4], offPort(store.static!, 4));
+    expect(store.supply.forbidden).toEqual([3, 8]);
+    expect(isPortClosed(store, 4)).toBe(true);
+    expect(isPortClosed(store, 9)).toBe(false); // no port has no seas to close
+    expect(shutHint(store, 4)).toBe(S.seaNews.severed("p4", true));
+  });
+
+  it("says nothing of closed seas any more once none are, before the staff has looked again", () => {
+    plan([4], []);
+    expect(shutHint(store, 4)).toBe("");
+  });
+
+  it("leaves other ports behind it that ships get to no more, but not those they never got to", () => {
+    expect(behindPort(store, 0)).toEqual([4]);
+    expect(behindPort(store, 4)).toEqual([]);
+    plan([4], [1, 5]);
+    expect(behindPort(store, 0)).toEqual([]);
+  });
+
+  it("tells who goes another way for the seas that are painted", () => {
+    expect(boundThrough(store, new Set([2]))).toEqual([4]);
+    expect(boundThrough(store, new Set([6]))).toEqual([]);
+  });
+
   it("is told of once for as long as it lasts", () => {
     const watch = new SeaWatch();
     watch.observe(store);
     plan([4]);
-    expect(watch.observe(store)).toEqual([{ kind: "severed", province: 4 }]);
+    expect(watch.observe(store)).toEqual([{ kind: "severed", province: 4, whole: false }]);
     expect(watch.observe(store)).toEqual([]);
-    expect(seaNotices([{ kind: "severed", province: 4 }], (p) => `P${p}`, String)).toMatchObject([{ text: S.seaNews.severed("P4"), province: 4, urgent: true }]);
+    expect(seaNotices([{ kind: "severed", province: 4, whole: false }], (p) => `P${p}`, String)).toMatchObject([{ text: S.seaNews.severed("P4", false), province: 4, urgent: true }]);
   });
 });

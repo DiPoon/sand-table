@@ -2,7 +2,7 @@
 // divisions the staff has sent to the shore they are off, and what they left behind when they are gone. The staff
 // decides who goes (docs/operations.md section 5.2); this only counts. Knows the store, not the DOM.
 
-import { MissionKind, TaskKind } from "./gen/sandtable/v1/staff_pb";
+import { MissionKind } from "./gen/sandtable/v1/staff_pb";
 import { borderCells } from "./ops";
 import type { Army, Division, Mission, Store } from "./store";
 import { S } from "./strings";
@@ -126,8 +126,6 @@ export interface Held {
   cells: number[];
   /** Another corps is at it already. */
   under: boolean;
-  /** A sweep of our land takes it: not so if it is the mainland of its nation, or not shut in. */
-  sweeps: boolean;
 }
 
 /** The pieces of it, the one worth the most first. */
@@ -144,29 +142,7 @@ export function heldLands(store: Store, front: Mission | undefined): Held[] {
     for (const p of piece) for (const q of st.neighbours[p]) if (left.has(q)) piece.add(q);
     for (const p of piece) left.delete(p);
     const cells = [...piece].sort((a, b) => a - b);
-    const ours = cells.flatMap((p) => st.neighbours[p]).find((p) => store.provinces[p].controller === store.factionId);
-    const swept = ours === undefined ? null : sweepFrom(store, ours);
-    out.push({
-      province: [...cells].sort(better)[0], cells,
-      under: cells.every((p) => at.has(p)), sweeps: !!swept && cells.every((p) => swept.has(p)),
-    });
+    out.push({ province: [...cells].sort(better)[0], cells, under: cells.every((p) => at.has(p)) });
   }
   return out.sort((a, b) => better(a.province, b.province));
 }
-
-/** What a sweep from here would go for, as the staff says. Asked anew only when land has changed hands. */
-function sweepFrom(store: Store, from: number): ReadonlySet<number> {
-  let last = sweeps.get(store);
-  if (!last || last.control.length !== store.provinces.length || store.provinces.some((p, i) => p.controller !== last!.control[i])) {
-    last = { control: store.provinces.map((p) => p.controller), from: new Map() };
-    sweeps.set(store, last);
-  }
-  let targets = last.from.get(from);
-  if (!targets) {
-    const mission = store.designate({ kind: TaskKind.DESTROY, provinces: [from] });
-    targets = new Set(mission?.kind === MissionKind.SWEEP ? mission.targets : []);
-    if (mission !== undefined) last.from.set(from, targets); // the staff may not be there yet
-  }
-  return targets;
-}
-const sweeps = new WeakMap<Store, { control: number[]; from: Map<number, ReadonlySet<number>> }>();
