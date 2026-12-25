@@ -1230,7 +1230,7 @@ impl Landing {
         let (ready, late): (Vec<_>, Vec<_>) = troops
             .iter()
             .copied()
-            .filter(|d| !d.retreating)
+            .filter(|d| !d.retreating && !is_spent(ground, d))
             .partition(|d| d.province == self.from);
         // 병종마다 다른 바다로 가면 참모가 가장 많은 쪽에 모은다.
         let mut seas = ready.iter();

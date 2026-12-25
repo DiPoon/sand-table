@@ -1153,6 +1153,40 @@ fn one_that_is_worn_out_follows_once_it_has_recovered() {
     assert!(d.location.index() % 12 >= 8, "{:?}", d.location);
 }
 
+/// 떠날 때 물러나기는 마쳤지만 아직 지친 사단도 함께 나서지 않는다.
+#[test]
+fn one_that_is_worn_out_when_they_sail_stays_until_it_has_recovered() {
+    let mut world = two_islands(16, 2, 5);
+    world.rules.naval.transport_speed = 8;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [ATTACK, None]);
+    let landing = |g: &Match| g.opponent(0).general().landing().cloned();
+    g.until("a landing is planned", 300, |g| landing(g).is_some());
+    let army = landing(&g).unwrap().army;
+    let late = g.of(0, false).find(|d| d.army == Some(army)).unwrap().id;
+    for _ in 0..300 {
+        if landing(&g).is_some_and(|l| l.phase == Phase::Crossing) {
+            break;
+        }
+        let d = g.state.divisions.iter_mut().find(|d| d.id == late).unwrap();
+        if d.location == p(3) {
+            d.org = 100;
+        }
+        g.tick(&[]);
+    }
+    assert!(landing(&g).is_some_and(|l| l.escorted));
+    let mut trips = 0;
+    let mut was_afloat = false;
+    for _ in 0..100 {
+        g.tick(&[]);
+        let d = g.of(0, false).find(|d| d.id == late).unwrap();
+        let afloat = g.world.is_sea(d.location);
+        trips += usize::from(afloat && !was_afloat);
+        was_afloat = afloat;
+    }
+    assert_eq!(trips, 1);
+}
+
 /// 되찾았을 때 나머지가 이미 해안을 땄어도 뒤따른다.
 #[test]
 fn one_that_recovers_after_the_landing_follows_too() {
