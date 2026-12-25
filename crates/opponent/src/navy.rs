@@ -500,7 +500,9 @@ impl Navy {
         let open = ports
             .iter()
             .filter(|p| !ground.view.provinces[p.at.index()].in_battle);
-        let docks: Vec<_> = open.flat_map(|p| ground.lanes(p.at)).collect();
+        let docks = open.flat_map(|p| ground.lanes(p.at));
+        // 다친 배가 적 군함이 선 앞바다로 고치러 가면, 고치지 못하고 번번이 도로 진다.
+        let docks: Vec<_> = docks.filter(|&p| hostile_ships(ground, p) == 0).collect();
         let mut free = Vec::new();
         for &d in &ships {
             // 군단과 함께 건너는 배는 호위가 부린다. 다치면 그 배만 빠져 고치러 간다.
@@ -516,6 +518,8 @@ impl Navy {
             let dock = docks.iter().filter_map(|&p| Some((hops[p.index()]?, p)));
             if let Some((_, dock)) = dock.min() {
                 send(staff, d, dock);
+            } else if hostile_ships(ground, bound_for(d)) > 0 {
+                send(staff, d, d.province); // 갈 데가 없으면 적에게 가지 않고 기다린다
             }
         }
         let mut stations = self.stations(ground, ports, strikes, free.len());
