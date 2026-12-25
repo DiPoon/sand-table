@@ -46,11 +46,11 @@ export class JoinMap {
     this.land = Array.from({ length: owners }, () => new Path2D());
     this.edges = Array.from({ length: owners }, () => new Path2D());
     const owner = (p: number) => (p >= 0 && st.passable(p) ? st.provinces[p].startController : -1);
+    // The cells are not closed: a fill closes them, and closePath takes longer the more there are on a path.
     this.geo.cells.forEach((cell, i) => {
       const path = this.land[owner(i)];
       if (!path || !cell.length) return;
       cell.forEach((p, k) => (k ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y)));
-      path.closePath();
     });
     for (const { p, q, a, b } of this.geo.borders) {
       const [here, there] = [owner(p), owner(q)];
