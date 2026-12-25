@@ -2,7 +2,7 @@
 // are put into the view of the page, and all that is done with them is done while the match runs.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join, pause } from "./army-match";
+import { join, pause, resume } from "./army-match";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 test.use({ baseURL: "http://127.0.0.1:8155", viewport: { width: 1280, height: 800 } });
@@ -49,6 +49,7 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     const first = 900_000 + 1000 * faction + (ships ? 0 : 500);
     store.divisions = store.divisions.filter((d) => d.own || d.faction !== faction || store.isShip(d) !== ships);
     for (let i = 0; i < n; i++) store.divisions.push({ ...like, id: first + i, own: false, faction, province: sea, path: [], waypoints: [], army: 0, post: -1 });
+    store.divisions.sort((a, b) => a.id - b.id); // they are found by their number
   }, [key, sea, n, ships] as const);
   /** The supplies of the player's go over this sea from now on. */
   const supply = (sea: number) => page.evaluate((sea) => {
@@ -129,6 +130,26 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     await expect(page.locator(".enemies")).toBeHidden();
     await button.click();
     await expect(page.locator(".notice-log")).toBeHidden();
+  });
+
+  await test.step("a right click on them has the fleet go after them, and it says when they are lost", async () => {
+    const card = page.locator(".army.fleet:visible").first();
+    await show("france", dover, 2, true);
+    await row(page, "프랑스").locator("button").click();
+    await expect.poll(() => offCentre(page, dover)).toBeLessThan(5);
+    await pause(page);
+    const at = await page.evaluate((id) => window.sandtable.screenOf(id)!, dover);
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect(card).toContainText("의 적을 쫓는 중");
+    const chases = () => page.evaluate(() => window.sandtable.store.chases.map((c) => [c.ships.length, c.prey.length, c.at]));
+    const picked = await page.evaluate(() => window.sandtable.selected.size);
+    expect(await chases()).toEqual([[picked, 2, dover]]);
+    await page.screenshot({ path: "test-results/screens/enemies-chase.png" });
+    await show("france", dover, 0, true);
+    await resume(page);
+    await expect(page.locator(".toast", { hasText: "에서 적을 놓쳤습니다 · 거기 서 있습니다" })).toBeVisible({ timeout: 60_000 });
+    expect(await chases()).toEqual([]);
+    await expect(card).not.toContainText("쫓는 중");
   });
   await pause(page);
 });

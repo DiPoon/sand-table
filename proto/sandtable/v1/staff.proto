@@ -39,6 +39,7 @@ message StaffOrder {
     RecallFleet recall_fleet = 25;
     WatchFleet watch_fleet = 26;
     ForbidWaters forbid_waters = 27;
+    ChaseShips chase_ships = 28;
   }
 }
 
@@ -59,6 +60,14 @@ message MoveFleet {
 // The same as RecallDivision to each of its warships.
 message RecallFleet {
   uint32 fleet = 1;
+}
+
+// Has warships go after enemies at sea, as long as any of them is in sight, and then to where one was
+// seen last. Any other order to them ends it. A fleet that keeps the sea lanes goes back to that.
+message ChaseShips {
+  repeated uint32 division_ids = 1;
+  repeated uint32 prey = 2; // division IDs: enemies in one sea
+  uint32 province = 3; // that sea
 }
 
 // Has a fleet keep the sea lanes near where it lies, or no more. RecallFleet ends it too, and MoveFleet
@@ -254,6 +263,14 @@ message StaffPlan {
   ProductionPlan production = 3;
   SupplyPlan supply = 4;
   repeated FleetPlan fleets = 5; // in the order of their numbers
+  repeated ChasePlan chases = 6; // in the order of the first of their warships
+}
+
+// Warships on the heels of an enemy.
+message ChasePlan {
+  repeated uint32 ships = 1; // division IDs, one at least
+  repeated uint32 prey = 2; // division IDs, one at least
+  uint32 at = 3; // province ID: the sea where most of the prey was seen last
 }
 
 message FleetPlan {

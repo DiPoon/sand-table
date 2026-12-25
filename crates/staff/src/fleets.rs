@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use sim::{DivisionId, ProvinceId};
 
+use crate::chase::Chase;
 use crate::desk::Desk;
 use crate::map::Map;
 use crate::order::Refusal;
@@ -34,6 +35,8 @@ impl Fleet {
 pub(crate) struct Fleets {
     /// 번호 순이다.
     pub list: Vec<Fleet>,
+    /// 적 군함을 쫓는 군함들. 함대에 들지 않은 군함도 쫓는다. 첫 군함의 번호 순이다.
+    pub chases: Vec<Chase>,
     /// 지금까지 본 군함 가운데 가장 큰 번호. 그보다 큰 것은 새로 만든 군함이다. 함대에 없는 군함이 새것인지, 플레이어가 뺀 것인지를
     /// 다시 접속한 뒤에도 이것으로 가린다.
     pub newest: Option<DivisionId>,
@@ -79,8 +82,9 @@ impl Fleets {
         self.list.retain(|fleet| !fleet.ships.is_empty());
     }
 
-    /// 플레이어가 이 군함을 따로 보냈다. 함대가 전에 나섰던 바다로 보냈더라도 지키기가 돌려세우지 않는다.
+    /// 플레이어가 이 군함을 따로 보냈다. 쫓기는 거기서 끝난다. 함대가 전에 나섰던 바다로 보냈더라도 지키기가 돌려세우지 않는다.
     pub(crate) fn detach(&mut self, ship: DivisionId) {
+        self.end_chase(&[ship]);
         let mut fleets = self.list.iter_mut();
         let fleet = fleets.find(|fleet| fleet.ships.contains(&ship));
         if let Some(watch) = fleet.and_then(|fleet| fleet.watch.as_mut())
@@ -93,7 +97,7 @@ impl Fleets {
 
 impl Desk {
     /// 살아 있는 우리 군함인가.
-    fn is_ship(&self, map: &Map, id: DivisionId) -> bool {
+    pub(crate) fn is_ship(&self, map: &Map, id: DivisionId) -> bool {
         let at = self.find_division(id);
         at.is_some_and(|i| map.unit_type(self.divisions[i].unit_type).naval)
     }
@@ -136,6 +140,7 @@ impl Desk {
         let mut left: Vec<_> = ships.map(|d| (d.id, d.location)).collect();
         self.fleets = Fleets {
             list: Vec::new(),
+            chases: Vec::new(),
             newest: left.last().map(|&(id, _)| id),
         };
         for number in 1..=Fleet::MAX {
@@ -191,6 +196,7 @@ impl Desk {
             true => desk.send_division_next(map, pathfinder, ship, to),
             false => desk.send_division(map, pathfinder, ship, to),
         })?;
+        self.leave_chase(fleet);
         // 지키던 함대는 거기를 제자리로 삼아 이어서 지킨다.
         let watch = self.fleets.get_mut(fleet).and_then(|f| f.watch.as_mut());
         if let Some(watch) = watch {
@@ -201,10 +207,17 @@ impl Desk {
 
     /// 함대의 `X`: 군함마다 직접 받은 명령과 쌓아 둔 목적지를 거둔다. 지키기도 그만둔다.
     pub(crate) fn recall_fleet(&mut self, map: &Map, fleet: u32) -> Result<(), Refusal> {
+        self.leave_chase(fleet);
         let watched = self.fleets.get_mut(fleet).and_then(|f| f.watch.take());
         let recalled = self.each_ship(fleet, |desk, ship| desk.recall(map, ship));
         // 모두 물러나는 중이라 거둘 이동이 없어도, 지키기는 그만뒀다.
         if watched.is_some() { Ok(()) } else { recalled }
+    }
+
+    /// 함대의 군함을 모두 쫓기에서 뺀다.
+    pub(crate) fn leave_chase(&mut self, fleet: u32) {
+        let ships = self.fleets.get(fleet).map(|fleet| fleet.ships.clone());
+        self.fleets.end_chase(&ships.unwrap_or_default());
     }
 
     /// 이 군함이 든 함대의 지키기를 그만둔다. 지키는 함대의 군함 하나에 `X`를 누르면 그렇게 된다: 그 배만 멈추면 지키기가 다시 부른다.

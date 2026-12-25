@@ -491,6 +491,7 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         | Order::MoveFleetNext { .. }
         | Order::RecallFleet { .. }
         | Order::WatchFleet { .. }
+        | Order::Chase { .. }
         | Order::Assign { .. }
         | Order::SetProduction(_)
         | Order::TakeWorks { .. }

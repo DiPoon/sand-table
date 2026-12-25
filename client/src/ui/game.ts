@@ -42,7 +42,7 @@ import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { EnemyShips } from "../enemy-ships";
-import { FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
+import { FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, preyAt, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
 import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
@@ -2219,12 +2219,18 @@ export class Game {
     const ashore = !!this.store.static?.passable(dest);
     const going = ashore ? this.troops() : [...this.selected];
     if (going.length < this.selected.size) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
+    const prey = append || this.troops().length ? [] : preyAt(this.store, dest);
     const { fleets, others } = this.wholeFleets(going);
     const move = (seq: number, ids: readonly number[]) => {
       if (seq) this.pending.set(seq, ids.map((division) => ({ division, dest, append })));
       else this.unsent();
       return seq > 0;
     };
+    if (prey.length) {
+      move(this.session.order({ case: "chaseShips", value: { divisionIds: going, prey, province: dest } }), going);
+      this.syncPending();
+      return this.requestDraw();
+    }
     for (const { number, ships } of this.store.fleets) {
       if (fleets.includes(number) && !move(this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } }), ships)) return;
       // The fleet goes without those that retreat. When none can go, the refusal says it.

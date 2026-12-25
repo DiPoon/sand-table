@@ -6,7 +6,7 @@ import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { type Alarm, alarms, type Held, heldLands } from "./alarm";
 import { stopsOf } from "./ops";
 import { followers } from "./standing";
-import { type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
+import { type Chase, type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
 import { S } from "./strings";
 import { isPortClosed, opensAgain } from "./waters";
 
@@ -25,6 +25,8 @@ export type SeaEvent =
   // `seen`: the enemy's warships in sight where the last of it was lost.
   | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number; advice: "all" | "ways" | "port" | "" } & Goes)
   | { kind: "arrived"; ships: number[]; name: string; province: number }
+  // They went after an enemy, and it is gone from where they saw it last. `home`: they keep the sea lanes, and go back to that.
+  | { kind: "lost"; ships: number[]; name: string; province: number; home: boolean }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
   // `first`: it is the first time for this port. How to give it up is told once.
@@ -126,6 +128,8 @@ export class SeaWatch {
   private readonly advised = new Map<number, { times: number; at: number }>();
   /** When each thing was last told, by what it is about. */
   private told = new Map<string, number>();
+  /** Who went after whom in the last view. */
+  private chases: readonly Chase[] = [];
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -147,6 +151,7 @@ export class SeaWatch {
     this.ringed.clear();
     this.ringedTold.clear();
     this.advised.clear();
+    this.chases = [];
   }
 
   observe(store: Store): SeaEvent[] {
@@ -173,7 +178,7 @@ export class SeaWatch {
       if (last && !this.severed.has(province)) news.push({ kind: "severed", province, whole: opensAgain(store, province) });
       this.severed.set(province, store.tick);
     }
-    news.push(...this.sighted(store, !last), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.left(store));
+    news.push(...this.sighted(store, !last), ...this.lost(store), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.left(store));
     if (!last) return news;
     const due = (key: string) => {
       const at = this.told.get(key);
@@ -311,6 +316,21 @@ export class SeaWatch {
     const n = times(port);
     this.advised.set(port, { times: n + 1, at: store.tick });
     return { port, text: n === 0 ? "all" : n === 1 ? "port" : "" };
+  }
+
+  /** Those that are where the enemy they went after was last, and it is not: neither beaten there nor in sight of anyone. */
+  private lost(store: Store): SeaEvent[] {
+    const before = this.chases;
+    this.chases = store.chases;
+    const still = new Set(store.chases.flatMap((c) => c.ships));
+    const sunk = new Set(store.lastRemoved.filter((r) => r.destroyed).map((r) => r.id));
+    return before.flatMap(({ ships, prey, at }): SeaEvent[] => {
+      const there = ships.filter((id) => store.division(id)?.province === at && !store.division(id)!.retreating);
+      if (!there.length || ships.some((id) => still.has(id)) || prey.some((id) => sunk.has(id) || store.division(id))) return [];
+      for (const id of there) this.bound.delete(id); // this says that they are there as well
+      const home = store.fleets.some((f) => f.watch && f.ships.some((id) => there.includes(id)));
+      return [{ kind: "lost", ships: there, name: store.division(there[0])!.name, province: at, home }];
+    });
   }
 
   /** Warships that are where the player sent them, once all that were sent there are. Those on watch come and go on their own. */
@@ -527,6 +547,9 @@ export function seaNotices(
   }
   for (const e of events) {
     if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province), e.foes), urgent: true, province: e.province, divisions: [] });
+  }
+  for (const e of events) {
+    if (e.kind === "lost") out.push({ text: S.seaNews.lost(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });
   }
   const arrived = events.filter((e) => e.kind === "arrived");
   if (arrived.length) {

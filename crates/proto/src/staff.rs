@@ -7,9 +7,9 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, CancelStage, Division, Economy, Ending, Fleet, Lack, Line, Map, Mission, Order,
-    Place, ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType,
-    Wait,
+    Against, Army, CancelStage, Chase, Division, Economy, Ending, Fleet, Lack, Line, Map, Mission,
+    Order, Place, ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task,
+    UnitType, Wait,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -244,6 +244,15 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         }
         &Wire::RecallFleet(pb::RecallFleet { fleet }) => Order::RecallFleet { fleet },
         &Wire::WatchFleet(pb::WatchFleet { fleet, on }) => Order::WatchFleet { fleet, on },
+        Wire::ChaseShips(pb::ChaseShips {
+            division_ids,
+            prey,
+            province,
+        }) => Order::Chase {
+            ships: division_ids.iter().copied().map(DivisionId).collect(),
+            prey: prey.iter().copied().map(DivisionId).collect(),
+            at: ProvinceId(*province),
+        },
         Wire::QueueOrder(pb::QueueOrder {
             army_id,
             task,
@@ -474,6 +483,11 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
             }),
             &Order::RecallFleet { fleet } => Wire::RecallFleet(pb::RecallFleet { fleet }),
             &Order::WatchFleet { fleet, on } => Wire::WatchFleet(pb::WatchFleet { fleet, on }),
+            Order::Chase { ships, prey, at } => Wire::ChaseShips(pb::ChaseShips {
+                division_ids: ships.iter().map(|ship| ship.0).collect(),
+                prey: prey.iter().map(|ship| ship.0).collect(),
+                province: at.0,
+            }),
             Order::Recall { division } => Wire::RecallDivision(pb::RecallDivision {
                 division_id: division.0,
             }),
@@ -671,6 +685,16 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
         production: Some(production_plan(staff)),
         supply: Some(supply_plan(staff)),
         fleets: staff.fleets().iter().map(fleet_message).collect(),
+        chases: staff.chases().iter().map(chase_message).collect(),
+    }
+}
+
+fn chase_message(chase: &Chase) -> pb::ChasePlan {
+    let Chase { ships, prey, at } = chase;
+    pb::ChasePlan {
+        ships: ships.iter().map(|ship| ship.0).collect(),
+        prey: prey.iter().map(|ship| ship.0).collect(),
+        at: at.0,
     }
 }
 

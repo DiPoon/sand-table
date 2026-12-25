@@ -214,6 +214,9 @@ impl Desk {
                 Some(watch)
             }
         };
+        if on {
+            self.leave_chase(number); // 가던 바다가 제자리가 된다
+        }
         if let Some(fleet) = self.fleets.get_mut(number) {
             fleet.watch = watch;
         }
@@ -256,14 +259,15 @@ impl Desk {
         sent || changed
     }
 
-    /// 지키기가 부릴 수 있는 군함인가: 물러나는 중이 아니고, 플레이어가 따로 보낸 데로 가고 있지 않다.
+    /// 지키기가 부릴 수 있는 군함인가: 물러나는 중도 적을 쫓는 중도 아니고, 플레이어가 따로 보낸 데로 가고 있지 않다.
     fn on_watch(&self, ship: DivisionId, watch: &Watch) -> Option<usize> {
         let index = self.find_division(ship)?;
         let d = &self.divisions[index];
         let ours = d.path.back().is_none_or(|&to| {
             to == watch.home || Some(to) == watch.bound // 지키기가 보낸 길이다
         });
-        (!d.retreating && d.waypoints.is_empty() && ours).then_some(index)
+        let free = d.waypoints.is_empty() && !self.fleets.is_chasing(ship);
+        (!d.retreating && free && ours).then_some(index)
     }
 
     /// 나설 수 있는 군함들. 플레이어가 보낸 데로 가는 동안에는 없다.

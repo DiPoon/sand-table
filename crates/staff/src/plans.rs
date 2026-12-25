@@ -164,6 +164,9 @@ impl Plans {
         for mission in plans.armies.iter_mut().flat_map(|army| &mut army.queue) {
             mission.forget_ground();
         }
+        for chase in &mut plans.fleets.chases {
+            chase.at = ProvinceId(0); // 쫓기는 배가 옮긴 것이다
+        }
         plans.left.clear();
         plans.owners = None;
         plans.divided.clear();

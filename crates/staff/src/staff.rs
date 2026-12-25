@@ -8,6 +8,7 @@ use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::{self, Army};
+use crate::chase::Chase;
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
@@ -228,7 +229,9 @@ impl Staff {
         let forbidden = self.production.seaways.forbidden();
         let troubled = self.production.supply.troubled(view, forbidden);
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
-        if self.desk.patrol(map, pathfinder, view, &troubled) {
+        // 쫓기를 먼저 본다. 놓쳤으면 이번에 바로 제자리로 돌려보낸다.
+        let pursued = self.desk.pursue(map, pathfinder, view);
+        if self.desk.patrol(map, pathfinder, view, &troubled) || pursued {
             self.decided = None;
         }
         self.recall(view);
@@ -498,6 +501,11 @@ impl Staff {
     /// 함대. 번호 순이다.
     pub fn fleets(&self) -> &[Fleet] {
         &self.desk.fleets.list
+    }
+
+    /// 적 군함을 쫓는 군함들.
+    pub fn chases(&self) -> &[Chase] {
+        &self.desk.fleets.chases
     }
 
     /// 마지막 뷰까지 따라간 계획. 다음 틱에 할 일은 아직 정하지 않은 것이다. 서버가 작전을 돌린 판과

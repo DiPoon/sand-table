@@ -14,6 +14,7 @@ use sim::{
 };
 
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
+use crate::chase::Chase;
 use crate::fleets::{Fleet, Fleets};
 use crate::map::Map;
 use crate::objectives::{Against, Coast, Mission};
@@ -27,7 +28,7 @@ use crate::watch::{Outmatched, Sortie, Watch};
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 15;
+const FORMAT: u32 = 16;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -205,7 +206,11 @@ fn read_shares(d: &mut Decoder<'_>, map: &Map) -> Result<Vec<(ProvinceId, ArmyId
 // ---- 함대 ----
 
 fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
-    let Fleets { list, newest } = fleets;
+    let Fleets {
+        list,
+        chases,
+        newest,
+    } = fleets;
     write_all(e, list, |e, fleet| {
         let Fleet {
             number,
@@ -219,6 +224,12 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
             write_watch(e, watch);
         }
     });
+    write_all(e, chases, |e, chase| {
+        let Chase { ships, prey, at } = chase;
+        write_all(e, ships, |e, ship| e.u32(ship.0));
+        write_all(e, prey, |e, ship| e.u32(ship.0));
+        write_place(e, Some(*at));
+    });
     e.u32(newest.map_or(0, |id| id.0)); // 번호는 1부터다
 }
 
@@ -230,6 +241,16 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
             watch: d.bool()?.then(|| read_watch(d, map)).transpose()?,
         })
     })?;
+    let chases = read_all(d, 14, |d| {
+        Ok(Chase {
+            ships: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+            prey: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+            at: read_place(d, map)?
+                .filter(|&p| map.is_sea(p))
+                .ok_or(DecodeError::Invalid("chases of the staff plans"))?,
+        })
+    })?;
+    check_chases(&chases)?;
     let newest = d.u32()?;
     let mut ships: Vec<_> = list.iter().flat_map(|fleet| &fleet.ships).collect();
     let count = ships.len();
@@ -247,8 +268,27 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
     }
     Ok(Fleets {
         list,
+        chases,
         newest: (newest != 0).then_some(DivisionId(newest)),
     })
+}
+
+fn check_chases(chases: &[Chase]) -> Result<()> {
+    let in_order = |ids: &[DivisionId]| !ids.is_empty() && ids.is_sorted_by(|a, b| a < b);
+    let mut ships: Vec<_> = chases.iter().flat_map(|chase| &chase.ships).collect();
+    let count = ships.len();
+    ships.sort_unstable();
+    ships.dedup();
+    let sound = chases
+        .iter()
+        .all(|chase| in_order(&chase.ships) && in_order(&chase.prey))
+        && chases.is_sorted_by(|a, b| a.ships < b.ships)
+        && ships.len() == count; // 군함은 쫓기 하나에만 든다
+    if sound {
+        Ok(())
+    } else {
+        Err(DecodeError::Invalid("chases of the staff plans"))
+    }
 }
 
 fn write_watch(e: &mut Encoder, watch: &Watch) {
@@ -910,6 +950,42 @@ mod tests {
     }
 
     /// 지키기가 하던 일까지 남는다. 바다가 아닌 칸을 지키거나 차례가 틀린 것은 읽지 않는다.
+    #[test]
+    fn a_chase_is_kept_and_one_that_cannot_be_is_refused() {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        let map = Map::of(&world);
+        let sea = ProvinceId(1);
+        let ids = |ids: &[u32]| ids.iter().copied().map(DivisionId).collect::<Vec<_>>();
+        let chase = |ships: &[u32], prey: &[u32]| Chase {
+            ships: ids(ships),
+            prey: ids(prey),
+            at: sea,
+        };
+        let with = |chases: &[Chase]| {
+            let mut desk = Desk::new(FactionId::from_index(0));
+            desk.fleets.chases = chases.to_vec();
+            plans(&map, &desk)
+        };
+        let good = with(&[chase(&[3, 5], &[9]), chase(&[4], &[9, 10])]);
+        assert_eq!(again(&map, &good).unwrap(), good);
+        let ashore = Chase {
+            at: ProvinceId(0),
+            ..chase(&[3], &[9])
+        };
+        for plans in [
+            with(&[chase(&[3, 5], &[9]), chase(&[5], &[10])]),
+            with(&[chase(&[5, 3], &[9])]),
+            with(&[chase(&[], &[9])]),
+            with(&[chase(&[3], &[])]),
+            with(&[chase(&[4], &[9]), chase(&[3], &[9])]),
+            with(&[ashore]),
+        ] {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
+    }
+
     #[test]
     fn a_watch_is_kept_and_one_that_cannot_be_is_refused() {
         let mut world = grid(4, 1, 2, 0);

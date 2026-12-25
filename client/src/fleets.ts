@@ -36,9 +36,18 @@ export function wholeFleets(store: Store, ids: Iterable<number>): { fleets: numb
   return { fleets: whole.map((f) => f.number), others: [...left] };
 }
 
-/** What a fleet that keeps the sea lanes is doing, or "" for one that does not. `stuck`: it waits for the player. */
+/** Where it goes after an enemy, or -1. */
+const chasing = (store: Store, { ships }: Fleet) => store.chases.find((c) => c.ships.some((id) => ships.includes(id)))?.at ?? -1;
+
+/** Enemies at sea in a province, that warships can go after. Those that retreat are beaten already. */
+export const preyAt = (store: Store, sea: number): number[] =>
+  store.static!.isSea(sea) ? store.divisionsIn(sea).filter((d) => !d.own && !d.retreating).map((d) => d.id) : [];
+
+/** What a fleet that chases an enemy or keeps the sea lanes is doing, or "" for one that does neither. `stuck`: it waits for the player. */
 export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: boolean } {
   const { watch } = fleet;
+  const after = chasing(store, fleet);
+  if (after >= 0) return { text: S.lanes.chasing(placeName(store.static, after)), stuck: false };
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };

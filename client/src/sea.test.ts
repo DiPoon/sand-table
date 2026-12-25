@@ -391,6 +391,32 @@ describe("news of the sea", () => {
     expect(watch.observe(store)).toMatchObject([{ again: false, advice: "" }]);
   });
 
+  it("tells of an enemy that warships went after and lost, and not of one that was beaten", () => {
+    const foe = { faction: 2, own: false };
+    const chase = (divisions: Troop[], more: MessageInitShape<typeof StaffPlanSchema> = {}) => {
+      begin(divisions);
+      store.planned(create(StaffPlanSchema, { chases: [{ ships: [8, 9], prey: [20], at: 3 }], ...more }));
+      watch.observe(store);
+    };
+    const over = (delta: MessageInitShape<typeof Delta>, more: MessageInitShape<typeof StaffPlanSchema> = {}) => {
+      next(delta);
+      store.planned(create(StaffPlanSchema, more));
+      return watch.observe(store).filter((e) => e.kind === "lost" || e.kind === "arrived");
+    };
+    chase([ship(8, 3), ship(9, 3), ship(20, 4, foe)]);
+    expect(over({ removed: [{ id: 20 }] })).toEqual([{ kind: "lost", ships: [8, 9], name: "8함", province: 3, home: false }]);
+    const fleets = [{ number: 1, ships: [8, 9], watch: { home: 2, reach: 12 } }];
+    chase([ship(8, 3), ship(9, 3), ship(20, 4, foe)], { fleets });
+    expect(over({ removed: [{ id: 20 }] }, { fleets })).toMatchObject([{ home: true }]);
+    // It went down, or retreats: that is told as a victory. Called off on the way there is nothing to tell.
+    chase([ship(8, 3), ship(9, 3), ship(20, 3, foe)]);
+    expect(over({ removed: [{ id: 20, reason: RemoveReason.DESTROYED }] })).toEqual([]);
+    chase([ship(8, 3), ship(9, 3), ship(20, 3, foe)]);
+    expect(over({ divisions: [ship(20, 3, { ...foe, retreating: true })] })).toEqual([]);
+    chase([ship(8, 2), ship(9, 2), ship(20, 4, foe)]);
+    expect(over({ removed: [{ id: 20 }] })).toEqual([]);
+  });
+
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {
     begin([]);
     const sunk = [{ province: 2, amount: 1000n }, { province: 3, amount: 5000n }];
@@ -720,6 +746,11 @@ describe("a fleet that keeps the sea lanes", () => {
     const says = (watch?: Partial<Watch>) => watchOf(store, fleet(watch));
     expect(says()).toEqual({ text: "", stuck: false });
     expect(says({})).toEqual({ text: S.lanes.on, stuck: false });
+    store.chases = [{ ships: [3], prey: [9], at: 4 }];
+    expect(says({ out: 3 })).toEqual({ text: S.lanes.chasing("p5 앞바다"), stuck: false });
+    store.chases = [{ ships: [7], prey: [9], at: 4 }];
+    expect(says({}).text).toBe(S.lanes.on);
+    store.chases = [];
     expect(says({ out: 3, outmatched: [4] })).toEqual({ text: S.lanes.out("나루 먼바다"), stuck: false });
     expect(says({ outmatched: [4] })).toEqual({ text: S.lanes.outmatched("p5 앞바다", 0), stuck: true });
     // One that rests leaves the other to keep the watch. By a port both come back on their own.

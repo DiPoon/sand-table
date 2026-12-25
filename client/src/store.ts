@@ -534,6 +534,13 @@ export interface Books {
 }
 
 /** Warships under one number. */
+/** `at`: the sea where most of the prey was seen last, and where the ships are bound for. */
+export interface Chase {
+  ships: number[];
+  prey: number[];
+  at: number;
+}
+
 export interface Fleet {
   number: number;
   ships: number[];
@@ -882,6 +889,8 @@ export class Store {
   armies: Army[] = [];
   /** The fleets, by their numbers. None is empty. */
   fleets: Fleet[] = [];
+  /** Warships on the heels of enemies, whether they are of a fleet or not. */
+  chases: Chase[] = [];
   /** The corps as the server knows them. */
   private corpsViews: Corps[] = [];
   private plan: StaffPlan | undefined;
@@ -1040,6 +1049,7 @@ export class Store {
       ships: [...ships],
       watch: watch && { home: watch.home, reach: watch.reach, out: watch.out ?? -1, resting: [...watch.resting], outmatched: [...watch.outmatched], barred: watch.barred },
     }));
+    this.chases = (this.plan?.chases ?? []).map(({ ships, prey, at }) => ({ ships: [...ships], prey: [...prey], at }));
     this.production = productionFrom(this.plan?.production);
     const at = this.plan?.supply;
     const all = (list: readonly number[] | undefined) => [...(list ?? [])];

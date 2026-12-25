@@ -342,6 +342,11 @@ fn the_orders_of_the_plan_survive_the_wire() {
         },
         Order::RecallFleet { fleet: 4 },
         Order::WatchFleet { fleet: 4, on: true },
+        Order::Chase {
+            ships: vec![DivisionId(3), DivisionId(5)],
+            prey: vec![DivisionId(9)],
+            at: p(22),
+        },
         Order::WatchFleet {
             fleet: 4,
             on: false,

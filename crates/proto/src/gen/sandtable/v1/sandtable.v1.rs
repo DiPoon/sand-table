@@ -1476,7 +1476,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1541,6 +1541,8 @@ pub mod staff_order {
         WatchFleet(super::WatchFleet),
         #[prost(message, tag="27")]
         ForbidWaters(super::ForbidWaters),
+        #[prost(message, tag="28")]
+        ChaseShips(super::ChaseShips),
     }
 }
 /// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
@@ -1569,6 +1571,19 @@ pub struct MoveFleet {
 pub struct RecallFleet {
     #[prost(uint32, tag="1")]
     pub fleet: u32,
+}
+/// Has warships go after enemies at sea, as long as any of them is in sight, and then to where one was
+/// seen last. Any other order to them ends it. A fleet that keeps the sea lanes goes back to that.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChaseShips {
+    #[prost(uint32, repeated, tag="1")]
+    pub division_ids: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs: enemies in one sea
+    #[prost(uint32, repeated, tag="2")]
+    pub prey: ::prost::alloc::vec::Vec<u32>,
+    /// that sea
+    #[prost(uint32, tag="3")]
+    pub province: u32,
 }
 /// Has a fleet keep the sea lanes near where it lies, or no more. RecallFleet ends it too, and MoveFleet
 /// has it do so from there.
@@ -1805,6 +1820,22 @@ pub struct StaffPlan {
     /// in the order of their numbers
     #[prost(message, repeated, tag="5")]
     pub fleets: ::prost::alloc::vec::Vec<FleetPlan>,
+    /// in the order of the first of their warships
+    #[prost(message, repeated, tag="6")]
+    pub chases: ::prost::alloc::vec::Vec<ChasePlan>,
+}
+/// Warships on the heels of an enemy.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChasePlan {
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="2")]
+    pub prey: ::prost::alloc::vec::Vec<u32>,
+    /// province ID: the sea where most of the prey was seen last
+    #[prost(uint32, tag="3")]
+    pub at: u32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FleetPlan {

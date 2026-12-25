@@ -330,6 +330,8 @@ export const S = {
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string, first: boolean) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다${first ? ` · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"` : ""}`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
+    lost: (name: string, n: number, at: string, home: boolean) =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 적을 놓쳤습니다 · ${home ? "지키던 자리로 돌아갑니다" : "거기 서 있습니다"}`,
     /** `whole`: the button of the port is all it takes to open the way. */
     severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
@@ -405,6 +407,7 @@ export const S = {
     stopHint: "더는 스스로 나서지 않습니다. 하던 이동은 마칩니다. 지킬 바다만 옮기려면 함대를 그 바다로 우클릭합니다",
     on: "지키는 중",
     out: (sea: string) => `${sea}로 나섬`,
+    chasing: (sea: string) => `${sea}의 적을 쫓는 중`,
     resting: "쉬는 중",
     returning: "지쳐서 돌아가는 중",
     spent: "멈춤: 지쳤음",
@@ -432,7 +435,7 @@ export const S = {
   fleetOrg: (org: number, weary: number) =>
     `함대의 조직력 ${org}%${weary ? ` · ${weary}척은 조직력이 모자라 지나는 사단과 보급을 치지 못함. 내 항구 앞바다에서 쉬어야 합니다` : ""}`,
   shipsSelected: (n: number) => `군함 ${n}척 선택`,
-  hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · V를 누르면 둘레의 바닷길을 스스로 지킵니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · X 명령 취소",
+  hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · 바다의 적을 우클릭하면 쫓아갑니다 · V를 누르면 둘레의 바닷길을 스스로 지킵니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · X 명령 취소",
   unitCount: (n: number) => `부대 ${n}`,
   unitsSelected: (n: number) => `부대 ${n}개 선택`,
   /** The way of an order that is about to be given. */
@@ -636,7 +639,7 @@ export const S = {
     hint: "클릭으로 고르기 · Ctrl+클릭으로 더하고 빼기 · Shift+클릭으로 거기까지 · 두 번 클릭하면 지도에서 보기 · 다른 군단의 카드로 끌어 옮기기",
     kindHint: "이 종류만 모두 고릅니다. Ctrl+클릭하면 지금 고른 것에 더합니다",
     looseHint: "군단에 들지 않은 사단의 목록",
-    fleetHint: "함대를 고릅니다 · 바다를 우클릭하면 함께 갑니다 · Ctrl+클릭으로 더하기 · 목록에서 군함을 끌어 와 넣기",
+    fleetHint: "함대를 고릅니다 · 바다를 우클릭하면 함께 가고, 바다의 적을 우클릭하면 쫓아갑니다 · Ctrl+클릭으로 더하기 · 목록에서 군함을 끌어 와 넣기",
     looseShipsHint: "함대에 들지 않은 군함을 고릅니다 · 함대의 카드로 끌어 넣기",
     kind: { infantry: "보병", breakthrough: "돌파", armor: "기갑", warship: "군함" } as Record<string, string | undefined>,
     doing: {
