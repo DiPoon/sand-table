@@ -88,6 +88,7 @@ export interface NavalRules {
 
 /** What each level of a facility is worth (index = level - 1), in products. Per tick, except storage. */
 export interface EconomyRules {
+  maxRoute: number; // provinces of the longest way that products can be sent, with both ends
   factoryOutput: number[];
   hubStorage: number[];
   cellStorage: number; // what a province without a hub holds
@@ -213,6 +214,7 @@ export class StaticInfo {
       start: { provinces: f.startProvinces, factoryLevels: f.startFactoryLevels, divisions: f.startDivisions },
     }));
     this.economy = {
+      maxRoute: s.economy?.maxRoute ?? 0,
       factoryOutput: (s.economy?.factoryOutput ?? []).map(products),
       hubStorage: (s.economy?.hubStorage ?? []).map(products),
       cellStorage: products(s.economy?.cellStorage ?? 0n),
@@ -916,8 +918,8 @@ export class Store {
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
   /** What the player told the automatic supply: provinces where products pile up first, and corps supplied first. */
-  supply: { rally: number[]; favored: number[]; queued: number[]; pent: number[]; saving: number[]; walled: number[]; unpaid: number[]; shut: number[] }
-    = { rally: [], favored: [], queued: [], pent: [], saving: [], walled: [], unpaid: [], shut: [] };
+  supply: { rally: number[]; favored: number[]; queued: number[]; pent: number[]; saving: number[]; walled: number[]; unpaid: number[]; shut: number[]; forbidden: number[]; severed: number[] }
+    = { rally: [], favored: [], queued: [], pent: [], saving: [], walled: [], unpaid: [], shut: [], forbidden: [], severed: [] };
   /** What the products left over go to, and what that has ordered. */
   production: Production = productionFrom(undefined);
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -966,6 +968,11 @@ export class Store {
   /** Supplies of the player's that were sunk in a sea province in the last day. */
   lostAt(sea: number): number {
     return this.losses.reduce((n, { sunk }) => n + (sunk.get(sea) ?? 0), 0);
+  }
+
+  /** The seas where any were. */
+  lostSeas(): number[] {
+    return [...new Set(this.losses.flatMap(({ sunk }) => [...sunk].filter(([, n]) => n > 0).map(([sea]) => sea)))];
   }
 
   /** And those that were on their way to a port. */
@@ -1038,6 +1045,7 @@ export class Store {
     const all = (list: readonly number[] | undefined) => [...(list ?? [])];
     this.supply = {
       rally: all(at?.rally), favored: all(at?.favored), queued: all(at?.queued), pent: all(at?.pent), saving: all(at?.saving), walled: all(at?.walled), unpaid: all(at?.unpaid), shut: all(at?.shut),
+      forbidden: all(at?.forbidden), severed: all(at?.severed),
     };
     const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
     const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];

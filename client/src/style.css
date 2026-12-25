@@ -1376,6 +1376,16 @@ button.danger {
   grid-template-columns: repeat(2, 1fr);
   gap: 5px;
 }
+.works .build-tool[data-build="waters"] {
+  grid-column: 1 / -1;
+}
+.works .build-tool[hidden] {
+  display: none;
+}
+.closed-seas .rally-at {
+  border-left-color: #d8323c;
+  padding-left: 5px;
+}
 .works .build-tool {
   display: flex;
   flex-direction: column;
@@ -2190,6 +2200,21 @@ canvas.drawing ~ .panel.listing {
   border: 1px solid #ffffff;
   background: #2f6f4f;
   transform: rotate(45deg);
+}
+.legend .economy-closed::before {
+  content: "";
+  width: 18px;
+  height: 11px;
+  border: 1px solid #d8323c;
+  background: repeating-linear-gradient(-45deg, #d8323c 0 2px, transparent 2px 5px);
+}
+.legend .economy-sunk::before {
+  content: "✕";
+  width: 18px;
+  text-align: center;
+  font-weight: 700;
+  color: #a3262b;
+  text-shadow: 0 0 2px #ffffff, 0 0 2px #ffffff;
 }
 .legend .economy-cut::before {
   border-top: 4px dotted #a3262b;

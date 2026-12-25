@@ -467,10 +467,13 @@ export class Stroke {
   private last = -1; // where the pointer is
 
   constructor(
-    private readonly st: StaticInfo,
+    st: StaticInfo,
     private erase: boolean,
     private size: number,
-    initial: number[] = [],
+    private readonly initial: readonly number[] = [],
+    /** What it paints on: land, if not told otherwise. */
+    private readonly field: { holds(p: number): boolean; next(p: number): readonly number[] }
+      = { holds: (p) => st.passable(p), next: (p) => st.neighbours[p] },
   ) {
     this.cells = new Set(initial);
   }
@@ -489,15 +492,15 @@ export class Stroke {
   add(province: number) {
     if (province === this.last) return;
     this.last = province;
-    if (this.visited.has(province) || !this.st.passable(province)) return;
+    if (this.visited.has(province) || !this.field.holds(province)) return;
     this.visited.add(province);
     const footprint = new Set([province]);
     let layer = [province];
     for (let i = 1; i < this.size; i++) {
       const next: number[] = [];
       for (const p of layer) {
-        for (const q of this.st.neighbours[p]) {
-          if (!this.st.passable(q) || footprint.has(q)) continue;
+        for (const q of this.field.next(p)) {
+          if (!this.field.holds(q) || footprint.has(q)) continue;
           footprint.add(q);
           next.push(q);
         }
@@ -508,6 +511,17 @@ export class Stroke {
       if (this.erase) this.cells.delete(p);
       else this.cells.add(p);
     }
+  }
+
+  /** All that is painted now. */
+  get painted(): ReadonlySet<number> {
+    return this.cells;
+  }
+
+  /** What it painted and what it took out, against what was there when it began. */
+  changes(): { added: number[]; removed: number[] } {
+    const before = new Set(this.initial);
+    return { added: sorted([...this.cells].filter((p) => !before.has(p))), removed: sorted([...before].filter((p) => !this.cells.has(p))) };
   }
 
   task(): Task {

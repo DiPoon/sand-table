@@ -46,6 +46,7 @@ import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
+import { severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -190,7 +191,8 @@ export class Game {
   private erase = false; // the eraser was chosen
   private holding = false; // Shift is down: the eraser for as long
   private sector = 0;
-  private size = 1;
+  private landSize = 1;
+  private waterSize = 3; // a sea is wide
   private stroke: Stroke | null = null;
   private strokeLast: Point | null = null;
   private inputError?: HTMLElement;
@@ -344,6 +346,7 @@ export class Game {
       cancel: (job) => this.cancelJob(job),
       show: (province) => this.showProvince(province),
       rally: (province, on) => this.sendRally(province, on),
+      open: () => this.closeWaters(this.store.supply.forbidden, false),
     });
     this.setMode("political");
     // They open in the same place.
@@ -439,10 +442,10 @@ export class Game {
       key: (e) => this.key(e),
       shift: (holding) => this.hold({ holding }),
       drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
-      strokeStart: (p, shift) => (this.buildTool ? this.siteStart(p, shift) : this.strokeStart(p)),
+      strokeStart: (p, shift) => (this.building ? this.siteStart(p, shift) : this.strokeStart(p)),
       strokeCancel: () => this.resetStroke(),
-      strokeMove: (p) => (this.buildTool ? this.siteMove(p) : this.strokeMove(p)),
-      strokeEnd: (p) => (this.buildTool ? this.siteEnd(p) : this.strokeEnd(p)),
+      strokeMove: (p) => (this.building ? this.siteMove(p) : this.strokeMove(p)),
+      strokeEnd: (p) => (this.building ? this.siteEnd(p) : this.strokeEnd(p)),
     };
     this.attach = () => attachInput(this.canvas, this.cam, handlers);
     this.detach = this.attach();
@@ -774,6 +777,9 @@ export class Game {
     if (tool === "raise") this.raiseInto = this.store.army(this.army)?.field === false ? this.army : 0;
     this.buildTool = tool;
     this.site = null;
+    this.stroke = null;
+    this.strokeLast = null;
+    this.erase = false;
     this.railFrom = -1;
     if (tool) {
       this.clearSelection();
@@ -859,6 +865,12 @@ export class Game {
   /** Tells the staff to pile up products in a province before most others, or no longer. */
   private sendRally(province: number, on: boolean) {
     if (!this.session.order({ case: "rallyStock", value: { province, on } })) this.unsent();
+  }
+
+  /** Tells the staff to send no supplies over these seas, or to do so again. */
+  private closeWaters(provinces: readonly number[], on: boolean) {
+    if (!provinces.length) return;
+    if (!this.session.order({ case: "forbidWaters", value: { provinces: [...provinces], on } })) this.unsent();
   }
 
   private sendWorks(cmds: WorksCommand[]) {
@@ -1000,11 +1012,22 @@ export class Game {
     return this.store.building.route([province]) ? S.work.noHigher : S.work.notHere;
   }
 
+  /** What the seas closed to supplies would be, and the ports that no ship would get to then. */
+  private watersPreview(): { text: string; invalid: boolean; costly?: boolean } {
+    const { hover } = this.hl;
+    if (!this.stroke && !this.store.static!.isSea(hover)) return { text: hover < 0 ? S.work.toolHint.waters : S.waters.onlySea, invalid: false };
+    const { painted } = this.stroke ?? this.begin(hover);
+    this.hl.closed = painted;
+    const cut = severedBy(this.store, painted).map((p) => provinceName(this.store, p));
+    return { text: [S.waters.painted(painted.size), cut.length > 0 && S.waters.cut(cut)].filter(Boolean).join(" · "), invalid: false, costly: cut.length > 0 };
+  }
+
   /** What the building tool would do where the pointer is. */
   private buildPreview(): { text: string; invalid: boolean; costly?: boolean } {
     const { building } = this.store;
     const tool = this.buildTool!;
     const at = this.hl.hover;
+    if (tool === "waters") return this.watersPreview();
     const site = this.site?.cells ?? (at >= 0 ? [at] : []);
     const name = (p: number) => provinceName(this.store, p);
     this.hl.site = null;
@@ -1153,7 +1176,7 @@ export class Game {
       if (front && army.pins.length) el("span", "pinned", this.legend, S.pinned);
       if (this.tool) el("span", "preview", this.legend, S.previewTarget);
     }
-    const economy = !army && !this.buildTool && this.hl.mode === "economy";
+    const economy = !army && !this.building && this.hl.mode === "economy";
     this.legend.classList.toggle("economy-legend", economy);
     if (economy) {
       for (const [cls, text] of Object.entries(S.economyLegend)) el("span", `economy-${cls}`, this.legend, text);
@@ -1379,11 +1402,41 @@ export class Game {
 
   /** Whether the next stroke, or what is left of this one, takes provinces out. */
   private get erasing(): boolean {
-    return this.tool === "occupy" && (this.erase || this.holding);
+    return this.brushing && (this.erase || this.holding);
+  }
+
+  /** Whether what is in hand paints: land for an occupation, or seas that supplies are not to go over. */
+  private get brushing(): boolean {
+    return this.tool === "occupy" || this.buildTool === "waters";
+  }
+
+  /** Whether what is in hand builds, or raises divisions. */
+  private get building(): boolean {
+    return this.buildTool !== null && this.buildTool !== "waters";
+  }
+
+  /** The size of the brush, from 1. Each kind keeps its own. */
+  private get size(): number {
+    return this.buildTool === "waters" ? this.waterSize : this.landSize;
+  }
+
+  private set size(size: number) {
+    if (this.buildTool === "waters") this.waterSize = size;
+    else this.landSize = size;
+  }
+
+  private get sizes(): readonly string[] {
+    return this.buildTool === "waters" ? S.waters.sizes : S.sizes;
+  }
+
+  /** How many provinces the brush goes out from the pointer, itself included. */
+  private get layers(): number {
+    return this.buildTool === "waters" ? WATER_LAYERS[this.size - 1] : this.size;
   }
 
   /** There is an occupation to take provinces out of, or a stroke that has some. */
   private get erasable(): boolean {
+    if (this.buildTool === "waters") return this.stroke !== null || this.store.supply.forbidden.length > 0;
     return this.stroke !== null || this.editedMission()?.kind === MissionKind.OCCUPY;
   }
 
@@ -1396,9 +1449,9 @@ export class Game {
     this.size = size;
     this.holding = holding;
     // Shift comes with every move of the pointer, and is used without the brush too.
-    if (!this.tool) return this.showPreview(); // with Shift an order goes on from the last one
-    if (this.tool !== "occupy" || (before === this.erasing && !resized)) return;
-    this.stroke?.take(this.erasing, size);
+    if (!this.tool && !this.brushing) return this.showPreview(); // with Shift an order goes on from the last one
+    if (!this.brushing || (before === this.erasing && !resized)) return;
+    this.stroke?.take(this.erasing, this.layers);
     this.updateArmies();
   }
 
@@ -1620,15 +1673,21 @@ export class Game {
   }
 
   private begin(province: number): Stroke {
+    const st = this.store.static!;
+    if (this.buildTool === "waters") {
+      const stroke = new Stroke(st, this.erasing, this.layers, this.store.supply.forbidden, water(st));
+      stroke.add(province);
+      return stroke;
+    }
     const target = this.editedMission();
     const initial = target?.kind === MissionKind.OCCUPY ? target.targets : [];
-    const stroke = new Stroke(this.store.static!, this.erasing, this.size, initial);
+    const stroke = new Stroke(st, this.erasing, this.layers, initial);
     stroke.add(province);
     return stroke;
   }
 
   private strokeStart(p: Point) {
-    if (!this.geo || this.tool !== "occupy") return;
+    if (!this.geo || !this.brushing) return;
     this.pointer = p;
     this.strokeLast = this.cam.toWorld(p);
     this.hl.hover = this.geo.find(this.strokeLast);
@@ -1649,6 +1708,13 @@ export class Game {
   private strokeEnd(p: Point) {
     if (!this.stroke) return;
     this.strokeMove(p);
+    if (this.buildTool === "waters") {
+      const { added, removed } = this.stroke.changes();
+      this.resetStroke();
+      this.closeWaters(added, true);
+      this.closeWaters(removed, false);
+      return;
+    }
     const task = this.stroke.task();
     this.resetStroke();
     const current = this.editedMission();
@@ -1685,6 +1751,7 @@ export class Game {
     this.hl.crossing = null;
     this.hl.lost = [];
     this.hl.site = null;
+    this.hl.closed = null;
     this.hl.watched = this.store.fleets.filter((f) => f.watch && f.ships.some((id) => this.selected.has(id))).flatMap((f) => watched(this.store, f));
     this.hl.havens = [...this.selected].some((id) => this.store.naval(id)) ? this.store.havens() : [];
     this.hl.offered = this.buildTool === "raise" ? this.store.building.raisingHubs() : [];
@@ -1794,9 +1861,9 @@ export class Game {
   /** The painting tool in hand, beside the pointer. */
   private showHeld() {
     const { pointer } = this;
-    this.held.hidden = this.tool !== "occupy" || !this.army || !pointer;
+    this.held.hidden = !this.brushing || (this.tool === "occupy" && !this.army) || !pointer;
     if (!pointer || this.held.hidden) return;
-    const text = S.held(this.erasing ? S.erase : S.brush, S.sizes[this.size - 1]);
+    const text = S.held(this.erasing ? S.erase : S.brush, this.sizes[this.size - 1]);
     if (this.held.textContent !== text) this.held.textContent = text;
     this.held.classList.toggle("erase", this.erasing);
     // Below and to the right of the pointer, but never past the edge of the map.
@@ -2186,21 +2253,21 @@ export class Game {
     if (e.key === "Escape") {
       if (this.store.whole) this.look([]);
       else if (this.box) this.setBox(null);
-      else if (this.buildTool && (this.site || this.railFrom >= 0)) {
-        if (this.site) this.resetStroke(); // only what is being drawn
+      else if (this.buildTool && (this.site || this.stroke || this.railFrom >= 0)) {
+        if (this.site || this.stroke) this.resetStroke(); // only what is being drawn
         else this.railFrom = -1;
         this.showPreview();
       } else if (this.buildTool) this.setBuildTool(null);
       else if (this.tool) this.setTool(null);
       else this.clearSelection();
-    } else if (this.tool === "occupy" && letter === "e") {
+    } else if (this.brushing && letter === "e") {
       // While Shift holds the eraser there is nothing to swap: letting go brings back what was in hand.
       if (this.holding) return;
-      if (!this.erase && !this.erasable) this.warn(S.nothingToErase);
+      if (!this.erase && !this.erasable) this.warn(this.buildTool ? S.waters.nothing : S.nothingToErase);
       else this.hold({ erase: !this.erase });
-    } else if (this.tool === "occupy" && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+    } else if (this.brushing && (e.code === "BracketLeft" || e.code === "BracketRight")) {
       const size = this.size + (e.code === "BracketLeft" ? -1 : 1);
-      this.hold({ size: Math.min(S.sizes.length, Math.max(1, size)) });
+      this.hold({ size: Math.min(this.sizes.length, Math.max(1, size)) });
     } else if (tools[letter]) {
       const tool = tools[letter];
       this.setTool(this.tool === tool ? null : tool);
