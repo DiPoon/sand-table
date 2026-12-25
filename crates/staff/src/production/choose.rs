@@ -738,7 +738,7 @@ impl Production {
     /// 무리마다 사단 창설이 쓸 수 있는가: 새 사단을 받는 군단의 땅이고 거기에 허브가 있다. 플레이어가 창설을 취소한 군단은 뺀다.
     /// 지금 만들 것이 있는지는 보지 않는다.
     ///
-    /// 땅은 걸어서 이어진 것으로 보고, 교전 중인 허브도 센다. 교전이 생산품의 길과 허브를 잠깐 막아도 군단의 땅은 그대로다.
+    /// 땅은 걸어서 이어진 것으로 보고, 교전 중인 허브도 센다. 철거하는 허브는 세지 않는다. 교전이 생산품의 길과 허브를 잠깐 막아도 군단의 땅은 그대로다.
     /// 그런 땅이 하나도 없으면 가르지 않고 모두 그렇다고 본다. 창설의 줄이 꺼져 있을 때도 그렇다.
     fn mustering(&self, j: &Judgement<'_>) -> Vec<bool> {
         if !self.list.on(Line::Raise) {
@@ -746,7 +746,8 @@ impl Production {
         }
         let lands = Lands::of(j.map, j.desk);
         let cells = || (0..j.view.provinces.len()).map(ProvinceId::from_index);
-        let hubs = cells().filter(|p| j.view.provinces[p.index()].hub > 0);
+        let razed = razed_hubs(j.view);
+        let hubs = cells().filter(|p| j.view.provinces[p.index()].hub > 0 && !razed.contains(p));
         let hubs: BTreeSet<Land> = hubs.filter_map(|p| lands.of_cell(p)).collect();
         let mut there: BTreeSet<Land> = BTreeSet::new();
         for id in j.desk.armies.iter().filter(|a| !a.field).map(|a| a.id) {
@@ -1420,22 +1421,26 @@ fn front_of(desk: &Desk, corps: ArmyId) -> Option<Vec<ProvinceId>> {
     Some(if mine.is_empty() { cells } else { mine })
 }
 
+/// 플레이어가 철거하는 허브.
+fn razed_hubs(view: &View) -> Vec<ProvinceId> {
+    let works = view.faction.works.iter();
+    let razed = works.filter_map(|w| match w.job {
+        Job::Demolish {
+            what: Structure::Hub(at),
+            ..
+        } => Some(at),
+        _ => None,
+    });
+    razed.collect()
+}
+
 /// `from`에서 우리 땅으로 이어진 허브를 가까운 순으로. 거리가 같으면 번호 순이다. `from`이 비어 있으면
 /// 어디서 만들어도 되므로 큰 허브부터다. 교전 중인 허브와 플레이어가 철거하는 허브는 뺀다: 허브가 없어지면 거기서 만들던
 /// 사단도 사라진다.
 fn hubs_near(map: &Map, faction: FactionId, view: &View, from: &[ProvinceId]) -> Vec<ProvinceId> {
     let province = |p: ProvinceId| &view.provinces[p.index()];
     let ours = |p: ProvinceId| province(p).controller == Some(faction);
-    let works = view.faction.works.iter();
-    let razed: Vec<ProvinceId> = works
-        .filter_map(|w| match w.job {
-            Job::Demolish {
-                what: Structure::Hub(at),
-                ..
-            } => Some(at),
-            _ => None,
-        })
-        .collect();
+    let razed = razed_hubs(view);
     let stays = |p: ProvinceId| province(p).hub > 0 && !razed.contains(&p);
     let hub = |p: ProvinceId| ours(p) && stays(p) && !province(p).in_battle;
     if from.is_empty() {

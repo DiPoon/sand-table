@@ -140,6 +140,11 @@ describe("what frees a factory without room", () => {
     store.armies = front(3);
     store.divisions = corps(1, 0);
     expect(adviceFor(store, 0)).toBe("noCorps");
+    // A corps with orders of its own takes them where it stands, not on the front of its field army.
+    store.armies = [{ ...front(3)[0], id: 9 }, { id: 1, parent: 9, queue: [] as Army["queue"] } as Army];
+    expect(adviceFor(store, 0)).toBe("noCorps");
+    store.armies[1].queue = [{ kind: MissionKind.OCCUPY, borders: [] as Army["queue"][number]["borders"] } as Army["queue"][number]];
+    expect(adviceFor(store, 0)).toBe("full");
     store.armies = [];
     // Nor for one whose divisions the player cancelled.
     store.production.receivers = [{ army: 1, progress: ProductionProgress.GIVEN_UP }];

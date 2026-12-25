@@ -4377,6 +4377,44 @@ fn a_land_whose_corps_had_its_divisions_cancelled_builds_factories() {
     assert!(levels > 16, "{levels}");
 }
 
+/// 군단이 있어도, 하나뿐인 허브를 철거하는 땅에서는 사단을 만들지 못한다. 철거를 멈춰 둔 동안에도 아래의 줄에 차례가 온다.
+#[test]
+fn a_land_whose_only_hub_is_torn_down_builds_factories() {
+    let (mut world, corps) = split_rows(4, &[&[0, 6], &[4, 10]]);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        if index % 6 > 3 {
+            (province.hub, province.factory) = (if index == 5 { 4 } else { 0 }, 2);
+        }
+    }
+    let mut game = chosen(world, &corps);
+    let mut list = game.list(&[Line::Stock, Line::Raise, Line::Factories]);
+    let at = |line| list.lines.iter().position(|l| l.0 == line).unwrap();
+    let (raise, factories) = (at(Line::Raise), at(Line::Factories));
+    list.lines.swap(raise, factories);
+    game.give(&list);
+    game.step(vec![Basic::Demolish {
+        facility: Build::Hub,
+        provinces: vec![p(5)],
+    }]);
+    game.run(1);
+    let razing = game.state.factions[0].works.iter();
+    let razing = razing.filter(|w| matches!(w.job, Job::Demolish { .. }));
+    let works: Vec<WorkId> = razing.map(|w| w.id).collect();
+    assert_eq!(works.len(), 1);
+    game.step(vec![Basic::PauseWorks {
+        works,
+        paused: true,
+        by: None,
+    }]);
+    game.run(1_500);
+    assert!(game.state.provinces[5].hub > 0);
+    let right = (0..24).filter(|at| at % 6 > 3);
+    let levels: u32 = right
+        .map(|at| u32::from(game.state.provinces[at].factory))
+        .sum();
+    assert!(levels > 16, "{levels}");
+}
+
 /// 하나뿐인 허브에서 싸우는 동안에도 군단의 땅은 그대로다: 떨어진 땅의 줄이 섰다 갔다 하지 않는다.
 #[test]
 fn a_battle_at_the_hub_of_the_corps_leaves_the_turn_of_the_other_land() {
