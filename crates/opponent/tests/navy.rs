@@ -1664,7 +1664,13 @@ fn a_sea_that_takes_little_stays_open() {
     assert_eq!(seen, []);
     assert!(lost > 500, "{lost}");
 
+    // 몫으로는 많아도(4분의 1쯤) 한 틱에 조금씩 잃으면, 모두 150이 될 때까지 기다린다.
     let mut g = raided(&rows, 3, 1);
+    g.engine = {
+        g.world.rules.naval.lane_capacity = 60 * sim::PRODUCT;
+        g.world.rules.naval.raid = 15 * sim::PRODUCT;
+        Engine::new(g.world.clone())
+    };
     let mut lost = 0;
     while g.opponent(0).staff().forbidden_waters().is_empty() {
         lost += closings(&mut g, 1).1;

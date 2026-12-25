@@ -33,8 +33,6 @@ pub(crate) struct Lanes {
     lanes: Vec<Lane>,
     /// 막은 틱. 막은 바다가 없으면 `None`이다.
     closed: Option<u64>,
-    /// 이때까지는 막지 않는다.
-    rest: u64,
 }
 
 impl Lanes {
@@ -84,17 +82,14 @@ impl Lanes {
         let tick = ground.view.tick;
         let closed = staff.forbidden_waters().to_vec();
         if let Some(since) = self.closed {
-            // 막은 뒤에 얻은 항구가 막은 바다 너머에 있을 수 있다. 제 땅을 끊어 두느니 푼다.
+            // 막은 뒤에 얻은 항구가 막은 바다 너머에 있을 수 있다. 제 땅을 끊어 두느니 푼다. 다시 막을 때는 그 항구도 세므로
+            // ([`leaves_a_way`]) 바로 도로 막지 않는다.
             let severed = !staff.severed_ports().is_empty();
             if severed || tick >= since + tuning::LANE_CLOSED {
                 organize::press(staff, forbid(closed, false));
                 *self = Self::default();
-                self.rest = tick + if severed { tuning::LANE_CLOSED } else { 0 };
                 return;
             }
-        }
-        if tick < self.rest {
-            return;
         }
         let bad = |lane: &&Lane| {
             lane.lost >= tuning::LANE_LOST && lane.lost * 1000 >= lane.moved * tuning::LANE_SHARE
