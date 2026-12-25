@@ -303,9 +303,12 @@ impl Seaways {
         if self.forbidden.is_empty() || self.length(map, port, from).is_some() {
             return false;
         }
+        self.unbound(map, port).length(from).is_some()
+    }
+
+    fn unbound(&mut self, map: &Map, port: ProvinceId) -> &Seaway {
         let new = || Seaway::new(map, port, &[]);
-        let unbound = self.unbound.entry(port).or_insert_with(new);
-        unbound.length(from).is_some()
+        self.unbound.entry(port).or_insert_with(new)
     }
 }
 
@@ -428,7 +431,10 @@ impl Shipping<'_, '_> {
         }
         wants.sort_unstable_by_key(|&(missing, pool)| (Reverse(missing), pool));
         for (missing, pool) in wants {
-            let state = self.supply_land(pool, missing, &harbours, supply, seaways);
+            // 방금 앞의 차례에서 건 것도 오고 있는 것이다.
+            let coming = states.get(&pool) == Some(&Passage::Coming)
+                || self.crossed.get(&pool).is_some_and(|sent| *sent > 0);
+            let state = self.supply_land(pool, missing, coming, &harbours, supply, seaways);
             if let Some(state) = state.or(states.get(&pool).copied()) {
                 states.insert(pool, state);
             }
@@ -557,7 +563,7 @@ impl Shipping<'_, '_> {
             // 공사는 한 틱에 조금씩만 받는다. 앞의 것이 반나절 치도 남지 않았을 때 다음 것을 건다: 일찍 걸면 서서 기다리다 거둬진다.
             if missing > 0 && coming + quay.by_land < self.map.economy.hub_pace * DAY / 2 {
                 passage = self
-                    .found_port(quay.at, missing, &harbours, supply, seaways)
+                    .found_port(quay.at, missing, coming > 0, &harbours, supply, seaways)
                     .or(passage);
             }
             let here = works.iter_mut().find(|w| w.0 == quay.work);
@@ -572,6 +578,7 @@ impl Shipping<'_, '_> {
         &mut self,
         to: ProvinceId,
         missing: i64,
+        coming: bool,
         harbours: &[(ProvinceId, Pool)],
         supply: &Supply,
         seaways: &mut Seaways,
@@ -580,19 +587,21 @@ impl Shipping<'_, '_> {
             .iter()
             .filter_map(|&(from, pool)| Some((seaways.length(self.map, to, from)?, from, pool)));
         let mut froms: Vec<_> = reached.collect();
-        let severed = |h: &(ProvinceId, Pool)| seaways.is_severed(self.map, to, h.0);
-        if froms.is_empty() && harbours.iter().any(severed) {
+        // 이어진 항구가 있으면, 못 보내는 까닭은 길이 아니라 재고다. 다만 재고가 막은 바다 너머에 있으면 막은 것이 까닭이다.
+        let mut why = (!froms.is_empty()).then_some(Lack::Empty);
+        froms.retain(|f| self.net.has_spare(f.2));
+        let severed = |&(from, pool): &(ProvinceId, Pool)| {
+            (why.is_none() || self.net.has_spare(pool)) && seaways.is_severed(self.map, to, from)
+        };
+        // 조금이라도 오고 있으면 끊긴 것이 아니다.
+        if !coming && froms.is_empty() && harbours.iter().any(severed) {
             self.severed.insert(to);
             return Some(Lack::Forbidden);
         }
-        let seaway = seaways.to(self.map, to);
-        // 이어진 항구가 있으면, 못 보내는 까닭은 길이 아니라 재고다.
-        let mut why = (!froms.is_empty()).then_some(Lack::Empty);
-        froms.retain(|f| self.net.has_spare(f.2));
         froms.sort_unstable();
         let mut shut = false;
         for (_, from, _) in froms {
-            let way = seaway.way(from);
+            let way = seaways.to(self.map, to).way(from);
             let untried = supply.trial(&way).is_some()
                 && (!supply.may_try(self.view.tick) || self.is_trying(supply));
             self.barred.extend(supply.raiders_on(&way));
@@ -634,12 +643,13 @@ impl Shipping<'_, '_> {
         why
     }
 
-    /// 땅 하나에 `missing`만큼을 보낸다. 가장 가까운 두 항구 사이부터 쓴다. 새로 걸었거나 모든 길이 막혔으면 그렇다고
-    /// 돌려준다.
+    /// 땅 하나에 `missing`만큼을 보낸다. `coming`이면 이미 오고 있는 것이 있다. 가장 가까운 두 항구 사이부터 쓴다.
+    /// 새로 걸었거나 모든 길이 막혔으면 그렇다고 돌려준다.
     fn supply_land(
         &mut self,
         pool: Pool,
         mut missing: i64,
+        coming: bool,
         harbours: &[(ProvinceId, Pool)],
         supply: &Supply,
         seaways: &mut Seaways,
@@ -661,7 +671,8 @@ impl Shipping<'_, '_> {
                 }
             }
         }
-        if pairs.is_empty() && !severed.is_empty() {
+        // 조금이라도 오고 있으면 끊긴 것이 아니다.
+        if !coming && pairs.is_empty() && !severed.is_empty() {
             self.severed.extend(severed);
             return Some(Passage::Forbidden);
         }

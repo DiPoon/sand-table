@@ -1754,6 +1754,62 @@ fn a_first_port_waits_behind_closed_seas() {
     game.until("the ships come", 12, |g| g.waters() == [8, 9, 10, 11]);
 }
 
+/// PORT의 앞바다로 이어진 작은 섬(10)을 더한다. 항구가 있고, 3을 막아도 거기로는 길이 열려 있다.
+fn add_near_isle(world: &mut World) {
+    for name in ["near", "far", "isle"] {
+        let province = sim::testkit::province(name.into());
+        world.provinces.push(province);
+        world.initial_control.push(Some(side(0)));
+    }
+    world.provinces[10].hub = 1;
+    flood(world, 8, &[PORT]);
+    flood(world, 9, &[8, 10]);
+}
+
+/// 열린 길로 조금이라도 오고 있으면 끊긴 것이 아니다. 그것이 다 오고 나면, 남은 재고는 막은 바다 너머에만 있다.
+#[test]
+fn what_little_still_comes_is_not_cut_off() {
+    let slow = |world: &mut World| {
+        add_near_isle(world);
+        world.rules.naval.lane_capacity = 10 * PRODUCT; // 건 것이 오래 걸려 있게
+    };
+    let mut near = island();
+    slow(&mut near);
+    let mut near = Match::new(near);
+    near.hurt(1, 2000);
+    for mut game in [near, first_port(slow)] {
+        game.state.provinces[10].stock = 100 * PRODUCT;
+        game.forbid(&[3], true);
+        let sails = |g: &Match| g.state.sends[0].list.iter().any(|s| s.left > 0);
+        game.until("something sails", 12, sails);
+        game.until("only the closed way is left", 200, |g| {
+            let cut = !g.staff.severed_ports().is_empty();
+            assert!(!(sails(g) && cut), "{:?}", g.voyages());
+            cut
+        });
+    }
+}
+
+/// 가까운 항구로 길이 열려 있어도 거기 재고가 없고, 재고가 있는 항구가 막은 바다 너머에 있으면 막은 것이 까닭이다.
+#[test]
+fn an_empty_port_nearby_does_not_hide_that_the_full_one_is_cut_off() {
+    let mut game = first_port(add_near_isle);
+    game.forbid(&[3], true);
+    game.run(12);
+    assert_eq!(game.voyages(), []);
+    assert_eq!(work_lack(&game), Some(Lack::Forbidden));
+    assert_eq!(game.staff.severed_ports(), [p(PORT)]);
+    // 어디에도 재고가 없으면 재고가 까닭이다.
+    for province in &mut game.state.provinces {
+        province.stock = 0;
+    }
+    game.state.provinces[0].factory = 0;
+    game.look();
+    game.run(12);
+    assert_eq!(work_lack(&game), Some(Lack::Empty));
+    assert_eq!(game.staff.severed_ports(), []);
+}
+
 /// 바다가 아닌 칸은 막지 못한다. 하나라도 섞이면 아무것도 막지 않는다.
 #[test]
 fn only_seas_can_be_closed() {
