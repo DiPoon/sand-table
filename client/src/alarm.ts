@@ -41,11 +41,13 @@ export function alarms(store: Store, army: Army, troops: readonly Division[]): A
   // Of shores that are alike it is the one with a hub, as for the staff.
   const hub = (p: number) => Number(store.provinces[p].hub > 0);
   const lost = new Set(foothold(store, front));
+  // Who is on a shore of ours came by sea, unless land of others that they may have walked from is next to it.
+  const walks = (p: number) => st.neighbours[p].some((q) => st.passable(q) && !lost.has(q) && store.provinces[q].controller !== store.factionId);
   const [landed, afloat] = [new Map<number, number>(), new Map<number, number>()];
   const add = (to: Map<number, number>, p: number) => to.set(p, (to.get(p) ?? 0) + 1);
   for (const d of store.divisions) {
     if (d.own || d.retreating || store.isShip(d)) continue;
-    if (lost.has(d.province) || (!front.borders.length && coast.has(d.province))) add(landed, d.province);
+    if (lost.has(d.province) || (coast.has(d.province) && !walks(d.province))) add(landed, d.province);
     const off = st.isSea(d.province) ? st.lanes[d.province].filter((p) => coast.has(p)) : [];
     if (off.length) add(afloat, off.reduce((a, b) => ((count(b) - count(a) || hub(b) - hub(a)) > 0 ? b : a)));
   }
@@ -55,23 +57,31 @@ export function alarms(store: Store, army: Army, troops: readonly Division[]): A
     const ports = army.due.filter((p) => !cells.has(p) && count(p) > 0).length;
     return { at, ashore, foes, there, coming: met.length - there, ports };
   };
+  // Each piece of land that they hold or fight on is met by itself.
+  const theirs = new Set([...lost, ...landed.keys()]);
   const out: Alarm[] = [];
-  if (landed.size) {
-    const at = [...landed.keys()].reduce((a, b) => (landed.get(b)! - landed.get(a)! || a - b) > 0 ? b : a);
-    const around = [...lost].flatMap((p) => st.neighbours[p]).filter((p) => store.provinces[p].controller === store.factionId);
-    const fights = [...landed.keys()].filter((p) => !lost.has(p));
-    out.push(meet(at, true, [...landed.values()].reduce((a, b) => a + b), new Set([...around, ...fights])));
+  while (landed.size) {
+    const piece = new Set([landed.keys().next().value!]);
+    for (const p of piece) for (const q of st.neighbours[p]) if (theirs.has(q)) piece.add(q);
+    const here = [...piece].filter((p) => landed.has(p));
+    const at = here.reduce((a, b) => (landed.get(b)! - landed.get(a)! || a - b) > 0 ? b : a);
+    const foes = here.reduce((n, p) => n + landed.get(p)!, 0);
+    const around = [...piece].filter((p) => lost.has(p)).flatMap((p) => st.neighbours[p]);
+    const cells = new Set([...around, ...here].filter((p) => store.provinces[p].controller === store.factionId));
+    out.push(meet(at, true, foes, cells));
+    for (const p of here) landed.delete(p);
   }
+  out.sort((a, b) => b.foes - a.foes || a.at - b.at);
   const shores = [...afloat].map(([shore, foes]) => meet(shore, false, foes, new Set([shore])));
   return [...out, ...shores.sort((a, b) => b.foes - a.foes || a.at - b.at)];
 }
 
 /**
- * The landing and the most of those at sea in words; empty without any. The staff sends one more than the enemies in
+ * The two largest landings and the most of those at sea in words; empty without any. The staff sends one more than the enemies in
  * sight, if it has them: if not, it says who keeps the ports meanwhile.
  */
 export function alarmText(all: readonly Alarm[], nameOf: (province: number) => string): string {
-  const told = [all.find((a) => a.ashore), all.find((a) => !a.ashore)].filter((a) => a !== undefined);
+  const told = [...all.filter((a) => a.ashore).slice(0, 2), ...all.filter((a) => !a.ashore).slice(0, 1)];
   const lacks = (a: Alarm) => Math.max(0, a.foes + 1 - a.there - a.coming);
   const lines = told.map((a) => S.alarm.text(a.ashore, a.foes, nameOf(a.at), a.there, a.coming, lacks(a)));
   const short = told.filter(lacks);

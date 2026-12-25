@@ -106,6 +106,8 @@ export class SeaWatch {
   private beaten = new Map<number, Map<number, { faction: number; sunk: boolean }>>();
   /** By army: when an enemy was last seen on the land of a landing that its front stands around. */
   private ashore = new Map<number, number>();
+  /** Provinces of a landing that were told to be empty, and when. */
+  private readonly emptied = new Map<number, number>();
   /** When each thing was last told, by what it is about. */
   private told = new Map<string, number>();
 
@@ -124,6 +126,7 @@ export class SeaWatch {
     this.foes.clear();
     this.beaten.clear();
     this.ashore.clear();
+    this.emptied.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -322,6 +325,10 @@ export class SeaWatch {
       this.ashore.delete(army.id);
       const theirs = land.filter((p) => store.provinces[p].controller);
       if (!theirs.length || told.has(land[0])) continue; // two fronts stand around the same land
+      // One of them may go in and out of sight.
+      const again = theirs.some((p) => store.tick - (this.emptied.get(p) ?? -Infinity) < QUIET);
+      for (const p of theirs) this.emptied.set(p, store.tick);
+      if (again) continue;
       told.add(land[0]);
       const province = theirs.find((p) => store.static?.provinces[p].name) ?? theirs[0];
       const nation = store.static?.faction(store.provinces[province].controller);

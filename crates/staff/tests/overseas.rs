@@ -409,6 +409,14 @@ fn a_fleet_clears_a_lane_that_is_shut() {
     assert_eq!((game.sailed, game.staff.shut_ports().len()), (0, 1));
     let watch = game.staff.fleets()[0].watch.as_ref().unwrap();
     assert_eq!(watch.out.map(|out| out.at), Some(p(4)));
+    // 그 바다를 막으면 보급이 지나지 않으니 나설 까닭이 없다.
+    game.forbid(&[4], true);
+    for on in [false, true] {
+        let watch = Order::WatchFleet { fleet: 1, on };
+        game.staff.order(&watch).unwrap();
+    }
+    game.look();
+    assert_eq!(game.staff.fleets()[0].watch.as_ref().unwrap().out, None);
 }
 
 /// 막힌 항구로는 떠나는 항구를 바꿔 가며 다시 보내지 않는다. 막은 군함이 보이면 처음부터 보내지 않고, 보이지 않으면 하루에 조금만
@@ -1666,6 +1674,30 @@ fn supplies_go_around_the_seas_the_player_closed() {
     game.until("it goes straight again", 60, |g| g.waters().contains(&3));
 }
 
+/// 막기 전에 낸 보내기가 막은 뒤에 서버에 닿아도, 보이는 대로 거둔다. 다음에 따질 차례를 기다리지 않는다.
+#[test]
+fn what_was_sent_before_the_sea_was_closed_is_called_back() {
+    let mut world = two_ways();
+    world.rules.naval.lane_capacity = 20 * PRODUCT;
+    let mut game = Match::new(world);
+    game.hurt(1, 2000);
+    game.look();
+    game.until("a ship leaves", 10, |g| g.waters() == [2, 3, 4]);
+    let late = game.state.sends[0].list.clone();
+    game.forbid(&[3], true);
+    game.run(3);
+    assert!(!game.waters().contains(&3), "{:?}", game.waters());
+    let next = game.state.sends[0].list.iter().map(|s| s.id.0).max();
+    for (id, mut send) in (next.unwrap_or(0) + 1..).zip(late) {
+        send.id.0 = id;
+        game.state.sends[0].list.push(send);
+    }
+    assert!(game.waters().contains(&3));
+    game.look();
+    game.run(2);
+    assert!(!game.waters().contains(&3), "{:?}", game.waters());
+}
+
 /// 돌아갈 길이 없으면 보내지 않고, 끊긴 항구와 까닭을 말한다. 다시 접속해도 막은 채이고, 풀면 저절로 이어진다.
 #[test]
 fn a_port_cut_off_by_closed_seas_is_named_and_waits() {
@@ -1682,6 +1714,7 @@ fn a_port_cut_off_by_closed_seas_is_named_and_waits() {
         assert_eq!(game.lack(1), Some(Lack::Forbidden));
         assert_eq!(game.staff.shut_ports(), [], "군함이 막은 것이 아니다");
         game.reload();
+        assert_eq!(game.staff.severed_ports(), [p(PORT)], "다시 접속한 바로 뒤");
         game.run(12);
     }
     game.forbid(&[9], false);

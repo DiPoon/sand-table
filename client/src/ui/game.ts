@@ -355,6 +355,8 @@ export class Game {
       show: (province) => this.showProvince(province),
       rally: (province, on) => this.sendRally(province, on),
       open: () => this.closeWaters(this.store.supply.forbidden, false),
+      brush: (erase) => this.hold({ erase }),
+      brushSize: (size) => this.hold({ size }),
     });
     this.setMode("political");
     // They open in the same place.
@@ -780,7 +782,7 @@ export class Game {
   // ---- Building ----
 
   private updateWorks() {
-    this.works.update(this.store, this.hl.mode === "economy", this.buildTool);
+    this.works.update(this.store, this.hl.mode === "economy", this.buildTool, { erasing: this.erasing, erasable: this.erasable, size: this.size });
   }
 
   setBuildTool(tool: BuildTool | null) {
@@ -1465,6 +1467,7 @@ export class Game {
     if (!this.brushing || (before === this.erasing && !resized)) return;
     this.stroke?.take(this.erasing, this.layers);
     this.updateArmies();
+    if (this.buildTool === "waters") this.updateWorks();
   }
 
   private editingIndex(army?: Army): number {

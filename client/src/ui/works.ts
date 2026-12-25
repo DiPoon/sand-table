@@ -25,6 +25,9 @@ export interface WorksActions {
   rally(province: number, on: boolean): void;
   /** Open all the seas again that were closed to supplies. */
   open(): void;
+  /** Take the brush or the eraser for the seas, and set how wide it goes, from 1. */
+  brush(erase: boolean): void;
+  brushSize(size: number): void;
 }
 
 const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise", "waters"];
@@ -231,6 +234,11 @@ export class WorksPanel {
   /** Where products pile up first. */
   private readonly rallies: HTMLElement;
   private readonly rallied: Keyed<number>;
+  /** The brush for the seas, for those without a keyboard too. Shown while it is in hand. */
+  private readonly brushes: HTMLElement;
+  private readonly paint: HTMLButtonElement;
+  private readonly erase: HTMLButtonElement;
+  private readonly size: HTMLSelectElement;
   /** How many seas are closed to supplies. */
   private readonly closed: HTMLElement;
   private store: Store | null = null;
@@ -256,6 +264,18 @@ export class WorksPanel {
       b.onclick = () => actions.tool(b.getAttribute("aria-pressed") === "true" ? null : tool);
       this.tools.set(tool, b);
     }
+    this.brushes = el("div", "sea-brush", this.root);
+    this.brushes.setAttribute("role", "group");
+    this.brushes.setAttribute("aria-label", S.work.tool.waters);
+    this.paint = button(this.brushes, "brush", S.brush, S.waters.brushHint);
+    this.paint.onclick = () => actions.brush(false);
+    this.erase = button(this.brushes, "erase", S.erase, S.waters.eraseHint);
+    this.erase.onclick = () => actions.brush(true);
+    this.size = el("select", "size", this.brushes);
+    this.size.setAttribute("aria-label", S.brushSize);
+    this.size.title = S.brushSizeHint;
+    S.waters.sizes.forEach((size, i) => el("option", "", this.size, size).value = String(i + 1));
+    this.size.onchange = () => actions.brushSize(Number(this.size.value));
     const head = el("div", "order-head", this.root);
     const fold = button(head, "fold", "", S.work.fold);
     const arrow = el("span", "arrow", fold, "▾");
@@ -502,10 +522,15 @@ export class WorksPanel {
     return { element: li, update };
   }
 
-  update(store: Store, visible: boolean, tool: BuildTool | null) {
+  update(store: Store, visible: boolean, tool: BuildTool | null, brush: { erasing: boolean; erasable: boolean; size: number }) {
     this.store = store;
     this.root.hidden = !visible || !store.joined;
     if (this.root.hidden) return;
+    this.brushes.hidden = tool !== "waters";
+    this.paint.setAttribute("aria-pressed", String(!brush.erasing));
+    this.erase.setAttribute("aria-pressed", String(brush.erasing));
+    this.erase.disabled = !brush.erasable && !brush.erasing;
+    if (this.size.value !== String(brush.size)) this.size.value = String(brush.size);
     const worth = store.building.worth();
     const late = !store.building.inTime(Math.ceil(worth.factory.cost / worth.factory.pace), worth.factory.cost);
     const gains: Record<BuildTool, string> = {

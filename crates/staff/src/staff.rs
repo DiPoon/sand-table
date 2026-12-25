@@ -225,7 +225,8 @@ impl Staff {
         for army in gone {
             self.production.forget_given_up(army);
         }
-        let troubled = self.production.supply.troubled(view);
+        let forbidden = self.production.seaways.forbidden();
+        let troubled = self.production.supply.troubled(view, forbidden);
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
         if self.desk.patrol(map, pathfinder, view, &troubled) {
             self.decided = None;

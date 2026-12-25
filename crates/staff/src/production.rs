@@ -669,6 +669,11 @@ impl Production {
         let elapsed = self.seen.map_or(0, |tick| view.tick.saturating_sub(tick));
         self.follow(map, desk.faction, view, elapsed);
         self.supply.follow(map, desk.faction, view);
+        // 바다를 막기 전에 낸 보내기가 이제야 보일 수 있다. 여섯 틱을 기다리지 않고 거둔다.
+        let mut going = view.sends.iter().filter(|s| s.left > 0);
+        if going.any(|s| self.seaways.is_forbidden(&s.path)) {
+            self.supply.judged = None;
+        }
         self.seen = Some(view.tick);
         self.weigh(map, segments, desk, view, out);
         self.measure(view);

@@ -1509,3 +1509,25 @@ fn two_empty_ports_do_not_empty_one_cell_of_the_border() {
         .any(|(at, to)| (*at, to) == (p(8), p(8)));
     assert!(stays, "{:?} {:?}", places(&g), goals(&g));
 }
+
+/// 바다의 적 때문에 한 해안에 모였던 사단은 매이지 않는다. 그 적이 떠났거나 아직 떠 있어도, 다른 곳에 내린 적을 막으러 간다.
+#[test]
+fn those_who_met_a_ship_go_to_a_landing_elsewhere() {
+    for leaves in [true, false] {
+        let mut g = Game::new(long_island(), &[73; 8], &[6; 4]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(400);
+        sail(&mut g, 0..4, 32);
+        g.wait(60);
+        let north = |g: &Game| to(g, 17) + to(g, 24) + to(g, 31) + to(g, 38);
+        assert!(north(&g) >= 5, "{:?}", goals(&g));
+        if leaves {
+            sail(&mut g, 0..2, 6);
+        }
+        give(&mut g, 101, 1);
+        sail(&mut g, 2..4, 101);
+        g.wait(2);
+        let around: usize = [94, 100, 108].iter().map(|&at| to(&g, at)).sum();
+        assert_eq!(around, 3, "{leaves} {:?}", goals(&g));
+    }
+}

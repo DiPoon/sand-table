@@ -92,6 +92,14 @@ describe("enemies off the coast that a front guards", () => {
     // Not a province taken yet: they fight for the shore.
     show([division(1, 0), division(2, 1, { post: 0 }), enemy(6, 0)]);
     expect(told()).toEqual([{ at: 0, ashore: true, foes: 1, there: 1, coming: 1, ports: 0 }]);
+    // They hold 0 and fight for the port on 3: two landings, each with its own.
+    const north = [army({ queue: [front({ borders: [{ friendly: 1, hostile: 0 }], coast: [] })] })];
+    show([division(1, 1), division(2, 3), enemy(6, 0), ...[7, 8, 9].map((id) => enemy(id, 3))], north, [2, 1, 1, 1, 2, 2]);
+    expect(told()).toEqual([
+      { at: 3, ashore: true, foes: 3, there: 1, coming: 0, ports: 1 },
+      { at: 0, ashore: true, foes: 1, there: 1, coming: 0, ports: 1 },
+    ]);
+    expect(alarmText(told(), name)).toBe("P3에 내린 적 3 · 1개가 막는 중 · 3개 모자람 / P0에 내린 적 1 · 1개가 막는 중 · 1개 모자람 · 1개는 항구를 지키는 중");
   });
 
   it("counts neither warships, nor those that retreat, nor any for a front that does not run or has no coast", () => {
@@ -126,8 +134,10 @@ describe("the land that a landing leaves", () => {
     expect(wait([division(1, 1)], 40)).toEqual([]);
     expect(wait([division(1, 1), enemy(8, 0)], 20)).toEqual([]);
     expect(wait([division(1, 1)], 11)).toEqual([]);
-    const news = wait([division(1, 1)], 40);
+    const news = wait([division(1, 1)], 3);
     expect(news).toEqual([{ kind: "left", nation: "crimson", cells: 1, province: 0 }]);
+    // It is not told again when one goes in and out of sight.
+    expect([...wait([division(1, 1), enemy(8, 0)], 2), ...wait([division(1, 1)], 14)]).toEqual([]);
     expect(seaNotices(news, name, String)).toEqual([{ text: S.seaNews.left("crimson", 1, "P0"), urgent: true, province: 0, divisions: [] }]);
   });
 });

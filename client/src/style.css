@@ -1384,6 +1384,18 @@ button.danger {
   grid-template-columns: repeat(2, 1fr);
   gap: 5px;
 }
+.sea-brush {
+  display: flex;
+  gap: 5px;
+  margin-top: 5px;
+}
+.sea-brush[hidden] {
+  display: none;
+}
+.sea-brush .size {
+  flex: 1;
+  min-width: 0;
+}
 .works .build-tool[data-build="waters"] {
   grid-column: 1 / -1;
 }
@@ -2575,7 +2587,9 @@ canvas.map.drawing {
   border: 1px solid #576471;
   border-radius: 3px;
 }
+.sea-brush button[aria-pressed="true"],
 .tools button[aria-pressed="true"],
+.sea-brush button[aria-pressed="true"]:hover,
 .tools button[aria-pressed="true"]:hover {
   background: var(--accent);
   color: #1b1d21;
@@ -2601,6 +2615,7 @@ canvas.map.drawing {
 .run .cancel {
   color: #ffb5ac;
 }
+.sea-brush .erase[aria-pressed="true"],
 .tools .erase[aria-pressed="true"] {
   background: #ffb5ac;
   border-color: #ffb5ac;

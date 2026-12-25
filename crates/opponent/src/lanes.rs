@@ -82,8 +82,8 @@ impl Lanes {
         let tick = ground.view.tick;
         let closed = staff.forbidden_waters().to_vec();
         if let Some(since) = self.closed {
-            // 막은 뒤에 얻은 항구가 막은 바다 너머에 있을 수 있다. 제 땅을 끊어 두느니 푼다. 다시 막을 때는 그 항구도 세므로
-            // ([`leaves_a_way`]) 바로 도로 막지 않는다.
+            // 막은 뒤에 얻은 항구가 막은 바다 너머에 있을 수 있다. 제 땅을 끊어 두느니 푼다. 다시 막을 때는 그 항구도 세고, 우리의
+            // 어느 항구에서 떠나는 길도 끊지 않으므로([`leaves_a_way`]) 바로 도로 막지 않는다.
             let severed = !staff.severed_ports().is_empty();
             if severed || tick >= since + tuning::LANE_CLOSED {
                 organize::press(staff, forbid(closed, false));
@@ -102,7 +102,7 @@ impl Lanes {
             wide.extend(&lane.waters);
             let now = staff.forbidden_waters().to_vec();
             for waters in [wide, lane.waters.clone()] {
-                if leaves_a_way(ground, lane.from, &now, &waters) {
+                if leaves_a_way(ground, &now, &waters) {
                     organize::press(staff, forbid(waters.into_iter().collect(), true));
                     self.closed.get_or_insert(tick);
                     break;
@@ -118,15 +118,20 @@ fn forbid(waters: Vec<ProvinceId>, on: bool) -> Order {
     Order::ForbidWaters { waters, on }
 }
 
-/// 이 바다들을 더 막아도, `from`에서 배로 가던 우리 항구에 모두 갈 수 있는가.
-fn leaves_a_way(
-    ground: &Ground,
-    from: ProvinceId,
-    closed: &[ProvinceId],
-    more: &BTreeSet<ProvinceId>,
-) -> bool {
-    let now = harbours(ground, from, |p| closed.contains(&p));
-    now == harbours(ground, from, |p| closed.contains(&p) || more.contains(&p))
+/// 이 바다들을 더 막아도, 우리 항구마다 거기서 배로 가던 우리 항구에 모두 갈 수 있는가. 지금 보내고 있는 항구만 보면 안 된다: 그 재고가
+/// 떨어져 다른 항구에서 보낼 때가 되면 길이 없다.
+fn leaves_a_way(ground: &Ground, closed: &[ProvinceId], more: &BTreeSet<ProvinceId>) -> bool {
+    let provinces = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
+    let mut ports = provinces.filter(|&at| is_harbour(ground, at));
+    ports.all(|from| {
+        let now = harbours(ground, from, |p| closed.contains(&p));
+        now == harbours(ground, from, |p| closed.contains(&p) || more.contains(&p))
+    })
+}
+
+fn is_harbour(ground: &Ground, at: ProvinceId) -> bool {
+    let hub = ground.view.provinces[at.index()].hub > 0;
+    hub && ground.ours(at) && ground.lanes(at).next().is_some()
 }
 
 /// 막은 바다를 지나지 않고 `from`에서 배로 갈 수 있는 우리 항구.
@@ -143,8 +148,7 @@ fn harbours(
         let next = here.iter().flat_map(|&at| ground.lanes(at));
         let next: Vec<_> = next.filter(|&at| !closed(at) && seen.insert(at)).collect();
         let (seas, shores): (Vec<_>, Vec<_>) = next.into_iter().partition(|&at| ground.sea(at));
-        let port = |at: &ProvinceId| ground.ours(*at) && ground.view.provinces[at.index()].hub > 0;
-        found.extend(shores.into_iter().filter(port));
+        found.extend(shores.into_iter().filter(|&at| is_harbour(ground, at)));
         here = seas;
     }
     found

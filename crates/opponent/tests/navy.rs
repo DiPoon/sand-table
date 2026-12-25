@@ -1642,6 +1642,14 @@ fn a_sea_that_loses_too_much_is_closed_for_some_days() {
     }
 }
 
+/// 둘레까지 피해 갈 수 있으면 둘레 한 칸도 막는다. 적 군함은 옆 칸을 오간다.
+#[test]
+fn the_seas_beside_are_closed_too_if_there_is_a_way_around() {
+    let mut g = raided(&["A1~~~aAB", "A~~~~~AB", "A~~~~~AB", "A~~~~~AB"], 3, 1);
+    let (seen, _) = closings(&mut g, 48);
+    assert_eq!(seen[0].1, [2, 3, 4, 11].map(p));
+}
+
 /// 돌아갈 길이 없으면 아무리 잃어도 막지 않는다.
 #[test]
 fn the_only_way_is_never_closed() {
@@ -1697,4 +1705,39 @@ fn a_closed_sea_opens_for_a_port_behind_it() {
     assert!(now.is_empty() && opened - closed < 36, "{closed} {seen:?}");
     // 풀고 나서 바로 다시 막지 않는다.
     assert_eq!(seen.len(), 2, "{seen:?}");
+}
+
+/// 서버가 받는 것보다 긴 길로만 돌아갈 수 있으면 막지 않는다.
+#[test]
+fn a_way_around_that_is_too_long_is_none() {
+    let mut g = raided(&["A1~~~aAB", "AA~~~AAB", "AA~~~AAB"], 3, 1);
+    // 돌아가는 길은 양 끝까지 일곱 칸이다.
+    let mut world = g.world.clone();
+    world.rules.economy.max_route = 6;
+    g = Match::new(world, [DEFEND, None]);
+    let (seen, lost) = closings(&mut g, 240);
+    assert_eq!(seen, []);
+    assert!(lost > 500, "{lost}");
+}
+
+/// 지금 보내는 항구에서는 돌아갈 수 있어도, 재고가 옮겨 가면 쓸 다른 항구의 길이 끊기면 막지 않는다. 그러지 않으면 막고 풀기를 되풀이한다.
+#[test]
+fn a_sea_that_another_port_needs_stays_open() {
+    let mut g = raided(&["A1~~~aAB", "A~~.~~AB", "A~a~~~AB", "A~A~~~AB"], 3, 1);
+    let mut changes = 0;
+    for turn in 0..20 {
+        let (full, dry) = if turn % 2 == 0 { (18, 1) } else { (1, 18) };
+        for _ in 0..24 {
+            for d in g.state.divisions.iter_mut().filter(|d| d.unit_type != SHIP) {
+                d.strength = d.strength.min(4000);
+            }
+            g.state.factions[0].works.clear();
+            g.state.provinces[full].stock = 3000 * sim::PRODUCT;
+            g.state.provinces[dry].stock = 0;
+            let before = g.opponent(0).staff().forbidden_waters().to_vec();
+            g.tick(&[]);
+            changes += usize::from(g.opponent(0).staff().forbidden_waters() != before);
+        }
+    }
+    assert!(changes <= 4, "{changes}");
 }
