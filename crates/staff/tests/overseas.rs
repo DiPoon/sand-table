@@ -409,14 +409,6 @@ fn a_fleet_clears_a_lane_that_is_shut() {
     assert_eq!((game.sailed, game.staff.shut_ports().len()), (0, 1));
     let watch = game.staff.fleets()[0].watch.as_ref().unwrap();
     assert_eq!(watch.out.map(|out| out.at), Some(p(4)));
-    // 그 바다를 막으면 보급이 지나지 않으니 나설 까닭이 없다.
-    game.forbid(&[4], true);
-    for on in [false, true] {
-        let watch = Order::WatchFleet { fleet: 1, on };
-        game.staff.order(&watch).unwrap();
-    }
-    game.look();
-    assert_eq!(game.staff.fleets()[0].watch.as_ref().unwrap().out, None);
 }
 
 /// 막힌 항구로는 떠나는 항구를 바꿔 가며 다시 보내지 않는다. 막은 군함이 보이면 처음부터 보내지 않고, 보이지 않으면 하루에 조금만
@@ -1554,12 +1546,21 @@ fn a_fleet_does_not_go_after_old_losses() {
         !g.state.factions[0].sunk.is_empty()
     });
     assert_eq!(out(&mut game), Some(p(4)));
-    let off = Order::WatchFleet {
-        fleet: 1,
-        on: false,
+    // 그 바다를 막으면 보급이 지나지 않으니 나설 까닭이 없다.
+    let home = |game: &mut Match| {
+        let off = Order::WatchFleet {
+            fleet: 1,
+            on: false,
+        };
+        game.staff.order(&off).unwrap();
+        game.staff.order(&Order::RecallFleet { fleet: 1 }).unwrap();
     };
-    game.staff.order(&off).unwrap();
-    game.staff.order(&Order::RecallFleet { fleet: 1 }).unwrap();
+    for (closed, goes) in [(true, None), (false, Some(p(4)))] {
+        home(&mut game);
+        game.forbid(&[4], closed);
+        assert_eq!(out(&mut game), goes);
+    }
+    home(&mut game);
     // 이제 본토에는 보낼 것이 없다.
     for _ in 0..72 {
         for at in [0, HOME] {
@@ -1687,10 +1688,12 @@ fn what_was_sent_before_the_sea_was_closed_is_called_back() {
     game.forbid(&[3], true);
     game.run(3);
     assert!(!game.waters().contains(&3), "{:?}", game.waters());
-    let next = game.state.sends[0].list.iter().map(|s| s.id.0).max();
-    for (id, mut send) in (next.unwrap_or(0) + 1..).zip(late) {
-        send.id.0 = id;
-        game.state.sends[0].list.push(send);
+    // 서버가 그 명령을 이제야 받았다. 번호도 이제 붙는다.
+    for mut send in late {
+        let sends = &mut game.state.sends[0];
+        sends.last += 1;
+        send.id.0 = sends.last;
+        sends.list.push(send);
     }
     assert!(game.waters().contains(&3));
     game.look();

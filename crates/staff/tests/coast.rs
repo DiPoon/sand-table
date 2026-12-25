@@ -1531,3 +1531,81 @@ fn those_who_met_a_ship_go_to_a_landing_elsewhere() {
         assert_eq!(around, 3, "{leaves} {:?}", goals(&g));
     }
 }
+
+/// 싸우고 있는 사단은 그 싸움이 끝날 때까지 다른 자리로 가지 않는다. 겹쳐 싸우느라 둘레의 다른 칸이 비면 여유 있는 사단이 가고, 없으면 빈
+/// 대로 둔다.
+#[test]
+fn those_who_fight_are_not_called_away() {
+    for spare in [false, true] {
+        let mut ours = vec![17, 73, 129, 80, 80, 80];
+        ours.extend(spare.then_some(120));
+        let mut g = Game::new(long_island(), &ours, &[87, 80]);
+        give(&mut g, 87, 1);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        for tick in 0..5 {
+            let to = goals(&g);
+            assert_eq!(to[3..6], [p(80); 3], "{spare} {tick}");
+            let fills = to.get(6).is_none_or(|to| [86, 94].map(p).contains(to));
+            assert!(fills, "{tick} {to:?}");
+            g.wait(1);
+        }
+        // 싸움이 끝났다. 이제 옆 칸도 막는다.
+        sail(&mut g, 1..2, 87);
+        for d in &mut g.state.divisions {
+            (d.path, d.retreating) = (vec![].into(), false);
+        }
+        g.wait(2);
+        assert!(to(&g, 80) < 3, "{spare} {:?}", goals(&g));
+    }
+}
+
+/// 앞바다의 적을 맞을 때도 같다. 대륙의 국경에서 싸우는 사단은 해안으로 불려 가지 않는다.
+#[test]
+fn those_who_fight_at_the_border_are_not_called_to_the_coast() {
+    let world = chart(&["B~AAAB"], &[(2, 1, 3), (0, 1, 0)]);
+    let mut g = Game::new(world, &[4, 4, 4], &[4, 0, 0]);
+    assert_eq!(g.operate(Task::Front(p(3))), []);
+    sail(&mut g, 1..3, 1);
+    for _ in 0..5 {
+        g.wait(1);
+        assert_eq!(goals(&g), [p(4); 3]);
+    }
+    for d in &mut g.state.divisions {
+        d.path = vec![].into();
+    }
+    sail(&mut g, 0..1, 5);
+    g.wait(2);
+    assert!(goals(&g).contains(&p(2)), "{:?}", goals(&g));
+}
+
+/// 전선은 빼앗긴 칸을 되찾지 않는다. 다른 군단에 내 땅의 소탕을 맡기면 되찾고, 그 뒤에 빼앗긴 칸도 되찾는다. 화면이 그렇게 말한다.
+#[test]
+fn a_sweep_by_another_corps_takes_back_what_a_landing_took() {
+    let mut world = long_island();
+    let c = add_army(&mut world, 0, "C");
+    let mut g = Game::new(world, &[73; 8], &[80]);
+    give(&mut g, 80, 1);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(300);
+    let theirs = |g: &Game, at: usize| g.state.provinces[at].controller.unwrap().index() == 1;
+    assert!(theirs(&g, 80));
+    for id in 1..=4 {
+        let assign = Order::Assign {
+            divisions: vec![DivisionId(id)],
+            to: sim::Membership::Corps(c.since(0)),
+        };
+        assert_eq!(g.order(0, assign), []);
+    }
+    let queue = Order::Queue {
+        army: c,
+        order_id: 1,
+        task: Task::Destroy(p(0)),
+    };
+    assert_eq!(g.order(0, queue), []);
+    assert_eq!(g.order(0, Order::Start { army: c }), []);
+    g.wait(300);
+    assert!(!theirs(&g, 80));
+    give(&mut g, 101, 1);
+    g.wait(300);
+    assert!(!theirs(&g, 101));
+}

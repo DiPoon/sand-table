@@ -107,6 +107,13 @@ test("the player closes seas to supplies and opens them again", async ({ page })
   await test.step("a stroke is not broken off by the match that runs under it, and Shift takes out", async () => {
     await tool.click();
     await look(page, off[0]);
+    // Seen at every tick from here on: the port may be full before the match is paused again, and then nothing sails.
+    const sailed = await page.evaluateHandle((sea) => {
+      const { store } = window.sandtable;
+      const seen = { again: false };
+      store.subscribe(() => { if (!store.supply.severed.length && store.sends.some((x) => x.path.includes(sea))) seen.again = true; });
+      return seen;
+    }, off[0]);
     await resume(page);
     await point(page, off[0]);
     await page.keyboard.down("Shift");
@@ -122,9 +129,8 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     await page.waitForFunction((then) => window.sandtable.store.tick > then + 3, then);
     await expect(page.locator(".held-tool")).toContainText("지우개");
     await page.keyboard.press("e");
+    await expect.poll(() => sailed.evaluate((seen) => seen.again)).toBe(true);
     await pause(page);
-    const again = await run(page, 60, `s.sends.some((x) => x.path.includes(${off[0]})) && !s.supply.severed.length`);
-    expect(again.ok).toBe(true);
   });
 
   await test.step("a wide brush, Escape, and all of it opened at once", async () => {

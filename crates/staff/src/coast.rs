@@ -12,7 +12,7 @@ use view::View;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
-use crate::objectives::{Coast, Mission};
+use crate::objectives::{Coast, Enemy, Mission};
 use crate::placement::{front_cells, line_up, spread};
 
 /// 국경이 있는 땅에서 항구에 먼저 떼어 두는 사단은 그 땅에 선 전선의 사단의 이만큼(‰, 버림)까지다.
@@ -167,7 +167,8 @@ pub(crate) fn stretches(
 }
 
 impl Stretch {
-    /// 적이 와 있으면, 누가 어디로 갈지. 차례는 이렇다(operations.md §5.2).
+    /// 적이 와 있으면, 누가 어디로 갈지. 먼저, 맡은 칸에서 싸우고 있는 사단은 그 싸움이 끝날 때까지 거기 남는다. 나머지의 차례는
+    /// 이렇다(operations.md §5.2).
     ///
     /// 1. 꼭 지킬 항구마다 하나. 거기 선 사단이 먼저이고, 바꿔 줄 사단이 닿기 전에는 떠나지 않는다.
     /// 2. 내린 적마다 하나, 무리마다 하나를 더.
@@ -198,6 +199,13 @@ impl Stretch {
             free: self.troops.clone(),
             calls: Vec::new(),
         };
+        for &i in &self.troops {
+            let Stand { at, fights, .. } = stands[i];
+            let landed = |l: &Landing| l.lone && l.ashore > 0 && l.at == at;
+            if fights && (self.has(at) || self.guards(at) || landings.iter().any(landed)) {
+                plan.send(i, at);
+            }
+        }
         self.man_ports(&mut plan);
         // 섬에 내린 적에게는 아무리 멀어도 간다. 대륙에서는 먼 국경을 비우지 않는다.
         let reach = if self.island { u32::MAX } else { self.reach };
@@ -216,7 +224,7 @@ impl Stretch {
         // 다른 나라와 맞댄 국경은 비우지 않는다. 섬에서는 내린 적과의 경계보다 항구가 먼저다.
         let stays = |plan: &Plan<'_>, i: usize| {
             let post = plan.stands[i].holds.filter(|p| self.border.contains(p));
-            !self.island && post.is_some_and(|p| plan.holders(p) == 1)
+            !self.island && post.is_some_and(|p| plan.holders(p) + plan.count(&[p]) == 1)
         };
         let free = plan.free.iter().copied();
         let some: Vec<_> = free.filter(|&i| !stays(plan, i)).collect();
@@ -700,7 +708,9 @@ impl Desk {
         }
         let ashore = |&i: &usize| !map.is_sea(self.divisions[i].location);
         let troops = self.troops(index).filter(ashore);
-        let stands: Vec<_> = troops.map(|i| Stand::of(&self.divisions[i])).collect();
+        let stands: Vec<_> = troops
+            .map(|i| Stand::among(&self.divisions[i], &self.enemies))
+            .collect();
         let at: Vec<_> = stands.iter().map(|s| s.at).collect();
         let mission = self.armies[index].queue.first();
         let mission = mission.expect("해안을 지키는 전선이다");
@@ -717,13 +727,25 @@ impl Desk {
 pub(crate) struct Stand {
     at: ProvinceId,
     pub(crate) holds: Option<ProvinceId>,
+    /// 거기서 싸우고 있는가.
+    fights: bool,
 }
 
 impl Stand {
+    /// 물러나지 않는 적이 같은 칸에 있으면 싸우고 있다.
+    pub(crate) fn among(d: &Division, enemies: &[Enemy]) -> Self {
+        let here = |e: &Enemy| e.location == d.location && !e.retreating;
+        Self {
+            fights: enemies.iter().any(here),
+            ..Self::of(d)
+        }
+    }
+
     pub(crate) fn of(d: &Division) -> Self {
         Self {
             at: d.location,
             holds: d.post.filter(|_| d.assignment == Assignment::Hold),
+            fights: false,
         }
     }
 }

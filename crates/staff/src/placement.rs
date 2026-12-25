@@ -210,7 +210,8 @@ impl Deployment<'_> {
         troops: &[usize],
         divisions: &[Division],
     ) -> Guard {
-        let stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
+        let stand = |&i: &usize| Stand::among(&divisions[i], self.enemies);
+        let stands: Vec<_> = troops.iter().map(stand).collect();
         let owners = Owners {
             control: self.control,
             us: self.faction,

@@ -1,5 +1,6 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
+import { heldLand } from "../alarm";
 import { nationNames } from "../area";
 import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
 import { placeName } from "../names";
@@ -624,7 +625,7 @@ export class ArmyBar {
         : i > 0 ? S.waiting : destination !== undefined ? (army.resumes ? S.resumes : S.meanwhile) : text;
       const stands = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + coverage(store, army) : "";
       el("span", "task-status", edit, status + stands);
-      edit.title = mission.ports.length || mission.coast.length ? `${S.coastHint}\n${S.editHint}` : S.editHint;
+      edit.title = mission.ports.length || mission.coast.length ? `${heldLand(store, mission) ? `${S.alarm.retake()}\n` : ""}${S.coastHint}\n${S.editHint}` : S.editHint;
     });
     this.append.hidden = !queue.length;
     this.append.setAttribute("aria-pressed", String(editing < 0));
@@ -636,6 +637,9 @@ function coverage(store: Store, army: Army): string {
   const front = army.queue[0], empty = unmanned(store, army);
   if (!front.ports.length && !front.coast.length) return S.coverage(empty.size);
   const ports = S.emptyPorts(army.due.filter((p) => empty.has(p)).map((p) => placeName(store.static, p)));
+  // "All in place" would sound as if the land in the middle were theirs too.
+  const held = heldLand(store, front);
+  if (held) return [empty.size ? S.coverage(empty.size) : "", ports, S.alarm.held(placeName(store.static, held.province), held.cells.length)].filter(Boolean).join(" · ");
   return [S.coastCoverage(empty.size, borderCells(front).size > 0, army.due.length > 0, ...restOfCoast(store, army)), ports].filter(Boolean).join(" · ");
 }
 

@@ -16,6 +16,8 @@ export interface Alarm {
   /** Divisions of the army that stand there (around those ashore), and that are on their way. */
   there: number;
   coming: number;
+  /** How many it takes yet to be one more than the enemies, with those that fight on the shore itself. */
+  lacks: number;
   /** Valuable ports elsewhere that have a division: the staff calls one in each not away. */
   ports: number;
 }
@@ -41,24 +43,26 @@ export function alarms(store: Store, army: Army, troops: readonly Division[]): A
   // Of shores that are alike it is the one with a hub, as for the staff.
   const hub = (p: number) => Number(store.provinces[p].hub > 0);
   const lost = new Set(foothold(store, front));
-  // Who is on a shore of ours came by sea, unless land of others that they may have walked from is next to it.
+  // Who is in a province of ours came by sea, unless land of others that they may have walked from is next to it.
   const walks = (p: number) => st.neighbours[p].some((q) => st.passable(q) && !lost.has(q) && store.provinces[q].controller !== store.factionId);
   const [landed, afloat] = [new Map<number, number>(), new Map<number, number>()];
   const add = (to: Map<number, number>, p: number) => to.set(p, (to.get(p) ?? 0) + 1);
   for (const d of store.divisions) {
-    if (d.own || d.retreating || store.isShip(d)) continue;
-    if (lost.has(d.province) || (coast.has(d.province) && !walks(d.province))) add(landed, d.province);
+    // One that retreats from our land is on its way out.
+    if (d.own || store.isShip(d) || (d.retreating && !lost.has(d.province))) continue;
+    if (lost.has(d.province) || (store.provinces[d.province].controller === store.factionId && !walks(d.province))) add(landed, d.province);
     const off = st.isSea(d.province) ? st.lanes[d.province].filter((p) => coast.has(p)) : [];
     if (off.length) add(afloat, off.reduce((a, b) => ((count(b) - count(a) || hub(b) - hub(a)) > 0 ? b : a)));
   }
-  const meet = (at: number, ashore: boolean, foes: number, cells: Set<number>): Alarm => {
+  const meet = (at: number, ashore: boolean, foes: number, cells: Set<number>, more = 0): Alarm => {
     const met = sent.filter((d) => cells.has(d.post));
     const there = met.filter((d) => d.province === d.post).length;
     const ports = army.due.filter((p) => !cells.has(p) && count(p) > 0).length;
-    return { at, ashore, foes, there, coming: met.length - there, ports };
+    return { at, ashore, foes, there, coming: met.length - there, lacks: Math.max(0, foes + more + 1 - met.length), ports };
   };
   // Each piece of land that they hold or fight on is met by itself.
   const theirs = new Set([...lost, ...landed.keys()]);
+  const fighting = new Map(landed);
   const out: Alarm[] = [];
   while (landed.size) {
     const piece = new Set([landed.keys().next().value!]);
@@ -72,7 +76,7 @@ export function alarms(store: Store, army: Army, troops: readonly Division[]): A
     for (const p of here) landed.delete(p);
   }
   out.sort((a, b) => b.foes - a.foes || a.at - b.at);
-  const shores = [...afloat].map(([shore, foes]) => meet(shore, false, foes, new Set([shore])));
+  const shores = [...afloat].map(([shore, foes]) => meet(shore, false, foes, new Set([shore]), fighting.get(shore)));
   return [...out, ...shores.sort((a, b) => b.foes - a.foes || a.at - b.at)];
 }
 
@@ -82,9 +86,8 @@ export function alarms(store: Store, army: Army, troops: readonly Division[]): A
  */
 export function alarmText(all: readonly Alarm[], nameOf: (province: number) => string): string {
   const told = [...all.filter((a) => a.ashore).slice(0, 2), ...all.filter((a) => !a.ashore).slice(0, 1)];
-  const lacks = (a: Alarm) => Math.max(0, a.foes + 1 - a.there - a.coming);
-  const lines = told.map((a) => S.alarm.text(a.ashore, a.foes, nameOf(a.at), a.there, a.coming, lacks(a)));
-  const short = told.filter(lacks);
+  const lines = told.map((a) => S.alarm.text(a.ashore, a.foes, nameOf(a.at), a.there, a.coming, a.lacks));
+  const short = told.filter((a) => a.lacks);
   const ports = short.length ? Math.min(...short.map((a) => a.ports)) : 0;
   return lines.join(" / ") + (ports ? S.alarm.ports(ports) : "");
 }
@@ -107,4 +110,19 @@ export function foothold(store: Store, front: Mission | undefined): number[] {
   const all = (nation: number) => store.provinces.filter((p) => p.controller === nation).length;
   if ([...here].some(([nation, cells]) => nation && cells * 2 >= all(nation))) return [];
   return [...found].sort((a, b) => a - b);
+}
+
+/** The enemy's land that a front only stands around, by the province in it that is worth the most. */
+export interface Held {
+  province: number;
+  cells: number[];
+}
+
+/** What is there of it. A front holds its line and takes nothing back: that is for the player to order. */
+export function heldLand(store: Store, front: Mission | undefined): Held | null {
+  const cells = foothold(store, front).filter((p) => store.provinces[p].controller);
+  if (!cells.length) return null;
+  const worth = (p: number) => 10 * store.provinces[p].factory + store.provinces[p].hub;
+  const named = (p: number) => Number(!!store.static?.provinces[p].name);
+  return { province: cells.reduce((a, b) => ((worth(b) - worth(a) || named(b) - named(a)) > 0 ? b : a)), cells };
 }
