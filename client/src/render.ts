@@ -847,12 +847,16 @@ export class Renderer {
     const path = new Path2D();
     for (const p of cells) {
       if (!geo.cells[p]?.length) continue;
+      // Each cell is closed on a path of its own: to close one, the browser measures the whole path it
+      // is on, so that a thousand cells closed on one path take some fifteen times as long.
+      const cell = new Path2D();
       geo.cells[p].forEach((v, i) => {
         const s = cam.toScreen(v);
-        if (i === 0) path.moveTo(s.x, s.y);
-        else path.lineTo(s.x, s.y);
+        if (i === 0) cell.moveTo(s.x, s.y);
+        else cell.lineTo(s.x, s.y);
       });
-      path.closePath();
+      cell.closePath();
+      path.addPath(cell);
     }
     c.save();
     c.fillStyle = fill;
