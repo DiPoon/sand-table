@@ -8,7 +8,7 @@ import { stopsOf } from "./ops";
 import { followers } from "./standing";
 import { type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
 import { S } from "./strings";
-import { isPortClosed } from "./waters";
+import { isPortClosed, opensAgain } from "./waters";
 
 /** Something that goes on for a while and is told in one notice, which is written anew as it does. */
 interface Goes {
@@ -23,12 +23,12 @@ export type SeaEvent =
   | ({ kind: "sighted"; nation: string; ships: boolean; count: number; province: number; shore: number } & Goes)
   // All that was lost there so far. `province`: where most of it was, of so many `seas`; `ports`: where it was bound for;
   // `seen`: the enemy's warships in sight where the last of it was lost.
-  | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number; advice: "all" | "port" | "" } & Goes)
+  | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number; advice: "all" | "ways" | "port" | "" } & Goes)
   | { kind: "arrived"; ships: number[]; name: string; province: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
   | { kind: "shut" | "quay"; province: number }
-  // `whole`: by the seas right off it, all of them closed.
+  // `whole`: opening the seas right off it is all it takes.
   | { kind: "severed"; province: number; whole: boolean }
   // The seas off these ports, the most valuable first, have lost the last warship that held them. `guards`: how many
   // divisions of the player's stand in each.
@@ -163,7 +163,7 @@ export class SeaWatch {
     }
     for (const [port, at] of this.severed) if (store.tick - at > QUIET) this.severed.delete(port);
     for (const province of store.supply.severed) {
-      if (last && !this.severed.has(province)) news.push({ kind: "severed", province, whole: isPortClosed(store, province) });
+      if (last && !this.severed.has(province)) news.push({ kind: "severed", province, whole: opensAgain(store, province) });
       this.severed.set(province, store.tick);
     }
     news.push(...this.sighted(store, !last), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.left(store));
@@ -270,9 +270,12 @@ export class SeaWatch {
       l.toldAt = tick;
       if (again) {
         [l.loud, l.loudAt] = [amount, tick];
-        l.advice = this.advise(store, l.ports);
+        l.advice = this.advise(store, l);
       }
-      const { port, text: advice } = l.advice;
+      const { port } = l.advice;
+      const shuts = port >= 0 && store.isPort(port);
+      // It is written anew each day: what the player has done by then is not asked for again.
+      const advice = port >= 0 && isPortClosed(store, port) ? "" : l.advice.text === "all" && !shuts ? "ways" : l.advice.text === "port" && !shuts ? "" : l.advice.text;
       const province = most(l.seas);
       const seen = store.divisions.filter((d) => !d.own && store.isShip(d) && l.seas.has(d.province)).length;
       out.push({
@@ -285,15 +288,18 @@ export class SeaWatch {
 
   /**
    * What to say of losses on the way to these ports, and of which one. All that can be done is told once for each port.
-   * After that, or once the player has closed seas and still loses, it is how to give up the port, once; and then
-   * nothing any more.
+   * After that, or once the player has closed seas near where it was and still loses, it is how to give up the port,
+   * once; and then nothing any more.
    */
-  private advise(store: Store, ports: Iterable<number>): Losses["advice"] {
+  private advise(store: Store, { ports, seas }: Losses): Losses["advice"] {
     for (const [port, { at }] of this.advised) if (store.tick - at > PATROL) this.advised.delete(port);
-    const times = (port: number) => this.advised.get(port)?.times ?? (store.supply.forbidden.length ? 1 : 0);
-    const open = [...ports].filter((p) => store.isPort(p) && !isPortClosed(store, p));
-    const port = open.sort((a, b) => times(a) - times(b))[0];
-    if (port === undefined) return { port: -1, text: "" };
+    const near = new Set([...seas.keys()].flatMap((sea) => [...reach(store.static!, sea, TOGETHER)]));
+    const closed = store.supply.forbidden.some((sea) => near.has(sea));
+    const times = (port: number) => this.advised.get(port)?.times ?? (closed ? 1 : 0);
+    const left = [...ports].filter((p) => !isPortClosed(store, p));
+    if (ports.size && !left.length) return { port: -1, text: "" };
+    // A coast that is getting its first port has nothing to close yet.
+    const port = left.sort((a, b) => times(a) - times(b))[0] ?? -1;
     const n = times(port);
     this.advised.set(port, { times: n + 1, at: store.tick });
     return { port, text: n === 0 ? "all" : n === 1 ? "port" : "" };

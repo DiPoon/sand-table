@@ -111,8 +111,8 @@ export function foothold(store: Store, front: Mission | undefined): number[] {
   const of = (nation: number, cells: Iterable<number>) => [...cells].filter((p) => store.provinces[p].controller === nation).length;
   const all = (nation: number) => of(nation, store.provinces.keys());
   const [ours, ourAll] = [of(store.factionId, mass), all(store.factionId)];
-  for (const nation of new Set([...found].map((p) => store.provinces[p].controller))) {
-    if (!nation) continue;
+  for (const nation of new Set([...mass].map((p) => store.provinces[p].controller))) {
+    if (!nation || nation === store.factionId) continue;
     const here = of(nation, mass);
     if (here * 2 >= all(nation) || (here > ours && here * ourAll > ours * all(nation))) return [];
   }

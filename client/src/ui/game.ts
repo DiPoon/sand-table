@@ -47,7 +47,7 @@ import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
-import { behindPort, boundThrough, offPort, severedBy, WATER_LAYERS, water } from "../waters";
+import { behindPort, boundThrough, offPort, openedWith, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -890,7 +890,11 @@ export class Game {
   private closePort(port: number, on: boolean) {
     const { store } = this;
     const off = offPort(store.static!, port);
-    if (!on) return this.closeWaters(off.filter((p) => store.supply.forbidden.includes(p)), false);
+    if (!on) {
+      const others = openedWith(store, port).map((p) => provinceName(store, p));
+      if (others.length) this.toasts.show(S.waters.portsOpened(provinceName(store, port), others));
+      return this.closeWaters(off.filter((p) => store.supply.forbidden.includes(p)), false);
+    }
     const close = () => this.closeWaters(off.filter((p) => !store.supply.forbidden.includes(p)), true);
     const others = behindPort(store, port);
     if (!others.length) return close();

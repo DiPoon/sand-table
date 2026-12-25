@@ -77,6 +77,21 @@ export function severedBy(store: Store, closed: ReadonlySet<number>): number[] {
   });
 }
 
+/** Whether the player closed the seas right off this port, and opening them is all it takes for ships to get there. */
+export function opensAgain(store: Store, port: number): boolean {
+  if (!isPortClosed(store, port)) return false;
+  const off = new Set(offPort(store.static!, port));
+  return !severedBy(store, new Set(store.supply.forbidden.filter((sea) => !off.has(sea)))).includes(port);
+}
+
+/** The other ports the player closed that are open as well once the seas right off this one are. */
+export function openedWith(store: Store, port: number): number[] {
+  const off = new Set(offPort(store.static!, port));
+  return store.provinces.flatMap((_, p) => (
+    p !== port && store.isPort(p) && isPortClosed(store, p) && offPort(store.static!, p).some((sea) => off.has(sea)) ? [p] : []
+  ));
+}
+
 /** The other ports that no ship could get to any more with the seas right off this one closed as well. */
 export function behindPort(store: Store, port: number): number[] {
   const { forbidden } = store.supply;

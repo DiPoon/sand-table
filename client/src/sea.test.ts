@@ -362,16 +362,27 @@ describe("news of the sea", () => {
   });
 
   it("does not tell the player again to close seas that are closed", () => {
-    const told = (forbidden: number[]) => {
+    const told = (forbidden: number[], port = true) => {
       begin([]);
-      harbour();
+      if (port) harbour();
       next(lose(4));
       store.planned(create(StaffPlanSchema, { supply: { forbidden } })); // each view comes with a plan
       return watch.observe(store);
     };
+    begin([]);
+    const all = store.static!.lanes[5].filter((p) => store.static!.isSea(p));
     expect(told([])).toMatchObject([{ kind: "sunk", advice: "all" }]);
-    expect(told([1])).toMatchObject([{ kind: "sunk", advice: "port" }]);
-    expect(told(store.static!.lanes[5].filter((p) => store.static!.isSea(p)))).toMatchObject([{ kind: "sunk", advice: "" }]);
+    expect(told([2])).toMatchObject([{ kind: "sunk", advice: "port" }]);
+    expect(told([7])).toMatchObject([{ kind: "sunk", advice: "all" }]); // far from there
+    expect(told(all)).toMatchObject([{ kind: "sunk", advice: "" }]);
+    // The first port of a coast is still being built: there is nothing to close.
+    expect(told([], false)).toMatchObject([{ kind: "sunk", advice: "ways" }]);
+    // Closed since: the notice is written anew the day after, and does not ask for it.
+    expect(told([])).toMatchObject([{ advice: "all" }]);
+    for (let i = 0; i < 23; i++) expect(after(lose(1))).toEqual([]);
+    next(lose(1));
+    store.planned(create(StaffPlanSchema, { supply: { forbidden: all } }));
+    expect(watch.observe(store)).toMatchObject([{ again: false, advice: "" }]);
   });
 
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {

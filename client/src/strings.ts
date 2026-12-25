@@ -314,20 +314,20 @@ export const S = {
   // What happened at sea
   seaNews: {
     sighted: (nation: string, ships: boolean, n: number, at: string) => `${nation} ${ships ? `군함 ${n}척` : `사단 ${n}개`}${ships ? "이" : "가"} ${at} 가까운 바다에 보입니다`,
-    /** `advice`: all that can be done about it, only how to give up the port, or nothing that was not said before. */
-    sunk: (amount: string, at: string, seas: number, days: number, ports: string[], seen: number, advice: "all" | "port" | "") => [
+    /** `advice`: all that can be done about it, that without giving up a port, only how to do so, or nothing that was not said before. */
+    sunk: (amount: string, at: string, seas: number, days: number, ports: string[], seen: number, advice: "all" | "ways" | "port" | "") => [
       `바다에서 잃은 보급 ${days > 1 ? `${days}일째, 모두 ` : ""}${amount}`,
       `${at}${seas > 1 ? ` 외 ${seas - 1}곳` : ""}`,
       ports.length ? `${ports[0]}${ports.length > 1 ? ` 외 ${ports.length - 1}곳` : ""}(으)로 가던 것` : "",
       seen ? `보이는 적 군함 ${seen}척` : "적이 보이지 않음",
-      advice === "all" ? `지키려면 함대에 ${S.lanes.start}(${S.lanes.key})` : "",
-      advice === "all" ? `그 바다만 피하려면 경제 지도의 "${S.work.tool.waters}"로 칠하기` : "",
-      advice && ports.length ? `${ports[0]}(으)로 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
+      advice === "all" || advice === "ways" ? `지키려면 함대에 ${S.lanes.start}(${S.lanes.key})` : "",
+      advice === "all" || advice === "ways" ? `그 바다만 피하려면 경제 지도의 "${S.work.tool.waters}"로 칠하기` : "",
+      (advice === "all" || advice === "port") && ports.length ? `${ports[0]}(으)로 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
     ].filter(Boolean).join(" · "),
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다 · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
-    /** `whole`: the seas right off it are all closed, so that the button of the port opens them. */
+    /** `whole`: the button of the port is all it takes to open the way. */
     severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
       const some = (of: { name: string }[]) => (of.length > 2 ? `${of[0].name}, ${of[1].name} 외 ${of.length - 2}곳` : both(of.map((p) => p.name)));
@@ -923,8 +923,8 @@ export const S = {
   coverage: (n: number) => n ? `사단 없는 곳 ${n}칸` : "전 구간 배치",
   /** Of the places without a division, those that are ports, by name. */
   emptyPorts: (names: string[]) => (names.length ? `비어 있는 항구: ${names.join(", ")}` : ""),
-  /** Ports that the front has nobody in, while divisions of other corps stand there. */
-  portsOfOthers: (names: string[]) => (names.length ? `다른 군단의 사단만 있는 항구: ${names.join(", ")}` : ""),
+  /** Ports that the front has nobody in, while other divisions stand there. */
+  portsOfOthers: (names: string[]) => (names.length ? `이 군단 밖의 사단만 있는 항구: ${names.join(", ")}` : ""),
   /** The valuable ports of a front, by name, while they are few. */
   portNames: (names: string[]) => (names.length && names.length <= 4 ? ` · 항구는 ${names.join(", ")}` : ""),
   /** What so many divisions come to on a coast without a border, where each port has one first. */
@@ -1055,6 +1055,7 @@ export const S = {
     portHint: "이 항구로 오가는 보급을 배로 보내지 않습니다. 바로 앞의 바다를 모두 막는 것과 같습니다 · 사단과 군함은 그대로 지납니다",
     portAsk: (at: string) => `${at}의 뱃길을 막을까요?`,
     portText: (ports: string[]) => `그 앞바다를 지나는 ${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,
+    portsOpened: (at: string, ports: string[]) => `${at}의 뱃길을 열어, 앞바다를 함께 쓰는 ${ports.join(", ")}의 뱃길도 열렸습니다`,
     portYes: "막기",
     portNo: "그만두기",
     around: (ports: string[]) => `${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 보급은 다른 뱃길로 돌아갑니다`,

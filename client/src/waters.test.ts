@@ -10,7 +10,7 @@ import { seaNotices, SeaWatch } from "./sea-news";
 import { Store } from "./store";
 import { S } from "./strings";
 import { mapOf } from "./testkit";
-import { behindPort, boundThrough, isPortClosed, offPort, severedBy, water } from "./waters";
+import { behindPort, boundThrough, isPortClosed, offPort, openedWith, opensAgain, severedBy, water } from "./waters";
 
 // home(0) ~ 1 ~ 2 ~ 3 ~ isle(4) the short way, and home(0) ~ 5 ~ 6 ~ 7 ~ 8 ~ isle(4) the long one. Land 9 lies behind home.
 const SEAS = [1, 2, 3, 5, 6, 7, 8];
@@ -125,6 +125,23 @@ describe("a port cut off by the player", () => {
   it("says nothing of closed seas any more once none are, before the staff has looked again", () => {
     plan([4], []);
     expect(shutHint(store, 4)).toBe("");
+  });
+
+  it("is not opened with its own button while seas farther out are closed, nor called closed once a way is open", () => {
+    plan([4], [2, 3, 6, 8]);
+    expect(isPortClosed(store, 4)).toBe(true);
+    expect(opensAgain(store, 4)).toBe(false);
+    expect(shutHint(store, 4)).toBe(S.seaNews.severed("p4", false));
+    plan([4], [2]);
+    expect(shutHint(store, 4)).toBe("");
+  });
+
+  it("is opened together with a port that shares its seas", () => {
+    plan([], [1, 5, 3, 8]);
+    expect(openedWith(store, 4)).toEqual([]);
+    store.static!.lanes[0].push(3);
+    plan([], [1, 5, 3, 8]);
+    expect(openedWith(store, 4)).toEqual([0]);
   });
 
   it("leaves other ports behind it that ships get to no more, but not those they never got to", () => {
