@@ -2,6 +2,7 @@
 //! 때 그 가운데 어디에 설지와, 적이 왔을 때 누가 어디로 갈지([`Stretch::plan`])를 정한다.
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -74,8 +75,10 @@ pub(crate) struct Stretch {
     reach: u32,
     /// 이 땅의 지키는 해안. 국경이기도 한 칸도 든다. 번호 순이다.
     guarded: Vec<ProvinceId>,
-    /// 칸마다 이 땅의 것인가.
-    land: Vec<bool>,
+    /// 칸마다 어느 땅의 것인가. 모든 땅이 한 표를 함께 본다.
+    lands: Rc<[Option<usize>]>,
+    /// 그 표에서 이 땅의 번호.
+    piece: usize,
     /// 지킬 해안: 값진 항구, 먼저 채울 해안, 나머지. 국경이기도 한 칸은 국경을 맡은 사단이 이미 서므로 뺀다. 섬의 항구는
     /// 거꾸로 여기에 두고 국경에서 뺀다.
     coast: [Vec<ProvinceId>; 3],
@@ -114,6 +117,7 @@ pub(crate) fn stretches(
         }
         count += 1;
     }
+    let land: Rc<[Option<usize>]> = land.into();
     let home = |p: ProvinceId| {
         let mut beside = map.roads(p).iter().filter(|road| road.passable());
         land[p.index()].or_else(|| beside.find_map(|road| land[road.to.index()]))
@@ -154,7 +158,8 @@ pub(crate) fn stretches(
             island: !shared,
             reach: if shared { CALL } else { CALL_FAR },
             guarded,
-            land: land.iter().map(|&l| l == Some(piece)).collect(),
+            lands: Rc::clone(&land),
+            piece,
             coast,
         }
     };
@@ -324,6 +329,9 @@ impl Stretch {
                 footholds.push(Foothold::at(landing.at, landing.ashore));
             }
         }
+        if lone.is_empty() {
+            return footholds;
+        }
         let mut foes = vec![false; map.provinces.len()];
         for landing in &lone {
             foes[landing.at.index()] = true;
@@ -354,7 +362,7 @@ impl Stretch {
             let roads = roads.filter(|road| road.passable() && owners.ours(road.to));
             cells.extend(roads.map(|road| road.to));
             // 빼앗긴 땅이 섬을 둘로 끊었으면 건너편의 칸에는 갈 수 없다.
-            cells.retain(|p| self.land[p.index()]);
+            cells.retain(|p| self.lands[p.index()] == Some(self.piece));
             cells.sort_unstable();
             cells.dedup();
             let faces = |p: ProvinceId| map.roads(p).iter().any(|road| foe(road.to)) || foe(p);
