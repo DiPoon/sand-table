@@ -340,7 +340,7 @@ impl Desk {
         } else if let Some(mission) = owner.and_then(|owner| owner.queue.first()) {
             let end = d.path.back().copied().unwrap_or(d.location);
             let assignment = if self.ours(end) {
-                mission.holds(end).then_some(Assignment::Hold)
+                self.holds(mission, end).then_some(Assignment::Hold)
             } else {
                 let target = mission.targets().binary_search(&end).is_ok();
                 target.then_some(Assignment::Occupy)

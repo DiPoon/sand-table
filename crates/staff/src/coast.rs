@@ -29,6 +29,9 @@ pub(crate) type Seat = (ProvinceId, usize);
 /// 사단(호출자가 준 목록에서의 순번)과 갈 칸.
 pub(crate) type Call = (usize, ProvinceId);
 
+/// 보낼 칸의 차례: (그 무리에 보낸 수, 그 칸에 보낸 수, 꼭 지킬 항구인가, 적의 옆이 아닌가). 작은 것이 먼저다.
+type Turn = (usize, usize, bool, bool);
+
 /// 칸마다의 주인과, 그 가운데 우리.
 #[derive(Clone, Copy)]
 pub(crate) struct Owners<'a> {
@@ -66,13 +69,13 @@ pub(crate) struct Stretch {
     /// 꼭 지킬 항구. 비어 있으면 "사단 없는 곳"이다.
     pub due: Vec<ProvinceId>,
     /// 경계보다 항구가 먼저인가. 다른 나라의 본토와 이어지지 않은 땅이다.
-    pub island: bool,
-    /// 앞바다의 적에게 부르는 사단은 그 해안에서 걸어서 이만큼의 칸 안에 있다.
+    island: bool,
+    /// 바다의 적에게 부르는 사단은 그 해안에서 걸어서 이만큼의 칸 안에 있다.
     reach: u32,
+    /// 이 땅의 지키는 해안. 국경이기도 한 칸도 든다. 번호 순이다.
+    guarded: Vec<ProvinceId>,
     /// 칸마다 이 땅의 것인가.
     land: Vec<bool>,
-    /// 이 땅이 있는 땅덩어리([`Map::landmass`]).
-    mass: usize,
     /// 지킬 해안: 값진 항구, 먼저 채울 해안, 나머지. 국경이기도 한 칸은 국경을 맡은 사단이 이미 서므로 뺀다. 섬의 항구는
     /// 거꾸로 여기에 두고 국경에서 뺀다.
     coast: [Vec<ProvinceId>; 3],
@@ -128,8 +131,8 @@ pub(crate) fn stretches(
             cells
         };
         let troops: Vec<_> = (0..at.len()).filter(|&i| homes[i] == Some(piece)).collect();
-        let mass = here(&border).first().copied();
-        let mass = mass.or_else(|| here(&coast.cells().collect::<Vec<_>>()).first().copied());
+        let mut guarded = here(&coast.cells().collect::<Vec<_>>());
+        guarded.sort_unstable();
         let mut border = here(&border);
         let mut coast = [&coast.ports, &coast.near, &coast.rest].map(|cells| shore(cells));
         let shared = border.first().is_some_and(|&p| owners.shares_home(map, p));
@@ -150,8 +153,8 @@ pub(crate) fn stretches(
             due,
             island: !shared,
             reach: if shared { CALL } else { CALL_FAR },
+            guarded,
             land: land.iter().map(|&l| l == Some(piece)).collect(),
-            mass: mass.map_or(0, |p| map.landmass[p.index()]),
             coast,
         }
     };
@@ -175,7 +178,10 @@ impl Stretch {
         stands: &[Stand],
     ) -> Option<Vec<Call>> {
         let footholds = self.footholds(map, owners, landings);
-        let shores = landings.iter().filter(|l| l.afloat > 0 && self.has(l.at));
+        let shores = landings
+            .iter()
+            .filter(|l| l.afloat > 0 && self.guards(l.at));
+        let shores = shores.map(|l| Foothold::at(l.at, l.afloat + l.ashore));
         let shores: Vec<_> = shores.collect();
         if footholds.is_empty() && shores.is_empty() {
             return None;
@@ -188,28 +194,10 @@ impl Stretch {
             calls: Vec::new(),
         };
         self.man_ports(&mut plan);
-        for foothold in &footholds {
-            let shares = self.shares(&plan, foothold);
-            plan.keep(&shares);
-        }
-        for foothold in &footholds {
-            self.surround(&mut plan, foothold);
-        }
-        let need = |shore: &Landing| shore.afloat + shore.ashore + 1;
-        let seats: Vec<Seat> = shores.iter().map(|l| (l.at, need(l))).collect();
-        plan.keep(&seats);
-        for shore in &shores {
-            let lack = need(shore).saturating_sub(plan.count(&[shore.at]));
-            let hops = plan.hops(shore.at, self.reach);
-            let free = plan.free.iter().copied();
-            let mut near: Vec<_> = free
-                .filter_map(|i| Some((hops[stands[i].at.index()]?, i)))
-                .collect();
-            near.sort_unstable();
-            for (_, i) in near.into_iter().take(lack) {
-                plan.send(i, shore.at);
-            }
-        }
+        // 섬에 내린 적에게는 아무리 멀어도 간다. 대륙에서는 먼 국경을 비우지 않는다.
+        let reach = if self.island { u32::MAX } else { self.reach };
+        self.meet(&mut plan, &footholds, reach);
+        self.meet(&mut plan, &shores, self.reach);
         plan.calls.sort_by_key(|call| call.1);
         Some(plan.calls)
     }
@@ -221,16 +209,12 @@ impl Stretch {
         let empty = self.due.iter().filter(|&&port| plan.count(&[port]) == 0);
         let mut empty: Vec<_> = empty.copied().collect();
         // 다른 나라와 맞댄 국경은 비우지 않는다. 섬에서는 내린 적과의 경계보다 항구가 먼저다.
-        let holders = |p| {
-            let free = plan.free.iter();
-            free.filter(|&&i| plan.stands[i].holds == Some(p)).count()
-        };
-        let last = |i: usize| {
-            let post = plan.stands[i].holds;
-            post.is_some_and(|p| self.border.contains(&p) && holders(p) == 1)
+        let stays = |plan: &Plan<'_>, i: usize| {
+            let post = plan.stands[i].holds.filter(|p| self.border.contains(p));
+            !self.island && post.is_some_and(|p| plan.holders(p) == 1)
         };
         let free = plan.free.iter().copied();
-        let some: Vec<_> = free.filter(|i| self.island || !last(*i)).collect();
+        let some: Vec<_> = free.filter(|&i| !stays(plan, i)).collect();
         empty.truncate(some.len());
         let mut pairs = Vec::new();
         for (rank, &port) in empty.iter().enumerate() {
@@ -241,53 +225,90 @@ impl Stretch {
         }
         pairs.sort_unstable();
         for (_, i, rank) in pairs {
-            if plan.free.contains(&i) && plan.count(&[empty[rank]]) == 0 {
+            let open = plan.count(&[empty[rank]]) == 0;
+            if open && plan.free.contains(&i) && !stays(plan, i) {
                 plan.send(i, empty[rank]);
             }
         }
     }
 
-    /// 내린 적보다 하나 많은 사단을(모자라면 있는 만큼) 둘레의 칸에 나눈 몫. 먼저 칸마다 하나씩이고, 적의 바로 옆이 먼저다. 꼭 지킬 항구는
-    /// 지키는 사단이 첫 바퀴의 몫이고, 다음 바퀴부터는 다른 칸의 다음이다: 옆이 뚫리면 적이 항구를 돌아 섬으로 퍼진다.
-    fn shares(&self, plan: &Plan<'_>, foothold: &Foothold) -> Vec<Seat> {
-        let cells = foothold.cells.iter().zip(&foothold.faces);
-        let port = |p: ProvinceId| self.due.contains(&p);
-        let (ports, mut others): (Vec<_>, Vec<_>) = cells.partition(|cell| port(*cell.0));
-        others.sort_by_key(|cell| !cell.1);
-        let first = ports.iter().chain(&others);
-        let later = others.iter().chain(&ports).cycle();
-        let most = plan.free.len() + plan.count(&foothold.cells);
-        let turns = first.chain(later).take(most.min(foothold.foes + 1));
-        let turns: Vec<_> = turns.map(|cell| *cell.0).collect();
-        let share = |p| turns.iter().filter(|&&turn| turn == p).count();
-        foothold.cells.iter().map(|&p| (p, share(p))).collect()
-    }
-
-    /// 내린 적의 둘레에 모자란 만큼 보낸다. 적게 선 칸부터 가까운 사단이 간다([`Stretch::shares`]의 차례).
-    fn surround(&self, plan: &mut Plan<'_>, foothold: &Foothold) {
-        let lack = (foothold.foes + 1).saturating_sub(plan.count(&foothold.cells));
-        if lack == 0 || plan.free.is_empty() {
+    /// 무리마다 적보다 하나 많을 때까지 채운다. 이미 맡은 사단을 남기고([`Stretch::shares`]), 모자란 만큼 `reach` 안의 가까운 사단을
+    /// 보낸다.
+    ///
+    /// 무리가 여럿이면 적게 간 곳부터 하나씩 번갈아 보내고, 한 무리 안에서는 적게 선 칸부터다. 모자랄 때 번호가 작은 무리가 다 가져가지
+    /// 않는다.
+    fn meet(&self, plan: &mut Plan<'_>, footholds: &[Foothold], reach: u32) {
+        for foothold in footholds {
+            let shares = self.shares(plan, foothold);
+            plan.keep(&shares);
+        }
+        let short = |plan: &Plan<'_>, f: &Foothold| plan.count(&f.cells) <= f.foes;
+        let mut open: Vec<_> = footholds.iter().filter(|f| short(plan, f)).collect();
+        if open.is_empty() || plan.free.is_empty() {
             return;
         }
-        let cells = foothold.cells.iter();
-        let hops: Vec<_> = cells.map(|&p| plan.hops(p, u32::MAX)).collect();
-        for _ in 0..lack {
-            let mut best = None;
-            for (rank, (&cell, hops)) in foothold.cells.iter().zip(&hops).enumerate() {
-                let port = self.due.contains(&cell);
-                let there = plan.count(&[cell]);
-                for &i in &plan.free {
-                    if let Some(far) = hops[plan.stands[i].at.index()] {
-                        let pair = (there, port, !foothold.faces[rank], far, i, rank);
-                        best = Some(best.map_or(pair, |best| pair.min(best)));
+        let hops = |f: &&Foothold| -> Vec<_> {
+            let cells = f.cells.iter();
+            cells.map(|&cell| plan.hops(cell, reach)).collect()
+        };
+        let hops: Vec<Vec<_>> = open.iter().map(hops).collect();
+        let mut open: Vec<_> = open.drain(..).zip(hops).collect();
+        loop {
+            open.retain(|(f, _)| short(plan, f));
+            let mut best: Option<(Turn, u32, usize, usize, usize)> = None;
+            for (group, (f, hops)) in open.iter().enumerate() {
+                let sent = plan.count(&f.cells);
+                for (rank, (&cell, hops)) in f.cells.iter().zip(hops).enumerate() {
+                    let port = self.due.contains(&cell);
+                    let turn = (sent, plan.count(&[cell]), port, !f.faces[rank]);
+                    if best.is_some_and(|(least, ..)| least < turn) {
+                        continue;
+                    }
+                    for &i in &plan.free {
+                        if let Some(far) = hops[plan.stands[i].at.index()] {
+                            let pair = (turn, far, i, group, rank);
+                            best = Some(best.map_or(pair, |best| pair.min(best)));
+                        }
                     }
                 }
             }
-            let Some((_, _, _, _, i, rank)) = best else {
+            let Some((_, _, i, group, rank)) = best else {
                 return;
             };
-            plan.send(i, foothold.cells[rank]);
+            plan.send(i, open[group].0.cells[rank]);
         }
+    }
+
+    /// 적보다 하나 많은 사단을(모자라면 있는 만큼) 막으러 설 칸에 나눈 몫. 먼저 칸마다 하나씩이고, 적의 바로 옆이 먼저다. 꼭 지킬 항구는
+    /// 지키는 사단이 첫 바퀴의 몫이고, 다음 바퀴부터는 다른 칸의 다음이다: 옆이 뚫리면 적이 항구를 돌아 섬으로 퍼진다.
+    ///
+    /// 한 바퀴를 다 돌지 못하면 이미 맡은 사단이 있는 칸이 먼저다. 그러지 않으면 적이 그대로인데도 사단이 갈 곳을 바꾼다.
+    fn shares(&self, plan: &Plan<'_>, foothold: &Foothold) -> Vec<Seat> {
+        let Foothold { foes, cells, faces } = foothold;
+        let holders = |&p: &ProvinceId| plan.holders(p) + plan.count(&[p]);
+        let holders: Vec<_> = cells.iter().map(holders).collect();
+        let mut left = (plan.free.len() + plan.count(cells)).min(foes + 1);
+        let mut seats: Vec<Seat> = cells.iter().map(|&p| (p, 0)).collect();
+        let mut turn: Vec<_> = (0..cells.len()).collect();
+        for round in 0.. {
+            if left == 0 || cells.is_empty() {
+                break;
+            }
+            turn.sort_by_key(|&rank| {
+                let port = self.due.contains(&cells[rank]);
+                (
+                    port != (round == 0),
+                    !faces[rank],
+                    holders[rank] <= round,
+                    rank,
+                )
+            });
+            for &rank in turn.iter().take(left) {
+                seats[rank].1 += 1;
+            }
+            left = left.saturating_sub(turn.len());
+        }
+        seats
     }
 
     /// 이 땅에 내린 적의 무리들. 이어진 남의 칸에 함께 있으면 한 무리다.
@@ -299,31 +320,31 @@ impl Stretch {
         for landing in landings.iter().filter(|l| l.ashore > 0) {
             if landing.lone {
                 lone.push(landing);
-            } else if self.has(landing.at) {
-                footholds.push(Foothold {
-                    foes: landing.ashore,
-                    cells: vec![landing.at],
-                    faces: vec![true],
-                });
+            } else if self.guards(landing.at) {
+                footholds.push(Foothold::at(landing.at, landing.ashore));
             }
         }
-        lone.retain(|l| map.landmass[l.at.index()] == self.mass);
+        let mut foes = vec![false; map.provinces.len()];
+        for landing in &lone {
+            foes[landing.at.index()] = true;
+        }
+        let foe = |p: ProvinceId| foes[p.index()];
+        let mut seen = vec![false; map.provinces.len()];
         while let Some(&first) = lone.first() {
-            let foe = |p: ProvinceId| lone.iter().any(|l| l.at == p);
             let theirs = |p: ProvinceId| !owners.ours(p) || foe(p);
             let mut group = vec![first.at];
+            seen[first.at.index()] = true;
             let mut next = 0;
             while let Some(&here) = group.get(next) {
                 next += 1;
                 let beside = map.roads(here).iter().filter(|road| road.passable());
                 for to in beside.map(|road| road.to).filter(|&to| theirs(to)) {
-                    if !group.contains(&to) {
+                    if !core::mem::replace(&mut seen[to.index()], true) {
                         group.push(to);
                     }
                 }
             }
-            let (here, others): (Vec<&Landing>, _) =
-                lone.iter().partition(|l| group.contains(&l.at));
+            let (here, others): (Vec<&Landing>, _) = lone.iter().partition(|l| seen[l.at.index()]);
             // 아직 아무 칸도 빼앗지 못했으면 싸우고 있는 칸으로만 간다. 빼앗았으면 그 땅의 둘레에 나눠
             // 선다: 적과 맞닿은 칸에만 서면 옆으로 걸어 나온다.
             let fights = here.iter().map(|l| l.at).filter(|&p| owners.ours(p));
@@ -337,14 +358,22 @@ impl Stretch {
             cells.sort_unstable();
             cells.dedup();
             let faces = |p: ProvinceId| map.roads(p).iter().any(|road| foe(road.to)) || foe(p);
+            lone = others;
+            if cells.is_empty() {
+                continue; // 다른 섬에 있거나, 다른 땅에서 막을 적이다
+            }
             footholds.push(Foothold {
                 faces: cells.iter().map(|&p| faces(p)).collect(),
                 foes: here.iter().map(|l| l.ashore).sum(),
                 cells,
             });
-            lone = others;
         }
         footholds
+    }
+
+    /// 이 땅의 지키는 해안인가.
+    fn guards(&self, p: ProvinceId) -> bool {
+        self.guarded.binary_search(&p).is_ok()
     }
 
     /// 이 전선이 사단을 세울 수 있는 칸인가.
@@ -354,7 +383,7 @@ impl Stretch {
     }
 
     /// `n`사단이 설 칸과 칸마다의 수. 줄을 따라 이웃한 칸끼리 이어지고, 더하면 `n`이다(칸이 하나도 없으면 비어 있다). 국경의 칸은 설
-    /// 사단이 없어도 0으로 든다. `covered`는 앞바다의 적에게 부른 사단이 이미 가는 칸이라 뺀다.
+    /// 사단이 없어도 0으로 든다. `covered`는 [`Stretch::plan`]이 이미 사단을 보낸 칸이라 뺀다.
     pub(crate) fn seats(&self, map: &Map, n: usize, covered: &[ProvinceId]) -> Vec<Seat> {
         let open = |p: &ProvinceId| !covered.contains(p);
         let nothing_else = !self
@@ -407,13 +436,24 @@ impl Stretch {
     }
 }
 
-/// 내린 적의 한 무리.
+/// 내린 적의 한 무리나, 한 해안으로 올 바다의 적.
 struct Foothold {
     foes: usize,
     /// 막으러 설 우리 칸. 번호 순이다.
     cells: Vec<ProvinceId>,
     /// 칸마다, 그 적이 바로 옆이나 거기에 있는가.
     faces: Vec<bool>,
+}
+
+impl Foothold {
+    /// 이 칸 하나에서 막을 적.
+    fn at(cell: ProvinceId, foes: usize) -> Self {
+        Self {
+            foes,
+            cells: vec![cell],
+            faces: vec![true],
+        }
+    }
 }
 
 /// 짜고 있는 [`Stretch::plan`].
@@ -430,6 +470,12 @@ impl Plan<'_> {
     fn send(&mut self, i: usize, to: ProvinceId) {
         self.free.retain(|&free| free != i);
         self.calls.push((i, to));
+    }
+
+    /// 이 칸을 맡고 있고 아직 쓰지 않은 사단의 수.
+    fn holders(&self, p: ProvinceId) -> usize {
+        let holds = |i: &&usize| self.stands[**i].holds == Some(p);
+        self.free.iter().filter(holds).count()
     }
 
     /// 이 칸들에 보내기로 한 사단의 수.
@@ -552,6 +598,13 @@ impl Desk {
     fn stand(&self, index: usize) -> Vec<ProvinceId> {
         let troops = self.troops(index);
         troops.map(|i| self.divisions[i].location).collect()
+    }
+
+    /// 이 작전의 사단이 지키고 설 칸인가. 작전이 맡은 칸과, 해안도 지키는 전선이면 내린 적과 싸우고 있는 안쪽의 칸이다.
+    pub(crate) fn holds(&self, mission: &Mission, p: ProvinceId) -> bool {
+        let guards = guarded(Some(mission)).is_some_and(|coast| !coast.is_empty());
+        let fights = |l: &Landing| l.lone && l.ashore > 0 && l.at == p;
+        mission.holds(p) || guards && self.landings.iter().any(fights)
     }
 
     /// 앞바다에 뜬 적의 사단과 내린 적의 사단을 센다. 바다 한 칸이 여러 해안에 닿으면 값진 쪽 하나로 온다고 본다: 항구, 이미 사단을 많이
