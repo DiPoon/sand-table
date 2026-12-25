@@ -828,7 +828,10 @@ test("a click that slips does what a click does", async () => {
     "a counter of others": foreign,
     "an own counter": seen.find((m) => m.kind === "division" && m.own.length),
   };
-  const others = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).slice(-2).map((d) => d.id));
+  const others = await page.evaluate(() => {
+    const { store } = window.sandtable;
+    return store.divisions.filter((d) => d.own && !store.isShip(d)).slice(-2).map((d) => d.id);
+  });
   for (const [what, p] of Object.entries(spots)) {
     if (!p) throw new Error(`no ${what} in sight`);
     for (const [hand, prepare] of Object.entries({

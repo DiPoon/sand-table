@@ -24,8 +24,9 @@ export type SeaEvent =
   | { kind: "arrived"; ships: number[]; name: string; province: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
   | { kind: "shut" | "quay"; province: number }
-  // The seas off these ports, the most valuable first, have lost the last warship that held them.
-  | { kind: "bare"; ports: number[] }
+  // The seas off these ports, the most valuable first, have lost the last warship that held them. `guards`: how many
+  // divisions of the player's stand in each.
+  | { kind: "bare"; ports: number[]; guards: number[] }
   // Warships of an enemy were driven off by the player's, and `sunk` of them went down.
   | { kind: "beaten"; nation: string; count: number; sunk: number; province: number }
   // Divisions of the player's: `province` is where they are, but for one that cannot land where it was to.
@@ -282,7 +283,10 @@ export class SeaWatch {
     this.held = new Set(ports.filter((p) => st.lanes[p].some((sea) => near.has(sea))));
     const bare = ports.filter((p) => before?.has(p) && !this.held!.has(p) && store.tick - (this.bared.get(p) ?? -Infinity) > PATROL);
     for (const p of bare) this.bared.set(p, store.tick);
-    return bare.length ? [{ kind: "bare", ports: bare.sort((a, b) => worth(b) - worth(a) || a - b) }] : [];
+    if (!bare.length) return [];
+    bare.sort((a, b) => worth(b) - worth(a) || a - b);
+    const guards = bare.map((p) => store.divisionsIn(p).filter((d) => d.own && !d.retreating && !store.isShip(d)).length);
+    return [{ kind: "bare", ports: bare, guards }];
   }
 
   /** Warships of others that were with the player's and now retreat or went down, once none is left to fight there. One that sails on was not beaten. */
@@ -386,8 +390,13 @@ export function seaNotices(
     const ports = shut.map((e) => e.province);
     out.push({ text: S.seaNews[kind](ports.map(nameOf).join(", ")), urgent: true, province: ports[0], divisions: [] });
   }
-  const bare = [...new Set(events.flatMap((e) => (e.kind === "bare" ? e.ports : [])))];
-  if (bare.length) out.push({ text: S.seaNews.bare(bare.map(nameOf)), urgent: true, province: bare[0], divisions: [] });
+  const bare = new Map(events.flatMap((e) => (e.kind === "bare" ? e.ports.map((p, i) => [p, e.guards[i]] as const) : [])));
+  if (bare.size) {
+    const ports = [...bare].map(([p, divisions]) => ({ name: nameOf(p), divisions }));
+    // To one that nobody holds, if there is one.
+    const province = [...bare].find(([, divisions]) => !divisions)?.[0] ?? [...bare.keys()][0];
+    out.push({ text: S.seaNews.bare(ports), urgent: true, province, divisions: [] });
+  }
   for (const e of events) {
     if (e.kind === "beaten") out.push({ text: S.seaNews.beaten(e.nation, e.count, e.sunk, nameOf(e.province)), urgent: false, province: e.province, divisions: [] });
   }
