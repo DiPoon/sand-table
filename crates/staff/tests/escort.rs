@@ -900,3 +900,21 @@ fn whatever_the_order_they_were_picked_in_it_is_kept() {
     assert_eq!(g.only().ships, [DivisionId(3), DivisionId(4)]);
     assert_eq!(g.only().troops, [DivisionId(1), DivisionId(2)]);
 }
+
+/// 앞 번호의 사단을 나중에 호위시켜도 그렇다. 명령과 뷰마다 `check_kept`가 되읽는다.
+#[test]
+fn escorts_are_kept_in_order_whichever_was_told_first() {
+    let mut g = Game::new(&[PIER, PIER, PIER], &[FIRST, FIRST, FIRST]);
+    g.escort(&[4], &[3], BEACH).unwrap();
+    g.escort(&[6], &[1], BEACH).unwrap();
+    g.escort(&[5], &[2], BEACH).unwrap();
+    let troops = |g: &Game| -> Vec<_> {
+        let all = g.staff.escorts().iter();
+        all.map(|e| (e.troops[0].0, e.ships[0].0)).collect()
+    };
+    assert_eq!(troops(&g), [(1, 6), (2, 5), (3, 4)]);
+    for _ in 0..3 {
+        g.step();
+        assert_eq!(troops(&g), [(1, 6), (2, 5), (3, 4)]);
+    }
+}

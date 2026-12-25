@@ -1311,6 +1311,40 @@ fn a_ship_beaten_while_away_does_not_go_back() {
     assert_eq!(g.at(1), 5);
 }
 
+/// 다시 접속했을 때 지친 배가 모두 진 배는 아니다. 적을 마지막으로 본 바다에 섰거나, 아직 가고 있거나, 가라는 명령이 닿지 않은 배는 이어서
+/// 쫓는다.
+#[test]
+fn a_worn_ship_that_was_not_beaten_goes_on_after_a_restart() {
+    // 적이 보이지 않게 된 바다에 서서 기다린다.
+    let mut g = Game::new(&[5]);
+    g.foe(FOE, SHIP, 7);
+    g.chase(&[1], &[FOE], 7).unwrap();
+    g.until("there", |g| g.at(1) == 7);
+    g.slip(FOE, 30);
+    g.wait(2);
+    g.own(1).org /= 10;
+    g.restart();
+    assert_eq!(g.chasing(), [7]);
+    // 가고 있다.
+    let mut g = Game::new(&[5]);
+    g.foe(FOE, SHIP, 9);
+    g.chase(&[1], &[FOE], 9).unwrap();
+    g.wait(2);
+    g.own(1).org /= 10;
+    assert!(g.at(1) != 9 && !g.own(1).path.is_empty());
+    g.restart();
+    assert_eq!(g.chasing(), [9]);
+    // 명령이 닿지 않아 선 채로 있다.
+    let mut g = Game::new(&[5]);
+    g.foe(FOE, SHIP, 9);
+    g.own(1).org /= 10;
+    g.look();
+    g.chase(&[1], &[FOE], 9).unwrap();
+    let _ = g.staff.commands(); // 서버는 받지 못했다
+    g.restart();
+    assert_eq!(g.chasing(), [9]);
+}
+
 #[test]
 fn a_chase_that_cannot_be_is_refused() {
     let mut g = Game::new(&[5]);

@@ -28,7 +28,8 @@ use crate::watch::{Outmatched, Sortie, Watch};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
-/// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
+/// 형식의 번호. 모양이 바뀌면 올리고 `make reference`로 견본(`testdata/reference/staff-plans.txt`)을 다시 쓴다. 올리지 않으면 검사가
+/// 실패한다. 다른 번호로 쓴 것은 읽지 않는다.
 const FORMAT: u32 = 17;
 
 type Result<T> = core::result::Result<T, DecodeError>;
@@ -929,13 +930,17 @@ fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std; // 견본 파일을 읽는다
+
+    use alloc::format;
+
     use super::*;
     use crate::desk::Desk;
     use crate::objectives::{self, Task};
     use crate::production::Production;
     use crate::{Order, Staff};
-    use sim::testkit::{add_army, flood, grid};
-    use sim::{Command, Engine};
+    use sim::testkit::{add_army, flood, grid, infantry};
+    use sim::{Command, Engine, Hash};
     use view::View;
 
     /// 군단 하나에 전선, 지역 점령, 본토 섬멸을 걸어 둔 책상. `factions`는 나라의 수다.
@@ -1329,6 +1334,264 @@ mod tests {
         }
         kept.marches[0].goals.clear();
         assert!(again(&map, &kept).is_err());
+    }
+
+    /// 견본: 맡기는 것이 저마다 하나 이상 든 계획. 구조체를 `..` 없이 적어, 새 필드가 생기면 여기에도 넣게 한다. 비어 있거나 없는 것은
+    /// 그 안의 모양을 보여 주지 못하므로 모두 채운다.
+    fn sample() -> (Map, Plans) {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        world.unit_types.push(infantry());
+        let mut map = Map::of(&world);
+        map.data_hash = Hash([7; 32]); // 지도의 수치가 바뀌어도 견본은 그대로다
+        let at = ProvinceId;
+        let ids = |ids: &[u32]| ids.iter().copied().map(DivisionId).collect::<Vec<_>>();
+        let nation = FactionId::from_index(1);
+        let coast = Coast {
+            ports: Vec::from([at(3)]),
+            near: Vec::from([at(0)]),
+            rest: Vec::from([at(0), at(3)]),
+        };
+        let front = |against, coast| Mission::Front {
+            against,
+            edges: Vec::from([(at(0), at(3))]),
+            coast,
+        };
+        let land = Against::Land {
+            nation: Some(nation),
+            area: Vec::from([at(3)]),
+        };
+        let area = Vec::from([at(3)]);
+        let queue = Vec::from([
+            front(land, Coast::default()),
+            front(Against::Everyone, coast.clone()),
+            front(Against::Border, Coast::default()),
+            front(Against::Shore, coast),
+            Mission::Occupy(Vec::from([at(0), at(3)])),
+            Mission::Sweep {
+                territory: Vec::from([at(0)]),
+                targets: area.clone(),
+            },
+            Mission::Pocket {
+                nation: Some(nation),
+                area: area.clone(),
+            },
+            Mission::Mainland { nation, area },
+            Mission::Breached,
+        ]);
+        let army = Army {
+            id: ArmyId(1),
+            name: "A".into(),
+            field: false,
+            dissolved: true,
+            founded: Some(12),
+            parent: Some(ArmyId(9)),
+            stance: Stance::Aggressive,
+            redeploy: false,
+            last_order_id: 31,
+            order_ids: (20..29).collect(),
+            queue,
+            running: true,
+            wait: Some(Wait::Paused),
+            destination: Some(at(3)),
+            after_rally: AfterRally::Stopped,
+            waypoints: Vec::from([at(0)]),
+            pins: Vec::from([(at(0), ArmyId(1))]),
+            sectors: Vec::new(),
+            sweep_lost: true,
+            gathered: true,
+            ended: Some((19, Ending::Destroy)),
+        };
+        let watch = Watch {
+            home: at(1),
+            out: Some(Sortie {
+                at: at(2),
+                transport: Some(DivisionId(40)),
+                quiet: Some(6),
+            }),
+            resting: ids(&[3]),
+            outmatched: Vec::from([Outmatched {
+                at: at(2),
+                by: at(1),
+                might: 700,
+                since: 5,
+            }]),
+            ordered: true,
+            bound: Some(at(2)),
+        };
+        let fleets = Fleets {
+            list: Vec::from([Fleet {
+                number: 2,
+                ships: ids(&[3, 5]),
+                watch: Some(watch),
+            }]),
+            chases: Vec::from([Chase {
+                ships: ids(&[5]),
+                prey: ids(&[41, 42]),
+                at: at(2),
+                waits: Some(Waits {
+                    since: 70,
+                    beaten: true,
+                }),
+            }]),
+            escorts: Vec::from([Escort {
+                ships: ids(&[6]),
+                troops: ids(&[1, 2]),
+                gather: at(0),
+                waters: at(1),
+                to: at(3),
+                sailing: true,
+            }]),
+            broken: Vec::new(),
+            landed: Vec::new(),
+            sighted: Vec::new(),
+            newest: Some(DivisionId(6)),
+        };
+        let edge = (at(0), at(3));
+        let work = |id, task, from| Cancelled {
+            id: WorkId(id),
+            task,
+            from,
+            aim: [Some(at(0)), None],
+            progress: 40,
+        };
+        let shut = [Phase::Raided, Phase::Resting, Phase::Trial];
+        let wishes = Wishes {
+            list: ProductionList {
+                lines: Line::STANDARD.map(|line| (line, true)).into(),
+                stock: 700,
+                raise: UnitTypeId(1),
+                per_corps: Some(4),
+                works: 3,
+            },
+            engaged: true,
+            receivers: Vec::from([ArmyId(1)]),
+            given_up: Vec::from([
+                GivenUp::Factory(at(3)),
+                GivenUp::Rail(Line::Rails, edge.0, edge.1),
+                GivenUp::Corps(Line::Raise, Some(ArmyId(1))),
+            ]),
+            refused: Vec::from([RefusedLink {
+                sides: (Vec::from([at(0)]), Vec::from([at(3)])),
+                edges: Vec::from([edge]),
+            }]),
+            unrelieved: Vec::from([RefusedRelief {
+                at: at(3),
+                edges: Vec::from([edge]),
+            }]),
+            cancelled: Vec::from([
+                work(
+                    7,
+                    Job::Factory {
+                        at: at(0),
+                        level: 2,
+                    },
+                    None,
+                ),
+                work(
+                    8,
+                    Job::Rail {
+                        a: edge.0,
+                        b: edge.1,
+                        level: 3,
+                    },
+                    Some(Line::Connect),
+                ),
+                work(
+                    9,
+                    Job::Raise {
+                        at: at(0),
+                        unit_type: UnitTypeId(1),
+                        corps: Some(ArmyId(1)),
+                    },
+                    Some(Line::Raise),
+                ),
+            ]),
+            rally: Vec::from([at(0)]),
+            favored: Vec::from([ArmyId(1)]),
+            forbidden: Vec::from([at(3)]),
+            shut: (0..)
+                .zip(shut)
+                .map(|(p, phase)| ShutWater {
+                    at: at(p),
+                    phase,
+                    since: 90,
+                })
+                .collect(),
+            failed: Some(80),
+        };
+        let plans = Plans {
+            tick: 95,
+            armies: Vec::from([army]),
+            fleets,
+            left: Vec::from([(ArmyId(1), Vec::from([at(3)]))]),
+            owners: Some(Hash([9; 32])),
+            divided: Vec::from([ArmyId(1)]),
+            marches: Vec::from([March {
+                division: DivisionId(1),
+                goals: Vec::from([at(3)]),
+                landing: true,
+            }]),
+            waiting: Vec::from([Waiting {
+                division: DivisionId(2),
+                seen: Some(at(0)),
+                before: Some(at(3)),
+            }]),
+            wishes,
+        };
+        (map, plans)
+    }
+
+    /// 견본을 쓴 것. 첫 줄은 형식의 번호이고, 그 아래는 바이트를 서른둘씩 적은 것이다.
+    fn written() -> String {
+        let (map, plans) = sample();
+        let bytes = write(&map, FactionId::from_index(0), &plans);
+        let mut text = format!("format {FORMAT}\n");
+        for line in bytes.chunks(32) {
+            text.extend(line.iter().map(|byte| format!("{byte:02x}")));
+            text.push('\n');
+        }
+        text
+    }
+
+    fn sample_file() -> std::path::PathBuf {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/reference");
+        std::path::Path::new(root).join("staff-plans.txt")
+    }
+
+    /// 형식의 번호가 그대로인데 저장소의 견본과 다르게 쓰면 멈춘다.
+    fn check_raised(committed: &str, now: &str) {
+        let same_format = committed.lines().next() == now.lines().next();
+        assert!(
+            !same_format || committed == now,
+            "맡기는 계획의 모양이 바뀌었는데 형식의 번호가 그대로다. codec.rs의 FORMAT을 올리고 `make reference`로 견본을 다시 쓴다"
+        );
+    }
+
+    /// 모양이 바뀌었는데 [`FORMAT`]이 그대로이면 실패한다. 썼다가 되읽는 검사는 둘을 함께 고치므로 그것을 잡지 못한다.
+    #[test]
+    fn a_changed_shape_comes_with_a_new_format() {
+        let (map, plans) = sample();
+        assert_eq!(again(&map, &plans).err(), None, "견본이 읽히지 않는다");
+        let committed = std::fs::read_to_string(sample_file()).unwrap();
+        let now = written();
+        check_raised(&committed, &now);
+        assert_eq!(
+            committed, now,
+            "형식을 올렸으면 `make reference`로 견본을 다시 쓴다"
+        );
+    }
+
+    /// 번호를 올리지 않고는 견본을 다시 쓰지도 못한다.
+    #[test]
+    #[ignore = "기준 자료를 다시 쓴다"]
+    fn write_reference_staff_plans() {
+        let now = written();
+        if let Ok(committed) = std::fs::read_to_string(sample_file()) {
+            check_raised(&committed, &now);
+        }
+        std::fs::write(sample_file(), now).unwrap();
     }
 
     /// 판을 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 계획. 잘리면 거부한다. 망가졌는데 읽힌 것으로 새로 시작해도 멈추지
