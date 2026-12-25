@@ -618,6 +618,7 @@ export const S = {
     offButGoing: "시킨 일은 계속합니다",
     taking: "받는 중",
     waiting: "지금은 차례가 오지 않음",
+    pilingUp: "재고가 목표를 조금 더 넘으면 이어짐",
     razing: "철거하는 중",
     unreached: "차례가 오지 않습니다",
     met: "목표를 채움",

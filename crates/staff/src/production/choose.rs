@@ -115,10 +115,10 @@ impl Production {
         desk: &Desk,
         view: &View,
         net: &Net<'_>,
+        books: Books,
         out: &mut Vec<Order>,
     ) {
         self.withdraw(view, out);
-        let books = Books::of(map, view);
         let homes = net.homes(view);
         let pools = books.pools();
         let works = &view.faction.works;

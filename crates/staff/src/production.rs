@@ -32,6 +32,8 @@ mod jams;
 mod resume;
 mod supply;
 
+use books::Books;
+
 pub(crate) use resume::{Cancelled, Wishes};
 pub use supply::Lack;
 pub(crate) use supply::{AskedSend, Supply};
@@ -693,14 +695,41 @@ impl Production {
             self.ship(map, desk.faction, view, &mut net, stale, out);
             // 보낼 것을 다 정한 장부로 따진다. 그래야 어느 구간이 찼는지 보인다.
             if judging {
+                let books = Books::of(map, view);
                 if due {
                     // 재고가 목표 아래로 내려가 때 없이 따질 때는 섞지 않는다. 아니면 평균의 길이가 달라진다.
-                    self.idle.note(view.faction.potential, view.faction.wasted);
+                    let (potential, wasted) = self.idle_of(map, view, &books);
+                    self.idle.note(potential, wasted);
                 }
-                self.judge(map, desk, view, &net, out);
+                self.judge(map, desk, view, &net, books, out);
                 self.judged = Some(view.tick);
             }
         }
+    }
+
+    /// 지난 틱에 만들 수 있던 양과 만들지 못한 양. 사단 창설이 쓸 수 없는 땅([`Self::musters`])의 것은 뺀다: 거기서 버리는
+    /// 것을 세면, 본토의 공장이 모두 돌아도 더 짓지 않는다.
+    fn idle_of(&self, map: &Map, view: &View, books: &Books) -> (i64, i64) {
+        let (mut potential, mut wasted) = (view.faction.potential, view.faction.wasted);
+        if self.musters.is_empty() {
+            return (potential, wasted); // 아직 모른다
+        }
+        let spends: BTreeSet<_> = self.musters.iter().map(|&hub| books.pool(hub)).collect();
+        for (index, province) in view.provinces.iter().enumerate() {
+            let pool = books.pool(ProvinceId::from_index(index));
+            let (Some(own), Some(_)) = (province.own, pool) else {
+                continue;
+            };
+            if province.factory == 0 || spends.contains(&pool) {
+                continue;
+            }
+            let output = Map::at_level(&map.economy.factory_output, province.factory);
+            let room = map.economy.storage(province.hub) - own.stock;
+            potential -= output;
+            wasted -= output - output.min(room);
+        }
+        // 뷰의 재고로 어림한 것이라 조금 어긋날 수 있다.
+        (potential.max(0), wasted.max(0))
     }
 
     /// 줄마다 지난 틱에 받은 것을 센다.

@@ -4247,6 +4247,9 @@ fn overseas_land(above: bool) -> Match {
         if index % 6 > 3 {
             (province.hub, province.factory) = (1, 2);
         }
+        if index % 6 < 2 {
+            province.factory = 1;
+        }
     }
     let mut game = chosen(world, &corps);
     let mut list = game.list(&[Line::Stock, Line::Raise, Line::Factories]);
@@ -4259,25 +4262,32 @@ fn overseas_land(above: bool) -> Match {
     game
 }
 
-/// 군단이 없는 떨어진 땅에서는 사단을 만들지 못한다. 끝없는 창설의 줄이 거기서는 아래의 줄을 막지 않는다(이슈 #168).
+/// 군단이 없는 떨어진 땅에서는 사단을 만들지 못한다. 끝없는 창설의 줄이 거기서는 아래의 줄을 막지 않고, 거기 공장이 멈춘 것 때문에
+/// 본토가 공장을 그만 짓지도 않는다(이슈 #168).
 #[test]
 fn a_land_without_a_corps_builds_factories_instead_of_waiting_for_divisions() {
+    let levels = |game: &Match, right: bool| -> u32 {
+        let provinces = game.state.provinces.iter().enumerate();
+        let there = provinces.filter(|(at, p)| p.controller == Some(us()) && (at % 6 > 3) == right);
+        there.map(|(_, p)| u32::from(p.factory)).sum()
+    };
     for above in [true, false] {
         let mut game = overseas_land(above);
-        let right = |game: &Match| -> u32 {
-            let provinces = game.state.provinces.iter().enumerate();
-            let there = provinces.filter(|(index, _)| index % 6 > 3);
-            there.map(|(_, p)| u32::from(p.factory)).sum()
-        };
-        let before = right(&game);
-        game.run(2_000);
-        println!(
-            "above {above}: {before} -> {}, wasted {}, {:?} {:?}",
-            right(&game),
-            game.state.factions[0].wasted / sim::PRODUCT,
-            game.staff.standing(Line::Factories),
-            game.staff.standing(Line::Raise).progress,
-        );
+        // 떨어진 땅의 허브는 이미 가득 차 있다.
+        let full = game.world().rules.economy.storage(1);
+        for at in (0..24).filter(|at| at % 6 > 3) {
+            game.state.provinces[at].stock = full;
+        }
+        assert_eq!([levels(&game, false), levels(&game, true)], [8, 16]);
+        game.run(3_000);
+        // 적과 맞댄 열에는 짓지 않는다. 다른 열의 네 칸은 끝까지 오른다.
+        assert_eq!(levels(&game, true), 48, "{above}");
+        // 본토에서는 위의 창설이 남는 것을 다 쓴다. 공장이 위면 본토도 끝까지 짓는다.
+        assert_eq!(levels(&game, false), if above { 8 } else { 44 }, "{above}");
+        let standing = game.staff.standing(Line::Factories);
+        assert_eq!(standing.unreached, above);
+        assert!(game.troops(ArmyId(1)) > 4);
+        assert!(game.state.factions[0].wasted > 0, "떨어진 땅은 다 지었다");
     }
 }
 

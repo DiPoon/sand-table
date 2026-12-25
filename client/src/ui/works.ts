@@ -141,7 +141,7 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   const taking = kind === ProductionKind.STOCK
     ? on && filling(store) > 0 && standing?.progress === ProductionProgress.WORKING && !row.unreached
     : row.received > 0;
-  const nothing = row.unreached ? S.line.unreached : heldUp(store, row) || S.line.waiting;
+  const nothing = row.unreached ? S.line.unreached : heldUp(store, row) || (pilesUp(store, row) ? S.line.pilingUp : S.line.waiting);
   if (kind === ProductionKind.FIGHTING || kind === ProductionKind.RESTING) {
     if (taking) return { taking, text: S.line.taking };
     return row.wanting ? { taking, text: nothing } : { taking, short: S.line.met, text: "" };
@@ -181,6 +181,22 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   if (apart > 0) parts.push(S.line.apart(apart));
   if (givenUp > 0) parts.push(S.line.givenUp(givenUp));
   return { taking, short: met ? S.line.met : undefined, text: parts.join(" · ") };
+}
+
+/**
+ * Whether the works of a line wait for a little more stock: the line of the stock stands above and has met its goal, yet they are
+ * held, and no line between takes the products. Works go on only once some is piled up over the goal.
+ */
+function pilesUp(store: Store, row: Row): boolean {
+  const { list, standings, held, works: own } = store.production;
+  const at = (kind: ProductionKind) => list.lines.findIndex((l) => l.kind === kind);
+  const [stock, line] = [at(ProductionKind.STOCK), at(row.line)];
+  if (stock < 0 || stock > line || !list.lines[stock].on) return false;
+  if (standings.find((s) => s.kind === ProductionKind.STOCK)?.progress !== ProductionProgress.MET) return false;
+  const works = row.jobs.flatMap((j) => j.works);
+  const above = (w: Work) => at(own.get(w.id) ?? ProductionKind.MANUAL) < line;
+  return works.length > 0 && works.every((w) => w.paused && held.has(w.id) && !store.supply.rally.includes(w.province))
+    && !store.works.some((w) => w.received > 0 && above(w));
 }
 
 /** What keeps products from every work of a line, or from its divisions, if it is not that the lines above take them. */
