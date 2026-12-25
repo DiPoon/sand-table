@@ -24,10 +24,15 @@ export interface Way extends Crossing {
 export function together(store: Store, ways: readonly Way[]): { gather: number; ways: Way[]; apart: number } {
   const st = store.static!;
   const board = (w: Way) => (w.boards < 0 ? w.from : w.boards);
-  const count = new Map<number, number>();
-  for (const w of ways) count.set(board(w), (count.get(board(w)) ?? 0) + w.divisions.length);
-  const first = (at: number) => Math.min(...ways.filter((w) => board(w) === at).flatMap((w) => w.divisions));
-  const [gather] = [...count].sort(([a, n], [b, m]) => m - n || first(a) - first(b))[0];
+  // The staff counts them by the water they go out to as well: that is where the warships stand.
+  const waters = (w: Way) => (st.isSea(board(w)) ? board(w) : w.path.find((p) => st.isSea(p)) ?? -1);
+  const groups = new Map<string, { at: number; count: number; first: number }>();
+  for (const w of ways) {
+    const key = `${board(w)} ${waters(w)}`;
+    const of = groups.get(key) ?? { at: board(w), count: 0, first: Infinity };
+    groups.set(key, { at: of.at, count: of.count + w.divisions.length, first: Math.min(of.first, ...w.divisions) });
+  }
+  const [{ at: gather }] = [...groups.values()].sort((a, b) => b.count - a.count || a.first - b.first);
   const land = walkable(store);
   const comes = (w: Way) => board(w) === gather || (st.isSea(gather) ? st.isSea(w.from) : land.get(w.from) !== undefined && land.get(w.from) === land.get(gather));
   const lead = ways.find((w) => board(w) === gather)!;

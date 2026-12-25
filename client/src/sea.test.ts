@@ -226,6 +226,9 @@ describe("the ways of divisions that warships go with", () => {
     // 0 and 1 are the player's and lie side by side, 5 and 6 are the enemy's.
     const near = together(store, [way(0, 0, 1), way(1, 1, 2, 3), way(6, 5, 4)]);
     expect(near).toEqual({ gather: 1, ways: [way(1, 1, 2, 3, 1), way(6, 5, 4)].map((w, i) => (i ? w : { ...w, divisions: [1, 2, 3] })), apart: 1 });
+    // By the water off the shore as well, as the staff counts them.
+    const off = (w: Way, sea: number): Way => ({ ...w, path: [sea, 5] });
+    expect(together(store, [off(way(1, 1, 1, 2), 2), off(way(1, 1, 3, 4), 3), way(0, 0, 5, 6, 7)]).gather).toBe(0);
     // As many take it at either: where the first of them does. Those on the water gather there.
     expect(together(store, [way(0, 0, 2), way(1, 1, 1)]).gather).toBe(1);
     expect(together(store, [way(3, -1, 1, 2), way(4, -1, 3), way(1, 1, 5)])).toMatchObject({ gather: 3, apart: 1 });
@@ -262,6 +265,9 @@ describe("what those at sea are doing", () => {
     store.escorts = [convoy];
     const all = () => store.divisions.map((d) => doing(store, d));
     expect(all()).toEqual([{ what: "waiting", direct: true }, { what: "holding", direct: false }, { what: "moving", direct: true }]);
+    store.provinces[1].inBattle = true;
+    expect(all()[0].what).toBe("fighting");
+    store.provinces[1].inBattle = false;
     store.escorts = [{ ...convoy, sailing: true }];
     expect(all()[0]).toEqual({ what: "holding", direct: false });
   });
@@ -495,12 +501,14 @@ describe("news of the sea", () => {
     const text = (news: SeaEvent[]) => seaNotices(news, (p) => `P${p}`, String)[0].text;
     const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND } = BrokenEscort_Reason;
     const news = told(WORN, 1, 2);
-    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, afloat: 1 }]);
+    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0 }]);
     expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
     expect(text(told(SENT_AWAY, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 사단 1개는 P1에서 멈췄습니다 · 그래도 건너려면 다시 우클릭하세요");
     expect(text(told(NO_WAY, 2))).toContain("바닷길이 없어져");
-    expect(text(told(LEFT_BEHIND, 2))).toBe("배를 탈 해안까지 오지 못한 사단 1개를 두고 갑니다 · P1");
+    expect(text(told(LEFT_BEHIND, 2))).toContain("사단 1개가 배를 타지 못해 군함과 함께 가지 못합니다 · P1");
     expect(told(WORN, 99)).toEqual([]); // it is no more
+    begin([ours(1, 3), ours(2, 5), ship(8, 3)]); // driven off to stand at sea, and in a fight ashore
+    expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 내리려고 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
     next({});
     store.planned(create(StaffPlanSchema, {}));
     expect(watch.observe(store)).toEqual([]);

@@ -342,6 +342,43 @@ fn a_division_driven_back_to_the_sea_is_not_left_alone() {
     assert_eq!(g.only().troops, [DivisionId(1)]);
 }
 
+/// 적의 해안에서 싸우다 진 사단은 바다로 밀려난다. 군함은 거기 남아 있다.
+#[test]
+fn who_is_beaten_ashore_is_waited_for_in_the_water() {
+    let mut g = Game::new(&[PIER], &[FIRST]);
+    g.foe_at(BEACH);
+    g.escort(&[2], &[1], BEACH).unwrap();
+    g.until("ashore", |g| g.at(1) == BEACH);
+    g.own_mut(1).org = 1;
+    g.until("driven off", |g| g.at(1) == LAST);
+    for _ in 0..12 {
+        g.step();
+        assert_eq!((g.at(1), g.at(2)), (LAST, LAST));
+        assert_eq!(g.only().troops, [DivisionId(1)]);
+    }
+}
+
+/// 떠나는 틱에 부두에서 무너진 사단은 배를 타지 못했다고 알린다. 다른 사단은 간다.
+#[test]
+fn who_is_routed_at_the_dock_is_told_of() {
+    for sailing in [false, true] {
+        let mut g = Game::new(&[PIER, PIER], &[FIRST]);
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        if sailing {
+            g.until("they set out", |g| g.only().sailing);
+            g.step();
+        }
+        assert_eq!(g.at(1), PIER);
+        let routed = g.own_mut(1);
+        (routed.retreating, routed.progress) = (true, 0);
+        routed.path.clear();
+        assert_eq!(g.breaks(), [(vec![1], Unguarded::LeftBehind)]);
+        assert_eq!(g.only().troops, [DivisionId(2)]);
+        g.until("the other one lands", |g| g.at(2) == BEACH);
+        assert!(!is_at_sea(g.at(1)) && g.at(1) != BEACH);
+    }
+}
+
 #[test]
 fn another_order_takes_one_out() {
     let mut g = Game::new(&[PIER, PIER], &[LAST, LAST]);
@@ -447,7 +484,7 @@ fn different_troops_go_one_way() {
     }
 }
 
-/// 모이는 동안 땅으로 길이 났으면 바다로 나갔다 되돌아와 걷지 않는다. 멈추고 알린다.
+/// 모이는 동안 땅으로 길이 났어도 바다로 나갔다 되돌아와 걷지 않는다. 정한 대로 바다로 간다.
 #[test]
 fn nobody_sails_out_only_to_come_back_and_walk() {
     // 0에서 2로 가는 땅의 길을 적의 칸 1이 막고 있다. 바다로는 3~6을 지난다.
@@ -463,8 +500,13 @@ fn nobody_sails_out_only_to_come_back_and_walk() {
     g.escort(&[2], &[1], 2).unwrap();
     g.step();
     g.state.provinces[1].controller = Some(side(0));
-    assert_eq!(g.breaks(), [(vec![1], Unguarded::NoWay)]);
-    assert_eq!(g.at(1), 0);
+    g.until("it sails", |g| g.at(1) == 3);
+    g.until("it lands", |g| {
+        assert_ne!(g.at(1), 0);
+        g.at(1) == 2
+    });
+    g.move_to(1, 0);
+    g.until("it is back", |g| g.at(1) == 0);
     g.escort(&[2], &[1], 2).unwrap();
     assert_eq!(g.staff.escorts(), []); // 이제 걸어간다
     g.until("it is there", |g| g.at(1) == 2);

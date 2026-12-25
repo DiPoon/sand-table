@@ -298,23 +298,30 @@ impl Desk {
         let lives = |id: &DivisionId| self.find_division(*id).is_some();
         escort.ships.retain(lives);
         escort.troops.retain(lives);
-        // 떠난 다음에는 내린 사단을 뺀다. 내리려고 해안에서 싸우는 사단은 져서 바다로 밀려날 수 있어 아직 지킨다. 떠나기 전에는
+        // 떠난 다음에는 내린 사단을 뺀다. 해안에서 싸우거나 져서 물러나는 사단은 바다로 밀려날 수 있어 아직 지킨다. 떠나기 전에는
         // 무너졌거나 모이는 곳까지 갈 길이 끊겨 멈춘 사단을 두고 간다.
         let stays = |id: &DivisionId| {
             self.find_division(*id).is_some_and(|i| {
                 let d = &self.divisions[i];
                 if escort.sailing {
                     let boards = d.path.iter().any(|&p| map.is_sea(p));
-                    return boards || at_sea(map, d).is_some();
+                    return boards || d.retreating || at_sea(map, d).is_some();
                 }
-                d.location == escort.gather || !d.path.is_empty()
+                !d.retreating && (d.location == escort.gather || !d.path.is_empty())
             })
         };
         let (stay, gone): (Vec<_>, Vec<_>) = escort.troops.iter().partition(|id| stays(id));
         escort.troops = stay;
-        if !escort.sailing && !gone.is_empty() {
+        // 내린 사단은 갈 데가 남았거나 다 왔다. 배를 타기 전에 무너진 사단은 그렇지 않다.
+        let landed = |id: &DivisionId| {
+            let d = self.find_division(*id).map(|i| &self.divisions[i]);
+            d.is_some_and(|d| !d.path.is_empty() || d.location == escort.to)
+        };
+        let left = gone.into_iter();
+        let left: Vec<_> = left.filter(|id| !escort.sailing || !landed(id)).collect();
+        if !left.is_empty() {
             self.fleets.broken.push(Broken {
-                troops: gone,
+                troops: left,
                 why: Unguarded::LeftBehind,
             });
         }
@@ -346,9 +353,12 @@ impl Desk {
             }
             escort.sailing = true;
         }
-        let (here, ahead) = match escort.sailing {
+        let beside = match escort.sailing {
             true => self.beside_the_first(map, escort),
-            false => (escort.waters, None),
+            false => Some((escort.waters, None)),
+        };
+        let Some((here, ahead)) = beside else {
+            return true; // 떠 있는 사단이 없다. 군함은 있던 데서 기다린다.
         };
         let before = escort.ships.clone();
         // 거기로 갈 길이 없는 군함과 져서 물러나는 군함은 빠진다.
@@ -393,7 +403,7 @@ impl Desk {
     }
 
     /// 모인 곳에서 군함이 기다리는 바다를 지나 가는 길. 모두 이 길로 함께 간다. 사단마다 제 길을 찾으면, 빠른 병종은 옆 항구까지
-    /// 걸어가 짧은 바다를 건너려고 갈라진다. 모인 곳으로 되돌아가지 않는 길 가운데 번호가 가장 작은 사단의 것이다.
+    /// 걸어가 짧은 바다를 건너려고 갈라진다. 모인 곳으로 되돌아가지 않는, 번호가 가장 작은 사단의 길이다.
     fn way_over(
         &self,
         map: &Map,
@@ -405,7 +415,8 @@ impl Desk {
         } = *escort;
         let mut way = escort.troops.iter().find_map(|&id| {
             let unit = map.unit_type(self.divisions[self.find_division(id)?].unit_type);
-            let way = pathfinder.find_direct(map, unit, |p| self.ours(p), waters, to)?;
+            let way =
+                pathfinder.find_direct(map, unit, |p| p != gather && self.ours(p), waters, to)?;
             (!way.contains(&gather)).then_some(way)
         })?;
         if gather != waters {
@@ -414,16 +425,15 @@ impl Desk {
         Some(way)
     }
 
-    /// 맨 앞의 사단이 있는 바다와, 거기서 바다로 더 가면 다음 바다.
-    fn beside_the_first(&self, map: &Map, escort: &Escort) -> (ProvinceId, Option<Ahead>) {
+    /// 떠 있는 사단 가운데 맨 앞의 것이 있는 바다와, 거기서 바다로 더 가면 다음 바다.
+    fn beside_the_first(&self, map: &Map, escort: &Escort) -> Option<(ProvinceId, Option<Ahead>)> {
         let troops = escort.troops.iter();
         let troops = troops.filter_map(|&id| self.find_division(id));
         let troops = troops.map(|i| &self.divisions[i]);
+        let troops = troops.filter_map(|d| Some((d, at_sea(map, d)?)));
         // 갈 길이 남은 사단 가운데 가장 앞선 것. 모두 서 있으면 번호가 가장 작은 것이다.
-        let first = troops.min_by_key(|d| (d.path.is_empty(), d.path.len(), d.id));
-        let Some((first, here)) = first.and_then(|d| Some((d, at_sea(map, d)?))) else {
-            return (escort.waters, None);
-        };
+        let first = troops.min_by_key(|(d, _)| (d.path.is_empty(), d.path.len(), d.id));
+        let (first, here) = first?;
         let next = first.next_province().filter(|&p| map.is_sea(p));
         let ahead = next.and_then(|at| {
             let mut lanes = map.lanes(here).iter();
@@ -431,7 +441,7 @@ impl Desk {
             let left = ticks(cost, first, map.rules.transport_speed);
             Some(Ahead { at, cost, left })
         });
-        (here, ahead)
+        Some((here, ahead))
     }
 
     /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 해안에 내려 싸우고 있으면 바다로 돌아 나오지 않고 그

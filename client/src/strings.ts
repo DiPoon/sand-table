@@ -334,12 +334,20 @@ export const S = {
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 적을 놓쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
     another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
-    unguarded: (why: BrokenEscort_Reason, n: number, at: string, afloat: number) => {
-      if (why === BrokenEscort_Reason.LEFT_BEHIND) return `배를 탈 해안까지 오지 못한 사단 ${n}개를 두고 갑니다 · ${at}`;
+    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number }) => {
+      const { count, landing, adrift, fighting } = of;
+      if (why === BrokenEscort_Reason.LEFT_BEHIND) return `사단 ${count}개가 배를 타지 못해 군함과 함께 가지 못합니다 · ${at} · 건너려면 다시 우클릭하세요`;
       const cause = why === BrokenEscort_Reason.SENT_AWAY ? "함께 건너던 군함에 다른 명령을 내려"
         : why === BrokenEscort_Reason.NO_WAY ? "군함과 함께 갈 바닷길이 없어져" : "함께 건너던 군함이 지거나 지쳐";
-      const stop = [afloat ? `바다의 사단 ${afloat}개는 가던 해안에 내린 다음 멈춥니다` : "", n > afloat ? `사단 ${n - afloat}개는 ${afloat ? "" : `${at}에서 `}멈췄습니다` : ""];
-      return [`${cause} 호위가 끊겼습니다`, ...stop, `${afloat ? "돌아오려면 내 해안을" : "그래도 건너려면 다시"} 우클릭하세요`].filter(Boolean).join(" · ");
+      const stopped = count - landing - adrift - fighting;
+      return [
+        `${cause} 호위가 끊겼습니다`,
+        landing ? `바다의 사단 ${landing}개는 가던 해안에 내린 다음 멈춥니다` : "",
+        adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
+        fighting ? `내리려고 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
+        stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting ? "" : `${at}에서 `}멈췄습니다` : "",
+        landing + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? "그래도 건너려면 다시 우클릭하세요" : "",
+      ].filter(Boolean).join(" · ");
     },
     /** `whole`: the button of the port is all it takes to open the way. */
     severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,

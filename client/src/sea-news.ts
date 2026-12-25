@@ -28,8 +28,8 @@ export type SeaEvent =
   | { kind: "arrived"; ships: number[]; name: string; province: number }
   // They went after an enemy, and it is gone from where they saw it last. `home`: how many of them keep the sea lanes, and go back to that.
   | { kind: "lost"; ships: number[]; name: string; province: number; home: "all" | "some" | "none" }
-  // The warships that divisions cross the sea with are beaten or worn out. `afloat`: how many of them are on the water.
-  | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; afloat: number }
+  // No warships go with divisions any more. How many of them still land, stand on the water, and fight for a shore; the others stop.
+  | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
   // `first`: it is the first time for this port. How to give it up is told once.
@@ -365,8 +365,11 @@ export class SeaWatch {
     return store.brokenEscorts.flatMap(({ troops, reason }): SeaEvent[] => {
       const left = troops.filter((id) => store.division(id));
       if (!left.length) return [];
-      const afloat = left.filter((id) => store.afloat(store.division(id)!));
-      return [{ kind: "unguarded", why: reason, troops: left, province: store.division(afloat[0] ?? left[0])!.province, afloat: afloat.length }];
+      const of = (id: number) => store.division(id)!;
+      const afloat = left.filter((id) => store.afloat(of(id)));
+      const landing = afloat.filter((id) => of(id).path.length).length;
+      const fighting = left.filter((id) => !afloat.includes(id) && store.attacks(of(id))).length;
+      return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting }];
     });
   }
 
@@ -589,7 +592,7 @@ export function seaNotices(
     if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province), e.foes), urgent: true, province: e.province, divisions: [] });
   }
   for (const e of events) {
-    if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, e.troops.length, nameOf(e.province), e.afloat), urgent: true, province: e.province, divisions: e.troops });
+    if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, nameOf(e.province), { ...e, count: e.troops.length }), urgent: true, province: e.province, divisions: e.troops });
     if (e.kind === "lost") out.push({ text: S.seaNews.lost(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });
   }
   const arrived = events.filter((e) => e.kind === "arrived");
