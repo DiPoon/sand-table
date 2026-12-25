@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind as Line, ProductionPlanSchema, ProductionProgress, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
+import { type Division, LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus, lineStatus } from "./ui/works";
 import { edgesOf, MAX_WORKS, moved, standard, switched, type WorksCommand } from "./works";
@@ -144,7 +144,7 @@ describe("a work that is held", () => {
     // It waits for the stock where that line is above its own.
     const [stock, rest] = [store.production.list.lines.filter((l) => l.kind === Line.STOCK), store.production.list.lines.filter((l) => l.kind !== Line.STOCK)];
     store.production = { ...store.production, list: { ...store.production.list, lines: [...stock.map((l) => ({ ...l, on: true })), ...rest] } };
-    expect(said()).toEqual([S.work.held]);
+    expect(said()).toEqual([S.work.heldForStock]);
     const met = { kind: Line.STOCK, progress: ProductionProgress.MET } as (typeof store.production.standings)[number];
     store.production = { ...store.production, standings: [met] };
     expect(said()).toEqual([S.work.heldToGather]);
@@ -300,6 +300,41 @@ describe("what a line of the list says", () => {
     expect(says(Line.FRONT, ProductionProgress.WORKING, 0n)).toBe("자리로 돌아올 사단을 기다림");
     expect(says(Line.FRONT, ProductionProgress.WORKING, 1n, 1n)).toBe("만들고 있는 사단을 기다림 · 빈 칸 1 · 만드는 중 1");
     expect(says(Line.FRONT, ProductionProgress.WORKING)).toContain("지금은 차례가 오지 않음 · 빈 칸 2");
+  });
+});
+
+describe("a line that waits for a little more stock", () => {
+  // The line of the works has one held work in P1, and another line above it one in P2.
+  const says = ({ stock = ProductionProgress.MET, held = true, taken = 0, stockOn = true, rally = [] as number[], first = LINES, front = ProductionProgress.WORKING, refilled = 0 } = {}) => {
+    const store = makeStore([], [{ province: 1, paused: true }, { province: 2, received: taken }]);
+    store.planned(create(StaffPlanSchema, {
+      supply: { rally },
+      production: {
+        list: { lines: first.map((kind) => ({ kind, on: kind !== Line.STOCK || stockOn })), stock: 500, works: 12 },
+        standings: first.map((kind) => ({ kind, progress: kind === Line.STOCK ? stock : kind === Line.FRONT ? front : ProductionProgress.WORKING })),
+        works: [{ id: 1, line: Line.FACTORIES }, { id: 2, line: Line.FRONT }],
+        held: held ? [1] : [],
+      },
+    }));
+    store.divisions = [{ own: true, province: 0, type: 0, strength: 50, received: refilled } as Division];
+    const row = store.building.rows().find((r) => r.line === Line.FACTORIES)!;
+    return lineStatus(store, { ...row, unreached: false }).text;
+  };
+
+  it("says so once the goal is met and nothing above takes the products", () => {
+    expect(says()).toBe(S.line.pilingUp);
+  });
+
+  it("does not say so when something else keeps the works", () => {
+    expect(says({ stock: ProductionProgress.WORKING })).not.toContain(S.line.pilingUp);
+    expect(says({ held: false })).not.toContain(S.line.pilingUp);
+    expect(says({ taken: 5 })).not.toContain(S.line.pilingUp);
+    expect(says({ refilled: 5 })).not.toContain(S.line.pilingUp); // a division, not a work
+    expect(says({ front: ProductionProgress.SAVING })).not.toContain(S.line.pilingUp);
+    expect(says({ stockOn: false })).not.toContain(S.line.pilingUp);
+    expect(says({ rally: [1] })).not.toContain(S.line.pilingUp);
+    const below = [...LINES.filter((l) => l !== Line.STOCK), Line.STOCK];
+    expect(says({ first: below })).not.toContain(S.line.pilingUp);
   });
 });
 
