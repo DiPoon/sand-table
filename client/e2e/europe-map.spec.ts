@@ -627,31 +627,35 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
   await test.step("the ground is painted only where it changes, and what changes shows at that tick", async () => {
     await resume(page);
     const seen = { holders: 0, fog: 0 };
+    const watched = async (mode: string) => {
+      const before = await page.evaluate(() => {
+        const g = window.sandtable;
+        window.frame();
+        return { tick: g.store.tick, look: g.store.provinces.map((p) => [p.controller, p.visible]) };
+      });
+      await page.waitForFunction((t) => window.sandtable.store.tick >= t + 12, before.tick);
+      const wrong = await stale(page);
+      expect(wrong.ground, `${mode} ground`).toBeLessThan(ROUGH);
+      expect(wrong.orders, `${mode} operations`).toBe(0);
+      const after = await page.evaluate(() => window.sandtable.store.provinces.map((p) => [p.controller, p.visible]));
+      after.forEach(([holder, visible], i) => {
+        if (holder !== before.look[i][0]) seen.holders++;
+        if (visible !== before.look[i][1]) seen.fog++;
+      });
+    };
     for (const [mode, at, cell] of [["political", null, 0], ["economy", null, 0], ["terrain", null, 0], ["political", 1, 60], ["economy", 1, 60]] as const) {
       await page.locator(`.mapmodes button[data-mode="${mode}"]`).click();
       const front = at === null ? null : await page.evaluate(() => {
-        const own = window.sandtable.store.divisions.find((d) => d.own && d.path.length) ?? window.sandtable.store.divisions[0];
-        return own.province;
+        const { store } = window.sandtable;
+        const ashore = store.divisions.filter((d) => store.static!.passable(d.province));
+        return (ashore.find((d) => d.own && d.path.length) ?? ashore[0]).province;
       });
       await look(page, front, cell);
-      for (let round = 0; round < 3; round++) {
-        const before = await page.evaluate(() => {
-          const g = window.sandtable;
-          window.frame();
-          return { tick: g.store.tick, look: g.store.provinces.map((p) => [p.controller, p.visible]) };
-        });
-        await page.waitForFunction((t) => window.sandtable.store.tick >= t + 12, before.tick);
-        const wrong = await stale(page);
-        expect(wrong.ground, `${mode} ground`).toBeLessThan(ROUGH);
-        expect(wrong.orders, `${mode} operations`).toBe(0);
-        const after = await page.evaluate(() => window.sandtable.store.provinces.map((p) => [p.controller, p.visible]));
-        after.forEach(([holder, visible], i) => {
-          if (holder !== before.look[i][0]) seen.holders++;
-          if (visible !== before.look[i][1]) seen.fog++;
-        });
-      }
+      for (let round = 0; round < 3; round++) await watched(mode);
     }
-    // Land did change hands and come into sight while it was looked at.
+    // Land did change hands and come into sight while it was looked at. How soon goes by how far the war is: it is watched on,
+    // each time with the same demands.
+    for (let more = 0; more < 25 && (seen.holders <= 5 || seen.fog <= 5); more++) await watched("economy");
     expect(seen.holders).toBeGreaterThan(5);
     expect(seen.fog).toBeGreaterThan(5);
     await page.locator('.mapmodes button[data-mode="political"]').click();

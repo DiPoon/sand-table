@@ -367,12 +367,11 @@ test.describe("battles and products", () => {
       await send(b, ["12th Armored"], "b06");
       await runUntil(a, b, "crimson takes b06", `at("b06").controller === 2`);
       await send(b, ["12th Armored"], "a06");
-      await runUntil(a, b, "a07 is cut off all round", `at("a06").controller === 2 && at("a07").controller === 1 && !at("a07").inBattle && at("a07").own.stock < 1`);
-      // One of the defenders that fell back to a07, still short of strength.
-      const worn = await a.evaluate(() => {
-        const s = window.sandtable.store;
-        return s.divisions.find((d) => d.own && !d.retreating && s.static!.provinces[d.province].key === "a07" && d.strength < s.static!.unitTypes[d.type].maxStrength)?.name;
-      });
+      // With one of the defenders that fell back to a07, still short of strength. Those that retreat there may come later.
+      const short = `s.divisions.filter((d) => d.own && !d.retreating && d.province === s.static.provinces.findIndex((p) => p.key === "a07")
+        && d.strength < s.static.unitTypes[d.type].maxStrength)`;
+      await runUntil(a, b, "a07 is cut off all round", `at("a06").controller === 2 && at("a07").controller === 1 && !at("a07").inBattle && at("a07").own.stock < 1 && ${short}.length > 0`);
+      const worn = await a.evaluate((short) => new Function("s", `return ${short};`)(window.sandtable.store)[0]?.name as string | undefined, short);
       expect(worn, "a worn division of azure is in a07").toBeTruthy();
       const look = () => a.evaluate((name) => {
         const d = window.sandtable.store.divisions.find((d) => d.name === name)!;

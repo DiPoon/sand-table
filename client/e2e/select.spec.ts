@@ -682,7 +682,7 @@ test("in a running match the rectangle stays, and takes what stands in it when i
     const { store } = window.sandtable;
     const st = store.static!;
     for (const d of store.divisions) {
-      if (!d.own || d.path.length || d.retreating || store.divisionsIn(d.province).length !== 1) continue;
+      if (!d.own || d.path.length || d.retreating || !st.passable(d.province) || store.divisionsIn(d.province).length !== 1) continue;
       const dest = st.neighbours[d.province].find((p) => store.provinces[p].own && st.passable(p));
       if (dest !== undefined) return { id: d.id, from: d.province, dest };
     }
