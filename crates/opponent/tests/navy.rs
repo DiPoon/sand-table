@@ -1075,35 +1075,107 @@ fn those_that_won_the_shore_do_not_sail_again() {
     assert_eq!(g.state.controller(shore), Some(side(0)));
 }
 
-/// 늦은 사단이 있어도, 해안을 딴 사단은 떠난 항구로 도로 불려 가지 않는다.
+/// 떠날 때 걸어오던 사단이 있어도, 해안을 딴 사단은 떠난 항구로 도로 불려 가지 않는다. 물러나는 사단은 집결에서 세지 않으므로 이 장면이
+/// 되지 않는다.
 #[test]
 fn those_that_landed_are_not_called_back_for_the_late() {
-    let mut world = two_islands(16, 0, 5);
+    let mut world = chart(&["1AAAAAa~~~~~b2BB", "AAAAAAA~~~~~~BBB", "AAAAAAA~~~~~~BBB"]);
+    for i in 0..16 {
+        // 첫 사단만 멀리 있다.
+        add_division(&mut world, 0, if i == 0 { 33 } else { 6 }, None);
+    }
+    for _ in 0..5 {
+        add_ship(&mut world, 0, 7);
+    }
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [ATTACK, None]);
+    let landing = |g: &Match| g.opponent(0).general().landing().cloned();
+    g.until("they set out", 700, |g| {
+        landing(g).is_some_and(|l| l.phase == Phase::Crossing)
+    });
+    let l = landing(&g).unwrap();
+    let walks = g
+        .of(0, false)
+        .any(|d| d.army == Some(l.army) && d.location != l.from && !d.retreating);
+    assert!(l.escorted && walks);
+    let mut landed = 0;
+    for _ in 0..200 {
+        g.tick(&[]);
+        for d in g.of(0, false).filter(|d| d.location == l.shore) {
+            landed += 1;
+            assert_ne!(d.path.back(), Some(&l.from), "{}", g.state.tick);
+        }
+    }
+    assert!(landed > 0);
+}
+
+/// 지쳐서 물러났던 사단은 되찾은 다음에 뒤따른다. 바로 보내면 바다에 나서자마자 도로 불러들인다.
+#[test]
+fn one_that_is_worn_out_follows_once_it_has_recovered() {
+    let mut world = two_islands(16, 2, 5);
+    world.rules.naval.transport_speed = 8;
     world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
     let mut g = Match::new(world, [ATTACK, None]);
     let landing = |g: &Match| g.opponent(0).general().landing().cloned();
     g.until("a landing is planned", 300, |g| landing(g).is_some());
     let army = landing(&g).unwrap().army;
     let late = g.of(0, false).find(|d| d.army == Some(army)).unwrap().id;
-    let mut landed = 0;
-    for _ in 0..400 {
-        // 물러나는 채로 붙들어 둔다.
-        put(&mut g, late, 13);
-        let d = g.state.divisions.iter_mut().find(|d| d.id == late).unwrap();
-        (d.retreating, d.path) = (true, [p(12)].into());
-        g.tick(&[]);
-        let Some(l) = landing(&g).filter(|l| l.phase != Phase::Gathering) else {
-            continue;
-        };
-        for d in g.of(0, false).filter(|d| d.location == l.shore) {
-            landed += 1;
-            assert_ne!(d.path.back(), Some(&l.from), "{}", g.state.tick);
-        }
-        if l.phase == Phase::Ashore {
+    for _ in 0..300 {
+        if landing(&g).is_some_and(|l| l.phase == Phase::Crossing) {
             break;
         }
+        let d = g.state.divisions.iter_mut().find(|d| d.id == late).unwrap();
+        if d.location == p(3) {
+            (d.retreating, d.path, d.org, d.progress) = (true, [p(2)].into(), 0, 0);
+        }
+        g.tick(&[]);
     }
-    assert!(landed > 0);
+    let mut trips = 0;
+    let mut was_afloat = false;
+    for _ in 0..100 {
+        g.tick(&[]);
+        let d = g.of(0, false).find(|d| d.id == late).unwrap();
+        let afloat = g.world.is_sea(d.location);
+        trips += usize::from(afloat && !was_afloat);
+        was_afloat = afloat;
+        let back = d
+            .path
+            .back()
+            .is_some_and(|&to| g.state.controller(to) == Some(side(0)));
+        assert!(
+            !(afloat && back && d.path.back().unwrap().index() % 12 < 4),
+            "{}",
+            g.state.tick
+        );
+    }
+    assert_eq!(trips, 1);
+    let d = g.of(0, false).find(|d| d.id == late).unwrap();
+    assert!(d.location.index() % 12 >= 8, "{:?}", d.location);
+}
+
+/// 되찾았을 때 나머지가 이미 해안을 땄어도 뒤따른다.
+#[test]
+fn one_that_recovers_after_the_landing_follows_too() {
+    let (mut g, l) = set_out(5, 2);
+    let late = g.of(0, false).find(|d| d.army == Some(l.army)).unwrap().id;
+    let phase = |g: &Match| g.opponent(0).general().landing().map(|l| l.phase);
+    for _ in 0..200 {
+        if phase(&g) == Some(Phase::Ashore) {
+            break;
+        }
+        // 떠난 땅에서 지친 채로 있다.
+        put(&mut g, late, 2);
+        let d = g.state.divisions.iter_mut().find(|d| d.id == late).unwrap();
+        d.org = 100;
+        g.tick(&[]);
+    }
+    assert_eq!(phase(&g), Some(Phase::Ashore));
+    let d = g.state.divisions.iter_mut().find(|d| d.id == late).unwrap();
+    d.org = 500;
+    g.until("it follows", 12, |g| {
+        let d = g.of(0, false).find(|d| d.id == late).unwrap();
+        d.path.back() == Some(&l.shore)
+    });
 }
 
 /// 떠날 때 물러나던 사단도 다 물러나면 뒤따라 건넌다.
@@ -2097,6 +2169,41 @@ fn a_fleet_with_a_foe_at_home_does_not_chase_another() {
         g.tick(&[]);
         assert_eq!(chases(&g), 0);
     }
+}
+
+/// 지키던 자리가 없어져 함대가 풀리면 쫓기도 그친다. 함대가 없으면 멀어져도 거둘 이가 없다.
+#[test]
+fn a_chase_ends_with_the_fleet() {
+    // 배 하나는 항구(0)의 앞바다에, 하나는 우리 땅(16)과 적의 땅(18) 사이의 해협(17)에 선다.
+    let mut world = chart(&["1~~~~~~~~~~2", "A~~~A~B~~~~B"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 11, None);
+    for _ in 0..2 {
+        add_ship(&mut world, 0, 1);
+    }
+    add_ship(&mut world, 1, 10);
+    world.rules.vision_range = 4;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(60);
+    let fleets = |g: &Match| g.opponent(0).staff().fleets().to_vec();
+    let guards = |f: &staff::Fleet| f.watch.as_ref().is_some_and(|w| w.home == p(17));
+    let guard = fleets(&g).into_iter().find(guards).unwrap().ships;
+    for _ in 0..12 {
+        foe(&mut g, 4, 100);
+        g.tick(&[]);
+        if chases(&g) == 1 {
+            break;
+        }
+    }
+    assert_eq!(g.opponent(0).staff().chases()[0].ships, guard);
+    g.state.provinces[18].controller = Some(side(0)); // 이제 해협이 아니다
+    for _ in 0..7 {
+        foe(&mut g, 4, 100);
+        g.tick(&[]);
+    }
+    assert!(!fleets(&g).iter().any(guards));
+    assert_eq!(chases(&g), 0);
 }
 
 /// 쫓다가 크게 다친 배는, 적이 고치러 갈 바로 그 바다에 있어도 쫓기를 그친다. 두면 옮겨 가는 적을 따라 다시 나간다.

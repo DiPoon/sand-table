@@ -202,6 +202,12 @@ fn is_troop(ground: &Ground, d: &DivisionView) -> bool {
     !ground.map.unit_types[d.unit_type.index()].naval
 }
 
+/// 적의 해안에 내릴 조직력이 없는가. 바다에서는 되찾지 못한다.
+fn is_spent(ground: &Ground, d: &DivisionView) -> bool {
+    let unit = &ground.map.unit_types[d.unit_type.index()];
+    i64::from(d.org) * 1000 < i64::from(unit.max_org) * ground.map.rules.min_advance_org
+}
+
 /// 거기로 가고 있거나 거기 서 있지 않으면 보낸다. 적을 쫓는 배는 그 바다에 있어도 쫓기를 그치게 한다.
 fn send(staff: &mut Staff, d: &DivisionView, to: ProvinceId) {
     if bound_for(d) != to || is_chasing(staff, d.id) {
@@ -450,9 +456,7 @@ impl Navy {
             if d.retreating || !ground.sea(d.province) {
                 continue;
             }
-            let unit = &ground.map.unit_types[d.unit_type.index()];
-            let spent = i64::from(d.org) * 1000
-                < i64::from(unit.max_org) * ground.map.rules.min_advance_org;
+            let spent = is_spent(ground, d);
             let to = own.path.iter().find(|&&p| !ground.sea(p));
             let homeward = to.is_some_and(|&p| ground.ours(p));
             // 건너는 군단은 앞바다에서 뒤따르는 사단을 기다린다.
@@ -547,6 +551,12 @@ impl Navy {
         // 남은 배와 고치러 가는 배는 함대에서 뺀다. 빈 함대의 번호를 다시 쓴다.
         let mending = ships.iter().filter(|d| self.mending.contains(&d.id));
         let loose: Vec<_> = free.iter().chain(mending).copied().collect();
+        // 함대가 없으면 쫓기를 거둘 이가 없다([`Navy::chase`]). 멀어지거나 밀려도 이어지므로 여기서 그치게 한다.
+        for d in &loose {
+            if is_chasing(staff, d.id) {
+                send(staff, d, d.province);
+            }
+        }
         enroll(staff, &loose, None);
         for (at, count) in stations {
             if free.is_empty() {
@@ -1141,7 +1151,12 @@ impl Landing {
                     self.widen(ground, staff);
                 }
             }
-            Phase::Ashore => self.widen(ground, staff),
+            Phase::Ashore => {
+                if self.escorted {
+                    self.follow(ground, staff, &troops); // 되찾느라 남았던 사단
+                }
+                self.widen(ground, staff);
+            }
             Phase::Returning => {} // `Navy::land`가 먼저 가른다
         }
         Course::Going
@@ -1157,7 +1172,7 @@ impl Landing {
     }
 
     /// 군함과 함께 가지 못하고 떠난 땅에 남은 사단을 저마다 뒤따라 보낸다. 바다에 떴거나 해안에서 싸우는 사단은 건드리지 않는다:
-    /// 군단을 통째로 다시 보내면 막 딴 해안을 비우고 앞바다로 도로 나간다.
+    /// 군단을 통째로 다시 보내면 막 딴 해안을 비우고 앞바다로 도로 나간다. 지친 사단은 되찾은 다음에 보낸다.
     fn follow(&self, ground: &Ground, staff: &mut Staff, troops: &[&DivisionView]) {
         let home = ground.piece_of[self.from.index()];
         let sails = |id| staff.escorts().iter().any(|e| e.troops.contains(&id));
@@ -1165,16 +1180,26 @@ impl Landing {
             let at_home = ground.piece_of[d.province.index()] == home;
             let path = d.own.iter().flat_map(|own| &own.path);
             let crosses = path.copied().any(|p| ground.sea(p));
-            at_home && !d.retreating && !crosses && !sails(d.id)
+            at_home && !d.retreating && !is_spent(ground, d) && !crosses && !sails(d.id)
         };
         let left: Vec<_> = troops.iter().filter(stays).map(|d| d.id).collect();
         for division in left {
-            self.send_after(staff, division);
+            self.send_after(ground, staff, division);
         }
     }
 
-    /// 사단 하나를 앞바다를 거쳐 내릴 해안으로 보낸다.
-    fn send_after(&self, staff: &mut Staff, division: DivisionId) {
+    /// 사단 하나를 앞바다를 거쳐 내릴 해안으로 보낸다. 해안을 이미 땄으면 바로 거기로 보낸다: 앞바다까지만 가는 사단은 그사이 상륙이
+    /// 끝나면 집으로 불려 온다([`Navy::call_home`]).
+    fn send_after(&self, ground: &Ground, staff: &mut Staff, division: DivisionId) {
+        if ground.ours(self.shore) {
+            let destination = self.shore;
+            let order = Order::Move {
+                division,
+                destination,
+            };
+            organize::press(staff, order);
+            return;
+        }
         let destination = self.waters;
         organize::press(
             staff,
@@ -1237,7 +1262,7 @@ impl Landing {
             return false;
         }
         for d in late {
-            self.send_after(staff, d.id);
+            self.send_after(ground, staff, d.id);
         }
         true
     }
