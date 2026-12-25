@@ -295,58 +295,51 @@ mod tests {
         assert_eq!((again.state().tick, again.state().hash()), (tick, hash));
     }
 
-    /// 혼자 하던 사람이 나갔다가 곧 돌아오면 판은 계속 흐른다. 다시 나가면 그때부터 새로 기다린 다음에 멈춘다.
+    /// 틱이 쉬지 않고 도는 판도 마지막 사람이 나가면 멈춘다: 틱마다 기다림을 새로 시작하지 않는다.
+    ///
+    /// 멈췄는지는 다시 들어가서 방이 알려 주는 상태로 본다. 틱이 그대로인 시간으로 짐작하면, 기계가 잠깐 멎었을 때
+    /// 흐르는 판을 멈춘 것으로 잘못 본다. 기다리는 시간이 얼마인지는 시계를 멈춰 두는 아래의 검사가 본다.
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_match_waits_for_the_last_player_a_moment() {
+    async fn a_match_that_ticks_all_the_time_stops_without_its_last_player() {
         let dir = tempfile::tempdir().unwrap();
         let (handle, task) = spawn(late_room(dir.path()), std::future::pending());
         let join = async |client| {
             let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
-            let (dropped, reason) = oneshot::channel();
             let event = Event::Join {
                 client,
                 name: "a".into(),
                 faction: "azure".into(),
                 token: String::new(),
                 outbox,
-                dropped,
+                dropped: oneshot::channel().0,
             };
             assert!(handle.send(event).await);
-            (queue, reason)
+            queue
         };
-        let short = RETURN_WAIT * 2 / 3;
         let _first = join(HOST).await;
         assert!(handle.send(Event::Start { client: HOST }).await);
         assert!(handle.send(Event::Leave { client: HOST }).await);
-        tokio::time::sleep(short).await;
-        let _second = join(GUEST).await;
-        // 자리가 잡혔다고 올라온 다음에 나간다. 그래야 틱이 도는 채로 돌아온 것을 본다.
-        while handle.info().factions[0].player.is_none() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        let left = Instant::now();
-        assert!(handle.send(Event::Leave { client: GUEST }).await);
+        tokio::time::sleep(RETURN_WAIT * 2).await;
 
-        // 틱의 간격은 1ms다. 500ms 동안 그대로면 멈춘 것이다.
-        let mut at = (handle.info().tick, Instant::now());
-        while at.1.elapsed() < Duration::from_millis(500) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            let tick = handle.info().tick;
-            if tick != at.0 {
-                at = (tick, Instant::now());
+        let mut queue = join(GUEST).await;
+        let status = loop {
+            let message = queue.recv().await.unwrap();
+            if let Some(status) = statuses(&[message]).last() {
+                break status.clone();
             }
-        }
-        let flowed = at.1 - left;
-        assert!(flowed > short, "앞의 기다림에 이어 세지 않는다: {flowed:?}");
-        assert!(flowed < RETURN_WAIT * 2, "{flowed:?}");
+        };
+        assert!(status.paused && status.unattended);
+        assert!(status.tick > 0, "나간 다음에도 틱이 돌았다");
         drop(handle);
         let (room, result) = task.await.unwrap();
         result.unwrap();
-        assert!(!room.is_running() && !room.awaits_return());
+        assert!(!room.is_running());
     }
 
-    /// 기다리는 것은 3초다: 2.9초 만에 돌아오면 흐르고 있고, 3.1초면 멈춰 있다. 시계를 멈춰 두고 건너뛰므로 기계의
-    /// 빠르기와 상관없다. 틱과 종료는 스레드가 여럿인 런타임에서만 돌아, 틱이 오지 않는 판을 끝내지 않고 버린다.
+    /// 기다리는 것은 3초다: 2.9초 만에 돌아오면 흐르고 있고, 3.1초면 멈춰 있다. 돌아왔다가 다시 나가면 앞의 기다림에
+    /// 이어 세지 않고 새로 기다린다.
+    ///
+    /// 시계를 멈춰 두고 건너뛰므로 기계의 빠르기와 상관없다. 틱과 종료는 스레드가 여럿인 런타임에서만 돌아, 틱이 오지 않는 판을 끝내지 않고 버린다.
     #[tokio::test(start_paused = true)]
     async fn the_last_player_has_three_seconds_to_come_back() {
         let hour = Duration::from_secs(3600);
@@ -378,8 +371,12 @@ mod tests {
         let (_second, paused) = join(GUEST).await;
         assert!(!paused);
         assert!(handle.send(Event::Leave { client: GUEST }).await);
-        tokio::time::sleep(Duration::from_millis(3100)).await;
+        tokio::time::sleep(Duration::from_millis(2900)).await;
         let (_third, paused) = join(HOST).await;
+        assert!(!paused, "앞의 기다림에 이어 세지 않는다");
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+        tokio::time::sleep(Duration::from_millis(3100)).await;
+        let (_fourth, paused) = join(GUEST).await;
         assert!(paused);
         task.abort();
     }
