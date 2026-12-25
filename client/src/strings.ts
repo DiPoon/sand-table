@@ -338,9 +338,9 @@ export const S = {
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
     unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
     landed: (nation: string, n: number, at: string, places: number, taken: boolean) => `${nation} 사단 ${n}개가 ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 ${taken ? "상륙했습니다" : "상륙하고 있습니다"}`,
-    left: (nation: string, n: number, at: string, foes: number): string => (foes
+    left: (nation: string, n: number, at: string, foes: number, sweeps: boolean): string => (foes
       ? `${at}${n > 1 ? ` 외 ${n - 1}칸` : ""} · ${nation} 사단 ${foes}개가 쥐고 있고, 전선의 사단이 둘러서 있습니다`
-      : `${at}에 지키는 이가 보이지 않는 ${nation} 땅 ${n}칸이 남았습니다`) + ` · 전선은 스스로 되찾지 않습니다 · ${S.alarm.retake()}`,
+      : `${at}에 지키는 이가 보이지 않는 ${nation} 땅 ${n}칸이 남았습니다`) + ` · 전선은 스스로 되찾지 않습니다 · ${S.alarm.retake(sweeps)}`,
     several: (name: string, n: number) => (n > 1 ? `${name} 외 ${n - 1}개 사단` : name),
   },
   reconnecting: "서버와 연결이 끊겼습니다. 2초마다 다시 연결합니다…",
@@ -937,8 +937,9 @@ export const S = {
     ].filter(Boolean).join(" · "),
     ports: (n: number) => ` · ${n}개는 항구를 지키는 중`,
     /** What a front does not take back, and what does: words of the tools, as the page shows them. */
-    held: (at: string, cells: number): string => `적이 쥔 땅: ${at}${cells > 1 ? ` 외 ${cells - 1}칸` : ""} · 되찾으려면 다른 군단에 ${S.tool.destroy}(${S.toolKeys.destroy})로 내 땅을 맡기세요`,
-    retake: (): string => `되찾으려면 사단 몇을 다른 군단으로 나눠 ${S.tool.destroy}(${S.toolKeys.destroy})로 내 땅을 누르고(${S.mission[MissionKind.SWEEP]}) 실행하세요`,
+    held: (at: string, cells: number, under: boolean, sweeps: boolean): string => `적이 쥔 땅: ${at}${cells > 1 ? ` 외 ${cells - 1}칸` : ""} · ` +
+      (under ? "다른 군단이 치는 중" : `되찾으려면 다른 군단에 ${S.tool.destroy}(${S.toolKeys.destroy})로 ${sweeps ? "내 땅" : "그 땅"}을 맡기세요`),
+    retake: (sweeps: boolean): string => `되찾으려면 사단 몇을 다른 군단으로 나눠 ${S.tool.destroy}(${S.toolKeys.destroy})로 ${sweeps ? `내 땅을 누르고(${S.mission[MissionKind.SWEEP]})` : "그 땅을 누르고"} 실행하세요`,
   },
   /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
   coastCoverage: (n: number, border: boolean, ports: boolean, held: number, rest: number) => [

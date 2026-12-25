@@ -3,7 +3,7 @@
 // warships are where they were sent, have beaten others, or leave a port to itself. Compares each view with the one before. Knows the store, not the DOM.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
-import { alarms, heldLand } from "./alarm";
+import { type Alarm, alarms, type Held, heldLands } from "./alarm";
 import { stopsOf } from "./ops";
 import { followers } from "./standing";
 import { type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
@@ -36,7 +36,7 @@ export type SeaEvent =
   | { kind: "struck" | "driven" | "unfit"; name: string; division: number; province: number }
   // Land that a landing took, with so many enemies in sight on it, around whom the front stands, or none: a front does
   // not take it back on its own.
-  | { kind: "left"; nation: string; cells: number; province: number; foes: number }
+  | { kind: "left"; nation: string; cells: number; province: number; foes: number; sweeps: boolean }
   // `taken`: the province is lost already. Otherwise they still fight for it.
   | { kind: "landed"; nation: string; divisions: number; province: number; taken: boolean };
 
@@ -106,14 +106,14 @@ export class SeaWatch {
   /** The warships of others in the last view, and those beaten in the seas that are still fought for. */
   private foes = new Map<number, { faction: number; province: number }>();
   private beaten = new Map<number, Map<number, { faction: number; sunk: boolean }>>();
-  /** By army: when an enemy was last seen on the land of a landing that its front stands around. */
+  /** By province of the land of a landing that a front stands around: when an enemy was last seen on that land. */
   private ashore = new Map<number, number>();
   /** Provinces of a landing that were told to be empty, and when. */
   private readonly emptied = new Map<number, number>();
-  /** Fronts that stand around enemies on land they took, and since when. */
+  /** The same: since when as many as it takes stand around those on it. */
   private readonly ringed = new Map<number, number>();
   /** Provinces that were told to be held so. */
-  private readonly ringedTold = new Map<number, number>();
+  private readonly ringedTold = new Set<number>();
   /** When each thing was last told, by what it is about. */
   private told = new Map<string, number>();
 
@@ -317,40 +317,54 @@ export class SeaWatch {
   }
 
   /**
-   * The land of a landing, once nobody has been seen on it for a while, and once as many as it takes have stood around
-   * those who hold it for as long. Of land where nobody ever was there is no news.
+   * Each piece of land that a landing took, once nobody has been seen on it for a while, and once as many as it takes
+   * have stood around those who hold it for as long. Of land where nobody ever was there is no news, nor of land that
+   * a corps is at already.
    */
   private left(store: Store): SeaEvent[] {
-    const out: SeaEvent[] = [];
-    const told = new Set<number>();
+    const st = store.static;
+    if (!st) return [];
+    // Two fronts may stand around the same land.
+    const pieces = new Map<number, Held & { met: boolean }>();
     for (const army of store.armies) {
-      const held = army.running ? heldLand(store, army.queue[0]) : null;
-      if (!held) {
-        this.ashore.delete(army.id);
-        this.ringed.delete(army.id);
-        continue;
+      const held = army.running ? heldLands(store, army.queue[0]) : [];
+      if (!held.length) continue;
+      const ashore = alarms(store, army, followers(store, army, store.armies)).filter((a) => a.ashore);
+      for (const land of held) {
+        const near = (a: Alarm) => land.cells.includes(a.at) || st.neighbours[a.at].some((p) => land.cells.includes(p));
+        const here = ashore.filter(near);
+        const met = here.length > 0 && here.every((a) => !a.coming && !a.lacks);
+        pieces.set(land.cells[0], { ...land, met: met || !!pieces.get(land.cells[0])?.met });
       }
-      const cells = new Set(held.cells);
-      const foes = store.divisions.filter((d) => !d.own && cells.has(d.province)).length;
-      const met = foes > 0 && alarms(store, army, followers(store, army, store.armies)).every((a) => !a.ashore || (!a.coming && !a.lacks));
-      if (!met) this.ringed.delete(army.id);
-      else if (!this.ringed.has(army.id)) this.ringed.set(army.id, store.tick);
-      if (foes) this.ashore.set(army.id, store.tick);
-      const since = foes ? this.ringed.get(army.id) : this.ashore.get(army.id);
-      if (since === undefined || store.tick - since < GONE) continue;
-      if (!foes) this.ashore.delete(army.id);
-      if (told.has(held.cells[0])) continue; // two fronts stand around the same land
-      // One of them may go in and out of sight. Those who stay are told of once.
-      const before = foes ? this.ringedTold : this.emptied;
-      const again = held.cells.some((p) => foes ? before.has(p) : store.tick - (before.get(p) ?? -Infinity) < QUIET);
-      for (const p of held.cells) before.set(p, store.tick);
-      if (again) continue;
-      told.add(held.cells[0]);
-      const nation = store.static?.faction(store.provinces[held.province].controller);
-      out.push({ kind: "left", nation: nation?.name || nation?.key || "?", cells: held.cells.length, province: held.province, foes });
     }
+    const out: SeaEvent[] = [];
+    const all = new Set([...pieces.values()].flatMap((land) => land.cells));
+    for (const times of [this.ashore, this.ringed]) for (const p of times.keys()) if (!all.has(p)) times.delete(p);
     // Land that is ours again may be lost anew.
-    for (const p of this.ringedTold.keys()) if (store.provinces[p].controller === store.factionId) this.ringedTold.delete(p);
+    for (const p of this.ringedTold) if (store.provinces[p].controller === store.factionId) this.ringedTold.delete(p);
+    for (const { cells, province, under, sweeps, met } of pieces.values()) {
+      const foes = store.divisions.filter((d) => !d.own && cells.includes(d.province)).length;
+      const first = (times: Map<number, number>) => cells.reduce<number | undefined>((t, p) => (times.has(p) ? Math.min(t ?? Infinity, times.get(p)!) : t), undefined);
+      const ringed = met && foes ? first(this.ringed) ?? store.tick : undefined;
+      for (const p of cells) {
+        if (foes) this.ashore.set(p, store.tick);
+        if (ringed === undefined) this.ringed.delete(p);
+        else this.ringed.set(p, ringed);
+      }
+      const since = foes ? ringed : first(this.ashore);
+      if (since === undefined || store.tick - since < GONE) continue;
+      if (!foes) for (const p of cells) this.ashore.delete(p);
+      if (under) continue;
+      // One of them may go in and out of sight. Those who stay are told of once.
+      const again = cells.some((p) => foes ? this.ringedTold.has(p) : store.tick - (this.emptied.get(p) ?? -Infinity) < QUIET);
+      for (const p of cells) {
+        if (foes) this.ringedTold.add(p);
+        else this.emptied.set(p, store.tick);
+      }
+      if (again) continue;
+      const nation = st.faction(store.provinces[province].controller);
+      out.push({ kind: "left", nation: nation?.name || nation?.key || "?", cells: cells.length, province, foes, sweeps });
+    }
     return out;
   }
 
@@ -466,7 +480,7 @@ export function seaNotices(
     if (e.kind === "beaten") out.push({ text: S.seaNews.beaten(e.nation, e.count, e.sunk, nameOf(e.province)), urgent: false, province: e.province, divisions: [] });
   }
   for (const e of events) {
-    if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province), e.foes), urgent: true, province: e.province, divisions: [] });
+    if (e.kind === "left") out.push({ text: S.seaNews.left(e.nation, e.cells, nameOf(e.province), e.foes, e.sweeps), urgent: true, province: e.province, divisions: [] });
   }
   const arrived = events.filter((e) => e.kind === "arrived");
   if (arrived.length) {
