@@ -2421,7 +2421,14 @@ canvas.map.drawing {
   position: absolute;
   inset: auto 0 0 0;
 }
-.mini.org.weary {
+/* Red along its whole length: with no organization left there is no bar to be red. */
+.army.fleet.weary {
+  --army: var(--danger);
+}
+.army.fleet.weary .army-org {
+  background: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.army.fleet.weary .mini.org {
   background: var(--danger);
 }
 .army-weary {

@@ -847,7 +847,18 @@ describe("news of the warships of the player's", () => {
     expect(told([1], [2])).toEqual(["P1에 사단 2개가 있습니다", 1]);
     expect(told([1], [0])).toEqual(["P1에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 1]);
     expect(told([1, 5], [1, 1])).toEqual(["항구마다 사단이 있습니다", 1]);
-    expect(told([1, 5, 6], [2, 0, 0])).toEqual(["P5 외 1곳에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 5]);
+    expect(told([1, 5, 6], [2, 0, 0])).toEqual(["P5, P6에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 5]);
+  });
+
+  it("names both of two such ports, and does not say it twice when neither has any", () => {
+    const names = ["런던", "카디프", "도버", "헐"];
+    const said = (guards: number[]) => S.seaNews.bare(guards.map((divisions, i) => ({ name: names[i], divisions })));
+    const gone = "앞바다를 지킬 성한 내 군함이 없습니다";
+    const none = "사단도 없습니다 · 군단에 전선(F)을 맡기세요";
+    expect(said([0, 0])).toBe(`런던과 카디프 ${gone} · 이 항구들에는 ${none}`);
+    expect(said([1, 0])).toBe(`런던과 카디프 ${gone} · 카디프에는 ${none}`);
+    expect(said([1, 0, 0])).toBe(`런던, 카디프 외 1곳 ${gone} · 카디프와 도버에는 ${none}`);
+    expect(said([1, 0, 0, 0])).toBe(`런던, 카디프 외 2곳 ${gone} · 카디프, 도버 외 1곳에는 ${none}`);
   });
 
   it("does not tell of a port that none held, of one that does not count, nor of one that is lost", () => {
