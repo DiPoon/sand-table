@@ -173,7 +173,7 @@ describe("the land that a landing leaves", () => {
     const news = wait(around, 3);
     expect(news).toEqual([{ kind: "left", nation: "crimson", cells: 1, province: 0, foes: 1 }]);
     expect([...wait(around, 100), ...wait([division(1, 1), enemy(8, 0)], 5), ...wait(around, 40)]).toEqual([]);
-    expect(seaNotices(news, name, String)[0].text).toBe("P0 · crimson 사단 1개가 쥐고 있고, 전선의 사단이 둘러서 있습니다 · 전선은 스스로 되찾지 않습니다 · 되찾아 지키려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, 지역 점령(G)으로 그 땅을 칠하고 실행하세요");
+    expect(seaNotices(news, name, String)[0].text).toBe("P0 · crimson 사단 1개가 쥐고 있고, 전선의 사단이 둘러서 있습니다 · 전선은 스스로 되찾지 않습니다 · 되찾아 지키려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, 지역 점령(G)으로 그 땅을 내 땅에서부터 이어서 칠하고 실행하세요");
     // Taken back, and lost again.
     expect(wait([division(1, 1)], 2, [1, 1, 1, 1, 2, 2])).toEqual([]);
     expect(wait(around, 20)).toHaveLength(1);
@@ -186,7 +186,12 @@ describe("the land that a landing leaves", () => {
     const taking = army({ id: 2, queue: [{ ...front({ ports: [], coast: [] }), kind: MissionKind.OCCUPY, targets: [1] }] });
     store.armies.push(taking as Army);
     expect(heldLands(store, store.armies[0].queue[0])).toEqual([{ province: 0, cells: [0, 1], open: [0] }]);
-    expect(S.alarm.held("P0", 1, 1)).toBe("적이 쥔 땅: P0 · 다른 1칸은 이미 다른 군단이 치는 중 · 되찾으려면 다른 군단에 지역 점령(G)으로 그 땅을 맡기세요");
+    // One that finds no way there is not at it.
+    for (const wait of [Wait.NO_PATH, Wait.NO_DIVISIONS]) {
+      store.armies[1].wait = wait;
+      expect(heldLands(store, store.armies[0].queue[0])[0].open).toEqual([0, 1]);
+    }
+    expect(S.alarm.held("P0", 1, 1)).toBe("적이 쥔 땅: P0 · 다른 1칸은 이미 다른 군단이 치는 중 · 되찾으려면 다른 군단에 지역 점령(G)으로 내 땅에서부터 이어서 맡기세요");
     expect(S.alarm.held("P0", 0, 2)).toBe("적이 쥔 땅: P0 외 1칸 · 다른 군단이 치는 중");
     store.armies.pop();
     // Three of four there, but more elsewhere: it is we who landed, if we have more elsewhere too.

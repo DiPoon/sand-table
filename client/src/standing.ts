@@ -47,13 +47,27 @@ function recovering(store: Store, army: Army, plans: readonly Army[]): number {
   return followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct && !ready(d)).length;
 }
 
+/** Whether some of what an operation is about lies on the same land as a division of it, whoever holds what is between. */
+function overLand(store: Store, army: Army, plans: readonly Army[]): boolean {
+  const st = store.static!;
+  const mission = army.destination === undefined ? army.queue[0] : undefined;
+  if (!mission) return false;
+  const goals = new Set([...mission.targets, ...mission.borders.map((b) => b.hostile)]);
+  const land = new Set(followers(store, army, plans).map((d) => d.province).filter((p) => st.passable(p)));
+  for (const p of land) {
+    if (goals.has(p)) return true;
+    for (const q of st.neighbours[p]) if (st.passable(q)) land.add(q);
+  }
+  return false;
+}
+
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
-    const text = waitLabel(wait, kind, n);
+    const text = wait === Wait.NO_PATH && overLand(store, army, plans) ? S.noWayByLand(kind === MissionKind.OCCUPY) : waitLabel(wait, kind, n);
     let short = S.standing.short[wait];
     if (wait === Wait.RECOVERING && n) short = S.standing.recovering(n);
     else if (wait === Wait.PARTIAL && destination !== undefined) short = S.standing.gathering;

@@ -2,7 +2,7 @@
 // divisions the staff has sent to the shore they are off, and what they left behind when they are gone. The staff
 // decides who goes (docs/operations.md section 5.2); this only counts. Knows the store, not the DOM.
 
-import { MissionKind } from "./gen/sandtable/v1/staff_pb";
+import { MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { borderCells } from "./ops";
 import type { Army, Division, Mission, Store } from "./store";
 import { S } from "./strings";
@@ -135,7 +135,9 @@ export function heldLands(store: Store, front: Mission | undefined): Held[] {
   if (!st || !left.size) return [];
   const worth = (p: number) => 10 * store.provinces[p].factory + store.provinces[p].hub;
   const better = (a: number, b: number) => worth(b) - worth(a) || Number(!!st.provinces[b].name) - Number(!!st.provinces[a].name) || a - b;
-  const at = new Set(store.armies.filter((a) => a.running && a.destination === undefined && a.queue[0]?.kind !== MissionKind.FRONT).flatMap((a) => a.queue[0]?.targets ?? []));
+  // One that finds no way there, or has nobody to send, is not at it.
+  const stuck = [Wait.NO_PATH, Wait.NO_DIVISIONS];
+  const at = new Set(store.armies.filter((a) => a.running && !stuck.includes(a.wait) && a.destination === undefined && a.queue[0]?.kind !== MissionKind.FRONT).flatMap((a) => a.queue[0]?.targets ?? []));
   const out: Held[] = [];
   for (const first of left) {
     const piece = new Set([first]);

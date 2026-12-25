@@ -241,6 +241,29 @@ describe("a port cut off by the player", () => {
       expect(closedBesides(store, 4)).toEqual([]);
     });
 
+    it("is told of when one is won and all the others are closed", () => {
+      const watch = new SeaWatch();
+      const tell = (hub: number) => {
+        store.provinces[10] = { ...store.provinces[10], hub };
+        store.tick++;
+        return watch.observe(store).filter((e) => e.kind === "another");
+      };
+      plan([], [3, 8]);
+      expect(tell(1)).toEqual([]); // it was there from the start
+      expect(tell(0)).toEqual([]);
+      const news = tell(1);
+      expect(news).toEqual([{ kind: "another", province: 10, closed: [4] }]);
+      expect(seaNotices(news, (p) => `P${p}`, String)[0].text).toContain("P10에 새 항구 · 뱃길을 막은 P4 대신");
+      tell(0);
+      expect(tell(1)).toEqual([]); // once a day
+      for (const forbidden of [[3], [3, 8, 11], [3, 8, 2]]) { // one is open, it is closed too, no ship gets there
+        store.tick += 100;
+        plan([], forbidden);
+        tell(0);
+        expect(tell(1)).toEqual([]);
+      }
+    });
+
     it("names the others of its land, and says when ships are lost on the way there too", () => {
       expect(portsBeside(store, 4)).toEqual([10]);
       expect(S.waters.portInstead(["p10", "p11"], [])).not.toContain("끊겨");

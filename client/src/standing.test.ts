@@ -8,7 +8,7 @@ import { type Army, type Division, type Mission, Store, StaticInfo } from "./sto
 // Ours are 0 and 1, the enemy's is 2. Cautious corps set out at 90% organization, balanced ones at 65%.
 const st = new StaticInfo(create(StaticDataSchema, {
   terrains: [{ passable: true }],
-  provinces: [{ terrain: 0 }, { terrain: 0 }, { terrain: 0 }],
+  provinces: [{ terrain: 0 }, { terrain: 0 }, { terrain: 0 }, { terrain: 0 }], // the last lies apart
   edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }],
   unitTypes: [{ key: "infantry", maxStrength: 100, maxOrg: 100 }],
   operations: { thresholds: [{ minOrg: 900n, minStrength: 750n }, { minOrg: 650n, minStrength: 450n }, { minOrg: 300n, minStrength: 150n }] },
@@ -50,6 +50,17 @@ describe("what a corps is at", () => {
     expect(short(army(1))).toBe("정지");
     const field = army(9, { field: true, ...destroy });
     expect(short(army(1, { parent: 9 }), [], [field])).toBe("야전군 작전");
+  });
+
+  it("says what bars the way by land, and speaks of the sea only where it lies between", () => {
+    const text = (kind: MissionKind, more: Partial<Army> = {}) => {
+      const a = army(1, { queue: [mission(kind)], wait: Wait.NO_PATH, ...more });
+      return standing(makeStore([division(1)], [a]), a, [a]).text;
+    };
+    expect(text(MissionKind.OCCUPY)).toContain("이어서 칠해야 함");
+    expect(text(MissionKind.MAINLAND)).toContain("다른 나라의 땅에 막힘");
+    expect(text(MissionKind.OCCUPY, { queue: [{ ...mission(MissionKind.OCCUPY), targets: [3] }] })).toContain("바다 건너라면");
+    expect(text(MissionKind.OCCUPY, { destination: 2 })).toContain("바다 건너라면");
   });
 
   it("counts the divisions that recover by the stance of their corps, not those that retreat or go by direct orders", () => {

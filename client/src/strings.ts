@@ -332,6 +332,8 @@ export const S = {
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
     lost: (name: string, n: number, at: string, home: "all" | "some" | "none") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 적을 놓쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
+    /** A port won on land whose other ports the player closed. */
+    another: (at: string, closed: string[]) => `${at}에 새 항구 · 뱃길을 막은 ${some(closed)} 대신 보급이 ${at}(으)로 갑니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
     /** `whole`: the button of the port is all it takes to open the way. */
     severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
@@ -950,8 +952,8 @@ export const S = {
     ports: (n: number) => ` · ${n}개는 항구를 지키는 중`,
     /** What a front does not take back, and what does. `open` provinces are left to nobody yet, `under` another corps is at. */
     held: (at: string, open: number, under: number): string => `적이 쥔 땅: ${at}${(open || under) > 1 ? ` 외 ${(open || under) - 1}칸` : ""} · ` +
-      (!open ? "다른 군단이 치는 중" : `${under ? `다른 ${under}칸은 이미 다른 군단이 치는 중 · ` : ""}되찾으려면 다른 군단에 ${S.tool.occupy}(${S.toolKeys.occupy})으로 그 땅을 맡기세요`),
-    retake: (): string => `되찾아 지키려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})으로 그 땅을 칠하고 실행하세요`,
+      (!open ? "다른 군단이 치는 중" : `${under ? `다른 ${under}칸은 이미 다른 군단이 치는 중 · ` : ""}되찾으려면 다른 군단에 ${S.tool.occupy}(${S.toolKeys.occupy})으로 내 땅에서부터 이어서 맡기세요`),
+    retake: (): string => `되찾아 지키려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})으로 그 땅을 내 땅에서부터 이어서 칠하고 실행하세요`,
   },
   /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
   coastCoverage: (n: number, border: boolean, ports: boolean, held: number, rest: number) => [
@@ -1008,6 +1010,8 @@ export const S = {
     [Wait.NO_TARGETS]: "대기 · 소탕할 포위 지역 없음",
     [Wait.APART]: "바다에 있거나 바다 건너에 있는 사단은 따라가지 못함 · 우클릭으로 데려와야 함",
   } satisfies Record<Wait, string>,
+  /** The way to what an operation is about is barred, and there is one by land. `painted`: the player chose the provinces. */
+  noWayByLand: (painted: boolean) => `대기 · 이동 경로 차단 · ${painted ? "내 땅에서 거기까지 가는 길의 적 땅도 이어서 칠해야 함" : "가는 길이 다른 나라의 땅에 막힘"}`,
   queuedBreach: "차례가 오면 작전 중지",
   // What became of operations on their own. `name` is a corps, a field army, or how many of them.
   armyNews: {

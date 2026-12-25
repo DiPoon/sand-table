@@ -361,6 +361,25 @@ describe("news of the sea", () => {
     expect(after(lose(2))).toEqual([{ ...sunk, story: 2, again: true, amount: 2, days: 1, advice: "" }]);
   });
 
+  it("tells how to give up a port that losses go on with, though the others of the story are closed", () => {
+    const lost = (port: number, forbidden: number[]) => {
+      next(lose(4));
+      store.boundOver = () => [port];
+      store.planned(create(StaffPlanSchema, { supply: { forbidden } }));
+      return watch.observe(store).filter((e) => e.kind === "sunk");
+    };
+    begin([]);
+    harbour();
+    expect(lost(1, [])).toMatchObject([{ story: 1, again: true, advice: "all", ports: [1] }]);
+    expect(lost(5, [2])).toMatchObject([{ story: 1, again: true, advice: "port", ports: [5, 1] }]);
+    expect(lost(5, [2])).toEqual([]);
+    // The first is still open: it is the same story.
+    begin([]);
+    harbour();
+    lost(1, []);
+    expect(lost(5, [])).toEqual([]);
+  });
+
   it("does not tell the player again to close seas that are closed", () => {
     const told = (forbidden: number[], port = true) => {
       begin([]);

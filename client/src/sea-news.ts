@@ -8,7 +8,7 @@ import { stopsOf } from "./ops";
 import { followers } from "./standing";
 import { type Chase, type Division, RAIL_DAY, type StaticInfo, type Store } from "./store";
 import { S } from "./strings";
-import { isPortClosed, opensAgain } from "./waters";
+import { isPortClosed, onlyPort, opensAgain } from "./waters";
 
 /** Something that goes on for a while and is told in one notice, which is written anew as it does. */
 interface Goes {
@@ -34,6 +34,8 @@ export type SeaEvent =
   | { kind: "quay"; province: number }
   // `whole`: opening the seas right off it is all it takes.
   | { kind: "severed"; province: number; whole: boolean }
+  // A port that the player has got, on land where all the others are closed: supplies go there now.
+  | { kind: "another"; province: number; closed: number[] }
   // The seas off these ports, the most valuable first, have lost the last warship that held them. `guards`: how many
   // divisions of the player's stand in each.
   | { kind: "bare"; ports: number[]; guards: number[] }
@@ -109,6 +111,8 @@ export class SeaWatch {
   /** The ports that no ship gets to, and when each was last seen so. */
   private shut = new Map<number, number>();
   private readonly shutTold = new Set<number>();
+  /** The ports of the player's in the last view. */
+  private ports: ReadonlySet<number> = new Set();
   private severed = new Map<number, number>();
   /** The valuable ports that warships of the player's held in the last view, and when each was last told to be bare. */
   private held: ReadonlySet<number> | null = null;
@@ -182,6 +186,9 @@ export class SeaWatch {
       this.severed.set(province, store.tick);
     }
     news.push(...this.sighted(store, !last), ...this.lost(store), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.left(store));
+    const ports = new Set(store.provinces.flatMap((_, p) => (store.isPort(p) ? [p] : [])));
+    const won = [...ports].filter((p) => !this.ports.has(p));
+    this.ports = ports;
     if (!last) return news;
     const due = (key: string) => {
       const at = this.told.get(key);
@@ -189,6 +196,10 @@ export class SeaWatch {
       this.told.set(key, store.tick);
       return true;
     };
+    for (const province of won) {
+      const closed = onlyPort(store, province);
+      if (closed.length && due(`another ${province}`)) news.push({ kind: "another", province, closed });
+    }
     news.push(...this.sunk(store));
     const landings = new Map<string, { nation: string; divisions: number; province: number; taken: boolean }>();
     for (const d of store.divisions) {
@@ -275,7 +286,11 @@ export class SeaWatch {
       }
       of.at = tick;
       of.seas.set(sea, (of.seas.get(sea) ?? 0) + amount);
-      for (const port of store.boundOver(sea)) of.ports.add(port);
+      for (const port of store.boundOver(sea)) {
+        // The others were closed, and now it goes on with one that nothing was said of.
+        if (of.ports.size && !of.ports.has(port) && [...of.ports].every((p) => isPortClosed(store, p))) [of.toldAt, of.loud] = [-1, 0];
+        of.ports.add(port);
+      }
     }
     const out: SeaEvent[] = [];
     for (const l of this.losses) {
@@ -533,6 +548,9 @@ export function seaNotices(
     const [{ name, province }] = about;
     const divisions = [...new Set(about.map((e) => e.division))];
     out.push({ text: S.seaNews[kind](S.seaNews.several(name, divisions.length), nameOf(province)), urgent: true, province, divisions });
+  }
+  for (const e of events) {
+    if (e.kind === "another") out.push({ text: S.seaNews.another(nameOf(e.province), e.closed.map(nameOf)), urgent: true, province: e.province, divisions: [] });
   }
   for (const kind of ["shut", "quay", "severed"] as const) {
     const shut = events.flatMap((e) => (e.kind === kind ? [e] : []));
