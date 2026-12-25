@@ -43,10 +43,15 @@ const chasing = (store: Store, { ships }: Fleet) => store.chases.find((c) => c.s
 export const preyAt = (store: Store, sea: number): number[] =>
   store.static!.isSea(sea) ? store.divisionsIn(sea).filter((d) => !d.own && !d.retreating).map((d) => d.id) : [];
 
-/** What a fleet that chases an enemy or keeps the sea lanes is doing, or "" for one that does neither. `stuck`: it waits for the player. */
+/** What a fleet that crosses the sea with divisions, chases an enemy or keeps the sea lanes is doing, or "" for one that does none of it. `stuck`: it waits for the player. */
 export function watchOf(store: Store, fleet: Fleet): { text: string; stuck: boolean } {
   const { watch } = fleet;
   const after = chasing(store, fleet);
+  const convoy = store.escorts.find((e) => e.ships.some((id) => fleet.ships.includes(id)));
+  if (convoy) {
+    const n = convoy.troops.length;
+    return { text: convoy.sailing ? S.lanes.escorting(n, placeName(store.static, convoy.to)) : S.lanes.gathering(n, placeName(store.static, convoy.gather)), stuck: false };
+  }
   if (after >= 0) return { text: S.lanes.chasing(placeName(store.static, after)), stuck: false };
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };

@@ -1292,6 +1292,14 @@ export class Game {
 
   /** Ctrl+click on a corps card adds the corps to the picked ones, or takes it out. */
   private pickCorps(id: number) {
+    // With warships picked its divisions come on top of them, or are taken out: they are ordered together.
+    if (!this.army && [...this.selected].some((d) => this.store.isShip(this.store.division(d)!))) {
+      const all = new Set(this.selected);
+      const corps = sections(this.store, [id]).flatMap((s) => s.divisions.map((d) => d.id));
+      const out = corps.length > 0 && corps.every((d) => all.has(d));
+      for (const d of corps) if (out) all.delete(d); else all.add(d);
+      return this.pickAll(all);
+    }
     const picked = new Set(this.picked);
     if (!picked.size && this.ordersOf(this.army)?.field === false) picked.add(this.army);
     if (!picked.delete(id)) picked.add(id);
@@ -1308,11 +1316,20 @@ export class Game {
   /** The card of a fleet picks all of its warships. With Ctrl they come on top of the fleets picked already, or are taken out. */
   private pickFleet(fleet: number, add = false) {
     if (this.buildTool) this.setBuildTool(null);
-    const all = new Set(add ? this.selected : []);
+    const all = new Set(add ? this.pickedDivisions() : []);
     const ships = this.store.divisions.filter((d) => d.own && this.store.isShip(d) && groupOf(this.store, d) === fleet);
     const out = ships.length > 0 && ships.every((d) => all.has(d.id));
     for (const { id } of ships) if (out) all.delete(id); else all.add(id);
-    // The list has the fleets of what is picked. With divisions among it there is no list, as when it is picked on the map.
+    this.pickAll(all);
+  }
+
+  /** The divisions and warships that are picked, those of the picked corps among them. */
+  private pickedDivisions(): number[] {
+    return this.army ? sections(this.store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : [...this.selected];
+  }
+
+  /** The list has the fleets of what is picked. With divisions among it there is no list, as when it is picked on the map. */
+  private pickAll(all: ReadonlySet<number>) {
     const groups = new Set([...all].map((id) => groupOf(this.store, this.store.division(id)!)));
     this.selectArmy(0, [...groups].every(isFleet) ? [...groups] : []);
     for (const id of all) this.selected.add(id);
@@ -1932,7 +1949,7 @@ export class Game {
       lost.length ? S.lostOnTheWay(lost.length) : "",
       unseen ? S.unseenSeas(unseen) : "",
       spent ? S.someSpent(spent) : "",
-      this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : S.shipsStayBehind,
+      this.army || troops.length === this.selected.size || st.isSea(dest) ? "" : this.holding ? S.shipsStayBehind : S.shipsEscort,
     ].filter(Boolean).join(" · ");
     return { text, crossing: ways, lost };
   }
@@ -2218,7 +2235,12 @@ export class Game {
     // Warships cannot go ashore: of a mixed selection the divisions go alone.
     const ashore = !!this.store.static?.passable(dest);
     const going = ashore ? this.troops() : [...this.selected];
-    if (going.length < this.selected.size) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
+    // Those that cross the sea do so with the warships that are picked along with them. A stop on the way there is for each alone.
+    const ships = [...this.selected].filter((id) => this.store.isShip(this.store.division(id)!));
+    const together = ashore && !append && ships.length > 0 && going.length > 0;
+    const ways = together ? waysOver(this.store, going, dest, (id) => this.store.division(id)?.province ?? -1) : [];
+    const escort = ways === undefined || !!ways?.length; // as long as nobody here can tell, the staff sees who walks
+    if (going.length < this.selected.size && !escort) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
     const prey = append || this.troops().length ? [] : preyAt(this.store, dest);
     const { fleets, others } = this.wholeFleets(going);
     const move = (seq: number, ids: readonly number[]) => {
@@ -2226,6 +2248,11 @@ export class Game {
       else this.unsent();
       return seq > 0;
     };
+    if (escort) {
+      move(this.session.order({ case: "escortShips", value: { ships, troops: going, province: dest } }), going);
+      this.syncPending();
+      return this.requestDraw();
+    }
     if (prey.length) {
       move(this.session.order({ case: "chaseShips", value: { divisionIds: going, prey, province: dest } }), going);
       const left = this.leaving(going);

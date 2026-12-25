@@ -87,6 +87,7 @@ impl Desk {
             return Err(refused);
         }
         self.fleets.end_chase(&went);
+        self.fleets.leave_escort(&went);
         let in_order = |mut ids: Vec<DivisionId>| {
             ids.sort_unstable();
             ids.dedup();

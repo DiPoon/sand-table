@@ -208,11 +208,15 @@ test("warships and landings", async ({ page }) => {
     await point(page, place.shore);
     await expect(hint(page)).toHaveText(/에 내림 .*조직력이 모자란 사단 1개는 내리지 못함/);
     await page.evaluate(([id, org]) => { window.sandtable.store.division(id)!.org = org; }, [place.division, org] as const);
-    // With a warship in hand too the divisions go alone, and the preview says so.
+    // With a warship in hand too they go together, but not as a stop on the way of each: the preview says which it is.
     await page.evaluate((ids) => window.sandtable["pick"](ids), [place.division, ship]);
     await point(page, place.home);
     await point(page, place.shore);
+    await expect(hint(page)).toHaveText(/에 내림 .*군함이 앞바다에 서면 함께 건넘/);
+    await page.keyboard.down("Shift");
     await expect(hint(page)).toHaveText(/에 내림 .*군함은 남고 사단만 갑니다/);
+    await page.keyboard.up("Shift");
+    await page.evaluate((id) => window.sandtable["pick"]([id]), place.division);
     await page.evaluate(() => {
       const { session } = window.sandtable;
       const g = window.sandtable as unknown as { told: number[] };

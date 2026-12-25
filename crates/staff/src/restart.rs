@@ -164,6 +164,10 @@ pub(crate) fn resume(
         if repelled || (by_hand == Some(Way::CutShort) && !ashore) {
             cut_short.push(d.id);
         }
+        // 배를 탈 해안에서 기다리던 사단은 군단이 데려가지 않는다.
+        if desk.fleets.is_waiting(d) {
+            d.assignment = Assignment::Manual;
+        }
         if d.assignment != Assignment::Manual {
             desk.recognize(map, pathfinder, d, unheard);
         }

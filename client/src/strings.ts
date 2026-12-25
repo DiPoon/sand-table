@@ -334,6 +334,8 @@ export const S = {
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 적을 놓쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
     another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
+    unguarded: (n: number, at: string, afloat: number) =>
+      `함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · ${afloat ? `바다의 사단 ${afloat}개는 가던 해안에 내린 다음 멈춥니다` : `사단 ${n}개는 ${at}에 멈췄습니다`} · ${afloat ? "돌아오려면 내 해안을" : "그래도 건너려면 다시"} 우클릭하세요`,
     /** `whole`: the button of the port is all it takes to open the way. */
     severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
@@ -410,6 +412,8 @@ export const S = {
     on: "지키는 중",
     out: (sea: string) => `${sea}로 나섬`,
     chasing: (sea: string) => `${sea}의 적을 쫓는 중`,
+    gathering: (n: number, at: string) => `사단 ${n}개 태울 차비 중 · ${at}`,
+    escorting: (n: number, to: string) => `사단 ${n}개 호위 중 · ${to}(으)로`,
     resting: "쉬는 중",
     returning: "지쳐서 돌아가는 중",
     spent: "멈춤: 지쳤음",
@@ -437,7 +441,7 @@ export const S = {
   fleetOrg: (org: number, weary: number) =>
     `함대의 조직력 ${org}%${weary ? ` · ${weary}척은 조직력이 모자라 지나는 사단과 보급을 치지 못함. 내 항구 앞바다에서 쉬어야 합니다` : ""}`,
   shipsSelected: (n: number) => `군함 ${n}척 선택`,
-  hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · 바다의 적을 우클릭하면 쫓아갑니다 · V를 누르면 둘레의 바닷길을 스스로 지킵니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · X 명령 취소",
+  hintFleet: "바다를 우클릭하면 가서 지나는 적을 칩니다 · 바다의 적을 우클릭하면 쫓아갑니다 · Ctrl+카드로 군단을 함께 골라 바다 건너 땅을 우클릭하면 지키며 함께 건넙니다 · V를 누르면 둘레의 바닷길을 스스로 지킵니다 · 함께 있는 내 사단과 보급은 맞지 않음 · 앞바다에서 다가오는 적을 일찍 봄 · 항구 앞바다에서 고침 · Shift+우클릭으로 잇기 · X 명령 취소",
   unitCount: (n: number) => `부대 ${n}`,
   unitsSelected: (n: number) => `부대 ${n}개 선택`,
   /** The way of an order that is about to be given. */
@@ -465,6 +469,7 @@ export const S = {
   shipsStay: "군함은 바다로만 갑니다",
   shipsLeft: (names: string) => `물러나는 중이라 두고 갑니다 · ${names}`,
   shipsStayBehind: "군함은 남고 사단만 갑니다",
+  shipsEscort: "사단이 해안에 다 모이고 군함이 앞바다에 서면 함께 건넘",
   noCorpsForShips: "군함은 군단에 넣지 않습니다",
   controller: "통제",
   yes: "예",

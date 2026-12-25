@@ -40,6 +40,7 @@ message StaffOrder {
     WatchFleet watch_fleet = 26;
     ForbidWaters forbid_waters = 27;
     ChaseShips chase_ships = 28;
+    EscortShips escort_ships = 29;
   }
 }
 
@@ -68,6 +69,15 @@ message ChaseShips {
   repeated uint32 division_ids = 1;
   repeated uint32 prey = 2; // division IDs: enemies in one sea
   uint32 province = 3; // that sea
+}
+
+// Has divisions cross the sea along with warships. They gather at the shore, wait for the warships to lie
+// off it, and set out together. Any other order to one of them takes it out. Divisions that can walk
+// there do, and the warships stay if all of them can.
+message EscortShips {
+  repeated uint32 ships = 1; // division IDs of warships
+  repeated uint32 troops = 2; // division IDs
+  uint32 province = 3; // the land to go to
 }
 
 // Has a fleet keep the sea lanes near where it lies, or no more. RecallFleet ends it too, and MoveFleet
@@ -264,6 +274,17 @@ message StaffPlan {
   SupplyPlan supply = 4;
   repeated FleetPlan fleets = 5; // in the order of their numbers
   repeated ChasePlan chases = 6; // in the order of the first of their warships
+  repeated EscortPlan escorts = 7; // in the order of the first of their divisions
+}
+
+// Warships and the divisions that they cross the sea with.
+message EscortPlan {
+  repeated uint32 ships = 1; // division IDs. None for the moment after all were sent elsewhere
+  repeated uint32 troops = 2; // division IDs, one at least
+  uint32 gather = 3; // province ID: where the divisions gather
+  uint32 waters = 4; // province ID: the sea off it, where the warships wait
+  uint32 to = 5; // province ID: where the divisions go
+  bool sailing = 6; // they have set out
 }
 
 // Warships on the heels of an enemy.

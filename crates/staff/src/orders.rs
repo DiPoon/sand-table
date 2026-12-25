@@ -35,6 +35,7 @@ impl Desk {
             &Order::Recall { division } => {
                 self.recall(map, division)?;
                 self.fleets.end_chase(&[division]);
+                self.fleets.leave_escort(&[division]);
                 self.unwatch(division);
                 Ok(())
             }
@@ -58,6 +59,7 @@ impl Desk {
             &Order::RecallFleet { fleet } => self.recall_fleet(map, fleet),
             &Order::WatchFleet { fleet, on } => self.watch_fleet(fleet, on),
             Order::Chase { ships, prey, at } => self.chase(map, pathfinder, ships, prey, *at),
+            Order::Escort { ships, troops, to } => self.escort(map, pathfinder, ships, troops, *to),
             _ => {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
@@ -68,7 +70,7 @@ impl Desk {
     }
 
     /// 명령을 받을 수 있는 우리 사단의 칸 번호.
-    fn commandable(&self, id: DivisionId) -> Result<usize, Refusal> {
+    pub(crate) fn commandable(&self, id: DivisionId) -> Result<usize, Refusal> {
         let index = self.find_division(id).ok_or(Refusal::NotYourDivision)?;
         if self.divisions[index].retreating {
             return Err(Refusal::DivisionRetreating);
@@ -412,6 +414,7 @@ impl Desk {
             | Order::RecallFleet { .. }
             | Order::WatchFleet { .. }
             | Order::Chase { .. }
+            | Order::Escort { .. }
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }
@@ -636,6 +639,7 @@ impl Desk {
             | Order::RecallFleet { .. }
             | Order::WatchFleet { .. }
             | Order::Chase { .. }
+            | Order::Escort { .. }
             | Order::Assign { .. }
             | Order::SetProduction(_)
             | Order::TakeWorks { .. }

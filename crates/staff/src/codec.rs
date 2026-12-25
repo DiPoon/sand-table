@@ -15,6 +15,7 @@ use sim::{
 
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
 use crate::chase::Chase;
+use crate::escort::Escort;
 use crate::fleets::{Fleet, Fleets};
 use crate::map::Map;
 use crate::objectives::{Against, Coast, Mission};
@@ -209,6 +210,7 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
     let Fleets {
         list,
         chases,
+        escorts,
         newest,
     } = fleets;
     write_all(e, list, |e, fleet| {
@@ -229,6 +231,22 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
         write_all(e, ships, |e, ship| e.u32(ship.0));
         write_all(e, prey, |e, ship| e.u32(ship.0));
         write_place(e, Some(*at));
+    });
+    write_all(e, escorts, |e, escort| {
+        let Escort {
+            ships,
+            troops,
+            gather,
+            waters,
+            to,
+            sailing,
+        } = escort;
+        write_all(e, ships, |e, ship| e.u32(ship.0));
+        write_all(e, troops, |e, id| e.u32(id.0));
+        for place in [gather, waters, to] {
+            write_place(e, Some(*place));
+        }
+        e.bool(*sailing);
     });
     e.u32(newest.map_or(0, |id| id.0)); // 번호는 1부터다
 }
@@ -251,6 +269,23 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
         })
     })?;
     check_chases(&chases)?;
+    let escorts = read_all(d, 21, |d| {
+        let ships = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+        let troops = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+        let mut place = || {
+            let place = read_place(d, map)?;
+            place.ok_or(DecodeError::Invalid("escorts of the staff plans"))
+        };
+        Ok(Escort {
+            ships,
+            troops,
+            gather: place()?,
+            waters: place()?,
+            to: place()?,
+            sailing: d.bool()?,
+        })
+    })?;
+    check_escorts(map, &escorts, &chases)?;
     let newest = d.u32()?;
     let mut ships: Vec<_> = list.iter().flat_map(|fleet| &fleet.ships).collect();
     let count = ships.len();
@@ -269,8 +304,34 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
     Ok(Fleets {
         list,
         chases,
+        escorts,
         newest: (newest != 0).then_some(DivisionId(newest)),
     })
+}
+
+/// 군함은 하나도 없을 수 있다: 플레이어가 모두 다른 데로 보내고 아직 다음 뷰를 보지 않았다.
+fn check_escorts(map: &Map, escorts: &[Escort], chases: &[Chase]) -> Result<()> {
+    let in_order = |ids: &[DivisionId]| ids.is_sorted_by(|a, b| a < b);
+    let ships = escorts.iter().flat_map(|escort| &escort.ships);
+    let troops = escorts.iter().flat_map(|escort| &escort.troops);
+    let chasing = chases.iter().flat_map(|chase| &chase.ships);
+    let mut all: Vec<_> = ships.chain(troops).chain(chasing).collect();
+    let count = all.len();
+    all.sort_unstable();
+    all.dedup();
+    let sound = escorts.iter().all(|escort| {
+        in_order(&escort.ships)
+            && in_order(&escort.troops)
+            && !escort.troops.is_empty()
+            && map.is_sea(escort.waters)
+            && !map.is_sea(escort.to)
+    }) && escorts.is_sorted_by(|a, b| a.troops < b.troops)
+        && all.len() == count; // 저마다 하나에만 든다
+    if sound {
+        Ok(())
+    } else {
+        Err(DecodeError::Invalid("escorts of the staff plans"))
+    }
 }
 
 fn check_chases(chases: &[Chase]) -> Result<()> {
@@ -986,6 +1047,55 @@ mod tests {
     }
 
     /// 지키기가 하던 일까지 남는다. 바다가 아닌 칸을 지키거나 차례가 틀린 것은 읽지 않는다.
+    #[test]
+    fn an_escort_is_kept_and_one_that_cannot_be_is_refused() {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        let map = Map::of(&world);
+        let ids = |ids: &[u32]| ids.iter().copied().map(DivisionId).collect::<Vec<_>>();
+        let escort = |ships: &[u32], troops: &[u32]| Escort {
+            ships: ids(ships),
+            troops: ids(troops),
+            gather: ProvinceId(0),
+            waters: ProvinceId(1),
+            to: ProvinceId(3),
+            sailing: true,
+        };
+        let with = |escorts: &[Escort], chasing: &[u32]| {
+            let mut desk = Desk::new(FactionId::from_index(0));
+            desk.fleets.escorts = escorts.to_vec();
+            if !chasing.is_empty() {
+                desk.fleets.chases.push(Chase {
+                    ships: ids(chasing),
+                    prey: ids(&[99]),
+                    at: ProvinceId(1),
+                });
+            }
+            plans(&map, &desk)
+        };
+        let good = with(&[escort(&[3, 5], &[1]), escort(&[], &[2, 4])], &[6]);
+        assert_eq!(again(&map, &good).unwrap(), good);
+        let at = |waters: u32, to: u32| Escort {
+            waters: ProvinceId(waters),
+            to: ProvinceId(to),
+            ..escort(&[3], &[1])
+        };
+        for plans in [
+            with(&[escort(&[3], &[1]), escort(&[3], &[2])], &[]),
+            with(&[escort(&[3], &[1]), escort(&[5], &[1, 2])], &[]),
+            with(&[escort(&[5, 3], &[1])], &[]),
+            with(&[escort(&[3], &[2, 1])], &[]),
+            with(&[escort(&[3], &[])], &[]),
+            with(&[escort(&[3], &[2]), escort(&[5], &[1])], &[]),
+            with(&[escort(&[3], &[1])], &[3]),
+            with(&[at(0, 3)], &[]),
+            with(&[at(1, 2)], &[]),
+        ] {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
+    }
+
     #[test]
     fn a_watch_is_kept_and_one_that_cannot_be_is_refused() {
         let mut world = grid(4, 1, 2, 0);

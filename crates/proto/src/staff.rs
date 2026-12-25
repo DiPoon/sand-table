@@ -7,9 +7,9 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, CancelStage, Chase, Division, Economy, Ending, Fleet, Lack, Line, Map, Mission,
-    Order, Place, ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task,
-    UnitType, Wait,
+    Against, Army, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack, Line, Map,
+    Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing,
+    Task, UnitType, Wait,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -253,6 +253,15 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
             prey: prey.iter().copied().map(DivisionId).collect(),
             at: ProvinceId(*province),
         },
+        Wire::EscortShips(pb::EscortShips {
+            ships,
+            troops,
+            province,
+        }) => Order::Escort {
+            ships: ships.iter().copied().map(DivisionId).collect(),
+            troops: troops.iter().copied().map(DivisionId).collect(),
+            to: ProvinceId(*province),
+        },
         Wire::QueueOrder(pb::QueueOrder {
             army_id,
             task,
@@ -488,6 +497,11 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 prey: prey.iter().map(|ship| ship.0).collect(),
                 province: at.0,
             }),
+            Order::Escort { ships, troops, to } => Wire::EscortShips(pb::EscortShips {
+                ships: ships.iter().map(|ship| ship.0).collect(),
+                troops: troops.iter().map(|id| id.0).collect(),
+                province: to.0,
+            }),
             Order::Recall { division } => Wire::RecallDivision(pb::RecallDivision {
                 division_id: division.0,
             }),
@@ -686,6 +700,26 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
         supply: Some(supply_plan(staff)),
         fleets: staff.fleets().iter().map(fleet_message).collect(),
         chases: staff.chases().iter().map(chase_message).collect(),
+        escorts: staff.escorts().iter().map(escort_message).collect(),
+    }
+}
+
+fn escort_message(escort: &Escort) -> pb::EscortPlan {
+    let Escort {
+        ships,
+        troops,
+        gather,
+        waters,
+        to,
+        sailing,
+    } = escort;
+    pb::EscortPlan {
+        ships: ships.iter().map(|ship| ship.0).collect(),
+        troops: troops.iter().map(|id| id.0).collect(),
+        gather: gather.0,
+        waters: waters.0,
+        to: to.0,
+        sailing: *sailing,
     }
 }
 

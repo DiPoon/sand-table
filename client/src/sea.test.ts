@@ -459,6 +459,34 @@ describe("news of the sea", () => {
     expect(over({ removed: [{ id: 20 }] })).toEqual([]);
   });
 
+  it("tells of divisions that stop because no warship with them can fight any more", () => {
+    const convoy = { escorts: [{ ships: [8, 9], troops: [1, 2], gather: 1, waters: 2, to: 5, sailing: true }] };
+    const go = () => {
+      begin([ours(1, 3, { path: [4, 5] }), ours(2, 1, { path: [2, 3, 4, 5] }), ship(8, 3), ship(9, 3)]);
+      store.planned(create(StaffPlanSchema, convoy));
+      watch.observe(store);
+    };
+    const over = (delta: MessageInitShape<typeof Delta>, more: MessageInitShape<typeof StaffPlanSchema> = {}) => {
+      next(delta);
+      store.planned(create(StaffPlanSchema, more));
+      return watch.observe(store).filter((e) => e.kind === "unguarded");
+    };
+    go();
+    const beaten = [ship(8, 3, { retreating: true }), ship(9, 3, { org: 10 })];
+    const news = over({ divisions: beaten });
+    expect(news).toEqual([{ kind: "unguarded", troops: [1, 2], province: 3, afloat: 1 }]);
+    expect(seaNotices(news, (p) => `P${p}`, String)[0].text).toContain("바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다");
+    go();
+    expect(over({ removed: [{ id: 1 }], divisions: beaten })).toMatchObject([{ troops: [2], province: 1, afloat: 0 }]);
+    // One still fights: the player had them do something else. As long as it goes on there is nothing to tell, and when they are ashore.
+    go();
+    expect(over({ divisions: [beaten[0]] })).toEqual([]);
+    go();
+    expect(over({ divisions: beaten }, convoy)).toEqual([]);
+    go();
+    expect(over({ removed: [{ id: 1 }, { id: 2 }], divisions: beaten })).toEqual([]);
+  });
+
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {
     begin([]);
     const sunk = [{ province: 2, amount: 1000n }, { province: 3, amount: 5000n }];
@@ -793,6 +821,14 @@ describe("a fleet that keeps the sea lanes", () => {
     store.chases = [{ ships: [7], prey: [9], at: 4 }];
     expect(says({}).text).toBe(S.lanes.on);
     store.chases = [];
+    const convoy = { ships: [3], troops: [5, 6], gather: 1, waters: 2, to: 5, sailing: false };
+    store.escorts = [convoy];
+    expect(says({ out: 3 })).toEqual({ text: S.lanes.gathering(2, "나루"), stuck: false });
+    store.escorts = [{ ...convoy, sailing: true }];
+    expect(says()).toEqual({ text: S.lanes.escorting(2, "p5"), stuck: false });
+    store.escorts = [{ ...convoy, ships: [7] }];
+    expect(says({}).text).toBe(S.lanes.on);
+    store.escorts = [];
     expect(says({ out: 3, outmatched: [4] })).toEqual({ text: S.lanes.out("나루 먼바다"), stuck: false });
     expect(says({ outmatched: [4] })).toEqual({ text: S.lanes.outmatched("p5 앞바다", 0), stuck: true });
     // One that rests leaves the other to keep the watch. By a port both come back on their own.

@@ -12,6 +12,7 @@ use crate::chase::Chase;
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
+use crate::escort::Escort;
 use crate::fleets::Fleet;
 use crate::map::Map;
 use crate::order::{Order, Refusal};
@@ -231,7 +232,8 @@ impl Staff {
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
         // 쫓기를 먼저 본다. 놓쳤으면 이번에 바로 제자리로 돌려보낸다.
         let pursued = self.desk.pursue(map, pathfinder, view);
-        if self.desk.patrol(map, pathfinder, view, &troubled) || pursued {
+        let escorted = self.desk.accompany(map, pathfinder);
+        if self.desk.patrol(map, pathfinder, view, &troubled) || pursued || escorted {
             self.decided = None;
         }
         self.recall(view);
@@ -501,6 +503,11 @@ impl Staff {
     /// 함대. 번호 순이다.
     pub fn fleets(&self) -> &[Fleet] {
         &self.desk.fleets.list
+    }
+
+    /// 함께 건너는 군함과 사단들.
+    pub fn escorts(&self) -> &[Escort] {
+        &self.desk.fleets.escorts
     }
 
     /// 적 군함을 쫓는 군함들.

@@ -24,7 +24,7 @@ const QUIET: u64 = 6;
 /// 더 센 적을 보고 돌아선 바다로는 이만큼의 틱(사흘) 동안 다시 가지 않는다. 열두 칸을 오가는 데 이틀이 넘어, 하루면 돌아오자마자 또 간다.
 const WARY: u64 = 72;
 /// 조직력이 최대의 이만큼(‰) 아래로 떨어진 군함은 지쳤다.
-const WORN: i64 = 250;
+pub(crate) const WORN: i64 = 250;
 /// 쉬는 군함은 이만큼(‰)을 되찾으면 다시 나선다.
 const RESTED: i64 = 750;
 
@@ -259,14 +259,15 @@ impl Desk {
         sent || changed
     }
 
-    /// 지키기가 부릴 수 있는 군함인가: 물러나는 중도 적을 쫓는 중도 아니고, 플레이어가 따로 보낸 데로 가고 있지 않다.
+    /// 지키기가 부릴 수 있는 군함인가: 물러나는 중도 적을 쫓는 중도 사단과 함께 건너는 중도 아니고, 플레이어가 따로 보낸 데로 가고 있지 않다.
     fn on_watch(&self, ship: DivisionId, watch: &Watch) -> Option<usize> {
         let index = self.find_division(ship)?;
         let d = &self.divisions[index];
         let ours = d.path.back().is_none_or(|&to| {
             to == watch.home || Some(to) == watch.bound // 지키기가 보낸 길이다
         });
-        let free = d.waypoints.is_empty() && !self.fleets.is_chasing(ship);
+        let busy = self.fleets.is_chasing(ship) || self.fleets.is_escorting(ship);
+        let free = d.waypoints.is_empty() && !busy;
         (!d.retreating && free && ours).then_some(index)
     }
 

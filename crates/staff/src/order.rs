@@ -158,6 +158,16 @@ pub enum Order {
         /// 그 바다.
         at: ProvinceId,
     },
+    /// 군함과 사단이 함께 바다를 건넌다. 사단은 배를 탈 해안에 모이고, 군함이 그 앞바다에 서면 함께 떠난다. 우리의 살아 있는 군함과
+    /// 사단이 아닌 번호는 건너뛴다. 걸어서 갈 수 있는 사단은 그냥 걸어가고, 모두 그러면 군함은 그대로 있다.
+    Escort {
+        /// 지킬 군함.
+        ships: Vec<DivisionId>,
+        /// 건널 사단.
+        troops: Vec<DivisionId>,
+        /// 가려는 땅.
+        to: ProvinceId,
+    },
     /// 군단의 성향을 고른다.
     SetStance {
         /// 군단.

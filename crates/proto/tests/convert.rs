@@ -347,6 +347,11 @@ fn the_orders_of_the_plan_survive_the_wire() {
             prey: vec![DivisionId(9)],
             at: p(22),
         },
+        Order::Escort {
+            ships: vec![DivisionId(3), DivisionId(5)],
+            troops: vec![DivisionId(8)],
+            to: p(4),
+        },
         Order::WatchFleet {
             fleet: 4,
             on: false,

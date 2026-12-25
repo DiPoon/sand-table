@@ -533,6 +533,16 @@ export interface Books {
   wasted: number; // not made for want of room in the province
 }
 
+/** Warships that cross the sea along with divisions. `sailing`: they have set out, together, from `gather`. */
+export interface Escort {
+  ships: number[];
+  troops: number[];
+  gather: number;
+  waters: number;
+  to: number;
+  sailing: boolean;
+}
+
 /** `at`: the sea where most of the prey was seen last, and where the ships are bound for. */
 export interface Chase {
   ships: number[];
@@ -891,6 +901,8 @@ export class Store {
   fleets: Fleet[] = [];
   /** Warships on the heels of enemies, whether they are of a fleet or not. */
   chases: Chase[] = [];
+  /** Warships that cross the sea with divisions. */
+  escorts: Escort[] = [];
   /** The corps as the server knows them. */
   private corpsViews: Corps[] = [];
   private plan: StaffPlan | undefined;
@@ -1050,6 +1062,8 @@ export class Store {
       watch: watch && { home: watch.home, reach: watch.reach, out: watch.out ?? -1, resting: [...watch.resting], outmatched: [...watch.outmatched], barred: watch.barred },
     }));
     this.chases = (this.plan?.chases ?? []).map(({ ships, prey, at }) => ({ ships: [...ships], prey: [...prey], at }));
+    this.escorts = (this.plan?.escorts ?? []).map(({ ships, troops, gather, waters, to, sailing }) => (
+      { ships: [...ships], troops: [...troops], gather, waters, to, sailing }));
     this.production = productionFrom(this.plan?.production);
     const at = this.plan?.supply;
     const all = (list: readonly number[] | undefined) => [...(list ?? [])];

@@ -1476,7 +1476,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1543,6 +1543,8 @@ pub mod staff_order {
         ForbidWaters(super::ForbidWaters),
         #[prost(message, tag="28")]
         ChaseShips(super::ChaseShips),
+        #[prost(message, tag="29")]
+        EscortShips(super::EscortShips),
     }
 }
 /// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
@@ -1582,6 +1584,21 @@ pub struct ChaseShips {
     #[prost(uint32, repeated, tag="2")]
     pub prey: ::prost::alloc::vec::Vec<u32>,
     /// that sea
+    #[prost(uint32, tag="3")]
+    pub province: u32,
+}
+/// Has divisions cross the sea along with warships. They gather at the shore, wait for the warships to lie
+/// off it, and set out together. Any other order to one of them takes it out. Divisions that can walk
+/// there do, and the warships stay if all of them can.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EscortShips {
+    /// division IDs of warships
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs
+    #[prost(uint32, repeated, tag="2")]
+    pub troops: ::prost::alloc::vec::Vec<u32>,
+    /// the land to go to
     #[prost(uint32, tag="3")]
     pub province: u32,
 }
@@ -1823,6 +1840,31 @@ pub struct StaffPlan {
     /// in the order of the first of their warships
     #[prost(message, repeated, tag="6")]
     pub chases: ::prost::alloc::vec::Vec<ChasePlan>,
+    /// in the order of the first of their divisions
+    #[prost(message, repeated, tag="7")]
+    pub escorts: ::prost::alloc::vec::Vec<EscortPlan>,
+}
+/// Warships and the divisions that they cross the sea with.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EscortPlan {
+    /// division IDs. None for the moment after all were sent elsewhere
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="2")]
+    pub troops: ::prost::alloc::vec::Vec<u32>,
+    /// province ID: where the divisions gather
+    #[prost(uint32, tag="3")]
+    pub gather: u32,
+    /// province ID: the sea off it, where the warships wait
+    #[prost(uint32, tag="4")]
+    pub waters: u32,
+    /// province ID: where the divisions go
+    #[prost(uint32, tag="5")]
+    pub to: u32,
+    /// they have set out
+    #[prost(bool, tag="6")]
+    pub sailing: bool,
 }
 /// Warships on the heels of an enemy.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

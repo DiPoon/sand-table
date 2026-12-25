@@ -1,0 +1,113 @@
+// Warships that cross the sea with divisions (docs/operations.md section 5.11), on the map of Europe as Great Britain: a corps
+// and a fleet are picked together by their cards, a right click on the far shore has them gather, and they cross side by side.
+
+import { expect, type Page, test } from "@playwright/test";
+import { join, pause, redrawn, resume, settled } from "./army-match";
+
+test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
+test.use({ baseURL: "http://127.0.0.1:8158", viewport: { width: 1280, height: 800 } });
+
+/** Brings a province to the middle of the map, and says where it is free of counters. */
+async function look(page: Page, id: number) {
+  await page.evaluate((id) => {
+    const g = window.sandtable;
+    const { typical, sites } = g.geometry!;
+    const { width, height } = document.querySelector("canvas.map")!.getBoundingClientRect();
+    g.cam.zoomAt({ x: 0, y: 0 }, 60 / (typical * g.cam.scale));
+    const s = g.cam.toScreen(sites[id]);
+    g.cam.pan(width / 2 - s.x, height / 2 - s.y);
+    g.requestDraw();
+  }, id);
+  await redrawn(page);
+  return page.evaluate((id) => {
+    const g = window.sandtable;
+    const s = g.screenOf(id)!;
+    const r = g.geometry!.spacing[id] * g.cam.scale;
+    for (const [dx, dy] of [[0, 0], [0, 0.4], [0, -0.4], [0.4, 0], [-0.4, 0], [0.3, 0.3], [-0.3, -0.3]]) {
+      const p = { x: s.x + dx * r, y: s.y + dy * r };
+      const hit = g.probe(p.x, p.y);
+      if (hit.province === id && !hit.hit && document.elementFromPoint(p.x, p.y) instanceof HTMLCanvasElement) return p;
+    }
+    throw new Error(`no free place in province ${id}`);
+  }, id);
+}
+
+const shot = async (page: Page, name: string) => {
+  await redrawn(page);
+  await page.screenshot({ path: `test-results/screens/escort-${name}.png` });
+};
+const card = (page: Page, name: string) => page.locator(".army", { hasText: name });
+const escorts = (page: Page) => page.evaluate(() => window.sandtable.store.escorts);
+
+test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
+  await join(page, "alice", "britain");
+  await page.locator(".lobby button.primary").click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await page.locator(".speed", { hasText: "3" }).click();
+  if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
+  await settled(page);
+
+  // The fleet with the most warships, the first corps, and a shore of France away from the warships of others.
+  const { fleet, ships, corps, shore } = await page.evaluate(() => {
+    const { store } = window.sandtable;
+    const { number, ships } = [...store.fleets].sort((a, b) => b.ships.length - a.ships.length)[0];
+    return { fleet: number, ships, corps: store.armies.find((a) => !a.field)!, shore: store.static!.provinces.find((p) => p.name === "르아브르")!.id };
+  });
+
+  await test.step("the cards pick both, and the preview says that they go together", async () => {
+    await card(page, corps.name).click();
+    await card(page, `${fleet}함대`).click({ modifiers: ["Control"] });
+    const picked = await page.evaluate(() => [...window.sandtable.selected].map((id) => window.sandtable.store.isShip(window.sandtable.store.division(id)!)));
+    expect(picked.filter((ship) => ship)).toHaveLength(ships.length);
+    expect(picked.filter((ship) => !ship).length).toBeGreaterThan(1);
+    const at = await look(page, shore);
+    await page.mouse.move(at.x, at.y);
+    await expect(page.locator(".hint")).toContainText("함께 건넘");
+    await shot(page, "preview");
+    await page.mouse.click(at.x, at.y, { button: "right" });
+  });
+
+  await test.step("they gather at the shore first, and the card of the fleet says so", async () => {
+    await expect(card(page, `${fleet}함대`)).toContainText("태울 차비 중");
+    expect(await escorts(page)).toMatchObject([{ ships, to: shore, sailing: false }]);
+    await shot(page, "gathers");
+  });
+
+  await test.step("they set out together, and whoever is first on the water has the warships beside it", async () => {
+    // On every tick: a division at sea with nobody ahead of it is where the warships are.
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { store: Window["sandtable"]["store"]; alone: number[]; beside: number };
+      [g.alone, g.beside] = [[], 0];
+      let last = -1;
+      const look = () => {
+        requestAnimationFrame(look);
+        const { store } = g;
+        const convoy = store.escorts[0];
+        if (!convoy?.sailing || store.tick === last) return;
+        last = store.tick;
+        const left = convoy.troops.map((id) => store.division(id)!).filter((d) => d?.path.length);
+        const first = Math.min(...left.map((d) => d.path.length));
+        const ahead = left.filter((d) => d.path.length === first && store.afloat(d));
+        if (!ahead.length) return;
+        if (ahead.some((d) => convoy.ships.some((id) => store.division(id)?.province === d.province))) g.beside++;
+        else g.alone.push(last);
+      };
+      look();
+    });
+    await resume(page);
+    await expect(card(page, `${fleet}함대`)).toContainText("호위 중", { timeout: 60_000 });
+    await page.waitForFunction(() => {
+      const { store } = window.sandtable;
+      return store.escorts[0]?.troops.some((id) => store.afloat(store.division(id)!));
+    });
+    await pause(page);
+    await shot(page, "crosses");
+    await resume(page);
+    await page.waitForFunction(() => !window.sandtable.store.escorts.length, undefined, { timeout: 60_000 });
+    const { alone, beside } = await page.evaluate(() => window.sandtable as unknown as { alone: number[]; beside: number });
+    expect(alone).toEqual([]);
+    expect(beside).toBeGreaterThan(3);
+    expect(await page.evaluate((p) => window.sandtable.store.provinces[p].controller === window.sandtable.store.factionId, shore)).toBe(true);
+    await shot(page, "landed");
+  });
+});
