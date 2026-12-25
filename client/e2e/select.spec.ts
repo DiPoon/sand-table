@@ -111,6 +111,13 @@ const bare = () => page.evaluate(() => {
   return out;
 });
 
+/** Counters of one own division each that a press reaches: one on the march may lie under the +N of the province it passes. */
+const onTop = () => page.evaluate(() => window.marks().filter((m) => {
+  const { hit } = window.sandtable.probe(m.x, m.y);
+  return m.kind === "division" && m.own.length && hit && "division" in hit && hit.division === m.own[0]
+    && document.elementFromPoint(m.x, m.y) === document.querySelector("canvas.map");
+}));
+
 /** The own divisions that stood between these points when the button went up: from far, markers can shift a little with every drawing. */
 const released = async (a: Point, b: Point) => ownIn((await page.evaluate(() => window.release)).marks, a, b);
 
@@ -675,7 +682,7 @@ test("in a running match the rectangle stays, and takes what stands in it when i
     const { store } = window.sandtable;
     const st = store.static!;
     for (const d of store.divisions) {
-      if (!d.own || store.divisionsIn(d.province).length !== 1) continue;
+      if (!d.own || d.path.length || d.retreating || store.divisionsIn(d.province).length !== 1) continue;
       const dest = st.neighbours[d.province].find((p) => store.provinces[p].own && st.passable(p));
       if (dest !== undefined) return { id: d.id, from: d.province, dest };
     }
@@ -810,7 +817,23 @@ const controls = (which: string) => page.evaluate((which) => {
 const valueOf = (n: number) => page.evaluate((n) => document.querySelector<HTMLSelectElement>(`[data-nth="${n}"]`)?.value, n);
 
 test("a click that slips does what a click does", async () => {
-  const at = (await crowded())[0];
+  // Where divisions stand differs with what the checks before this one did, and with the machine. In the view of the page, as
+  // the match is paused: more of the own in Cologne than have a counter each, and one of France next door.
+  const { at, was } = await page.evaluate(() => {
+    const { store } = window.sandtable;
+    const named = (name: string) => store.static!.provinces.find((p) => p.name === name)!.id;
+    const [at, beside] = [named("쾰른"), named("리에주")];
+    const was = store.divisions;
+    const some = new Set(was.filter((d) => d.own && !d.retreating).slice(0, 6).map((d) => d.id));
+    const still = { path: [], waypoints: [], progress: 0 };
+    store.divisions = was.filter((d) => some.has(d.id) || (d.province !== at && d.province !== beside))
+      .map((d) => (some.has(d.id) ? { ...d, ...still, province: at } : d));
+    const france = store.static!.factions.find((f) => f.key === "france")!.id;
+    store.divisions.push({ ...store.divisions.find((d) => some.has(d.id))!, id: 900_001, own: false, army: 0, faction: france, province: beside });
+    Object.assign(window, { was });
+    return { at, was: was.length };
+  });
+  expect(was).toBeGreaterThan(6);
   await look(at, 60);
   const all = await marks();
   const state = () => page.evaluate(() => {
@@ -902,6 +925,7 @@ test("a click that slips does what a click does", async () => {
   await drag(a, b);
   expect(await selected()).toEqual(await released(a, b));
   expect(await selected()).toEqual(expect.arrayContaining(folded.own));
+  await page.evaluate(() => { window.sandtable.store.divisions = (window as unknown as { was: typeof window.sandtable.store.divisions }).was; });
 });
 
 test("a list that was unfolded and closed leaves the arrow keys to the map, and its choice as it was", async () => {
@@ -1092,7 +1116,7 @@ test("with Ctrl still down from a click, the keys of the map do not become the b
   };
   const at = await camera();
   await page.keyboard.down("Control");
-  const counter = (await marks()).find((m) => m.kind === "division" && m.own.length && inside(m, { x: 200, y: 150 }, { x: 900, y: 600 }))!;
+  const counter = (await onTop()).find((m) => inside(m, { x: 200, y: 150 }, { x: 900, y: 600 }))!;
   await page.mouse.click(counter.x, counter.y);
   await page.keyboard.press("a");
   await page.keyboard.up("Control");
@@ -1174,8 +1198,7 @@ test("one finger moves the map, and a tap picks", async () => {
   expect((await moved(at)).y).toBeCloseTo(40, 0);
   expect(await selected()).toEqual([]);
   await redrawn(page);
-  const own = (await page.evaluate(() => window.marks().find((m) => m.kind === "division" && m.own.length
-    && document.elementFromPoint(m.x, m.y) === document.querySelector("canvas.map"))))!;
+  const [own] = await onTop();
   await page.touchscreen.tap(own.x, own.y);
   expect(await selected()).toEqual(own.own);
   await cdp.detach();

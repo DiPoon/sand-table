@@ -153,11 +153,16 @@ test("products on their way, and what the player does about them", async ({ page
     await page.locator(".pause", { hasText: "재개" }).click();
     const toast = page.locator(".toast", { hasText: "가득 차 공장" });
     await expect(toast).toContainText("사단 창설을 켜면", { timeout: 30_000 });
-    // It lets a little go now and then, until there is no room anywhere.
-    expect((await run(page, 300, "s.stopped().length > 1")).ok).toBe(true);
-    const stopped = await page.evaluate(() => window.sandtable.store.static!.provinces[window.sandtable.store.stopped()[0]].key);
+    // It lets a little go now and then, until there is no room anywhere: only then the panel says so, and not that the products
+    // leave soon or that their way is full. The match goes on for some ticks until the pause is heard, and one may run again.
+    const full = `s.stopped().length > 1 && !s.supply.pent.length && !s.supply.saving.length
+      && s.provinces.every((p) => !p.own || !p.hub || p.own.stock >= 0.75 * s.storage(p))`;
+    await expect(async () => {
+      expect((await run(page, 300, full)).ok).toBe(true);
+      expect(await page.evaluate((full) => new Function("s", `return ${full};`)(window.sandtable.store), full)).toBe(true);
+    }).toPass({ timeout: 60_000 });
     await expect(page.locator(".topbar .made .value")).toHaveClass(/wasting/);
-    await open(page, stopped);
+    await open(page, "b01");
     await expect(panel(page).locator(".full-here")).toContainText("칸이 가득 차 공장이 멈춤 · 닿는 허브에 자리가 거의 없습니다. 자동 생산 목록의 사단 창설을 켜면");
     await shot(page, "3-stopped");
     await page.locator(".works .fold").click();

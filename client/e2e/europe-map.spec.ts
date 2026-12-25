@@ -374,13 +374,20 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
   await destroy(page, "poland");
 
   await test.step("what a division is doing shows on its counter", async () => {
-    // The first battle, before the war is over.
-    await resume(page);
-    await page.waitForFunction(() => {
+    // The first battle, before the war is over, with a division that walks elsewhere. The match goes on for some ticks until
+    // the pause is heard, and either may be over by then.
+    const both = () => {
       const s = window.sandtable.store;
-      return s.provinces.some((p) => p.visible && p.inBattle) && s.divisions.some((d) => d.own && d.path.length && d.progress > 0);
-    }, undefined, { timeout: 60_000, polling: 20 });
-    await pause(page);
+      const fights = (d: typeof s.divisions[0]) => s.provinces[d.province].visible && s.provinces[d.province].inBattle;
+      return s.divisions.some((d) => d.own && !d.retreating && fights(d))
+        && s.divisions.some((d) => d.own && !d.retreating && !fights(d) && !s.attacks(d) && d.path.length > 0 && d.halt === 0);
+    };
+    await expect(async () => {
+      await resume(page);
+      await page.waitForFunction(both, undefined, { timeout: 60_000, polling: 20 });
+      await pause(page);
+      expect(await page.evaluate(both)).toBe(true);
+    }).toPass({ timeout: 90_000 });
     const at = await battle(page);
     expect(at).toBeGreaterThanOrEqual(0);
     const states = new Set<string>();
