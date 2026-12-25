@@ -156,8 +156,11 @@ pub(crate) fn resume(
         if lands && d.assignment == Assignment::Manual {
             d.land_first(map);
         }
+        // 물러나는 사단의 이동은 서버가 이미 거뒀다. 보낸 곳에 닿은 다음 밀려났는지는 여기서 알 수 없고, 어느 쪽이든 그
+        // 사단은 거기 있지 않으므로 알린다. 다 물러난 다음에 돌아왔을 때와 같다.
+        let repelled = d.retreating && plans.goals(d.id).is_some();
         // 처음 닿는 땅에서 멈출 사단의 길이 더 멀리 남아 있던 것은 끊긴 것이 아니다.
-        if by_hand == Some(Way::CutShort) && !lands {
+        if repelled || (by_hand == Some(Way::CutShort) && !lands) {
             cut_short.push(d.id);
         }
         if d.assignment != Assignment::Manual {
