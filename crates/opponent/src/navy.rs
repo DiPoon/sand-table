@@ -6,6 +6,8 @@
 //!   부른다. 여기서는 그 전선으로 바꿀 때만 안다([`Navy::watch`]).
 //! - **제 땅 사이**: 좁은 바다로 갈라진 제 땅끼리 국경과 항구에 맞춰 사단을 나눈다([`Navy::ferry`]). 지금은 꺼 두었다([`tuning::FERRY`]).
 //! - **군함**: 값진 항구의 앞바다와 적의 해안을 마주한 바다에 나눠 세운다. 상륙할 때는 내릴 곳의 앞바다로 먼저 간다.
+//! - **쫓기**: 자리를 지키는 함대 하나가, 제 항구 가까이에 보이는 약한 적을 쫓아갔다 돌아온다([`Navy::chase`]). 지키기는 내 땅으로 오는
+//!   사단과 내 보급이 위험한 바다에만 나서므로, 그 밖의 적이 여기의 것이다.
 //! - **상륙**([`Landing`]): 한 번에 하나다. 군단 하나를 항구에 모으고, 군함이 앞바다에 서면 건너보내고, 내린 다음에는
 //!   그 둘레를 지역 점령으로 넓힌다. 정한 때까지 항구를 따내지 못하면 거둔다. 앞바다에 세우고도 군함이 남으면 떠나는 항구에서
 //!   군단과 함께 건넌다(호위).
@@ -124,6 +126,27 @@ fn hostile_ships(ground: &Ground, sea: ProvinceId) -> usize {
     here.filter(|d| d.province == sea && d.faction != ground.us)
         .filter(|d| !d.retreating && !is_troop(ground, d))
         .count()
+}
+
+/// 쫓을 만한 적인가: 바다에 뜬 군함이나 배를 탄 사단이다. 물러나는 것은 칠 수 없다.
+fn is_prey(ground: &Ground, d: &DivisionView) -> bool {
+    d.faction != ground.us && !d.retreating && ground.sea(d.province)
+}
+
+/// 이 바다와 그 이웃 바다에 보이는 적 군함의 힘. 배를 탄 사단은 군함을 치지 못하므로 세지 않는다.
+fn naval_foes(ground: &Ground, sea: ProvinceId) -> i64 {
+    let near = |p: ProvinceId| p == sea || ground.lanes(sea).any(|q| q == p);
+    let foes = ground.view.divisions.iter();
+    foes.filter(|d| is_prey(ground, d) && !is_troop(ground, d) && near(d.province))
+        .map(|d| power(ground.map, d))
+        .sum()
+}
+
+/// 함대가 제자리를 떠나 있는가: 지키기로 나섰거나 적을 쫓고 있다.
+fn is_away(staff: &Staff, fleet: &Fleet) -> bool {
+    let out = fleet.watch.as_ref().is_some_and(|w| w.out.is_some());
+    let mut chases = staff.chases().iter();
+    out || chases.any(|c| c.ships.iter().any(|ship| fleet.ships.contains(ship)))
 }
 
 /// 이 해안에서 배로 다른 나라의 해안에 닿는가. 닿는 대로 그친다.
@@ -275,6 +298,7 @@ impl Navy {
         }
         self.call_home(ground, staff);
         self.station(ground, staff, &ports, strikes);
+        self.chase(ground, staff, &ports);
     }
 
     /// 앞바다에 적의 사단이 뜨는지 틱마다 본다. 한 칸짜리 바다는 따지는 간격보다 빨리 건널 수 있다.
@@ -498,7 +522,7 @@ impl Navy {
         let mut kept = Vec::new();
         for (at, count) in &stations {
             let usable = |id: &DivisionId| free.iter().any(|d| d.id == *id);
-            let is_out = |f: &Fleet| f.watch.as_ref().is_some_and(|watch| watch.out.is_some());
+            let is_out = |f: &Fleet| is_away(staff, f);
             let fleets = staff.fleets().iter();
             let fleets = fleets.filter(|f| is_watching(f, *at) && f.ships.iter().any(usable));
             let Some(fleet) = fleets.min_by_key(|f| !is_out(f)) else {
@@ -541,6 +565,92 @@ impl Navy {
                 organize::press(staff, Order::WatchFleet { fleet, on: true });
             }
         }
+    }
+
+    /// 쫓기를 잇거나 그만두거나, 새로 하나 벌인다. 한 번에 한 함대만 나선다.
+    ///
+    /// 놓치거나 가라앉힌 쫓기는 참모가 끝내고, 다친 배는 [`Navy::station`]이 고치러 보낸다. 여기서는 제자리에서 멀어졌거나 힘에서 밀리게
+    /// 됐을 때 거둔다. 거두면 지키기가 함대를 제자리로 부른다. 적이 서 있지 않은 자리에는 한 척만 세우므로 쫓는 배도 한 척이다.
+    fn chase(&self, ground: &Ground, staff: &mut Staff, ports: &[Port]) {
+        let might = |ships: &[DivisionId]| -> i64 {
+            let ships = ships.iter().filter_map(|&id| ground.view.division(id));
+            ships.map(|d| power(ground.map, d)).sum()
+        };
+        if !staff.chases().is_empty() {
+            let mut given_up = Vec::new();
+            for chase in staff.chases() {
+                let mut fleets = staff.fleets().iter();
+                let of = fleets.find(|f| f.ships.iter().any(|ship| chase.ships.contains(ship)));
+                let Some((fleet, watch)) = of.and_then(|f| Some((f, f.watch.as_ref()?))) else {
+                    continue; // 자리가 없어진 함대다. 다음에 따질 때 새 자리로 간다.
+                };
+                let far = sea_hops(ground, [watch.home])[chase.at.index()];
+                let far = far.is_none_or(|n| n > tuning::CHASE_FAR);
+                let outmatched = naval_foes(ground, chase.at) > might(&chase.ships);
+                if far || outmatched {
+                    given_up.push(fleet.number);
+                }
+            }
+            for fleet in given_up {
+                organize::press(staff, Order::RecallFleet { fleet });
+            }
+            return;
+        }
+        let docks = ports.iter().flat_map(|p| ground.waters(p.at));
+        let docks = sea_hops(ground, docks);
+        let seen = ground.view.divisions.iter();
+        let mut seas: Vec<_> = seen
+            .filter(|d| is_prey(ground, d))
+            .map(|d| d.province)
+            .filter(|p| docks[p.index()].is_some_and(|n| n <= tuning::CHASE_NEAR))
+            .collect();
+        seas.sort_unstable();
+        seas.dedup();
+        if seas.is_empty() {
+            return;
+        }
+        // 우리 군함이 이미 있거나 지키기가 나선 바다에는 따로 갈 것이 없다.
+        let sorties = staff.fleets().iter();
+        let sorties = sorties.filter_map(|f| f.watch.as_ref()?.out.map(|out| out.at));
+        let sorties: Vec<_> = sorties.collect();
+        let ours = |sea: ProvinceId| {
+            let mut ships = ground.troops().filter(|d| !is_troop(ground, d));
+            ships.any(|d| d.province == sea)
+        };
+        seas.retain(|&sea| !sorties.contains(&sea) && !ours(sea));
+        let mut best = None;
+        for fleet in staff.fleets() {
+            let Some(watch) = &fleet.watch else { continue };
+            // 제자리에 서 있는, 지치지 않은 함대만 나선다. 제자리에도 적이 있으면 두고 가지 않는다.
+            let ready = |&id: &DivisionId| {
+                let d = ground.view.division(id);
+                d.is_some_and(|d| d.province == watch.home && bound_for(d) == watch.home)
+            };
+            let rested = watch.resting.is_empty();
+            let calm = hostile_ships(ground, watch.home) == 0;
+            let stands = !is_away(staff, fleet) && fleet.ships.iter().all(ready);
+            if !(calm && rested && stands) {
+                continue;
+            }
+            let hops = sea_hops(ground, [watch.home]);
+            for &sea in &seas {
+                let near = hops[sea.index()].filter(|&n| n <= tuning::CHASE_NEAR);
+                let foes = naval_foes(ground, sea);
+                if let Some(near) = near
+                    && might(&fleet.ships) * 1000 >= foes * tuning::CHASE_RATIO
+                {
+                    let choice = (near, fleet.number, sea);
+                    best = Some(best.map_or(choice, |b| choice.min(b)));
+                }
+            }
+        }
+        let Some((_, number, at)) = best else { return };
+        let fleet = staff.fleets().iter().find(|f| f.number == number);
+        let ships = fleet.map(|f| f.ships.clone()).unwrap_or_default();
+        let prey = ground.view.divisions.iter();
+        let prey = prey.filter(|d| is_prey(ground, d) && d.province == at);
+        let prey = prey.map(|d| d.id).collect();
+        organize::press(staff, Order::Chase { ships, prey, at });
     }
 
     /// 상륙하는 동안 군함이 설 바다와 척수. 모이는 동안에는 내릴 곳의 앞바다를 채우고 남는 배가 떠나는 항구로 온다.

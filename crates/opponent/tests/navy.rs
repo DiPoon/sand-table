@@ -1745,6 +1745,181 @@ fn a_ship_that_stands_in_is_left_to_its_work() {
     assert!(ticks > 20, "{ticks}");
 }
 
+// ---- 쫓기
+
+/// 폭 12의 바다. 항구는 왼쪽 아래(12)와 오른쪽 아래(23)이고, 우리 배는 앞바다(13)에 선다. 시야는 네 칸이다.
+fn open_sea(ships: usize) -> Match {
+    let mut world = chart(&["A~~~~~~~~~~B", "1~~~~~~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 11, None);
+    for _ in 0..ships {
+        add_ship(&mut world, 0, 1);
+    }
+    add_ship(&mut world, 1, 22);
+    world.rules.vision_range = 4;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(40);
+    assert!(g.of(0, true).any(|d| d.location == p(13)));
+    g
+}
+
+fn chases(g: &Match) -> usize {
+    g.opponent(0).staff().chases().len()
+}
+
+/// 적의 배를 거기 두고 힘을 정한다.
+fn foe(g: &mut Match, at: usize, org: i32) -> DivisionId {
+    let id = g.of(1, true).next().unwrap().id;
+    put(g, id, at);
+    g.state
+        .divisions
+        .iter_mut()
+        .find(|d| d.id == id)
+        .unwrap()
+        .org = org;
+    id
+}
+
+/// 앞바다 가까이에 약한 적 군함이 서 있으면 쫓아가고, 제자리에서 여섯 칸을 넘으면 그만두고 돌아온다.
+#[test]
+fn a_weaker_ship_near_a_port_is_chased_but_not_far() {
+    let mut g = open_sea(1);
+    foe(&mut g, 16, 200);
+    g.until("it is chased", 12, |g| chases(g) == 1);
+    // 싸우지 못하게 늘 두 칸 앞에 둔다.
+    let mut farthest = 0;
+    for _ in 0..200 {
+        let at = g.of(0, true).next().unwrap().location.index() % 12;
+        farthest = farthest.max(at);
+        if chases(&g) == 0 {
+            break;
+        }
+        foe(&mut g, 12 + (at + 2).clamp(4, 10), 200);
+        g.tick(&[]);
+    }
+    assert_eq!(chases(&g), 0);
+    // 여섯 칸을 넘은 것은 다음에 따질 때 안다.
+    assert!((7..=9).contains(&farthest), "{farthest}");
+    foe(&mut g, 22, 200);
+    g.until("it is back", 100, |g| {
+        g.of(0, true).next().unwrap().location == p(13)
+    });
+    let fleets = g.opponent(0).staff().fleets();
+    assert_eq!(fleets[0].watch.as_ref().unwrap().home, p(13));
+}
+
+/// 세 칸보다 멀거나, 우리가 1.5배가 되지 않는 적은 쫓지 않는다.
+#[test]
+fn a_ship_far_off_or_as_strong_is_let_be() {
+    for (at, org) in [(17, 200), (16, 500)] {
+        let mut g = open_sea(1);
+        for _ in 0..30 {
+            foe(&mut g, at, org);
+            g.tick(&[]);
+            assert_eq!(chases(&g), 0, "{at} {org}");
+        }
+    }
+}
+
+/// 배를 탄 사단도 쫓는다. 내 땅에서 세 칸 떨어져 있어 지키기는 나서지 않는 것이다.
+#[test]
+fn troops_at_sea_that_the_watch_lets_pass_are_chased() {
+    let mut g = open_sea(1);
+    let troop = g.of(1, false).next().unwrap().id;
+    let mut chased = false;
+    for _ in 0..12 {
+        put(&mut g, troop, 16);
+        g.tick(&[]);
+        let staff = g.opponent(0).staff();
+        let mut fleets = staff.fleets().iter();
+        assert!(fleets.all(|f| f.watch.as_ref().is_none_or(|w| w.out.is_none())));
+        chased |= staff.chases().iter().any(|c| c.prey == [troop]);
+    }
+    assert!(chased);
+}
+
+/// 쫓는 동안 적이 더 세지거나 우리 배가 다치면 그만둔다.
+#[test]
+fn a_chase_that_turns_bad_is_given_up() {
+    for hurt in [false, true] {
+        let mut g = open_sea(1);
+        foe(&mut g, 16, 200);
+        g.until("it is chased", 12, |g| chases(g) == 1);
+        let ship = g.of(0, true).next().unwrap().id;
+        for _ in 0..tuning::JUDGE_EVERY {
+            // 다친 배는 힘에서는 앞서고, 밀리는 배는 다치지 않았다.
+            let (ours, theirs) = if hurt { (200, 50) } else { (500, 600) };
+            foe(&mut g, 16, theirs);
+            let mut all = g.state.divisions.iter_mut();
+            all.find(|d| d.id == ship).unwrap().org = ours;
+            g.tick(&[]);
+        }
+        assert_eq!(chases(&g), 0, "{hurt}");
+    }
+}
+
+/// 제자리에도 적 군함이 있으면 두고 떠나지 않는다.
+#[test]
+fn a_fleet_with_a_foe_at_home_does_not_chase_another() {
+    let mut g = open_sea(1);
+    let last = g.state.divisions.iter().map(|d| d.id.0).max().unwrap();
+    let id = DivisionId(last + 1);
+    let extra = g.of(1, true).next().unwrap().clone();
+    g.state.divisions.push(Division { id, ..extra });
+    for _ in 0..12 {
+        put(&mut g, id, 13);
+        foe(&mut g, 16, 100);
+        g.tick(&[]);
+        assert_eq!(chases(&g), 0);
+    }
+}
+
+/// 한 번에 한 함대만 나선다. 나선 동안 그 자리를 다른 배로 채우지 않는다.
+#[test]
+fn only_one_fleet_chases_at_a_time() {
+    let mut world = chart(&[
+        "1~~~~~~~~~~B",
+        "A~~~~~~~~~~B",
+        "A~~~~~~~~~~B",
+        "A~~~~~~~~~~B",
+        "A~~~~~~~~~~B",
+        "1~~~~~~~~~~2",
+    ]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 11, None);
+    for _ in 0..2 {
+        add_ship(&mut world, 0, 1);
+        add_ship(&mut world, 1, 70);
+    }
+    world.rules.vision_range = 4;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(60);
+    let homes = |g: &Match| -> Vec<_> {
+        let fleets = g.opponent(0).staff().fleets().iter();
+        fleets.map(|f| f.watch.as_ref().unwrap().home).collect()
+    };
+    let before = homes(&g);
+    assert_eq!(
+        BTreeSet::from_iter(before.iter()),
+        [p(1), p(61)].iter().collect()
+    );
+    let foes: Vec<_> = g.of(1, true).map(|d| d.id).collect();
+    let mut most = 0;
+    for _ in 0..24 {
+        for (&id, at) in foes.iter().zip([4, 64]) {
+            put(&mut g, id, at);
+            let foe = g.state.divisions.iter_mut().find(|d| d.id == id);
+            foe.unwrap().org = 200;
+        }
+        g.tick(&[]);
+        most = most.max(chases(&g));
+        assert_eq!(homes(&g), before);
+    }
+    assert_eq!(most, 1);
+}
+
 // ---- 막은 바다
 
 /// 본토의 항구(1)에서 섬의 항구로, 다친 사단들에게 보급이 간다. 곧은 길의 가운데에 적 군함이 서 있다.
