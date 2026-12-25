@@ -756,6 +756,18 @@ fn a_change_of_mind_that_never_arrived_costs_no_steps() {
     game.order(&to(36));
     game.lead(1);
     game.order(&to(26));
-    game.lead(1);
+    // 화면은 틱 사이에도 낼 것을 묻는다. 같은 것을 또 내지 않는다.
+    let back = game.staff.commands();
+    assert!(matches!(
+        &back[..],
+        [sim::Order::March { afresh: false, .. }]
+    ));
+    assert_eq!(game.staff.commands(), []);
+    let commands = back.into_iter().map(|order| Command {
+        faction: us(),
+        order,
+    });
+    let commands: Vec<_> = commands.collect();
+    game.engine.step(&mut game.state, &commands);
     assert!(walked(&game) > before);
 }
