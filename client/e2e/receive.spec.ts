@@ -91,7 +91,7 @@ const corpsOf = (page: Page, ids: number[]) => page.evaluate((ids) => {
 const stack = (page: Page, least: number) => page.evaluate((least) => {
   const s = window.sandtable.store;
   const at = new Map<number, number[]>();
-  for (const d of s.divisions) if (d.own && !d.retreating && !d.path.length) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
+  for (const d of s.divisions) if (d.own && !d.retreating && !d.path.length && !s.isShip(d)) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
   const [province, ids] = [...at].sort((a, b) => b[1].length - a[1].length)[0];
   if (ids.length < least) throw new Error(`only ${ids.length} divisions in one province`);
   return { province, ids };
@@ -371,7 +371,7 @@ test("in a low window the panel leaves the cards of the corps free, and division
   // Nine corps: their cards reach under the panel.
   const alone = await page.evaluate(() => {
     const { store } = window.sandtable;
-    return store.divisions.filter((d) => d.own && !d.retreating).slice(0, 9 - store.corps().length).map((d) => d.id);
+    return store.divisions.filter((d) => d.own && !d.retreating && !store.isShip(d)).slice(0, 9 - store.corps().length).map((d) => d.id);
   });
   for (const [i, id] of alone.entries()) {
     await page.evaluate((id) => {

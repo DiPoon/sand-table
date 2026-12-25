@@ -395,7 +395,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     const places = await page.evaluate((battle) => {
       const s = window.sandtable.store;
       const type = (t: number) => s.static!.unitTypes[t];
-      const quiet = (d: typeof s.divisions[0]) => d.own && !d.retreating && !s.provinces[d.province].inBattle && !s.attacks(d);
+      const quiet = (d: typeof s.divisions[0]) => d.own && !s.isShip(d) && !d.retreating && !s.provinces[d.province].inBattle && !s.attacks(d);
       const walks = s.divisions.find((d) => quiet(d) && d.path.length > 0 && d.halt === 0);
       const rests = s.divisions.find((d) => quiet(d) && !d.path.length && d.lack !== 2 && (d.org < type(d.type).maxOrg || d.strength < type(d.type).maxStrength));
       return [battle, walks?.province, rests?.province].filter((p): p is number => p !== undefined);
@@ -636,8 +636,9 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     for (const [mode, at, cell] of [["political", null, 0], ["economy", null, 0], ["terrain", null, 0], ["political", 1, 60], ["economy", 1, 60]] as const) {
       await page.locator(`.mapmodes button[data-mode="${mode}"]`).click();
       const front = at === null ? null : await page.evaluate(() => {
-        const own = window.sandtable.store.divisions.find((d) => d.own && d.path.length) ?? window.sandtable.store.divisions[0];
-        return own.province;
+        const { store } = window.sandtable;
+        const ashore = store.divisions.filter((d) => store.static!.passable(d.province));
+        return (ashore.find((d) => d.own && d.path.length) ?? ashore[0]).province;
       });
       await look(page, front, cell);
       for (let round = 0; round < 3; round++) {

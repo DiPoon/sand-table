@@ -151,8 +151,9 @@ const shot = async (name: string) => {
 
 /** The own province with the most divisions in it, and how many there are. */
 const crowded = () => page.evaluate(() => {
+  const { store } = window.sandtable;
   const count = new Map<number, number>();
-  for (const d of window.sandtable.store.divisions) if (d.own) count.set(d.province, (count.get(d.province) ?? 0) + 1);
+  for (const d of store.divisions) if (d.own && !store.isShip(d)) count.set(d.province, (count.get(d.province) ?? 0) + 1);
   return [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
 });
 
@@ -682,7 +683,7 @@ test("in a running match the rectangle stays, and takes what stands in it when i
     const { store } = window.sandtable;
     const st = store.static!;
     for (const d of store.divisions) {
-      if (!d.own || d.path.length || d.retreating || store.divisionsIn(d.province).length !== 1) continue;
+      if (!d.own || d.path.length || d.retreating || !st.passable(d.province) || store.divisionsIn(d.province).length !== 1) continue;
       const dest = st.neighbours[d.province].find((p) => store.provinces[p].own && st.passable(p));
       if (dest !== undefined) return { id: d.id, from: d.province, dest };
     }
