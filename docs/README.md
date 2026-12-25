@@ -291,7 +291,8 @@ sandtable/
 │   ├── server/                # 방(틱 루프, 명령 큐, 세션), WebSocket, /api/match와 /api/map, 정적 파일. sandtable-server
 │   ├── tools/                 # sandtable-replay, sandtable-cli
 │   └── mapgen/                # 맵·시나리오 생성기(정수만 쓴다). sandtable-mapgen
-├── testdata/reference/        # 기준 자료: 엔진의 틱별 판(views/는 뷰, persist/는 방 디렉토리, staff/는 작전의 판, staff-plans/는 맡기는 계획의 견본, staff-client/는 참모가 주고받은 바이트). 처음에 Go로 뽑았고, make reference가 러스트로 같은 바이트를 쓴다
+├── testdata/reference/        # 기준 자료: 엔진의 틱별 판(views/는 뷰, persist/는 방 디렉토리, staff/는 작전의 판, staff-client/는 참모가 주고받은 바이트). 처음에 Go로 뽑았고, make reference가 러스트로 같은 바이트를 쓴다
+├── testdata/staff-plans.txt   # 맡기는 계획의 견본. 계획의 모양이 바뀌었는데 형식의 번호를 올리지 않은 것을 잡는다
 ├── client/                    # 웹 뷰어 (TypeScript + Vite, Canvas 2D)
 │   ├── src/
 │   │   ├── main.ts            # 화면 전환: 접속 화면 → 게임

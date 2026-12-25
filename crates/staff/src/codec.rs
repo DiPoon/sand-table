@@ -28,8 +28,8 @@ use crate::watch::{Outmatched, Sortie, Watch};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
-/// 형식의 번호. 모양이 바뀌면 올리고 `make reference`로 견본(`testdata/reference/staff-plans/plans.txt`)을 다시 쓴다. 올리지 않으면 검사가
-/// 실패한다. 다른 번호로 쓴 것은 읽지 않는다.
+/// 형식의 번호. 모양이 바뀌면 올리고 견본(`testdata/staff-plans.txt`)을 바꾼다. 올리지 않으면 검사가 실패한다. 다른 번호로 쓴 것은 읽지
+/// 않는다.
 const FORMAT: u32 = 17;
 
 type Result<T> = core::result::Result<T, DecodeError>;
@@ -930,8 +930,6 @@ fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
 
 #[cfg(test)]
 mod tests {
-    extern crate std; // 견본 파일을 읽는다
-
     use alloc::format;
 
     use super::*;
@@ -1555,43 +1553,22 @@ mod tests {
         text
     }
 
-    fn sample_file() -> std::path::PathBuf {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/reference");
-        std::path::Path::new(root).join("staff-plans/plans.txt")
-    }
-
-    /// 형식의 번호가 그대로인데 저장소의 견본과 다르게 쓰면 멈춘다.
-    fn check_raised(committed: &str, now: &str) {
-        let same_format = committed.lines().next() == now.lines().next();
-        assert!(
-            !same_format || committed == now,
-            "맡기는 계획의 모양이 바뀌었는데 형식의 번호가 그대로다. codec.rs의 FORMAT을 올리고 `make reference`로 견본을 다시 쓴다"
-        );
-    }
-
     /// 모양이 바뀌었는데 [`FORMAT`]이 그대로이면 실패한다. 썼다가 되읽는 검사는 둘을 함께 고치므로 그것을 잡지 못한다.
     #[test]
     fn a_changed_shape_comes_with_a_new_format() {
         let (map, plans) = sample();
         assert_eq!(again(&map, &plans).err(), None, "견본이 읽히지 않는다");
-        let committed = std::fs::read_to_string(sample_file()).unwrap();
+        let kept = include_str!("../../../testdata/staff-plans.txt");
         let now = written();
-        check_raised(&committed, &now);
-        assert_eq!(
-            committed, now,
-            "형식을 올렸으면 `make reference`로 견본을 다시 쓴다"
+        let same_format = kept.lines().next() == now.lines().next();
+        assert!(
+            !same_format || kept == now,
+            "맡기는 계획의 모양이 바뀌었는데 형식의 번호가 그대로다. codec.rs의 FORMAT을 올린다"
         );
-    }
-
-    /// 번호를 올리지 않고는 견본을 다시 쓰지도 못한다.
-    #[test]
-    #[ignore = "기준 자료를 다시 쓴다"]
-    fn write_reference_staff_plans() {
-        let now = written();
-        if let Ok(committed) = std::fs::read_to_string(sample_file()) {
-            check_raised(&committed, &now);
-        }
-        std::fs::write(sample_file(), now).unwrap();
+        assert!(
+            kept == now,
+            "형식을 올렸다. testdata/staff-plans.txt를 이것으로 바꾼다:\n{now}"
+        );
     }
 
     /// 판을 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 계획. 잘리면 거부한다. 망가졌는데 읽힌 것으로 새로 시작해도 멈추지
