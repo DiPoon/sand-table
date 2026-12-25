@@ -182,8 +182,15 @@ describe("the land that a landing leaves", () => {
   });
 
   it("is told by the province in it that is worth the most", () => {
-    show([division(1, 2)], [army({ queue: [front({ borders: [{ friendly: 2, hostile: 1 }] })] })], [2, 2, 1, 2, 2, 2]);
+    show([division(1, 2)], [army({ queue: [front({ borders: [{ friendly: 2, hostile: 1 }] })] })], [2, 2, 1, 1, 2, 2, 2]);
     expect(heldLands(store, store.armies[0].queue[0])).toEqual([{ province: 1, cells: [0, 1], under: false, sweeps: false }]);
+    // Three of four there, but more elsewhere: it is we who landed, if we have more elsewhere too.
+    const landed = (more: number[]) => {
+      show([division(1, 2)], store.armies as Army[], [2, 2, 1, 2, 2, 2, 2, 2, ...more]);
+      return foothold(store, store.armies[0].queue[0]);
+    };
+    expect(landed([])).toEqual([0, 1]);
+    expect(landed([1, 1])).toEqual([]);
     expect(heldLands(store, front())).toEqual([]);
   });
 

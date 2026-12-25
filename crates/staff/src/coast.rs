@@ -45,8 +45,11 @@ impl Owners<'_> {
         self.control[p.index()] == Some(self.us)
     }
 
-    /// 이 칸이 있는 땅덩어리에 제 땅의 절반 이상을 둔 다른 나라가 있는가. 없으면 그 땅덩어리의 적은 바다를 건너온 것이다.
-    fn shares_home(self, map: &Map, p: ProvinceId) -> bool {
+    /// 이 칸이 있는 땅덩어리가 다른 나라의 것인가. 아니면 거기 있는 적은 바다를 건너온 것이다.
+    ///
+    /// 제 땅의 절반 이상을 거기 둔 나라가 있거나, 거기에 우리보다 칸도 많고 제 땅에서 거기의 몫도 큰 나라가 있으면 그 나라의
+    /// 것이다. 뒤의 것은 우리가 내린 쪽일 때다. 칸의 수만 보면 섬을 절반 잃은 쪽이 제 섬을 남의 것으로 안다.
+    fn is_foreign(self, map: &Map, p: ProvinceId) -> bool {
         // 나라마다 (여기 있는 칸, 모든 칸).
         let mut land = vec![(0, 0); map.factions];
         for (owner, mass) in self.control.iter().zip(&map.landmass) {
@@ -56,8 +59,11 @@ impl Owners<'_> {
                 land.1 += 1;
             }
         }
-        land[self.us.index()] = (0, 0);
-        land.iter().any(|&(here, all)| here > 0 && here * 2 >= all)
+        let (ours, our_all) = core::mem::take(&mut land[self.us.index()]);
+        land.iter().any(|&(here, all)| {
+            let home = here > 0 && here * 2 >= all;
+            home || here > ours && here * our_all > ours * all
+        })
     }
 }
 
@@ -139,9 +145,9 @@ pub(crate) fn stretches(
         guarded.sort_unstable();
         let mut border = here(&border);
         let mut coast = [&coast.ports, &coast.near, &coast.rest].map(|cells| shore(cells));
-        let shared = border.first().is_some_and(|&p| owners.shares_home(map, p));
+        let foreign = border.first().is_some_and(|&p| owners.is_foreign(map, p));
         let mut due;
-        if shared {
+        if foreign {
             due = coast[0].clone();
             due.truncate(troops.len() * PORT_SHARE / 1000);
         } else {
@@ -155,8 +161,8 @@ pub(crate) fn stretches(
             troops,
             border,
             due,
-            island: !shared,
-            reach: if shared { CALL } else { CALL_FAR },
+            island: !foreign,
+            reach: if foreign { CALL } else { CALL_FAR },
             guarded,
             lands: Rc::clone(&land),
             piece,
@@ -658,7 +664,7 @@ impl Desk {
                 continue;
             }
             let lone = lone.entry(map.landmass[d.province.index()]);
-            let lone = *lone.or_insert_with(|| !self.owners().shares_home(map, d.province));
+            let lone = *lone.or_insert_with(|| !self.owners().is_foreign(map, d.province));
             let walks = || {
                 let seen = self.landings.iter().any(|l| l.at == d.province);
                 let mut roads = map.roads(d.province).iter();

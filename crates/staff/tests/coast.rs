@@ -1691,3 +1691,54 @@ fn those_who_walk_to_the_ring_are_not_drawn_to_the_next() {
         assert_eq!(walkers(&g), [p(52), p(44)], "{tick}");
     }
 }
+
+/// 남의 땅덩어리에 내린 쪽의 전선은 국경을 고루 지킨다. 보이는 적 쪽에 몰려 보이지 않는 쪽을 비우지 않는다. 상대가 그 섬 밖에 땅을 더 많이
+/// 가졌어도 그렇다.
+#[test]
+fn those_who_landed_hold_their_whole_border() {
+    let row = |island: &str| [island, "~~BBBBB~AAAAA"].concat();
+    let rows: Vec<_> = (0..20)
+        .map(|r| row(if (8..11).contains(&r) { "AAAA" } else { "BBBB" }))
+        .collect();
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    let at = |r: usize, c: usize| r * 17 + c;
+    let world = chart(&rows, &[(16, 1, 0), (at(9, 3), 0, 1), (10, 1, 0)]);
+    let foes = [
+        at(11, 0),
+        at(11, 1),
+        at(11, 2),
+        at(11, 3),
+        at(12, 0),
+        at(12, 1),
+    ];
+    let mut g = Game::new(world, &[at(9, 1); 8], &foes);
+    assert_eq!(g.operate(Task::Front(p(at(9, 0)))), []);
+    g.wait(60);
+    let border = (0..4).flat_map(|c| [at(8, c), at(10, c)]);
+    let border: Vec<_> = border.map(|cell| g.count(cell)).collect();
+    // 15%인 하나는 항구에 선다.
+    assert_eq!(g.count(at(9, 3)), 1);
+    assert_eq!(border.iter().filter(|&&n| n == 0).count(), 1, "{border:?}");
+}
+
+/// 제 섬을 지키는 쪽은 절반 넘게 잃었어도, 내린 나라가 제 땅의 큰 몫을 거기 두었어도 섬의 규칙을 따른다: 사단이 적어도 항구가 먼저다.
+#[test]
+fn an_island_stays_ours_however_much_of_it_is_lost() {
+    // (우리에게 남은 줄, 섬 밖의 다섯 줄, 섬 밖의 나머지 줄)
+    let scenes = [(6, "BBBBBBB", "BBBBBBB"), (19, "BAAAAAA", "AAAAAAA")];
+    for (left, top, rest) in scenes {
+        let island = |r: usize| if r < left { "AAAA~~" } else { "BBBB~~" };
+        let beyond = |r: usize| if r < 5 { top } else { rest };
+        let rows: Vec<_> = (0..20).map(|r| [island(r), beyond(r)].concat()).collect();
+        let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+        let at = |r: usize, c: usize| r * 13 + c;
+        let ports = [at(1, 3), at(4, 3)];
+        let built = [(ports[0], 2, 1), (ports[1], 2, 1), (at(0, 6), 1, 0)];
+        let foes = [at(left, 0), at(left, 1)];
+        let mut g = Game::new(chart(&rows, &built), &[at(2, 1); 2], &foes);
+        assert_eq!(g.operate(Task::Front(p(at(2, 0)))), []);
+        assert_eq!(g.due(), ports, "{left}");
+        g.wait(60);
+        assert_eq!(ports.map(|at| g.count(at)), [1, 1], "{left}");
+    }
+}

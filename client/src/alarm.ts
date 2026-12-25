@@ -94,7 +94,8 @@ export function alarmText(all: readonly Alarm[], nameOf: (province: number) => s
 
 /**
  * The enemy's land that a front with a coast has a border with, if it is no more than a landing may have taken, and
- * not the home of a small nation: half of all it has.
+ * not on land that is another nation's: half of all it has is there, or it has more there than we do, in provinces and
+ * as a share of all it has. Then it is we who landed.
  */
 export function foothold(store: Store, front: Mission | undefined): number[] {
   const st = store.static;
@@ -105,10 +106,16 @@ export function foothold(store: Store, front: Mission | undefined): number[] {
     for (const q of st.neighbours[p]) if (st.passable(q) && store.provinces[q].controller !== store.factionId) found.add(q);
   }
   if (!found.size || found.size > LANDING) return [];
-  const here = new Map<number, number>();
-  for (const p of found) here.set(store.provinces[p].controller, (here.get(store.provinces[p].controller) ?? 0) + 1);
-  const all = (nation: number) => store.provinces.filter((p) => p.controller === nation).length;
-  if ([...here].some(([nation, cells]) => nation && cells * 2 >= all(nation))) return [];
+  const mass = new Set(found);
+  for (const p of mass) for (const q of st.neighbours[p]) if (st.passable(q)) mass.add(q);
+  const of = (nation: number, cells: Iterable<number>) => [...cells].filter((p) => store.provinces[p].controller === nation).length;
+  const all = (nation: number) => of(nation, store.provinces.keys());
+  const [ours, ourAll] = [of(store.factionId, mass), all(store.factionId)];
+  for (const nation of new Set([...found].map((p) => store.provinces[p].controller))) {
+    if (!nation) continue;
+    const here = of(nation, mass);
+    if (here * 2 >= all(nation) || (here > ours && here * ourAll > ours * all(nation))) return [];
+  }
   return [...found].sort((a, b) => a - b);
 }
 
