@@ -65,6 +65,8 @@ pub(crate) struct Stretch {
     pub border: Vec<ProvinceId>,
     /// 꼭 지킬 항구. 비어 있으면 "사단 없는 곳"이다.
     pub due: Vec<ProvinceId>,
+    /// 경계보다 항구가 먼저인가. 다른 나라의 본토와 이어지지 않은 땅이다.
+    pub island: bool,
     /// 이 땅의 해안에 온 적에게 부르는 사단은 걸어서 이만큼의 칸 안에 있다.
     reach: u32,
     /// 지킬 해안: 값진 항구, 먼저 채울 해안, 나머지. 국경이기도 한 칸은 국경을 맡은 사단이 이미 서므로 뺀다. 섬의 항구는
@@ -140,6 +142,7 @@ pub(crate) fn stretches(
             troops,
             border,
             due,
+            island: !shared,
             reach: if shared { CALL } else { CALL_FAR },
             coast,
         }

@@ -402,7 +402,12 @@ impl Deployment<'_> {
             let mut done = vec![false; posts.len()];
             for (_, _, rank, slot) in pairs {
                 let (to, want) = seats[rank];
-                let leaves = |p| !must(p) || count(&posts, p) > 1;
+                // 섬에서는 경계에 하나뿐인 사단도 빈 항구로 간다.
+                let first = stretch.island && stretch.due.contains(&to);
+                let leaves = |p| {
+                    let port = stretch.due.contains(&p);
+                    !must(p) || count(&posts, p) > 1 || first && !port
+                };
                 if !done[slot] && count(&posts, to) < want && posts[slot].1.is_none_or(leaves) {
                     posts[slot].1 = Some(to);
                     done[slot] = true;

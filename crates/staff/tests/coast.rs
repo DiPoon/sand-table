@@ -964,3 +964,25 @@ fn too_few_to_be_called_stay_in_their_ports() {
     g.wait(3);
     assert!(goals(&g).contains(&p(73)));
 }
+
+/// 섬에서는 배가 떠 있는 동안에도 항구가 경계보다 먼저다. 항구의 사단이 없어지면 경계에 하나뿐인 사단이 메운다.
+#[test]
+fn on_an_island_the_edge_gives_way_to_an_empty_port() {
+    for ours in [4, 5] {
+        let mut g = Game::new(long_island(), &vec![73; ours], &[6]);
+        assert_eq!(g.operate(Task::Front(p(0))), []);
+        g.wait(400);
+        for d in g.state.divisions.iter_mut().filter(|d| d.location == p(80)) {
+            d.location = p(73);
+        }
+        give(&mut g, 80, 1);
+        g.wait(200);
+        put(&mut g, 4);
+        g.wait(3);
+        let at_port = g.state.divisions.iter().position(|d| d.location == p(73));
+        g.state.divisions.remove(at_port.unwrap());
+        g.wait(100);
+        let ports = [17, 73, 129].map(|port| g.count(port).min(1));
+        assert_eq!(ports, [1, 1, 1], "{ours} {:?}", g.stands());
+    }
+}
