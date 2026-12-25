@@ -1476,7 +1476,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1539,6 +1539,8 @@ pub mod staff_order {
         RecallFleet(super::RecallFleet),
         #[prost(message, tag="26")]
         WatchFleet(super::WatchFleet),
+        #[prost(message, tag="27")]
+        ForbidWaters(super::ForbidWaters),
     }
 }
 /// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
@@ -1620,6 +1622,16 @@ pub struct DroppedCommand {
 pub struct RallyStock {
     #[prost(uint32, tag="1")]
     pub province: u32,
+    #[prost(bool, tag="2")]
+    pub on: bool,
+}
+/// Send no products over these seas, or send them there again. They go around, or not at all when there
+/// is no way around. Divisions and warships go there as before.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForbidWaters {
+    /// province IDs, all of them sea
+    #[prost(uint32, repeated, tag="1")]
+    pub provinces: ::prost::alloc::vec::Vec<u32>,
     #[prost(bool, tag="2")]
     pub on: bool,
 }
@@ -1864,6 +1876,12 @@ pub struct SupplyPlan {
     /// Own ports that need supplies over the sea and get none: warships of an enemy close every way there.
     #[prost(uint32, repeated, tag="10")]
     pub shut: ::prost::alloc::vec::Vec<u32>,
+    /// Seas the player closed to products (ForbidWaters).
+    #[prost(uint32, repeated, tag="11")]
+    pub forbidden: ::prost::alloc::vec::Vec<u32>,
+    /// Own ports that need supplies over the sea and get none: no way there goes around those seas.
+    #[prost(uint32, repeated, tag="12")]
+    pub severed: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Lacking {
@@ -2241,6 +2259,8 @@ pub enum Lack {
     Waiting = 6,
     /// it has to cross the sea, where warships sank too much of it: no more is sent for a day
     Raided = 7,
+    /// it has to cross the sea, and every way there goes over seas the player closed
+    Forbidden = 8,
 }
 impl Lack {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2257,6 +2277,7 @@ impl Lack {
             Self::Coming => "LACK_COMING",
             Self::Waiting => "LACK_WAITING",
             Self::Raided => "LACK_RAIDED",
+            Self::Forbidden => "LACK_FORBIDDEN",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2270,6 +2291,7 @@ impl Lack {
             "LACK_COMING" => Some(Self::Coming),
             "LACK_WAITING" => Some(Self::Waiting),
             "LACK_RAIDED" => Some(Self::Raided),
+            "LACK_FORBIDDEN" => Some(Self::Forbidden),
             _ => None,
         }
     }

@@ -41,6 +41,7 @@ use view::View;
 
 mod general;
 mod ground;
+mod lanes;
 mod navy;
 mod offensive;
 mod organize;
