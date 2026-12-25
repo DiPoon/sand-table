@@ -61,6 +61,17 @@ describe("what a corps is at", () => {
     };
     expect([at({ province: 3, path: [1] }), at({ province: 3 }), at({ path: [0] })]).toEqual(["건너는 중", "바다에서 기다림", "정지"]);
     expect(at({ province: 2 })).toBe("싸우는 중"); // at the shore, before it is theirs
+    // Off a shore where it is too worn to land it needs the player, and between two legs of its way it does not.
+    expect(at({ province: 3, path: [1], halt: Halt.ORGANIZATION })).toBe("내리지 못함");
+    expect(at({ province: 3, waypoints: [1] })).toBe("건너는 중");
+    // Those that wait at sea for the warships have their order.
+    const store = makeStore([division(1, { province: 3 }), division(2)], [army(1)]);
+    store.afloat = (d) => d.province === 3;
+    store.escorts = [{ ships: [9], troops: [1], gather: 3, waters: 3, to: 1, sailing: false }];
+    expect(standing(store, army(1), [army(1)])).toMatchObject({ short: "1개 모이는 중", waits: false });
+    // One that was driven back from the shore has not, though the warships are still with it.
+    store.escorts[0].sailing = true;
+    expect(standing(store, army(1), [army(1)])).toMatchObject({ short: "바다에서 기다림", waits: true });
   });
 
   it("says what bars the way by land, and speaks of the sea only where it lies between", () => {

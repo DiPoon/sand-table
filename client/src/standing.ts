@@ -114,10 +114,16 @@ function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standi
   const short = parent && independent(parent) ? S.followsField : S.holding;
   // A right click sends the divisions, not the corps: it has nothing to do, but it does not stand still.
   const sent = short === S.holding ? store.divisions.filter((d) => d.own && d.army === army.id && !d.retreating) : [];
-  const afloat = sent.filter((d) => store.afloat(d));
+  // Those that wait at sea for warships to go on with have their order: the convoy is told of.
+  const awaited = new Set(store.escorts.filter((e) => !e.sailing).flatMap((e) => e.troops));
+  const afloat = sent.filter((d) => store.afloat(d) && !awaited.has(d.id));
   const { sailing, adrift } = S.standing;
-  if (afloat.some((d) => d.path.length)) return { short: sailing, text: sailing, waits: false };
-  if (afloat.length) return { short: S.roster.doing.adrift, text: adrift(afloat.length), waits: true };
+  const stops = afloat.filter((d) => d.halt !== Halt.UNSPECIFIED || (!d.path.length && !d.waypoints.length));
+  if (stops.length) {
+    const unfit = stops.every((d) => d.halt !== Halt.UNSPECIFIED);
+    return { short: S.roster.doing[unfit ? "unfit" : "adrift"], text: adrift(stops.length), waits: true };
+  }
+  if (afloat.length) return { short: sailing, text: sailing, waits: false };
   if (sent.some((d) => store.attacks(d))) return { short: S.roster.doing.fighting, text: S.roster.doing.fighting, waits: false };
   return { short, text: short, waits: false };
 }
