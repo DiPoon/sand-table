@@ -851,3 +851,30 @@ fn a_port_that_begins_to_matter_under_alarm_is_manned() {
     assert_eq!([12, 16].map(|at| g.count(at)), [2, 1]);
     returns_quietly(&mut g, "after");
 }
+
+/// 항구로 가던 사단의 앞이 끊기면, 그 사단을 믿지 않고 항구 쪽 땅에서 부른 사단 하나가 메운다.
+#[test]
+fn a_port_whose_keeper_is_cut_off_takes_another() {
+    let world = chart(
+        &["AAAAAAAAAAAA", "~~~~~~~~~~~~", "BBBBBBBBBBBB"],
+        &[(10, 2, 1), (24, 1, 0)],
+    );
+    let mut g = Game::new(world, &[0, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8], &[24; 10]);
+    for d in g.state.divisions.iter_mut().skip(1).take(10) {
+        d.army = None;
+    }
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    g.wait(5);
+    for d in &mut g.state.divisions[11..] {
+        d.location = p(21);
+    }
+    g.wait(2);
+    for d in g.state.divisions.iter_mut().skip(1).take(10) {
+        d.army = Some(A);
+    }
+    g.wait(3);
+    assert_eq!(goals(&g)[0], p(10));
+    g.state.provinces[5].controller = Some(FactionId::from_index(1));
+    g.wait(60);
+    assert_eq!([9, 10].map(|at| g.count(at)), [9, 1]);
+}

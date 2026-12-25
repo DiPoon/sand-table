@@ -211,11 +211,12 @@ impl Deployment<'_> {
         divisions: &[Division],
     ) -> Guard {
         let mut stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
-        // 부른 사단 하나를 빈 항구에 두면, 거기를 지키던 사단으로 보고 부름부터 다시 센다. 한 번에 항구 하나가 차므로 끝난다.
+        // 부른 사단 하나를 빈 항구에 두면, 거기를 지키던 사단으로 보고 부름부터 다시 센다. 한 번 돌린 사단은 다시 고르지
+        // 않으므로, 많아야 사단의 수만큼 되풀이하고 끝난다.
         loop {
             match self.seat(army, mission, troops, &stands, divisions) {
                 Ok(guard) => return guard,
-                Err((i, port)) => stands[i].holds = Some(port),
+                Err((i, port)) => stands[i].turn_to(port),
             }
         }
     }
@@ -234,8 +235,7 @@ impl Deployment<'_> {
         let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
         let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
         let stretches = coast::stretches(self.map, ours, mission, &at);
-        let due = stretches.iter().flat_map(|s| s.due.iter().copied());
-        let called = coast::call(self.map, ours, coast, due, self.landings, stands);
+        let called = coast::call(self.map, ours, coast, &stretches, self.landings, stands);
         let mut guard = Guard::default();
         let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
         all.dedup();
@@ -252,7 +252,12 @@ impl Deployment<'_> {
                 let mut posts: Vec<_> = sent.iter().map(|&(i, p)| (troops[i], p)).collect();
                 let here: Vec<_> = here.iter().copied().zip(held).collect();
                 posts.extend(self.stay(&stretch, &here, &seats, &shores, divisions));
-                if let Some(back) = self.leave_one(&stretch, &sent, &posts, troops, divisions) {
+                let fresh: Vec<_> = sent
+                    .iter()
+                    .copied()
+                    .filter(|c| !stands[c.0].turned)
+                    .collect();
+                if let Some(back) = self.leave_one(&stretch, &fresh, &posts, troops, divisions) {
                     return Err(back);
                 }
                 let mut cells: Vec<_> = posts.iter().map(|post| post.1).collect();

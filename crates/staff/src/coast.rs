@@ -302,8 +302,8 @@ impl Desk {
             let ours = |p: ProvinceId| self.ours(p);
             let at: Vec<_> = stands.iter().map(|s| s.at).collect();
             let mission = army.queue.first().expect("해안을 지키는 전선이다");
-            let due = due(map, ours, mission, &at).into_iter();
-            let called = call(map, ours, coast, due, &self.landings, &stands);
+            let stretches = stretches(map, ours, mission, &at);
+            let called = call(map, ours, coast, &stretches, &self.landings, &stands);
             // 멀리서 오고 있는 사단도 그 해안의 것으로 센다.
             let hold = |p| stands.iter().filter(|s| s.holds == Some(p)).count();
             let come = |p| called.iter().filter(|c| c.1 == p).count();
@@ -317,6 +317,8 @@ impl Desk {
 pub(crate) struct Stand {
     at: ProvinceId,
     pub(crate) holds: Option<ProvinceId>,
+    /// 부른 해안에서 빈 항구로 돌렸다([`Stand::turn_to`]).
+    pub(crate) turned: bool,
 }
 
 impl Stand {
@@ -324,7 +326,14 @@ impl Stand {
         Self {
             at: d.location,
             holds: d.post.filter(|_| d.assignment == Assignment::Hold),
+            turned: false,
         }
+    }
+
+    /// 부른 해안 대신 이 빈 항구를 지키게 한다.
+    pub(crate) fn turn_to(&mut self, port: ProvinceId) {
+        self.holds = Some(port);
+        self.turned = true;
     }
 }
 
@@ -336,26 +345,31 @@ pub(crate) fn guarded(mission: Option<&Mission>) -> Option<&Coast> {
     }
 }
 
-/// 꼭 지킬 항구(`due`)마다, 거기를 지키거나 그리로 가는 사단 하나. 거기 서 있는 사단이 먼저다. `stands`에서의 순번이다.
-fn keepers(due: impl Iterator<Item = ProvinceId>, stands: &[Stand]) -> Vec<usize> {
-    let keeper = |port: ProvinceId| {
-        let hold = (0..stands.len()).filter(|&i| stands[i].holds == Some(port));
-        hold.min_by_key(|&i| (stands[i].at != port, i))
-    };
-    due.filter_map(keeper).collect()
+/// 꼭 지킬 항구마다, 거기를 지키거나 그리로 가는 사단 하나. 거기 서 있는 사단이 먼저다. 그 항구와 땅이 끊긴 사단은 세지 않는다.
+/// `stands`에서의 순번이다.
+fn keepers(stretches: &[Stretch], stands: &[Stand]) -> Vec<usize> {
+    let mut keepers = Vec::new();
+    for stretch in stretches {
+        for &port in &stretch.due {
+            let troops = stretch.troops.iter().copied();
+            let hold = troops.filter(|&i| stands[i].holds == Some(port));
+            keepers.extend(hold.min_by_key(|&i| (stands[i].at != port, i)));
+        }
+    }
+    keepers
 }
 
-/// 온 적마다 하나, 해안마다 하나를 더 부른다. 꼭 지킬 항구(`due`)에 하나뿐인 사단은 다른 해안으로 부르지 않는다. 이미 거기를 지키거나 그리로 가는 사단이 먼저이고, 그다음은 가까운 사단이다. 그래서 적이 그대로면
-/// 부른 사단도 그대로다. 부른 사단은 다른 해안으로 다시 부르지 않는다. 사단(`stands`에서의 순번)과 갈 해안의 짝을 돌려준다.
+/// 온 적마다 하나, 해안마다 하나를 더 부른다. 꼭 지킬 항구([`Stretch::due`])에 하나뿐인 사단은 다른 해안으로 부르지 않는다. 이미 거기를
+/// 지키거나 그리로 가는 사단이 먼저이고, 그다음은 가까운 사단이다. 그래서 적이 그대로면 부른 사단도 그대로다. 부른 사단은 다른 해안으로 다시 부르지 않는다. 사단(`stands`에서의 순번)과 갈 해안의 짝을 돌려준다.
 pub(crate) fn call(
     map: &Map,
     ours: impl Fn(ProvinceId) -> bool,
     coast: &Coast,
-    due: impl Iterator<Item = ProvinceId>,
+    stretches: &[Stretch],
     landings: &[(ProvinceId, usize)],
     stands: &[Stand],
 ) -> Vec<Call> {
-    let keepers = keepers(due, stands);
+    let keepers = keepers(stretches, stands);
     let alarms: Vec<_> = landings.iter().filter(|l| coast.contains(l.0)).collect();
     let mut near: Vec<_> = alarms
         .iter()
