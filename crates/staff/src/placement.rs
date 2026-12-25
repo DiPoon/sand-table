@@ -210,28 +210,51 @@ impl Deployment<'_> {
         troops: &[usize],
         divisions: &[Division],
     ) -> Guard {
+        let mut stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
+        // 부른 사단 하나를 빈 항구에 두면, 거기를 지키던 사단으로 보고 부름부터 다시 센다. 한 번에 항구 하나가 차므로 끝난다.
+        loop {
+            match self.seat(army, mission, troops, &stands, divisions) {
+                Ok(guard) => return guard,
+                Err((i, port)) => stands[i].holds = Some(port),
+            }
+        }
+    }
+
+    /// 사단마다 지키던 칸이 `stands`일 때의 [`Deployment::deal`]. 꼭 지킬 항구가 비면, 거기로 갈 사단과 그 항구를 돌려준다.
+    fn seat(
+        &mut self,
+        army: &Army,
+        mission: &Mission,
+        troops: &[usize],
+        stands: &[Stand],
+        divisions: &[Division],
+    ) -> Result<Guard, Call> {
         let (control, faction) = (self.control, Some(self.faction));
         let ours = |p: ProvinceId| control[p.index()] == faction;
         let at: Vec<_> = troops.iter().map(|&i| divisions[i].location).collect();
-        let stands: Vec<_> = troops.iter().map(|&i| Stand::of(&divisions[i])).collect();
         let coast = coast::guarded(Some(mission)).expect("해안을 지키는 전선이다");
         let stretches = coast::stretches(self.map, ours, mission, &at);
         let due = stretches.iter().flat_map(|s| s.due.iter().copied());
-        let called = coast::call(self.map, ours, coast, due, self.landings, &stands);
+        let called = coast::call(self.map, ours, coast, due, self.landings, stands);
         let mut guard = Guard::default();
         let mut all: Vec<_> = troops.iter().filter_map(|&i| divisions[i].corps).collect();
         all.dedup();
         for stretch in stretches {
             let alarmed = called.iter().any(|c| stretch.troops.contains(&c.0));
-            let sent = self.leave_one(&stretch, stretch.sent(&called), troops, divisions);
+            let sent = stretch.sent(&called);
             let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
             let here = stretch.troops.iter().copied().filter(free);
+            let held: Vec<_> = here.clone().map(|i| stands[i].holds).collect();
             let here: Vec<_> = here.map(|i| troops[i]).collect();
             let shores: Vec<_> = sent.iter().map(|c| c.1).collect();
             let mut seats = stretch.seats(self.map, here.len(), &shores);
             if alarmed {
                 let mut posts: Vec<_> = sent.iter().map(|&(i, p)| (troops[i], p)).collect();
+                let here: Vec<_> = here.iter().copied().zip(held).collect();
                 posts.extend(self.stay(&stretch, &here, &seats, &shores, divisions));
+                if let Some(back) = self.leave_one(&stretch, &sent, &posts, troops, divisions) {
+                    return Err(back);
+                }
                 let mut cells: Vec<_> = posts.iter().map(|post| post.1).collect();
                 cells.extend(seats.iter().map(|s| s.0));
                 cells.sort_unstable();
@@ -308,59 +331,48 @@ impl Deployment<'_> {
             guard.parties.extend(groups.into_iter().map(|g| (g.1, g.2)));
         }
         guard.sectors.sort_unstable();
-        guard
+        Ok(guard)
     }
 
-    /// 꼭 지킬 항구가 비어 있고 부르지 않은 사단으로는 메울 수 없으면, 부른 사단 가운데 가까운 하나를 거기에 세운다. 부른 해안에는 하나를
-    /// 남긴다. `sent`는 부른 사단(`troops`에서의 순번)과 갈 칸이다.
+    /// 다 앉힌 다음에도(`posts`) 빈 꼭 지킬 항구가 있으면, 부른 사단(`sent`: `troops`에서의 순번과 갈 칸) 가운데 가까운 하나와 그 항구를
+    /// 돌려준다. 부른 해안에는 하나를 남긴다.
     fn leave_one(
         &mut self,
         stretch: &Stretch,
-        mut sent: Vec<Call>,
+        sent: &[Call],
+        posts: &[(usize, ProvinceId)],
         troops: &[usize],
         divisions: &[Division],
-    ) -> Vec<Call> {
-        let holds = |i: usize| Stand::of(&divisions[troops[i]]).holds;
-        for &port in &stretch.due {
-            let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
-            let mut rest = stretch.troops.iter().copied().filter(free);
-            // 다른 항구에 하나뿐인 사단과 국경에 선 사단이 아니면 메울 수 있다.
-            let mut fills = |i: usize| match holds(i) {
-                Some(p) => p == port || !(stretch.due.contains(&p) || stretch.border.contains(&p)),
-                None => true,
-            };
-            if sent.iter().any(|c| c.1 == port) || rest.any(&mut fills) {
-                continue;
-            }
-            let many = |p: ProvinceId| sent.iter().filter(|c| c.1 == p).count() > 1;
-            let near = sent.iter().enumerate().filter(|(_, c)| many(c.1));
-            let near = near.filter_map(|(at, c)| {
+    ) -> Option<Call> {
+        let count = |p: ProvinceId| posts.iter().filter(|post| post.1 == p).count();
+        for &port in stretch.due.iter().filter(|&&port| count(port) == 0) {
+            let near = sent.iter().filter(|c| count(c.1) > 1);
+            let near = near.filter_map(|c| {
                 let d = &divisions[troops[c.0]];
-                Some((self.costs.from(d.location).to(port)?, d.id, at))
+                Some((self.costs.from(d.location).to(port)?, d.id, c.0))
             });
-            if let Some((_, _, at)) = near.min() {
-                sent[at].1 = port;
+            if let Some((_, _, i)) = near.min() {
+                return Some((i, port));
             }
         }
-        sent.sort_by_key(|c| c.1);
-        sent
+        None
     }
 
-    /// 앞바다에 적이 있는 동안, 부르지 않은 사단(`troops`)이 설 칸. 지키거나 가고 있는 칸을 그대로 지킨다. 다 부른 뒤에 비는 국경 칸과 꼭
+    /// 앞바다에 적이 있는 동안, 부르지 않은 사단(`troops`: 사단과 지키던 칸)이 설 칸. 지키거나 가고 있는 칸을 그대로 지킨다. 다 부른 뒤에 비는 국경 칸과 꼭
     /// 지킬 항구만, 겹쳐 섰거나 덜 급한 해안에 선 사단 가운데 가까운 것이 메운다.
     ///
     /// 배는 몇 틱마다 움직인다. 그때마다 온 땅의 자리를 새로 나누면 먼 데서 오던 사단이 걸음을 잃고 끝내 닿지 못한다.
     fn stay(
         &mut self,
         stretch: &Stretch,
-        troops: &[usize],
+        troops: &[(usize, Option<ProvinceId>)],
         seats: &[Seat],
         shores: &[ProvinceId],
         divisions: &[Division],
     ) -> Vec<(usize, ProvinceId)> {
         let must = |p: ProvinceId| stretch.border.contains(&p) || stretch.due.contains(&p);
-        let holds = |i: usize| Stand::of(&divisions[i]).holds.filter(|&p| stretch.has(p));
-        let mut posts: Vec<_> = troops.iter().map(|&i| (i, holds(i))).collect();
+        let holds = |post: Option<ProvinceId>| post.filter(|&p| stretch.has(p));
+        let mut posts: Vec<_> = troops.iter().map(|&(i, post)| (i, holds(post))).collect();
         let count = |posts: &[(usize, Option<ProvinceId>)], p: ProvinceId| {
             posts.iter().filter(|post| post.1 == Some(p)).count()
         };

@@ -833,3 +833,21 @@ fn a_shore_lost_on_the_way_costs_no_steps_on_the_same_road() {
     }
     assert!(checked > 0);
 }
+
+/// 적이 앞바다에 있는 동안 새 사단이 들어 꼭 지킬 항구가 늘면, 부른 사단 가운데 하나가 거기로 간다. 새 사단은 국경의 빈칸으로 간다.
+#[test]
+fn a_port_that_begins_to_matter_under_alarm_is_manned() {
+    let mut g = Game::new(mixed(), &[8; 7], &[6]);
+    let last = g.state.divisions.iter_mut().find(|d| d.id.0 == 7);
+    last.unwrap().army = None;
+    assert_eq!(g.operate(Task::Front(p(8))), []);
+    put(&mut g, 18);
+    g.wait(100);
+    assert_eq!((g.due(), g.count(12)), (vec![], 2));
+    let last = g.state.divisions.iter_mut().find(|d| d.id.0 == 7);
+    last.unwrap().army = Some(A);
+    g.wait(100);
+    assert_eq!(g.due(), [16]);
+    assert_eq!([12, 16].map(|at| g.count(at)), [2, 1]);
+    returns_quietly(&mut g, "after");
+}
