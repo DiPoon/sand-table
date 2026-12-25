@@ -1,6 +1,7 @@
 // Why a division does not get what it needs, and a factory stands still for want of room, in words.
 // Knows the store, not the DOM.
 
+import { WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import type { Division, ProvinceState, Store } from "./store";
 import { S } from "./strings";
@@ -29,9 +30,10 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  *   found, or found no way that could carry more
  * - saving: the products are kept for what is done in the province, or for the front
  * - soon: it filled up since the staff last looked, and there is a hub with room
+ * - noCorps: divisions are raised, but for no corps that stands in this land. Of a hub that reaches no other one too: it needs no way out then
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "rally" | "queue" | "saving" | "soon";
+export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "rally" | "queue" | "saving" | "soon" | "noCorps";
 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
@@ -96,11 +98,30 @@ const on = (store: Store, kind: ProductionKind) => store.building.list().lines.s
 // More factories use some of it now, and make more to use later.
 const raises = (store: Store) => on(store, ProductionKind.RAISE);
 
+/**
+ * Whether divisions are raised, but not in the land of this province: there is a hub, and no corps that receives them stands there.
+ * The staff raises where a corps can walk from. Of a corps without divisions the screen does not know where that is.
+ */
+function noCorpsHere(store: Store, province: number): boolean {
+  const { provinces, static: st, production: { receivers } } = store;
+  if (!raises(store) || !receivers.length) return false;
+  const seen = new Set([province]);
+  for (const here of seen) for (const next of st!.neighbours[here]) if (provinces[next]?.own && st!.passable(next)) seen.add(next);
+  if (![...seen].some((p) => provinces[p].hub > 0)) return false;
+  if (store.works.some((w) => w.kind === WorkKind.RAISE && seen.has(w.province))) return false;
+  // Who fights in enemy land walks back to the land next to it.
+  const stands = (d: Division) => seen.has(d.province) || (!provinces[d.province]?.own && st!.neighbours[d.province].some((n) => seen.has(n)));
+  return receivers.every(({ army }) => {
+    const troops = store.divisions.filter((d) => d.own && d.army === army);
+    return troops.length > 0 && !troops.some(stands);
+  });
+}
+
 export function adviceFor(store: Store, province: number): Advice {
   const { supply } = store;
   if (filledUp(store, province)) return "rally";
   if (supply.queued.includes(province)) return "queue";
-  if (isCutOff(store, province)) return "cut";
+  if (isCutOff(store, province)) return store.provinces[province].hub > 0 && noCorpsHere(store, province) ? "noCorps" : "cut";
   // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
     if (!on(store, ProductionKind.RAILS)) return "carry";
@@ -108,7 +129,8 @@ export function adviceFor(store: Store, province: number): Advice {
   }
   if (supply.saving.includes(province)) return "saving";
   if (reaches(store, province, (p) => !!p.own && p.own.stock < ROOMY * store.storage(p))) return "soon";
-  return raises(store) ? "full" : "use";
+  if (!raises(store)) return "use";
+  return noCorpsHere(store, province) ? "noCorps" : "full";
 }
 
 /** What the panel of a province says when its factory stands still for want of room, or "". */

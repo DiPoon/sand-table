@@ -1,9 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
 import { adviceFor, cutOff, fullText, lackText, shortIn, urgent } from "./lack";
-import { type Division, type Standing, StaticInfo, Store } from "./store";
+import { type Division, type Standing, StaticInfo, Store, type Work } from "./store";
 import { S } from "./strings";
 
 const division = (id: number, province: number, lack: Lack, strength = 100) =>
@@ -104,6 +104,41 @@ describe("what frees a factory without room", () => {
     expect(adviceFor(store, 0)).toBe("use");
     turn(store, ProductionKind.RAISE);
     turn(store, ProductionKind.RAILS); // of no use: the ways are not full
+    expect(adviceFor(store, 0)).toBe("full");
+  });
+
+  it("is a corps to raise for, where divisions are raised but no corps that receives them stands", () => {
+    // 3 is own land over water, and 4 is enemy land next to ours.
+    const store = make();
+    store.static = new StaticInfo(create(StaticDataSchema, {
+      terrains: [{ passable: true }], provinces: [{}, {}, {}, {}, {}], edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }, { a: 2, b: 4 }],
+      economy: { hubStorage: [2_000_000n], cellStorage: 500_000n },
+    }));
+    store.provinces.push({ ...store.provinces[2], own: { stock: 0, factoryWork: 0, hubWork: 0 } }, { controller: 2, visible: true, inBattle: false, factory: 0, hub: 0 });
+    const corps = (army: number, ...at: number[]) => at.map((p, i) => ({ ...division(army * 10 + i, p, Lack.UNSPECIFIED), army }));
+    store.production.receivers = [{ army: 1, progress: ProductionProgress.WORKING }];
+    store.divisions = [...corps(1, 3), ...corps(2, 0)];
+    expect(adviceFor(store, 0)).toBe("use"); // nothing is raised at all
+    turn(store, ProductionKind.RAISE);
+    expect(adviceFor(store, 0)).toBe("noCorps");
+    // The only hub of its land: a way out is not what it needs, but it is told as one that has none.
+    expect(adviceFor(store, 3)).toBe("cut");
+    store.divisions = corps(1, 0);
+    expect(adviceFor(store, 3)).toBe("noCorps");
+    expect(cutOff(store, [0, 3])).toEqual([3]);
+    // One that stands there, or fights next to it, is raised for there.
+    for (const at of [0, 2, 4]) {
+      store.divisions = corps(1, 3, at);
+      expect(adviceFor(store, 0)).toBe("full");
+    }
+    store.divisions = corps(1, 3);
+    store.works = [{ kind: WorkKind.RAISE, province: 2 } as Work];
+    expect(adviceFor(store, 0)).toBe("full");
+    store.works = [];
+    // Without any that receive, divisions are raised for no corps, anywhere; of an empty one the land is not known.
+    store.production.receivers = [];
+    expect(adviceFor(store, 0)).toBe("full");
+    store.production.receivers = [{ army: 5, progress: ProductionProgress.WORKING }];
     expect(adviceFor(store, 0)).toBe("full");
   });
 

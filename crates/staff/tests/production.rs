@@ -4291,6 +4291,70 @@ fn a_land_without_a_corps_builds_factories_instead_of_waiting_for_divisions() {
     }
 }
 
+/// 땅이 하나뿐이면, 플레이어가 창설 하나를 취소하거나 만들고 있는 허브를 철거시켜도 끝없는 줄의 아래에는 차례가 오지 않는다.
+#[test]
+fn in_one_land_nothing_below_the_raising_gets_a_turn_when_a_work_or_the_hub_goes() {
+    for raze in [false, true] {
+        let (mut world, corps) = rich(3);
+        if raze {
+            for (_, province) in (0..).zip(&mut world.provinces).filter(|(at, _)| *at != 1) {
+                province.hub = 0;
+            }
+        }
+        let mut game = chosen(world, &[corps]);
+        let mut list = game.list(&[Line::Raise, Line::Factories]);
+        let at = |line| list.lines.iter().position(|l| l.0 == line).unwrap();
+        let (raise, factories) = (at(Line::Raise), at(Line::Factories));
+        list.lines.swap(raise, factories);
+        game.give(&list);
+        game.run(20);
+        assert!(game.staff.standing(Line::Factories).unreached);
+        let running = game.auto(Line::Raise);
+        assert!(running.len() > 1);
+        game.step(vec![if raze {
+            Basic::Demolish {
+                facility: Build::Hub,
+                provinces: vec![p(1)],
+            }
+        } else {
+            Basic::CancelWorks {
+                works: vec![running[0].id],
+                by: None,
+            }
+        }]);
+        for _ in 0..8 {
+            game.run(6);
+            if game.auto(Line::Raise).is_empty() {
+                break; // 만들던 것이 끝났다. 이제 쓰는 것이 없다
+            }
+            assert!(game.staff.standing(Line::Factories).unreached, "{raze}");
+            assert!(game.auto(Line::Factories).is_empty(), "{raze}");
+        }
+    }
+}
+
+/// 군단마다의 수를 정한 창설도 같다: 떨어진 땅에서 버리는 것이 본토의 공장 짓기를 멈추지 않는다.
+#[test]
+fn what_a_land_without_a_corps_wastes_does_not_stop_the_factories_at_home() {
+    let mut game = overseas_land(false);
+    for at in (0..24).filter(|at| at % 6 > 3) {
+        game.state.provinces[at].factory = 10; // 더 지을 것이 없다
+        game.state.provinces[at].stock = game.world().rules.economy.storage(1);
+    }
+    let mut list = game.staff.production().clone();
+    list.per_corps = Some(8);
+    game.give(&list);
+    let home = |game: &Match| -> u32 {
+        let cells = (0..24).filter(|at| at % 6 < 2);
+        cells
+            .map(|at| u32::from(game.state.provinces[at].factory))
+            .sum()
+    };
+    let before = home(&game);
+    game.run(1_000);
+    assert!(home(&game) > before + 10, "{before} -> {}", home(&game));
+}
+
 /// 받는 군단이 없으면 만든 허브에 군단 없이 둔다. 군단의 구성은 바뀌지 않고, 군단마다의 수에 묶이지 않는다.
 #[test]
 fn with_no_corps_to_receive_them_divisions_stay_in_none() {

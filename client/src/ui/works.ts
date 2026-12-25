@@ -188,15 +188,16 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
  * held, and no line between takes the products. Works go on only once some is piled up over the goal.
  */
 function pilesUp(store: Store, row: Row): boolean {
-  const { list, standings, held, works: own } = store.production;
+  const { list, standings, held } = store.production;
   const at = (kind: ProductionKind) => list.lines.findIndex((l) => l.kind === kind);
   const [stock, line] = [at(ProductionKind.STOCK), at(row.line)];
   if (stock < 0 || stock > line || !list.lines[stock].on) return false;
   if (standings.find((s) => s.kind === ProductionKind.STOCK)?.progress !== ProductionProgress.MET) return false;
   const works = row.jobs.flatMap((j) => j.works);
-  const above = (w: Work) => at(own.get(w.id) ?? ProductionKind.MANUAL) < line;
-  return works.length > 0 && works.every((w) => w.paused && held.has(w.id) && !store.supply.rally.includes(w.province))
-    && !store.works.some((w) => w.received > 0 && above(w));
+  // What the lines above take, or save up for: divisions that are refilled count too.
+  const takes = store.building.rows().some((r) => r.line !== undefined && at(r.line) < line && r.received > 0)
+    || standings.some((s) => at(s.kind) < line && s.progress === ProductionProgress.SAVING);
+  return works.length > 0 && works.every((w) => w.paused && held.has(w.id) && !store.supply.rally.includes(w.province)) && !takes;
 }
 
 /** What keeps products from every work of a line, or from its divisions, if it is not that the lines above take them. */

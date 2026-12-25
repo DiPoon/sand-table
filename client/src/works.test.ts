@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind as Line, ProductionPlanSchema, ProductionProgress, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import { LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
+import { type Division, LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus, lineStatus } from "./ui/works";
 import { edgesOf, MAX_WORKS, moved, standard, switched, type WorksCommand } from "./works";
@@ -305,17 +305,18 @@ describe("what a line of the list says", () => {
 
 describe("a line that waits for a little more stock", () => {
   // The line of the works has one held work in P1, and another line above it one in P2.
-  const says = ({ stock = ProductionProgress.MET, held = true, taken = 0, stockOn = true, rally = [] as number[], first = LINES } = {}) => {
+  const says = ({ stock = ProductionProgress.MET, held = true, taken = 0, stockOn = true, rally = [] as number[], first = LINES, front = ProductionProgress.WORKING, refilled = 0 } = {}) => {
     const store = makeStore([], [{ province: 1, paused: true }, { province: 2, received: taken }]);
     store.planned(create(StaffPlanSchema, {
       supply: { rally },
       production: {
         list: { lines: first.map((kind) => ({ kind, on: kind !== Line.STOCK || stockOn })), stock: 500, works: 12 },
-        standings: first.map((kind) => ({ kind, progress: kind === Line.STOCK ? stock : ProductionProgress.WORKING })),
+        standings: first.map((kind) => ({ kind, progress: kind === Line.STOCK ? stock : kind === Line.FRONT ? front : ProductionProgress.WORKING })),
         works: [{ id: 1, line: Line.FACTORIES }, { id: 2, line: Line.FRONT }],
         held: held ? [1] : [],
       },
     }));
+    store.divisions = [{ own: true, province: 0, type: 0, strength: 50, received: refilled } as Division];
     const row = store.building.rows().find((r) => r.line === Line.FACTORIES)!;
     return lineStatus(store, { ...row, unreached: false }).text;
   };
@@ -328,6 +329,8 @@ describe("a line that waits for a little more stock", () => {
     expect(says({ stock: ProductionProgress.WORKING })).not.toContain(S.line.pilingUp);
     expect(says({ held: false })).not.toContain(S.line.pilingUp);
     expect(says({ taken: 5 })).not.toContain(S.line.pilingUp);
+    expect(says({ refilled: 5 })).not.toContain(S.line.pilingUp); // a division, not a work
+    expect(says({ front: ProductionProgress.SAVING })).not.toContain(S.line.pilingUp);
     expect(says({ stockOn: false })).not.toContain(S.line.pilingUp);
     expect(says({ rally: [1] })).not.toContain(S.line.pilingUp);
     const below = [...LINES.filter((l) => l !== Line.STOCK), Line.STOCK];
