@@ -41,11 +41,16 @@ const left = (store: Store, ids: readonly number[]) =>
   Math.max(0, ...ids.flatMap((id) => store.division(id) ?? []).map((d) => store.static!.ticks(d.type, d.province, d.path)));
 
 /** What a convoy is at, `short` for a card. */
-export function convoyText(store: Store, { ships, troops, gather, to, sailing }: Escort): { short: string; text: string } {
+export function convoyText(store: Store, { ships, troops, gather, to, sailing }: Escort): { short: string; text: string; stuck: boolean } {
+  // Those that were driven back to the sea stay there until they are sent again, and the warships with them.
+  const waiting = troops.flatMap((id) => store.division(id) ?? []);
+  if (sailing && waiting.length && waiting.every((d) => store.afloat(d) && !d.retreating && !d.path.length)) {
+    return { short: S.lanes.drivenBack(0), text: S.lanes.drivenBack(waiting.length), stuck: true };
+  }
   const ticks = left(store, sailing ? troops : [...troops, ...ships]);
   const at = placeName(store.static, sailing ? to : gather);
   const { escorting, gathering } = S.lanes;
-  return { short: (sailing ? escorting : gathering)(0, at, ticks), text: (sailing ? escorting : gathering)(troops.length, at, ticks) };
+  return { short: (sailing ? escorting : gathering)(0, at, ticks), text: (sailing ? escorting : gathering)(troops.length, at, ticks), stuck: false };
 }
 
 /** What those of a fleet that go after an enemy are doing, or "". */
@@ -129,7 +134,7 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; short?: str
   const { watch } = fleet;
   const after = chasing(store, fleet);
   const convoy = store.escorts.find((e) => e.ships.some((id) => fleet.ships.includes(id)));
-  if (convoy) return { ...convoyText(store, convoy), stuck: false };
+  if (convoy) return convoyText(store, convoy);
   if (after) return { text: after, stuck: false };
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };

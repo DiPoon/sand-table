@@ -464,6 +464,8 @@ export const S = {
     /** `n`: with how many divisions, or 0 where there is no room for it. `ticks`: until the last is there, and they leave. */
     gathering: (n: number, at: string, ticks: number) => (n ? `사단 ${n}개와 모이는 중 · ${at} · 떠나기까지 ${span(ticks)}` : `모이는 중 · ${at} · ${span(ticks)}`),
     escorting: (n: number, to: string, ticks: number) => (n ? `사단 ${n}개 호위 중 · ${to}까지 ${span(ticks)}` : `호위 중 · ${to} · ${span(ticks)}`),
+    /** Divisions at sea that fell back from the shore, or 0 where there is no room for how many. */
+    drivenBack: (n: number) => (n ? `밀려난 사단 ${n}개 곁에서 기다림 · 그 사단을 다시 보낼 때까지` : "밀려난 사단 곁에서 기다림"),
     resting: "쉬는 중",
     returning: "지쳐서 돌아가는 중",
     spent: "멈춤: 지쳤음",

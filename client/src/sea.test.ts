@@ -12,7 +12,7 @@ import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, supplied } from "./enemy-ships";
-import { calledOff, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
+import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store, type Work } from "./store";
@@ -305,6 +305,23 @@ describe("what those at sea are doing", () => {
     store.provinces[1].inBattle = false;
     store.escorts = [{ ...convoy, sailing: true }];
     expect(all()[0]).toEqual({ what: "holding", direct: false });
+  });
+
+  it("of an escort whose divisions were driven back: it waits with them until they are sent again", () => {
+    const convoy = { ships: [9], troops: [1, 2], gather: 1, waters: 2, to: 5, sailing: true };
+    const card = (...divisions: Parameters<typeof start>[0]) => {
+      start([...divisions, ship(9, 4)]);
+      const { short, stuck } = convoyText(store, convoy);
+      return [short, stuck];
+    };
+    const waits = [S.lanes.drivenBack(0), true];
+    expect(card(ours(1, 4), ours(2, 4))).toEqual(waits);
+    expect(card(ours(1, 4))).toEqual(waits); // the other is ashore, or lost
+    expect(convoyText(store, convoy).text).toBe("밀려난 사단 1개 곁에서 기다림 · 그 사단을 다시 보낼 때까지");
+    // Not while one still falls back or has somewhere to go, nor as they are about to go on board.
+    expect(card(ours(1, 4), ours(2, 4, { retreating: true }))[1]).toBe(false);
+    expect(card(ours(1, 4), ours(2, 4, { path: [5] }))[1]).toBe(false);
+    expect(card(ours(1, 1), ours(2, 1))[1]).toBe(false);
   });
 
   it("of a warship: it is mended off a port alone", () => {
