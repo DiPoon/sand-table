@@ -350,7 +350,8 @@ export class ArmyBar {
   }
 
   private showCards(store: Store, state: ArmyBarState) {
-    this.cards.classList.toggle("stacked", state.selected !== 0 && store.divisions.some((d) => d.own && store.isShip(d)));
+    const stacked = state.selected !== 0 && store.divisions.some((d) => d.own && store.isShip(d));
+    this.cards.classList.toggle("stacked", stacked);
     const st = store.static!;
     const { plans, picked } = state;
     const troops = new Map<number, number>();
@@ -445,16 +446,23 @@ export class ArmyBar {
       const own = store.fleets.find((f) => f.number === n);
       const watch = own && watchOf(store, own);
       const { org, weary } = organization(store, ships);
-      const bar = el("span", weary ? "mini org weary" : "mini org", el("span", "army-org", box));
-      bar.style.width = `${org}%`;
-      bar.parentElement!.title = S.fleetOrg(org, weary);
-      if (weary) el("span", "army-weary", box.querySelector<HTMLElement>(".army-line")!, S.wearyShips(weary));
-      if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.text);
+      el("span", "mini org", el("span", "army-org", box)).style.width = `${org}%`;
+      box.classList.toggle("weary", weary > 0);
+      box.title = S.fleetOrg(org, weary);
       const busy = pressing(ships.map((d) => doing(store, d).what));
+      const line = box.querySelector<HTMLElement>(".army-line")!;
+      if (stacked && (busy === "fighting" || busy === "retreating")) { // room for one word: this, and the card is red as well
+        line.replaceChildren();
+        el("span", "army-exec", line, S.roster.doing[busy]);
+        continue;
+      }
+      if (weary && stacked) line.replaceChildren();
+      if (weary) el("span", "army-weary", line, stacked ? S.wearyOf(weary, ships.length) : S.wearyShips(weary));
+      if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.text);
       // The word on the watch says where it is out to, and that it rests.
       const more = busy === "fighting" || busy === "retreating" || (busy === "moving" && own?.watch?.out === -1);
-      if (busy && (!watch?.text || more)) {
-        el("span", "army-exec", (box.querySelector(".army-watch") ?? box.querySelector(".army-line")) as HTMLElement, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
+      if (busy && (!watch?.text || more) && !(weary && stacked)) {
+        el("span", "army-exec", box.querySelector<HTMLElement>(".army-watch") ?? line, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
       }
     }
   }
