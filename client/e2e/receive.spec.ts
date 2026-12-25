@@ -125,14 +125,16 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     expect(await marked()).toBe(0);
     await page.locator(".army.loose").click();
     await expect.poll(marked).toBeGreaterThan(0);
+    // Around the hub with the fewest divisions, the same all the way in: a mark that finds no room is left out, and there it has some.
+    const quiet = await page.evaluate(() => {
+      const s = window.sandtable.store;
+      const hubs = s.divisions.filter((d) => d.own && !d.army && s.provinces[d.province].hub > 0).map((d) => d.province);
+      return hubs.reduce((a, b) => (s.divisionsIn(b).length < s.divisionsIn(a).length ? b : a));
+    });
     for (const mode of ["political", "economy"]) {
       await page.locator(`.mapmodes button[data-mode="${mode}"]`).click();
       for (const closer of [0, -600, -600]) {
-        const at = await page.evaluate(() => {
-          const g = window.sandtable, s = g.store;
-          const p = s.divisions.find((d) => d.own && !d.army && s.provinces[d.province].hub > 0)!.province;
-          return g.screenOf(p)!;
-        });
+        const at = await page.evaluate((p) => window.sandtable.screenOf(p)!, quiet);
         if (closer) {
           await page.mouse.move(at.x, at.y);
           await page.mouse.wheel(0, closer);

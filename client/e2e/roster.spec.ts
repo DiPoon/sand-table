@@ -282,14 +282,17 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
 
   await test.step("a double click brings the map to the division", async () => {
     // The lowest row in sight at the end of the list, from the corps itself: the
-    // first click folds its orders away, and the list grows and moves.
+    // first click folds its orders away, and the list grows and moves. Of a division
+    // with no more than one other beside it: in a crowd it may be under the "+N".
     await card(page, first).click();
     await page.locator(".roster-list").hover();
     await page.mouse.wheel(0, 5000);
     await ticks(page, 3);
     const id = await page.locator(".roster-list").evaluate((l) => {
       const { bottom } = l.getBoundingClientRect();
-      return Number([...l.querySelectorAll("li")].filter((r) => r.getBoundingClientRect().bottom <= bottom).at(-1)!.dataset.division);
+      const { store } = window.sandtable;
+      const rows = [...l.querySelectorAll("li")].filter((r) => r.getBoundingClientRect().bottom <= bottom).map((r) => Number(r.dataset.division));
+      return rows.filter((id) => store.divisionsIn(store.division(id)!.province).length <= 2).at(-1)!;
     });
     const spot = await on(page, id);
     await page.mouse.move(spot.x, spot.y);

@@ -1,7 +1,8 @@
 // Why a division does not get what it needs, and a factory stands still for want of room, in words.
 // Knows the store, not the DOM.
 
-import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
+import { WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
 import type { Division, ProvinceState, Store } from "./store";
 import { S } from "./strings";
 
@@ -29,9 +30,10 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  *   found, or found no way that could carry more
  * - saving: the products are kept for what is done in the province, or for the front
  * - soon: it filled up since the staff last looked, and there is a hub with room
+ * - noCorps: divisions are raised, but for no corps that stands in this land. Of a hub that reaches no other one too, if no way out can be won by land
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "rally" | "queue" | "saving" | "soon";
+export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "rally" | "queue" | "saving" | "soon" | "noCorps";
 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
@@ -96,11 +98,66 @@ const on = (store: Store, kind: ProductionKind) => store.building.list().lines.s
 // More factories use some of it now, and make more to use later.
 const raises = (store: Store) => on(store, ProductionKind.RAISE);
 
-export function adviceFor(store: Store, province: number): Advice {
+/**
+ * Whether divisions are raised, but not in the land of this province: there is a hub, and it is the land of no corps that receives
+ * them. The staff raises where most of a corps stands, or along its front. Where the screen cannot tell, this is false.
+ */
+function noCorpsHere(store: Store, province: number, land: Land): boolean {
+  const { provinces, static: st, production: { receivers } } = store;
+  if (!raises(store) || !receivers.length) return false;
+  const here = land.get(province);
+  const inHere = (p: number) => land.get(p) === here;
+  if (here === undefined || !provinces.some((p, id) => p.hub > 0 && inHere(id))) return false;
+  if (store.works.some((w) => w.kind === WorkKind.RAISE && inHere(w.province))) return false;
+  // Who fights in enemy land walks back to the land next to it.
+  const standsIn = (at: number) => new Set((land.has(at) ? [at] : st!.neighbours[at]).flatMap((p) => land.get(p) ?? []));
+  return receivers.every(({ army, progress }) => {
+    if (progress === ProductionProgress.GIVEN_UP) return true;
+    const corps = store.armies.find((a) => a.id === army);
+    // One with orders of its own is not on the front of its field army.
+    const holder = corps && !corps.queue.length && corps.destination === undefined && store.armies.find((a) => a.id === corps.parent) || corps;
+    const fronts = holder?.queue[0]?.kind === MissionKind.FRONT ? holder.queue[0].borders : [];
+    if (fronts.length) return !fronts.some((b) => inHere(b.friendly));
+    const troops = new Map<number, number>();
+    for (const d of store.divisions) if (d.own && d.army === army) for (const l of standsIn(d.province)) troops.set(l, (troops.get(l) ?? 0) + 1);
+    return troops.size > 0 && (troops.get(here) ?? 0) < Math.max(...troops.values());
+  });
+}
+
+type Land = ReadonlyMap<number, number>;
+
+/** The own land by province: a number for each that divisions can walk in, in a battle or not. */
+export function walkable({ provinces, static: st }: Store): Land {
+  const land = new Map<number, number>();
+  const ours = (id: number) => !!provinces[id]?.own && st!.passable(id);
+  for (let from = 0; from < provinces.length; from++) {
+    if (land.has(from) || !ours(from)) continue;
+    const seen = [from];
+    land.set(from, from);
+    for (const here of seen) for (const next of st!.neighbours[here]) if (!land.has(next) && ours(next)) {
+      land.set(next, from);
+      seen.push(next);
+    }
+  }
+  return land;
+}
+
+/** Whether the land of a province borders on land of others: a way back could be won there. */
+function borders(store: Store, province: number, land: Land): boolean {
+  const { provinces, static: st } = store;
+  return [...land].some(([p, l]) => l === land.get(province) && st!.neighbours[p].some((n) => st!.passable(n) && !provinces[n]?.own));
+}
+
+/** To ask it of many provinces, go over the land once and pass it. */
+export function adviceFor(store: Store, province: number, land?: Land): Advice {
   const { supply } = store;
+  const withoutCorps = (closed: boolean) => {
+    const known = land ?? walkable(store);
+    return !(closed && borders(store, province, known)) && noCorpsHere(store, province, known);
+  };
   if (filledUp(store, province)) return "rally";
   if (supply.queued.includes(province)) return "queue";
-  if (isCutOff(store, province)) return "cut";
+  if (isCutOff(store, province)) return store.provinces[province].hub > 0 && withoutCorps(true) ? "noCorps" : "cut";
   // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
     if (!on(store, ProductionKind.RAILS)) return "carry";
@@ -108,7 +165,8 @@ export function adviceFor(store: Store, province: number): Advice {
   }
   if (supply.saving.includes(province)) return "saving";
   if (reaches(store, province, (p) => !!p.own && p.own.stock < ROOMY * store.storage(p))) return "soon";
-  return raises(store) ? "full" : "use";
+  if (!raises(store)) return "use";
+  return withoutCorps(false) ? "noCorps" : "full";
 }
 
 /** What the panel of a province says when its factory stands still for want of room, or "". */
