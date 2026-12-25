@@ -1050,8 +1050,8 @@ export const S = {
   } satisfies Record<Tool, string>,
   // The seas closed to supplies
   waters: {
-    closePort: "이 항구의 뱃길 막기",
-    openPort: "이 항구의 뱃길 다시 열기",
+    closePort: "뱃길 막기",
+    openPort: "뱃길 다시 열기",
     portHint: "이 항구로 오가는 보급을 배로 보내지 않습니다. 바로 앞의 바다를 모두 막는 것과 같습니다 · 사단과 군함은 그대로 지납니다",
     portAsk: (at: string) => `${at}의 뱃길을 막을까요?`,
     portText: (ports: string[]) => `그 앞바다를 지나는 ${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,

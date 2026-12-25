@@ -551,7 +551,7 @@ describe("news of the sea", () => {
     expect(lines[3].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3"));
     expect(lines[4].text).toBe("8함 외 1척 · P2에 다 왔습니다");
     expect(lines[5]).toMatchObject({ story: 1, again: true });
-    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳(으)로 가던 것 · 보이는 적 군함 2척 · 지키려면 함대에 바닷길 지키기(V) · 그 바다만 피하려면 경제 지도의 \"바닷길 막기\"로 칠하기 · P5(으)로 아예 보내지 않으려면 그 항구를 눌러 \"이 항구의 뱃길 막기\"");
+    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳(으)로 가던 것 · 보이는 적 군함 2척 · 지키려면 함대에 바닷길 지키기(V) · 그 바다만 피하려면 경제 지도의 \"바닷길 막기\"로 칠하기 · P5(으)로 아예 보내지 않으려면 그 항구를 눌러 \"뱃길 막기\"");
     expect(lines[6].text).toBe("A 군함 2척이 P1 가까운 바다에 보입니다");
   });
 });

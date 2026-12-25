@@ -1729,6 +1729,13 @@ button.danger {
   gap: 8px;
   margin-top: 12px;
 }
+.site-stores {
+  display: flex;
+  gap: 6px;
+}
+.site-stores .rally {
+  flex: 1;
+}
 .site-build {
   display: flex;
   flex-direction: column;

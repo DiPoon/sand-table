@@ -100,10 +100,10 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     await shot(page, "severed");
     // One press on the port does all of it, both ways.
     const lanes = page.locator(".panel .port-lanes");
-    await expect(lanes).toHaveText("이 항구의 뱃길 다시 열기");
+    await expect(lanes).toHaveText("뱃길 다시 열기");
     await lanes.click();
     await expect.poll(() => closed(page)).toEqual([]);
-    await expect(lanes).toHaveText("이 항구의 뱃길 막기");
+    await expect(lanes).toHaveText("뱃길 막기");
     await shot(page, "port");
     await lanes.click();
     await expect.poll(async () => (await closed(page)).sort()).toEqual([...off].sort());

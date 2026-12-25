@@ -68,11 +68,12 @@ export class SiteControls {
       b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
       return b;
     };
-    this.rally = button(this.root, "rally");
+    const stores = el("div", "site-stores", this.root);
+    this.rally = button(stores, "rally");
     this.rally.textContent = S.rally;
-    this.lanes = button(this.root, "port-lanes");
+    this.lanes = button(stores, "port-lanes");
     this.lanes.title = S.waters.portHint;
-    this.shut = el("p", "status-line shortage", this.root);
+    this.shut = el("div", "", this.root);
     const row = el("div", "site-build", this.root);
     this.build = { factory: button(row, "build-factory"), hub: button(row, "build-hub") };
     this.form = el("div", "raise", this.root);
@@ -135,8 +136,10 @@ export class SiteControls {
     setText(this.lanes, closed ? S.waters.openPort : S.waters.closePort);
     this.lanes.onclick = () => this.actions.closePort(province, !closed);
     const shut = shutHint(store, province);
-    this.shut.hidden = !shut;
-    setText(this.shut, shut);
+    if (this.shut.textContent !== shut) {
+      this.shut.replaceChildren();
+      if (shut) el("p", "status-line shortage", this.shut, shut);
+    }
     this.updateRazes(store, province);
     const kinds = { factory: WorkKind.FACTORY, hub: WorkKind.HUB } as const;
     for (const key of ["factory", "hub"] as const) {
