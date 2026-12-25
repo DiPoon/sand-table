@@ -151,7 +151,10 @@ pub(crate) fn resume(
         let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
-        if by_hand == Some(Way::CutShort) {
+        // 물러나는 사단의 이동은 서버가 이미 거뒀다. 보낸 곳에 닿은 다음 밀려났는지는 여기서 알 수 없고, 어느 쪽이든 그
+        // 사단은 거기 있지 않으므로 알린다. 다 물러난 다음에 돌아왔을 때와 같다.
+        let repelled = d.retreating && plans.goals(d.id).is_some();
+        if repelled || by_hand == Some(Way::CutShort) {
             cut_short.push(d.id);
         }
         if d.assignment != Assignment::Manual {
