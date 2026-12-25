@@ -115,6 +115,9 @@ test("what happens at sea is one notice each, and leads there while the match ru
     const at = (await page.evaluate((far) => window.sandtable.screenOf(far), far))!;
     await page.mouse.click(at.x, at.y, { button: "right" });
     await expect(bare).toHaveText(/^런던 앞바다를 지킬/);
+    // And who is there to meet a landing.
+    const guards = await page.evaluate((id) => window.sandtable.store.divisionsIn(id).filter((d) => d.own && !d.retreating).length, london);
+    await expect(bare).toContainText(guards ? `런던에 사단 ${guards}개가 있습니다` : "런던에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요");
     await page.screenshot({ path: "test-results/screens/navy-bare.png" });
     // The map takes the click and hands it on.
     await expect(bare).toHaveClass(/link/);

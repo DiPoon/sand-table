@@ -316,7 +316,12 @@ export const S = {
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
-    bare: (ports: string[]) => `${ports[0]}${ports.length > 1 ? ` 외 ${ports.length - 1}곳` : ""} 앞바다를 지킬 성한 내 군함이 없습니다 · 적의 배가 오면 막을 것은 해안의 사단뿐입니다`,
+    bare: (ports: { name: string; divisions: number }[]) => {
+      const some = (of: { name: string }[]) => `${of[0].name}${of.length > 1 ? ` 외 ${of.length - 1}곳` : ""}`;
+      const empty = ports.filter((p) => !p.divisions);
+      const guarded = ports.length > 1 ? "항구마다 사단이 있습니다" : `${ports[0].name}에 사단 ${ports[0].divisions}개가 있습니다`;
+      return `${some(ports)} 앞바다를 지킬 성한 내 군함이 없습니다 · ${empty.length ? `${some(empty)}에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요` : guarded}`;
+    },
     beaten: (nation: string, n: number, sunk: number, at: string) => `${nation} 군함 ${n}척을 ${at}에서 물리쳤습니다${sunk ? ` · ${sunk}척은 가라앉음` : ""}`,
     struck: (who: string, at: string) => `${who}이(가) ${at}에서 적 군함에 맞고 있습니다`,
     driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,

@@ -821,7 +821,7 @@ describe("news of the warships of the player's", () => {
     store.provinces[1].factory ||= 1;
     return watch.observe(store).filter((e) => e.kind === "bare" || e.kind === "beaten");
   };
-  const bare = [{ kind: "bare", ports: [1] }];
+  const bare = [{ kind: "bare", ports: [1], guards: [0] }];
 
   it("tells of a port that counts as soon as the last warship that holds the sea off it is sent away", () => {
     expect(begin([ship(1, 2), ship(2, 104)])).toEqual([]);
@@ -834,6 +834,20 @@ describe("news of the warships of the player's", () => {
     after({ divisions: [ship(2, 104)] });
     for (let i = 0; i < 240; i++) after();
     expect(after({ divisions: [ship(2, 104, { path: [105] })] })).toEqual(bare);
+  });
+
+  it("says how many divisions stand in such a port, and leads to one that has none", () => {
+    // One that retreats does not hold it, nor does one next to it.
+    begin([ship(1, 2), ours(3, 1), ours(4, 1), ours(5, 1, { retreating: true }), ours(6, 0)]);
+    expect(after({ divisions: [ship(1, 2, { path: [100, 101, 102, 103, 104, 105] })] })).toEqual([{ kind: "bare", ports: [1], guards: [2] }]);
+    const told = (ports: number[], guards: number[]) => {
+      const [{ text, province }] = seaNotices([{ kind: "bare", ports, guards }], (p) => `P${p}`, String);
+      return [text.split(" · ").slice(1).join(" · "), province];
+    };
+    expect(told([1], [2])).toEqual(["P1에 사단 2개가 있습니다", 1]);
+    expect(told([1], [0])).toEqual(["P1에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 1]);
+    expect(told([1, 5], [1, 1])).toEqual(["항구마다 사단이 있습니다", 1]);
+    expect(told([1, 5, 6], [2, 0, 0])).toEqual(["P5 외 1곳에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 5]);
   });
 
   it("does not tell of a port that none held, of one that does not count, nor of one that is lost", () => {
