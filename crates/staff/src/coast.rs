@@ -287,10 +287,13 @@ impl Stretch {
     /// 적보다 하나 많은 사단을(모자라면 있는 만큼) 막으러 설 칸에 나눈 몫. 먼저 칸마다 하나씩이고, 적의 바로 옆이 먼저다. 꼭 지킬 항구는
     /// 지키는 사단이 첫 바퀴의 몫이고, 다음 바퀴부터는 다른 칸의 다음이다: 옆이 뚫리면 적이 항구를 돌아 섬으로 퍼진다.
     ///
-    /// 한 바퀴를 다 돌지 못하면 이미 맡은 사단이 있는 칸이 먼저다. 그러지 않으면 적이 그대로인데도 사단이 갈 곳을 바꾼다.
+    /// 한 바퀴를 다 돌지 못하면 이미 서 있거나 맡은 사단이 있는 칸이 먼저다. 그러지 않으면 적이 그대로인데도 사단이 갈 곳을 바꾼다.
     fn shares(&self, plan: &Plan<'_>, foothold: &Foothold) -> Vec<Seat> {
         let Foothold { foes, cells, faces } = foothold;
-        let holders = |&p: &ProvinceId| plan.holders(p) + plan.count(&[p]);
+        let holders = |&p: &ProvinceId| {
+            let here = |i: &&usize| plan.stands[**i].at == p || plan.stands[**i].holds == Some(p);
+            plan.free.iter().filter(here).count() + plan.count(&[p])
+        };
         let holders: Vec<_> = cells.iter().map(holders).collect();
         let mut left = (plan.free.len() + plan.count(cells)).min(foes + 1);
         let mut seats: Vec<Seat> = cells.iter().map(|&p| (p, 0)).collect();
