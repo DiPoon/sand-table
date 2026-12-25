@@ -298,12 +298,13 @@ impl Seaways {
         (free || seaway.way(from).len() < map.economy.max_route).then_some(length)
     }
 
-    /// 막은 바다만 아니면 `from`에서 이 항구로 갈 수 있는가.
+    /// 막은 바다만 아니면 `from`에서 이 항구로 갈 수 있는가. 다 풀어도 서버가 받는 것보다 긴 길은, 막아서 끊긴 것이 아니다.
     fn is_severed(&mut self, map: &Map, port: ProvinceId, from: ProvinceId) -> bool {
         if self.forbidden.is_empty() || self.length(map, port, from).is_some() {
             return false;
         }
-        self.unbound(map, port).length(from).is_some()
+        let way = self.unbound(map, port).way(from).len();
+        way > 0 && way < map.economy.max_route
     }
 
     fn unbound(&mut self, map: &Map, port: ProvinceId) -> &Seaway {

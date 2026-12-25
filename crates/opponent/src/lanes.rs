@@ -120,6 +120,9 @@ fn forbid(waters: Vec<ProvinceId>, on: bool) -> Order {
 
 /// 이 바다들을 더 막아도, 우리 항구마다 거기서 배로 가던 우리 항구에 모두 갈 수 있는가. 지금 보내고 있는 항구만 보면 안 된다: 그 재고가
 /// 떨어져 다른 항구에서 보낼 때가 되면 길이 없다.
+///
+/// 항구마다 바다를 두 번 훑으므로 비싸다: 유럽에서 항구가 여덟이면 한 번에 4~9ms이고, 상대 하나의 가장 긴 틱은 대개 이것이다. 바다를
+/// 막을지 정하는 틱에만 부른다.
 fn leaves_a_way(ground: &Ground, closed: &[ProvinceId], more: &BTreeSet<ProvinceId>) -> bool {
     let provinces = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
     let mut ports = provinces.filter(|&at| is_harbour(ground, at));

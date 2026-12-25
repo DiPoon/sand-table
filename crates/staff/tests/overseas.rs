@@ -1758,6 +1758,39 @@ fn a_port_cut_off_by_closed_seas_is_named_and_waits() {
     assert_eq!(game.staff.severed_ports(), []);
 }
 
+/// 다 풀어도 배가 갈 수 없는 항구도 그렇다.
+#[test]
+fn a_port_that_no_ship_reaches_is_not_cut_off_by_closing() {
+    let mut world = two_ways();
+    // 두 길 모두 바다 가운데에서 끊는다.
+    for (a, b) in [(3, 4), (4, 3), (9, 10), (10, 9)] {
+        world.provinces[a].lanes.retain(|lane| lane.to != p(b));
+    }
+    let mut game = Match::new(world);
+    game.hurt(1, 2000);
+    game.look();
+    game.forbid(&[3], true);
+    game.run(12);
+    assert_eq!(game.staff.severed_ports(), []);
+}
+
+/// 다 풀어도 너무 먼 항구는 막아서 끊긴 것이 아니다. 풀라고 하면 틀린다.
+#[test]
+fn a_port_too_far_away_is_not_cut_off_by_closing() {
+    for (most, cut) in [(5, true), (4, false)] {
+        let mut world = two_ways();
+        world.rules.economy.max_route = most;
+        let mut game = Match::new(world);
+        game.hurt(1, 2000);
+        game.look();
+        game.forbid(&[3], true);
+        game.run(12);
+        assert_eq!(game.voyages(), []);
+        assert_eq!(!game.staff.severed_ports().is_empty(), cut, "{most}");
+        assert_eq!(game.lack(1) == Some(Lack::Forbidden), cut, "{most}");
+    }
+}
+
 /// 서버는 정해진 칸 수보다 긴 길을 받지 않는다. 돌아가는 길이 그보다 길면 길이 없는 것과 같다.
 #[test]
 fn a_way_around_too_long_for_the_server_is_no_way() {

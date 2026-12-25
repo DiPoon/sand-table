@@ -890,3 +890,13 @@ fn a_warship_beaten_during_boarding_or_while_away_stays_out() {
         assert_eq!(g.at(2), refuge);
     }
 }
+
+/// 고른 차례가 뒤죽박죽이고 같은 것이 두 번 들어 있어도, 맡겨 둔 계획은 다시 읽힌다.
+#[test]
+fn whatever_the_order_they_were_picked_in_it_is_kept() {
+    let mut g = Game::new(&[PIER, PIER], &[FIRST, FIRST]);
+    g.escort(&[4, 3, 4], &[2, 1, 2], BEACH).unwrap();
+    g.step();
+    assert_eq!(g.only().ships, [DivisionId(3), DivisionId(4)]);
+    assert_eq!(g.only().troops, [DivisionId(1), DivisionId(2)]);
+}

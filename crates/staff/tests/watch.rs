@@ -905,6 +905,18 @@ fn a_wait_is_no_longer_for_a_match_that_went_back() {
     assert_eq!(g.waits().unwrap().since, 3);
 }
 
+/// 적이 보이는 동안은 기다리는 것이 아니다. 한자리에서 하루 넘게 싸워도 쫓기가 끝나지 않는다.
+#[test]
+fn a_fight_longer_than_a_day_does_not_end_the_chase() {
+    let mut g = Game::new(&[7]);
+    g.foe(FOE, SHIP, 7);
+    g.chase(&[1], &[FOE], 7).unwrap();
+    for _ in 0..60 {
+        g.look();
+        assert_eq!((g.chasing(), g.waits()), (vec![7], None));
+    }
+}
+
 /// 가라앉힌 적은 기다리지 않는다. 남은 적이 있으면 그것을 쫓는다.
 #[test]
 fn nobody_waits_for_prey_that_went_down() {
