@@ -337,6 +337,9 @@ describe("what those at sea are doing", () => {
     expect(text(3, { path: [4, 5], progress: 16_000n })).toBe(S.lanes.escorting(0, placeName(store.static, 5), ticks - 2));
     expect(way.ticks(INFANTRY, 3, [4, 5], 16_001)).toBe(ticks - 2);
     expect(text(5, {})).toBe(S.lanes.storming(0, placeName(store.static, 5)));
+    // It goes on from there once the shore is theirs: until then no time is told.
+    expect(text(5, { path: [6] })).toBe(S.lanes.storming(0, placeName(store.static, 5)));
+    expect(convoyText(store, { ...convoy, to: 6 }).short).toBe(S.lanes.storming(0, placeName(store.static, 5)));
   });
 
   it("of a warship: it is mended off a port alone", () => {
@@ -597,6 +600,17 @@ describe("news of the sea", () => {
     const wait = { until: BigInt(store.tick + 25), beaten: false };
     expect(told([foe(21, 5), foe(22, 5)], wait)).toMatchObject([{ kind: "lost", ashore: "home", foes: { nation: "crimson", count: 3 } }]);
     expect(told([], wait)).toEqual([]);
+    // One of them is out again and back: only that one is told of.
+    expect(told([foe(20, 4)])).toEqual([]);
+    expect(told([foe(20, 5)], wait)).toMatchObject([{ kind: "lost", ashore: "home", foes: { count: 1 } }]);
+    // It was told already that they turned back, before the warship was there to see that nobody is left.
+    begin([ship(8, 3), foe(20, 3)]);
+    store.planned(chase());
+    watch.observe(store);
+    expect(told([foe(20, 4)])).toEqual([]);
+    expect(told([foe(20, 5)])).toMatchObject([{ kind: "turned", count: 1 }]);
+    expect(told([], wait)).toMatchObject([{ kind: "lost", ashore: "home", foes: { count: 0 } }]);
+    expect(S.seaNews.lost("A", 1, "B", "home", { nation: "C", count: 0 })).toMatch(/^A · B에서 쫓던 적이 제 땅에/);
   });
 
   it("tells of a warship that is beaten and drops out, while the others go on", () => {
@@ -620,9 +634,12 @@ describe("news of the sea", () => {
     expect(after({ escorts: [convoy(8)] }, {})).toEqual([]);
     expect(after({ chases: [chase(8)] }, {})).toEqual(["8함 · P3에서 적을 쫓다가 져서 물러납니다 · 쫓기는 끝났습니다 · 고치려면 내 항구 앞바다로 우클릭하세요"]);
     // It is not said to go on though it is worn, when it is beaten by then.
-    const worn = { kind: "weary" as const, ships: [8], name: "8함", province: 3 };
-    expect(text([worn, { ...worn, kind: "gaveIn" as const, watched: false }])).toHaveLength(1);
-    expect(text([worn, { ...worn, kind: "gaveIn" as const, ships: [9], watched: false }])).toHaveLength(2);
+    expect(after({ ...mine, chases: [chase(8, 9, 10)] }, { ...mine, chases: [chase(9)] }, [...beaten, ship(10, 3, { retreating: true })])[0]).toContain("제자리로 돌아가고, 나머지를 고치려면");
+    const worn = { kind: "weary" as const, ships: [8], names: ["8함"], province: 3 };
+    const lost = { kind: "gaveIn" as const, name: "8함", province: 3, watched: "none" as const };
+    expect(text([{ ...worn, ships: [8, 9], names: ["8함", "9함"] }, { ...lost, ships: [8] }])[0]).toMatch(/^9함 · 지쳤지만/);
+    expect(text([worn, { ...lost, ships: [8] }])).toHaveLength(1);
+    expect(text([worn, { ...lost, ships: [9] }])).toHaveLength(2);
   });
 
   it("does not tell that a warship is where a chase that is over led it, but where it was sent after", () => {
@@ -639,6 +656,29 @@ describe("news of the sea", () => {
       return watch.observe(store).filter((e) => e.kind === "arrived").length;
     };
     expect([arrives(3), arrives(4), arrives(3, false)]).toEqual([0, 1, 1]);
+    // The player sends it the same way anew: while it is on its way, or after it was beaten there.
+    const plan = (chases: object[] = []) => create(StaffPlanSchema, { chases });
+    const see = (at: number, path: number[] = [], chases: object[] = []) => {
+      next({ divisions: [ship(8, at, { path })] });
+      store.planned(plan(chases));
+      return watch.observe(store).filter((e) => e.kind === "arrived").length;
+    };
+    for (const click of [true, false]) {
+      begin([ship(8, 2, { path: [3] })]);
+      store.planned(plan([{ ships: [8], prey: [20], at: 3 }]));
+      watch.observe(store);
+      see(2, [3]);
+      if (click) watch.sent([8]);
+      see(2, [3]);
+      expect(see(3)).toBe(click ? 1 : 0);
+    }
+    begin([ship(8, 3)]);
+    store.planned(plan([{ ships: [8], prey: [20], at: 3 }]));
+    watch.observe(store);
+    see(3);
+    see(2);
+    see(2, [3]);
+    expect(see(3)).toBe(1);
   });
 
   it("takes back a chase first and the watch with the next press, of a fleet or of some of its warships", () => {
@@ -694,17 +734,17 @@ describe("news of the sea", () => {
     begin([ship(8, 3), ship(9, 3)]);
     expect(told([])).toEqual([]);
     expect(told([ship(9, 3, { org: 10 })], [{ ...chase, wait: { until: store.tick + 24, beaten: true } } as typeof chase])).toEqual([]); // nobody to go after
-    expect(told([ship(9, 3, { org: 10 })])).toEqual([{ kind: "weary", ships: [9], name: "9함", province: 3 }]);
+    expect(told([ship(9, 3, { org: 10 })])).toEqual([{ kind: "weary", ships: [9], names: ["9함"], province: 3 }]);
     expect(told([ship(8, 3, { org: 10 })])).toEqual([]); // once
     // Those that come where they were sent are not told of either: it is another sea each hour.
     expect(told([ship(8, 2, { path: [3] })])).toEqual([]);
     expect(told([ship(8, 3)])).toEqual([]);
     expect(told([ship(8, 3, { retreating: true })], [{ ...chase, ships: [9] }])).toEqual([]);
-    expect(told([ship(9, 3, { retreating: true })], [])).toEqual([{ kind: "gaveIn", ships: [9], name: "9함", province: 3, watched: false }]);
+    expect(told([ship(9, 3, { retreating: true })], [])).toEqual([{ kind: "gaveIn", ships: [9], name: "9함", province: 3, watched: "none" }]);
     // Called off, nobody was beaten.
     told([ship(8, 3), ship(9, 3)]);
     expect(told([], [])).toEqual([]);
-    expect(S.seaNews.gaveIn("A", 3, "B", true)).toBe("A 외 2척 · B에서 적을 쫓다가 져서 물러납니다 · 쫓기는 끝났습니다 · 지키던 자리로 돌아갑니다");
+    expect(S.seaNews.gaveIn("A", 3, "B", "all")).toBe("A 외 2척 · B에서 적을 쫓다가 져서 물러납니다 · 쫓기는 끝났습니다 · 지키던 자리로 돌아갑니다");
   });
 
   it("tells of divisions that no warships go with any more, and why", () => {
@@ -1451,6 +1491,19 @@ describe("news of the warships of the player's", () => {
     turned([]);
     store.delta(create(DeltaSchema, { tick: BigInt(++tick), divisions: [foe(2, 1)], provinces: [{ id: 1, controller: 2 }] }), create(StaffPlanSchema, {}));
     expect(watch.observe(store).filter((e) => e.kind === "turned")).toEqual([]);
+    // Nor is it days later, or for one that joined since: the scenario gave it to the player.
+    for (const again of [false, true]) {
+      if (again) {
+        begin([ship(1, 3), foe(3, 3)]);
+        store.provinces[1].controller = 2;
+        store.static!.provinces[1].startController = store.factionId;
+      } else {
+        turned([foe(3, 3)]);
+        tick += 100;
+      }
+      turned([]);
+      expect(turned([foe(3, 1)])).toEqual([]);
+    }
     // Not of those that land on the player's coast, or that were beaten.
     begin([ship(1, 3), foe(2, 3), foe(3, 3)]);
     turned([foe(3, 3, { retreating: true })]);

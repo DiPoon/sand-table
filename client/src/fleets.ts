@@ -49,8 +49,12 @@ export function convoyText(store: Store, { ships, troops, gather, to, sailing }:
   }
   const ticks = left(store, sailing ? troops : [...troops, ...ships]);
   const at = placeName(store.static, sailing ? to : gather);
-  // The last of them are on the shore already, but it is not theirs yet.
-  if (sailing && !ticks && waiting.some((d) => store.attacks(d))) return { short: S.lanes.storming(0, at), text: S.lanes.storming(troops.length, at), stuck: false };
+  // The last of them are on the shore already, but it is not theirs yet: nobody knows how long that takes, whether or not they go on from there.
+  const storms = sailing && !waiting.some((d) => store.afloat(d) && d.path.length) && waiting.find((d) => store.attacks(d));
+  if (storms) {
+    const shore = placeName(store.static, storms.province);
+    return { short: S.lanes.storming(0, shore), text: S.lanes.storming(troops.length, shore), stuck: false };
+  }
   const { escorting, gathering } = S.lanes;
   return { short: (sailing ? escorting : gathering)(0, at, ticks), text: (sailing ? escorting : gathering)(troops.length, at, ticks), stuck: false };
 }

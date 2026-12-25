@@ -2277,7 +2277,7 @@ export class Game {
     if (this.buildTool) return this.setBuildTool(null);
     // With a tool in hand it only puts the tool down: nobody sends a corps away in the middle of painting.
     if (this.tool) return this.setTool(null);
-    const dest = this.aim(p);
+    const dest = this.goal(p);
     if (dest < 0) return;
     if (this.army) {
       if (!this.store.static?.reachable(dest)) return this.warn(S.reject[RejectReason.NO_PATH]);
@@ -2317,6 +2317,7 @@ export class Game {
       this.syncPending();
       return this.requestDraw();
     }
+    this.seaWatch.sent(going);
     for (const { number, ships } of this.store.fleets) {
       if (fleets.includes(number) && !move(this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } }), ships)) return;
       const home = this.store.fleets.find((f) => f.number === number)?.watch?.home ?? dest;
@@ -2338,8 +2339,18 @@ export class Game {
   private aim(p: Point, hit = this.renderer.hit(p), ground = this.cam.toWorld(p)): number {
     const cell = this.geo!.find(ground);
     if (this.tool || this.buildTool || !hit || !("stack" in hit)) return cell;
-    const at = this.crowded(hit.stack);
-    // The marker of a fleet covers the seas next to it: warships that are sent there mean the enemy that lies under it.
+    return this.crowded(hit.stack);
+  }
+
+  /**
+   * The same for a right click and what is shown before it. The marker of a fleet covers the seas next to it: warships
+   * that are sent there mean the enemy that lies under it.
+   */
+  private goal(p: Point): number {
+    const at = this.aim(p);
+    const hit = this.renderer.hit(p);
+    if (this.tool || this.buildTool || !hit || !("stack" in hit)) return at;
+    const cell = this.geo!.find(this.cam.toWorld(p));
     const now = performance.now();
     const under = cell >= 0 && cell !== at && this.selected.size > 0 && !this.army && !this.troops().length;
     return under && !this.prey.at(this.store, at, now).ids.length && this.prey.at(this.store, cell, now).ids.length ? cell : at;
@@ -2532,12 +2543,12 @@ export class Game {
 
   /** A tool means the cell under the pointer, where a click without one means a whole marker. */
   private repoint() {
-    if (this.geo && this.hl.hover >= 0 && this.pointer) this.hl.hover = this.aim(this.pointer);
+    if (this.geo && this.hl.hover >= 0 && this.pointer) this.hl.hover = this.goal(this.pointer);
   }
 
   private setHover(p: Point | null) {
     this.pointer = p;
-    const id = p && this.geo ? this.aim(p) : -1;
+    const id = p && this.geo ? this.goal(p) : -1;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
     const { left, top } = this.canvas.getBoundingClientRect();

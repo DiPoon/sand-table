@@ -56,9 +56,11 @@ describe("what a corps is at", () => {
     const at = (more: Partial<Division>) => {
       const store = makeStore([division(1, more)], [army(1)]);
       store.afloat = (d) => d.province === 3;
+      store.attacks = (d) => d.province === 2;
       return standing(store, army(1), [army(1)]).short;
     };
-    expect([at({ province: 3, path: [1] }), at({ province: 3 }), at({ path: [0] })]).toEqual(["건너는 중", "정지", "정지"]);
+    expect([at({ province: 3, path: [1] }), at({ province: 3 }), at({ path: [0] })]).toEqual(["건너는 중", "바다에서 기다림", "정지"]);
+    expect(at({ province: 2 })).toBe("싸우는 중"); // at the shore, before it is theirs
   });
 
   it("says what bars the way by land, and speaks of the sea only where it lies between", () => {

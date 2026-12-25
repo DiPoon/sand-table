@@ -5,6 +5,7 @@ import type { Tool } from "./ops";
 import type { Part } from "./perf";
 import type { Advice } from "./lack";
 import type { Doing } from "./roster";
+import type { Watched } from "./sea-news";
 import type { BuildTool } from "./works";
 import { DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
 import { BrokenEscort_Reason, Lack, MissionKind, ProductionKind, ProductionProgress, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
@@ -37,9 +38,10 @@ function both([first, second]: string[]): string {
   return `${first}${end % 28 ? "과" : "와"} ${second}`;
 }
 
+/** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
+const mend = (watched: Watched) =>
+  ({ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대의 배는 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
 /** The first of these names, and how many more there are. */
-/** What becomes of warships that were beaten: `watched`, their fleet has them go home, and else the player sends them. */
-const mend = (watched: boolean) => (watched ? "지키던 자리로 돌아갑니다" : "고치려면 내 항구 앞바다로 우클릭하세요");
 const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""}`;
 
 export const S = {
@@ -332,16 +334,16 @@ export const S = {
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string, first: boolean) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다${first ? ` · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"` : ""}`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
-    /** `foes`: those that are back on their own land, if they are. */
+    /** `foes`: those that are back on their own land, if they are, and of which that was not told yet. */
     lost: (name: string, n: number, at: string, ashore: "" | "home" | "land", foes: { nation: string; count: number }) =>
-      `${ashore === "home" ? `${foes.nation} 사단 ${foes.count}개가 우리 땅에 내리지 못했습니다 · ` : ""}${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 ${{ "": "적을 놓쳤습니다 · 하루 안에 다시 보이면", home: "쫓던 적이 제 땅에 내렸습니다 · 하루 안에 바다로 나오면", land: "쫓던 적이 뭍에 내렸습니다 · 하루 안에 바다로 나오면" }[ashore]} 이어서 쫓습니다`,
+      `${ashore === "home" && foes.count ? `${foes.nation} 사단 ${foes.count}개가 우리 땅에 내리지 못했습니다 · ` : ""}${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 ${{ "": "적을 놓쳤습니다 · 하루 안에 다시 보이면", home: "쫓던 적이 제 땅에 내렸습니다 · 하루 안에 바다로 나오면", land: "쫓던 적이 뭍에 내렸습니다 · 하루 안에 바다로 나오면" }[ashore]} 이어서 쫓습니다`,
     weary: (name: string, n: number, at: string) =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · 지쳤지만 ${at}의 적을 계속 쫓습니다 · 거두려면 골라서 X`,
     /** `watched`: their fleet has them go home on their own. */
-    gaveIn: (name: string, n: number, at: string, watched: boolean) =>
+    gaveIn: (name: string, n: number, at: string, watched: Watched) =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 적을 쫓다가 져서 물러납니다 · 쫓기는 끝났습니다 · ${mend(watched)}`,
     /** Some of those that chase, or go with a `convoy`, while so many are `left` to go on. */
-    dropped: (name: string, n: number, at: string, { convoy, left, watched }: { convoy: boolean; left: number; watched: boolean }) =>
+    dropped: (name: string, n: number, at: string, { convoy, left, watched }: { convoy: boolean; left: number; watched: Watched }) =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 져서 ${convoy ? "호위" : "쫓기"}에서 빠졌습니다 · 나머지 ${left}척이 이어서 ${convoy ? "지킵니다" : "쫓습니다"} · ${mend(watched)}`,
     gaveUp: (name: string, n: number, at: string, home: "all" | "some" | "none") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 하루를 기다려도 칠 적이 바다에 나오지 않아 쫓기를 마쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
@@ -1057,6 +1059,7 @@ export const S = {
     gathering: "모으는 중",
     gathered: "모임",
     sailing: "건너는 중",
+    adrift: (n: number) => `바다의 사단 ${n}개가 명령을 기다림 · 조직력은 뭍에서만 돌아오니 내 해안으로 우클릭하세요`,
 /** Of the corps, or of so many of its divisions: they gather to cross the sea with warships, and cross it. */
     assembling: (n: number) => `${n ? `${n}개 ` : ""}모이는 중`,
     escorted: (n: number) => `${n ? `${n}개 ` : ""}호위받아 건너는 중`,
