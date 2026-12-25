@@ -887,6 +887,21 @@ fn a_chase_goes_on_when_the_prey_comes_back_within_a_day() {
     }
 }
 
+/// 기다리는 동안 서버가 되돌아가도 하루보다 오래 기다리지 않는다.
+#[test]
+fn a_wait_is_no_longer_for_a_match_that_went_back() {
+    let mut g = Game::new(&[7]);
+    g.wait(20);
+    g.foe(FOE, SHIP, 8);
+    g.chase(&[1], &[FOE], 7).unwrap();
+    g.slip(FOE, 30);
+    g.wait(2);
+    assert!(g.waits().is_some());
+    g.state.tick = 2;
+    g.look();
+    assert_eq!(g.waits().unwrap().since, 3);
+}
+
 /// 가라앉힌 적은 기다리지 않는다. 남은 적이 있으면 그것을 쫓는다.
 #[test]
 fn nobody_waits_for_prey_that_went_down() {
@@ -904,6 +919,19 @@ fn nobody_waits_for_prey_that_went_down() {
     g.remove(FOE + 1);
     g.look();
     assert!(g.chasing().is_empty());
+    // 우클릭한 바로 다음 틱이나 다시 접속한 바로 다음 틱에 가라앉아도 같다.
+    for again in [false, true] {
+        g.foe(FOE, SHIP, 7);
+        g.look();
+        g.chase(&[1], &[FOE], 7).unwrap();
+        if again {
+            let (view, plans) = (g.view(), g.staff.plans());
+            g.staff = Staff::restart(g.map.clone(), side(0), &view, &[], Some(&plans));
+        }
+        g.remove(FOE);
+        g.look();
+        assert!(g.chasing().is_empty());
+    }
     // 다른 바다에서 보이지 않게 된 적은 달아났는지도 모른다.
     g.foe(FOE, SHIP, 8);
     g.chase(&[1], &[FOE], 7).unwrap();
@@ -1011,6 +1039,33 @@ fn a_chase_goes_on_from_plans_that_are_some_ticks_old() {
     g.until("there", |g| g.at(1) == 7);
     g.wait(2);
     assert_eq!((g.chasing(), g.marches), (vec![7], marches));
+}
+
+/// 쫓으라는 이동이 서버에 닿기 전에 끊겼으면, 배가 가던 옛 목적지가 아니라 적이 있던 바다로 간다.
+#[test]
+fn a_chase_whose_order_was_lost_starts_again() {
+    let mut g = Game::new(&[5]);
+    g.foe(FOE, SHIP, 6);
+    let (division, destination) = (DivisionId(1), p(10));
+    g.order(Order::Move {
+        division,
+        destination,
+    })
+    .unwrap();
+    g.wait(1);
+    g.chase(&[1], &[FOE], 6).unwrap();
+    let _ = g.staff.commands(); // 서버는 받지 못했다
+    let lost = g.staff.plans();
+    g.slip(FOE, 30);
+    let before = g.view();
+    g.staff = Staff::restart(g.map.clone(), side(0), &before, &[], Some(&lost));
+    assert_eq!(g.chasing(), [6]);
+    // 서버가 명령을 받은 다음 그 앞으로 되돌아간 것도 같다.
+    g.wait(2);
+    let heard = g.staff.plans();
+    let staff = Staff::restart(g.map.clone(), side(0), &before, &[], Some(&heard));
+    assert_eq!(staff.chases()[0].at, p(6));
+    g.until("there", |g| g.at(1) == 6);
 }
 
 /// 지키던 함대는 쫓는 동안 다른 일에 나서지 않고, 놓치면 제자리로 돌아가 이어서 지킨다.

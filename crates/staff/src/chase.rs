@@ -119,7 +119,16 @@ impl Desk {
             at,
             waits: None,
         });
+        self.sight_prey();
         Ok(())
+    }
+
+    /// 쫓기는 적이 지금 어디 보이는지 적어 둔다. 바로 다음 뷰에서 가라앉은 것과 달아난 것을 가린다.
+    fn sight_prey(&mut self) {
+        let chases = &self.fleets.chases;
+        let is_prey = |id: DivisionId| chases.iter().any(|chase| chase.prey.contains(&id));
+        let seen = self.enemies.iter().filter(|enemy| is_prey(enemy.id));
+        self.fleets.sighted = seen.map(|enemy| (enemy.id, enemy.location)).collect();
     }
 
     /// 새 뷰를 봤다. 쫓는 군함마다 갈 바다를 고치고, 오래 놓친 쫓기를 끝낸다. 무엇이든 바뀌었으면 참이다.
@@ -172,6 +181,7 @@ impl Desk {
                 None
             } else {
                 let since = chase.waits.map_or(view.tick, |waits| waits.since);
+                let since = since.min(view.tick); // 서버가 되돌아갔으면 지금부터 센다
                 let beaten = beaten || chase.waits.is_some_and(|waits| waits.beaten);
                 Some(Waits { since, beaten })
             };
@@ -190,11 +200,13 @@ impl Desk {
     }
 
     /// 다시 접속했다. 맡겨 둔 계획이 몇 틱 묵었으면 쫓던 적은 그 뒤에 더 본 바다로 갔고, 군함들은 이미 거기로 가고 있다. 돌아서지 않게 가던 바다를
-    /// 마지막으로 본 바다로 삼는다.
-    pub(crate) fn catch_up_chases(&mut self, map: &Map) {
+    /// 마지막으로 본 바다로 삼는다. `unheard`는 마지막 명령을 잃은 군함이다. 그 길은 쫓기 전의 것이라 보지 않는다.
+    pub(crate) fn catch_up_chases(&mut self, map: &Map, unheard: &[DivisionId]) {
+        self.sight_prey();
         for i in 0..self.fleets.chases.len() {
             let chase = &self.fleets.chases[i];
-            let bound = chase.ships.iter().filter_map(|&ship| {
+            let bound = chase.ships.iter().filter(|ship| !unheard.contains(ship));
+            let bound = bound.filter_map(|&ship| {
                 let d = &self.divisions[self.find_division(ship)?];
                 (!d.retreating).then_some(*d.path.back()?)
             });

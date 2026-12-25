@@ -123,6 +123,8 @@ pub(crate) fn resume(
     let marches = marches(pending);
     let mut cut_short = Vec::new();
     let mut settled = true;
+    // 참모가 내기로 한 이동이 없던 일이 된 군함. 서버가 되돌아갔으면 모두 그렇다.
+    let mut astray = Vec::new();
     let mut divisions = core::mem::take(&mut desk.divisions);
     for d in &mut divisions {
         // 편성을 옮기며 바뀐 것은 소속만 쓴다.
@@ -150,6 +152,9 @@ pub(crate) fn resume(
         let halted =
             d.corps.is_some_and(|id| told.contains(&id)) && desk.halted(map, pathfinder, d);
         let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
+        if unheard || rewound {
+            astray.push(d.id);
+        }
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
         let lands = goals.is_some() && plans.lands(d.id);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
@@ -193,7 +198,7 @@ pub(crate) fn resume(
         let last = desk.divisions.last().map(|d| d.id);
         desk.fleets.newest = desk.fleets.newest.min(last);
         desk.keep_fleets(map);
-        desk.catch_up_chases(map);
+        desk.catch_up_chases(map, &astray);
     } else {
         desk.form_fleets(map);
     }

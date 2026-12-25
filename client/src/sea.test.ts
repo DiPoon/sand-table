@@ -12,7 +12,7 @@ import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, supplied } from "./enemy-ships";
-import { FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
+import { calledOff, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { Store, type Work } from "./store";
@@ -464,7 +464,7 @@ describe("news of the sea", () => {
     for (const [fleets, home] of [[[], "none"], [[fleet(8, 9)], "all"], [[fleet(8)], "some"]] as const) {
       const until = start();
       const waits = { chases: [chase({ until, beaten: false })], fleets: [...fleets] };
-      const told = { ships: [8, 9], name: "8함", province: 3, home };
+      const told = { ships: [8, 9], name: "8함", province: 3, home, ashore: false };
       expect(over(waits)).toEqual([{ kind: "lost", ...told }]);
       expect(over(waits)).toEqual([]);
       expect(over({ fleets: [...fleets] }, 23)).toEqual([{ kind: "gaveUp", ...told }]);
@@ -479,8 +479,27 @@ describe("news of the sea", () => {
     expect(over({ chases: [chase()] })).toEqual([]);
     expect(over({ chases: [chase({ until: again + 2, beaten: false })] })).toMatchObject([{ kind: "lost" }]);
     expect(over({})).toEqual([]);
-    expect(S.seaNews.lost("A", 2, "B")).toBe("A 외 1척 · B에서 적을 놓쳤습니다 · 하루 안에 다시 보이면 이어서 쫓습니다");
+    // An enemy that went ashore is not out of sight.
+    begin([ship(8, 3), ship(9, 3), ours(20, 1, { faction: 2, own: false })]);
+    store.planned(create(StaffPlanSchema, { chases: [chase()] }));
+    watch.observe(store);
+    const [ashore] = over({ chases: [chase({ until: store.tick + 24, beaten: false })] });
+    expect(ashore).toMatchObject({ kind: "lost", ashore: true });
+    expect(S.seaNews.lost("A", 1, "B", true)).toBe("A · B에서 쫓던 적이 뭍에 내렸습니다 · 하루 안에 바다로 나오면 이어서 쫓습니다");
+    expect(S.seaNews.lost("A", 2, "B", false)).toBe("A 외 1척 · B에서 적을 놓쳤습니다 · 하루 안에 다시 보이면 이어서 쫓습니다");
     expect(S.seaNews.gaveUp("A", 1, "B", "all")).toContain("지키던 자리로 돌아갑니다");
+  });
+
+  it("takes back a chase first and the watch with the next press, of a fleet or of some of its warships", () => {
+    begin([ship(8, 3), ship(9, 3), ship(10, 3)]);
+    const fleet = { number: 1, ships: [8, 9, 10], watch: { home: 2, reach: 12 } };
+    const plan = (chasing: number[]) => store.planned(create(StaffPlanSchema, { fleets: [fleet], chases: chasing.length ? [{ ships: chasing, prey: [20], at: 3 }] : [] }));
+    plan([8]);
+    expect(calledOff(store, [1], [])).toEqual({ called: [], led: [1], dropped: [] });
+    expect(calledOff(store, [], [8, 9])).toEqual({ called: [8], led: [1], dropped: [] });
+    expect(calledOff(store, [], [9])).toEqual({ called: [9], led: [], dropped: [1] });
+    plan([]);
+    expect(calledOff(store, [], [8, 9])).toEqual({ called: [8, 9], led: [], dropped: [1] });
   });
 
   it("tells of divisions that no warships go with any more, and why", () => {

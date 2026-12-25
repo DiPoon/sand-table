@@ -52,6 +52,22 @@ function chasing(store: Store, { ships }: Fleet): string {
 export const isLed = (store: Store, { ships }: Fleet) =>
   [...store.chases, ...store.escorts].some((order) => order.ships.some((id) => ships.includes(id)));
 
+/**
+ * What an `X` for these whole `fleets` and `others`, warships on their own among them, comes to. One press takes back a
+ * chase or an escort and the next one the watch (docs/operations.md section 5.10): of a watching fleet some of whose
+ * picked warships are out so, the rest waits for the next press. `called`: those of the others to call off now; `led`: the
+ * fleets that go home to their watch; `dropped`: those that keep it no more, as warships were picked out of them.
+ */
+export function calledOff(store: Store, fleets: readonly number[], others: readonly number[]): { called: number[]; led: number[]; dropped: number[] } {
+  const out = new Set([...store.chases, ...store.escorts].flatMap((order) => order.ships));
+  const watching = store.fleets.filter((f) => f.watch);
+  const partly = watching.filter((f) => f.ships.some((id) => others.includes(id) && out.has(id)));
+  const called = others.filter((id) => out.has(id) || !partly.some((f) => f.ships.includes(id)));
+  const led = watching.filter((f) => partly.includes(f) || (fleets.includes(f.number) && isLed(store, f)));
+  const dropped = watching.filter((f) => !partly.includes(f) && f.ships.some((id) => called.includes(id) && !store.division(id)?.retreating));
+  return { called, led: led.map((f) => f.number), dropped: dropped.map((f) => f.number) };
+}
+
 /** For how long after an enemy sailed on, in milliseconds, a click on the sea where it was is still meant for it. */
 const SLIP = 1000;
 

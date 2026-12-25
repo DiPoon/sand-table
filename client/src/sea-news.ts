@@ -26,8 +26,8 @@ export type SeaEvent =
   // `seen`: the enemy's warships in sight where the last of it was lost.
   | ({ kind: "sunk"; amount: number; days: number; province: number; seas: number; ports: number[]; seen: number; advice: "all" | "ways" | "port" | "" } & Goes)
   | { kind: "arrived"; ships: number[]; name: string; province: number }
-  // They went after an enemy, and it is gone from where they saw it last; or it did not come back for a day. `home`: how many of them keep the sea lanes, and go back to that then.
-  | { kind: "lost" | "gaveUp"; ships: number[]; name: string; province: number; home: "all" | "some" | "none" }
+  // They went after an enemy, and it is gone from where they saw it last, or `ashore` in plain sight; or it did not come back for a day. `home`: how many of them keep the sea lanes, and go back to that then.
+  | { kind: "lost" | "gaveUp"; ships: number[]; name: string; province: number; home: "all" | "some" | "none"; ashore: boolean }
   // No warships go with divisions any more. How many of them still land, stand on the water, and fight for a shore; the others stop.
   | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number }
   // `quay`: it is no port yet, but the first of its land that is being built.
@@ -353,13 +353,17 @@ export class SeaWatch {
     const before = this.chases;
     this.chases = store.chases;
     const of = (chases: readonly Chase[], ship: number) => chases.find((c) => c.ships.includes(ship));
-    const tell = (kind: "lost" | "gaveUp", { ships, at }: Chase): SeaEvent[] => {
+    const tell = (kind: "lost" | "gaveUp", { ships, prey, at }: Chase): SeaEvent[] => {
       const there = ships.filter((id) => store.division(id)?.province === at && !store.division(id)!.retreating);
       if (!there.length) return [];
       for (const id of there) this.bound.delete(id); // this says that they are there as well
       const keeps = there.filter((id) => store.fleets.some((f) => f.watch && f.ships.includes(id))).length;
       const home = keeps === there.length ? "all" : keeps ? "some" : "none";
-      return [{ kind, ships: there, name: store.division(there[0])!.name, province: at, home }];
+      const ashore = prey.some((id) => {
+        const foe = store.division(id);
+        return !!foe && !foe.retreating && !store.static!.isSea(foe.province);
+      });
+      return [{ kind, ships: there, name: store.division(there[0])!.name, province: at, home, ashore }];
     };
     return [
       ...store.chases.filter((c) => c.wait && !c.wait.beaten && c.ships.some((id) => of(before, id)?.wait === null)).flatMap((c) => tell("lost", c)),
@@ -605,7 +609,7 @@ export function seaNotices(
   }
   for (const e of events) {
     if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, nameOf(e.province), { ...e, count: e.troops.length }), urgent: true, province: e.province, divisions: e.troops });
-    if (e.kind === "lost") out.push({ text: S.seaNews.lost(e.name, e.ships.length, nameOf(e.province)), urgent: false, province: e.province, divisions: e.ships });
+    if (e.kind === "lost") out.push({ text: S.seaNews.lost(e.name, e.ships.length, nameOf(e.province), e.ashore), urgent: false, province: e.province, divisions: e.ships });
     if (e.kind === "gaveUp") out.push({ text: S.seaNews.gaveUp(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });
   }
   const arrived = events.filter((e) => e.kind === "arrived");

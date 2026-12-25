@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use core::cell::OnceCell;
 use core::cmp::Reverse;
 
-use sim::{FactionId, ProvinceId};
+use sim::{DivisionId, FactionId, ProvinceId};
 use view::DivisionView;
 
 use crate::map::Map;
@@ -377,6 +377,8 @@ pub(crate) fn appraise(
 /// 시야 안의 적 사단 하나.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Enemy {
+    /// 번호. 쫓기는 이것으로 적을 가린다.
+    pub id: DivisionId,
     /// 있는 칸.
     pub location: ProvinceId,
     /// 후퇴하고 있는가.
@@ -386,6 +388,7 @@ pub struct Enemy {
 impl Enemy {
     pub(crate) fn seen(division: &DivisionView) -> Self {
         Self {
+            id: division.id,
             location: division.province,
             retreating: division.retreating,
         }

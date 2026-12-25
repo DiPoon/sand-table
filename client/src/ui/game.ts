@@ -42,7 +42,7 @@ import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
 import { EnemyShips } from "../enemy-ships";
-import { FLEET, FleetWatch, fleetNumber, isFleet, isLed, laneWithin, Prey, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
+import { calledOff, FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, Prey, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
 import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
@@ -1646,8 +1646,9 @@ export class Game {
   cancelDivisionOrders() {
     const { fleets, others } = this.wholeFleets(this.selected);
     const able = this.store.fleets.filter((f) => fleets.includes(f.number) && (f.watch || this.leaving(f.ships).length < f.ships.length));
+    const { called, led, dropped } = calledOff(this.store, fleets, others);
     for (const { number: fleet } of able) if (!this.session.order({ case: "recallFleet", value: { fleet } })) return this.unsent();
-    for (const id of others) {
+    for (const id of called) {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
       const seq = this.session.order({ case: "recallDivision", value: { divisionId: id } });
@@ -1657,12 +1658,9 @@ export class Game {
       }
       this.recalls.set(seq, id);
     }
-    // Called off from a chase or an escort they go home to their watch, which the next X ends (docs/operations.md section 5.10).
-    const led = this.store.fleets.filter((f) => f.watch && isLed(this.store, f) && (fleets.includes(f.number) || others.some((id) => f.ships.includes(id))));
-    if (led.length) this.toasts.show(S.lanes.calledOff(led.map((f) => S.fleet(f.number)).join(", ")), "info", 8000);
+    if (led.length) this.toasts.show(S.lanes.calledOff(led.map(S.fleet).join(", ")), "info", 8000);
     // A fleet keeps nothing any more once one of its warships alone is called off (docs/operations.md section 5.9).
-    const dropped = this.store.fleets.filter((f) => f.watch && !led.includes(f) && others.some((id) => f.ships.includes(id) && !this.store.division(id)?.retreating));
-    if (dropped.length) this.toasts.show(S.lanes.dropped(dropped.map((f) => S.fleet(f.number)).join(", ")), "info", 8000);
+    if (dropped.length) this.toasts.show(S.lanes.dropped(dropped.map(S.fleet).join(", ")), "info", 8000);
     this.syncPending();
     this.requestDraw();
   }
@@ -2288,7 +2286,7 @@ export class Game {
     for (const { number, ships } of this.store.fleets) {
       if (fleets.includes(number) && !move(this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } }), ships)) return;
       const home = this.store.fleets.find((f) => f.number === number)?.watch?.home ?? dest;
-      if (fleets.includes(number) && home !== dest) this.toasts.show(S.lanes.moved(S.fleet(number), provinceName(this.store, dest)));
+      if (fleets.includes(number) && home !== dest && this.leaving(ships).length < ships.length) this.toasts.show(S.lanes.moved(S.fleet(number), provinceName(this.store, dest)));
       // The fleet goes without those that retreat. When none can go, the refusal says it.
       const left = fleets.includes(number) ? this.leaving(ships) : [];
       if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
