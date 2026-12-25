@@ -1319,9 +1319,9 @@ fn a_worn_ship_that_was_not_beaten_goes_on_after_a_restart() {
     let mut g = Game::new(&[5]);
     g.foe(FOE, SHIP, 7);
     g.chase(&[1], &[FOE], 7).unwrap();
-    g.until("there", |g| g.at(1) == 7);
-    g.slip(FOE, 30);
-    g.wait(2);
+    g.slip(FOE, 30); // 닿기 전에 사라졌다. 닿은 다음이면 가라앉은 것으로 안다
+    g.until("there", |g| g.staff.chases()[0].waits.is_some());
+    assert_eq!(g.at(1), 7);
     g.own(1).org /= 10;
     g.restart();
     assert_eq!(g.chasing(), [7]);
