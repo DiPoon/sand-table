@@ -4299,6 +4299,35 @@ fn a_land_without_a_corps_builds_factories_instead_of_waiting_for_divisions() {
     }
 }
 
+/// 군단이 없는 땅에서는 공장 짓기가 들어오는 것을 그때그때 다 쓴다. 목표 위에 쌓인 것만 세어 벌이면 들어오는 것보다 덜 써,
+/// 지을 자리를 두고도 허브가 차서 공장이 선다.
+#[test]
+fn factories_use_all_that_comes_in_where_nothing_else_does() {
+    let (mut world, corps) = split_rows(12, &[&[0, 6]]);
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        if index % 6 > 3 {
+            let far = index % 6 == 5; // 적과 맞대지 않은 열
+            (province.hub, province.factory) = if far { (1, 5) } else { (0, 0) };
+        }
+    }
+    for row in 0..11 {
+        add_rail(&mut world, row * 6 + 5, row * 6 + 11, 5);
+    }
+    let mut game = chosen(world, &corps);
+    let list = game.list(&[Line::Stock, Line::Raise, Line::Factories]);
+    game.give(&list);
+    let rules = game.world().rules.economy.clone();
+    for at in (0..72).filter(|at| at % 6 == 5) {
+        game.state.provinces[at].stock = rules.storage(1) / 2; // 목표에 딱 찼다
+    }
+    game.run(48);
+    let works = game.auto(Line::Factories).into_iter();
+    let there = works.filter(|w| w.job.sites().0.index() % 6 == 5).count();
+    let takes = i64::try_from(there).unwrap() * rules.factory_build.pace;
+    let made = 12 * rules.factory_output[4];
+    assert!(takes >= made, "{there}: {takes} < {made}");
+}
+
 /// 땅이 하나뿐이면, 플레이어가 창설 하나를 취소하거나 만들고 있는 허브를 철거시켜도 끝없는 줄의 아래에는 차례가 오지 않는다.
 #[test]
 fn in_one_land_nothing_below_the_raising_gets_a_turn_when_a_work_or_the_hub_goes() {

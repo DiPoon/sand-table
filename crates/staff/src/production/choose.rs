@@ -65,8 +65,8 @@ pub(super) struct Judgement<'a> {
     short: Vec<bool>,
     /// 무리마다, 목표를 넘어 더 쌓을 수 있는 재고.
     above: Vec<i64>,
-    /// 무리마다, 만들고 있는 사단이 모두 틱당 받을 수 있는 양.
-    raising_pace: Vec<i64>,
+    /// 무리마다, 들어올 것까지 세고 벌인 일(만들고 있는 사단, 사단을 만들지 못하는 땅의 공장 짓기)이 모두 틱당 받을 수 있는 양.
+    pace: Vec<i64>,
     /// 무리마다, 지금 줄에 아직 잇지 못한 창설이 있는가. 아래의 줄을 기다리게 할지 정한다.
     waiting: Vec<bool>,
     /// 무리마다, 지금까지 본 줄 어디에든 그런 창설이 있는가. 그러면 새 사단을 시작하지 않는다.
@@ -79,8 +79,9 @@ pub(super) struct Judgement<'a> {
     avoided: Vec<(Line, ProvinceId)>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
-    /// 지금 따지는 줄이 사단 창설인가.
-    endless: bool,
+    /// 무리마다, 지금 따지는 줄이 남는 것을 다 쓰는 줄이어서 들어올 것도 세는가. 사단 창설이고, 사단을 만들지 못하는 땅에서는 생산
+    /// 시설이다.
+    endless: Vec<bool>,
     /// 무리마다, 끝없는 줄이 남는 것을 다 쓰는가. 그 아래의 줄은 거기서 새로 시키지 않는다.
     taken: Vec<bool>,
     /// 이 줄의 조금씩만 받는 일의 몫으로 떼어 뒀지만, 하루 안에 쓰지 못하는 것. 다음 줄로 넘어갈 때 돌려준다.
@@ -129,19 +130,19 @@ impl Production {
             let mut held = self.held.iter();
             !w.paused() || held.any(|h| h.id == w.id && resuming(h))
         };
-        let mut raising_pace = vec![0; pools];
+        let mut pace = vec![0; pools];
         for work in works.iter().filter(goes) {
             if let (Job::Raise { unit_type, .. }, Some(pool)) =
                 (&work.job, books.pool_of(&work.job))
             {
-                raising_pace[pool] += map.unit_type(*unit_type).raise_pace;
+                pace[pool] += map.unit_type(*unit_type).raise_pace;
             }
         }
         for asked in &self.asked {
             if let Task::Raise { at, unit_type, .. } = asked.task
                 && let Some(pool) = books.pool(at)
             {
-                raising_pace[pool] += map.unit_type(unit_type).raise_pace;
+                pace[pool] += map.unit_type(unit_type).raise_pace;
             }
         }
         let mut judgement = Judgement {
@@ -153,7 +154,7 @@ impl Production {
             guarded: false,
             short: vec![false; pools],
             above: vec![0; pools],
-            raising_pace,
+            pace,
             waiting: vec![false; pools],
             behind: vec![false; pools],
             busy: vec![false; pools],
@@ -164,7 +165,7 @@ impl Production {
                 .collect(),
             avoided: self.avoided.iter().map(|a| (a.line, a.hub)).collect(),
             choked: vec![false; pools],
-            endless: false,
+            endless: vec![false; pools],
             taken: vec![false; pools],
             later: vec![0; pools],
             tasks: Vec::new(),
@@ -216,7 +217,11 @@ impl Production {
                     judgement.guard(self.list.stock, &mut standing);
                 }
             } else {
-                judgement.endless = line == Line::Raise;
+                judgement.endless = match line {
+                    Line::Raise => vec![true; mustering.len()],
+                    Line::Factories => mustering.iter().map(|raises| !raises).collect(),
+                    _ => vec![false; mustering.len()],
+                };
                 let running = self.keep_going(line, &mut judgement, view, out);
                 if on && !unreached {
                     match line {
@@ -328,6 +333,9 @@ impl Production {
             if let Some(pool) = judgement.books.pool_of(&job(asked.task)) {
                 judgement.left[pool] -= cost;
                 judgement.busy[pool] = true;
+                if matches!(asked.task, Task::Factory { .. }) {
+                    judgement.builds(pool);
+                }
             }
         }
         for work in &view.faction.works {
@@ -365,6 +373,9 @@ impl Production {
                 let soon = cost.min(work.received * JAMMED_FOR);
                 judgement.left[pool] -= if jammed { soon } else { cost };
                 judgement.busy[pool] = true;
+                if matches!(work.job, Job::Factory { .. }) {
+                    judgement.builds(pool);
+                }
                 let trickles = !jammed && self.trickles(judgement.map, work, view.tick);
                 judgement.choked[pool] |= jammed || trickles;
                 if trickles {
@@ -852,12 +863,23 @@ impl Judgement<'_> {
         Some(Try::Started)
     }
 
+    /// 이 무리에서 공장 하나를 짓고 있다. 들어올 것을 세는 땅이면 그 몫을 적는다.
+    fn builds(&mut self, pool: Pool) {
+        if self.endless[pool] {
+            self.pace[pool] += self.map.economy.factory_pace;
+        }
+    }
+
     /// 시킬 것으로 적고, 값을 대는 무리에서 뗀다.
     pub(super) fn begin(&mut self, line: Line, task: Task, pool: Pool) {
         self.left[pool] -= self.cost(task);
         self.busy[pool] = true;
-        if let Task::Raise { unit_type, .. } = task {
-            self.raising_pace[pool] += self.map.unit_type(unit_type).raise_pace;
+        match task {
+            Task::Raise { unit_type, .. } => {
+                self.pace[pool] += self.map.unit_type(unit_type).raise_pace;
+            }
+            Task::Factory { .. } => self.builds(pool),
+            Task::Rail { .. } => {}
         }
         self.room -= 1;
         self.line_room -= 1;
@@ -918,13 +940,13 @@ impl Judgement<'_> {
         let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
         let pays = left >= cost || first;
         let pace = cost / ticks.max(1);
-        !self.short[pool] && (pays || self.endless && self.comes_in(pool, cost, pace, ticks))
+        !self.short[pool] && (pays || self.endless[pool] && self.comes_in(pool, cost, pace, ticks))
     }
 
     /// 남은 재고에 `ticks` 동안 들어올 것을 더하면 틱당 `pace`를 받는 사단 하나의 값을 다 대는가. 들어올 것은 목표 위에 반나절
     /// 치([`HEADROOM`])가 쌓여 있을 때만 믿는다.
     fn comes_in(&self, pool: Pool, cost: i64, pace: i64, ticks: i64) -> bool {
-        let pace = self.raising_pace[pool] + pace;
+        let pace = self.pace[pool] + pace;
         let over = self.books.stock[pool] + self.above[pool] - self.books.storage[pool];
         let coming = wide(self.books.income[pool]) * wide(ticks);
         let piled = wide(over) >= wide(pace) * wide(HEADROOM);
@@ -938,14 +960,21 @@ impl Judgement<'_> {
     /// 시작하지 않는다.
     fn resumes(&mut self, pool: Pool, job: &Job, cost: i64) -> bool {
         let Job::Raise { unit_type, .. } = *job else {
-            return self.spares(pool, cost, 0);
+            // 생산 시설은 다른 줄의 것이면 들어올 것을 세지 않는다([`Self::spares`]).
+            let factory = matches!(job, Job::Factory { .. });
+            let ticks = if factory {
+                cost / self.map.economy.factory_pace
+            } else {
+                0
+            };
+            return self.spares(pool, cost, ticks);
         };
         let unit = self.map.unit_type(unit_type);
         let (pace, ticks) = (unit.raise_pace, unit.raise_cost / unit.raise_pace);
         let pays = self.spares(pool, cost, 0) || self.comes_in(pool, cost, pace, ticks);
         let go = !self.short[pool] && pays;
         match go {
-            true => self.raising_pace[pool] += pace,
+            true => self.pace[pool] += pace,
             // 들어오는 것이 없으면 기다려도 더 쌓이지 않는다.
             false if self.books.income[pool] == 0 => {}
             false => {
