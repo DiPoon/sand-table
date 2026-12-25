@@ -388,8 +388,15 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       await pause(page);
       expect(await page.evaluate(both)).toBe(true);
     }).toPass({ timeout: 90_000 });
-    const at = await battle(page);
-    expect(at).toBeGreaterThanOrEqual(0);
+    // One that the player's take part in. A narrow province has room for one counter of theirs, the others are under a "+N", and one
+    // that retreats says nothing: those are out of the view of the page meanwhile.
+    const at = await page.evaluate(() => {
+      const s = window.sandtable.store;
+      const at = s.divisions.find((d) => d.own && !d.retreating && s.provinces[d.province].visible && s.provinces[d.province].inBattle)!.province;
+      Object.assign(window, { was: s.divisions });
+      s.divisions = s.divisions.filter((d) => d.province !== at || !d.own || !d.retreating);
+      return at;
+    });
     const states = new Set<string>();
     // The battle, and a division that walks or recovers somewhere else.
     const places = await page.evaluate((battle) => {
@@ -433,6 +440,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       await shot(page, `6-states-${[...states].at(-1)}`);
     }
     for (const what of ["fighting", "moving"]) expect([...states]).toContain(what);
+    await page.evaluate(() => { window.sandtable.store.divisions = (window as unknown as { was: typeof window.sandtable.store.divisions }).was; });
   });
 
   await test.step("nothing covers the name of a province and the swords in a battle", async () => {
@@ -515,6 +523,9 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       const near = new Set([home, ...s.static!.neighbours[home]]);
       const rail = s.rails.findIndex((r) => near.has(r.a) && near.has(r.b) && r.level > 0 && r.flow !== undefined);
       const { a, b } = s.rails[rail];
+      // Not full yet, whatever the match made of it: it is to become so below.
+      const found = s.rails;
+      s.rails = found.map((r, i) => (i === rail ? { ...r, day: { state: "open", way: 1 } } : r));
       const cell = (change: (p: typeof s.provinces[0]) => object) => () => {
         const was = s.provinces[home];
         s.provinces[home] = { ...was, ...change(was) };
@@ -531,7 +542,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         fog: cell(() => ({ visible: false })),
         "a railway that a battle cuts": cell(() => ({ inBattle: true })),
         "a wider railway": track({ level: s.rails[rail].level + 1 }),
-        "a railway that turns": track({ day: { state: "open", way: s.rails[rail].day!.way > 0 ? -1 : 1 } }),
+        "a railway that turns": track({ day: { state: "open", way: -1 } }),
         "a railway that was full for a day": track({ day: { state: "full", way: 1 } }),
         "a railway that is gone": track(null),
         "what a railway carries in one tick": track({ flow: 1e6 }),
@@ -544,7 +555,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         const [x, y] = [Math.min(p.x, q.x) - 6, Math.min(p.y, q.y) - 6];
         return c.getImageData(x * dpr, y * dpr, (Math.abs(p.x - q.x) + 12) * dpr, (Math.abs(p.y - q.y) + 12) * dpr).data;
       };
-      return Object.entries(changes).map(([name, change]) => {
+      const results = Object.entries(changes).map(([name, change]) => {
         window.frame();
         const before = strip();
         const back = change();
@@ -555,6 +566,8 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         window.frame();
         return { name, part: blocks / of, wrong, shows: before.some((v, i) => Math.abs(v - after[i]) > 24) };
       });
+      s.rails = found;
+      return results;
     }, home);
     expect(results).toHaveLength(8);
     for (const r of results) {
@@ -633,6 +646,22 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
   await test.step("the ground is painted only where it changes, and what changes shows at that tick", async () => {
     await resume(page);
     const seen = { holders: 0, fog: 0 };
+    const watched = async (mode: string) => {
+      const before = await page.evaluate(() => {
+        const g = window.sandtable;
+        window.frame();
+        return { tick: g.store.tick, look: g.store.provinces.map((p) => [p.controller, p.visible]) };
+      });
+      await page.waitForFunction((t) => window.sandtable.store.tick >= t + 12, before.tick);
+      const wrong = await stale(page);
+      expect(wrong.ground, `${mode} ground`).toBeLessThan(ROUGH);
+      expect(wrong.orders, `${mode} operations`).toBe(0);
+      const after = await page.evaluate(() => window.sandtable.store.provinces.map((p) => [p.controller, p.visible]));
+      after.forEach(([holder, visible], i) => {
+        if (holder !== before.look[i][0]) seen.holders++;
+        if (visible !== before.look[i][1]) seen.fog++;
+      });
+    };
     for (const [mode, at, cell] of [["political", null, 0], ["economy", null, 0], ["terrain", null, 0], ["political", 1, 60], ["economy", 1, 60]] as const) {
       await page.locator(`.mapmodes button[data-mode="${mode}"]`).click();
       const front = at === null ? null : await page.evaluate(() => {
@@ -641,24 +670,11 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
         return (ashore.find((d) => d.own && d.path.length) ?? ashore[0]).province;
       });
       await look(page, front, cell);
-      for (let round = 0; round < 3; round++) {
-        const before = await page.evaluate(() => {
-          const g = window.sandtable;
-          window.frame();
-          return { tick: g.store.tick, look: g.store.provinces.map((p) => [p.controller, p.visible]) };
-        });
-        await page.waitForFunction((t) => window.sandtable.store.tick >= t + 12, before.tick);
-        const wrong = await stale(page);
-        expect(wrong.ground, `${mode} ground`).toBeLessThan(ROUGH);
-        expect(wrong.orders, `${mode} operations`).toBe(0);
-        const after = await page.evaluate(() => window.sandtable.store.provinces.map((p) => [p.controller, p.visible]));
-        after.forEach(([holder, visible], i) => {
-          if (holder !== before.look[i][0]) seen.holders++;
-          if (visible !== before.look[i][1]) seen.fog++;
-        });
-      }
+      for (let round = 0; round < 3; round++) await watched(mode);
     }
-    // Land did change hands and come into sight while it was looked at.
+    // Land did change hands and come into sight while it was looked at. How soon goes by how far the war is: it is watched on,
+    // each time with the same demands.
+    for (let more = 0; more < 25 && (seen.holders <= 5 || seen.fog <= 5); more++) await watched("economy");
     expect(seen.holders).toBeGreaterThan(5);
     expect(seen.fog).toBeGreaterThan(5);
     await page.locator('.mapmodes button[data-mode="political"]').click();

@@ -30,12 +30,18 @@ pub(crate) struct Ground<'b> {
     pub rails: &'b [u8],
 }
 
+/// 자리가 없어 지나지 못하는 구간의 길이.
+const CLOSED: i64 = i64::MAX;
+
 /// 칸마다 가장 가까운 목표로 가는 길.
 pub(crate) struct Nearest {
     /// 구간마다 이만큼(틱)의 자리는 쓰지 않고 남긴다.
     left: i64,
     /// 이만큼은 더 보낼 수 있는 구간만 지난다.
     least: i64,
+    /// 구간마다 그 길이. 이만큼을 더 보낼 자리가 없으면 [`CLOSED`]다. 넓힐 때마다 칸의 모든 길을 보므로 미리 셈해 둔다.
+    /// 자리는 줄기만 하고, 모자라게 되면 [`Nearest::close`]가 알려 준다.
+    lengths: Vec<i64>,
     goal: Vec<bool>,
     /// 목표까지의 거리. 닿지 못하면 `i64::MAX`다.
     distance: Vec<i64>,
@@ -58,6 +64,7 @@ impl Nearest {
         let mut nearest = Self {
             left,
             least,
+            lengths: Vec::new(),
             distance: vec![i64::MAX; size],
             cells: vec![0; size],
             next: (0..size).map(ProvinceId::from_index).collect(),
@@ -66,6 +73,14 @@ impl Nearest {
             queue: BinaryHeap::new(),
             goal,
         };
+        let lengths = (0..ground.room.len()).map(|segment| {
+            if nearest.fits(ground, segment) {
+                length(ground.map, ground.rails[segment])
+            } else {
+                CLOSED
+            }
+        });
+        nearest.lengths = lengths.collect();
         for index in 0..size {
             if nearest.goal[index] {
                 (nearest.distance[index], nearest.cells[index]) = (0, 1);
@@ -116,8 +131,14 @@ impl Nearest {
         }
     }
 
-    /// 두 칸 사이의 구간이 찼다.
-    pub(crate) fn close(&mut self, ground: &Ground<'_>, a: ProvinceId, b: ProvinceId) {
+    /// 두 칸 사이의 구간(`segment`)이 찼다.
+    pub(crate) fn close(
+        &mut self,
+        ground: &Ground<'_>,
+        segment: usize,
+        (a, b): (ProvinceId, ProvinceId),
+    ) {
+        self.lengths[segment] = CLOSED;
         if let Some(pool) = ground.pools[a.index()] {
             self.narrow[pool] = true;
         }
@@ -142,8 +163,7 @@ impl Nearest {
         let mut nth = 0;
         while let Some(&here) = lost.get(nth) {
             nth += 1;
-            for road in ground.map.roads(here) {
-                let to = road.to;
+            for &(to, _) in ground.segments.from(here) {
                 let follows = self.next[to.index()] == here && to != here;
                 if follows && self.distance[to.index()] != i64::MAX {
                     self.distance[to.index()] = i64::MAX;
@@ -161,18 +181,18 @@ impl Nearest {
 
     /// 거리를 아는 이웃을 지나 이 칸에서 목표로 가는 가장 짧은 길.
     fn enter(&mut self, ground: &Ground<'_>, here: ProvinceId) {
-        for (nth, road) in ground.map.roads(here).iter().enumerate() {
-            let beside = road.to.index();
-            if self.distance[beside] == i64::MAX || !self.passes(ground, road.to) {
+        for &(beside, segment) in ground.segments.from(here) {
+            let so_far = self.distance[beside.index()];
+            if so_far == i64::MAX || !self.passes(ground, beside) {
                 continue;
             }
-            let segment = ground.segments.at(here, nth);
-            if !self.fits(ground, segment) {
+            let length = self.lengths[segment];
+            if length == CLOSED {
                 continue;
             }
-            let total = self.distance[beside] + length(ground.map, ground.rails[segment]);
+            let total = so_far + length;
             if total < self.distance[here.index()] {
-                self.lead(here, road.to, total);
+                self.lead(here, beside, total);
             }
         }
         if self.distance[here.index()] != i64::MAX {
@@ -198,22 +218,22 @@ impl Nearest {
             if so_far > self.distance[here.index()] || !self.passes(ground, here) {
                 continue;
             }
-            for (nth, road) in ground.map.roads(here).iter().enumerate() {
-                let to = road.to.index();
+            for &(beside, segment) in ground.segments.from(here) {
+                let to = beside.index();
                 if !ground.open[to] {
                     continue;
                 }
-                let segment = ground.segments.at(here, nth);
-                if !self.fits(ground, segment) {
+                let length = self.lengths[segment];
+                if length == CLOSED {
                     if let Some(pool) = ground.pools[to] {
                         self.narrow[pool] = true;
                     }
                     continue;
                 }
-                let total = so_far + length(ground.map, ground.rails[segment]);
+                let total = so_far + length;
                 if total < self.distance[to] {
-                    self.lead(road.to, here, total);
-                    self.queue.push(Reverse((total, road.to)));
+                    self.lead(beside, here, total);
+                    self.queue.push(Reverse((total, beside)));
                 }
             }
         }
@@ -264,7 +284,6 @@ mod tests {
             }
         }
         let land = (open, pools, rails);
-        let open = &land.0;
         let ground = look(&map, &segments, &land, &room);
         let mut nearest = Nearest::new(&ground, DAY / 2, LOT, goal.clone());
         let mut reached = Vec::new();
@@ -281,8 +300,8 @@ mod tests {
                 let fitted = room[segment] > 0;
                 room[segment] = 0;
                 let ground = look(&map, &segments, &land, &room);
-                if fitted && open[at] && open[roads[nth].to.index()] {
-                    nearest.close(&ground, here, roads[nth].to);
+                if fitted {
+                    nearest.close(&ground, segment, (here, roads[nth].to));
                 }
             }
             let ground = look(&map, &segments, &land, &room);
@@ -292,6 +311,10 @@ mod tests {
             }
             nearest.settle(&ground);
             assert_eq!(nearest.distance, fresh.distance, "걸음 {step}");
+            for (segment, &length) in nearest.lengths.iter().enumerate() {
+                let fits = nearest.fits(&ground, segment);
+                assert_eq!(length != CLOSED, fits, "구간 {segment}, 걸음 {step}");
+            }
             for p in (0..size).map(ProvinceId::from_index) {
                 let Some(way) = nearest.way(&ground, p) else {
                     continue;
