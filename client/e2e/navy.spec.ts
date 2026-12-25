@@ -295,6 +295,13 @@ test("warships and landings", async ({ page }) => {
     // A rectangle picks warships with the rest, though ticks pass while it is drawn.
     await page.keyboard.press("Escape");
     await look(page, place.london, 40);
+    // One of each stays there, whatever has sailed or marched away by now.
+    await page.evaluate(({ ship, division, home, london }) => {
+      const { store } = window.sandtable;
+      const still = { path: [], waypoints: [], progress: 0, retreating: false };
+      store.divisions.push({ ...store.division(ship)!, ...still, id: 900_201, province: home }, { ...store.division(division)!, ...still, id: 900_202, province: london });
+    }, { ship, ...place });
+    await redrawn(page);
     const box = (await page.locator("canvas.map").boundingBox())!;
     const [left, top] = [box.x + 0.25 * box.width, box.y + 0.25 * box.height];
     await page.mouse.move(left, top);
@@ -309,6 +316,8 @@ test("warships and landings", async ({ page }) => {
       return [ships.filter((s) => s).length, ships.filter((s) => !s).length];
     });
     expect(Math.min(...picked)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { window.sandtable.store.divisions = window.sandtable.store.divisions.filter((d) => d.id < 900_000); });
     // The keys still move the map.
     const x = await page.evaluate(() => window.sandtable.cam.x);
     await page.locator("canvas.map").hover();
@@ -320,11 +329,9 @@ test("warships and landings", async ({ page }) => {
   });
 
   await test.step("X for two corps on their way over the sea stops them ashore, and says so once", async () => {
-    // The corps at the shore, made two.
-    const first = await page.evaluate(() => {
-      const { store } = window.sandtable;
-      return store.divisions.find((d) => d.own && d.army && !store.isShip(d) && !store.afloat(d) && !d.path.length)!.army;
-    });
+    // The corps at the shore, one of which has crossed already, made two.
+    const first = await page.evaluate((id) => window.sandtable.store.division(id)!.army, place.division);
+    expect(first).toBeGreaterThan(0);
     const half = await page.evaluate((id) => {
       const { store, session } = window.sandtable;
       const theirs = store.divisions.filter((d) => d.army === id).map((d) => d.id);
