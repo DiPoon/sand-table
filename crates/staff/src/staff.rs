@@ -420,11 +420,16 @@ impl Staff {
                 let route = desk.route(&self.map, d);
                 // 자리를 잃었다가 같은 쪽으로 다시 나서는 사단은 걸음을 처음부터 걷는다. 서버는 첫 칸이
                 // 같으면 진행도를 이으므로 그러지 말라고 적는다.
+                let sent = self.sent.get(&d.id);
+                // 다른 쪽으로 가라고 낸 것이 아직 보이지 않을 때 마음을 되돌린 것이면 그러지 않는다. 그것이 먼저 닿았으면 서버가 이미 걸음을
+                // 되돌렸고, 닿지 않았으면 잃은 걸음이 없다.
+                let turned = sent.is_some_and(|sent| sent.path.first() != route.first());
                 let afresh = d.progress == 0
                     && *progress > 0
+                    && !turned
                     && !route.is_empty()
                     && route.first() == seen.first();
-                let known = match self.sent.get(&d.id) {
+                let known = match sent {
                     Some(sent) => sent.covers(&route, afresh),
                     None => *seen == route && !afresh,
                 };

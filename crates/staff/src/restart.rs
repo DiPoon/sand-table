@@ -176,6 +176,8 @@ pub(crate) fn resume(
         }
     }
     desk.divisions = divisions;
+    // 어느 해안으로 올지는 사단을 어디로 보내 두었는지에도 달렸다.
+    desk.landings = desk.landings(map, view);
     if plans.is_some() {
         // 판이 되돌아갔으면 그때의 군함은 아직 나오지 않았고, 다시 나올 때 같은 번호를 받는다.
         let last = desk.divisions.last().map(|d| d.id);

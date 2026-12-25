@@ -735,3 +735,27 @@ fn a_division_does_not_wait_for_a_corps_that_is_gone() {
         }
     }
 }
+
+/// 다른 쪽으로 가라고 낸 것이 닿지 않은 동안 마음을 되돌리면, 걸어온 만큼을 그대로 둔다.
+#[test]
+fn a_change_of_mind_that_never_arrived_costs_no_steps() {
+    let mut game = Late::corps(0);
+    let to = |at| Order::Move {
+        division: DivisionId(2),
+        destination: p(at),
+    };
+    game.order(&to(26));
+    game.lead(6);
+    let walked = |game: &Late| {
+        let d = &game.state.divisions[1];
+        assert_eq!((d.location, d.path.front()), (p(24), Some(&p(25))));
+        d.progress
+    };
+    let before = walked(&game);
+    game.lost = Some(game.given + 1);
+    game.order(&to(36));
+    game.lead(1);
+    game.order(&to(26));
+    game.lead(1);
+    assert!(walked(&game) > before);
+}
