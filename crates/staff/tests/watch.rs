@@ -437,6 +437,78 @@ fn a_ship_goes_back_to_the_one_that_holds_the_place() {
     }
 }
 
+/// 쉬어야 하는 배는 제자리를 지키는 배가 있어도 적이 선 바다를 지나지 않는다. 밖에서 기다리다가, 길이 열리면 돌아간다.
+#[test]
+fn a_worn_ship_does_not_go_home_past_an_enemy() {
+    // (조직력, 적의 자리와 수, 기다리는가). 최대 조직력은 600이다.
+    for (org, foe_at, foes, waits) in [
+        (0, 7, 1, true),
+        (0, 4, 1, true),
+        (0, 20, 1, false),
+        (100, 7, 1, true),
+        // 싸울 만하면 이길 적은 지나간다. 이기지 못할 적이면 기다린다.
+        (400, 7, 1, false),
+        (400, 7, 3, true),
+    ] {
+        let mut g = Game::watching(&[4, 4]);
+        g.own(1).org = 100; // 지쳐서 쉬는 배로 만든다
+        g.look();
+        assert_eq!(g.watch(1).unwrap().resting, [DivisionId(1)]);
+        (g.own(1).location, g.own(1).org) = (p(9), org);
+        // 돌아가는 길에 적이 나타난다.
+        g.step();
+        g.step();
+        assert_eq!(g.own(1).path.back(), Some(&p(4)));
+        assert_eq!(g.at(1), 9);
+        for id in 0..foes {
+            g.foe(FOE + id, SHIP, foe_at);
+            g.own(FOE + id).org = 300;
+        }
+        g.look();
+        g.step();
+        let bound = g.own(1).path.back().copied();
+        let what = format!("{org} {foe_at} {foes}");
+        assert_eq!(bound, (!waits).then_some(p(4)), "{what}");
+        for id in 0..foes {
+            g.remove(FOE + id);
+        }
+        g.until("it is home", |g| g.at(1) == 4);
+    }
+}
+
+/// 곁에 성한 배가 있어 이길 적이면 성한 배는 지나가고, 싸우지 못할 배만 남는다.
+#[test]
+fn a_worn_ship_stays_behind_while_a_fit_one_goes_through() {
+    let mut g = Game::watching(&[4, 4]);
+    g.own(1).org = 100;
+    g.look();
+    g.own(1).location = p(9);
+    g.own(2).location = p(9);
+    g.foe(FOE, SHIP, 7);
+    g.own(FOE).org = 200;
+    g.look();
+    g.step();
+    assert_eq!(g.own(1).path.back(), None);
+    assert_eq!(g.own(2).path.back(), Some(&p(4)));
+    g.until("both are home", |g| g.at(1) == 4 && g.at(2) == 4);
+}
+
+/// 플레이어가 보낸 길이면 지친 배도 적을 지나 간다.
+#[test]
+fn a_worn_ship_goes_where_the_player_sends_it() {
+    let mut g = Game::watching(&[9]);
+    g.own(1).org = 100;
+    g.foe(FOE, SHIP, 7);
+    g.look();
+    let destination = p(4);
+    let fleet = 1;
+    g.order(Order::MoveFleet { fleet, destination }).unwrap();
+    g.step();
+    g.look();
+    g.step();
+    assert_eq!(g.own(1).path.back(), Some(&p(4)));
+}
+
 /// 조직력 없이 나온 새 군함은 제자리에서 쉬고, 나가 있는 함대를 불러들이지 않는다.
 #[test]
 fn a_new_ship_rests_and_joins_the_watch() {

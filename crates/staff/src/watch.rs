@@ -530,6 +530,31 @@ impl Desk {
         }
     }
 
+    /// 쉬러 `home`으로 돌아갈 배(`index`)가 지금 가지 못하는가: 거기나 가는 길에 적 군함이 보인다. 같은 칸에 있는 성한 배들과 함께
+    /// 가면 이길 적은 세지 않는다. 싸우지 못할 만큼 지친 배는 어떤 적도 지나지 않는다. 번번이 져서 가라앉는다.
+    fn is_barred(
+        &self,
+        look: &Lookout<'_>,
+        pathfinder: &mut Pathfinder,
+        on_watch: &[(DivisionId, usize)],
+        index: usize,
+        home: ProvinceId,
+    ) -> bool {
+        let d = &self.divisions[index];
+        if d.location == home {
+            return false;
+        }
+        let worn = |i: &usize| org_permille(look.map, &self.divisions[*i]) < WORN;
+        let way = self.way_to(look, pathfinder, &[index], home);
+        let peril = way.and_then(|way| look.peril(way));
+        let beside = on_watch.iter().map(|&(_, i)| i);
+        let beside = beside.filter(|&i| self.divisions[i].location == d.location);
+        let beside: Vec<_> = beside.filter(|i| !worn(i)).collect();
+        peril.is_some_and(|peril| {
+            peril.might > 0 && (worn(&index) || peril.might > self.might_of(&beside))
+        })
+    }
+
     /// 군함마다 갈 바다로 보낸다. 이미 가고 있으면 그대로 둔다. 하나라도 새로 보냈으면 참이다.
     fn steer(
         &mut self,
@@ -561,7 +586,7 @@ impl Desk {
             }
         }
         let mut sent = false;
-        for (ship, i) in on_watch {
+        for &(ship, i) in &on_watch {
             let out = watch.out.filter(|_| !watch.resting.contains(&ship));
             let d = &self.divisions[i];
             let goal = match out {
@@ -570,6 +595,16 @@ impl Desk {
                 None => home,
             };
             let bound = d.path.back().copied().unwrap_or(d.location);
+            // 플레이어가 보낸 길은 그대로 둔다. 다만 가다가 져서 길을 잃은 배는 아래처럼 기다린다.
+            if bound == goal && (watch.ordered || goal != home) {
+                continue;
+            }
+            let rests = goal == home && watch.resting.contains(&ship);
+            let goal = if rests && self.is_barred(look, pathfinder, &on_watch, i, home) {
+                d.location
+            } else {
+                goal
+            };
             if bound == goal {
                 continue;
             }
