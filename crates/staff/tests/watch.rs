@@ -527,6 +527,33 @@ fn a_worn_ship_kept_outside_can_be_sent_to_another_port() {
     assert!(g.own(1).org >= 450);
 }
 
+/// 옆 칸만 보는 배는 밀려나면 적을 보지 못하지만, 그렇다고 적이 눌러앉은 제자리로 도로 들어가지 않는다. 혼자일 때도, 다른 배가
+/// 제자리에 남아 있을 때도 그렇다.
+#[test]
+fn a_beaten_ship_does_not_forget_the_enemy_at_home() {
+    for ships in [&[4][..], &[4, 4]] {
+        let mut world = world(ships);
+        world.rules.vision_range = 1;
+        let mut g = Game::on(world);
+        let on = true;
+        g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+        g.own(1).org = 0;
+        g.own(1).location = p(8); // 세 칸 넘게 밀려나 적이 보이지 않는다
+        for id in 0..2 {
+            g.foe(FOE + id, SHIP, 4);
+        }
+        // 앞의 싸움이 끝나도 적은 거기 눌러앉아 있다.
+        for _ in 0..200 {
+            for id in 0..2 {
+                g.own(FOE + id).org = 600;
+            }
+            g.step();
+            assert!(!g.own(1).retreating, "{ships:?} {}", g.at(1));
+            assert!(g.at(1) > 4);
+        }
+    }
+}
+
 /// 돌아가는 길에 내 항구 앞바다를 지나도 거기 머물지 않는다. 거기 선 배에게 적이 와 있으면 쉴 수 없으므로 돌아간다.
 #[test]
 fn a_worn_ship_rests_only_where_it_stands_in_peace() {
