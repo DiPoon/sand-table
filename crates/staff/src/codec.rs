@@ -24,13 +24,13 @@ use crate::production::{
     Cancelled, GivenUp, Line, Phase, ProductionList, RefusedLink, RefusedRelief, ShutWater,
     Task as Job, Wishes,
 };
-use crate::watch::{Outmatched, Sortie, Watch};
+use crate::watch::{Outmatched, Sighted, Sortie, Watch};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올리고 견본(`testdata/staff-plans.txt`)을 바꾼다. 올리지 않으면 검사가 실패한다. 다른 번호로 쓴 것은 읽지
 /// 않는다.
-const FORMAT: u32 = 17;
+const FORMAT: u32 = 18;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -385,6 +385,8 @@ fn write_watch(e: &mut Encoder, watch: &Watch) {
         outmatched,
         ordered,
         bound,
+        berths,
+        sighted,
     } = watch;
     write_place(e, Some(*home));
     e.bool(out.is_some());
@@ -414,6 +416,16 @@ fn write_watch(e: &mut Encoder, watch: &Watch) {
     });
     e.bool(*ordered);
     write_place(e, *bound);
+    write_all(e, berths, |e, (ship, to)| {
+        e.u32(ship.0);
+        write_place(e, Some(*to));
+    });
+    write_all(e, sighted, |e, s| {
+        let Sighted { at, might, since } = s;
+        write_place(e, Some(*at));
+        e.i64(*might);
+        e.u64(*since);
+    });
 }
 
 fn read_watch(d: &mut Decoder<'_>, map: &Map) -> Result<Watch> {
@@ -446,7 +458,21 @@ fn read_watch(d: &mut Decoder<'_>, map: &Map) -> Result<Watch> {
     })?;
     let ordered = d.bool()?;
     let bound = read_place(d, map)?;
-    if !resting.is_sorted_by(|a, b| a < b) || !outmatched.is_sorted_by(|a, b| a.at < b.at) {
+    let berths = read_all(d, 5, |d| {
+        Ok((DivisionId(d.u32()?), sea(read_place(d, map)?)?))
+    })?;
+    let sighted = read_all(d, 17, |d| {
+        Ok(Sighted {
+            at: sea(read_place(d, map)?)?,
+            might: d.i64()?,
+            since: d.u64()?,
+        })
+    })?;
+    let in_order = resting.is_sorted_by(|a, b| a < b)
+        && outmatched.is_sorted_by(|a, b| a.at < b.at)
+        && berths.is_sorted_by(|a, b| a.0 < b.0)
+        && sighted.is_sorted_by(|a, b| a.at < b.at);
+    if !in_order {
         return Err(DecodeError::Invalid("watch of the staff plans"));
     }
     Ok(Watch {
@@ -456,6 +482,8 @@ fn read_watch(d: &mut Decoder<'_>, map: &Map) -> Result<Watch> {
         outmatched,
         ordered,
         bound,
+        berths,
+        sighted,
     })
 }
 
@@ -1161,6 +1189,10 @@ mod tests {
             ]),
             ordered: true,
             bound: Some(two),
+            berths: Vec::from([(DivisionId(3), one), (DivisionId(5), two)]),
+            sighted: Vec::from(
+                [(one, 7, 3), (two, 8, 4)].map(|(at, might, since)| Sighted { at, might, since }),
+            ),
         };
         let with = |change: fn(&mut Watch)| {
             let mut watch = good.clone();
@@ -1183,6 +1215,10 @@ mod tests {
             with(|w| w.outmatched[0].at = ProvinceId(0)),
             with(|w| w.outmatched[0].by = ProvinceId(0)),
             with(|w| w.outmatched.reverse()),
+            with(|w| w.berths[0].1 = ProvinceId(0)),
+            with(|w| w.berths.reverse()),
+            with(|w| w.sighted[0].at = ProvinceId(0)),
+            with(|w| w.sighted.reverse()),
             with(|w| w.resting.reverse()),
         ];
         for plans in bad {
@@ -1441,6 +1477,12 @@ mod tests {
             }]),
             ordered: true,
             bound: Some(at(2)),
+            berths: Vec::from([(DivisionId(3), at(1))]),
+            sighted: Vec::from([Sighted {
+                at: at(2),
+                might: 800,
+                since: 6,
+            }]),
         };
         let fleets = Fleets {
             list: Vec::from([Fleet {

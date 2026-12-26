@@ -145,22 +145,16 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; short?: str
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (outside(store, fleet).length) return { text: outsideText(store, fleet, S.lanes.outside), short: S.lanes.outsideShort, stuck: true };
-  const berth = allRest(fleet) ? berthOf(store, fleet) : -1;
-  if (berth >= 0) {
-    const [bound, name] = [fleet.ships.some((id) => store.division(id)?.path.length), placeName(store.static, berth)];
-    const text = berth === watch.home ? (bound ? S.lanes.returning : S.lanes.resting) : bound ? S.lanes.toRest(name) : S.lanes.restingAt(name);
-    return { text, stuck: false };
-  }
+  const berth = berthText(store, fleet);
+  if (berth) return { text: berth, stuck: false };
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
-  if (allRest(fleet) && fleet.ships.some((id) => store.division(id)?.path.length)) return { text: S.lanes.returning, stuck: false };
-  if (allRest(fleet)) return { text: S.lanes.resting, stuck: false };
   if (watch.outmatched.length) {
     const names = [...new Set(watch.outmatched.map((sea) => placeName(store.static, sea)))]; // the open sea has but one
     return { text: S.lanes.outmatched(names[0], names.length - 1), stuck: true };
   }
   const home = placeName(store.static, watch.home);
-  const bound = fleet.ships.some((id) => store.division(id)?.path.length);
+  const bound = fleet.ships.some((id) => !watch.resting.includes(id) && store.division(id)?.path.length);
   return { text: bound ? S.lanes.bound(home) : S.lanes.on(home), stuck: false };
 }
 
@@ -174,21 +168,28 @@ export function organization(store: Store, ships: readonly Division[]): { org: n
 const allRest = ({ ships, watch }: Fleet) => !!watch && ships.every((id) => watch.resting.includes(id));
 
 /**
- * Whether all of it is worn out and its home is by no port, nor does any of it rest off another or go to one, so that it will
+ * Whether all of it is worn out and its home is by no port, nor does any of it rest off another or go anywhere, so that it will
  * not come back on its own. One that was beaten a moment ago is on no way yet. A fight or an enemy warship at the port holds
  * up the mending only while it lasts.
  */
 const spent = (store: Store, fleet: Fleet) =>
   allRest(fleet) && !mends(store, fleet.watch!.home)
-  && fleet.ships.flatMap((id) => store.division(id) ?? []).every((d) => !d.retreating && !mends(store, d.path.at(-1) ?? d.province));
+  && fleet.ships.flatMap((id) => store.division(id) ?? []).every((d) => !d.retreating && !d.path.length && !mends(store, d.province));
 
 /** Whether this sea is by a port of the player's. */
 const mends = (store: Store, sea: number) => store.static!.lanes[sea].some((p) => store.isPort(p));
 
-/** The sea by a port of the player's where one of these warships rests or is bound to rest, if all of them are by some port or on the way to one, or else -1. */
-function berthOf(store: Store, fleet: Fleet): number {
-  const seas = fleet.ships.flatMap((id) => store.division(id) ?? []).map((d) => d.path.at(-1) ?? d.province);
-  return seas.length && seas.every((sea) => mends(store, sea)) ? (seas.find((sea) => sea !== fleet.watch!.home) ?? seas[0]) : -1;
+/** What a fleet that is all worn does about it, or "" if some of it is fit, or if it does nothing and the player has to see to it. */
+function berthText(store: Store, fleet: Fleet): string {
+  if (!allRest(fleet) || spent(store, fleet)) return "";
+  const says = new Set(fleet.ships.flatMap((id) => store.division(id) ?? []).map(({ path, province, retreating }) => {
+    const [sea, moves, home] = [path.at(-1) ?? province, path.length > 0, fleet.watch!.home];
+    const name = placeName(store.static, sea);
+    if (retreating || (moves && sea === home)) return S.lanes.returning;
+    if (!mends(store, sea)) return moves ? S.lanes.aside : "";
+    return moves ? S.lanes.toRest(name) : sea === home ? S.lanes.resting : S.lanes.restingAt(name);
+  }));
+  return says.size > 1 ? S.lanes.scattered : [...says][0] ?? "";
 }
 
 /** Its worn warships that wait away from home for an enemy to leave the way there (crates/staff/src/watch.rs, `berth`). */

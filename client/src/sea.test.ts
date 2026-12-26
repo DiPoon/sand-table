@@ -1194,7 +1194,8 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(watchFacts(store, fleet({ resting: [2, 3] }), new Sorties())[0]).toBe(says({ resting: [2, 3] }).text);
     store.division(2)!.path = [2];
     expect(says({ resting: [2, 3] })).toMatchObject({ text: S.lanes.outside("3함", 0, "나루 먼바다"), stuck: true });
-    expect(says({ resting: [2] }).text).toBe(`지키러 가는 중 · ${placeName(store.static, 2)}`);
+    expect(says({ resting: [2] }).text).toBe(ON); // the one under way is off to rest
+    expect(says({ resting: [3] }).text).toBe(S.lanes.outside("3함", 0, "나루 먼바다"));
     store.division(3)!.path = [2];
     expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.returning, stuck: false });
     start([ship(2, 3), ship(3, 3)]);
@@ -1208,10 +1209,15 @@ describe("a fleet that keeps the sea lanes", () => {
     start([ship(2, 3), ship(3, 3)]);
     for (const id of [2, 3]) store.division(id)!.path = [2];
     expect(says({ barred: true, home: 4, resting: [2, 3] })).toEqual({ text: S.lanes.toRest(placeName(store.static, 2)), stuck: false });
-    Object.assign(store.division(3)!, { path: [], retreating: true }); // beaten, it is bound nowhere yet
+    // One is there, and one is still on its way, or steps aside to a sea by no port.
+    Object.assign(store.division(3)!, { path: [], province: 2 });
+    expect(says({ home: 4, resting: [2, 3] }).text).toBe(S.lanes.scattered);
+    for (const id of [2, 3]) Object.assign(store.division(id)!, { province: 2, path: [3] });
+    expect(says({ home: 2, resting: [2, 3] }).text).toBe(S.lanes.aside);
+    expect(says({ home: 4, barred: true, resting: [2, 3] }).text).toBe(S.lanes.aside);
+    // Beaten, it is bound nowhere yet.
+    for (const id of [2, 3]) store.division(id)!.retreating = true;
     expect(says({ home: 4, resting: [2, 3] }).text).toBe(S.lanes.returning);
-    for (const id of [2, 3]) Object.assign(store.division(id)!, { path: [4], retreating: true });
-    expect(says({ home: 3, resting: [2, 3] }).text).toBe(S.lanes.returning);
     start([ship(2, 2), ship(3, 2)]);
     expect(says({ outmatched: [3, 4], home: 2 }).text).toBe(S.lanes.outmatched("나루 먼바다", 1));
     // An enemy warship at the port, or a fight, does not send it to look for another.

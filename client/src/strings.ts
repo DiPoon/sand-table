@@ -42,7 +42,7 @@ function both([first, second]: string[]): string {
 const warshipsOf = ({ nation, count, others }: Enemies) => (count ? `${nation}${others ? " 등의" : ""} 군함${others ? "" : ` ${count}척`}` : "적 군함");
 /** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
 const mend = (watched: Watched) =>
-  ({ all: "적을 피해 쉬고 나서 지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대의 배는 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
+  ({ all: "적을 피해 쉬고 나서 지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대의 배는 쉬고 나서 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
 /** The first of these names, and how many more there are. */
 const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""}`;
 
@@ -492,6 +492,9 @@ export const S = {
     /** Home is not safe: worn, it goes to rest off another port, or rests there. */
     toRest: (sea: string) => `지쳐서 ${sea}로 쉬러 가는 중`,
     restingAt: (sea: string) => `${sea}에서 쉬는 중`,
+    aside: "지쳐서 적을 피해 비키는 중",
+    /** Its ships are not all at the same. */
+    scattered: "모두 지쳐서 나뉘어 쉬는 중",
     spent: "멈춤: 지쳤음",
     outmatched: (sea: string, others: number) => `지키는 중 · ${sea}${others ? ` 외 ${others}곳` : ""}의 적이 더 셈`,
     shutOut: "멈춤: 돌아갈 길에 더 센 적",
