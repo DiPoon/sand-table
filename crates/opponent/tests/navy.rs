@@ -1323,6 +1323,49 @@ fn an_escort_that_is_badly_hurt_goes_to_mend() {
     }
     assert!(!sails(&g, ships[0]));
     assert!(sails(&g, ships[1]));
+    // 떨어진 바다에서 다치면, 빠지는 바로 그때 고칠 앞바다(4)로 간다.
+    let (mut g, _) = set_out(5, 0);
+    let ship = g.opponent(0).staff().escorts()[0].ships[0];
+    for _ in 0..tuning::JUDGE_EVERY + 2 {
+        put(&mut g, ship, 6);
+        let mut all = g.state.divisions.iter_mut();
+        all.find(|d| d.id == ship).unwrap().strength = 1000;
+        g.tick(&[]);
+        if !sails(&g, ship) {
+            break;
+        }
+    }
+    g.tick(&[]);
+    let d = g.of(0, true).find(|d| d.id == ship).unwrap();
+    assert_eq!(d.path.back(), Some(&p(4)));
+}
+
+/// 고칠 앞바다가 모두 적 군함에 막혔어도, 크게 다친 배는 호위에서 빠져 기다린다.
+#[test]
+fn an_escort_that_is_badly_hurt_leaves_though_no_port_is_free() {
+    let (mut g, _) = set_out(5, 0);
+    let ship = g.opponent(0).staff().escorts()[0].ships[0];
+    let last = g.state.divisions.iter().map(|d| d.id.0).max().unwrap();
+    let foes = [4, 16].map(|at| Division {
+        id: DivisionId(last + at),
+        faction: side(1),
+        location: p(at as usize),
+        path: [].into(),
+        ..g.of(0, true).next().unwrap().clone()
+    });
+    for _ in 0..tuning::JUDGE_EVERY + 2 {
+        for foe in &foes {
+            g.state.divisions.retain(|d| d.id != foe.id);
+            g.state.divisions.push(foe.clone());
+        }
+        put(&mut g, ship, 5);
+        let mut all = g.state.divisions.iter_mut();
+        let d = all.find(|d| d.id == ship).unwrap();
+        (d.strength, d.org) = (1000, 600);
+        g.tick(&[]);
+    }
+    let escorts = g.opponent(0).staff().escorts();
+    assert!(!escorts.iter().any(|e| e.ships.contains(&ship)));
 }
 
 /// 바다 한 칸만 건너면 앞바다에 선 군함이 이미 지킨다.

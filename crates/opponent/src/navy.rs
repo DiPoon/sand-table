@@ -559,9 +559,10 @@ impl Navy {
         // 남은 배와 고치러 가는 배는 함대에서 뺀다. 빈 함대의 번호를 다시 쓴다.
         let mending = ships.iter().filter(|d| self.mending.contains(&d.id));
         let loose: Vec<_> = free.iter().chain(mending).copied().collect();
-        // 함대가 없으면 쫓기를 거둘 이가 없다([`Navy::chase`]). 멀어지거나 밀려도 이어지므로 여기서 그치게 한다.
+        // 함대가 없으면 쫓기를 거둘 이가 없다([`Navy::chase`]). 멀어지거나 밀려도 이어지므로 여기서 그치게 한다. 고치러 갈 데가 없는
+        // 다친 배도 호위에서는 뺀다.
         for d in &loose {
-            if is_chasing(staff, d.id) {
+            if is_chasing(staff, d.id) || is_escorting(staff, d.id) {
                 send(staff, d, d.province);
             }
         }
