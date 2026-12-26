@@ -1190,7 +1190,7 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(says({ resting: [2] }).text).toBe(ON);
     expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.resting, stuck: false });
     start([ship(2, 3), ship(3, 3)]);
-    expect(says({ resting: [2, 3] })).toMatchObject({ text: "2함 외 1척이 지쳐서 나루 먼바다에서 기다림 · 제자리 둘레나 돌아갈 길에 적 군함 · 여기서는 회복하지 못함", stuck: true });
+    expect(says({ resting: [2, 3] })).toMatchObject({ text: "2함 외 1척이 지쳐서 나루 먼바다에서 기다림 · 제자리 둘레나 돌아갈 길에서 적 군함을 봄 · 여기서는 회복하지 못함", stuck: true });
     expect(watchFacts(store, fleet({ resting: [2, 3] }), new Sorties())[0]).toBe(says({ resting: [2, 3] }).text);
     store.division(2)!.path = [2];
     expect(says({ resting: [2, 3] })).toMatchObject({ text: S.lanes.outside("3함", 0, "나루 먼바다"), stuck: true });

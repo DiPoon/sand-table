@@ -29,6 +29,13 @@ pub struct Fleet {
 impl Fleet {
     /// 가장 많이 둘 수 있는 함대의 수.
     pub const MAX: u32 = 9;
+
+    /// 적을 본 바다를 지운다. 틱마다 저절로 달라지는 것이라, 정한 것이 바뀌었는지 견줄 때 뺀다.
+    pub(crate) fn forget_sighted(&mut self) {
+        if let Some(watch) = &mut self.watch {
+            watch.sighted.clear();
+        }
+    }
 }
 
 /// 우리 함대들.
@@ -106,16 +113,17 @@ impl Fleets {
         self.is_chasing(ship) || self.is_escorting(ship)
     }
 
-    /// 플레이어가 이 군함이나 사단을 따로 보냈다. 쫓기와 호위에서 빠진다. 함대가 전에 나섰던 바다로 보냈더라도 지키기가 돌려세우지 않는다.
+    /// 플레이어가 이 군함이나 사단을 따로 보냈다. 쫓기와 호위에서 빠지고, 쉬러 가던 바다도 잊는다. 함대가 전에 나섰던 바다로 보냈더라도 지키기가 돌려세우지 않는다.
     pub(crate) fn detach(&mut self, ship: DivisionId) {
         self.end_chase(&[ship]);
         self.leave_escort(&[ship]);
         let mut fleets = self.list.iter_mut();
         let fleet = fleets.find(|fleet| fleet.ships.contains(&ship));
-        if let Some(watch) = fleet.and_then(|fleet| fleet.watch.as_mut())
-            && watch.out.is_none()
-        {
-            watch.bound = None;
+        if let Some(watch) = fleet.and_then(|fleet| fleet.watch.as_mut()) {
+            watch.berths.retain(|&(id, _)| id != ship);
+            if watch.out.is_none() {
+                watch.bound = None;
+            }
         }
     }
 }

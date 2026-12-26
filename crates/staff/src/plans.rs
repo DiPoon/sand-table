@@ -167,6 +167,9 @@ impl Plans {
         for chase in &mut plans.fleets.chases {
             chase.at = ProvinceId(0); // 쫓기는 배가 옮긴 것이다
         }
+        for fleet in &mut plans.fleets.list {
+            fleet.forget_sighted();
+        }
         plans.left.clear();
         plans.owners = None;
         plans.divided.clear();

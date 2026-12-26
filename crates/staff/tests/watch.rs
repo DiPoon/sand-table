@@ -628,7 +628,7 @@ fn places(g: &mut Game, ship: u32, ticks: usize) -> Vec<usize> {
     places
 }
 
-/// 쉴 항구가 없으면, 적이 옆 바다에 있는 배는 비켜 선다. 비켜서 적이 보이지 않게 되어도 다시 다가가 서성이지 않는다.
+/// 쉴 항구가 없으면, 적이 옆 바다에 있는 배는 비켜 선다. 비켜서 적이 보이지 않게 되어도 하루 동안은 다시 다가가 서성이지 않는다.
 #[test]
 fn a_worn_ship_with_no_port_near_steps_aside_and_stays() {
     // 배들의 (조직력, 자리)와 적의 자리. 둘째 줄은 함대를 합치면 적보다 세지만 같이 가지 못하는 때, 셋째 줄은 성한 배가 제자리에
@@ -651,11 +651,12 @@ fn a_worn_ship_with_no_port_near_steps_aside_and_stays() {
         g.foe(FOE, SHIP, foe);
         g.own(FOE).org = 500;
         g.look();
-        let went = places(&mut g, 1, 60);
+        let went = places(&mut g, 1, 20);
         assert!(
             went.starts_with(trail) && went.len() <= trail.len() + 1,
             "{went:?}"
         );
+        assert!(!places(&mut g, 1, 100).contains(&foe));
     }
 }
 
@@ -678,8 +679,9 @@ fn a_worn_ship_on_its_way_to_another_port_minds_what_comes() {
             assert_eq!(g.out(1), Some(14));
         }
         g.foe(FOE + 1, SHIP, 2);
-        let went = places(&mut g, 1, 60);
+        let went = places(&mut g, 1, 20);
         assert!(went.len() <= 4 && !went.contains(&2), "{went:?}");
+        assert!(!places(&mut g, 1, 100).contains(&2)); // 하루가 지나 다시 살피러 가도 그렇다
     }
 }
 
@@ -695,6 +697,44 @@ fn forked(ships: &[usize], other: bool) -> World {
         world.initial_control[12] = Some(side(0));
     }
     world
+}
+
+/// 다른 항구로 쉬러 갔거나 가는 배도, 플레이어가 제자리로 부르면 돌아온다.
+#[test]
+fn a_ship_sent_to_rest_elsewhere_comes_when_called() {
+    for there in [false, true] {
+        let mut g = short_sighted(world(&[9]));
+        (g.own(1).org, g.own(1).location) = (100, p(7));
+        g.foe(FOE, SHIP, 8);
+        g.look();
+        g.until("it is on its way", |g| g.at(1) == if there { 1 } else { 5 });
+        g.remove(FOE);
+        g.wait(if there { 25 } else { 1 }); // 본 적을 잊을 만큼. 가는 중이면 길이 비어 보인다
+        let (division, destination) = (DivisionId(1), p(9));
+        g.own(1).org = 100;
+        g.order(Order::Move {
+            division,
+            destination,
+        })
+        .unwrap();
+        g.wait(3);
+        if there {
+            assert_eq!(g.own(1).path.back(), Some(&p(9)));
+        }
+        g.until("it is home", |g| g.at(1) == 9);
+    }
+}
+
+/// 쉬는 배가 있는 동안 보이는 적은 틱마다 다시 적지만, 그것만으로 계획을 곧바로 맡기지는 않는다.
+#[test]
+fn an_enemy_in_sight_is_no_new_decision() {
+    let mut g = short_sighted(world(&[1]));
+    g.own(1).org = 0;
+    g.foe(FOE, SHIP, 2);
+    g.wait(3);
+    let kept = g.staff.plans();
+    g.wait(1);
+    assert_eq!(g.staff.plans().since(&kept), Change::Ground);
 }
 
 /// 다른 항구로 쉬러 가던 배는, 제자리의 적이 보이지 않는 데로 비켰다고 도중에 돌아서지 않는다. 쉬고 나서 돌아간다.

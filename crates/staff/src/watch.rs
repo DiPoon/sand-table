@@ -28,6 +28,8 @@ const WARY: u64 = 72;
 pub(crate) const WORN: i64 = 250;
 /// 쉴 데가 없는 배가 적을 피해 비켜 서는 거리(바다의 칸).
 const ASIDE: u32 = 4;
+/// 쉬는 군함이 피하는 적은 이만큼의 틱(하루) 동안 기억한다. 상대의 다친 배와 같다.
+const REMEMBER: u64 = 24;
 /// 쉬는 군함은 이만큼(‰)을 되찾으면 다시 나선다.
 const RESTED: i64 = 750;
 
@@ -48,7 +50,7 @@ pub struct Watch {
     pub(crate) bound: Option<ProvinceId>,
     /// 쉬는 군함 가운데 지키기가 제자리 말고 다른 바다로 보낸 것과 그 바다. 번호 순이다.
     pub(crate) berths: Vec<(DivisionId, ProvinceId)>,
-    /// 사흘 안에 적 군함을 본 바다. 칸 번호 순이다. 쉬는 군함이 있을 때만 적는다: 배는 옆 칸까지만 보아, 비켜서면 적이 보이지 않는다.
+    /// 하루 안에 적 군함을 본 바다. 칸 번호 순이다. 쉬는 군함이 있을 때만 적는다: 배는 옆 칸까지만 보아, 비켜서면 적이 보이지 않는다.
     pub(crate) sighted: Vec<Sighted>,
 }
 
@@ -128,7 +130,7 @@ impl Watch {
         self.outmatched.clear();
     }
 
-    /// 이 바다에 보이거나 사흘 안에 본 적 군함의 힘.
+    /// 이 바다에 보이거나 하루 안에 본 적 군함의 힘.
     fn might_seen(&self, at: ProvinceId) -> i64 {
         let seen = self.sighted.binary_search_by_key(&at, |s| s.at);
         seen.map_or(0, |i| self.sighted[i].might)
@@ -289,7 +291,13 @@ impl Desk {
                 fleet.watch = Some(watch);
             }
         }
-        let changed = fleets != before;
+        // 본 적은 보이는 동안 틱마다 다시 적는다. 그것만으로는 정한 것이 바뀌지 않는다.
+        let decided = |fleets: &[Fleet]| {
+            let mut fleets = fleets.to_vec();
+            fleets.iter_mut().for_each(Fleet::forget_sighted);
+            fleets
+        };
+        let changed = decided(&fleets) != decided(&before);
         self.fleets.list = fleets;
         sent || changed
     }
@@ -369,7 +377,6 @@ impl Desk {
             watch.ordered = ships.iter().any(under_way);
         }
         self.wear_out(look, ships, watch);
-        Self::remember(look, watch);
         let mut outmatched = core::mem::take(&mut watch.outmatched);
         outmatched.retain(|o| {
             let ours = self.might_for(ships, watch, o.at);
@@ -426,7 +433,7 @@ impl Desk {
         }
         let since = look.view.tick;
         let mut sighted = core::mem::take(&mut watch.sighted);
-        sighted.retain(|s| !look.visible(s.at) && since < s.since.saturating_add(WARY));
+        sighted.retain(|s| !look.visible(s.at) && since < s.since.saturating_add(REMEMBER));
         let seas: BTreeSet<_> = look.hostile().map(|d| d.province).collect();
         for at in seas {
             let might = look.might_at(at);
@@ -595,7 +602,7 @@ impl Desk {
     /// 쉬어야 하는 배(`index`)가 갈 바다. 지금 쉴 수 있으면 선 자리이고, 아니면 제자리, 거기로 갈 수 없으면 가까운 다른 내 항구의 앞바다,
     /// 그것도 없으면 선 자리다. 다만 항구도 아닌 자리에서 맞게 생겼으면 비켜 선다.
     ///
-    /// 갈 수 있다는 것은 거기와 그 이웃과 가는 길에, 이기지 못할 적이 없다는 뜻이다. 보이는 적과 사흘 안에 본 적을 센다
+    /// 갈 수 있다는 것은 거기와 그 이웃과 가는 길에, 이기지 못할 적이 없다는 뜻이다. 보이는 적과 하루 안에 본 적을 센다
     /// ([`Watch::sighted`]). `beside`는 같은 칸에서 함께 움직이는 배들이다.
     fn berth(
         &self,
@@ -656,6 +663,7 @@ impl Desk {
         ships: &[DivisionId],
         watch: &mut Watch,
     ) -> bool {
+        Self::remember(look, watch);
         let home = watch.home;
         let holds = |desk: &Self, i: &usize| desk.divisions[*i].location == home;
         let on_watch: Vec<_> = ships
