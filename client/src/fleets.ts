@@ -174,11 +174,13 @@ export function organization(store: Store, ships: readonly Division[]): { org: n
 const allRest = ({ ships, watch }: Fleet) => !!watch && ships.every((id) => watch.resting.includes(id));
 
 /**
- * Whether all of it is worn out and its home is by no port, so that it will not come back on its own. A fight or an enemy
- * warship at the port holds up the mending only while it lasts.
+ * Whether all of it is worn out and its home is by no port, nor does any of it rest off another or go to one, so that it will
+ * not come back on its own. One that was beaten a moment ago is on no way yet. A fight or an enemy warship at the port holds
+ * up the mending only while it lasts.
  */
 const spent = (store: Store, fleet: Fleet) =>
-  allRest(fleet) && !mends(store, fleet.watch!.home) && !fleet.ships.some((id) => mends(store, store.division(id)?.province ?? fleet.watch!.home));
+  allRest(fleet) && !mends(store, fleet.watch!.home)
+  && fleet.ships.flatMap((id) => store.division(id) ?? []).every((d) => !d.retreating && !mends(store, d.path.at(-1) ?? d.province));
 
 /** Whether this sea is by a port of the player's. */
 const mends = (store: Store, sea: number) => store.static!.lanes[sea].some((p) => store.isPort(p));
@@ -308,7 +310,7 @@ const TOLD = 24;
 export class FleetWatch {
   private before: Set<string> | null = null;
   private readonly told = new Map<string, number>();
-  /** The fleets with a warship that waited outside in the last view. */
+  /** The fleets that were worn out, or had a warship wait outside, in the last view. */
   private waited = new Set<number>();
 
   /** Another match, or a connection anew: what it finds there is not news. */
@@ -335,15 +337,15 @@ export class FleetWatch {
     }
     const { before, told } = this;
     this.before = new Set(now.keys());
-    const waits = new Set([...now.values()].filter((news) => news.kind === "outside").map((news) => news.fleet));
+    const waits = new Set([...now.values()].filter((news) => news.kind === "outside" || news.kind === "spent").map((news) => news.fleet));
     if (!before) {
       this.waited = waits;
       return [];
     }
     const news = [...now].flatMap(([key, { kind, ...news }]) => {
       if (before.has(key)) return [];
-      // One that was beaten a moment ago is on no way either, until the staff has it go home.
-      if (kind === "outside" && !this.waited.has(news.fleet)) {
+      // One that was beaten a moment ago is on no way either, until the staff has it go somewhere.
+      if ((kind === "outside" || kind === "spent") && !this.waited.has(news.fleet)) {
         this.before!.delete(key);
         return [];
       }

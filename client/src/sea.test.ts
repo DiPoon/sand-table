@@ -1210,6 +1210,8 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(says({ barred: true, home: 4, resting: [2, 3] })).toEqual({ text: S.lanes.toRest(placeName(store.static, 2)), stuck: false });
     Object.assign(store.division(3)!, { path: [], retreating: true }); // beaten, it is bound nowhere yet
     expect(says({ home: 4, resting: [2, 3] }).text).toBe(S.lanes.returning);
+    for (const id of [2, 3]) Object.assign(store.division(id)!, { path: [4], retreating: true });
+    expect(says({ home: 3, resting: [2, 3] }).text).toBe(S.lanes.returning);
     start([ship(2, 2), ship(3, 2)]);
     expect(says({ outmatched: [3, 4], home: 2 }).text).toBe(S.lanes.outmatched("나루 먼바다", 1));
     // An enemy warship at the port, or a fight, does not send it to look for another.
@@ -1293,6 +1295,7 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(told({ barred: true })).toEqual([[S.lanes.toldShutOut("1함대"), 2]]);
     const at = (sea: number) => [2, 3].forEach((id) => (store.division(id)!.province = sea));
     at(3);
+    expect(told({ home: 3, resting: [2, 3] })).toEqual([]); // the staff may send it to another port yet
     expect(told({ home: 3, resting: [2, 3] })).toEqual([[S.lanes.toldSpent("1함대"), 3]]);
     expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
     at(2);
