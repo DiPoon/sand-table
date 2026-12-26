@@ -2175,7 +2175,8 @@ fn foe(g: &mut Match, at: usize, org: i32) -> DivisionId {
 }
 
 /// 다친 배는 적 군함이 보이는 바다에 있거나 그 너머에 있는 앞바다로 고치러 가지 않는다. 다른 항구가 있으면 거기로 가고, 없으면
-/// 기다리되 바로 옆에 적이 있으면 비킨다. 적이 떠나면 다시 고치러 간다.
+/// 기다리되 바로 옆에 적이 있으면 비킨다. 적이 떠나면 다시 고치러 가되, 이미 다른 항구로
+/// 가고 있었으면 바꾸지 않는다.
 #[test]
 fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
     // 항구 0의 앞바다는 1 하나, 항구 6의 앞바다는 5와 7과 18이다.
@@ -2213,7 +2214,9 @@ fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
             if tick % 7 == 6 {
                 let d = g.of(0, true).next().unwrap();
                 let bound = d.path.back().copied().unwrap_or(d.location);
-                let to = if tick / 7 == 1 { to } else { 1 };
+                // 적이 떠나도, 다른 항구로 가고 있었으면 그대로 간다.
+                let keeps = tick > 7 && to == 5;
+                let to = if tick / 7 == 1 || keeps { to } else { 1 };
                 assert_eq!(bound, p(to), "{row} {at} {foe_at} {tick}");
             }
         }

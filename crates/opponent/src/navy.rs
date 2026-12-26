@@ -318,6 +318,12 @@ fn refuge(
         let mut seas = seas.into_iter().map(|(_, p)| p);
         seas.find(|&p| p == d.province || is_clear(ground, d, p, calm))
     };
+    // 가던 앞바다로 가는 길이 비어 있으면 그대로 간다. 적이 보였다 안 보였다 할 때마다 바꾸면 어디에도 닿지 못한다.
+    let bound = bound_for(d);
+    let mut left = d.own.iter().flat_map(|own| &own.path);
+    if docks.contains(&bound) && calm(bound) && left.all(|&p| calm(p)) {
+        return bound;
+    }
     let mut docks = docks.iter().copied().filter(|&p| calm(p));
     if let Some(dock) = nearest(&mut docks) {
         return dock;
