@@ -1,0 +1,162 @@
+# Written by data/history/history.py build from readings.yaml and units.yaml. Do not edit.
+# 출처: Department of the Army Pamphlet 20-261a (March 1955). 미국 정부의 간행물이다.
+# 자리는 [위도, 경도]. confidence: read 읽음, between 사이를 이음, estimate 어림.
+sheets:
+  map6: {page: "43쪽 지도 6", error_km: 7, worst_km: 22}
+  map7: {page: "48쪽 맞은편 지도 7", error_km: 7, worst_km: 13}
+  map11: {page: "79쪽 맞은편 지도 11", error_km: 9, worst_km: 20}
+days:
+  - date: "1941-06-22"
+    source: map6
+    front:
+      line: [[55.76, 21.07], [55.71, 21.34], [55.41, 21.43], [55.25, 21.65], [55.17, 22.05], [55.13, 22.55], [54.85, 22.86], [54.59, 22.78], [54.43, 22.67], [54.37, 23.01], [54.25, 23.37], [53.98, 23.5], [53.92, 23.73], [53.85, 23.73], [53.78, 23.49], [53.84, 23.1], [53.93, 22.69], [53.76, 22.61], [53.62, 22.39], [53.39, 21.79], [53.21, 21.79], [53.06, 21.59], [52.9, 21.77], [52.68, 22.08], [52.62, 22.43], [52.4, 22.62], [52.29, 23.19], [52.09, 23.65], [52.11, 23.65], [51.73, 23.58], [51.46, 23.71], [51.27, 23.68], [51.08, 23.93], [50.9, 23.99], [50.63, 24.15], [50.58, 24.28], [50.44, 24.29], [50.42, 23.45], [50.25, 23.15], [50.2, 22.53], [50.02, 22.82], [49.85, 22.84], [49.83, 22.2], [49.61, 22.18], [49.4, 22.45], [49.24, 22.72], [48.95, 22.89], [48.81, 23.25], [48.73, 23.64], [48.59, 23.9], [48.48, 24.25], [48.34, 24.46], [48.0, 24.57], [47.79, 24.98], [48.0, 25.31], [47.93, 25.82], [48.19, 26.33], [48.25, 26.74], [48.11, 26.99], [47.78, 27.21], [47.45, 27.53], [47.04, 28.0], [46.58, 28.22], [46.2, 28.11], [45.83, 28.13], [45.58, 28.14], [45.43, 28.25], [45.24, 28.71], [45.13, 28.98], [45.13, 29.59]]
+      # 진지가 그려져 있지 않아 이은 토막(line 의 번호, 처음과 끝). 나머지는 읽음이다.
+      between: []
+    closing: [[55.9, 18.0]]
+    south: [[44.9, 30.5]]
+    enclaves: []
+    units:
+      - {id: ger-18a, label: "EIGHTEENTH", source: map6, confidence: read, at: [54.99, 21.71], sector: {confidence: estimate, line: [[55.76, 21.07], [55.71, 21.34], [55.41, 21.43], [55.25, 21.65], [55.17, 22.05], [55.13, 22.55], [54.85, 22.86]]}}
+      - {id: ger-4pg, label: "FOURTH PANZER", source: map6, confidence: read, at: [54.72, 22.14], sector: {confidence: estimate, line: [[55.17, 22.05], [55.13, 22.55], [54.85, 22.86]]}}
+      - {id: ger-16a, label: "SIXTEENTH", source: map6, confidence: read, at: [54.44, 22.07], sector: {confidence: estimate, line: [[54.85, 22.86], [54.59, 22.78], [54.43, 22.67]]}}
+      - {id: ger-3pg, label: "THIRD PANZER", source: map6, confidence: read, at: [54.11, 22.76], sector: {confidence: estimate, line: [[54.43, 22.67], [54.37, 23.01], [54.25, 23.37], [53.98, 23.5], [53.92, 23.73]]}}
+      - {id: ger-9a, label: "NINTH", source: map6, confidence: read, at: [53.84, 21.69], sector: {confidence: estimate, line: [[54.43, 22.67], [54.37, 23.01], [54.25, 23.37], [53.98, 23.5], [53.92, 23.73], [53.85, 23.73], [53.78, 23.49], [53.84, 23.1], [53.93, 22.69], [53.76, 22.61], [53.62, 22.39], [53.39, 21.79], [53.21, 21.79]]}}
+      - {id: ger-4a, label: "FOURTH", source: map6, confidence: read, at: [52.5, 21.27], sector: {confidence: estimate, line: [[53.21, 21.79], [53.06, 21.59], [52.9, 21.77], [52.68, 22.08], [52.62, 22.43], [52.4, 22.62], [52.29, 23.19], [52.09, 23.65], [52.11, 23.65], [51.73, 23.58]]}}
+      - {id: ger-2pg, label: "SECOND PANZER", source: map6, confidence: read, at: [52.08, 22.09], sector: {confidence: estimate, line: [[52.29, 23.19], [52.09, 23.65], [52.11, 23.65], [51.73, 23.58]]}}
+      - {id: ger-6a, label: "SIXTH", source: map6, confidence: read, at: [51.23, 23.01], sector: {confidence: estimate, line: [[51.73, 23.58], [51.46, 23.71], [51.27, 23.68], [51.08, 23.93], [50.9, 23.99], [50.63, 24.15], [50.58, 24.28], [50.44, 24.29]]}}
+      - {id: ger-1pg, label: "FIRST PANZER", source: map6, confidence: read, at: [50.9, 23.2], sector: {confidence: estimate, line: [[51.08, 23.93], [50.9, 23.99], [50.63, 24.15], [50.58, 24.28], [50.44, 24.29]]}}
+      - {id: ger-17a, label: "SEVENTEENTH", source: map6, confidence: read, at: [50.27, 21.88], sector: {confidence: estimate, line: [[50.44, 24.29], [50.42, 23.45], [50.25, 23.15], [50.2, 22.53], [50.02, 22.82], [49.85, 22.84], [49.83, 22.2], [49.61, 22.18]]}}
+      - {id: ger-11a, label: "ELEVENTH", source: map6, confidence: read, at: [46.99, 26.48], sector: {confidence: estimate, line: [[48.0, 24.57], [47.79, 24.98], [48.0, 25.31], [47.93, 25.82], [48.19, 26.33], [48.25, 26.74], [48.11, 26.99], [47.78, 27.21], [47.45, 27.53], [47.04, 28.0], [46.58, 28.22], [46.2, 28.11], [45.83, 28.13], [45.58, 28.14], [45.43, 28.25], [45.24, 28.71], [45.13, 28.98], [45.13, 29.59]]}}
+      - {id: ger-agn, label: "NORTH", source: map6, confidence: read, at: [53.99, 19.61]}
+      - {id: ger-agc, label: "CENTER", source: map6, confidence: read, at: [52.28, 19.28]}
+      - {id: ger-ags, label: "SOUTH", source: map6, confidence: read, at: [49.09, 19.94]}
+      - {id: sov-8a, label: "EIGHTH", source: map6, confidence: read, at: [56.23, 22.54]}
+      - {id: sov-11a, label: "ELEVENTH", source: map6, confidence: read, at: [55.46, 23.77]}
+      - {id: sov-3a, label: "THIRD", source: map6, confidence: read, at: [54.14, 24.45]}
+      - {id: sov-13a, label: "THIRTEENTH", source: map6, confidence: read, at: [53.86, 26.35]}
+      - {id: sov-10a, label: "TENTH", source: map6, confidence: read, at: [53.03, 23.75]}
+      - {id: sov-4a, label: "FOURTH", source: map6, confidence: read, at: [52.31, 24.29]}
+      - {id: sov-5a, label: "FIFTH", source: map6, confidence: read, at: [51.01, 25.15]}
+      - {id: sov-6a, label: "SIXTH", source: map6, confidence: read, at: [49.88, 23.37]}
+      - {id: sov-12a, label: "TWELFTH", source: map6, confidence: read, at: [49.02, 25.99]}
+      - {id: sov-2a, label: "SECOND", source: map6, confidence: read, at: [47.63, 28.37]}
+      - {id: sov-baltic, label: "BALTIC", source: map6, confidence: read, at: [56.97, 25.59]}
+      - {id: sov-west, label: "NORTHWEST", source: map6, confidence: read, at: [53.98, 29.24]}
+      - {id: sov-southwest, label: "SOUTHWEST", source: map6, confidence: read, at: [50.23, 28.49]}
+      - {id: fin-isthmus, label: "west of Viipuri", source: "40쪽", confidence: estimate, at: [60.85, 27.6], sector: {confidence: estimate, line: [[60.7, 27.6], [61.3, 28.9]]}}
+      - {id: fin-karelia, label: "northeast of Lake Ladoga", source: "40쪽", confidence: estimate, at: [62.3, 30.2], sector: {confidence: estimate, line: [[61.8, 29.7], [62.7, 30.9]]}}
+      - {id: fin-3c, label: "Suomussalmi-Kuusamo area", source: "40쪽", confidence: estimate, at: [65.4, 28.9], sector: {confidence: estimate, line: [[64.9, 29.2], [65.9, 29.2]]}}
+      - {id: ger-36c, label: "east of Rovaniemi", source: "40쪽", confidence: estimate, at: [66.7, 28.0], sector: {confidence: estimate, line: [[66.6, 28.0], [66.9, 28.4]]}}
+      - {id: ger-norway-mtn, label: "Kirkenes area", source: "40쪽", confidence: estimate, at: [69.6, 30.0], sector: {confidence: estimate, line: [[69.5, 29.3], [69.7, 30.2]]}}
+  - date: "1941-07-19"
+    source: map7
+    front:
+      line: [[58.44, 23.53], [58.57, 24.28], [58.74, 25.07], [58.72, 25.52], [58.58, 26.08], [58.48, 26.49], [58.49, 27.07], [58.68, 27.34], [58.9, 27.62], [59.01, 27.81], [59.16, 28.08], [59.22, 28.46], [59.4, 29.03], [59.21, 29.35], [59.09, 29.61], [58.86, 29.5], [58.6, 29.44], [58.38, 29.51], [58.27, 29.86], [58.3, 30.21], [58.11, 30.47], [57.98, 30.72], [57.78, 30.5], [57.67, 30.04], [57.35, 29.82], [57.07, 29.9], [56.75, 30.02], [56.67, 29.9], [56.35, 29.96], [56.33, 30.29], [56.15, 30.32], [55.98, 30.42], [55.83, 30.4], [55.58, 30.49], [55.57, 31.24], [55.71, 31.88], [55.69, 32.31], [55.45, 32.48], [55.31, 32.55], [55.22, 32.89], [55.08, 33.17], [55.05, 33.76], [54.86, 33.66], [54.7, 33.29], [54.57, 33.26], [54.48, 32.75], [54.32, 32.28], [54.17, 32.28], [53.99, 31.81], [53.78, 31.94], [53.5, 31.75], [53.35, 31.16], [53.3, 30.49], [53.2, 30.21], [53.07, 30.03], [52.81, 30.04], [52.66, 29.97], [52.53, 29.76], [52.45, 29.18], [52.38, 28.48], [52.33, 27.94], [52.07, 27.99], [51.88, 27.54], [51.49, 27.29], [51.13, 27.4], [50.94, 27.63], [50.88, 27.94], [50.71, 28.28], [50.67, 28.81], [50.72, 29.37], [50.67, 29.85], [50.55, 30.15], [50.45, 30.24], [50.34, 30.26], [50.16, 30.23], [50.19, 30.21], [49.96, 30.23], [49.78, 30.37], [49.63, 30.64], [49.47, 30.61], [49.18, 30.43], [48.94, 30.34], [48.78, 30.29], [48.84, 30.12], [48.96, 29.9], [49.23, 29.66], [49.35, 29.33], [49.19, 29.02], [49.01, 28.91], [48.75, 28.83], [48.64, 28.65], [48.48, 28.65], [48.29, 28.73], [48.14, 28.74], [47.99, 28.86], [47.77, 28.97], [47.62, 29.06], [47.4, 29.17], [47.23, 29.24], [47.1, 29.29], [46.93, 29.43], [46.84, 29.26], [46.71, 29.11], [46.49, 28.99], [46.25, 28.74], [46.11, 28.25], [46.03, 28.14], [45.75, 28.09], [45.52, 28.17], [45.37, 28.5], [45.46, 29.05], [45.4, 29.52]]
+      # 진지가 그려져 있지 않아 이은 토막(line 의 번호, 처음과 끝). 나머지는 읽음이다.
+      between: [[6, 8], [10, 12], [20, 24], [33, 35], [38, 49], [56, 60], [61, 63], [77, 81], [91, 94], [104, 107]]
+    closing: [[57.7, 23.2], [57.8, 21.6], [56.5, 18.0]]
+    south: [[44.9, 30.5]]
+    enclaves:
+      - {name: "스몰렌스크 서쪽의 포위", side: soviet, confidence: read, ring: [[54.76, 30.75], [54.89, 30.98], [55.07, 31.43], [55.15, 31.67], [55.08, 32.01], [55.07, 32.33], [54.95, 32.19], [54.86, 31.85], [54.78, 31.42], [54.67, 30.94]]}
+      - {name: "오르샤 동쪽의 포위", side: soviet, confidence: read, ring: [[54.43, 31.18], [54.51, 31.42], [54.47, 31.61], [54.4, 31.54], [54.38, 31.29]]}
+      - {name: "모길료프 동쪽의 포위", side: soviet, confidence: read, ring: [[54.05, 30.7], [54.15, 30.86], [54.18, 31.17], [54.11, 31.5], [53.93, 31.54], [53.86, 31.31], [53.88, 30.99]]}
+      - {name: "네벨 서쪽의 포위", side: soviet, confidence: read, ring: [[56.05, 29.57], [56.09, 29.76], [55.93, 29.84], [55.87, 29.66]]}
+      - {name: "보브루이스크 남쪽의 포위", side: soviet, confidence: read, ring: [[52.92, 29.36], [52.93, 29.51], [52.81, 29.57], [52.8, 29.42]]}
+    units:
+      - {id: ger-18a, label: "EIGHTEENTH", source: map7, confidence: read, at: [57.9, 25.94], sector: {confidence: estimate, line: [[58.44, 23.53], [58.57, 24.28], [58.74, 25.07], [58.72, 25.52], [58.58, 26.08], [58.48, 26.49], [58.49, 27.07]]}}
+      - {id: ger-4pg, label: "FOURTH PANZER", source: map7, confidence: read, at: [58.38, 28.54], sector: {confidence: estimate, line: [[58.9, 27.62], [59.01, 27.81], [59.16, 28.08], [59.22, 28.46], [59.4, 29.03], [59.21, 29.35], [59.09, 29.61], [58.86, 29.5], [58.6, 29.44], [58.38, 29.51], [58.27, 29.86], [58.3, 30.21]]}}
+      - {id: ger-16a, label: "SIXTEENTH", source: map7, confidence: read, at: [56.55, 27.72], sector: {confidence: estimate, line: [[58.3, 30.21], [58.11, 30.47], [57.98, 30.72], [57.78, 30.5], [57.67, 30.04], [57.35, 29.82], [57.07, 29.9], [56.75, 30.02], [56.67, 29.9], [56.35, 29.96]]}}
+      - {id: ger-9a, label: "NINTH", source: map7, confidence: read, at: [55.32, 28.2], sector: {confidence: estimate, line: [[56.35, 29.96], [56.33, 30.29], [56.15, 30.32], [55.98, 30.42], [55.83, 30.4], [55.58, 30.49]]}}
+      - {id: ger-3pg, label: "THIRD PANZER", source: map7, confidence: read, at: [55.41, 30.86], sector: {confidence: estimate, line: [[55.58, 30.49], [55.57, 31.24], [55.71, 31.88], [55.69, 32.31], [55.45, 32.48], [55.31, 32.55], [55.22, 32.89]]}}
+      - {id: ger-2pg, label: "SECOND PANZER", source: map7, confidence: read, at: [52.7, 28.74], sector: {confidence: estimate, line: [[55.22, 32.89], [55.08, 33.17], [55.05, 33.76], [54.86, 33.66], [54.7, 33.29], [54.57, 33.26], [54.48, 32.75], [54.32, 32.28], [54.17, 32.28], [53.99, 31.81]]}}
+      - {id: ger-4a, label: "FOURTH", source: map7, confidence: read, at: [53.67, 28.83], sector: {confidence: estimate, line: [[53.99, 31.81], [53.78, 31.94], [53.5, 31.75], [53.35, 31.16], [53.3, 30.49], [53.2, 30.21], [53.07, 30.03], [52.81, 30.04], [52.66, 29.97], [52.53, 29.76], [52.45, 29.18], [52.38, 28.48], [52.33, 27.94]]}}
+      - {id: ger-6a, label: "SIXTH", source: map7, confidence: read, at: [50.65, 26.09], sector: {confidence: estimate, line: [[52.33, 27.94], [52.07, 27.99], [51.88, 27.54], [51.49, 27.29], [51.13, 27.4], [50.94, 27.63], [50.88, 27.94], [50.71, 28.28], [50.67, 28.81], [50.72, 29.37], [50.67, 29.85], [50.55, 30.15]]}}
+      - {id: ger-1pg, label: "FIRST PANZER", source: map7, confidence: read, at: [49.9, 28.72], sector: {confidence: estimate, line: [[50.55, 30.15], [50.45, 30.24], [50.34, 30.26], [50.16, 30.23], [50.19, 30.21], [49.96, 30.23], [49.78, 30.37], [49.63, 30.64], [49.47, 30.61], [49.18, 30.43], [48.94, 30.34], [48.78, 30.29], [48.84, 30.12]]}}
+      - {id: ger-17a, label: "SEVENTEENTH", source: map7, confidence: read, at: [49.23, 27.21], sector: {confidence: estimate, line: [[48.84, 30.12], [48.96, 29.9], [49.23, 29.66], [49.35, 29.33], [49.19, 29.02], [49.01, 28.91], [48.75, 28.83], [48.64, 28.65], [48.48, 28.65], [48.29, 28.73], [48.14, 28.74]]}}
+      - {id: ger-11a, label: "ELEVENTH", source: map7, confidence: read, at: [47.71, 27.9], sector: {confidence: estimate, line: [[48.14, 28.74], [47.99, 28.86], [47.77, 28.97], [47.62, 29.06], [47.4, 29.17], [47.23, 29.24], [47.1, 29.29], [46.93, 29.43], [46.84, 29.26], [46.71, 29.11], [46.49, 28.99], [46.25, 28.74], [46.11, 28.25], [46.03, 28.14], [45.75, 28.09], [45.52, 28.17], [45.37, 28.5], [45.46, 29.05], [45.4, 29.52]]}}
+      - {id: ger-agn, label: "NORTH", source: map7, confidence: read, at: [56.27, 24.19]}
+      - {id: ger-agc, label: "CENTER", source: map7, confidence: read, at: [53.86, 25.57]}
+      - {id: ger-ags, label: "SOUTH", source: map7, confidence: read, at: [49.39, 24.2]}
+      - {id: sov-8a, label: "EIGHTH", source: map7, confidence: read, at: [59.26, 25.84]}
+      - {id: sov-27a, label: "TWENTY-SEVENTH", source: map7, confidence: read, at: [58.7, 32.53]}
+      - {id: sov-11a, label: "ELEVENTH", source: map7, confidence: read, at: [57.4, 31.92]}
+      - {id: sov-22a, label: "TWENTY-SECOND", source: map7, confidence: read, at: [56.36, 32.58]}
+      - {id: sov-19a, label: "NINETEENTH", source: map7, confidence: read, at: [56.16, 34.34]}
+      - {id: sov-16a, label: "SIXTEENTH", source: map7, confidence: read, at: [55.55, 34.22]}
+      - {id: sov-20a, label: "TWENTIETH", source: map7, confidence: read, at: [54.88, 34.99]}
+      - {id: sov-13a, label: "THIRTEENTH", source: map7, confidence: read, at: [54.31, 34.6]}
+      - {id: sov-4a, label: "FOURTH", source: map7, confidence: read, at: [53.54, 34.23]}
+      - {id: sov-21a, label: "TWENTY-FIRST", source: map7, confidence: read, at: [52.9, 32.34]}
+      - {id: sov-5a, label: "FIFTH", source: map7, confidence: read, at: [51.7, 29.8]}
+      - {id: sov-26a, label: "TWENTY-SIXTH", source: map7, confidence: read, at: [50.3, 31.71]}
+      - {id: sov-6a, label: "SIXTH", source: map7, confidence: read, at: [49.43, 31.2]}
+      - {id: sov-12a, label: "TWELFTH", source: map7, confidence: read, at: [48.67, 29.66]}
+      - {id: sov-2a, label: "SECOND", source: map7, confidence: read, at: [47.76, 30.25]}
+      - {id: sov-northwest, label: "NORTHWEST", source: map7, confidence: read, at: [59.33, 36.57]}
+      - {id: sov-west, label: "WEST", source: map7, confidence: read, at: [55.3, 37.49]}
+      - {id: sov-southwest, label: "SOUTHWEST", source: map7, confidence: read, at: [50.88, 35.8]}
+  - date: "1941-10-06"
+    source: map11
+    front:
+      line: [[59.94, 30.1], [59.82, 30.16], [59.69, 30.36], [59.67, 30.59], [59.78, 30.89], [59.89, 31.09], [59.93, 31.23], [59.85, 31.31], [59.6, 31.5], [59.53, 31.84], [59.39, 31.83], [59.21, 31.75], [59.01, 31.69], [58.83, 31.56], [58.58, 31.4], [58.48, 31.23], [58.34, 31.42], [58.1, 31.62], [57.96, 31.9], [57.82, 32.43], [57.68, 32.68], [57.48, 32.85], [57.34, 32.92], [57.25, 32.71], [57.08, 32.36], [56.9, 32.13], [56.76, 32.14], [56.59, 32.22], [56.41, 32.06], [56.13, 31.95], [56.02, 32.09], [55.89, 32.35], [55.9, 32.82], [55.95, 33.24], [55.79, 33.47], [55.68, 33.78], [55.48, 33.73], [55.23, 34.18], [55.17, 34.39], [55.0, 34.78], [54.73, 35.01], [54.47, 35.13], [54.28, 35.04], [54.11, 35.22], [53.95, 34.97], [53.84, 34.62], [53.79, 34.38], [53.68, 33.98], [53.51, 33.75], [53.35, 33.76], [53.27, 33.98], [53.28, 34.23], [53.2, 34.49], [53.18, 34.79], [53.07, 35.15], [52.96, 35.51], [53.06, 35.95], [53.03, 36.4], [53.14, 36.8], [52.87, 36.56], [52.62, 36.28], [52.6, 35.49], [52.34, 35.26], [52.12, 34.84], [51.84, 34.85], [51.45, 34.7], [51.35, 34.34], [51.26, 34.04], [51.08, 34.07], [50.93, 34.05], [50.79, 34.16], [50.57, 34.14], [50.39, 34.19], [50.31, 34.35], [50.21, 34.53], [50.14, 34.76], [50.13, 35.04], [50.1, 35.21], [49.96, 35.25], [49.84, 35.46], [49.72, 35.72], [49.57, 35.78], [49.49, 35.74], [49.32, 35.55], [49.18, 35.43], [49.07, 35.49], [48.94, 35.64], [48.67, 35.71], [48.52, 35.82], [48.35, 35.96], [48.17, 36.1], [47.95, 36.23], [47.74, 36.38], [47.63, 36.53], [47.35, 36.75], [47.21, 36.9], [46.92, 36.91], [46.74, 36.87]]
+      # 진지가 그려져 있지 않아 이은 토막(line 의 번호, 처음과 끝). 나머지는 읽음이다.
+      between: [[15, 17], [34, 36], [38, 45], [50, 64], [91, 97]]
+    closing: [[59.95, 28.0], [59.85, 24.0], [59.3, 21.3], [56.5, 18.0]]
+    south: [[46.0, 35.2], [46.05, 33.6], [45.8, 32.0], [44.9, 30.5]]
+    enclaves:
+      - {name: "카렐리야", side: axis, confidence: estimate, ring: [[60.13, 29.87], [60.26, 30.21], [60.37, 30.38], [60.44, 30.68], [60.06, 32.91], [60.23, 33.43], [60.33, 33.76], [60.52, 34.92], [60.28, 35.61], [61.8, 34.6], [62.5, 34.3], [62.9, 31.6], [61.6, 29.4], [60.3, 27.7]], note: "카렐리야 지협과 스비리강의 선은 지도 11에서 읽었다. 오네가호의 북쪽은 자료에 없어 어림으로 닫았다."}
+      - {name: "오라니엔바움", side: soviet, confidence: read, ring: [[59.81, 28.83], [59.73, 29.33], [59.87, 29.75], [59.96, 29.58], [59.93, 29.04]]}
+      - {name: "뱌지마의 포위", side: soviet, confidence: read, ring: [[54.98, 32.76], [55.17, 32.92], [55.29, 33.22], [55.34, 33.53], [55.24, 33.86], [55.03, 34.23], [54.88, 33.85], [54.75, 33.39], [54.71, 33.08], [54.8, 32.84]]}
+      - {name: "뱌지마 남쪽의 작은 포위", side: soviet, confidence: read, ring: [[54.66, 34.21], [54.75, 34.39], [54.64, 34.81], [54.53, 34.64], [54.56, 34.35]]}
+      - {name: "브랸스크 남쪽의 포위", side: soviet, confidence: read, ring: [[52.54, 33.32], [52.95, 33.61], [53.19, 33.66], [53.26, 33.83], [53.12, 34.1], [52.89, 34.27], [52.56, 34.38], [52.47, 34.17], [52.4, 33.48]]}
+      - {name: "트루브쳅스크 남쪽의 작은 포위", side: soviet, confidence: read, ring: [[52.14, 34.14], [52.24, 34.34], [52.15, 34.56], [52.05, 34.36]]}
+      - {name: "오데사", side: soviet, confidence: read, ring: [[46.46, 30.4], [46.65, 30.46], [46.69, 30.75], [46.5, 30.92], [46.28, 30.73]]}
+      - {name: "크림", side: soviet, confidence: read, ring: [[46.13, 33.76], [46.16, 34.48], [45.67, 35.3], [45.53, 36.72], [44.98, 36.38], [44.32, 33.8], [44.46, 33.03], [45.68, 32.08]]}
+    units:
+      - {id: ger-18a, label: "EIGHTEENTH", source: map11, confidence: read, at: [58.96, 29.87], sector: {confidence: estimate, line: [[59.94, 30.1], [59.82, 30.16], [59.69, 30.36], [59.67, 30.59], [59.78, 30.89], [59.89, 31.09], [59.93, 31.23], [59.85, 31.31], [59.6, 31.5], [59.53, 31.84], [59.39, 31.83], [59.21, 31.75], [59.01, 31.69], [58.83, 31.56], [58.58, 31.4], [58.48, 31.23]]}}
+      - {id: ger-16a, label: "SIXTEENTH", source: map11, confidence: read, at: [57.36, 31.1], sector: {confidence: estimate, line: [[58.1, 31.62], [57.96, 31.9], [57.82, 32.43], [57.68, 32.68], [57.48, 32.85], [57.34, 32.92], [57.25, 32.71], [57.08, 32.36], [56.9, 32.13], [56.76, 32.14]]}}
+      - {id: ger-9a, label: "NINTH", source: map11, confidence: read, at: [55.34, 30.69], sector: {confidence: estimate, line: [[56.76, 32.14], [56.59, 32.22], [56.41, 32.06], [56.13, 31.95], [56.02, 32.09], [55.89, 32.35]]}}
+      - {id: ger-3pg, label: "THIRD PANZER", source: map11, confidence: read, at: [55.61, 32.13], sector: {confidence: estimate, line: [[55.89, 32.35], [55.9, 32.82], [55.95, 33.24], [55.79, 33.47], [55.68, 33.78], [55.48, 33.73], [55.23, 34.18]]}}
+      - {id: ger-4a, label: "FOURTH", source: map11, confidence: read, at: [54.44, 32.19], sector: {confidence: estimate, line: [[55.0, 32.54], [54.73, 32.61], [54.6, 33.0], [54.66, 33.61], [54.76, 34.02]]}}
+      - {id: ger-4pg, label: "FOURTH PANZER", source: map11, confidence: read, at: [53.74, 32.79], sector: {confidence: estimate, line: [[55.17, 34.39], [55.0, 34.78], [54.73, 35.01], [54.47, 35.13], [54.28, 35.04], [54.11, 35.22], [53.95, 34.97]]}}
+      - {id: ger-2a, label: "SECOND", source: map11, confidence: read, at: [52.85, 32.45], sector: {confidence: estimate, line: [[53.63, 33.73], [53.25, 33.63], [53.03, 33.4], [52.56, 33.14]]}}
+      - {id: ger-2pg, label: "SECOND PANZER", source: map11, confidence: read, at: [51.72, 33.59], sector: {confidence: estimate, line: [[53.28, 34.23], [53.2, 34.49], [53.18, 34.79], [53.07, 35.15], [52.96, 35.51], [53.06, 35.95], [53.03, 36.4], [53.14, 36.8], [52.87, 36.56], [52.62, 36.28], [52.6, 35.49], [52.34, 35.26], [52.12, 34.84], [51.84, 34.85], [51.45, 34.7], [51.35, 34.34], [51.26, 34.04]]}}
+      - {id: ger-6a, label: "SIXTH", source: map11, confidence: read, at: [50.22, 32.69], sector: {confidence: estimate, line: [[51.26, 34.04], [51.08, 34.07], [50.93, 34.05], [50.79, 34.16], [50.57, 34.14], [50.39, 34.19], [50.31, 34.35], [50.21, 34.53], [50.14, 34.76], [50.13, 35.04], [50.1, 35.21]]}}
+      - {id: ger-17a, label: "SEVENTEENTH", source: map11, confidence: read, at: [49.21, 34.31], sector: {confidence: estimate, line: [[50.1, 35.21], [49.96, 35.25], [49.84, 35.46], [49.72, 35.72], [49.57, 35.78], [49.49, 35.74], [49.32, 35.55], [49.18, 35.43], [49.07, 35.49], [48.94, 35.64], [48.67, 35.71]]}}
+      - {id: ger-1pg, label: "FIRST PANZER", source: map11, confidence: read, at: [47.84, 35.54], sector: {confidence: estimate, line: [[48.67, 35.71], [48.52, 35.82], [48.35, 35.96], [48.17, 36.1], [47.95, 36.23], [47.74, 36.38], [47.63, 36.53], [47.35, 36.75], [47.21, 36.9], [46.92, 36.91], [46.74, 36.87]]}}
+      - {id: ger-11a, label: "ELEVENTH", source: map11, confidence: read, at: [46.78, 34.49], sector: {confidence: estimate, line: [[46.26, 33.75], [46.46, 34.57], [46.77, 35.57]]}}
+      - {id: ger-agn, label: "NORTH", source: map11, confidence: read, at: [57.82, 26.7]}
+      - {id: ger-agc, label: "CENTER", source: map11, confidence: read, at: [53.93, 29.38]}
+      - {id: ger-ags, label: "SOUTH", source: map11, confidence: read, at: [48.98, 30.67]}
+      - {id: sov-1006-01, label: "", source: map11, confidence: read, at: [59.87, 29.3]}
+      - {id: sov-1006-02, label: "", source: map11, confidence: read, at: [59.9, 30.71]}
+      - {id: sov-1006-03, label: "", source: map11, confidence: read, at: [59.99, 31.86]}
+      - {id: sov-1006-04, label: "", source: map11, confidence: read, at: [60.03, 32.7]}
+      - {id: sov-1006-05, label: "", source: map11, confidence: read, at: [58.96, 32.61]}
+      - {id: sov-1006-06, label: "", source: map11, confidence: read, at: [58.29, 33.19]}
+      - {id: sov-1006-07, label: "", source: map11, confidence: read, at: [57.77, 33.97]}
+      - {id: sov-1006-08, label: "", source: map11, confidence: read, at: [57.28, 33.76]}
+      - {id: sov-1006-09, label: "", source: map11, confidence: read, at: [56.85, 32.93]}
+      - {id: sov-1006-10, label: "", source: map11, confidence: read, at: [56.27, 32.95]}
+      - {id: sov-1006-11, label: "", source: map11, confidence: read, at: [56.06, 34.59]}
+      - {id: sov-1006-12, label: "", source: map11, confidence: read, at: [55.9, 33.98]}
+      - {id: sov-1006-13, label: "", source: map11, confidence: read, at: [55.87, 34.71]}
+      - {id: sov-1006-14, label: "", source: map11, confidence: read, at: [55.54, 34.44]}
+      - {id: sov-1006-15, label: "", source: map11, confidence: read, at: [55.22, 35.35]}
+      - {id: sov-1006-16, label: "", source: map11, confidence: read, at: [55.18, 33.47]}
+      - {id: sov-1006-17, label: "", source: map11, confidence: read, at: [54.99, 33.83]}
+      - {id: sov-1006-18, label: "", source: map11, confidence: read, at: [54.86, 33.17]}
+      - {id: sov-1006-19, label: "", source: map11, confidence: read, at: [53.48, 34.43]}
+      - {id: sov-1006-20, label: "", source: map11, confidence: read, at: [52.87, 33.92]}
+      - {id: sov-1006-21, label: "", source: map11, confidence: read, at: [52.56, 33.95]}
+      - {id: sov-1006-22, label: "", source: map11, confidence: read, at: [51.53, 35.51]}
+      - {id: sov-1006-23, label: "", source: map11, confidence: read, at: [50.53, 34.96]}
+      - {id: sov-1006-24, label: "", source: map11, confidence: read, at: [49.97, 35.89]}
+      - {id: sov-1006-25, label: "", source: map11, confidence: read, at: [49.51, 36.44]}
+      - {id: sov-1006-26, label: "", source: map11, confidence: read, at: [47.83, 37.53]}
+      - {id: sov-1006-27, label: "", source: map11, confidence: read, at: [45.64, 34.26]}
+      - {id: sov-leningrad, label: "LENINGRAD", source: map11, confidence: read, at: [60.09, 30.8]}
+      - {id: sov-northwest, label: "NORTHWEST", source: map11, confidence: read, at: [58.04, 36.94]}
+      - {id: sov-west, label: "WEST", source: map11, confidence: read, at: [55.84, 36.69]}
+      - {id: sov-southwest, label: "SOUTHWEST", source: map11, confidence: read, at: [50.6, 38.19]}
+      - {id: sov-south, label: "SOUTH", source: map11, confidence: read, at: [48.41, 38.97]}
