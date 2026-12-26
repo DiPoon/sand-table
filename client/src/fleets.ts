@@ -144,11 +144,10 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; short?: str
   if (after) return { text: after, stuck: false };
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
+  if (outside(store, fleet).length) return { text: outsideText(store, fleet, S.lanes.outside), short: S.lanes.outsideShort, stuck: true };
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
-  const [first, ...others] = outside(store, fleet);
-  if (first) return { text: S.lanes.outside(first.name, others.length, placeName(store.static, first.province)), short: S.lanes.outsideShort, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
-  if (allRest(fleet) && fleet.ships.some((id) => store.division(id)?.province !== watch.home)) return { text: S.lanes.returning, stuck: false };
+  if (allRest(fleet) && fleet.ships.some((id) => store.division(id)?.path.length)) return { text: S.lanes.returning, stuck: false };
   if (allRest(fleet)) return { text: S.lanes.resting, stuck: false };
   if (watch.outmatched.length) {
     const names = [...new Set(watch.outmatched.map((sea) => placeName(store.static, sea)))]; // the open sea has but one
@@ -172,12 +171,21 @@ const allRest = ({ ships, watch }: Fleet) => !!watch && ships.every((id) => watc
  * Whether all of it is worn out and its home is by no port, so that it will not come back on its own. A fight or an enemy
  * warship at the port holds up the mending only while it lasts.
  */
-const spent = (store: Store, fleet: Fleet) => allRest(fleet) && !store.static!.lanes[fleet.watch!.home].some((p) => store.isPort(p));
+const spent = (store: Store, fleet: Fleet) =>
+  allRest(fleet) && !mends(store, fleet.watch!.home) && !fleet.ships.some((id) => mends(store, store.division(id)?.province ?? fleet.watch!.home));
+
+/** Whether this sea is by a port of the player's. */
+const mends = (store: Store, sea: number) => store.static!.lanes[sea].some((p) => store.isPort(p));
 
 /** Its worn warships that wait away from home for an enemy to leave the way there (crates/staff/src/watch.rs, `is_barred`). */
 const outside = (store: Store, { ships, watch }: Fleet): Division[] =>
-  !watch || watch.out >= 0 ? [] : ships.filter((id) => watch.resting.includes(id)).flatMap((id) => store.division(id) ?? [])
-    .filter((d) => d.province !== watch.home && !d.retreating && !d.path.length);
+  !watch ? [] : ships.filter((id) => watch.resting.includes(id)).flatMap((id) => store.division(id) ?? [])
+    .filter((d) => d.province !== watch.home && !d.retreating && !d.path.length && !mends(store, d.province));
+
+const outsideText = (store: Store, fleet: Fleet, say: (name: string, others: number, at: string) => string) => {
+  const [first, ...others] = outside(store, fleet);
+  return say(first.name, others.length, placeName(store.static, first.province));
+};
 
 /** How far a fleet goes out that is told to keep the lanes. The staff says so of one that does (crates/staff/src/watch.rs, `WATCH_REACH`). */
 const REACH = 12;
@@ -270,7 +278,7 @@ export function watchFacts(store: Store, fleet: Fleet, sorties: Sorties): string
   const lost = { near: 0, beyond: 0 };
   for (const sea of store.lostSeas()) lost[near.has(sea) ? "near" : "beyond"] += store.lostAt(sea);
   const vain = sorties.inVain(store, fleet.number);
-  if (!led.length && outside(store, fleet).length) led.push(watchOf(store, fleet).text);
+  if (!led.length && outside(store, fleet).length) led.push(outsideText(store, fleet, S.lanes.outside));
   return [...led, S.lanes.lost(lost.near, lost.beyond), ...(vain ? [S.lanes.vain(vain)] : [])];
 }
 
@@ -307,9 +315,9 @@ export class FleetWatch {
       for (const sea of watch.outmatched) {
         now.set(`${number} ${sea}`, { text: S.lanes.toldOutmatched(name, placeName(store.static, sea)), fleet: number, sea, kind: "out" });
       }
-      if (watch.barred) now.set(`${number} home`, { text: S.lanes.toldShutOut(name), fleet: number, sea: watch.home, kind: "home" });
-      const [first, ...others] = isLed(store, fleet) ? [] : outside(store, fleet);
-      if (first) now.set(`${number} outside`, { text: S.lanes.toldOutside(first.name, others.length, placeName(store.static, first.province)), fleet: number, sea: first.province, kind: "outside" });
+      const waits = !isLed(store, fleet) && outside(store, fleet)[0];
+      if (waits) now.set(`${number} outside`, { text: outsideText(store, fleet, S.lanes.toldOutside), fleet: number, sea: waits.province, kind: "outside" });
+      else if (watch.barred) now.set(`${number} home`, { text: S.lanes.toldShutOut(name), fleet: number, sea: watch.home, kind: "home" });
       else if (spent(store, fleet)) now.set(`${number} spent`, { text: S.lanes.toldSpent(name), fleet: number, sea: watch.home, kind: "spent" });
     }
     const { before, told } = this;

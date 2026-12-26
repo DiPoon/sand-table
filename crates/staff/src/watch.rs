@@ -530,13 +530,13 @@ impl Desk {
         }
     }
 
-    /// 쉬러 `home`으로 돌아갈 배(`index`)가 지금 가지 못하는가: 거기나 가는 길에 적 군함이 보인다. 같은 칸에 있는 성한 배들과 함께
-    /// 가면 이길 적은 세지 않는다. 싸우지 못할 만큼 지친 배는 어떤 적도 지나지 않는다. 번번이 져서 가라앉는다.
+    /// 쉬러 `home`으로 돌아갈 배(`index`)가 지금 가지 못하는가: 거기나 가는 길에 적 군함이 보인다. 같은 칸에서 함께 돌아가는(`going`)
+    /// 배들로 이길 적은 세지 않는다. 싸우지 못할 만큼 지친 배는 어떤 적도 지나지 않는다. 번번이 져서 가라앉는다.
     fn is_barred(
         &self,
         look: &Lookout<'_>,
         pathfinder: &mut Pathfinder,
-        on_watch: &[(DivisionId, usize)],
+        going: &[usize],
         index: usize,
         home: ProvinceId,
     ) -> bool {
@@ -547,7 +547,7 @@ impl Desk {
         let worn = |i: &usize| org_permille(look.map, &self.divisions[*i]) < WORN;
         let way = self.way_to(look, pathfinder, &[index], home);
         let peril = way.and_then(|way| look.peril(way));
-        let beside = on_watch.iter().map(|&(_, i)| i);
+        let beside = going.iter().copied();
         let beside = beside.filter(|&i| self.divisions[i].location == d.location);
         let beside: Vec<_> = beside.filter(|i| !worn(i)).collect();
         peril.is_some_and(|peril| {
@@ -600,11 +600,17 @@ impl Desk {
                 continue;
             }
             let rests = goal == home && watch.resting.contains(&ship);
-            let goal = if rests && self.is_barred(look, pathfinder, &on_watch, i, home) {
-                d.location
-            } else {
-                goal
-            };
+            // 나서 있는 배는 함께 돌아가지 않는다.
+            let going = on_watch.iter();
+            let going = going.filter(|(s, _)| watch.out.is_none() || watch.resting.contains(s));
+            let going: Vec<_> = going.map(|&(_, i)| i).collect();
+            let d = &self.divisions[i];
+            // 내 항구 앞바다에 서 있으면 거기서 쉬고, 다 나은 다음에 돌아간다.
+            let mends = d.path.is_empty()
+                && look.might_at(d.location) == 0
+                && self.is_haven(look, d.location);
+            let stays = mends || self.is_barred(look, pathfinder, &going, i, home);
+            let goal = if rests && stays { d.location } else { goal };
             if bound == goal {
                 continue;
             }

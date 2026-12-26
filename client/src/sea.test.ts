@@ -1292,11 +1292,17 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(told()).toEqual([]);
     // One that waits outside, but not one that has only just been beaten.
     store.tick += 24;
-    expect(told({ home: 3, resting: [3] })).toEqual([]);
-    expect(told({ home: 3 })).toEqual([]);
-    expect(told({ home: 3, resting: [3] })).toEqual([]);
-    expect(told({ home: 3, resting: [3] })).toEqual([[S.lanes.toldOutside("3함", 0, placeName(store.static, 2)), 2]]);
-    expect(told({ home: 3, resting: [3] })).toEqual([]);
+    at(3);
+    expect(told({ resting: [3] })).toEqual([]);
+    expect(told({})).toEqual([]);
+    expect(told({ barred: true, resting: [3] })).toEqual([]);
+    expect(told({ barred: true, resting: [3] })).toEqual([[S.lanes.toldOutside("3함", 0, placeName(store.static, 3)), 3]]); // and not that it cannot go home as well
+    expect(told({ barred: true, resting: [3] })).toEqual([]);
+    // One off a port of the player's rests there.
+    store.tick += 24;
+    at(2);
+    expect(told({})).toEqual([]);
+    for (let i = 0; i < 3; i++) expect(told({ home: 3, resting: [3] })).toEqual([]);
     news.reset();
     expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
   });
@@ -1599,6 +1605,16 @@ describe("news of the warships of the player's", () => {
       watched(2, [ship(1, 3, { org: 90, path: [2] })]);
       watched(2, [enemy(2, 3)]);
       expect(watched(2, [ship(1, 3, { org: 0, retreating: true, path: [4] })])).toMatchObject([{ kind: "routed", how: "out" }]);
+      // But not one that the player has sent on.
+      begin([ship(1, 3), enemy(2, 4)]);
+      watched(2, [], 4);
+      watched(5, [ship(1, 3, { path: [4, 5] })]);
+      watched(5, [enemy(2, 3)]);
+      expect(watched(5, [ship(1, 3, { org: 0, retreating: true, path: [4] })])[0]).not.toMatchObject({ how: "out" });
+      begin([ship(1, 3), enemy(2, 3)]);
+      watched(2, [], 4);
+      expect(watched(5, [ship(1, 3, { org: 0, retreating: true, path: [4] })])[0]).not.toMatchObject({ how: "out" });
+      begin([ship(1, 3), enemy(2, 5)]);
       // Beaten again where it waits then, it is hit there.
       watched(2, [ship(1, 4), enemy(2, 3)]);
       watched(2, [enemy(2, 4)]);

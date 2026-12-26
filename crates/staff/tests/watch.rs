@@ -497,11 +497,16 @@ fn a_worn_ship_stays_behind_while_a_fit_one_goes_through() {
 #[test]
 fn a_worn_ship_kept_outside_can_be_sent_to_another_port() {
     // 제자리는 9이고 적이 7에 있다. 5로 밀려난 배가 항구 0의 앞바다 1로 간다.
-    let mut g = Game::watching(&[9, 9]);
+    // 군함은 실제 판처럼 옆 칸만 본다: 1에서는 제자리로 가는 길이 비어 보인다.
+    let mut world = world(&[9, 9]);
+    world.rules.vision_range = 1;
+    let mut g = Game::on(world);
+    let on = true;
+    g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
     g.own(1).org = 100;
     g.look();
     g.own(1).location = p(5);
-    g.foe(FOE, SHIP, 7);
+    g.foe(FOE, SHIP, 6);
     g.look();
     g.wait(3);
     assert_eq!(g.at(1), 5);
@@ -516,6 +521,55 @@ fn a_worn_ship_kept_outside_can_be_sent_to_another_port() {
     g.wait(20);
     assert_eq!(g.at(1), 1);
     assert!(g.own(1).org > before);
+    // 다 나으면 돌아간다.
+    g.remove(FOE);
+    g.until("it is home", |g| g.at(1) == 9);
+    assert!(g.own(1).org >= 450);
+}
+
+/// 돌아가는 길에 내 항구 앞바다를 지나도 거기 머물지 않는다. 거기 선 배에게 적이 와 있으면 쉴 수 없으므로 돌아간다.
+#[test]
+fn a_worn_ship_rests_only_where_it_stands_in_peace() {
+    for foe in [false, true] {
+        let mut g = Game::watching(&[6]);
+        g.own(1).location = p(1);
+        g.own(1).org = 100;
+        if foe {
+            g.foe(FOE, SHIP, 1);
+            g.look();
+        } else {
+            // 항구가 없을 때 길을 떠났고, 그 바다를 벗어나기 전에 항구가 선다.
+            g.state.provinces[0].hub = 0;
+            g.step();
+            g.step();
+            assert_eq!((g.at(1), g.own(1).path.back()), (1, Some(&p(6))));
+            g.state.provinces[0].hub = 1;
+            g.look();
+        }
+        g.step();
+        assert_eq!(g.own(1).path.back(), Some(&p(6)), "{foe}");
+    }
+}
+
+/// 나서 있는 성한 배는 함께 돌아가지 않으므로, 지친 배의 힘에 보태어 세지 않는다.
+#[test]
+fn a_ship_that_goes_home_alone_does_not_count_on_the_one_that_stays_out() {
+    let mut g = Game::watching(&[3, 3]);
+    g.sunk = vec![9];
+    g.until("there", |g| g.at(1) == 9 && g.at(2) == 9);
+    // 하나는 쉬어야 하지만 싸울 만은 하고, 하나는 성하다. 셋째 칸 앞에 하나보다 세고 둘보다 약한 적이 선다.
+    g.own(1).org = 100;
+    g.look();
+    assert_eq!(g.watch(1).unwrap().resting, [DivisionId(1)]);
+    g.own(1).org = 300;
+    g.foe(FOE, SHIP, 7);
+    g.own(FOE).org = 400;
+    g.look();
+    g.sunk = vec![9];
+    g.look();
+    assert_eq!(g.out(1), Some(9));
+    g.step();
+    assert_eq!(g.own(1).path.back(), None);
 }
 
 /// 플레이어가 보낸 길이면 지친 배도 적을 지나 간다.

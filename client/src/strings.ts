@@ -350,9 +350,9 @@ export const S = {
     /** `watched`: empty where they have no better place to go to. */
     attacked: (name: string, n: number, at: string, foe: Enemies, watched: Watched | "") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}로 들어온 ${warshipsOf(foe)}에 맞고 있습니다${watched && (watched === "all" ? " · 지면 물러나 쉬었다가 돌아옵니다" : " · 피하려면 내 항구 앞바다로 우클릭하세요")}`,
-    /** `to`: the sea they fall back to. `watched`: empty where they mend there. */
     /** For the next sea where it goes by the name of this one. */
     beside: "옆 바다",
+    /** `to`: the sea they fall back to. `watched`: empty where they mend there. */
     routed: (name: string, n: number, at: string, foe: Enemies, how: Fought, to: string, watched: Watched | "") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${{ out: `지키러 나선 ${at}에서 ${warshipsOf(foe)}`, stood: `${at}로 들어온 ${warshipsOf(foe)}`, went: `${at}에서 ${warshipsOf(foe)}` }[how]}에 져서 ${to ? `${to}로 ` : ""}물러납니다${watched && ` · ${mend(watched)}`}`,
     gaveUp: (name: string, n: number, at: string, home: "all" | "some" | "none") =>
