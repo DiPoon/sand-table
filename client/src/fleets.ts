@@ -145,6 +145,7 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; short?: str
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (outside(store, fleet).length) return { text: outsideText(store, fleet, S.lanes.outside), short: S.lanes.outsideShort, stuck: true };
+  if (allRest(fleet) && fleet.ships.flatMap((id) => store.division(id) ?? []).every((d) => !d.path.length && mends(store, d.province))) return { text: S.lanes.resting, stuck: false };
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
   if (allRest(fleet) && fleet.ships.some((id) => store.division(id)?.path.length)) return { text: S.lanes.returning, stuck: false };
@@ -317,7 +318,8 @@ export class FleetWatch {
       }
       const waits = !isLed(store, fleet) && outside(store, fleet)[0];
       if (waits) now.set(`${number} outside`, { text: outsideText(store, fleet, S.lanes.toldOutside), fleet: number, sea: waits.province, kind: "outside" });
-      else if (watch.barred) now.set(`${number} home`, { text: S.lanes.toldShutOut(name), fleet: number, sea: watch.home, kind: "home" });
+      else if (watch.barred && !allRest(fleet)) now.set( // one that waits worn has news of its own, and was only just beaten if it does not wait yet
+        `${number} home`, { text: S.lanes.toldShutOut(name), fleet: number, sea: watch.home, kind: "home" });
       else if (spent(store, fleet)) now.set(`${number} spent`, { text: S.lanes.toldSpent(name), fleet: number, sea: watch.home, kind: "spent" });
     }
     const { before, told } = this;

@@ -1202,7 +1202,8 @@ describe("a fleet that keeps the sea lanes", () => {
     // One that has left the fleet does not count for one that rests.
     expect(says({ resting: [2, 5], home: 3 }).text).toBe(S.lanes.on("나루 먼바다"));
     start([ship(2, 2), ship(3, 2)]);
-    expect(says({ barred: true, outmatched: [4], resting: [2, 3] })).toEqual({ text: S.lanes.shutOut, stuck: true });
+    expect(says({ barred: true, outmatched: [4], resting: [2] })).toEqual({ text: S.lanes.shutOut, stuck: true });
+    expect(says({ barred: true, home: 3, resting: [2, 3] })).toEqual({ text: S.lanes.resting, stuck: false }); // off another port
     expect(says({ outmatched: [3, 4], home: 2 }).text).toBe(S.lanes.outmatched("나루 먼바다", 1));
     // An enemy warship at the port, or a fight, does not send it to look for another.
     store.provinces[1].inBattle = true;
@@ -1298,6 +1299,12 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(told({ barred: true, resting: [3] })).toEqual([]);
     expect(told({ barred: true, resting: [3] })).toEqual([[S.lanes.toldOutside("3함", 0, placeName(store.static, 3)), 3]]); // and not that it cannot go home as well
     expect(told({ barred: true, resting: [3] })).toEqual([]);
+    // Nor when all of it is beaten once more where it waits.
+    store.tick += 24;
+    for (const id of [2, 3]) store.division(id)!.retreating = true;
+    expect(told({ barred: true, resting: [2, 3] })).toEqual([]);
+    for (const id of [2, 3]) store.division(id)!.retreating = false;
+    expect(told({})).toEqual([]);
     // One off a port of the player's rests there.
     store.tick += 24;
     at(2);
