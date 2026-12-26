@@ -1190,11 +1190,18 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(says({ resting: [2] }).text).toBe(ON);
     expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.resting, stuck: false });
     start([ship(2, 3), ship(3, 3)]);
+    expect(says({ resting: [2, 3] })).toMatchObject({ text: "2함 외 1척이 지쳐서 나루 먼바다에서 기다림 · 돌아갈 길에 적 군함", stuck: true });
+    expect(watchFacts(store, fleet({ resting: [2, 3] }), new Sorties())[0]).toBe(says({ resting: [2, 3] }).text);
+    store.division(2)!.path = [2];
+    expect(says({ resting: [2, 3] })).toMatchObject({ text: S.lanes.outside("3함", 0, "나루 먼바다"), stuck: true });
+    expect(says({ resting: [2] }).text).toBe(`지키러 가는 중 · ${placeName(store.static, 2)}`);
+    store.division(3)!.path = [2];
     expect(says({ resting: [2, 3] })).toEqual({ text: S.lanes.returning, stuck: false });
     expect(says({ resting: [2, 3], home: 3 })).toEqual({ text: S.lanes.spent, stuck: true });
-    start([ship(2, 2), ship(3, 2)]);
+    start([ship(2, 3), ship(3, 3)]);
     // One that has left the fleet does not count for one that rests.
     expect(says({ resting: [2, 5], home: 3 }).text).toBe(S.lanes.on("나루 먼바다"));
+    start([ship(2, 2), ship(3, 2)]);
     expect(says({ barred: true, outmatched: [4], resting: [2, 3] })).toEqual({ text: S.lanes.shutOut, stuck: true });
     expect(says({ outmatched: [3, 4], home: 2 }).text).toBe(S.lanes.outmatched("나루 먼바다", 1));
     // An enemy warship at the port, or a fight, does not send it to look for another.
@@ -1276,10 +1283,20 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(told({ outmatched: [3, 4] })).toEqual([[S.lanes.toldOutmatched("1함대", "p5 앞바다"), 4]]);
     expect(told({ outmatched: [3, 4] })).toEqual([]);
     expect(told({ barred: true })).toEqual([[S.lanes.toldShutOut("1함대"), 2]]);
+    const at = (sea: number) => [2, 3].forEach((id) => (store.division(id)!.province = sea));
+    at(3);
     expect(told({ home: 3, resting: [2, 3] })).toEqual([[S.lanes.toldSpent("1함대"), 3]]);
     expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
+    at(2);
     expect(told({ resting: [2, 3] })).toEqual([]);
     expect(told()).toEqual([]);
+    // One that waits outside, but not one that has only just been beaten.
+    store.tick += 24;
+    expect(told({ home: 3, resting: [3] })).toEqual([]);
+    expect(told({ home: 3 })).toEqual([]);
+    expect(told({ home: 3, resting: [3] })).toEqual([]);
+    expect(told({ home: 3, resting: [3] })).toEqual([[S.lanes.toldOutside("3함", 0, placeName(store.static, 2)), 2]]);
+    expect(told({ home: 3, resting: [3] })).toEqual([]);
     news.reset();
     expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
   });

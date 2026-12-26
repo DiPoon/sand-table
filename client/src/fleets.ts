@@ -145,6 +145,8 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; short?: str
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
+  const [first, ...others] = outside(store, fleet);
+  if (first) return { text: S.lanes.outside(first.name, others.length, placeName(store.static, first.province)), short: S.lanes.outsideShort, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
   if (allRest(fleet) && fleet.ships.some((id) => store.division(id)?.province !== watch.home)) return { text: S.lanes.returning, stuck: false };
   if (allRest(fleet)) return { text: S.lanes.resting, stuck: false };
@@ -171,6 +173,11 @@ const allRest = ({ ships, watch }: Fleet) => !!watch && ships.every((id) => watc
  * warship at the port holds up the mending only while it lasts.
  */
 const spent = (store: Store, fleet: Fleet) => allRest(fleet) && !store.static!.lanes[fleet.watch!.home].some((p) => store.isPort(p));
+
+/** Its worn warships that wait away from home for an enemy to leave the way there (crates/staff/src/watch.rs, `is_barred`). */
+const outside = (store: Store, { ships, watch }: Fleet): Division[] =>
+  !watch || watch.out >= 0 ? [] : ships.filter((id) => watch.resting.includes(id)).flatMap((id) => store.division(id) ?? [])
+    .filter((d) => d.province !== watch.home && !d.retreating && !d.path.length);
 
 /** How far a fleet goes out that is told to keep the lanes. The staff says so of one that does (crates/staff/src/watch.rs, `WATCH_REACH`). */
 const REACH = 12;
@@ -263,6 +270,7 @@ export function watchFacts(store: Store, fleet: Fleet, sorties: Sorties): string
   const lost = { near: 0, beyond: 0 };
   for (const sea of store.lostSeas()) lost[near.has(sea) ? "near" : "beyond"] += store.lostAt(sea);
   const vain = sorties.inVain(store, fleet.number);
+  if (!led.length && outside(store, fleet).length) led.push(watchOf(store, fleet).text);
   return [...led, S.lanes.lost(lost.near, lost.beyond), ...(vain ? [S.lanes.vain(vain)] : [])];
 }
 
@@ -280,6 +288,8 @@ const TOLD = 24;
 export class FleetWatch {
   private before: Set<string> | null = null;
   private readonly told = new Map<string, number>();
+  /** The fleets with a warship that waited outside in the last view. */
+  private waited = new Set<number>();
 
   /** Another match, or a connection anew: what it finds there is not news. */
   reset() {
@@ -298,13 +308,24 @@ export class FleetWatch {
         now.set(`${number} ${sea}`, { text: S.lanes.toldOutmatched(name, placeName(store.static, sea)), fleet: number, sea, kind: "out" });
       }
       if (watch.barred) now.set(`${number} home`, { text: S.lanes.toldShutOut(name), fleet: number, sea: watch.home, kind: "home" });
-      if (spent(store, fleet)) now.set(`${number} spent`, { text: S.lanes.toldSpent(name), fleet: number, sea: watch.home, kind: "spent" });
+      const [first, ...others] = isLed(store, fleet) ? [] : outside(store, fleet);
+      if (first) now.set(`${number} outside`, { text: S.lanes.toldOutside(first.name, others.length, placeName(store.static, first.province)), fleet: number, sea: first.province, kind: "outside" });
+      else if (spent(store, fleet)) now.set(`${number} spent`, { text: S.lanes.toldSpent(name), fleet: number, sea: watch.home, kind: "spent" });
     }
     const { before, told } = this;
     this.before = new Set(now.keys());
-    if (!before) return [];
-    return [...now].flatMap(([key, { kind, ...news }]) => {
+    const waits = new Set([...now.values()].filter((news) => news.kind === "outside").map((news) => news.fleet));
+    if (!before) {
+      this.waited = waits;
+      return [];
+    }
+    const news = [...now].flatMap(([key, { kind, ...news }]) => {
       if (before.has(key)) return [];
+      // One that was beaten a moment ago is on no way either, until the staff has it go home.
+      if (kind === "outside" && !this.waited.has(news.fleet)) {
+        this.before!.delete(key);
+        return [];
+      }
       const last = told.get(`${news.fleet} ${kind}`);
       if (last !== undefined && store.tick < last + TOLD) {
         this.before!.delete(key); // to be told later, if it lasts
@@ -313,5 +334,7 @@ export class FleetWatch {
       told.set(`${news.fleet} ${kind}`, store.tick);
       return [news];
     });
+    this.waited = waits;
+    return news;
   }
 }

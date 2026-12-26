@@ -492,6 +492,11 @@ export const S = {
     spent: "멈춤: 지쳤음",
     outmatched: (sea: string, others: number) => `지키는 중 · ${sea}${others ? ` 외 ${others}곳` : ""}의 적이 더 셈`,
     shutOut: "멈춤: 돌아갈 길에 더 센 적",
+    /** Worn warships of a fleet that wait for an enemy to leave the way home. */
+    outside: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다림 · 돌아갈 길에 적 군함`,
+    outsideShort: "길이 막혀 밖에서 기다림",
+    toldOutside: (name: string, others: number, at: string) =>
+      `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다립니다 · 제자리나 돌아갈 길에 적 군함이 있습니다 · 다른 내 항구 앞바다로 보내면 거기서 쉽니다`,
     toldOutmatched: (fleet: string, sea: string) => `${sea}의 적 군함이 더 세서 ${fleet}가 나서지 않습니다 · 군함을 더 넣으면 다시 견줍니다`,
     toldShutOut: (fleet: string) => `더 센 적 군함이 막고 있어 ${fleet}가 제자리로 돌아가지 못합니다 · 군함을 더 넣거나 다른 바다로 보내세요`,
     toldSpent: (fleet: string) => `${fleet}가 지쳐서 지키기를 멈췄습니다 · 내 항구 앞바다로 보내면 쉬고 나서 다시 지킵니다`,

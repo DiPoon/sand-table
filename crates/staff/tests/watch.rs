@@ -493,6 +493,31 @@ fn a_worn_ship_stays_behind_while_a_fit_one_goes_through() {
     g.until("both are home", |g| g.at(1) == 4 && g.at(2) == 4);
 }
 
+/// 길이 막혀 밖에서 기다리는 배를 다른 항구 앞바다로 보내면, 거기 머물며 되찾는다.
+#[test]
+fn a_worn_ship_kept_outside_can_be_sent_to_another_port() {
+    // 제자리는 9이고 적이 7에 있다. 5로 밀려난 배가 항구 0의 앞바다 1로 간다.
+    let mut g = Game::watching(&[9, 9]);
+    g.own(1).org = 100;
+    g.look();
+    g.own(1).location = p(5);
+    g.foe(FOE, SHIP, 7);
+    g.look();
+    g.wait(3);
+    assert_eq!(g.at(1), 5);
+    let (division, destination) = (DivisionId(1), p(1));
+    g.order(Order::Move {
+        division,
+        destination,
+    })
+    .unwrap();
+    g.until("it is there", |g| g.at(1) == 1);
+    let before = g.own(1).org;
+    g.wait(20);
+    assert_eq!(g.at(1), 1);
+    assert!(g.own(1).org > before);
+}
+
 /// 플레이어가 보낸 길이면 지친 배도 적을 지나 간다.
 #[test]
 fn a_worn_ship_goes_where_the_player_sends_it() {
