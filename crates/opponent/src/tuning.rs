@@ -98,6 +98,8 @@ pub const SHIP_STOCK: i64 = 300;
 pub const DAMAGED: i64 = 400;
 /// 이만큼 차면 다시 나선다. 상륙에 데려갈 배도 이만큼은 되어야 한다.
 pub const MENDED: i64 = 850;
+/// 고치러 갈 데가 없는 배는 바다 이만큼 안에서 적 군함에게서 떨어진 곳을 찾아 비킨다.
+pub const FLEE: u32 = 4;
 
 /// 제자리와 제 항구에서 바다로 이만큼 안에 보이는 적을 쫓기 시작한다(칸).
 pub const CHASE_NEAR: u32 = 3;

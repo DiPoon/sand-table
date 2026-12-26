@@ -2174,14 +2174,20 @@ fn foe(g: &mut Match, at: usize, org: i32) -> DivisionId {
     id
 }
 
-/// 다친 배는 적 군함이 선 앞바다로 고치러 가지 않는다. 다른 항구가 있으면 거기로 가고, 없으면 기다린다.
+/// 다친 배는 적 군함이 보이는 바다에 있거나 그 너머에 있는 앞바다로 고치러 가지 않는다. 다른 항구가 있으면 거기로 가고, 없으면
+/// 기다리되 바로 옆에 적이 있으면 비킨다. 적이 떠나면 다시 고치러 간다.
 #[test]
 fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
     // 항구 0의 앞바다는 1 하나, 항구 6의 앞바다는 5와 7과 18이다.
-    for (row, foe_at, to) in [
-        ("1~~~~~a~~~~2", 22, 1),
-        ("1~~~~~a~~~~2", 1, 5),
-        ("1~~~~~~~~~~2", 1, 3),
+    for (row, at, foe_at, to) in [
+        ("1~~~~~a~~~~2", 3, 22, 1),
+        ("1~~~~~a~~~~2", 3, 1, 5),
+        ("1~~~~~~~~~~2", 3, 1, 3),
+        // 앞바다 1은 비어 있지만, 배가 선 3에서 가려면 적이 선 2를 지난다.
+        ("1~~~~~a~~~~2", 3, 2, 5),
+        ("1~~~~~~~~~~2", 3, 2, 4),
+        // 고치던 앞바다에 적이 왔다.
+        ("1~~~~~~~~~~2", 1, 1, 3),
     ] {
         let mut world = chart(&[row, "A~~~~~~~~~~~"]);
         add_division(&mut world, 0, 0, None);
@@ -2193,22 +2199,22 @@ fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
         let mut g = Match::new(world, [DEFEND, None]);
         g.run(6);
         let ours = g.of(0, true).next().unwrap().id;
-        // 처음에는 적이 멀리 있어 가장 가까운 앞바다로 나선다. 그다음에 적이 온다.
-        for tick in 0..14 {
+        // 처음에는 적이 멀리 있어 가장 가까운 앞바다로 나선다. 그다음에 적이 왔다가 떠난다.
+        for tick in 0..21 {
             // 옮기지 않고 어디로 가려는지만 본다.
             let bound = g.of(0, true).next().unwrap().path.clone();
-            put(&mut g, ours, 3);
+            put(&mut g, ours, at);
             let d = g.state.divisions.iter_mut().find(|d| d.id == ours).unwrap();
             (d.path, d.org, d.progress) = (bound, 100, 0);
-            foe(&mut g, if tick < 7 { 22 } else { foe_at }, 1000);
-            if tick == 7 {
-                assert_eq!(g.of(0, true).next().unwrap().path.back(), Some(&p(1)));
-            }
+            foe(&mut g, if tick / 7 == 1 { foe_at } else { 22 }, 1000);
             g.tick(&[]);
+            if tick % 7 == 6 {
+                let d = g.of(0, true).next().unwrap();
+                let bound = d.path.back().copied().unwrap_or(d.location);
+                let to = if tick / 7 == 1 { to } else { 1 };
+                assert_eq!(bound, p(to), "{row} {at} {foe_at} {tick}");
+            }
         }
-        let d = g.of(0, true).next().unwrap();
-        let bound = d.path.back().copied().unwrap_or(d.location);
-        assert_eq!(bound, p(to), "{row} {foe_at}");
     }
 }
 
