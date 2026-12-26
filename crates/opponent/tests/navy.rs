@@ -1346,10 +1346,10 @@ fn an_escort_that_is_badly_hurt_leaves_though_no_port_is_free() {
     let (mut g, _) = set_out(5, 0);
     let ship = g.opponent(0).staff().escorts()[0].ships[0];
     let last = g.state.divisions.iter().map(|d| d.id.0).max().unwrap();
-    let foes = [4, 16].map(|at| Division {
-        id: DivisionId(last + at),
+    let foes = [(1, 4), (2, 16)].map(|(n, at)| Division {
+        id: DivisionId(last + n),
         faction: side(1),
-        location: p(at as usize),
+        location: p(at),
         path: [].into(),
         ..g.of(0, true).next().unwrap().clone()
     });
