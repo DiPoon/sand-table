@@ -322,7 +322,7 @@ def check(root):
         if [round(x), round(y)] != frame["rows"][lat - frame["south"]][lon - frame["west"]]:
             wrong.append(f"the projection differs from frame.yaml at {lat}, {lon}")
     towns = load(root / "towns.yaml")["towns"]
-    right = 0
+    right = other = 0
     for day, cell in zip(positions["days"], placed["days"]):
         axis, soviet = set(cell["axis"]), set(cell["soviet"])
         have = divisions(units, day["date"])
@@ -340,20 +340,23 @@ def check(root):
             wrong.append(f"{day['date']}: more than {MOST} divisions in one province")
         ring, _ = behind(board, day)
         for t in towns:
-            if day["date"] not in t["side"]:
+            second = t.get("second", {"side": {}})
+            says = [(o["side"][day["date"]], o["source"]) for o in (t, second) if day["date"] in o["side"]]
+            if not says:
                 continue
-            at, want = board.at(t["at"]), t["side"][day["date"]]
+            at = board.at(t["at"])
             side = "axis" if inside(at, ring) else "soviet"
             for e in day["enclaves"]:
                 if inside(at, [board.at(p) for p in e["ring"]]):
                     side = e["side"]
-            if side != want:
-                wrong.append(f"{day['date']} {t['name']}: the table has it {side}, {t['source']} has it {want}")
-            else:
-                right += 1
+            for want, source in says:
+                if side != want:
+                    wrong.append(f"{day['date']} {t['name']}: the table has it {side}, {source} has it {want}")
+            right += all(side == want for want, _ in says)
+            other += day["date"] in second["side"] and side == second["side"][day["date"]]
         n = sum(crowd.values())
         print(f"{day['date']}: {len(day['units'])} units, {n} divisions in {len(crowd)} provinces, axis {len(axis)}, soviet {len(soviet)}")
-    print(f"towns on the right side: {right}")
+    print(f"towns on the right side: {right}, of these confirmed by the second book: {other}")
     for w in wrong:
         print("WRONG", w)
     raise SystemExit(1 if wrong else 0)

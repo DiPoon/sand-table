@@ -23,8 +23,9 @@ python3 data/history/history.py check
 | 자료 | 쓴 것 | 권리 |
 |---|---|---|
 | Department of the Army Pamphlet No. 20-261a, *The German Campaign in Russia: Planning and Operations (1940-1942)*, Department of the Army, Washington, March 1955 | 43쪽 지도 6, 48쪽 맞은편 지도 7, 79쪽 맞은편 지도 11, 본문 38~40·44~50·73~81쪽 | 미국 육군부가 낸 간행물이다(표지에 발행처와 번호, 다음 쪽에 육군장관의 명으로 낸다는 발행문). 미국 연방 정부의 저작물에는 미국 저작권이 없다(17 U.S.C. § 105) |
+| CMH Pub 30-12, *Moscow to Stalingrad: Decision in the East*, Center of Military History, United States Army, Washington, 1987 | 도시가 넘어간 날의 사실만(27~42쪽). `towns.yaml`의 `second`. 표의 다른 값에는 쓰지 않았다 | 미국 육군이 낸 간행물이다. 다만 주 저자는 1967년부터 대학 교수여서(머리말의 저자 소개) 책 전체가 § 105에 드는지는 확인하지 못했다. 그래서 문장, 지도, 표는 옮기지 않고 날짜의 사실만 맞춰 봤다 |
 
-[archive.org의 PDF](https://archive.org/download/MManuals/UsArmyWwiiGermanPlanOpsRussia1940-421955.pdf)를 2026-12-26에 받아 읽었다. 받은 파일과 그림은 커밋하지 않는다. 지휘관의 이름은 옮기지 않는다.
+[archive.org의 PDF](https://archive.org/download/MManuals/UsArmyWwiiGermanPlanOpsRussia1940-421955.pdf)를 2026-12-26에 받아 읽었다. 둘째 책은 [HyperWar의 본문](https://www.ibiblio.org/hyperwar/USA/USA-EF-Decision/index.html)으로 같은 날 읽었다. 받은 파일과 그림은 커밋하지 않는다. 지휘관의 이름은 옮기지 않는다.
 
 ## 믿을 만한 정도
 
@@ -40,7 +41,7 @@ python3 data/history/history.py check
 - **맡은 구역**(`sector`)은 모두 어림이다. 상자의 차례와 집단군의 경계선을 보고 전선을 나눴다.
 - **사단**은 소속과 수만 자료에 있다. `cells.yaml`의 칸은 구역에 고르게 나눠 세운 것이라 모두 어림이다. 한 칸에 넷까지 세우고, 자리가 모자라면 뒤로 물린다.
 - 지도 6은 "June 1941"이라고만 적혀 있다. 6월 22일의 전선은 그 지도의 국경이다.
-- 모든 값을 이 소책자 하나로 읽었다. 도시의 검산도 같은 책의 본문이라, 다른 자료로 맞춰 본 것은 아직 없다.
+- 전선, 부대, 사단은 모두 소책자 하나로 읽었다. 도시의 검산은 86짝(도시와 날짜)이고, 그 가운데 10짝을 둘째 책으로 맞췄다. 나머지는 소책자의 본문뿐이라 독립된 검산이 아니다. 6월 22일은 둘째 책으로 맞춘 것이 없다.
 
 ## 비워 둔 것
 
