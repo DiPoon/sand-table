@@ -1378,7 +1378,7 @@ describe("news of the warships of the player's", () => {
   const after = (delta: MessageInitShape<typeof Delta> = {}) => {
     store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...delta }), create(StaffPlanSchema, {}));
     store.provinces[1].factory ||= 1;
-    return watch.observe(store).filter((e) => e.kind === "bare" || e.kind === "beaten");
+    return watch.observe(store).filter((e) => e.kind === "bare" || (e.kind === "beaten" && !e.again));
   };
   const bare = [{ kind: "bare", ports: [1], guards: [0] }];
 
@@ -1624,6 +1624,8 @@ describe("news of the warships of the player's", () => {
       const won: SeaEvent = { kind: "beaten", nation: "A", ships: true, count: 1, sunk: 0, province: 3 };
       expect(text([...hit, won])).toHaveLength(1);
       expect(text([won, ...hit])).toHaveLength(2);
+      // Nor where that is no news, since the same were beaten not long ago.
+      expect(text([...hit, { ...won, again: true }])).toEqual([]);
       expect(text([...hit, { ...won, province: 4 }])).toHaveLength(2);
     });
 
@@ -1645,6 +1647,13 @@ describe("news of the warships of the player's", () => {
       fights([], escort); // it is not on its way yet
       fights([ship(1, 2, { path: [3] })]);
       expect(fights([ship(1, 3)])).toMatchObject([{ kind: "arrived" }]);
+      // An order that came to nothing is forgotten by the time that the convoy breaks.
+      begin([ship(1, 2, { path: [3] }), ours(5, 2, { path: [3, 1] })]);
+      fights([], escort);
+      watch.sent([1]);
+      for (let i = 0; i < 8; i++) fights([], escort);
+      fights([]);
+      expect(fights([ship(1, 3)])).toEqual([]);
     });
 
     it("name whom they can: the nation with the most there, or nobody", () => {
