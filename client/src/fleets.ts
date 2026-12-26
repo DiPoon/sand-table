@@ -64,7 +64,7 @@ function chasing(store: Store, { ships }: Fleet): string {
   const chase = store.chases.find((c) => c.ships.some((id) => ships.includes(id)));
   if (!chase) return "";
   const gone = chase.ships.filter((id) => ships.includes(id));
-  return S.lanes.chasing(placeName(store.static, chase.at), left(store, gone), gone.length < ships.length ? gone.length : 0, chase.wait);
+  return S.lanes.chasing(placeName(store.static, chase.at), left(store, gone), gone.length < ships.length ? gone.length : 0, chase.wait && { beaten: chase.wait.beaten, ticks: Math.max(0, chase.wait.until - store.tick) });
 }
 
 /** Whether warships of the fleet go after an enemy or along with divisions: until that is over it keeps no watch. */

@@ -118,7 +118,7 @@ interface Seen {
   retreating: boolean;
   unfit: boolean;
   afloat: boolean;
-  /** Its fleet keeps a sea, and has gone out from there. */
+  /** Its fleet keeps a sea and has gone out from there, and it is not back, nor beaten since. */
   out: boolean;
 }
 
@@ -246,8 +246,14 @@ export class SeaWatch {
     }
     const { seen: last, ours } = this;
     const unfit = (d: Division) => d.halt === Halt.ORGANIZATION && store.afloat(d);
-    const out = new Set(store.fleets.flatMap((f) => (f.watch && f.watch.out >= 0 ? f.ships : [])));
-    this.seen = new Map(store.divisions.map((d) => [d.id, { out: out.has(d.id), province: d.province, strength: d.strength, org: d.org, still: !d.path.length, retreating: d.retreating, unfit: unfit(d), afloat: store.afloat(d) }]));
+    const home = new Map(store.fleets.flatMap((f) => (f.watch ? f.ships.map((id) => [id, f.watch!] as const) : [])));
+    // On the way back it has still gone out on its own, and may be beaten yet: most turn back worn.
+    const isOut = (d: Division) => {
+      const watch = home.get(d.id);
+      if (!watch || watch.home === d.province || d.retreating) return false;
+      return watch.out >= 0 || (!!last?.get(d.id)?.out && d.path.at(-1) === watch.home);
+    };
+    this.seen = new Map(store.divisions.map((d) => [d.id, { out: isOut(d), province: d.province, strength: d.strength, org: d.org, still: !d.path.length, retreating: d.retreating, unfit: unfit(d), afloat: store.afloat(d) }]));
     this.ours = store.provinces.map((p) => !!p.own);
     if (last) this.ours.forEach((own, p) => !own && ours[p] && this.lostLand.add(p));
     const news: SeaEvent[] = [];
@@ -903,7 +909,7 @@ export function seaNotices(
       const name = e.names[e.ships.indexOf(ships[0])];
       if (ships.length) out.push({ text: S.seaNews.attacked(name, ships.length, nameOf(e.province), e.foe, e.port ? "" : e.watched), urgent: true, province: e.province, divisions: ships });
     }
-    if (e.kind === "routed") out.push({ text: S.seaNews.routed(e.name, e.ships.length, nameOf(e.province), e.foe, e.how, e.to === e.province ? "" : nameOf(e.to), e.port && e.watched === "none" ? "" : e.watched), urgent: true, province: e.province, divisions: e.ships });
+    if (e.kind === "routed") out.push({ text: S.seaNews.routed(e.name, e.ships.length, nameOf(e.province), e.foe, e.how, e.to === e.province ? "" : nameOf(e.to) === nameOf(e.province) ? S.seaNews.beside : nameOf(e.to), e.port && e.watched === "none" ? "" : e.watched), urgent: true, province: e.province, divisions: e.ships });
     if (e.kind === "dropped") out.push({ text: S.seaNews.dropped(e.name, e.ships.length, nameOf(e.province), e), urgent: true, province: e.province, divisions: e.ships });
     if (e.kind === "gaveUp") out.push({ text: S.seaNews.gaveUp(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });
   }

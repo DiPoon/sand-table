@@ -158,7 +158,7 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     }, null, { timeout: 60_000 });
     await expect(page.locator(".toast", { hasText: "에서 적을 놓쳤습니다 · 하루 안에 다시 보이면 이어서 쫓습니다" })).toBeVisible();
     expect(await chases()).toEqual([[picked, 2, dover, true]]);
-    await expect(card).toContainText("놓침 · 다시 보이면 쫓음");
+    await expect(card).toContainText(/놓침 · .*시간 안에 다시 보이면 쫓음|놓침 · 1일 안에 다시 보이면 쫓음/);
     await page.screenshot({ path: "test-results/screens/enemies-chase-waits.png" });
     await page.keyboard.press("x");
     await expect.poll(chases).toEqual([]);

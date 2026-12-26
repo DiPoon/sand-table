@@ -628,7 +628,7 @@ describe("news of the sea", () => {
       return text(watch.observe(store).filter((e) => e.kind === "dropped" || e.kind === "gaveIn"));
     };
     expect(after({ escorts: [convoy(8, 9)] }, { escorts: [convoy(9)] })).toEqual(["8함 · P3에서 져서 호위에서 빠졌습니다 · 나머지 1척이 이어서 지킵니다 · 고치려면 내 항구 앞바다로 우클릭하세요"]);
-    expect(after({ ...mine, chases: [chase(8, 9)] }, { ...mine, chases: [chase(9)] })).toEqual(["8함 · P3에서 져서 쫓기에서 빠졌습니다 · 나머지 1척이 이어서 쫓습니다 · 지키던 자리로 돌아갑니다"]);
+    expect(after({ ...mine, chases: [chase(8, 9)] }, { ...mine, chases: [chase(9)] })).toEqual(["8함 · P3에서 져서 쫓기에서 빠졌습니다 · 나머지 1척이 이어서 쫓습니다 · 길이 열리면 지키던 자리로 돌아가 쉽니다"]);
     // Sent away by the player, or the last of them, of which the end of it is told.
     expect(after({ escorts: [convoy(8, 9)] }, { escorts: [convoy(9)] }, [])).toEqual([]);
     expect(after({ escorts: [convoy(8)] }, {})).toEqual([]);
@@ -744,7 +744,7 @@ describe("news of the sea", () => {
     // Called off, nobody was beaten.
     told([ship(8, 3), ship(9, 3)]);
     expect(told([], [])).toEqual([]);
-    expect(S.seaNews.gaveIn("A", 3, "B", "all")).toBe("A 외 2척 · B에서 적을 쫓다가 져서 물러납니다 · 쫓기는 끝났습니다 · 지키던 자리로 돌아갑니다");
+    expect(S.seaNews.gaveIn("A", 3, "B", "all")).toBe("A 외 2척 · B에서 적을 쫓다가 져서 물러납니다 · 쫓기는 끝났습니다 · 길이 열리면 지키던 자리로 돌아가 쉽니다");
   });
 
   it("tells of divisions that no warships go with any more, and why", () => {
@@ -1160,11 +1160,11 @@ describe("a fleet that keeps the sea lanes", () => {
     expect(watchFacts(store, fleet({}), new Sorties())[0]).toBe("1척이 쫓는 중 · p5 앞바다");
     const all = { ships: [2, 3], prey: [9], at: 4 };
     store.chases = [{ ...all, wait: { until: 30, beaten: true } }];
-    expect(says().text).toBe("물리침 · 다시 보이면 쫓음 · p5 앞바다");
+    expect(says().text).toBe("물리침 · 1일 6시간 안에 다시 보이면 쫓음 · p5 앞바다");
     expect(watchFacts(store, fleet(), new Sorties())).toEqual([says().text]);
     expect(watchFacts(store, fleet({ home: 3 }), new Sorties())[1]).toBe(S.lanes.empty("나루 먼바다"));
     store.chases = [{ ...all, wait: { until: 30, beaten: false } }];
-    expect(says().text).toBe("놓침 · 다시 보이면 쫓음 · p5 앞바다");
+    expect(says().text).toBe("놓침 · 1일 6시간 안에 다시 보이면 쫓음 · p5 앞바다");
     store.chases = [{ ...all, wait: null }];
     Object.assign(store.division(2)!, { path: [3, 4] });
     expect(says().text).toMatch(/^쫓는 중 · p5 앞바다까지 .*시간$/);
@@ -1554,6 +1554,8 @@ describe("news of the warships of the player's", () => {
       const lost = fights([ship(1, 3, { org: 0, retreating: true, path: [2] })]);
       expect(lost).toMatchObject([{ kind: "routed", how: "went" }]);
       expect(text(lost)[0]).toBe("1함 · P3에서 crimson 군함 1척에 져서 P2로 물러납니다");
+      const same = seaNotices(lost, () => "P3", String);
+      expect(same[0].text).toBe("1함 · P3에서 crimson 군함 1척에 져서 옆 바다로 물러납니다");
       // Where it falls back to a sea without a port of the player's, it is told how to mend.
       begin([ship(1, 3), enemy(2, 3)]);
       expect(text(fights([ship(1, 3, { org: 0, retreating: true, path: [4] })]))[0]).toContain("P4로 물러납니다 · 고치려면 내 항구 앞바다로 우클릭하세요");
@@ -1573,7 +1575,17 @@ describe("news of the warships of the player's", () => {
       expect(watched(2, [ship(1, 3, { org: 5 })], 3)).toEqual([]); // it went out to fight
       const lost = watched(2, [ship(1, 3, { org: 0, retreating: true, path: [2] })]);
       expect(lost).toMatchObject([{ kind: "routed", how: "out", watched: "all" }]);
-      expect(text(lost)[0]).toBe("1함 · 지키러 나선 P3에서 crimson 군함 1척에 져서 P2로 물러납니다 · 지키던 자리로 돌아갑니다");
+      expect(text(lost)[0]).toBe("1함 · 지키러 나선 P3에서 crimson 군함 1척에 져서 P2로 물러납니다 · 길이 열리면 지키던 자리로 돌아가 쉽니다");
+      // Nor is it any other on the way back, whether or not it was worn before.
+      begin([ship(1, 3), enemy(2, 4)]);
+      watched(2, [], 4);
+      watched(2, [ship(1, 3, { org: 90, path: [2] })]);
+      watched(2, [enemy(2, 3)]);
+      expect(watched(2, [ship(1, 3, { org: 0, retreating: true, path: [4] })])).toMatchObject([{ kind: "routed", how: "out" }]);
+      // Beaten again where it waits then, it is hit there.
+      watched(2, [ship(1, 4), enemy(2, 3)]);
+      watched(2, [enemy(2, 4)]);
+      expect(watched(2, [ship(1, 4, { org: 0, retreating: true, path: [3] })])).toMatchObject([{ kind: "routed", how: "stood" }]);
       // One that waits away from home, and has gone out to nobody, is hit where it stands.
       begin([ship(1, 3), enemy(2, 4)]);
       watched(2, [enemy(2, 3)]);

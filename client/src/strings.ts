@@ -42,7 +42,7 @@ function both([first, second]: string[]): string {
 const warshipsOf = ({ nation, count, others }: Enemies) => (count ? `${nation}${others ? " 등의" : ""} 군함${others ? "" : ` ${count}척`}` : "적 군함");
 /** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
 const mend = (watched: Watched) =>
-  ({ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대의 배는 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
+  ({ all: "길이 열리면 지키던 자리로 돌아가 쉽니다", some: "바닷길을 지키던 함대의 배는 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
 /** The first of these names, and how many more there are. */
 const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""}`;
 
@@ -351,6 +351,8 @@ export const S = {
     attacked: (name: string, n: number, at: string, foe: Enemies, watched: Watched | "") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}로 들어온 ${warshipsOf(foe)}에 맞고 있습니다${watched && (watched === "all" ? " · 지면 물러나 쉬었다가 돌아옵니다" : " · 피하려면 내 항구 앞바다로 우클릭하세요")}`,
     /** `to`: the sea they fall back to. `watched`: empty where they mend there. */
+    /** For the next sea where it goes by the name of this one. */
+    beside: "옆 바다",
     routed: (name: string, n: number, at: string, foe: Enemies, how: Fought, to: string, watched: Watched | "") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${{ out: `지키러 나선 ${at}에서 ${warshipsOf(foe)}`, stood: `${at}로 들어온 ${warshipsOf(foe)}`, went: `${at}에서 ${warshipsOf(foe)}` }[how]}에 져서 ${to ? `${to}로 ` : ""}물러납니다${watched && ` · ${mend(watched)}`}`,
     gaveUp: (name: string, n: number, at: string, home: "all" | "some" | "none") =>
@@ -468,9 +470,9 @@ export const S = {
     bound: (sea: string) => `지키러 가는 중 · ${sea}`,
     out: (sea: string) => `${sea}로 나섬`,
     /** `some`: how many of the fleet do so, or 0 for all of it. */
-    chasing: (sea: string, ticks: number, some: number, wait: { beaten: boolean } | null) =>
+    chasing: (sea: string, ticks: number, some: number, wait: { beaten: boolean; ticks: number } | null) =>
       [
-        wait ? `${wait.beaten ? "물리침" : "놓침"} · 다시 보이면 ${some ? `${some}척이 ` : ""}쫓음` : `${some ? `${some}척이 ` : ""}쫓는 중`,
+        wait ? `${wait.beaten ? "물리침" : "놓침"} · ${wait.ticks ? `${span(wait.ticks)} 안에 ` : ""}다시 보이면 ${some ? `${some}척이 ` : ""}쫓음` : `${some ? `${some}척이 ` : ""}쫓는 중`,
         ticks && !wait ? `${sea}까지 ${span(ticks)}` : sea,
       ].join(" · "),
     chasePreview: (nation: string, ships: number, divisions: number, ticks: number) => `${nation} ${S.enemies.units(ships, divisions)} 쫓기 · ${span(ticks)}`,
