@@ -338,7 +338,7 @@ impl Desk {
         self.might_of(&all.collect::<Vec<_>>())
     }
 
-    /// 이 군함들 가운데 갈 수 있는 첫 배가 `to`까지 지날 칸들. 이미 거기로 가고 있으면 남은 길이다. 아무도 못 가면 `None`이다.
+    /// 이 군함들 가운데 갈 수 있는 첫 배가 `to`까지 지날 칸들. 이미 거기로 가고 있으면 남은 길이고, 거기 서 있으면 비어 있다. 아무도 못 가면 `None`이다.
     fn way_to(
         &self,
         look: &Lookout<'_>,
@@ -348,7 +348,10 @@ impl Desk {
     ) -> Option<Vec<ProvinceId>> {
         ships.iter().find_map(|&i| {
             let d = &self.divisions[i];
-            if d.location == to || d.path.back() == Some(&to) {
+            if d.location == to {
+                return Some(Vec::new()); // 다른 데로 가던 길은 세지 않는다
+            }
+            if d.path.back() == Some(&to) {
                 return Some(d.path.iter().copied().collect());
             }
             let unit = look.map.unit_type(d.unit_type);

@@ -725,6 +725,24 @@ fn a_ship_sent_to_rest_elsewhere_comes_when_called() {
     }
 }
 
+/// 항구에서 쉬는 배를 적이 선 제자리로 부르면, 가지 않고 그 항구에 남는다. 또 다른 항구로 떠나지 않는다.
+#[test]
+fn a_resting_ship_called_to_a_held_home_stays_where_it_rests() {
+    let mut g = short_sighted(forked(&[5], true));
+    (g.own(1).org, g.own(1).location) = (100, p(4));
+    g.foe(FOE, SHIP, 5);
+    g.look();
+    g.until("it is off the port", |g| g.at(1) == 1);
+    assert!(g.own(1).path.is_empty());
+    let (division, destination) = (DivisionId(1), p(5));
+    g.order(Order::Move {
+        division,
+        destination,
+    })
+    .unwrap();
+    assert_eq!(places(&mut g, 1, 10), [1]);
+}
+
 /// 쉬는 배가 있는 동안 보이는 적은 틱마다 다시 적지만, 그것만으로 계획을 곧바로 맡기지는 않는다.
 #[test]
 fn an_enemy_in_sight_is_no_new_decision() {
