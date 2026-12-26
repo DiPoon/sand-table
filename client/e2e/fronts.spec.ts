@@ -340,6 +340,9 @@ test("a front takes every piece of the border, and painting changes tools on the
       await page.keyboard.press("1");
       await page.keyboard.press("f");
       await focus(page, moscow);
+      // A notice that has just gone from under a resting pointer keeps its place, and the click on it, for a while.
+      const { x, y } = await page.evaluate((id) => window.sandtable.screenOf(id)!, moscow);
+      await page.mouse.move(x, y - 120);
       await clickCell(page, moscow);
       await page.keyboard.press("Escape");
       expect((await now()).queue).toHaveLength(1);
