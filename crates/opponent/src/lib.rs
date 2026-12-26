@@ -136,8 +136,9 @@ impl Opponent {
         self.general.watch(&self.map, view);
         let due = self.general.is_due(view);
         let ground = due.then(|| ground::Ground::new(&self.map, view, self.us));
-        if let Some(ground) = &ground {
-            self.general.judge(ground, &mut self.staff);
+        match &ground {
+            Some(ground) => self.general.judge(ground, &mut self.staff),
+            None => self.general.halt(view, &mut self.staff),
         }
         let mut orders = self.staff.commands();
         if let Some(ground) = &ground {

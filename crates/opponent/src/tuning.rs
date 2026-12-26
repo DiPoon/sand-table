@@ -98,6 +98,8 @@ pub const SHIP_STOCK: i64 = 300;
 pub const DAMAGED: i64 = 400;
 /// 이만큼 차면 다시 나선다. 상륙에 데려갈 배도 이만큼은 되어야 한다.
 pub const MENDED: i64 = 850;
+/// 다친 배는 적 군함을 본 바다를 이만큼의 틱(하루) 동안 피한다. 그 바다가 비어 있는 것이 보이면 그때까지만이다.
+pub const REMEMBER: u64 = 24;
 /// 고치러 갈 데가 없는 배는 바다 이만큼 안에서 적 군함에게서 떨어진 곳을 찾아 비킨다.
 pub const FLEE: u32 = 4;
 

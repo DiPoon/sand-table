@@ -83,6 +83,9 @@ pub(crate) struct Navy {
     pub ferry: u32,
     /// 고치러 돌아간 군함.
     mending: Vec<DivisionId>,
+    /// 하루 안에 적 군함을 본 바다와 마지막으로 본 틱. 바다 칸 번호 순이다. 군함은 옆 바다까지만 보므로, 비켜서 보이지 않게 된 적을 잊으면
+    /// 다친 배가 도로 그리로 간다.
+    sighted: Vec<(ProvinceId, u64)>,
     pub landing: Option<Landing>,
     /// 이때까지는 상륙하지 않는다.
     rest: u64,
@@ -142,12 +145,17 @@ fn naval_foes(ground: &Ground, sea: ProvinceId) -> i64 {
         .sum()
 }
 
-/// 이 사단이나 배를 거기로 보내면 가는 길에 보이는 적 군함이 없는가. 우클릭은 적 군함을 피해 돌지 않는다: 막히지 않은 다른 길이
-/// 있어도 가장 빠른 길로 간다.
-fn is_clear(ground: &Ground, d: &DivisionView, to: ProvinceId) -> bool {
+/// 이 사단이나 배를 거기로 보내면 지날 바다가 모두 `calm`인가. 우클릭은 적 군함을 피해 돌지 않는다: 막히지 않은 다른 길이 있어도
+/// 가장 빠른 길로 간다.
+fn is_clear(
+    ground: &Ground,
+    d: &DivisionView,
+    to: ProvinceId,
+    calm: impl Fn(ProvinceId) -> bool,
+) -> bool {
     let ours = |p| ground.ours(p);
     let way = staff::route(ground.map, d.unit_type, ours, d.province, to);
-    way.is_some_and(|way| way.iter().all(|&p| hostile_ships(ground, p) == 0))
+    way.is_some_and(|way| way.iter().all(|&p| calm(p)))
 }
 
 /// 이 배가 적을 쫓고 있는가.
@@ -290,20 +298,25 @@ fn share(ground: &Ground, d: &DivisionView) -> i64 {
     power(ground.map, d) * 1000 / full_power(ground.map, d)
 }
 
-/// 다친 배가 갈 바다: 고칠 수 있는 앞바다(`docks`) 가운데 가장 가까운 곳이다. 적 군함이 보이는 바다에 있거나 그런 바다를 지나야
-/// 하는 곳은 뺀다. 거기로 가면 고치지 못하고 번번이 도로 진다.
+/// 다친 배가 갈 바다: 고칠 수 있는 앞바다(`docks`) 가운데 가장 가까운 곳이다. 하루 안에 적 군함을 본 바다(`sighted`)이거나, 가장
+/// 빠른 길이 그런 바다를 지나는 곳은 뺀다. 거기로 가면 고치지 못하고 번번이 도로 진다. 옆 바다의 적은 셈하지 않는다: 고치는 것이 먼저다.
 ///
 /// 그런 곳이 없으면 선 자리에서 기다린다. 다만 여기에 적 군함이 있거나 이웃 바다에 더 센 적 군함이 보이면 맞으며 서 있지 않고, 그렇지
 /// 않은 가장 가까운 바다로 비킨다.
-fn refuge(ground: &Ground, d: &DivisionView, docks: &[ProvinceId]) -> ProvinceId {
-    let calm = |p: ProvinceId| hostile_ships(ground, p) == 0;
+fn refuge(
+    ground: &Ground,
+    d: &DivisionView,
+    docks: &[ProvinceId],
+    sighted: &[(ProvinceId, u64)],
+) -> ProvinceId {
+    let calm = |p: ProvinceId| sighted.iter().all(|&(at, _)| at != p);
     let safe = |p: ProvinceId| calm(p) && naval_foes(ground, p) <= power(ground.map, d);
     let hops = sea_hops(ground, [d.province]);
     let nearest = |seas: &mut dyn Iterator<Item = ProvinceId>| {
         let mut seas: Vec<_> = seas.filter_map(|p| Some((hops[p.index()]?, p))).collect();
         seas.sort_unstable();
         let mut seas = seas.into_iter().map(|(_, p)| p);
-        seas.find(|&p| p == d.province || is_clear(ground, d, p))
+        seas.find(|&p| p == d.province || is_clear(ground, d, p, calm))
     };
     let mut docks = docks.iter().copied().filter(|&p| calm(p));
     if let Some(dock) = nearest(&mut docks) {
@@ -362,6 +375,31 @@ impl Navy {
                 let boat = at(d.province).sea && !map.unit_types[d.unit_type.index()].naval;
                 boat && d.faction != us && at(d.province).lanes.iter().any(|lane| ours(lane.to))
             });
+        // 다시 보아 비어 있는 바다는 바로 잊는다.
+        self.sighted.retain(|&(p, seen)| {
+            !view.provinces[p.index()].visible && view.tick < seen + tuning::REMEMBER
+        });
+        let foes = view.divisions.iter().filter(|d| {
+            d.faction != us && !d.retreating && map.unit_types[d.unit_type.index()].naval
+        });
+        self.sighted.extend(foes.map(|d| (d.province, view.tick)));
+        self.sighted.sort_unstable();
+        self.sighted.dedup();
+    }
+
+    /// 고치러 가는 배의 남은 길에 적 군함이 보이면 그 자리에 세운다. 따지는 여섯 틱 사이에 두 칸을 지나기도 해서, 그때까지 두면 적에게
+    /// 들어간다. 다음 갈 곳은 따질 때 정한다([`refuge`]).
+    pub fn halt(&self, view: &View, us: FactionId, staff: &mut Staff) {
+        let ours = view.divisions.iter().filter(|d| d.faction == us);
+        for d in ours.filter(|d| !d.retreating && self.mending.contains(&d.id)) {
+            let path = d.own.iter().flat_map(|own| &own.path);
+            if path
+                .copied()
+                .any(|p| self.sighted.iter().any(|&(at, _)| at == p))
+            {
+                send(staff, d, d.province);
+            }
+        }
     }
 
     // ---- 떨어진 제 땅 사이 ----
@@ -471,7 +509,9 @@ impl Navy {
                 is_troop(ground, d) && !(fights || elsewhere || taken)
             });
             let near = near.into_iter().take(count.min(tuning::CORPS_SIZE));
-            let going: Vec<_> = near.filter(|d| is_clear(ground, d, to)).collect();
+            let going: Vec<_> = near
+                .filter(|d| is_clear(ground, d, to, |p| hostile_ships(ground, p) == 0))
+                .collect();
             for d in &going {
                 send(staff, d, to);
             }
@@ -535,7 +575,9 @@ impl Navy {
         let open = ports
             .iter()
             .filter(|p| !ground.view.provinces[p.at.index()].in_battle);
-        let docks: Vec<_> = open.flat_map(|p| ground.lanes(p.at)).collect();
+        let mut docks: Vec<_> = open.flat_map(|p| ground.lanes(p.at)).collect();
+        docks.sort_unstable();
+        docks.dedup();
         let mut free = Vec::new();
         for &d in &ships {
             // 군단과 함께 건너는 배는 호위가 부린다. 다치면 그 배만 빠져 고치러 간다.
@@ -546,7 +588,7 @@ impl Navy {
                 free.push(d);
                 continue;
             }
-            send(staff, d, refuge(ground, d, &docks));
+            send(staff, d, refuge(ground, d, &docks, &self.sighted));
         }
         let mut stations = self.stations(ground, ports, strikes, free.len());
         let landing = self.muster(free.len()).len();

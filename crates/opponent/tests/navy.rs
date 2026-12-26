@@ -2179,15 +2179,17 @@ fn foe(g: &mut Match, at: usize, org: i32) -> DivisionId {
 #[test]
 fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
     // 항구 0의 앞바다는 1 하나, 항구 6의 앞바다는 5와 7과 18이다.
-    for (row, at, foe_at, to) in [
-        ("1~~~~~a~~~~2", 3, 22, 1),
-        ("1~~~~~a~~~~2", 3, 1, 5),
-        ("1~~~~~~~~~~2", 3, 1, 3),
+    for (row, at, foe_at, org, to) in [
+        ("1~~~~~a~~~~2", 3, 22, 1000, 1),
+        ("1~~~~~a~~~~2", 3, 1, 1000, 5),
+        ("1~~~~~~~~~~2", 3, 1, 1000, 3),
         // 앞바다 1은 비어 있지만, 배가 선 3에서 가려면 적이 선 2를 지난다.
-        ("1~~~~~a~~~~2", 3, 2, 5),
-        ("1~~~~~~~~~~2", 3, 2, 4),
+        ("1~~~~~a~~~~2", 3, 2, 1000, 5),
+        ("1~~~~~~~~~~2", 3, 2, 1000, 4),
+        // 옆 바다의 적이 우리보다 약하면 비키지 않는다.
+        ("1~~~~~~~~~~2", 3, 2, 50, 3),
         // 고치던 앞바다에 적이 왔다.
-        ("1~~~~~~~~~~2", 1, 1, 3),
+        ("1~~~~~~~~~~2", 1, 1, 1000, 3),
     ] {
         let mut world = chart(&[row, "A~~~~~~~~~~~"]);
         add_division(&mut world, 0, 0, None);
@@ -2206,7 +2208,7 @@ fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
             put(&mut g, ours, at);
             let d = g.state.divisions.iter_mut().find(|d| d.id == ours).unwrap();
             (d.path, d.org, d.progress) = (bound, 100, 0);
-            foe(&mut g, if tick / 7 == 1 { foe_at } else { 22 }, 1000);
+            foe(&mut g, if tick / 7 == 1 { foe_at } else { 22 }, org);
             g.tick(&[]);
             if tick % 7 == 6 {
                 let d = g.of(0, true).next().unwrap();
@@ -2214,6 +2216,52 @@ fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
                 let to = if tick / 7 == 1 { to } else { 1 };
                 assert_eq!(bound, p(to), "{row} {at} {foe_at} {tick}");
             }
+        }
+    }
+}
+
+/// 군함은 옆 바다까지만 본다. 비켜서 보이지 않게 된 적을 하루 동안 기억하므로, 다친 배가 도로 그 적에게 가지 않는다. 적이 떠나면 고친다.
+#[test]
+fn a_hurt_ship_remembers_the_enemy_it_steps_aside_from() {
+    // 가까운 항구 0의 길목(2)에 적이 있다. 먼 항구가 있으면(칸 8) 거기로 가고, 없으면 적이 떠난 다음 0의 앞바다에서 고친다.
+    for (row, other) in [("1~~~~~~~a~~~2", true), ("1~~~~~~~~~~~2", false)] {
+        let mut world = chart(&[row, "A~~~~~~~~~~~~"]);
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 1, 12, None);
+        add_ship(&mut world, 0, 3);
+        add_ship(&mut world, 1, 2);
+        world.rules.vision_range = 1;
+        world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+        let mut g = Match::new(world, [DEFEND, None]);
+        let ours = g.of(0, true).next().unwrap().id;
+        put(&mut g, ours, 3);
+        let hurt = |g: &mut Match| {
+            let d = g.state.divisions.iter_mut().find(|d| d.id == ours).unwrap();
+            (d.org, d.strength) = (100, 4000);
+        };
+        hurt(&mut g);
+        let mut places = vec![3];
+        for _ in 0..60 {
+            foe(&mut g, 2, 1000);
+            if !other {
+                hurt(&mut g);
+            }
+            g.tick(&[]);
+            let at = g.of(0, true).next().unwrap().location.index();
+            if places.last() != Some(&at) {
+                places.push(at);
+            }
+        }
+        assert!(!places.contains(&2), "{row} {places:?}");
+        if other {
+            assert!([7, 9, 21].contains(places.last().unwrap()), "{places:?}");
+        } else {
+            // 하루에 한 번 길을 살피러 다가갈 뿐, 줄곧 오가지 않는다.
+            assert!(places.len() <= 8, "{places:?}");
+            foe(&mut g, 23, 1000);
+            g.until("it is mended", 200, |g| {
+                [1, 13].contains(&g.of(0, true).next().unwrap().location.index())
+            });
         }
     }
 }

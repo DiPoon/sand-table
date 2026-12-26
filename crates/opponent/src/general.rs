@@ -106,6 +106,11 @@ impl General {
         self.lanes.watch(map, view);
     }
 
+    /// 따질 때까지 기다리면 늦는 것을 세운다.
+    pub(crate) fn halt(&self, view: &View, staff: &mut Staff) {
+        self.navy.halt(view, self.us, staff);
+    }
+
     /// 이 뷰에서 따질 때인가.
     pub fn is_due(&self, view: &View) -> bool {
         match self.judged {
