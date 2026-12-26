@@ -25,6 +25,8 @@ const QUIET: u64 = 6;
 const WARY: u64 = 72;
 /// 조직력이 최대의 이만큼(‰) 아래로 떨어진 군함은 지쳤다.
 pub(crate) const WORN: i64 = 250;
+/// 쉴 데가 없는 배가 적을 피해 비켜 서는 거리(바다의 칸).
+const ASIDE: u32 = 4;
 /// 쉬는 군함은 이만큼(‰)을 되찾으면 다시 나선다.
 const RESTED: i64 = 750;
 
@@ -41,7 +43,7 @@ pub struct Watch {
     pub outmatched: Vec<Outmatched>,
     /// 플레이어가 함대를 제자리로 보냈고 아직 가는 중이다. 다 갈 때까지 지키기는 끼어들지 않는다.
     pub(crate) ordered: bool,
-    /// 마지막으로 나섰던 바다. 거기로 가고 있는 군함은 지키기가 보낸 것이라 돌려세운다. 다른 데로 가고 있으면 플레이어가 보낸 것이다.
+    /// 마지막으로 나섰거나 쉬러 보낸 바다. 거기로 가고 있는 군함은 지키기가 보낸 것이라 돌려세운다. 다른 데로 가고 있으면 플레이어가 보낸 것이다.
     pub(crate) bound: Option<ProvinceId>,
 }
 
@@ -168,6 +170,11 @@ impl Lookout<'_> {
                 worst
             }
         })
+    }
+
+    /// 이 바다와 이웃 바다.
+    fn around(&self, sea: ProvinceId) -> impl Iterator<Item = ProvinceId> {
+        self.seas(sea, 1).into_iter().map(|(at, _)| at)
     }
 
     fn visible(&self, at: ProvinceId) -> bool {
@@ -530,29 +537,60 @@ impl Desk {
         }
     }
 
-    /// 쉬러 `home`으로 돌아갈 배(`index`)가 지금 가지 못하는가: 거기나 가는 길에 적 군함이 보인다. 같은 칸에서 함께 돌아가는(`going`)
-    /// 배들로 이길 적은 세지 않는다. 싸우지 못할 만큼 지친 배는 어떤 적도 지나지 않는다. 번번이 져서 가라앉는다.
-    fn is_barred(
+    /// 쉬어야 하는 배(`index`)가 이 바다들에 보이는 적을 피해야 하는가. 같은 칸에서 함께 가는(`beside`) 배들로 이길 적은 세지 않는다.
+    /// 싸우지 못할 만큼 지친 배는 어떤 적도 피한다. 번번이 져서 가라앉는다.
+    fn shuns(
+        &self,
+        look: &Lookout<'_>,
+        beside: &[usize],
+        index: usize,
+        seas: impl IntoIterator<Item = ProvinceId>,
+    ) -> bool {
+        let worn = |i: &usize| org_permille(look.map, &self.divisions[*i]) < WORN;
+        let fit: Vec<_> = beside.iter().copied().filter(|i| !worn(i)).collect();
+        look.peril(seas).is_some_and(|peril| {
+            peril.might > 0 && (worn(&index) || peril.might > self.might_of(&fit))
+        })
+    }
+
+    /// 쉬어야 하는 배(`index`)가 갈 바다. 지금 쉴 수 있으면 선 자리이고, 아니면 제자리, 거기나 가는 길이나 그 둘레에 적이 있으면
+    /// 가까운 다른 내 항구의 앞바다, 그것도 없으면 선 자리다. 다만 선 자리에서 맞게 생겼으면 비켜 선다.
+    fn berth(
         &self,
         look: &Lookout<'_>,
         pathfinder: &mut Pathfinder,
-        going: &[usize],
+        beside: &[usize],
         index: usize,
-        home: ProvinceId,
-    ) -> bool {
+        watch: &Watch,
+    ) -> ProvinceId {
         let d = &self.divisions[index];
-        if d.location == home {
-            return false;
+        let (at, home) = (d.location, watch.home);
+        let calm = |sea| !self.shuns(look, beside, index, look.around(sea));
+        let rests_at = |sea| self.is_haven(look, sea);
+        if d.path.is_empty() && rests_at(at) && calm(at) {
+            return at;
         }
-        let worn = |i: &usize| org_permille(look.map, &self.divisions[*i]) < WORN;
-        let way = self.way_to(look, pathfinder, &[index], home);
-        let peril = way.and_then(|way| look.peril(way));
-        let beside = going.iter().copied();
-        let beside = beside.filter(|&i| self.divisions[i].location == d.location);
-        let beside: Vec<_> = beside.filter(|i| !worn(i)).collect();
-        peril.is_some_and(|peril| {
-            peril.might > 0 && (worn(&index) || peril.might > self.might_of(&beside))
-        })
+        let mut open = |sea| {
+            let way = self.way_to(look, pathfinder, &[index], sea);
+            let clear = way.is_some_and(|way| !self.shuns(look, beside, index, way));
+            clear && calm(sea)
+        };
+        // 다른 항구로 가던 길이면 그대로 간다. 멀어져서 적이 보이지 않게 되었다고 돌아서지 않는다.
+        let bound = d.path.back().copied();
+        if let Some(bound) = bound.filter(|&sea| sea != home && rests_at(sea) && open(sea)) {
+            return bound;
+        }
+        // 돌아서며 본 적이 보이지 않게 되었다고 곧바로 다시 다가가지 않는다.
+        if !watch.is_outmatched(home) && open(home) {
+            return home;
+        }
+        let mut seas = look.seas(at, WATCH_REACH).into_iter().map(|(sea, _)| sea);
+        let haven = seas.find(|&sea| sea != home && rests_at(sea) && open(sea));
+        // 쉴 데가 없으면 기다린다.
+        let mut near = look.seas(at, ASIDE).into_iter().map(|(sea, _)| sea);
+        haven
+            .or_else(|| near.find(|&sea| !calm(at) && open(sea)))
+            .unwrap_or(at)
     }
 
     /// 군함마다 갈 바다로 보낸다. 이미 가고 있으면 그대로 둔다. 하나라도 새로 보냈으면 참이다.
@@ -569,7 +607,7 @@ impl Desk {
             .iter()
             .filter_map(|&ship| Some((ship, self.on_watch(ship, watch)?)))
             .collect();
-        // 제자리나 돌아가는 길에 더 센 적이 있으면 하나씩 돌아가 맞지 않고 밖에서 기다린다. 제자리에 남은 군함이 있으면 도우러 간다.
+        // 제자리나 그 이웃, 돌아가는 길에 더 센 적이 있으면 하나씩 돌아가 맞지 않고 밖에서 기다린다. 제자리에 남은 군함이 있으면 도우러 간다.
         // 플레이어가 보낸 길이면 끼어들지 않는다.
         let away = on_watch.iter().map(|&(_, i)| i);
         let away: Vec<_> = away.filter(|i| !holds(self, i)).collect();
@@ -579,7 +617,8 @@ impl Desk {
             && away.len() == on_watch.len()
         {
             let way = self.way_to(look, pathfinder, &away, home);
-            let peril = way.and_then(|way| look.peril(way));
+            let seas = way.map(|way| way.into_iter().chain(look.around(home)));
+            let peril = seas.and_then(|seas| look.peril(seas));
             let ours = self.might_for(ships, watch, home);
             if let Some(peril) = peril.filter(|peril| peril.might > ours) {
                 watch.give_up(home, peril, look.view.tick);
@@ -587,36 +626,36 @@ impl Desk {
         }
         let mut sent = false;
         for &(ship, i) in &on_watch {
-            let out = watch.out.filter(|_| !watch.resting.contains(&ship));
+            let rests = watch.resting.contains(&ship);
             let d = &self.divisions[i];
-            let goal = match out {
+            let bound = d.path.back().copied().unwrap_or(d.location);
+            // 플레이어가 보낸 길은 그대로 둔다. 다만 가다가 져서 길을 잃은 배는 아래처럼 기다린다.
+            if watch.ordered && bound == home {
+                continue;
+            }
+            let goal = match watch.out {
+                _ if rests => {
+                    // 나서 있는 배는 함께 돌아가지 않는다.
+                    let beside = on_watch.iter().filter(|&&(s, i)| {
+                        let goes = watch.out.is_none() || watch.resting.contains(&s);
+                        goes && self.divisions[i].location == d.location
+                    });
+                    let beside: Vec<_> = beside.map(|&(_, i)| i).collect();
+                    self.berth(look, pathfinder, &beside, i, watch)
+                }
                 Some(sortie) => sortie.at,
                 None if watch.is_outmatched(home) && d.location != home => d.location,
                 None => home,
             };
-            let bound = d.path.back().copied().unwrap_or(d.location);
-            // 플레이어가 보낸 길은 그대로 둔다. 다만 가다가 져서 길을 잃은 배는 아래처럼 기다린다.
-            if bound == goal && (watch.ordered || goal != home) {
-                continue;
-            }
-            let rests = goal == home && watch.resting.contains(&ship);
-            // 나서 있는 배는 함께 돌아가지 않는다.
-            let going = on_watch.iter();
-            let going = going.filter(|(s, _)| watch.out.is_none() || watch.resting.contains(s));
-            let going: Vec<_> = going.map(|&(_, i)| i).collect();
-            let d = &self.divisions[i];
-            // 내 항구 앞바다에 서 있으면 거기서 쉬고, 다 나은 다음에 돌아간다.
-            let mends = d.path.is_empty()
-                && look.might_at(d.location) == 0
-                && self.is_haven(look, d.location);
-            let stays = mends || self.is_barred(look, pathfinder, &going, i, home);
-            let goal = if rests && stays { d.location } else { goal };
             if bound == goal {
                 continue;
             }
             // 거기로 갈 길이 없는 배는 남는다.
             let went = self.send_division(look.map, pathfinder, ship, goal);
             sent |= went.is_ok();
+            if rests && goal != home {
+                watch.bound = Some(goal); // 가는 동안에도 다시 따진다
+            }
         }
         // 돌아오라고 한 뒤에도 남겨 둔다. 그 명령을 잃으면 배가 아직 거기로 가고 있다.
         if let Some(sortie) = watch.out {

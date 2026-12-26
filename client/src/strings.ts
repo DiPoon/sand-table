@@ -42,7 +42,7 @@ function both([first, second]: string[]): string {
 const warshipsOf = ({ nation, count, others }: Enemies) => (count ? `${nation}${others ? " 등의" : ""} 군함${others ? "" : ` ${count}척`}` : "적 군함");
 /** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
 const mend = (watched: Watched) =>
-  ({ all: "길이 열리면 지키던 자리로 돌아가 쉽니다", some: "바닷길을 지키던 함대의 배는 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
+  ({ all: "적을 피해 쉬고 나서 지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대의 배는 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
 /** The first of these names, and how many more there are. */
 const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""}`;
 
@@ -489,14 +489,17 @@ export const S = {
     drivenBack: (n: number) => (n ? `밀려난 사단 ${n}개 곁에서 기다림 · 그 사단을 다시 보낼 때까지` : "밀려난 사단 곁에서 기다림"),
     resting: "쉬는 중",
     returning: "지쳐서 돌아가는 중",
+    /** Home is not safe: worn, it goes to rest off another port, or rests there. */
+    toRest: (sea: string) => `지쳐서 ${sea}로 쉬러 가는 중`,
+    restingAt: (sea: string) => `${sea}에서 쉬는 중`,
     spent: "멈춤: 지쳤음",
     outmatched: (sea: string, others: number) => `지키는 중 · ${sea}${others ? ` 외 ${others}곳` : ""}의 적이 더 셈`,
     shutOut: "멈춤: 돌아갈 길에 더 센 적",
     /** Worn warships of a fleet that wait for an enemy to leave the way home. */
-    outside: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다림 · 돌아갈 길에 적 군함`,
+    outside: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다림 · 제자리 둘레나 돌아갈 길에 적 군함 · 여기서는 회복하지 못함`,
     outsideShort: "길이 막혀 밖에서 기다림",
     toldOutside: (name: string, others: number, at: string) =>
-      `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다립니다 · 제자리나 돌아갈 길에 적 군함이 있습니다 · 다른 내 항구 앞바다로 보내면 거기서 쉽니다`,
+      `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다립니다 · 제자리 둘레나 돌아갈 길에 적 군함이 있습니다 · 여기서는 회복하지 못합니다 · 다른 내 항구 앞바다로 보내면 거기서 쉽니다`,
     toldOutmatched: (fleet: string, sea: string) => `${sea}의 적 군함이 더 세서 ${fleet}가 나서지 않습니다 · 군함을 더 넣으면 다시 견줍니다`,
     toldShutOut: (fleet: string) => `더 센 적 군함이 막고 있어 ${fleet}가 제자리로 돌아가지 못합니다 · 군함을 더 넣거나 다른 바다로 보내세요`,
     toldSpent: (fleet: string) => `${fleet}가 지쳐서 지키기를 멈췄습니다 · 내 항구 앞바다로 보내면 쉬고 나서 다시 지킵니다`,

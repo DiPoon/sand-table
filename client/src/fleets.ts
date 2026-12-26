@@ -145,7 +145,12 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; short?: str
   if (!watch) return { text: "", stuck: false };
   if (watch.out >= 0) return { text: S.lanes.out(placeName(store.static, watch.out)), stuck: false };
   if (outside(store, fleet).length) return { text: outsideText(store, fleet, S.lanes.outside), short: S.lanes.outsideShort, stuck: true };
-  if (allRest(fleet) && fleet.ships.flatMap((id) => store.division(id) ?? []).every((d) => !d.path.length && mends(store, d.province))) return { text: S.lanes.resting, stuck: false };
+  const berth = allRest(fleet) ? berthOf(store, fleet) : -1;
+  if (berth >= 0) {
+    const [bound, name] = [fleet.ships.some((id) => store.division(id)?.path.length), placeName(store.static, berth)];
+    const text = berth === watch.home ? (bound ? S.lanes.returning : S.lanes.resting) : bound ? S.lanes.toRest(name) : S.lanes.restingAt(name);
+    return { text, stuck: false };
+  }
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
   if (allRest(fleet) && fleet.ships.some((id) => store.division(id)?.path.length)) return { text: S.lanes.returning, stuck: false };
@@ -178,7 +183,13 @@ const spent = (store: Store, fleet: Fleet) =>
 /** Whether this sea is by a port of the player's. */
 const mends = (store: Store, sea: number) => store.static!.lanes[sea].some((p) => store.isPort(p));
 
-/** Its worn warships that wait away from home for an enemy to leave the way there (crates/staff/src/watch.rs, `is_barred`). */
+/** The sea by a port of the player's where one of these warships rests or is bound to rest, if all of them are by some port or on the way to one, or else -1. */
+function berthOf(store: Store, fleet: Fleet): number {
+  const seas = fleet.ships.flatMap((id) => store.division(id) ?? []).map((d) => d.path.at(-1) ?? d.province);
+  return seas.length && seas.every((sea) => mends(store, sea)) ? (seas.find((sea) => sea !== fleet.watch!.home) ?? seas[0]) : -1;
+}
+
+/** Its worn warships that wait away from home for an enemy to leave the way there (crates/staff/src/watch.rs, `berth`). */
 const outside = (store: Store, { ships, watch }: Fleet): Division[] =>
   !watch ? [] : ships.filter((id) => watch.resting.includes(id)).flatMap((id) => store.division(id) ?? [])
     .filter((d) => d.province !== watch.home && !d.retreating && !d.path.length && !mends(store, d.province));

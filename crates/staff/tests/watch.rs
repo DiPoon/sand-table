@@ -493,38 +493,157 @@ fn a_worn_ship_stays_behind_while_a_fit_one_goes_through() {
     g.until("both are home", |g| g.at(1) == 4 && g.at(2) == 4);
 }
 
-/// 길이 막혀 밖에서 기다리는 배를 다른 항구 앞바다로 보내면, 거기 머물며 되찾는다.
+/// 적이 제자리와 옆 바다를 오가면, 옆으로 비킬 때마다 돌아가 번번이 지지 않는다. 가까운 다른 항구 앞바다에서 쉬고, 거기로 갈 수
+/// 없으면 비켜서 기다린다. 적이 떠나면 돌아간다.
 #[test]
-fn a_worn_ship_kept_outside_can_be_sent_to_another_port() {
-    // 제자리는 9이고 적이 7에 있다. 5로 밀려난 배가 항구 0의 앞바다 1로 간다.
-    // 군함은 실제 판처럼 옆 칸만 본다: 1에서는 제자리로 가는 길이 비어 보인다.
-    let mut world = world(&[9, 9]);
+fn a_beaten_ship_does_not_go_home_while_the_enemy_sways_beside_it() {
+    // 우리 항구는 왼쪽 끝이다. 적이 왼쪽 옆 바다를 오가면 항구로 갈 길이 막힌다.
+    for (ships, beside) in [(1, 7), (1, 5), (2, 7), (2, 5)] {
+        for every in [6, 12, 30] {
+            let mut world = world(&[6, 6][..ships]);
+            world.rules.vision_range = 1;
+            let mut g = Game::on(world);
+            let on = true;
+            g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+            for id in 0..2 {
+                g.foe(FOE + id, SHIP, beside);
+            }
+            let ours: Vec<_> = (1..=u32::try_from(ships).unwrap()).collect();
+            let mut losses = 0;
+            for tick in 0..240 {
+                if tick % every == 0 {
+                    for id in 0..2 {
+                        let at = [6, beside][tick / every % 2];
+                        let foe = g.own(FOE + id);
+                        (foe.org, foe.strength, foe.location) = (600, 10_000, p(at));
+                    }
+                }
+                let before: Vec<_> = ours.iter().map(|&id| g.own(id).retreating).collect();
+                g.step();
+                let now = ours.iter().map(|&id| g.own(id).retreating);
+                losses += now.zip(before).filter(|&(now, was)| now && !was).count();
+            }
+            assert!(
+                losses <= 3 * ships + 1,
+                "{ships} {beside} {every}: {losses}"
+            );
+            g.remove(FOE);
+            g.remove(FOE + 1);
+            g.until("all are home", |g| ours.iter().all(|&id| g.at(id) == 6));
+        }
+    }
+}
+
+/// 돌아갈 바다에 적이 보이면 가까운 다른 내 항구의 앞바다로 가서 쉬고, 다 나으면 돌아간다. 먼 항구로는 스스로 가지 않는다:
+/// 플레이어가 보내면 거기서 쉰다. 군함은 실제 판처럼 옆 칸만 본다.
+#[test]
+fn a_worn_ship_kept_outside_rests_at_another_port() {
+    for (home, near) in [(9, true), (24, false)] {
+        let mut world = world(&[home, home]);
+        world.rules.vision_range = 1;
+        let mut g = Game::on(world);
+        let on = true;
+        g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+        g.own(1).org = 100;
+        g.look();
+        g.own(1).location = p(home - 4);
+        g.foe(FOE, SHIP, home - 3);
+        g.look();
+        if !near {
+            g.wait(60);
+            assert!((home - 9..home - 3).contains(&g.at(1)), "{}", g.at(1));
+            let (division, destination) = (DivisionId(1), p(1));
+            g.order(Order::Move {
+                division,
+                destination,
+            })
+            .unwrap();
+        }
+        g.until("it is there", |g| g.at(1) == 1);
+        let before = g.own(1).org;
+        g.wait(20);
+        assert_eq!(g.at(1), 1);
+        assert!(g.own(1).org > before);
+        g.remove(FOE);
+        g.until("it is home", |g| g.at(1) == home);
+        assert!(g.own(1).org >= 450);
+    }
+}
+
+/// 지친 배는 제자리의 옆 바다에 적이 보여도 돌아가지 않는다. 돌아가면 곧 또 진다. 성한 함대도 모두 밖에 있으면, 이기지 못할 적이 그
+/// 둘레를 떠날 때까지 기다린다. 이길 적이면 돌아간다.
+#[test]
+fn a_fleet_does_not_go_home_beside_an_enemy() {
+    // (조직력, 적의 수, 기다리는가). 적은 제자리에 있다가 옆으로 비키거나, 처음부터 옆에 있다.
+    for (org, foes, waits) in [(100, 1, true), (500, 2, true), (500, 1, false)] {
+        for first in [20, 19] {
+            let mut world = world(&[20]);
+            world.rules.vision_range = 4;
+            let mut g = Game::on(world);
+            let on = true;
+            g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+            (g.own(1).org, g.own(1).location) = (org, p(23));
+            for id in 0..foes {
+                g.foe(FOE + id, SHIP, first);
+                g.own(FOE + id).org = 300;
+            }
+            g.look();
+            g.look();
+            for id in 0..foes {
+                g.own(FOE + id).location = p(19);
+            }
+            g.look();
+            g.step();
+            g.step();
+            let bound = g.own(1).path.back().copied();
+            let what = format!("{org} {foes} {first}");
+            assert_eq!(bound, (!waits).then_some(p(20)), "{what}");
+            for id in 0..foes {
+                g.remove(FOE + id);
+            }
+            g.until("it is home", |g| g.at(1) == 20);
+        }
+    }
+}
+
+/// 쉴 항구가 없으면, 적이 옆 바다에 온 배는 비켜 선다. 비켜서 적이 보이지 않게 되어도 곧바로 다시 다가가 서성이지 않는다.
+#[test]
+fn a_worn_ship_with_no_port_near_steps_aside_and_stays() {
+    let mut world = world(&[20]);
     world.rules.vision_range = 1;
     let mut g = Game::on(world);
     let on = true;
     g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
-    g.own(1).org = 100;
+    (g.own(1).org, g.own(1).location) = (100, p(24));
+    g.foe(FOE, SHIP, 23);
     g.look();
-    g.own(1).location = p(5);
-    g.foe(FOE, SHIP, 6);
+    let mut places = vec![24];
+    for _ in 0..60 {
+        g.step();
+        if places.last() != Some(&g.at(1)) {
+            places.push(g.at(1));
+        }
+    }
+    assert_eq!(places, [24, 25]);
+}
+
+/// 다른 항구로 쉬러 가다가 그 앞에 적이 보이면 그리로 들어가지 않는다.
+#[test]
+fn a_worn_ship_on_its_way_to_another_port_minds_what_comes() {
+    let mut world = world(&[9]);
+    world.rules.vision_range = 1;
+    let mut g = Game::on(world);
+    let on = true;
+    g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+    (g.own(1).org, g.own(1).location) = (100, p(7));
+    g.foe(FOE, SHIP, 8);
     g.look();
-    g.wait(3);
-    assert_eq!(g.at(1), 5);
-    let (division, destination) = (DivisionId(1), p(1));
-    g.order(Order::Move {
-        division,
-        destination,
-    })
-    .unwrap();
-    g.until("it is there", |g| g.at(1) == 1);
-    let before = g.own(1).org;
-    g.wait(20);
-    assert_eq!(g.at(1), 1);
-    assert!(g.own(1).org > before);
-    // 다 나으면 돌아간다.
-    g.remove(FOE);
-    g.until("it is home", |g| g.at(1) == 9);
-    assert!(g.own(1).org >= 450);
+    g.until("it is on its way", |g| g.at(1) == 5);
+    g.foe(FOE + 1, SHIP, 2);
+    for _ in 0..60 {
+        g.step();
+        assert!(!g.own(1).retreating && (3..=7).contains(&g.at(1)));
+    }
 }
 
 /// 옆 칸만 보는 배는 밀려나면 적을 보지 못하지만, 그렇다고 적이 눌러앉은 제자리로 도로 들어가지 않는다. 혼자일 때도, 다른 배가
@@ -903,14 +1022,14 @@ fn an_order_is_carried_out_before_the_watch_goes_on() {
 /// 돌아오라는 명령을 서버가 받지 못했어도, 나섰던 바다로 계속 가지 않는다.
 #[test]
 fn a_lost_order_to_return_is_given_again() {
-    let mut g = Game::watching(&[2]);
-    g.foe(FOE, TROOP, 1);
-    g.own(1).location = p(3);
+    let mut g = Game::watching(&[4]);
+    g.foe(FOE, TROOP, 2);
+    g.own(1).location = p(5);
     g.step();
-    assert_eq!(g.out(1), Some(1));
+    assert_eq!(g.out(1), Some(2));
     g.step();
     let path = g.own(1).path.clone();
-    assert_eq!(path.back(), Some(&p(1)));
+    assert_eq!(path.back(), Some(&p(2)));
     g.remove(FOE);
     let mut g2 = g;
     g2.own(1).org = 100;
@@ -921,7 +1040,7 @@ fn a_lost_order_to_return_is_given_again() {
     g2.restart();
     g2.step();
     g2.step();
-    assert_eq!(g2.own(1).path.back().copied().unwrap_or(p(2)), p(2));
+    assert_eq!(g2.own(1).path.back().copied().unwrap_or(p(4)), p(4));
 }
 
 /// 다른 함대가 본 적이 내 길에 없으면 상관하지 않는다. 내 길에 있으면 그 너머의 어느 바다로도 가지 않는다.
