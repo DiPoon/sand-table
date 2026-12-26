@@ -1398,20 +1398,33 @@ mod tests {
             pins: Vec::from([(at(0), ArmyId(1))]),
             sectors: Vec::new(),
             sweep_lost: true,
-            gathered: true,
+            gathered: false, // 이웃한 둘이 다르다: 자리가 바뀌면 드러난다
             ended: Some((19, Ending::Destroy)),
         };
         // 번호로 적는 값(성향, 기다리는 까닭, 집결 뒤, 끝난 까닭)이 저마다 한 번은 나오게 한다.
         let other = |id, stance, wait, after_rally, ended| Army {
             stance,
-            wait: Some(wait),
+            wait,
             after_rally,
             ended,
             ..Army::corps(ArmyId(id), "B".into())
         };
         let front = Some((18, Ending::Front));
-        let second = other(2, Stance::Cautious, Wait::Start, AfterRally::Resume, front);
-        let third = other(3, Stance::Balanced, Wait::Failed, AfterRally::Start, None);
+        let second = other(
+            2,
+            Stance::Cautious,
+            Some(Wait::Start),
+            AfterRally::Resume,
+            front,
+        );
+        let third = other(
+            3,
+            Stance::Balanced,
+            Some(Wait::Failed),
+            AfterRally::Start,
+            None,
+        );
+        let fourth = other(4, Stance::Balanced, None, AfterRally::Resume, None);
         let watch = Watch {
             home: at(1),
             out: Some(Sortie {
@@ -1532,7 +1545,7 @@ mod tests {
         };
         let plans = Plans {
             tick: 95,
-            armies: Vec::from([army, second, third]),
+            armies: Vec::from([army, second, third, fourth]),
             fleets,
             left: Vec::from([(ArmyId(1), Vec::from([at(3)]))]),
             owners: Some(Hash([9; 32])),
