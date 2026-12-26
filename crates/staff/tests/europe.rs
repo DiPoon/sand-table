@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use common::table::{Command, Engine, State};
 use common::worlds::scenario;
 use sim::{ArmyId, FactionId, ProvinceId, World};
-use staff::{Against, Army, Map, Mission, Order, Task, objectives};
+use staff::objectives::{self, Sites};
+use staff::{Against, Army, Map, Mission, Order, Task};
 
 type Edges = Vec<(ProvinceId, ProvinceId)>;
 
@@ -32,8 +33,13 @@ fn named(world: &World, name: &str) -> ProvinceId {
 /// `us`로 `point`를 눌러 정한 전선.
 fn front(world: &World, us: FactionId, point: ProvinceId) -> (Mission, Edges) {
     let factories: Vec<_> = world.provinces.iter().map(|p| p.factory).collect();
+    let hubs: Vec<_> = world.provinces.iter().map(|p| p.hub).collect();
+    let sites = Sites {
+        factories: &factories,
+        hubs: &hubs,
+    };
     let (map, control) = (Map::of(world), &world.initial_control);
-    let mission = objectives::designate(&map, control, &factories, us, &Task::Front(point));
+    let mission = objectives::designate(&map, control, sites, us, &Task::Front(point));
     let Some(Mission::Front { edges, .. }) = &mission else {
         panic!("{mission:?}")
     };
@@ -84,17 +90,26 @@ fn a_soviet_cell_gives_the_nordic_side_all_four_sections_and_no_german_border() 
 }
 
 #[test]
-fn a_cell_of_the_nordic_mainland_gives_the_borders_with_both_neighbours() {
+fn a_cell_of_ours_gives_the_borders_with_every_neighbour_of_that_land() {
     let world = scenario("europe");
-    let us = nation(&world, "nordic");
-    let whole = front(&world, us, named(&world, "스톡홀름"));
-    assert_eq!(whole.1.len(), 28);
+    let us = nation(&world, "poland");
+    let whole = front(&world, us, named(&world, "바르샤바"));
+    assert_eq!(whole.1.len(), 64);
     let mut with: BTreeMap<&str, usize> = BTreeMap::new();
     for &(_, q) in &whole.1 {
         let owner = world.initial_control[q.index()].unwrap();
         *with.entry(&world.factions[owner.index()].key).or_default() += 1;
     }
-    assert_eq!(with, BTreeMap::from([("germany", 2), ("soviet", 26)]));
+    assert_eq!(
+        with,
+        BTreeMap::from([("danube", 17), ("germany", 9), ("soviet", 38)])
+    );
+    // 바다로 끊긴 땅의 국경은 들지 않는다: 스톡홀름에서는 유틀란트의 독일 국경이 빠진다.
+    let nordic = nation(&world, "nordic");
+    let north = front(&world, nordic, named(&world, "스톡홀름"));
+    let soviet = Some(nation(&world, "soviet"));
+    let beyond = |&(_, q): &(_, ProvinceId)| world.initial_control[q.index()];
+    assert!(north.1.iter().map(beyond).all(|owner| owner == soviet));
 }
 
 #[test]
@@ -112,6 +127,19 @@ fn a_nordic_cell_gives_the_soviet_side_the_nordic_border_alone() {
     );
 }
 
+/// `from`에서 제 나라의 땅만 걸어 닿는 칸들.
+fn joined_land(world: &World, from: ProvinceId) -> BTreeSet<ProvinceId> {
+    let mut seen = BTreeSet::from([from]);
+    let mut stack = vec![from];
+    while let Some(p) = stack.pop() {
+        let next = world.province(p).edges.iter().map(|e| e.to);
+        let same =
+            |q: &ProvinceId| world.initial_control[q.index()] == world.initial_control[p.index()];
+        stack.extend(next.filter(same).filter(|&q| seen.insert(q)));
+    }
+    seen
+}
+
 /// 북유럽의 첫 군단, 또는 두 군단을 묶은 야전군에 소련과의 전선을 맡긴 판.
 fn held(field: bool) -> (State, BTreeSet<ProvinceId>, Vec<BTreeSet<ProvinceId>>) {
     let mut world = scenario("europe");
@@ -120,6 +148,14 @@ fn held(field: bool) -> (State, BTreeSet<ProvinceId>, Vec<BTreeSet<ProvinceId>>)
     let sections = sections(&world, &edges);
     // 적이 오지 않아야 자리만 본다.
     world.initial_divisions.retain(|d| d.faction == us);
+    // 둘째 군단은 바다 건너 유틀란트에 서 있다. 말뫼에서 걸어오게 한다.
+    let (malmo, stockholm) = (named(&world, "말뫼"), named(&world, "스톡홀름"));
+    let north = joined_land(&world, stockholm);
+    for d in &mut world.initial_divisions {
+        if d.army.is_some() && !north.contains(&d.location) {
+            d.location = malmo;
+        }
+    }
     let corps: Vec<_> = (0..world.armies.len())
         .filter(|&i| world.armies[i].faction == us)
         .map(ArmyId::from_index)
@@ -206,13 +242,18 @@ fn the_broken_front_is_followed_until_no_border_with_the_soviets_is_left() {
     let (mut mission, edges) = front(&world, us, named(&world, "모스크바"));
     let map = Map::of(&world);
     let factories: Vec<_> = world.provinces.iter().map(|p| p.factory).collect();
+    let hubs: Vec<_> = world.provinces.iter().map(|p| p.hub).collect();
+    let sites = Sites {
+        factories: &factories,
+        hubs: &hubs,
+    };
     let mut turn = |mission: &mut Mission, cells: &[ProvinceId], to: FactionId| {
         let before = world.initial_control.clone();
         for p in cells {
             world.initial_control[p.index()] = Some(to);
         }
         let after = &world.initial_control;
-        objectives::update(&map, &before, after, &factories, us, mission, &[]);
+        objectives::update(&map, &before, after, sites, us, mission, &[]);
         let Mission::Front { edges, .. } = mission else {
             panic!("{mission:?}")
         };

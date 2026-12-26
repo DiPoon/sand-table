@@ -11,8 +11,9 @@ use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::OnceCell;
+use core::cmp::Reverse;
 
-use sim::{FactionId, ProvinceId};
+use sim::{DivisionId, FactionId, ProvinceId};
 use view::DivisionView;
 
 use crate::map::Map;
@@ -21,8 +22,11 @@ use crate::map::Map;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
     /// 클릭한 칸에서 이어진 땅의 국경. 접경 칸이 아니어도 된다. 아군 칸이면 그 영토의 모든 적대 경계이고,
-    /// 적 칸이면 그 땅과 우리 땅 사이의 모든 경계다.
+    /// 적 칸이면 그 땅과 우리 땅 사이의 모든 경계다. 아군 칸이면 값진 항구와 해안도 함께 맡고, 바다 칸이면 거기에 닿은 아군 땅의 해안만
+    /// 맡는다.
     Front(ProvinceId),
+    /// 클릭한 아군 칸에서 이어진 땅의 국경만. 해안은 맡지 않는다. 화면에는 이 도구가 없고, 상대가 바다로 온 적을 보기 전에 쓴다.
+    Border(ProvinceId),
     /// 점령하고 계속 유지할 칸들. 서로 떨어져 있어도 된다.
     Occupy(Vec<ProvinceId>),
     /// 클릭한 칸에서 이어진 땅. 아군 칸이면 그 영토 둘레의 소탕이고, 적 칸이면 그 나라의 포위 지역이나
@@ -33,8 +37,12 @@ pub enum Task {
 /// 전선이 맞서는 상대.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Against {
-    /// 아군 칸을 눌렀다. 이어진 아군 땅의 적대 경계를, 어느 나라와의 것이든 모두 맡는다.
+    /// 아군 칸을 눌렀다. 이어진 아군 땅의 적대 경계를, 어느 나라와의 것이든 모두 맡는다. 해안도 지킨다.
     Everyone,
+    /// 아군 땅의 적대 경계만 모두 맡는다([`Task::Border`]).
+    Border,
+    /// 바다를 눌렀다. 거기에 닿은 아군 땅의 해안만 맡는다.
+    Shore,
     /// 적의 땅을 눌렀다. 그 땅과의 경계만 맡는다.
     Land {
         /// 그 땅의 나라. 주인 없는 땅을 눌렀으면 `None`이다.
@@ -42,6 +50,53 @@ pub enum Against {
         /// 추적 중인 땅. 갈라지면 모든 조각이고, 우리와 맞닿지 않은 조각도 든다.
         area: Vec<ProvinceId>,
     },
+}
+
+/// 전선이 지키는 해안. 배로 다른 나라의 해안에 닿는 바다에 맞닿은 아군 칸이고, 먼저 지킬 것부터 셋으로 가른다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Coast {
+    /// 값진 항구. 값진 것부터다([`WORTHY`]).
+    pub ports: Vec<ProvinceId>,
+    /// 값진 항구의 이웃 해안, 공장이 있는 해안, 그 밖의 항구. 번호 순이다.
+    pub near: Vec<ProvinceId>,
+    /// 나머지 해안. 번호 순이다.
+    pub rest: Vec<ProvinceId>,
+}
+
+/// 항구의 값(공장 레벨마다 10, 허브 레벨마다 5, 그 땅에 하나뿐이면 20)이 이만큼이면 값진 항구다. 하나뿐인 항구를 잃으면 바다 건너의
+/// 보급이 끊긴다.
+pub const WORTHY: u32 = 25;
+
+impl Coast {
+    /// 해안의 모든 칸.
+    pub fn cells(&self) -> impl Iterator<Item = ProvinceId> + '_ {
+        self.ports
+            .iter()
+            .chain(&self.near)
+            .chain(&self.rest)
+            .copied()
+    }
+
+    /// 지킬 해안이 없는가.
+    pub fn is_empty(&self) -> bool {
+        self.cells().next().is_none()
+    }
+
+    /// 이 칸을 지키는가.
+    pub fn contains(&self, p: ProvinceId) -> bool {
+        self.near.binary_search(&p).is_ok()
+            || self.rest.binary_search(&p).is_ok()
+            || self.ports.contains(&p)
+    }
+}
+
+/// 칸마다의 시설. 모두에게 공개다(rules.md §7).
+#[derive(Debug, Clone, Copy)]
+pub struct Sites<'a> {
+    /// 공장의 레벨.
+    pub factories: &'a [u8],
+    /// 보급 허브의 레벨.
+    pub hubs: &'a [u8],
 }
 
 /// 실제 전황을 따라 갱신한 임무. 모든 집합은 번호 순이고 중복이 없다.
@@ -54,6 +109,8 @@ pub enum Mission {
         against: Against,
         /// 담당하는 경계선. 각 쌍은 (아군 칸, 적 칸)이다. 여러 구간으로 끊겨 있어도 된다.
         edges: Vec<(ProvinceId, ProvinceId)>,
+        /// 함께 지키는 해안. 적의 땅을 눌렀으면 비어 있다.
+        coast: Coast,
     },
     /// 지정한 영역. 통제권이 바뀌어도 유지한다.
     Occupy(Vec<ProvinceId>),
@@ -86,8 +143,13 @@ impl Mission {
     /// 전황을 따라 달라지는 땅을 비운다. 무엇을 맡겼는지만 견줄 때 쓴다. 지역 점령의 땅은 플레이어가 고른 것이라 남는다.
     pub(crate) fn forget_ground(&mut self) {
         match self {
-            Self::Front { against, edges } => {
+            Self::Front {
+                against,
+                edges,
+                coast,
+            } => {
                 edges.clear();
+                *coast = Coast::default();
                 if let Against::Land { area, .. } = against {
                     area.clear();
                 }
@@ -110,10 +172,21 @@ impl Mission {
     /// 포위 해제는 정상 완료가 아니므로 [실패](Self::Breached)로 따로 처리한다.
     pub fn finished(&self) -> bool {
         match self {
-            Self::Front { edges, .. } => edges.is_empty(),
+            Self::Front { edges, coast, .. } => edges.is_empty() && coast.is_empty(),
             Self::Sweep { territory, .. } => territory.is_empty(),
             Self::Pocket { area, .. } | Self::Mainland { area, .. } => area.is_empty(),
             Self::Occupy(_) | Self::Breached => false,
+        }
+    }
+
+    /// 이 작전의 사단이 지키고 설 칸인가: 전선의 국경과 해안, 점령할 영역.
+    pub(crate) fn holds(&self, p: ProvinceId) -> bool {
+        match self {
+            Self::Front { edges, coast, .. } => {
+                edges.binary_search_by_key(&p, |e| e.0).is_ok() || coast.contains(p)
+            }
+            Self::Occupy(area) => area.binary_search(&p).is_ok(),
+            _ => false,
         }
     }
 
@@ -147,19 +220,28 @@ pub fn hostile(us: FactionId, owner: Option<FactionId>) -> bool {
     owner != Some(us)
 }
 
-/// 현재 전황에서 임무를 지정한다. 위치가 유효하지 않으면 `None`이다. `factories`는 칸마다의 공장
-/// 레벨이다.
+/// 현재 전황에서 임무를 지정한다. 위치가 유효하지 않으면 `None`이다.
 pub fn designate(
     map: &Map,
     control: &[Option<FactionId>],
-    factories: &[u8],
+    sites: Sites<'_>,
     faction: FactionId,
     task: &Task,
 ) -> Option<Mission> {
-    let ground = Ground::checked(map, control, factories, faction)?;
+    let ground = Ground::checked(map, control, sites, faction)?;
     match task {
-        Task::Front(p) if ground.valid(*p) => {
-            let front = ground.front(*p);
+        Task::Front(p) => {
+            let front = if ground.valid(*p) {
+                ground.front(*p)
+            } else if p.index() < control.len() && map.is_sea(*p) {
+                ground.shore(*p)
+            } else {
+                return None;
+            };
+            (!front.finished()).then_some(front)
+        }
+        Task::Border(p) if ground.valid(*p) && ground.ours(*p) => {
+            let front = ground.home(*p, Against::Border);
             (!front.finished()).then_some(front)
         }
         // 지도의 칸 수보다 길면 같은 칸을 되풀이해 적은 것이다.
@@ -185,7 +267,7 @@ pub fn update(
     map: &Map,
     before: &[Option<FactionId>],
     after: &[Option<FactionId>],
-    factories: &[u8],
+    sites: Sites<'_>,
     faction: FactionId,
     mission: &mut Mission,
     enemies: &[Enemy],
@@ -193,10 +275,14 @@ pub fn update(
     if mission.finished() {
         return;
     }
-    let ground = Ground::new(map, after, factories, faction);
+    let ground = Ground::new(map, after, sites, faction);
     let breached = match mission {
-        Mission::Front { against, edges } => {
-            *edges = ground.follow_front(before, against, edges);
+        Mission::Front {
+            against,
+            edges,
+            coast,
+        } => {
+            (*edges, *coast) = ground.follow_front(before, against, edges, coast);
             false
         }
         Mission::Occupy(_) | Mission::Breached => false,
@@ -223,7 +309,7 @@ pub fn update(
 pub(crate) fn resume(
     map: &Map,
     control: &[Option<FactionId>],
-    factories: &[u8],
+    sites: Sites<'_>,
     faction: FactionId,
     mission: &mut Mission,
     enemies: &[Enemy],
@@ -231,9 +317,13 @@ pub(crate) fn resume(
     if mission.finished() {
         return;
     }
-    let ground = Ground::new(map, control, factories, faction);
+    let ground = Ground::new(map, control, sites, faction);
     match mission {
-        Mission::Front { against, edges } => *edges = ground.find_front(against, edges),
+        Mission::Front {
+            against,
+            edges,
+            coast,
+        } => (*edges, *coast) = ground.find_front(against, edges, coast),
         Mission::Occupy(_) | Mission::Breached => {}
         Mission::Sweep { territory, .. } => *mission = ground.sweep(territory),
         Mission::Pocket { nation, area } => {
@@ -243,7 +333,7 @@ pub(crate) fn resume(
             // 본토를 가리는 것과 같은 차례로 견준다.
             let size = |cells: &mut dyn Iterator<Item = &ProvinceId>| {
                 cells.fold((0_u32, 0_usize), |(levels, count), p| {
-                    (levels + u32::from(factories[p.index()]), count + 1)
+                    (levels + u32::from(sites.factories[p.index()]), count + 1)
                 })
             };
             let outside = size(&mut area.iter().filter(|p| new(p)));
@@ -259,9 +349,36 @@ pub(crate) fn resume(
     }
 }
 
+/// 시설이 달라졌다. 전선이 맡은 해안에서 무엇이 값진지를 다시 가린다. 통제권은 그대로이므로 맡은 땅과 국경도 그대로다. 달라졌으면
+/// 참이다.
+pub(crate) fn appraise(
+    map: &Map,
+    control: &[Option<FactionId>],
+    sites: Sites<'_>,
+    faction: FactionId,
+    mission: &mut Mission,
+) -> bool {
+    let Mission::Front {
+        against: Against::Everyone | Against::Shore,
+        edges,
+        coast,
+    } = mission
+    else {
+        return false;
+    };
+    let ground = Ground::new(map, control, sites, faction);
+    let held = edges.iter().map(|e| e.0).chain(coast.cells());
+    let now = ground.coast_of(&ground.flood(held, |p| ground.ours(p)));
+    let changed = now != *coast;
+    *coast = now;
+    changed
+}
+
 /// 시야 안의 적 사단 하나.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Enemy {
+    /// 번호. 쫓기는 이것으로 적을 가린다.
+    pub id: DivisionId,
     /// 있는 칸.
     pub location: ProvinceId,
     /// 후퇴하고 있는가.
@@ -271,6 +388,7 @@ pub struct Enemy {
 impl Enemy {
     pub(crate) fn seen(division: &DivisionView) -> Self {
         Self {
+            id: division.id,
             location: division.province,
             retreating: division.retreating,
         }
@@ -325,42 +443,46 @@ pub(crate) fn mainlands(map: &Map, control: &[Option<FactionId>], factories: &[u
 struct Ground<'a> {
     map: &'a Map,
     control: &'a [Option<FactionId>],
-    factories: &'a [u8],
+    sites: Sites<'a>,
     faction: FactionId,
     /// 나라마다의 본토. 쓸 때 한 번 구한다.
     mainland: OnceCell<Vec<bool>>,
+    /// 배로 다른 나라의 해안에 닿는 바다 칸. 쓸 때 한 번 구한다.
+    open_sea: OnceCell<Vec<bool>>,
 }
 
 impl<'a> Ground<'a> {
     fn new(
         map: &'a Map,
         control: &'a [Option<FactionId>],
-        factories: &'a [u8],
+        sites: Sites<'a>,
         faction: FactionId,
     ) -> Self {
         Self {
             map,
             control,
-            factories,
+            sites,
             faction,
             mainland: OnceCell::new(),
+            open_sea: OnceCell::new(),
         }
     }
 
     fn checked(
         map: &'a Map,
         control: &'a [Option<FactionId>],
-        factories: &'a [u8],
+        sites: Sites<'a>,
         faction: FactionId,
     ) -> Option<Self> {
         if control.len() != map.provinces.len()
-            || factories.len() != control.len()
+            || sites.factories.len() != control.len()
+            || sites.hubs.len() != control.len()
             || faction.index() >= map.factions
             || control.iter().flatten().any(|f| f.index() >= map.factions)
         {
             return None;
         }
-        Some(Self::new(map, control, factories, faction))
+        Some(Self::new(map, control, sites, faction))
     }
 
     fn valid(&self, p: ProvinceId) -> bool {
@@ -389,26 +511,135 @@ impl<'a> Ground<'a> {
     fn is_mainland(&self, p: ProvinceId) -> bool {
         let mainland = self
             .mainland
-            .get_or_init(|| mainlands(self.map, self.control, self.factories));
+            .get_or_init(|| mainlands(self.map, self.control, self.sites.factories));
         mainland[p.index()]
     }
 
     /// 누른 칸에서 이어진 땅의 전선. 맞댄 경계가 없으면 비어 있다.
     fn front(&self, point: ProvinceId) -> Mission {
+        if self.ours(point) {
+            return self.home(point, Against::Everyone);
+        }
         let owner = self.control[point.index()];
         let area = self.flood([point], |p| self.held(p, owner));
-        if self.ours(point) {
-            let edges = self.edges_of(&area);
-            let against = Against::Everyone;
-            return Mission::Front { against, edges };
-        }
         let edges = match self.hostile(point) {
             true => self.edges_around(&area),
             false => Vec::new(),
         };
         let nation = owner;
-        let against = Against::Land { nation, area };
-        Mission::Front { against, edges }
+        Mission::Front {
+            against: Against::Land { nation, area },
+            edges,
+            coast: Coast::default(),
+        }
+    }
+
+    /// 아군 칸에서 이어진 땅의 전선. `against`에 따라 국경과 해안 가운데 맡는 것이 다르다.
+    fn home(&self, point: ProvinceId, against: Against) -> Mission {
+        let land = self.flood([point], |p| self.ours(p));
+        let (edges, coast) = self.hold(&against, &land);
+        Mission::Front {
+            against,
+            edges,
+            coast,
+        }
+    }
+
+    /// 바다 칸에 닿은 아군 땅의 해안 전선. 닿은 땅이 없으면 비어 있다.
+    fn shore(&self, sea: ProvinceId) -> Mission {
+        let beside = self.map.lanes(sea).iter().map(|lane| lane.to);
+        let land = self.flood(beside, |p| self.ours(p));
+        let against = Against::Shore;
+        let (edges, coast) = self.hold(&against, &land);
+        Mission::Front {
+            against,
+            edges,
+            coast,
+        }
+    }
+
+    /// 아군 땅 `land`에서 이 전선이 맡는 국경과 해안.
+    fn hold(
+        &self,
+        against: &Against,
+        land: &[ProvinceId],
+    ) -> (Vec<(ProvinceId, ProvinceId)>, Coast) {
+        let edges = match against {
+            Against::Shore => Vec::new(),
+            _ => self.edges_of(land),
+        };
+        let coast = match against {
+            Against::Border => Coast::default(),
+            _ => self.coast_of(land),
+        };
+        (edges, coast)
+    }
+
+    /// 배로 다른 나라의 해안에 닿는 바다인가. 주인 없는 해안은 세지 않는다. 호수처럼 막힌 바다로는 올 적이 없다.
+    fn is_open(&self, sea: ProvinceId) -> bool {
+        let open = self.open_sea.get_or_init(|| {
+            let foreign = |p: ProvinceId| self.control[p.index()].is_some() && !self.ours(p);
+            let cells = (0..self.control.len()).map(ProvinceId::from_index);
+            let mut queue: Vec<_> = cells.filter(|&p| foreign(p)).collect();
+            let mut open = vec![false; self.control.len()];
+            while let Some(p) = queue.pop() {
+                for lane in self.map.lanes(p) {
+                    let to = lane.to;
+                    if self.map.is_sea(to) && !core::mem::replace(&mut open[to.index()], true) {
+                        queue.push(to);
+                    }
+                }
+            }
+            open
+        });
+        open[sea.index()]
+    }
+
+    /// 아군 땅 `land`의 해안. 같은 값의 항구는 번호 순이다.
+    fn coast_of(&self, land: &[ProvinceId]) -> Coast {
+        let on_sea = |p: &&ProvinceId| {
+            let lanes = self.map.lanes(**p).iter();
+            lanes
+                .map(|lane| lane.to)
+                .any(|q| self.map.is_sea(q) && self.is_open(q))
+        };
+        let shore: Vec<_> = land.iter().filter(on_sea).copied().collect();
+        let hub = |p: ProvinceId| self.sites.hubs[p.index()];
+        let factory = |p: ProvinceId| self.sites.factories[p.index()];
+        let harbors = shore.iter().copied();
+        let harbors: Vec<_> = harbors
+            .filter(|&p| hub(p) > 0 && self.map.is_harbor(p))
+            .collect();
+        // 이어진 땅마다 항구가 몇인가.
+        let mut alone = vec![false; harbors.len()];
+        let mut known = vec![false; harbors.len()];
+        for i in 0..harbors.len() {
+            if known[i] {
+                continue;
+            }
+            let here = self.flood([harbors[i]], |p| self.ours(p));
+            let fellows = (0..harbors.len()).filter(|&j| here.binary_search(&harbors[j]).is_ok());
+            let fellows: Vec<_> = fellows.collect();
+            alone[i] = fellows.len() == 1;
+            fellows.into_iter().for_each(|j| known[j] = true);
+        }
+        let worth = |i: usize| {
+            let p = harbors[i];
+            let only = if alone[i] { 20 } else { 0 };
+            u32::from(factory(p)) * 10 + u32::from(hub(p)) * 5 + only
+        };
+        let ports = (0..harbors.len()).map(|i| (Reverse(worth(i)), harbors[i]));
+        let mut ports: Vec<_> = ports.filter(|(Reverse(n), _)| *n >= WORTHY).collect();
+        ports.sort_unstable();
+        let ports: Vec<_> = ports.into_iter().map(|(_, p)| p).collect();
+        let first = |p: &ProvinceId| {
+            hub(*p) > 0 && self.map.is_harbor(*p)
+                || factory(*p) > 0
+                || self.neighbors(*p).any(|q| ports.contains(&q))
+        };
+        let others = shore.into_iter().filter(|p| !ports.contains(p));
+        let (near, rest) = others.partition(first);
+        Coast { ports, near, rest }
     }
 
     /// 아군 땅 `land`의 모든 적대 경계. 땅과 칸마다의 이웃이 모두 번호 순이므로 쌍도 순서대로 나온다.
@@ -438,48 +669,51 @@ impl<'a> Ground<'a> {
         before: &[Option<FactionId>],
         against: &mut Against,
         edges: &[(ProvinceId, ProvinceId)],
-    ) -> Vec<(ProvinceId, ProvinceId)> {
+        coast: &Coast,
+    ) -> (Vec<(ProvinceId, ProvinceId)>, Coast) {
         let was_ours = |p: ProvinceId| before[p.index()] == Some(self.faction);
         match against {
-            // 맡던 땅은 따로 적어 두지 않고 지난 경계에서 되찾는다: 맡던 조각마다 적대 경계가 있었다.
-            // 조각에 경계가 없으면 그 조각이 이어진 땅의 전부라 다른 조각도 없고, 그런 전선은 이미 끝났다.
-            Against::Everyone => {
-                let mut land = self.flood(edges.iter().map(|&(p, _)| p), was_ours);
+            // 맡던 땅은 따로 적어 두지 않고 지난 경계와 해안에서 되찾는다: 맡던 조각마다 적대 경계나 해안이 있었다.
+            Against::Everyone | Against::Border | Against::Shore => {
+                let held = edges.iter().map(|&(p, _)| p).chain(coast.cells());
+                let mut land = self.flood(held, was_ours);
                 let gained = |p: ProvinceId| self.ours(p) && !was_ours(p);
                 land.extend(self.flood(edges.iter().map(|&(_, q)| q), gained));
-                self.edges_of(&self.flood(land, |p| self.ours(p)))
+                self.hold(against, &self.flood(land, |p| self.ours(p)))
             }
             Against::Land { nation, area } => {
                 let held = |p: ProvinceId| self.held(p, *nation);
                 let lost = |p: ProvinceId| held(p) && was_ours(p);
                 area.extend(self.flood(edges.iter().map(|&(p, _)| p), lost));
                 *area = self.flood(area.iter().copied(), held);
-                self.edges_around(area)
+                (self.edges_around(area), Coast::default())
             }
         }
     }
 
-    /// 맡던 경계만 알고 전선을 다시 찾는다([`resume`]).
+    /// 맡던 경계와 해안만 알고 전선을 다시 찾는다([`resume`]).
     fn find_front(
         &self,
         against: &mut Against,
         edges: &[(ProvinceId, ProvinceId)],
-    ) -> Vec<(ProvinceId, ProvinceId)> {
+        coast: &Coast,
+    ) -> (Vec<(ProvinceId, ProvinceId)>, Coast) {
         match against {
             // 맡던 우리 땅은 경계의 바깥쪽 칸에 막힌 안쪽이다. 그 안에서 지금 우리 것인 칸과, 경계 바로 밖에서 얻은 칸에서 이어진
-            // 땅을 모두 맡는다.
-            Against::Everyone => {
+            // 땅을 모두 맡는다. 해안은 아직 우리 것인 칸에서 이어진 땅이다.
+            Against::Everyone | Against::Border | Against::Shore => {
                 let beyond: BTreeSet<_> = edges.iter().map(|&(_, q)| q).collect();
                 let inside = |p: ProvinceId| !beyond.contains(&p);
                 let mut land = self.flood(edges.iter().map(|&(p, _)| p), inside);
                 land.extend(&beyond);
-                self.edges_of(&self.flood(land, |p| self.ours(p)))
+                land.extend(coast.cells());
+                self.hold(against, &self.flood(land, |p| self.ours(p)))
             }
             // 잃은 우리 칸도 이제 그 나라의 것이면 맡던 땅이다.
             Against::Land { nation, area } => {
                 area.extend(edges.iter().map(|&(p, _)| p));
                 *area = self.flood(area.iter().copied(), |p| self.held(p, *nation));
-                self.edges_around(area)
+                (self.edges_around(area), Coast::default())
             }
         }
     }
@@ -630,15 +864,31 @@ mod tests {
         world
     }
 
-    fn factories(world: &World) -> Vec<u8> {
-        world.provinces.iter().map(|p| p.factory).collect()
+    /// 칸마다의 공장과 허브의 레벨.
+    struct Built(Vec<u8>, Vec<u8>);
+
+    impl Built {
+        fn of(world: &World) -> Self {
+            let provinces = world.provinces.iter();
+            Self(
+                provinces.clone().map(|p| p.factory).collect(),
+                provinces.map(|p| p.hub).collect(),
+            )
+        }
+
+        fn sites(&self) -> Sites<'_> {
+            Sites {
+                factories: &self.0,
+                hubs: &self.1,
+            }
+        }
     }
 
     fn start(world: &World, task: Task) -> Option<Mission> {
         designate(
             &Map::of(world),
             &world.initial_control,
-            &factories(world),
+            Built::of(world).sites(),
             FactionId::from_index(0),
             &task,
         )
@@ -662,7 +912,7 @@ mod tests {
             &Map::of(world),
             &before,
             &world.initial_control,
-            &factories(world),
+            Built::of(world).sites(),
             FactionId::from_index(0),
             mission,
             &[],
@@ -690,6 +940,7 @@ mod tests {
         Mission::Front {
             against: Against::Everyone,
             edges: pairs(edges),
+            coast: Coast::default(),
         }
     }
 
@@ -700,6 +951,7 @@ mod tests {
                 area: area(land),
             },
             edges: pairs(edges),
+            coast: Coast::default(),
         }
     }
 
@@ -748,12 +1000,24 @@ mod tests {
         let map = Map::of(&world);
         let us = FactionId::from_index(0);
         let invalid = [Some(FactionId::from_index(3)); 4];
-        let (control, built) = (&world.initial_control, &factories(&world));
-        assert_eq!(designate(&map, &invalid, built, us, &task), None);
-        assert_eq!(designate(&map, &[], built, us, &task), None);
-        assert_eq!(designate(&map, control, &[], us, &task), None);
+        let (control, built) = (&world.initial_control, Built::of(&world));
+        assert_eq!(designate(&map, &invalid, built.sites(), us, &task), None);
+        assert_eq!(designate(&map, &[], built.sites(), us, &task), None);
+        assert_eq!(
+            designate(
+                &map,
+                control,
+                Sites {
+                    factories: &[],
+                    hubs: &[]
+                },
+                us,
+                &task
+            ),
+            None
+        );
         let them = FactionId::from_index(3);
-        assert_eq!(designate(&map, control, built, them, &task), None);
+        assert_eq!(designate(&map, control, built.sites(), them, &task), None);
     }
 
     #[test]

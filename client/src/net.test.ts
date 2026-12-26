@@ -136,7 +136,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(15);
+    expect(h.protocolVersion).toBe(16);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);

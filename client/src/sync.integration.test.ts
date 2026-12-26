@@ -53,7 +53,7 @@ async function play(faction: string, storage: MemoryStorage) {
 }
 
 /** What the server reported of a division, without the plan. */
-const reported = ({ path: _, waypoints: __, post: ___, progress: ____, halt: _____, ...d }: Division) => d;
+const reported = ({ path: _, waypoints: __, post: ___, landing: ______, progress: ____, halt: _____, ...d }: Division) => d;
 
 function until(what: string, cond: () => boolean, ms = 20_000): Promise<void> {
   return new Promise((resolve, reject) => {

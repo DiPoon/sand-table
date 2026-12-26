@@ -39,6 +39,14 @@ economy:
   max_send: 20000                                   # products in one
   max_route: 128                                    # provinces, with both ends
 
+# The sea: divisions cross it in ships, warships hold it, products go from port to port. docs/rules.md
+# section 11 explains the values.
+naval:
+  transport_speed: 8                                # km per tick of any division at sea, getting on and off too
+  lane_capacity: 240                                # products per tick between two provinces, for each faction
+  raid: 60                                          # products per tick that a warship at full strength sinks
+  rout_loss: 500                                    # permille of strength lost by a division driven into the sea away from a port
+
 # Corps and their operations. The simulation uses army_size only; the rest goes to the players, whose
 # staff plans the operations (docs/operations.md).
 operations:
@@ -57,4 +65,4 @@ terrain:
   - {id: urban,    name: 도시,     move_cost: 1200, defense_bonus: 300, combat_width: 60}
   - {id: lake,     name: 호수,     passable: false}
   - {id: marsh,    name: 습지,     move_cost: 2000, defense_bonus: 100, combat_width: 50}
-  - {id: sea,      name: 바다,     passable: false}
+  - {id: sea,      name: 바다,     move_cost: 1000, sea: true}

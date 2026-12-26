@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use sim::{FactionId, ProvinceId};
 
 use crate::army::{self, AfterRally, Army, Ending, Wait};
+use crate::coast;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
 use crate::map::Map;
@@ -15,27 +16,30 @@ impl Desk {
     /// 통제권이 `before`에서 지금으로 바뀌었다. 예약과 중지 중인 것까지 모든 작전의 대상을 고친다.
     pub(crate) fn retarget(&mut self, map: &Map, before: &[Option<FactionId>]) {
         self.refit(|desk, mission| {
-            let (control, factories) = (&desk.control, &desk.factories);
-            let enemies = &desk.enemies;
-            objectives::update(
-                map,
-                before,
-                control,
-                factories,
-                desk.faction,
-                mission,
-                enemies,
-            );
+            let (control, sites, us) = (&desk.control, desk.sites(), desk.faction);
+            objectives::update(map, before, control, sites, us, mission, &desk.enemies);
         });
     }
 
     /// 다시 접속했다. 모든 작전의 대상을 지금의 전황에 맞춘다. 앞의 통제권은 모른다([`objectives::resume`]).
     pub(crate) fn resume_missions(&mut self, map: &Map) {
         self.refit(|desk, mission| {
-            let (control, factories) = (&desk.control, &desk.factories);
-            let enemies = &desk.enemies;
-            objectives::resume(map, control, factories, desk.faction, mission, enemies);
+            let (control, sites, us) = (&desk.control, desk.sites(), desk.faction);
+            objectives::resume(map, control, sites, us, mission, &desk.enemies);
         });
+    }
+
+    /// 시설이 달라졌다. 전선마다 맡은 해안에서 무엇이 값진지 다시 가린다. 달라진 전선만 자리를 다시 나눈다.
+    pub(crate) fn appraise_coasts(&mut self, map: &Map) {
+        let mut armies = core::mem::take(&mut self.armies);
+        for army in &mut armies {
+            for (place, mission) in army.queue.iter_mut().enumerate() {
+                let (sites, us) = (self.sites(), self.faction);
+                let changed = objectives::appraise(map, &self.control, sites, us, mission);
+                army.redeploy |= changed && place == 0;
+            }
+        }
+        self.armies = armies;
     }
 
     fn refit(&mut self, change: impl Fn(&Self, &mut Mission)) {
@@ -53,8 +57,8 @@ impl Desk {
                 change(self, mission);
                 known.push((old, mission.clone()));
             }
-            if let Some(Mission::Front { edges, .. }) = a.queue.first() {
-                let present = |p: &ProvinceId| edges.binary_search_by_key(p, |e| e.0).is_ok();
+            if let Some(front @ Mission::Front { .. }) = a.queue.first() {
+                let present = |p: &ProvinceId| front.holds(*p);
                 a.pins.retain(|(p, _)| present(p));
                 a.sectors.retain(|(p, _)| present(p));
             }
@@ -156,8 +160,26 @@ impl Desk {
                 d.forget();
                 continue;
             }
-            d.stop();
+            // 해안을 지키는 전선에서 가던 칸만 잃었으면 걷던 길을 남겨 둔다. 곧 새 자리를 받고, 같은 쪽이면 걸음을 잇는다.
+            // 새 자리를 받지 못하더라도 적의 칸으로 걷거나 싸우던 데서 버티지 않게, 그런 길은 남기지 않는다.
+            let guards = owner.is_some_and(|owner| {
+                let army = &self.armies[owner];
+                let coast = coast::guarded(army.queue.first());
+                army.active() && army.destination.is_none() && coast.is_some_and(|c| !c.is_empty())
+            });
+            let ours = |p: ProvinceId| self.control[p.index()] == Some(self.faction);
+            let goes_on = guards
+                && d.assignment == Assignment::Hold
+                && d.entered_from.is_none()
+                && d.next_province().is_some_and(ours);
+            if goes_on {
+                d.post = None;
+            } else {
+                d.stop();
+            }
             if let Some(owner) = owner {
+                // 집결지만 다음 곳으로 바뀌었으면 아직 가는 중이다.
+                d.onward = self.armies[owner].bound_for();
                 self.armies[owner].redeploy = true;
             }
         }
@@ -187,11 +209,8 @@ impl Desk {
             return false;
         }
         match (d.assignment, mission) {
-            (Assignment::Hold, Mission::Front { edges, .. }) => {
-                self.ours(post) && edges.binary_search_by_key(&post, |e| e.0).is_ok()
-            }
-            (Assignment::Hold, Mission::Occupy(cells)) => {
-                self.ours(post) && cells.binary_search(&post).is_ok()
+            (Assignment::Hold, Mission::Front { .. } | Mission::Occupy(_)) => {
+                self.ours(post) && self.holds(mission, post)
             }
             (Assignment::Occupy, _) => {
                 !self.ours(post) && mission.targets().binary_search(&post).is_ok()
@@ -298,6 +317,7 @@ mod tests {
             Mission::Front {
                 against: Against::Everyone,
                 edges: Vec::new(),
+                coast: objectives::Coast::default(),
             },
         );
         a.push_order(

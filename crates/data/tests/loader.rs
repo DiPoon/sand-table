@@ -768,3 +768,161 @@ fn policies_are_beside_the_world() {
     assert!(refused.contains("hide"), "{refused}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 땅 a·b·c, 바다 s·t, 호수 k가 격자로 놓인 작은 지도. 바닷길은 파일에 없다.
+///
+/// ```text
+/// a s t
+/// b k c
+/// ```
+const SEA_MAP: &str = "
+geometry:
+  spacing: 40
+  vertices: [[0, 0], [40960, 0], [81920, 0], [122880, 0],
+             [0, 40960], [40960, 40960], [81920, 40960], [122880, 40960],
+             [0, 81920], [40960, 81920], [81920, 81920], [122880, 81920]]
+provinces:
+  - {id: a, name: A, terrain: plains, pos: [20, 20], polygon: [0, 1, 5, 4], hub: 1, factory: 1, coast: true}
+  - {id: b, name: B, terrain: plains, pos: [20, 60], polygon: [4, 5, 9, 8], coast: true}
+  - {id: c, name: C, terrain: forest, pos: [110, 60], polygon: [6, 7, 11, 10], factory: 1, coast: true}
+  - {id: k, name: K, terrain: lake, pos: [60, 60], polygon: [5, 6, 10, 9]}
+  - {id: s, name: S, terrain: sea, pos: [60, 20], polygon: [1, 2, 6, 5]}
+  - {id: t, name: T, terrain: sea, pos: [100, 20], polygon: [2, 3, 7, 6]}
+edges:
+  - [a, b, 40]
+";
+
+const SEA_SCENARIO: &str = "
+map: m
+factions:
+  - {id: west, name: West, provinces: [a, b]}
+  - {id: east, name: East, provinces: [c]}
+";
+
+/// 바다끼리, 바다와 땅은 바닷길이고, 호수는 아니다. 땅끼리는 간선이다.
+#[test]
+fn lanes_join_the_sea_with_the_sea_and_the_land_but_not_with_lakes() {
+    let world = load_with(SEA_MAP, SEA_SCENARIO).unwrap();
+    let lanes = |key: &str| -> Vec<(String, i64)> {
+        let lanes = world.province(province(&world, key)).lanes.iter();
+        lanes
+            .map(|lane| (world.province(lane.to).key.clone(), lane.distance))
+            .collect()
+    };
+    let to = |key: &str, distance| (key.to_string(), distance);
+    assert_eq!(lanes("a"), [to("s", 40)]);
+    assert_eq!(lanes("b"), []);
+    // t에서 (110, 60)까지는 √1700 = 41.2.
+    assert_eq!(lanes("c"), [to("t", 41)]);
+    assert_eq!(lanes("k"), []);
+    assert_eq!(lanes("s"), [to("a", 40), to("t", 40)]);
+    assert_eq!(lanes("t"), [to("c", 41), to("s", 40)]);
+    // 바다는 걸어서 못 가고, 육지의 이웃에도 없다.
+    let [a, c, s] = ["a", "c", "s"].map(|key| province(&world, key));
+    assert!(world.is_sea(s) && !world.passable(s));
+    assert_eq!(world.edge(a, s), None);
+    assert!(world.is_harbor(a) && world.is_harbor(c));
+    assert!(!world.is_harbor(province(&world, "b")) && !world.is_harbor(s));
+    // 내리는 비용에는 숲이 든다.
+    let lane = *world.lane(province(&world, "t"), c).unwrap();
+    assert_eq!(world.lane_cost(&lane), 41 * 1500);
+}
+
+/// 바다를 걸어 들어갈 수 있다고 적거나, 바다의 상수를 빠뜨리면 거부한다.
+#[test]
+fn bad_naval_rules_are_refused() {
+    for (from, to, want) in [
+        ("sea: true", "sea: true, passable: true", "on foot"),
+        ("move_cost: 1000, sea: true", "sea: true", "move_cost"),
+        (
+            "transport_speed: 8",
+            "transport_speed: 0",
+            "transport_speed",
+        ),
+        ("rout_loss: 500", "rout_loss: 1001", "rout_loss"),
+        (
+            "lane_capacity: 240",
+            "lane_capacity: 100001",
+            "lane_capacity",
+        ),
+        ("lane_capacity: 240", "lane_capacity: 0", "lane_capacity"),
+    ] {
+        let error = load_with_rules("rules.yaml", from, to).unwrap_err();
+        assert!(error.to_string().contains(want), "{to}: {error}");
+    }
+}
+
+/// 군함은 제 항구의 앞바다에서만 시작하고, 군단에 들지 않고, 사단으로 치지 않는다.
+#[test]
+fn warships_start_off_their_own_ports() {
+    let with = |factions: &str, units: &str| {
+        let scenario = format!("{SEA_SCENARIO}{factions}divisions:\n{units}");
+        load_with(SEA_MAP, &scenario)
+    };
+    let ship = "  - {faction: west, type: warship, name: W1, at: s}\n";
+    let world = with("", ship).unwrap();
+    assert_eq!(world.initial_divisions[0].location, province(&world, "s"));
+
+    let corps = "armies:\n  - {id: wa, faction: west, name: West Army}\n";
+    let beside = "on an open sea beside a port of its faction";
+    for (factions, unit, want) in [
+        ("", ship.replace("at: s", "at: a"), beside),
+        // t에 닿은 땅은 동쪽의 c뿐이고, 거기에는 허브가 없다.
+        ("", ship.replace("at: s", "at: t"), beside),
+        ("", ship.replace("west", "east"), beside),
+        (
+            "",
+            ship.replace("west", "east").replace("at: s", "at: t"),
+            beside,
+        ),
+        (
+            corps,
+            ship.replace("at: s", "at: s, army: wa"),
+            "cannot belong to an army",
+        ),
+        (
+            "",
+            ship.replace("warship", "infantry"),
+            "impassable province",
+        ),
+    ] {
+        let error = with(factions, &unit).unwrap_err().to_string();
+        assert!(error.contains(want), "{unit}: {error}");
+    }
+
+    // 항구 b는 막힌 바다 k와, w로 이어지는 바다 u에 함께 닿는다. k에서는 시작하지 못한다.
+    let bay = SEA_MAP
+        .replace("terrain: sea", "terrain: plains")
+        .replace("terrain: lake", "terrain: sea")
+        .replace(
+            "coast: true}\n  - {id: c",
+            "coast: true, hub: 1}\n  - {id: c",
+        )
+        .replace(
+            "[122880, 81920]]",
+            "[122880, 81920], [0, 122880], [40960, 122880], [122880, 122880], [0, 163840], [122880, 163840]]",
+        )
+        .replace(
+            "edges:",
+            "  - {id: u, name: U, terrain: sea, pos: [20, 100], polygon: [8, 9, 13, 12]}
+  - {id: w, name: W, terrain: sea, pos: [60, 140], polygon: [12, 13, 14, 16, 15]}
+  - {id: x, name: X, terrain: lake, pos: [80, 100], polygon: [9, 10, 11, 14, 13]}
+edges:
+  - [a, s, 40]
+  - [s, t, 40]
+  - [t, c, 41]",
+        );
+    for (sea, refused) in [("k", true), ("u", false)] {
+        let ship = ship.replace("at: s", &format!("at: {sea}"));
+        let loaded = load_with(&bay, &format!("{SEA_SCENARIO}divisions:\n{ship}"));
+        let error = loaded.err().map_or(String::new(), |e| e.to_string());
+        assert_eq!(error.contains(beside), refused, "{sea}: {error}");
+        assert_eq!(error.is_empty(), !refused, "{sea}: {error}");
+    }
+
+    // 군함만 있고 생산 시설이 없으면 이미 진 나라다.
+    let map = SEA_MAP.replace("hub: 1, factory: 1", "hub: 1");
+    let error = load_with(&map, &format!("{SEA_SCENARIO}divisions:\n{ship}")).unwrap_err();
+    let want = r#"faction "west" starts with neither a division nor a factory"#;
+    assert!(error.to_string().contains(want), "{error}");
+}

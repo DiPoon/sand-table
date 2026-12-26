@@ -286,6 +286,7 @@ fn division(id: u32, faction: u8, province: u32, own: bool) -> DivisionView {
             army: None,
             halt: None,
             entered_from: None,
+            raided: false,
         }),
     }
 }
@@ -346,6 +347,224 @@ fn only_the_owner_sees_who_waits_and_where_an_attacker_came_from() {
     assert_eq!(seen.own.unwrap().entered_from, Some(ProvinceId(1)));
     let seen = attacker(ids[1]);
     assert_eq!((seen.province, seen.own), (ProvinceId(2), None));
+}
+
+/// 좁은 바다. 0과 1이 진영 0의 땅, 2~4가 바다, 5가 진영 1의 땅이다. 군함은 유닛 타입 1이다.
+fn channel() -> World {
+    let mut world = grid(6, 1, 2, 0);
+    for province in &mut world.provinces {
+        province.edges.clear();
+        province.hub = 0;
+        province.factory = 0;
+    }
+    world.provinces[0].edges.push(sim::testkit::edge(1));
+    world.provinces[1].edges.push(sim::testkit::edge(0));
+    for at in 2..5 {
+        sim::testkit::flood(&mut world, at, &[at - 1, at + 1]);
+    }
+    sim::testkit::idle_factories(&mut world, &[0, 5]);
+    world.unit_types.push(sim::testkit::warship());
+    world
+}
+
+/// 바다도 한 칸까지만 보인다: 해안에서 앞바다가, 배에서 이웃한 바다와 해안이 보인다.
+#[test]
+fn the_sea_is_seen_one_cell_from_a_shore_or_a_ship() {
+    let mut world = channel();
+    for (faction, at) in [(0, 1), (0, 2), (1, 4)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(u16::from(at != 1));
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    let seen = |state: &State, f: usize| -> Vec<usize> {
+        let view = View::build(engine.world(), state, ids[f]);
+        (0..6).filter(|&i| view.provinces[i].visible).collect()
+    };
+    assert_eq!(seen(&state, 0), [0, 1, 2, 3]);
+    assert_eq!(seen(&state, 1), [3, 4, 5]);
+    state.divisions.remove(1);
+    assert_eq!(seen(&state, 0), [0, 1, 2]);
+}
+
+/// 시야 밖의 군함과 배를 탄 사단은 있든 없든, 무엇을 하든 뷰와 델타와 거부 사유가 같다.
+#[test]
+fn what_sails_out_of_sight_leaves_no_trace() {
+    let mut world = channel();
+    sim::testkit::add_division(&mut world, 0, 1, None);
+    world.provinces[1].hub = 1;
+    let quiet = Engine::new(world.clone());
+    // 앞바다(2)는 보이고 그 너머(3, 4)는 보이지 않는다.
+    for (unit, at) in [(1, 3), (1, 4), (0, 3)] {
+        sim::testkit::add_division(&mut world, 1, at, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(unit);
+    }
+    let ids = factions(&world);
+    let mut engines = [quiet, Engine::new(world)];
+    let mut states = [0, 1].map(|i| engines[i].initial_state(1));
+    let order = |faction, order| Command { faction, order };
+    let raise = Order::Raise {
+        at: ProvinceId(1),
+        unit_type: UnitTypeId(1),
+        army: None,
+        count: 1,
+        by: None,
+    };
+    let across = Order::March {
+        division: DivisionId(1),
+        path: [2, 3, 4, 5].map(ProvinceId).to_vec(),
+        afresh: false,
+    };
+    let patrol = |id, to| Order::March {
+        division: DivisionId(id),
+        path: vec![ProvinceId(to)],
+        afresh: false,
+    };
+    let mut last: [Option<View>; 2] = [None, None];
+    for tick in 0..12 {
+        let mut reports = Vec::new();
+        for i in 0..2 {
+            let mut commands = Vec::new();
+            if tick == 5 {
+                commands.push(order(ids[0], raise.clone()));
+                commands.push(order(ids[0], across.clone()));
+            }
+            if i == 1 && tick == 1 {
+                commands.push(order(ids[1], patrol(2, 4)));
+                commands.push(order(ids[1], patrol(3, 3)));
+            }
+            let state = &mut states[i];
+            let result = engines[i].step(state, &commands);
+            let view = View::build(engines[i].world(), state, ids[0]);
+            let delta = last[i]
+                .as_ref()
+                .map(|before| Delta::between(before, &view, &result.deaths));
+            let refused: Vec<_> = result.rejections.iter().map(|r| r.reason).collect();
+            reports.push((delta, refused));
+            last[i] = Some(view);
+        }
+        // 사단이 앞바다에 닿으면(틱 11) 그 너머가 보인다.
+        if states[0].divisions[0].location == ProvinceId(1) {
+            assert!(reports[0] == reports[1], "tick {tick}");
+            assert!(last[0] == last[1], "tick {tick}");
+        } else {
+            assert!(last[0] != last[1], "바다 위에서도 보이지 않는다");
+            return;
+        }
+    }
+    panic!("바다로 나가지 않았다");
+}
+
+/// 바다에서 잃은 보급은 어디서 얼마나 잃었는지를 보이지 않는 칸이라도 안다. 누가, 몇 척이 쳤는지는 모르고, 그 칸이 보이게 되지도
+/// 않는다. 친 쪽은 쳤다는 것만 안다.
+#[test]
+fn where_supplies_were_lost_is_known_and_not_to_whom() {
+    let mut world = channel();
+    // 5도 진영 0의 항구다. 진영 1은 땅이 없어도 군함은 있다.
+    world.initial_control[5] = Some(FactionId::from_index(0));
+    world.provinces.push(sim::testkit::province("home".into()));
+    world.provinces[6].factory = 1;
+    world.initial_control.push(Some(FactionId::from_index(1)));
+    (world.provinces[1].hub, world.provinces[5].hub) = (1, 1);
+    sim::testkit::add_division(&mut world, 1, 2, None);
+    sim::testkit::add_division(&mut world, 1, 3, None);
+    for ship in &mut world.initial_divisions {
+        ship.unit_type = UnitTypeId(1);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    state.provinces[1].stock = 1000 * sim::PRODUCT;
+    let send = Command {
+        faction: ids[0],
+        order: Order::Send {
+            path: [1, 2, 3, 4, 5].map(ProvinceId).to_vec(),
+            amount: 200 * sim::PRODUCT,
+        },
+    };
+    let result = engine.step(&mut state, &[send]);
+    assert_eq!(result.rejections, []);
+    let sunk = &state.factions[0].sunk;
+    let at: Vec<_> = sunk.iter().map(|loss| loss.at.0).collect();
+    assert_eq!(at, [2, 3]);
+    let ours = View::build(engine.world(), &state, ids[0]);
+    // 2는 앞바다라 보이고 3은 보이지 않는다.
+    assert!(ours.provinces[2].visible && !ours.provinces[3].visible);
+    assert_eq!(ours.faction.sunk, *sunk);
+    let shown: Vec<_> = ours.divisions.iter().map(|d| d.province).collect();
+    assert_eq!(
+        shown,
+        [ProvinceId(2)],
+        "보이지 않는 칸의 군함은 싣지 않는다"
+    );
+    // 보이지 않는 칸을 친 것이 몇 척이든, 누구든, 잃은 양이 같으면 뷰가 같다.
+    let mut other = state.clone();
+    let unseen = other.divisions.iter().position(|d| d.location.0 == 3);
+    let mut more = other.divisions[unseen.unwrap()].clone();
+    more.id = sim::DivisionId(77);
+    (more.strength, more.org) = (1, 1);
+    other.divisions[unseen.unwrap()].strength -= 100;
+    other.divisions.push(more);
+    assert!(View::build(engine.world(), &other, ids[0]) == ours);
+    assert_eq!(ours.sends[0].lost, sunk[0].amount + sunk[1].amount);
+    assert!(ours.divisions.iter().all(|d| d.own.is_none()));
+    let theirs = View::build(engine.world(), &state, ids[1]);
+    let raided = |d: &DivisionView| d.own.as_ref().map(|own| own.raided);
+    let raided: Vec<_> = theirs.divisions.iter().map(raided).collect();
+    assert_eq!(raided, [Some(true), Some(true)]);
+    assert!(theirs.sends.is_empty() && theirs.faction.sunk.is_empty());
+}
+
+/// 보이지 않는 바다에서 내 보급을 친 것이 어느 나라인지는 새지 않는다: 친 나라만 다른 두 판에서 내 뷰가 내내 같다.
+#[test]
+fn who_sank_the_supplies_does_not_show() {
+    let play = |raider: usize| {
+        let mut world = channel();
+        let (key, name) = ("third".to_owned(), "Third".to_owned());
+        world.factions.push(sim::testkit::faction(key, name));
+        world.initial_control[5] = Some(FactionId::from_index(0));
+        // 6과 7은 진영 1과 2의 땅이고, 3에 선 군함만 임자가 다르다.
+        for (home, owner) in [(6, 1), (7, 2)] {
+            world
+                .provinces
+                .push(sim::testkit::province(format!("home{owner}")));
+            world.provinces[home].factory = 1;
+            world
+                .initial_control
+                .push(Some(FactionId::from_index(owner)));
+        }
+        (world.provinces[1].hub, world.provinces[5].hub) = (1, 1);
+        sim::testkit::add_division(&mut world, raider, 3, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        let us = FactionId::from_index(0);
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(1);
+        state.provinces[1].stock = 1000 * sim::PRODUCT;
+        let send = Command {
+            faction: us,
+            order: Order::Send {
+                path: [1, 2, 3, 4, 5].map(ProvinceId).to_vec(),
+                amount: 900 * sim::PRODUCT,
+            },
+        };
+        let mut views = Vec::new();
+        for tick in 0..6 {
+            let commands = if tick == 0 {
+                vec![send.clone()]
+            } else {
+                vec![]
+            };
+            assert_eq!(engine.step(&mut state, &commands).rejections, []);
+            views.push(View::build(engine.world(), &state, us));
+        }
+        views
+    };
+    let [first, second] = [play(1), play(2)];
+    let lost = |view: &View| view.faction.sunk.iter().any(|l| l.at == ProvinceId(3));
+    assert!(first.iter().any(lost));
+    assert!(first.iter().all(|view| !view.provinces[3].visible));
+    assert!(first == second);
 }
 
 /// 지키던 쪽이 물러나고 공격하던 둘이 남은 틱에도, 그 둘에게 교전 중인 칸으로 보인다.
@@ -410,6 +629,7 @@ fn a_death_out_of_sight_is_not_revealed() {
         mustered: 0,
         wasted: 0,
         works: Vec::new(),
+        sunk: Vec::new(),
     };
     let before = View {
         tick: 1,
@@ -669,6 +889,7 @@ fn only_the_total_output_of_the_others_is_public() {
                 path: vec![ProvinceId(2), ProvinceId(3)],
                 left: 500,
                 moved: 20,
+                lost: 0,
             }],
         };
         assert_eq!(
@@ -699,6 +920,15 @@ fn the_whole_view_shows_every_division_and_nobodys_own() {
         let mut commands = script.commands(engine.world(), &state, 30);
         commands.extend(script.sends(engine.world(), &state, 2));
         engine.step(&mut state, &commands);
+        // 바다에서 보급을 잃은 나라가 있어도 싣지 않는다.
+        let mut raided = state.clone();
+        for faction in &mut raided.factions {
+            faction.sunk = vec![sim::Loss {
+                at: ProvinceId(0),
+                amount: 60,
+            }];
+        }
+        assert_eq!(View::whole(&raided).faction.sunk, []);
         let whole = View::whole(&state);
         assert_eq!(whole.tick, state.tick);
         let seen: Vec<_> = whole

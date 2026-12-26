@@ -9,6 +9,8 @@ export interface Question {
   yes: string;
   no: string;
   then: () => void;
+  /** Another way to say yes, to less than `yes` does. */
+  less?: { label: string; then: () => void };
 }
 
 export class Confirm {
@@ -16,6 +18,7 @@ export class Confirm {
   private readonly title: HTMLElement;
   private readonly text: HTMLElement;
   private readonly yes: HTMLButtonElement;
+  private readonly less: HTMLButtonElement;
   private readonly no: HTMLButtonElement;
   private question: Question | null = null;
 
@@ -30,16 +33,18 @@ export class Confirm {
     this.root.setAttribute("aria-describedby", this.text.id);
     const row = el("div", "confirm-buttons", this.root);
     this.no = el("button", "", row);
+    this.less = el("button", "", row);
     this.yes = el("button", "danger", row);
-    this.no.type = this.yes.type = "button";
+    this.no.type = this.less.type = this.yes.type = "button";
     this.no.onclick = () => this.close();
     // The browser can close it too: the way back of a phone.
     this.root.addEventListener("close", () => this.root.open || this.close());
-    this.yes.onclick = () => {
-      const then = this.question?.then;
+    const answer = (then?: () => void) => {
       this.close();
       then?.();
     };
+    this.yes.onclick = () => answer(this.question?.then);
+    this.less.onclick = () => answer(this.question?.less?.then);
   }
 
   /** The keys of the map rest while it asks, wherever the focus is, and Escape is a no. */
@@ -55,6 +60,8 @@ export class Confirm {
     this.title.textContent = question.title;
     this.yes.textContent = question.yes;
     this.no.textContent = question.no;
+    this.less.hidden = !question.less;
+    this.less.textContent = question.less?.label ?? "";
     this.update();
     if (!this.question) return;
     this.root.showModal(); // the focus goes to the first button, the no

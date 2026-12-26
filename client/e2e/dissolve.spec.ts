@@ -15,10 +15,10 @@ const question = (page: Page) => page.locator("dialog.confirm");
 const ids = (page: Page) => page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
 /** The own divisions of a corps, or of none, as the server has them. */
 const troops = (page: Page, corps: number) =>
-  page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id).map((d) => d.id), corps);
+  page.evaluate((id) => window.sandtable.store.divisions.filter((d) => d.own && d.army === id && !window.sandtable.store.isShip(d)).map((d) => d.id), corps);
 const nextTo = (all: number[], id: number) => all[all.indexOf(id) + 1];
 /** The numbers on the cards, in the order they stand. */
-const numbers = (page: Page) => page.locator(".army-cards .army[data-army] .army-number").allTextContents();
+const numbers = (page: Page) => page.locator(".army-cards .army[data-army]:not(.fleet) .army-number").allTextContents();
 const pick = (page: Page, divisions: number[]) => page.evaluate((list) => {
   const g = window.sandtable as unknown as { selectArmy(id: number): void; selected: Set<number>; updatePanel(): void };
   g.selectArmy(0);

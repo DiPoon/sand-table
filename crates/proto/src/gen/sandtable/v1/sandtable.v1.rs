@@ -401,6 +401,35 @@ pub struct StaticData {
     /// (Faction.start_factory_levels) surrenders. 0 = there is no such rule.
     #[prost(uint32, tag="14")]
     pub surrender_below: u32,
+    #[prost(message, repeated, tag="15")]
+    pub lanes: ::prost::alloc::vec::Vec<Lane>,
+    #[prost(message, optional, tag="16")]
+    pub naval: ::core::option::Option<NavalRules>,
+}
+/// Neighbours by ship: both are sea, or one is sea and the other is land. None of them is an Edge.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Lane {
+    #[prost(uint32, tag="1")]
+    pub a: u32,
+    #[prost(uint32, tag="2")]
+    pub b: u32,
+    #[prost(int64, tag="3")]
+    pub distance: i64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct NavalRules {
+    /// km per tick of any division at sea, getting on and off too
+    #[prost(int64, tag="1")]
+    pub transport_speed: i64,
+    /// of one lane in a tick, for each faction, thousandths of a product
+    #[prost(int64, tag="2")]
+    pub lane_capacity: i64,
+    /// what a warship at full strength sinks in a tick
+    #[prost(int64, tag="3")]
+    pub raid: i64,
+    /// permille of its strength that a division loses when driven into the sea away from a port
+    #[prost(int64, tag="4")]
+    pub rout_loss: i64,
 }
 /// What the staff of a player goes by (docs/operations.md).
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -518,8 +547,11 @@ pub struct Terrain {
     pub defense_bonus: i64,
     #[prost(int64, tag="5")]
     pub combat_width: i64,
+    /// on foot
     #[prost(bool, tag="6")]
     pub passable: bool,
+    #[prost(bool, tag="7")]
+    pub sea: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct UnitType {
@@ -549,6 +581,9 @@ pub struct UnitType {
     /// the most it takes in a tick
     #[prost(int64, tag="12")]
     pub raise_pace: i64,
+    /// a warship
+    #[prost(bool, tag="13")]
+    pub naval: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Province {
@@ -683,6 +718,9 @@ pub struct DivisionView {
     /// products spent on its strength and organization in the last tick, thousandths
     #[prost(int64, tag="22")]
     pub received: i64,
+    /// sank products of an enemy in the last tick
+    #[prost(bool, tag="23")]
+    pub raided: bool,
 }
 /// Only sent to the owning faction.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -752,6 +790,17 @@ pub struct FactionView {
     /// in the order of their IDs
     #[prost(message, repeated, tag="8")]
     pub works: ::prost::alloc::vec::Vec<Work>,
+    /// products lost at sea in the last tick, also in provinces out of sight; who sank them is not told
+    #[prost(message, repeated, tag="10")]
+    pub sunk: ::prost::alloc::vec::Vec<Loss>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Loss {
+    #[prost(uint32, tag="1")]
+    pub province: u32,
+    /// thousandths of a product
+    #[prost(int64, tag="2")]
+    pub amount: i64,
 }
 /// Products on their way along a path, in the order the orders came. Other factions' are never sent.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -765,9 +814,12 @@ pub struct SendView {
     /// not sent yet, thousandths of a product
     #[prost(int64, tag="3")]
     pub left: i64,
-    /// in the last tick; every segment of the path carried that much
+    /// out of the first province in the last tick
     #[prost(int64, tag="4")]
     pub moved: i64,
+    /// of what moved, sunk on the way
+    #[prost(int64, tag="5")]
+    pub lost: i64,
 }
 /// A facility being built or torn down, or a division being raised. What has been spent on a
 /// facility is in its province or railway.
@@ -1222,6 +1274,8 @@ pub enum RejectReason {
     UnknownSend = 29,
     /// it was said about another corps with this number, or another match
     Stale = 30,
+    /// a warship needs a working hub by a sea that leads to another
+    NoPort = 31,
 }
 impl RejectReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1258,6 +1312,7 @@ impl RejectReason {
             Self::SendsFull => "REJECT_REASON_SENDS_FULL",
             Self::UnknownSend => "REJECT_REASON_UNKNOWN_SEND",
             Self::Stale => "REJECT_REASON_STALE",
+            Self::NoPort => "REJECT_REASON_NO_PORT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1291,6 +1346,7 @@ impl RejectReason {
             "REJECT_REASON_SENDS_FULL" => Some(Self::SendsFull),
             "REJECT_REASON_UNKNOWN_SEND" => Some(Self::UnknownSend),
             "REJECT_REASON_STALE" => Some(Self::Stale),
+            "REJECT_REASON_NO_PORT" => Some(Self::NoPort),
             _ => None,
         }
     }
@@ -1420,7 +1476,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1475,7 +1531,85 @@ pub mod staff_order {
         /// also goes to the server
         #[prost(message, tag="22")]
         DissolveCorps(super::DissolveCorps),
+        #[prost(message, tag="23")]
+        AssignShips(super::AssignShips),
+        #[prost(message, tag="24")]
+        MoveFleet(super::MoveFleet),
+        #[prost(message, tag="25")]
+        RecallFleet(super::RecallFleet),
+        #[prost(message, tag="26")]
+        WatchFleet(super::WatchFleet),
+        #[prost(message, tag="27")]
+        ForbidWaters(super::ForbidWaters),
+        #[prost(message, tag="28")]
+        ChaseShips(super::ChaseShips),
+        #[prost(message, tag="29")]
+        EscortShips(super::EscortShips),
     }
+}
+/// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
+/// it. Those that are no living warships of the player are passed over.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AssignShips {
+    #[prost(uint32, repeated, tag="1")]
+    pub division_ids: ::prost::alloc::vec::Vec<u32>,
+    /// founded if there is none of that number; 0 takes them out of theirs
+    #[prost(uint32, tag="2")]
+    pub fleet: u32,
+}
+/// The same as MoveDivision to each of its warships.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MoveFleet {
+    #[prost(uint32, tag="1")]
+    pub fleet: u32,
+    /// province ID
+    #[prost(uint32, tag="2")]
+    pub destination: u32,
+    #[prost(bool, tag="3")]
+    pub append: bool,
+}
+/// The same as RecallDivision to each of its warships.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RecallFleet {
+    #[prost(uint32, tag="1")]
+    pub fleet: u32,
+}
+/// Has warships go after enemies at sea, as long as any of them is in sight, and then to where one was
+/// seen last. Any other order to them ends it. A fleet that keeps the sea lanes goes back to that.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChaseShips {
+    #[prost(uint32, repeated, tag="1")]
+    pub division_ids: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs: enemies in one sea
+    #[prost(uint32, repeated, tag="2")]
+    pub prey: ::prost::alloc::vec::Vec<u32>,
+    /// that sea
+    #[prost(uint32, tag="3")]
+    pub province: u32,
+}
+/// Has divisions cross the sea along with warships. They gather at the shore, wait for the warships to lie
+/// off it, and set out together. Any other order to one of them takes it out. Divisions that can walk
+/// there do, and the warships stay if all of them can.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EscortShips {
+    /// division IDs of warships
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs
+    #[prost(uint32, repeated, tag="2")]
+    pub troops: ::prost::alloc::vec::Vec<u32>,
+    /// the land to go to
+    #[prost(uint32, tag="3")]
+    pub province: u32,
+}
+/// Has a fleet keep the sea lanes near where it lies, or no more. RecallFleet ends it too, and MoveFleet
+/// has it do so from there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchFleet {
+    #[prost(uint32, tag="1")]
+    pub fleet: u32,
+    #[prost(bool, tag="2")]
+    pub on: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProductionLine {
@@ -1520,6 +1654,16 @@ pub struct DroppedCommand {
 pub struct RallyStock {
     #[prost(uint32, tag="1")]
     pub province: u32,
+    #[prost(bool, tag="2")]
+    pub on: bool,
+}
+/// Send no products over these seas, or send them there again. They go around, or not at all when there
+/// is no way around. Divisions and warships go there as before.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForbidWaters {
+    /// province IDs, all of them sea
+    #[prost(uint32, repeated, tag="1")]
+    pub provinces: ::prost::alloc::vec::Vec<u32>,
     #[prost(bool, tag="2")]
     pub on: bool,
 }
@@ -1690,6 +1834,165 @@ pub struct StaffPlan {
     pub production: ::core::option::Option<ProductionPlan>,
     #[prost(message, optional, tag="4")]
     pub supply: ::core::option::Option<SupplyPlan>,
+    /// in the order of their numbers
+    #[prost(message, repeated, tag="5")]
+    pub fleets: ::prost::alloc::vec::Vec<FleetPlan>,
+    /// in the order of the first of their warships
+    #[prost(message, repeated, tag="6")]
+    pub chases: ::prost::alloc::vec::Vec<ChasePlan>,
+    /// in the order of the first of their divisions
+    #[prost(message, repeated, tag="7")]
+    pub escorts: ::prost::alloc::vec::Vec<EscortPlan>,
+    /// of this tick alone
+    #[prost(message, repeated, tag="8")]
+    pub broken_escorts: ::prost::alloc::vec::Vec<BrokenEscort>,
+    /// of this tick alone
+    #[prost(message, repeated, tag="9")]
+    pub landed_escorts: ::prost::alloc::vec::Vec<LandedEscort>,
+}
+/// Warships that crossed the sea with divisions, the last of which is ashore now.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LandedEscort {
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// province ID: where the last division landed
+    #[prost(uint32, tag="2")]
+    pub at: u32,
+}
+/// Divisions that no warships go with any more.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrokenEscort {
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="1")]
+    pub troops: ::prost::alloc::vec::Vec<u32>,
+    #[prost(enumeration="broken_escort::Reason", tag="2")]
+    pub reason: i32,
+}
+/// Nested message and enum types in `BrokenEscort`.
+pub mod broken_escort {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum Reason {
+        Unspecified = 0,
+        /// all the warships are beaten or worn
+        Worn = 1,
+        /// the player ordered them elsewhere
+        SentAway = 2,
+        /// there is no way over the sea for them together any more
+        NoWay = 3,
+        /// the others go without these, that did not get to the shore
+        LeftBehind = 4,
+    }
+    impl Reason {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "REASON_UNSPECIFIED",
+                Self::Worn => "REASON_WORN",
+                Self::SentAway => "REASON_SENT_AWAY",
+                Self::NoWay => "REASON_NO_WAY",
+                Self::LeftBehind => "REASON_LEFT_BEHIND",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "REASON_UNSPECIFIED" => Some(Self::Unspecified),
+                "REASON_WORN" => Some(Self::Worn),
+                "REASON_SENT_AWAY" => Some(Self::SentAway),
+                "REASON_NO_WAY" => Some(Self::NoWay),
+                "REASON_LEFT_BEHIND" => Some(Self::LeftBehind),
+                _ => None,
+            }
+        }
+    }
+}
+/// Warships and the divisions that they cross the sea with.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EscortPlan {
+    /// division IDs. None for the moment after all were sent elsewhere
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="2")]
+    pub troops: ::prost::alloc::vec::Vec<u32>,
+    /// province ID: where the divisions gather
+    #[prost(uint32, tag="3")]
+    pub gather: u32,
+    /// province ID: the sea off it, where the warships wait
+    #[prost(uint32, tag="4")]
+    pub waters: u32,
+    /// province ID: where the divisions go
+    #[prost(uint32, tag="5")]
+    pub to: u32,
+    /// they have set out
+    #[prost(bool, tag="6")]
+    pub sailing: bool,
+}
+/// Warships on the heels of an enemy.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChasePlan {
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="1")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="2")]
+    pub prey: ::prost::alloc::vec::Vec<u32>,
+    /// province ID: the sea where most of the prey was seen last
+    #[prost(uint32, tag="3")]
+    pub at: u32,
+    /// set while they stand there and none of the prey is in sight to fight
+    #[prost(message, optional, tag="4")]
+    pub wait: ::core::option::Option<chase_plan::Wait>,
+}
+/// Nested message and enum types in `ChasePlan`.
+pub mod chase_plan {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Wait {
+        /// the tick at which they give up
+        #[prost(uint64, tag="1")]
+        pub until: u64,
+        /// or else lost from sight
+        #[prost(bool, tag="2")]
+        pub beaten: bool,
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FleetPlan {
+    #[prost(uint32, tag="1")]
+    pub number: u32,
+    /// division IDs, one at least
+    #[prost(uint32, repeated, tag="2")]
+    pub ships: ::prost::alloc::vec::Vec<u32>,
+    /// set while it keeps the sea lanes
+    #[prost(message, optional, tag="3")]
+    pub watch: ::core::option::Option<WatchPlan>,
+}
+/// What a fleet does that keeps the sea lanes.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchPlan {
+    /// province ID: the sea it goes out from
+    #[prost(uint32, tag="1")]
+    pub home: u32,
+    /// it goes out over this many seas at most
+    #[prost(uint32, tag="2")]
+    pub reach: u32,
+    /// province ID: the sea it has gone out to
+    #[prost(uint32, optional, tag="3")]
+    pub out: ::core::option::Option<u32>,
+    /// division IDs: worn out, they stay at home till they are fit
+    #[prost(uint32, repeated, tag="4")]
+    pub resting: ::prost::alloc::vec::Vec<u32>,
+    /// province IDs: enemies there are too strong to go to, or to pass
+    #[prost(uint32, repeated, tag="5")]
+    pub outmatched: ::prost::alloc::vec::Vec<u32>,
+    /// it cannot go home for an enemy too strong there, or on the way
+    #[prost(bool, tag="6")]
+    pub barred: bool,
 }
 /// What the automatic supply goes by, and why something does not get what it takes.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1725,6 +2028,15 @@ pub struct SupplyPlan {
     pub walled: ::prost::alloc::vec::Vec<u32>,
     #[prost(uint32, repeated, tag="9")]
     pub unpaid: ::prost::alloc::vec::Vec<u32>,
+    /// Own ports that need supplies over the sea and get none: warships of an enemy close every way there.
+    #[prost(uint32, repeated, tag="10")]
+    pub shut: ::prost::alloc::vec::Vec<u32>,
+    /// Seas the player closed to products (ForbidWaters).
+    #[prost(uint32, repeated, tag="11")]
+    pub forbidden: ::prost::alloc::vec::Vec<u32>,
+    /// Own ports that need supplies over the sea and get none: no way there goes around those seas.
+    #[prost(uint32, repeated, tag="12")]
+    pub severed: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Lacking {
@@ -1821,6 +2133,17 @@ pub struct Mission {
     /// A front of the own land that was clicked: every hostile border of it, whichever nation it is with.
     #[prost(bool, tag="6")]
     pub everyone: bool,
+    /// The coast a front guards besides its borders. Empty for a front of the land of others.
+    ///
+    /// the ports worth a division, the most worth first
+    #[prost(uint32, repeated, tag="7")]
+    pub ports: ::prost::alloc::vec::Vec<u32>,
+    /// the rest of it: near those ports, with a factory or a hub, then all other
+    #[prost(uint32, repeated, tag="8")]
+    pub coast: ::prost::alloc::vec::Vec<u32>,
+    /// a front of the sea that was clicked: only the coast of ours beside it
+    #[prost(bool, tag="9")]
+    pub shore: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Sector {
@@ -1883,6 +2206,10 @@ pub struct ArmyPlan {
     /// of its field army.
     #[prost(bool, tag="19")]
     pub resumes: bool,
+    /// The ports that its first operation, a front, sets divisions aside for: with few divisions not all
+    /// that are worth one. Where none stands is a gap, as on a border.
+    #[prost(uint32, repeated, tag="20")]
+    pub due: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionPlan {
@@ -1900,6 +2227,10 @@ pub struct DivisionPlan {
     /// of its corps asks.
     #[prost(bool, tag="5")]
     pub resting: bool,
+    /// Nobody sends it any more: its orders were taken back on the way over the sea, and it stops where
+    /// it lands.
+    #[prost(bool, tag="6")]
+    pub landing: bool,
 }
 /// The lines of the production list: what is left of the products goes down them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -2002,6 +2333,8 @@ pub enum TaskKind {
     Front = 1,
     Destroy = 2,
     Occupy = 3,
+    /// a front of the own land without its coast; the page has no tool for it
+    Border = 4,
 }
 impl TaskKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2014,6 +2347,7 @@ impl TaskKind {
             Self::Front => "TASK_KIND_FRONT",
             Self::Destroy => "TASK_KIND_DESTROY",
             Self::Occupy => "TASK_KIND_OCCUPY",
+            Self::Border => "TASK_KIND_BORDER",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2023,6 +2357,7 @@ impl TaskKind {
             "TASK_KIND_FRONT" => Some(Self::Front),
             "TASK_KIND_DESTROY" => Some(Self::Destroy),
             "TASK_KIND_OCCUPY" => Some(Self::Occupy),
+            "TASK_KIND_BORDER" => Some(Self::Border),
             _ => None,
         }
     }
@@ -2077,6 +2412,10 @@ pub enum Lack {
     Coming = 5,
     /// not looked at this time: as many sends as may be are given already
     Waiting = 6,
+    /// it has to cross the sea, where warships sank too much of it: no more is sent for a day
+    Raided = 7,
+    /// it has to cross the sea, and every way there goes over seas the player closed
+    Forbidden = 8,
 }
 impl Lack {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2092,6 +2431,8 @@ impl Lack {
             Self::Fighting => "LACK_FIGHTING",
             Self::Coming => "LACK_COMING",
             Self::Waiting => "LACK_WAITING",
+            Self::Raided => "LACK_RAIDED",
+            Self::Forbidden => "LACK_FORBIDDEN",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2104,6 +2445,8 @@ impl Lack {
             "LACK_FIGHTING" => Some(Self::Fighting),
             "LACK_COMING" => Some(Self::Coming),
             "LACK_WAITING" => Some(Self::Waiting),
+            "LACK_RAIDED" => Some(Self::Raided),
+            "LACK_FORBIDDEN" => Some(Self::Forbidden),
             _ => None,
         }
     }
@@ -2260,6 +2603,8 @@ pub enum Wait {
     Partial = 6,
     Recovering = 7,
     NoTargets = 8,
+    /// some are at sea or over it and cannot follow; the others go on
+    Apart = 9,
 }
 impl Wait {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2277,6 +2622,7 @@ impl Wait {
             Self::Partial => "WAIT_PARTIAL",
             Self::Recovering => "WAIT_RECOVERING",
             Self::NoTargets => "WAIT_NO_TARGETS",
+            Self::Apart => "WAIT_APART",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2291,6 +2637,7 @@ impl Wait {
             "WAIT_PARTIAL" => Some(Self::Partial),
             "WAIT_RECOVERING" => Some(Self::Recovering),
             "WAIT_NO_TARGETS" => Some(Self::NoTargets),
+            "WAIT_APART" => Some(Self::Apart),
             _ => None,
         }
     }

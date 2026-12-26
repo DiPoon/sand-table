@@ -41,6 +41,9 @@ pub enum Wait {
     Recovering,
     /// 담당 아군 영토 안에 소탕할 적이 없다.
     NoTargets,
+    /// 갈 길 없이 바다에 섰거나 다른 땅덩이에 있어 따라가지 못하는 사단이 있다. 작전은 배를 타지 않고, 바다에서는 조직력이 돌아오지
+    /// 않는다. 플레이어가 데려올 때까지 기다린다. 나머지 사단은 하던 일을 한다.
+    Apart,
 }
 
 /// 작전이 저절로 끝난 까닭. 화면이 알린다.
@@ -115,6 +118,12 @@ pub struct Army {
 }
 
 impl Army {
+    /// 모이러 가는 곳과 그다음에 들를 곳들.
+    pub(crate) fn bound_for(&self) -> Vec<ProvinceId> {
+        let bound = self.destination.iter().chain(&self.waypoints);
+        bound.copied().collect()
+    }
+
     /// 한 진영이 둘 수 있는 군단의 수. 야전군의 수도 같다. 화면의 숫자키 1~9와 맞춘 값이다.
     pub const MAX_CORPS: usize = 9;
 

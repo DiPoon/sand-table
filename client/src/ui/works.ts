@@ -5,10 +5,12 @@
 
 import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack, ProductionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
+import { isFirstPort } from "../lack";
+import { placeName } from "../names";
 import { type ProductionList, type Store, switchable, tearsDown, type Work } from "../store";
 import { S } from "../strings";
 import { type BuildTool, type Job, moved, type Row, standard, switched, type WorksCommand } from "../works";
-import { el, whole } from "./dom";
+import { el, setText, whole } from "./dom";
 
 export interface WorksActions {
   tool(tool: BuildTool | null): void;
@@ -21,9 +23,14 @@ export interface WorksActions {
   show(province: number): void;
   /** Pile up products in a province before most others, or no longer. */
   rally(province: number, on: boolean): void;
+  /** Open all the seas again that were closed to supplies. */
+  open(): void;
+  /** Take the brush or the eraser for the seas, and set how wide it goes, from 1. */
+  brush(erase: boolean): void;
+  brushSize(size: number): void;
 }
 
-const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise"];
+const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise", "waters"];
 
 /** Keeps one element per key in a parent, in the order of the items. */
 class Keyed<T> {
@@ -58,14 +65,8 @@ function button(parent: HTMLElement, cls: string, text: string, title: string) {
   return b;
 }
 
-const setText = (e: HTMLElement, text: string) => {
-  if (e.textContent !== text) e.textContent = text;
-};
 
-export const provinceName = (store: Store, id: number) => {
-  const p = store.static?.provinces[id];
-  return p ? p.name || p.key : `#${id}`;
-};
+export const provinceName = (store: Store, id: number) => placeName(store.static, id);
 
 /** What a work is and where, for the list and the panel of its province. */
 export function jobName(store: Store, job: Job): string {
@@ -86,6 +87,7 @@ export function jobName(store: Store, job: Job): string {
       return S.work.demolish(S.railTo(provinceName(store, w.other)));
     default: {
       const type = store.static!.unitTypes[w.unitType];
+      if (type?.naval) return S.work.shipJob(type.name || type.key, at);
       const army = w.army ? store.army(w.army)?.name : undefined;
       return S.work.raise(type?.name || type?.key || "?", at, army ?? S.noArmy);
     }
@@ -122,7 +124,8 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   }
   const reasons = job.works.map((w) => w.lack).filter((lack) => lack !== Lack.UNSPECIFIED);
   const rate = job.received > 0 ? S.work.rate(whole(job.received), Math.ceil((job.total - job.done) / job.received)) : "";
-  if (reasons.length) return { text: [S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING && reasons[0] !== Lack.WAITING };
+  const quay = isFirstPort(store, first) ? S.work.lackQuay[reasons[0]] : undefined;
+  if (reasons.length) return { text: [quay ?? S.work.lack[reasons[0]], rate].filter(Boolean).join(" · "), urgent: !rate && reasons[0] !== Lack.COMING && reasons[0] !== Lack.WAITING };
   return { text: rate || S.work.starting, urgent: false };
 }
 
@@ -228,6 +231,13 @@ export class WorksPanel {
   /** Where products pile up first. */
   private readonly rallies: HTMLElement;
   private readonly rallied: Keyed<number>;
+  /** The brush for the seas, for those without a keyboard too. Shown while it is in hand. */
+  private readonly brushes: HTMLElement;
+  private readonly paint: HTMLButtonElement;
+  private readonly erase: HTMLButtonElement;
+  private readonly size: HTMLSelectElement;
+  /** How many seas are closed to supplies. */
+  private readonly closed: HTMLElement;
   private store: Store | null = null;
   private shown: Row[] = [];
   /** Lines whose works are listed. Those of the list itself are folded at first: there can be many. */
@@ -251,6 +261,18 @@ export class WorksPanel {
       b.onclick = () => actions.tool(b.getAttribute("aria-pressed") === "true" ? null : tool);
       this.tools.set(tool, b);
     }
+    this.brushes = el("div", "sea-brush", this.root);
+    this.brushes.setAttribute("role", "group");
+    this.brushes.setAttribute("aria-label", S.work.tool.waters);
+    this.paint = button(this.brushes, "sea-paint", S.brush, S.waters.brushHint);
+    this.paint.onclick = () => actions.brush(false);
+    this.erase = button(this.brushes, "sea-erase", S.erase, S.waters.eraseHint);
+    this.erase.onclick = () => actions.brush(true);
+    this.size = el("select", "sea-size", this.brushes);
+    this.size.setAttribute("aria-label", S.waters.size);
+    this.size.title = S.brushSizeHint;
+    S.waters.sizes.forEach((size, i) => el("option", "", this.size, size).value = String(i + 1));
+    this.size.onchange = () => actions.brushSize(Number(this.size.value));
     const head = el("div", "order-head", this.root);
     const fold = button(head, "fold", "", S.work.fold);
     const arrow = el("span", "arrow", fold, "▾");
@@ -270,6 +292,13 @@ export class WorksPanel {
     this.rallies = el("div", "rallies", body);
     el("span", "label", this.rallies, S.rallies).title = S.rallyHint;
     this.rallied = new Keyed(el("span", "rallied", this.rallies), () => this.makeRally());
+    this.closed = el("div", "closed-seas", body);
+    el("span", "label", this.closed, S.waters.label);
+    const box = el("span", "closed-at", this.closed);
+    el("span", "count", box);
+    const open = button(box, "closed-off", "✕", S.waters.open);
+    open.setAttribute("aria-label", S.waters.open);
+    open.onclick = () => actions.open();
     this.claims = el("ol", "claims", body);
     this.lines = new Keyed(this.claims, () => this.makeLine());
     this.root.addEventListener("pointerdown", (e) => {
@@ -387,7 +416,7 @@ export class WorksPanel {
       return (list) => stock(list.stock);
     }
     if (kind === ProductionKind.RAISE) {
-      const types = this.store!.static!.unitTypes.map((u, i): [string, string] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost))]);
+      const types = this.store!.static!.unitTypes.flatMap((u, i): [string, string][] => (u.naval ? [] : [[String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost))]]));
       const type = choose(S.line.raiseType, types, (raiseType) => ({ raiseType }));
       const counts = [0, 3, 5, 8, 10, 12, 15, 20, 30].map((n): [string, string] => [String(n), n ? S.line.upTo(n) : S.line.noEnd]);
       const perCorps = choose(S.line.perCorps, counts, (perCorps) => ({ perCorps }));
@@ -490,10 +519,15 @@ export class WorksPanel {
     return { element: li, update };
   }
 
-  update(store: Store, visible: boolean, tool: BuildTool | null) {
+  update(store: Store, visible: boolean, tool: BuildTool | null, brush: { erasing: boolean; erasable: boolean; size: number }) {
     this.store = store;
     this.root.hidden = !visible || !store.joined;
     if (this.root.hidden) return;
+    this.brushes.hidden = tool !== "waters";
+    this.paint.setAttribute("aria-pressed", String(!brush.erasing));
+    this.erase.setAttribute("aria-pressed", String(brush.erasing));
+    this.erase.disabled = !brush.erasable && !brush.erasing;
+    if (this.size.value !== String(brush.size)) this.size.value = String(brush.size);
     const worth = store.building.worth();
     const late = !store.building.inTime(Math.ceil(worth.factory.cost / worth.factory.pace), worth.factory.cost);
     const gains: Record<BuildTool, string> = {
@@ -501,9 +535,15 @@ export class WorksPanel {
       hub: S.work.storage(whole(worth.hub.storage)),
       rail: S.work.capacity(whole(worth.rail.capacity)),
       raise: S.work.fresh,
+      waters: "",
     };
     for (const [key, b] of this.tools) {
       b.setAttribute("aria-pressed", String(tool === key));
+      if (key === "waters") {
+        b.hidden = !store.static!.provinces.some((p) => store.static!.isSea(p.id));
+        setText(b.querySelector(".cost")!, S.waters.note);
+        continue;
+      }
       setText(b.querySelector(".cost")!, S.work.cost[key](whole(worth[key].cost)));
       const gain = b.querySelector<HTMLElement>(".worth")!;
       setText(gain, gains[key]);
@@ -519,6 +559,9 @@ export class WorksPanel {
     const { rally } = store.supply;
     this.rallies.hidden = !rally.length;
     this.rallied.sync(rally.map((item) => ({ key: String(item), item })));
+    const closed = store.supply.forbidden.length;
+    this.closed.hidden = !closed;
+    setText(this.closed.querySelector(".count")!, S.waters.cells(closed));
     this.automatic.hidden = store.building.isStandard();
     this.shown = store.building.rows();
     this.lines.sync(this.shown.map((item) => ({ key: String(item.line), item })));

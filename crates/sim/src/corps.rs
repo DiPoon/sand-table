@@ -28,6 +28,7 @@ pub(crate) fn check(
     now: u64,
 ) -> Result<(), Reject> {
     match order {
+        // 군함은 군단에 들지 않는다. 남의 사단의 번호처럼 건너뛴다.
         Order::Assign { divisions, to } => {
             // 진영의 사단이 지금까지 받은 가장 큰 번호보다 길면 같은 사단을 되풀이해 적은 것이다.
             let raised = state.factions[faction.index()].total_raised();
@@ -35,7 +36,7 @@ pub(crate) fn check(
             if divisions.len() > usize::try_from(most).expect("u32는 usize에 들어간다") {
                 return Err(Reject::Malformed);
             }
-            let ours = |&id: &DivisionId| owned(state, id, faction).is_some();
+            let ours = |&id: &DivisionId| troops(world, state, id, faction).is_some();
             if !divisions.iter().any(ours) {
                 return Err(Reject::NotYourDivision);
             }
@@ -58,11 +59,11 @@ pub(crate) fn check(
     }
 }
 
-/// 진영이 가진, 살아 있는 사단의 칸 번호.
-fn owned(state: &State, id: DivisionId, faction: FactionId) -> Option<usize> {
+/// 진영이 가진, 살아 있는 사단의 칸 번호. 군함은 아니다.
+fn troops(world: &World, state: &State, id: DivisionId, faction: FactionId) -> Option<usize> {
     state.division_index(id).filter(|&i| {
         let d = &state.divisions[i];
-        d.faction == faction && d.is_alive()
+        d.faction == faction && d.is_alive() && !world.unit_type(d.unit_type).naval
     })
 }
 
@@ -181,7 +182,7 @@ pub(crate) fn apply(world: &World, state: &mut State, faction: FactionId, order:
             Membership::New => founded,
         };
         for &id in divisions {
-            if let Some(index) = owned(state, id, faction) {
+            if let Some(index) = troops(world, state, id, faction) {
                 state.divisions[index].army = corps;
             }
         }

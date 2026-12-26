@@ -1,9 +1,13 @@
 // Select a corps or field army, assign missions, and edit the current or a queued order.
 
+import { heldLands } from "../alarm";
 import { nationNames } from "../area";
 import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
-import { type ArmyCommand, type Tool, independent, MAX_WAYPOINTS, startable, stoppable, unmanned } from "../ops";
+import { placeName } from "../names";
+import { type ArmyCommand, type Tool, borderCells, frontSize, independent, MAX_WAYPOINTS, restOfCoast, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
+import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, type Sorties, watchFacts, watchOf } from "../fleets";
+import { type Doing, doing, groupOf } from "../roster";
 import type { Army, Mission, Store } from "../store";
 import { directlyLed, standing } from "../standing";
 import { missionName, S } from "../strings";
@@ -14,6 +18,8 @@ export interface ArmyActions {
   select(army: number, add: boolean): void;
   /** List the divisions that are in no corps. */
   loose(): void;
+  /** Pick all warships of a fleet, or those in none (../fleets.ts). `add` is with Ctrl: together with what is picked. */
+  fleet(fleet: number, add: boolean): void;
   /** Make a field army of the picked corps, or of the selected one. */
   group(): void;
   /** Dissolve the picked corps, or the selected one. */
@@ -42,11 +48,17 @@ interface ArmyBarState {
   plans: Army[];
   picked: ReadonlySet<number>;
   loose: boolean; // the divisions in no corps are listed
+  fleets: readonly number[]; // or these fleets
+  marked: ReadonlySet<number>; // corps whose divisions are picked along with warships
   asked: readonly number[]; // the corps one of which is to be picked next, in a match that is followed along (guide.ts)
 }
 
 /** Why a corps that is to receive new divisions gets none, as long as the player does nothing about it. */
 const BLOCKED: ReadonlySet<ProductionProgress> = new Set([ProductionProgress.NO_HUB, ProductionProgress.BARREN, ProductionProgress.GIVEN_UP]);
+
+/** What to say of a fleet in one word: what the first of these that any of its ships does. */
+const PRESSING: readonly Doing[] = ["fighting", "retreating", "blocked", "stranded", "moving", "sailing", "damaged", "recovering"];
+const pressing = (all: readonly Doing[]) => PRESSING.find((what) => all.includes(what));
 
 const DRAG_THRESHOLD = 6; // px before a press on a card becomes a drag
 
@@ -119,15 +131,20 @@ export class ArmyBar {
   private readonly ghost: HTMLElement;
   /** The divisions in no corps, after the cards. */
   private readonly loose: HTMLElement;
+  /** The cards of the corps, and those of the fleets: one row, or two while a corps is selected and its tools take the room beside. */
+  private readonly rows: readonly [corps: HTMLElement, fleets: HTMLElement];
+  /** One for every fleet there can be, and the last for the warships in none. */
+  private readonly fleets: readonly HTMLElement[];
   private drag: { corps: number; x: number; y: number; id: number; ghost?: HTMLElement } | null = null;
   private dragged = false; // the click that ends a drag selects nothing
   private latest: Army[] = [];
   private picking = false; // several corps are picked
   private shownSelected = 0;
+  private shownFleets = "";
   private shownOrders = "";
   private readonly held: Press;
 
-  constructor(parent: HTMLElement, private readonly actions: ArmyActions) {
+  constructor(parent: HTMLElement, private readonly actions: ArmyActions, private readonly sorties: Sorties) {
     this.root = el("nav", "armybar", parent);
     this.root.setAttribute("aria-label", S.armies);
     this.root.hidden = true;
@@ -136,14 +153,23 @@ export class ArmyBar {
     this.cards.setAttribute("role", "group");
     this.cards.setAttribute("aria-label", S.armies);
     this.ghost = el("div", "army founding");
-    this.loose = button(this.cards, "army loose");
+    this.rows = [el("div", "card-row", this.cards), el("div", "card-row", this.cards)];
+    this.loose = button(this.rows[0], "army loose");
     this.loose.dataset.army = "0";
     this.loose.title = S.roster.looseHint;
     this.loose.onclick = () => actions.loose();
+    this.fleets = [...Array.from({ length: MAX_FLEETS }, (_, i) => FLEET + 1 + i), FLEET].map((fleet) => {
+      const card = button(this.rows[1], "army fleet");
+      card.dataset.army = String(fleet);
+      card.title = fleet === FLEET ? S.roster.looseShipsHint : S.roster.fleetHint;
+      card.onclick = (e) => actions.fleet(fleet, e.ctrlKey || e.metaKey);
+      return card;
+    });
     this.cards.addEventListener("wheel", (e) => {
-      if (this.cards.scrollWidth <= this.cards.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const box = this.cards.classList.contains("stacked") ? this.rows.find((r) => r.contains(e.target as Node)) : this.cards;
+      if (!box || box.scrollWidth <= box.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
-      this.cards.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      box.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     }, { passive: false });
 
     this.actionsRow = el("div", "army-actions", this.root);
@@ -283,7 +309,8 @@ export class ArmyBar {
 
   /** Frames with the cards of their corps in them, and the cards of the others, by the number of the first corps. */
   private buildCards(store: Store, plans: Army[]) {
-    this.cards.replaceChildren();
+    const [row] = this.rows;
+    row.replaceChildren();
     this.boxes.clear();
     const card = (parent: HTMLElement, a: Army) => {
       const b = button(parent, "army");
@@ -300,9 +327,9 @@ export class ArmyBar {
     const first = (a: Army) => a.field ? store.corpsNumber(plans.find((c) => c.parent === a.id)?.id ?? 0) || Infinity : store.corpsNumber(a.id);
     const tops = plans.filter((a) => !a.parent).sort((a, b) => first(a) - first(b) || a.id - b.id);
     for (const a of tops) {
-      let parent = this.cards;
+      let parent = row;
       if (a.field) {
-        parent = el("div", "field-frame", this.cards);
+        parent = el("div", "field-frame", row);
         parent.dataset.field = String(a.id);
         parent.style.setProperty("--army", armyColor(store, a.id));
         this.boxes.set(a.id, parent);
@@ -321,16 +348,18 @@ export class ArmyBar {
         b.onpointercancel = (e) => this.endDrag(e, false);
       }
     }
-    this.cards.append(this.loose);
+    row.append(this.loose);
   }
 
   private showCards(store: Store, state: ArmyBarState) {
+    const stacked = state.selected !== 0 && store.divisions.some((d) => d.own && store.isShip(d));
+    this.cards.classList.toggle("stacked", stacked);
     const st = store.static!;
     const { plans, picked } = state;
     const troops = new Map<number, number>();
     for (const d of store.divisions) {
       if (!d.own) continue;
-      const corps = store.plans.corpsOf(d);
+      const corps = groupOf(store, d);
       troops.set(corps, (troops.get(corps) ?? 0) + 1);
     }
     for (const army of plans) {
@@ -341,8 +370,8 @@ export class ArmyBar {
       const under = army.parent !== 0 && army.parent === state.selected;
       box.classList.toggle("selected", selected);
       box.classList.toggle("under-selected", under);
-      box.classList.toggle("picked", picked.has(army.id));
-      card.setAttribute("aria-pressed", String(selected || picked.has(army.id)));
+      box.classList.toggle("picked", picked.has(army.id) || state.marked.has(army.id));
+      card.setAttribute("aria-pressed", String(selected || picked.has(army.id) || state.marked.has(army.id)));
       card.classList.toggle("waiting", army !== store.army(army.id));
       card.classList.toggle("asked", state.asked.includes(army.id));
       card.replaceChildren();
@@ -387,7 +416,7 @@ export class ArmyBar {
     const founding = store.plans.lineup().flatMap(({ id, place }) => (id < 0 ? [place] : []));
     this.ghost.remove();
     if (founding.length) {
-      const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 ? k : 0), 0);
+      const count = [...troops].reduce((n, [corps, k]) => n + (corps < 0 && !isFleet(corps) ? k : 0), 0);
       this.ghost.replaceChildren();
       const name = el("span", "army-name", this.ghost);
       el("kbd", "army-number", name, spans(founding));
@@ -395,13 +424,49 @@ export class ArmyBar {
       el("span", "army-line", this.ghost, S.armyDivisions(count));
       this.loose.before(this.ghost);
     }
+    const card = (box: HTMLElement, count: number, picked: boolean, name: string, line: string) => {
+      box.hidden = !count;
+      box.setAttribute("aria-pressed", String(picked));
+      box.classList.toggle("picked", picked);
+      box.replaceChildren();
+      el("span", "army-name", box, name);
+      el("span", "army-line", box, line);
+    };
     const loose = troops.get(0) ?? 0;
-    this.loose.hidden = !loose;
-    this.loose.setAttribute("aria-pressed", String(state.loose));
-    this.loose.classList.toggle("picked", state.loose);
-    this.loose.replaceChildren();
-    el("span", "army-name", this.loose, S.noArmy);
-    el("span", "army-line", this.loose, S.armyDivisions(loose));
+    card(this.loose, loose, state.loose, S.noArmy, S.armyDivisions(loose));
+    for (const box of this.fleets) {
+      const fleet = Number(box.dataset.army);
+      const ships = store.divisions.filter((d) => d.own && store.isShip(d) && groupOf(store, d) === fleet);
+      const n = fleetNumber(fleet);
+      card(box, ships.length, state.fleets.includes(fleet), S.fleet(n), S.shipCount(ships.length));
+      if (!ships.length) continue;
+      if (n) {
+        const key = el("kbd", "army-number", undefined, `⇧${n}`);
+        key.title = S.fleetKey(n);
+        box.firstElementChild!.prepend(key);
+      }
+      const own = store.fleets.find((f) => f.number === n);
+      const watch = own && watchOf(store, own);
+      const { org, weary } = organization(store, ships);
+      el("span", "mini org", el("span", "army-org", box)).style.width = `${org}%`;
+      box.classList.toggle("weary", weary > 0);
+      box.title = [S.fleetOrg(org, weary), ...(own ? watchFacts(store, own, this.sorties) : [])].join("\n");
+      const busy = pressing(ships.map((d) => doing(store, d).what));
+      const line = box.querySelector<HTMLElement>(".army-line")!;
+      if (stacked && (busy === "fighting" || busy === "retreating")) { // room for one word: this, and the card is red as well
+        line.replaceChildren();
+        el("span", "army-exec", line, S.roster.doing[busy]);
+        continue;
+      }
+      if (weary && stacked) line.replaceChildren();
+      if (weary) el("span", "army-weary", line, stacked ? S.wearyOf(weary, ships.length) : S.wearyShips(weary));
+      if (watch?.text) el("span", watch.stuck ? "army-watch stuck" : "army-watch", box, watch.short ?? watch.text);
+      // The word on the watch says where it goes, and that it rests.
+      const more = busy === "fighting" || busy === "retreating";
+      if (busy && (!watch?.text || more) && !(weary && stacked)) {
+        el("span", "army-exec", box.querySelector<HTMLElement>(".army-watch") ?? line, `${watch?.text ? " · " : ""}${S.roster.doing[busy]}`);
+      }
+    }
   }
 
   update(store: Store, state: ArmyBarState) {
@@ -425,6 +490,13 @@ export class ArmyBar {
     if (state.selected !== this.shownSelected) {
       this.shownSelected = state.selected;
       this.boxes.get(state.selected)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    const fleet = state.fleets.join();
+    if (fleet !== this.shownFleets) {
+      this.shownFleets = fleet;
+      const box = this.fleets.find((b) => Number(b.dataset.army) === state.fleets.at(-1));
+      box?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
 
     const army = plans.find((a) => a.id === state.selected);
@@ -514,9 +586,8 @@ export class ArmyBar {
     }
     const line = el("span", "summary-line", this.summary);
     if (destination !== undefined) {
-      const p = store.static!.provinces[destination];
-      const rest = army.waypoints.map((w) => store.static!.provinces[w]).map((w) => ` → ${w.name || w.key}`).join("");
-      el("span", "destination", line, S.standing.gathering + " · " + (p.name || p.key) + rest);
+      const stops = [destination, ...army.waypoints].map((p) => placeName(store.static, p));
+      el("span", "destination", line, S.standing.gathering + " · " + stops.join(" → "));
       if (army.waypoints.length) el("span", "waypoints", line, S.stops(army.waypoints.length, MAX_WAYPOINTS));
       if (!queue.length && army.parent) el("span", "muted", line, army.resumes ? S.rejoins : S.stays);
     }
@@ -539,7 +610,6 @@ export class ArmyBar {
         li.dataset.orderId = String(orderId);
         li.setAttribute("aria-label", i ? S.nextOrder : S.currentOrder);
         const edit = button(li, "edit");
-        edit.title = S.editHint;
         edit.onclick = () => this.actions.edit(orderId);
         item = li;
       }
@@ -554,18 +624,35 @@ export class ArmyBar {
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
         : mission !== actual.queue[actual.orderIds.indexOf(orderId)] ? S.pending
         : i > 0 ? S.waiting : destination !== undefined ? (army.resumes ? S.resumes : S.meanwhile) : text;
-      const coverage = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + S.coverage(unmanned(store, army).size) : "";
-      el("span", "task-status", edit, status + coverage);
+      const stands = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + coverage(store, army) : "";
+      el("span", "task-status", edit, status + stands);
+      edit.title = mission.ports.length || mission.coast.length ? `${S.coastHint}\n${S.editHint}` : S.editHint;
     });
     this.append.hidden = !queue.length;
     this.append.setAttribute("aria-pressed", String(editing < 0));
   }
 }
 
+/** Where the front of an army has divisions, and where not. */
+function coverage(store: Store, army: Army): string {
+  const front = army.queue[0], empty = unmanned(store, army);
+  if (!front.ports.length && !front.coast.length) return S.coverage(empty.size);
+  const bare = army.due.filter((p) => empty.has(p));
+  const manned = new Set(bare.filter((p) => store.divisionsIn(p).some((d) => d.own && !d.retreating && !store.isShip(d))));
+  const names = (of: number[]) => of.map((p) => placeName(store.static, p));
+  const ports = [S.emptyPorts(names(bare.filter((p) => !manned.has(p)))), S.portsOfOthers(names([...manned]))].filter(Boolean).join(" · ");
+  // "All in place" would sound as if the land in the middle were theirs too.
+  const lands = heldLands(store, front);
+  const [held] = [...lands.filter((land) => land.open.length), ...lands];
+  const count = (of: "cells" | "open") => lands.reduce((n, land) => n + land[of].length, 0);
+  if (held) return [empty.size ? S.coverage(empty.size) : "", ports, S.alarm.held(placeName(store.static, held.province), count("open"), count("cells") - count("open"))].filter(Boolean).join(" · ");
+  return [S.coastCoverage(empty.size, borderCells(front).size > 0, army.due.length > 0, ...restOfCoast(store, army)), ports].filter(Boolean).join(" · ");
+}
+
 function taskLabel(store: Store, mission: Mission): string {
-  const { kind, targets, borders } = mission;
+  const { kind, targets } = mission;
   if (kind === MissionKind.BREACHED) return S.mission[kind];
-  const detail = kind === MissionKind.FRONT ? S.borders(borders.length)
+  const detail = kind === MissionKind.FRONT ? S.front(...frontSize(mission))
     : kind === MissionKind.OCCUPY ? S.progress(targets.filter((p) => store.provinces[p]?.controller === store.factionId).length, targets.length)
     : S.cells(targets.length);
   return missionName(mission, store.static ? nationNames(store.static, mission) : null) + " · " + detail;

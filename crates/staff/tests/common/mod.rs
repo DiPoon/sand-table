@@ -9,12 +9,20 @@ pub mod table;
 pub mod worlds;
 
 use sim::{Command, Engine, FactionId, State, World};
-use staff::{Map, Order, Staff};
+use staff::{Map, Order, Plans, Staff};
 use view::View;
+
+/// 맡긴 계획은 언제 끊겨도 그대로 다시 읽힌다. 번호의 차례 하나만 틀려도 계획 전체가 버려지므로 명령과 뷰마다 본다.
+pub fn check_kept(staff: &mut Staff, map: &Map, faction: FactionId) {
+    let plans = staff.plans();
+    let again = Plans::read(map, faction, &plans.write(map, faction));
+    assert_eq!(again.unwrap(), plans);
+}
 
 /// 참모마다 저마다의 계획으로 두는 판 하나.
 pub struct Game {
     pub world: World,
+    map: Map,
     engine: Engine,
     pub state: State,
     pub staffs: Vec<Staff>,
@@ -26,9 +34,11 @@ impl Game {
         let mut engine = Engine::new(world.clone());
         let state = engine.initial_state(seed);
         let factions = (0..world.factions.len()).map(FactionId::from_index);
-        let staffs = factions.map(|f| Staff::new(Map::of(&world), f)).collect();
+        let map = Map::of(&world);
+        let staffs = factions.map(|f| Staff::new(map.clone(), f)).collect();
         let mut game = Self {
             world,
+            map,
             engine,
             state,
             staffs,
@@ -57,7 +67,9 @@ impl Game {
     pub fn step(&mut self, orders: &[(FactionId, Order)], works: &[Command]) -> Vec<Command> {
         for (faction, order) in orders {
             // 각본은 받을 수 없는 명령도 낸다. 그때는 계획이 그대로다.
-            let _ = self.staffs[faction.index()].order(order);
+            let staff = &mut self.staffs[faction.index()];
+            let _ = staff.order(order);
+            check_kept(staff, &self.map, *faction);
         }
         let mut given = Vec::new();
         for (index, staff) in self.staffs.iter_mut().enumerate() {

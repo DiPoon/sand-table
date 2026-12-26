@@ -201,7 +201,7 @@ fn spans_of(map: &mapgen::Map) -> Vec<(usize, usize)> {
         let of = |unit| {
             map.divisions
                 .iter()
-                .filter(|d| d.army == a && d.unit == unit)
+                .filter(|d| d.army == Some(a) && d.unit == unit)
                 .collect::<Vec<_>>()
         };
         let (infantry, breakthrough, armor) =

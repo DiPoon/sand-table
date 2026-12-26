@@ -131,9 +131,11 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await expect(page.locator(".task-status").first()).toHaveText("모이면 이어 감");
     expect((await page.locator(".armybar").boundingBox())!.height).toBe(tall);
     await shot(page, "gathering");
-    expect((await run(page, 400, there)).ok).toBe(true);
+    // Where they were as it said so: the match runs on until the pause is heard, and the quickest leaves first.
+    const gathered = await run(page, 400, there, `s.divisions.filter((d) => d.own && d.army === ${two}).map((d) => d.province)`);
+    expect(gathered.ok).toBe(true);
     await expect(toast(page, "모두 모였습니다. 하던 작전으로 돌아갑니다.")).toBeVisible();
-    expect(new Set(await at(two))).toEqual(new Set([berlin]));
+    expect(new Set(gathered.caught as number[])).toEqual(new Set([berlin]));
     expect(await planned(page, two)).toMatchObject({ running: true, queue: [{}] });
     await shot(page, "resumed");
     await advance(page, 2);

@@ -88,7 +88,7 @@ pub(crate) fn split(map: &Map) -> Result<Vec<usize>, GenerateError> {
     Ok(half)
 }
 
-/// 첫 진영의 것을 모두 짝에 옮겨 둘째 진영을 만든다.
+/// 첫 진영의 것을 모두 짝에 옮겨 둘째 진영을 만든다. 군함의 자리(바다)의 짝도 바다다.
 pub(crate) fn complete(map: &mut Map) {
     let states = map.states.len();
     for p in 0..map.provinces.len() {
@@ -150,10 +150,10 @@ pub(crate) fn complete(map: &mut Map) {
             unit: division.unit,
             name: division.name.clone(),
             at: twin(division.at),
-            army: 2 * division.army + 1,
+            army: division.army.map(|a| 2 * a + 1),
         };
         map.divisions.push(Division {
-            army: 2 * division.army,
+            army: division.army.map(|a| 2 * a),
             ..division
         });
         map.divisions.push(other);

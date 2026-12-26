@@ -91,7 +91,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
       await a.waitForFunction((goal) => window.sandtable.store.corps().every((c) => c.destination === goal), goal);
     }
     const last = goals.at(-1)!;
-    await a.waitForFunction((goal) => window.sandtable.store.divisions.every((d) => !d.own || d.province === goal || d.path.at(-1) === goal), last);
+    await a.waitForFunction((goal) => window.sandtable.store.divisions.every((d) => !d.own || window.sandtable.store.isShip(d) || d.province === goal || d.path.at(-1) === goal), last);
     expect(await own(a)).toMatchObject({ served: 0 });
     await shot(a, "1-planned-while-paused");
     await advance(a, 1);

@@ -142,3 +142,7 @@ divisions:
   - {faction: madrost, type: armor, name: "5th Armored", at: p0541, army: a6}
   - {faction: fuzaldhas, type: armor, name: "6th Armored", at: p0679, army: a5}
   - {faction: madrost, type: armor, name: "6th Armored", at: p0680, army: a6}
+  - {faction: fuzaldhas, type: warship, name: "1st Warship", at: p0628}
+  - {faction: madrost, type: warship, name: "1st Warship", at: p0627}
+  - {faction: fuzaldhas, type: warship, name: "2nd Warship", at: p0628}
+  - {faction: madrost, type: warship, name: "2nd Warship", at: p0627}

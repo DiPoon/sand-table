@@ -86,8 +86,10 @@ fn check_works(
                     progress,
                 } => {
                     let unit = world.unit_types.get(unit_type.index());
+                    let ship = unit.is_some_and(|u| u.naval);
                     state.provinces[at.index()].hub > 0
                         && unit.is_some_and(|u| (0..u.raise_cost).contains(&progress))
+                        && (!ship || (army.is_none() && world.is_harbor(at)))
                         && army.is_none_or(|a| {
                             state
                                 .army(a)
@@ -129,6 +131,7 @@ fn check_sends(world: &World, sends: &Sends, defeated: bool) -> Result<(), Inval
         // 다 옮긴 것은 다음 틱까지 0으로 남는다.
         let fits = (0..=rules.max_send).contains(&send.left)
             && (0..=rules.max_send).contains(&send.moved)
+            && (0..=send.moved).contains(&send.lost)
             && crate::sends::check(world, &send.path, 1).is_ok();
         if !fits {
             return Err(InvalidState("send"));
@@ -148,12 +151,25 @@ impl State {
             return fail("province count");
         }
         let known_faction = |index: usize| index < world.factions.len();
-        for province in &self.provinces {
+        for (index, province) in self.provinces.iter().enumerate() {
+            let id = ProvinceId::from_index(index);
             if province
                 .controller
                 .is_some_and(|f| !known_faction(f.index()))
             {
                 return fail("province controller");
+            }
+            // 바다에는 주인도 시설도 재고도 없다.
+            if world.is_sea(id)
+                && (province.controller.is_some()
+                    || province.factory > 0
+                    || province.hub > 0
+                    || province.factory_work > 0
+                    || province.hub_work > 0
+                    || province.in_battle
+                    || province.stock > 0)
+            {
+                return fail("sea province");
             }
             // 레벨은 규칙의 표를 찾는 번호로 쓴다. 표에 없는 레벨이면 엔진이 멈춘다.
             let known_level = |table: &[i64], level: u8| usize::from(level) <= table.len();
@@ -243,6 +259,7 @@ impl State {
                 works,
                 lost: _, // 어떤 수든 된다
                 defeat,
+                sunk,
             } = book;
             let faction = FactionId::from_index(index);
             if let Some(Defeat {
@@ -256,6 +273,12 @@ impl State {
                 if !fits {
                     return fail("defeat");
                 }
+            }
+            let at_sea = |l: &crate::Loss| {
+                l.at.index() < world.provinces.len() && world.is_sea(l.at) && l.amount > 0
+            };
+            if !sunk.is_sorted_by(|a, b| a.at < b.at) || !sunk.iter().all(at_sea) {
+                return fail("losses at sea");
             }
             // 진 진영에는 사단도 일도 땅도 남지 않는다. 남아 있으면 엔진이 그대로 움직인다.
             if defeat.is_some()
@@ -301,15 +324,16 @@ impl State {
             if division.location.index() >= world.provinces.len() {
                 return fail("division location");
             }
-            // 후퇴 중이 아니면서 남의 칸에 있는 사단은 거기 들어와 싸우는 사단뿐이다.
-            let at_home = self.controller(division.location) == Some(division.faction);
+            // 후퇴 중이 아니면서 남의 칸에 있는 사단은 거기 들어와 싸우는 사단뿐이다. 바다에는 주인이 없다.
+            let at_home = self.controller(division.location) == Some(division.faction)
+                || world.is_sea(division.location);
             let entry_fits = match division.entry {
                 Some(entry) => {
                     !at_home
                         && !division.retreating
                         && entry.tick <= self.tick
                         && known_province(entry.from)
-                        && world.edge(entry.from, division.location).is_some()
+                        && world.step(entry.from, division.location).is_some()
                 }
                 None => at_home || division.retreating,
             };
@@ -323,6 +347,19 @@ impl State {
             if !division.is_alive() || division.strength > max {
                 return fail("division strength");
             }
+            // 군함은 바다를 떠나지 않고, 군단에 들지 않는다.
+            let ship = world.unit_type(division.unit_type).naval;
+            let at_sea = |p: ProvinceId| known_province(p) && world.is_sea(p);
+            if ship
+                && (division.army.is_some()
+                    || !at_sea(division.location)
+                    || !division.path.iter().all(|&p| at_sea(p)))
+            {
+                return fail("warship");
+            }
+            if division.raided && !ship {
+                return fail("raider");
+            }
             if let Some(army) = division.army {
                 let fits = self
                     .army(army)
@@ -332,10 +369,10 @@ impl State {
                 }
             }
             // 경로의 한 걸음마다 앞 칸에서 이웃으로 들어갈 수 있어야 한다. 이동 단계가
-            // 이것을 믿고 간선 비용을 찾는다.
+            // 이것을 믿고 걸음의 비용을 찾는다.
             let mut from = division.location;
             for &to in &division.path {
-                if to.index() >= world.provinces.len() || world.edge_cost(from, to).is_none() {
+                if to.index() >= world.provinces.len() || world.step(from, to).is_none() {
                     return fail("division path");
                 }
                 from = to;

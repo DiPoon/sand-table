@@ -2,11 +2,13 @@
 
 use alloc::vec::Vec;
 
-use sim::{FactionId, ProvinceId};
+use sim::{ArmyId, FactionId, ProvinceId};
 use staff::{Map, Order, Staff};
 use view::View;
 
 use crate::ground::Ground;
+use crate::lanes::Lanes;
+use crate::navy::{Landing, Navy};
 use crate::offensive::{self, Course, Goal, Offensive, Plan};
 use crate::organize::{self, Corps};
 use crate::tuning;
@@ -50,6 +52,10 @@ pub struct General {
     losses: Vec<Loss>,
     /// 자동 생산 목록을 다시 정할 틱.
     list_due: u64,
+    /// 바다의 일.
+    navy: Navy,
+    /// 막아 둔 바닷길.
+    lanes: Lanes,
 }
 
 impl General {
@@ -74,7 +80,14 @@ impl General {
             shunned: Vec::new(),
             losses: Vec::new(),
             list_due: 0,
+            navy: Navy::new(),
+            lanes: Lanes::default(),
         }
+    }
+
+    /// 바다 `most`칸 안의 제 땅끼리 남는 사단을 나눈다. 0이면 나누지 않는다.
+    pub(crate) fn share_over_sea(&mut self, most: u32) {
+        self.navy.ferry = most;
     }
 
     /// 벌이고 있는 공세.
@@ -82,37 +95,53 @@ impl General {
         self.offensive.as_ref()
     }
 
-    /// 새 뷰를 본 참모에게 지시한다. 따질 때가 아니면 아무것도 하지 않고 거짓이다.
-    pub fn decide(&mut self, map: &Map, view: &View, staff: &mut Staff) -> bool {
-        let due = match self.judged {
+    /// 벌이고 있는 상륙.
+    pub fn landing(&self) -> Option<&Landing> {
+        self.navy.landing.as_ref()
+    }
+
+    /// 따질 때가 아니어도 틱마다 보는 것.
+    pub(crate) fn watch(&mut self, map: &Map, view: &View) {
+        self.navy.watch(map, view, self.us);
+        self.lanes.watch(map, view);
+    }
+
+    /// 따질 때까지 기다리면 늦는 것을 세운다.
+    pub(crate) fn halt(&self, view: &View, staff: &mut Staff) {
+        self.navy.halt(view, self.us, staff);
+    }
+
+    /// 이 뷰에서 따질 때인가.
+    pub fn is_due(&self, view: &View) -> bool {
+        match self.judged {
             None => true,
             // 따질 틱을 지났는가로 본다: 늦은 상대는 틱을 건너뛰어 보므로 꼭 그 틱을 보지 못할 수 있다.
             Some(judged) => {
                 let turn = |tick: u64| (tick + u64::from(self.us.get())) / tuning::JUDGE_EVERY;
                 turn(view.tick) != turn(judged)
             }
-        };
-        if !due {
-            return false;
         }
-        if self.judged.is_none() {
-            self.rest = view.tick + tuning::SETTLE;
-        }
-        self.judged = Some(view.tick);
-        self.judge(&Ground::new(map, view, self.us), staff);
-        true
     }
 
-    fn judge(&mut self, ground: &Ground, staff: &mut Staff) {
+    /// 한 번 따져 참모에게 지시한다.
+    pub(crate) fn judge(&mut self, ground: &Ground, staff: &mut Staff) {
+        let tick = ground.view.tick;
+        if self.judged.is_none() {
+            self.rest = tick + tuning::SETTLE;
+        }
+        self.judged = Some(tick);
         let control: Vec<_> = ground.view.provinces.iter().map(|p| p.controller).collect();
         let before = core::mem::replace(&mut self.control, control);
         self.note_losses(ground, &before);
 
         let mut corps = organize::corps(ground);
-        organize::enlist(ground, &mut corps, staff, |id| {
-            self.offensive.as_ref().is_some_and(|o| o.uses(id))
-        });
-        organize::hold_borders(ground, &corps, staff);
+        let busy = |id| self.attacks(id) || self.navy.uses(id);
+        organize::enlist(ground, &mut corps, staff, busy);
+        // 상륙하러 나간 군단은 땅에서 치는 데 부르지 않는다.
+        for c in corps.iter_mut().filter(|c| self.navy.uses(c.id)) {
+            c.moving = true;
+        }
+        organize::hold_borders(ground, &corps, staff, self.navy.alarmed);
         if ground.view.tick >= self.list_due {
             self.list_due = ground.view.tick + tuning::LIST_EVERY;
             let list = organize::production(ground, staff, self.home_factories);
@@ -121,9 +150,19 @@ impl General {
             }
         }
         self.campaign(ground, &corps, staff, &before);
-        organize::release(staff, |id| {
-            self.offensive.as_ref().is_some_and(|o| o.uses(id))
-        });
+        let mut navy = core::mem::take(&mut self.navy);
+        let attacks = |id| self.attacks(id);
+        let home = |p: ProvinceId| self.home[p.index()];
+        let strikes = self.policy.strikes(tick);
+        navy.judge(ground, &corps, staff, strikes, attacks, home);
+        self.navy = navy;
+        self.lanes.judge(ground, staff);
+        organize::release(staff, |id| self.attacks(id) || self.navy.uses(id));
+    }
+
+    /// 땅에서 치러 나간 군단인가.
+    fn attacks(&self, id: ArmyId) -> bool {
+        self.offensive.as_ref().is_some_and(|o| o.uses(id))
     }
 
     /// 빼앗기고 있어 `target`을 치러 나서지 못하는가. 거두는 문턱보다 낮다([`tuning::CALM`]).

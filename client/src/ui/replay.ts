@@ -32,7 +32,7 @@ export class ReplayScreen {
   private readonly paceButtons: HTMLButtonElement[] = [];
   private readonly modeButtons = new Map<MapMode, HTMLButtonElement>();
   private readonly hl: Highlight = {
-    province: -1, hover: -1, selected: new Set(), pending: [], rings: new Set(), site: null, offered: [], loose: false,
+    province: -1, hover: -1, selected: new Set(), pending: [], rings: new Set(), site: null, offered: [], havens: [], watched: [], loose: false,
     mode: "political", armies: [], army: 0, picked: new Set(), stroke: null,
   };
   /** What was under the button when it went down: the map may have moved on by the time it is up. */

@@ -257,6 +257,8 @@ pub enum RejectReason {
     InvalidRoute,
     /// 가동 중인 자기 허브가 있는 칸이 아니다.
     NoHub,
+    /// 군함을 만들라는 허브가 항구가 아니다: 바다에 닿아 있지 않거나, 다른 바다로 나갈 수 없는 막힌 바다에만 닿아 있다.
+    NoPort,
     /// 일이 이미 없다.
     UnknownWork,
     /// 벌여 둔 일이 [`crate::works::MAX_WORKS`]개다.
@@ -296,6 +298,7 @@ impl RejectReason {
             Self::SendsFull => 28,
             Self::UnknownSend => 29,
             Self::Stale => 30,
+            Self::NoPort => 31,
         }
     }
 }
@@ -316,6 +319,7 @@ impl fmt::Display for RejectReason {
             Self::MaxLevel => "MAX_LEVEL",
             Self::InvalidRoute => "INVALID_ROUTE",
             Self::NoHub => "NO_HUB",
+            Self::NoPort => "NO_PORT",
             Self::UnknownWork => "UNKNOWN_WORK",
             Self::WorksFull => "WORKS_FULL",
             Self::MatchOver => "MATCH_OVER",

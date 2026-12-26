@@ -22,6 +22,8 @@ export interface Stack<M extends Member = Member> {
   key: string;
   faction: number;
   members: M[];
+  /** Of a kind that is not drawn together with the others. */
+  apart: boolean;
   /** The middle of where they stand, on the map. */
   at: Point;
 }
@@ -59,13 +61,16 @@ export class Places {
   }
 }
 
-/** Gathers divisions by place and faction, in an order that does not depend on theirs. */
-export function stacks<M extends Member>(divisions: readonly M[], place: Int32Array, sites: readonly Point[]): Stack<M>[] {
+/** Gathers divisions by place and faction, in an order that does not depend on theirs. Those that are `apart` keep to themselves. */
+export function stacks<M extends Member>(
+  divisions: readonly M[], place: Int32Array, sites: readonly Point[], apart: (d: M) => boolean = () => false,
+): Stack<M>[] {
   const by = new Map<string, Stack<M>>();
   for (const d of divisions) {
-    const key = `${place[d.province]} ${d.faction}`;
+    const own = apart(d);
+    const key = `${place[d.province]} ${d.faction}${own ? " apart" : ""}`;
     let s = by.get(key);
-    if (!s) by.set(key, (s = { key, faction: d.faction, members: [], at: { x: 0, y: 0 } }));
+    if (!s) by.set(key, (s = { key, faction: d.faction, members: [], apart: own, at: { x: 0, y: 0 } }));
     s.members.push(d);
     s.at.x += sites[d.province].x;
     s.at.y += sites[d.province].y;

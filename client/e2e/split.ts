@@ -15,11 +15,13 @@ const SECONDS: Record<string, number> = {
   "cut-off.spec.ts": 60,
   "kept-plans.spec.ts": 50,
   "rejoin.spec.ts": 40,
+  "navy.spec.ts": 40,
   "guide.spec.ts": 40,
   "building.spec.ts": 40,
   "receive.spec.ts": 40,
   "duel.spec.ts": 35,
   "staff.spec.ts": 25,
+  "crossing.spec.ts": 25,
 };
 /** Any other one, and one that is new. */
 const OTHERS = 13;

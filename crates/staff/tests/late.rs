@@ -6,8 +6,11 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use sim::testkit::{add_army, add_division, grid};
-use sim::{ArmyId, Command, DivisionId, Engine, FactionId, Membership, ProvinceId, State, World};
+use sim::testkit::{add_army, add_division, flood, grid, infantry, warship};
+use sim::{
+    ArmyId, Command, DivisionId, Engine, FactionId, Membership, ProvinceId, State, UnitTypeId,
+    World,
+};
 use staff::{Map, Order, Staff, Task};
 use view::View;
 
@@ -72,6 +75,49 @@ impl Late {
             add_division(&mut world, 0, at, Some(corps));
         }
         Self::new(world, delay)
+    }
+
+    /// 10 × 3 격자를 가운데의 바다 두 줄(4, 5)이 가른다. 왼쪽 땅에 사단 셋의 군단 하나(1)와 빈 군단 하나(2), 바다에 우리 군함
+    /// 하나. 오른쪽 땅은 `theirs`면 적의 것이고 해안(16)을 적의 사단이 지킨다. 아니면 그 끝의 칸만 적의 것이다.
+    fn coast(delay: usize, theirs: bool) -> Self {
+        let mut world = grid(10, 3, 2, 0);
+        world.unit_types = vec![infantry(), warship()];
+        for (at, owner) in world.initial_control.iter_mut().enumerate() {
+            let left = at % 10 < if theirs { 6 } else { 9 };
+            *owner = Some(FactionId::from_index(usize::from(!left)));
+        }
+        for at in (0..30).filter(|at| (4..6).contains(&(at % 10))) {
+            world.initial_control[at] = None;
+            let near: Vec<usize> = (0..30_usize)
+                .filter(|n| (n / 10).abs_diff(at / 10) + (n % 10).abs_diff(at % 10) == 1)
+                .collect();
+            flood(&mut world, at, &near);
+        }
+        world.provinces[0].factory = 1; // 시설이 없는 진영은 진다
+        world.provinces[29].factory = 1;
+        let corps = add_army(&mut world, 0, "A");
+        add_army(&mut world, 0, "B");
+        for at in [1, 11, 21] {
+            add_division(&mut world, 0, at, Some(corps));
+        }
+        add_division(&mut world, 0, 4, None);
+        world.initial_divisions[3].unit_type = UnitTypeId(1);
+        if theirs {
+            add_division(&mut world, 1, 16, None);
+        }
+        Self::new(world, delay)
+    }
+
+    /// 참모가 보는 뷰에서 군단의 사단이 바다에 뜰 때까지.
+    fn sail(&mut self) {
+        for _ in 0..200 {
+            let seen = self.staff.observed().1;
+            if seen.iter().any(|d| d.id.0 <= 3 && d.location.0 % 10 == 4) {
+                return;
+            }
+            self.lead(1);
+        }
+        panic!("never at sea");
     }
 
     fn order(&mut self, order: &Order) {
@@ -293,6 +339,56 @@ fn without_an_answer_a_march_is_on_its_way() {
     assert_eq!(marches(&mut game.staff), 1);
 }
 
+/// 배를 타고 내리는 이동도 그렇다. 바다에 뜬 채 명령이 거둬져 내린 다음에 멈출 때도, 해안에서 져 바다로 물러날 때도, 군함도 같은
+/// 이동을 다시 내지 않는다.
+#[test]
+fn marches_over_the_sea_are_given_once() {
+    let army = ArmyId(1);
+    type Act<'a> = &'a dyn Fn(&mut Late);
+    let none: Act = &|_| {};
+    let acts: [(&str, Act); 5] = [
+        ("goes on", none),
+        ("cancel", &|g| g.order(&Order::Cancel { army })),
+        ("dissolve", &|g| {
+            let army = g.staff.observed().0[0].named();
+            g.order(&Order::DissolveCorps { army });
+        }),
+        ("another corps", &|g| {
+            let to = Membership::Corps(g.staff.observed().0[1].named());
+            let divisions = vec![DivisionId(1), DivisionId(2), DivisionId(3)];
+            g.order(&Order::Assign { divisions, to });
+        }),
+        ("turn back", &|g| {
+            let destination = p(11);
+            g.order(&Order::MoveArmy { army, destination });
+        }),
+    ];
+    for theirs in [false, true] {
+        for (what, act) in acts {
+            let ends = if what == "turn back" { 11 } else { 16 };
+            for delay in [0, 2] {
+                let mut game = Late::coast(delay, theirs);
+                let destination = p(16);
+                game.order(&Order::MoveArmy { army, destination });
+                game.order(&Order::Move {
+                    division: DivisionId(4),
+                    destination: p(25),
+                });
+                game.sail();
+                act(&mut game);
+                game.lead(250);
+                let case = format!("{what}, delay {delay}, theirs {theirs}");
+                assert!(game.state.tick > 250, "{case}: it is over");
+                assert_eq!(game.again, 0, "{case}");
+                let places = game.places();
+                if !theirs {
+                    assert_eq!(places[..3], [p(ends); 3], "{case}");
+                }
+            }
+        }
+    }
+}
+
 /// 모이는 군단을 해체하라고 했는데 서버가 거부했다. 뷰가 늦어도 사단들은 모이라고 한 곳에 서고, 같은 이동을 거듭 내지 않는다.
 #[test]
 fn a_corps_that_is_not_dissolved_gathers_however_late_the_views() {
@@ -347,6 +443,247 @@ fn a_corps_that_is_dissolved_leaves_its_divisions_where_they_would_be_on_time() 
             let expected = on_time.get_or_insert_with(|| places.clone());
             assert_eq!(places, *expected, "delay {delay}, turned at {turn}");
         }
+    }
+}
+
+/// 바다를 건너는 군단을 해체하라고 했는데 서버가 거부하면, 하던 대로 모두 건너가 모인다.
+#[test]
+fn a_corps_at_sea_that_is_not_dissolved_goes_on_over_it() {
+    for heard_after in [0, 1, 3] {
+        for delay in [0, 2] {
+            let mut game = Late::coast(delay, false);
+            let army = ArmyId(1);
+            let destination = p(17); // 해안(16)의 안쪽
+            game.order(&Order::MoveArmy { army, destination });
+            game.sail();
+            let named = army.since(0);
+            game.refuses = true;
+            game.order(&Order::DissolveCorps { army: named });
+            game.lead(heard_after);
+            let refused = sim::Order::DissolveCorps { army: named };
+            game.order(&Order::Dropped(refused));
+            game.lead(250);
+            let case = format!("delay {delay}, heard after {heard_after}");
+            assert_eq!(game.places()[..3], [p(17); 3], "{case}");
+        }
+    }
+}
+
+/// 부두에서 바다 건너로 모이라고 하자마자 해체하라고 했고, 거부된 것을 듣지 못한 채 다시 접속했다. 우리 땅으로 건너려던 것이면 길 없이
+/// 서 있어도 쉬는 것이 아니다. 적의 해안에 내리려던 것이면 지친 사단은 부두에서 쉰다.
+#[test]
+fn a_corps_on_the_quay_that_was_not_dissolved_sails_after_joining_again() {
+    for theirs in [false, true] {
+        let mut game = Late::coast(0, theirs);
+        let army = ArmyId(1);
+        let to = |at| Order::MoveArmy {
+            army,
+            destination: p(at),
+        };
+        game.order(&to(13));
+        game.lead(200);
+        assert_eq!(game.places()[..3], [p(13); 3]);
+        for d in &mut game.state.divisions[..3] {
+            d.org = 300;
+        }
+        game.order(&to(16));
+        // 같은 틱 안에, 떠나라는 이동을 낸 다음에 해체하라고 했다. 그 이동은 정지로 덮인다.
+        assert_eq!(game.staff.commands().len(), 3);
+        let army = army.since(0);
+        game.order(&Order::DissolveCorps { army });
+        game.staff.commands();
+        let plans = game.staff.plans();
+        game.engine.step(&mut game.state, &[]);
+        let map = Map::of(game.engine.world());
+        let view = View::build(game.engine.world(), &game.state, us());
+        game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+        game.lead(2);
+        let resting = |d: &staff::Division| d.assignment == staff::Assignment::Recovering;
+        let resting = game.staff.observed().1.iter().filter(|d| resting(d));
+        assert_eq!(resting.count(), if theirs { 3 } else { 0 });
+        if !theirs {
+            game.lead(250);
+            assert_eq!(game.places()[..3], [p(16); 3]);
+        }
+    }
+}
+
+/// 해체하라고 하고 바로 끊겼는데, 서버가 해체한 다음에 돌아왔다. 바다 칸을 거쳐 해안으로 가던 사단들은 그래도 첫 해안에 내린다.
+#[test]
+fn a_corps_dissolved_at_sea_while_the_page_was_away_lands() {
+    let mut game = Late::coast(0, false);
+    let army = ArmyId(1);
+    game.order(&Order::MoveArmy {
+        army,
+        destination: p(15),
+    });
+    game.order(&Order::MoveArmyNext {
+        army,
+        destination: p(17),
+    });
+    game.sail();
+    let army = army.since(0);
+    game.order(&Order::DissolveCorps { army });
+    let plans = game.staff.plans();
+    let order = sim::Order::DissolveCorps { army };
+    let faction = us();
+    let command = Command { faction, order };
+    game.engine.step(&mut game.state, &[command]);
+    let map = Map::of(game.engine.world());
+    let view = View::build(game.engine.world(), &game.state, us());
+    game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+    game.lead(250);
+    assert_eq!(game.places()[..3], [p(16); 3]);
+}
+
+/// 안쪽으로 건너가던 군단을 거뒀는데, 계획만 닿고 길을 줄이는 이동은 닿지 않았다. 바다에 있을 때 돌아오든 이미 내려 안쪽으로 걷고 있을
+/// 때 돌아오든, 바다에 나갔던 사단은 처음 닿은 해안에서 멈춘다.
+#[test]
+fn a_crossing_whose_shorter_way_was_lost_still_stops_on_the_shore() {
+    let (mut at_sea, mut ashore) = (0, 0);
+    for away in 0..60 {
+        let mut game = Late::coast(0, false);
+        let army = ArmyId(1);
+        game.order(&Order::MoveArmy {
+            army,
+            destination: p(17),
+        });
+        game.sail();
+        game.order(&Order::Cancel { army });
+        let plans = game.staff.plans();
+        for _ in 0..away {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let map = Map::of(game.engine.world());
+        let view = View::build(game.engine.world(), &game.state, us());
+        let inland: Vec<_> = game.places().iter().map(|&at| at == p(17)).collect();
+        for d in &game.state.divisions[..3] {
+            at_sea += usize::from(game.engine.world().is_sea(d.location));
+            ashore += usize::from(d.location == p(16) && !d.path.is_empty());
+        }
+        game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+        assert_eq!(game.staff.cut_short(), [], "{away}"); // 뜻대로 멈추는 것이다
+        game.lead(250);
+        let world = game.engine.world();
+        for (&at, inland) in game.places()[..3].iter().zip(inland) {
+            assert!(
+                !world.is_sea(at) && (at == p(17)) == inland,
+                "{away}: {at:?}"
+            );
+        }
+    }
+    assert!(at_sea > 0 && ashore > 0, "{at_sea} {ashore}");
+}
+
+/// 바다까지만 보낸 군단을 건너편으로 다시 보냈다가 거뒀는데, 그 이동이 모두 닿지 않았다. 서버의 길은 바다에서 끝난다. 가는 중에 돌아오면
+/// 해안까지 이어 간다. 이미 그 바다에 서 버렸으면 거기 남고, 그런 사단만 알린다.
+#[test]
+fn a_crossing_left_at_sea_by_a_lost_order_is_told() {
+    let mut most = 0;
+    for away in 0..60 {
+        let mut game = Late::coast(0, false);
+        let army = ArmyId(1);
+        let to = |at| Order::MoveArmy {
+            army,
+            destination: p(at),
+        };
+        game.order(&to(15));
+        game.sail();
+        game.order(&to(17));
+        assert_eq!(game.staff.commands().len(), 3); // 닿지 않는다
+        game.engine.step(&mut game.state, &[]);
+        let view = View::build(game.engine.world(), &game.state, us());
+        game.staff.observe(&view);
+        game.order(&Order::Cancel { army });
+        let plans = game.staff.plans();
+        for _ in 0..away {
+            game.engine.step(&mut game.state, &[]);
+        }
+        let map = Map::of(game.engine.world());
+        let view = View::build(game.engine.world(), &game.state, us());
+        game.staff = Staff::restart(map, us(), &view, &[], Some(&plans));
+        let told = game.staff.cut_short().to_vec();
+        most = most.max(told.len());
+        game.lead(250);
+        let world = game.engine.world();
+        let troops = game.state.divisions[..3].iter();
+        let left = troops.filter(|d| world.is_sea(d.location));
+        assert_eq!(left.map(|d| d.id).collect::<Vec<_>>(), told, "{away}");
+    }
+    assert_eq!(most, 3);
+}
+
+/// 페이지는 떠 있는데 길을 줄이는 이동만 잃었다. 서버의 길이 안쪽까지 남아 있어도 처음 닿는 해안에서 멈춘다.
+#[test]
+fn a_crossing_whose_shorter_way_never_arrived_stops_on_the_shore() {
+    let mut game = Late::coast(0, false);
+    let army = ArmyId(1);
+    game.order(&Order::MoveArmy {
+        army,
+        destination: p(17),
+    });
+    game.sail();
+    game.order(&Order::Cancel { army });
+    assert_ne!(game.staff.commands(), []);
+    for _ in 0..3 {
+        game.engine.step(&mut game.state, &[]); // 그사이의 뷰도 보지 못했다
+    }
+    game.lead(250);
+    assert!(game.places()[..3].iter().all(|&at| at != p(17)));
+    assert!(game.places().contains(&p(16)));
+}
+
+/// 바다 칸을 거쳐 모이던 야전군에서, 군단을 해체하라고 하고 바로 야전군의 명령도 거뒀다. 서버가 해체를 거부해도 바다에 남지 않는다.
+#[test]
+fn a_corps_that_was_not_dissolved_lands_when_its_field_army_is_called_off() {
+    for heard_after in [0, 1, 3] {
+        for steps in [0, 3, 6, 9, 12] {
+            let mut game = Late::coast(0, false);
+            let army = ArmyId(1);
+            game.order(&Order::CreateField { army });
+            let mut armies = game.staff.observed().0.iter();
+            let army = armies.find(|a| a.field && !a.dissolved).unwrap().id;
+            let destination = p(15);
+            game.order(&Order::MoveArmy { army, destination });
+            let destination = p(17);
+            game.order(&Order::MoveArmyNext { army, destination });
+            game.sail();
+            game.lead(steps);
+            let named = ArmyId(1).since(0);
+            game.refuses = true;
+            game.order(&Order::DissolveCorps { army: named });
+            game.order(&Order::Cancel { army });
+            game.lead(heard_after);
+            let refused = sim::Order::DissolveCorps { army: named };
+            game.order(&Order::Dropped(refused));
+            game.lead(250);
+            let places = &game.places()[..3];
+            let sea = places.iter().any(|&at| game.engine.world().is_sea(at));
+            assert!(!sea, "{heard_after}, {steps}: {places:?}");
+        }
+    }
+}
+
+/// 지키는 함대는 뷰를 늦게 읽어도 나서라는 이동과 돌아오라는 이동을 한 번씩만 낸다.
+#[test]
+fn a_late_view_does_not_repeat_the_moves_of_a_watch() {
+    for delay in DELAYS {
+        let mut game = Late::coast(delay, false);
+        // 왼쪽 해안 앞(24)에 적의 사단이 떠 있다.
+        let mut foe = game.state.divisions[0].clone();
+        (foe.id, foe.faction) = (DivisionId(9), FactionId::from_index(1));
+        (foe.location, foe.army) = (p(24), None);
+        game.state.divisions.push(foe);
+        game.order(&Order::WatchFleet { fleet: 1, on: true });
+        game.lead(30 + delay);
+        let at = |game: &Late| {
+            let ship = game.state.divisions.iter().find(|d| d.id.0 == 4);
+            ship.unwrap().location
+        };
+        assert_eq!((at(&game), game.given), (p(24), 1), "{delay}");
+        game.state.divisions.retain(|d| d.id.0 != 9);
+        game.lead(40 + 2 * delay);
+        assert_eq!((at(&game), game.given), (p(4), 2), "{delay}");
     }
 }
 
@@ -434,5 +771,64 @@ fn a_division_does_not_wait_for_a_corps_that_is_gone() {
         if delay <= 5 {
             assert_eq!(game.places()[1], p(28), "delay {delay}");
         }
+    }
+}
+
+/// 다른 쪽으로 가라고 낸 것이 닿지 않은 동안 마음을 되돌리면, 걸어온 만큼을 그대로 둔다.
+#[test]
+fn a_change_of_mind_that_never_arrived_costs_no_steps() {
+    let mut game = Late::corps(0);
+    let to = |at| Order::Move {
+        division: DivisionId(2),
+        destination: p(at),
+    };
+    game.order(&to(26));
+    game.lead(6);
+    let walked = |game: &Late| {
+        let d = &game.state.divisions[1];
+        assert_eq!((d.location, d.path.front()), (p(24), Some(&p(25))));
+        d.progress
+    };
+    let before = walked(&game);
+    game.lost = Some(game.given + 1);
+    game.order(&to(36));
+    game.lead(1);
+    game.order(&to(26));
+    // 화면은 틱 사이에도 낼 것을 묻는다. 같은 것을 또 내지 않는다.
+    let back = game.staff.commands();
+    assert!(matches!(
+        &back[..],
+        [sim::Order::March { afresh: false, .. }]
+    ));
+    assert_eq!(game.staff.commands(), []);
+    // 같은 틱에 몇 번을 더 바꿔도, 되돌리기 전의 다른 쪽을 잊지 않는다.
+    let mut back = back;
+    for at in [27, 28] {
+        game.order(&to(at));
+        back = game.staff.commands();
+        let keeps = matches!(&back[..], [sim::Order::March { afresh: false, .. }]);
+        assert!(keeps, "{at}: {back:?}");
+    }
+    let commands = back.into_iter().map(|order| Command {
+        faction: us(),
+        order,
+    });
+    let commands: Vec<_> = commands.collect();
+    game.engine.step(&mut game.state, &commands);
+    assert!(walked(&game) > before);
+}
+
+/// 쫓는 군함도 그렇다. 적이 그대로 보이지 않으면 늦은 뷰를 볼 때마다 이동을 다시 내지 않는다.
+#[test]
+fn a_chase_seen_late_does_not_repeat_its_orders() {
+    for delay in DELAYS {
+        let mut game = Late::coast(delay, true);
+        game.order(&Order::Chase {
+            ships: vec![DivisionId(4)],
+            prey: vec![DivisionId(5)],
+            at: p(24),
+        });
+        game.lead(40);
+        assert_eq!((game.given, game.again), (1, 0), "delay {delay}");
     }
 }

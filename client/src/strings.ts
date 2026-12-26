@@ -5,9 +5,10 @@ import type { Tool } from "./ops";
 import type { Part } from "./perf";
 import type { Advice } from "./lack";
 import type { Doing } from "./roster";
+import type { Enemies, Fought, Watched } from "./sea-news";
 import type { BuildTool } from "./works";
 import { DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack, MissionKind, ProductionKind, ProductionProgress, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { BrokenEscort_Reason, Lack, MissionKind, ProductionKind, ProductionProgress, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Mission } from "./store";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
@@ -25,6 +26,25 @@ export function span(ticks: number): string {
   const parts = [days ? `${days.toLocaleString("ko-KR")}일` : "", hours || !days ? `${hours}시간` : ""];
   return parts.filter(Boolean).join(" ");
 }
+
+/** Where they get off, to go before what they do there. */
+const ashore = (shores: string[]) => (shores.length ? `${shores[0]}${shores.length > 1 ? ` 외 ${shores.length - 1}곳` : ""}에 ` : "");
+
+/** One name, or two with the word between them that the end of the first asks for. */
+function both([first, second]: string[]): string {
+  if (!second) return first;
+  const end = first.charCodeAt(first.length - 1) - 0xac00;
+  if (end < 0 || end >= 11172) return `${first}, ${second}`; // no Hangul
+  return `${first}${end % 28 ? "과" : "와"} ${second}`;
+}
+
+/** The warships of others in a fight, as far as they are in sight. */
+const warshipsOf = ({ nation, count, others }: Enemies) => (count ? `${nation}${others ? " 등의" : ""} 군함${others ? "" : ` ${count}척`}` : "적 군함");
+/** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
+const mend = (watched: Watched) =>
+  ({ all: "적을 피해 쉬고 나서 지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대의 배는 쉬고 나서 제자리로 돌아가고, 나머지를 고치려면 내 항구 앞바다로 우클릭하세요", none: "고치려면 내 항구 앞바다로 우클릭하세요" })[watched];
+/** The first of these names, and how many more there are. */
+const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""}`;
 
 export const S = {
   appTitle: "sandtable",
@@ -89,7 +109,7 @@ export const S = {
     target: (enemy: string) => `지도에서 ${enemy}의 땅을 클릭하세요. 어디를 클릭해도 거기서 이어진 땅 전체가 목표가 됩니다. 지도는 방향키나 WASD로 움직입니다.`,
     clear: (mission: MissionKind): string => (mission === MissionKind.SWEEP
       ? "내 땅을 클릭해서 섬멸이 아니라 소탕이 됐습니다. 소탕은 적을 에워싼 다음에 씁니다."
-      : mission === MissionKind.FRONT ? "먼저 맡은 전선이 있습니다. 전선은 국경이 남아 있는 동안 끝나지 않아, 뒤에 찍은 섬멸은 시작하지 못합니다."
+      : mission === MissionKind.FRONT ? "먼저 맡은 전선이 있습니다. 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 뒤에 찍은 섬멸은 시작하지 못합니다."
       : `먼저 맡은 “${S.mission[mission]}” 때문에 섬멸을 시작하지 못합니다.`)
       + ` “${S.cancelOrders}”(${S.runKeys.cancel})로 지우고 적의 땅에 섬멸을 찍으세요.`,
     run: (): string => `명령은 적어 두었지만 군단은 아직 나서지 않았습니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
@@ -152,7 +172,7 @@ export const S = {
     wait: "호스트가 여기서 끝낼 수 있습니다",
     news: (host: boolean) =>
       `상대(컴퓨터)만 남아 이제 전체 지도가 보입니다. 판은 계속 흐릅니다.${host ? " 아래의 여기서 끝내기로 끝낼 수 있습니다." : ""}`,
-    pick: "칸을 누르면 그 칸에 있는 사단이 보입니다",
+    pick: "칸을 누르면 그 칸에 있는 부대가 보입니다",
     end: "여기서 끝내기",
     endHint: "판을 지금 끝내고 결과를 봅니다. 한 번 더 묻습니다",
     ask: "여기서 끝내시겠습니까?",
@@ -201,7 +221,7 @@ export const S = {
     why: {
       [DefeatCause.UNSPECIFIED]: "",
       [DefeatCause.SURRENDERED]: "항복했습니다.",
-      [DefeatCause.DESTROYED]: "사단과 생산 시설을 모두 잃었습니다.",
+      [DefeatCause.DESTROYED]: "땅에 선 사단과 생산 시설이 하나도 남지 않았습니다. 군함과 바다 위의 사단은 세지 않습니다.",
       [DefeatCause.OVERRUN]: "생산 시설을 거의 다 잃고 항복했습니다.",
     } satisfies Record<DefeatCause, string>,
     fell: (name: string, why: string) => `${name} — ${why}`,
@@ -243,10 +263,9 @@ export const S = {
     leave: "그만 보기",
     leaveHint: "보던 화면으로 돌아갑니다",
     nations: "나라",
-    pick: "칸을 누르면 그때 그 칸에 있는 사단이 보입니다",
+    pick: "칸을 누르면 그때 그 칸에 있는 부대가 보입니다",
     cells: (name: string, others: number) => (others ? `${name} 외 ${others}칸` : name),
-    divisions: (n: number) => `사단 ${n}`,
-    empty: "사단이 없습니다",
+    empty: "부대가 없습니다",
     condition: (strength: number, maxStrength: number, org: number, maxOrg: number) =>
       `병력 ${strength.toLocaleString("ko-KR")}/${maxStrength.toLocaleString("ko-KR")} · 조직력 ${org}/${maxOrg}`,
     retreating: "후퇴 중",
@@ -262,6 +281,20 @@ export const S = {
     none: "아직 알림이 없습니다",
   },
 
+  // The enemies at sea that are in sight
+  enemies: {
+    title: "적의 배",
+    hint: "보이는 적 군함과 배에 탄 적 사단이 어디에 있는지 봅니다",
+    none: "보이는 적의 배가 없습니다",
+    units: (ships: number, divisions: number) => [ships && `군함 ${ships}척`, divisions && `배에 탄 사단 ${divisions}개`].filter(Boolean).join(" · "),
+    offMine: (land: string) => `내 땅 ${land} 앞바다`,
+    near: (land: string, seas: number) => `내 땅 ${land}에서 바다로 ${seas}칸`,
+    supply: "내 보급이 배로 지나는 길목",
+    hidden: (n: number) => `그 밖에 보이지 않게 된 것 ${n}`,
+    lastSeen: (at: string) => `보이지 않음 · 마지막으로 본 곳 ${at}`,
+    go: "누르면 그 바다로 갑니다 · 고른 부대는 그대로입니다 · 함대를 골라 두었으면 거기서 적을 우클릭해 쫓습니다",
+  },
+
   // What happened on its own, at the bottom of the map
   notice: {
     lost: (name: string) => `${name} 소멸`,
@@ -274,6 +307,10 @@ export const S = {
     built: (what: string, at: string, level: number) => `${at} ${what} 레벨 ${level} 완공`,
     builtRails: (edges: number) => `철도 ${edges}구간 완공`,
     builtMany: (n: number) => `시설 ${n}곳 완공`,
+    ship: (name: string) => `${name} 완성`,
+    ships: (n: number) => `군함 ${n}척 완성`,
+    lostShip: (name: string) => `${name} 가라앉음`,
+    lostShips: (n: number) => `군함 ${n}척 가라앉음`,
     empty: "허브의 재고가 바닥났습니다",
     stopped: (at: string) => `${at} 칸이 가득 차 공장이 멈췄습니다`,
     stoppedMany: (n: number) => `칸이 가득 차 공장 ${n}곳이 멈췄습니다`,
@@ -282,6 +319,98 @@ export const S = {
     connecting: "연결 중…",
     open: "연결됨",
     closed: "연결 끊김",
+  },
+  // What happened at sea
+  seaNews: {
+    sighted: (nation: string, ships: boolean, n: number, at: string) => `${nation} ${ships ? `군함 ${n}척` : `사단 ${n}개`}${ships ? "이" : "가"} ${at} 가까운 바다에 보입니다`,
+    /** `advice`: all that can be done about it, that without giving up a port, only how to do so, or nothing that was not said before. */
+    sunk: (amount: string, at: string, seas: number, days: number, ports: string[], seen: number, advice: "all" | "ways" | "port" | "") => [
+      `바다에서 잃은 보급 ${days > 1 ? `${days}일째, 모두 ` : ""}${amount}`,
+      `${at}${seas > 1 ? ` 외 ${seas - 1}곳` : ""}`,
+      ports.length ? `${ports[0]}${ports.length > 1 ? ` 외 ${ports.length - 1}곳` : ""}(으)로 가던 것` : "",
+      seen ? `보이는 적 군함 ${seen}척(함대로 우클릭하면 쫓아감)` : "적이 보이지 않음",
+      advice === "all" || advice === "ways" ? `지키려면 함대에 ${S.lanes.start}(${S.lanes.key})` : "",
+      advice === "all" || advice === "ways" ? `그 바다만 피하려면 경제 지도의 "${S.work.tool.waters}"로 칠하기` : "",
+      (advice === "all" || advice === "port") && ports.length ? `${ports[0]}(으)로 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
+    ].filter(Boolean).join(" · "),
+    arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
+    shut: (at: string, first: boolean) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다${first ? ` · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"` : ""}`,
+    quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
+    /** `foes`: those that are back on their own land, if they are, and of which that was not told yet. */
+    lost: (name: string, n: number, at: string, ashore: "" | "home" | "land", foes: { nation: string; count: number }) =>
+      `${ashore === "home" && foes.count ? `${foes.nation} 사단 ${foes.count}개가 우리 땅에 내리지 못했습니다 · ` : ""}${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 ${{ "": "적을 놓쳤습니다 · 하루 안에 다시 보이면", home: "쫓던 적이 제 땅에 내렸습니다 · 하루 안에 바다로 나오면", land: "쫓던 적이 뭍에 내렸습니다 · 하루 안에 바다로 나오면" }[ashore]} 이어서 쫓습니다`,
+    weary: (name: string, n: number, at: string) =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · 지쳤지만 ${at}의 적을 계속 쫓습니다 · 거두려면 골라서 X`,
+    /** `watched`: their fleet has them go home on their own. */
+    gaveIn: (name: string, n: number, at: string, watched: Watched) =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 적을 쫓다가 져서 물러납니다 · 쫓기는 끝났습니다 · ${mend(watched)}`,
+    /** Some of those that chase, or go with a `convoy`, while so many are `left` to go on. */
+    dropped: (name: string, n: number, at: string, { convoy, left, watched }: { convoy: boolean; left: number; watched: Watched }) =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 져서 ${convoy ? "호위" : "쫓기"}에서 빠졌습니다 · 나머지 ${left}척이 이어서 ${convoy ? "지킵니다" : "쫓습니다"} · ${mend(watched)}`,
+    /** `watched`: empty where they have no better place to go to. */
+    attacked: (name: string, n: number, at: string, foe: Enemies, watched: Watched | "") =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}로 들어온 ${warshipsOf(foe)}에 맞고 있습니다${watched && (watched === "all" ? " · 지면 물러나 쉬었다가 돌아옵니다" : " · 피하려면 내 항구 앞바다로 우클릭하세요")}`,
+    /** For the next sea where it goes by the name of this one. */
+    beside: "옆 바다",
+    /** `to`: the sea they fall back to. `watched`: empty where they mend there. */
+    routed: (name: string, n: number, at: string, foe: Enemies, how: Fought, to: string, watched: Watched | "") =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${{ out: `지키러 나선 ${at}에서 ${warshipsOf(foe)}`, stood: `${at}로 들어온 ${warshipsOf(foe)}`, went: `${at}에서 ${warshipsOf(foe)}` }[how]}에 져서 ${to ? `${to}로 ` : ""}물러납니다${watched && ` · ${mend(watched)}`}`,
+    gaveUp: (name: string, n: number, at: string, home: "all" | "some" | "none") =>
+      `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 하루를 기다려도 칠 적이 바다에 나오지 않아 쫓기를 마쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
+    /** A port won on land whose other ports the player closed. */
+    another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
+    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; places: number }) => {
+      const { count, landing, adrift, fighting, places } = of;
+      if (why === BrokenEscort_Reason.LEFT_BEHIND) return `사단 ${count}개가 배를 타지 못해 군함과 함께 가지 못합니다 · ${at} · 건너려면 다시 우클릭하세요`;
+      const cause = why === BrokenEscort_Reason.SENT_AWAY ? "함께 건너던 군함에 다른 명령을 내려"
+        : why === BrokenEscort_Reason.NO_WAY ? "군함과 함께 갈 바닷길이 없어져" : "함께 건너던 군함이 지거나 지쳐";
+      const stopped = count - landing - adrift - fighting;
+      return [
+        `${cause} 호위가 끊겼습니다`,
+        landing ? `바다의 사단 ${landing}개는 가던 해안에 내린 다음 멈춥니다` : "",
+        adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
+        fighting ? `내리려고 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
+        stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",
+        landing + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
+      ].filter(Boolean).join(" · ");
+    },
+    crossed: (at: string, home: { fleet: number; sea: string; then: "back" | "keep" | "out" | "wait" }[], stay: number[], loose: boolean) => {
+      const names = (fleets: number[]) => fleets.map((n) => S.fleet(n)).join(", ");
+      const then = {
+        back: (sea: string) => `지키던 ${sea}로 돌아갑니다`,
+        keep: (sea: string) => `${sea}를 이어서 지킵니다`,
+        out: (sea: string) => `지키러 ${sea}로 나섭니다`,
+        wait: (sea: string) => `지키던 ${sea}로 돌아가지 않고 기다립니다: 더 센 적이 있습니다`,
+      };
+      return [
+        `호위한 사단이 ${at}에 모두 내렸습니다`,
+        ...home.map((h) => `${S.fleet(h.fleet)}는 ${then[h.then](h.sea)}`),
+        home.some((h) => h.then !== "keep") ? "여기를 지키게 하려면 함대로 이 앞바다를 우클릭하세요" : "",
+        stay.length ? `${names(stay)}는 앞바다에 서 있습니다 · ${S.lanes.key}를 누르면 여기를 지킵니다` : "",
+        loose ? `${home.length || stay.length ? "나머지 " : ""}군함은 앞바다에 서 있습니다` : "",
+      ].filter(Boolean).join(" · ");
+    },
+    /** `whole`: the button of the port is all it takes to open the way. */
+    severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
+    bare: (ports: { name: string; divisions: number }[]) => {
+      const some = (of: { name: string }[]) => (of.length > 2 ? `${of[0].name}, ${of[1].name} 외 ${of.length - 2}곳` : both(of.map((p) => p.name)));
+      const empty = ports.filter((p) => !p.divisions);
+      const where = ports.length > 1 && empty.length === ports.length ? "이 항구들" : empty.length ? some(empty) : "";
+      const guarded = ports.length > 1 ? "항구마다 사단이 있습니다" : `${ports[0].name}에 사단 ${ports[0].divisions}개가 있습니다`;
+      return `${some(ports)} 앞바다를 지킬 성한 내 군함이 없습니다 · ${where ? `${where}에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요` : guarded}`;
+    },
+    beaten: (nation: string, ships: boolean, n: number, sunk: number, at: string) =>
+      `${nation} ${ships ? `군함 ${n}척을` : `사단 ${n}개를`} ${at}에서 물리쳤습니다${sunk ? ` · ${sunk}${ships ? "척은" : "개는"} 가라앉음` : ""}`,
+    turned: (nation: string, n: number, at: string) => `${nation} 사단 ${n}개가 우리 땅에 내리지 못했습니다 · ${at}에서 내 군함과 마주친 뒤 제 땅에 내렸습니다`,
+    struck: (who: string, at: string, guard: boolean) =>
+      `${who}이(가) ${at}에서 적 군함에 맞고 있습니다${guard ? " · 사단과 함대(Ctrl+카드)를 함께 골라 가던 땅을 우클릭하면 군함이 지키며 건넙니다" : ""}`,
+    driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
+    unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
+    landed: (nation: string, n: number, at: string, places: number, taken: boolean) => `${nation} 사단 ${n}개가 ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 ${taken ? "상륙했습니다" : "상륙하고 있습니다"}`,
+    left: (nation: string, n: number, at: string, foes: number): string => (foes
+      ? `${at}${n > 1 ? ` 외 ${n - 1}칸` : ""} · ${nation} 사단 ${foes}개가 쥐고 있고, 전선의 사단이 둘러서 있습니다`
+      : `${at}에 지키는 이가 보이지 않는 ${nation} 땅 ${n}칸이 남았습니다`) + ` · 전선은 스스로 되찾지 않습니다 · ${S.alarm.retake()}`,
+    several: (name: string, n: number) => (n > 1 ? `${name} 외 ${n - 1}개 사단` : name),
   },
   reconnecting: "서버와 연결이 끊겼습니다. 2초마다 다시 연결합니다…",
 
@@ -303,6 +432,141 @@ export const S = {
   factoryHalted: "교전으로 멈춤",
   terrain: "지형",
   impassable: "통행 불가",
+  // The sea
+  offshore: (shore: string) => `${shore} 앞바다`,
+  openSea: "먼바다",
+  farOff: (land: string) => `${land} 먼바다`,
+  port: "항구",
+  unguarded: "지키는 사단 없음",
+  portHint: "허브가 바다에 닿아 있습니다. 군함을 만들고 고치며, 바다를 건너는 보급이 드나듭니다",
+  unitsHere: "부대",
+  lostHere: "지난 하루에 잃은 보급",
+  lostHereHint: "지난 하루에 이 바다에서 적 군함이 가라앉힌 내 보급입니다. 내 군함이 함께 있으면 맞지 않습니다",
+  lostTo: "오다 잃은 보급",
+  lostToHint: "지난 하루에 이 항구로 오다 바다에서 가라앉은 보급입니다",
+  adrift: "바다에서 명령을 기다림 · 조직력은 뭍에서만 돌아옴",
+  crossing: "바다를 건너는 중",
+  unfit: (name: string) => `조직력이 모자라 ${name}에 내리지 못함 · 내 해안으로 돌아가야 돌아옴`,
+  raiding: "지나가는 적의 보급을 가라앉히는 중",
+  mending: (port: string) => `${port} 항구에서 고치는 중`,
+  damaged: "항구 앞바다에서만 고칩니다",
+  weary: "조직력이 모자라 지나는 사단과 보급을 치지 못함 · 내 항구 앞바다에서 쉬어야 함",
+  fleet: (n: number) => (n ? `${n}함대` : "함대 없는 군함"),
+  fleetKey: (n: number) => `Shift+${n}: 선택 · 군함을 고르고 Ctrl+${n}: 이 함대에 넣기`,
+  fleetOption: (n: number) => `${n}함대`,
+  newFleet: (n: number) => `${n}함대 만들기`,
+  noFleet: "함대 없음",
+  noFleetAt: (n: number) => `${n}함대가 없습니다. 군함을 고르고 Ctrl+${n}을 누르면 생깁니다`,
+  mixedFleets: "여러 함대",
+  assignFleet: "함대",
+  assignFleetHint: "고른 군함을 이 함대에 넣습니다(Ctrl+숫자) · 하던 이동은 그대로",
+  lanes: {
+    start: "바닷길 지키기",
+    stop: "지키기 그만",
+    key: "V",
+    hint: "지금 있는 바다(가는 중이면 가는 곳)를 제자리로 삼아 지킵니다. 둘레의 바다(걸면 지도에 옅게 보임)에서 내 보급이 맞거나 적의 사단이 내 땅에 다가오면 스스로 나서고, 끝나면 돌아옵니다",
+    stopHint: "더는 스스로 나서지 않습니다. 하던 이동은 마칩니다. 지킬 바다만 옮기려면 함대를 그 바다로 우클릭합니다",
+    on: (sea: string) => `지키는 중 · ${sea}`,
+    bound: (sea: string) => `지키러 가는 중 · ${sea}`,
+    out: (sea: string) => `${sea}로 나섬`,
+    /** `some`: how many of the fleet do so, or 0 for all of it. */
+    chasing: (sea: string, ticks: number, some: number, wait: { beaten: boolean; ticks: number } | null) =>
+      [
+        wait ? `${wait.beaten ? "물리침" : "놓침"} · ${wait.ticks ? `${span(wait.ticks)} 안에 ` : ""}다시 보이면 ${some ? `${some}척이 ` : ""}쫓음` : `${some ? `${some}척이 ` : ""}쫓는 중`,
+        ticks && !wait ? `${sea}까지 ${span(ticks)}` : sea,
+      ].join(" · "),
+    chasePreview: (nation: string, ships: number, divisions: number, ticks: number) => `${nation} ${S.enemies.units(ships, divisions)} 쫓기 · ${span(ticks)}`,
+    foes: "적",
+    empty: (sea: string) => `지키던 ${sea}는 그동안 비어 있음`,
+    moved: (fleet: string, sea: string) => `${fleet}가 지키는 자리를 ${sea}로 옮깁니다`,
+    calledOff: (fleet: string) => `${fleet}의 배가 지키던 자리로 돌아가 이어서 지킵니다 · 지키기도 그만두려면 X를 한 번 더`,
+    /** `n`: with how many divisions, or 0 where there is no room for it. `ticks`: until the last is there, and they leave. */
+    gathering: (n: number, at: string, ticks: number) => (n ? `사단 ${n}개와 모이는 중 · ${at} · 떠나기까지 ${span(ticks)}` : `모이는 중 · ${at} · ${span(ticks)}`),
+    escorting: (n: number, to: string, ticks: number) => (n ? `사단 ${n}개 호위 중 · ${to}까지 ${span(ticks)}` : `호위 중 · ${to} · ${span(ticks)}`),
+    /** The same once all of them are at the shore, and still fight for it. */
+    storming: (n: number, to: string) => (n ? `사단 ${n}개 호위 중 · ${to}에 내리려고 싸우는 중` : `내리려고 싸우는 중 · ${to}`),
+    /** Divisions at sea that fell back from the shore, or 0 where there is no room for how many. */
+    drivenBack: (n: number) => (n ? `밀려난 사단 ${n}개 곁에서 기다림 · 그 사단을 다시 보낼 때까지` : "밀려난 사단 곁에서 기다림"),
+    resting: "쉬는 중",
+    returning: "지쳐서 돌아가는 중",
+    /** Home is not safe: worn, it goes to rest off another port, or rests there. */
+    toRest: (sea: string) => `지쳐서 ${sea}로 쉬러 가는 중`,
+    restingAt: (sea: string) => `${sea}에서 쉬는 중`,
+    aside: "지쳐서 적을 피해 비키는 중",
+    /** Its ships are not all at the same. */
+    scattered: "모두 지쳐서 흩어져 있음",
+    spent: "멈춤: 지쳤음",
+    outmatched: (sea: string, others: number) => `지키는 중 · ${sea}${others ? ` 외 ${others}곳` : ""}의 적이 더 셈`,
+    shutOut: "멈춤: 돌아갈 길에 더 센 적",
+    /** Worn warships of a fleet that wait for an enemy to leave the way home. */
+    outside: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다림 · 제자리 둘레나 돌아갈 길에서 적 군함을 봄 · 여기서는 회복하지 못함`,
+    outsideShort: "길이 막혀 밖에서 기다림",
+    toldOutside: (name: string, others: number, at: string) =>
+      `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다립니다 · 제자리 둘레나 돌아갈 길에서 적 군함을 봤습니다 · 여기서는 회복하지 못합니다 · 다른 내 항구 앞바다로 보내면 거기서 쉽니다`,
+    toldOutmatched: (fleet: string, sea: string) => `${sea}의 적 군함이 더 세서 ${fleet}가 나서지 않습니다 · 군함을 더 넣으면 다시 견줍니다`,
+    toldShutOut: (fleet: string) => `더 센 적 군함이 막고 있어 ${fleet}가 제자리로 돌아가지 못합니다 · 군함을 더 넣거나 다른 바다로 보내세요`,
+    toldSpent: (fleet: string) => `${fleet}가 지쳐서 지키기를 멈췄습니다 · 내 항구 앞바다로 보내면 쉬고 나서 다시 지킵니다`,
+    whole: "함대를 통째로 골라야 지키기를 걸 수 있습니다",
+    lost: (near: number, beyond: number) =>
+      (near || beyond ? `지난 하루 이 둘레에서 잃은 보급 ${Math.ceil(near).toLocaleString("ko-KR")} · 범위 밖 ${Math.ceil(beyond).toLocaleString("ko-KR")}` : "지난 하루 바다에서 잃은 보급 없음"),
+    vain: (n: number) => `지난 하루에 나섰다가 빈손으로 돌아옴 ${n}번`,
+    /** Before it is told to: what it would keep from there. */
+    aim: (lane: { port: string; all: number; within: number; others: number } | null) =>
+      `여기서 지키면 밝은 바다까지 나섭니다 · ${!lane ? "지금 바다로 가는 보급은 없습니다"
+        : `${lane.port}(으)로 가는 뱃길 ${lane.all}칸 가운데 ${lane.within}칸${lane.others ? ` 외 뱃길 ${lane.others}곳` : ""}`}`,
+    dropped: (fleet: string) => `한 척을 거두어 ${fleet}가 바닷길 지키기를 그만둡니다 · 다시 걸려면 함대를 통째로 고르고 V`,
+  },
+  fleetsSelected: (n: number) => `함대 ${n}`,
+  shipCount: (n: number) => `군함 ${n}척`,
+  /** On the card of a fleet. */
+  wearyShips: (n: number) => `${n}척 지침`,
+  /** The same with how many there are, where there is no room for both. */
+  wearyOf: (n: number, all: number) => (all > 1 ? `${n}/${all}척 지침` : "지침"),
+  fleetOrg: (org: number, weary: number) =>
+    `함대의 조직력 ${org}%${weary ? ` · ${weary}척은 조직력이 모자라 지나는 사단과 보급을 치지 못함. 내 항구 앞바다에서 쉬어야 합니다` : ""}`,
+  shipsSelected: (n: number) => `군함 ${n}척 선택`,
+  hintFleet: "바다를 우클릭하면 거기 서서 지나는 적을 침 · 적을 우클릭하면 쫓음 · Ctrl+카드로 군단과 함께 골라 땅을 우클릭하면 지키며 건넘 · V 바닷길 지키기 · X 취소 · 항구 앞바다에서 고침",
+  unitCount: (n: number) => `부대 ${n}`,
+  unitsSelected: (n: number) => `부대 ${n}개 선택`,
+  /** The way of an order that is about to be given. */
+  crossingPreview: (from: string, to: string, ticks: number) => `${from}에서 배를 타고 ${to}에 내림 · ${span(ticks)}`,
+  /** Where it goes on to once it is off the ship. */
+  onwards: (to: string, ticks: number) => `${to}까지 ${span(ticks)}`,
+  someSpent: (n: number) => `조직력이 모자란 사단 ${n}개는 내리지 못함`,
+  /** Of a way that only some of them take over the sea. */
+  ofThem: (n: number) => `사단 ${n}개는 `,
+  /** Where the others land, most of them first. */
+  landElsewhere: (at: readonly [name: string, count: number][]) => [
+    ...at.slice(0, 2).map(([name, count]) => `${count}개는 ${name}에 내림`),
+    ...(at.length > 2 ? [`${at.slice(2).reduce((n, [, count]) => n + count, 0)}개는 다른 ${at.length - 2}곳에 내림`] : []),
+  ].join(" · "),
+  /** `n`: how many of them, or 0 for all. In the words of `lackPortless`, which the panel shows once they are there. */
+  noPortThere: (n: number) => `${n ? `${n}개가 ` : ""}내릴 땅에는 보급이 올 항구가 없음 · 그 해안에 보급 허브를 지으면 배로 옴`,
+  /** Only what is in sight is counted; of the seas out of sight it says no more than that they are. */
+  shipsOnTheWay: (n: number) => `지나는 바다에 적 군함 ${n}척이 보임`,
+  lostOnTheWay: (n: number) => `지난 하루에 보급을 잃은 바다 ${n}칸을 지남`,
+  unseenSeas: (n: number) => `보이지 않는 바다 ${n}칸을 지남`,
+  tooSpent: (name: string) => `조직력이 모자라 ${name}에 내리지 못함 · 내 해안에서 쉬어야 함`,
+  boardingPreview: (from: string, ticks: number) => `${from}에서 배를 타고 바다로 · ${span(ticks)}`,
+  landingPreview: (to: string, ticks: number) => `${to}에 내림 · ${span(ticks)}`,
+  sailingPreview: (to: string, ticks: number) => `${to}까지 ${span(ticks)}`,
+  shipsStay: "군함은 바다로만 갑니다 · Ctrl+카드로 군단과 함께 고르면 지키며 건넙니다",
+  /** Of divisions alone that are about to cross a sea where they may be struck. */
+  escortHint: "함대 카드를 Ctrl+클릭해 함께 고르면 군함이 지킴",
+  /** Of those picked, how many do not go over the sea. */
+  restWalk: (n: number, ticks: number) => `나머지 ${n}개는 걸어서 감 · ${span(ticks)}`,
+  restStay: (n: number) => `${n}개는 갈 길이 없어 남음`,
+  shipsLeft: (names: string) => `물러나는 중이라 두고 갑니다 · ${names}`,
+  shipsStayBehind: "군함은 남고 사단만 갑니다",
+  /** `gathers`: how long until all are at `from`, or undefined if nobody can tell yet; `ticks`: from there on. */
+  escortPreview: (from: string, to: string, gathers: number | undefined, ticks: number) =>
+    `${from}에 모두 모이면${gathers === undefined ? "" : `(${span(gathers)})`} 군함과 함께 떠남 · ${to}에 내림(${span(ticks)}${gathers === undefined ? "" : " 더"})`,
+  /** How many cannot walk to where the others gather, and go on their own. */
+  escortApart: (n: number) => `거기로 걸어갈 수 없는 사단 ${n}개는 군함 없이 따로 떠남`,
+  escortWorn: "고른 군함이 모두 지쳐 지키지 못함 · 내 항구 앞바다에서 쉬게 하거나, 사단만 골라 건너세요",
+  escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",
+  awaits: "군함과 다른 사단이 다 모이면 함께 건넘 · X로 그만두기",
+  noCorpsForShips: "군함은 군단에 넣지 않습니다",
   controller: "통제",
   yes: "예",
   none: "없음",
@@ -335,6 +599,8 @@ export const S = {
   trafficWaits: (left: string) => `기다림 · 남은 ${left}`,
   trafficMore: (n: number) => `외 ${n}곳`,
   roadTo: (name: string) => `길 → ${name}`,
+  laneTo: (name: string) => `뱃길 → ${name}`,
+  trafficLost: (n: string) => `바다에서 −${n}`,
   fullHere: (advice: string) => `칸이 가득 차 공장이 멈춤 · ${advice}`,
   /** What to do about a factory without room. */
   advice: {
@@ -389,7 +655,18 @@ export const S = {
     [Lack.FIGHTING]: "교전 중이라 들어오지 못함 · 이 칸에 쌓인 것만 씀",
     [Lack.COMING]: "보급이 오는 중",
     [Lack.WAITING]: "차례를 기다림 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르는 중",
+    [Lack.RAIDED]: "바닷길 막힘 · 적 군함이 지나는 보급을 가라앉힘 · 보급을 잃은 바다에 내 군함을 세우거나 적을 몰아내면 다시 옴",
+    [Lack.FORBIDDEN]: "내가 막은 바다뿐이라 배가 오지 못함 · 경제 지도의 \"바닷길 막기\"에서 풀면 다시 옴",
   } satisfies Record<Lack, string>,
+  /** Of a warship: it takes from the port it lies off. */
+  lackPort: (port: string) => `${port} 항구에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,
+  /** On land without a port, which the player can give one. */
+  lackPortless: {
+    building: "보급이 올 항구를 짓는 중 · 다 지어지면 배로 옴",
+    paused: "항구가 없어 보급이 오지 못함 · 짓던 보급 허브가 멈춰 있음 · 다 지어지면 배로 옴",
+    here: "항구가 없어 보급이 오지 못함 · 이 해안에 보급 허브를 지으면 배로 옴",
+    coast: "항구가 없어 보급이 오지 못함 · 이 땅의 해안에 보급 허브를 지으면 배로 옴",
+  },
   /** Where a division fights in land that is not its own: nothing gets in, and nothing there is its own. */
   lackAbroad: "적의 칸이라 들어오지 못함 · 이기면 받음",
   lackLeaving: "적의 칸을 지나는 동안에는 받지 못함",
@@ -402,6 +679,8 @@ export const S = {
     [Lack.FIGHTING]: "비축 모자람",
     [Lack.COMING]: "오는 중",
     [Lack.WAITING]: "차례 기다림",
+    [Lack.RAIDED]: "바닷길 막힘",
+    [Lack.FORBIDDEN]: "막은 바다",
   } satisfies Record<Lack, string>,
   lackShortAbroad: "적의 칸",
   location: "위치",
@@ -420,20 +699,22 @@ export const S = {
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
   // Until the server can hand a fighting division back to its corps (issue #43), the stay order that takes back the queue is an order of the player's own.
+  landThenStop: (count: number, shores: string[]) => `바다를 건너는 사단 ${count}개는 ${ashore(shores)}내린 다음에 멈춥니다 · 돌아오려면 내 해안을 우클릭하세요`,
+  landsFirst: (name: string, count: number, shores: string[]) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, ${ashore(shores)}내린 다음에 명령을 거둡니다 · 돌아오려면 내 해안을 우클릭하세요`,
   noWayOut: (name: string) => `${name} — 물러날 곳이 없어 계속 싸웁니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 끌어서 고르고, 숫자키로 군단을 선택하세요 · 방향키나 WASD로 지도 이동 · Space 일시정지 · + − 배속",
   hintDivision: "우클릭으로 이동·공격, Shift+우클릭으로 이어 갈 곳 쌓기 · Ctrl+클릭으로 더 고르기 · Ctrl+숫자로 군단에 넣기 · X 명령 취소",
   hintListed: "Shift+X 이 목록의 조직에 내린 명령 모두 취소",
-  hintArmy: "작전을 고르거나 우클릭으로 한곳에 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · X 명령 취소 · Ctrl+클릭으로 군단 여럿",
+  hintArmy: "작전을 고르거나 우클릭으로 한곳에 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · X 명령 취소 · Ctrl+클릭으로 군단 여럿, 또는 함대를 함께 골라 호위받아 건너기",
   hintArmies: "고른 군단을 모두 우클릭으로 모으기·공격(모이면 하던 작전으로) · V 작전 실행 · C 작전 중지 · X 명령 취소 · 작전을 함께 맡기려면 야전군으로 묶기",
   groupFirst: "전선, 지역 점령, 섬멸을 함께 맡기려면 야전군으로 묶으세요",
   army: "군단",
   post: "자리",
   noArmy: "군단 없음",
   looseAt: (n: number) => `군단 없음 ${n}`,
-  pickHere: (n: number) => `이 칸의 내 사단 ${n}개 · 모두 고르기`,
-  pickHereHint: "군단의 카드로 끌거나 Ctrl+숫자로 그 군단에 넣습니다. Shift+클릭하면 지금 고른 것에 더합니다. 지도에서 다른 칸을 Shift+클릭해도 더해집니다",
+  pickHere: (n: number) => `이 칸의 내 부대 ${n}개 · 모두 고르기`,
+  pickHereHint: "사단은 군단의 카드로 끌거나 Ctrl+숫자로 그 군단에 넣습니다. Shift+클릭하면 지금 고른 것에 더합니다. 지도에서 다른 칸을 Shift+클릭해도 더해집니다",
   assign: "군단 배치",
   assignHint: "고른 사단을 이 군단에 넣습니다. 적지로 걷고 있거나 싸우는 사단은 그 일을 마친 뒤에 합류합니다. Ctrl+숫자로도 됩니다.",
   independentDivision: "군단 없음 (독립 사단)",
@@ -442,6 +723,7 @@ export const S = {
   foundingCorps: "새 군단 (적용 대기)",
   mixedCorps: "여러 소속",
   selectDivisionsFirst: "군단에 넣을 사단을 먼저 고르세요",
+  corpsSoon: (n: number) => `${n}번 군단은 판이 흐르면 생깁니다. 멈춘 판이면 이어서 진행한 다음 누르세요`,
   noCorps: (n: number) => `${n}번 군단이 없습니다. 사단을 고르고 Ctrl+${n}을 누르면 새 군단이 생깁니다(다음 번호)`,
   founds: (n: number) => `새 군단은 ${n}번입니다`,
   nothingToRun: "실행할 작전이 없습니다. 작전을 맡기지 않았거나 이미 실행 중입니다.",
@@ -460,7 +742,9 @@ export const S = {
     hint: "클릭으로 고르기 · Ctrl+클릭으로 더하고 빼기 · Shift+클릭으로 거기까지 · 두 번 클릭하면 지도에서 보기 · 다른 군단의 카드로 끌어 옮기기",
     kindHint: "이 종류만 모두 고릅니다. Ctrl+클릭하면 지금 고른 것에 더합니다",
     looseHint: "군단에 들지 않은 사단의 목록",
-    kind: { infantry: "보병", breakthrough: "돌파", armor: "기갑" } as Record<string, string | undefined>,
+    fleetHint: "함대를 고릅니다 · 바다를 우클릭하면 함께 가고, 바다의 적을 우클릭하면 쫓아갑니다 · Ctrl+클릭으로 더하기 · 목록에서 군함을 끌어 와 넣기",
+    looseShipsHint: "함대에 들지 않은 군함을 고릅니다 · 함대의 카드로 끌어 넣기",
+    kind: { infantry: "보병", breakthrough: "돌파", armor: "기갑", warship: "군함" } as Record<string, string | undefined>,
     doing: {
       retreating: "후퇴 중",
       fighting: "싸우는 중",
@@ -468,9 +752,15 @@ export const S = {
       blocked: "길 막힘",
       recovering: "회복 중",
       stranded: "보급 끊김",
+      sailing: "건너는 중",
+      unfit: "내리지 못함",
+      adrift: "바다에서 기다림",
+      waiting: "호위를 기다림",
+      damaged: "항구 밖에서 상함",
       holding: "정지",
     } satisfies Record<Doing, string>,
     direct: "직접 명령",
+    landing: "내리면 멈춤",
     condition: (strength: number, maxStrength: number, org: number, maxOrg: number) =>
       `병력 ${strength.toLocaleString("ko-KR")} / ${maxStrength.toLocaleString("ko-KR")} · 조직력 ${org.toLocaleString("ko-KR")} / ${maxOrg.toLocaleString("ko-KR")}`,
   },
@@ -479,19 +769,20 @@ export const S = {
   work: {
     title: "짓기와 차례",
     tools: "짓기",
-    tool: { factory: "생산 시설", hub: "허브", rail: "철도", raise: "사단 창설" } satisfies Record<BuildTool, string>,
+    tool: { factory: "생산 시설", hub: "허브", rail: "철도", raise: "사단 창설", waters: "바닷길 막기" } satisfies Record<BuildTool, string>,
     toolHint: {
       factory: "아군 칸을 클릭하면 생산 시설을 한 레벨 짓습니다. 누른 채 끌면 지나간 칸에 모두 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
       hub: "아군 칸을 클릭하면 보급 허브를 한 레벨 짓습니다. 누른 채 끌면 지나간 칸에 모두 짓습니다. 다시 누르면 목표가 한 레벨 더 오릅니다.",
       rail: "시작할 칸과 끝 칸을 차례로 클릭하거나, 지나갈 칸을 따라 끌면 철도를 놓습니다. Shift를 누른 채 클릭하면 이어서 놓습니다.",
       raise: "밝게 표시한 허브를 클릭하면 유형과 군단을 고릅니다.",
+      waters: "바다를 칠하면 내 보급이 그 칸을 피해 갑니다. 사단과 군함은 그대로 지납니다 · Shift를 누른 동안 지우개 · E 브러시와 지우개 바꾸기 · [ ] 크기",
     } satisfies Record<BuildTool, string>,
     cost: {
       factory: (n: string) => `${n}부터`,
       hub: (n: string) => `레벨마다 ${n}`,
       rail: (n: string) => `한 변에 ${n}`,
       raise: (n: string) => `${n}부터`,
-    } satisfies Record<BuildTool, (n: string) => string>,
+    } satisfies Record<Exclude<BuildTool, "waters">, (n: string) => string>,
     // What it is good for
     output: (n: string) => `생산 +${n}`,
     yields: (n: string) => `다 지으면 생산 +${n}`,
@@ -536,7 +827,18 @@ export const S = {
       [Lack.FIGHTING]: "교전으로 멈춤",
       [Lack.COMING]: "보내는 중",
       [Lack.WAITING]: "보낼 차례를 기다림",
+      [Lack.RAIDED]: "바닷길이 막힘",
+      [Lack.FORBIDDEN]: "내가 막은 바다뿐임",
     } satisfies Record<Lack, string>,
+    /** The first port of its land: what it takes comes by ship. */
+    lackQuay: {
+      [Lack.COMING]: "배로 오는 중",
+      [Lack.EMPTY]: "배를 기다림 · 다른 항구에 보낼 재고가 없음",
+      [Lack.CUT]: "배를 기다림 · 바다로 이어진 항구가 없음",
+      [Lack.NARROW]: "배를 기다림 · 항구까지 오는 길이 좁음",
+      [Lack.RAIDED]: "적 군함에 막혀 멈춤 · 내 군함을 세우거나 적을 몰아내면 이어 지음",
+      [Lack.FORBIDDEN]: "내가 막은 바다뿐이라 배가 오지 못함 · 바다를 풀면 이어 지음",
+    } as Partial<Record<Lack, string>>,
     demolish: (what: string) => `${what} 철거`,
     demolishing: (level: number, ticks: number) => `레벨 ${level}에서 내리는 중 · 약 ${span(ticks)}`,
     cancelRaze: "그만 철거합니다. 이미 내려간 레벨은 돌아오지 않습니다",
@@ -564,6 +866,11 @@ export const S = {
     raiseArmy: "들어갈 군단",
     raiseCount: "수",
     raiseButton: "창설",
+    ship: (n: number, cost: string) => `군함${n > 1 ? ` ${n}척` : ""} 만들기 (${cost})`,
+    shipCount: "군함 수",
+    shipHint: "이 항구의 앞바다에 나옵니다. 바다를 우클릭해 세우면 거기서 적의 군함, 건너는 사단, 보급을 저절로 칩니다. 군단에는 들어가지 않습니다",
+    shipByHand: "군함은 자동 생산 목록이 만들지 않습니다. 항구마다 직접 만듭니다",
+    shipJob: (type: string, at: string) => `${type} · ${at} 항구`,
     raiseElsewhere: "사단은 허브가 있는 칸에서 만듭니다",
     raiseAt: (name: string) => `${name}에서 사단을 만듭니다 · 클릭`,
     raiseHint: "허브가 있는 칸에서 만듭니다. 병력 100%, 조직력 0으로 나와 고른 군단에 들어갑니다",
@@ -609,7 +916,7 @@ export const S = {
       [ProductionKind.FIGHTING]: "적과 맞댄 칸의 사단에 먼저 보냅니다. 늘 켜져 있고, 재고를 채우는 동안에도 받습니다",
       [ProductionKind.RESTING]: "나머지 사단의 칸에 보냅니다. 늘 켜져 있고, 재고를 채우는 동안에도 받습니다",
       [ProductionKind.MANUAL]: "짓기와 창설로 하나씩 시킨 일입니다. 끝나거나 취소할 때까지 갑니다",
-      [ProductionKind.FRONT]: "전선을 실행 중인 군단의 지킬 칸이 사단보다 많으면, 가까운 허브에서 보병을 만들어 넣습니다",
+      [ProductionKind.FRONT]: "전선을 실행 중인 군단의 국경과 맡은 항구에 사단이 모자라면, 가까운 허브에서 보병을 만들어 넣습니다",
       [ProductionKind.CONNECT]: "철도로 이어지지 않은 허브를 가장 싼 길로 다른 허브에 잇습니다. 교전 중인 허브는 싸움이 끝난 다음에 잇습니다",
       [ProductionKind.RAILS]: "길이 좁아 하루 내내 다 보내지 못하는 곳이 있으면, 그 길을 넓히거나 지름길을 놓습니다. 싼 쪽을 고릅니다",
       [ProductionKind.STOCK]: "허브의 재고가 정한 만큼 찰 때까지, 이 아래의 줄은 생산품을 쓰지 않습니다",
@@ -703,6 +1010,7 @@ export const S = {
   stop: "작전 중지",
   stopHint: "명령과 예약을 유지하고 작전에 따른 이동과 공격을 중지합니다.",
   cancelOrders: "명령 취소",
+  cancelShipsHint: "고른 군함이 받은 이동을 거둡니다. 쫓거나 호위하던 배는 그것만 그만둡니다. 바닷길을 지키던 함대는 한 척만 거둬도 함대 전체가 지키기를 그만둡니다.",
   cancelOrdersHint: "고른 사단에 직접 내린 명령을 거둡니다. 소속 군단이 있으면 군단 지휘를 따릅니다.",
   cancelArmyHint: "선택한 조직의 명령과 예약을 모두 지웁니다. 하위 부대의 직접 명령은 유지됩니다. 목록에서 사단을 고른 채로는 Shift+X입니다.",
   orders: "작전 목록",
@@ -716,8 +1024,45 @@ export const S = {
     [MissionKind.BREACHED]: "포위 해제 · 실패",
   } satisfies Record<MissionKind, string>,
   cells: (n: number) => `${n}칸`,
-  borders: (n: number) => `경계 ${n}개`,
+  /** What a front takes on. */
+  front: (borders: number, ports: number, coast: number) => [
+    ...(borders ? [`국경 ${borders}칸`] : []),
+    ...(ports ? [`값진 항구 ${ports}곳`] : []),
+    ...(coast ? [`${borders || ports ? "나머지 " : ""}해안 ${coast}칸`] : []),
+  ].join(", ") || "남은 곳 없음",
   coverage: (n: number) => n ? `사단 없는 곳 ${n}칸` : "전 구간 배치",
+  /** Of the places without a division, those that are ports, by name. */
+  emptyPorts: (names: string[]) => (names.length ? `비어 있는 항구: ${names.join(", ")}` : ""),
+  /** Ports that the front has nobody in, while other divisions stand there. */
+  portsOfOthers: (names: string[]) => (names.length ? `이 군단 밖의 사단만 있는 항구: ${names.join(", ")}` : ""),
+  /** The valuable ports of a front, by name, while they are few. */
+  portNames: (names: string[]) => (names.length && names.length <= 4 ? ` · 항구는 ${names.join(", ")}` : ""),
+  /** What so many divisions come to on a coast without a border, where each port has one first. */
+  reaches: (divisions: number, ports: number, coast: number) => {
+    const [first, rest] = [Math.min(divisions, ports), Math.min(Math.max(0, divisions - ports), coast)];
+    return ` · 사단 ${divisions}개로 ${[first ? `항구 ${first}곳` : "", rest ? `해안 ${rest}칸` : ""].filter(Boolean).join("과 ")}쯤`;
+  },
+  // Enemies off a coast that a front guards, and what it does about them.
+  alarm: {
+    short: (coming: number, at: string) => `${at}에 ${coming}개 가는 중`,
+    text: (ashore: boolean, foes: number, at: string, there: number, coming: number, lacks: number) => [
+      ashore ? `${at}에 내린 적 ${foes}` : `${at} 앞바다에 적 ${foes}`,
+      there ? `${there}개가 ${ashore ? "막는 중" : "지킴"}` : "",
+      coming ? `${coming}개가 가는 중` : "",
+      !there && !coming ? "갈 수 있는 사단이 없음" : lacks ? `${lacks}개 모자람` : "",
+    ].filter(Boolean).join(" · "),
+    ports: (n: number) => ` · ${n}개는 항구를 지키는 중`,
+    /** What a front does not take back, and what does. `open` provinces are left to nobody yet, `under` another corps is at. */
+    held: (at: string, open: number, under: number): string => `적이 쥔 땅: ${at}${(open || under) > 1 ? ` 외 ${(open || under) - 1}칸` : ""} · ` +
+      (!open ? "다른 군단이 치는 중" : `${under ? `다른 ${under}칸은 이미 다른 군단이 치는 중 · ` : ""}되찾으려면 다른 군단에 ${S.tool.occupy}(${S.toolKeys.occupy})으로 내 땅에서부터 이어서 맡기세요`),
+    retake: (): string => `되찾아 지키려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})으로 그 땅을 내 땅에서부터 이어서 칠하고 실행하세요`,
+  },
+  /** The same for a front with a coast: what it counts, and how much of the rest of the coast has a division. */
+  coastCoverage: (n: number, border: boolean, ports: boolean, held: number, rest: number) => [
+    n ? `사단 없는 곳 ${n}칸` : border ? `국경${ports ? "과 맡은 항구" : ""}에 모두 배치` : ports ? "항구에 모두 배치" : "",
+    rest ? `그 밖의 해안 ${held}/${rest}칸에 배치` : "",
+  ].filter(Boolean).join(" · "),
+  coastHint: "공장이나 허브가 크거나 그 땅에 하나뿐인 항구가 값진 항구이고, 사단이 여기에 먼저 섭니다. 국경이 있는 땅에서는 사단의 15%까지만 항구에 서고 나머지는 국경에 섭니다. 적이 오면 값진 항구에 하나씩 남기고, 내린 적을 먼저, 그다음 앞바다의 적을 가까운 사단부터 막습니다.",
   progress: (have: number, total: number) => `${have}/${total}칸 확보`,
   noTasks: "등록된 명령 없음",
   pending: "적용 대기",
@@ -734,6 +1079,14 @@ export const S = {
   standing: {
     gathering: "모으는 중",
     gathered: "모임",
+    sailing: "건너는 중",
+    adrift: (n: number) => `바다의 사단 ${n}개가 명령을 기다림 · 조직력은 뭍에서만 돌아오니 내 해안으로 우클릭하세요`,
+/** Of the corps, or of so many of its divisions: they gather to cross the sea with warships, and cross it. */
+    assembling: (n: number) => `${n ? `${n}개 ` : ""}모이는 중`,
+    escorted: (n: number) => `${n ? `${n}개 ` : ""}호위받아 건너는 중`,
+    convoy: (text: string) => `군함과 함께 바다를 건넘 · ${text}`,
+    overseas: "맡은 땅은 바다 건너",
+    overseasText: "대기 · 맡은 땅이 바다 건너에 있음 · 여기 땅을 새로 맡기거나, 거기로 우클릭해 보내세요",
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
     recovering: (n: number) => `회복 중 ${n}`,
@@ -748,6 +1101,7 @@ export const S = {
       [Wait.PARTIAL]: "일부 진행",
       [Wait.RECOVERING]: "회복 중",
       [Wait.NO_TARGETS]: "칠 곳 없음",
+      [Wait.APART]: "일부 떨어져 있음",
     } satisfies Record<Wait, string>,
   },
   reserved: (n: number, max: number) => `후속 예약 ${n} / ${max}`,
@@ -759,18 +1113,21 @@ export const S = {
     [Wait.START]: "작전 실행 대기 · V로 시작",
     [Wait.PAUSED]: "중지됨 · 실행으로 재개",
     [Wait.FAILED]: "포위 해제 · 작전 중지",
-    [Wait.NO_PATH]: "대기 · 이동 경로 차단",
+    [Wait.NO_PATH]: "대기 · 이동 경로 차단 · 바다 건너라면 먼저 우클릭으로 보내야 함",
     [Wait.NO_DIVISIONS]: "대기 · 가용 사단 없음",
     [Wait.PARTIAL]: "일부 진행 · 나머지 경로 차단",
     [Wait.RECOVERING]: "대기 · 사단 회복 중",
     [Wait.NO_TARGETS]: "대기 · 소탕할 포위 지역 없음",
+    [Wait.APART]: "바다에 있거나 바다 건너에 있는 사단은 따라가지 못함 · 우클릭으로 데려와야 함",
   } satisfies Record<Wait, string>,
+  /** The way to what an operation is about is barred, and there is one by land. `painted`: the player chose the provinces. */
+  noWayByLand: (painted: boolean) => `대기 · 이동 경로 차단 · ${painted ? "내 땅에서 거기까지 가는 길의 적 땅도 이어서 칠해야 함" : "가는 길이 다른 나라의 땅에 막힘"}`,
   queuedBreach: "차례가 오면 작전 중지",
   // What became of operations on their own. `name` is a corps, a field army, or how many of them.
   armyNews: {
     breach: (name: string) => `${name}의 섬멸 실패 · 포위가 풀려 작전을 중지했습니다. 남은 명령은 실행 버튼으로 재개하세요.`,
     sweep: (name: string) => `${name}의 담당 아군 영토를 모두 잃어 소탕 명령이 취소됐습니다.`,
-    front: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경이 남지 않았습니다. 다른 땅의 국경으로 옮겨 가지 않습니다.`,
+    front: (name: string) => `${name}의 전선이 끝났습니다 · 맡은 국경과 해안이 남지 않았습니다. 다른 땅의 국경으로 옮겨 가지 않습니다.`,
     destroy: (name: string) => `${name}의 섬멸이 끝났습니다 · 대상 땅이 남지 않았습니다. 다른 땅으로 옮겨 가지 않습니다.`,
     resumed: (name: string) => `${name} · 모두 모였습니다. 하던 작전으로 돌아갑니다.`,
     gathered: (name: string, more: boolean) => `${name} · 모두 모였습니다.${more ? " 작전 실행(V)을 누르면 남은 작전으로 돌아갑니다." : ""}`,
@@ -779,12 +1136,15 @@ export const S = {
     nobody: (name: string, more: boolean) => `${name} · 모을 사단이 없습니다.${waiting(more)}`,
     stayed: (name: string) => `${name} · 모두 모였습니다. 작전 실행(V)을 누르면 야전군의 작전으로 돌아갑니다.`,
     rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
+    apart: (name: string) => `${name} · 바다에 있거나 바다 건너에 있어 따라가지 못하는 사단이 있습니다. 우클릭으로 데려오세요.`,
     secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
   } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,
   organizations: (corps: number, fields: number) =>
     [corps ? `군단 ${corps}개` : "", fields ? `야전군 ${fields}개` : ""].filter(Boolean).join("와 "),
   unclaimed: "주인 없는 땅",
   everyFront: "전체 국경 전선",
+  homeFront: "국경과 해안 전선",
+  shoreFront: "해안 전선",
   tools: "작전 명령",
   tool: {
     front: "전선",
@@ -803,19 +1163,56 @@ export const S = {
   held: (tool: string, size: string) => `${tool} · ${size}`,
   sizes: ["한 칸", "인접 1칸까지", "인접 2칸까지"],
   hintTool: {
-    front: "아군 땅을 클릭하면 이어진 땅의 국경 전체를, 적의 땅을 클릭하면 그 땅과의 국경 전체를 맡습니다.",
+    front: "아군 땅을 클릭하면 이어진 땅의 국경과 항구·해안을, 적의 땅을 클릭하면 그 땅과의 국경만, 바다를 클릭하면 거기에 닿은 내 땅의 해안 전체만 맡습니다.",
     occupy: "지키거나 점령할 땅을 칠하세요 · Shift를 누른 동안 지우개 · E 브러시와 지우개 바꾸기 · [ ] 크기",
     destroy: "아군 칸을 클릭하면 주변 포위 지역을 계속 소탕합니다. 적군 칸은 해당 포위 지역이나 본토를 섬멸합니다.",
     sector: "담당 군단을 고르고 야전군 전선의 아군 칸을 클릭하세요.",
   } satisfies Record<Tool, string>,
+  // The seas closed to supplies
+  waters: {
+    closePort: "뱃길 막기",
+    openPort: "뱃길 다시 열기",
+    portHint: "이 항구로 오가는 보급을 배로 보내지 않습니다. 바로 앞의 바다를 모두 막는 것과 같습니다 · 사단과 군함은 그대로 지납니다",
+    portAsk: (at: string) => `${at}의 뱃길을 막을까요?`,
+    portText: (ports: string[]) => `그 앞바다를 지나는 ${some(ports)}(으)로 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,
+    /** Other ports of the same land take what the closed one does not. */
+    portInstead: (ports: string[], shut: string[]) => `이 땅으로 가는 보급은 이제 ${some(ports)}(으)로 갑니다.${shut.length ? ` 지금은 ${shut.length < ports.length ? some(shut) : "거기"}도 바닷길이 끊겨 있습니다.` : ""} 이 땅으로 아예 보내지 않으려면 함께 막으세요.`,
+    portTextAll: (ports: string[]) => `이 땅의 항구를 모두 막으면 ${some(ports)}(으)로 가는 뱃길도 없어집니다.`,
+    portOpenAsk: (at: string) => `${at}의 뱃길을 다시 열까요?`,
+    portOpenText: (ports: string[]) => `같은 땅의 ${some(ports)}도 막아 두었습니다.`,
+    names: some,
+    portsOpened: (at: string, ports: string[]) => `${at}의 뱃길을 열어, 앞바다를 함께 쓰는 ${some(ports)}의 뱃길도 열렸습니다`,
+    portsClosed: (at: string, ports: string[]) => `${at}의 뱃길을 막아, 앞바다를 함께 쓰는 ${some(ports)}의 뱃길도 막혔습니다`,
+    /** In the panel of a port that is closed. */
+    portClosed: (instead: string[], shut: boolean) => (instead.length ? `뱃길을 막아 둠 · 이 땅으로 가는 보급은 ${some(instead)}(으)로 감${shut ? " · 지금은 거기도 바닷길이 끊김" : ""}` : "뱃길을 막아 둠 · 배로 오가는 보급 없음"),
+    portYes: "막기",
+    portOne: "이 항구만",
+    portAll: "이 땅의 항구 모두",
+    portNo: "그만두기",
+    around: (ports: string[]) => `${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 보급은 다른 뱃길로 돌아갑니다`,
+    note: "보급이 그 바다를 피해 감",
+    label: "막은 바다",
+    cells: (n: number) => `${n}칸`,
+    open: "막은 바다를 모두 풉니다",
+    onlySea: "바다 칸만 칠합니다",
+    size: "막을 바다의 붓 크기",
+    brushHint: "칠한 바다를 막습니다 · E로 지우개와 바꾸기",
+    eraseHint: "막은 바다를 풉니다 · Shift를 누른 동안만 쓰거나 E로 바꾸기",
+    painted: (n: number) => (n ? `막은 바다 ${n}칸 · 보급만 피해 갑니다` : "막은 바다가 없습니다"),
+    cut: (ports: string[]) => `이대로면 ${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 뱃길이 없어집니다`,
+    nothing: "풀 바다가 없습니다. 먼저 칠하세요.",
+    row: "내 보급",
+    closed: "막은 바다 · 피해 감",
+    sizes: ["한 칸", "인접 1칸까지", "인접 2칸까지", "인접 4칸까지", "인접 7칸까지"],
+  },
   eraseHint: "점령 대상에서 뺄 칸을 지우세요 · Shift를 누른 동안만 쓰거나 E로 바꾸기 · 마지막 칸을 지우면 이 명령만 취소",
   preview: (mission: string, detail: string) => `${mission} · ${detail} · 놓으면 등록 · Esc 취소`,
   already: "같은 명령이 이미 목록의 끝에 있습니다. 하나로 둡니다.",
   /** `fields`: a field army is among them, or a corps of one. */
-  sharedFront: (names: string[], cells: number, fields: boolean) =>
-    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 이 국경을 맡고 있습니다(겹치는 곳 ${cells}칸). ${fields
+  sharedFront: (names: string[], cells: number, fields: boolean, on: "border" | "coast" | "both" = "border") =>
+    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}${{ border: "도 이 국경을", coast: "도 이 해안을", both: "도 이 국경과 해안을" }[on]} 맡고 있습니다(겹치는 곳 ${cells}칸). ${fields
       ? "야전군의 작전을 따르는 군단끼리만 구간을 나누므로 같은 칸에 겹쳐 섭니다. 함께 나누려면 한 야전군에 넣고, 군단에 따로 건 전선은 취소하세요."
-      : "군단마다 국경 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요."}`,
+      : "군단마다 맡은 곳 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요."}`,
   noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
   previewFailed: "미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.",
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",
@@ -827,6 +1224,8 @@ export const S = {
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
   persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다. 목록에서 눌러 고치거나, 명령 취소(X)로 지우고 새로 맡기세요.`,
+  behindFront: (occupy: boolean): string => "먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · " +
+    (occupy ? `전선을 두고 그 땅을 치려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})을 그 군단에 맡기세요` : "먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V"),
   appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   field: "야전군",
   createField: "야전군 생성",
@@ -841,14 +1240,14 @@ export const S = {
   independent: "독립 군단",
   sector: "담당 군단",
   sectorAuto: "자동 분배",
-  sectorInvalid: "야전군 전선에서 적과 접한 아군 칸을 고르세요.",
+  sectorInvalid: "야전군 전선에서 적과 접한 아군 칸이나, 지금 군단이 나눠 맡은 해안 칸을 고르세요.",
   assignment: (name: string, pinned: string) => `현재 담당 · ${name} / 지정 · ${pinned}`,
   unassigned: "미분담",
   legend: "전선과 명령 표시",
   economyLegend: {
     rail: "나르는 철도",
     idle: "쉬는 철도",
-    road: "철도 없이 나르는 길",
+    road: "철도 없이 나르는 길과 뱃길",
     full: "한도까지 찬 길",
     cut: "끊긴 철도",
     stock: "허브의 재고 · 10% 아래면 주황",
@@ -863,10 +1262,13 @@ export const S = {
     factory: "생산 시설 · 숫자는 레벨",
     stopped: "칸이 가득 차 멈춘 생산 시설",
     enemy: "상대의 허브",
+    closed: "보급이 지나지 않게 막은 바다",
+    sunk: "지난 하루에 보급을 잃은 바다",
   },
   currentTarget: "현재 목표",
   nextTarget: "예약 목표",
   unmanned: "사단 미배치",
+  restCoast: "나머지 해안",
   pinned: "수동 지정",
   previewTarget: "미리보기",
   // Notifications
@@ -898,7 +1300,7 @@ export const S = {
     [RejectReason.QUEUE_FULL]: "대기 중인 명령이 너무 많습니다",
     [RejectReason.MATCH_NOT_STARTED]: "게임이 아직 시작되지 않았습니다",
     [RejectReason.NOT_YOUR_ARMY]: "내 군이 아닙니다",
-    [RejectReason.INVALID_LINE]: "전선을 세울 국경이 없습니다. 적과 맞댄 땅을 고르세요.",
+    [RejectReason.INVALID_LINE]: "거기에는 맡을 국경이나 해안이 없습니다. 해안을 지키려면 내 땅을 클릭하세요.",
     [RejectReason.UNKNOWN_COMMANDER]: "없는 지휘관입니다",
     [RejectReason.INVALID_TARGET]: "통행 가능한 영토를 선택하세요.",
     [RejectReason.PLAN_FULL]: "예약 한도에 도달했습니다. 현재 명령이 끝나면 추가할 수 있습니다.",
@@ -911,6 +1313,7 @@ export const S = {
     [RejectReason.MAX_LEVEL]: "이미 그 레벨이거나 가장 높은 레벨입니다",
     [RejectReason.INVALID_ROUTE]: "철도는 이웃한 칸을 따라서만 놓을 수 있습니다",
     [RejectReason.NO_HUB]: "교전이 없는 아군 허브에서만 사단을 만들 수 있습니다",
+    [RejectReason.NO_PORT]: "군함은 바다에 닿은 허브에서만 만들 수 있습니다",
     [RejectReason.UNKNOWN_WORK]: "그 일이나 부대가 이미 없습니다",
     [RejectReason.WORKS_FULL]: "벌여 둔 일이 너무 많습니다",
     [RejectReason.SENDS_FULL]: "걸어 둔 보내기가 너무 많습니다",
@@ -983,8 +1386,10 @@ function signed(n: number): string {
 }
 
 /** A mission's name after the nations it is about, as in "폴란드·발트 본토 섬멸". */
-export function missionName({ kind, everyone }: Pick<Mission, "kind" | "everyone">, nations: string[] | null): string {
-  if (everyone) return S.everyFront;
+export function missionName({ kind, everyone, shore, borders, ports, coast }: Mission, nations: string[] | null): string {
+  const guards = ports.length + coast.length > 0;
+  if (shore || (everyone && guards && !borders.length)) return S.shoreFront;
+  if (everyone) return guards ? S.homeFront : S.everyFront;
   if (!nations) return S.mission[kind];
   return (nations.length ? nations.join(", ") : S.unclaimed) + " " + S.mission[kind];
 }

@@ -10,6 +10,7 @@ use sim::{ArmyId, DecodeError, DivisionId, FactionId, Hash, ProvinceId};
 use crate::army::{Army, Wait};
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
+use crate::fleets::Fleets;
 use crate::map::Map;
 use crate::objectives::Mission;
 use crate::production::Wishes;
@@ -21,6 +22,8 @@ pub struct Plans {
     pub(crate) tick: u64,
     /// 조직마다 걸어 둔 작전, 편성, 성향. 참모가 계산하는 칸(`redeploy`, `sectors`, 몇 가지 `wait`)은 비어 있다.
     pub(crate) armies: Vec<Army>,
+    /// 함대.
+    pub(crate) fleets: Fleets,
     /// 지역 점령이 지금의 작전인 조직마다, 아직 우리 것이 아닌 칸. 점령할 칸은 땅을 얻고 잃어도 그대로라, 그사이에 달라진 것이
     /// 있는지를 이것으로 안다.
     pub(crate) left: Vec<(ArmyId, Vec<ProvinceId>)>,
@@ -55,6 +58,8 @@ pub(crate) struct March {
     pub division: DivisionId,
     /// 지금 가는 곳과, 그다음에 차례로 들를 곳. 적 칸에서 싸우고 있으면 첫째가 그 칸이다.
     pub goals: Vec<ProvinceId>,
+    /// 플레이어가 보낸 것이 아니라, 거둬진 명령의 배를 타고 내릴 데까지만 가는 중인가([`Division::landing`]).
+    pub landing: bool,
 }
 
 impl Plans {
@@ -75,6 +80,7 @@ impl Plans {
             Some(March {
                 division: d.id,
                 goals,
+                landing: d.landing,
             })
         });
         let paused = |a: &&Army| a.field && a.wait == Some(Wait::Paused);
@@ -83,6 +89,7 @@ impl Plans {
         Self {
             tick: desk.tick.unwrap_or(0),
             armies: armies.collect(),
+            fleets: desk.fleets.to_keep(),
             left: left_to_take(desk),
             owners: owners(desk),
             divided: divided.map(|a| a.id).collect(),
@@ -96,6 +103,12 @@ impl Plans {
     pub(crate) fn goals(&self, id: DivisionId) -> Option<&[ProvinceId]> {
         let at = self.marches.binary_search_by_key(&id, |m| m.division);
         Some(&self.marches[at.ok()?].goals)
+    }
+
+    /// 이 사단은 처음 닿는 땅에서 멈추기로 했는가.
+    pub(crate) fn lands(&self, id: DivisionId) -> bool {
+        let at = self.marches.binary_search_by_key(&id, |m| m.division);
+        at.is_ok_and(|at| self.marches[at].landing)
     }
 
     /// 이 사단에게 마지막으로 낸 명령을 잃었는가. `end`는 돌아와 보니 가고 있는 곳이다. 기다리는 명령까지 얹은 것이다.
@@ -115,6 +128,7 @@ impl Plans {
             let Self {
                 tick: _,
                 armies,
+                fleets,
                 left,
                 owners,
                 divided,
@@ -122,9 +136,9 @@ impl Plans {
                 waiting: _,
                 wishes,
             } = a;
-            (armies, left, owners, divided, marches, wishes)
+            (armies, fleets, left, owners, divided, marches, wishes)
                 == (
-                    &b.armies, &b.left, &b.owners, &b.divided, &b.marches, &b.wishes,
+                    &b.armies, &b.fleets, &b.left, &b.owners, &b.divided, &b.marches, &b.wishes,
                 )
         };
         let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
@@ -150,6 +164,12 @@ impl Plans {
         for mission in plans.armies.iter_mut().flat_map(|army| &mut army.queue) {
             mission.forget_ground();
         }
+        for chase in &mut plans.fleets.chases {
+            chase.at = ProvinceId(0); // 쫓기는 배가 옮긴 것이다
+        }
+        for fleet in &mut plans.fleets.list {
+            fleet.forget_sighted();
+        }
         plans.left.clear();
         plans.owners = None;
         plans.divided.clear();
@@ -157,6 +177,8 @@ impl Plans {
         for work in &mut plans.wishes.cancelled {
             work.progress = 0;
         }
+        plans.wishes.shut.clear();
+        plans.wishes.failed = None;
         plans
     }
 

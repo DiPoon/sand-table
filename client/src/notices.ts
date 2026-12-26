@@ -10,9 +10,9 @@ import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
 export type Happening =
-  | { kind: "lost"; name: string; province: number }
+  | { kind: "lost"; name: string; province: number; ship: boolean }
   | { kind: "taken"; factory: boolean; hub: boolean; province: number }
-  | { kind: "raised"; name: string; province: number }
+  | { kind: "raised"; name: string; province: number; ship: boolean }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
   | { kind: "empty" }
   | { kind: "stopped"; province: number; advice: Advice };
@@ -44,7 +44,7 @@ export function runDry(store: Store): boolean {
 }
 
 interface Seen {
-  divisions: Map<number, { name: string; province: number }>;
+  divisions: Map<number, { name: string; province: number; ship: boolean }>;
   facilities: { own: boolean; factory: number; hub: number }[];
   rails: Map<string, number>;
   /** What the production list was building and raising: that it is done is no news. */
@@ -78,7 +78,7 @@ export class Watch {
     const auto = store.works.filter((w) => store.building.byList(w));
     const { stock, storage } = store.stockpile();
     this.seen = {
-      divisions: new Map(store.divisions.filter((d) => d.own).map((d) => [d.id, { name: d.name, province: d.province }])),
+      divisions: new Map(store.divisions.filter((d) => d.own).map((d) => [d.id, { name: d.name, province: d.province, ship: store.isShip(d) }])),
       facilities: store.provinces.map((p) => ({ own: !!p.own, factory: p.factory, hub: p.hub })),
       rails: new Map(store.rails.filter((r) => r.work !== undefined).map((r) => [`${r.a}-${r.b}`, r.level])),
       auto: {
@@ -110,7 +110,7 @@ export class Watch {
       if (!this.seen.divisions.has(id)) news.push({ kind: "lost", ...d });
     }
     for (const d of store.divisions) {
-      if (d.own && !last.divisions.has(d.id) && !ordered(d)) news.push({ kind: "raised", name: d.name, province: d.province });
+      if (d.own && !last.divisions.has(d.id) && !ordered(d)) news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d) });
     }
     this.seen.facilities.forEach((now, province) => {
       const before = last.facilities[province];
@@ -183,20 +183,24 @@ export class Watch {
 
 /** One line for everything that came together, and where it leads: the first place. */
 export function bundle(news: readonly Happening[], nameOf: (province: number) => string): { text: string; province?: number } {
-  const lost = news.filter((n) => n.kind === "lost");
+  const gone = news.filter((n) => n.kind === "lost");
+  const [lost, sunk] = [gone.filter((n) => !n.ship), gone.filter((n) => n.ship)];
   const taken = news.filter((n) => n.kind === "taken");
-  const raised = news.filter((n) => n.kind === "raised");
+  const made = news.filter((n) => n.kind === "raised");
+  const [raised, ships] = [made.filter((n) => !n.ship), made.filter((n) => n.ship)];
   const built = news.filter((n) => n.kind === "built");
   const rails = built.filter((b) => b.facility === WorkKind.RAIL);
   const sites = built.filter((b) => b.facility !== WorkKind.RAIL);
   const parts: string[] = [];
   if (lost.length) parts.push(lost.length === 1 ? S.notice.lost(lost[0].name) : S.notice.lostMany(lost.length));
+  if (sunk.length) parts.push(sunk.length === 1 ? S.notice.lostShip(sunk[0].name) : S.notice.lostShips(sunk.length));
   if (taken.length === 1) {
     const [{ factory, hub, province }] = taken;
     const what = factory && hub ? S.notice.both(S.factory, S.supplyHub) : factory ? S.factory : S.supplyHub;
     parts.push(S.notice.taken(what, nameOf(province)));
   } else if (taken.length) parts.push(S.notice.takenMany(taken.length));
   if (raised.length) parts.push(raised.length === 1 ? S.notice.raised(raised[0].name) : S.notice.raisedMany(raised.length));
+  if (ships.length) parts.push(ships.length === 1 ? S.notice.ship(ships[0].name) : S.notice.ships(ships.length));
   if (sites.length === 1) {
     const [{ facility, province, level }] = sites;
     parts.push(S.notice.built(facility === WorkKind.HUB ? S.supplyHub : S.factory, nameOf(province), level));
@@ -211,7 +215,7 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
     const helps = (advice: Advice) => stopped.filter((n) => n.advice === advice).length;
     parts.push(S.advice[stopped.map((n) => n.advice).reduce((a, b) => (helps(b) > helps(a) ? b : a))]);
   }
-  return { text: parts.join(" · "), province: (lost[0] ?? taken[0] ?? raised[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
+  return { text: parts.join(" · "), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
 }
 
 /** What became of the operations of a corps or a field army without the player's doing. */
@@ -220,6 +224,7 @@ export type ArmyEventKind =
   // All are where the player sent them: they go on with their operations, with those of their field
   // army, or stay there.
   | "resumed" | "rejoined" | "gathered" | "stayed"
+  | "apart" // some are at sea or over it, and wait to be fetched
   | "cutOff" | "repelled" | "nobody" // they do not get there: no way, worn out, or none left to send
   | "secured" // an occupation holds all it was to take, and goes on holding it
   | "breach" | "sweep"; // it failed, or lost what it was about
@@ -241,7 +246,7 @@ interface ArmySeen {
   lost: boolean;
   gathered: boolean;
   ended: string;
-  /** Where it was going, with what was told of it on the way. */
+  /** Where it was going or the operation it was at, with what was told of it since. */
   stuck: string[];
   /** The occupation that had something left to take when last seen, and the last one that had nothing. */
   open: string;
@@ -258,6 +263,7 @@ const HINDRANCES: Partial<Record<Wait, ArmyEventKind>> = {
   [Wait.NO_PATH]: "cutOff",
   [Wait.RECOVERING]: "repelled",
   [Wait.NO_DIVISIONS]: "nobody",
+  [Wait.APART]: "apart",
 };
 
 /** Compares the plan of the staff with the one before. */
@@ -291,9 +297,10 @@ export class ArmyWatch {
         if (last || kind === "stayed" || (kind === "gathered" && a.queue.length)) tell(kind);
       }
       // Once for each place and reason: an attack can break off again and again.
-      const place = a.destination === undefined ? "" : String(a.destination);
+      const place = a.destination !== undefined ? String(a.destination) : a.running ? `operation ${a.orderIds[0]}` : "";
       const stuck = place && last?.stuck[0] === place ? last.stuck : [place];
-      const hindrance = place ? HINDRANCES[a.wait] : undefined;
+      // What else holds up an operation shows on its card.
+      const hindrance = place && (a.destination !== undefined || a.wait === Wait.APART) ? HINDRANCES[a.wait] : undefined;
       if (hindrance && !stuck.includes(hindrance)) {
         stuck.push(hindrance);
         tell(hindrance);
@@ -343,7 +350,7 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
     const [{ kind, more }] = group;
     const fields = group.filter((e) => e.field).length;
     const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
-    const urgent = ["breach", "sweep", "cutOff", "repelled", "nobody"].includes(kind);
+    const urgent = ["breach", "sweep", "apart", "cutOff", "repelled", "nobody"].includes(kind);
     return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => ({ id: e.army, founded: e.founded })) };
   });
 }

@@ -27,7 +27,6 @@ use super::{
 use crate::army;
 use crate::desk::Desk;
 use crate::map::Map;
-use crate::placement::front_cells;
 use crate::supply::{Homes, Net, Pool};
 
 /// 한 번에 새로 시키는 일의 수. 방이 한 진영의 명령을 쌓아 두는 한도(256) 안에 든다.
@@ -498,7 +497,7 @@ impl Production {
     /// 바다나 적지로 갈라진 여러 땅에 걸칠 수 있는데, 닿지 못하는 사단은 아무리 만들어도 빈 칸에 서지 못한다. 그 땅에 허브가
     /// 없으면 만들지 않는다.
     fn front(&self, j: &mut Judgement<'_>, standing: &mut Standing) {
-        let mut fronts = fronts(j.desk);
+        let mut fronts = fronts(j.map, j.desk);
         if fronts.is_empty() {
             standing.progress = Progress::NoFront;
             return;
@@ -1030,7 +1029,7 @@ impl Judgement<'_> {
         let stands: Vec<_> = members.map(|d| d.location).collect();
         let raising = self.raising.iter().filter(|r| r.1 == Some(corps));
         let raising: Vec<_> = raising.map(|r| r.0).collect();
-        let front = front_of(self.desk, corps);
+        let front = front_of(self.map, self.desk, corps);
         let fronts: Option<BTreeSet<Land>> = front
             .as_ref()
             .map(|cells| cells.iter().filter_map(|&p| lands.of_cell(p)).collect());
@@ -1314,13 +1313,13 @@ fn members(desk: &Desk, corps: ArmyId) -> usize {
 }
 
 /// 실행 중인 전선과 그것을 맡은 군단들. 야전군의 전선이면 따로 명령을 받지 않은 소속 군단이 맡는다.
-fn fronts(desk: &Desk) -> Vec<Front> {
+fn fronts(map: &Map, desk: &Desk) -> Vec<Front> {
     let mut fronts = Vec::new();
     for (index, army) in desk.armies.iter().enumerate() {
         if army.dissolved || !army.running {
             continue;
         }
-        let Some(cells) = front_cells(army.queue.first()) else {
+        let Some(cells) = desk.wanted(map, index) else {
             continue;
         };
         let followers = desk.armies.iter().filter(|a| !a.field);
@@ -1442,9 +1441,10 @@ impl<'a> Lands<'a> {
 }
 
 /// 군단이 맡은 전선의 칸. 야전군이 나눠 줬으면 그 군단의 구간이다.
-fn front_of(desk: &Desk, corps: ArmyId) -> Option<Vec<ProvinceId>> {
-    let army = &desk.armies[army::effective(&desk.armies, corps)?];
-    let cells = front_cells(army.queue.first())?;
+fn front_of(map: &Map, desk: &Desk, corps: ArmyId) -> Option<Vec<ProvinceId>> {
+    let index = army::effective(&desk.armies, corps)?;
+    let army = &desk.armies[index];
+    let cells = desk.wanted(map, index)?;
     let mine = army.sectors.iter().filter(|s| s.1 == corps);
     let mine: Vec<_> = mine.map(|s| s.0).collect();
     Some(if mine.is_empty() { cells } else { mine })

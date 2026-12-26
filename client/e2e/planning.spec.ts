@@ -1,7 +1,7 @@
 // Build orders while paused, then use a persistent occupation to cut off a real pocket.
 import { expect, test } from "@playwright/test";
 import { MissionKind, Stance, Wait } from "../src/gen/sandtable/v1/staff_pb";
-import { advance, applied, clickCell, frontier, pause, planned, pointAt, resume, settled, shot, startMatch, stroke } from "./army-match";
+import { advance, applied, clickCell, frontier, pause, planned, pointAt, redrawn, resume, settled, shot, startMatch, stroke } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8097" });
 
@@ -24,11 +24,11 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     const f = s.static!.factions.find((f) => f.id !== s.factionId)!;
     return [f.id, f.name || f.key] as const;
   });
-  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [], everyone: true };
-  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy], everyone: false };
-  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [], everyone: false };
+  const front = { kind: MissionKind.FRONT, targets: [], territory: [], borders: await frontier(page), nations: [], everyone: true, ports: expect.any(Array), coast: expect.any(Array), shore: false };
+  const mainland = { kind: MissionKind.MAINLAND, targets: initial.enemy, territory: [], borders: [], nations: [enemy], everyone: false, ports: [], coast: [], shore: false };
+  const sweep = { kind: MissionKind.SWEEP, targets: [], territory: initial.ours, borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false };
   const targets = [south, ...ring].sort((a, b) => a - b);
-  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [], everyone: false };
+  const occupation = { kind: MissionKind.OCCUPY, targets, territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false };
 
   await test.step("reserve a front and a mainland while seeing actual control only", async () => {
     await page.keyboard.press("r");
@@ -171,6 +171,7 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await expect(page.locator(".hint")).toContainText(`${name} 포위 지역 섬멸 · 1칸`);
     await clickCell(page, pocket);
     await tool("occupy").click();
+    await redrawn(page); // the tools may have taken another line from the map
     await clickCell(page, pocket);
     const hold = { ...occupation, targets: [pocket] };
     expect(await planned(page)).toMatchObject({

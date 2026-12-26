@@ -4,7 +4,8 @@ import { type Command, Facility, WorkKind } from "./gen/sandtable/v1/sandtable_p
 import { Lack, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { LINES, type ProductionList, type Store, switchable, tearsDown, type Work } from "./store";
 
-export type BuildTool = "factory" | "hub" | "rail" | "raise";
+/** `waters` builds nothing: it paints the seas that supplies are not to go over. */
+export type BuildTool = "factory" | "hub" | "rail" | "raise" | "waters";
 
 export type WorksCommand =
   | { case: "build"; value: { facility: Facility; provinces: number[]; level: number } }
@@ -452,7 +453,7 @@ export class Works {
       factory: { cost: economy.factoryCost[0] ?? 0, output: economy.factoryOutput[0] ?? 0, pace: economy.factoryPace },
       hub: { cost: economy.hubCost[0] ?? 0, storage: (economy.hubStorage[0] ?? 0) - economy.cellStorage },
       rail: { cost: economy.railCost[0] ?? 0, capacity: (economy.railCapacity[0] ?? 0) - economy.roadCapacity },
-      raise: { cost: Math.min(...unitTypes.map((u) => u.raiseCost)) },
+      raise: { cost: Math.min(...unitTypes.filter((u) => !u.naval).map((u) => u.raiseCost)) },
     };
   }
 

@@ -23,8 +23,9 @@
 //! 3. `general.rs`: 방침이 기억하는 것과, 언제 무엇을 따지는가.
 //! 4. `organize.rs`: 군단을 묶어 국경에 세우고 자동 생산 목록을 정한다. 두 방침이 함께 쓴다.
 //! 5. `offensive.rs`: 어디를 무엇으로 칠지, 언제 거둘지.
-//! 6. `ground.rs`: 뷰에서 읽은 땅. 이어진 땅, 국경, 보이는 적의 힘.
-//! 7. `written.rs`: 시나리오가 방침을 "자유"로 둔 나라의 방침을 판의 시드로 정한다.
+//! 6. `navy.rs`: 항구를 지키고, 군함을 세우고, 상륙한다.
+//! 7. `ground.rs`: 뷰에서 읽은 땅. 이어진 땅, 국경, 보이는 적의 힘.
+//! 8. `written.rs`: 시나리오가 방침을 "자유"로 둔 나라의 방침을 판의 시드로 정한다.
 //!
 //! 시계도 난수도 없고 `no_std`다: 같은 뷰를 같은 차례로 주면 어느 기계에서나 같은 명령을 낸다.
 
@@ -40,12 +41,15 @@ use view::View;
 
 mod general;
 mod ground;
+mod lanes;
+mod navy;
 mod offensive;
 mod organize;
 pub mod tuning;
 mod written;
 
 pub use general::General;
+pub use navy::{Landing, Phase};
 pub use offensive::{Goal, Offensive};
 pub use written::{Written, settle};
 
@@ -118,19 +122,33 @@ impl Opponent {
         Self::new(Map::of(world), us, policy, &Start::of(world))
     }
 
+    /// 바다로 갈라진 제 땅끼리, 배로 `most`칸 안이면 남는 사단을 나눈다. 처음에는 꺼져 있다: 재 볼 때 켠다(docs/opponents.md §6).
+    #[must_use]
+    pub fn sharing_over_sea(mut self, most: u32) -> Self {
+        self.general.share_over_sea(most);
+        self
+    }
+
     /// 새 뷰를 보고 참모에게 지시한 다음, 이번 틱에 서버로 보낼 기본 명령을 낸다. 늦었으면 틱을 건너뛰어도
     /// 된다.
     pub fn turn(&mut self, view: &View) -> Vec<sim::Order> {
         self.staff.observe(view);
-        let judged = self.general.decide(&self.map, view, &mut self.staff);
+        self.general.watch(&self.map, view);
+        let due = self.general.is_due(view);
+        let ground = due.then(|| ground::Ground::new(&self.map, view, self.us));
+        match &ground {
+            Some(ground) => self.general.judge(ground, &mut self.staff),
+            None => self.general.halt(view, &mut self.staff),
+        }
         let mut orders = self.staff.commands();
-        if judged {
+        if let Some(ground) = &ground {
             orders.extend(organize::first_division(
                 &self.map,
                 view,
                 self.us,
                 self.staff.production().raise,
             ));
+            orders.extend(navy::Navy::build(ground));
         }
         orders
     }

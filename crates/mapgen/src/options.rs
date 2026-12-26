@@ -87,7 +87,7 @@ pub(crate) const LAND_TERRAINS: [&str; 6] =
 /// 생성기가 물에 주는 지형의 키.
 pub(crate) const WATER_TERRAINS: [&str; 2] = ["sea", "lake"];
 /// 처음 사단의 유닛 타입 키.
-pub(crate) const UNITS_USED: [&str; 3] = ["infantry", "breakthrough", "armor"];
+pub(crate) const UNITS_USED: [&str; 4] = ["infantry", "breakthrough", "armor", "warship"];
 
 /// 어느 육지도 가장 가까운 허브에서 평지로 친 거리로 간격의 이만큼보다 멀지 않게 허브를 놓는다
 /// (`supply.rs`). 이웃한 프로빈스는 간격보다 가깝지 않으므로 칸 수로도 이보다 멀지 않다. 그래서

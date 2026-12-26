@@ -19,7 +19,7 @@ const selected = (page: Page) => page.evaluate(() => [...window.sandtable.select
 /** How many divisions each corps has, and how many are in none. */
 const sizes = (page: Page) => page.evaluate(() => {
   const s = window.sandtable.store;
-  const own = s.divisions.filter((d) => d.own);
+  const own = s.divisions.filter((d) => d.own && !s.isShip(d));
   return { corps: s.corps().map((a) => own.filter((d) => d.army === a.id).length), loose: own.filter((d) => !d.army).length };
 });
 /** The land that each province of the player is on: what can be walked to over own land. */
@@ -41,7 +41,7 @@ const lands = `(() => {
 const crowded = (page: Page) => page.evaluate(() => {
   const s = window.sandtable.store;
   const at = new Map<number, number[]>();
-  for (const d of s.divisions) if (d.own && !d.army) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
+  for (const d of s.divisions) if (d.own && !d.army && !s.isShip(d)) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
   const [province, ids] = [...at].sort((a, b) => b[1].length - a[1].length)[0];
   return { province, ids };
 });
@@ -91,7 +91,7 @@ const corpsOf = (page: Page, ids: number[]) => page.evaluate((ids) => {
 const stack = (page: Page, least: number) => page.evaluate((least) => {
   const s = window.sandtable.store;
   const at = new Map<number, number[]>();
-  for (const d of s.divisions) if (d.own && !d.retreating && !d.path.length) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
+  for (const d of s.divisions) if (d.own && !d.retreating && !d.path.length && !s.isShip(d)) at.set(d.province, [...(at.get(d.province) ?? []), d.id]);
   const [province, ids] = [...at].sort((a, b) => b[1].length - a[1].length)[0];
   if (ids.length < least) throw new Error(`only ${ids.length} divisions in one province`);
   return { province, ids };
@@ -113,7 +113,8 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     if (await page.locator(".pause").getAttribute("data-paused") === "true") await resume(page);
     await page.waitForFunction(() => {
       const at = new Map<number, number>();
-      for (const d of window.sandtable.store.divisions) if (d.own && !d.army) at.set(d.province, (at.get(d.province) ?? 0) + 1);
+      const s = window.sandtable.store;
+      for (const d of s.divisions) if (d.own && !d.army && !s.isShip(d)) at.set(d.province, (at.get(d.province) ?? 0) + 1);
       return Math.max(...at.values()) >= 2 && at.size >= 2;
     }, null, { timeout: 120_000 });
     const now = await sizes(page);
@@ -170,6 +171,9 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
 
     const [corps] = await page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
     const was = (await sizes(page)).corps[0];
+    // Some that stand there may be of that corps already.
+    const joining = (await corpsOf(page, await selected(page))).filter((army) => army !== corps).length;
+    expect(joining).toBeGreaterThanOrEqual(2);
     // In one go: every tick writes the rows anew.
     const [from, to] = await page.evaluate((corps) => [".panel .divlist li.own", `.army[data-army="${corps}"]`].map((selector) => {
       const { x, y } = document.querySelector(selector)!.getBoundingClientRect();
@@ -185,7 +189,7 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     await ticks(page, 6);
     await page.mouse.up();
     const moved = await selected(page);
-    await expect.poll(async () => (await sizes(page)).corps[0]).toBe(was + moved.length);
+    await expect.poll(async () => (await sizes(page)).corps[0]).toBe(was + joining);
     expect(moved.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -195,7 +199,7 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     const [a, b] = await page.evaluate(() => {
       // Two provinces with own divisions, whose counters leave some of the land free.
       const g = window.sandtable, s = g.store;
-      const own = [...new Set(s.divisions.filter((d) => d.own).map((d) => d.province))];
+      const own = [...new Set(s.divisions.filter((d) => d.own && !s.isShip(d)).map((d) => d.province))];
       return own.slice(0, 2).map((p) => [p, s.divisionsIn(p).filter((d) => d.own).map((d) => d.id)] as const);
     });
     await open(page, a[0]);
@@ -369,7 +373,7 @@ test("in a low window the panel leaves the cards of the corps free, and division
   // Nine corps: their cards reach under the panel.
   const alone = await page.evaluate(() => {
     const { store } = window.sandtable;
-    return store.divisions.filter((d) => d.own && !d.retreating).slice(0, 9 - store.corps().length).map((d) => d.id);
+    return store.divisions.filter((d) => d.own && !d.retreating && !store.isShip(d)).slice(0, 9 - store.corps().length).map((d) => d.id);
   });
   for (const [i, id] of alone.entries()) {
     await page.evaluate((id) => {
@@ -387,15 +391,11 @@ test("in a low window the panel leaves the cards of the corps free, and division
     seen.cancelled = 0;
     document.querySelector(".panel .cancel-orders")!.addEventListener("click", () => seen.cancelled++);
   });
-  /** Shows a province with all that can be in its panel, a factory, a hub and divisions, and picks these. The match is paused. */
-  const show = async (width: number, height: number) => {
+  /** Shows a province where divisions stand and picks these. The match is paused. */
+  const show = async (width: number, height: number, at: number) => {
     await page.setViewportSize({ width, height });
     await page.keyboard.press("Escape");
-    await open(page, await page.evaluate(() => {
-      const s = window.sandtable.store;
-      const standing = (p: number) => s.divisionsIn(p).filter((d) => d.own && !d.retreating && !d.path.length).length;
-      return s.provinces.findIndex((p, id) => p.own && p.factory > 0 && p.hub > 0 && standing(id) >= 2);
-    }));
+    await open(page, at);
     await page.locator(".pick-here").click();
     await expect(page.locator(".panel .cancel-orders")).toBeVisible();
   };
@@ -406,18 +406,64 @@ test("in a low window the panel leaves the cards of the corps free, and division
 
   await test.step("where there is room every part is where it was without this", async () => {
     await pause(page);
-    await show(1440, 860);
-    expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
-    const now = await parts();
-    const before = await page.addStyleTag({ content: ".panel { overflow: visible } .panel .division-controls { position: static; margin: 12px 0 0; padding: 0 }" });
-    expect(await parts()).toEqual(now);
-    await before.evaluate((e) => (e as Element).remove());
-    await shot(page, "panel-1440");
+    // A port has more in it than other provinces, and takes a higher window. Where divisions stand differs from match to
+    // match: in the view of the page two are put there, and back.
+    for (const [port, height] of [[false, 860], [true, 960]] as const) {
+      const { at, moved } = await page.evaluate((port) => {
+        const s = window.sandtable.store;
+        const at = s.provinces.findIndex((p, id) => p.own && p.factory > 0 && p.hub > 0 && s.isPort(id) === port);
+        const two = s.divisions.filter((d) => d.own && !s.isShip(d) && !d.retreating && !d.path.length && d.province !== at).slice(0, 2);
+        const moved = two.map((d) => [d.id, d.province]);
+        for (const d of two) d.province = at;
+        return { at, moved };
+      }, port);
+      await show(1440, height, at);
+      await expect(page.locator(".panel .raise-ship")).toBeVisible({ visible: port });
+      expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight), port ? "a port" : "no port").toBe(0);
+      const now = await parts();
+      const before = await page.addStyleTag({ content: ".panel { overflow: visible } .panel .division-controls { position: static; margin: 12px 0 0; padding: 0 }" });
+      expect(await parts()).toEqual(now);
+      await before.evaluate((e) => (e as Element).remove());
+      await shot(page, `panel-1440${port ? "-port" : ""}`);
+      if (port) {
+        // How many ships takes no room from the button beside it: that stays one line.
+        const [ship, raise] = await page.evaluate(() => [".raise-ship", ".raise-button"].map((e) => document.querySelector(`.panel ${e}`)!.getBoundingClientRect().height));
+        expect(ship).toBeLessThan(1.4 * raise);
+      }
+      await page.evaluate((moved) => { for (const [id, province] of moved) window.sandtable.store.division(id)!.province = province; }, moved);
+    }
+  });
+
+  // A port with a factory has all that can be in the panel. Where divisions stand differs from match to match, and some are
+  // dragged from there while the match runs: the two nearest are sent, however many are there already.
+  const port = await page.evaluate(() => {
+    const s = window.sandtable.store;
+    return s.provinces.findIndex((p, id) => p.own && p.factory > 0 && p.hub > 0 && s.isPort(id));
+  });
+  await test.step("two divisions go to a port", async () => {
+    const two = await page.evaluate((port) => {
+      const { store: s, session } = window.sandtable;
+      const steps = new Map([[port, 0]]);
+      for (const [at, n] of steps) for (const next of s.static!.neighbours[at]) {
+        if (!steps.has(next) && s.provinces[next].own && s.static!.passable(next)) steps.set(next, n + 1);
+      }
+      const far = (d: { province: number }) => steps.get(d.province) ?? Infinity;
+      const two = s.divisions.filter((d) => d.own && !s.isShip(d) && !d.retreating && far(d) < Infinity).sort((a, b) => far(a) - far(b) || a.id - b.id).slice(0, 2);
+      for (const d of two) session.move(d.id, port);
+      return two.map((d) => d.id);
+    }, port);
+    expect(two).toHaveLength(2);
+    await resume(page);
+    await page.waitForFunction(([port, two]) => two.every((id) => {
+      const d = window.sandtable.store.division(id)!;
+      return d.province === port && !d.path.length;
+    }), [port, two] as const, { timeout: 60_000 });
+    await pause(page);
   });
 
   await test.step("where there is none it ends above the cards, with what the divisions can be told in view", async () => {
     for (const [width, height] of [[1024, 768], [1100, 760], [1280, 720], [1366, 768]]) {
-      await show(width, height);
+      await show(width, height, port);
       expect(await page.locator(".panel").evaluate((e) => e.scrollHeight - e.clientHeight), `${width}: more than there is room for`).toBeGreaterThan(0);
       const [end, cancel, bar] = await page.evaluate(() => [".panel", ".panel .cancel-orders", ".armybar"].map((e) => document.querySelector(e)!.getBoundingClientRect()).map((b, i) => (i < 2 ? b.bottom : b.top)));
       expect(cancel, `${width}`).toBeLessThan(end);
@@ -433,7 +479,7 @@ test("in a low window the panel leaves the cards of the corps free, and division
   await test.step("while the match runs all of a province go to the cards that the panel reached over", async () => {
     for (const [width, height] of [[1024, 768], [1100, 760]]) {
       for (const place of [7, 8, 9]) {
-        await show(width, height);
+        await show(width, height, port);
         await resume(page);
         const ids = await dragTo(page, ".pick-here", corps[place - 1]);
         expect(ids.length).toBeGreaterThanOrEqual(2);

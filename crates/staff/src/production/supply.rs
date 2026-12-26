@@ -15,9 +15,10 @@ use view::{DivisionView, View};
 
 use super::books::remaining;
 use super::choose::job;
+use super::overseas::{Quay, Trial, Water};
 use super::{Cause, Held, JUDGE_EVERY, LATE, Line, Production, Stage};
 use crate::map::Map;
-use crate::supply::{DAY, Homes, LEFT_FOR_URGENT, LOT, Net, Way, least};
+use crate::supply::{DAY, Homes, LEFT_FOR_URGENT, LOT, Net, Pool, Way, least};
 
 /// 전선의 칸에 쌓아 두는 비축(저장량 대비 ‰).
 const KEEP: i64 = 600;
@@ -104,6 +105,18 @@ pub(crate) struct Supply {
     pub walled: Vec<ProvinceId>,
     /// 길이 막은 곳 가운데, 더 나를 길은 찾았지만 값을 댈 재고가 모자라 아직 넓히지 못하는 곳. 번호 순.
     pub unpaid: Vec<ProvinceId>,
+    /// 하루 안에 보급을 잃었거나 쉬는 바다 칸. 다시 접속해도 잊지 않게 맡긴다([`super::resume::ShutWater`]).
+    pub waters: BTreeMap<ProvinceId, Water>,
+    /// 마지막으로 시험 삼아 보낸 것을 잃은 틱.
+    pub failed: Option<u64>,
+    /// 적 군함이 보이는 바다 칸과, 거기서 한 틱에 가라앉힐 보급의 양. 뷰마다 새로 본다.
+    pub raiders: BTreeMap<ProvinceId, i64>,
+    /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순.
+    pub shut: Vec<ProvinceId>,
+    /// 바다로 보급을 받아야 하는데 플레이어가 막은 바다 때문에 올 길이 없는 항구. 번호 순.
+    pub severed: Vec<ProvinceId>,
+    /// 바다 건너로 보내려고 본 길 위에 적 군함이 보이는 바다. 막혀서 보내지 않은 길의 것도 든다.
+    pub barred: BTreeSet<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
     pub divisions: Vec<(DivisionId, Lack)>,
     /// 다 받지 못하는 일과 그 까닭. 번호 순.
@@ -123,6 +136,10 @@ pub enum Lack {
     Fighting,
     /// 보내는 중이다.
     Coming,
+    /// 바다 건너에서 와야 하는데, 오는 길에 적 군함에게 많이 잃어 쉬고 있다.
+    Raided,
+    /// 바다 건너에서 와야 하는데, 플레이어가 막은 바다를 지나지 않고는 올 길이 없다.
+    Forbidden,
     /// 아직 따지지 못했다. 이번에 걸 수 있는 보내기가 찼고, 다음에 따질 때 건다.
     Waiting,
 }
@@ -168,15 +185,15 @@ struct Served {
 }
 
 /// 보낼 것을 정하는 동안의 셈.
-struct Shipping<'a, 'n> {
-    map: &'a Map,
-    view: &'a View,
-    net: &'n mut Net<'a>,
+pub(super) struct Shipping<'a, 'n> {
+    pub(super) map: &'a Map,
+    pub(super) view: &'a View,
+    pub(super) net: &'n mut Net<'a>,
     homes: Homes,
     /// 이어진 땅마다, 허브나 공장이 있는가.
     alive: BTreeSet<usize>,
     /// 새로 걸 것.
-    sends: Vec<(Vec<ProvinceId>, i64)>,
+    pub(super) sends: Vec<(Vec<ProvinceId>, i64)>,
     /// 서버의 한도까지 더 걸 수 있는 수. 덜 급한 것은 [`URGENT_ONLY`]분의 1을 남긴다.
     slots: usize,
     /// 이번에 따질 때 더 걸 수 있는 수.
@@ -188,7 +205,23 @@ struct Shipping<'a, 'n> {
     /// 가득 차 멈춘 공장이 있지만, 거기서 쓸 몫을 빼면 내보낼 것이 없는 칸.
     saving: Vec<ProvinceId>,
     /// 걸 수 있는 수가 다해 이번에 길을 보지 못한 곳.
-    passed: Vec<ProvinceId>,
+    pub(super) passed: Vec<ProvinceId>,
+    /// 이어진 땅마다, 그 땅에 남는 재고가 없어 채우지 못한 양. 바다 건너에서 보낼 것이다.
+    pub(super) unmet: BTreeMap<Pool, i64>,
+    /// 항구가 하나도 없는 땅의 해안에 짓는 허브들. 바다 건너에서 바로 공사로 보낸다.
+    pub(super) quays: Vec<Quay>,
+    /// 첫 항구를 짓고 있는 해안마다, 배가 올 수 있는가([`Shipping::landings`]).
+    pub(super) landings: BTreeMap<ProvinceId, bool>,
+    /// 이번에 바다 건너에서 이어진 땅마다 보내기로 한 양.
+    pub(super) crossed: BTreeMap<Pool, i64>,
+    /// 오는 바닷길이 모두 막힌 항구들. 짓고 있는 첫 항구도 든다.
+    pub(super) shut: BTreeSet<ProvinceId>,
+    /// 막은 바다 때문에 올 길이 없는 항구들([`Supply::severed`]).
+    pub(super) severed: BTreeSet<ProvinceId>,
+    /// 보내려고 본 길 위의 적 군함([`Supply::barred`]).
+    pub(super) barred: BTreeSet<ProvinceId>,
+    /// 이번에 시험해 볼 바닷길.
+    pub(super) trial: Option<Trial>,
     /// 걸 것이 남았는데 이번에 걸 수 있는 수가 먼저 떨어졌는가.
     cut_short: Cell<bool>,
     narrow: Vec<(ProvinceId, Option<Line>)>,
@@ -203,7 +236,8 @@ struct Shipping<'a, 'n> {
 
 impl Supply {
     /// 새 뷰에서, 걸어 둔 것이 보이는지 본다. 잃은 칸의 "먼저 모으기"는 거둔다.
-    pub(super) fn follow(&mut self, view: &View) {
+    pub(super) fn follow(&mut self, map: &Map, us: FactionId, view: &View) {
+        self.follow_waters(map, us, view);
         for send in view.sends.iter().filter(|s| s.id.0 > self.last_send) {
             let same = |a: &AskedSend| a.path == send.path;
             if let Some(at) = self.asked.iter().position(same) {
@@ -230,6 +264,7 @@ impl Supply {
             path: a.path.clone(),
             left: a.amount,
             moved: 0,
+            lost: 0,
         };
         self.asked.iter().map(send).collect()
     }
@@ -266,7 +301,31 @@ fn set<T: Ord>(list: &mut Vec<T>, item: T, on: bool) {
     }
 }
 
-/// 한 칸에 서 있는 우리 사단들. 걸어서 지나가는 사단과 후퇴하는 사단은 뺀다.
+/// 부대가 재고를 받는 칸. 사단은 선 땅이고, 군함은 맞닿은 항구다: 서버의 규칙대로 싸움이 없는 자기 허브 가운데 재고가
+/// 가장 많은 곳이다(rules.md §11). 배를 탄 사단, 항구 앞이 아닌 군함, 적 군함과 같은 칸에 있는 군함은 받지 못한다.
+fn station(map: &Map, view: &View, d: &DivisionView) -> Option<ProvinceId> {
+    if !map.unit_type(d.unit_type).naval {
+        return (!map.is_sea(d.province)).then_some(d.province);
+    }
+    let foe = |o: &DivisionView| {
+        let ship = map.unit_type(o.unit_type).naval && !o.retreating;
+        ship && o.province == d.province && o.faction != d.faction
+    };
+    if view.divisions.iter().any(foe) {
+        return None;
+    }
+    let stock = |p: ProvinceId| {
+        let port = &view.provinces[p.index()];
+        let own = port.own.filter(|_| port.hub > 0 && !port.in_battle)?;
+        Some((own.stock, Reverse(p)))
+    };
+    let shores = map.lanes(d.province).iter().map(|lane| lane.to);
+    shores
+        .filter(|&p| stock(p).is_some())
+        .max_by_key(|&p| stock(p))
+}
+
+/// 재고를 받는 칸마다의 우리 부대들. 걸어서 지나가는 사단과 후퇴하는 사단은 뺀다.
 fn troops(
     map: &Map,
     faction: FactionId,
@@ -283,12 +342,13 @@ fn troops(
         let Some(own) = d.own.as_ref().filter(|_| !d.retreating) else {
             continue;
         };
-        let leaving = own.halt.is_none() && own.path.first().is_some_and(|&next| ours(next));
-        if leaving || !ours(d.province) {
+        let leaves = |&next: &ProvinceId| ours(next) || map.is_sea(next);
+        let leaving = own.halt.is_none() && own.path.first().is_some_and(leaves);
+        let Some(at) = station(map, view, d).filter(|&at| !leaving && ours(at)) else {
             continue;
-        }
-        let here = troops.entry(d.province).or_insert_with(|| Troops {
-            front: map.roads(d.province).iter().any(|road| hostile(road.to)),
+        };
+        let here = troops.entry(at).or_insert_with(|| Troops {
+            front: map.roads(at).iter().any(|road| hostile(road.to)),
             ..Troops::default()
         });
         here.missing = here.missing.saturating_add(missing(map, d));
@@ -374,7 +434,11 @@ impl Production {
         };
         let stale = |send: &&Send| {
             let (from, to) = (send.from(), send.to());
-            let lost = send.path.iter().any(|&p| province(p).own.is_none());
+            let gone = |&p: &ProvinceId| province(p).own.is_none() && !map.is_sea(p);
+            // 막은 바다로 가던 것도 거둔다. 아직 싣지 않은 것은 떠나는 칸에 그대로 있어, 돌아가는 길로 다시 보낸다.
+            let lost = send.path.iter().any(gone)
+                || self.supply.is_hopeless(map, send)
+                || self.seaways.is_forbidden(&send.path);
             // 받는 칸에서만 싸우고 있으면 끝나기를 기다린다.
             let blocked = send.path.iter().any(|&p| p != to && province(p).in_battle);
             let unwanted =
@@ -466,6 +530,14 @@ impl Production {
             queued: Vec::new(),
             saving: Vec::new(),
             passed: Vec::new(),
+            unmet: BTreeMap::new(),
+            quays: Vec::new(),
+            landings: BTreeMap::new(),
+            crossed: BTreeMap::new(),
+            shut: BTreeSet::new(),
+            severed: BTreeSet::new(),
+            barred: BTreeSet::new(),
+            trial: None,
             cut_short: Cell::new(false),
             narrow: Vec::new(),
             short: BTreeMap::new(),
@@ -473,6 +545,7 @@ impl Production {
             over: BTreeMap::new(),
             net,
         };
+        s.landings = s.landings(&self.supply, &mut self.seaways);
         let mut cells: BTreeMap<ProvinceId, Option<Lack>> = BTreeMap::new();
         let mut works: Vec<(WorkId, Lack)> = Vec::new();
         let (mut pause, mut resume) = (Vec::new(), Vec::new());
@@ -528,7 +601,23 @@ impl Production {
             }
         }
         s.net.set_patient(true);
+        // 바다 건너의 필요가, 남는 것으로 전선을 가득 채우는 것보다 먼저다.
+        let dropped = |send: &Send| stale.contains(&send.id);
+        s.cross(
+            &self.supply,
+            &mut self.seaways,
+            dropped,
+            &mut cells,
+            &mut works,
+        );
         s.fill_front(&troops, BRIM);
+        s.cross(
+            &self.supply,
+            &mut self.seaways,
+            dropped,
+            &mut cells,
+            &mut works,
+        );
         s.for_factories = 0;
         let to_hub = |to: ProvinceId| view.provinces[to.index()].hub > 0;
         // 다 옮긴 것은 다음 틱까지 0으로 남는다.
@@ -554,6 +643,9 @@ impl Production {
         }
         let cut_short = s.cut_short.get();
         self.supply.pent = s.pent();
+        self.supply.shut = core::mem::take(&mut s.shut).into_iter().collect();
+        self.supply.severed = core::mem::take(&mut s.severed).into_iter().collect();
+        self.supply.barred = core::mem::take(&mut s.barred);
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();
         self.supply.saving = core::mem::take(&mut s.saving);
@@ -671,6 +763,8 @@ impl Production {
         let stock = s.view.provinces[need.at.index()].own.map_or(0, |o| o.stock);
         let above = s.short.get(&need.at).is_some_and(|&l| l != line);
         let served = s.serve(&need);
+        let quay = s.quay(work, need.want, served.got);
+        s.quays.extend(quay);
         if served.got < need.want {
             s.short.entry(need.at).or_insert(line);
         }
@@ -683,11 +777,14 @@ impl Production {
         }
         // 반나절 쓸 것이 있으면 잇는다. 작은 허브는 비축을 빼면 그만큼 쌓이지 않으므로, 그때는 저장량의 4분의 1이다.
         let enough = need.want.min(day / 2).min(s.storage(need.at) / 4);
-        if turn && served.got >= enough {
+        // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀려도 짓게 둔다. 멈춰 두면 서버가 내려 주지 않는다.
+        let ferried = quay.is_some_and(|quay| quay.open);
+        if turn && (ferried || served.got >= enough) {
             resume.push(work.id);
         } else if held.is_none()
             && !work.paused()
             && self.engaged
+            && !ferried
             && served.got == 0
             && (above || stock >= LOT)
         {
@@ -771,19 +868,25 @@ fn lacking(
     // 조금씩 오는 것을 오는 대로 다 쓰는 칸에도 재고는 늘 조금 있다. 잃은 병력을 다 채울 만큼인지 본다.
     let mut needed: BTreeMap<ProvinceId, i64> = BTreeMap::new();
     for d in own() {
-        *needed.entry(d.province).or_default() += strength(d);
+        if let Some(at) = station(map, view, d) {
+            *needed.entry(at).or_default() += strength(d);
+        }
     }
     let mut out = Vec::new();
     for d in own() {
-        let province = &view.provinces[d.province.index()];
+        // 바다에서는 누구도 채우지 못한다. 모자란 것이 아니라 항구로 가야 하는 것이다.
+        let Some(at) = station(map, view, d) else {
+            continue;
+        };
+        let province = &view.provinces[at.index()];
         let home = province.controller == Some(faction);
         let stock = province.own.map_or(0, |own| own.stock);
-        let enough = home && stock > 0 && stock >= needed[&d.province];
+        let enough = home && stock > 0 && stock >= needed[&at];
         if missing(map, d) == 0 || enough {
             continue;
         }
         let lack = match home && !province.in_battle {
-            true => cells.get(&d.province).copied().flatten(),
+            true => cells.get(&at).copied().flatten(),
             false => Some(Lack::Fighting),
         };
         out.extend(lack.map(|lack| (d.id, lack)));
@@ -905,6 +1008,11 @@ impl Shipping<'_, '_> {
                 Way::Empty => {
                     let alive = self.net.pools[at.index()].is_some_and(|p| self.alive.contains(&p));
                     let empty = if alive { Lack::Empty } else { Lack::Cut };
+                    if let Some(pool) = self.net.pools[at.index()]
+                        && !self.net.has_spare(pool)
+                    {
+                        *self.unmet.entry(pool).or_default() += missing;
+                    }
                     lack = lack.or(Some(empty));
                     break;
                 }
@@ -914,7 +1022,7 @@ impl Shipping<'_, '_> {
     }
 
     /// 하나 더 걸어도 되는가.
-    fn may_send(&self) -> bool {
+    pub(super) fn may_send(&self) -> bool {
         let most = self.map.economy.max_sends;
         let kept = match self.net.is_patient() {
             true => most / URGENT_ONLY + self.for_factories.min(most / 10),
@@ -932,7 +1040,7 @@ impl Shipping<'_, '_> {
         self.turns -= 1;
     }
 
-    fn send(&mut self, path: Vec<ProvinceId>, most: i64) -> i64 {
+    pub(super) fn send(&mut self, path: Vec<ProvinceId>, most: i64) -> i64 {
         let amount = self.net.dispatch(&path, most);
         if amount > 0 {
             self.book(path, amount);
@@ -1119,7 +1227,7 @@ impl Shipping<'_, '_> {
     /// 이 허브에 더 들어갈 수 있는 양. 오고 있는 것은 온 것으로, 떠나기로 한 것은 떠난 것으로 친다. 거기에 비축으로 잡아
     /// 둔 것은 떠나지 않으므로 자리를 차지한다. 여러 칸이 남은
     /// 자리 하나를 보고 함께 걸면, 먼저 온 것이 채우고 나머지는 거둬야 한다.
-    fn space(&self, at: ProvinceId) -> i64 {
+    pub(super) fn space(&self, at: ProvinceId) -> i64 {
         let stays = self.stock(at) - self.net.leaving[at.index()];
         self.storage(at) - stays - self.net.bound[at.index()]
     }

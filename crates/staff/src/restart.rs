@@ -16,7 +16,6 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
-use crate::placement::front_cells;
 use crate::plans::{Plans, left_to_take, owners};
 
 /// 돌아온 책상과, 그러면서 알게 된 것.
@@ -59,11 +58,13 @@ pub(crate) fn resume(
     let mut desk = Desk::new(faction);
     desk.tick = Some(view.tick);
     desk.control = view.provinces.iter().map(|p| p.controller).collect();
-    desk.see_factories(view);
+    desk.see_sites(view);
+    desk.see_landings(map, view);
     let enemies = view.divisions.iter().filter(|d| d.own.is_none());
     desk.enemies = enemies.map(Enemy::seen).collect();
     if let Some(plans) = plans {
         desk.armies.clone_from(&plans.armies);
+        desk.fleets.clone_from(&plans.fleets);
     }
 
     // 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아갔으면, 자리를 나눠 준 명령도 없던 일이 됐다. 실행 중인 조직은 모두 지금의
@@ -118,10 +119,12 @@ pub(crate) fn resume(
         .iter()
         .filter_map(|d| Some((d, d.own.as_ref()?)));
     desk.divisions = own.map(|(d, own)| Division::seen(d, own)).collect();
-    gone.extend(desk.realign(view, pending));
+    gone.extend(desk.realign(map, view, pending));
     let marches = marches(pending);
     let mut cut_short = Vec::new();
     let mut settled = true;
+    // 참모가 내기로 한 이동이 없던 일이 된 군함. 서버가 되돌아갔으면 모두 그렇다.
+    let mut astray = Vec::new();
     let mut divisions = core::mem::take(&mut desk.divisions);
     for d in &mut divisions {
         // 편성을 옮기며 바뀐 것은 소속만 쓴다.
@@ -149,13 +152,28 @@ pub(crate) fn resume(
         let halted =
             d.corps.is_some_and(|id| told.contains(&id)) && desk.halted(map, pathfinder, d);
         let unheard = halted || (!d.retreating && plans.unheard(d.id, end));
+        if unheard || rewound {
+            astray.push(d.id);
+        }
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
+        let lands = goals.is_some() && plans.lands(d.id);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
+        if lands && d.assignment == Assignment::Manual {
+            d.land_first(map);
+        }
         // 물러나는 사단의 이동은 서버가 이미 거뒀다. 보낸 곳에 닿은 다음 밀려났는지는 여기서 알 수 없고, 어느 쪽이든 그
         // 사단은 거기 있지 않으므로 알린다. 다 물러난 다음에 돌아왔을 때와 같다.
         let repelled = d.retreating && plans.goals(d.id).is_some();
-        if repelled || by_hand == Some(Way::CutShort) {
+        // 처음 닿는 땅에서 멈출 사단의 길이 더 멀리 남아 있던 것은 끊긴 것이 아니다. 길이 바다에서 끝나면 내리지 못한다.
+        let ashore = lands && !map.is_sea(d.path.back().copied().unwrap_or(d.location));
+        // 쫓거나 호위하는 군함이 갈 바다는 참모가 고친다. 처음 보낸 곳과 다른 것은 끊긴 것이 아니다.
+        let led = desk.fleets.is_led(d.id);
+        if !led && (repelled || (by_hand == Some(Way::CutShort) && !ashore)) {
             cut_short.push(d.id);
+        }
+        // 배를 탈 해안에서 기다리던 사단은 군단이 데려가지 않는다.
+        if desk.fleets.is_waiting(d) {
+            d.assignment = Assignment::Manual;
         }
         if d.assignment != Assignment::Manual {
             desk.recognize(map, pathfinder, d, unheard);
@@ -173,6 +191,18 @@ pub(crate) fn resume(
         }
     }
     desk.divisions = divisions;
+    // 어느 해안으로 올지는 사단을 어디로 보내 두었는지에도 달렸다.
+    desk.landings = desk.landings(map, view);
+    if plans.is_some() {
+        // 판이 되돌아갔으면 그때의 군함은 아직 나오지 않았고, 다시 나올 때 같은 번호를 받는다.
+        let last = desk.divisions.last().map(|d| d.id);
+        desk.fleets.newest = desk.fleets.newest.min(last);
+        desk.keep_fleets(map);
+        desk.catch_up_chases(map, &astray);
+        desk.leave_beaten(map, &astray);
+    } else {
+        desk.form_fleets(map);
+    }
 
     for i in 0..desk.armies.len() {
         let army = &desk.armies[i];
@@ -268,13 +298,14 @@ impl Desk {
         to: ProvinceId,
     ) -> Option<Vec<ProvinceId>> {
         let ours = |p: ProvinceId| self.ours(p);
-        let whole = pathfinder.find_direct(map, ours, d.location, to)?;
-        let rest: Vec<_> = pathfinder.find_direct(map, ours, end, to)?.into();
+        let unit = map.unit_type(d.unit_type);
+        let whole = pathfinder.find_direct(map, unit, ours, d.location, to)?;
+        let rest: Vec<_> = pathfinder.find_direct(map, unit, ours, end, to)?.into();
         let cost = |path: &mut dyn Iterator<Item = ProvinceId>| -> Option<i64> {
             let mut at = d.location;
             let mut cost = 0;
             for next in path {
-                cost += map.roads(at).iter().find(|road| road.to == next)?.cost?;
+                cost += map.pace(unit, at, next)?;
                 at = next;
             }
             Some(cost)
@@ -286,7 +317,7 @@ impl Desk {
 
     /// 해체하라고 했던 군단의 사단이, 모이러 나서기 전에 그 때문에 서 있는가. 끊기기 전의 참모는 나서지 않은 사단을 세운다.
     ///
-    /// 적지 앞에서 쉬는 사단도 길이 비어 있다. 그런 사단은 집결지로 가는 다음 칸이 적지다. 서버의 길만으로는 둘을 가리지 못하므로,
+    /// 적지 앞에서 쉬는 사단도 길이 비어 있다. 그런 사단은 집결지로 가는 다음 칸이 적지다. 배를 탈 차례면 바다 건너 처음 닿는 땅을 본다: 적의 해안에 내릴 사단은 부두에서 쉰다. 서버의 길만으로는 둘을 가리지 못하므로,
     /// 해체와 상관없는 군단의 사단에는 묻지 않는다.
     fn halted(&self, map: &Map, pathfinder: &mut Pathfinder, d: &Division) -> bool {
         if !d.path.is_empty() || d.entered_from.is_some() || d.retreating {
@@ -296,14 +327,21 @@ impl Desk {
         let Some(to) = owner.and_then(|i| self.armies[i].destination) else {
             return false;
         };
-        let way = pathfinder.find_direct(map, |p| self.ours(p), d.location, to);
-        way.is_some_and(|way| way.front().is_some_and(|&p| self.ours(p)))
+        let unit = map.unit_type(d.unit_type);
+        let way = pathfinder.find_direct(map, unit, |p| self.ours(p), d.location, to);
+        way.is_some_and(|way| {
+            let shore = way.iter().find(|&&p| !map.is_sea(p));
+            shore.is_some_and(|&p| self.ours(p))
+        })
     }
 
     /// 직접 받은 이동이 아닌 사단이 무엇을 하고 있었는지, 군단의 작전과 길의 끝에서 읽는다.
     fn recognize(&self, map: &Map, pathfinder: &mut Pathfinder, d: &mut Division, unheard: bool) {
         let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
         let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
+        if let Some(owner) = owner.filter(|_| !d.retreating) {
+            d.onward = owner.bound_for();
+        }
         if let Some(to) = owner.and_then(|owner| owner.destination) {
             if unheard {
                 return; // 마지막 명령을 잃었다. 서버의 길은 집결지와 상관이 없으므로 지금 있는 칸에서 새로 찾는다
@@ -316,7 +354,7 @@ impl Desk {
         } else if let Some(mission) = owner.and_then(|owner| owner.queue.first()) {
             let end = d.path.back().copied().unwrap_or(d.location);
             let assignment = if self.ours(end) {
-                guards(mission, end).then_some(Assignment::Hold)
+                self.holds(mission, end).then_some(Assignment::Hold)
             } else {
                 let target = mission.targets().binary_search(&end).is_ok();
                 target.then_some(Assignment::Occupy)
@@ -355,7 +393,8 @@ impl Desk {
         let end = d.path.back().copied().unwrap_or(d.location);
         if end != to {
             let ours = |p: ProvinceId| self.ours(p);
-            let Some(mut rest) = pathfinder.find_direct(map, ours, end, to) else {
+            let unit = map.unit_type(d.unit_type);
+            let Some(mut rest) = pathfinder.find_direct(map, unit, ours, end, to) else {
                 return false;
             };
             if given < MAX_PATH && rest.front().is_some_and(|&p| self.ours(p)) {
@@ -365,7 +404,7 @@ impl Desk {
                 let through = beyond.filter_map(|p| {
                     let mut way = match p == to {
                         true => Default::default(),
-                        false => pathfinder.find_direct(map, ours, p, to)?,
+                        false => pathfinder.find_direct(map, unit, ours, p, to)?,
                     };
                     way.push_front(p);
                     Some(way)
@@ -389,7 +428,7 @@ impl Desk {
     fn open_ended(&self, map: &Map, index: usize) -> bool {
         let area = match self.armies[index].queue.first() {
             Some(Mission::Occupy(area)) => area.clone(),
-            front => front_cells(front).unwrap_or_default(),
+            _ => self.wanted(map, index).unwrap_or_default(),
         };
         if area.iter().any(|&p| !self.ours(p)) {
             return true;
@@ -410,14 +449,5 @@ impl Desk {
             queue.extend(roads.map(|r| r.to).filter(|&p| self.ours(p)));
         }
         area.iter().any(|p| !reached[p.index()])
-    }
-}
-
-/// 이 작전이 지키는 우리 칸인가.
-fn guards(mission: &Mission, at: ProvinceId) -> bool {
-    match mission {
-        Mission::Front { edges, .. } => edges.binary_search_by_key(&at, |e| e.0).is_ok(),
-        Mission::Occupy(area) => area.binary_search(&at).is_ok(),
-        _ => false,
     }
 }

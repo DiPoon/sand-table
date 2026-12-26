@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Halt, ProvinceId, Rail, Send,
+    Army, ArmyId, CommanderId, Division, DivisionId, FactionId, Halt, Loss, ProvinceId, Rail, Send,
     State, UnitTypeId, Work, World,
 };
 
@@ -53,6 +53,9 @@ pub struct FactionView {
     pub wasted: i64,
     /// 짓고 만들고 철거하는 일. 번호 순.
     pub works: Vec<Work>,
+    /// 지난 틱에 보급을 잃은 바다 칸과 거기서 잃은 양. 칸 번호 순. 시야 밖의 칸도 싣는다: 거기 있던
+    /// 내 보급이 겪은 일이다. 누가, 몇 척이 쳤는지는 싣지 않고, 그 칸이 보이게 되는 것도 아니다.
+    pub sunk: Vec<Loss>,
 }
 
 /// 자기 진영의 군단 하나. 다른 진영에게는 보이지 않는다.
@@ -172,6 +175,8 @@ pub struct OwnDetails {
     pub halt: Option<Halt>,
     /// 적 칸에 들어가 싸우고 있으면 떠나온 칸. 다른 진영에는 어디서 왔는지 알리지 않는다.
     pub entered_from: Option<ProvinceId>,
+    /// 지난 틱에 적의 보급을 가라앉혔는가. 누구의 것을 얼마나인지는 알리지 않는다.
+    pub raided: bool,
 }
 
 impl View {
@@ -249,6 +254,7 @@ impl View {
             defeat: _, // 공개라서 방의 상태에 싣는다
             last_work: _,
             works,
+            sunk,
         } = &state.factions[faction.index()];
         View {
             tick: state.tick,
@@ -264,6 +270,7 @@ impl View {
                 mustered: *mustered,
                 wasted: *wasted,
                 works: works.clone(),
+                sunk: sunk.clone(),
             },
             sends: state.sends[faction.index()].list.clone(),
             scores: match world.time_limit {
@@ -338,6 +345,7 @@ impl View {
                 mustered: 0,
                 wasted: 0,
                 works: Vec::new(),
+                sunk: Vec::new(),
             },
             sends: Vec::new(),
             scores: Vec::new(),
@@ -371,6 +379,7 @@ impl DivisionView {
             path,
             progress,
             army,
+            raided,
         } = division;
         DivisionView {
             id: *id,
@@ -388,6 +397,7 @@ impl DivisionView {
                 army: *army,
                 halt,
                 entered_from: entry.map(|e| e.from),
+                raided: *raided,
             }),
         }
     }

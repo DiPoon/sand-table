@@ -2,6 +2,7 @@
 //!
 //! 적 칸에 들어간 것만으로는 주인이 바뀌지 않는다. 그 칸에 통제하는 진영의 사단이 하나도
 //! 남지 않았을 때(이겼거나, 물러났거나, 처음부터 비어 있었거나) 들어와 있는 사단이 차지한다.
+//! 바다는 아무도 차지하지 않는다.
 //! 여러 진영이 들어와 있으면 먼저 들어온 쪽이 차지하고, 남은 쪽은 그 칸의 공격자가 된다.
 
 use alloc::vec::Vec;
@@ -24,7 +25,7 @@ pub(crate) fn run(world: &World, state: &mut State, occupancy: &Occupancy) -> bo
     } = state;
     let mut takers: Vec<(ProvinceId, u64, Rank, FactionId)> = divisions
         .iter()
-        .filter(|d| d.is_alive() && !d.retreating)
+        .filter(|d| d.is_alive() && !d.retreating && !world.is_sea(d.location))
         .filter_map(|d| {
             let controller = provinces[d.location.index()].controller;
             let defended = controller.is_some_and(|c| occupancy.present(d.location, c));

@@ -17,8 +17,8 @@ export class NoticeLog {
   /** How many went by before they could be read. */
   private unread = 0;
 
-  /** The button goes into `bar`, the list over `map`. */
-  constructor(bar: HTMLElement, map: HTMLElement) {
+  /** The button goes into `bar`, the list over `map`. `opened` makes room for it. */
+  constructor(bar: HTMLElement, map: HTMLElement, private readonly opened: () => void) {
     this.button = el("button", "log-button", bar, S.log.title);
     this.button.type = "button";
     this.button.title = S.log.hint;
@@ -37,8 +37,8 @@ export class NoticeLog {
     });
   }
 
-  /** `when` is the time of the match, in words. With `go`, a click leads there as it did on the notice. */
-  add(text: string, kind: ToastKind, when: string, go?: () => void) {
+  /** `when` is the time of the match, in words. With `go`, a click leads there as it did on the notice. Returns the line. */
+  add(text: string, kind: ToastKind, when: string, go?: () => void): HTMLElement {
     const end = this.list.scrollTop + this.list.clientHeight >= this.list.scrollHeight - 4;
     const li = el("li", kind, this.list);
     el("time", "", li, when);
@@ -51,6 +51,21 @@ export class NoticeLog {
     this.empty.hidden = true;
     // Reading further up, or with the pointer on a line, it stays where it is.
     if (end && !this.list.matches(":hover")) this.list.scrollTop = this.list.scrollHeight;
+    return li;
+  }
+
+  /** Says something else in a line. With `when` it is the newest again, unless the player may be about to click in the list. False if it is gone. */
+  rewrite(li: HTMLElement, text: string, when?: string): boolean {
+    if (li.parentElement !== this.list) return false;
+    const [time, line] = [...li.children] as HTMLElement[];
+    if (line.textContent !== text) line.textContent = text;
+    if (when === undefined || this.list.matches(":hover")) return true;
+    time.textContent = when;
+    if (li === this.list.lastElementChild) return true;
+    const end = this.list.scrollTop + this.list.clientHeight >= this.list.scrollHeight - 4;
+    this.list.append(li);
+    if (end) this.list.scrollTop = this.list.scrollHeight;
+    return true;
   }
 
   /** One of them was pushed out by others. */
@@ -65,6 +80,7 @@ export class NoticeLog {
     this.button.setAttribute("aria-expanded", String(open));
     this.button.classList.toggle("active", open);
     if (!open) return;
+    this.opened();
     this.unread = 0;
     this.mark();
     this.list.scrollTop = this.list.scrollHeight;

@@ -178,6 +178,7 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::MaxLevel => pb::RejectReason::MaxLevel,
         RejectReason::InvalidRoute => pb::RejectReason::InvalidRoute,
         RejectReason::NoHub => pb::RejectReason::NoHub,
+        RejectReason::NoPort => pb::RejectReason::NoPort,
         RejectReason::UnknownWork => pb::RejectReason::UnknownWork,
         RejectReason::WorksFull => pb::RejectReason::WorksFull,
         RejectReason::MatchOver => pb::RejectReason::MatchOver,

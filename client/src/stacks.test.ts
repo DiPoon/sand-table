@@ -103,3 +103,9 @@ describe("room on the map", () => {
     expect(freePlace(places, [box(0, 0), box(0, 20), box(0, 55)])).toBe(places[2]);
   });
 });
+
+it("keeps those of another kind apart where they stand together", () => {
+  const divisions = [1, 2, 3].map((id) => ({ id, faction: 1, province: 0 }));
+  const groups = stacks(divisions, Int32Array.from([5]), [{ x: 0, y: 0 }], (d) => d.id === 2);
+  expect(groups.map((s) => [s.apart, s.members.map((d) => d.id)])).toEqual([[false, [1, 3]], [true, [2]]]);
+});

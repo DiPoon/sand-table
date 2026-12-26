@@ -22,11 +22,19 @@ pub(crate) struct Places {
     pub sites: Vec<Point>,
     /// 자리마다 육지인가.
     pub dry: Vec<bool>,
-    /// 해협을 사이에 두고 맞닿는 칸의 짝. 표에 적힌 차례다.
-    pub straits: Vec<(usize, usize)>,
+    /// 해협마다의 칸. 표에 적힌 차례다.
+    pub straits: Vec<Strait>,
     /// 픽셀마다 그것을 덮는 칸.
     pub owner: Vec<usize>,
     pub cells: Cells,
+}
+
+/// 해협 하나의 세 칸.
+pub(crate) struct Strait {
+    /// 양쪽의 육지 칸.
+    pub ends: [usize; 2],
+    /// 그 사이의 바다 칸. 다른 자리가 정해질 때까지는 없다.
+    pub water: Option<usize>,
 }
 
 /// 땅의 자리는 육지의 몫이 이만큼인 픽셀에, 물의 자리는 이만큼 아래인 픽셀에 놓는다(200에서).
@@ -74,6 +82,12 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         ..
     } = scatter;
     let mut sites = sampler.points;
+    let mut straits: Vec<Strait> = (straits.iter())
+        .map(|&(a, b)| Strait {
+            ends: [a, b],
+            water: None,
+        })
+        .collect();
 
     // 물을 사이에 둔 땅을 떼어 놓고 좁은 땅을 이을 때까지, 자리를 끼우고 다시 나눈다(`gaps.rs`).
     let spacing = u32::try_from(spacing).expect("읽을 때 양수인지 보았다");
@@ -107,8 +121,25 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
         for &s in crowded.iter().rev() {
             given_up.push(sites.remove(s));
             dry.remove(s);
+            for water in straits
+                .iter_mut()
+                .filter_map(|strait| strait.water.as_mut())
+            {
+                *water -= usize::from(s < *water);
+            }
         }
         if added.is_empty() && crowded.is_empty() {
+            // 다른 자리가 모두 정해진 다음에 해협마다 두 자리의 한가운데에 물의 자리를 놓고, 다시 살핀다. 두 자리에서 똑같이
+            // 먼 점은 언제나 가운데 자리가 더 가까우므로, 두 육지 칸은 맞닿을 수 없고 둘 다 이 바다 칸에 닿는다. 먼저 놓으면
+            // 해협에서 먼 칸까지 달라진다: 끼우고 빼는 차례가 바뀌기 때문이다.
+            if straits.iter().any(|strait| strait.water.is_none()) {
+                for (strait, narrow) in straits.iter_mut().zip(&narrows) {
+                    strait.water = Some(sites.len());
+                    sites.push(narrow.middle);
+                    dry.push(false);
+                }
+                continue;
+            }
             return Ok(Places {
                 width: corner.x,
                 height: corner.y,
@@ -129,7 +160,8 @@ pub(crate) fn place(rng: &mut SplitMix64, geo: &Geography) -> Result<Places, Gen
     ))
 }
 
-/// 해협의 두 칸 사이의 원. 다른 자리가 들어오지 않으면 두 칸은 이 원의 가운데에서 맞닿는다.
+/// 해협의 두 자리 사이의 원. 한가운데의 물의 자리 말고는 다른 자리가 들어오지 않는다. 그래야 두 육지 칸이 모두
+/// 그 바다 칸에 닿는다.
 pub(crate) struct Narrow {
     middle: Point,
     /// 반지름의 제곱.
@@ -194,11 +226,11 @@ impl Scatter<'_> {
                     x: i64::midpoint(p.x, q.x),
                     y: i64::midpoint(p.y, q.y),
                 },
-                // 지름보다 조금(1.15배) 크게. 그래야 맞닿는 변이 짧지 않다.
+                // 지름보다 조금(1.15배) 크게. 그래야 바다 칸에 닿는 변이 짧지 않다.
                 radius2: p.distance_squared(q) * 33 / 100,
             });
         }
-        // 해협의 자리가 다른 해협의 원에 들면 그 해협의 두 칸이 떨어질 수 있다.
+        // 해협의 자리가 다른 해협의 원에 들면 그 해협의 바다 칸이 두 칸에 닿지 않을 수 있다.
         for (strait, (narrow, &(a, b))) in
             (self.geo.setup.straits.iter()).zip(self.narrows.iter().zip(&self.straits))
         {

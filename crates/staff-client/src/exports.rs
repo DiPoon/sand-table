@@ -175,3 +175,18 @@ pub extern "C" fn designate() -> i32 {
         }
     })
 }
+
+/// 지금의 전황에서 직접 이동의 길을 찾는다([`Designator::route`]). 칸 번호들을 내고 길이(바이트)를 돌려준다. 갈 수 없으면
+/// 0이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn route() -> i32 {
+    with(|i| {
+        let Some(designator) = &i.designator else {
+            return i.fail("no map yet");
+        };
+        match designator.route(&i.input) {
+            Ok(path) => i32::try_from(i.answer(path)).unwrap_or(i32::MAX),
+            Err(error) => i.fail(error),
+        }
+    })
+}

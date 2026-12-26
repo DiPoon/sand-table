@@ -22,6 +22,7 @@ interface Exports {
   short(): number;
   chart(): number;
   designate(): number;
+  route(): number;
 }
 
 export class Staff {
@@ -103,6 +104,16 @@ export class Staff {
   designate(question: Uint8Array): Uint8Array {
     this.put(question);
     return this.take(this.check(this.wasm.designate()));
+  }
+
+  /**
+   * The provinces that a division sent somewhere now would go through, as numbers of four bytes, or
+   * nothing where it cannot go. The question: the player's faction and the type of the unit, a byte
+   * each, where it is and where it goes, four bytes each, and then who holds each province, a byte each.
+   */
+  route(question: Uint8Array): Uint8Array {
+    this.put(question);
+    return this.take(this.check(this.wasm.route()));
   }
 
   private put(bytes: Uint8Array) {

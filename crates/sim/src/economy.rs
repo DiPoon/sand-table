@@ -12,6 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::id::{FactionId, ProvinceId};
+use crate::naval::{self, Waters};
 use crate::occupancy::Occupancy;
 use crate::sends::{self, Roads};
 use crate::state::{ProvinceState, State};
@@ -40,7 +41,7 @@ pub(crate) fn run(
         faction.clear_ledger();
     }
     make(world, state, &embattled);
-    replenish(world, state);
+    replenish(world, state, occupancy);
     let razed = work(world, state, &embattled);
     sends::run(world, state, &embattled, roads);
     razed
@@ -68,30 +69,35 @@ fn make(world: &World, state: &mut State, embattled: &[bool]) {
     }
 }
 
-/// 자기 칸에 있는 사단이 그 칸의 재고로 병력을 채운다. 교전 중이어도, 후퇴 중이어도 채운다.
+/// 자기 칸에 있는 사단이 그 칸의 재고로 병력을 채운다. 교전 중이어도, 후퇴 중이어도 채운다. 군함은 맞닿은
+/// 항구의 재고로 채운다([`naval::depot`]).
 ///
 /// 모자라면 잃은 만큼에 비례해 나눈다. 차례로 나누면 번호가 작은 사단이 늘 먼저 받는다.
-fn replenish(world: &World, state: &mut State) {
+fn replenish(world: &World, state: &mut State, occupancy: &Occupancy) {
     let cost = world.rules.economy.repair_cost;
     let missing = |d: &crate::Division| {
         i64::from(world.unit_type(d.unit_type).max_strength) - i64::from(d.strength)
     };
     // 칸마다, 거기 있는 주인의 사단이 잃은 병력의 합.
     let mut wanted = vec![0_i64; state.provinces.len()];
+    let waters = Waters::of(world, &state.divisions);
+    let mut depots = Vec::with_capacity(state.divisions.len());
     for d in &mut state.divisions {
         d.received = 0;
-        if state.provinces[d.location.index()].controller == Some(d.faction) && d.is_alive() {
-            wanted[d.location.index()] += missing(d);
+        let depot = naval::depot(world, &state.provinces, occupancy, &waters, d);
+        let depot = depot.filter(|_| d.is_alive());
+        if let Some(at) = depot {
+            wanted[at.index()] += missing(d);
         }
+        depots.push(depot);
     }
     // 칸마다, 재고로 채울 수 있는 병력.
     let able: Vec<i64> = state.provinces.iter().map(|p| p.stock / cost).collect();
-    for d in &mut state.divisions {
-        let at = d.location.index();
-        let province = &mut state.provinces[at];
-        if province.controller != Some(d.faction) || !d.is_alive() || able[at] == 0 {
+    for (d, depot) in state.divisions.iter_mut().zip(depots) {
+        let Some(at) = depot.map(ProvinceId::index).filter(|&at| able[at] > 0) else {
             continue;
-        }
+        };
+        let province = &mut state.provinces[at];
         let healed = match able[at] >= wanted[at] {
             true => missing(d),
             false => missing(d) * able[at] / wanted[at],

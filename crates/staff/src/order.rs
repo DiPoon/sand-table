@@ -115,6 +115,59 @@ pub enum Order {
         /// 갈 곳.
         to: Membership,
     },
+    /// 군함들의 함대를 바꾼다. 우리의 살아 있는 군함이 아닌 번호는 건너뛴다. 하던 이동은 그대로다.
+    AssignShips {
+        /// 옮길 군함.
+        ships: Vec<DivisionId>,
+        /// 갈 함대의 번호. 없던 함대면 새로 만든다. `None`이면 어느 함대에도 두지 않는다.
+        fleet: Option<u32>,
+    },
+    /// 함대의 군함을 모두 목적지로 보낸다. 군함마다의 [`Order::Move`]와 같다.
+    MoveFleet {
+        /// 함대의 번호.
+        fleet: u32,
+        /// 목적지.
+        destination: ProvinceId,
+    },
+    /// 함대가 지금 가는 곳 다음에 들를 곳을 더한다. 군함마다의 [`Order::MoveNext`]와 같다.
+    MoveFleetNext {
+        /// 함대의 번호.
+        fleet: u32,
+        /// 다음 목적지.
+        destination: ProvinceId,
+    },
+    /// 함대의 군함마다 직접 내린 명령을 거둔다. 군함마다의 [`Order::Recall`]과 같고, 지키기도 그만둔다.
+    RecallFleet {
+        /// 함대의 번호.
+        fleet: u32,
+    },
+    /// 함대에 바닷길 지키기를 걸거나 그만두게 한다. 지금 있는 바다가 제자리가 된다.
+    WatchFleet {
+        /// 함대의 번호.
+        fleet: u32,
+        /// 거는가.
+        on: bool,
+    },
+    /// 군함들이 바다에 있는 적을 쫓는다. 우리의 살아 있는 군함이 아닌 번호는 건너뛴다. 적이 보이는 동안 따라가고, 놓치면 마지막으로 본 바다에
+    /// 선다. 이 군함들에 다른 명령을 내리면 끝난다.
+    Chase {
+        /// 쫓을 우리 군함.
+        ships: Vec<DivisionId>,
+        /// 쫓기는 적의 군함과 사단. 지금 한 바다에 보이는 것들이다.
+        prey: Vec<DivisionId>,
+        /// 그 바다.
+        at: ProvinceId,
+    },
+    /// 군함과 사단이 함께 바다를 건넌다. 사단은 배를 탈 해안에 모이고, 군함이 그 앞바다에 서면 함께 떠난다. 우리의 살아 있는 군함과
+    /// 사단이 아닌 번호는 건너뛴다. 걸어서 갈 수 있는 사단은 그냥 걸어가고, 모두 그러면 군함은 그대로 있다.
+    Escort {
+        /// 지킬 군함.
+        ships: Vec<DivisionId>,
+        /// 건널 사단.
+        troops: Vec<DivisionId>,
+        /// 가려는 땅.
+        to: ProvinceId,
+    },
     /// 군단의 성향을 고른다.
     SetStance {
         /// 군단.
@@ -134,6 +187,13 @@ pub enum Order {
         /// 우리 칸.
         province: ProvinceId,
         /// 거짓이면 거둔다.
+        on: bool,
+    },
+    /// 이 바다들로 보급을 보내지 않거나, 다시 보낸다. 보급은 돌아가고, 돌아갈 길이 없으면 가지 않는다. 사단과 군함은 그대로 지난다.
+    ForbidWaters {
+        /// 바다 칸들.
+        waters: Vec<ProvinceId>,
+        /// 거짓이면 다시 보낸다.
         on: bool,
     },
     /// 이 군단의 사단이 선 칸에 다른 군단보다 먼저 보낸다.

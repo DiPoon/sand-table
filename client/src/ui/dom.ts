@@ -58,3 +58,8 @@ export class Press {
     if (!this.down) update();
   }
 }
+
+/** Only where it differs: a text that is written anew breaks off a press on it. */
+export const setText = (e: HTMLElement, text: string) => {
+  if (e.textContent !== text) e.textContent = text;
+};

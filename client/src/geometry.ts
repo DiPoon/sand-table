@@ -261,7 +261,7 @@ export function geometryFor(st: StaticInfo): MapGeometry {
  */
 export function progressRatio(st: StaticInfo, d: Division): number {
   if (!d.own || d.path.length === 0 || d.progress <= 0) return 0;
-  const cost = st.edgeCost(d.province, d.path[0]);
+  const cost = st.stepCost(d.province, d.path[0]);
   if (!cost) return 0;
   return Math.min(1, d.progress / cost);
 }

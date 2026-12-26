@@ -5,7 +5,10 @@ import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import type { Store } from "../store";
 import { S } from "../strings";
 import type { BuildKind, WorksCommand } from "../works";
-import { el, whole } from "./dom";
+import { insteadOf, isPortClosed } from "../waters";
+import { placeName } from "../names";
+import { shutHint } from "../lack";
+import { el, setText, whole } from "./dom";
 import { provinceName } from "./works";
 
 export interface SiteActions {
@@ -15,6 +18,8 @@ export interface SiteActions {
   raze(kind: BuildKind, province: number, other: number): void;
   /** Pile up products in a province before most others, or no longer. */
   rally(province: number, on: boolean): void;
+  /** Send no supplies to a port or from it by ship, or do so again. */
+  closePort(province: number, on: boolean): void;
 }
 
 /** Sets the options of a list, and leaves an open one alone while they are the same. */
@@ -28,6 +33,9 @@ function options(select: HTMLSelectElement, items: [string, string][]) {
   if (items.some(([id]) => id === value)) select.value = value;
 }
 
+/** How many can be raised at once. */
+const COUNTS = [1, 2, 3, 5].map((n): [string, string] => [String(n), String(n)]);
+
 export class SiteControls {
   readonly root: HTMLElement;
   private readonly build: Record<"factory" | "hub", HTMLButtonElement>;
@@ -36,8 +44,15 @@ export class SiteControls {
   private readonly army: HTMLSelectElement;
   private readonly count: HTMLSelectElement;
   private readonly raise: HTMLButtonElement;
+  private readonly shipyard: HTMLElement;
+  private readonly ships: HTMLSelectElement;
+  private readonly ship: HTMLButtonElement;
+  private readonly byHand: HTMLElement;
   private readonly elsewhere: HTMLElement;
   private readonly rally: HTMLButtonElement;
+  private readonly lanes: HTMLButtonElement;
+  /** Why no ship gets to it. */
+  private readonly shut: HTMLElement;
   private readonly razing: HTMLDetailsElement;
   private readonly razes: HTMLElement;
   /** The province and the selected corps the list of corps was last set for. */
@@ -54,8 +69,12 @@ export class SiteControls {
       b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
       return b;
     };
-    this.rally = button(this.root, "rally");
+    const stores = el("div", "site-stores", this.root);
+    this.rally = button(stores, "rally");
     this.rally.textContent = S.rally;
+    this.lanes = button(stores, "port-lanes");
+    this.lanes.title = S.waters.portHint;
+    this.shut = el("div", "port-shut", this.root);
     const row = el("div", "site-build", this.root);
     this.build = { factory: button(row, "build-factory"), hub: button(row, "build-hub") };
     this.form = el("div", "raise", this.root);
@@ -75,9 +94,17 @@ export class SiteControls {
     this.army = list(S.work.raiseArmy);
     const last = el("div", "raise-last", this.form);
     this.count = list(S.work.raiseCount, last);
-    options(this.count, [1, 2, 3, 5].map((n) => [String(n), String(n)]));
+    options(this.count, COUNTS);
     this.raise = button(last, "raise-button");
     this.raise.textContent = S.work.raiseButton;
+    this.shipyard = el("div", "shipyard", this.root);
+    this.ships = el("select", "", this.shipyard);
+    this.ships.setAttribute("aria-label", S.work.shipCount);
+    this.ships.title = S.work.shipCount;
+    options(this.ships, COUNTS);
+    this.ship = button(this.shipyard, "raise-ship");
+    this.ship.title = S.work.shipHint;
+    this.byHand = el("p", "raise-elsewhere muted", this.root, S.work.shipByHand);
     this.elsewhere = el("p", "raise-elsewhere muted", this.root, S.work.raiseElsewhere);
     this.razing = el("details", "site-raze", this.root);
     const summary = el("summary", "", this.razing, S.work.raze);
@@ -104,6 +131,17 @@ export class SiteControls {
     this.rally.setAttribute("aria-pressed", String(rallied));
     this.rally.title = view.hub <= 0 && view.factory > 0 ? `${S.rallyHint} · ${S.rallyFactory}` : S.rallyHint;
     this.rally.onclick = () => this.actions.rally(province, !rallied);
+    const closed = isPortClosed(store, province);
+    this.lanes.hidden = !store.isPort(province);
+    this.lanes.setAttribute("aria-pressed", String(closed));
+    setText(this.lanes, closed ? S.waters.openPort : S.waters.closePort);
+    this.lanes.onclick = () => this.actions.closePort(province, !closed);
+    const lacks = shutHint(store, province);
+    const shut = lacks || (closed ? portClosed(store, province) : "");
+    if (this.shut.textContent !== shut) {
+      this.shut.replaceChildren();
+      if (shut) el("p", lacks ? "status-line shortage" : "status-line", this.shut, shut);
+    }
     this.updateRazes(store, province);
     const kinds = { factory: WorkKind.FACTORY, hub: WorkKind.HUB } as const;
     for (const key of ["factory", "hub"] as const) {
@@ -119,10 +157,35 @@ export class SiteControls {
       b.onclick = () => this.actions.works(building.extend(kinds[key], [province]).cmds);
     }
     this.form.hidden = view.hub <= 0;
+    // Warships are built in a port alone, for no corps: there is only the number to choose.
+    const naval = st.unitTypes.findIndex((u) => u.naval);
+    this.shipyard.hidden = naval < 0 || !store.isPort(province);
+    this.byHand.hidden = this.shipyard.hidden;
+    if (!this.shipyard.hidden) {
+      const label = () => {
+        const count = Number(this.ships.value);
+        const text = S.work.ship(count, whole(count * st.unitTypes[naval].raiseCost));
+        if (this.ship.textContent !== text) this.ship.textContent = text;
+      };
+      label();
+      this.ships.onchange = () => {
+        label();
+        this.ships.blur(); // the keys belong to the map again
+      };
+      this.ship.disabled = view.inBattle;
+      this.ship.title = view.inBattle ? S.work.halted : S.work.shipHint;
+      this.ship.onclick = () => {
+        const count = Number(this.ships.value);
+        this.ships.value = "1"; // as for divisions
+        label();
+        this.actions.works([{ case: "raise", value: { province, unitType: naval, armyId: 0, count } }]);
+      };
+    }
     this.elsewhere.hidden = !this.form.hidden;
     if (this.form.hidden) return;
     options(this.type, st.unitTypes
       .map((u, i): [string, string, number] => [String(i), S.work.unitOption(u.name || u.key, whole(u.raiseCost)), i])
+      .filter(([, , i]) => !st.unitTypes[i].naval)
       .sort((a, b) => Number(st.unitTypes[b[2]].key === "infantry") - Number(st.unitTypes[a[2]].key === "infantry") || a[2] - b[2])
       .map(([id, text]) => [id, text]));
     const choose = (id: number) => {
@@ -177,4 +240,11 @@ export class SiteControls {
       b.onclick = () => this.actions.raze(kind, province, other);
     }
   }
+}
+
+/** That the player closed a port, and where supplies for its land go instead. */
+function portClosed(store: Store, port: number): string {
+  const instead = insteadOf(store, port);
+  const open = instead.filter((p) => !store.supply.shut.includes(p));
+  return S.waters.portClosed((open.length ? open : instead).map((p) => placeName(store.static, p)), !open.length);
 }

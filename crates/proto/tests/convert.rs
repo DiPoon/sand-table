@@ -46,6 +46,7 @@ fn division(id: u32, own: bool) -> DivisionView {
                 Halt::Organization
             }),
             entered_from: Some(ProvinceId(0)),
+            raided: true,
         }),
     }
 }
@@ -101,6 +102,16 @@ fn books(n: i64) -> FactionView {
         mustered: 6 * n,
         wasted: n,
         works: works(),
+        sunk: vec![
+            sim::Loss {
+                at: ProvinceId(0),
+                amount: 7 * n,
+            },
+            sim::Loss {
+                at: ProvinceId(8),
+                amount: 8 * n,
+            },
+        ],
     }
 }
 
@@ -110,6 +121,7 @@ fn sends() -> Vec<Send> {
         path: path.map(ProvinceId).to_vec(),
         left,
         moved,
+        lost: moved / 2,
     };
     vec![send(51, [0, 1, 2], 52, 53), send(54, [3, 1, 0], 0, 55)]
 }
@@ -218,12 +230,14 @@ fn a_delta_survives_the_wire() {
                 path: Some(vec![ProvinceId(0), ProvinceId(57)]),
                 left: 58,
                 moved: 0,
+                lost: 0,
             },
             SendUpdate {
                 id: SendId(59),
                 path: None,
                 left: 60,
                 moved: 61,
+                lost: 62,
             },
         ],
         finished_sends: vec![SendId(62), SendId(63)],
@@ -310,6 +324,38 @@ fn the_orders_of_the_plan_survive_the_wire() {
         Order::Recall {
             division: DivisionId(18),
         },
+        Order::AssignShips {
+            ships: vec![DivisionId(25), DivisionId(26)],
+            fleet: Some(9),
+        },
+        Order::AssignShips {
+            ships: vec![DivisionId(27)],
+            fleet: None,
+        },
+        Order::MoveFleet {
+            fleet: 2,
+            destination: p(21),
+        },
+        Order::MoveFleetNext {
+            fleet: 3,
+            destination: p(22),
+        },
+        Order::RecallFleet { fleet: 4 },
+        Order::WatchFleet { fleet: 4, on: true },
+        Order::Chase {
+            ships: vec![DivisionId(3), DivisionId(5)],
+            prey: vec![DivisionId(9)],
+            at: p(22),
+        },
+        Order::Escort {
+            ships: vec![DivisionId(3), DivisionId(5)],
+            troops: vec![DivisionId(8)],
+            to: p(4),
+        },
+        Order::WatchFleet {
+            fleet: 4,
+            on: false,
+        },
         Order::Queue {
             order_id: 1,
             army: ArmyId(1),
@@ -388,6 +434,14 @@ fn the_orders_of_the_plan_survive_the_wire() {
         },
         Order::Rally {
             province: p(13),
+            on: false,
+        },
+        Order::ForbidWaters {
+            waters: vec![p(3), p(13)],
+            on: true,
+        },
+        Order::ForbidWaters {
+            waters: vec![],
             on: false,
         },
         Order::Favor { army, on: true },
@@ -639,6 +693,7 @@ fn reasons_agree_with_the_schema() {
         R::MaxLevel,
         R::InvalidRoute,
         R::NoHub,
+        R::NoPort,
         R::UnknownWork,
         R::WorksFull,
         R::MatchOver,
@@ -695,6 +750,8 @@ fn the_start_of_each_faction() {
         let levels: u32 = mine.iter().map(|(_, p)| u32::from(p.factory)).sum();
         let divisions = world.initial_divisions.iter();
         let divisions = divisions.filter(|d| u32::from(d.faction.get()) == number);
+        // 군함은 사단이 아니다.
+        let divisions = divisions.filter(|d| !world.unit_type(d.unit_type).naval);
         assert!(levels > 0, "{}", faction.name);
         assert_eq!(
             (

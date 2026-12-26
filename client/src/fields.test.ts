@@ -143,8 +143,8 @@ describe("the store takes every field of", () => {
     };
     // The staff takes these straight from the bytes (staff.ts), the screen has no use for them.
     const staffs = [
-      ...["minAdvanceOrg", "visionRange"].map((f) => `Welcome.static.operations.${f}`),
-      ...["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend", "maxRoute"].map((f) => `Welcome.static.economy.${f}`),
+      ...["visionRange"].map((f) => `Welcome.static.operations.${f}`),
+      ...["repairCost", "orgCost", "unsuppliedRecovery", "demolishTicks", "maxSends", "maxSend"].map((f) => `Welcome.static.economy.${f}`),
       ...["serial", "plans"].map((f) => `Welcome.keptPlans.${f}`), // the number the line reads too
     ];
     const left = unnoticed(WelcomeSchema, take).filter((path) => !staffs.includes(path));
@@ -182,7 +182,7 @@ describe("the store takes every field of", () => {
       const store = new Store();
       store.snapshot(view, m);
       const { list, standings, works, held, receivers } = store.production;
-      return [store.supply, store.works, store.armies, store.divisions, list, standings, [...works], [...held], receivers];
+      return [store.supply, store.fleets, store.chases, store.escorts, store.brokenEscorts, store.landedEscorts, store.works, store.armies, store.divisions, list, standings, [...works], [...held], receivers];
     };
     expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
   });
@@ -208,7 +208,7 @@ describe("the check of the fields", () => {
       "Snapshot.divisions[1].path[1]",
       "Snapshot.scores[0]",
       "Snapshot.scores[1]",
-      ...[0, 1].flatMap((i) => ["id", "path[0]", "path[1]", "left", "moved"].map((f) => `Snapshot.sends[${i}].${f}`)),
+      ...[0, 1].flatMap((i) => ["id", "path[0]", "path[1]", "left", "moved", "lost"].map((f) => `Snapshot.sends[${i}].${f}`)),
       "Snapshot.whole",
     ]);
   });

@@ -9,6 +9,7 @@ use sim::{ArmyId, Order, ProvinceId, WorkId};
 use view::View;
 
 use super::follow::{find_work, tasks};
+use super::overseas::{Phase, Water};
 use super::{
     Asked, AskedSend, Cause, GivenUp, Held, Line, Production, ProductionList, Progress, Receiver,
     RefusedLink, RefusedRelief, Stage, Task, TheirWork,
@@ -32,6 +33,21 @@ pub(crate) struct Wishes {
     pub cancelled: Vec<Cancelled>,
     pub rally: Vec<ProvinceId>,
     pub favored: Vec<ArmyId>,
+    /// 보급을 막은 바다. 번호 순이다.
+    pub forbidden: Vec<ProvinceId>,
+    /// 보급을 많이 잃어 쉬고 있는 곳. 번호 순이다.
+    pub shut: Vec<ShutWater>,
+    /// 마지막으로 시험 삼아 보낸 것을 잃은 틱.
+    pub failed: Option<u64>,
+}
+
+/// 지난 하루에 보급을 잃었거나, 많이 잃어 쉬고 있는 바다 칸([`Water`]). 정한 것은 아니지만 뷰에 없다: 맡기지 않으면 다시 접속할 때마다 막힌
+/// 바다에 처음부터 다시 잃는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShutWater {
+    pub at: ProvinceId,
+    pub phase: Phase,
+    pub since: u64,
 }
 
 /// 플레이어가 취소하라고 낸 일. 돌아왔을 때 일이 없어졌으면, 무엇을 취소한 것인지 여기서 안다.
@@ -69,6 +85,12 @@ impl Production {
                 progress,
             })
         });
+        let waters = self.supply.waters.iter();
+        let shut = waters.map(|(&at, water)| ShutWater {
+            at,
+            phase: water.phase,
+            since: water.since,
+        });
         Wishes {
             list: self.list.clone(),
             engaged: self.engaged,
@@ -79,6 +101,9 @@ impl Production {
             cancelled: cancelled.collect(),
             rally: self.supply.rally.clone(),
             favored: self.supply.favored.clone(),
+            forbidden: self.seaways.forbidden().to_vec(),
+            shut: shut.collect(),
+            failed: self.supply.failed,
         }
     }
 
@@ -97,9 +122,15 @@ impl Production {
         let mut production = Self::new(map);
         if let Some(plans) = plans {
             production.take(&plans.wishes);
+            // 판이 계획보다 앞으로 되돌아갔으면 그때부터 쉰 것으로 친다.
+            for &ShutWater { at, phase, since } in &plans.wishes.shut {
+                let water = Water::new(phase, since.min(view.tick));
+                production.supply.waters.insert(at, water);
+            }
+            production.supply.failed = plans.wishes.failed.map(|t| t.min(view.tick));
         }
         production.follow(map, desk.faction, view, 0);
-        production.supply.follow(view);
+        production.supply.follow(map, desk.faction, view);
         production.seen = Some(view.tick);
         // 서버가 죽었다 살아나 판이 계획보다 앞으로 되돌아갔으면, 보이지 않는 일은 없어진 것이 아니라 아직 시키지 않은 것이다.
         if let Some(plans) = plans
@@ -129,6 +160,7 @@ impl Production {
         let (mine, theirs) = (&mut self.supply, trial.supply);
         (mine.queued, mine.pent, mine.saving) = (theirs.queued, theirs.pent, theirs.saving);
         (mine.walled, mine.unpaid) = (theirs.walled, theirs.unpaid);
+        (mine.shut, mine.severed) = (theirs.shut, theirs.severed);
         (mine.divisions, mine.works) = (theirs.divisions, theirs.works);
     }
 
@@ -143,6 +175,9 @@ impl Production {
             cancelled: _, // 뷰를 본 다음에 가린다
             rally,
             favored,
+            forbidden,
+            shut: _,   // 틱을 뷰에 맞춰 넣는다
+            failed: _, // 틱을 뷰에 맞춰 넣는다
         } = wishes;
         self.list.clone_from(list);
         self.engaged = *engaged;
@@ -156,6 +191,7 @@ impl Production {
         self.unrelieved.clone_from(unrelieved);
         self.supply.rally.clone_from(rally);
         self.supply.favored.clone_from(favored);
+        self.seaways.forbid(forbidden, true);
     }
 
     /// 취소하라고 냈던 일이 보이지 않으면, 다 된 것인지 취소된 것인지 가려 다시 시키지 않는다. 가릴 수 없으면 취소된 것으로 본다.

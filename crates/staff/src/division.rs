@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 use sim::{ArmyId, DivisionId, ProvinceId, UnitTypeId};
 use view::{DivisionView, OwnDetails};
 
+use crate::map::Map;
+
 /// 사단이 지금 하는 일. 전술적 후퇴는 이 값보다 앞선다.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Assignment {
@@ -55,6 +57,16 @@ pub struct Division {
     pub post: Option<ProvinceId>,
     /// 자리와 길의 까닭.
     pub assignment: Assignment,
+    /// 직접 받은 명령이 아니라, 거둬진 명령의 배를 타고 내릴 데까지만 가는 중인가([`Division::finish_crossing`]).
+    /// 처음 닿는 땅에서 멈추고, 그 전에 군단이 새로 집결하면 바다에서 바로 따른다.
+    pub(crate) landing: bool,
+    /// 조직을 따라 모이러 갈 때, 조직이 가던 곳과 그다음에 들를 곳들. 바다의 한 칸을 거쳐 해안으로 가던 사단은 그 해안을 여기서 안다.
+    ///
+    /// 자리를 정할 때마다 적는다([`Desk::note_ways`]). 조직에 묻지 않고 사단이 지니는 것은, 거두는 명령이 조직의 것을 먼저 지우기
+    /// 때문이다: 한 틱에 여러 명령이 이어지면 어느 차례로 와도 같은 해안에 내려야 한다.
+    ///
+    /// [`Desk::note_ways`]: crate::desk::Desk::note_ways
+    pub(crate) onward: Vec<ProvinceId>,
 }
 
 impl Division {
@@ -79,6 +91,8 @@ impl Division {
             } else {
                 Assignment::Idle
             },
+            landing: false,
+            onward: Vec::new(),
         }
     }
 
@@ -113,8 +127,77 @@ impl Division {
         self.path = path;
     }
 
+    /// 명령이 거둬져, 내린 데서 멈추러 가는 중인가.
+    pub fn landing(&self) -> bool {
+        self.landing
+    }
+
+    /// 배를 타고 가던 길을 직접 받은 명령처럼 내릴 때까지 간다. 내리면 군단의 배치를 받는다. 바다를 거쳐 가라고 쌓아 둔
+    /// 목적지는 처음 내리는 곳까지 남긴다. 내릴 곳 없이 바다까지만 가던 길이면 그 자리에 선다.
+    pub(crate) fn finish_crossing(&mut self, map: &Map) {
+        let ashore = |&p: &ProvinceId| !map.is_sea(p);
+        let beyond = self.beyond().to_vec();
+        self.waypoints.extend(beyond);
+        if !self.path.iter().chain(&self.waypoints).any(ashore) {
+            self.waypoints.clear();
+            self.stop();
+            return;
+        }
+        self.post = None;
+        self.assignment = Assignment::Manual;
+        self.landing = true;
+        if let Some(landing) = self.path.iter().position(ashore) {
+            self.path.truncate(landing + 1);
+            self.waypoints.clear();
+        } else if let Some(landing) = self.waypoints.iter().position(ashore) {
+            self.waypoints.truncate(landing + 1);
+        }
+    }
+
+    /// 바다에서 바로 군단의 집결을 따른다. 길은 이번 배치가 새로 준다. 그 전에 그 집결마저 거둬지면 가던 해안에 내려야 하므로, 가던
+    /// 길과 그다음에 갈 곳은 남겨 둔다.
+    pub(crate) fn join_gathering(&mut self) {
+        if !self.waypoints.is_empty() {
+            self.onward = core::mem::take(&mut self.waypoints);
+        }
+        self.landing = false;
+        self.post = None;
+        self.assignment = Assignment::Rally;
+    }
+
+    /// 조직이 가려던 곳들([`Division::onward`]) 가운데 이 사단의 길이 끝난 다음에 갈 곳들. 첫째가 지금 가는 곳이면 뺀다.
+    pub(crate) fn beyond(&self) -> &[ProvinceId] {
+        let end = self.path.back().unwrap_or(&self.location);
+        let onward = self.onward.as_slice();
+        onward.strip_prefix(&[*end]).unwrap_or(onward)
+    }
+
+    /// 다시 접속해 보니 내릴 데까지만 가던 사단이다. 서버에 더 먼 길이 남아 있어도(거둔 명령이 닿지 않았다) 처음 닿는 땅까지만 간다.
+    /// 그사이 내렸으면 거기서 멈춘다.
+    pub(crate) fn land_first(&mut self, map: &Map) {
+        self.landing = true;
+        let sea = |&p: &ProvinceId| map.is_sea(p);
+        let boards = match sea(&self.location) {
+            true => Some(0),
+            false => self.path.iter().position(sea),
+        };
+        let Some(boards) = boards else {
+            self.waypoints.clear();
+            if !self.path.is_empty() {
+                self.stop();
+            }
+            return;
+        };
+        let lands = self.path.iter().skip(boards).position(|p| !sea(p));
+        if let Some(lands) = lands {
+            self.path.truncate(boards + lands + 1);
+            self.waypoints.clear();
+        }
+    }
+
     /// 조직에서 받은 자리를 지운다. 길은 그대로라 후퇴 중인 사단에도 쓴다.
     pub(crate) fn forget(&mut self) {
+        self.landing = false;
         self.post = None;
         self.assignment = Assignment::Idle;
     }
@@ -126,6 +209,7 @@ impl Division {
     /// 정한다(`Desk::withdraw`).
     pub(crate) fn stop(&mut self) {
         self.forget();
+        self.onward.clear();
         if self.entered_from.is_none() {
             self.walk(VecDeque::new());
             return;
