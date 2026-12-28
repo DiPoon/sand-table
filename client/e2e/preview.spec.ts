@@ -41,33 +41,52 @@ async function cellOf(page: Page, key: string, pick: "factory" | "border") {
 }
 
 /**
+ * A notice that leads elsewhere lies over the middle of the map, where these checks click, as the news of a match may: with a
+ * tool in hand the click is the map's all the same. The news themselves go at once: a few of them would push it out.
+ */
+async function cover(page: Page) {
+  await page.evaluate(() => {
+    type Show = (text: string, kind?: string, ms?: number, go?: () => void, missed?: () => void) => HTMLElement;
+    const g = window.sandtable as unknown as { toasts: { show: Show; dismiss(t: Element): void }; showProvince(id: number): void };
+    if (document.querySelector(".toast.covers")) return;
+    const show = g.toasts.show.bind(g.toasts);
+    const notice = show("폴란드·발트 군함 1척이 그단스크 북서 가까운 바다에 보입니다", "info", 600_000, () => g.showProvince(0));
+    notice.classList.add("covers");
+    Object.assign(notice.style, { width: "400px", height: "500px" });
+    g.toasts.show = (...news) => {
+      const t = show(...news);
+      g.toasts.dismiss(t);
+      return t;
+    };
+    // Whether it lay there and could be followed when the button went down.
+    addEventListener("mousedown", ({ clientX: x, clientY: y }) => {
+      const box = document.querySelector(".toast.covers.link")?.getBoundingClientRect();
+      const covered = !!box && x > box.left && x < box.right && y > box.top && y < box.bottom;
+      Object.assign(window, { covered_: covered });
+    }, true);
+  });
+  await expect(page.locator(".toast.covers")).toHaveClass(/link/);
+}
+
+/**
  * Points at a province of a nation with a tool and clicks: what the pointer showed has to be the
  * mission in that place of the plan, and the missions around it stay.
  */
 async function give(page: Page, army: number, [key, tool, pick]: readonly [string, "r" | "f", "factory" | "border"], place = 0) {
   const before = (await applied(page, army)).queue;
   const at = await cellOf(page, key, pick);
+  await cover(page);
   if (await page.evaluate(() => window.sandtable.tool) !== { r: "destroy", f: "front" }[tool]) await page.keyboard.press(tool);
   await page.mouse.move(at.x + 3, at.y);
   await page.mouse.move(at.x, at.y);
   const preview = await shown(page);
   expect(preview, `${tool} ${key}`).not.toBeNull();
   await page.mouse.click(at.x, at.y);
+  expect(await page.evaluate(() => (window as unknown as { covered_: boolean }).covered_), "a notice lay over the click").toBe(true);
   const after = (await applied(page, army)).queue;
   expect(after[place], `${tool} ${key}`).toEqual(preview);
   expect(after.toSpliced(place, 1)).toEqual(before.toSpliced(place, 1));
   return after;
-}
-
-/**
- * Notices take no click from here on. They come up over the middle of the map, where these checks click, and one that leads
- * somewhere takes the click for itself: the map goes there and no order is given. orders-notices.spec.ts looks at that.
- */
-async function deafNotices(page: Page) {
-  await page.evaluate(() => {
-    const { toasts } = window.sandtable as unknown as { toasts: { follow(x: number, y: number): boolean } };
-    toasts.follow = () => false;
-  });
 }
 
 /** Takes a corps in hand with nothing to do. */
@@ -87,7 +106,6 @@ test("the preview is what the staff takes on", async ({ page }) => {
   await expect(page.locator(".lobby")).toBeHidden();
   if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
   await page.locator(".speed", { hasText: "5" }).click();
-  await deafNotices(page);
 
   await test.step("a click gives what the pointer showed", async () => {
     for (const what of [
