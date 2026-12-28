@@ -163,6 +163,13 @@ def build(root):
             if sector:
                 item += f", sector: {{confidence: estimate, line: {line(sector)}}}"
             out.append(f"      - {{{item}}}\n")
+        for t in units["text_units"]:
+            if t["date"] == day["date"]:
+                for u in t["units"]:
+                    out.append(
+                        f"      - {{id: {u['id']}, label: {dump(u['text'])}, source: {dump(t['page'])}, confidence: estimate, "
+                        f"at: {dump(u['at'])}, sector: {{confidence: estimate, line: {dump(u['path'])}}}}}\n"
+                    )
         if "divisions" in day:
             out.append("    # 군단과 사단. 자리는 기호의 자리를 읽은 것이다. state: part 일부, remnant 남은 부대, uncertain 자료의 물음표\n    corps:\n")
             for side, no, army, *at in day["corps"]:
@@ -173,13 +180,6 @@ def build(root):
                 more = "".join(f", {k}: {dump(v)}" for k, v in (("corps", corps), ("army", army), ("state", state)) if v)
                 more = (", size: brigade" if size == "brigade" else "") + more
                 out.append(f"      - {{side: {side}, number: {dump(no)}, kind: {kind}{more}, at: {dump(s.place(at))}}}\n")
-        for t in units["text_units"]:
-            if t["date"] == day["date"]:
-                for u in t["units"]:
-                    out.append(
-                        f"      - {{id: {u['id']}, label: {dump(u['text'])}, source: {dump(t['page'])}, confidence: estimate, "
-                        f"at: {dump(u['at'])}, sector: {{confidence: estimate, line: {dump(u['path'])}}}}}\n"
-                    )
     (root / "positions.yaml").write_text("".join(out), encoding="utf-8")
     for k, s in sheets.items():
         print(k, "worst control points, km:", ", ".join(f"{n} {d:.0f}" for d, n in s.errors()[:4]))
@@ -312,6 +312,15 @@ def stand(board, side, sector, count, crowd):
     return out
 
 
+def standing(units, day):
+    """구역에 나눠 세울 사단. 사단의 자리를 읽은 날에는 그림에 없고 본문에만 있는 부대의 것만 남는다."""
+    have = divisions(units, day["date"])
+    if "divisions" not in day:
+        return have
+    texts = {u["id"] for t in units["text_units"] if t["date"] == day["date"] for u in t["units"]}
+    return {k: v for k, v in have.items() if k in texts}
+
+
 def settle(board, side, division):
     """자리를 읽은 사단이 설 칸: 제 쪽이 쥔 가장 가까운 칸."""
     at, mine = board.at(division["at"]), "soviet" if division["side"] == "sov" else "axis"
@@ -335,7 +344,7 @@ def cells(root):
         for name in ("axis", "soviet"):
             out.append(f"    {name}: [{', '.join(sorted(i for i, s in side.items() if s == name))}]\n")
         read = day.get("divisions", [])
-        have = {} if read else divisions(units, day["date"])
+        have = standing(units, day)
         # 종류마다 한 바퀴씩: 기갑이 모두 앞에 선 다음에 보병이 선다. 한 종류는 구역 전체에 퍼진다.
         placed = {u["id"]: [] for u in day["units"]}
         for kind in KINDS:
@@ -424,7 +433,7 @@ def check(root):
             compare(board, next(d for d in days if d["date"] == twin["date"]), twin)
     for day, cell in zip(days, placed["days"], strict=True):
         axis, soviet = set(cell["axis"]), set(cell["soviet"])
-        have = {} if "divisions" in day else divisions(units, day["date"])
+        have = standing(units, day)
         if "divisions" in day:
             wrong += check_read(board, day, cell, units)
         crowd = {}

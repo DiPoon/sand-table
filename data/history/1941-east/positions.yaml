@@ -7,9 +7,912 @@ sheets:
   map7: {page: "48쪽 맞은편 지도 7", error_km: 7, worst_km: 13}
   map11: {page: "79쪽 맞은편 지도 11", error_km: 9, worst_km: 20}
   atlas0719: {page: "지도집 Blatt 31 (Lage am 19.7.1941 abends)", error_km: 5, worst_km: 22, blind: {"windows": 14, "units": 74, "number": 72, "kind": 71, "missed": 2}}
+  atlas0621: {page: "지도집 Blatt 3 (Lage am 21.6.1941 abends)", error_km: 6, worst_km: 21}
+  atlas0622: {page: "지도집 Blatt 4 (Lage am 22.6.1941 abends)", error_km: 4, worst_km: 11, blind: {"windows": 6, "units": 44, "number": 44, "kind": 43, "missed": 0}}
 days:
+  - date: "1941-06-21"
+    source: atlas0621
+    front:
+      line: [[55.9, 21.08], [55.89, 21.28], [55.76, 21.37], [55.6, 21.42], [55.51, 21.5], [55.46, 21.56], [55.37, 21.65], [55.32, 21.77], [55.32, 21.89], [55.28, 22.01], [55.26, 22.2], [55.19, 22.25], [55.17, 22.51], [55.13, 22.56], [55.08, 22.6], [55.02, 22.69], [54.97, 22.78], [54.96, 22.78], [54.85, 22.85], [54.74, 22.79], [54.64, 22.74], [54.53, 22.73], [54.45, 22.75], [54.49, 22.7], [54.43, 22.84], [54.43, 22.99], [54.39, 23.09], [54.34, 23.22], [54.28, 23.36], [54.22, 23.46], [54.11, 23.53], [54.03, 23.59], [53.9, 23.64], [53.85, 23.45], [53.83, 23.36], [53.83, 23.23], [53.84, 23.03], [53.82, 22.88], [53.85, 22.81], [53.69, 22.49], [53.58, 22.29], [53.48, 21.99], [53.4, 21.69], [53.28, 21.62], [53.12, 21.58], [53.05, 21.66], [52.94, 21.76], [52.88, 21.87], [52.75, 22.0], [52.72, 22.13], [52.65, 22.28], [52.55, 22.48], [52.44, 22.53], [52.4, 22.79], [52.34, 22.99], [52.24, 23.2], [52.19, 23.46], [52.09, 23.57], [51.98, 23.67], [51.84, 23.64], [51.7, 23.56], [51.53, 23.61], [51.38, 23.66], [51.32, 23.58], [51.2, 23.79], [51.07, 23.92], [50.96, 23.95], [50.87, 24.1], [50.77, 24.03], [50.68, 24.06], [50.58, 24.26], [50.42, 24.28], [50.36, 24.24], [50.36, 23.84], [50.37, 23.48], [50.35, 23.1], [50.33, 22.89], [50.27, 22.61], [50.15, 22.69], [50.06, 22.82], [49.91, 22.88], [49.82, 22.77], [49.86, 22.51], [49.83, 22.28], [49.86, 22.2], [49.61, 22.23], [49.49, 22.33], [49.42, 22.31], [49.29, 22.56], [49.19, 22.93], [48.74, 23.58], [48.53, 23.95], [48.36, 24.22], [48.34, 24.49], [48.12, 24.56], [47.93, 24.78], [47.75, 24.88], [47.76, 25.07], [47.88, 25.09], [47.96, 25.78], [47.93, 26.05], [48.0, 26.21], [48.22, 26.42], [48.27, 26.68], [48.24, 26.88], [48.04, 27.1], [47.83, 27.29], [47.72, 27.27], [47.59, 27.41], [47.39, 27.51], [47.28, 27.7], [47.26, 27.73], [47.09, 27.78], [47.01, 27.98], [46.74, 28.17], [46.56, 28.13], [46.36, 28.16], [46.27, 28.1], [46.14, 28.02], [45.8, 28.04], [45.56, 28.02], [45.5, 28.22], [45.35, 28.46], [45.23, 28.81], [45.3, 29.03], [45.4, 29.27], [45.34, 29.59], [45.27, 29.72]]
+      # 진지가 그려져 있지 않아 이은 토막(line 의 번호, 처음과 끝). 나머지는 읽음이다.
+      between: [[77, 78], [80, 81], [87, 97], [117, 118], [120, 121]]
+    closing: [[55.9, 18.0]]
+    south: [[44.6, 29.9], [43.6, 29.5]]
+    enclaves:
+      - {name: "한코", side: soviet, confidence: read, ring: [[59.85, 22.7], [59.91, 22.98], [59.89, 23.32], [59.83, 23.36], [59.73, 23.24], [59.69, 22.99], [59.72, 22.76], [59.77, 22.66]]}
+    units:
+      - {id: ger-agn, label: "Nord", source: atlas0621, confidence: read, at: [54.86, 21.73]}
+      - {id: ger-18a, label: "18.", source: atlas0621, confidence: read, at: [55.47, 21.18]}
+      - {id: ger-4pg, label: "4", source: atlas0621, confidence: read, at: [55.12, 21.66]}
+      - {id: ger-16a, label: "16.", source: atlas0621, confidence: read, at: [54.76, 22.02]}
+      - {id: ger-3pg, label: "3", source: atlas0621, confidence: read, at: [54.13, 22.52]}
+      - {id: ger-9a, label: "9.", source: atlas0621, confidence: read, at: [54.09, 23.21]}
+      - {id: ger-agc, label: "Mitte", source: atlas0621, confidence: read, at: [52.41, 21.22]}
+      - {id: ger-4a, label: "4.", source: atlas0621, confidence: read, at: [52.12, 22.41]}
+      - {id: ger-2pg, label: "2", source: atlas0621, confidence: read, at: [52.08, 23.04]}
+      - {id: ger-6a, label: "6.", source: atlas0621, confidence: read, at: [50.88, 22.87]}
+      - {id: ger-1pg, label: "1", source: atlas0621, confidence: read, at: [50.73, 23.36]}
+      - {id: ger-17a, label: "17.", source: atlas0621, confidence: read, at: [50.45, 22.35]}
+      - {id: ger-ags, label: "Süd", source: atlas0621, confidence: read, at: [50.15, 22.06]}
+      - {id: ger-11a, label: "11.", source: atlas0621, confidence: read, at: [47.01, 26.29]}
+      - {id: rou-3a, label: "3.", source: atlas0621, confidence: read, at: [46.65, 27.02]}
+      - {id: rou-4a, label: "4.", source: atlas0621, confidence: read, at: [45.79, 26.87]}
+      - {id: sov-8a, label: "8.", source: atlas0621, confidence: read, at: [56.68, 23.65]}
+      - {id: sov-baltic, label: "Bes. Balt. Mil.Bez.", source: atlas0621, confidence: read, at: [57.01, 24.25]}
+      - {id: sov-11a, label: "11.", source: atlas0621, confidence: read, at: [55.12, 23.95]}
+      - {id: sov-3a, label: "3.", source: atlas0621, confidence: read, at: [53.77, 23.88]}
+      - {id: sov-west, label: "Bes. westl. Mil.Bez.", source: atlas0621, confidence: read, at: [54.03, 27.61]}
+      - {id: sov-13a, label: "1. oder 13.", source: atlas0621, confidence: read, at: [53.22, 25.88]}
+      - {id: sov-4a, label: "4.", source: atlas0621, confidence: read, at: [52.3, 24.42]}
+      - {id: sov-10a, label: "10.", source: atlas0621, confidence: read, at: [53.21, 23.17]}
+      - {id: sov-5a, label: "5.", source: atlas0621, confidence: read, at: [50.83, 25.27]}
+      - {id: sov-6a, label: "6.", source: atlas0621, confidence: read, at: [49.94, 24.1]}
+      - {id: sov-southwest, label: "-", source: atlas0621, confidence: read, at: [49.51, 26.82]}
+      - {id: sov-16a, label: "16.", source: atlas0621, confidence: read, at: [49.01, 24.7]}
+      - {id: sov-2a, label: "2.", source: atlas0621, confidence: read, at: [47.18, 28.67]}
+    # 군단과 사단. 자리는 기호의 자리를 읽은 것이다. state: part 일부, remnant 남은 부대, uncertain 자료의 물음표
+    corps:
+      - {side: ger, number: "XXVI", army: ger-18a, at: [55.66, 21.11]}
+      - {side: ger, number: "XXXVIII", at: [55.23, 21.24]}
+      - {side: ger, number: "I", army: ger-18a, at: [55.26, 21.71]}
+      - {side: ger, number: "XXXXI", army: ger-4pg, at: [55.08, 22.02]}
+      - {side: ger, number: "LVI", army: ger-4pg, at: [54.97, 22.11]}
+      - {side: ger, number: "X", army: ger-16a, at: [54.97, 22.37]}
+      - {side: ger, number: "XXVIII", army: ger-16a, at: [54.84, 22.43]}
+      - {side: ger, number: "II", army: ger-16a, at: [54.47, 22.42]}
+      - {side: ger, number: "XXIII", army: ger-16a, at: [54.5, 21.53]}
+      - {side: ger, number: "VI", army: ger-9a, at: [54.32, 22.53]}
+      - {side: ger, number: "XXXIX", army: ger-3pg, at: [54.21, 22.92]}
+      - {side: ger, number: "LVII", army: ger-3pg, at: [54.02, 22.94]}
+      - {side: ger, number: "V", army: ger-3pg, at: [54.18, 23.17]}
+      - {side: ger, number: "VIII", army: ger-9a, at: [53.95, 23.35]}
+      - {side: ger, number: "XX", army: ger-9a, at: [53.93, 23.15]}
+      - {side: ger, number: "XXXXII", army: ger-9a, at: [53.72, 21.78]}
+      - {side: ger, number: "VII", army: ger-4a, at: [52.67, 21.52]}
+      - {side: ger, number: "IX", army: ger-4a, at: [52.46, 22.25]}
+      - {side: ger, number: "XIII", army: ger-4a, at: [52.45, 21.76]}
+      - {side: ger, number: "XXXXIII", army: ger-4a, at: [52.25, 22.6]}
+      - {side: ger, number: "XXXXVII", army: ger-2pg, at: [52.12, 22.8]}
+      - {side: ger, number: "XXXV", at: [52.17, 21.51]}
+      - {side: ger, number: "LIII", at: [51.99, 21.9]}
+      - {side: ger, number: "XII", army: ger-2pg, at: [52.02, 23.3]}
+      - {side: ger, number: "XXIV", army: ger-2pg, at: [51.9, 23.19]}
+      - {side: ger, number: "XXXXVI", army: ger-2pg, at: [51.83, 22.26]}
+      - {side: ger, number: "XIV", army: ger-1pg, at: [51.13, 22.02]}
+      - {side: ger, number: "XVII", army: ger-6a, at: [51.15, 23.72]}
+      - {side: ger, number: "III", army: ger-1pg, at: [50.82, 23.73]}
+      - {side: ger, number: "XXIX", army: ger-6a, at: [50.57, 23.93]}
+      - {side: ger, number: "LV", army: ger-6a, at: [50.6, 23.45]}
+      - {side: ger, number: "XXXXVIII", army: ger-1pg, at: [50.51, 23.97]}
+      - {side: ger, number: "XXXXIV", army: ger-6a, at: [50.44, 23.89]}
+      - {side: ger, number: "IV", army: ger-17a, at: [50.46, 23.19]}
+      - {side: ger, number: "XXXXIX", army: ger-17a, at: [50.2, 22.35]}
+      - {side: ger, number: "XXXIV", at: [49.98, 21.35]}
+      - {side: ger, number: "LII", army: ger-17a, at: [49.74, 21.88]}
+      - {side: ger, number: "XI", army: ger-11a, at: [47.77, 26.63]}
+      - {side: ger, number: "XXX", army: ger-11a, at: [47.23, 26.98]}
+      - {side: ger, number: "LIV", army: ger-11a, at: [46.55, 27.52]}
+      - {side: rou, number: "GEB", army: rou-3a, at: [47.63, 25.56]}
+      - {side: rou, number: "KAV", army: rou-3a, at: [48.02, 26.67]}
+      - {side: rou, number: "IV", army: ger-11a, at: [47.15, 27.07]}
+      - {side: rou, number: "III", at: [46.37, 27.7]}
+      - {side: rou, number: "V", at: [46.04, 27.38]}
+      - {side: rou, number: "XI", at: [45.79, 27.66]}
+      - {side: rou, number: "II", at: [44.8, 28.31]}
+      - {side: sov, number: "LXV", at: [59.48, 24.71]}
+      - {side: sov, number: "XXII", at: [59.36, 25.3]}
+      - {side: sov, number: "IP", at: [57.97, 28.35]}
+      - {side: sov, number: "XXIV", at: [56.94, 24.82]}
+      - {side: sov, number: "XI", at: [54.83, 25.13]}
+      - {side: sov, number: "XVI", army: sov-11a, at: [55.2, 24.06]}
+      - {side: sov, number: "IIIP", at: [54.87, 23.35]}
+      - {side: sov, number: "II", at: [54.6, 23.37]}
+      - {side: sov, number: "XXIX", at: [54.34, 24.75]}
+      - {side: sov, number: "III", at: [53.29, 26.16]}
+      - {side: sov, number: "XXVIII?", at: [53.51, 27.65]}
+      - {side: sov, number: "X", at: [54.5, 26.98]}
+      - {side: sov, number: "XII", at: [53.35, 23.41]}
+      - {side: sov, number: "VIP", at: [53.25, 23.45]}
+      - {side: sov, number: "VIK", at: [53.16, 22.26]}
+      - {side: sov, number: "V", at: [52.75, 23.32]}
+      - {side: sov, number: "IV", at: [52.16, 23.65]}
+      - {side: sov, number: "VIII", at: [51.32, 24.59]}
+      - {side: sov, number: "XVII", army: sov-6a, at: [50.0, 23.37]}
+      - {side: sov, number: "IIK", at: [49.83, 24.52]}
+      - {side: sov, number: "IVK", at: [49.44, 23.52]}
+      - {side: sov, number: "XXVII", at: [50.64, 26.62]}
+      - {side: sov, number: "XXVP", at: [49.49, 27.2]}
+      - {side: sov, number: "LXIV", at: [48.87, 24.67]}
+      - {side: sov, number: "IGEB", at: [49.04, 23.72]}
+      - {side: sov, number: "XIII", at: [48.65, 25.23]}
+      - {side: sov, number: "XXXVII", at: [48.31, 26.17]}
+      - {side: sov, number: "XXXVI", at: [47.8, 28.1]}
+      - {side: sov, number: "XXXV", at: [47.03, 28.55]}
+      - {side: sov, number: "IIP", at: [46.96, 29.84]}
+      - {side: sov, number: "XIV", at: [45.79, 28.55]}
+    divisions:
+      - {side: ger, number: "291", kind: infantry, corps: "XXVI", army: "ger-18a", at: [55.84, 21.13]}
+      - {side: ger, number: "61", kind: infantry, corps: "XXVI", army: "ger-18a", at: [55.72, 21.25]}
+      - {side: ger, number: "217", kind: infantry, corps: "XXVI", army: "ger-18a", at: [55.63, 21.31]}
+      - {side: ger, number: "207", kind: security, corps: "XXVI", army: "ger-18a", state: "part", at: [55.5, 21.36]}
+      - {side: ger, number: "58", kind: infantry, corps: "XXXVIII", at: [55.32, 21.35]}
+      - {side: ger, number: "11", kind: infantry, corps: "I", army: "ger-18a", at: [55.35, 21.54]}
+      - {side: ger, number: "1", kind: infantry, corps: "I", army: "ger-18a", at: [55.28, 21.83]}
+      - {side: ger, number: "21", kind: infantry, corps: "I", army: "ger-18a", at: [55.24, 21.94]}
+      - {side: ger, number: "1", kind: armored, corps: "XXXXI", army: "ger-4pg", at: [55.21, 22.09]}
+      - {side: ger, number: "269", kind: infantry, corps: "XXXXI", army: "ger-4pg", state: "part", at: [55.17, 22.05]}
+      - {side: ger, number: "6", kind: armored, corps: "XXXXI", army: "ger-4pg", at: [55.13, 22.2]}
+      - {side: ger, number: "269", kind: infantry, corps: "XXXXI", army: "ger-4pg", at: [55.12, 22.31]}
+      - {side: ger, number: "36", kind: motorized, corps: "XXXXI", army: "ger-4pg", at: [55.01, 21.81]}
+      - {side: ger, number: "290", kind: infantry, corps: "LVI", army: "ger-4pg", at: [55.14, 22.44]}
+      - {side: ger, number: "8", kind: armored, corps: "LVI", army: "ger-4pg", at: [55.1, 22.45]}
+      - {side: ger, number: "3", kind: motorized, corps: "LVI", army: "ger-4pg", at: [55.04, 22.23]}
+      - {side: ger, number: "254", kind: infantry, at: [55.16, 21.48]}
+      - {side: ger, number: "207", kind: security, at: [54.9, 21.25]}
+      - {side: ger, number: "SST", kind: motorized, at: [54.91, 21.52]}
+      - {side: ger, number: "30", kind: infantry, corps: "X", army: "ger-16a", at: [55.01, 22.51]}
+      - {side: ger, number: "126", kind: infantry, corps: "X", army: "ger-16a", at: [54.95, 22.6]}
+      - {side: ger, number: "122", kind: infantry, corps: "XXVIII", army: "ger-16a", at: [54.9, 22.67]}
+      - {side: ger, number: "123", kind: infantry, corps: "XXVIII", army: "ger-16a", at: [54.85, 22.68]}
+      - {side: ger, number: "121", kind: infantry, corps: "II", army: "ger-16a", at: [54.69, 22.61]}
+      - {side: ger, number: "12", kind: infantry, corps: "II", army: "ger-16a", at: [54.57, 22.61]}
+      - {side: ger, number: "32", kind: infantry, corps: "II", army: "ger-16a", at: [54.47, 22.6]}
+      - {side: ger, number: "251", kind: infantry, corps: "XXIII", army: "ger-16a", at: [54.58, 21.84]}
+      - {side: ger, number: "206", kind: infantry, corps: "XXIII", army: "ger-16a", at: [54.44, 21.92]}
+      - {side: ger, number: "253", kind: infantry, corps: "XXIII", army: "ger-16a", at: [54.39, 22.18]}
+      - {side: ger, number: "281", kind: security, at: [54.4, 21.36]}
+      - {side: ger, number: "26", kind: infantry, corps: "VI", army: "ger-9a", at: [54.37, 22.7]}
+      - {side: ger, number: "6", kind: infantry, corps: "VI", army: "ger-9a", at: [54.34, 22.86]}
+      - {side: ger, number: "20", kind: armored, corps: "XXXIX", army: "ger-3pg", at: [54.29, 22.9]}
+      - {side: ger, number: "7", kind: armored, corps: "XXXIX", army: "ger-3pg", at: [54.27, 23.02]}
+      - {side: ger, number: "14", kind: motorized, corps: "XXXIX", army: "ger-3pg", at: [54.12, 22.2]}
+      - {side: ger, number: "20", kind: motorized, corps: "XXXIX", army: "ger-3pg", at: [54.19, 22.63]}
+      - {side: ger, number: "12", kind: armored, corps: "LVII", army: "ger-3pg", at: [54.07, 23.38]}
+      - {side: ger, number: "18", kind: motorized, corps: "LVII", army: "ger-3pg", state: "part", at: [54.07, 23.05]}
+      - {side: ger, number: "18", kind: motorized, corps: "LVII", army: "ger-3pg", state: "part", at: [53.81, 21.52]}
+      - {side: ger, number: "19", kind: armored, corps: "LVII", army: "ger-3pg", at: [53.95, 21.93]}
+      - {side: ger, number: "35", kind: infantry, corps: "V", army: "ger-3pg", at: [54.25, 23.19]}
+      - {side: ger, number: "5", kind: infantry, corps: "V", army: "ger-3pg", at: [54.19, 23.33]}
+      - {side: ger, number: "403", kind: security, at: [54.1, 22.77]}
+      - {side: ger, number: "161", kind: infantry, corps: "VIII", army: "ger-9a", at: [53.95, 23.47]}
+      - {side: ger, number: "28", kind: infantry, corps: "VIII", army: "ger-9a", at: [53.9, 23.48]}
+      - {side: ger, number: "8", kind: infantry, corps: "VIII", army: "ger-9a", at: [53.87, 23.41]}
+      - {side: ger, number: "162", kind: infantry, corps: "XX", army: "ger-9a", at: [53.9, 22.99]}
+      - {side: ger, number: "256", kind: infantry, corps: "XX", army: "ger-9a", at: [53.88, 23.32]}
+      - {side: ger, number: "129", kind: infantry, corps: "XXXXII", army: "ger-9a", at: [53.9, 22.34]}
+      - {side: ger, number: "129", kind: infantry, corps: "XXXXII", army: "ger-9a", state: "part", at: [53.82, 22.64]}
+      - {side: ger, number: "87", kind: infantry, corps: "XXXXII", army: "ger-9a", state: "part", at: [53.76, 22.42]}
+      - {side: ger, number: "129", kind: infantry, corps: "XXXXII", army: "ger-9a", state: "part", at: [53.65, 22.31]}
+      - {side: ger, number: "102", kind: infantry, corps: "XXXXII", army: "ger-9a", at: [53.64, 21.82]}
+      - {side: ger, number: "102", kind: infantry, corps: "XXXXII", army: "ger-9a", state: "part", at: [53.56, 22.09]}
+      - {side: ger, number: "87", kind: infantry, corps: "XXXXII", army: "ger-9a", state: "part", at: [53.39, 21.59]}
+      - {side: ger, number: "900", kind: motorized, size: brigade, corps: "XXXXII", army: "ger-9a", at: [53.53, 21.03]}
+      - {side: ger, number: "221", kind: security, corps: "VII", army: "ger-4a", at: [52.99, 21.56]}
+      - {side: ger, number: "23", kind: infantry, corps: "VII", army: "ger-4a", at: [52.82, 21.85]}
+      - {side: ger, number: "7", kind: infantry, corps: "VII", army: "ger-4a", at: [52.73, 21.94]}
+      - {side: ger, number: "268", kind: infantry, corps: "VII", army: "ger-4a", at: [52.68, 22.11]}
+      - {side: ger, number: "258", kind: infantry, corps: "VII", army: "ger-4a", at: [52.69, 21.72]}
+      - {side: ger, number: "263", kind: infantry, corps: "IX", army: "ger-4a", at: [52.57, 22.3]}
+      - {side: ger, number: "137", kind: infantry, corps: "IX", army: "ger-4a", at: [52.48, 22.41]}
+      - {side: ger, number: "292", kind: infantry, corps: "IX", army: "ger-4a", at: [52.38, 22.57]}
+      - {side: ger, number: "17", kind: infantry, corps: "XIII", army: "ger-4a", at: [52.51, 21.93]}
+      - {side: ger, number: "78", kind: infantry, corps: "XIII", army: "ger-4a", at: [52.4, 22.04]}
+      - {side: ger, number: "252", kind: infantry, corps: "XXXXIII", army: "ger-4a", at: [52.33, 22.85]}
+      - {side: ger, number: "134", kind: infantry, corps: "XXXXIII", army: "ger-4a", at: [52.28, 22.92]}
+      - {side: ger, number: "131", kind: infantry, corps: "XXXXIII", army: "ger-4a", at: [52.26, 23.07]}
+      - {side: ger, number: "17", kind: armored, corps: "XXXXVII", army: "ger-2pg", at: [52.2, 23.21]}
+      - {side: ger, number: "18", kind: armored, corps: "XXXXVII", army: "ger-2pg", at: [52.13, 23.36]}
+      - {side: ger, number: "29", kind: motorized, corps: "XXXXVII", army: "ger-2pg", at: [52.23, 22.04]}
+      - {side: ger, number: "167", kind: infantry, corps: "XXXXVII", army: "ger-2pg", state: "part", at: [52.18, 22.89]}
+      - {side: ger, number: "167", kind: infantry, corps: "XXXXVII", army: "ger-2pg", state: "part", at: [52.16, 23.18]}
+      - {side: ger, number: "293", kind: infantry, corps: "XXXV", at: [52.1, 22.06]}
+      - {side: ger, number: "31", kind: infantry, corps: "XII", army: "ger-2pg", at: [52.11, 23.47]}
+      - {side: ger, number: "45", kind: infantry, corps: "XII", army: "ger-2pg", at: [52.06, 23.56]}
+      - {side: ger, number: "34", kind: infantry, corps: "XII", army: "ger-2pg", at: [51.99, 23.55]}
+      - {side: ger, number: "3", kind: armored, corps: "XXIV", army: "ger-2pg", at: [51.92, 23.51]}
+      - {side: ger, number: "4", kind: armored, corps: "XXIV", army: "ger-2pg", at: [51.87, 23.49]}
+      - {side: ger, number: "1", kind: cavalry, corps: "XXIV", army: "ger-2pg", at: [51.78, 23.46]}
+      - {side: ger, number: "267", kind: infantry, corps: "XXIV", army: "ger-2pg", state: "part", at: [51.73, 23.48]}
+      - {side: ger, number: "267", kind: infantry, corps: "XXIV", army: "ger-2pg", state: "part", at: [51.73, 23.13]}
+      - {side: ger, number: "10", kind: motorized, corps: "XXIV", army: "ger-2pg", at: [51.94, 22.42]}
+      - {side: ger, number: "10", kind: armored, corps: "XXXXVI", army: "ger-2pg", at: [51.69, 22.04]}
+      - {side: ger, number: "GD", kind: motorized, size: brigade, corps: "XXXXVI", army: "ger-2pg", at: [51.71, 21.66]}
+      - {side: ger, number: "SSR", kind: motorized, corps: "XXXXVI", army: "ger-2pg", at: [51.56, 22.24]}
+      - {side: ger, number: "255", kind: infantry, at: [51.59, 23.47]}
+      - {side: ger, number: "286", kind: security, at: [51.6, 22.9]}
+      - {side: ger, number: "213", kind: security, at: [51.4, 23.07]}
+      - {side: ger, number: "213", kind: security, state: "part", at: [51.41, 23.54]}
+      - {side: ger, number: "SSW", kind: motorized, corps: "XIV", army: "ger-1pg", at: [51.23, 22.46]}
+      - {side: ger, number: "9", kind: armored, corps: "XIV", army: "ger-1pg", at: [50.92, 22.16]}
+      - {side: ger, number: "16", kind: armored, at: [50.94, 21.59]}
+      - {side: ger, number: "16", kind: motorized, at: [50.63, 22.46]}
+      - {side: ger, number: "25", kind: motorized, at: [51.03, 22.98]}
+      - {side: ger, number: "13", kind: armored, at: [50.62, 23.16]}
+      - {side: ger, number: "99", kind: light, at: [50.86, 22.64]}
+      - {side: ger, number: "SSL", kind: motorized, state: "part", at: [51.04, 21.01]}
+      - {side: ger, number: "14", kind: armored, at: [51.06, 23.53]}
+      - {side: ger, number: "11", kind: armored, at: [50.56, 23.67]}
+      - {side: ger, number: "56", kind: infantry, corps: "XVII", army: "ger-6a", at: [51.25, 23.63]}
+      - {side: ger, number: "62", kind: infantry, corps: "XVII", army: "ger-6a", at: [51.05, 23.81]}
+      - {side: ger, number: "298", kind: infantry, corps: "III", army: "ger-1pg", at: [50.9, 23.95]}
+      - {side: ger, number: "44", kind: infantry, corps: "III", army: "ger-1pg", at: [50.78, 23.91]}
+      - {side: ger, number: "168", kind: infantry, corps: "XXIX", army: "ger-6a", at: [50.76, 23.57]}
+      - {side: ger, number: "168", kind: infantry, corps: "XXIX", army: "ger-6a", state: "part", at: [50.69, 24.0]}
+      - {side: ger, number: "299", kind: infantry, corps: "XXIX", army: "ger-6a", at: [50.63, 23.96]}
+      - {side: ger, number: "111", kind: infantry, corps: "XXIX", army: "ger-6a", at: [50.58, 24.15]}
+      - {side: ger, number: "75", kind: infantry, corps: "XXXXVIII", army: "ger-1pg", at: [50.52, 24.21]}
+      - {side: ger, number: "57", kind: infantry, corps: "XXXXVIII", army: "ger-1pg", at: [50.46, 24.18]}
+      - {side: ger, number: "9", kind: infantry, corps: "XXXXIV", army: "ger-6a", at: [50.39, 24.05]}
+      - {side: ger, number: "297", kind: infantry, corps: "XXXXIV", army: "ger-6a", at: [50.4, 24.16]}
+      - {side: ger, number: "296", kind: infantry, corps: "IV", army: "ger-17a", at: [50.45, 22.93]}
+      - {side: ger, number: "262", kind: infantry, corps: "IV", army: "ger-17a", at: [50.45, 23.57]}
+      - {side: ger, number: "24", kind: infantry, corps: "IV", army: "ger-17a", at: [50.38, 23.41]}
+      - {side: ger, number: "295", kind: infantry, corps: "IV", army: "ger-17a", at: [50.37, 23.25]}
+      - {side: ger, number: "71", kind: infantry, corps: "IV", army: "ger-17a", at: [50.37, 23.03]}
+      - {side: ger, number: "1", kind: mountain, corps: "XXXXIX", army: "ger-17a", at: [50.35, 22.83]}
+      - {side: ger, number: "68", kind: infantry, corps: "XXXXIX", army: "ger-17a", state: "part", at: [50.29, 22.63]}
+      - {side: ger, number: "68", kind: infantry, corps: "XXXXIX", army: "ger-17a", state: "part", at: [50.03, 22.62]}
+      - {side: ger, number: "97", kind: light, corps: "XXXXIX", army: "ger-17a", at: [50.41, 22.61]}
+      - {side: ger, number: "100", kind: light, corps: "XXXXIX", army: "ger-17a", at: [50.04, 22.32]}
+      - {side: ger, number: "257", kind: infantry, corps: "XXXXIX", army: "ger-17a", at: [49.93, 22.76]}
+      - {side: ger, number: "125", kind: infantry, corps: "XXXIV", at: [50.01, 21.72]}
+      - {side: ger, number: "4", kind: mountain, corps: "XXXIV", at: [49.86, 21.94]}
+      - {side: ger, number: "444", kind: security, corps: "LII", army: "ger-17a", at: [49.93, 22.37]}
+      - {side: ger, number: "101", kind: light, corps: "LII", army: "ger-17a", at: [49.86, 22.64]}
+      - {side: ger, number: "454", kind: security, at: [49.67, 22.1]}
+      - {side: ger, number: "239", kind: infantry, corps: "XI", army: "ger-11a", at: [47.9, 26.3]}
+      - {side: ger, number: "22", kind: infantry, corps: "XI", army: "ger-11a", state: "part", at: [47.62, 26.29]}
+      - {side: ger, number: "22", kind: infantry, corps: "XI", army: "ger-11a", state: "part", at: [47.42, 26.9]}
+      - {side: ger, number: "76", kind: infantry, corps: "XI", army: "ger-11a", at: [47.78, 27.0]}
+      - {side: ger, number: "198", kind: infantry, corps: "XXX", army: "ger-11a", at: [47.15, 27.52]}
+      - {side: ger, number: "170", kind: infantry, corps: "LIV", army: "ger-11a", at: [46.65, 28.02]}
+      - {side: ger, number: "50", kind: infantry, corps: "LIV", army: "ger-11a", at: [46.21, 27.75]}
+      - {side: ger, number: "72", kind: infantry, at: [45.18, 25.66]}
+      - {side: rou, number: "4", kind: mountain, size: brigade, corps: "GEB", army: "rou-3a", at: [47.72, 25.31]}
+      - {side: rou, number: "1", kind: mountain, size: brigade, corps: "GEB", army: "rou-3a", at: [47.77, 25.67]}
+      - {side: rou, number: "2", kind: mountain, size: brigade, corps: "GEB", army: "rou-3a", at: [47.57, 25.89]}
+      - {side: rou, number: "8", kind: cavalry, size: brigade, corps: "KAV", army: "rou-3a", at: [47.87, 26.02]}
+      - {side: rou, number: "5", kind: cavalry, size: brigade, corps: "KAV", army: "rou-3a", at: [48.11, 26.69]}
+      - {side: rou, number: "7", kind: infantry, army: "ger-11a", at: [47.75, 26.01]}
+      - {side: rou, number: "6", kind: infantry, army: "ger-11a", at: [47.87, 26.81]}
+      - {side: rou, number: "8", kind: infantry, army: "ger-11a", at: [47.66, 27.17]}
+      - {side: rou, number: "6", kind: cavalry, size: brigade, army: "ger-11a", at: [47.43, 27.35]}
+      - {side: rou, number: "14", kind: infantry, army: "ger-11a", at: [47.19, 27.65]}
+      - {side: rou, number: "35", kind: infantry, corps: "III", state: "part", at: [47.04, 27.76]}
+      - {side: rou, number: "35", kind: infantry, corps: "III", at: [46.57, 27.76]}
+      - {side: rou, number: "13", kind: infantry, corps: "III", at: [46.83, 27.49]}
+      - {side: rou, number: "15", kind: infantry, corps: "III", at: [46.79, 27.98]}
+      - {side: rou, number: "5", kind: infantry, corps: "V", at: [45.9, 27.38]}
+      - {side: rou, number: "1", kind: light, size: brigade, corps: "XI", at: [45.67, 27.9]}
+      - {side: rou, number: "21", kind: infantry, corps: "XI", at: [45.95, 27.94]}
+      - {side: rou, number: "1", kind: fortress, size: brigade, corps: "XI", at: [45.44, 27.51]}
+      - {side: rou, number: "2", kind: fortress, size: brigade, corps: "XI", at: [45.76, 27.21]}
+      - {side: rou, number: "9", kind: infantry, corps: "II", at: [44.88, 28.61]}
+      - {side: rou, number: "10", kind: infantry, corps: "II", at: [45.2, 28.44]}
+      - {side: rou, number: "GRD", kind: infantry, at: [46.41, 28.01]}
+      - {side: rou, number: "X", kind: motorized, state: "uncertain", at: [45.42, 27.08]}
+      - {side: sov, number: "180", kind: infantry, corps: "XXII", at: [59.12, 25.45]}
+      - {side: sov, number: "16", kind: infantry, at: [58.86, 24.17]}
+      - {side: sov, number: "12", kind: armored, size: brigade, at: [59.3, 24.77]}
+      - {side: sov, number: "18", kind: armored, size: brigade, at: [59.31, 24.96]}
+      - {side: sov, number: "90", kind: infantry, at: [58.33, 25.3]}
+      - {side: sov, number: "182", kind: infantry, at: [58.44, 26.71]}
+      - {side: sov, number: "11", kind: motorized, at: [59.26, 27.87]}
+      - {side: sov, number: "113", kind: infantry, at: [59.36, 28.93]}
+      - {side: sov, number: "25", kind: cavalry, corps: "IP", at: [58.11, 28.57]}
+      - {side: sov, number: "30", kind: cavalry, corps: "IP", at: [57.29, 28.17]}
+      - {side: sov, number: "163", kind: motorized, corps: "IP", at: [57.21, 28.65]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [59.66, 23.01]}
+      - {side: sov, number: "8", kind: armored, size: brigade, at: [59.85, 22.97]}
+      - {side: sov, number: "67", kind: infantry, at: [56.8, 21.58]}
+      - {side: sov, number: "6", kind: armored, size: brigade, at: [56.57, 21.7]}
+      - {side: sov, number: "9", kind: armored, size: brigade, at: [56.35, 22.17]}
+      - {side: sov, number: "48", kind: infantry, at: [56.83, 23.85]}
+      - {side: sov, number: "181", kind: infantry, at: [57.1, 27.24]}
+      - {side: sov, number: "126", kind: infantry, at: [56.52, 25.81]}
+      - {side: sov, number: "155", kind: infantry, state: "uncertain", at: [56.77, 28.65]}
+      - {side: sov, number: "84", kind: infantry, corps: "XI", state: "uncertain", at: [54.87, 25.4]}
+      - {side: sov, number: "27", kind: armored, size: brigade, at: [56.24, 21.96]}
+      - {side: sov, number: "42", kind: infantry, at: [56.08, 21.51]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [56.04, 22.12]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.86, 22.31]}
+      - {side: sov, number: "121", kind: infantry, at: [56.07, 23.23]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.89, 23.66]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.86, 21.67]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.72, 21.72]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.54, 22.04]}
+      - {side: sov, number: "125", kind: infantry, at: [55.52, 23.14]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.38, 22.49]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.18, 22.95]}
+      - {side: sov, number: "64", kind: infantry, at: [55.43, 24.78]}
+      - {side: sov, number: "29", kind: infantry, corps: "XVI", army: "sov-11a", at: [55.35, 23.95]}
+      - {side: sov, number: "X", kind: infantry, corps: "XVI", army: "sov-11a", state: "uncertain", at: [55.21, 23.65]}
+      - {side: sov, number: "2", kind: armored, corps: "XVI", army: "sov-11a", at: [55.2, 24.3]}
+      - {side: sov, number: "33", kind: motorized, corps: "IIIP", at: [54.74, 23.28]}
+      - {side: sov, number: "128", kind: motorized, corps: "II", at: [54.51, 23.28]}
+      - {side: sov, number: "5", kind: armored, corps: "II", at: [54.59, 24.14]}
+      - {side: sov, number: "28", kind: armored, size: brigade, at: [54.66, 24.76]}
+      - {side: sov, number: "22", kind: armored, size: brigade, at: [54.51, 23.83]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [54.34, 23.51]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [54.14, 23.76]}
+      - {side: sov, number: "143", kind: infantry, at: [53.83, 23.85]}
+      - {side: sov, number: "29", kind: cavalry, at: [53.61, 24.06]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [53.72, 24.1]}
+      - {side: sov, number: "50", kind: infantry, at: [53.99, 25.28]}
+      - {side: sov, number: "194", kind: infantry, at: [53.72, 25.13]}
+      - {side: sov, number: "145", kind: infantry, at: [53.62, 25.84]}
+      - {side: sov, number: "34", kind: infantry, corps: "III", at: [53.43, 26.29]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "III", state: "uncertain", at: [53.26, 26.38]}
+      - {side: sov, number: "12", kind: cavalry, at: [53.35, 24.13]}
+      - {side: sov, number: "75", kind: infantry, corps: "XXVIII?", state: "uncertain", at: [53.21, 28.04]}
+      - {side: sov, number: "50", kind: armored, size: brigade, corps: "XXVIII?", at: [53.81, 27.6]}
+      - {side: sov, number: "5", kind: infantry, at: [53.37, 26.99]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.17, 25.25]}
+      - {side: sov, number: "129", kind: infantry, at: [52.98, 26.33]}
+      - {side: sov, number: "89", kind: infantry, at: [52.86, 25.23]}
+      - {side: sov, number: "39", kind: infantry, at: [52.15, 25.9]}
+      - {side: sov, number: "120", kind: infantry, at: [52.14, 24.69]}
+      - {side: sov, number: "24", kind: infantry, corps: "X", at: [54.3, 27.01]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.77, 23.04]}
+      - {side: sov, number: "27", kind: infantry, at: [53.74, 23.43]}
+      - {side: sov, number: "4", kind: cavalry, at: [53.69, 22.96]}
+      - {side: sov, number: "56", kind: infantry, at: [53.58, 23.43]}
+      - {side: sov, number: "2", kind: motorized, at: [53.5, 22.76]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.42, 22.3]}
+      - {side: sov, number: "30", kind: infantry, corps: "XII", at: [53.41, 23.07]}
+      - {side: sov, number: "9", kind: armored, corps: "VIP", at: [53.16, 23.43]}
+      - {side: sov, number: "1", kind: cavalry, corps: "VIP", at: [53.28, 23.74]}
+      - {side: sov, number: "7", kind: cavalry, corps: "VIP", state: "uncertain", at: [53.09, 23.66]}
+      - {side: sov, number: "6", kind: cavalry, corps: "VIK", at: [53.23, 22.27]}
+      - {side: sov, number: "24", kind: cavalry, corps: "VIK", at: [53.1, 22.33]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.1, 21.96]}
+      - {side: sov, number: "146", kind: infantry, at: [53.12, 22.72]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.94, 22.14]}
+      - {side: sov, number: "29", kind: armored, size: brigade, at: [52.96, 22.38]}
+      - {side: sov, number: "23", kind: armored, size: brigade, at: [52.97, 22.55]}
+      - {side: sov, number: "86", kind: infantry, at: [52.86, 22.51]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.82, 22.33]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.76, 22.68]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.85, 23.87]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "V", state: "uncertain", at: [52.82, 23.08]}
+      - {side: sov, number: "13", kind: infantry, corps: "V", at: [52.64, 23.03]}
+      - {side: sov, number: "49", kind: infantry, at: [52.41, 23.47]}
+      - {side: sov, number: "11", kind: cavalry, at: [52.5, 24.05]}
+      - {side: sov, number: "141", kind: infantry, corps: "IV", at: [52.31, 23.74]}
+      - {side: sov, number: "54", kind: armored, size: brigade, corps: "IV", at: [52.22, 23.84]}
+      - {side: sov, number: "150", kind: infantry, corps: "IV", at: [52.07, 23.98]}
+      - {side: sov, number: "85", kind: infantry, at: [51.85, 23.95]}
+      - {side: sov, number: "10", kind: infantry, at: [51.58, 23.91]}
+      - {side: sov, number: "45", kind: motorized, at: [51.47, 24.75]}
+      - {side: sov, number: "40", kind: infantry, corps: "VIII", at: [51.29, 24.16]}
+      - {side: sov, number: "X", kind: infantry, corps: "VIII", state: "uncertain", at: [51.16, 24.77]}
+      - {side: sov, number: "87", kind: infantry, at: [50.94, 24.31]}
+      - {side: sov, number: "27", kind: cavalry, at: [50.89, 24.66]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [50.55, 24.56]}
+      - {side: sov, number: "97", kind: infantry, corps: "XVII", army: "sov-6a", at: [50.11, 23.02]}
+      - {side: sov, number: "2", kind: infantry, at: [50.25, 23.56]}
+      - {side: sov, number: "140", kind: infantry, at: [50.26, 24.19]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [50.06, 23.63]}
+      - {side: sov, number: "3", kind: cavalry, at: [50.14, 24.0]}
+      - {side: sov, number: "5", kind: cavalry, at: [50.1, 24.33]}
+      - {side: sov, number: "26", kind: armored, size: brigade, at: [49.83, 23.47]}
+      - {side: sov, number: "99", kind: infantry, at: [49.75, 23.02]}
+      - {side: sov, number: "31", kind: infantry, at: [49.7, 23.84]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [49.75, 24.26]}
+      - {side: sov, number: "138", kind: infantry, at: [49.92, 24.37]}
+      - {side: sov, number: "72", kind: infantry, at: [49.59, 22.7]}
+      - {side: sov, number: "231", kind: infantry, at: [49.61, 23.31]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [49.36, 22.89]}
+      - {side: sov, number: "19", kind: infantry, at: [49.65, 24.32]}
+      - {side: sov, number: "34", kind: cavalry, corps: "IVK", at: [49.28, 23.4]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "IVK", state: "uncertain", at: [49.31, 23.53]}
+      - {side: sov, number: "23", kind: motorized, at: [49.46, 24.02]}
+      - {side: sov, number: "7", kind: armored, size: brigade, at: [49.35, 23.89]}
+      - {side: sov, number: "177", kind: infantry, at: [49.33, 24.23]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [49.39, 24.74]}
+      - {side: sov, number: "8", kind: infantry, at: [51.12, 25.6]}
+      - {side: sov, number: "100", kind: infantry, at: [50.74, 25.5]}
+      - {side: sov, number: "17", kind: motorized, at: [50.86, 26.73]}
+      - {side: sov, number: "124", kind: infantry, at: [50.62, 25.89]}
+      - {side: sov, number: "62", kind: infantry, at: [50.49, 25.38]}
+      - {side: sov, number: "135", kind: infantry, at: [50.43, 26.45]}
+      - {side: sov, number: "24", kind: armored, size: brigade, at: [50.25, 26.96]}
+      - {side: sov, number: "14", kind: cavalry, at: [50.13, 27.03]}
+      - {side: sov, number: "4", kind: armored, size: brigade, at: [49.83, 27.24]}
+      - {side: sov, number: "80", kind: motorized, corps: "XXVP", at: [49.61, 27.14]}
+      - {side: sov, number: "32", kind: cavalry, corps: "XXVP", at: [49.34, 27.22]}
+      - {side: sov, number: "5", kind: armored, size: brigade, corps: "XXVP", at: [49.5, 27.5]}
+      - {side: sov, number: "X", kind: motorized, state: "uncertain", at: [49.89, 25.18]}
+      - {side: sov, number: "16", kind: cavalry, corps: "LXIV", at: [49.07, 24.97]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "LXIV", state: "uncertain", at: [48.88, 24.88]}
+      - {side: sov, number: "96", kind: mountain, corps: "IGEB", at: [49.11, 24.12]}
+      - {side: sov, number: "47", kind: mountain, corps: "IGEB", at: [48.9, 23.52]}
+      - {side: sov, number: "28", kind: mountain, at: [48.74, 23.96]}
+      - {side: sov, number: "159", kind: infantry, at: [48.6, 24.32]}
+      - {side: sov, number: "58", kind: infantry, corps: "XIII", at: [48.49, 25.07]}
+      - {side: sov, number: "130", kind: infantry, at: [48.41, 24.66]}
+      - {side: sov, number: "192", kind: mountain, at: [48.08, 25.03]}
+      - {side: sov, number: "44", kind: infantry, state: "uncertain", at: [48.32, 25.45]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [48.42, 25.61]}
+      - {side: sov, number: "13", kind: armored, size: brigade, at: [48.37, 25.85]}
+      - {side: sov, number: "81", kind: motorized, at: [48.15, 25.59]}
+      - {side: sov, number: "60", kind: infantry, at: [48.05, 25.81]}
+      - {side: sov, number: "28", kind: cavalry, at: [48.42, 26.33]}
+      - {side: sov, number: "26", kind: infantry, corps: "XXXVII", at: [48.28, 26.44]}
+      - {side: sov, number: "23", kind: cavalry, at: [48.75, 25.87]}
+      - {side: sov, number: "2", kind: cavalry, at: [48.74, 26.7]}
+      - {side: sov, number: "9", kind: motorized, at: [49.02, 25.95]}
+      - {side: sov, number: "7", kind: infantry, at: [48.3, 27.04]}
+      - {side: sov, number: "169", kind: infantry, at: [48.11, 27.41]}
+      - {side: sov, number: "X", kind: infantry, corps: "XXXVI", state: "uncertain", at: [47.87, 27.65]}
+      - {side: sov, number: "176", kind: infantry, corps: "XXXVI", at: [47.61, 28.16]}
+      - {side: sov, number: "36", kind: armored, size: brigade, at: [47.56, 27.73]}
+      - {side: sov, number: "15", kind: motorized, corps: "XXXV", at: [47.23, 28.28]}
+      - {side: sov, number: "21", kind: motorized, corps: "XXXV", at: [47.1, 28.97]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [47.28, 29.45]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [47.07, 29.63]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [46.92, 28.33]}
+      - {side: sov, number: "41", kind: infantry, at: [46.83, 29.0]}
+      - {side: sov, number: "9", kind: cavalry, at: [46.61, 28.54]}
+      - {side: sov, number: "38", kind: infantry, at: [46.26, 30.1]}
+      - {side: sov, number: "154", kind: motorized, at: [46.2, 29.66]}
+      - {side: sov, number: "6", kind: armored, at: [46.01, 29.69]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [46.28, 29.26]}
+      - {side: sov, number: "51", kind: motorized, corps: "XIV", at: [46.07, 28.34]}
+      - {side: sov, number: "49", kind: armored, size: brigade, corps: "XIV", at: [46.13, 28.58]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "XIV", state: "uncertain", at: [45.86, 28.78]}
+  - date: "1941-06-22"
+    source: atlas0622
+    front:
+      line: [[56.2, 20.97], [56.22, 21.26], [56.2, 21.42], [56.05, 21.48], [55.9, 21.59], [55.83, 21.73], [55.76, 21.74], [55.65, 21.53], [55.52, 21.95], [55.5, 22.07], [55.42, 22.19], [55.36, 22.27], [55.32, 22.44], [55.3, 22.56], [55.31, 22.72], [55.33, 22.79], [55.28, 22.97], [55.2, 23.01], [55.27, 23.04], [55.32, 23.25], [55.3, 23.47], [55.23, 23.52], [55.16, 23.42], [55.12, 23.49], [55.07, 23.46], [55.08, 23.17], [55.02, 23.16], [54.96, 23.09], [54.89, 23.04], [54.8, 23.08], [54.71, 23.17], [54.65, 23.28], [54.59, 23.33], [54.52, 23.39], [54.45, 23.36], [54.52, 23.71], [54.53, 24.14], [54.48, 24.17], [54.41, 24.2], [54.38, 24.2], [54.23, 24.5], [54.18, 24.52], [54.14, 24.42], [54.18, 23.96], [53.89, 23.96], [53.79, 23.9], [53.68, 23.77], [53.59, 23.64], [53.67, 23.43], [53.78, 23.16], [53.75, 23.05], [53.6, 22.58], [53.52, 22.48], [53.38, 21.99], [53.24, 21.96], [53.11, 21.73], [52.93, 21.79], [52.85, 21.86], [52.81, 22.22], [52.72, 22.29], [52.75, 22.5], [52.68, 22.57], [52.74, 22.91], [52.56, 22.82], [52.46, 22.93], [52.41, 23.24], [52.38, 23.38], [52.29, 23.45], [52.36, 23.72], [52.5, 24.3], [52.46, 24.39], [52.35, 24.28], [52.22, 24.13], [52.21, 24.12], [52.03, 24.19], [51.95, 24.13], [51.86, 24.01], [51.77, 24.11], [51.68, 24.07], [51.48, 23.69], [51.33, 23.69], [51.24, 24.03], [51.11, 24.06], [50.91, 24.29], [50.84, 24.29], [50.76, 24.17], [50.7, 24.53], [50.6, 24.48], [50.51, 24.52], [50.44, 24.73], [50.36, 24.72], [50.36, 24.44], [50.3, 24.39], [50.37, 24.0], [50.36, 23.74], [50.3, 23.54], [50.24, 23.45], [50.18, 23.28], [50.09, 23.24], [50.05, 23.06], [49.94, 23.04], [49.8, 22.92], [49.78, 22.8], [49.87, 22.54], [49.9, 22.21], [49.76, 22.24], [49.6, 22.18], [49.81, 22.22], [49.68, 22.23], [49.6, 22.18], [49.42, 22.34], [49.28, 22.58], [49.09, 22.89], [48.88, 23.07], [48.78, 23.29], [48.74, 23.64], [48.57, 23.92], [48.47, 24.22], [48.29, 24.5], [48.08, 24.61], [47.82, 24.85], [47.78, 24.88], [47.78, 25.08], [47.85, 25.29], [47.91, 25.5], [47.88, 25.79], [47.93, 25.91], [47.95, 26.08], [48.03, 26.19], [48.11, 26.25], [48.17, 26.5], [48.23, 26.76], [48.19, 26.91], [48.05, 27.05], [47.95, 27.13], [47.81, 27.26], [47.56, 27.34], [47.43, 27.54], [47.33, 27.54], [47.2, 27.75], [47.24, 27.74], [47.13, 27.76], [47.05, 27.91], [46.99, 27.99], [46.82, 28.14], [46.59, 28.17], [46.44, 28.15], [46.38, 28.15], [46.25, 28.0], [46.13, 27.95], [46.02, 28.04], [45.81, 28.01], [45.74, 27.96], [45.62, 27.99], [45.49, 27.92], [45.45, 28.28], [45.28, 28.58], [45.25, 28.79], [45.27, 29.0], [45.4, 29.3], [45.3, 29.58], [45.31, 29.74]]
+      # 진지가 그려져 있지 않아 이은 토막(line 의 번호, 처음과 끝). 나머지는 읽음이다.
+      between: [[6, 8], [17, 19], [21, 22], [24, 25], [34, 36], [39, 40], [42, 44], [47, 48], [50, 51], [52, 53], [54, 55], [57, 58], [61, 63], [67, 69], [71, 72], [73, 74], [75, 76], [78, 79], [80, 81], [82, 83], [84, 86], [90, 91], [92, 94], [100, 101], [110, 120], [121, 123], [132, 135], [142, 143], [148, 149], [151, 152], [154, 156], [157, 158], [160, 161]]
+    closing: [[55.9, 18.0]]
+    south: [[44.6, 29.9], [43.6, 29.5]]
+    enclaves:
+      - {name: "한코", side: soviet, confidence: read, ring: [[59.91, 22.71], [59.97, 23.0], [59.95, 23.27], [59.89, 23.41], [59.8, 23.4], [59.73, 23.26], [59.71, 23.03], [59.72, 22.77], [59.78, 22.66]]}
+    units:
+      - {id: ger-agn, label: "Nord", source: atlas0622, confidence: read, at: [54.83, 21.62]}
+      - {id: ger-18a, label: "18.", source: atlas0622, confidence: read, at: [55.45, 21.28]}
+      - {id: ger-4pg, label: "4", source: atlas0622, confidence: read, at: [55.23, 21.7]}
+      - {id: ger-16a, label: "16.", source: atlas0622, confidence: read, at: [54.58, 22.33]}
+      - {id: ger-3pg, label: "3", source: atlas0622, confidence: read, at: [54.09, 22.37]}
+      - {id: ger-9a, label: "9.", source: atlas0622, confidence: read, at: [54.07, 23.43]}
+      - {id: ger-agc, label: "Mitte", source: atlas0622, confidence: read, at: [52.32, 21.24]}
+      - {id: ger-4a, label: "4.", source: atlas0622, confidence: read, at: [52.11, 22.44]}
+      - {id: ger-2pg, label: "2", source: atlas0622, confidence: read, at: [52.13, 22.95]}
+      - {id: ger-6a, label: "6.", source: atlas0622, confidence: read, at: [50.89, 22.86]}
+      - {id: ger-1pg, label: "1", source: atlas0622, confidence: read, at: [50.69, 23.37]}
+      - {id: ger-17a, label: "17.", source: atlas0622, confidence: read, at: [50.46, 22.35]}
+      - {id: ger-ags, label: "Süd", source: atlas0622, confidence: read, at: [50.24, 22.23]}
+      - {id: ger-11a, label: "11.", source: atlas0622, confidence: read, at: [47.02, 26.32]}
+      - {id: rou-3a, label: "3.", source: atlas0622, confidence: read, at: [46.68, 27.07]}
+      - {id: rou-4a, label: "4.", source: atlas0622, confidence: read, at: [45.83, 26.91]}
+      - {id: sov-baltic, label: "Bes. Balt. Mil.Bez.", source: atlas0622, confidence: read, at: [57.12, 24.19]}
+      - {id: sov-8a, label: "8.", source: atlas0622, confidence: read, at: [56.0, 23.29]}
+      - {id: sov-11a, label: "11.", source: atlas0622, confidence: read, at: [55.05, 23.79]}
+      - {id: sov-3a, label: "3.", source: atlas0622, confidence: read, at: [53.81, 24.4]}
+      - {id: sov-west, label: "Bes. westl. Mil.Bez.", source: atlas0622, confidence: read, at: [53.99, 27.75]}
+      - {id: sov-13a, label: "1. od. 13.", source: atlas0622, confidence: read, at: [53.19, 26.02]}
+      - {id: sov-4a, label: "4.", source: atlas0622, confidence: read, at: [52.28, 24.43]}
+      - {id: sov-10a, label: "10.", source: atlas0622, confidence: read, at: [53.19, 23.19]}
+      - {id: sov-6a, label: "6.", source: atlas0622, confidence: read, at: [49.97, 24.09]}
+      - {id: sov-5a, label: "5.(19.)", source: atlas0622, confidence: read, at: [50.85, 25.27]}
+      - {id: sov-southwest, label: "Heeresgr.", source: atlas0622, confidence: read, at: [49.52, 26.9]}
+      - {id: sov-12a, label: "12.", source: atlas0622, confidence: read, at: [49.02, 24.73]}
+      - {id: sov-2a, label: "2.", source: atlas0622, confidence: read, at: [47.15, 28.79]}
+      - {id: fin-isthmus, label: "west of Viipuri", source: "40쪽", confidence: estimate, at: [60.85, 27.6], sector: {confidence: estimate, line: [[60.7, 27.6], [61.3, 28.9]]}}
+      - {id: fin-karelia, label: "northeast of Lake Ladoga", source: "40쪽", confidence: estimate, at: [62.3, 30.2], sector: {confidence: estimate, line: [[61.8, 29.7], [62.7, 30.9]]}}
+      - {id: fin-3c, label: "Suomussalmi-Kuusamo area", source: "40쪽", confidence: estimate, at: [65.4, 28.9], sector: {confidence: estimate, line: [[64.9, 29.2], [65.9, 29.2]]}}
+      - {id: ger-36c, label: "east of Rovaniemi", source: "40쪽", confidence: estimate, at: [66.7, 28.0], sector: {confidence: estimate, line: [[66.6, 28.0], [66.9, 28.4]]}}
+      - {id: ger-norway-mtn, label: "Kirkenes area", source: "40쪽", confidence: estimate, at: [69.6, 30.0], sector: {confidence: estimate, line: [[69.5, 29.3], [69.7, 30.2]]}}
+    # 군단과 사단. 자리는 기호의 자리를 읽은 것이다. state: part 일부, remnant 남은 부대, uncertain 자료의 물음표
+    corps:
+      - {side: ger, number: "XXVI", army: ger-18a, at: [55.78, 21.22]}
+      - {side: ger, number: "XXXVIII", at: [55.47, 21.58]}
+      - {side: ger, number: "I", army: ger-18a, at: [55.4, 21.89]}
+      - {side: ger, number: "XXXXI", army: ger-4pg, at: [55.17, 22.35]}
+      - {side: ger, number: "LVI", army: ger-4pg, at: [55.14, 22.85]}
+      - {side: ger, number: "X", army: ger-16a, at: [55.0, 22.76]}
+      - {side: ger, number: "XXVIII", army: ger-16a, at: [54.81, 22.69]}
+      - {side: ger, number: "II", army: ger-16a, at: [54.6, 22.94]}
+      - {side: ger, number: "XXIII", army: ger-16a, at: [54.7, 22.09]}
+      - {side: ger, number: "VI", army: ger-9a, at: [54.49, 23.09]}
+      - {side: ger, number: "XXXIX", army: ger-3pg, at: [54.43, 23.66]}
+      - {side: ger, number: "LVII", army: ger-3pg, at: [54.09, 23.84]}
+      - {side: ger, number: "V", army: ger-3pg, at: [54.21, 23.5]}
+      - {side: ger, number: "VIII", army: ger-9a, at: [53.83, 23.59]}
+      - {side: ger, number: "XX", army: ger-9a, at: [53.79, 23.31]}
+      - {side: ger, number: "XXXXII", army: ger-9a, at: [53.63, 21.75]}
+      - {side: ger, number: "VII", army: ger-4a, at: [52.76, 21.6]}
+      - {side: ger, number: "IX", army: ger-4a, at: [52.61, 22.64]}
+      - {side: ger, number: "XIII", army: ger-4a, at: [52.5, 21.8]}
+      - {side: ger, number: "XXXXIII", army: ger-4a, at: [52.32, 22.86]}
+      - {side: ger, number: "XXXXVII", army: ger-2pg, at: [52.3, 23.94]}
+      - {side: ger, number: "XII", army: ger-2pg, at: [52.17, 23.76]}
+      - {side: ger, number: "LIII", at: [52.04, 21.76]}
+      - {side: ger, number: "XXXV", at: [52.16, 21.63]}
+      - {side: ger, number: "XXIV", army: ger-2pg, at: [51.86, 23.48]}
+      - {side: ger, number: "XXXXVI", army: ger-2pg, at: [51.79, 22.35]}
+      - {side: ger, number: "XIV", army: ger-1pg, at: [51.09, 22.2]}
+      - {side: ger, number: "XVII", army: ger-6a, at: [51.18, 23.68]}
+      - {side: ger, number: "III", army: ger-1pg, at: [50.86, 23.74]}
+      - {side: ger, number: "XXIX", army: ger-6a, at: [50.67, 24.19]}
+      - {side: ger, number: "LV", army: ger-6a, at: [50.67, 23.79]}
+      - {side: ger, number: "XXXXVIII", army: ger-1pg, at: [50.5, 24.1]}
+      - {side: ger, number: "XXXXIV", at: [50.37, 24.08]}
+      - {side: ger, number: "IV", army: ger-17a, at: [50.36, 23.21]}
+      - {side: ger, number: "XXXXIX", army: ger-17a, at: [50.19, 22.78]}
+      - {side: ger, number: "XXXIV", at: [50.17, 21.9]}
+      - {side: ger, number: "LII", army: ger-17a, at: [49.96, 22.22]}
+      - {side: ger, number: "XI", army: ger-11a, at: [47.79, 26.71]}
+      - {side: ger, number: "XXX", army: ger-11a, at: [47.28, 27.4]}
+      - {side: ger, number: "LIV", army: ger-11a, at: [46.53, 27.51]}
+      - {side: rou, number: "GEB", army: rou-3a, at: [47.65, 25.57]}
+      - {side: rou, number: "KAV", army: rou-3a, at: [48.03, 26.72]}
+      - {side: rou, number: "IV", army: ger-11a, at: [47.17, 27.05]}
+      - {side: rou, number: "III", at: [46.41, 27.66]}
+      - {side: rou, number: "V", at: [46.03, 27.4]}
+      - {side: rou, number: "XI", at: [45.79, 27.66]}
+      - {side: rou, number: "II", at: [44.81, 28.33]}
+      - {side: sov, number: "LXV", at: [59.47, 24.75]}
+      - {side: sov, number: "XXII", at: [59.37, 25.34]}
+      - {side: sov, number: "IP", at: [58.08, 28.32]}
+      - {side: sov, number: "XXIV", at: [57.01, 24.75]}
+      - {side: sov, number: "XI", at: [54.8, 25.18]}
+      - {side: sov, number: "XVI", army: sov-11a, at: [55.07, 24.0]}
+      - {side: sov, number: "IIIP?", at: [54.84, 23.62]}
+      - {side: sov, number: "II", at: [54.55, 23.79]}
+      - {side: sov, number: "XXIXM", at: [54.29, 24.88]}
+      - {side: sov, number: "X", at: [54.47, 26.92]}
+      - {side: sov, number: "III", at: [53.26, 26.17]}
+      - {side: sov, number: "XXVIII?", army: sov-4a, at: [52.1, 24.45]}
+      - {side: sov, number: "XII", at: [53.35, 23.42]}
+      - {side: sov, number: "VIP", at: [53.18, 23.41]}
+      - {side: sov, number: "VIK", at: [53.17, 22.28]}
+      - {side: sov, number: "V", at: [52.83, 23.26]}
+      - {side: sov, number: "XVII", army: sov-6a, at: [49.97, 23.38]}
+      - {side: sov, number: "IIK", at: [49.82, 24.44]}
+      - {side: sov, number: "VIII", at: [51.32, 24.62]}
+      - {side: sov, number: "XXVII", at: [50.64, 26.7]}
+      - {side: sov, number: "XXVP", at: [49.48, 27.23]}
+      - {side: sov, number: "IVK", at: [49.42, 23.5]}
+      - {side: sov, number: "IGEB", at: [49.08, 23.79]}
+      - {side: sov, number: "LXIV", at: [48.81, 24.66]}
+      - {side: sov, number: "XIII", at: [48.58, 25.28]}
+      - {side: sov, number: "XXXVII", at: [48.32, 26.2]}
+      - {side: sov, number: "XXXVI", at: [47.88, 28.04]}
+      - {side: sov, number: "XXXV", at: [47.01, 28.61]}
+      - {side: sov, number: "IIP", at: [46.43, 28.69]}
+      - {side: sov, number: "XV", at: [45.75, 28.55]}
+    divisions:
+      - {side: ger, number: "291", kind: infantry, corps: "XXVI", army: "ger-18a", at: [56.09, 21.3]}
+      - {side: ger, number: "61", kind: infantry, corps: "XXVI", army: "ger-18a", at: [55.85, 21.52]}
+      - {side: ger, number: "217", kind: infantry, corps: "XXVI", army: "ger-18a", at: [55.79, 21.62]}
+      - {side: ger, number: "207", kind: security, corps: "XXVI", army: "ger-18a", state: "part", at: [55.63, 21.39]}
+      - {side: ger, number: "58", kind: infantry, corps: "XXXVIII", at: [55.37, 21.47]}
+      - {side: ger, number: "11", kind: infantry, corps: "I", army: "ger-18a", at: [55.49, 21.91]}
+      - {side: ger, number: "1", kind: infantry, corps: "I", army: "ger-18a", at: [55.44, 22.01]}
+      - {side: ger, number: "21", kind: infantry, corps: "I", army: "ger-18a", at: [55.37, 22.09]}
+      - {side: ger, number: "1", kind: armored, corps: "XXXXI", army: "ger-4pg", at: [55.31, 22.28]}
+      - {side: ger, number: "269", kind: infantry, corps: "XXXXI", army: "ger-4pg", at: [55.25, 22.44]}
+      - {side: ger, number: "6", kind: armored, corps: "XXXXI", army: "ger-4pg", at: [55.26, 22.63]}
+      - {side: ger, number: "36", kind: motorized, corps: "XXXXI", army: "ger-4pg", at: [55.04, 21.83]}
+      - {side: ger, number: "290", kind: infantry, corps: "LVI", army: "ger-4pg", at: [55.22, 22.87]}
+      - {side: ger, number: "8", kind: armored, corps: "LVI", army: "ger-4pg", state: "part", at: [55.26, 23.32]}
+      - {side: ger, number: "8", kind: armored, corps: "LVI", army: "ger-4pg", state: "part", at: [55.11, 23.31]}
+      - {side: ger, number: "3", kind: motorized, corps: "LVI", army: "ger-4pg", at: [55.01, 22.28]}
+      - {side: ger, number: "254", kind: infantry, at: [55.22, 21.9]}
+      - {side: ger, number: "251", kind: infantry, at: [54.84, 22.32]}
+      - {side: ger, number: "207", kind: security, at: [54.87, 21.28]}
+      - {side: ger, number: "SST", kind: motorized, at: [54.72, 21.13]}
+      - {side: ger, number: "281", kind: security, at: [54.38, 21.39]}
+      - {side: ger, number: "30", kind: infantry, corps: "X", army: "ger-16a", at: [55.05, 23.03]}
+      - {side: ger, number: "126", kind: infantry, corps: "X", army: "ger-16a", at: [54.95, 22.94]}
+      - {side: ger, number: "122", kind: infantry, corps: "XXVIII", army: "ger-16a", at: [54.89, 22.93]}
+      - {side: ger, number: "123", kind: infantry, corps: "XXVIII", army: "ger-16a", at: [54.79, 22.95]}
+      - {side: ger, number: "121", kind: infantry, corps: "II", army: "ger-16a", at: [54.7, 23.03]}
+      - {side: ger, number: "12", kind: infantry, corps: "II", army: "ger-16a", at: [54.64, 23.18]}
+      - {side: ger, number: "32", kind: infantry, corps: "II", army: "ger-16a", at: [54.57, 23.24]}
+      - {side: ger, number: "253", kind: infantry, corps: "XXIII", army: "ger-16a", at: [54.59, 22.62]}
+      - {side: ger, number: "206", kind: infantry, corps: "XXIII", army: "ger-16a", at: [54.49, 22.04]}
+      - {side: ger, number: "26", kind: infantry, corps: "VI", army: "ger-9a", at: [54.52, 23.27]}
+      - {side: ger, number: "6", kind: infantry, corps: "VI", army: "ger-9a", at: [54.45, 23.22]}
+      - {side: ger, number: "20", kind: armored, corps: "XXXIX", army: "ger-3pg", at: [54.47, 23.95]}
+      - {side: ger, number: "7", kind: armored, corps: "XXXIX", army: "ger-3pg", at: [54.37, 24.02]}
+      - {side: ger, number: "14", kind: motorized, corps: "XXXIX", army: "ger-3pg", at: [54.1, 22.9]}
+      - {side: ger, number: "20", kind: motorized, corps: "XXXIX", army: "ger-3pg", at: [54.15, 22.6]}
+      - {side: ger, number: "12", kind: armored, corps: "LVII", army: "ger-3pg", at: [54.19, 24.1]}
+      - {side: ger, number: "18", kind: motorized, corps: "LVII", army: "ger-3pg", at: [54.18, 24.38]}
+      - {side: ger, number: "19", kind: armored, corps: "LVII", army: "ger-3pg", state: "uncertain", at: [54.09, 23.17]}
+      - {side: ger, number: "35", kind: infantry, corps: "V", army: "ger-3pg", at: [54.33, 23.52]}
+      - {side: ger, number: "5", kind: infantry, corps: "V", army: "ger-3pg", at: [54.18, 23.8]}
+      - {side: ger, number: "285", kind: security, at: [54.17, 20.43]}
+      - {side: ger, number: "403", kind: security, state: "uncertain", at: [54.03, 22.69]}
+      - {side: ger, number: "900", kind: motorized, size: brigade, at: [53.49, 21.06]}
+      - {side: ger, number: "161", kind: infantry, corps: "VIII", army: "ger-9a", at: [53.89, 23.8]}
+      - {side: ger, number: "28", kind: infantry, corps: "VIII", army: "ger-9a", at: [53.8, 23.74]}
+      - {side: ger, number: "8", kind: infantry, corps: "VIII", army: "ger-9a", at: [53.75, 23.63]}
+      - {side: ger, number: "162", kind: infantry, corps: "XX", army: "ger-9a", at: [53.83, 22.96]}
+      - {side: ger, number: "256", kind: infantry, corps: "XX", army: "ger-9a", at: [53.66, 23.51]}
+      - {side: ger, number: "102", kind: infantry, corps: "XXXXII", army: "ger-9a", at: [53.61, 22.12]}
+      - {side: ger, number: "129", kind: infantry, corps: "XXXXII", army: "ger-9a", at: [53.65, 22.41]}
+      - {side: ger, number: "87", kind: infantry, corps: "XXXXII", army: "ger-9a", at: [53.33, 21.78]}
+      - {side: ger, number: "221", kind: security, corps: "VII", army: "ger-4a", at: [52.97, 21.56]}
+      - {side: ger, number: "23", kind: infantry, corps: "VII", army: "ger-4a", at: [52.81, 22.06]}
+      - {side: ger, number: "7", kind: infantry, corps: "VII", army: "ger-4a", at: [52.74, 22.12]}
+      - {side: ger, number: "268", kind: infantry, corps: "VII", army: "ger-4a", at: [52.72, 22.37]}
+      - {side: ger, number: "258", kind: infantry, corps: "VII", army: "ger-4a", at: [52.74, 21.93]}
+      - {side: ger, number: "263", kind: infantry, corps: "IX", army: "ger-4a", at: [52.71, 22.73]}
+      - {side: ger, number: "137", kind: infantry, corps: "IX", army: "ger-4a", at: [52.55, 22.65]}
+      - {side: ger, number: "292", kind: infantry, corps: "IX", army: "ger-4a", at: [52.46, 22.73]}
+      - {side: ger, number: "17", kind: infantry, corps: "XIII", army: "ger-4a", at: [52.53, 22.21]}
+      - {side: ger, number: "78", kind: infantry, corps: "XIII", army: "ger-4a", at: [52.39, 22.14]}
+      - {side: ger, number: "252", kind: infantry, corps: "XXXXIII", army: "ger-4a", at: [52.4, 23.06]}
+      - {side: ger, number: "134", kind: infantry, corps: "XXXXIII", army: "ger-4a", at: [52.33, 23.21]}
+      - {side: ger, number: "131", kind: infantry, corps: "XXXXIII", army: "ger-4a", at: [52.28, 23.28]}
+      - {side: ger, number: "17", kind: armored, corps: "XXXXVII", army: "ger-2pg", at: [52.29, 23.64]}
+      - {side: ger, number: "18", kind: armored, corps: "XXXXVII", army: "ger-2pg", at: [52.41, 24.26]}
+      - {side: ger, number: "29", kind: motorized, corps: "XXXXVII", army: "ger-2pg", at: [52.23, 22.93]}
+      - {side: ger, number: "167", kind: infantry, corps: "XXXXVII", army: "ger-2pg", at: [52.17, 23.24]}
+      - {side: ger, number: "31", kind: infantry, corps: "XII", army: "ger-2pg", at: [52.17, 23.9]}
+      - {side: ger, number: "34", kind: infantry, corps: "XII", army: "ger-2pg", at: [52.09, 23.89]}
+      - {side: ger, number: "45", kind: infantry, corps: "XII", army: "ger-2pg", at: [52.1, 23.59]}
+      - {side: ger, number: "293", kind: infantry, corps: "XXXV", at: [52.09, 21.97]}
+      - {side: ger, number: "3", kind: armored, corps: "XXIV", army: "ger-2pg", at: [52.04, 23.76]}
+      - {side: ger, number: "3", kind: armored, corps: "XXIV", army: "ger-2pg", at: [52.01, 24.09]}
+      - {side: ger, number: "4", kind: armored, corps: "XXIV", army: "ger-2pg", at: [51.85, 23.79]}
+      - {side: ger, number: "1", kind: cavalry, corps: "XXIV", army: "ger-2pg", at: [51.8, 23.8]}
+      - {side: ger, number: "10", kind: motorized, corps: "XXIV", army: "ger-2pg", at: [52.01, 23.11]}
+      - {side: ger, number: "267", kind: infantry, corps: "XXIV", army: "ger-2pg", at: [51.73, 23.14]}
+      - {side: ger, number: "255", kind: infantry, at: [51.63, 23.91]}
+      - {side: ger, number: "286", kind: security, at: [51.61, 22.9]}
+      - {side: ger, number: "213", kind: security, at: [51.41, 23.02]}
+      - {side: ger, number: "213", kind: security, state: "part", at: [51.42, 23.5]}
+      - {side: ger, number: "10", kind: armored, corps: "XXXXVI", army: "ger-2pg", at: [51.69, 21.99]}
+      - {side: ger, number: "SSR", kind: motorized, corps: "XXXXVI", army: "ger-2pg", at: [51.55, 22.19]}
+      - {side: ger, number: "GD", kind: motorized, size: brigade, corps: "XXXXVI", army: "ger-2pg", at: [51.77, 21.68]}
+      - {side: ger, number: "SSW", kind: motorized, corps: "XIV", army: "ger-1pg", at: [51.27, 22.41]}
+      - {side: ger, number: "9", kind: armored, corps: "XIV", army: "ger-1pg", at: [50.92, 22.14]}
+      - {side: ger, number: "16", kind: armored, at: [50.74, 22.23]}
+      - {side: ger, number: "16", kind: motorized, at: [50.61, 22.43]}
+      - {side: ger, number: "25", kind: motorized, at: [51.04, 22.95]}
+      - {side: ger, number: "13", kind: armored, at: [50.73, 23.0]}
+      - {side: ger, number: "99", kind: light, at: [50.91, 22.58]}
+      - {side: ger, number: "SSL", kind: motorized, state: "part", at: [51.08, 20.97]}
+      - {side: ger, number: "56", kind: infantry, corps: "XVII", army: "ger-6a", at: [51.22, 23.9]}
+      - {side: ger, number: "62", kind: infantry, corps: "XVII", army: "ger-6a", at: [51.14, 23.92]}
+      - {side: ger, number: "14", kind: armored, corps: "III", army: "ger-1pg", at: [50.86, 23.96]}
+      - {side: ger, number: "298", kind: infantry, corps: "III", army: "ger-1pg", at: [50.87, 24.21]}
+      - {side: ger, number: "44", kind: infantry, corps: "III", army: "ger-1pg", at: [50.76, 24.03]}
+      - {side: ger, number: "299", kind: infantry, corps: "XXIX", army: "ger-6a", at: [50.7, 24.37]}
+      - {side: ger, number: "111", kind: infantry, corps: "XXIX", army: "ger-6a", at: [50.62, 24.36]}
+      - {side: ger, number: "168", kind: infantry, corps: "LV", army: "ger-6a", at: [50.61, 24.01]}
+      - {side: ger, number: "75", kind: infantry, corps: "XXXXVIII", army: "ger-1pg", at: [50.52, 24.42]}
+      - {side: ger, number: "57", kind: infantry, corps: "XXXXVIII", army: "ger-1pg", at: [50.44, 24.35]}
+      - {side: ger, number: "11", kind: armored, corps: "XXXXVIII", army: "ger-1pg", at: [50.4, 24.59]}
+      - {side: ger, number: "297", kind: infantry, corps: "XXXXIV", at: [50.38, 24.34]}
+      - {side: ger, number: "9", kind: infantry, corps: "XXXXIV", at: [50.33, 24.26]}
+      - {side: ger, number: "296", kind: infantry, corps: "IV", army: "ger-17a", at: [50.43, 23.49]}
+      - {side: ger, number: "262", kind: infantry, corps: "IV", army: "ger-17a", at: [50.36, 23.7]}
+      - {side: ger, number: "24", kind: infantry, corps: "IV", army: "ger-17a", at: [50.32, 23.44]}
+      - {side: ger, number: "295", kind: infantry, corps: "IV", army: "ger-17a", at: [50.3, 23.34]}
+      - {side: ger, number: "71", kind: infantry, corps: "IV", army: "ger-17a", at: [50.26, 23.16]}
+      - {side: ger, number: "1", kind: mountain, corps: "XXXXIX", army: "ger-17a", at: [50.16, 23.09]}
+      - {side: ger, number: "68", kind: infantry, corps: "XXXXIX", army: "ger-17a", at: [50.08, 22.89]}
+      - {side: ger, number: "257", kind: infantry, corps: "XXXXIX", army: "ger-17a", at: [49.94, 22.92]}
+      - {side: ger, number: "97", kind: light, army: "ger-17a", at: [50.34, 22.87]}
+      - {side: ger, number: "4", kind: mountain, army: "ger-17a", at: [50.09, 22.4]}
+      - {side: ger, number: "100", kind: light, army: "ger-17a", at: [50.01, 22.74]}
+      - {side: ger, number: "125", kind: infantry, corps: "XXXIV", at: [49.98, 21.94]}
+      - {side: ger, number: "444", kind: security, corps: "LII", army: "ger-17a", at: [49.91, 22.43]}
+      - {side: ger, number: "101", kind: light, corps: "LII", army: "ger-17a", at: [49.86, 22.7]}
+      - {side: ger, number: "454", kind: security, at: [49.64, 22.09]}
+      - {side: ger, number: "239", kind: infantry, corps: "XI", army: "ger-11a", at: [47.88, 26.35]}
+      - {side: ger, number: "22", kind: infantry, corps: "XI", army: "ger-11a", state: "part", at: [47.64, 26.32]}
+      - {side: ger, number: "22", kind: infantry, corps: "XI", army: "ger-11a", state: "part", at: [47.43, 26.91]}
+      - {side: ger, number: "76", kind: infantry, corps: "XI", army: "ger-11a", at: [47.79, 27.01]}
+      - {side: ger, number: "198", kind: infantry, corps: "XXX", army: "ger-11a", at: [47.15, 27.52]}
+      - {side: ger, number: "170", kind: infantry, corps: "LIV", army: "ger-11a", at: [46.64, 27.99]}
+      - {side: ger, number: "50", kind: infantry, corps: "LIV", army: "ger-11a", at: [46.19, 27.71]}
+      - {side: ger, number: "72", kind: infantry, at: [45.18, 25.65]}
+      - {side: rou, number: "4", kind: mountain, size: brigade, corps: "GEB", army: "rou-3a", at: [47.79, 25.32]}
+      - {side: rou, number: "1", kind: mountain, size: brigade, corps: "GEB", army: "rou-3a", at: [47.79, 25.68]}
+      - {side: rou, number: "2", kind: mountain, size: brigade, corps: "GEB", army: "rou-3a", at: [47.58, 25.92]}
+      - {side: rou, number: "8", kind: cavalry, size: brigade, corps: "KAV", army: "rou-3a", at: [47.94, 26.17]}
+      - {side: rou, number: "5", kind: cavalry, size: brigade, corps: "KAV", army: "rou-3a", at: [48.13, 26.68]}
+      - {side: rou, number: "7", kind: infantry, army: "ger-11a", at: [47.78, 26.01]}
+      - {side: rou, number: "6", kind: infantry, army: "ger-11a", at: [47.89, 26.81]}
+      - {side: rou, number: "8", kind: infantry, army: "ger-11a", at: [47.7, 27.16]}
+      - {side: rou, number: "6", kind: cavalry, size: brigade, army: "ger-11a", at: [47.42, 27.4]}
+      - {side: rou, number: "14", kind: infantry, army: "ger-11a", at: [47.22, 27.68]}
+      - {side: rou, number: "35", kind: infantry, corps: "III", state: "part", at: [47.04, 27.8]}
+      - {side: rou, number: "35", kind: infantry, corps: "III", at: [46.59, 27.79]}
+      - {side: rou, number: "13", kind: infantry, corps: "III", at: [46.83, 27.51]}
+      - {side: rou, number: "15", kind: infantry, corps: "III", at: [46.8, 28.0]}
+      - {side: rou, number: "5", kind: infantry, corps: "V", at: [45.91, 27.36]}
+      - {side: rou, number: "1", kind: light, size: brigade, corps: "XI", at: [45.63, 27.9]}
+      - {side: rou, number: "21", kind: infantry, corps: "XI", at: [45.99, 27.95]}
+      - {side: rou, number: "1", kind: fortress, size: brigade, corps: "XI", at: [45.42, 27.49]}
+      - {side: rou, number: "2", kind: fortress, size: brigade, corps: "XI", at: [45.73, 27.25]}
+      - {side: rou, number: "9", kind: infantry, corps: "II", at: [44.89, 28.59]}
+      - {side: rou, number: "10", kind: infantry, corps: "II", at: [45.2, 28.34]}
+      - {side: rou, number: "GRD", kind: infantry, at: [46.42, 28.05]}
+      - {side: rou, number: "X", kind: motorized, state: "uncertain", at: [45.43, 27.09]}
+      - {side: sov, number: "180", kind: infantry, corps: "XXII", at: [59.18, 25.45]}
+      - {side: sov, number: "16", kind: infantry, at: [58.93, 24.08]}
+      - {side: sov, number: "12", kind: armored, size: brigade, at: [59.33, 24.86]}
+      - {side: sov, number: "18", kind: armored, size: brigade, at: [59.33, 24.98]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [58.4, 25.33]}
+      - {side: sov, number: "182", kind: infantry, at: [58.46, 26.79]}
+      - {side: sov, number: "11", kind: motorized, at: [59.3, 27.91]}
+      - {side: sov, number: "113", kind: infantry, at: [59.4, 28.93]}
+      - {side: sov, number: "25", kind: cavalry, corps: "IP", at: [58.24, 28.6]}
+      - {side: sov, number: "30", kind: cavalry, corps: "IP", at: [57.38, 28.19]}
+      - {side: sov, number: "163", kind: motorized, corps: "IP", at: [57.32, 28.67]}
+      - {side: sov, number: "48", kind: infantry, corps: "XXIV", at: [56.94, 23.68]}
+      - {side: sov, number: "181", kind: infantry, at: [57.21, 27.19]}
+      - {side: sov, number: "126", kind: infantry, at: [56.48, 25.77]}
+      - {side: sov, number: "155", kind: infantry, state: "uncertain", at: [56.76, 28.76]}
+      - {side: sov, number: "84", kind: infantry, corps: "XI", state: "uncertain", at: [54.82, 25.52]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [59.67, 23.09]}
+      - {side: sov, number: "8", kind: armored, size: brigade, at: [59.86, 23.02]}
+      - {side: sov, number: "67", kind: infantry, at: [56.89, 21.48]}
+      - {side: sov, number: "6", kind: armored, size: brigade, at: [56.53, 21.62]}
+      - {side: sov, number: "9", kind: armored, size: brigade, at: [56.32, 22.16]}
+      - {side: sov, number: "27", kind: armored, size: brigade, at: [56.19, 21.95]}
+      - {side: sov, number: "10", kind: infantry, at: [56.0, 21.67]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.99, 22.05]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.83, 22.28]}
+      - {side: sov, number: "121", kind: infantry, at: [56.07, 23.2]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [55.86, 23.64]}
+      - {side: sov, number: "90", kind: infantry, at: [55.65, 21.93]}
+      - {side: sov, number: "125", kind: infantry, at: [55.47, 22.47]}
+      - {side: sov, number: "125", kind: infantry, at: [55.5, 23.17]}
+      - {side: sov, number: "175", kind: infantry, at: [55.28, 23.19]}
+      - {side: sov, number: "64", kind: infantry, at: [55.36, 24.71]}
+      - {side: sov, number: "29", kind: infantry, corps: "XVI", army: "sov-11a", at: [55.3, 23.93]}
+      - {side: sov, number: "X", kind: infantry, corps: "XVI", army: "sov-11a", state: "uncertain", at: [55.15, 23.8]}
+      - {side: sov, number: "2", kind: armored, corps: "XVI", army: "sov-11a", at: [55.11, 24.31]}
+      - {side: sov, number: "5", kind: infantry, corps: "IIIP?", at: [54.94, 23.3]}
+      - {side: sov, number: "33", kind: motorized, corps: "IIIP?", at: [54.7, 23.51]}
+      - {side: sov, number: "23", kind: motorized, corps: "II", at: [54.56, 23.62]}
+      - {side: sov, number: "5", kind: armored, corps: "II", at: [54.6, 24.07]}
+      - {side: sov, number: "28", kind: armored, size: brigade, at: [54.62, 24.79]}
+      - {side: sov, number: "22", kind: armored, size: brigade, corps: "XXIXM", state: "uncertain", at: [54.45, 24.39]}
+      - {side: sov, number: "143", kind: infantry, at: [53.95, 24.31]}
+      - {side: sov, number: "29", kind: cavalry, at: [53.62, 24.08]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [53.75, 24.07]}
+      - {side: sov, number: "50", kind: infantry, at: [53.95, 25.29]}
+      - {side: sov, number: "194", kind: infantry, at: [53.72, 25.08]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.61, 25.87]}
+      - {side: sov, number: "24", kind: infantry, corps: "X", at: [54.27, 27.0]}
+      - {side: sov, number: "26", kind: cavalry, at: [53.8, 27.31]}
+      - {side: sov, number: "50", kind: armored, size: brigade, at: [53.77, 27.62]}
+      - {side: sov, number: "34", kind: infantry, corps: "III", at: [53.4, 26.34]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "III", state: "uncertain", at: [53.25, 26.4]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.37, 26.99]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.21, 28.03]}
+      - {side: sov, number: "129", kind: infantry, at: [52.95, 26.34]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.15, 25.27]}
+      - {side: sov, number: "89", kind: infantry, at: [52.83, 25.22]}
+      - {side: sov, number: "12", kind: cavalry, at: [53.33, 24.1]}
+      - {side: sov, number: "54", kind: armored, size: brigade, at: [52.48, 24.62]}
+      - {side: sov, number: "39", kind: infantry, at: [52.14, 25.9]}
+      - {side: sov, number: "120", kind: infantry, corps: "XXVIII?", army: "sov-4a", at: [52.19, 24.69]}
+      - {side: sov, number: "6", kind: infantry, corps: "XXVIII?", army: "sov-4a", at: [52.08, 24.23]}
+      - {side: sov, number: "27", kind: infantry, at: [53.72, 23.08]}
+      - {side: sov, number: "4", kind: cavalry, at: [53.64, 22.94]}
+      - {side: sov, number: "56", kind: infantry, at: [53.58, 23.4]}
+      - {side: sov, number: "2", kind: infantry, at: [53.47, 22.74]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.39, 22.25]}
+      - {side: sov, number: "30", kind: infantry, corps: "XII", at: [53.37, 23.06]}
+      - {side: sov, number: "9", kind: armored, corps: "VIP", at: [53.1, 23.18]}
+      - {side: sov, number: "1", kind: cavalry, corps: "VIP", at: [53.25, 23.74]}
+      - {side: sov, number: "7", kind: cavalry, corps: "VIP", state: "uncertain", at: [53.05, 23.62]}
+      - {side: sov, number: "6", kind: cavalry, corps: "VIK", at: [53.25, 22.26]}
+      - {side: sov, number: "24", kind: cavalry, corps: "VIK", at: [53.09, 22.27]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [53.12, 21.97]}
+      - {side: sov, number: "146", kind: infantry, at: [53.12, 22.72]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.98, 22.08]}
+      - {side: sov, number: "29", kind: armored, size: brigade, at: [52.94, 22.42]}
+      - {side: sov, number: "23", kind: armored, size: brigade, at: [52.88, 22.5]}
+      - {side: sov, number: "86", kind: infantry, at: [52.83, 22.52]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.81, 22.35]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.87, 22.81]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [52.83, 23.83]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "V", state: "uncertain", at: [52.8, 23.09]}
+      - {side: sov, number: "13", kind: infantry, corps: "V", at: [52.62, 23.22]}
+      - {side: sov, number: "49", kind: infantry, at: [52.49, 23.35]}
+      - {side: sov, number: "42", kind: infantry, at: [52.43, 23.77]}
+      - {side: sov, number: "11", kind: cavalry, at: [52.5, 24.05]}
+      - {side: sov, number: "145", kind: infantry, at: [52.43, 24.04]}
+      - {side: sov, number: "75", kind: infantry, at: [51.86, 24.22]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [51.65, 24.19]}
+      - {side: sov, number: "62", kind: infantry, at: [51.31, 24.25]}
+      - {side: sov, number: "97", kind: infantry, corps: "XVII", army: "sov-6a", at: [50.06, 23.33]}
+      - {side: sov, number: "2", kind: motorized, at: [50.26, 23.75]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [50.06, 23.66]}
+      - {side: sov, number: "3", kind: cavalry, at: [50.09, 24.02]}
+      - {side: sov, number: "26", kind: armored, size: brigade, at: [49.83, 23.5]}
+      - {side: sov, number: "99", kind: infantry, at: [49.75, 23.04]}
+      - {side: sov, number: "31", kind: infantry, at: [49.73, 23.8]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [49.74, 24.22]}
+      - {side: sov, number: "45", kind: motorized, corps: "VIII", at: [51.47, 24.76]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [51.18, 24.81]}
+      - {side: sov, number: "87", kind: infantry, at: [51.01, 24.49]}
+      - {side: sov, number: "27", kind: cavalry, at: [50.86, 24.7]}
+      - {side: sov, number: "8", kind: infantry, at: [51.12, 25.66]}
+      - {side: sov, number: "100", kind: infantry, at: [50.77, 25.57]}
+      - {side: sov, number: "17", kind: motorized, at: [50.83, 26.77]}
+      - {side: sov, number: "124", kind: infantry, at: [50.6, 25.94]}
+      - {side: sov, number: "62", kind: infantry, at: [50.48, 25.41]}
+      - {side: sov, number: "135", kind: infantry, at: [50.44, 26.5]}
+      - {side: sov, number: "108", kind: infantry, at: [50.57, 24.7]}
+      - {side: sov, number: "140", kind: infantry, at: [50.27, 24.49]}
+      - {side: sov, number: "24", kind: armored, size: brigade, at: [50.26, 27.04]}
+      - {side: sov, number: "14", kind: cavalry, at: [50.12, 27.04]}
+      - {side: sov, number: "4", kind: armored, size: brigade, at: [49.84, 27.29]}
+      - {side: sov, number: "80", kind: motorized, corps: "XXVP", at: [49.62, 27.18]}
+      - {side: sov, number: "32", kind: cavalry, corps: "XXVP", at: [49.33, 27.26]}
+      - {side: sov, number: "5", kind: armored, size: brigade, corps: "XXVP", at: [49.5, 27.54]}
+      - {side: sov, number: "5", kind: cavalry, at: [50.08, 24.35]}
+      - {side: sov, number: "138", kind: infantry, at: [49.93, 24.43]}
+      - {side: sov, number: "X", kind: motorized, state: "uncertain", at: [49.9, 25.12]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [49.42, 24.78]}
+      - {side: sov, number: "72", kind: infantry, at: [49.55, 22.67]}
+      - {side: sov, number: "231", kind: infantry, at: [49.59, 23.3]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [49.36, 22.89]}
+      - {side: sov, number: "19", kind: infantry, at: [49.62, 24.35]}
+      - {side: sov, number: "34", kind: cavalry, corps: "IVK", at: [49.3, 23.37]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "IVK", state: "uncertain", at: [49.31, 23.58]}
+      - {side: sov, number: "23", kind: motorized, at: [49.46, 24.02]}
+      - {side: sov, number: "7", kind: armored, size: brigade, at: [49.34, 23.92]}
+      - {side: sov, number: "177", kind: infantry, at: [49.33, 24.26]}
+      - {side: sov, number: "X", kind: infantry, state: "uncertain", at: [49.1, 23.16]}
+      - {side: sov, number: "96", kind: mountain, corps: "IGEB", at: [49.09, 24.12]}
+      - {side: sov, number: "47", kind: mountain, corps: "IGEB", at: [48.89, 23.57]}
+      - {side: sov, number: "28", kind: mountain, at: [48.73, 23.98]}
+      - {side: sov, number: "159", kind: infantry, at: [48.61, 24.38]}
+      - {side: sov, number: "16", kind: cavalry, corps: "LXIV", at: [49.08, 24.91]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "LXIV", state: "uncertain", at: [48.87, 24.93]}
+      - {side: sov, number: "58", kind: infantry, corps: "XIII", at: [48.5, 25.1]}
+      - {side: sov, number: "130", kind: infantry, at: [48.39, 24.67]}
+      - {side: sov, number: "192", kind: mountain, at: [48.09, 25.02]}
+      - {side: sov, number: "44", kind: infantry, state: "uncertain", at: [48.33, 25.45]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [48.4, 25.66]}
+      - {side: sov, number: "13", kind: armored, size: brigade, at: [48.37, 25.89]}
+      - {side: sov, number: "81", kind: motorized, at: [48.13, 25.62]}
+      - {side: sov, number: "60", kind: infantry, at: [48.05, 25.88]}
+      - {side: sov, number: "29", kind: cavalry, at: [48.42, 26.38]}
+      - {side: sov, number: "26", kind: infantry, corps: "XXXVII", at: [48.26, 26.42]}
+      - {side: sov, number: "23", kind: cavalry, at: [48.77, 25.86]}
+      - {side: sov, number: "2", kind: cavalry, at: [48.77, 26.72]}
+      - {side: sov, number: "9", kind: motorized, at: [49.02, 26.01]}
+      - {side: sov, number: "7", kind: infantry, at: [48.3, 27.08]}
+      - {side: sov, number: "169", kind: infantry, at: [48.11, 27.44]}
+      - {side: sov, number: "X", kind: infantry, corps: "XXXVI", state: "uncertain", at: [47.87, 27.61]}
+      - {side: sov, number: "176", kind: infantry, corps: "XXXVI", at: [47.58, 28.12]}
+      - {side: sov, number: "36", kind: armored, size: brigade, at: [47.56, 27.75]}
+      - {side: sov, number: "15", kind: motorized, corps: "XXXV", at: [47.22, 28.28]}
+      - {side: sov, number: "95", kind: motorized, corps: "XXXV", at: [47.32, 28.71]}
+      - {side: sov, number: "21", kind: motorized, corps: "XXXV", at: [47.05, 28.84]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [47.3, 29.49]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [47.04, 29.67]}
+      - {side: sov, number: "X", kind: armored, state: "uncertain", at: [46.93, 28.38]}
+      - {side: sov, number: "41", kind: infantry, at: [46.8, 28.98]}
+      - {side: sov, number: "9", kind: cavalry, at: [46.6, 28.53]}
+      - {side: sov, number: "38", kind: infantry, at: [46.25, 30.1]}
+      - {side: sov, number: "154", kind: motorized, at: [46.17, 29.69]}
+      - {side: sov, number: "6", kind: armored, at: [45.97, 29.69]}
+      - {side: sov, number: "X", kind: armored, size: brigade, state: "uncertain", at: [46.28, 29.3]}
+      - {side: sov, number: "51", kind: motorized, corps: "XV", at: [46.06, 28.33]}
+      - {side: sov, number: "49", kind: armored, size: brigade, corps: "XV", at: [46.11, 28.59]}
+      - {side: sov, number: "X", kind: armored, size: brigade, corps: "XV", state: "uncertain", at: [45.86, 28.8]}
   - date: "1941-06-22"
     source: map6
+    # 같은 날의 둘째 자료다. 칸에 세우지 않고 견주는 데만 쓴다.
+    compare: true
     front:
       line: [[55.76, 21.07], [55.71, 21.34], [55.41, 21.43], [55.25, 21.65], [55.17, 22.05], [55.13, 22.55], [54.85, 22.86], [54.59, 22.78], [54.43, 22.67], [54.37, 23.01], [54.25, 23.37], [53.98, 23.5], [53.92, 23.73], [53.85, 23.73], [53.78, 23.49], [53.84, 23.1], [53.93, 22.69], [53.76, 22.61], [53.62, 22.39], [53.39, 21.79], [53.21, 21.79], [53.06, 21.59], [52.9, 21.77], [52.68, 22.08], [52.62, 22.43], [52.4, 22.62], [52.29, 23.19], [52.09, 23.65], [52.11, 23.65], [51.73, 23.58], [51.46, 23.71], [51.27, 23.68], [51.08, 23.93], [50.9, 23.99], [50.63, 24.15], [50.58, 24.28], [50.44, 24.29], [50.42, 23.45], [50.25, 23.15], [50.2, 22.53], [50.02, 22.82], [49.85, 22.84], [49.83, 22.2], [49.61, 22.18], [49.4, 22.45], [49.24, 22.72], [48.95, 22.89], [48.81, 23.25], [48.73, 23.64], [48.59, 23.9], [48.48, 24.25], [48.34, 24.46], [48.0, 24.57], [47.79, 24.98], [48.0, 25.31], [47.93, 25.82], [48.19, 26.33], [48.25, 26.74], [48.11, 26.99], [47.78, 27.21], [47.45, 27.53], [47.04, 28.0], [46.58, 28.22], [46.2, 28.11], [45.83, 28.13], [45.58, 28.14], [45.43, 28.25], [45.24, 28.71], [45.13, 28.98], [45.13, 29.59]]
       # 진지가 그려져 있지 않아 이은 토막(line 의 번호, 처음과 끝). 나머지는 읽음이다.
