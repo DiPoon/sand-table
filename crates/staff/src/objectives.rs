@@ -447,7 +447,7 @@ struct Ground<'a> {
     faction: FactionId,
     /// 나라마다의 본토. 쓸 때 한 번 구한다.
     mainland: OnceCell<Vec<bool>>,
-    /// 배로 다른 나라의 해안에 닿는 바다 칸. 쓸 때 한 번 구한다.
+    /// 배로 다른 나라의 해안에 닿는 바다의 번호([`Map::waters`])가 참이다. 쓸 때 한 번 구한다.
     open_sea: OnceCell<Vec<bool>>,
 }
 
@@ -580,19 +580,18 @@ impl<'a> Ground<'a> {
         let open = self.open_sea.get_or_init(|| {
             let foreign = |p: ProvinceId| self.control[p.index()].is_some() && !self.ours(p);
             let cells = (0..self.control.len()).map(ProvinceId::from_index);
-            let mut queue: Vec<_> = cells.filter(|&p| foreign(p)).collect();
             let mut open = vec![false; self.control.len()];
-            while let Some(p) = queue.pop() {
-                for lane in self.map.lanes(p) {
-                    let to = lane.to;
-                    if self.map.is_sea(to) && !core::mem::replace(&mut open[to.index()], true) {
-                        queue.push(to);
-                    }
+            for lane in cells
+                .filter(|&p| foreign(p))
+                .flat_map(|p| self.map.lanes(p))
+            {
+                if self.map.is_sea(lane.to) {
+                    open[self.map.waters[lane.to.index()]] = true;
                 }
             }
             open
         });
-        open[sea.index()]
+        open[self.map.waters[sea.index()]]
     }
 
     /// 아군 땅 `land`의 해안. 같은 값의 항구는 번호 순이다.
