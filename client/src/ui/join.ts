@@ -22,6 +22,9 @@ export async function fetchMatch(id: string, signal?: AbortSignal): Promise<Matc
   return (await r.json()) as MatchInfo;
 }
 
+/** The record of a real campaign, as `?history=` names it (main.ts). */
+export const RECORD = "1941-east";
+
 const NAME_KEY = "sandtable.name";
 const REFRESH_MS = 2000;
 
@@ -87,6 +90,11 @@ export class JoinScreen {
 
     this.button = el("button", "primary", card, S.join);
     this.button.type = "submit";
+    const query = new URLSearchParams(location.search);
+    query.set("history", RECORD);
+    const record = el("a", "join-record", card, S.history.open);
+    record.href = `?${query}`;
+    record.title = S.history.openHint;
     card.addEventListener("submit", (e) => {
       e.preventDefault();
       this.submit();

@@ -1,0 +1,158 @@
+// The record of the real campaign of 1941 (issue #206): it opens from the first screen and by its address,
+// goes from day to day, and tells of each day where it is from and how far it can be trusted. It takes no part
+// in the match of the server that serves it.
+
+import { expect, type Page, test } from "@playwright/test";
+import type { HistoryScreen } from "../src/ui/history";
+
+test.skip(!!process.env.SANDTABLE_URL, "needs the client that is built here");
+test.use({ baseURL: "http://127.0.0.1:8091", viewport: { width: 1440, height: 900 } });
+
+type Shown = Window & { sandtableHistory: HistoryScreen };
+const day = (page: Page, name: string) => page.getByRole("button", { name, exact: false });
+const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/history-${name}.png` });
+
+async function open(page: Page) {
+  await page.goto("/?history=1941-east");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 6월 21일");
+}
+
+/** The middle of the map at a place of the record, so many pixels to a km. */
+const look = (page: Page, i: number, scale: number, name: string) =>
+  page.evaluate(([i, scale, name]) => {
+    const h = (window as unknown as Shown).sandtableHistory;
+    const { at } = h.record!.days[i].formations.find((f) => f.name === name)!;
+    Object.assign(h.cam, { scale, x: at.x - h.map!.width / 2 / scale, y: at.y - h.map!.height / 2 / scale });
+    h.show(i);
+  }, [i, scale, name] as const);
+
+test("it opens from the first screen, and leads back there", async ({ page }) => {
+  await page.goto("/?match=default");
+  await page.getByRole("link", { name: "1941년 독소전의 기록" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 6월 21일");
+  await expect(page.getByText("실제 역사의 기록입니다.")).toBeVisible();
+  await page.getByRole("link", { name: "첫 화면으로" }).click();
+  await expect(page.getByLabel("이름")).toBeVisible();
+  expect(new URL(page.url()).search).toBe("?match=default");
+});
+
+test("an unknown name is the first screen", async ({ page }) => {
+  await page.goto("/?history=1812");
+  await expect(page.getByLabel("이름")).toBeVisible();
+});
+
+test("nothing is asked of a match while it is open", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+  page.on("websocket", (w) => asked.push(new URL(w.url()).pathname));
+  await open(page);
+  await page.keyboard.press(".");
+  await day(page, "10월 6일").click();
+  await page.waitForTimeout(2500); // longer than the first screen waits before it asks again
+  expect(asked.some((p) => p.endsWith(".json"))).toBe(true);
+  expect(asked.filter((p) => p.startsWith("/api") || p.startsWith("/ws"))).toEqual([]);
+});
+
+test("the days go by: land, units, the front before and what is said of the day", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await open(page);
+  await expect(page.getByRole("button", { name: "이전" })).toBeDisabled();
+  await shot(page, "1-first");
+  await page.getByRole("button", { name: "다음" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 6월 22일");
+  await day(page, "7월 27일").click();
+  await expect(page.getByText(/^7\/19 뒤로 추축 쪽으로 \d+칸/)).toBeVisible();
+  await expect(page.getByText("큰 그림으로 읽은 날입니다.")).toBeVisible();
+  await shot(page, "2-july");
+  await page.keyboard.press(".");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 7월 30일");
+  await expect(page.getByText(/작은 그림\(4분의 1 크기\)/)).toBeVisible();
+  await expect(page.getByText(/번호를 읽지 못한 부대 \d+개/)).toBeVisible();
+  await page.keyboard.press(",");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 7월 27일");
+  await day(page, "10월 6일").click();
+  await expect(page.getByRole("button", { name: "다음" })).toBeDisabled();
+  await expect(page.getByText(/^한코, 사레마, 히우마:/)).toBeVisible();
+  await expect(page.getByText("소련 부대는 독일이 그날 본 것입니다.")).toBeVisible();
+  await expect(page.getByText("Library of Congress, Geography and Map Division")).toBeAttached();
+  await expect(page.getByText(/Pamphlet No\. 20-261a/)).toBeAttached();
+  await shot(page, "3-october");
+  expect(errors).toEqual([]);
+});
+
+test("the map is not the same picture on two days", async ({ page }) => {
+  await open(page);
+  const pixels = () => page.evaluate(() => (document.querySelector(".history canvas") as HTMLCanvasElement).toDataURL().length);
+  await page.waitForTimeout(300);
+  const first = await pixels();
+  await day(page, "9월 16일").click();
+  await expect.poll(pixels).not.toBe(first);
+});
+
+test("from far the armies have names and the divisions none, and closer they get their numbers", async ({ page }) => {
+  await open(page);
+  const shown = () => page.evaluate(() => (window as unknown as Shown).sandtableHistory.map!.shown);
+  await day(page, "7월 27일").click();
+  await expect.poll(async () => (await shown()).formations.length).toBeGreaterThan(30);
+  expect((await shown()).numbers).toEqual([]);
+  const canvas = (await page.locator(".history canvas").boundingBox())!;
+  await page.mouse.move(canvas.x + 640, canvas.y + 300);
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -240);
+  await expect.poll(async () => (await shown()).numbers.length).toBeGreaterThan(20);
+  await page.waitForTimeout(400);
+  await shot(page, "4-close");
+});
+
+test("the pointer tells of a unit, and of the land where there is none", async ({ page }) => {
+  await open(page);
+  await look(page, 10, 3, "제2기갑집단");
+  const tip = page.locator(".history-tip");
+  const canvas = (await page.locator(".history canvas").boundingBox())!;
+  /** Where the first division like this is, away from what lies over the map. */
+  const place = (state: string) =>
+    page.evaluate((state) => {
+      const h = (window as unknown as Shown).sandtableHistory;
+      const d = h.record!.days[10].divisions.find((d) => d.side === "soviet" && (state ? d.states.includes(state as never) : !d.states.length && d.number))!;
+      Object.assign(h.cam, { x: d.at.x - h.map!.width / 2 / h.cam.scale, y: d.at.y - h.map!.height / 2 / h.cam.scale });
+      h.show(10);
+      return [h.map!.width / 2, h.map!.height / 2];
+    }, state);
+  const over = async (state: string) => {
+    const [x, y] = await place(state);
+    await page.mouse.move(canvas.x + x + 40, canvas.y + y + 40);
+    await page.mouse.move(canvas.x + x, canvas.y + y);
+  };
+  await over("");
+  await expect(tip).toContainText(/소련 제\d+/);
+  await expect(tip).toContainText("독일이 그날 본 것");
+  await over("unread");
+  await expect(tip).toContainText("번호 읽지 못함");
+  await shot(page, "5-tip");
+  await over("listed");
+  await expect(tip).toContainText("자리는 어림");
+  // Somewhere behind the front, where nobody stands.
+  await page.evaluate(() => {
+    const h = (window as unknown as Shown).sandtableHistory;
+    const { at } = h.record!.towns.find((t) => t.name === "민스크")!;
+    Object.assign(h.cam, { x: at.x - h.map!.width / 2 / h.cam.scale, y: at.y - h.map!.height / 2 / h.cam.scale });
+    h.show(10);
+  });
+  await page.mouse.move(canvas.x + canvas.width / 2 + 6, canvas.y + canvas.height / 2 + 6);
+  await expect(tip).toContainText("추축 쪽이 쥠");
+});
+
+test("in a narrow window the panel is out of the way until it is opened", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  await open(page);
+  const panel = page.getByRole("complementary", { name: "설명" });
+  await expect(panel).toBeHidden();
+  await shot(page, "6-narrow");
+  await page.getByRole("button", { name: "설명" }).click();
+  await expect(panel).toBeVisible();
+  await page.getByRole("button", { name: "설명" }).click();
+  await expect(panel).toBeHidden();
+  await day(page, "10월 6일").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 10월 6일");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(420);
+});
