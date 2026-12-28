@@ -3019,3 +3019,232 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   border-radius: 5px;
   pointer-events: none;
 }
+
+/* ---- The record of a real campaign (ui/history.ts) ---- */
+.join-record {
+  align-self: center;
+  color: var(--muted);
+}
+.join-record:hover {
+  color: var(--text);
+}
+.history {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  user-select: none;
+}
+.history [hidden] {
+  display: none;
+}
+.history p,
+.history h1,
+.history h2,
+.history h3 {
+  margin: 0;
+}
+.history .muted {
+  color: var(--muted);
+}
+.history-head {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  max-width: calc(100% - 110px);
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  pointer-events: none;
+}
+.history-head h1 {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.history-title,
+.history-not {
+  font-size: 12px;
+  color: var(--muted);
+}
+.history-news {
+  margin: 2px 0 4px !important;
+}
+.history-toggle {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.history-panel {
+  position: absolute;
+  top: 54px;
+  right: 12px;
+  width: 300px;
+  max-height: calc(100% - 66px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.history-panel > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.history-panel h2 {
+  font-size: 14px;
+}
+.history-panel > h2 {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.history-panel h3 {
+  font-size: 13px;
+  color: var(--muted);
+}
+.history-panel ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.history-panel .warn {
+  color: var(--accent);
+}
+.history-panel .history-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0;
+  list-style: none;
+}
+.history-legend li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.history-legend .key {
+  flex: none;
+  width: 26px;
+}
+/* The lines are dark, as on the map: they need its ground behind them. */
+.history-legend .line {
+  display: flex;
+  align-items: center;
+  height: 14px;
+  background: #e6e2d8;
+}
+.history-legend .line::after {
+  content: "";
+  width: 100%;
+  border-top: 3px solid;
+}
+.history-legend .dashed::after {
+  border-top-style: dashed;
+}
+.history-legend .land {
+  height: 14px;
+  border: 1.5px solid transparent;
+}
+.history-legend .unit {
+  width: 10px;
+  height: 10px;
+  margin: 2px 8px;
+}
+.history-legend .history-nations {
+  flex-wrap: wrap;
+  gap: 4px 0;
+}
+.history-nations > span {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  width: 33%;
+  white-space: nowrap;
+}
+.history-legend .small {
+  width: 7px;
+  height: 7px;
+  margin: 2px 10px 2px 9px;
+}
+.history-legend .text {
+  font-weight: 700;
+  text-align: center;
+  background: #e6e2d8;
+}
+.history-tip {
+  position: absolute;
+  z-index: 3;
+  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.history-tip p {
+  color: var(--muted);
+}
+.history-message {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.history-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.history-bar button {
+  flex: none;
+  white-space: nowrap;
+}
+.history-days {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+.history-days button {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+/* Read from a picture of a quarter of the size: worth less. */
+.history-days .small {
+  border-style: dashed;
+}
+.history-days button[aria-current],
+.history-days button[aria-current]:hover:not(:disabled) {
+  color: #15191e;
+  background: var(--accent);
+}
+.history-leave {
+  margin-left: auto;
+  color: var(--text);
+  white-space: nowrap;
+}
+@media (max-width: 899px) {
+  .history-panel {
+    z-index: 2;
+    width: min(300px, calc(100% - 24px));
+  }
+  .history-head h1 {
+    font-size: 18px;
+  }
+  .history-not {
+    display: none;
+  }
+}

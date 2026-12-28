@@ -104,6 +104,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에�
 |---|---|
 | `crates/` | 서버(러스트 워크스페이스): 결정론 코어 `sim`, 데이터 로더 `data`, 뷰 `view`, 참모 `staff`와 브라우저용 `staff-client`, 사람이 없는 나라를 맡는 상대 `opponent`, 영속성 `persist`, 와이어 `proto`, 서버 `server`, 도구 `tools`, 맵 생성기 `mapgen`. 읽는 순서는 [rust-guide.md](docs/rust-guide.md) |
 | `client/` | 웹 클라이언트 (TypeScript, Vite) |
+| `data/history/` | 1941년 독소전의 기록. 게임의 규칙과 상관없는 자료이고, 첫 화면의 "1941년 독소전의 기록"(`?history=1941-east`)에서 본다. 출처와 만드는 법은 [그 폴더의 README](data/history/README.md) |
 | `proto/` | 와이어 스키마. 서버와 클라이언트가 같이 쓴다 (`make proto`) |
 | `data/` | 규칙, 유닛, 맵, 시나리오 (YAML) |
 | `testdata/reference/` | 결정론의 기준 자료. 엔진이 이 판들을 틱마다 같은 해시로 내야 한다 (`make reference`) |

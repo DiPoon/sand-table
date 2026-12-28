@@ -6,7 +6,7 @@ import { loadSession, type JoinInfo } from "./net";
 import { measure } from "./perf";
 import { S } from "./strings";
 import { Game } from "./ui/game";
-import { JoinScreen } from "./ui/join";
+import { JoinScreen, RECORD } from "./ui/join";
 
 // `?perf=1` shows where the time goes while the match runs (docs/late-game.md).
 if (new URLSearchParams(location.search).get("perf") === "1") {
@@ -18,7 +18,8 @@ if (new URLSearchParams(location.search).get("perf") === "1") {
 }
 
 const app = document.getElementById("app")!;
-const matchId = new URLSearchParams(location.search).get("match") || "default";
+const query = new URLSearchParams(location.search);
+const matchId = query.get("match") || "default";
 let screen: Game | JoinScreen | null = null;
 
 function showJoin(message?: string, left?: Promise<void>) {
@@ -34,6 +35,12 @@ function play(join: JoinInfo) {
   });
 }
 
-const saved = loadSession(sessionStorage);
-if (saved && saved.matchId === matchId) play(saved);
-else showJoin();
+// `?history=1941-east` opens the record of a real campaign, which has nothing to do with a match:
+// no server is asked, and a match this tab is in goes on without it until the player comes back.
+if (query.get("history") === RECORD) {
+  void import("./ui/history").then(({ HistoryScreen }) => new HistoryScreen(app), () => showJoin(S.history.failed));
+} else {
+  const saved = loadSession(sessionStorage);
+  if (saved && saved.matchId === matchId) play(saved);
+  else showJoin();
+}

@@ -1,0 +1,152 @@
+# 부대의 이름과 소속, 사단의 수. 손으로 적는다. 뜻은 ../README.md.
+# 출처: 미 육군부 소책자 20-261a (1955-03). 쪽은 소책자에 찍힌 쪽 번호다.
+
+units:
+  - {id: ger-agn, name: 북부 집단군, side: axis, size: army-group}
+  - {id: ger-agc, name: 중부 집단군, side: axis, size: army-group}
+  - {id: ger-ags, name: 남부 집단군, side: axis, size: army-group}
+  - {id: ger-18a, name: 제18군, side: axis, size: army}
+  - {id: ger-16a, name: 제16군, side: axis, size: army}
+  - {id: ger-4pg, name: 제4기갑집단, side: axis, size: army, armored: true}
+  - {id: ger-9a, name: 제9군, side: axis, size: army}
+  - {id: ger-4a, name: 제4군, side: axis, size: army}
+  - {id: ger-2a, name: 제2군, side: axis, size: army}
+  - {id: ger-3pg, name: 제3기갑집단, side: axis, size: army, armored: true}
+  - {id: ger-2pg, name: 제2기갑집단, side: axis, size: army, armored: true} # 10월 5일부터 제2기갑군(80쪽)
+  - {id: ger-6a, name: 제6군, side: axis, size: army}
+  - {id: ger-17a, name: 제17군, side: axis, size: army}
+  - {id: ger-11a, name: 제11군, side: axis, size: army}
+  - {id: ger-1pg, name: 제1기갑집단, side: axis, size: army, armored: true} # 10월 5일부터 제1기갑군(80쪽)
+  - {id: fin-isthmus, name: 카렐리야 지협군(핀란드), side: axis, size: army}
+  - {id: fin-karelia, name: 카렐리야군(핀란드), side: axis, size: army}
+  - {id: fin-3c, name: 핀란드 제3군단, side: axis, size: corps}
+  - {id: ger-36c, name: 독일 제36군단, side: axis, size: corps}
+  - {id: ger-norway-mtn, name: 노르웨이 산악군단(독일), side: axis, size: corps}
+  - {id: ger-norway, name: 노르웨이군(독일), side: axis, size: army}
+  - {id: fin-suedost, name: 핀란드 남동군, side: axis, size: army}
+  - {id: rou-3a, name: 루마니아 제3군, side: axis, size: army}
+  - {id: rou-4a, name: 루마니아 제4군, side: axis, size: army}
+  - {id: sov-baltic, name: 발트 방면(소련), side: soviet, size: army-group}
+  - {id: sov-leningrad, name: 레닌그라드 전선군, side: soviet, size: army-group}
+  - {id: sov-northwest, name: 북서 전선군, side: soviet, size: army-group}
+  - {id: sov-west, name: 서부 전선군, side: soviet, size: army-group}
+  - {id: sov-southwest, name: 남서 전선군, side: soviet, size: army-group}
+  - {id: sov-south, name: 남부 전선군, side: soviet, size: army-group}
+  - {id: sov-centre, name: 중부 전선군, side: soviet, size: army-group}
+  - {id: sov-2a, name: 소련 제2군, side: soviet, size: army}
+  - {id: sov-3a, name: 소련 제3군, side: soviet, size: army}
+  - {id: sov-4a, name: 소련 제4군, side: soviet, size: army}
+  - {id: sov-5a, name: 소련 제5군, side: soviet, size: army}
+  - {id: sov-6a, name: 소련 제6군, side: soviet, size: army}
+  - {id: sov-7a, name: 소련 제7군, side: soviet, size: army}
+  - {id: sov-9a, name: 소련 제9군, side: soviet, size: army}
+  - {id: sov-14a, name: 소련 제14군, side: soviet, size: army}
+  - {id: sov-8a, name: 소련 제8군, side: soviet, size: army}
+  - {id: sov-10a, name: 소련 제10군, side: soviet, size: army}
+  - {id: sov-11a, name: 소련 제11군, side: soviet, size: army}
+  - {id: sov-12a, name: 소련 제12군, side: soviet, size: army}
+  - {id: sov-13a, name: 소련 제13군, side: soviet, size: army}
+  - {id: sov-16a, name: 소련 제16군, side: soviet, size: army}
+  - {id: sov-18a, name: 소련 제18군, side: soviet, size: army}
+  - {id: sov-19a, name: 소련 제19군, side: soviet, size: army}
+  - {id: sov-20a, name: 소련 제20군, side: soviet, size: army}
+  - {id: sov-21a, name: 소련 제21군, side: soviet, size: army}
+  - {id: sov-22a, name: 소련 제22군, side: soviet, size: army}
+  - {id: sov-24a, name: 소련 제24군, side: soviet, size: army}
+  - {id: sov-26a, name: 소련 제26군, side: soviet, size: army}
+  - {id: sov-27a, name: 소련 제27군, side: soviet, size: army}
+  - {id: sov-28a, name: 소련 제28군, side: soviet, size: army}
+  - {id: sov-30a, name: 소련 제30군, side: soviet, size: army}
+  - {id: sov-42a, name: 소련 제42군, side: soviet, size: army}
+  - {id: sov-17a, name: 소련 제17군, side: soviet, size: army}
+  - {id: sov-23a, name: 소련 제23군, side: soviet, size: army}
+  - {id: sov-29a, name: 소련 제29군, side: soviet, size: army}
+  - {id: sov-31a, name: 소련 제31군, side: soviet, size: army}
+  - {id: sov-34a, name: 소련 제34군, side: soviet, size: army}
+  - {id: sov-37a, name: 소련 제37군, side: soviet, size: army}
+  - {id: sov-38a, name: 소련 제38군, side: soviet, size: army}
+  - {id: sov-40a, name: 소련 제40군, side: soviet, size: army}
+  - {id: sov-43a, name: 소련 제43군, side: soviet, size: army}
+  - {id: sov-46a, name: 소련 제46군, side: soviet, size: army}
+  - {id: sov-48a, name: 소련 제48군, side: soviet, size: army}
+  - {id: sov-50a, name: 소련 제50군, side: soviet, size: army}
+  - {id: sov-51a, name: 소련 제51군, side: soviet, size: army}
+  - {id: sov-52a, name: 소련 제52군, side: soviet, size: army}
+  - {id: sov-54a, name: 소련 제54군, side: soviet, size: army}
+  - {id: sov-55a, name: 소련 제55군, side: soviet, size: army}
+  - {id: sov-bryansk, name: 브랸스크 전선군, side: soviet, size: army-group}
+  - {id: sov-32a, name: 소련 제32군, side: soviet, size: army}
+  - {id: sov-33a, name: 소련 제33군, side: soviet, size: army}
+  - {id: sov-35a, name: 소련 제35군, side: soviet, size: army}
+  - {id: sov-coast, name: 소련 해안군, side: soviet, size: army}
+
+# 지도가 아니라 본문에서 읽은 부대. 지명까지만 적혀 있어 자리는 그 지명의 둘레로 어림했다.
+text_units:
+  - date: "1941-06-22"
+    page: 40쪽
+    units:
+      - {id: fin-isthmus, at: [60.85, 27.6], path: [[60.7, 27.6], [61.3, 28.9]], text: west of Viipuri}
+      - {id: fin-karelia, at: [62.3, 30.2], path: [[61.8, 29.7], [62.7, 30.9]], text: northeast of Lake Ladoga}
+      - {id: fin-3c, at: [65.4, 28.9], path: [[64.9, 29.2], [65.9, 29.2]], text: Suomussalmi-Kuusamo area}
+      - {id: ger-36c, at: [66.7, 28.0], path: [[66.6, 28.0], [66.9, 28.4]], text: east of Rovaniemi}
+      - {id: ger-norway-mtn, at: [69.6, 30.0], path: [[69.5, 29.3], [69.7, 30.2]], text: Kirkenes area}
+
+# 그날의 그림에 정말로 두 번 적힌 사단. 어느 쪽이 맞는지는 그림이 말하지 않아 둘 다 옮겼다.
+twice:
+  "1941-08-08": [[sov, "53"]]
+  "1941-07-27": [[ger, "10"], [sov, "184"], [rou, "10"]]
+  "1941-06-28": [[rou, "7"], [sov, "123"]]
+  "1941-07-19": [[sov, "115"], [sov, "164"], [rou, "5"]]
+  "1941-06-22": [[ger, "3"], [sov, "125"], [sov, "62"], [sov, "29"], [sov, "23"]]
+
+# 그날의 그림이 포위의 테두리 없이 독일 쪽의 뒤에 그린 소련 사단. 전선을 잘못 읽은 것이 아니다.
+# "?"는 번호를 비운 사단이다.
+# 10월 6일의 314와 325는 다르다: 소책자에서 옮겨 온 카렐리야의 선이 그림의 자리와 맞지 않는 것이다.
+behind:
+  "1941-10-06": ["314", "325", "5", "?"]
+  "1941-09-16": ["277", "227", "10", "?"]
+  "1941-08-08": ["32", "47"]
+  "1941-07-27": ["84", "100", "38", "1"]
+  "1941-07-10": ["177", "19"]
+  "1941-07-03": ["4", "33", "98", "55", "143", "155", "29"]
+  "1941-06-28": ["5", "23", "28", "30", "33", "48", "83", "84", "125", "128", "175", "188", "29"]
+  "1941-07-19": ["46", "110", "134", "137", "162"]
+
+# 날짜마다 부대에 속한 사단. 종류마다의 수나 번호만 자료에 있다. 여기 없는 부대는 읽지 못한 것이다.
+# armored 기갑, motorized 차량화, infantry 보병, mountain 산악·경보병, cavalry 기병, security 경비, romanian 루마니아
+# confidence: read 자료에 그 군의 것으로 적힘, estimate 나눠 놓은 것이 어림
+divisions:
+  - date: "1941-06-22"
+    page: 38·40쪽(6월 21일의 배치)
+    # 38쪽은 기갑집단을 군에 넣어 한데 셌다("Sixth Army, including First Panzer Group: ..."). 기갑과 차량화는
+    # 기갑집단에, 나머지는 군에 둔 것이 어림이다. 합은 자료와 같다.
+    note: 기갑집단과 군을 나눈 것은 어림
+    of:
+      ger-18a: {infantry: 10, security: 1, confidence: estimate}
+      ger-4pg: {armored: 3, motorized: 3, confidence: estimate}
+      ger-16a: {infantry: 10, security: 2, confidence: read}
+      ger-9a: {infantry: 12, security: 1, confidence: estimate}
+      ger-3pg: {armored: 4, motorized: 3, confidence: estimate}
+      ger-4a: {infantry: 18, cavalry: 1, security: 2, confidence: estimate}
+      ger-2pg: {armored: 5, motorized: 4, confidence: estimate}
+      ger-6a: {infantry: 11, security: 1, confidence: estimate}
+      ger-1pg: {armored: 5, motorized: 3, confidence: estimate}
+      ger-17a: {infantry: 7, mountain: 4, security: 2, confidence: read}
+      ger-11a: {infantry: 7, romanian: 14, confidence: read}
+      fin-isthmus: {infantry: 7, confidence: read}
+      fin-karelia: {infantry: 5, confidence: read}
+      fin-3c: {infantry: 2, confidence: read}
+      ger-36c: {infantry: 2, confidence: read} # 핀란드 1과 독일 1½. 반 개는 세우지 않는다
+      ger-norway-mtn: {mountain: 2, confidence: read}
+  - date: "1941-07-19"
+    page: 38쪽(6월 21일의 배치)
+    # 이날의 편제는 소책자에 없다. 6월 22일 것을 그대로 이어 쓴 어림이다. 예비대의 도착은 넣지 않았다.
+    carry: "1941-06-22"
+    only: [ger-18a, ger-4pg, ger-16a, ger-9a, ger-3pg, ger-4a, ger-2pg, ger-6a, ger-1pg, ger-17a, ger-11a]
+  - date: "1941-10-06"
+    page: 76쪽(9월의 계획)
+    note: 9월에 정한 계획의 편성이다. 이날 그대로였는지는 읽지 못했다
+    of:
+      ger-2pg: {armored: [3, 4, 9, 17, 18], confidence: estimate}
+      ger-3pg: {armored: [1, 6, 7], confidence: estimate}
+      ger-4pg: {armored: [2, 5, 10, 11, 19, 20], confidence: estimate}
