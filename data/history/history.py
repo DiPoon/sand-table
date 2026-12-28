@@ -18,7 +18,9 @@ import yaml
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent
 RADIUS, LAT0, LON0, WEST, NORTH = 6371.0072, 50.0, 25.0, -3100, -2370  # data/geo/extract.py 의 europe 과 같다
+NEAR = 15  # 실제 km. 전선과 기호를 따로 읽어 생기는 어긋남으로 보고 넘기는 만큼
 DEPTH = 60  # 지도 km. 사단을 세우는 깊이의 첫값(한 칸 반). 모자라면 늘린다
+POCKET = 1000  # 실제 km². 이보다 넓은 포위는 칸의 가운데가 하나도 들지 않아도 가장 가까운 칸 하나를 갖는다
 MOST = 4  # 한 칸에 세우는 사단의 수
 
 
@@ -67,12 +69,17 @@ def solve(m, b):
 
 
 class Sheet:
-    """그림의 화소를 땅의 km로 옮긴다. 도시들의 표시에 이차식을 최소 제곱으로 맞춘다."""
+    """그림의 화소를 땅의 km로 옮긴다. 도시들의 표시에 이차식을 최소 제곱으로 맞춘다.
+
+    가운데가 접힌 장(fold)은 접힌 줄의 위와 아래가 어긋나 있어 따로 맞춘다.
+    """
 
     def __init__(self, sheet):
         self.size = sheet["image"]
-        self.control = sheet["control"]
-        self.x, self.y = self.fit(self.control)
+        self.fold = sheet.get("fold", 0)
+        halves = [[c for c in sheet["control"] if (c[4] < self.fold) == upper] for upper in (True, False)]
+        self.control = [c for c in halves if c]
+        self.fits = {c[0][4] < self.fold: self.fit(c) for c in self.control}
 
     def terms(self, x, y):
         x, y = 2 * x / self.size[0] - 1, 2 * y / self.size[1] - 1
@@ -86,7 +93,7 @@ class Sheet:
 
     def km(self, at, fit=None):
         t = self.terms(*at)
-        return tuple(sum(a * b for a, b in zip(c, t)) for c in fit or (self.x, self.y))
+        return tuple(sum(a * b for a, b in zip(c, t)) for c in fit or self.fits[at[1] < self.fold])
 
     def place(self, at):
         lat, lon = unproject(*self.km(at))
@@ -95,9 +102,10 @@ class Sheet:
     def errors(self):
         """도시를 하나씩 빼고 맞췄을 때 그 도시가 어긋나는 km."""
         out = []
-        for i, (name, lat, lon, x, y) in enumerate(self.control):
-            fit = self.fit(self.control[:i] + self.control[i + 1 :])
-            out.append((math.dist(self.km((x, y), fit), project(lat, lon)), name))
+        for half in self.control:
+            for i, (name, lat, lon, x, y) in enumerate(half):
+                fit = self.fit(half[:i] + half[i + 1 :])
+                out.append((math.dist(self.km((x, y), fit), project(lat, lon)), name))
         return sorted(out, reverse=True)
 
 
@@ -118,7 +126,8 @@ def build(root):
     known = {u["id"] for u in units["units"]}
     out = [
         "# Written by data/history/history.py build from readings.yaml and units.yaml. Do not edit.\n",
-        "# 출처: Department of the Army Pamphlet 20-261a (March 1955). 미국 정부의 간행물이다.\n",
+        "# 출처: Department of the Army Pamphlet 20-261a (March 1955)와 Library of Congress, Geography and Map Division.\n",
+        "# source 가 atlas 로 시작하는 날의 소련 부대는 독일이 그날 본 것이다. 소련의 기록이 아니다.\n",
         "# 자리는 [위도, 경도]. confidence: read 읽음, between 사이를 이음, estimate 어림.\n",
         "sheets:\n",
     ]
@@ -130,13 +139,19 @@ def build(root):
     for day in readings["days"]:
         s = sheets[day["sheet"]]
         line = lambda pts: dump([s.place(p) for p in pts])
-        out.append(f"  - date: {dump(day['date'])}\n    source: {day['sheet']}\n    front:\n      line: {line(day['front'])}\n")
+        out.append(f"  - date: {dump(day['date'])}\n    source: {day['sheet']}\n")
+        if day.get("compare"):
+            out.append("    # 같은 날의 둘째 자료다. 칸에 세우지 않고 견주는 데만 쓴다.\n    compare: true\n")
+        out.append(f"    front:\n      line: {line(day['front'])}\n")
         gaps = [[day["front"].index(a), day["front"].index(b)] for a, b in day["between"]]
         out.append(f"      # 진지가 그려져 있지 않아 이은 토막(line 의 번호, 처음과 끝). 나머지는 읽음이다.\n      between: {gaps}\n")
         out.append(f"    closing: {dump(day['closing'])}\n    south: {dump(day['south'])}\n    enclaves:{'' if day['enclaves'] else ' []'}\n")
         for e in day["enclaves"]:
             ring = [s.place(p) for p in e["ring"]] + e.get("beyond", [])
             more = f", note: {dump(e['note'])}" if "note" in e else ""
+            if e.get("line"):  # 테두리의 앞쪽이 전선이다. 나머지는 땅을 닫으려고 두른 것이다.
+                parts = [[e["ring"].index(a), e["ring"].index(b)] for a, b in e["gaps"]]
+                more += f", line: {len(e['ring'])}, between: {parts}"
             out.append(f"      - {{name: {dump(e['name'])}, side: {e['side']}, confidence: {e.get('confidence', 'read')}, ring: {dump(ring)}{more}}}\n")
         out.append("    units:\n")
         for u in day["units"]:
@@ -147,6 +162,16 @@ def build(root):
             if sector:
                 item += f", sector: {{confidence: estimate, line: {line(sector)}}}"
             out.append(f"      - {{{item}}}\n")
+        if "divisions" in day:
+            out.append("    # 군단과 사단. 자리는 기호의 자리를 읽은 것이다. state: part 일부, remnant 남은 부대, uncertain 자료의 물음표\n    corps:\n")
+            for side, no, army, *at in day["corps"]:
+                more = f", army: {army}" if army else ""
+                out.append(f"      - {{side: {side}, number: {dump(no)}{more}, at: {dump(s.place(at))}}}\n")
+            out.append("    divisions:\n")
+            for side, no, kind, size, corps, army, state, *at in day["divisions"]:
+                more = "".join(f", {k}: {dump(v)}" for k, v in (("corps", corps), ("army", army), ("state", state)) if v)
+                more = (", size: brigade" if size == "brigade" else "") + more
+                out.append(f"      - {{side: {side}, number: {dump(no)}, kind: {kind}{more}, at: {dump(s.place(at))}}}\n")
         for t in units["text_units"]:
             if t["date"] == day["date"]:
                 for u in t["units"]:
@@ -227,6 +252,10 @@ def behind(board, day):
     return line + south + [(0, south[-1][1]), (0, sea[-1][1])] + sea[::-1], line
 
 
+def area(ring):
+    return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]))) / 2
+
+
 def sides(board, day):
     ring, line = behind(board, day)
     enclaves = [(e["side"], [board.at(p) for p in e["ring"]]) for e in day["enclaves"]]
@@ -239,9 +268,13 @@ def sides(board, day):
         # 전선의 동쪽에 든 오늘의 폴란드와 루마니아는 그날 소련이 쥔 땅이다.
         beyond = country in SOVIET or (top <= at[1] <= bottom and at[0] > left)
         out[i] = "axis" if country == "FIN" or inside(at, ring) or not beyond else "soviet"
-        for side, area in enclaves:
-            if inside(at, area):
+        for side, ground in enclaves:
+            if inside(at, ground):
                 out[i] = side
+    for side, ground in enclaves:
+        if area(ground) >= POCKET * board.scale**2 and not any(inside(board.cells[i], ground) for i in out):
+            middle = [sum(p[k] for p in ground) / len(ground) for k in (0, 1)]
+            out[min(out, key=lambda i: (math.dist(board.cells[i], middle), i))] = side
     return out
 
 
@@ -278,20 +311,30 @@ def stand(board, side, sector, count, crowd):
     return out
 
 
+def settle(board, side, division):
+    """자리를 읽은 사단이 설 칸: 제 쪽이 쥔 가장 가까운 칸."""
+    at, mine = board.at(division["at"]), "soviet" if division["side"] == "sov" else "axis"
+    return min((i for i, s in side.items() if s == mine), key=lambda i: (math.dist(board.cells[i], at), i))
+
+
 def cells(root):
     board, units, positions = Board(), load(root / "units.yaml"), load(root / "positions.yaml")
     out = [
         "# Written by data/history/history.py cells from positions.yaml and units.yaml. Do not edit.\n",
         "# 칸의 번호는 data/maps/europe.yaml 의 것이다. 지도를 다시 만들면 이것도 다시 만든다.\n",
-        "# 사단이 선 칸은 모두 어림이다: 속한 부대의 구역에 고르게 나눠 세웠다.\n",
+        "# units 의 사단은 어림이다: 속한 부대의 구역에 고르게 나눠 세웠다.\n",
+        "# divisions 는 읽은 자리에서 가장 가까운, 제 쪽이 쥔 칸이다: [나라, 번호, 종류, 칸, 상태].\n",
         "days:\n",
     ]
     for day in positions["days"]:
+        if day.get("compare"):
+            continue
         side, crowd = sides(board, day), {}
         out.append(f"  - date: {dump(day['date'])}\n")
         for name in ("axis", "soviet"):
             out.append(f"    {name}: [{', '.join(sorted(i for i, s in side.items() if s == name))}]\n")
-        have = divisions(units, day["date"])
+        read = day.get("divisions", [])
+        have = {} if read else divisions(units, day["date"])
         # 종류마다 한 바퀴씩: 기갑이 모두 앞에 선 다음에 보병이 선다. 한 종류는 구역 전체에 퍼진다.
         placed = {u["id"]: [] for u in day["units"]}
         for kind in KINDS:
@@ -307,10 +350,61 @@ def cells(root):
             if placed[u["id"]]:
                 item += f", divisions: {dump(placed[u['id']])}"
             out.append(f"      - {{{item}}}\n")
+        if read:
+            out.append("    divisions:\n")
+        for d in read:
+            row = [d["side"], d["number"], d["kind"], settle(board, side, d)] + ([d["state"]] if "state" in d else [])
+            out.append(f"      - {dump(row)}\n")
     (root / "cells.yaml").write_text("".join(out), encoding="utf-8")
 
 
 # --- check
+
+
+def compare(board, day, other):
+    """같은 날의 두 자료가 어긋나는 만큼: 전선 사이의 지도 km와 쪽이 다른 칸."""
+    a, b = ([board.at(p) for p in d["front"]["line"]] for d in (day, other))
+    far = sorted(along(p, a)[0] for p in b)
+    one, two = sides(board, day), sides(board, other)
+    south = max(p[1] for p in a + b)
+    north = min(p[1] for p in a + b)  # 둘째 자료에는 핀란드의 전선이 없다
+    ground = [i for i in one if north <= board.cells[i][1] <= south]
+    changed = sorted(i for i in ground if one[i] != two[i])
+    print(f"{day['date']}: {other['source']} is off {day['source']} by a median of {far[len(far) // 2] / board.scale:.0f} real km, "
+          f"at most {far[-1] / board.scale:.0f}; {len(changed)} of {len(ground)} provinces differ")
+    print("  differ:", ", ".join(f"{board.names[i]}({one[i]})" for i in changed))
+
+
+def holder(board, day, at):
+    """칸이 아니라 그 자리를 쥔 쪽과, 전선이나 포위의 테두리까지의 실제 km."""
+    ring, line = behind(board, day)
+    side, off = "axis" if inside(at, ring) else "soviet", along(at, line)[0]
+    for e in day["enclaves"]:
+        ground = [board.at(p) for p in e["ring"]]
+        off = min(off, along(at, ground + ground[:1])[0])
+        if inside(at, ground):
+            side = e["side"]
+    return side, off / board.scale
+
+
+def check_read(board, day, cell, units):
+    """읽은 사단: 읽은 자리가 제 쪽의 땅인지, 같은 사단이 두 번 적혔는지."""
+    wrong, seen, moved = [], {}, []
+    twice, behind_lines = (units.get(k, {}).get(day["date"], []) for k in ("twice", "behind"))
+    for d, row in zip(day["divisions"], cell["divisions"], strict=True):
+        who = f"{day['date']} {d['side']} {d['number']} {d['kind']}"
+        side, off = holder(board, day, board.at(d["at"]))
+        moved.append(math.dist(board.at(d["at"]), board.cells[row[3]]) / board.scale)
+        if side != ("soviet" if d["side"] == "sov" else "axis") and off > NEAR and not (d["side"] == "sov" and d["number"] in behind_lines):
+            wrong.append(f"{who}: read {off:.0f} real km inside the other side")
+        if "state" not in d:
+            key = (d["side"], d["number"], d["kind"], d.get("size"))
+            if key in seen and [d["side"], d["number"]] not in twice:
+                wrong.append(f"{who}: written twice")
+            seen[key] = d
+    moved.sort()
+    print(f"{day['date']}: divisions stand a median of {moved[len(moved) // 2]:.0f} real km from where they were read, at most {moved[-1]:.0f}")
+    return wrong
 
 
 def check(root):
@@ -323,9 +417,15 @@ def check(root):
             wrong.append(f"the projection differs from frame.yaml at {lat}, {lon}")
     towns = load(root / "towns.yaml")["towns"]
     right = other = 0
-    for day, cell in zip(positions["days"], placed["days"]):
+    days = [d for d in positions["days"] if not d.get("compare")]
+    for twin in positions["days"]:
+        if twin.get("compare"):
+            compare(board, next(d for d in days if d["date"] == twin["date"]), twin)
+    for day, cell in zip(days, placed["days"], strict=True):
         axis, soviet = set(cell["axis"]), set(cell["soviet"])
-        have = divisions(units, day["date"])
+        have = {} if "divisions" in day else divisions(units, day["date"])
+        if "divisions" in day:
+            wrong += check_read(board, day, cell, units)
         crowd = {}
         for u in cell["units"]:
             want = sum(len(n) if isinstance(n, list) else n for k, n in have.get(u["id"], {}).items() if k in KINDS)
@@ -354,7 +454,8 @@ def check(root):
                     wrong.append(f"{day['date']} {t['name']}: the table has it {side}, {source} has it {want}")
             right += all(side == want for want, _ in says)
             other += day["date"] in second["side"] and side == second["side"][day["date"]]
-        n = sum(crowd.values())
+        n = sum(crowd.values()) + len(day.get("divisions", []))
+        crowd.update({row[3]: 1 for row in cell.get("divisions", [])})
         print(f"{day['date']}: {len(day['units'])} units, {n} divisions in {len(crowd)} provinces, axis {len(axis)}, soviet {len(soviet)}")
     print(f"towns on the right side: {right}, of these confirmed by the second book: {other}")
     for w in wrong:

@@ -22,6 +22,10 @@ units:
   - {id: fin-3c, name: 핀란드 제3군단, side: axis, size: corps}
   - {id: ger-36c, name: 독일 제36군단, side: axis, size: corps}
   - {id: ger-norway-mtn, name: 노르웨이 산악군단(독일), side: axis, size: corps}
+  - {id: ger-norway, name: 노르웨이군(독일), side: axis, size: army}
+  - {id: fin-suedost, name: 핀란드 남동군, side: axis, size: army}
+  - {id: rou-3a, name: 루마니아 제3군, side: axis, size: army}
+  - {id: rou-4a, name: 루마니아 제4군, side: axis, size: army}
   - {id: sov-baltic, name: 발트 방면(소련), side: soviet, size: army-group}
   - {id: sov-leningrad, name: 레닌그라드 전선군, side: soviet, size: army-group}
   - {id: sov-northwest, name: 북서 전선군, side: soviet, size: army-group}
@@ -33,6 +37,9 @@ units:
   - {id: sov-4a, name: 소련 제4군, side: soviet, size: army}
   - {id: sov-5a, name: 소련 제5군, side: soviet, size: army}
   - {id: sov-6a, name: 소련 제6군, side: soviet, size: army}
+  - {id: sov-7a, name: 소련 제7군, side: soviet, size: army}
+  - {id: sov-9a, name: 소련 제9군, side: soviet, size: army}
+  - {id: sov-14a, name: 소련 제14군, side: soviet, size: army}
   - {id: sov-8a, name: 소련 제8군, side: soviet, size: army}
   - {id: sov-10a, name: 소련 제10군, side: soviet, size: army}
   - {id: sov-11a, name: 소련 제11군, side: soviet, size: army}
@@ -56,6 +63,14 @@ text_units:
       - {id: fin-3c, at: [65.4, 28.9], path: [[64.9, 29.2], [65.9, 29.2]], text: Suomussalmi-Kuusamo area}
       - {id: ger-36c, at: [66.7, 28.0], path: [[66.6, 28.0], [66.9, 28.4]], text: east of Rovaniemi}
       - {id: ger-norway-mtn, at: [69.6, 30.0], path: [[69.5, 29.3], [69.7, 30.2]], text: Kirkenes area}
+
+# 그날의 그림에 정말로 두 번 적힌 사단. 어느 쪽이 맞는지는 그림이 말하지 않아 둘 다 옮겼다.
+twice:
+  "1941-07-19": [[sov, "115"], [sov, "164"], [rou, "5"]]
+
+# 그날의 그림이 포위의 테두리 없이 독일 쪽의 뒤에 그린 소련 사단. 전선을 잘못 읽은 것이 아니다.
+behind:
+  "1941-07-19": ["46", "110", "134", "137", "162"]
 
 # 날짜마다 부대에 속한 사단. 종류마다의 수나 번호만 자료에 있다. 여기 없는 부대는 읽지 못한 것이다.
 # armored 기갑, motorized 차량화, infantry 보병, mountain 산악·경보병, cavalry 기병, security 경비, romanian 루마니아
