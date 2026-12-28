@@ -14,6 +14,8 @@ import { el } from "./dom";
 
 /** While the wheel turns, and this long after, the ground is stretched rather than painted anew (as in game.ts). */
 const ZOOM_MS = 150;
+/** A finger that goes up is off the map within this time of its tap. */
+const TAP_MS = 100;
 /** How many units the card under the pointer tells of. */
 const TOLD = 6;
 /** Where the window is narrower, the panel lies over the map and is opened with a button. */
@@ -46,6 +48,8 @@ export class HistoryScreen {
   private frame = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private zooming = 0;
+  /** When the map was last clicked or tapped. */
+  private tapped = -Infinity;
   private scale = 0;
   private fitted: { x: number; y: number; scale: number } | null = null;
 
@@ -65,6 +69,7 @@ export class HistoryScreen {
 
     this.panel = el("aside", "history-panel", this.wrap);
     this.panel.setAttribute("aria-label", T.panel);
+    el("p", "", this.panel, T.zoomHint);
     this.trust = el("div", "", this.panel);
     this.legend();
     this.sources();
@@ -139,9 +144,14 @@ export class HistoryScreen {
         cam.glide(dx, dy, geo.bounds, this.map!.width, this.map!.height);
         this.requestDraw();
       },
-      hover: (p) => this.point(p),
-      // A finger does not hover.
-      click: (p) => this.point(p),
+      hover: (p) => {
+        if (p || performance.now() > this.tapped + TAP_MS) this.point(p);
+      },
+      // A finger does not hover, and leaves the map as it goes up: what it tapped on stays until the next tap.
+      click: (p) => {
+        this.tapped = performance.now();
+        this.point(p);
+      },
       key: (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key === ",") this.show(this.at - 1);
@@ -189,6 +199,7 @@ export class HistoryScreen {
     if (unread) p(T.unreadCount(unread));
     if (day.again) p((day.large ? T.again : T.againFirst)(day.again.units, day.again.number));
     p(T.error(day.error));
+    p(T.cell);
     for (const [title, items] of [[T.guessed, day.guessed], [T.missing, day.missing]] as const) {
       if (!items.length) continue;
       el("h3", "", trust, title);
@@ -226,7 +237,6 @@ export class HistoryScreen {
     row("unit", T.marker.hollow, { background: "#fff", outline: `2px solid ${NATION.sov}` });
     row("text", T.marker.unread, { color: SIDE.soviet }, "?");
     row("unit", T.marker.listed, { background: NATION.sov, outline: "2px dashed #fff" });
-    el("p", "muted", this.panel, T.zoomHint);
   }
 
   private sources() {

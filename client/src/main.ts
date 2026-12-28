@@ -38,7 +38,7 @@ function play(join: JoinInfo) {
 // `?history=1941-east` opens the record of a real campaign, which has nothing to do with a match:
 // no server is asked, and a match this tab is in goes on without it until the player comes back.
 if (query.get("history") === RECORD) {
-  void import("./ui/history").then(({ HistoryScreen }) => new HistoryScreen(app));
+  void import("./ui/history").then(({ HistoryScreen }) => new HistoryScreen(app), () => showJoin(S.history.failed));
 } else {
   const saved = loadSession(sessionStorage);
   if (saved && saved.matchId === matchId) play(saved);

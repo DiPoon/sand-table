@@ -23,6 +23,7 @@ RADIUS, LAT0, LON0, WEST, NORTH = 6371.0072, 50.0, 25.0, -3100, -2370  # data/ge
 NEAR = 15  # 실제 km. 전선과 기호를 따로 읽어 생기는 어긋남으로 보고 넘기는 만큼
 DEPTH = 60  # 지도 km. 사단을 세우는 깊이의 첫값(한 칸 반). 모자라면 늘린다
 POCKET = 1000  # 실제 km². 이보다 넓은 포위는 칸의 가운데가 하나도 들지 않아도 가장 가까운 칸 하나를 갖는다
+STEADY = 7  # 실제 km. 그림을 지도에 맞춘 어긋남(제곱평균 4~7)의 큰 쪽. 갔다가 돌아온 칸이 정말 넘어갔던 것인지 가른다
 MOST = 4  # 한 칸에 세우는 사단의 수
 
 
@@ -281,6 +282,36 @@ def sides(board, day):
     return out
 
 
+def steady(board, days):
+    """날마다 칸의 쪽. 갔다가 돌아온 칸 가운데 읽기의 흔들림으로 보이는 것은 넘어가지 않은 것으로 둔다.
+
+    날마다 따로 읽은 전선이 칸의 가운데 둘레에서 흔들리면, 넘어간 적 없는 칸이 넘어갔다가 되찾은 것처럼 보인다.
+    그래서 돌아오기까지의 모든 날에 전선이 가운데에서 STEADY 안이면 앞뒤의 쪽으로 둔다. 이른 것부터 본다.
+    한 번만 넘어간 칸과, 포위로 넘어간 칸은 건드리지 않는다.
+    """
+    out = [sides(board, day) for day in days]
+    lines = [behind(board, day) for day in days]
+    grounds = [[[board.at(p) for p in e["ring"]] for e in day["enclaves"]] for day in days]
+
+    def weak(k, i):
+        at, (ring, line) = board.cells[i], lines[k]
+        drawn = out[k][i] == ("axis" if inside(at, ring) else "soviet")  # 아니면 작은 포위가 가진 칸이다
+        return drawn and along(at, line)[0] <= STEADY * board.scale and not any(inside(at, g) for g in grounds[k])
+
+    for i in out[0]:
+        k = 1
+        while k < len(days):
+            end = k
+            while end < len(days) and out[end][i] != out[k - 1][i]:
+                end += 1
+            if k < end < len(days) and all(weak(j, i) for j in range(k, end)):
+                for j in range(k, end):
+                    out[j][i] = out[k - 1][i]
+                print(f"{board.names[i]}: {days[k]['date']}..{days[end - 1]['date']} stays {out[k][i]}, the front only wavers there")
+            k = max(end, k + 1)
+    return out
+
+
 def divisions(units, date):
     for group in units["divisions"]:
         if group["date"] == date:
@@ -338,10 +369,9 @@ def cells(root):
         "# divisions 는 읽은 자리에서 가장 가까운, 제 쪽이 쥔 칸이다: [나라, 번호, 종류, 칸, 상태].\n",
         "days:\n",
     ]
-    for day in positions["days"]:
-        if day.get("compare"):
-            continue
-        side, crowd = sides(board, day), {}
+    days = [d for d in positions["days"] if not d.get("compare")]
+    for day, side in zip(days, steady(board, days), strict=True):
+        crowd = {}
         out.append(f"  - date: {dump(day['date'])}\n")
         for name in ("axis", "soviet"):
             out.append(f"    {name}: [{', '.join(sorted(i for i, s in side.items() if s == name))}]\n")

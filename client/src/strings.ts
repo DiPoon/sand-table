@@ -244,7 +244,8 @@ export const S = {
   // The record of the real campaign of 1941, day by day. Nothing of a match.
   history: {
     open: "1941년 독소전의 기록",
-    openHint: "실제 전쟁의 첫 여섯 달에 부대가 어디에 있었는지, 그날의 상황도에서 읽은 열하루를 넘기며 봅니다. 게임의 판과는 상관이 없습니다.",
+    /** The first and the last day are those of the file: history.test.ts compares them. */
+    openHint: "1941년 6월 21일부터 10월 6일까지 실제 전쟁에서 부대가 어디에 있었는지, 그날의 상황도에서 읽은 것을 날짜를 넘기며 봅니다. 게임의 판과는 상관이 없습니다.",
     title: "1941년 독소전의 기록",
     notGame: "실제 역사의 기록입니다. 게임의 판이 아닙니다.",
     leave: "첫 화면으로",
@@ -276,6 +277,7 @@ export const S = {
     againFirst: (units: number, number: number) => `번호를 비우기 전의 표본에서는 ${units}개 가운데 ${number}개가 같았습니다.`,
     unreadCount: (n: number) => `번호를 읽지 못한 부대 ${n}개는 "?"로 두었습니다.`,
     error: (km: number) => `자리는 보통 ${km}km쯤, 크게는 20km 남짓 어긋납니다.`,
+    cell: "한 칸은 60km쯤이라, 전선에 가까운 칸의 색은 전선과 어긋날 수 있습니다.",
     guessed: "짐작으로 옮긴 것",
     missing: "자료에 없거나 읽지 못해 비운 것",
     legend: "범례",

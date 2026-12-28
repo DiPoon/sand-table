@@ -124,14 +124,24 @@ export interface Day {
   divisions: HistoryDivision[];
 }
 
+export interface Town {
+  name: string;
+  at: Point;
+  /** One that everybody looks for: where the front is, is told by where it is from these. */
+  great: boolean;
+}
+
 export interface Record1941 {
   st: StaticInfo;
   geo: MapGeometry;
-  towns: { name: string; at: Point }[];
+  towns: Town[];
   days: Day[];
-  /** What the long front runs through on any of the days: the view to begin with, the same on all. */
+  /** The long front of all days and the great cities: the view to begin with, the same on all. */
   field: Rect;
 }
+
+/** The great cities among the towns of the tables. Their names come before all others on the map. */
+export const GREAT = ["레닌그라드", "모스크바", "민스크", "스몰렌스크", "키이우", "르비우", "하르키우", "로스토프", "오데사", "세바스토폴"];
 
 const WATERS = ["sea", "lake"];
 const point = ([x, y]: readonly [number, number]): Point => ({ x, y });
@@ -190,11 +200,11 @@ function dayOf(raw: HistoryFile["days"][number], units: HistoryFile["units"], pr
 export function read(file: HistoryFile): Record1941 {
   const st = mapOf(file.map);
   const days = file.days.map((d) => dayOf(d, file.units, file.map.provinces.length));
-  const all = file.days.flatMap((d) => d.front);
+  const towns = file.towns.map(([name, x, y]) => ({ name, at: { x, y }, great: GREAT.includes(name) }));
+  const all = [...file.days.flatMap((d) => d.front), ...towns.flatMap((t) => (t.great ? [[t.at.x, t.at.y]] : []))];
   const [xs, ys] = [all.map((p) => p[0]), all.map((p) => p[1])];
   return {
-    st, geo: geometryFor(st), days,
-    towns: file.towns.map(([name, x, y]) => ({ name, at: { x, y } })),
+    st, geo: geometryFor(st), days, towns,
     field: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) },
   };
 }

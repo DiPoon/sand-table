@@ -4,7 +4,7 @@
 
 import { Camera, type Point } from "./geometry";
 import { Ground } from "./ground";
-import { type Corps, type Day, emptyStore, type Formation, type HistoryDivision, HistoryPalette, type Record1941, type Side } from "./history";
+import { type Corps, type Day, emptyStore, type Formation, type HistoryDivision, HistoryPalette, type Record1941, type Side, type Town } from "./history";
 import { along, type Box, placeName, placeNumber, Taken } from "./history-layout";
 import type { Store } from "./store";
 import { corpsLabel, divisionLabel, formationLabel } from "./history-names";
@@ -35,9 +35,10 @@ interface Layout {
   formations: Laid<Formation>[];
   corps: Laid<Corps>[];
   numbers: Laid<HistoryDivision>[];
-  towns: { name: string; box: Box; at: Point }[];
+  towns: { name: string; great: boolean; box: Box; at: Point }[];
 }
 
+const townFont = (great: boolean) => `${great ? 700 : 600} ${great ? 13 : 12}px ${FONT}`;
 const mark = (d: HistoryDivision) => (d.kind === "armored" || d.kind === "motorized");
 /** What is not a whole division, or not known for certain, is hollow. */
 const hollow = (d: HistoryDivision) => d.states.some((s) => s !== "listed");
@@ -76,9 +77,19 @@ export class HistoryMap {
     this.canvas.height = Math.round(r.height * this.dpr);
   }
 
-  /** The numbers and names on the screen, for tests. */
-  get shown(): { formations: string[]; numbers: string[] } {
-    return { formations: this.layout?.formations.map((l) => l.what.name) ?? [], numbers: this.layout?.numbers.map((l) => divisionLabel(l.what)) ?? [] };
+  private view = { x: 0, y: 0 };
+
+  private inView({ x, y, w, h }: Box): boolean {
+    const { view } = this;
+    return x - w / 2 >= view.x && x + w / 2 <= view.x + this.width && y - h / 2 >= view.y && y + h / 2 <= view.y + this.height;
+  }
+
+  /** What has a name or a number on the map, and of the towns those whose name is all in view, for tests. */
+  get shown(): { towns: string[]; formations: string[]; numbers: string[] } {
+    return {
+      formations: this.layout?.formations.map((l) => l.what.name) ?? [], numbers: this.layout?.numbers.map((l) => divisionLabel(l.what)) ?? [],
+      towns: this.layout?.towns.filter(({ box }) => this.inView(box)).map((t) => t.name) ?? [],
+    };
   }
 
   draw(camera: Camera, picked: readonly Mark[], hurry: boolean) {
@@ -107,18 +118,26 @@ export class HistoryMap {
     }
 
     const laid = this.lay(day, scale);
+    this.view = { x: cam.x * scale, y: cam.y * scale };
     const [ox, oy] = [-cam.x * scale, -cam.y * scale];
     const at = (p: Point) => ({ x: p.x + ox, y: p.y + oy });
     if (scale >= NEAR.provinces) this.drawProvinces(cam, laid, at);
-    for (const { name, box, at: site } of laid.towns) {
-      const s = at(site);
-      c.beginPath();
-      c.arc(s.x, s.y, 3, 0, 7);
-      c.fillStyle = "#3b3f45";
-      c.fill();
-      this.text(name, at(box), `600 12px ${FONT}`, "#33373d", 3);
-    }
+    const towns = (great: boolean) => {
+      for (const { name, box, at: site } of laid.towns.filter((t) => t.great === great)) {
+        const s = at(site);
+        c.beginPath();
+        c.arc(s.x, s.y, great ? 4 : 3, 0, 7);
+        c.fillStyle = "#3b3f45";
+        c.fill();
+        c.strokeStyle = HALO;
+        c.lineWidth = 1;
+        c.stroke();
+        this.text(name, at(box), townFont(great), "#25282d", great ? 4 : 3);
+      }
+    };
+    towns(false);
     if (!far) this.drawDivisions(cam, day);
+    towns(true);
     for (const { what, box } of laid.numbers) this.text(divisionLabel(what), at(box), `700 11px ${FONT}`, SIDE[what.side], 3);
     for (const { what, box, at: site } of laid.corps) {
       this.leader(at(site), at(box), box, SIDE[what.side], 26);
@@ -168,7 +187,7 @@ export class HistoryMap {
 
   // ---- Places ----
 
-  /** Works out where everything goes at a zoom. The larger the unit, the earlier it has its pick. */
+  /** Works out where everything goes at a zoom: the great cities first, then the larger the unit, the earlier. */
   private lay(day: Day, scale: number): Layout {
     if (this.layout?.day === day && this.layout.scale === scale) return this.layout;
     const names = new Taken(), lines = new Taken(), markers = new Taken();
@@ -182,19 +201,23 @@ export class HistoryMap {
       const box = placeName(at, this.widthOf(text, font) + 6, h, back(what.side), names, lines, reach);
       return box ? [{ what, box, at }] : [];
     };
-    const formations = [...day.formations].sort((a, b) => Number(b.group) - Number(a.group))
-      .flatMap((f) => place(f, formationLabel(f.name), `800 ${f.group ? 16 : 13}px ${FONT}`, f.group ? 20 : 16, f.group ? 170 : 110));
-    const towns = this.record.towns.flatMap(({ name, at }) => {
+    const town = ({ name, at, great }: Town) => {
       const site = on(at);
-      const w = this.widthOf(name, `600 12px ${FONT}`) + 4;
-      for (const dx of [1, -1]) {
-        const box = { x: site.x + dx * (w / 2 + 5), y: site.y, w, h: 14 };
-        if (names.under(box) || markers.under(box)) continue;
+      const w = this.widthOf(name, townFont(great)) + 4;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1], [0, 1]]) {
+        const box = { x: site.x + dx * (w / 2 + 6), y: site.y + dy * 14, w, h: 15 };
+        // A great city is named also where divisions stand, and always in the same place.
+        if (names.under(box) || (!great && markers.under(box))) continue;
         names.add(box);
-        return [{ name, box, at: site }];
+        return [{ name, great, box, at: site }];
       }
       return [];
-    });
+    };
+    const others = this.record.towns.filter((t) => !t.great);
+    const towns = this.record.towns.filter((t) => t.great).flatMap(town);
+    const formations = [...day.formations].sort((a, b) => Number(b.group) - Number(a.group))
+      .flatMap((f) => place(f, formationLabel(f.name), `800 ${f.group ? 16 : 13}px ${FONT}`, f.group ? 20 : 16, f.group ? 170 : 110));
+    towns.push(...others.flatMap(town));
     const corps = scale < NEAR.corps ? [] : day.corps.flatMap((k) => place(k, corpsLabel(k.number), `italic 700 12px ${FONT}`, 14, 40));
     const font = `700 11px ${FONT}`;
     const numbers = scale < NEAR.numbers ? [] : [...day.divisions].sort((a, b) => Number(mark(b)) - Number(mark(a)))

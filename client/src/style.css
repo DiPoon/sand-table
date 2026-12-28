@@ -3226,7 +3226,8 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
 .history-days .small {
   border-style: dashed;
 }
-.history-days [aria-current] {
+.history-days button[aria-current],
+.history-days button[aria-current]:hover:not(:disabled) {
   color: #15191e;
   background: var(--accent);
 }

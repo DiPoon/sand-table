@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Camera } from "./geometry";
-import { changed, type HistoryFile, read, STATES, stretches } from "./history";
+import { changed, GREAT, type HistoryFile, read, STATES, stretches } from "./history";
 import { along, inside, placeName, placeNumber, Taken } from "./history-layout";
 import { corpsLabel, corpsTitle, divisionLabel, divisionTitle, formationLabel } from "./history-names";
 import { S } from "./strings";
@@ -18,6 +18,28 @@ describe("the file of the record", () => {
       const source = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
       expect(createHash("sha256").update(source).digest("hex").slice(0, 16), `${path} changed: python3 data/history/history.py client`).toBe(stamp);
     }
+  });
+
+  it("is announced on the first screen with the days it has", () => {
+    const [first, last] = [record.days[0], record.days.at(-1)!].map((d) => S.history.date(d.date));
+    expect(S.history.openHint).toContain(`${first}부터 ${last.replace("1941년 ", "")}까지`);
+  });
+
+  it("has no land that goes over and back where the front only wavers", () => {
+    const back = record.st.provinces.filter((_, i) => {
+      const sides = record.days.map((d) => d.held[i]);
+      return sides.filter((s, k) => k && s !== sides[k - 1]).length > 1;
+    });
+    // These two did, as the maps have it: west of Pärnu and southeast of Velikiye Luki.
+    expect(back.map((p) => p.name)).toEqual(["벨리키예루키 남동", "합살루 남쪽"]);
+  });
+
+  it("has Hanko on every day", () => {
+    for (const day of record.days) expect(day.rings.map((r) => r.name), day.date).toContain("한코");
+  });
+
+  it("knows the great cities", () => {
+    expect(record.towns.filter((t) => t.great).map((t) => t.name).sort()).toEqual([...GREAT].sort());
   });
 
   it("says that it is made, and how", () => {

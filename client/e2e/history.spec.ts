@@ -3,6 +3,7 @@
 // in the match of the server that serves it.
 
 import { expect, type Page, test } from "@playwright/test";
+import { GREAT } from "../src/history";
 import type { HistoryScreen } from "../src/ui/history";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs the client that is built here");
@@ -104,6 +105,28 @@ test("from far the armies have names and the divisions none, and closer they get
   await shot(page, "4-close");
 });
 
+for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720]]) {
+  test(`the great cities have their names on every day at first sight, at ${width} by ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    for (let i = 0; i < 11; i++) {
+      await page.evaluate((i) => (window as unknown as Shown).sandtableHistory.show(i), i);
+      await page.waitForTimeout(100);
+      const { towns } = await page.evaluate(() => (window as unknown as Shown).sandtableHistory.map!.shown);
+      expect(towns, `day ${i}`).toEqual(expect.arrayContaining(GREAT));
+    }
+  });
+}
+
+test("the button of the day can be read while the pointer is on it", async ({ page }) => {
+  await open(page);
+  const button = day(page, "7월 27일");
+  await button.click();
+  await button.hover();
+  await expect(button).toHaveCSS("background-color", "rgb(232, 193, 74)");
+  await expect(button).toHaveCSS("color", "rgb(21, 25, 30)");
+});
+
 test("the pointer tells of a unit, and of the land where there is none", async ({ page }) => {
   await open(page);
   await look(page, 10, 3, "제2기갑집단");
@@ -140,6 +163,20 @@ test("the pointer tells of a unit, and of the land where there is none", async (
   });
   await page.mouse.move(canvas.x + canvas.width / 2 + 6, canvas.y + canvas.height / 2 + 6);
   await expect(tip).toContainText("추축 쪽이 쥠");
+});
+
+test("a tap tells of a unit as the pointer does", async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: "http://127.0.0.1:8091", viewport: { width: 1000, height: 800 }, hasTouch: true });
+  const page = await context.newPage();
+  await open(page);
+  await look(page, 6, 3, "제2기갑집단");
+  await page.waitForTimeout(200);
+  const canvas = (await page.locator(".history canvas").boundingBox())!;
+  await page.touchscreen.tap(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+  await page.waitForTimeout(400);
+  await expect(page.locator(".history-tip")).not.toBeEmpty();
+  await expect(page.locator(".history-tip")).toBeVisible();
+  await context.close();
 });
 
 test("in a narrow window the panel is out of the way until it is opened", async ({ page }) => {
