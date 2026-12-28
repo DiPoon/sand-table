@@ -286,6 +286,7 @@ test("a click with a tool in hand, or where a notice has gone by itself, is the 
       await page.mouse.move(at.x, at.y);
       expect(await cursor()).toBe("crosshair");
       await expect(toast(page, text)).not.toHaveClass(/over/);
+      await shot(page, `notice-aiming-${tool}`);
       await page.mouse.click(at.x, at.y);
       expect((await applied(page, army)).queue, tool).toHaveLength(1);
       expect(await page.evaluate(() => window.sandtable.tool)).not.toBeNull();
