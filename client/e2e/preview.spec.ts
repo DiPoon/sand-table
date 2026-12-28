@@ -59,6 +59,17 @@ async function give(page: Page, army: number, [key, tool, pick]: readonly [strin
   return after;
 }
 
+/**
+ * Notices take no click from here on. They come up over the middle of the map, where these checks click, and one that leads
+ * somewhere takes the click for itself: the map goes there and no order is given. orders-notices.spec.ts looks at that.
+ */
+async function deafNotices(page: Page) {
+  await page.evaluate(() => {
+    const { toasts } = window.sandtable as unknown as { toasts: { follow(x: number, y: number): boolean } };
+    toasts.follow = () => false;
+  });
+}
+
 /** Takes a corps in hand with nothing to do. */
 async function idle(page: Page, digit: string) {
   await page.keyboard.press("Escape");
@@ -76,6 +87,7 @@ test("the preview is what the staff takes on", async ({ page }) => {
   await expect(page.locator(".lobby")).toBeHidden();
   if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
   await page.locator(".speed", { hasText: "5" }).click();
+  await deafNotices(page);
 
   await test.step("a click gives what the pointer showed", async () => {
     for (const what of [
