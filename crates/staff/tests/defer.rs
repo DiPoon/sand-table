@@ -8,8 +8,9 @@ mod common;
 
 use common::script::{Mood, Script};
 use common::{Game, check_kept, play, worlds};
-use sim::testkit::{add_army, add_division, grid};
+use sim::testkit::{add_army, add_division, flood, grid, infantry, warship};
 use sim::{ArmyId, Command, DivisionId, Engine, FactionId, Order as Basic, ProvinceId, State};
+use sim::{UnitTypeId, World};
 use staff::{Division, Map, Order, Staff, Task};
 use view::View;
 
@@ -137,6 +138,25 @@ impl Field {
         for row in 0..7 {
             add_division(&mut world, 0, row * 40, Some(corps));
         }
+        Self::of(world, defers)
+    }
+
+    /// 왼쪽 끝과 오른쪽 끝만 땅인 바닷길에 군함 한 척이 있다.
+    fn at_sea() -> Self {
+        let mut world = grid(40, 1, 2, 0);
+        world.unit_types = vec![infantry(), warship()];
+        for at in 1..39 {
+            flood(&mut world, at, &[at - 1, at + 1]);
+        }
+        world.initial_control[39] = Some(FactionId::from_index(1));
+        world.provinces[0].factory = 1;
+        world.provinces[39].factory = 1;
+        add_division(&mut world, 0, 1, None);
+        world.initial_divisions[0].unit_type = UnitTypeId(1);
+        Self::of(world, true)
+    }
+
+    fn of(world: World, defers: bool) -> Self {
         let mut engine = Engine::new(world);
         let state = engine.initial_state(1);
         let mut staff = Staff::new(Map::of(engine.world()), us());
@@ -243,28 +263,24 @@ fn only_marches(mut orders: Vec<Basic>) -> Vec<Basic> {
     orders
 }
 
-/// 멀리서 갈라지는 이동은 갈라지는 칸이 세 걸음 안에 들 때 낸다.
+/// 멀리서 갈라지는 이동은 갈라지는 칸이 세 걸음 안에 들 때 낸다. 바다에서는 여섯 걸음이다.
 #[test]
 fn a_far_turn_is_given_when_it_comes_near() {
-    let mut field = Field::new(true);
-    field.send(1, 20);
-    field.run(1);
-    field.send(1, 24); // 같은 길로 더 간다
-    let mut given = 0;
-    for _ in 0..400 {
-        let orders = field.marches();
-        let left = field.state.divisions[0].path.len();
-        assert!(
-            orders.is_empty() || left < 3,
-            "{left} steps left: {orders:?}"
-        );
-        given += orders.len();
-        field.step(orders);
-        let view = field.view();
-        field.staff.observe(&view);
+    for (mut field, near) in [(Field::new(true), 3), (Field::at_sea(), 6)] {
+        field.send(1, 20);
+        field.run(1);
+        field.send(1, 24); // 같은 길로 더 간다
+        let mut given = Vec::new();
+        for _ in 0..400 {
+            let orders = field.marches();
+            given.extend(orders.iter().map(|_| field.state.divisions[0].path.len()));
+            field.step(orders);
+            let view = field.view();
+            field.staff.observe(&view);
+        }
+        assert_eq!(given, [near - 1], "steps left when it was given");
+        assert_eq!(field.state.divisions[0].location, ProvinceId(24));
     }
-    assert_eq!(given, 1);
-    assert_eq!(field.state.divisions[0].location, ProvinceId(24));
 }
 
 /// 틱을 건너뛰어도 미룬 사단의 자리를 거두지 않는다. 직접 보낸 사단도 새로 보낸 곳으로 간다.
@@ -358,4 +374,30 @@ fn a_return_finds_its_places_whether_or_not_the_last_marches_arrived() {
         there.sort_unstable();
         assert_eq!(there, front, "{arrived} arrived");
     }
+}
+
+/// 계획을 맡긴 뒤에 낸 이동이 닿아 있으면, 그 전에 미룬 것보다 그것이 맞다.
+#[test]
+fn a_march_given_after_the_plans_were_kept_stands() {
+    let mut field = Field::turned(true);
+    field.run(1);
+    let plans = field.staff.plans();
+    // 첫 두 사단이 자리를 맞바꾼다: 저마다 옆줄의 앞으로 간다.
+    let swap = [(0, 1), (1, 0)].map(|(at, row)| {
+        let d = &field.state.divisions[at];
+        let own_row = d.location.0 + 1..=u32::try_from(at).unwrap() * 40 + 37;
+        let path = own_row.chain([row * 40 + 37, row * 40 + 38]);
+        let path = path.map(ProvinceId).collect();
+        Basic::March {
+            division: d.id,
+            path,
+            afresh: false,
+        }
+    });
+    field.step(swap.to_vec());
+    let map = Map::of(field.engine.world());
+    field.staff = Staff::restart(map, us(), &field.view(), &[], Some(&plans));
+    field.staff.defer_far_turns();
+    let ends = [40 + 38, 38].map(|at| Some(ProvinceId(at)));
+    assert_eq!(field.wishes()[..2], ends);
 }

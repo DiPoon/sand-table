@@ -1,0 +1,96 @@
+// The staff holds a march back while the next steps are the same without it (docs/operations.md section 7). When the page goes the
+// server gets those marches after all, so that the divisions do not go to their old places while nobody is here.
+
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { goesOn, join, pause, resume } from "./army-match";
+import { Relay } from "./relay";
+
+const PORT = 8171;
+
+const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
+async function ticks(page: Page, n: number) {
+  const at = await tick(page);
+  await page.waitForFunction((t) => window.sandtable.store.tick >= t, at + n);
+}
+
+/** Sends divisions, each to its own place, as with a right click on each. */
+const send = (page: Page, to: [division: number, province: number][]) => page.evaluate((to) => {
+  const { session } = window.sandtable;
+  for (const [divisionId, destination] of to) session.order({ case: "moveDivision", value: { divisionId, destination } });
+}, to);
+
+/** Where the divisions go: as the staff has it, and as the server has it. Only those that do not go to the same place. */
+const heldBack = (page: Page) => page.evaluate(() =>
+  window.sandtable.store.divisions
+    .filter((d) => d.own && !d.retreating && d.path.length && d.path.at(-1) !== d.walk.path.at(-1))
+    .map((d) => ({ id: d.id, to: d.path.at(-1)! })));
+
+/** Sends every division to a place far off, and once they walk to a province before it that the server does not have as
+ * the end of the way: that is held back. */
+async function turn(page: Page) {
+  if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
+  const far = await page.evaluate(() => {
+    const { store } = window.sandtable;
+    const { provinces } = store.static!;
+    const home = store.provinces.flatMap((p, at) => (p?.controller === store.factionId ? [at] : []));
+    const away = (a: number, b: number) => (provinces[a].x - provinces[b].x) ** 2 + (provinces[a].y - provinces[b].y) ** 2;
+    return store.divisions.filter((d) => d.own && !store.isShip(d)).map((d): [number, number] =>
+      [d.id, home.reduce((best, at) => (away(at, d.province) > away(best, d.province) ? at : best))]);
+  });
+  await send(page, far);
+  await page.waitForFunction((far) => window.sandtable.store.divisions.filter((d) => far.some(([id, to]) => d.id === id && d.path.at(-1) === to)).length === far.length, far);
+  const nearer = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own && d.path.length > 8)
+    .map((d): [number, number] => [d.id, [d.path.at(-2)!, d.path.at(-3)!].find((p) => p !== d.walk.path.at(-1))!]));
+  expect(nearer.length).toBeGreaterThan(20);
+  await resume(page);
+  await ticks(page, 5);
+  await send(page, nearer);
+  await ticks(page, 3);
+  const held = await heldBack(page);
+  expect(held.length, "marches held back").toBeGreaterThanOrEqual(nearer.length);
+  return held;
+}
+
+test("the marches held back get to the server when the page goes", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const relay = await Relay.open(PORT);
+  const context: BrowserContext = await browser.newContext({ baseURL: relay.url, viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  try {
+    await join(page, "alice", "germany");
+    await page.locator(".lobby button.primary").click();
+    await expect(page.locator(".lobby")).toBeHidden();
+    await page.locator(".speed", { hasText: "3" }).click(); // four ticks a second
+
+    for (const how of ["a reload", "another page", "a reload", "another page"]) {
+      const held = await turn(page);
+      expect(held.filter(({ id, to }) => relay.marches.get(id) === to), "not given yet").toEqual([]);
+      if (how === "a reload") await page.reload();
+      else {
+        await page.goto("about:blank");
+        await page.goBack();
+      }
+      await page.waitForFunction(() => window.sandtable?.store.joined);
+      const there = held.filter(({ id, to }) => relay.marches.get(id) === to);
+      console.log(`${how}: ${there.length} of ${held.length} marches held back got to the server`);
+      expect(there.length, how).toBe(held.length);
+      // The server has them, and the staff that came back finds everybody on the way to where it was sent.
+      const now = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).map((d) => [d.id, d.path.at(-1), d.walk.path.at(-1)]));
+      const ends = new Map(now.map(([id, staff, server]) => [id, [staff, server]]));
+      for (const { id, to } of held) expect(ends.get(id), `division ${id}`).toEqual([to, to]);
+      await expect(page.locator(".toast", { hasText: "닿지" })).toHaveCount(0);
+      await goesOn(page);
+    }
+
+    // The tab is closed for good: only the server is left to say.
+    const held = await turn(page);
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    await expect.poll(() => held.filter(({ id, to }) => relay.marches.get(id) === to).length, "after the tab was closed").toBe(held.length);
+    console.log(`a closed tab: ${held.length} of ${held.length}`);
+  } finally {
+    await context.close();
+    relay.close();
+  }
+});
