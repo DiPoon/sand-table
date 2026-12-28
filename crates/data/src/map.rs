@@ -1,6 +1,6 @@
-//! `maps/<이름>.yaml`: 프로빈스(생산 시설과 허브 포함), 간선, 강, 철도.
+//! `maps/<이름>.yaml`: 프로빈스(생산 시설과 허브 포함), 간선, 강, 철도. 바닷길은 파일에 없고 다각형에서 만든다.
 
-use sim::{Edge, Province, ProvinceId, River, TerrainId, World};
+use sim::{Edge, Lane, Province, ProvinceId, River, TerrainId, World};
 
 use crate::error::Problems;
 use crate::files::{MapFile, ProvinceFile, RiverFile};
@@ -58,6 +58,7 @@ pub(crate) fn build(
             }
         }
         world.geometry = Some(geometry);
+        add_lanes(world, &near);
     } else if file.provinces.iter().any(|p| !p.polygon.is_empty()) {
         return Err(LoadError::invalid("polygons require map geometry"));
     }
@@ -115,6 +116,7 @@ fn provinces(
             factory,
             coast: f.coast,
             edges: Vec::new(),
+            lanes: Vec::new(),
         });
     }
     Ok(provinces.into_iter().flatten().collect())
@@ -172,6 +174,35 @@ fn add_edges(
         province.edges.sort_unstable_by_key(|e| e.to);
     }
     Ok(())
+}
+
+/// 바닷길: 변을 맞댄 두 칸 가운데 하나라도 바다이고, 다른 하나가 바다나 걸을 수 있는 땅인 것. `near`는 칸마다
+/// 변을 맞댄 칸이고 번호 순이다.
+fn add_lanes(world: &mut World, near: &[Vec<usize>]) {
+    for (index, neighbours) in near.iter().enumerate() {
+        let from = ProvinceId::from_index(index);
+        let open = |p| world.is_sea(p) || world.passable(p);
+        let by_ship = |to| (world.is_sea(from) || world.is_sea(to)) && open(from) && open(to);
+        let (x, y) = (world.province(from).x, world.province(from).y);
+        let lanes = neighbours.iter().copied().map(ProvinceId::from_index);
+        let lanes = lanes.filter(|&to| by_ship(to)).map(|to| {
+            let there = world.province(to);
+            let (dx, dy) = (i64::from(there.x - x), i64::from(there.y - y));
+            Lane {
+                to,
+                distance: rounded_root(dx * dx + dy * dy).max(1),
+            }
+        });
+        let lanes = lanes.collect();
+        world.provinces[index].lanes = lanes;
+    }
+}
+
+/// 가장 가까운 정수의 제곱근. 간선의 거리를 재는 생성기와 같은 식이다.
+fn rounded_root(square: i64) -> i64 {
+    let root = square.isqrt();
+    // (root + 0.5)² = root² + root + 0.25라, 나머지가 root를 넘으면 위의 정수가 더 가깝다.
+    root + i64::from(square - root * root > root)
 }
 
 /// 이웃한 두 프로빈스 `[a, b]`를 찾는다. 없는 키이거나 이웃이 아니면 오류다.

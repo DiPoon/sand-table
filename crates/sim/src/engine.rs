@@ -155,6 +155,7 @@ impl Engine {
                     path: VecDeque::new(),
                     progress: 0,
                     army: init.army,
+                    raided: false,
                 }
             })
             .collect::<Vec<_>>();
@@ -346,7 +347,7 @@ impl Engine {
         }
     }
 
-    /// 칸 목록으로 받은 이동. 길을 찾지 않고, 칸마다 바로 앞 칸에서 들어갈 수 있는 이웃인지만 본다.
+    /// 칸 목록으로 받은 이동. 길을 찾지 않고, 칸마다 바로 앞 칸에서 걸어서나 배로 갈 수 있는 이웃인지만 본다.
     fn check_march(
         &self,
         state: &State,
@@ -362,9 +363,15 @@ impl Engine {
         if path.iter().any(|p| p.index() >= self.world.provinces.len()) {
             return Err(RejectReason::UnknownProvince);
         }
-        let mut here = state.divisions[index].location;
+        let Division {
+            location: mut here,
+            unit_type,
+            ..
+        } = state.divisions[index];
+        let ship = self.world.unit_type(unit_type).naval;
         for &next in path {
-            if self.world.edge_cost(here, next).is_none() {
+            // 군함은 바다를 떠나지 않는다.
+            if self.world.step(here, next).is_none() || (ship && !self.world.is_sea(next)) {
                 return Err(RejectReason::InvalidRoute);
             }
             here = next;
@@ -428,7 +435,7 @@ impl Engine {
         self.leadership.recount(&self.world, state);
 
         // 2.3 이동과 점령
-        movement::run(&self.world, state, &mut self.occupancy);
+        let embarked = movement::run(&self.world, state, &mut self.occupancy);
         let mut taken = occupation::run(&self.world, state, &self.occupancy);
 
         // 2.4 생산품의 흐름. 여기까지 정해진 교전 관계를 보고, 병력을 채운 다음에 싸운다.
@@ -445,15 +452,15 @@ impl Engine {
         taken |= occupation::run(&self.world, state, &self.occupancy);
 
         // 2.6 조직력 회복
-        recovery::run(&self.world, state);
+        recovery::run(&self.world, state, &self.occupancy);
 
-        remove_dead(state, &mut result.deaths);
+        remove_dead(&self.world, state, &mut result.deaths);
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.
         works::muster(&self.world, state);
 
-        // 2.7 지는 진영과 그 남은 땅. 지는 조건은 땅이나 사단을 잃었거나 생산 시설을 철거한 틱에만 새로 찰
-        // 수 있다. 판이 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
-        if taken || razed || !result.deaths.is_empty() {
+        // 2.7 지는 진영과 그 남은 땅. 지는 조건은 땅이나 사단을 잃었거나, 생산 시설을 철거했거나, 사단이 바다로
+        // 나간 틱에만 새로 찰 수 있다. 판이 끝났는지는 여기까지의 상태가 말한다([`State::outcome`]).
+        if taken || razed || embarked || !result.deaths.is_empty() {
             fallen.extend(verdict::drop_beaten(&self.world, state, &mut result.deaths));
         }
         if !fallen.is_empty() {
@@ -495,10 +502,11 @@ fn commandable(
     Ok(index)
 }
 
-/// 틱 동안 소멸한 사단을 목록에서 빼서 `deaths`에 적고, 진영마다 잃은 수를 센다.
-fn remove_dead(state: &mut State, deaths: &mut Vec<Death>) {
+/// 틱 동안 소멸한 사단을 목록에서 빼서 `deaths`에 적고, 진영마다 잃은 사단을 센다. 군함은 세지 않는다.
+fn remove_dead(world: &World, state: &mut State, deaths: &mut Vec<Death>) {
     for d in state.divisions.extract_if(.., |d| !d.is_alive()) {
-        state.factions[d.faction.index()].lost += 1;
+        let naval = world.unit_type(d.unit_type).naval;
+        state.factions[d.faction.index()].lost += u32::from(!naval);
         deaths.push(Death {
             division: d.id,
             location: d.location,

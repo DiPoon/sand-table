@@ -2,10 +2,13 @@
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack } from "../gen/sandtable/v1/staff_pb";
-import { fullText, lackText, shortIn, urgent } from "../lack";
+import { fullText, lackText, portHint, shortIn, urgent } from "../lack";
 import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
+import { placeName } from "../names";
+import { FLEET, fleetNumber, fleetOf, isFleet, type Sorties, vacantFleets, watchFacts, wholeFleets } from "../fleets";
+import { countOf, doing, portOf } from "../roster";
 import { S } from "../strings";
 import { el, Press, swatch, whole } from "./dom";
 import { drag } from "./drag";
@@ -20,6 +23,10 @@ export interface PanelActions extends RosterActions, SiteActions {
   selectHere(province: number, add: boolean): void;
   /** Take back the orders given to the selected divisions themselves (docs/attack-lines-plan.md section 5.8). */
   cancelOrders(): void;
+  /** Have the fleets picked keep the sea lanes, or no more if all of them do. */
+  watch(): void;
+  /** The pointer is on the button for it, or has left it. */
+  aimWatch(on: boolean): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   assign(corps: number | "new"): void;
 }
@@ -31,6 +38,19 @@ const MOST_TRAFFIC = 5;
 const MIXED = "mixed";
 
 const num = (n: number) => n.toLocaleString("ko-KR");
+
+/** Fills a list to choose from, if it holds others: one that stays the same can stay open. */
+function offer(list: HTMLSelectElement, items: [value: string, text: string][], disabled: (value: string) => boolean) {
+  const key = JSON.stringify(items);
+  if (key === list.dataset.items) return;
+  list.dataset.items = key;
+  list.replaceChildren();
+  for (const [value, text] of items) {
+    const option = el("option", "", list, text);
+    option.value = value;
+    option.disabled = disabled(value);
+  }
+}
 
 export class InfoPanel {
   /** The whole panel. */
@@ -49,6 +69,7 @@ export class InfoPanel {
   constructor(
     parent: HTMLElement,
     private readonly actions: PanelActions,
+    private readonly sorties: Sorties,
   ) {
     this.box = el("aside", "panel", parent);
     this.box.hidden = true;
@@ -68,6 +89,24 @@ export class InfoPanel {
       this.corps.blur(); // the keys belong to the map again
       if (value !== MIXED) actions.assign(value === "new" ? "new" : Number(value));
     };
+    const fleets = el("label", "assign", this.controls, S.assignFleet);
+    this.fleet = el("select", "", fleets);
+    this.fleet.title = S.assignFleetHint;
+    this.fleet.onchange = () => {
+      const { value } = this.fleet;
+      this.fleet.blur();
+      if (value !== MIXED) actions.assign(Number(value));
+    };
+    const w = el("button", "watch-lanes", this.controls);
+    w.type = "button";
+    this.watchText = el("span", "", w);
+    el("kbd", "", w, S.lanes.key);
+    w.addEventListener("pointerdown", (e) => e.preventDefault());
+    w.addEventListener("click", () => this.actions.watch());
+    w.addEventListener("pointerenter", () => this.actions.aimWatch(true));
+    w.addEventListener("pointerleave", () => this.actions.aimWatch(false));
+    this.watch = w;
+    this.facts = el("div", "watch-facts", this.controls);
     const b = el("button", "cancel-orders", this.controls);
     b.type = "button";
     b.title = S.cancelOrdersHint;
@@ -82,6 +121,11 @@ export class InfoPanel {
   private readonly roster: Roster;
   /** Whether it lists the divisions of a corps, rather than show a province or the divisions picked on the map. */
   listing = false;
+  private readonly fleet: HTMLSelectElement;
+  private readonly watch: HTMLButtonElement;
+  private readonly watchText: HTMLElement;
+  private readonly facts: HTMLElement;
+  private ofShips = false; // the list is of warships
 
   /** The picked divisions were moved to another corps. */
   moved() {
@@ -104,22 +148,26 @@ export class InfoPanel {
     if (next) items.push(["new", S.newCorps(next)]);
     const now = new Set(divs.map((d) => plans.corpsOf(d)));
     if (now.size > 1) items.unshift([MIXED, S.mixedCorps]);
-    const key = JSON.stringify(items);
-    if (key !== this.corps.dataset.items) {
-      this.corps.dataset.items = key;
-      this.corps.replaceChildren();
-      for (const [value, text] of items) {
-        const option = el("option", "", this.corps, text);
-        option.value = value;
-        option.disabled = value === MIXED || Number(value) < 0;
-      }
-    }
+    offer(this.corps, items, (value) => value === MIXED || Number(value) < 0);
     this.corps.value = now.size > 1 ? MIXED : String([...now][0] ?? "");
+  }
+
+  /** The fleets that the picked warships can go to. */
+  private joinFleet(store: Store, ships: Division[]) {
+    const items: [string, string][] = [[String(FLEET), S.noFleet]];
+    for (const { number } of store.fleets) items.push([String(FLEET + number), S.fleetOption(number)]);
+    const next = vacantFleets(store)[0];
+    if (next) items.push([String(FLEET + next), S.newFleet(next)]);
+    const now = new Set(ships.map((d) => fleetOf(store, d)));
+    if (now.size > 1) items.unshift([MIXED, S.mixedFleets]);
+    offer(this.fleet, items, (value) => value === MIXED);
+    this.fleet.value = now.size > 1 ? MIXED : String([...now][0] ?? "");
   }
 
   /** `corps` is the one new divisions are offered to first, or 0. `listed` are those whose divisions to list, unless there is a province. */
   update(store: Store, selected: ReadonlySet<number>, province: number, corps: number, listed: readonly number[]) {
     this.listing = this.roster.update(store, province < 0 ? listed : [], selected);
+    this.ofShips = this.listing && isFleet(listed[0]);
     this.box.classList.toggle("listing", this.listing);
     this.root.hidden = this.listing;
     this.press.redraw(() => this.draw(store, selected, province, corps));
@@ -150,8 +198,27 @@ export class InfoPanel {
     // would cover its row and take the second click of a double one.
     this.controls.hidden = !own.length && !this.listing;
     this.controls.inert = !own.length;
-    if (own.length || this.listing) this.assignment(store, own);
-    this.cancel.hidden = !this.listing && own.every((d) => d.retreating);
+    const troops = own.filter((d) => !store.isShip(d)); // warships join no corps
+    const ships = own.filter((d) => store.isShip(d));
+    this.corps.parentElement!.hidden = this.ofShips || (own.length > 0 && !troops.length);
+    this.fleet.parentElement!.hidden = !this.corps.parentElement!.hidden; // of a mixed selection the divisions
+    if (!this.fleet.parentElement!.hidden) this.joinFleet(store, ships);
+    const whole = troops.length ? [] : wholeFleets(store, ships.map((d) => d.id)).fleets;
+    const fleets = store.fleets.filter((f) => whole.includes(f.number));
+    this.watch.hidden = !fleets.length;
+    if (fleets.length) {
+      const on = fleets.every((f) => f.watch);
+      this.watchText.textContent = on ? S.lanes.stop : S.lanes.start;
+      this.watch.title = on ? S.lanes.stopHint : S.lanes.hint;
+      this.watch.setAttribute("aria-pressed", String(on));
+    }
+    this.facts.replaceChildren();
+    for (const fleet of fleets) {
+      for (const text of watchFacts(store, fleet, this.sorties)) el("div", "", this.facts, fleets.length > 1 ? `${S.fleet(fleet.number)} · ${text}` : text);
+    }
+    if (troops.length || this.listing) this.assignment(store, troops);
+    this.cancel.hidden = !this.listing && own.every((d) => d.retreating) && !fleets.some((f) => f.watch);
+    this.cancel.title = troops.length || !ships.length ? S.cancelOrdersHint : S.cancelShipsHint;
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {
@@ -172,8 +239,7 @@ export class InfoPanel {
   }
 
   private provName(store: Store, id: number): string {
-    const p = store.static?.provinces[id];
-    return p ? p.name || p.key : `#${id}`;
+    return placeName(store.static, id);
   }
 
   private division(store: Store, d: Division) {
@@ -193,11 +259,19 @@ export class InfoPanel {
       const dest = stops.length ? stops.map((p) => this.provName(store, p)).join(" → ") : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
-      this.row(t, S.army, army ? army.name : S.noArmy);
+      if (store.isShip(d)) this.row(t, S.assignFleet, S.fleet(fleetNumber(fleetOf(store, d))));
+      else this.row(t, S.army, army ? army.name : S.noArmy);
       if (army) this.row(t, S.post, d.post >= 0 ? this.provName(store, d.post) : S.none);
     }
     const state: string[] = [];
-    if (d.retreating) state.push(S.retreating);
+    const { what } = doing(store, d);
+    if (d.own && what === "sailing") state.push(S.crossing);
+    else if (d.own && what === "adrift") state.push(S.adrift);
+    else if (what === "waiting") state.push(S.awaits);
+    else if (d.own && what === "unfit") state.push(S.unfit(this.provName(store, d.path[0])));
+    else if (d.own && what === "damaged") state.push(S.damaged);
+    else if (d.own && store.isShip(d) && what === "recovering") state.push(S.mending(this.provName(store, portOf(store, d))));
+    else if (d.retreating) state.push(S.retreating);
     else {
       if (store.attacks(d)) {
         const here = this.provName(store, d.province);
@@ -208,6 +282,8 @@ export class InfoPanel {
       }
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
+    if (d.raided) state.push(S.raiding);
+    if (d.own && store.isWeary(d)) state.push(S.weary);
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
     if (d.lack !== Lack.UNSPECIFIED) {
       // Red only where there is something to do about it.
@@ -216,7 +292,7 @@ export class InfoPanel {
   }
 
   private divisionList(store: Store, divs: Division[]) {
-    el("h2", "", this.root, S.selectedCount(divs.length));
+    el("h2", "", this.root, divs.some((d) => store.isShip(d)) ? S.unitsSelected(divs.length) : S.selectedCount(divs.length));
     const ul = el("ul", "divlist", this.root);
     for (const d of divs) this.divisionItem(store, ul, d);
   }
@@ -240,9 +316,10 @@ export class InfoPanel {
         begin: () => {
           if (!ids.every((id) => this.selected.has(id))) this.actions.pick(ids);
           const all = [...this.selected];
-          return all.length > 1 ? S.armyDivisions(all.length) : store.division(ids[0])?.name ?? "";
+          return all.length > 1 ? countOf(store, all.map((id) => store.division(id)!)) : store.division(ids[0])?.name ?? "";
         },
-        accepts: (corps) => [...this.selected].some((id) => store.plans.corpsOf(store.division(id)!) !== corps),
+        accepts: (corps) => [...this.selected].map((id) => store.division(id)!)
+          .some((d) => !store.isShip(d) && store.plans.corpsOf(d) !== corps),
         released: () => {
           // Let go on the row it came from, it is no click.
           const over = new AbortController();
@@ -284,14 +361,17 @@ export class InfoPanel {
     const terrain = st.terrains[p.terrain];
     const ctl = view ? st.faction(view.controller) : undefined;
     const h = el("h2", "", this.head);
+    const sea = st.isSea(id);
     if (terrain?.passable !== false) swatch(factionColor(view?.controller ?? 0), h);
-    // Unnamed water (the open sea) is called by its terrain rather than an internal key.
-    h.append(p.name || (terrain?.passable === false ? terrain.name || terrain.key : p.key));
+    h.append(this.provName(store, id));
     const t = el("dl", "", this.head);
     const tname = terrain ? terrain.name || terrain.key : "?";
-    this.row(t, S.terrain, terrain?.passable === false ? `${tname} · ${S.impassable}` : tname);
-    this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none);
+    this.row(t, S.terrain, terrain?.passable === false && !sea ? `${tname} · ${S.impassable}` : tname);
+    if (!sea) this.row(t, S.controller, ctl ? ctl.name || ctl.key : S.none); // the sea is nobody's
     if (view) this.facilities(store, t, id);
+    const lost = store.lostAt(id);
+    if (sea && store.supply.forbidden.includes(id)) this.row(t, S.waters.row, S.waters.closed);
+    if (sea) this.row(t, S.lostHere, lost > 0 ? whole(Math.ceil(lost)) : S.none).title = S.lostHereHint;
     if (store.inFog(id)) {
       el("p", "status-line muted", this.root, S.outOfSight);
       return; // nothing more is known about a province in the fog
@@ -306,7 +386,7 @@ export class InfoPanel {
       const ul = el("ul", "divlist", this.here);
       for (const d of divs) this.divisionItem(store, ul, d);
     };
-    if (attackers.length === 0) return list(S.divisionsHere, here);
+    if (attackers.length === 0) return list(sea ? S.unitsHere : S.divisionsHere, here);
     list(S.defenders, here.filter((d) => !d.retreating && !store.attacks(d)));
     list(S.attackers, attackers);
     list(S.retreating, here.filter((d) => d.retreating));
@@ -320,7 +400,12 @@ export class InfoPanel {
     if (view.factory > 0) {
       this.row(t, S.factory, S.output(view.factory, whole(economy.factoryOutput[view.factory - 1] ?? 0)));
     }
-    if (view.hub > 0) this.row(t, S.supplyHub, S.level(view.hub));
+    if (view.hub > 0) {
+      const port = store.static!.isHarbor(id);
+      const guarded = !own || store.divisionsIn(id).some((d) => d.own && !d.retreating);
+      const row = this.row(t, S.supplyHub, [S.level(view.hub), ...(port ? [S.port, ...(guarded ? [] : [S.unguarded])] : [])].join(" · "));
+      if (port) row.title = S.portHint;
+    }
     if (!own) return;
     this.row(t, S.stockpile, this.bar(Math.floor(own.stock), store.storage(view), "stock"));
     t = el("dl", "", this.root);
@@ -328,8 +413,17 @@ export class InfoPanel {
     if (used) this.row(t, S.usedHere, used);
     const full = fullText(store, id);
     if (full) el("p", "status-line shortage full-here", this.root, full);
-    for (const { why, divisions, urgent } of shortIn(store, id)) {
+    const short = shortIn(store, id);
+    for (const { why, divisions, urgent } of short) {
       el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
+    }
+    const hint = portHint(store, id);
+    if (hint && short.every(({ why }) => why !== hint)) el("p", "status-line", this.root, hint);
+    const lost = store.lostTo(id);
+    if (lost > 0) {
+      const row = this.row(t, S.lostTo, whole(Math.ceil(lost)));
+      row.className = "lost-to";
+      row.title = S.lostToHint;
     }
     const { coming, going } = store.traffic(id);
     this.traffic(store, S.coming, "coming", coming, S.from);
@@ -355,12 +449,12 @@ export class InfoPanel {
       const dd = this.row(el("div", "way", t), S.railTo(this.provName(store, r.a === id ? r.b : r.a)), note ? `${load} · ${note}` : load);
       if (state) dd.className = `rail-${state}`;
     }
-    // Ways without a railway, where something goes along them.
+    // Ways without a railway, and over the sea, where something goes along them.
     for (const s of store.segments) {
       if (s.railway || (s.a !== id && s.b !== id)) continue;
       const full = isFullWay(s.flow, s.capacity);
       const load = S.railLoad(whole(Math.abs(s.flow)), whole(s.capacity));
-      const dd = this.row(el("div", "way", t), S.roadTo(this.provName(store, s.a === id ? s.b : s.a)), full ? `${load} · ${S.railState.full}` : load);
+      const dd = this.row(el("div", "way", t), (s.sea ? S.laneTo : S.roadTo)(this.provName(store, s.a === id ? s.b : s.a)), full ? `${load} · ${S.railState.full}` : load);
       if (full) dd.className = "rail-full";
     }
     if (view.inBattle && (view.hub > 0 || view.factory > 0)) {
@@ -390,11 +484,12 @@ export class InfoPanel {
     if (!list.length) return;
     el("h3", "", this.root, title);
     const ul = el("ul", `traffic ${cls}`, this.root);
-    for (const { other, moved, left } of list.slice(0, MOST_TRAFFIC)) {
+    for (const { other, moved, left, lost } of list.slice(0, MOST_TRAFFIC)) {
       const li = el("li", "", ul);
       el("span", "", li, name(this.provName(store, other)));
       const rest = whole(Math.ceil(left));
       el("span", "job-status", li, moved > 0 ? S.trafficMoved(whole(moved), rest) : S.trafficWaits(rest));
+      if (lost > 0) el("span", "job-status shortage", li, S.trafficLost(whole(Math.ceil(lost))));
     }
     if (list.length > MOST_TRAFFIC) el("li", "muted", ul, S.trafficMore(list.length - MOST_TRAFFIC));
   }

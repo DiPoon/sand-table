@@ -7,7 +7,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use mapgen::{GenerateError, Options, generate};
+use mapgen::{GenerateError, Options, SHIPS_EACH, generate};
 use sim::{FactionId, ProvinceId, World};
 
 fn symmetric(seed: u64, land: u32) -> Options {
@@ -90,10 +90,15 @@ fn check(world: &World, label: &str) {
         armies.filter(move |(_, a)| a.faction.index() == f)
     };
     let nth = |army: Option<sim::ArmyId>, f: usize| {
-        let index = army.unwrap().index().unwrap();
-        corps(f).position(|(i, _)| i == index).unwrap()
+        let index = army?.index().unwrap(); // 군함은 군단에 들지 않는다
+        corps(f).position(|(i, _)| i == index)
     };
-    assert_eq!((of(0).count(), of(1).count()), (30, 30), "{label}");
+    let ships = |f: usize| of(f).filter(|(_, d)| world.is_sea(d.location)).count();
+    // 항구가 없는 작은 지도에는 양쪽 모두 군함이 없다.
+    assert!([0, SHIPS_EACH].contains(&ships(0)), "{label}");
+    assert_eq!(ships(0), ships(1), "{label}");
+    assert_eq!(of(0).count(), 30 + ships(0), "{label}");
+    assert_eq!(of(1).count(), 30 + ships(1), "{label}");
     assert_eq!((corps(0).count(), corps(1).count()), (3, 3), "{label}");
     for ((i, a), (j, b)) in of(0).zip(of(1)) {
         assert_eq!((a.unit_type, &a.name), (b.unit_type, &b.name), "{label}");

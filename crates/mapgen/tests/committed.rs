@@ -55,7 +55,8 @@ fn is_current(name: &str) {
     );
 }
 
-/// 커밋된 맵의 모든 육지가 처음부터 제 땅으로 허브와 이어져 있다. 떨어진 칸에는 아무것도 보낼 수 없다.
+/// 커밋된 맵의 모든 육지가 처음부터 제 땅으로 허브와 이어져 있다. 떨어진 칸에는 아무것도 보낼 수 없다. 한 칸뿐인
+/// 섬에만 허브가 없다.
 #[test]
 fn the_committed_maps_are_supplied_from_the_start() {
     for name in COMMITTED {
@@ -68,7 +69,7 @@ fn is_supplied(name: &str) {
     let joined = common::joined_to_a_hub(&world);
     for (p, province) in world.provinces.iter().enumerate() {
         assert!(
-            world.initial_control[p].is_none() || joined[p],
+            world.initial_control[p].is_none() || joined[p] || province.edges.is_empty(),
             "{name}: no hub is joined to {} at the start",
             province.key
         );

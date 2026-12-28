@@ -7,8 +7,9 @@ use sim::{
     ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
 };
 use staff::{
-    Against, Army, CancelStage, Division, Economy, Ending, Lack, Line, Map, Mission, Order, Place,
-    ProductionList, Progress, Refusal, Road, Rules, Staff, Stance, Standing, Task, UnitType, Wait,
+    Against, Army, Broken, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack,
+    Landed, Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules,
+    Staff, Stance, Standing, Task, Unguarded, UnitType, Wait, Waits,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -35,6 +36,8 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         places.push(Place {
             passable: terrain(id)?.passable,
             roads: Vec::new(),
+            sea: terrain(id)?.sea,
+            lanes: Vec::new(),
         });
     }
     // 간선은 한 번만 실려 온다. 양쪽 칸에 하나씩 놓는다.
@@ -56,8 +59,23 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
                 });
         }
     }
+    for lane in &message.lanes {
+        for (from, to) in [(lane.a, lane.b), (lane.b, lane.a)] {
+            let cost = lane.distance.checked_mul(terrain(to)?.move_cost);
+            let cost = cost.filter(|&c| c > 0).ok_or(WireError("lane cost"))?;
+            let place = places.get_mut(index(from));
+            place
+                .ok_or(WireError("unknown province"))?
+                .lanes
+                .push(Road {
+                    to: ProvinceId(to),
+                    cost: Some(cost),
+                });
+        }
+    }
     for place in &mut places {
         place.roads.sort_unstable_by_key(|road| road.to);
+        place.lanes.sort_unstable_by_key(|lane| lane.to);
     }
     let mut unit_types = Vec::new();
     for unit in &message.unit_types {
@@ -67,7 +85,12 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         if unit.raise_cost <= 0 || unit.raise_pace <= 0 {
             return Err(WireError("unit type without a cost"));
         }
+        if unit.speed <= 0 {
+            return Err(WireError("unit type without a speed"));
+        }
         unit_types.push(UnitType {
+            naval: unit.naval,
+            speed: unit.speed,
             max_strength: unit.max_strength,
             max_org: unit.max_org,
             defense: unit.defense,
@@ -81,6 +104,10 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         .ok_or(WireError("static data without economy rules"))?;
     if economy.factory_pace <= 0 || economy.hub_pace <= 0 || economy.rail_pace <= 0 {
         return Err(WireError("building without a pace"));
+    }
+    let naval = (message.naval.as_ref()).ok_or(WireError("static data without naval rules"))?;
+    if naval.transport_speed <= 0 || naval.lane_capacity <= 0 {
+        return Err(WireError("a sea that nothing crosses"));
     }
     let modes: Vec<_> = operations
         .thresholds
@@ -97,6 +124,7 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
         .collect();
     Ok(Map {
         data_hash: Hash(data_hash.map_err(|_| WireError("data hash"))?),
+        landmass: staff::landmasses(&places),
         provinces: places,
         factions: message.factions.len(),
         unit_types,
@@ -104,6 +132,9 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
             max_queued: message.max_queued,
             min_advance_org: operations.min_advance_org,
             vision_range: operations.vision_range,
+            transport_speed: naval.transport_speed,
+            lane_capacity: naval.lane_capacity,
+            raid: naval.raid,
             modes: modes
                 .try_into()
                 .map_err(|_| WireError("thresholds of the stances"))?,
@@ -193,6 +224,44 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         Wire::RecallDivision(pb::RecallDivision { division_id }) => Order::Recall {
             division: DivisionId(*division_id),
         },
+        Wire::AssignShips(pb::AssignShips {
+            division_ids,
+            fleet,
+        }) => Order::AssignShips {
+            ships: division_ids.iter().copied().map(DivisionId).collect(),
+            fleet: (*fleet != 0).then_some(*fleet),
+        },
+        &Wire::MoveFleet(pb::MoveFleet {
+            fleet,
+            destination,
+            append,
+        }) => {
+            let destination = ProvinceId(destination);
+            match append {
+                true => Order::MoveFleetNext { fleet, destination },
+                false => Order::MoveFleet { fleet, destination },
+            }
+        }
+        &Wire::RecallFleet(pb::RecallFleet { fleet }) => Order::RecallFleet { fleet },
+        &Wire::WatchFleet(pb::WatchFleet { fleet, on }) => Order::WatchFleet { fleet, on },
+        Wire::ChaseShips(pb::ChaseShips {
+            division_ids,
+            prey,
+            province,
+        }) => Order::Chase {
+            ships: division_ids.iter().copied().map(DivisionId).collect(),
+            prey: prey.iter().copied().map(DivisionId).collect(),
+            at: ProvinceId(*province),
+        },
+        Wire::EscortShips(pb::EscortShips {
+            ships,
+            troops,
+            province,
+        }) => Order::Escort {
+            ships: ships.iter().copied().map(DivisionId).collect(),
+            troops: troops.iter().copied().map(DivisionId).collect(),
+            to: ProvinceId(*province),
+        },
         Wire::QueueOrder(pb::QueueOrder {
             army_id,
             task,
@@ -281,6 +350,10 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
         },
         Wire::RallyStock(pb::RallyStock { province, on }) => Order::Rally {
             province: ProvinceId(*province),
+            on: *on,
+        },
+        Wire::ForbidWaters(pb::ForbidWaters { provinces, on }) => Order::ForbidWaters {
+            waters: provinces.iter().copied().map(ProvinceId).collect(),
             on: *on,
         },
         Wire::DissolveCorps(pb::DissolveCorps {
@@ -407,6 +480,28 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 destination: destination.0,
                 append: true,
             }),
+            Order::AssignShips { ships, fleet } => Wire::AssignShips(pb::AssignShips {
+                division_ids: ships.iter().map(|ship| ship.0).collect(),
+                fleet: fleet.unwrap_or(0),
+            }),
+            &(Order::MoveFleet { fleet, destination }
+            | Order::MoveFleetNext { fleet, destination }) => Wire::MoveFleet(pb::MoveFleet {
+                fleet,
+                destination: destination.0,
+                append: matches!(order, Order::MoveFleetNext { .. }),
+            }),
+            &Order::RecallFleet { fleet } => Wire::RecallFleet(pb::RecallFleet { fleet }),
+            &Order::WatchFleet { fleet, on } => Wire::WatchFleet(pb::WatchFleet { fleet, on }),
+            Order::Chase { ships, prey, at } => Wire::ChaseShips(pb::ChaseShips {
+                division_ids: ships.iter().map(|ship| ship.0).collect(),
+                prey: prey.iter().map(|ship| ship.0).collect(),
+                province: at.0,
+            }),
+            Order::Escort { ships, troops, to } => Wire::EscortShips(pb::EscortShips {
+                ships: ships.iter().map(|ship| ship.0).collect(),
+                troops: troops.iter().map(|id| id.0).collect(),
+                province: to.0,
+            }),
             Order::Recall { division } => Wire::RecallDivision(pb::RecallDivision {
                 division_id: division.0,
             }),
@@ -475,6 +570,10 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
                 province: province.0,
                 on: *on,
             }),
+            Order::ForbidWaters { waters, on } => Wire::ForbidWaters(pb::ForbidWaters {
+                provinces: ids(waters),
+                on: *on,
+            }),
             Order::DissolveCorps { army } => Wire::DissolveCorps(dissolve_message(*army)),
             Order::Receive { army, on } => Wire::ReceiveDivisions(pb::ReceiveDivisions {
                 army_id: army.0,
@@ -518,6 +617,7 @@ fn stance_message(stance: Stance) -> pb::Stance {
 pub fn task_message(task: &Task) -> pb::Task {
     let (kind, provinces) = match task {
         Task::Front(point) => (pb::TaskKind::Front, vec![point.0]),
+        Task::Border(point) => (pb::TaskKind::Border, vec![point.0]),
         Task::Occupy(area) => (pb::TaskKind::Occupy, ids(area)),
         Task::Destroy(point) => (pb::TaskKind::Destroy, vec![point.0]),
     };
@@ -527,7 +627,7 @@ pub fn task_message(task: &Task) -> pb::Task {
     }
 }
 
-/// 와이어의 지정을 참모의 지정으로. 전선과 섬멸은 클릭한 칸 하나를 받고, 칸의 수가 종류와 맞지 않으면
+/// 와이어의 지정을 참모의 지정으로. 전선과 국경과 섬멸은 클릭한 칸 하나를 받고, 칸의 수가 종류와 맞지 않으면
 /// `None`이다.
 pub fn task_from_message(message: &pb::Task) -> Option<Task> {
     let pb::Task {
@@ -536,6 +636,7 @@ pub fn task_from_message(message: &pb::Task) -> Option<Task> {
     } = message;
     match (pb::TaskKind::try_from(*kind).ok()?, cells.as_slice()) {
         (pb::TaskKind::Front, &[point]) => Some(Task::Front(ProvinceId(point))),
+        (pb::TaskKind::Border, &[point]) => Some(Task::Border(ProvinceId(point))),
         (pb::TaskKind::Occupy, cells) => Some(Task::Occupy(provinces(cells))),
         (pb::TaskKind::Destroy, &[point]) => Some(Task::Destroy(ProvinceId(point))),
         _ => None,
@@ -581,8 +682,15 @@ pub fn commands_message(orders: &[sim::Order]) -> pb::StaffCommands {
 /// 화면이 그릴 계획 전부.
 pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
     let resting = staff.resting();
+    let due = staff.due_ports();
     pb::StaffPlan {
-        armies: staff.armies().map(army_message).collect(),
+        armies: staff
+            .armies()
+            .map(|army| {
+                let at = due.binary_search_by_key(&army.id, |(id, _)| *id);
+                army_message(army, at.map_or(&[], |i| due[i].1.as_slice()))
+            })
+            .collect(),
         divisions: staff
             .divisions()
             .iter()
@@ -590,6 +698,98 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
             .collect(),
         production: Some(production_plan(staff)),
         supply: Some(supply_plan(staff)),
+        fleets: staff.fleets().iter().map(fleet_message).collect(),
+        chases: staff.chases().iter().map(chase_message).collect(),
+        escorts: staff.escorts().iter().map(escort_message).collect(),
+        broken_escorts: staff.broken_escorts().iter().map(broken_message).collect(),
+        landed_escorts: staff.landed_escorts().iter().map(landed_message).collect(),
+    }
+}
+
+fn landed_message(landed: &Landed) -> pb::LandedEscort {
+    let Landed { ships, at } = landed;
+    pb::LandedEscort {
+        ships: ships.iter().map(|id| id.0).collect(),
+        at: at.0,
+    }
+}
+
+fn broken_message(broken: &Broken) -> pb::BrokenEscort {
+    use pb::broken_escort::Reason;
+    let Broken { troops, why } = broken;
+    let reason = match why {
+        Unguarded::Worn => Reason::Worn,
+        Unguarded::SentAway => Reason::SentAway,
+        Unguarded::NoWay => Reason::NoWay,
+        Unguarded::LeftBehind => Reason::LeftBehind,
+    };
+    pb::BrokenEscort {
+        troops: troops.iter().map(|id| id.0).collect(),
+        reason: reason.into(),
+    }
+}
+
+fn escort_message(escort: &Escort) -> pb::EscortPlan {
+    let Escort {
+        ships,
+        troops,
+        gather,
+        waters,
+        to,
+        sailing,
+    } = escort;
+    pb::EscortPlan {
+        ships: ships.iter().map(|ship| ship.0).collect(),
+        troops: troops.iter().map(|id| id.0).collect(),
+        gather: gather.0,
+        waters: waters.0,
+        to: to.0,
+        sailing: *sailing,
+    }
+}
+
+fn chase_message(chase: &Chase) -> pb::ChasePlan {
+    let Chase {
+        ships,
+        prey,
+        at,
+        waits,
+    } = chase;
+    pb::ChasePlan {
+        ships: ships.iter().map(|ship| ship.0).collect(),
+        prey: prey.iter().map(|ship| ship.0).collect(),
+        at: at.0,
+        wait: waits.map(|Waits { since, beaten }| pb::chase_plan::Wait {
+            until: since.saturating_add(Waits::TICKS),
+            beaten,
+        }),
+    }
+}
+
+fn fleet_message(fleet: &Fleet) -> pb::FleetPlan {
+    let Fleet {
+        number,
+        ships,
+        watch,
+    } = fleet;
+    let watch = watch.as_ref().map(|watch| pb::WatchPlan {
+        home: watch.home.0,
+        reach: staff::WATCH_REACH,
+        out: watch.out.map(|sortie| sortie.at.0),
+        resting: watch.resting.iter().map(|ship| ship.0).collect(),
+        outmatched: {
+            let abroad = watch.outmatched.iter().filter(|o| o.at != watch.home);
+            let mut seas: Vec<_> = abroad.map(|o| o.by.0).collect();
+            seas.sort_unstable();
+            seas.dedup();
+            seas
+        },
+        barred: watch.outmatched.iter().any(|o| o.at == watch.home),
+    });
+    pb::FleetPlan {
+        number: *number,
+        ships: ships.iter().map(|ship| ship.0).collect(),
+        watch,
     }
 }
 
@@ -604,6 +804,8 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
             Lack::Fighting => pb::Lack::Fighting,
             Lack::Coming => pb::Lack::Coming,
             Lack::Waiting => pb::Lack::Waiting,
+            Lack::Raided => pb::Lack::Raided,
+            Lack::Forbidden => pb::Lack::Forbidden,
         }),
     };
     let divisions = staff.lacking_divisions().iter();
@@ -618,6 +820,9 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
         saving: ids(staff.saving()),
         walled: ids(staff.walled()),
         unpaid: ids(staff.unpaid()),
+        shut: ids(staff.shut_ports()),
+        forbidden: ids(staff.forbidden_waters()),
+        severed: ids(staff.severed_ports()),
     }
 }
 
@@ -683,7 +888,7 @@ fn production_plan(staff: &Staff) -> pb::ProductionPlan {
     }
 }
 
-fn army_message(army: &Army) -> pb::ArmyPlan {
+fn army_message(army: &Army, due: &[ProvinceId]) -> pb::ArmyPlan {
     let sectors = |shares: &[(ProvinceId, ArmyId)]| {
         let sector = |&(p, corps): &(ProvinceId, ArmyId)| pb::Sector {
             province: p.0,
@@ -709,6 +914,7 @@ fn army_message(army: &Army) -> pb::ArmyPlan {
         sweep_lost: army.sweep_lost,
         gathered: army.gathered,
         resumes: army.resumes(),
+        due: ids(due),
         ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
         ending: i32::from(match army.ended {
             None => pb::Ending::Unspecified,
@@ -725,6 +931,7 @@ fn division_message(division: &Division, resting: bool) -> pb::DivisionPlan {
         waypoints: ids(&division.waypoints),
         post: division.post.map(|p| p.0),
         resting,
+        landing: division.landing(),
     }
 }
 
@@ -739,6 +946,7 @@ fn wait_message(wait: Option<Wait>) -> pb::Wait {
         Some(Wait::Partial) => pb::Wait::Partial,
         Some(Wait::Recovering) => pb::Wait::Recovering,
         Some(Wait::NoTargets) => pb::Wait::NoTargets,
+        Some(Wait::Apart) => pb::Wait::Apart,
     }
 }
 
@@ -762,15 +970,19 @@ pub fn mission_message(mission: &Mission) -> pb::Mission {
         friendly: friendly.0,
         hostile: hostile.0,
     };
-    let everyone = matches!(
-        mission,
-        Mission::Front {
-            against: Against::Everyone,
-            ..
-        }
-    );
+    let (everyone, shore, coast) = match mission {
+        Mission::Front { against, coast, .. } => (
+            matches!(against, Against::Everyone | Against::Border),
+            matches!(against, Against::Shore),
+            Some(coast),
+        ),
+        _ => (false, false, None),
+    };
     pb::Mission {
         everyone,
+        shore,
+        ports: coast.map_or_else(Vec::new, |c| ids(&c.ports)),
+        coast: coast.map_or_else(Vec::new, |c| ids(&[&c.near[..], &c.rest].concat())),
         kind: i32::from(kind),
         targets: ids(targets),
         territory: ids(territory),

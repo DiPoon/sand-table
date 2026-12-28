@@ -3,6 +3,7 @@
 
 import type { Camera, MapGeometry, Point } from "../geometry";
 import { factionColor, type Highlight, type Renderer } from "../render";
+import { countOf } from "../roster";
 import type { Division, StaticInfo, Store } from "../store";
 import { S } from "../strings";
 import { el, swatch } from "./dom";
@@ -100,7 +101,7 @@ export class CellsPanel {
       const title = el("h3", "", this.body);
       title.dataset.faction = faction?.key;
       swatch(factionColor(id), title);
-      title.append(`${faction?.name || faction?.key} · ${S.replay.divisions(list.length)}`);
+      title.append(`${faction?.name || faction?.key} · ${countOf(store, list)}`);
       const rows = el("ul", "replay-divisions", this.body);
       for (const d of list) {
         const li = el("li", "", rows);

@@ -196,7 +196,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await resume(a);
     await expect(toast("창설 완료")).toBeVisible({ timeout: 60_000 });
     await pause(a);
-    const raised = await a.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).length);
+    const raised = await a.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own && !window.sandtable.store.isShip(d)).length);
     expect(raised).toBe(31);
   });
 

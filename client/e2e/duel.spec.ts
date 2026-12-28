@@ -50,7 +50,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
     for (const page of both) await expect(page.locator(".remaining")).toHaveText("남은 시간50일");
     const [x, y] = await Promise.all(both.map((page) => page.evaluate(() => {
       const s = window.sandtable.store;
-      const own = s.divisions.filter((d) => d.own);
+      const own = s.divisions.filter((d) => d.own && !s.isShip(d));
       return { land: s.provinces.filter((p) => p.controller === s.factionId).length, divisions: own.length, ...s.stockpile() };
     })));
     expect(x).toEqual(y);
@@ -127,7 +127,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
       const state = await page.evaluate(() => {
         const s = window.sandtable.store;
         const orders = s.armies.reduce((n, army) => n + army.queue.length, 0);
-        return { tick: s.tick, own: s.divisions.filter((d) => d.own).length, orders, army: window.sandtable.army };
+        return { tick: s.tick, own: s.divisions.filter((d) => d.own && !s.isShip(d)).length, orders, army: window.sandtable.army };
       });
       expect(state).toEqual({ tick: 0, own: 30, orders: 0, army: 0 });
       await expect(page.locator(".speed.active")).toHaveText("2");

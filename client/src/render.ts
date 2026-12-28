@@ -27,12 +27,13 @@ import {
 } from "./geometry";
 import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "./gen/sandtable/v1/staff_pb";
+import type { Crossing } from "./crossing";
 import { Ground, Sheet } from "./ground";
 import { ARROW_CELL, Rails } from "./rails";
 import { BAR_FRAME, DOT_CELL, FACTORY_CELL, facilityLayout, facilityRow, HALO, hubMarker, ICON_LINE, industrySide, NUMBER_CELL, NUMBER_GAP } from "./layout";
 import { type Move, orderMarkers, stopsOf, unmanned } from "./ops";
 import { factionColor, type MapMode, Palette, RAIL_COLORS, STRIPES, stripes, TERRAIN_PATTERNS } from "./palette";
-import { doing } from "./roster";
+import { doing, groupOf } from "./roster";
 import { type Box, freePlace, Places, separate, type Stack, stacks, stackSize } from "./stacks";
 import { Stamps } from "./stamps";
 import { type Army, type Mission, type Division, edgeKey, isFullWay, type ProvinceState, type Segment, type Send, type StaticInfo, type Store, tearsDown } from "./store";
@@ -44,6 +45,12 @@ export { factionColor, type MapMode } from "./palette";
 // ---- Colours ----
 
 const BACKGROUND = "#1d2228";
+const PORT = "#1d4f7c";
+const HAVEN = "#7fe0c8";
+const CLOSED = "#d8323c"; // a sea closed to supplies
+const WATCHED = "#ffffff";
+/** From this width of a cell on, in pixels, every port shows. */
+const PORT_CELL = 24;
 const INK = "#1b1d21";
 /** What is selected. */
 const CHOSEN = "#fff6c8";
@@ -101,8 +108,18 @@ export interface Highlight {
   site: { cells: readonly number[]; route: readonly number[]; invalid: boolean } | null;
   /** The hubs to choose from for a new division. */
   offered: readonly number[];
+  /** The seas where warships in hand would be mended. */
+  havens: readonly number[];
+  /** The seas that the fleets in hand go out to on their own. */
+  watched: readonly number[];
   /** The divisions in no corps are listed: the map marks the hubs they stand at. */
   loose: boolean;
+  /** The ways that the units in hand would take over the sea if they were sent where the pointer is. */
+  crossing?: readonly Crossing[] | null;
+  /** The seas on them where supplies were sunk of late. */
+  lost?: readonly number[];
+  /** The seas closed to supplies as they would be, while the brush is over them. */
+  closed?: ReadonlySet<number> | null;
 }
 
 /**
@@ -207,6 +224,8 @@ export class Renderer {
   /** From the site of each province to its furthest corner, on the map. */
   private extents: number[] = [];
   private readonly segments = new Map<number, Border[]>();
+  /** The provinces whose ports the last picture shows. */
+  private ports: number[] = [];
   private readonly rails = new Rails();
   /** Typical distance between neighbouring provinces, in world units. */
   private typical = 1;
@@ -333,6 +352,7 @@ export class Renderer {
     if (hl.mode === "economy") {
       this.rails.draw(c, store, cam, this.width, this.height, this.dpr, geo, this.ground.stretched);
     }
+    if (hl.mode === "economy") this.markTargets(cam, [...(hl.closed ?? store.supply.forbidden)], CLOSED, 0.8, 1);
     if (hl.hover >= 0 && hl.hover < geo.cells.length) {
       this.path(geo.cells[hl.hover], cam);
       c.fillStyle = "rgba(255, 255, 255, 0.12)";
@@ -363,7 +383,10 @@ export class Renderer {
 
     const on = Math.floor(now / BLINK_MS) % 2 === 0;
     const battles = this.drawBattles(store, cam, on);
+    if (hl.watched.length) this.markCells(cam, [...new Set(hl.watched)], WATCHED, 0.16, 0);
+    if (hl.havens.length) this.markCells(cam, [...hl.havens], HAVEN, 0.45, 1.5);
     this.drawMarkers(store, cam, hl.mode);
+    this.drawPorts(store, cam);
     this.drawNames(store, this.names.filter((n) => !n.over), on);
     this.drawPending(cam, hl.rings);
     // Over the areas of operations, as what is worth taking lies in them, but under their numbers.
@@ -373,6 +396,8 @@ export class Renderer {
     this.drawIndustry(store, cam, (p) => industry(p) && numbered.has(p), bars);
     this.drawOrders(store, cam, hl);
     this.drawIndustry(store, cam, (p) => industry(p) && !numbered.has(p), bars);
+    if (hl.mode === "economy") this.drawLosses(cam, store.lostSeas());
+    if (hl.crossing) this.drawCrossing(cam, hl.crossing, hl.lost ?? []);
     if (field) this.drawCounters(store, cam, hl, field);
     else this.drawStacks(store, cam, hl, marks);
     const last = () => this.drawNames(store, this.names.filter((n) => n.over), on);
@@ -709,6 +734,8 @@ export class Renderer {
       for (const { friendly, hostile } of m.borders) key.push(friendly, hostile);
       list(m.targets);
       list(m.territory);
+      list(m.ports);
+      list(m.coast);
     };
     const start = key.length;
     for (const army of hl.armies) {
@@ -749,7 +776,7 @@ export class Renderer {
         const mission = army.queue[i];
         const color = tint(i);
         if (mission.kind === MissionKind.FRONT) {
-          this.drawFront(store, cam, mission.borders, color, selected ? 5 : 3, i > 0,
+          this.drawFront(store, cam, mission, color, selected ? 5 : 3, i > 0,
             i ? undefined : army, !i && selected ? unmanned(store, army) : undefined);
         } else {
           if (mission.territory.length) this.markCells(cam, mission.territory, color, 0.1, 0);
@@ -766,7 +793,7 @@ export class Renderer {
     if (hl.stroke) {
       const { mission, invalid } = hl.stroke;
       if (invalid || !mission) this.markCells(cam, [hl.hover], "#ff4d40", 0.44, 2);
-      else if (mission.kind === MissionKind.FRONT) this.drawFront(store, cam, mission.borders, "#ffffff", 3, false);
+      else if (mission.kind === MissionKind.FRONT) this.drawFront(store, cam, mission, "#ffffff", 3, false);
       else {
         if (mission.territory.length) this.markCells(cam, mission.territory, "#ffffff", 0.12, 0);
         this.markTargets(cam, mission.targets, "#ffffff", 0.85, 2);
@@ -873,23 +900,40 @@ export class Renderer {
     c.restore();
   }
 
-  /** Draw only the mission's friendly-hostile edges. Corps colours show the
-   * field army's actual allocation. Dots mark positions without troops. */
+  /** Draw the mission's friendly-hostile edges, and the shore of the ports and the coast it guards: a line for a port, a thin one
+   * for the rest. Corps colours show the field army's actual allocation. Dots mark positions without troops. */
   private drawFront(
-    store: Store, cam: Camera, borders: Mission["borders"], color: string, width: number, dashed: boolean,
+    store: Store, cam: Camera, { borders, ports, coast }: Mission, color: string, width: number, dashed: boolean,
     army?: Army, empty?: Set<number>,
   ) {
     const sectors = new Map(army?.sectors.map(({ province, corps }) => [province, corps]));
     const pins = new Set(army?.pins.map((pin) => pin.province));
     const paths = new Map<string, Path2D>();
-    const vacant = new Path2D();
-    const pinned = new Path2D();
-    for (const { friendly, hostile } of borders) {
-      const key = edgeKey(friendly, hostile, this.geo!.cells.length);
+    const thin = new Map<string, Path2D>();
+    const pathOf = (all: Map<string, Path2D>, friendly: number) => {
       const corps = sectors.get(friendly);
       const tint = army?.field && corps ? armyColor(store, corps) : color;
-      let path = paths.get(tint);
-      if (!path) paths.set(tint, (path = new Path2D()));
+      let path = all.get(tint);
+      if (!path) all.set(tint, (path = new Path2D()));
+      return path;
+    };
+    const vacant = new Path2D();
+    const pinned = new Path2D();
+    const shores = (cells: readonly number[]) => cells.flatMap((friendly) =>
+      (store.static!.lanes[friendly] ?? []).map((hostile) => ({ friendly, hostile })));
+    for (const { friendly, hostile } of shores(coast)) {
+      for (const b of this.segments.get(edgeKey(friendly, hostile, this.geo!.cells.length)) ?? []) {
+        const a = cam.toScreen(b.a), z = cam.toScreen(b.b);
+        if (this.lineOff(a, z)) continue;
+        const path = pathOf(thin, friendly);
+        path.moveTo(a.x, a.y);
+        path.lineTo(z.x, z.y);
+        if (pins.has(friendly)) pinned.rect((a.x + z.x) / 2 - 3, (a.y + z.y) / 2 - 3, 6, 6);
+      }
+    }
+    for (const { friendly, hostile } of [...borders, ...shores(ports)]) {
+      const key = edgeKey(friendly, hostile, this.geo!.cells.length);
+      const path = pathOf(paths, friendly);
       for (const b of this.segments.get(key) ?? []) {
         const a = cam.toScreen(b.a), z = cam.toScreen(b.b);
         if (this.lineOff(a, z)) continue;
@@ -906,6 +950,11 @@ export class Renderer {
     c.save();
     c.lineCap = "round";
     if (dashed) c.setLineDash([5, 6]);
+    c.lineWidth = Math.max(1, width / 3);
+    for (const [tint, path] of thin) {
+      c.strokeStyle = tint;
+      c.stroke(path);
+    }
     for (const [tint, path] of paths) {
       c.strokeStyle = INK;
       c.lineWidth = width + 2.5;
@@ -1095,7 +1144,7 @@ export class Renderer {
     const draw = (p: PlacedCounter) => {
       if (this.offScreen({ x: p.x + p.w / 2, y: p.y + p.h / 2 }, p.w)) return;
       if (p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(store, p.d.army));
-      this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id));
+      this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id), store.afloat(p.d));
       this.drawState(this.stateOf(store, p.d), p.x + p.w - 2, p.y + 1, Math.round(Math.max(6, p.w * 0.21)));
     };
     for (const p of placed) if (!hl.selected.has(p.d.id)) draw(p);
@@ -1135,11 +1184,12 @@ export class Renderer {
     const apart = STACK_APART / closer;
     const font = Math.round(12 * Math.max(0.75, closer));
     const known = store.divisions.filter((d) => d.province >= 0 && d.province < geo.sites.length);
-    const marks = stacks(known, this.places.at(apart / cam.scale), geo.sites).map((stack): PlacedStack => {
+    const marks = stacks(known, this.places.at(apart / cam.scale), geo.sites, (d) => store.isShip(d)).map((stack): PlacedStack => {
       const n = stack.members.length;
       const chosen = stack.members.filter((d) => hl.selected.has(d.id)).length;
       const text = chosen && chosen < n ? `${chosen}/${n}` : String(n);
       const size = stackSize(n, this.widthOf(text, stackFont(font)), font);
+      if (stack.apart) size.w += size.h; // room for the bow and the stern
       const marked = stack.members.find((d) => d.own && members.has(d.army));
       return {
         ...cam.toScreen(stack.at), ...size, size: font, stack, text,
@@ -1199,7 +1249,7 @@ export class Renderer {
     for (const m of marks) {
       if (this.offScreen(m, m.w)) continue;
       if (m.mark) this.drawArmyMark(m.x - m.w / 2, m.y - m.h / 2, m.w, m.h, m.mark);
-      const key = `stack ${m.stack.faction} ${m.w} ${m.h} ${m.text} ${m.selected}`;
+      const key = `stack ${m.stack.faction} ${m.stack.apart} ${m.w} ${m.h} ${m.text} ${m.selected}`;
       this.stamps.put(key, m.x, m.y, m.w + 16, m.h + 16, (to) => paintStack(to, m));
       if (m.fighting) this.drawState("fighting", m.x + m.w / 2 - 1, m.y - m.h / 2 + 1, 6);
     }
@@ -1213,7 +1263,7 @@ export class Renderer {
     const geo = this.geo!;
     const count = new Map<number, number>();
     for (const d of store.divisions) {
-      if (d.own && !store.plans.corpsOf(d) && store.provinces[d.province]?.hub > 0) count.set(d.province, (count.get(d.province) ?? 0) + 1);
+      if (d.own && groupOf(store, d) === 0 && store.provinces[d.province]?.hub > 0) count.set(d.province, (count.get(d.province) ?? 0) + 1);
     }
     if (!count.size) return;
     const taken: Box[] = [
@@ -1269,6 +1319,8 @@ export class Renderer {
     const p = store.provinces[d.province];
     if (!d.own) return p?.visible && p.inBattle ? "fighting" : null;
     const { what } = doing(store, d);
+    if (what === "sailing") return "moving";
+    if (what === "unfit" || what === "adrift") return "stranded"; // it stays so until the player does something
     return what === "fighting" || what === "moving" || what === "recovering" || what === "stranded" ? what : null;
   }
 
@@ -1317,6 +1369,78 @@ export class Renderer {
       line.lineTo(q.x, q.y);
     }
     return line;
+  }
+
+  /** A cross on each sea where supplies were sunk of late. */
+  private drawLosses(cam: Camera, lost: readonly number[]) {
+    if (!lost.length) return;
+    const c = this.ctx;
+    const crosses = new Path2D();
+    for (const p of lost) {
+      const { x, y } = cam.toScreen(this.geo!.sites[p]);
+      for (const side of [-1, 1]) {
+        crosses.moveTo(x - 6, y - 6 * side);
+        crosses.lineTo(x + 6, y + 6 * side);
+      }
+    }
+    c.save();
+    c.lineCap = "round";
+    for (const [width, style] of [[6.5, "#ffffff"], [3.5, RAIL_COLORS.cut]] as const) {
+      c.lineWidth = width;
+      c.strokeStyle = style;
+      c.stroke(crosses);
+    }
+    c.restore();
+  }
+
+  /** The way of an order that is not given yet: dotted, with a ring where they get on and one where they get off, and a cross where supplies were `lost`. */
+  private drawCrossing(cam: Camera, ways: readonly Crossing[], lost: readonly number[]) {
+    const c = this.ctx;
+    const { sites } = this.geo!;
+    const line = new Path2D();
+    // Ways that come together go on as one: drawn twice the dots of one would fill the gaps of the other.
+    const drawn = new Set<string>();
+    for (const { from, path } of ways) {
+      let [at, on] = [from, false];
+      for (const to of path) {
+        const step = `${at} ${to}`;
+        const fresh = !drawn.has(step);
+        drawn.add(step);
+        if (fresh) {
+          const { points } = movementRoute(sites, at, [to], this.st!.geometry ? this.segments : undefined);
+          for (const p of on ? points : [sites[at], ...points]) {
+            const s = cam.toScreen(p);
+            if (on) line.lineTo(s.x, s.y);
+            else line.moveTo(s.x, s.y);
+            on = true;
+          }
+        }
+        [at, on] = [to, fresh];
+      }
+    }
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.setLineDash([1, 7]);
+    for (const [width, style] of [[6, INK], [3.5, CHOSEN]] as const) {
+      c.lineWidth = width;
+      c.strokeStyle = style;
+      c.stroke(line);
+    }
+    c.setLineDash([]);
+    this.drawLosses(cam, lost);
+    for (const p of new Set(ways.flatMap(({ boards, lands }) => [boards, lands]))) {
+      if (p < 0) continue;
+      const s = cam.toScreen(sites[p]);
+      c.beginPath();
+      c.arc(s.x, s.y, 9, 0, Math.PI * 2);
+      for (const [width, style] of [[5, INK], [2.5, CHOSEN]] as const) {
+        c.lineWidth = width;
+        c.strokeStyle = style;
+        c.stroke();
+      }
+    }
+    c.restore();
   }
 
   /** Remaining routes from the counters to their destinations, each kind of line in one stroke. */
@@ -1415,7 +1539,7 @@ export class Renderer {
     c.restore();
   }
 
-  private drawCounter(d: Division, x: number, y: number, w: number, h: number, selected: boolean) {
+  private drawCounter(d: Division, x: number, y: number, w: number, h: number, selected: boolean, afloat: boolean) {
     const c = this.ctx;
     const type = this.st!.unitTypes[d.type];
     const pad = 3;
@@ -1427,8 +1551,17 @@ export class Renderer {
     }
     // A retreating division is drawn see-through.
     c.globalAlpha = d.retreating ? 0.45 : 1;
-    this.stamps.put(`counter ${d.type} ${d.faction} ${w}`, x + w / 2, y + h / 2, w + 16, h + 16, (to) => {
+    const boat = afloat && !type?.naval; // a division on its way stands on a hull
+    this.stamps.put(`counter ${d.type} ${d.faction} ${w} ${boat}`, x + w / 2, y + h / 2, w + 24, h + 24, (to) => {
       const color = factionColor(d.faction);
+      if (boat) {
+        hull(to, w + 14, h / 2 - 3, 11, 9);
+        to.fillStyle = color;
+        to.fill();
+        to.lineWidth = 1.5;
+        to.strokeStyle = "#ffffff";
+        to.stroke();
+      }
       to.shadowColor = "rgba(0, 0, 0, 0.45)";
       to.shadowBlur = 4;
       to.shadowOffsetY = 1;
@@ -1442,6 +1575,7 @@ export class Renderer {
       // Unit type letter.
       const textH = h - 2 * pad - 2 * barH - 2;
       to.fillStyle = color;
+      if (type?.naval) return paintShip(to, -h / 2 + pad + textH / 2, textH * 0.95);
       to.font = `700 ${Math.round(textH * 0.9)}px system-ui, "Malgun Gothic", sans-serif`;
       to.textAlign = "center";
       to.textBaseline = "middle";
@@ -1645,6 +1779,46 @@ export class Renderer {
     });
   }
 
+  /** Ports, on the shore where they open to the sea. From far the map has no room for them. */
+  private drawPorts(store: Store, cam: Camera) {
+    const c = this.ctx;
+    const { sites, spacing } = this.geo!;
+    const st = this.st!;
+    this.ports = [];
+    c.save();
+    c.lineCap = "round";
+    store.provinces.forEach((view, i) => {
+      if (view.hub <= 0) return;
+      const cell = spacing[i] * cam.scale;
+      if (cell < PORT_CELL || this.offScreen(cam.toScreen(sites[i]), 2 * cell)) return; // the shore is about a cell away
+      const sea = st.harborSea(i);
+      if (sea < 0) return;
+      const shore = movementRoute(sites, i, [sea], st.geometry ? this.segments : undefined).crossing;
+      const { x, y } = cam.toScreen(shore ?? { x: (sites[i].x + sites[sea].x) / 2, y: (sites[i].y + sites[sea].y) / 2 });
+      const r = Math.max(6, Math.min(11, cell * 0.1));
+      if (this.offScreen({ x, y }, r)) return;
+      this.ports.push(i);
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fillStyle = PORT;
+      c.fill();
+      c.lineWidth = 1.2;
+      c.strokeStyle = "#ffffff";
+      c.stroke();
+      // An anchor: the shank, the stock across it, and the arms below.
+      c.lineWidth = Math.max(1.2, r * 0.18);
+      c.beginPath();
+      c.moveTo(x, y - r * 0.6);
+      c.lineTo(x, y + r * 0.6);
+      c.moveTo(x - r * 0.3, y - r * 0.3);
+      c.lineTo(x + r * 0.3, y - r * 0.3);
+      c.moveTo(x + r * 0.55, y + r * 0.1);
+      c.arc(x, y + r * 0.05, r * 0.55, 0, Math.PI);
+      c.stroke();
+    });
+    c.restore();
+  }
+
   /** How wide a text is in a font. Names are measured once, not on every frame. */
   private widthOf(text: string, font: string): number {
     const key = `${font}|${text}`;
@@ -1834,7 +2008,8 @@ function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, sele
     c.fill();
   }
   c.fillStyle = factionColor(stack.faction);
-  roundRect(c, -w / 2, -h / 2, w, h, 5);
+  if (stack.apart) hull(c, w, -h / 2, h, h * 0.45);
+  else roundRect(c, -w / 2, -h / 2, w, h, 5);
   c.fill();
   c.lineWidth = 3.5;
   c.strokeStyle = INK;
@@ -1847,6 +2022,27 @@ function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, sele
   c.textBaseline = "middle";
   c.fillStyle = "#ffffff";
   c.fillText(text, 0, 1);
+}
+
+/** The side of a ship, `w` wide at the deck, with its middle at 0. */
+function hull(c: CanvasRenderingContext2D, w: number, top: number, h: number, slope: number) {
+  c.beginPath();
+  c.moveTo(-w / 2, top);
+  c.lineTo(w / 2, top);
+  c.lineTo(w / 2 - slope, top + h);
+  c.lineTo(-w / 2 + slope * 0.7, top + h);
+  c.closePath();
+}
+
+/** A warship from the side, `size` high, with its middle at 0, `y`. */
+function paintShip(c: CanvasRenderingContext2D, y: number, size: number) {
+  const w = size * 1.7;
+  const deck = y + size * 0.08;
+  hull(c, w, deck, size * 0.42, size * 0.3);
+  c.fill();
+  c.fillRect(-w * 0.2, deck - size * 0.26, w * 0.36, size * 0.28); // the bridge
+  c.fillRect(-w * 0.06, deck - size * 0.52, w * 0.1, size * 0.3); // the funnel
+  c.fillRect(w * 0.2, deck - size * 0.16, w * 0.24, size * 0.09); // the gun
 }
 
 const LOOSE_FONT = `700 11px ${FONT}`;

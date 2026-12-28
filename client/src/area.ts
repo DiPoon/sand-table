@@ -27,17 +27,22 @@ export function missionFrom(m: MissionMessage): Mission {
     borders: m.borders.map(({ friendly, hostile }) => ({ friendly, hostile })),
     nations: [...m.nations],
     everyone: m.everyone,
+    ports: [...m.ports],
+    coast: [...m.coast],
+    shore: m.shore,
   };
 }
 
 const painted = ({ provinces }: Task): Mission =>
-  ({ kind: MissionKind.OCCUPY, targets: sorted(new Set(provinces)), territory: [], borders: [], nations: [], everyone: false });
+  ({ kind: MissionKind.OCCUPY, targets: sorted(new Set(provinces)), territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false });
 
 /** Waits this long before it asks again for a staff that did not come. */
 const AGAIN_MS = 2000;
+/** So many ways are kept before they are asked for again. */
+const MOST_WAYS = 1000;
 
 /**
- * Asks the staff what an order would take on. It holds the map only: the control and the factories
+ * Asks the staff what an order would take on, and which way a division would go. It holds the map only: the control, the factories and the hubs
  * go along with every question, so that no answer can be about an earlier view.
  */
 export class Designator {
@@ -59,6 +64,12 @@ export class Designator {
     this.changed = changed;
     this.fetch();
   }
+
+  /** Who holds each province, as of the last way that was asked for, and how often that has changed. */
+  private control: Uint8Array | null = null;
+  private held = 0;
+  /** The ways that were asked for, and when. The preview asks again with every view, mostly the same. */
+  private readonly ways = new Map<string, { path: number[] | null; held: number }>();
 
   /** Takes a staff that is there already. */
   use(staff: Staff) {
@@ -99,6 +110,8 @@ export class Designator {
 
   private chart() {
     this.cells = 0;
+    this.ways.clear();
+    this.control = null;
     if (this.staff && this.map && this.ask((staff) => staff.chart(this.map!)) !== undefined) {
       this.cells = this.size;
       this.down = false;
@@ -122,7 +135,7 @@ export class Designator {
    * not there: then nobody here can tell, and the order can be given all the same. Only an
    * occupation shows even then, as it is the land that was painted, whoever holds it.
    */
-  designate(provinces: readonly Pick<ProvinceState, "controller" | "factory">[], faction: number, task: Task): Mission | null | undefined {
+  designate(provinces: readonly Pick<ProvinceState, "controller" | "factory" | "hub">[], faction: number, task: Task): Mission | null | undefined {
     if (!task.provinces.length) return null; // all of it erased
     if (!this.staff) this.fetch();
     const unasked = task.kind === TaskKind.OCCUPY ? painted(task) : undefined;
@@ -130,23 +143,87 @@ export class Designator {
     const { cells } = this;
     if (!faction || provinces.length !== cells || task.provinces.some((p) => p < 0)) return null;
     const order = toBinary(TaskSchema, create(TaskSchema, task));
-    const question = new Uint8Array(1 + 2 * cells + order.length);
+    const question = new Uint8Array(1 + 3 * cells + order.length);
     question[0] = faction;
     for (let i = 0; i < cells; i++) {
       question[1 + i] = provinces[i].controller;
       question[1 + cells + i] = provinces[i].factory;
+      question[1 + 2 * cells + i] = provinces[i].hub;
     }
-    question.set(order, 1 + 2 * cells);
+    question.set(order, 1 + 3 * cells);
     const answer = this.ask((staff) => staff.designate(question));
     if (answer === undefined) return unasked; // it stopped on this very question
     return answer && (answer.length ? missionFrom(fromBinary(MissionSchema, answer)) : null);
+  }
+
+  /**
+   * The way of a unit of this type that is ordered from one province to another now, without the
+   * first. Null where it cannot go, and undefined while the staff is not there to tell.
+   */
+  route(provinces: readonly Pick<ProvinceState, "controller">[], faction: number, type: number, from: number, to: number): number[] | null | undefined {
+    return this.routes(provinces, faction, [{ type, from }], to, Infinity).paths[0];
+  }
+
+  /**
+   * The ways of several units to one place, as {@link route} tells them, in about so many milliseconds. What there is
+   * no time for has the answer from before who holds what last changed, or undefined if there is none. `left` says
+   * whether any way is missing, or only out of date: ask again for those. The oldest answers are the first to be renewed.
+   */
+  routes(
+    provinces: readonly Pick<ProvinceState, "controller">[], faction: number, units: readonly { type: number; from: number }[], to: number, ms: number,
+  ): { paths: (number[] | null | undefined)[]; left: "" | "old" | "missing" } {
+    if (!this.staff) this.fetch();
+    if (!this.staff || !this.cells) return { paths: units.map(() => undefined), left: "" };
+    if (!faction || provinces.length !== this.cells || to < 0) return { paths: units.map(() => null), left: "" };
+    if (!this.control || provinces.some((p, i) => p.controller !== this.control![i])) {
+      this.control = Uint8Array.from(provinces, (p) => p.controller);
+      this.held++;
+    }
+    if (this.ways.size >= MOST_WAYS) this.ways.clear();
+    const known = units.map(({ type, from }) => {
+      const key = [faction, type, from, to].join();
+      return { key, type, from, way: from < 0 ? { path: null, held: this.held } : this.ways.get(key) };
+    });
+    const begun = performance.now();
+    let left: "" | "old" | "missing" = "";
+    let longest = 0;
+    let asked = 0;
+    const age = (k: (typeof known)[number]) => k.way?.held ?? -1;
+    for (const k of known.filter((k) => age(k) < this.held).sort((a, b) => age(a) - age(b))) {
+      const before = performance.now() - begun;
+      if (asked++ && before + longest >= ms) {
+        left = k.way ? "old" : "missing"; // those that are missing come first
+        break;
+      }
+      const path = this.askWay(faction, k.type, k.from, to);
+      if (path === undefined) return { paths: units.map(() => undefined), left: "" };
+      longest = Math.max(longest, performance.now() - begun - before);
+      k.way = { path, held: this.held };
+      this.ways.set(k.key, k.way);
+    }
+    return { paths: known.map((k) => k.way?.path), left };
+  }
+
+  private askWay(faction: number, type: number, from: number, to: number): number[] | null | undefined {
+    if (!this.staff) return undefined;
+    const question = new Uint8Array(10 + this.cells);
+    const head = new DataView(question.buffer);
+    head.setUint8(0, faction);
+    head.setUint8(1, type);
+    head.setUint32(2, from, true);
+    head.setUint32(6, to, true);
+    question.set(this.control!, 10);
+    const answer = this.ask((staff) => staff.route(question));
+    if (!answer) return undefined;
+    const steps = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
+    return answer.length ? Array.from({ length: answer.length / 4 }, (_, i) => steps.getUint32(4 * i, true)) : null;
   }
 }
 
 /** The names of the nations a front or a destroy is about; null for missions that take no nation, or any. */
 export function nationNames(st: StaticInfo, mission: Mission): string[] | null {
-  const { kind, nations, everyone } = mission;
-  if (everyone || kind !== MissionKind.FRONT && kind !== MissionKind.POCKET && kind !== MissionKind.MAINLAND) return null;
+  const { kind, nations, everyone, shore } = mission;
+  if (everyone || shore || kind !== MissionKind.FRONT && kind !== MissionKind.POCKET && kind !== MissionKind.MAINLAND) return null;
   return nations.map((id) => {
     const f = st.faction(id);
     return f ? f.name || f.key : String(id);

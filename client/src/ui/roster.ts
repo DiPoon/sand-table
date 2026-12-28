@@ -4,8 +4,10 @@
 // that are in sight, for a late match has corps of hundreds of divisions.
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
-import { choose, doing, kindOrder, type Section, sections, type Doing } from "../roster";
+import { fleetNumber, isFleet } from "../fleets";
+import { choose, countOf, doing, kindOrder, type Section, sections, type Doing } from "../roster";
 import { lackText, lackWord } from "../lack";
+import { placeName } from "../names";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
 import { el, Press } from "./dom";
@@ -135,6 +137,10 @@ export class Roster {
     return this.listed.has(id);
   }
 
+  private units(ids: readonly number[]): Division[] {
+    return ids.flatMap((id) => this.store?.division(id) ?? []);
+  }
+
   /** A press on a row that moves on becomes a drag of the selected divisions, or of that one if it is not among them. */
   private down(e: PointerEvent) {
     this.dragged = false;
@@ -148,12 +154,14 @@ export class Roster {
           this.actions.pick(ids);
           this.anchor = id;
         }
-        return ids.length > 1 ? S.armyDivisions(ids.length) : this.divisions.find((d) => d.id === id)?.name ?? "";
+        return ids.length > 1 ? countOf(this.store!, this.units(ids)) : this.divisions.find((d) => d.id === id)?.name ?? "";
       },
       // Not where all of them are already.
       accepts: (corps) => {
         const there = this.sections.find((s) => s.corps === corps)?.divisions.map((d) => d.id);
-        return !(there && [...this.selected].every((id) => there.includes(id)));
+        // Warships join no corps, and the others no fleet.
+        const fitting = this.units([...this.selected]).filter((d) => this.store!.isShip(d) === isFleet(corps));
+        return fitting.some((d) => !there?.includes(d.id));
       },
       drop: (corps) => this.actions.assign(corps),
     });
@@ -175,9 +183,11 @@ export class Roster {
     this.selected = selected;
     this.sections = list;
     this.divisions = list.flatMap((s) => s.divisions);
-    const name = (corps: number) => (corps ? S.corpsOption(store.corpsNumber(corps), store.army(corps)?.name ?? "") : S.noArmy);
-    write(this.title, list.length === 1 ? name(list[0].corps) : S.roster.several(list.length));
-    write(this.count, selected.size ? S.selectedCount(selected.size) : S.armyDivisions(this.divisions.length));
+    const name = (corps: number) => (isFleet(corps) ? S.fleet(fleetNumber(corps)) : corps ? S.corpsOption(store.corpsNumber(corps), store.army(corps)?.name ?? "") : S.noArmy);
+    const fleet = list.every((s) => isFleet(s.corps));
+    write(this.title, list.length === 1 ? name(list[0].corps) : fleet ? S.fleetsSelected(list.length) : S.roster.several(list.length));
+    const n = selected.size || this.divisions.length;
+    write(this.count, selected.size ? (fleet ? S.shipsSelected(n) : S.selectedCount(n)) : fleet ? S.shipCount(n) : S.armyDivisions(n));
     this.drawKinds(store);
     this.drawRaising(store, list.map((s) => s.corps));
 
@@ -190,7 +200,7 @@ export class Roster {
       for (const { corps, divisions } of list) {
         if (list.length > 1) {
           const head = this.heads.get(corps) ?? el("li", "roster-corps");
-          write(head, `${name(corps)} · ${S.armyDivisions(divisions.length)}`);
+          write(head, `${name(corps)} · ${isFleet(corps) ? S.shipCount(divisions.length) : S.armyDivisions(divisions.length)}`);
           heads.set(corps, head);
           items.push(head);
         }
@@ -265,7 +275,7 @@ export class Roster {
 
   /** What is being raised is listed on the economy map; why it takes long is asked here as well. */
   private drawRaising(store: Store, corps: number[]) {
-    const raised = store.building.current().filter((w) => w.kind === WorkKind.RAISE && corps.includes(w.army));
+    const raised = store.building.current().filter((w) => w.kind === WorkKind.RAISE && (store.static!.unitTypes[w.unitType]?.naval ? corps.some(isFleet) : corps.includes(w.army)));
     const jobs = store.building.jobs(raised);
     this.raising.hidden = !jobs.length;
     while (this.raising.children.length > jobs.length) this.raising.lastElementChild!.remove();
@@ -274,8 +284,7 @@ export class Roster {
       while (li.children.length < 2) el("span", "", li as HTMLElement);
       const [name, state] = [...li.children] as HTMLElement[];
       const [{ unitType, province }] = job.works;
-      const at = store.static!.provinces[province];
-      write(name, `${S.work.raising} · ${kindOf(store, unitType)} · ${at ? at.name || at.key : "?"}`);
+      write(name, `${S.work.raising} · ${kindOf(store, unitType)} · ${placeName(store.static, province)}`);
       const { text, urgent } = jobStatus(store, job);
       write(state, `${Math.floor((100 * job.done) / Math.max(1, job.total))}% · ${text}`);
       state.className = urgent ? "job-status shortage" : "job-status";
@@ -301,16 +310,16 @@ export class Roster {
   private drawRow(store: Store, d: Division) {
     const li = this.rows.get(d.id)!;
     const [name, state, place, bars] = [...li.children] as HTMLElement[];
-    const p = store.static!.provinces[d.province];
     const type = store.static!.unitTypes[d.type];
     const { what, direct } = doing(store, d);
     write(name, d.name);
-    write(state, [S.roster.doing[what], SHORT.has(what) && lackWord(store, d), direct && S.roster.direct].filter(Boolean).join(" · "));
+    write(state, [S.roster.doing[what], SHORT.has(what) && lackWord(store, d), d.landing && S.roster.landing, direct && S.roster.direct].filter(Boolean).join(" · "));
     state.className = `doing ${what}`;
-    const next = store.static!.provinces[d.path[0]];
-    const why = d.halt !== Halt.UNSPECIFIED && next ? S.halt[d.halt](next.name || next.key) : lackText(store, d);
+    const next = placeName(store.static, d.path[0]);
+    const why = what === "unfit" ? S.unfit(next) : what === "adrift" ? S.adrift : store.isWeary(d) ? S.weary : what === "damaged" ? S.damaged
+      : d.halt !== Halt.UNSPECIFIED && d.path.length ? S.halt[d.halt](next) : lackText(store, d);
     if (state.title !== why) state.title = why;
-    write(place, `${kindOf(store, d.type)} · ${p ? p.name || p.key : "?"}`);
+    write(place, `${kindOf(store, d.type)} · ${placeName(store.static, d.province)}`);
     const [strength, org] = [...bars.children] as HTMLElement[];
     strength.style.width = `${type?.maxStrength ? (100 * d.strength) / type.maxStrength : 0}%`;
     org.style.width = `${type?.maxOrg ? (100 * d.org) / type.maxOrg : 0}%`;

@@ -7,8 +7,9 @@
 use prost::Message;
 use proto::convert::WireError;
 use proto::{pb, staff as wire};
-use sim::FactionId;
-use staff::{Map, objectives};
+use sim::{FactionId, ProvinceId, UnitTypeId};
+use staff::Map;
+use staff::objectives::{self, Sites};
 
 use crate::Error;
 
@@ -27,8 +28,8 @@ impl Designator {
 
     /// 지금 이 작전(`Task`)을 맡기면 정해질 임무(`Mission`). 맡길 수 없는 곳이면 비어 있다.
     ///
-    /// 바이트의 차례: 내 진영의 번호 하나, 칸마다 통제하는 진영의 번호(0은 없음), 칸마다 공장의 레벨,
-    /// 그리고 남은 것이 `Task`다.
+    /// 바이트의 차례: 내 진영의 번호 하나, 칸마다 통제하는 진영의 번호(0은 없음), 칸마다 공장의 레벨과
+    /// 허브의 레벨, 그리고 남은 것이 `Task`다.
     pub fn designate(&self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         let short = Error::Wire(WireError("the ground of another map"));
         let cells = self.map.provinces.len();
@@ -38,16 +39,52 @@ impl Designator {
         let Some((control, rest)) = rest.split_at_checked(cells) else {
             return Err(short);
         };
-        let Some((factories, task)) = rest.split_at_checked(cells) else {
+        let Some((factories, rest)) = rest.split_at_checked(cells) else {
             return Err(short);
         };
+        let Some((hubs, task)) = rest.split_at_checked(cells) else {
+            return Err(short);
+        };
+        let sites = Sites { factories, hubs };
         let faction = FactionId::new(us).ok_or(WireError("no faction"))?;
         let control: Vec<_> = control.iter().map(|&owner| FactionId::new(owner)).collect();
         let task = wire::task_from_message(&pb::Task::decode(task)?);
-        let mission = task
-            .and_then(|task| objectives::designate(&self.map, &control, factories, faction, &task));
+        let mission =
+            task.and_then(|task| objectives::designate(&self.map, &control, sites, faction, &task));
         Ok(mission.map_or_else(Vec::new, |mission| {
             wire::mission_message(&mission).encode_to_vec()
         }))
+    }
+
+    /// 지금 사단을 직접 보내면(우클릭) 갈 길. 떠나는 칸은 빼고 받는 칸은 넣은 칸 번호들이고, 번호마다 4바이트(리틀
+    /// 엔디언)다. 갈 수 없으면 비어 있다.
+    ///
+    /// 바이트의 차례: 내 진영의 번호 하나, 유닛 타입 하나, 떠나는 칸과 받는 칸(4바이트씩), 그리고 칸마다 통제하는
+    /// 진영의 번호(0은 없음).
+    pub fn route(&self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+        let short = || Error::Wire(WireError("the ground of another map"));
+        let cells = self.map.provinces.len();
+        let Some((&[us, unit], rest)) = bytes.split_first_chunk() else {
+            return Err(short());
+        };
+        let Some((&from, rest)) = rest.split_first_chunk() else {
+            return Err(short());
+        };
+        let Some((&to, control)) = rest.split_first_chunk() else {
+            return Err(short());
+        };
+        let faction = FactionId::new(us).ok_or(WireError("no faction"))?;
+        let ends = [from, to].map(|bytes| ProvinceId(u32::from_le_bytes(bytes)));
+        let unit = UnitTypeId(u16::from(unit));
+        if control.len() != cells
+            || ends.iter().any(|p| p.index() >= cells)
+            || unit.index() >= self.map.unit_types.len()
+        {
+            return Err(short());
+        }
+        let ours = |p: ProvinceId| control[p.index()] == faction.get();
+        let path = staff::route(&self.map, unit, ours, ends[0], ends[1]);
+        let path = path.unwrap_or_default();
+        Ok(path.iter().flat_map(|p| p.0.to_le_bytes()).collect())
     }
 }

@@ -1,5 +1,5 @@
 world sample
-data 125cc0f906db5bbc6ca69b23b5f773f9b711818f7c9626744edb1288bb7cd4c8
+data d9d2292a141a564b3913be84c4828c6c4a0bec9c88ffa14a6660c06b7dd3a4a7
 run 9001 3 10 1500
 factions 2
 view 0 ac8be2bbf7b07d71 81aa51f21bab56f8

@@ -657,9 +657,9 @@ fn corps_and_works_resume_from_snapshots_and_replay_tick_for_tick() {
     assert_eq!(
         checkpoints,
         [
-            "c5314bcf50d85b64221f54701b222861f42b7ebff5aaf53bd0ce36e51ae027dc",
-            "cd889c3e60d1a31a6dfc8d8a5ec036d803cf33fd38f133daccd3aace0bdd3fc7",
-            "d2b8ef76f6b681db90d48f31663beab72604232ea961efc44e3e0b00b32dd511",
+            "ad5c3876ff03bc0197bb5fc690f3ee75d67e470f8dbf263cacac8154cd0952e3",
+            "a571dab5af0c02b69c5c42ead789251c1ab9b00637f3e79f1b87cf8ca614365b",
+            "2379f4412d33cd17cb63123fb07dd1234065111907e74666687dd7cd81aa8121",
         ]
     );
 }

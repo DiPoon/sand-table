@@ -189,7 +189,7 @@ test("a match that is over is watched again, without fog", async ({ context }) =
     await shot(a, "3-province");
     await drag(a, 1);
     await drawn(a, end);
-    await expect(a.locator(".replay-panel")).toContainText("사단이 없습니다");
+    await expect(a.locator(".replay-panel")).toContainText("부대가 없습니다");
     expect(await a.evaluate((id) => window.sandtable.replay!.store.division(id), id)).toBeUndefined();
     await a.keyboard.press("Escape");
     await expect(a.locator(".replay-panel")).toBeHidden();

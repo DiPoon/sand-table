@@ -8,20 +8,20 @@ import { type Army, type Division, type Mission, Store, StaticInfo } from "./sto
 // Ours are 0 and 1, the enemy's is 2. Cautious corps set out at 90% organization, balanced ones at 65%.
 const st = new StaticInfo(create(StaticDataSchema, {
   terrains: [{ passable: true }],
-  provinces: [{ terrain: 0 }, { terrain: 0 }, { terrain: 0 }],
+  provinces: [{ terrain: 0 }, { terrain: 0 }, { terrain: 0 }, { terrain: 0 }], // the last lies apart
   edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }],
   unitTypes: [{ key: "infantry", maxStrength: 100, maxOrg: 100 }],
   operations: { thresholds: [{ minOrg: 900n, minStrength: 750n }, { minOrg: 650n, minStrength: 450n }, { minOrg: 300n, minStrength: 150n }] },
 }));
-const mission = (kind: MissionKind): Mission => ({ kind, targets: [2], territory: [], borders: [], nations: [], everyone: false });
+const mission = (kind: MissionKind): Mission => ({ kind, targets: [2], territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false });
 const army = (id: number, more: Partial<Army> = {}): Army => ({
   id, name: `${id}`, commander: 0, founded: 0, place: id, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
-  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], sweepLost: false, gathered: false, resumes: false,
+  field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], due: [], sweepLost: false, gathered: false, resumes: false,
   endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `${id}`, province: 1, strength: 100, org: 100, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, army: 1, post: 1,
+  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, raided: false, army: 1, post: 1, landing: false,
   halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 function makeStore(divisions: Division[], armies: Army[]) {
@@ -50,6 +50,64 @@ describe("what a corps is at", () => {
     expect(short(army(1))).toBe("정지");
     const field = army(9, { field: true, ...destroy });
     expect(short(army(1, { parent: 9 }), [], [field])).toBe("야전군 작전");
+  });
+
+  it("is not said to stand still while divisions of it are on the water", () => {
+    const at = (more: Partial<Division>) => {
+      const store = makeStore([division(1, more)], [army(1)]);
+      store.afloat = (d) => d.province === 3;
+      store.attacks = (d) => d.province === 2;
+      return standing(store, army(1), [army(1)]).short;
+    };
+    expect([at({ province: 3, path: [1] }), at({ province: 3 }), at({ path: [0] })]).toEqual(["건너는 중", "바다에서 기다림", "정지"]);
+    expect(at({ province: 2 })).toBe("싸우는 중"); // at the shore, before it is theirs
+    // Off a shore where it is too worn to land it needs the player, and between two legs of its way it does not.
+    expect(at({ province: 3, path: [1], halt: Halt.ORGANIZATION })).toBe("내리지 못함");
+    expect(at({ province: 3, waypoints: [1] })).toBe("건너는 중");
+    // Those that wait at sea for the warships have their order.
+    const store = makeStore([division(1, { province: 3 }), division(2)], [army(1)]);
+    store.afloat = (d) => d.province === 3;
+    store.escorts = [{ ships: [9], troops: [1], gather: 3, waters: 3, to: 1, sailing: false }];
+    expect(standing(store, army(1), [army(1)])).toMatchObject({ short: "1개 모이는 중", waits: false });
+    // One that was driven back from the shore has not, though the warships are still with it.
+    store.escorts[0].sailing = true;
+    expect(standing(store, army(1), [army(1)])).toMatchObject({ short: "바다에서 기다림", waits: true });
+  });
+
+  it("says what bars the way by land, and speaks of the sea only where it lies between", () => {
+    const text = (kind: MissionKind, more: Partial<Army> = {}) => {
+      const a = army(1, { queue: [mission(kind)], wait: Wait.NO_PATH, ...more });
+      return standing(makeStore([division(1)], [a]), a, [a]).text;
+    };
+    expect(text(MissionKind.OCCUPY)).toContain("이어서 칠해야 함");
+    expect(text(MissionKind.MAINLAND)).toContain("다른 나라의 땅에 막힘");
+    expect(text(MissionKind.OCCUPY, { queue: [{ ...mission(MissionKind.OCCUPY), targets: [3] }] })).toContain("맡은 땅이 바다 건너에 있음");
+    expect(text(MissionKind.OCCUPY, { destination: 2 })).toContain("바다 건너라면");
+    expect(text(MissionKind.FRONT, { queue: [{ ...mission(MissionKind.FRONT), targets: [], coast: [2] }] })).toContain("다른 나라의 땅에 막힘");
+    // One that was sent there on its own does not help the others over the sea.
+    const a = army(1, { queue: [mission(MissionKind.OCCUPY)], wait: Wait.NO_PATH });
+    const sent = [division(1, { province: 3 }), division(2, { post: -1, path: [0] })];
+    expect(standing(makeStore(sent, [a]), a, [a]).text).toContain("맡은 땅이 바다 건너에 있음");
+    expect(standing(makeStore(sent, [a]), a, [a]).short).toBe("맡은 땅은 바다 건너");
+  });
+
+  it("says of a corps that crosses the sea with warships that it gathers, and that it crosses", () => {
+    const a = army(1, { ...destroy, wait: Wait.NO_DIVISIONS });
+    const told = (sailing: boolean, ...troops: number[]) => {
+      const store = makeStore([division(1), division(2), division(3, { army: 2 })], [a]);
+      store.escorts = [{ ships: [9], troops, gather: 1, waters: 3, to: 2, sailing }];
+      return standing(store, a, [a]);
+    };
+    expect(told(false, 1, 2, 3)).toMatchObject({ short: "모이는 중", waits: false });
+    expect(told(false, 1, 2, 3).text).toContain("사단 2개와 모이는 중");
+    expect(told(true, 1, 2).short).toBe("호위받아 건너는 중");
+    expect(told(true, 1).short).toBe("1개 호위받아 건너는 중");
+    expect(told(true, 3).short).toBe("나설 사단 없음");
+    // What the others wait for is not hidden by the few that cross.
+    a.wait = Wait.NO_PATH;
+    const stuck = told(true, 3);
+    expect(told(true, 1)).toEqual({ ...stuck, text: `${stuck.text} · 1개 호위받아 건너는 중` });
+    expect(told(true, 1, 2).short).toBe("호위받아 건너는 중");
   });
 
   it("counts the divisions that recover by the stance of their corps, not those that retreat or go by direct orders", () => {

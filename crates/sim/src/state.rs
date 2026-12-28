@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use crate::id::{ArmyId, CommanderId, DivisionId, FactionId, ProvinceId, UnitTypeId};
 use crate::movement;
 use crate::precedence::Claims;
-use crate::sends::Sends;
+use crate::sends::{Loss, Sends};
 use crate::verdict::Defeat;
 use crate::works::Work;
 use crate::world::World;
@@ -104,6 +104,8 @@ pub struct Division {
     pub progress: i64,
     /// 속한 군단. 군단에 들지 않았으면 `None`이다.
     pub army: Option<ArmyId>,
+    /// 지난 틱에 적의 보급을 가라앉혔는가. 군함만 그런다.
+    pub raided: bool,
 }
 
 impl Division {
@@ -223,6 +225,8 @@ pub struct FactionState {
     pub lost: u32,
     /// 졌으면 그 까닭과 남은 땅이 간 곳. 진 진영은 명령하지 못하고 사단도 땅도 없다(rules.md §10).
     pub defeat: Option<Defeat>,
+    /// 지난 틱에 보급을 잃은 바다 칸과 거기서 잃은 양. 칸 번호 순.
+    pub sunk: Vec<Loss>,
 }
 
 impl FactionState {
@@ -239,6 +243,7 @@ impl FactionState {
         self.built = 0;
         self.mustered = 0;
         self.wasted = 0;
+        self.sunk.clear();
     }
 }
 
@@ -280,7 +285,7 @@ impl State {
     /// 사단마다(칸 번호 순) 나서지 못하고 기다리는 까닭. 틱이 끝난 상태에서 나오는 파생
     /// 값이라 저장하지 않는다.
     pub fn halts(&self, world: &World) -> Vec<Option<Halt>> {
-        let claims = Claims::of(&self.divisions);
+        let claims = Claims::of(world, &self.divisions);
         self.divisions
             .iter()
             .map(|d| {

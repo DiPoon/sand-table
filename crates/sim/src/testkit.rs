@@ -18,8 +18,8 @@ use crate::command::{Command, Order};
 use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
-    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
-    ModeThreshold, OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, Lane,
+    ModeThreshold, NavalRules, OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
 };
 
 /// 규칙 검사와 기준 격자가 쓰는 상수. `data/rules.yaml`의 첫 값이고, 데이터의 밸런스를 고쳐도
@@ -36,6 +36,7 @@ pub fn sample_rules() -> Rules {
         vision_range: 1,
         operations: sample_operations(),
         economy: sample_economy(),
+        naval: sample_naval(),
     }
 }
 
@@ -62,6 +63,16 @@ pub fn sample_economy() -> EconomyRules {
         max_sends: 1000,
         max_send: 20_000 * PRODUCT,
         max_route: 128,
+    }
+}
+
+/// 바다의 상수. [`sample_rules`]처럼 첫 값에 머문다.
+pub fn sample_naval() -> NavalRules {
+    NavalRules {
+        transport_speed: 8,
+        lane_capacity: 240 * PRODUCT,
+        raid: 60 * PRODUCT,
+        rout_loss: 500,
     }
 }
 
@@ -107,6 +118,7 @@ pub fn armor() -> UnitType {
         reinforce_chance: 40,
         raise_cost: 11500 * PRODUCT,
         raise_pace: 100 * PRODUCT,
+        naval: false,
     }
 }
 
@@ -125,6 +137,7 @@ pub fn breakthrough() -> UnitType {
         reinforce_chance: 20,
         raise_cost: 14500 * PRODUCT,
         raise_pace: 100 * PRODUCT,
+        naval: false,
     }
 }
 
@@ -143,6 +156,26 @@ pub fn infantry() -> UnitType {
         reinforce_chance: 20,
         raise_cost: 13000 * PRODUCT,
         raise_pace: 100 * PRODUCT,
+        naval: false,
+    }
+}
+
+/// 샘플 데이터의 군함.
+pub fn warship() -> UnitType {
+    UnitType {
+        key: String::from("warship"),
+        name: String::from("Warship"),
+        max_strength: 4000,
+        max_org: 600,
+        attack: 100,
+        defense: 200,
+        speed: 16,
+        org_recovery: 6,
+        width: 20,
+        reinforce_chance: 0,
+        raise_cost: 16_000 * PRODUCT,
+        raise_pace: 100 * PRODUCT,
+        naval: true,
     }
 }
 
@@ -155,6 +188,44 @@ pub fn plains() -> Terrain {
         defense_bonus: 0,
         combat_width: 80,
         passable: true,
+        sea: false,
+    }
+}
+
+/// 바다.
+pub fn sea() -> Terrain {
+    Terrain {
+        key: String::from("sea"),
+        name: String::from("Sea"),
+        passable: false,
+        sea: true,
+        ..plains()
+    }
+}
+
+/// `at`을 바다로 바꾸고 `neighbours`와 40km 바닷길로 잇는다. 걸어서 드나들던 길은 없앤다. 바다에는 주인이 없다. 바다 지형이 아직 없으면
+/// 끝에 더한다.
+pub fn flood(world: &mut World, at: usize, neighbours: &[usize]) {
+    let known = world.terrains.iter().position(|t| t.sea);
+    let terrain = known.unwrap_or_else(|| {
+        world.terrains.push(sea());
+        world.terrains.len() - 1
+    });
+    let cell = &mut world.provinces[at];
+    cell.terrain = TerrainId(u16::try_from(terrain).expect("지형은 몇뿐이다"));
+    world.initial_control[at] = None;
+    let gone = ProvinceId::from_index(at);
+    for edge in core::mem::take(&mut world.provinces[at].edges) {
+        world.provinces[edge.to.index()]
+            .edges
+            .retain(|back| back.to != gone);
+    }
+    for (a, b) in neighbours.iter().flat_map(|&n| [(at, n), (n, at)]) {
+        let to = ProvinceId::from_index(b);
+        let lanes = &mut world.provinces[a].lanes;
+        if let Err(place) = lanes.binary_search_by_key(&to, |lane| lane.to) {
+            lanes.insert(place, Lane { to, distance: 40 });
+        }
     }
 }
 
@@ -170,6 +241,7 @@ pub fn province(key: String) -> Province {
         factory: 0,
         coast: false,
         edges: Vec::new(),
+        lanes: Vec::new(),
     }
 }
 
@@ -303,6 +375,7 @@ pub fn mixed_grid() -> World {
         reinforce_chance: 300,
         raise_cost: 12000 * PRODUCT,
         raise_pace: 100 * PRODUCT,
+        naval: false,
     });
     world.unit_types.push(UnitType {
         key: String::from("light"),
@@ -317,6 +390,7 @@ pub fn mixed_grid() -> World {
         reinforce_chance: 500,
         raise_cost: 6000 * PRODUCT,
         raise_pace: 100 * PRODUCT,
+        naval: false,
     });
     for (i, division) in world.initial_divisions.iter_mut().enumerate() {
         division.unit_type = UnitTypeId(u16::try_from(i % 3).expect("0, 1, 2"));

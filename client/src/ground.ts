@@ -421,8 +421,9 @@ export class Ground {
       const { color, fog } = looks[i];
       const { terrain } = st.provinces[i];
       trace(group(fills, fog ? palette.fogged(color, mode) : color), i);
-      if (fog) trace(group(patterned, fogKey(economy ? -1 : terrain)), i);
-      else if (!economy && palette.patterns[terrain]) trace(group(patterned, terrain), i);
+      // The sea is dark in the fog and has no lines: on most of a map they take longer than they tell.
+      if (fog && !st.isSea(i)) trace(group(patterned, fogKey(economy ? -1 : terrain)), i);
+      else if (!fog && !economy && palette.patterns[terrain]) trace(group(patterned, terrain), i);
     }
     // Patterns are anchored to the map so that they pan with it.
     const anchor = new DOMMatrix().translateSelf(-ox * scale, -oy * scale);

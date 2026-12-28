@@ -151,8 +151,9 @@ const shot = async (name: string) => {
 
 /** The own province with the most divisions in it, and how many there are. */
 const crowded = () => page.evaluate(() => {
+  const { store } = window.sandtable;
   const count = new Map<number, number>();
-  for (const d of window.sandtable.store.divisions) if (d.own) count.set(d.province, (count.get(d.province) ?? 0) + 1);
+  for (const d of store.divisions) if (d.own && !store.isShip(d)) count.set(d.province, (count.get(d.province) ?? 0) + 1);
   return [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
 });
 
@@ -851,7 +852,10 @@ test("a click that slips does what a click does", async () => {
     "a counter of others": foreign,
     "an own counter": seen.find((m) => m.kind === "division" && m.own.length),
   };
-  const others = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).slice(-2).map((d) => d.id));
+  const others = await page.evaluate(() => {
+    const { store } = window.sandtable;
+    return store.divisions.filter((d) => d.own && !store.isShip(d)).slice(-2).map((d) => d.id);
+  });
   for (const [what, p] of Object.entries(spots)) {
     if (!p) throw new Error(`no ${what} in sight`);
     for (const [hand, prepare] of Object.entries({

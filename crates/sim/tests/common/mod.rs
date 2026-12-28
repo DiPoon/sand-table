@@ -159,7 +159,7 @@ pub fn stocks(state: &State) -> i64 {
     state.provinces.iter().map(|p| p.stock).sum()
 }
 
-/// 있던 재고 + 만든 것 = 쓴 것 + 남은 재고. 진 진영은 장부를 비우므로, 누가 진 틱부터는 보지 않는다.
+/// 있던 재고 + 만든 것 = 쓴 것 + 바다에서 잃은 것 + 남은 재고. 진 진영은 장부를 비우므로, 누가 진 틱부터는 보지 않는다.
 fn assert_conserved(before: i64, state: &State) {
     if state.factions.iter().any(|f| f.defeat.is_some()) {
         return;
@@ -167,6 +167,7 @@ fn assert_conserved(before: i64, state: &State) {
     let mut expected = before;
     for book in &state.factions {
         expected += book.made - book.repaired - book.built - book.mustered;
+        expected -= book.sunk.iter().map(|loss| loss.amount).sum::<i64>();
         assert!(book.made + book.wasted <= book.potential);
     }
     assert_eq!(stocks(state), expected, "tick {}", state.tick);
@@ -184,6 +185,9 @@ fn assert_segments(world: &World, state: &State) {
         }
     }
     for ((a, b), used) in used {
+        if world.is_sea(a) || world.is_sea(b) {
+            continue; // 바닷길의 폭은 나라마다 따로 센다
+        }
         let rail = state.rails.iter().find(|r| (r.a, r.b) == (a, b));
         let level = rail.map_or(0, |r| r.level);
         let highest = u8::try_from(world.rules.economy.rail_capacity.len()).unwrap();

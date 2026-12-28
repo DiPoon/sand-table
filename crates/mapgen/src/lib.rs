@@ -50,7 +50,7 @@ mod symmetry;
 pub mod write;
 mod yaml;
 
-pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH};
+pub use divisions::{ARMIES_EACH, ARMOR_EACH, BORDER_EACH, BREAKTHROUGH_EACH, SHIPS_EACH};
 pub use map::{Division, Edge, Faction, Map, Province, River, State, Terrain, Unit};
 pub use options::{
     DEFAULT_SPACING, Levels, MAX_FACTIONS, MAX_LAND, MAX_SPACING, MIN_FACTIONS, MIN_LAND,
@@ -159,6 +159,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
         economy::economy(&mut rng, &mut map);
         supply::supply(&mut map, rules);
         divisions::divisions(&mut map);
+        divisions::ships(&mut map);
         symmetry::complete(&mut map);
         names::names(&mut rng, &mut map, &waters.lakes);
         return Ok(map);
@@ -169,6 +170,7 @@ pub fn generate(options: &Options, rules: &Rules) -> Result<Map, GenerateError> 
     supply::supply(&mut map, rules);
     names::names(&mut rng, &mut map, &waters.lakes);
     divisions::divisions(&mut map);
+    divisions::ships(&mut map);
     Ok(map)
 }
 
@@ -188,6 +190,19 @@ impl Map {
             edges_of[edge.b].push(e);
         }
         let terrain_at = |n: usize| terrain[n];
+        let seas_of = (cells.near.iter().zip(terrain))
+            .map(|(near, terrain)| {
+                let seas = near.iter().copied().filter(|_| terrain.is_land());
+                seas.filter(|&n| terrain_at(n) == Terrain::Sea).collect()
+            })
+            .collect();
+        let open_seas = (0..points.len())
+            .map(|n| {
+                let beside = cells.near[n].iter();
+                terrain_at(n) == Terrain::Sea
+                    && beside.copied().any(|m| terrain_at(m) == Terrain::Sea)
+            })
+            .collect();
         let provinces = points
             .iter()
             .zip(terrain)
@@ -221,6 +236,8 @@ impl Map {
             armies: Vec::new(),
             divisions: Vec::new(),
             edges_of,
+            seas_of,
+            open_seas,
         }
     }
 

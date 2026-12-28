@@ -7,6 +7,8 @@
 //! - 그 변을 건너와 싸우고 있다: 떠나온 칸과 싸우는 칸을 잇는 변이다. 이때 놓아주면 방어
 //!   측이 공격 측의 빈 칸으로 들어가 둘이 자리를 맞바꾸게 된다.
 //!
+//! 바닷길에는 우선권이 없다. 바다에서는 서로 지나친다.
+//!
 //! 같은 틱에 새로 나서는 사단끼리는 [`rank`]의 순서로 하나씩 차지한다.
 
 use alloc::collections::BTreeSet;
@@ -38,13 +40,15 @@ pub(crate) struct Claims(BTreeSet<(ProvinceId, ProvinceId, FactionId)>);
 impl Claims {
     /// 지금 걷고 있거나 건너와 싸우고 있는 사단이 차지한 변을 모은다. 후퇴하는 사단은
     /// 길을 막지도, 막히지도 않는다.
-    pub(crate) fn of(divisions: &[Division]) -> Self {
+    pub(crate) fn of(world: &World, divisions: &[Division]) -> Self {
         let mut claims = BTreeSet::new();
+        let on_foot = |a, b| !world.is_sea(a) && !world.is_sea(b);
         for d in divisions.iter().filter(|d| d.is_alive() && !d.retreating) {
-            if let Some(next) = d.next_province().filter(|_| d.progress > 0) {
+            let walking = d.next_province().filter(|_| d.progress > 0);
+            if let Some(next) = walking.filter(|&next| on_foot(d.location, next)) {
                 claims.insert((d.location, next, d.faction));
             }
-            if let Some(entry) = d.entry {
+            if let Some(entry) = d.entry.filter(|e| on_foot(e.from, d.location)) {
                 claims.insert((entry.from, d.location, d.faction));
             }
         }
@@ -63,8 +67,10 @@ impl Claims {
     }
 
     /// 사단이 다음 프로빈스로 가는 변을 차지한다.
-    pub(crate) fn take(&mut self, division: &Division) {
-        if let Some(next) = division.next_province() {
+    pub(crate) fn take(&mut self, world: &World, division: &Division) {
+        let at_sea = |p| world.is_sea(p);
+        let next = division.next_province();
+        if let Some(next) = next.filter(|&next| !at_sea(next) && !at_sea(division.location)) {
             self.0.insert((division.location, next, division.faction));
         }
     }

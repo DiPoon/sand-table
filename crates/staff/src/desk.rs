@@ -11,14 +11,16 @@ use sim::{ArmyId, CorpsRef, DivisionId, FactionId, MAX_PATH, ProvinceId};
 use view::View;
 
 use crate::army::{self, Army, Wait};
+use crate::coast::{self, Landings};
 use crate::costs::HomeCosts;
 use crate::division::{Assignment, Division};
+use crate::fleets::Fleets;
 use crate::lifecycle::{finish_orders, redeploy_corps, rejoin};
 use crate::map::Map;
-use crate::objectives::{Enemy, Mission};
+use crate::objectives::{Enemy, Mission, Sites};
 use crate::orders::attach;
 use crate::path::Pathfinder;
-use crate::placement::{Deployment, Pairs, front_cells, share_border};
+use crate::placement::{self, Deployment, Pairs, front_cells, share_border};
 
 /// 지난 뷰까지에서 아는 판과 계획.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,12 +33,18 @@ pub(crate) struct Desk {
     pub control: Vec<Option<FactionId>>,
     /// 프로빈스마다의 공장 레벨. 모두에게 공개다. 나라의 본토를 가른다.
     pub factories: Vec<u8>,
+    /// 칸마다의 보급 허브 레벨.
+    pub hubs: Vec<u8>,
+    /// 우리 해안에 온 적의 사단.
+    pub(crate) landings: Landings,
     /// 시야 안의 적 사단.
     pub enemies: Vec<Enemy>,
     /// 우리 사단. 번호 순이다.
     pub divisions: Vec<Division>,
     /// 우리 조직. 번호 순이고 야전군이 군단 뒤에 온다.
     pub armies: Vec<Army>,
+    /// 우리 함대.
+    pub fleets: Fleets,
     /// 마지막 뷰 뒤에 만들게 한 군단의 수. 번호는 서버가 붙이므로 아직 목록에 없다.
     pub founding: u32,
     /// 서버에 해체하라고 했고, 아직 해체되지 않은 군단. 서버가 거부할 수 있으므로 여기서는 걸어 둔 작전도 사단의 일도 그대로
@@ -67,7 +75,7 @@ pub(crate) fn org_permille(map: &Map, division: &Division) -> i64 {
     i64::from(division.org) * 1000 / i64::from(map.unit_type(division.unit_type).max_org)
 }
 
-/// 아군 칸에 서서 적지를 앞에 두고, 들어갈 조직력이 차기를 기다리는가.
+/// 아군 칸이나 바다에서 적지를 앞에 두고, 들어갈 조직력이 차기를 기다리는가. 바다에서는 조직력이 차지 않는다.
 pub(crate) fn held_back(
     map: &Map,
     control: &[Option<FactionId>],
@@ -77,10 +85,15 @@ pub(crate) fn held_back(
     let ours = |p: ProvinceId| control[p.index()] == Some(faction);
     !d.retreating
         && d.progress == 0
-        && ours(d.location)
-        && d.next_province().is_some_and(|next| !ours(next))
-        && (d.assignment == Assignment::Recovering
-            || org_permille(map, d) < map.rules.min_advance_org)
+        && (ours(d.location) || map.is_sea(d.location))
+        && d.next_province().is_some_and(|next| {
+            // 배를 타는 데는 조직력이 들지 않는다. 군단의 문턱을 기다리는 사단만 해안에서 쉰다.
+            let landing = d.path.iter().find(|&&p| !map.is_sea(p));
+            let resting =
+                d.assignment == Assignment::Recovering && landing.is_some_and(|&p| !ours(p));
+            let short = !map.is_sea(next) && org_permille(map, d) < map.rules.min_advance_org;
+            !ours(next) && (resting || short)
+        })
 }
 
 impl Desk {
@@ -90,9 +103,12 @@ impl Desk {
             tick: None,
             control: Vec::new(),
             factories: Vec::new(),
+            hubs: Vec::new(),
+            landings: Landings::new(),
             enemies: Vec::new(),
             divisions: Vec::new(),
             armies: Vec::new(),
+            fleets: Fleets::default(),
             founding: 0,
             leaving: Vec::new(),
             put_off: Vec::new(),
@@ -129,13 +145,14 @@ impl Desk {
         view: &View,
         joining: &[DivisionId],
     ) {
+        let first = self.tick.is_none();
         let missed = self
             .tick
             .is_some_and(|tick| view.tick != tick.saturating_add(1));
         self.tick = Some(view.tick);
         self.founding = 0;
         self.gathering.clear();
-        self.see_factories(view);
+        let rebuilt = self.see_sites(view);
         let gone = self.meet_corps(view);
         self.enemies.clear();
         let enemies = view.divisions.iter().filter(|d| d.own.is_none());
@@ -148,33 +165,50 @@ impl Desk {
             broken,
             strayed,
             diverged,
-        } = self.follow_divisions(view, missed, &gone, joining);
+        } = self.follow_divisions(map, view, missed, &gone, joining);
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
-        self.call_off(diverged);
+        self.call_off(map, diverged);
         self.take_ground(&before);
         self.break_off(&broken);
         if before != self.control {
             self.retarget(map, &before);
+        } else if rebuilt {
+            self.appraise_coasts(map);
         }
+        self.see_landings(map, view);
         self.advance_orders();
         self.arrivals();
         self.settle();
         self.mark_losses(map);
         self.divisions.retain(Division::is_alive);
         self.meet_divisions(view);
+        if first {
+            self.form_fleets(map);
+        } else {
+            self.keep_fleets(map);
+        }
     }
 
-    /// 뷰의 공장 레벨을 옮겨 적는다. 공장은 짓거나 부서질 때만 바뀌므로 대개 그대로다.
-    pub(crate) fn see_factories(&mut self, view: &View) {
+    /// 뷰의 공장과 허브 레벨을 옮겨 적는다. 짓거나 부서질 때만 바뀌므로 대개 그대로다. 달라졌으면 참이다.
+    pub(crate) fn see_sites(&mut self, view: &View) -> bool {
+        let known = self.factories.iter().zip(&self.hubs);
         let same = self.factories.len() == view.provinces.len()
-            && self
-                .factories
-                .iter()
+            && known
                 .zip(&view.provinces)
-                .all(|(&a, p)| a == p.factory);
+                .all(|((&factory, &hub), p)| (factory, hub) == (p.factory, p.hub));
         if !same {
             self.factories = view.provinces.iter().map(|p| p.factory).collect();
+            self.hubs = view.provinces.iter().map(|p| p.hub).collect();
+        }
+        !same
+    }
+
+    /// 칸마다의 시설.
+    pub(crate) fn sites(&self) -> Sites<'_> {
+        Sites {
+            factories: &self.factories,
+            hubs: &self.hubs,
         }
     }
 
@@ -219,15 +253,15 @@ impl Desk {
     }
 
     /// 사단의 소속을 서버의 것으로 고친다. `gone`은 해체된 군단들이다. 그 번호로 새로 생긴 군단의 사단일 수 있다.
-    fn follow_corps(&mut self, index: usize, corps: Option<ArmyId>, gone: &[ArmyId]) {
+    fn follow_corps(&mut self, map: &Map, index: usize, corps: Option<ArmyId>, gone: &[ArmyId]) {
         if self.divisions[index]
             .corps
             .is_some_and(|id| gone.contains(&id))
         {
-            self.release(index);
+            self.release(map, index);
         }
         if self.divisions[index].corps != corps {
-            self.transfer(index, corps);
+            self.transfer(map, index, corps);
         }
     }
 
@@ -235,21 +269,26 @@ impl Desk {
     /// 차례대로 적용한다. `pending`은 서버가 접수했고 아직 적용하지 않은 명령이다.
     ///
     /// 해체된 군단들을 돌려준다.
-    pub(crate) fn realign(&mut self, view: &View, pending: &[sim::Order]) -> Vec<ArmyId> {
+    pub(crate) fn realign(
+        &mut self,
+        map: &Map,
+        view: &View,
+        pending: &[sim::Order],
+    ) -> Vec<ArmyId> {
         let mut gone = self.meet_corps(view);
         self.founding = 0;
         for index in 0..self.divisions.len() {
             let seen = view.division(self.divisions[index].id);
             if let Some(own) = seen.and_then(|d| d.own.as_ref()) {
-                self.follow_corps(index, own.army, &gone);
+                self.follow_corps(map, index, own.army, &gone);
             }
         }
         for order in pending {
             // 서버가 접수한 것이므로 거부될 일이 없다. 거부되면 다음 뷰가 맞춘다.
             match order {
-                sim::Order::Assign { divisions, to } => drop(self.assign(divisions, *to)),
+                sim::Order::Assign { divisions, to } => drop(self.assign(map, divisions, *to)),
                 &sim::Order::DissolveCorps { army } if self.dissolve(army).is_ok() => {
-                    self.disband();
+                    self.disband(map);
                     gone.push(army.id);
                 }
                 _ => {}
@@ -264,6 +303,7 @@ impl Desk {
     /// `joining`의 사단은 소속을 고치지 않는다: 되돌리면 새 군단의 일로 걷던 길을 거뒀다가 또 낸다.
     fn follow_divisions(
         &mut self,
+        map: &Map,
         view: &View,
         missed: bool,
         gone: &[ArmyId],
@@ -279,10 +319,10 @@ impl Desk {
             let waits = joining.contains(&self.divisions[i].id);
             let corps = self.divisions[i].corps;
             if !waits {
-                self.follow_corps(i, own.army, gone);
+                self.follow_corps(map, i, own.army, gone);
             } else if corps.is_some_and(|id| gone.contains(&id)) {
                 // 옮겨 갈 군단이 먼저 없어졌다. 거기 든 적이 없으므로, 해체된 군단의 사단처럼 걷던 길을 마저 걷지 않고 제 군단의 일을 한다.
-                self.follow_corps(i, own.army, &[]);
+                self.follow_corps(map, i, own.army, &[]);
             }
             let d = &mut self.divisions[i];
             let was_retreating = d.retreating;
@@ -331,7 +371,7 @@ impl Desk {
                 d.retreating = seen.retreating;
                 d.path = own.path.iter().copied().collect();
             }
-            if missed && !seen.retreating && !self.keeps_to(&self.divisions[i], &own.path) {
+            if missed && !seen.retreating && !self.keeps_to(map, &self.divisions[i], &own.path) {
                 diverged.push((i, own.path.clone()));
             }
         }
@@ -343,8 +383,8 @@ impl Desk {
     }
 
     /// 서버에 남은 길(`given`)이 참모가 준 길의 앞부분인가. 다 걸었으면 둘 다 비어 있다.
-    fn keeps_to(&self, d: &Division, given: &[ProvinceId]) -> bool {
-        let route = self.route(d);
+    fn keeps_to(&self, map: &Map, d: &Division, given: &[ProvinceId]) -> bool {
+        let route = self.route(map, d);
         route.starts_with(given) && (route.is_empty() || !given.is_empty())
     }
 
@@ -353,7 +393,7 @@ impl Desk {
     ///
     /// 직접 받은 명령은 서버에 남은 길까지만 간다. 남은 길이 없으면 세운다. 집결하던 사단은 군단의
     /// 문턱까지 회복한 것을 보고 나서게 한다. 군단의 자리는 거두고 다시 나눈다.
-    fn call_off(&mut self, diverged: Vec<(usize, Vec<ProvinceId>)>) {
+    fn call_off(&mut self, map: &Map, diverged: Vec<(usize, Vec<ProvinceId>)>) {
         for (i, given) in diverged {
             let d = &mut self.divisions[i];
             d.path.clear();
@@ -362,6 +402,9 @@ impl Desk {
                     d.waypoints.clear();
                     d.path = given.into();
                     d.assignment = Assignment::Manual;
+                    if d.landing {
+                        d.land_first(map);
+                    }
                     finish_orders(&mut self.armies, d);
                 }
                 Assignment::Withdraw => finish_orders(&mut self.armies, d),
@@ -393,8 +436,9 @@ impl Desk {
             match d.assignment {
                 Assignment::Manual => {
                     let ours = |p: ProvinceId| control[p.index()] == faction;
+                    let unit = map.unit_type(d.unit_type);
                     let path =
-                        goal.and_then(|to| pathfinder.find_direct(map, ours, d.location, to));
+                        goal.and_then(|to| pathfinder.find_direct(map, unit, ours, d.location, to));
                     d.path = path.unwrap_or_default();
                     finish_orders(&mut self.armies, d);
                 }
@@ -531,15 +575,24 @@ impl Desk {
         self.withdraw(map);
     }
 
-    /// 직접 받은 명령을 마친 사단을 쌓아 둔 다음 목적지로 보낸다. 길은 지금의 통제권으로 찾는다.
+    /// 직접 받은 명령을 마친 사단을 쌓아 둔 다음 목적지로 보낸다. 길은 지금의 통제권으로 찾는다. 배를 탈 해안을 잃어
+    /// 길이 없으면 거기서 멈춘다. 다음 목적지는 앞의 곳에 간 다음의 일이라 건너뛰지 않는다.
     fn start_next(&mut self, map: &Map, pathfinder: &mut Pathfinder) {
         let (control, faction) = (&self.control, Some(self.faction));
         let ours = |p: ProvinceId| control[p.index()] == faction;
         for d in &mut self.divisions {
             while !d.waypoints.is_empty() && d.path.is_empty() && d.entered_from.is_none() {
                 let to = d.waypoints.remove(0);
-                if let Some(path) = pathfinder.find_direct(map, ours, d.location, to) {
+                let unit = map.unit_type(d.unit_type);
+                if let Some(mut path) = pathfinder.find_direct(map, unit, ours, d.location, to) {
+                    if d.landing {
+                        // 안쪽을 찍어 두었어도 내린 데서 멈춘다.
+                        let shore = path.iter().position(|&p| !map.is_sea(p));
+                        path.truncate(shore.map_or(path.len(), |i| i + 1));
+                    }
                     d.walk(path);
+                } else if to != d.location {
+                    d.waypoints.clear();
                 }
                 // 이미 와 있는 곳이면 건너뛴다. 남은 곳이 없으면 명령을 마친 것이다.
                 finish_orders(&mut self.armies, d);
@@ -555,7 +608,8 @@ impl Desk {
             .map(|&c| c == Some(self.faction))
             .collect();
         costs.follow(map, &ours);
-        let mut members = self.members();
+        let mut members = self.members(map);
+        self.note_ways(&members);
         // 직접 이동을 마치거나 전투에서 이탈한 사단의 군단에 표시된 변경을 야전군도 반영한다. 야전군의 국경을 따로 맡은 군단의
         // 변화는 야전군의 것이 아니다: 그 군단이 멈추거나 사단을 잃어도 야전군의 사단은 제자리에 있다.
         for i in 0..self.armies.len() {
@@ -572,6 +626,7 @@ impl Desk {
                 }
             }
         }
+        let adrift = self.leave_out_adrift(map, &mut members);
         for (index, members) in members.iter_mut().enumerate() {
             let army = &self.armies[index];
             if army.dissolved || !army.active() {
@@ -592,6 +647,7 @@ impl Desk {
                 control: &self.control,
                 enemies: &self.enemies,
                 armies: &self.armies,
+                landings: &self.landings,
                 pathfinder,
                 pairs,
                 costs,
@@ -602,6 +658,76 @@ impl Desk {
             army.sectors = sectors;
             army.redeploy = false;
         }
+        self.tell_apart(map, &members, &adrift);
+    }
+
+    /// 바다에 선 사단을 작전의 배치에서 뺀다. 작전은 배를 타지 않으므로 줄 자리가 없다. 조직마다 뺀 사단이 있는가를 돌려준다.
+    fn leave_out_adrift(&self, map: &Map, members: &mut [Vec<usize>]) -> Vec<bool> {
+        let left_out = self.armies.iter().zip(members).map(|(army, members)| {
+            let all = members.len();
+            if army.destination.is_none() {
+                members.retain(|&i| !map.is_sea(self.divisions[i].location));
+            }
+            members.len() < all
+        });
+        left_out.collect()
+    }
+
+    /// 따라가지 못하는 사단이 있는 조직에 그 까닭([`Wait::Apart`])을 적는다. 더 급한 까닭은 그대로 둔다. 데려오거나 잃으면
+    /// 배치를 다시 정하면서 지워진다.
+    ///
+    /// 작전에서는 바다에 선 사단(`adrift`)과, 자리를 받은 사단들과 땅으로 이어지지 않은 곳에 하는 일 없이 있는 사단이다. 누구의
+    /// 땅인지는 보지 않는다: 같은 땅덩이에서 적에게 막힌 것은 싸워서 풀 일이다. 집결에서는 바다에서 조직력을 기다리는
+    /// 사단이다. 거기서는 돌아오지 않는다.
+    fn tell_apart(&mut self, map: &Map, members: &[Vec<usize>], adrift: &[bool]) {
+        for (index, troops) in members.iter().enumerate() {
+            let army = &self.armies[index];
+            if army.dissolved || !army.active() {
+                continue;
+            }
+            let apart = if army.destination.is_some() {
+                troops
+                    .iter()
+                    .any(|&i| self.stuck_at_sea(map, &self.divisions[i]))
+            } else {
+                adrift[index] || self.is_split(map, troops)
+            };
+            let wait = &mut self.armies[index].wait;
+            match (apart, *wait) {
+                (true, None | Some(Wait::Partial | Wait::Recovering)) => *wait = Some(Wait::Apart),
+                (true, Some(Wait::NoDivisions)) if adrift[index] => *wait = Some(Wait::Apart),
+                _ => {}
+            }
+        }
+    }
+
+    /// 바다에서, 돌아오지 않을 조직력을 기다리는가.
+    fn stuck_at_sea(&self, map: &Map, d: &Division) -> bool {
+        map.is_sea(d.location)
+            && (held_back(map, &self.control, self.faction, d)
+                || (d.assignment == Assignment::Recovering && d.post != Some(d.location)))
+    }
+
+    /// 일하는 사단이 하나도 없는 땅덩이에 하는 일 없는 사단이 있는가. 아무도 일하지 않으면 다른 까닭이 있다.
+    fn is_split(&self, map: &Map, troops: &[usize]) -> bool {
+        let idle = |i: usize| self.divisions[i].assignment == Assignment::Idle;
+        if !troops.iter().any(|&i| idle(i)) || troops.iter().all(|&i| idle(i)) {
+            return false;
+        }
+        let land = |p: ProvinceId| map.passable(p);
+        let Some(lands) = placement::lands(map, land, troops, &self.divisions) else {
+            return false;
+        };
+        let at_work: Vec<_> = troops
+            .iter()
+            .zip(&lands)
+            .filter(|(i, _)| !idle(**i))
+            .collect();
+        let deserted = |land: &usize| at_work.iter().all(|(_, busy)| *busy != land);
+        troops
+            .iter()
+            .zip(&lands)
+            .any(|(&i, land)| idle(i) && deserted(land))
     }
 
     /// 통제권·편성·명령이 그대로면 전선과 확보한 지역을 지키던 사단은 계속 그 자리로 간다. 출발 대기
@@ -615,7 +741,9 @@ impl Desk {
             Some(Mission::Front { .. } | Mission::Occupy(_))
         );
         let holding = |&i: &usize| self.divisions[i].assignment == Assignment::Hold;
-        let still = !army.redeploy && army.wait.is_none() && army.destination.is_none();
+        // 따라가지 못하는 사단이 있다는 것은 나머지의 자리와 상관이 없다.
+        let waits = army.wait.is_some_and(|wait| wait != Wait::Apart);
+        let still = !army.redeploy && !waits && army.destination.is_none();
         still && keeps && members.iter().all(holding)
     }
 
@@ -642,25 +770,39 @@ impl Desk {
             if !army.field || !shared || army.destination.is_some() {
                 continue;
             }
-            let area = match army.queue.first() {
-                Some(Mission::Occupy(area)) => area.clone(),
-                front => front_cells(front).unwrap_or_default(),
-            };
-            let mut troops: Vec<_> = self.troops(index).collect();
-            if area.is_empty() || troops.is_empty() {
+            // 바다에 선 사단은 구간을 나눌 때 세지 않는다([`Desk::leave_out_adrift`]).
+            let ashore = |&i: &usize| !map.is_sea(self.divisions[i].location);
+            let mut troops: Vec<_> = self.troops(index).filter(ashore).collect();
+            if troops.is_empty() {
                 continue;
             }
             troops.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
-            let deployment = Deployment {
+            let mut deployment = Deployment {
                 map,
                 faction: self.faction,
                 control: &self.control,
                 enemies: &self.enemies,
                 armies: &self.armies,
+                landings: &self.landings,
                 pathfinder,
                 pairs,
                 costs,
             };
+            let mission = army.queue.first();
+            let guards = coast::guarded(mission).is_some_and(|coast| !coast.is_empty());
+            if let Some(front) = mission.filter(|_| guards) {
+                // 어느 군단이 어느 칸에 몇을 세우는지는 [`Desk::mark_uneven`]이 견준다. 한 칸에 두 군단이 설 수도 있다.
+                let guard = deployment.deal(army, front, &troops, &self.divisions);
+                self.armies[index].sectors = guard.sectors;
+                continue;
+            }
+            let area = match mission {
+                Some(Mission::Occupy(area)) => area.clone(),
+                front => front_cells(front).unwrap_or_default(),
+            };
+            if area.is_empty() {
+                continue;
+            }
             let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
             // 제 군단의 구간이 아닌 칸에 선 사단은 맡은 칸이 없다. 전선의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
             for &i in troops.iter().filter(|_| army.running) {
@@ -701,6 +843,7 @@ impl Desk {
                 control: &self.control,
                 enemies: &self.enemies,
                 armies: &self.armies,
+                landings: &self.landings,
                 pathfinder,
                 pairs,
                 costs,
@@ -720,16 +863,20 @@ impl Desk {
     }
 
     /// 조직마다 실제로 명령을 내릴 가용 사단의 칸 번호. 따를 명령이 없는 사단은 하던 자동 이동을
-    /// 거둔다: 중지된 군단은 야전군으로 복귀하지 않는다.
-    fn members(&mut self) -> Vec<Vec<usize>> {
+    /// 거둔다: 중지된 군단은 야전군으로 복귀하지 않는다. 바다를 건너는 중이면 내린 다음에 멈춘다.
+    fn members(&mut self, map: &Map) -> Vec<Vec<usize>> {
         let mut members = vec![Vec::new(); self.armies.len()];
-        for (i, d) in self.divisions.iter_mut().enumerate() {
+        for i in 0..self.divisions.len() {
+            let crossing = self.is_crossing(map, &self.divisions[i]);
+            let d = &mut self.divisions[i];
             let Some(corps) = d.corps.filter(|_| d.available()) else {
                 continue;
             };
             let owner = army::effective(&self.armies, corps);
             if let Some(owner) = owner.filter(|&owner| self.armies[owner].active()) {
                 members[owner].push(i);
+            } else if crossing {
+                d.finish_crossing(map);
             } else if d.assignment != Assignment::Idle {
                 d.stop();
             }
@@ -737,19 +884,31 @@ impl Desk {
         members
     }
 
-    /// 적 칸에서 스스로 물러나는 사단의 길. 떠나온 칸이 아직 아군 땅이면 그리로 가고, 빼앗겼으면
+    /// 사단마다 따르는 조직이 어디로 가는지 적는다([`Division::onward`]). 모으는 조직이 아니면 지운다.
+    fn note_ways(&mut self, members: &[Vec<usize>]) {
+        for (army, members) in self.armies.iter().zip(members) {
+            let bound = army.bound_for();
+            for &i in members {
+                self.divisions[i].onward.clone_from(&bound);
+            }
+        }
+    }
+
+    /// 적 칸에서 스스로 물러나는 사단의 길. 떠나온 칸이 아직 아군 땅이거나 바다면 그리로 가고, 빼앗겼으면
     /// 후퇴와 같은 규칙으로 고른다(rules.md §3). 갈 곳이 없으면 생길 때까지 그 자리에서 싸운다.
+    /// 떠나온 곳이 아닌 바다로는 스스로 나가지 않는다: 항구가 아니면 병력의 절반을 잃는다.
     fn withdraw(&mut self, map: &Map) {
         for i in 0..self.divisions.len() {
             let d = &self.divisions[i];
             if d.assignment != Assignment::Withdraw
-                || d.next_province().is_some_and(|p| self.ours(p))
+                || d.next_province()
+                    .is_some_and(|p| self.ours(p) || map.is_sea(p))
             {
                 continue;
             }
             let home = d
                 .entered_from
-                .filter(|&p| self.ours(p))
+                .filter(|&p| self.ours(p) || map.is_sea(p))
                 .or_else(|| self.refuge(map, d));
             self.divisions[i].walk(home.into_iter().collect());
         }
@@ -776,18 +935,23 @@ impl Desk {
     /// 사단에게 실제로 걷게 할 길.
     ///
     /// 서버는 군단의 문턱을 모르므로, 공격이 끊겨 문턱까지 회복하기를 기다리는 사단에게는 적지 앞
-    /// 칸까지의 길만 준다. 이미 걷고 있는 걸음은 잇는다. 길이의 상한을 넘는 길은 앞부분만 주고,
-    /// 걷는 동안 나머지를 잇는다.
-    pub(crate) fn route(&self, d: &Division) -> Vec<ProvinceId> {
+    /// 칸까지의 길만 준다. 바다 건너의 적지로 가던 사단이면 배를 타기 전의 해안까지이고, 이미 바다에 있으면 그 자리다:
+    /// 바다에서는 조직력이 돌아오지 않으므로 새 명령을 기다린다. 이미 걷고 있는 걸음은 잇는다. 길이의 상한을 넘는 길은
+    /// 앞부분만 주고, 걷는 동안 나머지를 잇는다.
+    pub(crate) fn route(&self, map: &Map, d: &Division) -> Vec<ProvinceId> {
         let resting = d.assignment == Assignment::Recovering;
         let walking = usize::from(d.progress > 0);
-        let open = |&(step, &p): &(usize, &ProvinceId)| !resting || step < walking || self.ours(p);
-        d.path
-            .iter()
-            .enumerate()
-            .take_while(open)
-            .take(MAX_PATH)
-            .map(|(_, &p)| p)
-            .collect()
+        let hostile = |&p: &ProvinceId| !self.ours(p) && !map.is_sea(p);
+        let mut length = d.path.len();
+        if resting && let Some(first) = d.path.iter().skip(walking).position(hostile) {
+            // 그 앞의 바다로도 나서지 않는다.
+            let before = d.path.iter().skip(walking).take(first);
+            let shore = before
+                .enumerate()
+                .filter(|(_, p)| !map.is_sea(**p))
+                .max_by_key(|(at, _)| *at);
+            length = walking + shore.map_or(0, |(at, _)| at + 1);
+        }
+        d.path.iter().copied().take(length.min(MAX_PATH)).collect()
     }
 }
