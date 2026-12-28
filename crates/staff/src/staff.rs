@@ -8,9 +8,12 @@ use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::{self, Army};
+use crate::chase::Chase;
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
 use crate::division::{Assignment, Division};
+use crate::escort::{Broken, Escort, Landed};
+use crate::fleets::Fleet;
 use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
@@ -73,6 +76,8 @@ struct Sent {
     awaited: bool,
     /// 낸 뒤에 새 뷰를 봤는데, 그것도 이 이동이 닿기 전의 것이었다.
     carried: bool,
+    /// 앞에 낸 것이 아직 보이지 않을 때, 그것과 다른 쪽으로 돌려 낸 것인가.
+    turned: bool,
 }
 
 impl Sent {
@@ -165,6 +170,7 @@ impl Staff {
         let waiting = restart::marches(pending).into_iter();
         let waiting = waiting.map(|(id, (path, afresh))| {
             let sent = Sent {
+                turned: false,
                 path: path.to_vec(),
                 afresh,
                 late: false,
@@ -198,7 +204,7 @@ impl Staff {
             if let Some(decided) = self.decided.take() {
                 self.desk = decided;
             }
-            self.desk.disband();
+            self.desk.disband(&self.map);
             for &army in &gone {
                 self.production.forget_corps(army);
             }
@@ -220,6 +226,15 @@ impl Staff {
         );
         for army in gone {
             self.production.forget_given_up(army);
+        }
+        let forbidden = self.production.seaways.forbidden();
+        let troubled = self.production.supply.troubled(view, forbidden);
+        let (map, pathfinder) = (&self.map, &mut self.pathfinder);
+        // 쫓기를 먼저 본다. 놓쳤으면 이번에 바로 제자리로 돌려보낸다.
+        let pursued = self.desk.pursue(map, pathfinder, view);
+        let escorted = self.desk.accompany(map, pathfinder);
+        if self.desk.patrol(map, pathfinder, view, &troubled) || pursued || escorted {
+            self.decided = None;
         }
         self.recall(view);
         self.note_marching(view);
@@ -300,6 +315,17 @@ impl Staff {
                     return Err(Refusal::InvalidTarget);
                 }
                 self.production.supply.rally_at(province, on);
+                return Ok(());
+            }
+            Order::ForbidWaters { waters, on } => {
+                if waters.iter().any(|p| p.index() >= self.map.provinces.len()) {
+                    return Err(Refusal::UnknownProvince);
+                }
+                if waters.iter().any(|&p| !self.map.is_sea(p)) {
+                    return Err(Refusal::InvalidTarget);
+                }
+                self.production.seaways.forbid(waters, *on);
+                self.production.supply.judged = None;
                 return Ok(());
             }
             &Order::Favor { army, on } => {
@@ -388,7 +414,10 @@ impl Staff {
                 }
             });
             self.given += 1;
+            let before = self.sent.get(&division);
+            let turned = before.is_some_and(|b| b.turned || b.path.first() != route.first());
             let sent = Sent {
+                turned,
                 path: route,
                 afresh,
                 late: false,
@@ -411,14 +440,20 @@ impl Staff {
             .filter(|d| !d.retreating)
             .filter_map(|d| {
                 let (seen, progress) = self.marching.get(&d.id)?;
-                let route = desk.route(d);
+                let route = desk.route(&self.map, d);
                 // 자리를 잃었다가 같은 쪽으로 다시 나서는 사단은 걸음을 처음부터 걷는다. 서버는 첫 칸이
                 // 같으면 진행도를 이으므로 그러지 말라고 적는다.
+                let sent = self.sent.get(&d.id);
+                // 다른 쪽으로 가라고 낸 것이 아직 보이지 않을 때 마음을 되돌린 것이면 그러지 않는다. 그것이 먼저 닿았으면 서버가 이미 걸음을
+                // 되돌렸고, 닿지 않았으면 잃은 걸음이 없다.
+                let turned =
+                    sent.is_some_and(|sent| sent.turned || sent.path.first() != route.first());
                 let afresh = d.progress == 0
                     && *progress > 0
+                    && !turned
                     && !route.is_empty()
                     && route.first() == seen.first();
-                let known = match self.sent.get(&d.id) {
+                let known = match sent {
                     Some(sent) => sent.covers(&route, afresh),
                     None => *seen == route && !afresh,
                 };
@@ -430,7 +465,7 @@ impl Staff {
     fn decide(&mut self) {
         if self.decided.is_none() && self.desk.tick.is_some() {
             let mut desk = self.desk.clone();
-            desk.disband();
+            desk.disband(&self.map);
             let buffers = (&mut self.pathfinder, &mut self.pairs, &mut self.costs);
             desk.decide(&self.map, buffers);
             self.decided = Some(desk);
@@ -465,6 +500,31 @@ impl Staff {
         &self.latest().divisions
     }
 
+    /// 함대. 번호 순이다.
+    pub fn fleets(&self) -> &[Fleet] {
+        &self.desk.fleets.list
+    }
+
+    /// 함께 건너는 군함과 사단들.
+    pub fn escorts(&self) -> &[Escort] {
+        &self.desk.fleets.escorts
+    }
+
+    /// 이번 뷰에 깨진 호위와 두고 간 사단.
+    pub fn broken_escorts(&self) -> &[Broken] {
+        &self.desk.fleets.broken
+    }
+
+    /// 마지막 뷰에 모두 내려 끝난 호위들.
+    pub fn landed_escorts(&self) -> &[Landed] {
+        &self.desk.fleets.landed
+    }
+
+    /// 적 군함을 쫓는 군함들.
+    pub fn chases(&self) -> &[Chase] {
+        &self.desk.fleets.chases
+    }
+
     /// 마지막 뷰까지 따라간 계획. 다음 틱에 할 일은 아직 정하지 않은 것이다. 서버가 작전을 돌린 판과
     /// 틱의 끝에서 견주는 검사와, 지시하기 전에 계획을 읽는 상대의 방침이 쓴다. 방금 고친 계획까지 들어 있다.
     pub fn observed(&self) -> (&[Army], &[Division]) {
@@ -475,16 +535,28 @@ impl Staff {
     ///
     /// 서버는 이 사단에게 길이 남은 것을 모르므로 뷰의 `halt`에 나오지 않는다.
     pub fn resting(&mut self) -> Vec<DivisionId> {
-        let desk = self.latest();
+        self.decide();
+        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        // 배를 타는 데는 문턱이 없다.
+        let hostile = |p: ProvinceId| !desk.ours(p) && !self.map.is_sea(p);
         desk.divisions
             .iter()
             .filter(|d| {
                 d.assignment == Assignment::Recovering
                     && d.progress == 0
-                    && d.next_province().is_some_and(|p| !desk.ours(p))
+                    && d.next_province().is_some_and(hostile)
             })
             .map(|d| d.id)
             .collect()
+    }
+
+    /// 전선을 맡은 조직이 지금의 사단으로 꼭 지킬 항구(operations.md §5.2). 조직의 번호 순이고, 없는 조직은 뺀다.
+    pub fn due_ports(&mut self) -> Vec<(ArmyId, Vec<ProvinceId>)> {
+        self.decide();
+        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        let armies = desk.armies.iter().enumerate();
+        let due = armies.map(|(i, army)| (army.id, desk.due_ports(&self.map, i)));
+        due.filter(|(_, ports)| !ports.is_empty()).collect()
     }
 
     /// 자동 생산 목록.
@@ -545,6 +617,21 @@ impl Staff {
     /// 길이 막은 곳 가운데, 더 나를 길은 있지만 값을 댈 재고가 모자란 곳. 번호 순이다.
     pub fn unpaid(&self) -> &[ProvinceId] {
         &self.production.supply.unpaid
+    }
+
+    /// 바다로 보급을 받아야 하는데 오는 바닷길이 모두 막힌 항구. 번호 순이다.
+    pub fn shut_ports(&self) -> &[ProvinceId] {
+        &self.production.supply.shut
+    }
+
+    /// 플레이어가 보급을 막은 바다. 번호 순이다.
+    pub fn forbidden_waters(&self) -> &[ProvinceId] {
+        self.production.seaways.forbidden()
+    }
+
+    /// 바다로 보급을 받아야 하는데 막은 바다 때문에 올 길이 없는 항구. 번호 순이다.
+    pub fn severed_ports(&self) -> &[ProvinceId] {
+        &self.production.supply.severed
     }
 
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.

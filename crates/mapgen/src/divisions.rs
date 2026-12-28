@@ -2,6 +2,7 @@
 //! (land-war-plan.md §4의 10번, m2-plan.md §10). 그리고 진영마다 군 셋으로 묶는다
 //! (operations-plan.md §5.1).
 
+use crate::choose::first_max_by_key;
 use crate::map::{Army, Division, Map, Unit};
 
 /// 진영마다 국경에 서는 사단(보병과 돌파)의 수.
@@ -12,6 +13,9 @@ pub const BREAKTHROUGH_EACH: usize = ARMIES_EACH;
 pub const ARMOR_EACH: usize = 6;
 /// 진영마다 군의 수. 국경의 사단과 기갑이 이 수로 나누어떨어진다.
 pub const ARMIES_EACH: usize = 3;
+
+/// 진영마다 처음 군함의 수.
+pub const SHIPS_EACH: usize = 2;
 
 /// 한 군의 국경 자리 가운데 돌파사단이 서는 자리(0부터): 넷째. 보병 사이에 선다.
 const BREAKTHROUGH_SLOT: usize = 3;
@@ -86,7 +90,7 @@ pub(crate) fn divisions(map: &mut Map) {
                     unit: unit_of[k],
                     name,
                     at,
-                    army: army_of[k],
+                    army: Some(army_of[k]),
                 });
             }
         }
@@ -104,7 +108,32 @@ pub(crate) fn divisions(map: &mut Map) {
                 unit: Unit::Armor,
                 name: format!("{} Armored", ordinal(k + 1)),
                 at: around[k % around.len()],
-                army: first_army + k * ARMIES_EACH / ARMOR_EACH,
+                army: Some(first_army + k * ARMIES_EACH / ARMOR_EACH),
+            });
+        }
+    }
+}
+
+/// 진영마다 가장 큰 항구의 앞바다에 군함을 [`SHIPS_EACH`]척 놓는다. 항구(다른 바다로 이어지는 바다에 닿은 허브)가 없는 진영이 하나라도
+/// 있으면 아무도 받지 않는다. 처음의 조건이 같아야 하기 때문이다.
+pub(crate) fn ships(map: &mut Map) {
+    let ports: Option<Vec<usize>> = (0..map.factions.len())
+        .map(|f| {
+            let own = map
+                .land_provinces()
+                .filter(|&p| map.faction_of(p) == Some(f) && map.provinces[p].hub > 0);
+            first_max_by_key(own.filter(|&p| map.is_harbor(p)), |p| map.provinces[p].hub)
+        })
+        .collect();
+    for (faction, port) in ports.unwrap_or_default().into_iter().enumerate() {
+        let at = map.roadstead(port).expect("해안에는 맞닿은 바다가 있다");
+        for k in 0..SHIPS_EACH {
+            map.divisions.push(Division {
+                faction,
+                unit: Unit::Warship,
+                name: format!("{} Warship", ordinal(k + 1)),
+                at,
+                army: None,
             });
         }
     }

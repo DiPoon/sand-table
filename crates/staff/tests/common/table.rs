@@ -130,12 +130,31 @@ impl std::fmt::Debug for State {
 }
 
 impl State {
+    /// 이 참모를 거치지 않고 낸 명령. 다른 브라우저에서 낸 것이 그렇다. 다음 틱에 적용된다.
+    #[allow(dead_code)] // 이것을 쓰지 않는 검사 파일도 있다
+    pub fn give_elsewhere(&mut self, faction: FactionId, order: sim::Order) {
+        self.waiting.push(sim::Command { faction, order });
+    }
+
     pub fn division(&self, id: DivisionId) -> Option<&Division> {
         self.divisions.iter().find(|d| d.id == id)
     }
 
     pub fn army(&self, id: ArmyId) -> Option<&Army> {
         self.armies.get(id.index()?)
+    }
+
+    /// 화면이 보는, 군단이 기다리는 까닭. [`Army::wait`]은 다음 틱에 할 일을 정하기 전의 것이다.
+    pub fn told(&self, corps: ArmyId) -> Option<staff::Wait> {
+        let mut staff = self.staffs[self.army(corps)?.faction.index()].clone();
+        staff.armies().find(|a| a.id == corps)?.wait
+    }
+
+    /// 진영의 전선이 지금의 사단으로 꼭 지킬 항구.
+    #[allow(dead_code)] // 이것을 쓰지 않는 검사 파일도 있다
+    pub fn due_ports(&self, faction: FactionId) -> Vec<ProvinceId> {
+        let due = self.staffs[faction.index()].clone().due_ports();
+        due.into_iter().flat_map(|(_, ports)| ports).collect()
     }
 
     pub fn controller(&self, p: ProvinceId) -> Option<FactionId> {
@@ -467,10 +486,18 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         Order::Move { .. }
         | Order::MoveNext { .. }
         | Order::Recall { .. }
+        | Order::AssignShips { .. }
+        | Order::MoveFleet { .. }
+        | Order::MoveFleetNext { .. }
+        | Order::RecallFleet { .. }
+        | Order::WatchFleet { .. }
+        | Order::Chase { .. }
+        | Order::Escort { .. }
         | Order::Assign { .. }
         | Order::SetProduction(_)
         | Order::TakeWorks { .. }
         | Order::Rally { .. }
+        | Order::ForbidWaters { .. }
         | Order::Dropped(_)
         | Order::Cancelled { .. } => {}
         Order::AttachCorps { army, field } => {

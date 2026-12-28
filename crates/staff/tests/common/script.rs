@@ -271,7 +271,9 @@ impl Script {
                 by: None,
             }
         } else {
-            let unit = self.dice.roll(world.unit_types.len());
+            // 군함은 항구에서만 만든다. 여기서는 육지의 유닛만 고른다.
+            let land = world.unit_types.iter().filter(|u| !u.naval).count();
+            let unit = self.dice.roll(land);
             sim::Order::Raise {
                 at,
                 unit_type: UnitTypeId(u16::try_from(unit).unwrap()),

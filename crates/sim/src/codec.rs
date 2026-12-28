@@ -22,13 +22,13 @@ use crate::command::{Build, Command, Membership, Order};
 use crate::id::{
     ArmyId, CommanderId, CorpsRef, DivisionId, FactionId, ProvinceId, SendId, UnitTypeId, WorkId,
 };
-use crate::sends::{Send, Sends};
+use crate::sends::{Loss, Send, Sends};
 use crate::state::{Army, Division, Entry, FactionState, ProvinceState, Rail, Role, State};
 use crate::verdict::{Defeat, DefeatCause};
 use crate::works::{ByList, Hold, Job, Structure, Work};
 use crate::world::{
-    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision,
-    ModeThreshold, OperationRules, Province, River, Rules, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, Lane,
+    ModeThreshold, NavalRules, OperationRules, Province, River, Rules, Terrain, UnitType, World,
 };
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
@@ -46,7 +46,8 @@ use crate::world::{
 /// 12에서 집결과 분배의 상수, 허브가 쓴 분배 능력, 철도의 흐름, 사단과 일의 까닭, 받는 차례가 빠지고,
 /// 걸어 둔 보내기와 철거하는 일, 보통 칸과 길의 상수가 들어왔다(economy.md).
 /// 14에서 일에 누가 시켰고 누가 멈췄는지가, 명령에 목록의 표지와 군단을 만든 틱이 들어왔다.
-const FORMAT: u32 = 14;
+/// 15에서 바다가 들어왔다: 군함이 보급을 쳤는지, 보내기와 칸마다 잃은 양, 바닷길과 바다의 상수.
+const FORMAT: u32 = 15;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -434,6 +435,7 @@ impl State {
                 works,
                 lost,
                 defeat,
+                sunk,
             } = faction;
             for v in [potential, made, repaired, built, mustered, wasted] {
                 encoder.i64(*v);
@@ -449,6 +451,11 @@ impl State {
             }
             encoder.u32(*lost);
             Defeat::encode(defeat.as_ref(), encoder);
+            encoder.write_len(sunk.len());
+            for Loss { at, amount } in sunk {
+                encoder.u32(at.0);
+                encoder.i64(*amount);
+            }
         }
         encoder.write_len(sends.len());
         for Sends { last, list } in sends {
@@ -505,9 +512,9 @@ impl State {
                 work: d.i64()?,
             });
         }
-        // 사단 하나는 적어도 62바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
-        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 8 + 1 + 1 + 1 + 4 + 8 + 4 + 8 + 4).
-        let division_count = d.read_len(62)?;
+        // 사단 하나는 적어도 63바이트다: 이름과 경로가 비어 있을 때의 고정 폭 필드의 합
+        // (4 + 1 + 2 + 4 + 4 + 4 + 4 + 8 + 1 + 1 + 1 + 4 + 8 + 4 + 8 + 4 + 1).
+        let division_count = d.read_len(63)?;
         let mut divisions = Vec::with_capacity(division_count);
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
@@ -518,9 +525,9 @@ impl State {
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
         }
-        // 진영 하나는 일이 비어 있을 때 65바이트다(장부의 수 여섯, 길이 둘, 일의 번호, 잃은
+        // 진영 하나는 목록이 비어 있을 때 69바이트다(장부의 수 여섯, 길이 셋, 일의 번호, 잃은
         // 사단의 수, 진 까닭).
-        let faction_count = d.read_len(65)?;
+        let faction_count = d.read_len(69)?;
         let mut factions = Vec::with_capacity(faction_count);
         for _ in 0..faction_count {
             factions.push(FactionState {
@@ -539,14 +546,22 @@ impl State {
                     .collect::<Result<_, _>>()?,
                 lost: d.u32()?,
                 defeat: Defeat::decode(&mut d)?,
+                sunk: (0..d.read_len(12)?)
+                    .map(|_| {
+                        Ok(Loss {
+                            at: ProvinceId(d.u32()?),
+                            amount: d.i64()?,
+                        })
+                    })
+                    .collect::<Result<_, DecodeError>>()?,
             });
         }
-        // 진영마다 번호와 길이 8바이트, 보내기 하나는 길이 비어 있을 때 24바이트다.
+        // 진영마다 번호와 길이 8바이트, 보내기 하나는 길이 비어 있을 때 32바이트다.
         let sends = (0..d.read_len(8)?)
             .map(|_| {
                 Ok(Sends {
                     last: d.u32()?,
-                    list: (0..d.read_len(24)?)
+                    list: (0..d.read_len(32)?)
                         .map(|_| Send::decode(&mut d))
                         .collect::<Result<_, _>>()?,
                 })
@@ -567,18 +582,20 @@ impl State {
 }
 
 impl Send {
-    /// 번호, 길, 남은 양, 옮긴 양.
+    /// 번호, 길, 남은 양, 옮긴 양, 잃은 양.
     fn encode(&self, e: &mut Encoder) {
         let Send {
             id,
             path,
             left,
             moved,
+            lost,
         } = self;
         e.u32(id.0);
         encode_line(e, path);
         e.i64(*left);
         e.i64(*moved);
+        e.i64(*lost);
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Self, DecodeError> {
@@ -587,6 +604,7 @@ impl Send {
             path: decode_line(d)?,
             left: d.i64()?,
             moved: d.i64()?,
+            lost: d.i64()?,
         })
     }
 }
@@ -790,6 +808,7 @@ impl Division {
             path,
             progress,
             army,
+            raided,
         } = self;
         encoder.u32(id.0);
         encoder.u8(faction.get());
@@ -810,6 +829,7 @@ impl Division {
         }
         encoder.i64(*progress);
         encoder.u32(army_code(*army));
+        encoder.bool(*raided);
     }
 
     fn decode(d: &mut Decoder<'_>) -> Result<Division, DecodeError> {
@@ -840,6 +860,7 @@ impl Division {
         }
         let progress = d.i64()?;
         let army = decode_army(d.u32()?);
+        let raided = d.bool()?;
         Ok(Division {
             id,
             faction,
@@ -855,6 +876,7 @@ impl Division {
             path,
             progress,
             army,
+            raided,
         })
     }
 }
@@ -1196,6 +1218,7 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         vision_range,
         operations,
         economy,
+        naval,
     } = rules;
     for v in [
         roll_min,
@@ -1267,6 +1290,15 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
     }
     e.write_len(*max_sends);
     e.write_len(*max_route);
+    let NavalRules {
+        transport_speed,
+        lane_capacity,
+        raid,
+        rout_loss,
+    } = naval;
+    for v in [transport_speed, lane_capacity, raid, rout_loss] {
+        e.i64(*v);
+    }
 }
 
 fn encode_commander(e: &mut Encoder, commander: &Commander) {
@@ -1290,6 +1322,7 @@ fn encode_terrain(e: &mut Encoder, terrain: &Terrain) {
         defense_bonus,
         combat_width,
         passable,
+        sea,
     } = terrain;
     e.str(key);
     e.str(name);
@@ -1297,6 +1330,7 @@ fn encode_terrain(e: &mut Encoder, terrain: &Terrain) {
     e.i64(*defense_bonus);
     e.i64(*combat_width);
     e.bool(*passable);
+    e.bool(*sea);
 }
 
 fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
@@ -1313,6 +1347,7 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
         reinforce_chance,
         raise_cost,
         raise_pace,
+        naval,
     } = unit;
     e.str(key);
     e.str(name);
@@ -1330,6 +1365,7 @@ fn encode_unit_type(e: &mut Encoder, unit: &UnitType) {
     ] {
         e.i64(*v);
     }
+    e.bool(*naval);
 }
 
 fn encode_province(e: &mut Encoder, province: &Province) {
@@ -1343,6 +1379,7 @@ fn encode_province(e: &mut Encoder, province: &Province) {
         factory,
         coast,
         edges,
+        lanes,
     } = province;
     e.str(key);
     e.str(name);
@@ -1368,6 +1405,11 @@ fn encode_province(e: &mut Encoder, province: &Province) {
             Some(River::Large) => 2,
         });
         e.u8(rail.unwrap_or(0));
+    }
+    e.write_len(lanes.len());
+    for Lane { to, distance } in lanes {
+        e.u32(to.0);
+        e.i64(*distance);
     }
 }
 

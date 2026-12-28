@@ -45,6 +45,8 @@ pub struct SendUpdate {
     pub left: i64,
     /// 지난 틱에 옮긴 양.
     pub moved: i64,
+    /// 그 가운데 바다에서 잃은 양.
+    pub lost: i64,
 }
 
 /// 프로빈스 하나의 새 값.
@@ -187,12 +189,13 @@ fn sends_between(old: &[Send], new: &[Send]) -> (Vec<SendUpdate>, Vec<SendId>) {
     let find = |list: &[Send], id| list.binary_search_by_key(&id, |s| s.id).ok();
     let updates = new.iter().filter_map(|send| {
         let known = find(old, send.id).map(|at| &old[at]);
-        let changed = known.is_none_or(|k| (k.left, k.moved) != (send.left, send.moved));
+        let changed = known.is_none_or(|k| k != send);
         changed.then(|| SendUpdate {
             id: send.id,
             path: known.is_none().then(|| send.path.clone()),
             left: send.left,
             moved: send.moved,
+            lost: send.lost,
         })
     });
     let finished = old.iter().map(|s| s.id);
@@ -274,7 +277,8 @@ impl View {
         for new in &delta.sends {
             match self.sends.binary_search_by_key(&new.id, |s| s.id) {
                 Ok(index) => {
-                    (self.sends[index].left, self.sends[index].moved) = (new.left, new.moved);
+                    let send = &mut self.sends[index];
+                    (send.left, send.moved, send.lost) = (new.left, new.moved, new.lost);
                 }
                 // 길이 없으면 처음 보는 것이 아닌데 모르는 번호다. 서버가 만든 델타에는 없다.
                 Err(index) => {
@@ -286,6 +290,7 @@ impl View {
                                 path: path.clone(),
                                 left: new.left,
                                 moved: new.moved,
+                                lost: new.lost,
                             },
                         );
                     }

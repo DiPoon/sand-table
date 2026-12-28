@@ -123,10 +123,20 @@ canvas.map {
   border: 1px solid #4b5969;
   border-radius: 5px;
 }
+.panel .watch-lanes,
 .panel .cancel-orders {
   padding: 5px 9px;
   border-radius: 5px;
 }
+.panel .watch-facts {
+  width: 100%;
+  font-size: 11px;
+  color: var(--muted);
+}
+.panel .watch-facts:empty {
+  display: none;
+}
+.panel .watch-lanes kbd,
 .panel .cancel-orders kbd {
   margin-left: 5px;
   padding: 0 4px;
@@ -166,6 +176,7 @@ canvas.map {
 }
 
 .panel dd {
+  word-break: keep-all;
   margin: 0;
 }
 
@@ -310,7 +321,8 @@ dd.rail-cut {
 .toasts {
   position: absolute;
   left: 50%;
-  bottom: 44px;
+  /* Above the hint, which has two lines at the most. */
+  bottom: 64px;
   transform: translateX(-50%);
   display: flex;
   /* The newest on top: those below stay where they are. */
@@ -357,10 +369,12 @@ dd.rail-cut {
 
 /* ---- The notices that went by ---- */
 
-.log-button {
+.log-button,
+.enemies-button {
   background: rgba(30, 36, 44, 0.9);
 }
-.log-button .badge {
+.log-button .badge,
+.enemies-button .badge {
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 8px;
@@ -371,10 +385,15 @@ dd.rail-cut {
 }
 .notice-log[hidden],
 .notice-log [hidden],
-.log-button [hidden] {
+.log-button [hidden],
+.enemies-button[hidden],
+.enemies-button [hidden],
+.enemies[hidden],
+.enemies [hidden] {
   display: none;
 }
-.notice-log {
+.notice-log,
+.enemies {
   position: absolute;
   z-index: 1;
   top: 54px;
@@ -389,10 +408,12 @@ dd.rail-cut {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 /* Beside the list of the economy map. */
-.works:not([hidden]) ~ .notice-log {
+.works:not([hidden]) ~ .notice-log,
+.works:not([hidden]) ~ .enemies {
   left: 324px;
 }
-.notice-log p {
+.notice-log p,
+.enemies p {
   margin: 0;
   padding: 10px 12px;
 }
@@ -432,6 +453,45 @@ dd.rail-cut {
 }
 .notice-log .link:hover {
   text-decoration: underline;
+}
+
+.enemies ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+.enemies li + li {
+  border-top: 1px solid var(--line);
+}
+.enemies li button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  word-break: keep-all;
+}
+.enemies li button:hover {
+  background: var(--panel-2);
+}
+.enemies .place,
+.enemies .supply {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--muted);
+}
+.enemies .supply {
+  color: #ff9d6b;
+}
+.enemies .lost {
+  opacity: 0.55;
 }
 
 /* ---- Buttons and fields ---- */
@@ -1325,6 +1385,28 @@ button.danger {
   grid-template-columns: repeat(2, 1fr);
   gap: 5px;
 }
+.sea-brush {
+  display: flex;
+  gap: 5px;
+  margin-top: 5px;
+}
+.sea-brush[hidden] {
+  display: none;
+}
+.sea-brush .sea-size {
+  flex: 1;
+  min-width: 0;
+}
+.works .build-tool[data-build="waters"] {
+  grid-column: 1 / -1;
+}
+.works .build-tool[hidden] {
+  display: none;
+}
+.closed-seas .closed-at {
+  border-left-color: #d8323c;
+  padding-left: 5px;
+}
 .works .build-tool {
   display: flex;
   flex-direction: column;
@@ -1563,11 +1645,13 @@ button.danger {
   white-space: nowrap;
 }
 .site-controls .rally,
+.site-controls .port-lanes,
 .site-razes button {
   padding: 5px 8px;
   font-size: 13px;
 }
 .site-controls .rally[aria-pressed="true"],
+.site-controls .port-lanes[aria-pressed="true"],
 .formation .favor[aria-pressed="true"],
 .corps-tools .receive[aria-pressed="true"],
 .pick-here[aria-pressed="true"] {
@@ -1586,6 +1670,7 @@ button.danger {
   gap: 4px;
   margin-top: 4px;
 }
+.closed-seas,
 .rallies {
   display: flex;
   flex-wrap: wrap;
@@ -1594,9 +1679,11 @@ button.danger {
   padding: 2px 5px 5px;
   font-size: 12px;
 }
+.closed-seas[hidden],
 .rallies[hidden] {
   display: none;
 }
+.closed-seas .label,
 .rallies .label {
   color: var(--muted);
 }
@@ -1605,11 +1692,13 @@ button.danger {
   flex-wrap: wrap;
   gap: 3px;
 }
+.closed-at,
 .rally-at {
   display: flex;
   border-left: 3px solid #1f9d55;
   background: var(--panel-2);
 }
+.closed-at .closed-off,
 .rally-at .rally-off {
   padding: 0 5px;
   font-size: 11px;
@@ -1641,6 +1730,21 @@ button.danger {
   gap: 8px;
   margin-top: 12px;
 }
+.site-stores {
+  display: flex;
+  gap: 6px;
+}
+.port-shut:empty {
+  display: none;
+}
+.site-stores button {
+  padding-inline: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.site-stores .rally {
+  flex: 1;
+}
 .site-build {
   display: flex;
   flex-direction: column;
@@ -1659,6 +1763,16 @@ button.danger {
 .panel .raise h3 {
   margin: 2px 0 0;
 }
+.shipyard {
+  display: flex;
+  gap: 8px;
+}
+.shipyard[hidden] {
+  display: none;
+}
+.shipyard .raise-ship {
+  flex: 1;
+}
 .raise-last {
   display: flex;
   gap: 8px;
@@ -1676,7 +1790,8 @@ button.danger {
   flex: none;
   color: var(--muted);
 }
-.raise select {
+.raise select,
+.shipyard select {
   flex: 1;
   min-width: 0;
   padding: 4px 6px;
@@ -1686,6 +1801,10 @@ button.danger {
   background: #1a1f25;
   border: 1px solid #4b5969;
   border-radius: 5px;
+}
+/* Only as wide as its number: the button beside it needs the room for one line. */
+.shipyard > select {
+  flex: none;
 }
 .divlist li.selected {
   box-shadow: inset 0 0 0 2px #fff6c8;
@@ -1800,7 +1919,9 @@ canvas.drawing ~ .panel.listing {
   color: #ff8a72;
 }
 .roster-list .doing.retreating,
-.roster-list .doing.stranded {
+.roster-list .doing.stranded,
+.roster-list .doing.unfit,
+.roster-list .doing.adrift {
   color: #ff9d6b;
 }
 .roster-list .minibars {
@@ -1980,7 +2101,7 @@ canvas.drawing ~ .panel.listing {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  max-width: calc(100% - 330px);
+  max-width: calc(100% - 420px);
   color: #e6edf5;
   background: rgba(21, 25, 30, 0.93);
   border: 1px solid var(--line);
@@ -2021,6 +2142,12 @@ canvas.drawing ~ .panel.listing {
   display: inline-block;
   width: 20px;
   border-top: 3px solid white;
+}
+.legend .rest-coast::before {
+  content: "";
+  display: inline-block;
+  width: 20px;
+  border-top: 1px solid white;
 }
 .legend .unmanned::before {
   background: #ffce67;
@@ -2116,6 +2243,21 @@ canvas.drawing ~ .panel.listing {
   border: 1px solid #ffffff;
   background: #2f6f4f;
   transform: rotate(45deg);
+}
+.legend .economy-closed::before {
+  content: "";
+  width: 18px;
+  height: 11px;
+  border: 1px solid #d8323c;
+  background: repeating-linear-gradient(-45deg, #d8323c 0 2px, transparent 2px 5px);
+}
+.legend .economy-sunk::before {
+  content: "✕";
+  width: 18px;
+  text-align: center;
+  font-weight: 700;
+  color: #a3262b;
+  text-shadow: 0 0 2px #ffffff, 0 0 2px #ffffff;
 }
 .legend .economy-cut::before {
   border-top: 4px dotted #a3262b;
@@ -2227,8 +2369,25 @@ canvas.map.drawing {
   overflow-x: auto;
   padding: 2px;
 }
+/* What is in it lies in one row with all the rest. */
+.card-row {
+  display: contents;
+}
 .armybar:has(.selected) .army-cards {
   max-width: min(50%, calc(100% - 584px));
+}
+/* Beside the tools of a corps there is little room, but as much height as two rows take. */
+.army-cards.stacked {
+  flex-direction: column;
+  gap: 4px;
+  overflow: visible;
+}
+.army-cards.stacked .card-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 2px;
 }
 .army {
   display: flex;
@@ -2316,8 +2475,42 @@ canvas.map.drawing {
   border-radius: 6px;
   color: var(--muted);
 }
-.army.loose {
+.army.loose,
+.army.fleet {
   --army: var(--muted);
+}
+/* Two short lines: the room beside the cards is for the tools. */
+.army.fleet {
+  position: relative;
+  min-width: 0;
+  max-width: 215px;
+}
+/* Along the lower edge, where it takes no height. */
+.army-org {
+  position: absolute;
+  inset: auto 0 0 0;
+}
+/* Red along its whole length: with no organization left there is no bar to be red. */
+.army.fleet.weary {
+  --army: var(--danger);
+}
+.army.fleet.weary .army-org {
+  background: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.army.fleet.weary .mini.org {
+  background: var(--danger);
+}
+.army-weary {
+  color: #ffb35c;
+}
+/* In two rows a fleet has two lines at the most, and only what says most of it. */
+.stacked .army.fleet {
+  max-width: 104px;
+  padding-block: 3px 5px;
+}
+.stacked .army.fleet .army-number,
+.stacked .army.fleet:has(.army-watch) .army-line {
+  display: none;
 }
 .army.drop {
   border-color: var(--accent);
@@ -2363,6 +2556,13 @@ canvas.map.drawing {
 }
 .army-exec {
   color: var(--text);
+}
+.army-watch {
+  font-size: 11px;
+  color: var(--accent);
+}
+.army-watch.stuck {
+  color: #ffb35c;
 }
 .army.waiting .army-line::after {
   content: "…";
@@ -2411,7 +2611,9 @@ canvas.map.drawing {
   border: 1px solid #576471;
   border-radius: 3px;
 }
+.sea-brush button[aria-pressed="true"],
 .tools button[aria-pressed="true"],
+.sea-brush button[aria-pressed="true"]:hover,
 .tools button[aria-pressed="true"]:hover {
   background: var(--accent);
   color: #1b1d21;
@@ -2437,6 +2639,7 @@ canvas.map.drawing {
 .run .cancel {
   color: #ffb5ac;
 }
+.sea-brush .sea-erase[aria-pressed="true"],
 .tools .erase[aria-pressed="true"] {
   background: #ffb5ac;
   border-color: #ffb5ac;

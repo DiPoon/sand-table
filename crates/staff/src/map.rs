@@ -3,6 +3,7 @@
 //! 엔진의 [`World`]를 그대로 받지 않는다. 거기에는 상대의 처음 사단과 군단처럼 플레이어에게 보내지
 //! 않는 것이 들어 있다. 여기에 있는 것은 모두 접속할 때 받는 정적 데이터에 있다.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use sim::{Hash, ModeThreshold, ProvinceId, UnitTypeId, World};
@@ -14,6 +15,8 @@ pub struct Map {
     pub data_hash: Hash,
     /// 프로빈스. 번호가 곧 칸 번호다.
     pub provinces: Vec<Place>,
+    /// 칸마다 걸어서 이어진 땅덩어리의 번호. 주인을 가리지 않는다.
+    pub landmass: Vec<usize>,
     /// 진영의 수.
     pub factions: usize,
     /// 유닛 타입. 번호가 곧 칸 번호다.
@@ -85,8 +88,13 @@ impl Economy {
 pub struct Place {
     /// 들어갈 수 있는가.
     pub passable: bool,
-    /// 이웃으로 가는 길. 이웃의 번호 순이다.
+    /// 이웃으로 걸어가는 길. 이웃의 번호 순이다.
     pub roads: Vec<Road>,
+    /// 바다인가. 바다에는 걸어 들어갈 수 없고 주인이 없다.
+    pub sea: bool,
+    /// 이웃으로 배를 타고 가는 길(rules.md §11). 이웃의 번호 순이다. 걸어가는 길과 따로 두어, 전선과 점령처럼 땅만 보는
+    /// 것은 [`Self::roads`]만 본다.
+    pub lanes: Vec<Road>,
 }
 
 /// 이웃으로 가는 길.
@@ -108,6 +116,10 @@ impl Road {
 /// 유닛 타입에서 출발 문턱을 재고 새 사단의 종류를 고르는 데 쓰는 것.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitType {
+    /// 군함인가. 바다로만 다니고 군단에 들지 않는다.
+    pub naval: bool,
+    /// 틱마다 가는 거리(km). 배를 탄 사단은 [`Rules::transport_speed`]로 간다.
+    pub speed: i64,
     /// 최대 병력.
     pub max_strength: i32,
     /// 최대 조직력.
@@ -129,8 +141,36 @@ pub struct Rules {
     pub min_advance_org: i64,
     /// 시야가 닿는 칸 수.
     pub vision_range: i32,
+    /// 배를 탄 사단이 틱마다 가는 거리(km). 모든 사단이 같다.
+    pub transport_speed: i64,
+    /// 바닷길 한 구간이 틱마다 나르는 양.
+    pub lane_capacity: i64,
+    /// 온전한 군함 하나가 틱마다 가라앉히는 보급의 양.
+    pub raid: i64,
     /// 성향마다의 출발 문턱. 신중, 균형, 공격적의 순서다.
     pub modes: [ModeThreshold; 3],
+}
+
+/// 칸마다 걸어서 이어진 땅덩어리의 번호([`Map::landmass`]). 그 땅덩어리에서 번호가 가장 작은 칸의 번호다.
+pub fn landmasses(provinces: &[Place]) -> Vec<usize> {
+    let mut known: Vec<Option<usize>> = vec![None; provinces.len()];
+    for start in 0..provinces.len() {
+        if known[start].is_some() {
+            continue;
+        }
+        known[start] = Some(start);
+        let mut queue = vec![start];
+        while let Some(here) = queue.pop() {
+            for road in provinces[here].roads.iter().filter(|road| road.passable()) {
+                let to = road.to.index();
+                if known[to].is_none() {
+                    known[to] = Some(start);
+                    queue.push(to);
+                }
+            }
+        }
+    }
+    known.into_iter().flatten().collect()
 }
 
 impl Map {
@@ -142,21 +182,31 @@ impl Map {
                 to: edge.to,
                 cost: world.cost_into(edge),
             };
+            let lane = |lane: &sim::Lane| Road {
+                to: lane.to,
+                cost: Some(world.lane_cost(lane)),
+            };
             Place {
                 passable: world.passable(id),
                 roads: world.province(id).edges.iter().map(road).collect(),
+                sea: world.is_sea(id),
+                lanes: world.province(id).lanes.iter().map(lane).collect(),
             }
         };
         let operations = &world.rules.operations;
         let economy = &world.rules.economy;
+        let provinces: Vec<_> = (0..world.provinces.len()).map(place).collect();
         Self {
             data_hash: world.data_hash(),
-            provinces: (0..world.provinces.len()).map(place).collect(),
+            landmass: landmasses(&provinces),
+            provinces,
             factions: world.factions.len(),
             unit_types: world
                 .unit_types
                 .iter()
                 .map(|unit| UnitType {
+                    naval: unit.naval,
+                    speed: unit.speed,
                     max_strength: unit.max_strength,
                     max_org: unit.max_org,
                     defense: unit.defense,
@@ -168,6 +218,9 @@ impl Map {
                 max_queued: operations.max_queued,
                 min_advance_org: world.rules.min_advance_org,
                 vision_range: world.rules.vision_range,
+                transport_speed: world.rules.naval.transport_speed,
+                lane_capacity: world.rules.naval.lane_capacity,
+                raid: world.rules.naval.raid,
                 modes: operations.modes,
             },
             economy: Economy {
@@ -197,13 +250,14 @@ impl Map {
         index.and_then(|i| table.get(i)).copied().unwrap_or(0)
     }
 
-    /// 전선을 지키게 할 종류: 방어가 가장 높은 것. 같으면 싼 것, 그다음은 번호가 작은 것이다. 지금의
+    /// 전선을 지키게 할 종류: 사단 가운데 방어가 가장 높은 것. 같으면 싼 것, 그다음은 번호가 작은 것이다. 지금의
     /// 데이터에서는 보병이다.
     pub fn garrison(&self) -> UnitTypeId {
         let best = self
             .unit_types
             .iter()
             .enumerate()
+            .filter(|(_, unit)| !unit.naval)
             .min_by_key(|(_, unit)| (core::cmp::Reverse(unit.defense), unit.raise_cost));
         let index = best.map_or(0, |(index, _)| index);
         UnitTypeId(u16::try_from(index).expect("유닛 타입의 번호는 u16에 들어간다"))
@@ -219,7 +273,33 @@ impl Map {
         self.roads(from).iter().find(|road| road.to == to)?.cost
     }
 
-    /// 들어갈 수 있는 칸인가.
+    /// 이웃으로 배를 타고 가는 길.
+    pub(crate) fn lanes(&self, from: ProvinceId) -> &[Road] {
+        &self.provinces[from.index()].lanes
+    }
+
+    /// 이웃 `from`에서 `to`로 가는 데 걸리는 시간. 걸음과 뱃길을 견줄 수 있게 두 빠르기를 곱해 둔 값이다. 군함은 언제나
+    /// 제 빠르기로 간다. 이웃이 아니거나 들어갈 수 없으면 `None`이다.
+    pub(crate) fn pace(&self, unit: UnitType, from: ProvinceId, to: ProvinceId) -> Option<i64> {
+        if let Some(cost) = self.step_cost(from, to) {
+            return Some(cost * self.rules.transport_speed);
+        }
+        let lane = self.lanes(from).iter().find(|lane| lane.to == to)?;
+        Some(lane.cost? * unit.speed)
+    }
+
+    /// 허브를 놓으면 항구가 되는 땅인가: 다른 바다로 나갈 수 있는 바다에 닿아 있다([`World::is_harbor`]와 같다).
+    pub fn is_harbor(&self, p: ProvinceId) -> bool {
+        let leads_out = |sea: ProvinceId| self.lanes(sea).iter().any(|lane| self.is_sea(lane.to));
+        !self.is_sea(p) && self.lanes(p).iter().any(|lane| leads_out(lane.to))
+    }
+
+    /// 바다인가.
+    pub(crate) fn is_sea(&self, p: ProvinceId) -> bool {
+        self.provinces[p.index()].sea
+    }
+
+    /// 걸어서 들어갈 수 있는 칸인가.
     pub(crate) fn passable(&self, p: ProvinceId) -> bool {
         self.provinces[p.index()].passable
     }

@@ -34,7 +34,57 @@ message StaffOrder {
     CancelledWorks cancelled_works = 20; // from the line as well
     ReceiveDivisions receive_divisions = 21;
     DissolveCorps dissolve_corps = 22; // also goes to the server
+    AssignShips assign_ships = 23;
+    MoveFleet move_fleet = 24;
+    RecallFleet recall_fleet = 25;
+    WatchFleet watch_fleet = 26;
+    ForbidWaters forbid_waters = 27;
+    ChaseShips chase_ships = 28;
+    EscortShips escort_ships = 29;
   }
+}
+
+// A fleet is warships ordered together, known by its number from 1 to 9. The server knows nothing of
+// it. Those that are no living warships of the player are passed over.
+message AssignShips {
+  repeated uint32 division_ids = 1;
+  uint32 fleet = 2; // founded if there is none of that number; 0 takes them out of theirs
+}
+
+// The same as MoveDivision to each of its warships.
+message MoveFleet {
+  uint32 fleet = 1;
+  uint32 destination = 2; // province ID
+  bool append = 3;
+}
+
+// The same as RecallDivision to each of its warships.
+message RecallFleet {
+  uint32 fleet = 1;
+}
+
+// Has warships go after enemies at sea, as long as any of them is in sight, and then to where one was
+// seen last. Any other order to them ends it. A fleet that keeps the sea lanes goes back to that.
+message ChaseShips {
+  repeated uint32 division_ids = 1;
+  repeated uint32 prey = 2; // division IDs: enemies in one sea
+  uint32 province = 3; // that sea
+}
+
+// Has divisions cross the sea along with warships. They gather at the shore, wait for the warships to lie
+// off it, and set out together. Any other order to one of them takes it out. Divisions that can walk
+// there do, and the warships stay if all of them can.
+message EscortShips {
+  repeated uint32 ships = 1; // division IDs of warships
+  repeated uint32 troops = 2; // division IDs
+  uint32 province = 3; // the land to go to
+}
+
+// Has a fleet keep the sea lanes near where it lies, or no more. RecallFleet ends it too, and MoveFleet
+// has it do so from there.
+message WatchFleet {
+  uint32 fleet = 1;
+  bool on = 2;
 }
 
 // The lines of the production list: what is left of the products goes down them.
@@ -78,6 +128,13 @@ message DroppedCommand {
 // Pile up products in this province before most others, until it is taken back or the province is lost.
 message RallyStock {
   uint32 province = 1;
+  bool on = 2;
+}
+
+// Send no products over these seas, or send them there again. They go around, or not at all when there
+// is no way around. Divisions and warships go there as before.
+message ForbidWaters {
+  repeated uint32 provinces = 1; // province IDs, all of them sea
   bool on = 2;
 }
 
@@ -133,6 +190,7 @@ enum TaskKind {
   TASK_KIND_FRONT = 1;
   TASK_KIND_DESTROY = 2;
   TASK_KIND_OCCUPY = 3;
+  TASK_KIND_BORDER = 4; // a front of the own land without its coast; the page has no tool for it
 }
 
 message Task {
@@ -214,6 +272,69 @@ message StaffPlan {
   repeated DivisionPlan divisions = 2; // in the order of their IDs
   ProductionPlan production = 3;
   SupplyPlan supply = 4;
+  repeated FleetPlan fleets = 5; // in the order of their numbers
+  repeated ChasePlan chases = 6; // in the order of the first of their warships
+  repeated EscortPlan escorts = 7; // in the order of the first of their divisions
+  repeated BrokenEscort broken_escorts = 8; // of this tick alone
+  repeated LandedEscort landed_escorts = 9; // of this tick alone
+}
+
+// Warships that crossed the sea with divisions, the last of which is ashore now.
+message LandedEscort {
+  repeated uint32 ships = 1; // division IDs, one at least
+  uint32 at = 2; // province ID: where the last division landed
+}
+
+// Divisions that no warships go with any more.
+message BrokenEscort {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_WORN = 1; // all the warships are beaten or worn
+    REASON_SENT_AWAY = 2; // the player ordered them elsewhere
+    REASON_NO_WAY = 3; // there is no way over the sea for them together any more
+    REASON_LEFT_BEHIND = 4; // the others go without these, that did not get to the shore
+  }
+  repeated uint32 troops = 1; // division IDs, one at least
+  Reason reason = 2;
+}
+
+// Warships and the divisions that they cross the sea with.
+message EscortPlan {
+  repeated uint32 ships = 1; // division IDs. None for the moment after all were sent elsewhere
+  repeated uint32 troops = 2; // division IDs, one at least
+  uint32 gather = 3; // province ID: where the divisions gather
+  uint32 waters = 4; // province ID: the sea off it, where the warships wait
+  uint32 to = 5; // province ID: where the divisions go
+  bool sailing = 6; // they have set out
+}
+
+// Warships on the heels of an enemy.
+message ChasePlan {
+  repeated uint32 ships = 1; // division IDs, one at least
+  repeated uint32 prey = 2; // division IDs, one at least
+  uint32 at = 3; // province ID: the sea where most of the prey was seen last
+  Wait wait = 4; // set while they stand there and none of the prey is in sight to fight
+
+  message Wait {
+    uint64 until = 1; // the tick at which they give up
+    bool beaten = 2; // or else lost from sight
+  }
+}
+
+message FleetPlan {
+  uint32 number = 1;
+  repeated uint32 ships = 2; // division IDs, one at least
+  WatchPlan watch = 3; // set while it keeps the sea lanes
+}
+
+// What a fleet does that keeps the sea lanes.
+message WatchPlan {
+  uint32 home = 1; // province ID: the sea it goes out from
+  uint32 reach = 2; // it goes out over this many seas at most
+  optional uint32 out = 3; // province ID: the sea it has gone out to
+  repeated uint32 resting = 4; // division IDs: worn out, they stay at home till they are fit
+  repeated uint32 outmatched = 5; // province IDs: enemies there are too strong to go to, or to pass
+  bool barred = 6; // it cannot go home for an enemy too strong there, or on the way
 }
 
 // What the automatic supply goes by, and why something does not get what it takes.
@@ -236,6 +357,12 @@ message SupplyPlan {
   // widened, or not looked at yet.
   repeated uint32 walled = 8;
   repeated uint32 unpaid = 9;
+  // Own ports that need supplies over the sea and get none: warships of an enemy close every way there.
+  repeated uint32 shut = 10;
+  // Seas the player closed to products (ForbidWaters).
+  repeated uint32 forbidden = 11;
+  // Own ports that need supplies over the sea and get none: no way there goes around those seas.
+  repeated uint32 severed = 12;
 }
 
 message Lacking {
@@ -252,6 +379,8 @@ enum Lack {
   LACK_FIGHTING = 4; // nothing enters a battle, nor enemy land
   LACK_COMING = 5; // on the way
   LACK_WAITING = 6; // not looked at this time: as many sends as may be are given already
+  LACK_RAIDED = 7; // it has to cross the sea, where warships sank too much of it: no more is sent for a day
+  LACK_FORBIDDEN = 8; // it has to cross the sea, and every way there goes over seas the player closed
 }
 
 message ProductionPlan {
@@ -327,6 +456,10 @@ message Mission {
   repeated uint32 nations = 5;
   // A front of the own land that was clicked: every hostile border of it, whichever nation it is with.
   bool everyone = 6;
+  // The coast a front guards besides its borders. Empty for a front of the land of others.
+  repeated uint32 ports = 7; // the ports worth a division, the most worth first
+  repeated uint32 coast = 8; // the rest of it: near those ports, with a factory or a hub, then all other
+  bool shore = 9; // a front of the sea that was clicked: only the coast of ours beside it
 }
 
 // Why an operation ended on its own.
@@ -352,6 +485,7 @@ enum Wait {
   WAIT_PARTIAL = 6;
   WAIT_RECOVERING = 7;
   WAIT_NO_TARGETS = 8;
+  WAIT_APART = 9; // some are at sea or over it and cannot follow; the others go on
 }
 
 message ArmyPlan {
@@ -379,6 +513,9 @@ message ArmyPlan {
   // It goes to a destination, and to its operations again once all are there. Without any, to those
   // of its field army.
   bool resumes = 19;
+  // The ports that its first operation, a front, sets divisions aside for: with few divisions not all
+  // that are worth one. Where none stands is a gap, as on a border.
+  repeated uint32 due = 20;
 }
 
 message DivisionPlan {
@@ -390,4 +527,7 @@ message DivisionPlan {
   // Its attack broke off. It stands before enemy land until it has recovered as far as the stance
   // of its corps asks.
   bool resting = 5;
+  // Nobody sends it any more: its orders were taken back on the way over the sea, and it stops where
+  // it lands.
+  bool landing = 6;
 }

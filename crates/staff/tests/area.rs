@@ -5,6 +5,7 @@ mod common;
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, grid};
 use sim::{ArmyId, FactionId, ProvinceId};
+use staff::objectives::Coast;
 use staff::{Against, Mission, Order, Refusal, Task, Wait};
 
 fn p(index: usize) -> ProvinceId {
@@ -82,7 +83,8 @@ fn orders_use_only_current_control_and_fully_connected_fronts() {
         a.queue[0],
         Mission::Front {
             against: Against::Everyone,
-            edges: (0..6).map(|i| (p(i * 10 + 4), p(i * 10 + 5))).collect()
+            edges: (0..6).map(|i| (p(i * 10 + 4), p(i * 10 + 5))).collect(),
+            coast: Coast::default(),
         }
     );
     assert!(matches!(&a.queue[1],Mission::Mainland { area, .. } if area.len()==30));

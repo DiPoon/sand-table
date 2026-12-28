@@ -3,9 +3,12 @@
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { alarms, alarmText } from "./alarm";
+import { convoyText } from "./fleets";
+import { placeName } from "./names";
 import { independent } from "./ops";
 import { doing } from "./roster";
-import type { Army, Division, Store } from "./store";
+import type { Army, Division, Escort, Store } from "./store";
 import { S, waitLabel } from "./strings";
 
 export interface Standing {
@@ -45,22 +48,82 @@ function recovering(store: Store, army: Army, plans: readonly Army[]): number {
   return followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct && !ready(d)).length;
 }
 
+/** Whether some of what an operation is about lies on the same land as a division of it, whoever holds what is between. Undefined if it is about nothing, or has nobody. */
+function overLand(store: Store, army: Army, plans: readonly Army[]): boolean | undefined {
+  const st = store.static!;
+  const mission = army.destination === undefined ? army.queue[0] : undefined;
+  if (!mission) return undefined;
+  const led = followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct);
+  if (!led.length) return undefined;
+  const goals = new Set([...mission.targets, ...mission.borders.map((b) => b.hostile), ...mission.ports, ...mission.coast]);
+  if (!goals.size) return undefined;
+  const land = new Set(led.map((d) => d.province).filter((p) => st.passable(p)));
+  for (const p of land) {
+    if (goals.has(p)) return true;
+    for (const q of st.neighbours[p]) if (st.passable(q)) land.add(q);
+  }
+  return false;
+}
+
+/** What a corps is at some of whose divisions cross the sea along with warships, or null. */
+function escorted(store: Store, army: Army): (Standing & { all: boolean }) | null {
+  const all = army.field ? [] : store.divisions.filter((d) => d.own && d.army === army.id).map((d) => d.id);
+  const counted = store.escorts.map((e) => ({ e, n: e.troops.filter((id) => all.includes(id)).length }));
+  const { e, n } = counted.reduce((a, b) => (b.n > a.n ? b : a), { e: undefined as Escort | undefined, n: 0 });
+  if (!e || !n) return null;
+  const some = n < all.length ? n : 0;
+  const text = S.standing.convoy(convoyText(store, { ...e, troops: e.troops.filter((id) => all.includes(id)) }).text);
+  return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false, all: !some };
+}
+
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
+  const { urgent, ...own } = withoutConvoy(store, army, plans);
+  const convoy = escorted(store, army);
+  if (!convoy) return own;
+  const { all, ...crossing } = convoy;
+  // Of a few that cross it is told at length only, if the others wait for something or an enemy comes at them.
+  // That nobody is left to go may well be since they cross.
+  const others = !all && (urgent || (own.waits && army.wait !== Wait.NO_DIVISIONS));
+  return others ? { ...own, text: `${own.text} · ${convoy.short}` } : crossing;
+}
+
+/** The same but for its divisions that cross the sea along with warships. `urgent`: an enemy comes at it. */
+function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standing & { urgent?: boolean } {
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
-    const text = waitLabel(wait, kind, n);
-    let short = S.standing.short[wait];
+    const over = wait === Wait.NO_PATH ? overLand(store, army, plans) : undefined;
+    const text = over ? S.noWayByLand(kind === MissionKind.OCCUPY) : over === false ? S.standing.overseasText : waitLabel(wait, kind, n);
+    let short = over === false ? S.standing.overseas : S.standing.short[wait];
     if (wait === Wait.RECOVERING && n) short = S.standing.recovering(n);
     else if (wait === Wait.PARTIAL && destination !== undefined) short = S.standing.gathering;
     else if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) short = S.standing.leaving;
     return { short, text, waits: true };
   }
   if (destination !== undefined) return { short: S.standing.gathering, text: S.standing.gathering, waits: false };
-  if (kind !== undefined) return { short: S.mission[kind], text: S.running, waits: false };
+  if (kind !== undefined) {
+    const all = alarms(store, army, followers(store, army, plans));
+    const nameOf = (p: number) => placeName(store.static, p);
+    const goes = all.find((alarm) => alarm.coming);
+    const short = goes ? S.alarm.short(goes.coming, nameOf(goes.at)) : S.mission[kind];
+    return { short, text: alarmText(all, nameOf) || S.running, waits: false, ...(all.length && { urgent: true }) };
+  }
   const parent = plans.find((a) => a.id === army.parent);
   const short = parent && independent(parent) ? S.followsField : S.holding;
+  // A right click sends the divisions, not the corps: it has nothing to do, but it does not stand still.
+  const sent = short === S.holding ? store.divisions.filter((d) => d.own && d.army === army.id && !d.retreating) : [];
+  // Those that wait at sea for warships to go on with have their order: the convoy is told of.
+  const awaited = new Set(store.escorts.filter((e) => !e.sailing).flatMap((e) => e.troops));
+  const afloat = sent.filter((d) => store.afloat(d) && !awaited.has(d.id));
+  const { sailing, adrift } = S.standing;
+  const stops = afloat.filter((d) => d.halt !== Halt.UNSPECIFIED || (!d.path.length && !d.waypoints.length));
+  if (stops.length) {
+    const unfit = stops.every((d) => d.halt !== Halt.UNSPECIFIED);
+    return { short: S.roster.doing[unfit ? "unfit" : "adrift"], text: adrift(stops.length), waits: true };
+  }
+  if (afloat.length) return { short: sailing, text: sailing, waits: false };
+  if (sent.some((d) => store.attacks(d))) return { short: S.roster.doing.fighting, text: S.roster.doing.fighting, waits: false };
   return { short, text: short, waits: false };
 }

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sim::testkit::{add_army, add_division, add_rail, armor, grid};
+use sim::testkit::{add_army, add_division, add_rail, armor, flood, grid};
 use sim::{
     ArmyId, Build, ByList, Command, Engine, FactionId, Job, Membership, Order as Basic, PRODUCT,
     ProvinceId, State, UnitTypeId, Work, WorkId, World,
@@ -374,6 +374,28 @@ fn the_front_line_raises_as_many_as_there_are_empty_provinces_and_stops() {
     game.until("the corps is full", 400, |g| g.troops(army) == 4);
     game.run(60);
     assert_eq!((game.troops(army), game.works()), (4, &[][..]));
+    assert_eq!(game.progress(Line::Front), Progress::Met);
+}
+
+/// 섬의 전선에서는 꼭 지킬 항구도 빈 칸으로 센다. 항구 둘에 사단이 하나면 하나를 더 만들고 멈춘다.
+#[test]
+fn the_front_line_fills_the_ports_of_an_island() {
+    let (mut world, army) = rich(1);
+    for row in 0..4 {
+        let at = row * 8 + 4;
+        let next = (row < 3).then_some(at + 8);
+        let near: Vec<_> = [at - 1, at + 1].into_iter().chain(next).collect();
+        flood(&mut world, at, &near);
+    }
+    for at in [3, 19] {
+        world.provinces[at].hub = 5;
+    }
+    let mut game = Match::new(world);
+    game.turn_on(&[Line::Front]);
+    game.hold_front(army, 0);
+    game.until("both ports are held", 400, |g| g.troops(army) == 2);
+    game.run(60);
+    assert_eq!((game.troops(army), game.works()), (2, &[][..]));
     assert_eq!(game.progress(Line::Front), Progress::Met);
 }
 
@@ -1022,39 +1044,50 @@ fn a_province_that_waits_for_its_division_is_not_filled() {
     assert_eq!(raised_at(&game), []);
 }
 
-/// 유럽의 프랑스가 지브롤터를 눌러 전선을 맡기면 피레네의 일곱 칸과, 바다 건너 탕헤르를 맡는다. 본토에서 만든 사단은
-/// 탕헤르에 서지 못한다. 북아프리카의 허브에서 하나를 만들고 그친다.
+/// 도나우가 소련의 것이 된 유럽에서 터키가 소련을 눌러 전선을 맡기면, 캅카스의 국경과 해협 너머 이스탄불 쪽의 국경을
+/// 함께 맡는다. 아나톨리아의 사단이 남아도 해협 너머에는 서지 못한다. 그쪽의 빈 칸은 이스탄불에서 하나를 만들어 채우고 그친다.
 #[test]
-fn tangier_is_filled_from_north_africa() {
+fn thrace_is_filled_from_istanbul() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    let world = data::load(&data, "europe").unwrap();
-    let key = |key: &str| {
-        ProvinceId::from_index(world.provinces.iter().position(|p| p.key == key).unwrap())
+    let mut world = data::load(&data, "europe").unwrap();
+    let nation = |key: &str| {
+        let at = world.factions.iter().position(|f| f.key == key);
+        FactionId::from_index(at.unwrap())
     };
-    let (gibraltar, tangier) = (key("p0003"), key("p0004"));
-    let france = world.factions.iter().position(|f| f.key == "france");
-    let mut game = Match::of(world, FactionId::from_index(france.unwrap()));
+    let [turkey, danube, soviet] = ["turkey", "danube", "soviet"].map(nation);
+    for holder in &mut world.initial_control {
+        if *holder == Some(danube) {
+            *holder = Some(soviet);
+        }
+    }
+    // 적이 오지 않아야 자리만 본다. 시리아 쪽의 셋째 군단까지 첫 군단에 넣어, 캅카스의 열세 칸은 채우고도 남는다.
+    world.initial_divisions.retain(|d| d.faction == turkey);
+    let corps = |nth: usize| {
+        let mut ours = (0..world.armies.len()).filter(|&a| world.armies[a].faction == turkey);
+        Some(ArmyId::from_index(ours.nth(nth).unwrap()))
+    };
+    // 이스탄불 쪽의 세 칸에는 둘째 군단에서 둘을 받는다. 그래서 거기 한 칸이 빈다.
+    let (first, second, third) = (corps(0), corps(1), corps(2));
+    let mut borrowed = 0;
+    for d in &mut world.initial_divisions {
+        if d.army == second && borrowed < 2 {
+            borrowed += 1;
+            d.army = first;
+        } else if d.army == third {
+            d.army = first;
+        }
+    }
+    let named = |name: &str| {
+        let at = world.provinces.iter().position(|p| p.name == name);
+        ProvinceId::from_index(at.unwrap())
+    };
+    let (moscow, istanbul) = (named("모스크바"), named("이스탄불"));
+    let mut game = Match::of(world, turkey);
     let army = game.staff.armies().next().unwrap().id;
     game.turn_on(&[Line::Front]);
-    game.hold_front(army, gibraltar.index());
-    let troops = game.troops(army);
-    game.run(900);
-    assert_eq!(
-        game.state
-            .divisions
-            .iter()
-            .filter(|d| d.location == tangier)
-            .count(),
-        1
-    );
-    let hubs: Vec<_> = raised_at(&game)
-        .iter()
-        .map(|&p| game.world().province(p).name.clone())
-        .collect();
-    assert_eq!(
-        (hubs, game.troops(army)),
-        (vec!["카사블랑카".to_owned()], troops + 1)
-    );
+    game.hold_front(army, moscow.index());
+    game.run(1800);
+    assert_eq!(raised_at(&game), [istanbul]);
     assert_eq!(game.progress(Line::Front), Progress::Met);
 }
 

@@ -115,6 +115,30 @@ impl<'a> Ground<'a> {
         roads.filter(|road| road.cost.is_some()).map(|road| road.to)
     }
 
+    /// 바다인가.
+    pub fn sea(&self, p: ProvinceId) -> bool {
+        self.map.provinces[p.index()].sea
+    }
+
+    /// 배로 이어진 이웃. 땅이면 앞바다이고, 바다이면 이웃한 바다와 해안이다.
+    pub fn lanes(&self, p: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
+        self.map.provinces[p.index()]
+            .lanes
+            .iter()
+            .map(|lane| lane.to)
+    }
+
+    /// 이 항구의 앞바다 가운데 다른 바다로 나갈 수 있는 곳. 막힌 바다에는 군함이 오지 못한다.
+    pub fn waters(&self, port: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
+        self.lanes(port)
+            .filter(|&sea| self.lanes(sea).any(|p| self.sea(p)))
+    }
+
+    /// 항구인가: 바다에 닿은 허브다. 누구의 것이든 허브는 보인다.
+    pub fn is_port(&self, p: ProvinceId) -> bool {
+        self.map.is_harbor(p) && self.view.provinces[p.index()].hub > 0
+    }
+
     /// 우리 땅이 그 나라의 땅과 맞닿아 있는가.
     pub fn borders(&self, nation: FactionId) -> bool {
         let border = self.pieces.iter().flat_map(|piece| &piece.border);
@@ -134,6 +158,16 @@ impl<'a> Ground<'a> {
         seeds: impl IntoIterator<Item = ProvinceId>,
         allowed: impl Fn(ProvinceId) -> bool,
     ) -> Vec<(ProvinceId, u32)> {
+        self.spread_within(seeds, u32::MAX, allowed)
+    }
+
+    /// [`Ground::spread`]와 같되 `most`칸까지만 퍼진다. 가까운 곳만 볼 때 나라 전체를 훑지 않는다.
+    pub fn spread_within(
+        &self,
+        seeds: impl IntoIterator<Item = ProvinceId>,
+        most: u32,
+        allowed: impl Fn(ProvinceId) -> bool,
+    ) -> Vec<(ProvinceId, u32)> {
         let mut seen = vec![false; self.view.provinces.len()];
         let mut reached = Vec::new();
         let mut queue = VecDeque::new();
@@ -144,6 +178,9 @@ impl<'a> Ground<'a> {
         }
         while let Some((p, hops)) = queue.pop_front() {
             reached.push((p, hops));
+            if hops == most {
+                continue;
+            }
             for q in self.neighbors(p) {
                 if allowed(q) && !core::mem::replace(&mut seen[q.index()], true) {
                     queue.push_back((q, hops + 1));

@@ -79,6 +79,7 @@ fn faction_line(text: &mut String, f: &FactionView) {
         mustered,
         wasted,
         works,
+        sunk,
     } = f;
     write!(
         text,
@@ -87,6 +88,7 @@ fn faction_line(text: &mut String, f: &FactionView) {
     .unwrap();
     // 기준 자료의 스크립트는 이동과 보내기만 시키므로 일은 늘 비어 있다.
     assert!(works.is_empty());
+    assert!(sunk.is_empty(), "격자에는 바다가 없다");
     writeln!(text).unwrap();
 }
 
@@ -135,7 +137,9 @@ fn send_line(text: &mut String, send: &SendUpdate) {
         path,
         left,
         moved,
+        lost,
     } = send;
+    assert_eq!(*lost, 0, "격자에는 바다가 없다");
     let path = path.iter().flatten().map(|p| p.0.to_string());
     let path: Vec<_> = path.collect();
     writeln!(text, "s {} {left} {moved} {}", id.0, path.join("-")).unwrap();
@@ -161,6 +165,7 @@ fn view_text(view: &View) -> String {
             path: Some(send.path.clone()),
             left: send.left,
             moved: send.moved,
+            lost: send.lost,
         };
         send_line(&mut text, &send);
     }

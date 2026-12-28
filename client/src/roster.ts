@@ -3,8 +3,13 @@
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
+import { FLEET, fleetOf, isFleet } from "./fleets";
 import { stopsOf } from "./ops";
 import type { Division, Store } from "./store";
+import { S } from "./strings";
+
+/** The corps a unit is listed under, 0 for a division in none, or what stands for the fleet of a warship. */
+export const groupOf = (store: Store, d: Division) => (store.isShip(d) ? fleetOf(store, d) : store.plans.corpsOf(d));
 
 /** A corps and its divisions. Corps 0 stands for the divisions in none. */
 export interface Section {
@@ -13,7 +18,7 @@ export interface Section {
 }
 
 /** Types in the order they are listed. One that is not here comes after them. */
-const KINDS = ["infantry", "breakthrough", "armor"];
+const KINDS = ["infantry", "breakthrough", "armor", "warship"];
 
 /** The place of a type in the list. */
 export function kindOrder(store: Store, type: number): number {
@@ -27,24 +32,29 @@ const numberIn = (name: string) => Number(/\d+/.exec(name)?.[0] ?? Number.MAX_SA
 /**
  * The corps chosen, each with its divisions by type and then by number. A field
  * army stands for its corps, and 0 for the divisions in no corps, if there are any.
+ * The warships in no fleet come after the fleets.
  */
 export function sections(store: Store, chosen: readonly number[]): Section[] {
   if (!chosen.length) return [];
   const armies = store.armies.map((a) => store.plans.orders(a)).filter((a) => !a.dissolved);
   const by = new Map<number, Division[]>();
   if (chosen.includes(0)) by.set(0, []);
+  const fleets = chosen.filter(isFleet).sort((a, b) => (a === FLEET ? 1 : b === FLEET ? -1 : a - b));
+  for (const fleet of fleets) by.set(fleet, []);
   for (const a of armies) if (!a.field && (chosen.includes(a.id) || (a.parent && chosen.includes(a.parent)))) by.set(a.id, []);
-  for (const d of store.divisions) if (d.own) by.get(store.plans.corpsOf(d))?.push(d);
+  for (const d of store.divisions) if (d.own) by.get(groupOf(store, d))?.push(d);
   const kind = (d: Division) => kindOrder(store, d.type);
   for (const list of by.values()) list.sort((a, b) => kind(a) - kind(b) || numberIn(a.name) - numberIn(b.name) || a.id - b.id);
-  if (!by.get(0)?.length) by.delete(0);
+  for (const other of [0, ...fleets]) if (!by.get(other)?.length) by.delete(other);
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 
-export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "holding";
+export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "holding";
 
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */
 export function doing(store: Store, d: Division): { what: Doing; direct: boolean } {
+  // Where they gather to cross the sea with warships it stands still by the order of the player.
+  if (!d.retreating && !d.path.length && !store.provinces[d.province]?.inBattle && store.escorts.some((e) => !e.sailing && e.gather === d.province && e.troops.includes(d.id))) return { what: "waiting", direct: d.army !== 0 };
   const type = store.static?.unitTypes[d.type];
   const attacks = store.attacks(d);
   const next = d.path.at(0);
@@ -52,6 +62,8 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
   const leaving = attacks && next !== undefined && store.provinces[next]?.controller === d.faction;
   const direct = d.army !== 0 && !leaving && stopsOf(store, d).length > 0;
   const worn = !!type && (d.org < type.maxOrg || d.strength < type.maxStrength);
+  // Troops on the water do not fight, whoever is there with them: a province at sea is in battle for the warships.
+  if (store.afloat(d) && !d.retreating && !(store.isShip(d) && store.provinces[d.province]?.inBattle)) return { what: atSea(store, d, worn), direct };
   const what = d.retreating ? "retreating"
     : attacks || store.provinces[d.province]?.inBattle ? "fighting"
     : next !== undefined && d.halt === Halt.UNSPECIFIED ? "moving" // a reason to wait is no march, whatever it is
@@ -59,6 +71,28 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
     : !worn ? "holding"
     : d.lack === Lack.CUT ? "stranded" : "recovering";
   return { what, direct };
+}
+
+/** On the water nothing recovers but a warship off a port of its own. */
+function atSea(store: Store, d: Division, worn: boolean): Doing {
+  const ship = store.isShip(d);
+  if (d.path.length) return ship ? "moving" : d.halt === Halt.UNSPECIFIED ? "sailing" : "unfit";
+  if (!ship) return "adrift";
+  return !worn ? "holding" : portOf(store, d) < 0 ? "damaged" : "recovering";
+}
+
+/** How many units there are, called what they are: divisions, warships, or both. */
+export function countOf(store: Store, units: readonly Division[]): string {
+  const ships = units.filter((d) => store.isShip(d)).length;
+  return !ships ? S.armyDivisions(units.length) : ships === units.length ? S.shipCount(ships) : S.unitCount(units.length);
+}
+
+/** A port of the player's that a warship of theirs lies off, where it is mended, or -1. */
+export function portOf(store: Store, d: Division): number {
+  const open = (p: number) => store.isPort(p) && !store.provinces[p].inBattle;
+  // The server takes the one with the most in stock.
+  const ports = (store.static?.lanes[d.province] ?? []).filter(open);
+  return ports.reduce((a, b) => (a >= 0 && store.provinces[a].own!.stock >= store.provinces[b].own!.stock ? a : b), -1);
 }
 
 /**

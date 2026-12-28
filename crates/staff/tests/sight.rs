@@ -89,6 +89,7 @@ fn what_is_behind_the_fog_changes_nothing() {
                             path: vec![ProvinceId(0), ProvinceId(1)],
                             left: 12_345,
                             moved: 123,
+                            lost: 0,
                         }];
                     }
                 }

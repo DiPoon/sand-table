@@ -97,6 +97,9 @@ pub(crate) struct Graticule {
     pub rows: Vec<Vec<[i64; 2]>>,
 }
 
+/// 한 항구의 처음 군함이 이보다 많지 않다.
+const MAX_FLEET: u32 = 50;
+
 /// 도시 하나: `[영어 이름, 한국어 이름, 나라의 부호, 인구, x, y]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(from = "(String, String, String, i64, i64, i64)")]
@@ -160,6 +163,9 @@ pub(crate) struct Country {
     pub factories: BTreeMap<String, u32>,
     /// 처음 군단이 서는 국경들.
     pub corps: Vec<Border>,
+    /// 항구마다 그 앞바다에 있는 처음 군함의 수. 바다에 닿은 도시라야 하고, 거기에 허브가 놓인다.
+    #[serde(default)]
+    pub fleet: BTreeMap<String, u32>,
 }
 
 /// 군단이 서는 국경.
@@ -173,9 +179,12 @@ pub(crate) struct Border {
     /// 이 도시가 있는 땅덩어리의 국경이다. 적지 않으면 중심 도시다. 바다 건너에도 땅이 있는 나라는 같은
     /// 나라와 여러 곳에서 맞닿는다.
     pub near: Option<String>,
+    /// 바다 건너의 나라를 마주 보고 해안에 선다. 그 나라에 닿은 바다가 닿는 칸들이다.
+    #[serde(default)]
+    pub overseas: bool,
 }
 
-/// 걸어서 건널 수 있는 해협. 두 자리에 칸이 하나씩 놓이고, 그 두 칸이 맞닿는다.
+/// 좁은 해협. 두 자리에 육지 칸이 하나씩, 그 가운데에 바다 칸이 하나 놓인다. 바다 칸은 양쪽 바다를 잇는다.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Strait {
@@ -381,12 +390,21 @@ impl Geography {
                 if other == &c.id || !countries.iter().any(|o| &o.id == other) {
                     return wrong(format!("{}: corps face unknown {other:?}", c.id));
                 }
-                // 시설이 있는 도시는 그 나라의 땅에 있는지 나중에 본다(settle.rs).
-                if (border.near.as_ref()).is_some_and(|city| !c.factories.contains_key(city)) {
-                    return wrong(format!(
-                        "{}: corps stand near a city without a factory",
-                        c.id
-                    ));
+                // 그 나라의 땅에 있는지는 나중에 본다(corps.rs).
+                if let Some(city) = border
+                    .near
+                    .as_ref()
+                    .filter(|&city| self.city(city).is_none())
+                {
+                    return wrong(format!("{}: no city {city:?} on this map", c.id));
+                }
+            }
+            for (city, &count) in &c.fleet {
+                if self.city(city).is_none() {
+                    return wrong(format!("{}: no city {city:?} on this map", c.id));
+                }
+                if !(1..=MAX_FLEET).contains(&count) {
+                    return wrong(format!("{city}: a fleet has 1 to {MAX_FLEET} warships"));
                 }
             }
         }

@@ -5,14 +5,20 @@
 //! 하나라도 있으면 구간의 남은 용량을 한 번 채운다(유럽에서 구간 1만 개를 덮어쓰는 만큼).
 //!
 //! **구간**은 이웃한 두 칸 사이다. 이번 틱에 구간마다 남은 용량은 `Roads`가 든다.
+//!
+//! 바다를 지나는 보내기는 두 걸음이다(rules.md §11). 모든 진영의 보내기가 옮길 양을 먼저 정하고, 그다음에 적 군함이
+//! 있는 바다마다 지나는 것을 한꺼번에 깎는다. 그래서 누구의 것을 먼저 보아도 결과가 같다.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::command::RejectReason as Reject;
 use crate::id::{Among, FactionId, ProvinceId, SendId};
-use crate::state::State;
-use crate::world::{EconomyRules, World};
+use crate::naval;
+use crate::state::{FactionState, ProvinceState, State};
+use crate::works;
+use crate::world::World;
 
 /// 진영 하나가 걸어 둔 보내기.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,8 +38,19 @@ pub struct Send {
     pub path: Vec<ProvinceId>,
     /// 아직 보내지 않은 양(1,000분의 1 단위). 0이 되면 다음 틱에 목록에서 빠진다.
     pub left: i64,
-    /// 지난 틱에 옮긴 양.
+    /// 지난 틱에 떠난 양.
     pub moved: i64,
+    /// 그 가운데 바다에서 잃은 양.
+    pub lost: i64,
+}
+
+/// 바다 칸 하나에서 한 틱에 잃은 보급.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loss {
+    /// 바다 칸.
+    pub at: ProvinceId,
+    /// 잃은 양(1,000분의 1 단위).
+    pub amount: i64,
 }
 
 impl Send {
@@ -58,6 +75,8 @@ pub(crate) struct Roads {
     segments: Vec<usize>,
     /// 구간마다 이번 틱에 남은 용량.
     room: Vec<i64>,
+    /// 구간마다 바닷길인가. 바닷길의 용량은 진영마다 따로 센다.
+    lanes: Vec<bool>,
 }
 
 impl Roads {
@@ -67,18 +86,22 @@ impl Roads {
             neighbours: Vec::new(),
             segments: Vec::new(),
             room: Vec::new(),
+            lanes: Vec::new(),
         };
         for (index, province) in world.provinces.iter().enumerate() {
             let here = ProvinceId::from_index(index);
             roads.first.push(roads.neighbours.len());
-            for edge in &province.edges {
+            let edges = province.edges.iter().map(|edge| (edge.to, false));
+            let lanes = province.lanes.iter().map(|lane| (lane.to, true));
+            for (to, lane) in edges.chain(lanes) {
                 // 번호가 작은 쪽에서 본 구간은 이미 번호를 받았다.
-                let known = (edge.to < here).then(|| roads.segment(edge.to, here));
+                let known = (to < here).then(|| roads.segment(to, here));
                 let segment = known.flatten().unwrap_or_else(|| {
                     roads.room.push(0);
+                    roads.lanes.push(lane);
                     roads.room.len() - 1
                 });
-                roads.neighbours.push(edge.to);
+                roads.neighbours.push(to);
                 roads.segments.push(segment);
             }
         }
@@ -94,8 +117,12 @@ impl Roads {
     }
 
     /// 모든 구간을 이번 틱의 용량으로 되돌린다.
-    fn refill(&mut self, rules: &EconomyRules, state: &State) {
-        self.room.fill(rules.capacity(0));
+    fn refill(&mut self, world: &World, state: &State) {
+        let rules = &world.rules.economy;
+        let (road, sea) = (rules.capacity(0), world.rules.naval.lane_capacity);
+        for (room, &lane) in self.room.iter_mut().zip(&self.lanes) {
+            *room = if lane { sea } else { road };
+        }
         for rail in state.rails.iter().filter(|r| r.level > 0) {
             if let Some(segment) = self.segment(rail.a, rail.b) {
                 self.room[segment] = rules.capacity(rail.level);
@@ -106,28 +133,55 @@ impl Roads {
 
 /// 경제 단계의 끝: 모든 진영의 보내기를 받은 차례로 옮긴다.
 ///
-/// 구간은 양쪽 칸을 함께 가진 진영만 쓰므로, 진영을 보는 차례가 결과에 닿지 않는다.
+/// 땅의 구간은 양쪽 칸을 함께 가진 진영만 쓰고 바닷길의 용량은 진영마다 따로 세므로, 진영을 보는 차례가 결과에
+/// 닿지 않는다.
 pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &mut Roads) {
     for sends in &mut state.sends {
         sends.list.retain(|s| s.left > 0); // 지난 틱에 다 옮긴 것
+    }
+    for d in &mut state.divisions {
+        d.raided = false;
     }
     if state.sends.iter().all(|s| s.list.is_empty()) {
         return;
     }
     let rules = &world.rules.economy;
-    roads.refill(rules, state);
+    roads.refill(world, state);
     let mut crossed = Vec::new();
+    // 바다를 지나는 것은 맞고 남은 만큼만 닿는다. 모두 정해질 때까지 받는 칸에 넣지 않고 자리만 잡아 둔다.
+    let mut afloat = Vec::new();
+    let mut expected: BTreeMap<ProvinceId, i64> = BTreeMap::new();
     for (index, sends) in state.sends.iter_mut().enumerate() {
         let owner = Some(FactionId::from_index(index));
-        for send in &mut sends.list {
+        let mut sailed: Vec<usize> = Vec::new(); // 이 진영이 쓴 바닷길
+        for (nth, send) in sends.list.iter_mut().enumerate() {
             send.moved = 0;
+            send.lost = 0;
             let (from, to) = (send.from().index(), send.to().index());
             let provinces = &state.provinces;
-            let open =
-                |p: ProvinceId| provinces[p.index()].controller == owner && !embattled[p.index()];
-            let free = rules.storage(provinces[to].hub) - provinces[to].stock;
+            let open = |p: ProvinceId| {
+                let ours = provinces[p.index()].controller == owner && !embattled[p.index()];
+                ours || world.is_sea(p)
+            };
+            // 배는 자기 항구에서만 싣고 내린다. 누구의 칸인지는 `open`이 본다.
+            let port = |p: ProvinceId| provinces[p.index()].hub > 0 && world.is_harbor(p);
+            let coming = expected.get(&send.to()).copied().unwrap_or(0);
+            // 다만 항구를 짓고 있는 해안에는 그 공사의 몫을 내린다.
+            let books = &state.factions[index];
+            let quay = quay(world, provinces, books, &send.path).map(|share| share - coming);
+            let landing = |pair: &[ProvinceId]| match (world.is_sea(pair[0]), world.is_sea(pair[1]))
+            {
+                (true, false) => port(pair[1]) || (quay.is_some() && pair[1] == send.to()),
+                (false, true) => port(pair[0]),
+                _ => true,
+            };
+            let free = rules.storage(provinces[to].hub) - provinces[to].stock - coming;
+            let free = quay.unwrap_or(free);
             let mut amount = send.left.min(provinces[from].stock).min(free);
-            if amount <= 0 || !send.path.iter().all(|&p| open(p)) {
+            if amount <= 0
+                || !send.path.iter().all(|&p| open(p))
+                || !send.path.windows(2).all(landing)
+            {
                 continue;
             }
             crossed.clear();
@@ -137,13 +191,123 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
                 amount = amount.min(roads.room[segment]);
                 crossed.push(segment);
             }
+            // 앞의 보내기가 어느 구간을 다 썼으면 이번 틱에는 떠나지 않는다. 바다를 지나는 것으로도 세지 않는다.
+            if amount == 0 {
+                continue;
+            }
             for &segment in &crossed {
                 roads.room[segment] -= amount;
             }
             state.provinces[from].stock -= amount;
-            state.provinces[to].stock += amount;
             send.left -= amount;
             send.moved = amount;
+            let lanes = crossed.iter().filter(|&&segment| roads.lanes[segment]);
+            let before = sailed.len();
+            sailed.extend(lanes);
+            if sailed.len() > before {
+                *expected.entry(send.to()).or_default() += amount;
+                afloat.push((index, nth));
+            } else {
+                state.provinces[to].stock += amount;
+            }
+        }
+        // 다음 진영은 바닷길을 온전히 쓴다.
+        for segment in sailed {
+            roads.room[segment] = world.rules.naval.lane_capacity;
+        }
+    }
+    raid(world, state, &afloat);
+    for (faction, nth) in afloat {
+        let send = &state.sends[faction].list[nth];
+        let (to, landed) = (send.to(), send.moved - send.lost);
+        if quay(
+            world,
+            &state.provinces,
+            &state.factions[faction],
+            &send.path,
+        )
+        .is_some()
+        {
+            works::land(world, state, FactionId::from_index(faction), to, landed);
+        } else {
+            state.provinces[to.index()].stock += landed;
+        }
+    }
+}
+
+/// 바다에서 바로 닿는 이 길의 끝이 항구를 짓고 있는 해안이면, 그 공사가 이번 틱에 더 받을 수 있는 양.
+///
+/// 허브가 하나도 없는 땅에도 첫 항구는 세울 수 있어야 한다. 내린 것은 칸의 재고가 되지 않고 바로 공사에 들어간다: 재고가 되면
+/// 거기 선 사단이 먼저 써서, 짓지 않고 보급만 받는 길이 된다.
+fn quay(
+    world: &World,
+    provinces: &[ProvinceState],
+    books: &FactionState,
+    path: &[ProvinceId],
+) -> Option<i64> {
+    let [.., sea, to] = *path else {
+        return None;
+    };
+    let province = &provinces[to.index()];
+    let bare = province.hub == 0 && world.is_harbor(to);
+    if !world.is_sea(sea) || !bare {
+        return None;
+    }
+    works::hub_share(world, province, books, to)
+}
+
+/// 바다를 지나는 보내기(`afloat`: 진영과 그 목록의 칸 번호)를, 칠 부대가 없는 적 군함들이 깎는다.
+///
+/// 칸마다 군함들이 칠 수 있는 양의 합과 지나는 적 보급의 합 가운데 작은 쪽이 사라지고, 지나는 양에 비례해 나눈다.
+/// 지나는 양은 떠날 때의 것으로 센다. 앞의 바다에서 깎인 만큼을 빼고 세면, 길이 서로 거꾸로 지나는 두 보내기 가운데
+/// 어느 것을 먼저 볼지가 결과를 바꾼다.
+fn raid(world: &World, state: &mut State, afloat: &[(usize, usize)]) {
+    if afloat.is_empty() {
+        return;
+    }
+    let raiders = naval::raiders(world, state);
+    // 칸마다, 거기 있는 군함의 적인 진영들이 지나보내는 양.
+    let mut passing: BTreeMap<ProvinceId, i64> = BTreeMap::new();
+    for &(faction, nth) in afloat {
+        let send = &state.sends[faction].list[nth];
+        for at in &send.path {
+            if raiders
+                .get(at)
+                .is_some_and(|r| r.faction.index() != faction)
+            {
+                *passing.entry(*at).or_default() += send.moved;
+            }
+        }
+    }
+    let mut hit = BTreeSet::new();
+    for &(faction, nth) in afloat {
+        let send = &mut state.sends[faction].list[nth];
+        let sunk = &mut state.factions[faction].sunk;
+        for &at in &send.path {
+            let (Some(raiders), Some(&passing)) = (raiders.get(&at), passing.get(&at)) else {
+                continue;
+            };
+            if raiders.faction.index() == faction {
+                continue;
+            }
+            // 곱은 i64를 넘을 수 있다. 몫은 떠난 양보다 크지 않다.
+            let share = i128::from(send.moved) * i128::from(raiders.power.min(passing));
+            let share = i64::try_from(share / i128::from(passing)).expect("떠난 양을 넘지 않는다");
+            let amount = share.min(send.moved - send.lost);
+            if amount == 0 {
+                continue;
+            }
+            send.lost += amount;
+            match sunk.binary_search_by_key(&at, |loss| loss.at) {
+                Ok(known) => sunk[known].amount += amount,
+                Err(place) => sunk.insert(place, Loss { at, amount }),
+            }
+            hit.insert(at);
+        }
+    }
+    for at in hit {
+        for &ship in &raiders[&at].ships {
+            state.divisions[ship].raided = true;
         }
     }
 }
@@ -161,14 +325,17 @@ pub(crate) fn check(world: &World, path: &[ProvinceId], amount: i64) -> Result<(
     if path.iter().any(|p| p.index() >= world.provinces.len()) {
         return Err(Reject::UnknownProvince);
     }
-    let joined = |pair: &[ProvinceId]| {
-        world.edge_cost(pair[0], pair[1]).is_some() && world.passable(pair[0])
+    let joined = |pair: &[ProvinceId]| match world.step(pair[0], pair[1]) {
+        Some(step) => step.by_ship || world.passable(pair[0]),
+        None => false,
     };
+    // 바다에는 쌓아 둘 곳이 없다.
+    let ends_ashore = !world.is_sea(path[0]) && !world.is_sea(path[path.len() - 1]);
     // 같은 칸을 두 번 지나면 한 구간의 용량을 두 번 쓰게 된다.
     let mut once = path.to_vec();
     once.sort_unstable();
     once.dedup();
-    if once.len() != path.len() || !path.windows(2).all(joined) {
+    if !ends_ashore || once.len() != path.len() || !path.windows(2).all(joined) {
         return Err(Reject::InvalidRoute);
     }
     Ok(())
@@ -201,6 +368,7 @@ pub(crate) fn add(sends: &mut Sends, path: &[ProvinceId], amount: i64) {
         path: path.to_vec(),
         left: amount,
         moved: 0,
+        lost: 0,
     });
 }
 

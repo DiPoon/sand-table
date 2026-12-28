@@ -119,7 +119,10 @@ test("the plan is the same after a reload and in another browser, and what never
         const { store } = window.sandtable;
         return store.divisions.find((d) => d.own && d.army === corps)!.province;
       }, second);
-      const far = await home.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).at(-1)!.province);
+      const far = await home.evaluate(() => {
+        const { store } = window.sandtable;
+        return store.divisions.filter((d) => d.own && !store.isShip(d)).at(-1)!.province;
+      });
       const { lines } = await plan(home);
       await order(home,
         { case: "setStance", value: { armyId: first, stance: 3 } },

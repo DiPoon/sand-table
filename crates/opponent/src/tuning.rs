@@ -78,6 +78,66 @@ pub const ALARM_LOSSES: usize = 3;
 /// 공세를 걸고 한 칸을 더 잃자마자 거두기를 되풀이한다.
 pub const CALM: usize = 2;
 
+/// 항구의 값(공장 레벨마다 10, 허브 레벨마다 5, 그 땅에 하나뿐이면 20)이 이만큼은 되어야 군함을 세운다. 참모가 사단을 세우는 값([`staff::objectives::WORTHY`])과 같다.
+pub const PORT_WORTH: i64 = 25;
+
+/// 배로 남는 병력을 보내는 제 땅 사이의 거리(바다 칸). 해협은 한 칸이다. 0이면 보내지 않는다.
+///
+/// 3으로 재 보고 껐다: 긴 판에서 이탈리아와 북유럽이 더 자주 없어진다(docs/opponents.md §6).
+pub const FERRY: u32 = 0;
+/// 이보다 적은 사단은 옮기지 않는다. 사단 하나를 두고 두 땅이 주고받지 않게 한다. 아무도 없는 땅에는 하나라도 보낸다.
+pub const FERRY_LEAST: usize = 2;
+
+/// 군함은 값진 항구마다 하나에, 가진 공장 레벨 이만큼마다 하나를 더한 만큼 둔다.
+pub const SHIP_FACTORIES: i64 = 12;
+/// 그래도 이보다 많이 두지 않는다.
+pub const SHIPS_MOST: usize = 12;
+/// 군함 값의 이만큼이 쌓인 항구에서만 만든다.
+pub const SHIP_STOCK: i64 = 300;
+/// 군함의 힘이 다 찬 힘의 이만큼 아래면 항구로 돌아가 고친다.
+pub const DAMAGED: i64 = 400;
+/// 이만큼 차면 다시 나선다. 상륙에 데려갈 배도 이만큼은 되어야 한다.
+pub const MENDED: i64 = 850;
+/// 다친 배는 적 군함을 본 바다를 이만큼의 틱(하루) 동안 피한다. 그 바다가 비어 있는 것이 보이면 그때까지만이다.
+pub const REMEMBER: u64 = 24;
+/// 고치러 갈 데가 없는 배는 바다 이만큼 안에서 적 군함에게서 떨어진 곳을 찾아 비킨다.
+pub const FLEE: u32 = 4;
+
+/// 제자리와 제 항구에서 바다로 이만큼 안에 보이는 적을 쫓기 시작한다(칸).
+pub const CHASE_NEAR: u32 = 3;
+/// 제자리에서 이보다 멀어지면 쫓기를 그만둔다(칸). 시작하는 거리보다 넉넉해야 나섰다 말았다 하지 않는다.
+pub const CHASE_FAR: u32 = 6;
+/// 함대의 힘이 거기 보이는 적 군함의 이만큼은 되어야 쫓는다. 힘에서 밀리게 되면 그만둔다.
+pub const CHASE_RATIO: i64 = 1500;
+
+/// 뱃길마다 싣고 잃은 것을, 처음 잃은 뒤로 이만큼 센다.
+pub const LANE_WINDOW: u64 = 72;
+/// 그동안 실은 것의 이만큼을 잃었으면 잃은 바다를 막는다. 군함 하나가 길에 서 있으면 4분의 1쯤을 잃는다.
+pub const LANE_SHARE: i64 = 200;
+/// 그동안 잃은 것이 이보다 적으면 그대로 둔다. 군함 둘이 막은 길은 참모가 쉬게 하므로, 한 틱 어치와 하루에 한 번 시험하는 것만 잃는다.
+pub const LANE_LOST: i64 = 150 * sim::PRODUCT;
+/// 막은 바다는 이만큼 뒤에 풀어 본다.
+pub const LANE_CLOSED: u64 = 120;
+
+/// 상륙할 항구를 우리 항구의 앞바다에서 바다로 이만큼까지 찾는다(칸).
+pub const REACH: u32 = 12;
+/// 이보다 작은 군단은 건너보내지 않는다.
+pub const LANDING_SIZE: usize = 6;
+/// 내릴 곳의 앞바다에 먼저 서는 군함의 수.
+pub const ESCORT: usize = 2;
+/// 군단의 이만큼이 떠날 항구에 모이면 떠난다.
+pub const GATHERED: usize = 800;
+/// 군단의 그만큼이 떠날 항구까지 이만큼 안에 있어야 고른다(칸). 때맞춰 모이지 못할 군단을 부르지 않는다.
+pub const MARCH: u32 = 12;
+/// 떠날 항구에 모이고 군함이 앞바다에 서기를 이만큼 기다린다.
+pub const GATHER: u64 = 240;
+/// 건너서 해안을 따기를 이만큼 기다린다.
+pub const CROSS: u64 = 96;
+/// 거기에 건널 바다 한 칸마다 이만큼을 더한다.
+pub const CROSS_CELL: u64 = 24;
+/// 내린 뒤 항구를 따기를 이만큼 기다린다.
+pub const WIDEN: u64 = 120;
+
 /// 자동 생산 목록을 다시 정하는 간격.
 pub const LIST_EVERY: u64 = 240;
 /// 재고를 채울 목표.

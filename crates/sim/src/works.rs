@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use crate::command::{Build, Order, RejectReason as Reject};
 use crate::id::{Among, ArmyId, FactionId, ProvinceId, UnitTypeId, WorkId};
+use crate::naval::Waters;
 use crate::state::{Division, FactionState, ProvinceState, Rail, State};
 use crate::world::{BuildRules, EconomyRules, World};
 
@@ -235,6 +236,49 @@ pub(crate) fn need(world: &World, provinces: &[ProvinceState], rails: &[Rail], j
     (build.cost[usize::from(level)] - work).min(build.pace)
 }
 
+/// 이 칸에 허브를 짓는 일이 이번 틱에 더 받을 수 있는 양. 짓고 있지 않거나 멈춰 두었으면 없다.
+pub(crate) fn hub_share(
+    world: &World,
+    province: &ProvinceState,
+    books: &FactionState,
+    at: ProvinceId,
+) -> Option<i64> {
+    let here = |w: &&Work| matches!(w.job, Job::Hub { at: site, .. } if site == at);
+    let work = books.works.iter().find(here).filter(|w| !w.paused())?;
+    let rules = &world.rules.economy.hub_build;
+    let left = rules.cost[usize::from(province.hub)] - province.hub_work;
+    Some(left.min(rules.pace - work.received).max(0))
+}
+
+/// 배에서 내린 `amount`를 이 해안에 허브를 짓는 일에 바로 넣는다. 다 지어지면 이번 틱에 항구가 된다.
+pub(crate) fn land(
+    world: &World,
+    state: &mut State,
+    faction: FactionId,
+    at: ProvinceId,
+    amount: i64,
+) {
+    let rules = &world.rules.economy.hub_build;
+    let books = &mut state.factions[faction.index()];
+    books.built += amount;
+    let province = &mut state.provinces[at.index()];
+    books.works.retain_mut(|work| {
+        let Job::Hub { at: site, level } = work.job else {
+            return true;
+        };
+        if site != at {
+            return true;
+        }
+        work.received += amount;
+        province.hub_work += amount;
+        if province.hub_work >= rules.cost[usize::from(province.hub)] {
+            province.hub += 1;
+            province.hub_work = 0;
+        }
+        province.hub < level
+    });
+}
+
 /// 한 진영의 일들이 받은 만큼 나아간다. 다음 레벨에 닿은 시설은 그 레벨이 되고, 목표에 닿은 일은 끝난다.
 /// 다 만든 사단은 틱이 끝날 때 나온다([`muster`]). 철거가 생산 시설을 줄였으면 참이다.
 pub(crate) fn progress(
@@ -370,8 +414,10 @@ pub(crate) fn release_lost(provinces: &[ProvinceState], factions: &mut [FactionS
 }
 
 /// 다 만든 사단을 내보낸다. 병력은 가득 차 있고 조직력은 0이다. 틱의 맨 끝에 하므로 나온 틱에는
-/// 싸우지도 회복하지도 않는다.
+/// 싸우지도 회복하지도 않는다. 군함은 그 항구의 앞바다에 나온다.
 pub(crate) fn muster(world: &World, state: &mut State) {
+    // 이 틱에 함께 나오는 군함은 서로의 자리에 닿지 않는다.
+    let waters = Waters::of(world, &state.divisions);
     for index in 0..state.factions.len() {
         let faction = FactionId::from_index(index);
         let mut ready = Vec::new();
@@ -392,6 +438,9 @@ pub(crate) fn muster(world: &World, state: &mut State) {
             !done
         });
         for (at, unit_type, army) in ready {
+            let ship = world.unit_type(unit_type).naval;
+            let sea = ship.then(|| waters.way_out(world, at, faction)).flatten();
+            let at = sea.unwrap_or(at);
             let division = recruit(
                 world,
                 &mut state.factions[index],
@@ -424,11 +473,15 @@ fn recruit(
         .filter(|d| d.faction == faction && d.unit_type == unit_type)
         .count();
     let number = given + usize::try_from(*raised).expect("u32는 usize에 들어간다");
+    let name = match unit.naval {
+        true => alloc::format!("{} {number}호", unit.name),
+        false => alloc::format!("제{number}{}사단", unit.name),
+    };
     Division {
         id,
         faction,
         unit_type,
-        name: alloc::format!("제{number}{}사단", unit.name),
+        name,
         location: at,
         strength: unit.max_strength,
         org: 0,
@@ -439,6 +492,7 @@ fn recruit(
         path: Default::default(),
         progress: 0,
         army,
+        raided: false,
     }
 }
 
@@ -494,12 +548,20 @@ pub(crate) fn check(
             {
                 return Err(Reject::Malformed);
             }
+            // 군함은 군단에 들지 않는다.
+            let ship = world.unit_type(*unit_type).naval;
+            if ship && army.is_some() {
+                return Err(Reject::Malformed);
+            }
             // 교전은 화면과 같은 것([`State::embattled`])을 본다. 접수할 때와 적용할 때가 같다.
             let operating = state.provinces.get(at.index()).is_some_and(|p| {
                 p.controller == Some(faction) && p.hub > 0 && !state.is_embattled(*at)
             });
             if !operating {
                 return Err(Reject::NoHub);
+            }
+            if ship && !world.is_harbor(*at) {
+                return Err(Reject::NoPort);
             }
             // 군단이 있는지는 부르는 쪽이 본다([`corps::known`]): 같은 틱에 먼저 접수한 해체까지 센다.
             for _ in 0..*count {

@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use sim::testkit::Script;
 use sim::testkit::reference::{parse, replay};
 use sim::{
-    BuildRules, Commander, EconomyRules, Edge, Engine, Faction, InitialArmy, InitialDivision,
-    ModeThreshold, OperationRules, Province, River, Rules, State, Terrain, UnitType, World,
+    BuildRules, Commander, EconomyRules, Edge, Engine, Faction, InitialArmy, InitialDivision, Lane,
+    ModeThreshold, NavalRules, OperationRules, Province, River, Rules, State, Terrain, UnitType,
+    World,
 };
 
 fn repo() -> PathBuf {
@@ -40,7 +41,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "4c32cea78ecfe597f2982f7d822185f1af0f7a43e29339cd00de88fbf18ed6d6"
+        "5e01856fc3cbe848a2103c2d6f2cc90c024bf51da464b9affd9c0aa395c90cf7"
     );
 }
 
@@ -148,6 +149,7 @@ fn committed_scenarios_fill_every_field() {
             vision_range,
             operations,
             economy,
+            naval,
         } = rules;
         mark("rules.roll_min", roll_min > 0);
         mark("rules.roll_max", roll_max > 0);
@@ -157,6 +159,16 @@ fn committed_scenarios_fill_every_field() {
         mark("rules.extra_direction_width", extra_direction_width > 0);
         mark("rules.min_advance_org", min_advance_org > 0);
         mark("rules.vision_range", vision_range > 0);
+        let NavalRules {
+            transport_speed,
+            lane_capacity,
+            raid,
+            rout_loss,
+        } = naval;
+        mark("naval.transport_speed", transport_speed > 0);
+        mark("naval.lane_capacity", lane_capacity > 0);
+        mark("naval.raid", raid > 0);
+        mark("naval.rout_loss", rout_loss > 0);
         let EconomyRules {
             factory_output,
             hub_storage,
@@ -267,6 +279,7 @@ fn committed_scenarios_fill_every_field() {
             defense_bonus,
             combat_width,
             passable,
+            sea,
         } in terrains
         {
             mark("terrain.key", !key.is_empty());
@@ -277,6 +290,8 @@ fn committed_scenarios_fill_every_field() {
             // bool은 두 값을 모두 보아야 읽은 것이다.
             mark("terrain.passable true", passable);
             mark("terrain.passable false", !passable);
+            mark("terrain.sea true", sea);
+            mark("terrain.sea false", !sea);
         }
 
         for UnitType {
@@ -292,6 +307,7 @@ fn committed_scenarios_fill_every_field() {
             reinforce_chance,
             raise_cost,
             raise_pace,
+            naval,
         } in unit_types
         {
             mark("unit_type.key", !key.is_empty());
@@ -306,6 +322,8 @@ fn committed_scenarios_fill_every_field() {
             mark("unit_type.reinforce_chance", reinforce_chance > 0);
             mark("unit_type.raise_cost", raise_cost > raise_pace);
             mark("unit_type.raise_pace", raise_pace > 0);
+            mark("unit_type.naval true", naval);
+            mark("unit_type.naval false", !naval);
         }
 
         for Province {
@@ -318,6 +336,7 @@ fn committed_scenarios_fill_every_field() {
             factory,
             coast,
             edges,
+            lanes,
         } in provinces
         {
             mark("province.key", !key.is_empty());
@@ -331,6 +350,10 @@ fn committed_scenarios_fill_every_field() {
             mark("province.coast true", coast);
             mark("province.coast false", !coast);
             mark("province.edges", !edges.is_empty());
+            for Lane { to, distance } in lanes {
+                mark("lane.to", to.0 > 0);
+                mark("lane.distance", distance > 0);
+            }
             for Edge {
                 to,
                 distance,

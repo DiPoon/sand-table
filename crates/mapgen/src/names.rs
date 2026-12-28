@@ -240,7 +240,7 @@ mod tests {
     /// 호수는 칸마다 호수 전체의 이름을 단다. 생성 맵에는 호수가 드물어서(기본 옵션의 시드
     /// 1~12에 없다) 호수를 직접 준다.
     #[test]
-    fn lakes_are_named_whole() {
+    fn lakes_are_named_whole_and_a_closed_bay_is_no_port() {
         use crate::geometry::Point;
         use crate::map::{Province, Terrain};
         let province = |terrain| Province {
@@ -282,6 +282,8 @@ mod tests {
             armies: Vec::new(),
             divisions: Vec::new(),
             edges_of: vec![Vec::new(); terrains.len()],
+            seas_of: Vec::new(),
+            open_seas: Vec::new(),
         };
         names(&mut SplitMix64::new(1), &mut map, &[vec![1, 2, 3], vec![5]]);
         let name = |p: usize| map.provinces[p].name.as_str();
@@ -289,5 +291,16 @@ mod tests {
         assert_eq!((name(2), name(3)), (name(1), name(1)));
         assert_eq!((name(4), name(6)), ("", ""), "sea cells get no name");
         assert!(!name(0).is_empty());
+
+        // 항구인지는 닿은 바다가 다른 바다로 이어지는가로 가리고, 막힌 바다는 앞바다로 맨 나중에 고른다.
+        map.seas_of = vec![Vec::new(); terrains.len()];
+        map.open_seas = vec![false; terrains.len()];
+        map.seas_of[0] = vec![4];
+        assert!(!map.is_harbor(0));
+        assert_eq!(map.roadstead(0), Some(4));
+        map.seas_of[0] = vec![4, 6];
+        map.open_seas[6] = true;
+        assert!(map.is_harbor(0));
+        assert_eq!(map.roadstead(0), Some(6));
     }
 }

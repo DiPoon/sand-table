@@ -116,7 +116,7 @@ test("map modes switch and a province shows its facilities", async ({ page, requ
   await expect(page.locator(".panel")).not.toContainText(/승점|수도/); // there are none
 });
 
-test("an unnamed sea cell is called by its terrain, not an internal key", async ({ page, request }) => {
+test("an unnamed sea cell is called by the shore it lies off, or by its terrain, not by an internal key", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
   await page.goto("/");
   await page.getByLabel("이름").fill("sailor");
@@ -138,9 +138,7 @@ test("an unnamed sea cell is called by its terrain, not an internal key", async 
   });
   expect(at).not.toBeNull();
   await page.mouse.click(at!.x, at!.y);
-  await expect(page.locator(".panel h2")).toHaveText("바다");
-  // Water is never in sight on a generated map, and has nothing to hide.
-  await expect(page.locator(".panel")).not.toContainText("시야 밖");
+  await expect(page.locator(".panel h2")).toHaveText(/^(바다|.+ 앞바다)$/);
 });
 
 test("zoomed in, only provinces near the screen are labelled and marked", async ({ page, request }) => {
@@ -228,7 +226,8 @@ test("the browser is not made to measure a path of many cells again for every ce
     const st = g.store.static;
     // Everything on screen, painted anew, with an order that covers all land.
     const targets = st.provinces.map((_: unknown, i: number) => i).filter((i: number) => st.passable(i));
-    const hl = { ...g.hl, stroke: { mission: { kind: 2, borders: [], targets, territory: targets }, invalid: false, index: -1 } };
+    const mission = { kind: 2, borders: [], targets, territory: targets, nations: [], everyone: false, ports: [], coast: [], shore: false };
+    const hl = { ...g.hl, stroke: { mission, invalid: false, index: -1 } };
     r.ground.forget();
     // closePath goes over the whole path it is on: many of them on one path take the square of their number.
     const proto = Path2D.prototype;

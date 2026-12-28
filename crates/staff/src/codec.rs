@@ -14,17 +14,23 @@ use sim::{
 };
 
 use crate::army::{AfterRally, Army, Ending, Stance, Wait};
+use crate::chase::{Chase, Waits};
+use crate::escort::Escort;
+use crate::fleets::{Fleet, Fleets};
 use crate::map::Map;
-use crate::objectives::{Against, Mission};
+use crate::objectives::{Against, Coast, Mission};
 use crate::plans::{March, Plans, Waiting};
 use crate::production::{
-    Cancelled, GivenUp, Line, ProductionList, RefusedLink, RefusedRelief, Task as Job, Wishes,
+    Cancelled, GivenUp, Line, Phase, ProductionList, RefusedLink, RefusedRelief, ShutWater,
+    Task as Job, Wishes,
 };
+use crate::watch::{Outmatched, Sighted, Sortie, Watch};
 
 /// 맨 앞의 네 글자.
 const MAGIC: [u8; 4] = *b"STAF";
-/// 형식의 번호. 모양이 바뀌면 올린다. 다른 번호로 쓴 것은 읽지 않는다.
-const FORMAT: u32 = 10;
+/// 형식의 번호. 모양이 바뀌면 올리고 견본(`testdata/staff-plans.txt`)을 바꾼다. 올리지 않으면 검사가 실패한다. 다른 번호로 쓴 것은 읽지
+/// 않는다.
+const FORMAT: u32 = 18;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -32,6 +38,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
     let Plans {
         tick,
         armies,
+        fleets,
         left,
         owners,
         divided,
@@ -48,6 +55,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
     e.u8(faction.get());
     e.u64(*tick);
     write_all(&mut e, armies, write_army);
+    write_fleets(&mut e, fleets);
     write_all(&mut e, left, |e, (army, cells)| {
         e.u32(army.0);
         write_line(e, cells);
@@ -57,9 +65,15 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         e.hash(owners);
     }
     write_all(&mut e, divided, |e, army| e.u32(army.0));
-    write_all(&mut e, marches, |e, March { division, goals }| {
+    write_all(&mut e, marches, |e, march| {
+        let March {
+            division,
+            goals,
+            landing,
+        } = march;
         e.u32(division.0);
         write_line(e, goals);
+        e.bool(*landing);
     });
     write_all(&mut e, waiting, |e, waiting| {
         let Waiting {
@@ -95,13 +109,15 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
     let plans = Plans {
         tick: d.u64()?,
         armies: read_all(&mut d, 1, |d| read_army(d, map, faction))?,
+        fleets: read_fleets(&mut d, map)?,
         left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
         owners: d.bool()?.then(|| d.hash()).transpose()?,
         divided: read_all(&mut d, 4, |d| Ok(ArmyId(d.u32()?)))?,
-        marches: read_all(&mut d, 8, |d| {
+        marches: read_all(&mut d, 9, |d| {
             Ok(March {
                 division: DivisionId(d.u32()?),
                 goals: read_line(d, map)?,
+                landing: d.bool()?,
             })
         })?,
         waiting: read_all(&mut d, 14, |d| {
@@ -187,6 +203,288 @@ fn write_shares(e: &mut Encoder, shares: &[(ProvinceId, ArmyId)]) {
 
 fn read_shares(d: &mut Decoder<'_>, map: &Map) -> Result<Vec<(ProvinceId, ArmyId)>> {
     read_all(d, 8, |d| Ok((read_province(d, map)?, ArmyId(d.u32()?))))
+}
+
+// ---- 함대 ----
+
+fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
+    let Fleets {
+        list,
+        chases,
+        escorts,
+        broken: _,  // 깨진 뷰에만 알린다
+        landed: _,  // 끝난 뷰에만 알린다
+        sighted: _, // 다음 뷰까지만 쓴다
+        newest,
+    } = fleets;
+    write_all(e, list, |e, fleet| {
+        let Fleet {
+            number,
+            ships,
+            watch,
+        } = fleet;
+        e.u32(*number);
+        write_all(e, ships, |e, ship| e.u32(ship.0));
+        e.bool(watch.is_some());
+        if let Some(watch) = watch {
+            write_watch(e, watch);
+        }
+    });
+    write_all(e, chases, |e, chase| {
+        let Chase {
+            ships,
+            prey,
+            at,
+            waits,
+        } = chase;
+        write_all(e, ships, |e, ship| e.u32(ship.0));
+        write_all(e, prey, |e, ship| e.u32(ship.0));
+        write_place(e, Some(*at));
+        e.bool(waits.is_some());
+        if let Some(Waits { since, beaten }) = waits {
+            e.u64(*since);
+            e.bool(*beaten);
+        }
+    });
+    write_all(e, escorts, |e, escort| {
+        let Escort {
+            ships,
+            troops,
+            gather,
+            waters,
+            to,
+            sailing,
+        } = escort;
+        write_all(e, ships, |e, ship| e.u32(ship.0));
+        write_all(e, troops, |e, id| e.u32(id.0));
+        for place in [gather, waters, to] {
+            write_place(e, Some(*place));
+        }
+        e.bool(*sailing);
+    });
+    e.u32(newest.map_or(0, |id| id.0)); // 번호는 1부터다
+}
+
+fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
+    let list = read_all(d, 9, |d| {
+        Ok(Fleet {
+            number: d.u32()?,
+            ships: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+            watch: d.bool()?.then(|| read_watch(d, map)).transpose()?,
+        })
+    })?;
+    let chases = read_all(d, 15, |d| {
+        Ok(Chase {
+            ships: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+            prey: read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+            at: read_place(d, map)?
+                .filter(|&p| map.is_sea(p))
+                .ok_or(DecodeError::Invalid("chases of the staff plans"))?,
+            waits: d.bool()?.then(|| read_waits(d)).transpose()?,
+        })
+    })?;
+    check_chases(&chases)?;
+    let escorts = read_all(d, 21, |d| {
+        let ships = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+        let troops = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+        let mut place = || {
+            let place = read_place(d, map)?;
+            place.ok_or(DecodeError::Invalid("escorts of the staff plans"))
+        };
+        Ok(Escort {
+            ships,
+            troops,
+            gather: place()?,
+            waters: place()?,
+            to: place()?,
+            sailing: d.bool()?,
+        })
+    })?;
+    check_escorts(map, &escorts, &chases)?;
+    let newest = d.u32()?;
+    let mut ships: Vec<_> = list.iter().flat_map(|fleet| &fleet.ships).collect();
+    let count = ships.len();
+    ships.sort_unstable();
+    ships.dedup();
+    let sound = list.is_sorted_by(|a, b| a.number < b.number)
+        && list.iter().all(|fleet| {
+            (1..=Fleet::MAX).contains(&fleet.number)
+                && !fleet.ships.is_empty()
+                && fleet.ships.is_sorted()
+        })
+        && ships.len() == count; // 군함은 함대 하나에만 든다
+    if !sound {
+        return Err(DecodeError::Invalid("fleets of the staff plans"));
+    }
+    Ok(Fleets {
+        list,
+        chases,
+        escorts,
+        broken: Vec::new(),
+        landed: Vec::new(),
+        sighted: Vec::new(),
+        newest: (newest != 0).then_some(DivisionId(newest)),
+    })
+}
+
+/// 군함은 하나도 없을 수 있다: 플레이어가 모두 다른 데로 보내고 아직 다음 뷰를 보지 않았다.
+fn check_escorts(map: &Map, escorts: &[Escort], chases: &[Chase]) -> Result<()> {
+    let in_order = |ids: &[DivisionId]| ids.is_sorted_by(|a, b| a < b);
+    let ships = escorts.iter().flat_map(|escort| &escort.ships);
+    let troops = escorts.iter().flat_map(|escort| &escort.troops);
+    let chasing = chases.iter().flat_map(|chase| &chase.ships);
+    let mut all: Vec<_> = ships.chain(troops).chain(chasing).collect();
+    let count = all.len();
+    all.sort_unstable();
+    all.dedup();
+    let sound = escorts.iter().all(|escort| {
+        in_order(&escort.ships)
+            && in_order(&escort.troops)
+            && !escort.troops.is_empty()
+            && map.is_sea(escort.waters)
+            && !map.is_sea(escort.to)
+    }) && escorts.is_sorted_by(|a, b| a.troops < b.troops)
+        && all.len() == count; // 저마다 하나에만 든다
+    if sound {
+        Ok(())
+    } else {
+        Err(DecodeError::Invalid("escorts of the staff plans"))
+    }
+}
+
+fn read_waits(d: &mut Decoder<'_>) -> Result<Waits> {
+    Ok(Waits {
+        since: d.u64()?,
+        beaten: d.bool()?,
+    })
+}
+
+fn check_chases(chases: &[Chase]) -> Result<()> {
+    let in_order = |ids: &[DivisionId]| !ids.is_empty() && ids.is_sorted_by(|a, b| a < b);
+    let mut ships: Vec<_> = chases.iter().flat_map(|chase| &chase.ships).collect();
+    let count = ships.len();
+    ships.sort_unstable();
+    ships.dedup();
+    let sound = chases
+        .iter()
+        .all(|chase| in_order(&chase.ships) && in_order(&chase.prey))
+        && chases.is_sorted_by(|a, b| a.ships < b.ships)
+        && ships.len() == count; // 군함은 쫓기 하나에만 든다
+    if sound {
+        Ok(())
+    } else {
+        Err(DecodeError::Invalid("chases of the staff plans"))
+    }
+}
+
+fn write_watch(e: &mut Encoder, watch: &Watch) {
+    let Watch {
+        home,
+        out,
+        resting,
+        outmatched,
+        ordered,
+        bound,
+        berths,
+        sighted,
+    } = watch;
+    write_place(e, Some(*home));
+    e.bool(out.is_some());
+    if let Some(sortie) = out {
+        let Sortie {
+            at,
+            transport,
+            quiet,
+        } = sortie;
+        write_place(e, Some(*at));
+        e.u32(transport.map_or(0, |id| id.0));
+        e.bool(quiet.is_some());
+        e.u64(quiet.unwrap_or(0));
+    }
+    write_all(e, resting, |e, ship| e.u32(ship.0));
+    write_all(e, outmatched, |e, o| {
+        let Outmatched {
+            at,
+            by,
+            might,
+            since,
+        } = o;
+        write_place(e, Some(*at));
+        write_place(e, Some(*by));
+        e.i64(*might);
+        e.u64(*since);
+    });
+    e.bool(*ordered);
+    write_place(e, *bound);
+    write_all(e, berths, |e, (ship, to)| {
+        e.u32(ship.0);
+        write_place(e, Some(*to));
+    });
+    write_all(e, sighted, |e, s| {
+        let Sighted { at, might, since } = s;
+        write_place(e, Some(*at));
+        e.i64(*might);
+        e.u64(*since);
+    });
+}
+
+fn read_watch(d: &mut Decoder<'_>, map: &Map) -> Result<Watch> {
+    // 바다가 아닌 칸으로는 군함이 가지 못한다.
+    let sea = |place: Option<ProvinceId>| {
+        let sea = place.filter(|&p| map.is_sea(p));
+        sea.ok_or(DecodeError::Invalid("watch of the staff plans"))
+    };
+    let home = sea(read_place(d, map)?)?;
+    let out = if d.bool()? {
+        let at = sea(read_place(d, map)?)?;
+        let transport = d.u32()?;
+        let quiet = (d.bool()?, d.u64()?);
+        Some(Sortie {
+            at,
+            transport: (transport != 0).then_some(DivisionId(transport)),
+            quiet: quiet.0.then_some(quiet.1),
+        })
+    } else {
+        None
+    };
+    let resting = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+    let outmatched = read_all(d, 18, |d| {
+        Ok(Outmatched {
+            at: sea(read_place(d, map)?)?,
+            by: sea(read_place(d, map)?)?,
+            might: d.i64()?,
+            since: d.u64()?,
+        })
+    })?;
+    let ordered = d.bool()?;
+    let bound = read_place(d, map)?;
+    let berths = read_all(d, 5, |d| {
+        Ok((DivisionId(d.u32()?), sea(read_place(d, map)?)?))
+    })?;
+    let sighted = read_all(d, 17, |d| {
+        Ok(Sighted {
+            at: sea(read_place(d, map)?)?,
+            might: d.i64()?,
+            since: d.u64()?,
+        })
+    })?;
+    let in_order = resting.is_sorted_by(|a, b| a < b)
+        && outmatched.is_sorted_by(|a, b| a.at < b.at)
+        && berths.is_sorted_by(|a, b| a.0 < b.0)
+        && sighted.is_sorted_by(|a, b| a.at < b.at);
+    if !in_order {
+        return Err(DecodeError::Invalid("watch of the staff plans"));
+    }
+    Ok(Watch {
+        home,
+        out,
+        resting,
+        outmatched,
+        ordered,
+        bound,
+        berths,
+        sighted,
+    })
 }
 
 // ---- 조직 ----
@@ -325,9 +623,18 @@ fn read_nation(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Opt
 
 fn write_mission(e: &mut Encoder, mission: &Mission) {
     match mission {
-        Mission::Front { against, edges } => {
+        Mission::Front {
+            against,
+            edges,
+            coast,
+        } => {
             e.u8(1);
-            e.bool(matches!(against, Against::Land { .. }));
+            e.u8(match against {
+                Against::Everyone => 0,
+                Against::Land { .. } => 1,
+                Against::Border => 2,
+                Against::Shore => 3,
+            });
             if let Against::Land { nation, area } = against {
                 write_nation(e, *nation);
                 write_line(e, area);
@@ -336,6 +643,10 @@ fn write_mission(e: &mut Encoder, mission: &Mission) {
                 e.u32(ours.0);
                 e.u32(hostile.0);
             });
+            let Coast { ports, near, rest } = coast;
+            write_all(e, ports, |e, p| e.u32(p.0));
+            write_line(e, near);
+            write_line(e, rest);
         }
         Mission::Occupy(area) => {
             e.u8(2);
@@ -363,14 +674,22 @@ fn write_mission(e: &mut Encoder, mission: &Mission) {
 fn read_mission(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Mission> {
     Ok(match d.u8()? {
         1 => Mission::Front {
-            against: match d.bool()? {
-                false => Against::Everyone,
-                true => Against::Land {
+            against: match d.u8()? {
+                0 => Against::Everyone,
+                1 => Against::Land {
                     nation: read_nation(d, map, faction)?,
                     area: read_line(d, map)?,
                 },
+                2 => Against::Border,
+                3 => Against::Shore,
+                _ => return Err(DecodeError::Invalid("front")),
             },
             edges: read_all(d, 8, |d| read_edge(d, map))?,
+            coast: Coast {
+                ports: read_all(d, 4, |d| read_province(d, map))?,
+                near: read_line(d, map)?,
+                rest: read_line(d, map)?,
+            },
         },
         2 => Mission::Occupy(read_line(d, map)?),
         3 => Mission::Sweep {
@@ -421,6 +740,9 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
         cancelled,
         rally,
         favored,
+        forbidden,
+        shut,
+        failed,
     } = wishes;
     write_all(e, lines, |e, &(line, on)| {
         write_line_of(e, line);
@@ -479,6 +801,18 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
     });
     write_line(e, rally);
     write_all(e, favored, |e, army| e.u32(army.0));
+    write_line(e, forbidden);
+    write_all(e, shut, |e, &ShutWater { at, phase, since }| {
+        e.u32(at.0);
+        e.u8(match phase {
+            Phase::Raided => 0,
+            Phase::Resting => 1,
+            Phase::Trial => 2,
+        });
+        e.u64(since);
+    });
+    e.bool(failed.is_some());
+    e.u64(failed.unwrap_or(0));
 }
 
 fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
@@ -531,11 +865,30 @@ fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
         })?,
         rally: read_line(d, map)?,
         favored: read_all(d, 4, |d| Ok(ArmyId(d.u32()?)))?,
+        forbidden: read_line(d, map)?,
+        shut: read_all(d, 13, |d| {
+            Ok(ShutWater {
+                at: read_province(d, map)?,
+                phase: match d.u8()? {
+                    0 => Phase::Raided,
+                    1 => Phase::Resting,
+                    2 => Phase::Trial,
+                    _ => return Err(DecodeError::Invalid("water of the staff plans")),
+                },
+                since: d.u64()?,
+            })
+        })?,
+        failed: {
+            let (some, tick) = (d.bool()?, d.u64()?);
+            some.then_some(tick)
+        },
     };
     let sound = wishes.list.sound(map)
         && wishes.receivers.is_sorted_by(|a, b| a < b)
         && wishes.rally.is_sorted_by(|a, b| a < b)
-        && wishes.favored.is_sorted_by(|a, b| a < b);
+        && wishes.favored.is_sorted_by(|a, b| a < b)
+        && wishes.forbidden.is_sorted_by(|a, b| a < b)
+        && wishes.shut.is_sorted_by(|a, b| a.at < b.at);
     sound
         .then_some(wishes)
         .ok_or(DecodeError::Invalid("production of the staff plans"))
@@ -605,13 +958,15 @@ fn read_job(d: &mut Decoder<'_>, map: &Map) -> Result<Job> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::format;
+
     use super::*;
     use crate::desk::Desk;
     use crate::objectives::{self, Task};
     use crate::production::Production;
     use crate::{Order, Staff};
-    use sim::testkit::{add_army, grid};
-    use sim::{Command, Engine};
+    use sim::testkit::{add_army, flood, grid, infantry};
+    use sim::{Command, Engine, Hash};
     use view::View;
 
     /// 군단 하나에 전선, 지역 점령, 본토 섬멸을 걸어 둔 책상. `factions`는 나라의 수다.
@@ -624,6 +979,7 @@ mod tests {
         desk.tick = Some(5);
         desk.control.clone_from(&world.initial_control);
         desk.factories = world.provinces.iter().map(|p| p.factory).collect();
+        desk.hubs = world.provinces.iter().map(|p| p.hub).collect();
         desk.armies.push(Army::corps(ArmyId(1), "A".into()));
         desk.armies[0].founded = Some(0);
         let tasks = [
@@ -633,7 +989,7 @@ mod tests {
         ];
         for (id, task) in (1..).zip(tasks) {
             let mission =
-                crate::objectives::designate(&map, &desk.control, &desk.factories, us, &task);
+                crate::objectives::designate(&map, &desk.control, desk.sites(), us, &task);
             desk.armies[0].push_order(id, mission.unwrap());
         }
         desk.armies[0].running = true;
@@ -676,6 +1032,198 @@ mod tests {
         assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
         assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
         assert!(read.armies[1].gathered);
+    }
+
+    /// 군함이 두 함대에 들었거나, 번호가 틀렸거나, 빈 함대가 있으면 읽지 않는다.
+    #[test]
+    fn fleets_that_cannot_be_are_refused() {
+        let (map, desk) = desk(3);
+        let fleet = |number, ships: &[u32]| Fleet {
+            watch: None,
+            number,
+            ships: ships.iter().copied().map(DivisionId).collect(),
+        };
+        let with = |list: &[Fleet]| {
+            let mut desk = desk.clone();
+            desk.fleets.list = list.to_vec();
+            desk.fleets.newest = Some(DivisionId(8));
+            plans(&map, &desk)
+        };
+        let good = with(&[fleet(1, &[3, 5]), fleet(9, &[4])]);
+        assert_eq!(again(&map, &good).unwrap(), good);
+        let bad = [
+            with(&[fleet(1, &[3, 5]), fleet(2, &[5])]),
+            with(&[fleet(1, &[3, 3])]),
+            with(&[fleet(1, &[5, 3])]),
+            with(&[fleet(1, &[])]),
+            with(&[fleet(0, &[3])]),
+            with(&[fleet(10, &[3])]),
+            with(&[fleet(2, &[3]), fleet(1, &[4])]),
+        ];
+        for plans in bad {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
+    }
+
+    #[test]
+    fn a_chase_is_kept_and_one_that_cannot_be_is_refused() {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        let map = Map::of(&world);
+        let sea = ProvinceId(1);
+        let ids = |ids: &[u32]| ids.iter().copied().map(DivisionId).collect::<Vec<_>>();
+        let chase = |ships: &[u32], prey: &[u32]| Chase {
+            ships: ids(ships),
+            prey: ids(prey),
+            at: sea,
+            waits: None,
+        };
+        let with = |chases: &[Chase]| {
+            let mut desk = Desk::new(FactionId::from_index(0));
+            desk.fleets.chases = chases.to_vec();
+            plans(&map, &desk)
+        };
+        let (since, beaten) = (77, true);
+        let waiting = Chase {
+            waits: Some(Waits { since, beaten }),
+            ..chase(&[4], &[9, 10])
+        };
+        let good = with(&[chase(&[3, 5], &[9]), waiting]);
+        assert_eq!(again(&map, &good).unwrap(), good);
+        let ashore = Chase {
+            at: ProvinceId(0),
+            ..chase(&[3], &[9])
+        };
+        for plans in [
+            with(&[chase(&[3, 5], &[9]), chase(&[5], &[10])]),
+            with(&[chase(&[5, 3], &[9])]),
+            with(&[chase(&[], &[9])]),
+            with(&[chase(&[3], &[])]),
+            with(&[chase(&[4], &[9]), chase(&[3], &[9])]),
+            with(&[ashore]),
+        ] {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
+    }
+
+    #[test]
+    fn an_escort_is_kept_and_one_that_cannot_be_is_refused() {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        let map = Map::of(&world);
+        let ids = |ids: &[u32]| ids.iter().copied().map(DivisionId).collect::<Vec<_>>();
+        let escort = |ships: &[u32], troops: &[u32]| Escort {
+            ships: ids(ships),
+            troops: ids(troops),
+            gather: ProvinceId(0),
+            waters: ProvinceId(1),
+            to: ProvinceId(3),
+            sailing: true,
+        };
+        let with = |escorts: &[Escort], chasing: &[u32]| {
+            let mut desk = Desk::new(FactionId::from_index(0));
+            desk.fleets.escorts = escorts.to_vec();
+            if !chasing.is_empty() {
+                desk.fleets.chases.push(Chase {
+                    ships: ids(chasing),
+                    prey: ids(&[99]),
+                    at: ProvinceId(1),
+                    waits: None,
+                });
+            }
+            plans(&map, &desk)
+        };
+        let good = with(&[escort(&[3, 5], &[1]), escort(&[], &[2, 4])], &[6]);
+        assert_eq!(again(&map, &good).unwrap(), good);
+        let at = |waters: u32, to: u32| Escort {
+            waters: ProvinceId(waters),
+            to: ProvinceId(to),
+            ..escort(&[3], &[1])
+        };
+        for plans in [
+            with(&[escort(&[3], &[1]), escort(&[3], &[2])], &[]),
+            with(&[escort(&[3], &[1]), escort(&[5], &[1, 2])], &[]),
+            with(&[escort(&[5, 3], &[1])], &[]),
+            with(&[escort(&[3], &[2, 1])], &[]),
+            with(&[escort(&[3], &[])], &[]),
+            with(&[escort(&[3], &[2]), escort(&[5], &[1])], &[]),
+            with(&[escort(&[3], &[1])], &[3]),
+            with(&[at(0, 3)], &[]),
+            with(&[at(1, 2)], &[]),
+        ] {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
+    }
+
+    /// 지키기가 하던 일까지 남는다. 바다가 아닌 칸을 지키거나 차례가 틀린 것은 읽지 않는다.
+    #[test]
+    fn a_watch_is_kept_and_one_that_cannot_be_is_refused() {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        let map = Map::of(&world);
+        let [land, one, two] = [0, 1, 2].map(ProvinceId);
+        let good = Watch {
+            home: one,
+            out: Some(Sortie {
+                at: two,
+                transport: Some(DivisionId(9)),
+                quiet: Some(0),
+            }),
+            resting: Vec::from([DivisionId(3), DivisionId(5)]),
+            outmatched: Vec::from([
+                Outmatched {
+                    at: one,
+                    by: two,
+                    might: 7,
+                    since: 4,
+                },
+                Outmatched {
+                    at: two,
+                    by: two,
+                    might: 9,
+                    since: 0,
+                },
+            ]),
+            ordered: true,
+            bound: Some(two),
+            berths: Vec::from([(DivisionId(3), one), (DivisionId(5), two)]),
+            sighted: Vec::from(
+                [(one, 7, 3), (two, 8, 4)].map(|(at, might, since)| Sighted { at, might, since }),
+            ),
+        };
+        let with = |change: fn(&mut Watch)| {
+            let mut watch = good.clone();
+            change(&mut watch);
+            let mut desk = Desk::new(FactionId::from_index(0));
+            desk.fleets.list = Vec::from([Fleet {
+                number: 1,
+                ships: Vec::from([DivisionId(3), DivisionId(5)]),
+                watch: Some(watch),
+            }]);
+            plans(&map, &desk)
+        };
+        for plans in [with(|_| ()), with(|w| *w = Watch::at(w.home))] {
+            assert_eq!(again(&map, &plans).unwrap(), plans);
+        }
+        assert!(!map.is_sea(land));
+        let bad = [
+            with(|w| w.home = ProvinceId(0)),
+            with(|w| w.out.as_mut().unwrap().at = ProvinceId(3)),
+            with(|w| w.outmatched[0].at = ProvinceId(0)),
+            with(|w| w.outmatched[0].by = ProvinceId(0)),
+            with(|w| w.outmatched.reverse()),
+            with(|w| w.berths[0].1 = ProvinceId(0)),
+            with(|w| w.berths.reverse()),
+            with(|w| w.sighted[0].at = ProvinceId(0)),
+            with(|w| w.sighted.reverse()),
+            with(|w| w.resting.reverse()),
+        ];
+        for plans in bad {
+            assert!(again(&map, &plans).is_err(), "{:?}", plans.fleets);
+        }
     }
 
     /// 참모가 계산하는 것은 맡기지 않는다: 다시 나누라는 표시, 야전군의 구간, 뷰를 보고 아는 까닭, 군단의 이름.
@@ -722,7 +1270,7 @@ mod tests {
     fn a_front_of_own_land_is_kept_as_one_with_everyone() {
         let (map, mut desk) = desk(3);
         let task = Task::Front(ProvinceId(0));
-        let (control, built, us) = (&desk.control, &desk.factories, desk.faction);
+        let (control, built, us) = (&desk.control, desk.sites(), desk.faction);
         let home = objectives::designate(&map, control, built, us, &task).unwrap();
         assert!(home.nations().is_empty());
         desk.armies[0].queue[1] = home;
@@ -759,6 +1307,7 @@ mod tests {
         kept.marches = Vec::from([1, 4].map(|id| March {
             division: DivisionId(id),
             goals: Vec::from([ProvinceId(2), ProvinceId(1)]),
+            landing: id == 4,
         }));
         let mut list = ProductionList::standard(&map);
         list.lines.reverse();
@@ -791,13 +1340,26 @@ mod tests {
             }]),
             rally: Vec::from([ProvinceId(1), ProvinceId(2)]),
             favored: Vec::from([ArmyId(1), ArmyId(2)]),
+            forbidden: Vec::from([ProvinceId(0), ProvinceId(3)]),
+            shut: Vec::from(
+                [(0, Phase::Raided), (1, Phase::Resting), (2, Phase::Trial)].map(|(at, phase)| {
+                    ShutWater {
+                        at: ProvinceId(at),
+                        phase,
+                        since: 90,
+                    }
+                }),
+            ),
+            failed: Some(80),
         };
         assert_eq!(again(&map, &kept).unwrap(), kept);
-        let swaps: [fn(&mut Plans); 4] = [
+        let swaps: [fn(&mut Plans); 6] = [
             |p| p.marches.reverse(),
             |p| p.wishes.receivers.reverse(),
             |p| p.wishes.rally.reverse(),
             |p| p.wishes.favored.reverse(),
+            |p| p.wishes.forbidden.reverse(),
+            |p| p.wishes.shut.reverse(),
         ];
         for swap in swaps {
             let mut wrong = kept.clone();
@@ -806,6 +1368,273 @@ mod tests {
         }
         kept.marches[0].goals.clear();
         assert!(again(&map, &kept).is_err());
+    }
+
+    /// 견본: 맡기는 것이 저마다 하나 이상 든 계획. 구조체를 `..` 없이 적어, 새 필드가 생기면 여기에도 넣게 한다. 비어 있거나 없는 것은
+    /// 그 안의 모양을 보여 주지 못하므로 모두 채운다.
+    fn sample() -> (Map, Plans) {
+        let mut world = grid(4, 1, 2, 0);
+        flood(&mut world, 1, &[0, 2]);
+        flood(&mut world, 2, &[1, 3]);
+        world.unit_types.push(infantry());
+        let mut map = Map::of(&world);
+        map.data_hash = Hash([7; 32]); // 지도의 수치가 바뀌어도 견본은 그대로다
+        let at = ProvinceId;
+        let ids = |ids: &[u32]| ids.iter().copied().map(DivisionId).collect::<Vec<_>>();
+        let nation = FactionId::from_index(1);
+        let coast = Coast {
+            ports: Vec::from([at(3)]),
+            near: Vec::from([at(0)]),
+            rest: Vec::from([at(0), at(3)]),
+        };
+        let front = |against, coast| Mission::Front {
+            against,
+            edges: Vec::from([(at(0), at(3))]),
+            coast,
+        };
+        let land = Against::Land {
+            nation: Some(nation),
+            area: Vec::from([at(3)]),
+        };
+        let area = Vec::from([at(3)]);
+        let queue = Vec::from([
+            front(land, Coast::default()),
+            front(Against::Everyone, coast.clone()),
+            front(Against::Border, Coast::default()),
+            front(Against::Shore, coast),
+            Mission::Occupy(Vec::from([at(0), at(3)])),
+            Mission::Sweep {
+                territory: Vec::from([at(0)]),
+                targets: area.clone(),
+            },
+            Mission::Pocket {
+                nation: Some(nation),
+                area: area.clone(),
+            },
+            Mission::Mainland { nation, area },
+            Mission::Breached,
+        ]);
+        let army = Army {
+            id: ArmyId(1),
+            name: "A".into(),
+            field: false,
+            dissolved: true,
+            founded: Some(12),
+            parent: Some(ArmyId(9)),
+            stance: Stance::Aggressive,
+            redeploy: false,
+            last_order_id: 31,
+            order_ids: (20..29).collect(),
+            queue,
+            running: true,
+            wait: Some(Wait::Paused),
+            destination: Some(at(3)),
+            after_rally: AfterRally::Stopped,
+            waypoints: Vec::from([at(0)]),
+            pins: Vec::from([(at(0), ArmyId(1))]),
+            sectors: Vec::new(),
+            sweep_lost: true,
+            gathered: false, // 이웃한 둘이 다르다: 자리가 바뀌면 드러난다
+            ended: Some((19, Ending::Destroy)),
+        };
+        // 번호로 적는 값(성향, 기다리는 까닭, 집결 뒤, 끝난 까닭)이 저마다 한 번은 나오게 한다.
+        let other = |id, stance, wait, after_rally, ended| Army {
+            stance,
+            wait,
+            after_rally,
+            ended,
+            ..Army::corps(ArmyId(id), "B".into())
+        };
+        let front = Some((18, Ending::Front));
+        let second = other(
+            2,
+            Stance::Cautious,
+            Some(Wait::Start),
+            AfterRally::Resume,
+            front,
+        );
+        let third = other(
+            3,
+            Stance::Balanced,
+            Some(Wait::Failed),
+            AfterRally::Start,
+            None,
+        );
+        let fourth = other(4, Stance::Balanced, None, AfterRally::Resume, None);
+        let watch = Watch {
+            home: at(1),
+            out: Some(Sortie {
+                at: at(2),
+                transport: Some(DivisionId(40)),
+                quiet: Some(6),
+            }),
+            resting: ids(&[3]),
+            outmatched: Vec::from([Outmatched {
+                at: at(2),
+                by: at(1),
+                might: 700,
+                since: 5,
+            }]),
+            ordered: true,
+            bound: Some(at(2)),
+            berths: Vec::from([(DivisionId(3), at(1))]),
+            sighted: Vec::from([Sighted {
+                at: at(2),
+                might: 800,
+                since: 6,
+            }]),
+        };
+        let fleets = Fleets {
+            list: Vec::from([Fleet {
+                number: 2,
+                ships: ids(&[3, 5]),
+                watch: Some(watch),
+            }]),
+            chases: Vec::from([Chase {
+                ships: ids(&[5]),
+                prey: ids(&[41, 42]),
+                at: at(2),
+                waits: Some(Waits {
+                    since: 70,
+                    beaten: true,
+                }),
+            }]),
+            escorts: Vec::from([Escort {
+                ships: ids(&[6]),
+                troops: ids(&[1, 2]),
+                gather: at(0),
+                waters: at(1),
+                to: at(3),
+                sailing: true,
+            }]),
+            broken: Vec::new(),
+            landed: Vec::new(),
+            sighted: Vec::new(),
+            newest: Some(DivisionId(6)),
+        };
+        let edge = (at(0), at(3));
+        let work = |id, task, from| Cancelled {
+            id: WorkId(id),
+            task,
+            from,
+            aim: [Some(at(0)), None],
+            progress: 40,
+        };
+        let shut = [Phase::Raided, Phase::Resting, Phase::Trial];
+        let wishes = Wishes {
+            list: ProductionList {
+                lines: Line::STANDARD.map(|line| (line, true)).into(),
+                stock: 700,
+                raise: UnitTypeId(1),
+                per_corps: Some(4),
+                works: 3,
+            },
+            engaged: true,
+            receivers: Vec::from([ArmyId(1)]),
+            given_up: Vec::from([
+                GivenUp::Factory(at(3)),
+                GivenUp::Rail(Line::Rails, edge.0, edge.1),
+                GivenUp::Corps(Line::Raise, Some(ArmyId(1))),
+            ]),
+            refused: Vec::from([RefusedLink {
+                sides: (Vec::from([at(0)]), Vec::from([at(3)])),
+                edges: Vec::from([edge]),
+            }]),
+            unrelieved: Vec::from([RefusedRelief {
+                at: at(3),
+                edges: Vec::from([edge]),
+            }]),
+            cancelled: Vec::from([
+                work(
+                    7,
+                    Job::Factory {
+                        at: at(0),
+                        level: 2,
+                    },
+                    None,
+                ),
+                work(
+                    8,
+                    Job::Rail {
+                        a: edge.0,
+                        b: edge.1,
+                        level: 3,
+                    },
+                    Some(Line::Connect),
+                ),
+                work(
+                    9,
+                    Job::Raise {
+                        at: at(0),
+                        unit_type: UnitTypeId(1),
+                        corps: Some(ArmyId(1)),
+                    },
+                    Some(Line::Raise),
+                ),
+            ]),
+            rally: Vec::from([at(0)]),
+            favored: Vec::from([ArmyId(1)]),
+            forbidden: Vec::from([at(3)]),
+            shut: (0..)
+                .zip(shut)
+                .map(|(p, phase)| ShutWater {
+                    at: at(p),
+                    phase,
+                    since: 90,
+                })
+                .collect(),
+            failed: Some(80),
+        };
+        let plans = Plans {
+            tick: 95,
+            armies: Vec::from([army, second, third, fourth]),
+            fleets,
+            left: Vec::from([(ArmyId(1), Vec::from([at(3)]))]),
+            owners: Some(Hash([9; 32])),
+            divided: Vec::from([ArmyId(1)]),
+            marches: Vec::from([March {
+                division: DivisionId(1),
+                goals: Vec::from([at(3)]),
+                landing: true,
+            }]),
+            waiting: Vec::from([Waiting {
+                division: DivisionId(2),
+                seen: Some(at(0)),
+                before: Some(at(3)),
+            }]),
+            wishes,
+        };
+        (map, plans)
+    }
+
+    /// 견본을 쓴 것. 첫 줄은 형식의 번호이고, 그 아래는 바이트를 서른둘씩 적은 것이다.
+    fn written() -> String {
+        let (map, plans) = sample();
+        let bytes = write(&map, FactionId::from_index(0), &plans);
+        let mut text = format!("format {FORMAT}\n");
+        for line in bytes.chunks(32) {
+            text.extend(line.iter().map(|byte| format!("{byte:02x}")));
+            text.push('\n');
+        }
+        text
+    }
+
+    /// 모양이 바뀌었는데 [`FORMAT`]이 그대로이면 실패한다. 썼다가 되읽는 검사는 둘을 함께 고치므로 그것을 잡지 못한다.
+    #[test]
+    fn a_changed_shape_comes_with_a_new_format() {
+        let (map, plans) = sample();
+        assert_eq!(again(&map, &plans).err(), None, "견본이 읽히지 않는다");
+        let kept = include_str!("../../../testdata/staff-plans.txt");
+        let now = written();
+        let same_format = kept.lines().next() == now.lines().next();
+        assert!(
+            !same_format || kept == now,
+            "맡기는 계획의 모양이 바뀌었는데 형식의 번호가 그대로다. codec.rs의 FORMAT을 올린다"
+        );
+        assert!(
+            kept == now,
+            "형식을 올렸다. testdata/staff-plans.txt를 이것으로 바꾼다:\n{now}"
+        );
     }
 
     /// 판을 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 계획. 잘리면 거부한다. 망가졌는데 읽힌 것으로 새로 시작해도 멈추지

@@ -325,11 +325,11 @@ armies:
 divisions:
   - {faction: britain, type: infantry, name: "제1보병사단", at: p0001, army: a1}
   - {faction: britain, type: infantry, name: "제2보병사단", at: p0001, army: a1}
-  - {faction: britain, type: infantry, name: "제3보병사단", at: p0017, army: a1}
-  - {faction: britain, type: breakthrough, name: "제1돌파사단", at: p0017, army: a1}
-  - {faction: britain, type: infantry, name: "제4보병사단", at: p0017, army: a1}
-  - {faction: britain, type: infantry, name: "제5보병사단", at: p1312, army: a1}
-  - {faction: britain, type: infantry, name: "제6보병사단", at: p1312, army: a1}
+  - {faction: britain, type: infantry, name: "제3보병사단", at: p1312, army: a1}
+  - {faction: britain, type: breakthrough, name: "제1돌파사단", at: p1312, army: a1}
+  - {faction: britain, type: infantry, name: "제4보병사단", at: p1312, army: a1}
+  - {faction: britain, type: infantry, name: "제5보병사단", at: p0518, army: a1}
+  - {faction: britain, type: infantry, name: "제6보병사단", at: p0518, army: a1}
   - {faction: britain, type: armor, name: "제1기갑사단", at: p0017, army: a1}
   - {faction: britain, type: infantry, name: "제7보병사단", at: p2317, army: a2}
   - {faction: britain, type: infantry, name: "제8보병사단", at: p2317, army: a2}
@@ -524,13 +524,13 @@ divisions:
   - {faction: nordic, type: infantry, name: "제6보병사단", at: p2751, army: a25}
   - {faction: nordic, type: armor, name: "제1기갑사단", at: p2950, army: a25}
   - {faction: nordic, type: infantry, name: "제7보병사단", at: p0009, army: a26}
-  - {faction: nordic, type: infantry, name: "제8보병사단", at: p0009, army: a26}
-  - {faction: nordic, type: infantry, name: "제9보병사단", at: p0010, army: a26}
-  - {faction: nordic, type: breakthrough, name: "제2돌파사단", at: p0010, army: a26}
-  - {faction: nordic, type: infantry, name: "제10보병사단", at: p0010, army: a26}
-  - {faction: nordic, type: infantry, name: "제11보병사단", at: p2202, army: a26}
-  - {faction: nordic, type: infantry, name: "제12보병사단", at: p2202, army: a26}
-  - {faction: nordic, type: armor, name: "제2기갑사단", at: p0010, army: a26}
+  - {faction: nordic, type: infantry, name: "제8보병사단", at: p2202, army: a26}
+  - {faction: nordic, type: infantry, name: "제9보병사단", at: p2202, army: a26}
+  - {faction: nordic, type: breakthrough, name: "제2돌파사단", at: p0941, army: a26}
+  - {faction: nordic, type: infantry, name: "제10보병사단", at: p1202, army: a26}
+  - {faction: nordic, type: infantry, name: "제11보병사단", at: p1202, army: a26}
+  - {faction: nordic, type: infantry, name: "제12보병사단", at: p2200, army: a26}
+  - {faction: nordic, type: armor, name: "제2기갑사단", at: p2202, army: a26}
   - {faction: poland, type: infantry, name: "제1보병사단", at: p0799, army: a27}
   - {faction: poland, type: infantry, name: "제2보병사단", at: p0799, army: a27}
   - {faction: poland, type: infantry, name: "제3보병사단", at: p0799, army: a27}
@@ -619,3 +619,37 @@ divisions:
   - {faction: turkey, type: infantry, name: "제17보병사단", at: p2164, army: a37}
   - {faction: turkey, type: infantry, name: "제18보병사단", at: p2594, army: a37}
   - {faction: turkey, type: armor, name: "제3기갑사단", at: p2574, army: a37}
+  - {faction: britain, type: warship, name: "군함 1호", at: p3521}
+  - {faction: britain, type: warship, name: "군함 2호", at: p3521}
+  - {faction: britain, type: warship, name: "군함 3호", at: p4456}
+  - {faction: britain, type: warship, name: "군함 4호", at: p4297}
+  - {faction: britain, type: warship, name: "군함 5호", at: p4297}
+  - {faction: britain, type: warship, name: "군함 6호", at: p4287}
+  - {faction: britain, type: warship, name: "군함 7호", at: p4287}
+  - {faction: britain, type: warship, name: "군함 8호", at: p4287}
+  - {faction: danube, type: warship, name: "군함 1호", at: p4298}
+  - {faction: france, type: warship, name: "군함 1호", at: p3901}
+  - {faction: france, type: warship, name: "군함 2호", at: p3399}
+  - {faction: france, type: warship, name: "군함 3호", at: p3715}
+  - {faction: france, type: warship, name: "군함 4호", at: p3715}
+  - {faction: france, type: warship, name: "군함 5호", at: p3369}
+  - {faction: germany, type: warship, name: "군함 1호", at: p4516}
+  - {faction: germany, type: warship, name: "군함 2호", at: p4516}
+  - {faction: germany, type: warship, name: "군함 3호", at: p4516}
+  - {faction: iberia, type: warship, name: "군함 1호", at: p3962}
+  - {faction: iberia, type: warship, name: "군함 2호", at: p3591}
+  - {faction: italy, type: warship, name: "군함 1호", at: p3939}
+  - {faction: italy, type: warship, name: "군함 2호", at: p3990}
+  - {faction: italy, type: warship, name: "군함 3호", at: p3990}
+  - {faction: italy, type: warship, name: "군함 4호", at: p3551}
+  - {faction: italy, type: warship, name: "군함 5호", at: p3665}
+  - {faction: nordic, type: warship, name: "군함 1호", at: p4301}
+  - {faction: nordic, type: warship, name: "군함 2호", at: p4552}
+  - {faction: nordic, type: warship, name: "군함 3호", at: p3685}
+  - {faction: poland, type: warship, name: "군함 1호", at: p3798}
+  - {faction: soviet, type: warship, name: "군함 1호", at: p4464}
+  - {faction: soviet, type: warship, name: "군함 2호", at: p4464}
+  - {faction: soviet, type: warship, name: "군함 3호", at: p4421}
+  - {faction: soviet, type: warship, name: "군함 4호", at: p4421}
+  - {faction: turkey, type: warship, name: "군함 1호", at: p4549}
+  - {faction: turkey, type: warship, name: "군함 2호", at: p4305}

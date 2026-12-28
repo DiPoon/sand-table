@@ -1,7 +1,7 @@
 // The production list on the map of Europe (issue #54, issue #46 piece D), while the match runs: the
 // lines are switched, dragged and kept over a reload, each says what it gets or why it gets nothing,
 // and with nothing but the list and the orders to the corps Italy fills its fronts, widens its
-// railways and builds for 650 ticks. Screenshots go to test-results/screens.
+// railways and builds for 900 ticks. Screenshots go to test-results/screens.
 
 import { fromBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
@@ -151,7 +151,7 @@ test("Italy lives off the production list", async ({ page }) => {
     await shot(page, "7-without-end");
     // A number for each corps gives it an end, once there are corps that receive divisions.
     await expect(status(page, "raise")).toContainText("군단에 넣지 않고 허브에 둡니다");
-    const corps = page.locator(".army[data-army]:not(.loose)");
+    const corps = page.locator(".army[data-army]:not(.loose):not(.fleet)");
     for (let i = 0; i < await corps.count(); i++) {
       await corps.nth(i).click();
       await page.locator(".corps-tools .receive").click();
@@ -191,7 +191,7 @@ test("Italy lives off the production list", async ({ page }) => {
   });
 });
 
-test.describe("650 ticks of Italy", () => {
+test.describe("900 ticks of Italy", () => {
   test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8110" });
 
   test("10: with nothing ordered by hand but the fronts", async ({ page }) => {
@@ -241,11 +241,11 @@ test.describe("650 ticks of Italy", () => {
     await ticks(page, 60);
     await expect(page.locator(".toast.error")).toHaveCount(0);
     await shot(page, "10-after-60");
-    await ticks(page, 590);
+    await ticks(page, 840); // the front takes a division for a port as well, and only then come the factories
     await pause(page);
     const after = await holdings(page);
-    await shot(page, "10-after-650");
-    console.log("Italy, 650 ticks:", JSON.stringify({ before, after, byHand: sent.hand.length - hand, byList: sent.list.length - list }));
+    await shot(page, "10-after-900");
+    console.log("Italy, 900 ticks:", JSON.stringify({ before, after, byHand: sent.hand.length - hand, byList: sent.list.length - list }));
     expect(sent.hand.length).toBe(hand); // not one command of the economy by hand
     expect(sent.list.length).toBeGreaterThan(list);
     await expect(beside(page, "front")).toHaveText("목표를 채움"); // every province of the fronts has its division
