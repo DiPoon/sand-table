@@ -32,6 +32,7 @@ units:
   - {id: sov-west, name: 서부 전선군, side: soviet, size: army-group}
   - {id: sov-southwest, name: 남서 전선군, side: soviet, size: army-group}
   - {id: sov-south, name: 남부 전선군, side: soviet, size: army-group}
+  - {id: sov-centre, name: 중부 전선군, side: soviet, size: army-group}
   - {id: sov-2a, name: 소련 제2군, side: soviet, size: army}
   - {id: sov-3a, name: 소련 제3군, side: soviet, size: army}
   - {id: sov-4a, name: 소련 제4군, side: soviet, size: army}
@@ -55,6 +56,29 @@ units:
   - {id: sov-26a, name: 소련 제26군, side: soviet, size: army}
   - {id: sov-27a, name: 소련 제27군, side: soviet, size: army}
   - {id: sov-28a, name: 소련 제28군, side: soviet, size: army}
+  - {id: sov-30a, name: 소련 제30군, side: soviet, size: army}
+  - {id: sov-42a, name: 소련 제42군, side: soviet, size: army}
+  - {id: sov-17a, name: 소련 제17군, side: soviet, size: army}
+  - {id: sov-23a, name: 소련 제23군, side: soviet, size: army}
+  - {id: sov-29a, name: 소련 제29군, side: soviet, size: army}
+  - {id: sov-31a, name: 소련 제31군, side: soviet, size: army}
+  - {id: sov-34a, name: 소련 제34군, side: soviet, size: army}
+  - {id: sov-37a, name: 소련 제37군, side: soviet, size: army}
+  - {id: sov-38a, name: 소련 제38군, side: soviet, size: army}
+  - {id: sov-40a, name: 소련 제40군, side: soviet, size: army}
+  - {id: sov-43a, name: 소련 제43군, side: soviet, size: army}
+  - {id: sov-46a, name: 소련 제46군, side: soviet, size: army}
+  - {id: sov-48a, name: 소련 제48군, side: soviet, size: army}
+  - {id: sov-50a, name: 소련 제50군, side: soviet, size: army}
+  - {id: sov-51a, name: 소련 제51군, side: soviet, size: army}
+  - {id: sov-52a, name: 소련 제52군, side: soviet, size: army}
+  - {id: sov-54a, name: 소련 제54군, side: soviet, size: army}
+  - {id: sov-55a, name: 소련 제55군, side: soviet, size: army}
+  - {id: sov-bryansk, name: 브랸스크 전선군, side: soviet, size: army-group}
+  - {id: sov-32a, name: 소련 제32군, side: soviet, size: army}
+  - {id: sov-33a, name: 소련 제33군, side: soviet, size: army}
+  - {id: sov-35a, name: 소련 제35군, side: soviet, size: army}
+  - {id: sov-coast, name: 소련 해안군, side: soviet, size: army}
 
 # 지도가 아니라 본문에서 읽은 부대. 지명까지만 적혀 있어 자리는 그 지명의 둘레로 어림했다.
 text_units:
@@ -69,13 +93,19 @@ text_units:
 
 # 그날의 그림에 정말로 두 번 적힌 사단. 어느 쪽이 맞는지는 그림이 말하지 않아 둘 다 옮겼다.
 twice:
+  "1941-09-16": [[sov, "226"]]
+  "1941-08-08": [[sov, "53"]]
   "1941-07-27": [[ger, "10"], [sov, "184"], [rou, "10"]]
   "1941-06-28": [[rou, "7"], [sov, "123"]]
   "1941-07-19": [[sov, "115"], [sov, "164"], [rou, "5"]]
   "1941-06-22": [[ger, "3"], [sov, "125"], [sov, "62"], [sov, "29"], [sov, "23"]]
 
 # 그날의 그림이 포위의 테두리 없이 독일 쪽의 뒤에 그린 소련 사단. 전선을 잘못 읽은 것이 아니다.
+# 10월 6일의 314와 325는 다르다: 소책자에서 옮겨 온 카렐리야의 선이 그림의 자리와 맞지 않는 것이다.
 behind:
+  "1941-10-06": ["314", "325", "5", "287"]
+  "1941-09-16": ["277", "227", "43", "10", "15"]
+  "1941-08-08": ["32", "47"]
   "1941-07-27": ["84", "100", "38", "1"]
   "1941-07-10": ["177", "19"]
   "1941-07-03": ["4", "33", "98", "55", "143", "155", "29"]
