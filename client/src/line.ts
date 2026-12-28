@@ -241,6 +241,8 @@ export class Line implements LinePort {
   private lobby = false;
   /** The match stands still: paused, not started or over. */
   private still = false;
+  /** Begun and not over, also while it is paused. */
+  private running = false;
   /** The match being played, as the last welcome named it. */
   private match = "";
   /** That match and the faction. */
@@ -408,11 +410,11 @@ export class Line implements LinePort {
 
   /**
    * The plans first: they tell of the marches that the staff holds back. Then those, so that the divisions do not go to their old
-   * places while nobody is here. In a match that stands still nobody walks.
+   * places while nobody is here. In a paused match as well: somebody else may resume it.
    */
   leave() {
     this.keepNow();
-    if (this.still || this.whole) return;
+    if (!this.running || this.whole) return;
     const { ws, key } = this;
     this.staff.ask({ leaving: true }, (answer) => {
       if (!this.past(ws, key)) this.take(answer);
@@ -428,7 +430,8 @@ export class Line implements LinePort {
 
   private follow(status: MatchStatus | undefined) {
     this.lobby = status?.phase === MatchPhase.LOBBY;
-    this.still = status?.phase !== MatchPhase.RUNNING || status.paused;
+    this.running = status?.phase === MatchPhase.RUNNING;
+    this.still = !this.running || !!status?.paused;
     if (this.still) this.keepNow();
   }
 

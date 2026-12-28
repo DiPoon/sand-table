@@ -1016,8 +1016,13 @@ describe("Session with the staff", () => {
     expect(staff.asked.at(-1)).toEqual({ leaving: true });
     staff.answer({ commands: [march(1), march(2)] });
     expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual(["keepPlans", "command", "command"]);
-    // Nobody walks in a match that stands still, so nothing has to go.
+    // Somebody else may resume a paused match. In one that is over nobody walks.
     ws.deliver({ msg: { case: "matchStatus", value: PAUSED } });
+    staff.answer({});
+    session.leave();
+    staff.answer({ commands: [march(3)] });
+    expect(sent(ws).length).toBe(3);
+    ws.deliver({ msg: { case: "matchStatus", value: { ...PAUSED, phase: MatchPhase.ENDED } } });
     staff.answer({});
     const asked = staff.asked.length;
     session.leave();

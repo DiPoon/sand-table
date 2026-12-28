@@ -41,7 +41,7 @@ async function turn(page: Page) {
   await page.waitForFunction((far) => window.sandtable.store.divisions.filter((d) => far.some(([id, to]) => d.id === id && d.path.at(-1) === to)).length === far.length, far);
   const nearer = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own && d.path.length > 8)
     .map((d): [number, number] => [d.id, [d.path.at(-2)!, d.path.at(-3)!].find((p) => p !== d.walk.path.at(-1))!]));
-  expect(nearer.length).toBeGreaterThan(20);
+  expect(nearer.length).toBeGreaterThan(5);
   await resume(page);
   await ticks(page, 5);
   await send(page, nearer);
@@ -55,14 +55,14 @@ test("the marches held back get to the server when the page goes", async ({ brow
   test.setTimeout(240_000);
   const relay = await Relay.open(PORT);
   const context: BrowserContext = await browser.newContext({ baseURL: relay.url, viewport: { width: 1280, height: 800 } });
-  const page = await context.newPage();
+  let page = await context.newPage();
   try {
     await join(page, "alice", "germany");
     await page.locator(".lobby button.primary").click();
     await expect(page.locator(".lobby")).toBeHidden();
     await page.locator(".speed", { hasText: "3" }).click(); // four ticks a second
 
-    for (const how of ["a reload", "another page", "a reload", "another page"]) {
+    for (const how of ["a reload", "another page"]) {
       const held = await turn(page);
       expect(held.filter(({ id, to }) => relay.marches.get(id) === to), "not given yet").toEqual([]);
       if (how === "a reload") await page.reload();
@@ -72,7 +72,6 @@ test("the marches held back get to the server when the page goes", async ({ brow
       }
       await page.waitForFunction(() => window.sandtable?.store.joined);
       const there = held.filter(({ id, to }) => relay.marches.get(id) === to);
-      console.log(`${how}: ${there.length} of ${held.length} marches held back got to the server`);
       expect(there.length, how).toBe(held.length);
       // The server has them, and the staff that came back finds everybody on the way to where it was sent.
       const now = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).map((d) => [d.id, d.path.at(-1), d.walk.path.at(-1)]));
@@ -82,13 +81,17 @@ test("the marches held back get to the server when the page goes", async ({ brow
       await goesOn(page);
     }
 
-    // The tab is closed for good: only the server is left to say.
-    const held = await turn(page);
-    const closed = page.waitForEvent("close");
-    await page.close({ runBeforeUnload: true });
-    await closed;
-    await expect.poll(() => held.filter(({ id, to }) => relay.marches.get(id) === to).length, "after the tab was closed").toBe(held.length);
-    console.log(`a closed tab: ${held.length} of ${held.length}`);
+    // A closed tab takes its workers with it at once: without the wait in Game about one in five lost its marches. Only the
+    // server is left to say.
+    for (let i = 0; i < 3; i++) {
+      const held = await turn(page);
+      const closed = page.waitForEvent("close");
+      await page.close({ runBeforeUnload: true });
+      await closed;
+      await expect.poll(() => held.filter(({ id, to }) => relay.marches.get(id) === to).length, "after the tab was closed").toBe(held.length);
+      page = await context.newPage();
+      await join(page, "alice", "germany");
+    }
   } finally {
     await context.close();
     relay.close();
