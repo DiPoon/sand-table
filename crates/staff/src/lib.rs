@@ -69,7 +69,7 @@ pub use chase::{Chase, Waits};
 pub use division::{Assignment, Division};
 pub use escort::{Broken, Escort, Landed, Unguarded};
 pub use fleets::Fleet;
-pub use map::{Economy, Map, Place, Road, Rules, UnitType, landmasses};
+pub use map::{Economy, Map, Place, Road, Rules, UnitType, landmasses, waters};
 pub use objectives::{Against, Mission, Task};
 pub use order::{CancelStage, MAX_WAYPOINTS, Order, Refusal};
 pub use path::route;

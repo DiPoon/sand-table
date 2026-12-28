@@ -227,6 +227,18 @@ fn a_closed_sea_is_not_guarded() {
     assert_eq!(g.coast(), [vec![], vec![], vec![]]);
 }
 
+/// 막힌 바다와 열린 바다가 함께 있으면 열린 바다의 해안만 지킨다. 다른 나라에 바로 닿지 않는 바다 칸(11)도 배로 이어져 있으면 열린
+/// 바다다. 두 바다 사이의 내 땅(10)은 둘을 잇지 않는다.
+#[test]
+fn only_the_sea_that_leads_to_others_is_guarded() {
+    let rows = ["AAAAAAA", "A~~A~~B", "AAAAAAA"];
+    let mut g = Game::new(chart(&rows, &[(0, 1, 1), (13, 1, 0)]), &[0; 6], &[]);
+    assert_eq!(g.operate(Task::Front(p(0))), []);
+    let mut coast = g.coast().concat();
+    coast.sort_unstable();
+    assert_eq!(coast, [4, 5, 10, 18, 19]);
+}
+
 /// 앞바다에 적의 사단이 보이면 하나 많이 부르고, 돌아가면 저마다 제자리로 돌아간다.
 #[test]
 fn those_near_by_go_where_the_enemy_is_seen_at_sea() {

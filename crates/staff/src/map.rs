@@ -17,6 +17,8 @@ pub struct Map {
     pub provinces: Vec<Place>,
     /// 칸마다 걸어서 이어진 땅덩어리의 번호. 주인을 가리지 않는다.
     pub landmass: Vec<usize>,
+    /// 칸마다 배로 이어진 바다의 번호. 주인을 가리지 않는다. 바다가 아닌 칸의 것은 뜻이 없다.
+    pub waters: Vec<usize>,
     /// 진영의 수.
     pub factions: usize,
     /// 유닛 타입. 번호가 곧 칸 번호다.
@@ -153,6 +155,25 @@ pub struct Rules {
 
 /// 칸마다 걸어서 이어진 땅덩어리의 번호([`Map::landmass`]). 그 땅덩어리에서 번호가 가장 작은 칸의 번호다.
 pub fn landmasses(provinces: &[Place]) -> Vec<usize> {
+    pieces(provinces, |here| {
+        let roads = here.roads.iter().filter(|road| road.passable());
+        roads.map(|road| road.to)
+    })
+}
+
+/// 칸마다 배로 이어진 바다의 번호([`Map::waters`]). 그 바다에서 번호가 가장 작은 칸의 번호다. 땅은 저마다 따로다.
+pub fn waters(provinces: &[Place]) -> Vec<usize> {
+    pieces(provinces, |here| {
+        let lanes = here.lanes.iter().map(|lane| lane.to);
+        lanes.filter(|to| here.sea && provinces[to.index()].sea)
+    })
+}
+
+/// 칸마다 `next`로 이어진 덩어리의 번호. 그 덩어리에서 번호가 가장 작은 칸의 번호다. 길은 양쪽으로 나 있다.
+fn pieces<'a, I>(provinces: &'a [Place], next: impl Fn(&'a Place) -> I) -> Vec<usize>
+where
+    I: Iterator<Item = ProvinceId>,
+{
     let mut known: Vec<Option<usize>> = vec![None; provinces.len()];
     for start in 0..provinces.len() {
         if known[start].is_some() {
@@ -161,8 +182,7 @@ pub fn landmasses(provinces: &[Place]) -> Vec<usize> {
         known[start] = Some(start);
         let mut queue = vec![start];
         while let Some(here) = queue.pop() {
-            for road in provinces[here].roads.iter().filter(|road| road.passable()) {
-                let to = road.to.index();
+            for to in next(&provinces[here]).map(ProvinceId::index) {
                 if known[to].is_none() {
                     known[to] = Some(start);
                     queue.push(to);
@@ -199,6 +219,7 @@ impl Map {
         Self {
             data_hash: world.data_hash(),
             landmass: landmasses(&provinces),
+            waters: waters(&provinces),
             provinces,
             factions: world.factions.len(),
             unit_types: world

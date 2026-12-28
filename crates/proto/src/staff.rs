@@ -125,6 +125,7 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
     Ok(Map {
         data_hash: Hash(data_hash.map_err(|_| WireError("data hash"))?),
         landmass: staff::landmasses(&places),
+        waters: staff::waters(&places),
         provinces: places,
         factions: message.factions.len(),
         unit_types,
