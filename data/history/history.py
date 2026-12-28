@@ -3,12 +3,14 @@
 
   build  readings.yaml + units.yaml -> positions.yaml (위도와 경도의 표)
   cells  positions.yaml -> cells.yaml (칸마다의 진영, 사단이 선 칸)
+  client 표와 유럽 지도 -> client/src/history/<이름>.json (게임의 보는 화면이 읽는 것)
   check  표가 앞뒤가 맞는지, 알려진 도시가 맞는 쪽에 있는지 본다
 
 뜻과 출처는 README.md. PyYAML 만 필요하다.
 """
 
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -171,7 +173,7 @@ def build(root):
                         f"at: {dump(u['at'])}, sector: {{confidence: estimate, line: {dump(u['path'])}}}}}\n"
                     )
         if "divisions" in day:
-            out.append("    # 군단과 사단. 자리는 기호의 자리를 읽은 것이다. state: part 일부, remnant 남은 부대, uncertain 자료의 물음표\n    corps:\n")
+            out.append("    # 군단과 사단. 자리는 기호의 자리를 읽은 것이다. state: part 일부, remnant 남은 부대, uncertain 자료의 물음표,\n    # faint 글자가 흐림, unread 번호를 읽지 못함(물음표만), listed 상자에 모여 적혀 자리를 고르게 나눔\n    corps:\n")
             for side, no, army, *at in day["corps"]:
                 more = f", army: {army}" if army else ""
                 out.append(f"      - {{side: {side}, number: {dump(no)}{more}, at: {dump(s.place(at))}}}\n")
@@ -368,6 +370,80 @@ def cells(root):
     (root / "cells.yaml").write_text("".join(out), encoding="utf-8")
 
 
+# --- client
+
+
+SOURCES = ["positions.yaml", "cells.yaml", "units.yaml", "towns.yaml", "days.yaml"]
+
+
+def stamp(path):
+    """원본이 바뀌었는데 다시 만들지 않은 것을 client 의 검사가 이것으로 찾는다(client/src/history.test.ts)."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+
+
+def runs(numbers):
+    """1 2 3 7 -> [[1, 3], [7, 7]]"""
+    out = []
+    for n in sorted(numbers):
+        if out and out[-1][1] == n - 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
+
+
+def client(root):
+    """보는 화면이 읽는 한 파일. 자리는 지도 km, 칸은 지도에 적힌 차례의 번호(0부터)."""
+    board, europe = Board(), load(DATA / "maps/europe.yaml")
+    units, positions, placed, towns, notes = (load(root / f"{n}.yaml") for n in ("units", "positions", "cells", "towns", "days"))
+    index = {p["id"]: i for i, p in enumerate(europe["provinces"])}
+    spot = lambda place: [round(v, 1) for v in board.at(place)]
+    known = {u["id"]: u for u in units["units"]}
+    out = {
+        "generated": f"data/history/{root.name}/ 의 표로 만든 파일이다. 손으로 고치지 않는다. 다시 만들기: python3 data/history/history.py client",
+        "stamps": {p: stamp(DATA.parent / p) for p in
+                   ["data/maps/europe.yaml"] + [f"data/history/{root.name}/{n}" for n in SOURCES]},
+        "map": {
+            "spacing": europe["geometry"]["spacing"],
+            "vertices": [v for at in europe["geometry"]["vertices"] for v in at],
+            "provinces": [[p["name"], p["terrain"], *p["pos"], p["polygon"]] for p in europe["provinces"]],
+            "rivers": [[index[a], index[b], size] for a, b, size in europe["rivers"]],
+        },
+        "towns": [[t["name"], *spot(t["at"])] for t in towns["towns"]],
+        "units": {k: [u["name"], u["side"], u["size"]] for k, u in known.items()},
+    }
+    days = []
+    for day, cell in zip([d for d in positions["days"] if not d.get("compare")], placed["days"], strict=True):
+        sheet = positions["sheets"][day["source"]]
+        rows = [[d["side"], "" if d["number"] == "?" else d["number"], d["kind"], d.get("size", "division"), d.get("corps", ""), d.get("army", ""),
+                 d.get("state", ""), *spot(d["at"]), index[row[3]]] for d, row in zip(day.get("divisions", []), cell.get("divisions", []), strict=True)]
+        # 본문에 수만 적힌 사단: 번호가 없고, 구역에 고르게 나눠 세운 칸의 가운데에 놓는다.
+        for u in cell["units"]:
+            for kind, at in u.get("divisions", []):
+                nation = "ger" if u["id"].startswith("ger") else u["id"][:3]
+                rows.append([nation, "", kind, "division", "", u["id"], "listed", *board.cells[at], index[at]])
+        rings = []
+        for e in day["enclaves"]:
+            ring = {"name": e["name"], "side": e["side"], "read": e["confidence"] == "read", "note": e.get("note", ""), "at": [spot(p) for p in e["ring"]]}
+            if "line" in e:  # 테두리의 앞쪽만 전선이다
+                ring["at"], ring["between"] = ring["at"][: e["line"]], e["between"]
+            rings.append(ring)
+        days.append({
+            "date": day["date"], "page": sheet["page"], "error": sheet["error_km"], "again": sheet.get("blind"), **notes["days"][day["date"]],
+            "axis": runs(index[i] for i in cell["axis"]), "soviet": runs(index[i] for i in cell["soviet"]),
+            "front": [spot(p) for p in day["front"]["line"]], "between": day["front"]["between"], "rings": rings,
+            "units": [[u["id"], u["label"], *spot(u["at"]), u["confidence"] == "read"] for u in day["units"]],
+            "corps": [[c["side"], c["number"], c.get("army", ""), *spot(c["at"])] for c in day.get("corps", [])],
+            "divisions": rows,
+        })
+    text = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    lines = [f'"{k}":{text(v)}' for k, v in out.items()] + ['"days":[\n' + ",\n".join(text(d) for d in days) + "\n]"]
+    path = DATA.parent / f"client/src/history/{root.name}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
+    print(path.name, len(path.read_bytes()), "bytes")
+
+
 # --- check
 
 
@@ -475,10 +551,10 @@ def check(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("what", choices=["build", "cells", "check"])
+    parser.add_argument("what", choices=["build", "cells", "client", "check"])
     parser.add_argument("--of", default="1941-east")
     args = parser.parse_args()
-    {"build": build, "cells": cells, "check": check}[args.what](HERE / args.of)
+    {"build": build, "cells": cells, "client": client, "check": check}[args.what](HERE / args.of)
 
 
 if __name__ == "__main__":
