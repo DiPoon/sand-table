@@ -353,6 +353,13 @@ dd.rail-cut {
   content: " ›";
   color: var(--accent);
 }
+/* An order is aimed at the map: a click goes to what is below. */
+.toasts.aiming .toast.link {
+  border-color: var(--line);
+}
+.toasts.aiming .toast.link::after {
+  opacity: 0.25;
+}
 .toast.over {
   background: var(--panel-2);
   text-decoration: underline;
