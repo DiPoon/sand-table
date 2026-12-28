@@ -368,7 +368,7 @@ export class Game {
     // They open in the same place.
     this.log = new NoticeLog(bar, wrap, () => this.enemyList.open(false));
     this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), () => this.log.open(false));
-    this.toasts = new Toasts(wrap);
+    this.toasts = new Toasts(wrap, () => this.armed);
     this.guideCard = new GuideCard(wrap, () => this.followAlong(false));
     this.nations = new Nations(wrap, () => this.showNations(false));
     const rematch = () => this.control({ case: "rematch", value: {} });
@@ -1457,12 +1457,14 @@ export class Game {
   }
 
   private resetTool() {
+    const held = this.tool !== null;
     this.editing = undefined;
     this.painting = false;
     this.erase = false;
     this.tool = null;
     this.stroke = null;
     this.strokeLast = null;
+    if (held) this.repoint();
   }
 
   setTool(tool: Tool | null) {
@@ -2544,27 +2546,39 @@ export class Game {
   /** A tool means the cell under the pointer, where a click without one means a whole marker. */
   private repoint() {
     if (this.geo && this.hl.hover >= 0 && this.pointer) this.hl.hover = this.goal(this.pointer);
+    this.showCursor();
+  }
+
+  /** A click on the map is an order with the tool in hand, or a stroke of it. */
+  private get armed(): boolean {
+    return this.buildTool !== null || (this.tool !== null && this.army !== 0);
   }
 
   private setHover(p: Point | null) {
     this.pointer = p;
+    this.showCursor();
     const id = p && this.geo ? this.goal(p) : -1;
+    if (id !== this.hl.hover) {
+      this.hl.hover = id;
+      this.showPreview();
+    } else this.showHeld();
+  }
+
+  /** What a click where the pointer is would be: for a notice, an order, or what stands there. */
+  private showCursor() {
+    const p = this.pointer;
     const hit = p ? this.renderer.hit(p) : null;
     const own = hit && "division" in hit && this.store.division(hit.division)?.own;
     const { left, top } = this.canvas.getBoundingClientRect();
     const notice = this.toasts.point(p ? left + p.x : -1, p ? top + p.y : -1);
     this.canvas.style.cursor = notice ? "pointer"
-      : this.buildTool || (this.tool && this.army)
+      : this.armed
         ? "crosshair"
         : own || (hit && (this.store.whole || "overflow" in hit || ("stack" in hit && hit.own)))
           ? "pointer"
-          : this.selected.size > 0 && id >= 0
+          : this.selected.size > 0 && p && this.geo && this.goal(p) >= 0
             ? "crosshair"
             : "";
-    if (id !== this.hl.hover) {
-      this.hl.hover = id;
-      this.showPreview();
-    } else this.showHeld();
   }
 
   /** Screen position of a province's site, for tests. */

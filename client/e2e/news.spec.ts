@@ -258,10 +258,25 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await a.keyboard.press("Escape");
     await a.mouse.up();
     expect(await went()).toBe(0);
-    await follow("알림알림"); // with the tool in hand
+    const planned = () => a.evaluate(() => window.sandtable.store.building.current().length);
+    expect(await planned()).toBe(works);
+    // With the tool in hand a click builds what lies below, and the notice stays. Without it the click is the notice's.
+    await a.evaluate(({ x, y }) => {
+      const g = window.sandtable;
+      const site = g.store.provinces.findIndex((p) => p.own && !p.factory);
+      const at = g.screenOf(site)!;
+      g.cam.pan(x - at.x, y - at.y);
+      g.requestDraw();
+    }, q);
+    await follow("알림알림");
+    expect(await went()).toBe(0);
+    expect(await planned()).toBe(works + 1);
+    await a.keyboard.press("Escape");
+    await expect(toast("알림알림")).toHaveCount(1);
+    await a.waitForTimeout(600); // a click that is not the second of a double click
+    await follow("알림알림");
     expect(await went()).toBe(1);
-    expect(await a.evaluate(() => (window.sandtable as unknown as { site: unknown }).site)).toBeNull();
-    expect(await a.evaluate(() => window.sandtable.store.building.current().length)).toBe(works);
+    expect(await planned()).toBe(works + 1);
     await expect(toast("알림알림")).toHaveCount(0);
     await a.keyboard.press("Escape");
   });
