@@ -273,6 +273,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     expect(await planned()).toBe(works + 1);
     await a.keyboard.press("Escape");
     await expect(toast("알림알림")).toHaveCount(1);
+    await a.waitForTimeout(600); // a click that is not the second of a double click
     await follow("알림알림");
     expect(await went()).toBe(1);
     expect(await planned()).toBe(works + 1);

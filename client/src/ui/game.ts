@@ -1457,12 +1457,14 @@ export class Game {
   }
 
   private resetTool() {
+    const held = this.tool !== null;
     this.editing = undefined;
     this.painting = false;
     this.erase = false;
     this.tool = null;
     this.stroke = null;
     this.strokeLast = null;
+    if (held) this.repoint();
   }
 
   setTool(tool: Tool | null) {

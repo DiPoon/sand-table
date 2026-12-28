@@ -15,6 +15,8 @@ const HELD_MS = 3000;
 /** The place of one that went from under the pointer stays empty for so long: a click meant for it must not hit the next. */
 const EMPTY_MS = 1500;
 const FADE_MS = 300;
+/** A click this soon after one with a tool in hand, and this near to it in pixels, is the second of a double click. */
+const TWICE = { ms: 500, px: 6 };
 
 export class Toasts {
   private readonly root: HTMLElement;
@@ -24,6 +26,8 @@ export class Toasts {
   private pointer = { x: -1, y: -1, at: 0 };
   /** The place of the one that went from under the pointer, until when it stays empty, and whether a click took it away. */
   private left: { place: DOMRect; until: number; clicked: boolean } | null = null;
+  /** Where the last click with a tool in hand was, and when. */
+  private aimed = { x: -1, y: -1, at: -Infinity };
   private tidying: ReturnType<typeof setTimeout> | null = null;
 
   /** While `aiming` a click is an order for what lies below: none of them takes it, or holds the others in place. */
@@ -119,14 +123,20 @@ export class Toasts {
   /**
    * Whether the click was on a notification, which then went where it leads. One on the place of a
    * notification that was just clicked does nothing: the second of a double click is not meant for the
-   * map. Where one went by itself the map has the click.
+   * map. Where one went by itself the map has the click. Nor is the second of a double click with a
+   * tool, which the first may have put down, meant for the notification.
    */
   follow(x: number, y: number): boolean {
-    if (this.aiming()) return false;
-    if (this.left?.clicked && performance.now() < this.left.until && inside(this.left.place, x, y)) return true;
+    const now = performance.now();
+    if (this.aiming()) {
+      this.aimed = { x, y, at: now };
+      return false;
+    }
+    if (this.left?.clicked && now < this.left.until && inside(this.left.place, x, y)) return true;
     const t = this.at(x, y);
     const go = t && this.links.get(t);
     if (!go) return false;
+    if (now - this.aimed.at < TWICE.ms && Math.hypot(x - this.aimed.x, y - this.aimed.y) < TWICE.px) return true;
     this.drop(t, true);
     go();
     return true;

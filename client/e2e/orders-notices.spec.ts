@@ -303,10 +303,56 @@ test("a click with a tool in hand, or where a notice has gone by itself, is the 
       expect(await cursor()).toBe("pointer");
       expect(await hides(text)).toBeGreaterThan(0.9);
       await expect(toast(page, text)).toHaveClass(/over/);
+      await page.waitForTimeout(600); // a click that is not the second of a double click
       await page.mouse.click(at.x, at.y);
       expect((await went(page)).at(-1)).toBe(text);
       await clear(text);
     }
+  });
+
+  await test.step("a tool that goes with its orders leaves the notice as it is without one", async () => {
+    const { army, at } = await take("f");
+    const text = "덮은 알림 취소";
+    await cover(text, at);
+    await expect(toast(page, text)).toHaveClass(/link/);
+    await page.mouse.move(at.x + 3, at.y);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.click(at.x, at.y);
+    expect((await applied(page, army)).queue).toHaveLength(1);
+    await expect(toast(page, text)).not.toHaveClass(/over/);
+    await page.keyboard.press("x"); // under a pointer that rests
+    expect(await page.evaluate(() => window.sandtable.tool)).toBeNull();
+    expect(await cursor()).toBe("pointer");
+    expect(await hides(text)).toBeGreaterThan(0.9);
+    await expect(toast(page, text)).toHaveClass(/over/);
+    expect((await applied(page, army)).queue).toEqual([]);
+    await clear(text);
+  });
+
+  await test.step("the second of a double click is not the notice's when the first has put the tool down", async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    const hub = await page.evaluate(() => {
+      const g = window.sandtable;
+      g.setBuildTool("raise");
+      return g.store.building.raisingHubs()[0];
+    });
+    await focus(page, hub, false);
+    const at = (await page.evaluate((id) => window.sandtable.screenOf(id), hub))!;
+    const text = "덮은 알림 두 번";
+    await cover(text, at);
+    await expect(toast(page, text)).toHaveClass(/link/);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.dblclick(at.x, at.y);
+    expect(await page.evaluate(() => window.sandtable.buildTool)).toBeNull();
+    expect(await page.evaluate(() => window.sandtable["hl"].province)).toBe(hub);
+    expect(await went(page)).not.toContain(text);
+    // A click later on is the notice's.
+    await page.waitForTimeout(600);
+    await page.mouse.click(at.x, at.y);
+    expect((await went(page)).at(-1)).toBe(text);
+    await clear(text);
+    await page.keyboard.press("Escape");
   });
 
   await test.step("a right click orders through a notice", async () => {
