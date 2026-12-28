@@ -1,7 +1,7 @@
 //! 참모 하나: 뷰를 보고, 계획을 고치고, 명령을 낸다.
 
 use alloc::borrow::Cow;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
@@ -18,10 +18,18 @@ use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
 use crate::placement::Pairs;
-use crate::plans::{Plans, Waiting};
+use crate::plans::{Deferred, Plans, Waiting};
 use crate::production::{AutoWork, Lack, Line, Production, ProductionList, Receiver, Standing};
 use crate::restart::{self, Resumed};
 use crate::supply::Segments;
+
+/// 이동을 미루는 참모([`Staff::defer_far_turns`])가 견주는 걸음의 수. 두 길이 여기까지 같으면 내지 않는다.
+///
+/// 이동이 늦게 닿는 동안 사단이 갈라지는 칸을 지나가 버리지 않을 만큼이어야 한다. 긴 판의 기록에서 세 걸음이면 열 틱 늦을 때까지, 모두 낼 때보다
+/// 틀린 쪽으로 나서는 사단이 늘지 않는다. 땅의 한 칸은 아홉 틱쯤 걸린다.
+const NEAR: usize = 3;
+/// 바다에 있거나 [`NEAR`] 안에 바다로 나서는 사단의 것. 바다의 한 칸은 세 틱쯤이라 더 멀리 본다.
+const NEAR_AT_SEA: usize = 6;
 
 /// 진영 하나의 참모.
 ///
@@ -55,6 +63,8 @@ pub struct Staff {
     cut_short: Vec<DivisionId>,
     /// 이동과 편입마다 서버의 답을 듣기로 했는가([`Staff::expect_answers`]).
     answers: bool,
+    /// 가까운 걸음이 같은 이동을 미루는가([`Staff::defer_far_turns`]).
+    defers: bool,
     /// 답이 아직 오지 않은 편입의 번호와 사단들. 답은 편입을 적용한 뷰보다 먼저 오므로, 그때까지 보는 뷰에는 옛 소속이 적혀 있다.
     joining: BTreeMap<u32, Vec<DivisionId>>,
     /// 지금까지 낸 이동과 정지와 편입의 수. 마지막 것의 번호이기도 하다.
@@ -81,11 +91,11 @@ struct Sent {
 }
 
 impl Sent {
-    /// 이것을 냈으면 `route`를 또 내지 않아도 되는가.
-    fn covers(&self, route: &[ProvinceId], afresh: bool) -> bool {
+    /// 이것을 냈으면 또 내지 않아도 되는가. `same`은 이것의 길이 지금 바라는 길과 같은가다.
+    fn covers(&self, same: bool, afresh: bool) -> bool {
         // 처음부터 걷게 한 것도 닿기 전의 뷰에는 걸어온 만큼이 남아 있다. 그 뷰를 보고, 이어 걸으라고 다시 내지 않는다.
         let same_start = self.afresh == afresh || (self.carried && self.afresh);
-        !self.late && self.path == route && same_start
+        !self.late && same && same_start
     }
 }
 
@@ -110,6 +120,7 @@ impl Staff {
             postings: Vec::new(),
             cut_short: Vec::new(),
             answers: false,
+            defers: false,
             joining: BTreeMap::new(),
             given: 0,
         }
@@ -123,6 +134,14 @@ impl Staff {
     /// 답은 반드시 온다. 오기 전에 접속이 끊겼으면 이 참모를 버리고 [`Staff::restart`]로 새로 시작한다.
     pub fn expect_answers(&mut self) {
         self.answers = true;
+    }
+
+    /// 앞으로, 사단이 갈 곳이 달라져도 가까운 걸음([`NEAR`])이 서버의 길과 같으면 이동을 내지 않고 미룬다. 갈라지는 칸이 가까워지면 낸다.
+    ///
+    /// 서버는 걸을 때 길의 첫 칸만 보므로 사단의 움직임은 그대로다. 후반에는 멀리서 자리만 바뀌는 사단이 많아, 보내고 답을 듣는 값이 준다. 서버에
+    /// 남은 길의 끝은 옛 자리일 수 있다: 미룬 것은 맡기는 계획에 적고, 판을 떠날 때는 [`Staff::send_deferred`]로 낸다.
+    pub fn defer_far_turns(&mut self) {
+        self.defers = true;
     }
 
     /// 낸 것 가운데 `number`번째 이동이나 정지나 편입([`Staff::commands`]가 낸 차례로 1부터)에 서버의 답이 왔다. 그것을 적용한 뷰를
@@ -183,7 +202,7 @@ impl Staff {
         staff.sent = waiting.collect();
         staff.note_marching(view);
         // 끊기기 전의 참모가 이 틱에 이미 정했을 수 있다. 그 결과에서 한 번 더 정하면 다른 답이 나오기도 한다. 닿지 않은 것도 달라진 땅도
-        // 없으면 새로 낼 까닭이 없으므로, 다음 뷰에서 정한다.
+        // 없으면 새로 낼 까닭이 없으므로, 다음 뷰에서 정한다. 이 참모는 아직 이동을 미루지 않으므로, 먼 데서만 달라진 것도 여기서 드러난다.
         if settled && !staff.due().is_empty() {
             staff.put_off();
         }
@@ -199,6 +218,7 @@ impl Staff {
         // 더 지운다.
         let mut gone = Vec::new();
         if self.desk.tick != Some(view.tick) {
+            let held = self.held_ways(view);
             gone = self.desk.dissolved(view);
             self.keep_those_still_there(&gone);
             if let Some(decided) = self.decided.take() {
@@ -210,7 +230,8 @@ impl Staff {
             }
             let joining: Vec<_> = self.joining.values().flatten().copied().collect();
             let pathfinder = &mut self.pathfinder;
-            self.desk.observe(&self.map, pathfinder, view, &joining);
+            self.desk
+                .observe(&self.map, pathfinder, view, &joining, &held);
         }
         // 없어진 군단의 칸은 남은 군단이 이번에 나눠 맡는다. 자리를 정한 다음에 따져야 전선 채우기가 곧 찰 칸에 사단을 만들지 않는다.
         if !gone.is_empty() {
@@ -260,6 +281,24 @@ impl Staff {
             self.production.give_back(army);
             self.decided = None;
         }
+    }
+
+    /// 이동을 미룬 사단마다 서버에 있을 길. 틱을 건너뛴 뷰를 볼 때만 구한다: 한 틱씩 따라갈 때는 견주지 않는다.
+    fn held_ways(&mut self, view: &View) -> BTreeMap<DivisionId, Vec<ProvinceId>> {
+        let next = self.desk.tick.map(|tick| tick.saturating_add(1));
+        if !self.defers || next.is_none_or(|next| next == view.tick) {
+            return BTreeMap::new();
+        }
+        let deferred = self.deferred().into_iter();
+        let ways = deferred.filter_map(|d| Some((d.division, self.held_way(d.division)?.to_vec())));
+        ways.collect()
+    }
+
+    /// 서버가 알고 있을 길: 마지막으로 낸 것이고, 그 뒤에 낸 것이 없으면 마지막 뷰의 것이다.
+    fn held_way(&self, id: DivisionId) -> Option<&[ProvinceId]> {
+        let sent = self.sent.get(&id).map(|sent| &sent.path);
+        let seen = || self.marching.get(&id).map(|(path, _)| path);
+        Some(sent.or_else(seen)?)
     }
 
     fn note_marching(&mut self, view: &View) {
@@ -430,7 +469,49 @@ impl Staff {
         out
     }
 
-    /// 서버가 아직 모르는 이동과 정지: 사단, 길, 첫 걸음을 처음부터 걷게 하는가. 길이 비어 있으면 정지다. 번호 순이다.
+    /// 미뤄 둔 이동까지 지금 모두 낸다. 판을 떠나기 전에 부르면, 없는 동안 사단들이 옛 자리가 아니라 지금의 자리로 간다.
+    pub fn send_deferred(&mut self) -> Vec<sim::Order> {
+        let defers = core::mem::replace(&mut self.defers, false);
+        let orders = self.commands();
+        self.defers = defers;
+        orders
+    }
+
+    /// 미룬 이동들. 번호 순이다.
+    fn deferred(&mut self) -> Vec<Deferred> {
+        if !self.defers {
+            return Vec::new();
+        }
+        let due: BTreeSet<_> = self.due().into_iter().map(|(id, ..)| id).collect();
+        let desk = self.decided.as_ref().unwrap_or(&self.desk);
+        let own = desk.divisions.iter();
+        let own = own.filter(|d| !d.retreating && !due.contains(&d.id));
+        let deferred = own.filter_map(|d| {
+            let (held, route) = (self.held_way(d.id)?, desk.route(&self.map, d));
+            let shared = held.iter().zip(&route).take_while(|(a, b)| a == b).count();
+            (held != route).then_some(Deferred {
+                division: d.id,
+                from: route[..shared].last().copied()?,
+                to: route.last().copied()?,
+                held: held.last().copied()?,
+            })
+        });
+        deferred.collect()
+    }
+
+    /// 서버의 길(`held`)로 걷게 두어도 되는가: 바라는 길과 같거나, 미루는 참모면 가까운 걸음이 같다. 한쪽이 그보다 짧으면 길이도 같아야
+    /// 하므로, 끝에 가까워지면 저절로 거짓이 된다.
+    fn goes_along(&self, d: &Division, held: &[ProvinceId], route: &[ProvinceId]) -> bool {
+        if !self.defers {
+            return held == route;
+        }
+        let embarks = |p: &ProvinceId| self.map.is_sea(*p);
+        let at_sea = embarks(&d.location) || route.iter().take(NEAR).any(embarks);
+        let near = if at_sea { NEAR_AT_SEA } else { NEAR };
+        held.iter().take(near).eq(route.iter().take(near))
+    }
+
+    /// 서버가 아직 모르고 지금 알아야 할 이동과 정지: 사단, 길, 첫 걸음을 처음부터 걷게 하는가. 길이 비어 있으면 정지다. 번호 순이다.
     fn due(&mut self) -> Vec<(DivisionId, Vec<ProvinceId>, bool)> {
         self.decide();
         let desk = self.decided.as_ref().unwrap_or(&self.desk);
@@ -454,8 +535,8 @@ impl Staff {
                     && !route.is_empty()
                     && route.first() == seen.first();
                 let known = match sent {
-                    Some(sent) => sent.covers(&route, afresh),
-                    None => *seen == route && !afresh,
+                    Some(sent) => sent.covers(self.goes_along(d, &sent.path, &route), afresh),
+                    None => self.goes_along(d, seen, &route) && !afresh,
                 };
                 (!known).then_some((d.id, route, afresh))
             });
@@ -681,6 +762,7 @@ impl Staff {
             })
         });
         plans.waiting = waiting.collect();
+        plans.deferred = self.deferred();
         plans
     }
 

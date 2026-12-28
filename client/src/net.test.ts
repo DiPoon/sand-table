@@ -1004,6 +1004,26 @@ describe("Session with the staff", () => {
     expect(last(), "once each").toEqual([6, 7, 8, 9, 10, 11]);
   });
 
+  it("sends the marches the staff holds back when the page goes, after the plans that tell of them", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    for (const tick of [6, 7]) {
+      delta(ws, BigInt(tick));
+      staff.answer({ plan: {}, keep: kept(tick, false) });
+    }
+    const before = ws.sent.length;
+    session.leave();
+    expect(staff.asked.at(-1)).toEqual({ leaving: true });
+    staff.answer({ commands: [march(1), march(2)] });
+    expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual(["keepPlans", "command", "command"]);
+    // Nobody walks in a match that stands still, so nothing has to go.
+    ws.deliver({ msg: { case: "matchStatus", value: PAUSED } });
+    staff.answer({});
+    const asked = staff.asked.length;
+    session.leave();
+    expect(staff.asked.length).toBe(asked);
+  });
+
   it("does not give a new match what waited in the one before it", () => {
     const ws = connect();
     enter(ws, RUNNING);

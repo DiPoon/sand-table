@@ -73,7 +73,7 @@ export interface LinePort {
   send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
-  /** The page is going: what waits to be kept goes now. It may be too late for it to arrive. */
+  /** The page is going: what waits to be kept goes now, and the marches the staff holds back. It may be too late for them to arrive. */
   leave(): void;
   /** Closes the connection for good. The page is told "stopped" once it is closed. */
   stop(): void;
@@ -406,8 +406,21 @@ export class Line implements LinePort {
     this.later = { send, timer: setTimeout(send, wait) };
   }
 
-  /** What waits to be kept goes now. */
+  /**
+   * The plans first: they tell of the marches that the staff holds back. Then those, so that the divisions do not go to their old
+   * places while nobody is here. In a match that stands still nobody walks.
+   */
   leave() {
+    this.keepNow();
+    if (this.still || this.whole) return;
+    const { ws, key } = this;
+    this.staff.ask({ leaving: true }, (answer) => {
+      if (!this.past(ws, key)) this.take(answer);
+    });
+  }
+
+  /** What waits to be kept goes now. */
+  private keepNow() {
     const { later } = this;
     this.dropLater();
     later?.send();
@@ -416,7 +429,7 @@ export class Line implements LinePort {
   private follow(status: MatchStatus | undefined) {
     this.lobby = status?.phase === MatchPhase.LOBBY;
     this.still = status?.phase !== MatchPhase.RUNNING || status.paused;
-    if (this.still) this.leave();
+    if (this.still) this.keepNow();
   }
 
   private dropLater() {

@@ -19,7 +19,7 @@ use crate::escort::Escort;
 use crate::fleets::{Fleet, Fleets};
 use crate::map::Map;
 use crate::objectives::{Against, Coast, Mission};
-use crate::plans::{March, Plans, Waiting};
+use crate::plans::{Deferred, March, Plans, Waiting};
 use crate::production::{
     Cancelled, GivenUp, Line, Phase, ProductionList, RefusedLink, RefusedRelief, ShutWater,
     Task as Job, Wishes,
@@ -30,7 +30,7 @@ use crate::watch::{Outmatched, Sighted, Sortie, Watch};
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올리고 견본(`testdata/staff-plans.txt`)을 바꾼다. 올리지 않으면 검사가 실패한다. 다른 번호로 쓴 것은 읽지
 /// 않는다.
-const FORMAT: u32 = 18;
+const FORMAT: u32 = 19;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -44,6 +44,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         divided,
         marches,
         waiting,
+        deferred,
         wishes,
     } = plans;
     let mut e = Encoder::new();
@@ -84,6 +85,18 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         e.u32(division.0);
         write_place(e, *seen);
         write_place(e, *before);
+    });
+    write_all(&mut e, deferred, |e, deferred| {
+        let Deferred {
+            division,
+            from,
+            to,
+            held,
+        } = deferred;
+        e.u32(division.0);
+        for place in [from, to, held] {
+            e.u32(place.0);
+        }
     });
     write_wishes(&mut e, wishes);
     e.into_bytes()
@@ -127,6 +140,14 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
                 before: read_place(d, map)?,
             })
         })?,
+        deferred: read_all(&mut d, 16, |d| {
+            Ok(Deferred {
+                division: DivisionId(d.u32()?),
+                from: read_province(d, map)?,
+                to: read_province(d, map)?,
+                held: read_province(d, map)?,
+            })
+        })?,
         wishes: read_wishes(&mut d, map)?,
     };
     d.finish()?;
@@ -134,7 +155,8 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
     let sound = plans.armies.is_sorted_by(|a, b| a.id < b.id)
         && plans.marches.is_sorted_by(|a, b| a.division < b.division)
         && plans.marches.iter().all(|m| !m.goals.is_empty())
-        && plans.waiting.is_sorted_by(|a, b| a.division < b.division);
+        && plans.waiting.is_sorted_by(|a, b| a.division < b.division)
+        && plans.deferred.is_sorted_by(|a, b| a.division < b.division);
     sound
         .then_some(plans)
         .ok_or(DecodeError::Invalid("staff plans"))
@@ -1601,6 +1623,12 @@ mod tests {
                 division: DivisionId(2),
                 seen: Some(at(0)),
                 before: Some(at(3)),
+            }]),
+            deferred: Vec::from([Deferred {
+                division: DivisionId(3),
+                from: at(1),
+                to: at(3),
+                held: at(2),
             }]),
             wishes,
         };
