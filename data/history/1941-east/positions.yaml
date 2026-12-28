@@ -6,7 +6,7 @@ sheets:
   map6: {page: "43쪽 지도 6", error_km: 7, worst_km: 22}
   map7: {page: "48쪽 맞은편 지도 7", error_km: 7, worst_km: 13}
   map11: {page: "79쪽 맞은편 지도 11", error_km: 9, worst_km: 20}
-  atlas0719: {page: "지도집 Blatt 31 (Lage am 19.7.1941 abends)", error_km: 5, worst_km: 22}
+  atlas0719: {page: "지도집 Blatt 31 (Lage am 19.7.1941 abends)", error_km: 5, worst_km: 22, blind: {"windows": 14, "units": 74, "number": 72, "kind": 71, "missed": 2}}
 days:
   - date: "1941-06-22"
     source: map6
@@ -212,6 +212,7 @@ days:
       - {side: ger, number: "30", kind: infantry, corps: "X", army: "ger-16a", at: [57.02, 29.5]}
       - {side: ger, number: "122", kind: infantry, corps: "X", army: "ger-16a", state: "part", at: [57.05, 29.14]}
       - {side: ger, number: "123", kind: infantry, corps: "XXVIII", army: "ger-16a", at: [56.95, 29.61]}
+      - {side: ger, number: "123", kind: infantry, corps: "XXVIII", army: "ger-16a", state: "part", at: [56.87, 29.73]}
       - {side: ger, number: "122", kind: infantry, corps: "XXVIII", army: "ger-16a", at: [56.89, 28.98]}
       - {side: ger, number: "121", kind: infantry, corps: "XXVIII", army: "ger-16a", at: [56.58, 29.52]}
       - {side: ger, number: "290", kind: infantry, corps: "XXVIII", army: "ger-16a", state: "part", at: [56.76, 28.87]}
@@ -345,6 +346,7 @@ days:
       - {side: ger, number: "50", kind: infantry, army: "ger-11a", at: [47.37, 28.96]}
       - {side: ger, number: "73", kind: infantry, army: "ger-11a", state: "part", at: [47.66, 28.14]}
       - {side: ger, number: "72", kind: infantry, corps: "LIV", army: "ger-11a", at: [47.08, 28.91]}
+      - {side: ger, number: "72", kind: infantry, corps: "LIV", army: "ger-11a", state: "part", at: [46.99, 28.94]}
       - {side: ger, number: "73", kind: infantry, corps: "LIV", army: "ger-11a", at: [47.17, 27.58]}
       - {side: ger, number: "2", kind: armored, corps: "XXXX", at: [50.02, 22.65]}
       - {side: ger, number: "454", kind: security, at: [49.52, 25.76]}

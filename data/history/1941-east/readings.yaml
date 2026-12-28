@@ -103,6 +103,8 @@ sheets:
     image: [7299, 14255]
     # 가운데가 접힌 줄. 위와 아래를 따로 맞춘다.
     fold: 7046
+    # 값을 가린 채 무작위 창을 다시 읽어 견준 것: 창, 다시 읽은 부대, 번호가 같은 것, 종류가 같은 것, 처음에 빠뜨린 것
+    blind: {"windows": 14, "units": 74, "number": 72, "kind": 71, "missed": 2}
     # [도시, 위도, 경도, x, y]. 이 점들로 화소와 땅을 맞춘다.
     control:
       - ["Tallinn", 59.44, 24.75, 2295, 6228]
@@ -444,6 +446,7 @@ days:
       - ["ger", "30", "infantry", "division", "X", "ger-16a", "", 3572, 7228]
       - ["ger", "122", "infantry", "division", "X", "ger-16a", "part", 3469, 7212]
       - ["ger", "123", "infantry", "division", "XXVIII", "ger-16a", "", 3604, 7261]
+      - ["ger", "123", "infantry", "division", "XXVIII", "ger-16a", "part", 3639, 7304]
       - ["ger", "122", "infantry", "division", "XXVIII", "ger-16a", "", 3425, 7295]
       - ["ger", "121", "infantry", "division", "XXVIII", "ger-16a", "", 3581, 7452]
       - ["ger", "290", "infantry", "division", "XXVIII", "ger-16a", "part", 3394, 7365]
@@ -577,6 +580,7 @@ days:
       - ["ger", "50", "infantry", "division", "", "ger-11a", "", 3438, 12260]
       - ["ger", "73", "infantry", "division", "", "ger-11a", "part", 3153, 12107]
       - ["ger", "72", "infantry", "division", "LIV", "ger-11a", "", 3423, 12414]
+      - ["ger", "72", "infantry", "division", "LIV", "ger-11a", "part", 3431, 12464]
       - ["ger", "73", "infantry", "division", "LIV", "ger-11a", "", 2955, 12363]
       - ["ger", "2", "armored", "division", "XXXX", "", "", 1340, 10804]
       - ["ger", "454", "security", "division", "", "", "", 2360, 11116]

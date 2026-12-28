@@ -133,8 +133,9 @@ def build(root):
     ]
     for k, s in sheets.items():
         e = [d for d, _ in s.errors()]
+        again = f", blind: {dump(readings['sheets'][k]['blind'])}" if "blind" in readings["sheets"][k] else ""
         mean = math.sqrt(sum(d * d for d in e) / len(e))
-        out.append(f"  {k}: {{page: {dump(readings['sheets'][k]['page'])}, error_km: {round(mean)}, worst_km: {round(e[0])}}}\n")
+        out.append(f"  {k}: {{page: {dump(readings['sheets'][k]['page'])}, error_km: {round(mean)}, worst_km: {round(e[0])}{again}}}\n")
     out.append("days:\n")
     for day in readings["days"]:
         s = sheets[day["sheet"]]
