@@ -266,6 +266,11 @@ test("a click with a tool in hand, or where a notice has gone by itself, is the 
       t.style.height = `${t.getBoundingClientRect().bottom - y + 20}px`;
     }, y);
   };
+  /** How much of the map a notice hides, from 0 to 1. */
+  const hides = (text: string) => toast(page, text).evaluate((t) => {
+    const [, , , alpha = "1"] = getComputedStyle(t).backgroundColor.match(/[\d.]+/g)!;
+    return Number(alpha) * Number(getComputedStyle(t).opacity);
+  });
   const cursor = () => page.evaluate(() => document.querySelector<HTMLElement>("canvas.map")!.style.cursor);
   const clear = async (text: string) => {
     await page.evaluate((text) => {
@@ -286,6 +291,7 @@ test("a click with a tool in hand, or where a notice has gone by itself, is the 
       await page.mouse.move(at.x, at.y);
       expect(await cursor()).toBe("crosshair");
       await expect(toast(page, text)).not.toHaveClass(/over/);
+      expect(await hides(text), "the cell aimed at shows through").toBeLessThan(0.5);
       await shot(page, `notice-aiming-${tool}`);
       await page.mouse.click(at.x, at.y);
       expect((await applied(page, army)).queue, tool).toHaveLength(1);
@@ -295,6 +301,7 @@ test("a click with a tool in hand, or where a notice has gone by itself, is the 
       await page.keyboard.press("Escape");
       expect(await page.evaluate(() => window.sandtable.tool)).toBeNull();
       expect(await cursor()).toBe("pointer");
+      expect(await hides(text)).toBeGreaterThan(0.9);
       await expect(toast(page, text)).toHaveClass(/over/);
       await page.mouse.click(at.x, at.y);
       expect((await went(page)).at(-1)).toBe(text);

@@ -49,7 +49,7 @@ async function cover(page: Page) {
     if (document.querySelector(".toast.covers:not(.gone)")) return;
     type Toasts = { show(text: string, kind: string, ms: number, go: () => void): HTMLElement };
     const g = window.sandtable as unknown as { toasts: Toasts; showProvince(id: number): void };
-    const notice = g.toasts.show("a notice", "info", 600_000, () => g.showProvince(0));
+    const notice = g.toasts.show("폴란드·발트 군함 1척이 그단스크 북서 가까운 바다에 보입니다", "info", 600_000, () => g.showProvince(0));
     notice.classList.add("covers");
     Object.assign(notice.style, { width: "400px", height: "500px" });
   });

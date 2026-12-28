@@ -353,7 +353,12 @@ dd.rail-cut {
   content: " ›";
   color: var(--accent);
 }
-/* An order is aimed at the map: a click goes to what is below. */
+/* An order is aimed at the map: a click goes to what is below, which shows through. The text is still to be read. */
+.toasts.aiming .toast {
+  background: rgba(30, 36, 44, 0.3);
+  box-shadow: none;
+  text-shadow: 0 0 2px #10141a, 0 0 3px #10141a, 0 0 5px #10141a, 0 0 8px #10141a;
+}
 .toasts.aiming .toast.link {
   border-color: var(--line);
 }
