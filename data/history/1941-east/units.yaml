@@ -46,12 +46,15 @@ units:
   - {id: sov-12a, name: 소련 제12군, side: soviet, size: army}
   - {id: sov-13a, name: 소련 제13군, side: soviet, size: army}
   - {id: sov-16a, name: 소련 제16군, side: soviet, size: army}
+  - {id: sov-18a, name: 소련 제18군, side: soviet, size: army}
   - {id: sov-19a, name: 소련 제19군, side: soviet, size: army}
   - {id: sov-20a, name: 소련 제20군, side: soviet, size: army}
   - {id: sov-21a, name: 소련 제21군, side: soviet, size: army}
   - {id: sov-22a, name: 소련 제22군, side: soviet, size: army}
+  - {id: sov-24a, name: 소련 제24군, side: soviet, size: army}
   - {id: sov-26a, name: 소련 제26군, side: soviet, size: army}
   - {id: sov-27a, name: 소련 제27군, side: soviet, size: army}
+  - {id: sov-28a, name: 소련 제28군, side: soviet, size: army}
 
 # 지도가 아니라 본문에서 읽은 부대. 지명까지만 적혀 있어 자리는 그 지명의 둘레로 어림했다.
 text_units:
@@ -66,11 +69,17 @@ text_units:
 
 # 그날의 그림에 정말로 두 번 적힌 사단. 어느 쪽이 맞는지는 그림이 말하지 않아 둘 다 옮겼다.
 twice:
+  "1941-07-27": [[ger, "10"], [sov, "184"], [rou, "10"]]
+  "1941-06-28": [[rou, "7"], [sov, "123"]]
   "1941-07-19": [[sov, "115"], [sov, "164"], [rou, "5"]]
   "1941-06-22": [[ger, "3"], [sov, "125"], [sov, "62"], [sov, "29"], [sov, "23"]]
 
 # 그날의 그림이 포위의 테두리 없이 독일 쪽의 뒤에 그린 소련 사단. 전선을 잘못 읽은 것이 아니다.
 behind:
+  "1941-07-27": ["84", "100", "38", "1"]
+  "1941-07-10": ["177", "19"]
+  "1941-07-03": ["4", "33", "98", "55", "143", "155", "29"]
+  "1941-06-28": ["5", "23", "28", "30", "33", "48", "83", "84", "125", "128", "175", "188", "29"]
   "1941-07-19": ["46", "110", "134", "137", "162"]
 
 # 날짜마다 부대에 속한 사단. 종류마다의 수나 번호만 자료에 있다. 여기 없는 부대는 읽지 못한 것이다.
