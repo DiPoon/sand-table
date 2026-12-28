@@ -107,7 +107,7 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     const picked = await page.evaluate(() => [...window.sandtable.selected]);
     expect(picked.length).toBeGreaterThan(0);
     await show("france", dover, 2, true);
-    await row(page, "프랑스").locator("button").click();
+    await row(page, "프랑스").locator("button").first().click();
     await expect.poll(() => offCentre(page, dover)).toBeLessThan(5);
     expect(await page.evaluate(() => [...window.sandtable.selected])).toEqual(picked);
     await page.screenshot({ path: "test-results/screens/enemy-ships.png" });
@@ -135,7 +135,7 @@ test("the enemies at sea are listed while the match runs, and a click goes there
   await test.step("a right click on them has the fleet go after them, and wait for them a while when they are lost", async () => {
     const card = page.locator(".army.fleet:visible").first();
     await show("france", dover, 2, true);
-    await row(page, "프랑스").locator("button").click();
+    await row(page, "프랑스").locator("button").first().click();
     await expect.poll(() => offCentre(page, dover)).toBeLessThan(5);
     await pause(page);
     const at = await page.evaluate((id) => window.sandtable.screenOf(id)!, dover);
@@ -163,6 +163,28 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     await page.keyboard.press("x");
     await expect.poll(chases).toEqual([]);
     await expect(card).not.toContainText("쫓");
+  });
+
+  await test.step("the button in the line has the picked fleet go after them, wherever the map is", async () => {
+    const chases = () => page.evaluate(() => window.sandtable.store.chases.map((c) => [c.ships.length, c.prey.length, c.at]));
+    await resume(page);
+    await show("germany", clyde, 3, true); // the fleet lies off Dover by now
+    const button = row(page, "독일").locator(".chase");
+    await expect(button).toBeVisible();
+    await pause(page);
+    const card = page.locator(".army.fleet:visible").first();
+    await page.evaluate(() => window.sandtable.clearSelection());
+    await button.click();
+    await expect(page.locator(".toast", { hasText: "쫓을 함대를 먼저 고르세요" })).toBeVisible();
+    expect(await chases()).toEqual([]);
+    await card.click();
+    await button.click();
+    const picked = await page.evaluate(() => window.sandtable.selected.size);
+    await expect.poll(chases).toEqual([[picked, 3, clyde]]);
+    await expect(card).toContainText("쫓는 중 · ");
+    await page.screenshot({ path: "test-results/screens/enemy-ships-chase.png" });
+    await page.keyboard.press("x");
+    await expect.poll(chases).toEqual([]);
   });
 
   await test.step("seen from far, a marker of the fleet over them does not keep the click from them", async () => {

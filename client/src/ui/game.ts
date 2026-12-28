@@ -41,13 +41,13 @@ import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
 import { SPEEDS, TopBar } from "./topbar";
-import { EnemyShips } from "../enemy-ships";
+import { EnemyShips, huntable } from "../enemy-ships";
 import { calledOff, FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, Prey, Sorties, watched, wholeFleets, wouldWatch } from "../fleets";
 import { groupOf, sections } from "../roster";
 import { type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
 import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, bundle, type Happening, refusal, Watch } from "../notices";
-import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, offPort, openedWith, portsBeside, severedBy, WATER_LAYERS, water } from "../waters";
+import { behindPort, boundThrough, closedBesides, closedWith, heldUp, insteadOf, offPort, openedWith, portsBeside, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
@@ -367,7 +367,7 @@ export class Game {
     this.setMode("political");
     // They open in the same place.
     this.log = new NoticeLog(bar, wrap, () => this.enemyList.open(false));
-    this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), () => this.log.open(false));
+    this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), (ids) => this.chaseListed(ids), () => this.log.open(false));
     this.toasts = new Toasts(wrap, () => this.armed);
     this.guideCard = new GuideCard(wrap, () => this.followAlong(false));
     this.nations = new Nations(wrap, () => this.showNations(false));
@@ -917,15 +917,19 @@ export class Game {
     const behind = on ? behindPort(store, port).filter((p) => !beside.includes(p)) : [];
     const further = on && land.length ? behindPort(store, port, ...land).filter((p) => !behind.includes(p)) : [];
     if (!land.length && !behind.length) return go([port])();
-    const text = [
-      land.length ? (on ? S.waters.portInstead(names(land), names(land.filter((p) => store.supply.shut.includes(p)))) : S.waters.portOpenText(names(land))) : "",
+    const instead = () => {
+      const { shut, fighting } = heldUp(store, land);
+      return S.waters.portInstead(names(land), names(shut), names(fighting));
+    };
+    const text = () => [
+      land.length ? (on ? instead() : S.waters.portOpenText(names(land))) : "",
       behind.length ? S.waters.portText(names(behind)) : "",
       further.length ? S.waters.portTextAll(names(further)) : "",
     ].filter(Boolean).join(" ");
     this.confirm.ask({
       title: S.waters[on ? "portAsk" : "portOpenAsk"](provinceName(store, port)),
       // It asks no more once one of the ports is lost, or the closed seas are not as they were.
-      text: () => ([port, ...land].every((p) => store.isPort(p)) && store.supply.forbidden.length === forbidden.length && store.status?.phase === MatchPhase.RUNNING ? text : null),
+      text: () => ([port, ...land].every((p) => store.isPort(p)) && store.supply.forbidden.length === forbidden.length && store.status?.phase === MatchPhase.RUNNING ? text() : null),
       yes: land.length ? S.waters.portAll : S.waters.portYes,
       no: S.waters.portNo,
       then: go([port, ...land]),
@@ -972,6 +976,27 @@ export class Game {
   private showEnemies(province: number) {
     if (this.selected.size) this.centre(province);
     else this.showProvince(province);
+  }
+
+  /** Sends warships after enemies that are in this sea. */
+  private chase(ships: number[], prey: number[], sea: number) {
+    const seq = this.session.order({ case: "chaseShips", value: { divisionIds: ships, prey, province: sea } });
+    if (seq) this.pending.set(seq, ships.map((division) => ({ division, dest: sea, append: false })));
+    else this.unsent();
+    const left = this.leaving(ships);
+    if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
+    this.syncPending();
+    this.requestDraw();
+  }
+
+  /** The same from the list of the enemies at sea, with the warships that are picked. */
+  private chaseListed(ids: readonly number[]) {
+    const { store } = this;
+    const ships = this.army ? [] : [...this.selected].filter((id) => store.isShip(store.division(id)!));
+    if (!ships.length) return this.toasts.show(S.enemies.chaseWho);
+    const { prey, sea } = huntable(store, ids);
+    if (!prey.length) return this.toasts.show(S.enemies.chaseGone);
+    this.chase(ships, prey, sea);
   }
 
   /** Brings a province to the middle of the map, at least `room` pixels wide. */
@@ -2312,13 +2337,7 @@ export class Game {
       this.syncPending();
       return this.requestDraw();
     }
-    if (prey.length) {
-      move(this.session.order({ case: "chaseShips", value: { divisionIds: going, prey, province: sea } }), going, sea);
-      const left = this.leaving(going);
-      if (left.length && left.length < going.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
-      this.syncPending();
-      return this.requestDraw();
-    }
+    if (prey.length) return this.chase(going, prey, sea);
     this.seaWatch.sent(going);
     for (const { number, ships } of this.store.fleets) {
       if (fleets.includes(number) && !move(this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } }), ships)) return;

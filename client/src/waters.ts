@@ -117,6 +117,12 @@ export function insteadOf(store: Store, port: number): number[] {
   return ports.filter((p) => fed(p, closed));
 }
 
+/** Those of these ports that take nothing in for now: ships cannot get there, or they are fought for, which holds up what comes by sea. */
+export function heldUp(store: Store, ports: readonly number[]): { shut: number[]; fighting: number[] } {
+  const shut = ports.filter((p) => store.supply.shut.includes(p));
+  return { shut, fighting: ports.filter((p) => !shut.includes(p) && store.provinces[p].inBattle) };
+}
+
 /** The ports of its land that the player closed, if there are no others but this one and those got with it (`won`), and ships get to it. */
 export function onlyPort(store: Store, port: number, won: readonly number[]): number[] {
   const others = portsBeside(store, port).filter((p) => !won.includes(p));
