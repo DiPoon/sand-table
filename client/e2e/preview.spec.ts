@@ -42,18 +42,30 @@ async function cellOf(page: Page, key: string, pick: "factory" | "border") {
 
 /**
  * A notice that leads elsewhere lies over the middle of the map, where these checks click, as the news of a match may: with a
- * tool in hand the click is the map's all the same.
+ * tool in hand the click is the map's all the same. The news themselves go at once: a few of them would push it out.
  */
 async function cover(page: Page) {
   await page.evaluate(() => {
-    if (document.querySelector(".toast.covers:not(.gone)")) return;
-    type Toasts = { show(text: string, kind: string, ms: number, go: () => void): HTMLElement };
-    const g = window.sandtable as unknown as { toasts: Toasts; showProvince(id: number): void };
-    const notice = g.toasts.show("폴란드·발트 군함 1척이 그단스크 북서 가까운 바다에 보입니다", "info", 600_000, () => g.showProvince(0));
+    type Show = (text: string, kind?: string, ms?: number, go?: () => void, missed?: () => void) => HTMLElement;
+    const g = window.sandtable as unknown as { toasts: { show: Show; dismiss(t: Element): void }; showProvince(id: number): void };
+    if (document.querySelector(".toast.covers")) return;
+    const show = g.toasts.show.bind(g.toasts);
+    const notice = show("폴란드·발트 군함 1척이 그단스크 북서 가까운 바다에 보입니다", "info", 600_000, () => g.showProvince(0));
     notice.classList.add("covers");
     Object.assign(notice.style, { width: "400px", height: "500px" });
+    g.toasts.show = (...news) => {
+      const t = show(...news);
+      g.toasts.dismiss(t);
+      return t;
+    };
+    // Whether it lay there and could be followed when the button went down.
+    addEventListener("mousedown", ({ clientX: x, clientY: y }) => {
+      const box = document.querySelector(".toast.covers.link")?.getBoundingClientRect();
+      const covered = !!box && x > box.left && x < box.right && y > box.top && y < box.bottom;
+      Object.assign(window, { covered_: covered });
+    }, true);
   });
-  await expect(page.locator(".toast.covers:not(.gone)")).toHaveClass(/link/);
+  await expect(page.locator(".toast.covers")).toHaveClass(/link/);
 }
 
 /**
@@ -69,9 +81,8 @@ async function give(page: Page, army: number, [key, tool, pick]: readonly [strin
   await page.mouse.move(at.x, at.y);
   const preview = await shown(page);
   expect(preview, `${tool} ${key}`).not.toBeNull();
-  const lies = (await page.locator(".toast.covers:not(.gone)").boundingBox())!;
-  expect(at.x > lies.x && at.x < lies.x + lies.width && at.y > lies.y && at.y < lies.y + lies.height).toBe(true);
   await page.mouse.click(at.x, at.y);
+  expect(await page.evaluate(() => (window as unknown as { covered_: boolean }).covered_), "a notice lay over the click").toBe(true);
   const after = (await applied(page, army)).queue;
   expect(after[place], `${tool} ${key}`).toEqual(preview);
   expect(after.toSpliced(place, 1)).toEqual(before.toSpliced(place, 1));
