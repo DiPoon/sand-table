@@ -24,8 +24,21 @@ python3 data/history/history.py check
 |---|---|---|
 | Department of the Army Pamphlet No. 20-261a, *The German Campaign in Russia: Planning and Operations (1940-1942)*, Department of the Army, Washington, March 1955 | 43쪽 지도 6, 48쪽 맞은편 지도 7, 79쪽 맞은편 지도 11, 본문 38~40·44~50·73~81쪽 | 미국 육군부가 낸 간행물이다(표지에 발행처와 번호, 다음 쪽에 육군장관의 명으로 낸다는 발행문). 미국 연방 정부의 저작물에는 미국 저작권이 없다(17 U.S.C. § 105) |
 | CMH Pub 30-12, *Moscow to Stalingrad: Decision in the East*, Center of Military History, United States Army, Washington, 1987 | 도시가 넘어간 날의 사실만(27~42쪽). `towns.yaml`의 `second`. 표의 다른 값에는 쓰지 않았다 | 미국 육군이 낸 간행물이다. 다만 주 저자는 1967년부터 대학 교수여서(머리말의 저자 소개) 책 전체가 § 105에 드는지는 확인하지 못했다. 그래서 문장, 지도, 표는 옮기지 않고 날짜의 사실만 맞춰 봤다 |
+| *Der Feldzug gegen Sowjet-Russland: Band I. Operationen Sommer-Herbst 1941 vom 21. Juni-6. Dezember 1941*, 독일 육군 참모본부, 1942. 출처 표기: **Library of Congress, Geography and Map Division** | **아직 표에 넣은 값이 없다.** 앞으로 날짜마다의 전선, 군단, 사단에 쓴다 | 아래의 글. 2026-12-28에 [의회도서관의 항목](https://www.loc.gov/item/map51000141/)에서 사람이 읽었다 |
 
-[archive.org의 PDF](https://archive.org/download/MManuals/UsArmyWwiiGermanPlanOpsRussia1940-421955.pdf)를 2026-12-26에 받아 읽었다. 둘째 책은 [HyperWar의 본문](https://www.ibiblio.org/hyperwar/USA/USA-EF-Decision/index.html)으로 같은 날 읽었다. 받은 파일과 그림은 커밋하지 않는다. 지휘관의 이름은 옮기지 않는다.
+지도집의 항목에 적힌 "Rights & Access"의 글이다. Rights Advisory는 없었다. 낱장에 그런 표기가 있으면 그 장은 쓰지 않는다.
+
+> The content of the Library of Congress Geography and Map Division digitized collections is free to use and reuse unless a Rights Advisory statement is present that indicates otherwise.
+>
+> Credit Line: Library of Congress, Geography and Map Division.
+>
+> More about Copyright and other Restrictions.
+>
+> For guidance about compiling full citations consult Citing Primary Sources.
+
+6월 21일~7월 27일의 장은 위키미디어 공용의 사본(`Der Feldzug gegen Sowjet-Russland - Band I. Operationen Sommer-Herbst 1941 vom 21. Juni-6. Dezember 1941 LOC map51000141-<4~40>.jpg`)으로 본다. 파일마다 출처를 위의 항목으로 적고 있다.
+
+소책자는 [archive.org의 PDF](https://archive.org/download/MManuals/UsArmyWwiiGermanPlanOpsRussia1940-421955.pdf)를 2026-12-26에 받아 읽었다. 둘째 책은 [HyperWar의 본문](https://www.ibiblio.org/hyperwar/USA/USA-EF-Decision/index.html)으로 같은 날 읽었다. 받은 파일과 그림은 커밋하지 않는다. 지휘관의 이름은 옮기지 않는다.
 
 ## 믿을 만한 정도
 
