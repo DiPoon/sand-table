@@ -225,6 +225,180 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
   });
 });
 
+test("a click with a tool in hand, or where a notice has gone by itself, is the map's while the match runs", async ({ page }) => {
+  test.setTimeout(120_000);
+  await join(page, "carol", "france");
+  const start = page.locator(".lobby button.primary");
+  if (await start.isVisible()) await start.click();
+  await expect(page.locator(".lobby")).toBeHidden();
+  await page.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: false } }));
+  // The news of the match would come between: only those shown here are up.
+  await page.evaluate(() => {
+    const g = window.sandtable as unknown as { toasts: { show(text: string, ...rest: unknown[]): HTMLElement; dismiss(t: Element): void } };
+    const show = g.toasts.show.bind(g.toasts);
+    g.toasts.show = (text, ...rest) => {
+      const t = show(text, ...rest);
+      if (!text.startsWith("덮은 알림")) g.toasts.dismiss(t);
+      return t;
+    };
+  });
+  const own = await page.evaluate(() => {
+    const { provinces, factionId } = window.sandtable.store;
+    const cells = provinces.flatMap((p, i) => (p.controller === factionId ? [i] : []));
+    return cells.reduce((a, b) => (provinces[b].factory > provinces[a].factory ? b : a));
+  });
+  /** A corps without orders in hand, its tool, and where on the map to click. */
+  const take = async (tool: string) => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("1");
+    await page.keyboard.press("x");
+    const army = await page.evaluate(() => window.sandtable.army);
+    expect((await applied(page, army)).queue).toEqual([]);
+    if (tool) await page.keyboard.press(tool);
+    await focus(page, own, false);
+    return { army, at: (await page.evaluate((id) => window.sandtable.screenOf(id), own))! };
+  };
+  /** Shows a notice so high that it lies over the point. */
+  const cover = async (text: string, { y }: { y: number }, ms = 60_000) => {
+    await notice(page, text, ms);
+    await toast(page, text).evaluate((t, y) => {
+      t.style.height = `${t.getBoundingClientRect().bottom - y + 20}px`;
+    }, y);
+  };
+  /** How much of the map a notice hides, from 0 to 1. */
+  const hides = (text: string) => toast(page, text).evaluate((t) => {
+    const [, , , alpha = "1"] = getComputedStyle(t).backgroundColor.match(/[\d.]+/g)!;
+    return Number(alpha) * Number(getComputedStyle(t).opacity);
+  });
+  const cursor = () => page.evaluate(() => document.querySelector<HTMLElement>("canvas.map")!.style.cursor);
+  const clear = async (text: string) => {
+    await page.evaluate((text) => {
+      const g = window.sandtable as unknown as { toasts: { dismiss(t: Element): void } };
+      for (const t of document.querySelectorAll(".toast")) if (t.textContent === text) g.toasts.dismiss(t);
+    }, text);
+    await page.mouse.move(5, 300);
+    await expect(page.locator(".toast")).toHaveCount(0);
+  };
+
+  await test.step("a tool gives its order through a notice, and without it the notice has the click", async () => {
+    for (const tool of ["f", "g"]) {
+      const { army, at } = await take(tool);
+      const text = `덮은 알림 ${tool}`;
+      await cover(text, at);
+      await expect(toast(page, text)).toHaveClass(/link/);
+      await page.mouse.move(at.x + 3, at.y);
+      await page.mouse.move(at.x, at.y);
+      expect(await cursor()).toBe("crosshair");
+      await expect(toast(page, text)).not.toHaveClass(/over/);
+      expect(await hides(text), "the cell aimed at shows through").toBeLessThan(0.5);
+      await shot(page, `notice-aiming-${tool}`);
+      await page.mouse.click(at.x, at.y);
+      expect((await applied(page, army)).queue, tool).toHaveLength(1);
+      expect(await page.evaluate(() => window.sandtable.tool)).not.toBeNull();
+      expect((await went(page)) ?? []).not.toContain(text);
+      // The tool is put down under a pointer that rests: the notice can be clicked again, and says so.
+      await page.keyboard.press("Escape");
+      expect(await page.evaluate(() => window.sandtable.tool)).toBeNull();
+      expect(await cursor()).toBe("pointer");
+      expect(await hides(text)).toBeGreaterThan(0.9);
+      await expect(toast(page, text)).toHaveClass(/over/);
+      await page.waitForTimeout(600); // a click that is not the second of a double click
+      await page.mouse.click(at.x, at.y);
+      expect((await went(page)).at(-1)).toBe(text);
+      await clear(text);
+    }
+  });
+
+  await test.step("a tool that goes with its orders leaves the notice as it is without one", async () => {
+    const { army, at } = await take("f");
+    const text = "덮은 알림 취소";
+    await cover(text, at);
+    await expect(toast(page, text)).toHaveClass(/link/);
+    await page.mouse.move(at.x + 3, at.y);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.click(at.x, at.y);
+    expect((await applied(page, army)).queue).toHaveLength(1);
+    await expect(toast(page, text)).not.toHaveClass(/over/);
+    await page.keyboard.press("x"); // under a pointer that rests
+    expect(await page.evaluate(() => window.sandtable.tool)).toBeNull();
+    expect(await cursor()).toBe("pointer");
+    expect(await hides(text)).toBeGreaterThan(0.9);
+    await expect(toast(page, text)).toHaveClass(/over/);
+    expect((await applied(page, army)).queue).toEqual([]);
+    await clear(text);
+  });
+
+  await test.step("the second of a double click is not the notice's when the first has put the tool down", async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    const hub = await page.evaluate(() => {
+      const g = window.sandtable;
+      g.setBuildTool("raise");
+      return g.store.building.raisingHubs()[0];
+    });
+    await focus(page, hub, false);
+    const at = (await page.evaluate((id) => window.sandtable.screenOf(id), hub))!;
+    const text = "덮은 알림 두 번";
+    await cover(text, at);
+    await expect(toast(page, text)).toHaveClass(/link/);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.dblclick(at.x, at.y);
+    expect(await page.evaluate(() => window.sandtable.buildTool)).toBeNull();
+    expect(await page.evaluate(() => window.sandtable["hl"].province)).toBe(hub);
+    expect(await went(page)).not.toContain(text);
+    // A click later on is the notice's.
+    await page.waitForTimeout(600);
+    await page.mouse.click(at.x, at.y);
+    expect((await went(page)).at(-1)).toBe(text);
+    await clear(text);
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("a right click orders through a notice", async () => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    const division = await page.evaluate((own) => {
+      const g = window.sandtable;
+      const d = g.store.divisions.find((d) => d.own && !g.store.isShip(d) && d.province !== own && !d.path.length)!;
+      g.selected.clear();
+      g.selected.add(d.id);
+      return d.id;
+    }, own);
+    await focus(page, own, false);
+    const at = (await page.evaluate((id) => window.sandtable.screenOf(id), own))!;
+    await cover("덮은 알림 오른쪽", at);
+    await expect(toast(page, "덮은 알림 오른쪽")).toHaveClass(/link/);
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect.poll(() => page.evaluate((id) => window.sandtable.store.division(id)!.path.at(-1), division)).toBe(own);
+    expect(await went(page)).not.toContain("덮은 알림 오른쪽");
+    await clear("덮은 알림 오른쪽");
+  });
+
+  await test.step("where one went by itself under a resting pointer the first click is the map's", async () => {
+    const { at } = await take("");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { click: (...args: unknown[]) => void; clicks: number };
+      const click = g.click.bind(g);
+      g.clicks = 0;
+      g.click = (...args) => {
+        g.clicks++;
+        click(...args);
+      };
+    });
+    await cover("덮은 알림 저절로", at, 1000);
+    // With another above it its place stays empty for a while, and that one does not come down under the pointer.
+    await notice(page, "덮은 알림 위");
+    await page.mouse.move(at.x, at.y);
+    await page.waitForFunction(() => !!document.querySelector(".toast.gone"));
+    await page.mouse.click(at.x, at.y);
+    await expect(page.locator(".toast.gone")).toHaveCount(1);
+    expect(await went(page)).not.toContain("덮은 알림 위");
+    expect(await page.evaluate(() => (window.sandtable as unknown as { clicks: number }).clicks)).toBe(1);
+  });
+});
+
 test("notices stay where they are under the pointer while the match runs", async ({ page }) => {
   // Another nation in the match of the test before, or the host of a fresh one.
   await join(page, "bob", "iberia");

@@ -1,6 +1,6 @@
 // Short notifications at the bottom of the map. New ones go on top, away from those that are up
 // already, and while the pointer is on one nothing that is up moves: what goes leaves its place
-// empty until the pointer is elsewhere.
+// empty until the pointer is elsewhere. While the player aims an order they are only there to be read.
 
 import { el } from "./dom";
 
@@ -12,9 +12,11 @@ const SETTLE_MS = 500;
 const MOST = 5;
 /** One whose time is over stays for a hand that has moved on it within this time. */
 const HELD_MS = 3000;
-/** The place of one that went from under the pointer stays empty for so long: a second click must not hit the next. */
+/** The place of one that went from under the pointer stays empty for so long: a click meant for it must not hit the next. */
 const EMPTY_MS = 1500;
 const FADE_MS = 300;
+/** A click this soon after one with a tool in hand, and this near to it in pixels, is the second of a double click. */
+const TWICE = { ms: 500, px: 6 };
 
 export class Toasts {
   private readonly root: HTMLElement;
@@ -22,11 +24,14 @@ export class Toasts {
   private readonly missed = new WeakMap<Element, () => void>();
   /** Where the pointer is, in window coordinates, and when it last moved. */
   private pointer = { x: -1, y: -1, at: 0 };
-  /** The place of the one that went from under the pointer, and until when it stays empty. */
-  private left: { place: DOMRect; until: number } | null = null;
+  /** The place of the one that went from under the pointer, until when it stays empty, and whether a click took it away. */
+  private left: { place: DOMRect; until: number; clicked: boolean } | null = null;
+  /** Where the last click with a tool in hand was, and when. */
+  private aimed = { x: -1, y: -1, at: -Infinity };
   private tidying: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(parent: HTMLElement) {
+  /** While `aiming` a click is an order for what lies below: none of them takes it, or holds the others in place. */
+  constructor(parent: HTMLElement, private readonly aiming: () => boolean) {
     this.root = el("div", "toasts", parent);
     this.root.setAttribute("role", "status");
     this.root.setAttribute("aria-live", "polite");
@@ -84,8 +89,8 @@ export class Toasts {
   }
 
   /** Takes it away, and closes the gap unless that would move another from or to under the pointer. */
-  private drop(t: Element) {
-    if (this.under() === t) this.left = { place: t.getBoundingClientRect(), until: performance.now() + EMPTY_MS };
+  private drop(t: Element, clicked = false) {
+    if (this.under() === t || clicked) this.left = { place: t.getBoundingClientRect(), until: performance.now() + EMPTY_MS, clicked };
     this.links.delete(t);
     t.className = "toast gone";
     this.tidy();
@@ -116,21 +121,32 @@ export class Toasts {
   }
 
   /**
-   * Whether the click was on a notification, which then went where it leads. One on the place it has
-   * just left does nothing: the second of a double click is not meant for the map.
+   * Whether the click was on a notification, which then went where it leads. One on the place of a
+   * notification that was just clicked does nothing: the second of a double click is not meant for the
+   * map. Where one went by itself the map has the click. Nor is the second of a double click with a
+   * tool, which the first may have put down, meant for the notification.
    */
   follow(x: number, y: number): boolean {
-    if (this.left && performance.now() < this.left.until && inside(this.left.place, x, y)) return true;
+    const now = performance.now();
+    if (this.aiming()) {
+      this.aimed = { x, y, at: now };
+      return false;
+    }
+    if (this.left?.clicked && now < this.left.until && inside(this.left.place, x, y)) return true;
     const t = this.at(x, y);
     const go = t && this.links.get(t);
     if (!go) return false;
-    this.drop(t);
+    if (now - this.aimed.at < TWICE.ms && Math.hypot(x - this.aimed.x, y - this.aimed.y) < TWICE.px) return true;
+    this.drop(t, true);
     go();
     return true;
   }
 
-  /** Marks the one under the pointer. */
+  /** Marks the one under the pointer. Asked again when the player takes up a tool or puts it down. */
   point(x: number, y: number): boolean {
+    const aiming = this.aiming();
+    this.root.classList.toggle("aiming", aiming);
+    if (aiming) [x, y] = [-1, -1];
     this.pointer = { x, y, at: performance.now() };
     if (this.left && !inside(this.left.place, x, y)) this.left = null;
     // It has left the stack, and the empty places in it.
