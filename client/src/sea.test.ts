@@ -1218,6 +1218,17 @@ describe("a fleet that keeps the sea lanes", () => {
     // Beaten, it is bound nowhere yet.
     for (const id of [2, 3]) store.division(id)!.retreating = true;
     expect(says({ home: 4, resting: [2, 3] }).text).toBe(S.lanes.returning);
+    // A fit one waits outside while the other holds the place, or sails there. When none does, the staff says so itself.
+    start([ship(2, 2), ship(3, 3)]);
+    const waits = { text: S.lanes.apart("3함", 0, "나루 먼바다"), short: S.lanes.apartShort, stuck: true };
+    expect(says({})).toEqual(waits);
+    expect(says({ outmatched: [4] })).toEqual(waits);
+    expect(says({ out: 3 }).text).toBe(S.lanes.out("나루 먼바다"));
+    expect(says({ barred: true }).text).toBe(S.lanes.shutOut);
+    Object.assign(store.division(2)!, { province: 3, path: [2] });
+    expect(says({})).toEqual(waits);
+    store.division(2)!.path = [];
+    expect(says({}).text).toBe(ON); // back from where it went out, it is on its way with the next view
     // Home by no port, a worn one does not mend there, whatever the rest does.
     start([ship(2, 2), ship(3, 3)]);
     const stranded = { text: S.lanes.stranded("3함", 0, "나루 먼바다"), short: S.lanes.strandedShort, stuck: true };
@@ -1375,7 +1386,23 @@ describe("a fleet that keeps the sea lanes", () => {
       }
     });
 
-    it("is told of once while the fit cannot get home, until one of them has", () => {
+    it("is told of once while a part of it cannot join the rest", () => {
+    const told = tells();
+    go(3, 2);
+    expect(told({})).toBe(0);
+    go(3, 3);
+    expect([told({}), told({}), told({})]).toEqual([0, 1, 0]);
+    go(3, 3, [2]);
+    expect(told({})).toBe(0);
+    go(3, 3);
+    expect([told({}), told({})]).toEqual([0, 0]);
+    go(3, 2);
+    expect(told({})).toBe(0);
+    go(3, 3);
+    expect([told({}), told({})]).toEqual([0, 1]);
+  });
+
+  it("is told of once while the fit cannot get home, until one of them has", () => {
       const told = tells();
       go(2, 3);
       expect([told({ barred: true }), told({ barred: true })]).toEqual([1, 0]);

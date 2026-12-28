@@ -150,6 +150,7 @@ export function watchOf(store: Store, fleet: Fleet): { text: string; short?: str
   if (watch.barred) return { text: S.lanes.shutOut, stuck: true };
   if (spent(store, fleet)) return { text: S.lanes.spent, stuck: true };
   if (stranded(store, fleet).length) return { text: strandedText(store, fleet, S.lanes.stranded), short: S.lanes.strandedShort, stuck: true };
+  if (apart(store, fleet).length) return { text: about(store, apart(store, fleet), S.lanes.apart), short: S.lanes.apartShort, stuck: true };
   if (watch.outmatched.length) {
     const names = [...new Set(watch.outmatched.map((sea) => placeName(store.static, sea)))]; // the open sea has but one
     return { text: S.lanes.outmatched(names[0], names.length - 1), stuck: true };
@@ -204,6 +205,18 @@ const stranded = (store: Store, fleet: Fleet): Division[] => {
   if (!watch || mends(store, watch.home) || spent(store, fleet)) return [];
   return ships.filter((id) => watch.resting.includes(id)).flatMap((id) => store.division(id) ?? [])
     .filter((d) => d.province === watch.home && !d.retreating && !d.path.length);
+};
+
+/**
+ * Its fit warships that wait away from home, while others of them are there or on the way: the staff sends them home only
+ * with those that they can beat the enemy with. When all wait it says so itself. One that has just turned back from where it
+ * went out is on no way yet either, but then none of them is.
+ */
+const apart = (store: Store, { ships, watch }: Fleet): Division[] => {
+  if (!watch || watch.out >= 0 || watch.barred) return [];
+  const fit = ships.filter((id) => !watch.resting.includes(id)).flatMap((id) => store.division(id) ?? []).filter((d) => !d.retreating);
+  const waits = fit.filter((d) => !d.path.length && d.province !== watch.home);
+  return waits.length < fit.length ? waits : [];
 };
 
 type Say = (name: string, others: number, at: string) => string;
@@ -306,6 +319,7 @@ export function watchFacts(store: Store, fleet: Fleet, sorties: Sorties): string
   const vain = sorties.inVain(store, fleet.number);
   if (!led.length && outside(store, fleet).length) led.push(outsideText(store, fleet, S.lanes.outside));
   else if (!led.length && stranded(store, fleet).length) led.push(strandedText(store, fleet, S.lanes.stranded));
+  else if (!led.length && apart(store, fleet).length) led.push(about(store, apart(store, fleet), S.lanes.apart));
   return [...led, S.lanes.lost(lost.near, lost.beyond), ...(vain ? [S.lanes.vain(vain)] : [])];
 }
 
@@ -320,14 +334,14 @@ export interface WatchNews {
 const TOLD = 24;
 
 /** News of warships that lie still. */
-const STILL = new Set(["outside", "stranded", "spent"]);
+const STILL = new Set(["outside", "stranded", "apart", "spent"]);
 
 /** Tells what keeps a fleet from its watch, once for each time it does. */
 export class FleetWatch {
   private before: Set<string> | null = null;
   private readonly told = new Map<string, number>();
-  /** The fleets that were worn out, or had a warship wait outside, in the last view. */
-  private waited = new Set<number>();
+  /** The fleets that lay still in the last view, each with how. */
+  private waited = new Set<string>();
   /** What was told of warships that wait for an enemy to leave, until these get to where they wait to go: while it comes and goes they start and stop. */
   private readonly hushed = new Map<string, Set<number>>();
 
@@ -355,11 +369,13 @@ export class FleetWatch {
         `${number} home`, { text: S.lanes.toldShutOut(name), fleet: number, sea: watch.home, kind: "home" });
       else if (!isLed(store, fleet) && watch.out < 0 && stranded(store, fleet).length) now.set(
         `${number} stranded`, { text: strandedText(store, fleet, S.lanes.toldStranded), fleet: number, sea: watch.home, kind: "stranded" });
+      else if (!isLed(store, fleet) && apart(store, fleet).length) now.set(
+        `${number} apart`, { text: about(store, apart(store, fleet), S.lanes.toldApart), fleet: number, sea: apart(store, fleet)[0].province, kind: "apart" });
       else if (spent(store, fleet)) now.set(`${number} spent`, { text: S.lanes.toldSpent(name), fleet: number, sea: watch.home, kind: "spent" });
     }
     const { before, told } = this;
     this.before = new Set(now.keys());
-    const waits = new Set([...now.values()].filter((news) => STILL.has(news.kind)).map((news) => news.fleet));
+    const waits = new Set([...now.values()].filter((news) => STILL.has(news.kind)).map((news) => `${news.fleet} ${news.kind}`));
     if (!before) {
       this.waited = waits;
       return [];
@@ -367,7 +383,7 @@ export class FleetWatch {
     const news = [...now].flatMap(([key, { kind, ...news }]) => {
       if (before.has(key)) return [];
       // One that was beaten a moment ago is on no way either, until the staff has it go somewhere.
-      if (STILL.has(kind) && !this.waited.has(news.fleet)) {
+      if (STILL.has(kind) && !this.waited.has(`${news.fleet} ${kind}`)) {
         this.before!.delete(key);
         return [];
       }
@@ -391,6 +407,7 @@ export class FleetWatch {
   private waiting(store: Store, number: number, kind: string): number[] {
     const fleet = store.fleets.find((f) => f.number === number)!;
     if (kind === "outside") return outside(store, fleet).map((d) => d.id);
+    if (kind === "apart") return apart(store, fleet).map((d) => d.id);
     return kind === "home" ? fleet.ships.filter((id) => !fleet.watch!.resting.includes(id)) : [];
   }
 

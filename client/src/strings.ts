@@ -610,6 +610,11 @@ export const S = {
     /** Worn warships of a fleet that wait for an enemy to leave the way home. */
     outside: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다림 · 제자리 둘레나 돌아갈 길에서 적 군함을 봄 · 여기서는 회복하지 못함`,
     outsideShort: "길이 막혀 밖에서 기다림",
+    /** Fit ones that do not go home one by one, while others of the fleet are there or on the way. */
+    apart: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} ${at}에서 기다림 · 제자리 둘레나 돌아갈 길의 적이 더 셈`,
+    apartShort: "일부가 밖에서 기다림",
+    toldApart: (name: string, others: number, at: string) =>
+      `${name}${others ? ` 외 ${others}척이` : "가"} 제자리로 돌아가지 않고 ${at}에서 기다립니다 · 제자리 둘레나 돌아갈 길의 적 군함이 더 셉니다 · 그래도 보내려면 함대를 통째로 골라 보내세요`,
     /** Worn warships at a home that is by no port, while the rest of the fleet goes on, or mends elsewhere. */
     stranded: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 제자리 ${at}에 서 있음 · 항구 앞바다가 아니라 회복하지 못함`,
     strandedShort: "지친 배가 회복하지 못함",
