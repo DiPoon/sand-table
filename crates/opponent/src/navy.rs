@@ -145,6 +145,19 @@ fn naval_foes(ground: &Ground, sea: ProvinceId) -> i64 {
         .sum()
 }
 
+/// 이 바다 하나에 보이는 적 군함의 힘.
+fn foes_in(ground: &Ground, sea: ProvinceId) -> i64 {
+    let foes = ground.view.divisions.iter().filter(|d| d.province == sea);
+    foes.filter(|d| is_prey(ground, d) && !is_troop(ground, d))
+        .map(|d| power(ground.map, d))
+        .sum()
+}
+
+/// 이 배가 거기로 가는 길에, `might`로 이기지 못할 적 군함이 보이지 않는가. `to`에 선 적은 따로 견준다.
+fn can_pass(ground: &Ground, d: &DivisionView, to: ProvinceId, might: i64) -> bool {
+    d.province == to || is_clear(ground, d, to, |p| p == to || foes_in(ground, p) <= might)
+}
+
 /// 이 사단이나 배를 거기로 보내면 지날 바다가 모두 `calm`인가. 우클릭은 적 군함을 피해 돌지 않는다: 막히지 않은 다른 길이 있어도
 /// 가장 빠른 길로 간다.
 fn is_clear(
@@ -267,29 +280,40 @@ fn needed(ground: &Ground, at: ProvinceId, count: usize) -> usize {
     }
 }
 
-/// `free`에서 이 바다에 세울 군함을 가까운 것부터 꺼낸다. 모두 `count`척이 서게 하고, `there`척은 이미 거기를 맡고 있다.
+/// `free`에서 이 바다에 세울 군함을 가까운 것부터 꺼낸다. 모두 `count`척이 서게 하고, `there`는 이미 거기를 맡고 있는 배다.
 ///
-/// 적 군함이 서 있는 바다에는 그보다 많을 때만 간다. 하나씩 보내면 하나씩 잃는다. 이미 거기 선 배는 남는다: 떠나면 호위하던
-/// 사단이 맞는다.
+/// 적 군함이 서 있는 바다에는 그보다 많고 힘에서도 밀리지 않을 때만 간다. 하나씩 보내면 하나씩 잃고, 다친 배는 수를 채워도 진다. 가는 길에
+/// 이기지 못할 적이 보이는 배도 보내지 않는다. 이미 거기 선 배는 남는다: 떠나면 호위하던 사단이 맞는다.
 fn pick<'a>(
     ground: &Ground,
     free: &mut Vec<&'a DivisionView>,
     at: ProvinceId,
-    there: usize,
+    there: &[&DivisionView],
     count: usize,
 ) -> Vec<&'a DivisionView> {
     let hops = sea_hops(ground, [at]);
     let count = needed(ground, at, count);
-    let near = free.iter().filter(|d| hops[d.province.index()].is_some());
-    let few = hostile_ships(ground, at) > 0 && there + near.count() < count;
-    let mut picked = Vec::new();
-    for _ in there..count {
-        let near = free.iter().enumerate();
-        let near = near.filter_map(|(i, d)| Some((hops[d.province.index()]?, d.id, i)));
-        let near = near.filter(|&(hops, ..)| !few || hops == 0);
-        let Some((_, _, i)) = near.min() else { break };
-        picked.push(free.remove(i));
+    let mut near: Vec<_> = free
+        .iter()
+        .filter_map(|&d| Some((hops[d.province.index()]?, d)))
+        .collect();
+    near.sort_unstable_by_key(|(hops, d)| (*hops, d.id));
+    let foes = foes_in(ground, at);
+    let mut might: i64 = there.iter().map(|d| power(ground.map, d)).sum();
+    let mut left = near.into_iter();
+    let mut near = Vec::new();
+    while there.len() + near.len() < count || might < foes {
+        let next = left.find(|(_, d)| can_pass(ground, d, at, power(ground.map, d)));
+        let Some((hops, d)) = next else { break };
+        might += power(ground.map, d);
+        near.push((hops, d));
     }
+    let few = there.len() + near.len() < count || might < foes;
+    if hostile_ships(ground, at) > 0 && few {
+        near.retain(|&(hops, _)| hops == 0);
+    }
+    let picked: Vec<_> = near.into_iter().map(|(_, d)| d).collect();
+    free.retain(|d| picked.iter().all(|p| p.id != d.id));
     picked
 }
 
@@ -600,7 +624,7 @@ impl Navy {
         let landing = self.muster(free.len()).len();
         for (at, count) in stations.drain(..landing) {
             // 상륙의 호위는 지키던 배도 부른다. 함대에 두면 제자리로 돌아간다.
-            let escorts = pick(ground, &mut free, at, 0, count);
+            let escorts = pick(ground, &mut free, at, &[], count);
             enroll(staff, &escorts, None);
             escorts.iter().for_each(|d| send(staff, d, at));
         }
@@ -623,7 +647,7 @@ impl Navy {
             let ships: Vec<_> = ships.filter(usable).take(count).collect();
             if !ships.is_empty() {
                 free.retain(|d| !ships.contains(&d.id));
-                kept.push((*at, fleet.number, ships.len()));
+                kept.push((*at, fleet.number, ships));
             }
         }
         // 남은 배와 고치러 가는 배는 함대에서 뺀다. 빈 함대의 번호를 다시 쓴다.
@@ -640,16 +664,17 @@ impl Navy {
             if free.is_empty() {
                 break; // 자리는 배보다 훨씬 많다
             }
-            let here = kept.iter().find(|&&(sea, ..)| sea == at);
-            let there = here.map_or(0, |&(_, _, there)| there);
-            let ships = pick(ground, &mut free, at, there, count);
+            let here = kept.iter().find(|(sea, ..)| *sea == at);
+            let there = here.iter().flat_map(|(_, _, there)| there);
+            let there: Vec<_> = there.filter_map(|&id| ground.view.division(id)).collect();
+            let ships = pick(ground, &mut free, at, &there, count);
             if ships.is_empty() {
                 continue;
             }
             let numbers = staff.fleets().iter().map(|f| f.number);
             let taken: Vec<_> = numbers.collect();
             let vacant = (1..=Fleet::MAX).find(|n| !taken.contains(n));
-            let fleet = here.map(|&(_, number, _)| number).or(vacant);
+            let fleet = here.map(|(_, number, _)| *number).or(vacant);
             enroll(staff, &ships, fleet);
             ships.iter().for_each(|d| send(staff, d, at));
             if let Some(fleet) = fleet {
@@ -728,8 +753,14 @@ impl Navy {
             for &sea in &seas {
                 let near = hops[sea.index()].filter(|&n| n <= tuning::CHASE_NEAR);
                 let foes = naval_foes(ground, sea);
+                let ours = might(&fleet.ships);
+                let passes = |&id: &DivisionId| {
+                    let d = ground.view.division(id);
+                    d.is_some_and(|d| can_pass(ground, d, sea, ours))
+                };
                 if let Some(near) = near
-                    && might(&fleet.ships) * 1000 >= foes * tuning::CHASE_RATIO
+                    && ours * 1000 >= foes * tuning::CHASE_RATIO
+                    && fleet.ships.iter().all(passes)
                 {
                     let choice = (near, fleet.number, sea);
                     best = Some(best.map_or(choice, |b| choice.min(b)));
