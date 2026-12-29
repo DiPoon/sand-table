@@ -177,7 +177,16 @@ test("the enemies at sea are listed while the match runs, and a click goes there
     await button.click();
     await expect(page.locator(".toast", { hasText: "쫓을 함대를 먼저 고르세요" })).toBeVisible();
     expect(await chases()).toEqual([]);
+    // Nor with divisions among them, as with a right click on the map.
+    await page.locator(".army:not(.fleet):visible").first().click();
+    await card.click({ modifiers: ["Control"] });
+    const kinds = () => page.evaluate(() => new Set([...window.sandtable.selected].map((id) => window.sandtable.store.isShip(window.sandtable.store.division(id)!))).size);
+    expect(await kinds()).toBe(2);
+    await button.click();
+    await expect(page.locator(".toast", { hasText: "사단을 함께 골라 두어 쫓지 않습니다" })).toBeVisible();
+    expect(await chases()).toEqual([]);
     await card.click();
+    expect(await kinds()).toBe(1);
     await button.click();
     const picked = await page.evaluate(() => window.sandtable.selected.size);
     await expect.poll(chases).toEqual([[picked, 3, clyde]]);

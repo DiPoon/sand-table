@@ -989,11 +989,12 @@ export class Game {
     this.requestDraw();
   }
 
-  /** The same from the list of the enemies at sea, with the warships that are picked. */
+  /** The same from the list of the enemies at sea, with the warships that are picked. As with a right click on the map, not with divisions among them. */
   private chaseListed(ids: readonly number[]) {
     const { store } = this;
-    const ships = this.army ? [] : [...this.selected].filter((id) => store.isShip(store.division(id)!));
+    const ships = [...this.selected].filter((id) => store.isShip(store.division(id)!));
     if (!ships.length) return this.toasts.show(S.enemies.chaseWho);
+    if (this.troops().length) return this.toasts.show(S.enemies.chaseAlone);
     const { prey, sea } = huntable(store, ids);
     if (!prey.length) return this.toasts.show(S.enemies.chaseGone);
     this.chase(ships, prey, sea);

@@ -1384,6 +1384,12 @@ describe("a fleet that keeps the sea lanes", () => {
         go(3, 3);
         expect([told(worn), told(worn)]).toEqual([0, 1]);
       }
+      // Another that waits there with it is news.
+      go(3, 3, [2]);
+      expect(told(worn)).toBe(0);
+      go(2, 3);
+      go(3, 3);
+      expect([told({ resting: [2, 3] }), told({ resting: [2, 3] })]).toEqual([0, 1]);
     });
 
     it("is told of once while a part of it cannot join the rest", () => {
@@ -1391,6 +1397,8 @@ describe("a fleet that keeps the sea lanes", () => {
     go(3, 2);
     expect(told({})).toBe(0);
     go(3, 3);
+    // Not while the fleet is out after an enemy.
+    expect([told({ out: 3 }), told({ out: 3 })]).toEqual([0, 0]);
     expect([told({}), told({}), told({})]).toEqual([0, 1, 0]);
     go(3, 3, [2]);
     expect(told({})).toBe(0);
