@@ -297,6 +297,20 @@ fn there_is_a_limit_to_the_sends_of_a_faction() {
     assert_eq!(g.state.sends[0].list.len(), 3);
 }
 
+/// 붙일 번호를 다 쓰면 서버가 멈추지 않고, 새 보내기를 거부한다.
+#[test]
+fn a_send_is_refused_once_the_numbers_have_run_out() {
+    let mut g = Game::new(line("001"));
+    g.state.sends[0].last = u32::MAX - 1;
+    let command = Command {
+        faction: side(0),
+        order: send(&[0, 1], 1),
+    };
+    let twice = [command.clone(), command];
+    assert_eq!(g.give(&twice), [Reject::SendsFull]);
+    assert_eq!(g.state.sends[0].last, u32::MAX);
+}
+
 /// 진 진영의 보내기는 사라진다.
 #[test]
 fn a_defeated_faction_sends_nothing() {

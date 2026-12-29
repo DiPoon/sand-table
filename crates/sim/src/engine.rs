@@ -65,8 +65,8 @@ enum Accepted {
     Works(FactionState),
     /// 편성 명령. [`corps::apply`]가 그 자리에서 적용한다.
     Organization,
-    /// 새 보내기.
-    Send,
+    /// 새 보내기에 붙일 번호.
+    Send(u32),
     /// 보내기를 거둔다.
     /// 거두고 남은 번호.
     CancelSends(Vec<SendId>),
@@ -331,8 +331,11 @@ impl Engine {
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
             order @ Order::Send { .. } => {
-                let live = state.sends[command.faction.index()].list.len();
-                self.check_send(order, live).map(|()| Accepted::Send)
+                let sends = &state.sends[command.faction.index()];
+                self.check_send(order, sends.list.len())?;
+                // 번호는 거둬도 다시 쓰지 않는다. 다 썼으면 멈추지 않고 거부한다.
+                let number = sends.last.checked_add(1);
+                number.map(Accepted::Send).ok_or(RejectReason::SendsFull)
             }
             Order::CancelSends { sends } => {
                 let list = &state.sends[command.faction.index()].list;
@@ -413,9 +416,10 @@ impl Engine {
                 Ok(Accepted::Organization) => {
                     corps::apply(&self.world, state, command.faction, &command.order);
                 }
-                Ok(Accepted::Send) => {
+                Ok(Accepted::Send(number)) => {
                     if let Order::Send { path, amount } = &command.order {
-                        sends::add(&mut state.sends[command.faction.index()], path, *amount);
+                        let sends = &mut state.sends[command.faction.index()];
+                        sends::add(sends, number, path, *amount);
                     }
                 }
                 Ok(Accepted::CancelSends(live)) => {

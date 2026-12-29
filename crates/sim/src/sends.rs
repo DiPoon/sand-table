@@ -369,11 +369,11 @@ pub(crate) fn cancel(
         .ok_or(Reject::UnknownSend)
 }
 
-/// 새 보내기를 건다. [`check`]를 통과한 것이다.
-pub(crate) fn add(sends: &mut Sends, path: &[ProvinceId], amount: i64) {
-    sends.last += 1;
+/// 새 보내기를 건다. [`check`]를 통과한 것이고, `number`는 마지막 번호의 다음이다.
+pub(crate) fn add(sends: &mut Sends, number: u32, path: &[ProvinceId], amount: i64) {
+    sends.last = number;
     sends.list.push(Send {
-        id: SendId(sends.last),
+        id: SendId(number),
         path: path.to_vec(),
         left: amount,
         moved: 0,
