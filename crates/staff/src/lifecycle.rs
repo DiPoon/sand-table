@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use sim::{FactionId, ProvinceId};
+use sim::{DivisionId, FactionId, ProvinceId};
 
 use crate::army::{self, AfterRally, Army, Ending, Wait};
 use crate::coast;
@@ -136,6 +136,34 @@ impl Desk {
                 if d.assignment == Assignment::Recovering && follows(&self.armies, d) {
                     d.post = Some(next);
                 }
+            }
+        }
+    }
+
+    /// 이 사단들이 직접 명령을 받았다. 바다에 모이던 조직의 사단이 이제 모두 그렇게 떠났으면 그 집결을 끝낸다. 남겨 두면
+    /// 건너편에 내린 사단과 그 뒤에 새로 나온 사단이 빈 바다로 불려 간다.
+    pub(crate) fn leave_gathering(&mut self, map: &Map, sent: &[DivisionId]) {
+        let owner = |desk: &Self, d: &Division| {
+            let corps = d.corps?;
+            army::effective(&desk.armies, corps)
+        };
+        for &id in sent {
+            let index = self.find_division(id);
+            let Some(index) = index.and_then(|i| owner(self, &self.divisions[i])) else {
+                continue;
+            };
+            let at_sea = self.armies[index]
+                .destination
+                .is_some_and(|p| map.is_sea(p));
+            let mut troops = self.divisions.iter();
+            let left = troops.all(|d| {
+                let sent = !d.retreating && d.assignment == Assignment::Manual;
+                sent || !d.is_alive() || owner(self, d) != Some(index)
+            });
+            if at_sea && left {
+                let army = &mut self.armies[index];
+                army.finish_rally();
+                army.gathered = false; // 모인 것이 아니라 떠났다
             }
         }
     }

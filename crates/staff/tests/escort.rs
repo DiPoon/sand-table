@@ -165,6 +165,13 @@ impl Game {
         self.staff.order(&order).unwrap();
     }
 
+    fn recall(&mut self, division: u32) {
+        let order = Order::Recall {
+            division: DivisionId(division),
+        };
+        self.staff.order(&order).unwrap();
+    }
+
     fn broken(&self) -> Vec<(Vec<u32>, Unguarded)> {
         let all = self.staff.broken_escorts().iter();
         all.map(|Broken { troops, why }| (troops.iter().map(|id| id.0).collect(), *why))
@@ -917,4 +924,166 @@ fn escorts_are_kept_in_order_whichever_was_told_first() {
         g.step();
         assert_eq!(troops(&g), [(1, 6), (2, 5), (3, 4)]);
     }
+}
+
+/// 1과 2가 군함 5와 건너는 중에 뒤따라온 3까지 함께 다시 우클릭했다. 바다에서 다시 모이는 중이다. 4는 부두에 남아 있다.
+fn gathering_at_sea() -> Game {
+    let mut g = Game::new(&[PIER, PIER, PIER, PIER], &[FIRST]);
+    g.escort(&[5], &[1, 2], BEACH).unwrap();
+    g.until("under way", |g| g.at(1) == FIRST && g.only().sailing);
+    g.step();
+    g.step();
+    g.move_to(3, BEACH);
+    g.until("the third follows", |g| g.at(1) == 6);
+    g.escort(&[5], &[1, 2, 3], BEACH).unwrap();
+    g.step();
+    assert_eq!((g.only().gather, g.only().sailing), (p(6), false));
+    assert!(is_at_sea(g.at(3)) && g.at(3) != 6);
+    g
+}
+
+/// 바다에서 모이는 동안 받은 길은 바다에서 끝난다. 그때 군함을 잃어도 바다 한가운데에 서지 않고 가던 해안에 내린다.
+#[test]
+fn who_gathers_at_sea_lands_when_the_escort_ends() {
+    type End = (fn(&mut Game), Unguarded);
+    let ends: [End; 4] = [
+        (
+            |g| g.escort(&[5], &[4], BEACH).unwrap(),
+            Unguarded::SentAway,
+        ),
+        (|g| g.move_to(5, FIRST), Unguarded::SentAway),
+        (|g| g.recall(5), Unguarded::SentAway),
+        (|g| g.own_mut(5).org = 1, Unguarded::Worn),
+    ];
+    for (end, why) in ends {
+        for restarts in [false, true] {
+            let mut g = gathering_at_sea();
+            end(&mut g);
+            if restarts {
+                g.restart();
+            }
+            assert_eq!(g.breaks(), [(vec![1, 2, 3], why)]);
+            if restarts {
+                g.restart();
+            }
+            g.until("they land", |g| {
+                [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
+            });
+            for _ in 0..30 {
+                g.step();
+            }
+            assert_eq!([g.at(1), g.at(2), g.at(3)], [BEACH; 3]);
+        }
+    }
+}
+
+/// 그사이 적의 땅이 된 해안에는 싸워서 내린다. 떠난 다음에 호위가 끝난 사단과 같다.
+#[test]
+fn who_gathers_at_sea_fights_for_a_shore_that_was_lost() {
+    let mut g = gathering_at_sea();
+    g.state.provinces[BEACH].controller = Some(side(1));
+    g.step();
+    g.recall(5);
+    g.until("they land", |g| {
+        [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
+    });
+    g.step();
+    assert_eq!(g.state.provinces[BEACH].controller, Some(side(0)));
+}
+
+/// 사단 하나의 `X`도 같다. 나머지는 그대로 모여 함께 건넌다.
+#[test]
+fn who_is_called_off_while_they_gather_at_sea_lands_alone() {
+    for id in [1, 3] {
+        let mut g = gathering_at_sea();
+        g.recall(id);
+        let told = g.staff.divisions().iter().any(|d| d.landing());
+        assert!(told, "the page tells of it by this");
+        g.until("it lands", |g| g.at(id) == BEACH);
+        let others: Vec<_> = [1, 2, 3].into_iter().filter(|&other| other != id).collect();
+        assert_eq!(g.staff.broken_escorts(), []);
+        g.until("the others land", |g| {
+            others.iter().all(|&id| g.at(id) == BEACH)
+        });
+    }
+}
+
+/// 군단을 바다에 모으고, 그 가운데 `left`를 뺀 나머지를 건너보낸다. 3은 아직 가는 중이고 4는 나중에 그 군단에 든다.
+fn crossing_corps(left: &[u32], go: fn(&mut Game, &[u32])) -> Game {
+    let mut g = Game::new(&[PIER, PIER, 0, 0], &[5]);
+    let divisions = [1, 2, 3].map(DivisionId).to_vec();
+    let to = sim::Membership::New;
+    g.staff.order(&Order::Assign { divisions, to }).unwrap();
+    g.step();
+    g.step();
+    let army = g.own(1).army.unwrap();
+    let gather = Order::MoveArmy {
+        army,
+        destination: p(5),
+    };
+    g.staff.order(&gather).unwrap();
+    g.until("two are there", |g| g.at(1) == 5 && g.at(2) == 5);
+    assert!(!is_at_sea(g.at(3)));
+    let troops: Vec<_> = [1, 2, 3]
+        .into_iter()
+        .filter(|id| !left.contains(id))
+        .collect();
+    go(&mut g, &troops);
+    g.step();
+    g.own_mut(4).army = Some(army);
+    for _ in 0..200 {
+        g.step();
+    }
+    g
+}
+
+fn convoy(g: &mut Game, troops: &[u32]) {
+    g.escort(&[5], troops, BEACH).unwrap();
+}
+
+/// 바다에 모이던 군단이 모두 떠났으면 그 집결은 끝났다. 내린 사단도, 그 뒤에 나온 사단도 빈 바다로 불려 가지 않는다.
+#[test]
+fn a_corps_that_has_left_the_sea_is_not_called_back_to_it() {
+    let each = |g: &mut Game, troops: &[u32]| troops.iter().for_each(|&id| g.move_to(id, BEACH));
+    let next = |g: &mut Game, troops: &[u32]| {
+        for &id in troops {
+            let (division, destination) = (DivisionId(id), p(BEACH));
+            let order = Order::MoveNext {
+                division,
+                destination,
+            };
+            g.staff.order(&order).unwrap();
+        }
+    };
+    for go in [convoy, each, next] {
+        let g = crossing_corps(&[], go);
+        assert_eq!([1, 2, 3, 4].map(|id| g.at(id)), [BEACH, BEACH, BEACH, 0]);
+    }
+}
+
+/// 하나라도 남았으면 군단은 거기에 계속 모인다.
+#[test]
+fn a_corps_that_left_in_part_still_gathers() {
+    let g = crossing_corps(&[3], convoy);
+    assert_eq!([3, 4].map(|id| g.at(id)), [5, 5]);
+}
+
+/// 땅에 모이는 집결은 끝나지 않는다. 직접 명령을 마친 사단은 거기로 돌아온다.
+#[test]
+fn a_corps_that_gathers_on_land_is_still_called_there() {
+    let mut g = Game::new(&[0, 0], &[]);
+    let divisions = [1, 2].map(DivisionId).to_vec();
+    let to = sim::Membership::New;
+    g.staff.order(&Order::Assign { divisions, to }).unwrap();
+    g.step();
+    g.step();
+    let army = g.own(1).army.unwrap();
+    let destination = p(1);
+    let gather = Order::MoveArmy { army, destination };
+    g.staff.order(&gather).unwrap();
+    for id in [1, 2] {
+        g.move_to(id, PIER);
+    }
+    g.until("they go where they were sent", |g| g.at(1) == PIER);
+    g.until("they are back", |g| g.at(1) == 1 && g.at(2) == 1);
 }
