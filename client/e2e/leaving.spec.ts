@@ -27,7 +27,7 @@ const heldBack = (page: Page) => page.evaluate(() =>
 
 /** Sends every division to a place far off, and once they walk to a province before it that the server does not have as
  * the end of the way: that is held back. */
-async function turn(page: Page) {
+async function turn(page: Page, relay: Relay) {
   if (await page.locator(".pause").getAttribute("data-paused") === "false") await pause(page);
   const far = await page.evaluate(() => {
     const { store } = window.sandtable;
@@ -39,15 +39,17 @@ async function turn(page: Page) {
   });
   await send(page, far);
   await page.waitForFunction((far) => window.sandtable.store.divisions.filter((d) => far.some(([id, to]) => d.id === id && d.path.at(-1) === to)).length === far.length, far);
-  const nearer = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own && d.path.length > 8)
+  // Each turn brings the divisions nearer to the middle of the country, so that their ways get shorter.
+  const nearer = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own && d.path.length > 6)
     .map((d): [number, number] => [d.id, [d.path.at(-2)!, d.path.at(-3)!].find((p) => p !== d.walk.path.at(-1))!]));
-  expect(nearer.length).toBeGreaterThan(5);
+  expect(nearer.length).toBeGreaterThan(30);
   await resume(page);
   await ticks(page, 5);
   await send(page, nearer);
   await ticks(page, 3);
-  const held = await heldBack(page);
-  expect(held.length, "marches held back").toBeGreaterThanOrEqual(nearer.length);
+  // A march that was given just now is not in the view yet, and looks the same on the page: the relay has seen it.
+  const held = (await heldBack(page)).filter(({ id, to }) => relay.marches.get(id) !== to);
+  expect(held.length, "marches held back").toBeGreaterThan(nearer.length / 2);
   return held;
 }
 
@@ -62,11 +64,15 @@ test("the marches held back get to the server when the page goes", async ({ brow
     await expect(page.locator(".lobby")).toBeHidden();
     await page.locator(".speed", { hasText: "3" }).click(); // four ticks a second
 
-    for (const how of ["a reload", "another page"]) {
-      const held = await turn(page);
-      expect(held.filter(({ id, to }) => relay.marches.get(id) === to), "not given yet").toEqual([]);
+    for (const how of ["a reload", "another page", "the button"]) {
+      const held = await turn(page, relay);
       if (how === "a reload") await page.reload();
-      else {
+      else if (how === "the button") {
+        // Not a page that goes, but a session that stops. The player comes back without the token, as anybody would.
+        await page.getByRole("button", { name: "나가기", exact: true }).click();
+        await expect.poll(() => held.filter(({ id, to }) => relay.marches.get(id) === to).length, how).toBe(held.length);
+        await join(page, "alice", "germany");
+      } else {
         await page.goto("about:blank");
         await page.goBack();
       }
@@ -84,7 +90,7 @@ test("the marches held back get to the server when the page goes", async ({ brow
     // A closed tab takes its workers with it at once: without the wait in Game about one in five lost its marches. Only the
     // server is left to say.
     for (let i = 0; i < 3; i++) {
-      const held = await turn(page);
+      const held = await turn(page, relay);
       const closed = page.waitForEvent("close");
       await page.close({ runBeforeUnload: true });
       await closed;

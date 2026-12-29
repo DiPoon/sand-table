@@ -75,7 +75,7 @@ export interface LinePort {
   reconnect(generation: number): void;
   /** The page is going: what waits to be kept goes now, and the marches the staff holds back. It may be too late for them to arrive. */
   leave(): void;
-  /** Closes the connection for good. The page is told "stopped" once it is closed. */
+  /** Closes the connection for good, after what `leave` sends. The page is told "stopped" once it is closed. */
   stop(): void;
 }
 
@@ -294,10 +294,13 @@ export class Line implements LinePort {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.dropLater();
     this.hush();
     this.waited();
-    const ws = this.ws;
+    const { ws } = this;
+    // The staff answers at once, being in this thread, and what a socket was given before it is closed still goes. A staff that
+    // is still loading holds nothing back.
+    this.leave();
+    this.dropLater();
     this.ws = null;
     this.staff.close();
     const stopped = () => this.tell({ kind: "stopped" });
