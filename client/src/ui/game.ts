@@ -228,6 +228,8 @@ export class Game {
   private cancelled: number[] = [];
   /** The warships of each fleet in the last plan. */
   private crews = new Map<number, number[]>();
+  /** The divisions of each corps then. */
+  private ranks = new Map<number, number[]>();
   /** Warships were given another fleet, and no plan has shown it yet: the last order that did, and whether it is answered. */
   private regroup: { seq: number; answered: boolean } | null = null;
   private frame = 0;
@@ -536,6 +538,7 @@ export class Game {
     if (c === "snapshot" || c === "delta" || c === "plan") {
       timed("notices", () => {
         this.followFleets();
+        this.followCorps();
         this.tellWatches();
         this.syncPending();
         this.followUp();
@@ -1371,6 +1374,22 @@ export class Game {
       if (before?.length && before.every((id) => this.selected.has(id))) for (const id of ships) this.selected.add(id);
     }
     this.crews = new Map(this.store.fleets.map((f) => [f.number, f.ships]));
+  }
+
+  /**
+   * The same for a division that comes to a corps whose card is picked along with warships. Otherwise one that is raised in
+   * the meantime stays behind when they are sent across. A corps that the player has taken some out of is not picked.
+   */
+  private followCorps() {
+    const own = this.store.divisions.filter((d) => d.own && d.army > 0 && !this.store.isShip(d));
+    const mixed = this.isMixed();
+    const ranks = new Map<number, number[]>();
+    for (const d of own) ranks.set(d.army, [...ranks.get(d.army) ?? [], d.id]);
+    for (const [corps, ids] of ranks) {
+      const before = this.ranks.get(corps)?.filter((id) => ids.includes(id));
+      if (mixed && before?.length && before.every((id) => this.selected.has(id))) for (const id of ids) this.selected.add(id);
+    }
+    this.ranks = ranks;
   }
 
   private tellWatches() {

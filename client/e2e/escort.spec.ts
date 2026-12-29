@@ -128,4 +128,32 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     expect(await page.evaluate((p) => window.sandtable.store.provinces[p].controller === window.sandtable.store.factionId, shore)).toBe(true);
     await shot(page, "landed");
   });
+
+  await test.step("a division that comes to the corps is picked with it, but not once the player has taken one out", async () => {
+    const mine = () => page.evaluate((corps) => {
+      const { store, selected } = window.sandtable;
+      const all = store.divisions.filter((d) => d.own && d.army === corps).map((d) => d.id);
+      return { all, picked: all.filter((id) => selected.has(id)) };
+    }, corps.id);
+    const send = (id: number, armyId: number) =>
+      page.evaluate(([id, armyId]) => window.sandtable.session.command({ case: "assignDivisions", value: { divisionIds: [id], armyId, newCorps: false } }), [id, armyId]);
+    await card(page, corps.name).click();
+    await card(page, `${fleet}함대`).click({ modifiers: ["Control"] });
+    const { all } = await mine();
+    const other = await page.evaluate((corps) => {
+      const { store } = window.sandtable;
+      return store.divisions.find((d) => d.own && d.army > 0 && d.army !== corps && !store.isShip(d))!;
+    }, corps.id);
+    await send(other.id, corps.id);
+    await expect.poll(async () => (await mine()).all.length).toBe(all.length + 1);
+    await expect.poll(async () => (await mine()).picked).toContain(other.id);
+    await expect(page.locator(".army.picked")).toHaveCount(2);
+    await send(other.id, other.army);
+    await expect.poll(async () => (await mine()).all).toEqual(all);
+    await page.evaluate(([one, other]) => [one, other].forEach((id) => window.sandtable.selected.delete(id)), [all[0], other.id]);
+    await send(other.id, corps.id);
+    await expect.poll(async () => (await mine()).all.length).toBe(all.length + 1);
+    await page.waitForFunction((t) => window.sandtable.store.tick > t + 2, await page.evaluate(() => window.sandtable.store.tick));
+    expect((await mine()).picked).toEqual(all.slice(1));
+  });
 });
