@@ -20,9 +20,10 @@ import {
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import type { Decided, LinePort, Seen, StaffNews, Told } from "./line";
+import { type Decided, Line, type LinePort, type Seen, type StaffNews, type Told } from "./line";
 import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
+import { StaffDesk } from "./staff-desk";
 import { StaffThread } from "./staff-link";
 import { metered, timed } from "./perf";
 import type { Store } from "./store";
@@ -193,13 +194,15 @@ export type LineMaker = (tell: (told: Told) => void) => LinePort;
 /**
  * The line in the thread of the staff, as the browser has it. Should that thread not start, the
  * line runs in the page, with the staff loaded here.
+ *
+ * The line comes with the page, and is not fetched when it is needed. A page that was open before the server
+ * was built again finds none of its other files there, the thread's among them. It can still say hello, and
+ * hears that the versions differ.
  */
 export const threaded: LineMaker = (tell) =>
-  new StaffThread(tell, async (tell) => {
-    const [{ Line }, { StaffDesk }] = await Promise.all([import("./line"), import("./staff-desk")]);
+  new StaffThread(tell, async (tell) =>
     // Told later, as from the thread: an order's number is known before what became of it.
-    return new Line(new StaffDesk(staffLoader()), (told) => queueMicrotask(() => tell(told)));
-  });
+    new Line(new StaffDesk(staffLoader()), (told) => queueMicrotask(() => tell(told))));
 
 /**
  * One player's session as the page has it: shows every message the line tells, together with the
