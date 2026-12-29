@@ -411,6 +411,13 @@ export const S = {
     lostMany: (n: number) => `사단 ${n}개 소멸`,
     taken: (what: string, at: string) => `${at}의 ${what} 빼앗김`,
     takenMany: (n: number) => `시설이 있는 ${n}칸 빼앗김`,
+    /** The great ones, apart from the rest. */
+    takenBig: (what: string, at: string, more: number) => `${at}의 ${what} 빼앗김${more ? ` · 큰 도시 ${more}곳 더` : ""}`,
+    /** `last`: it is close. */
+    brink: (share: string, limit: string, left: number, last: boolean) =>
+      `${last ? "곧 항복하게 됩니다 · " : ""}생산 시설이 처음의 ${share}로 줄었습니다 · ${limit}보다 적어지면 항복(앞으로 ${left}레벨)`,
+    /** More went by than there is room for. */
+    folded: (n: number) => `외 ${n}개`,
     both: (a: string, b: string) => `${a}·${b}`,
     raised: (name: string) => `${name} 창설 완료`,
     raisedMany: (n: number) => `사단 ${n}개 창설 완료`,
@@ -443,6 +450,11 @@ export const S = {
       advice === "all" || advice === "ways" ? `그 바다만 피하려면 경제 지도의 "${S.work.tool.waters}"로 칠하기` : "",
       (advice === "all" || advice === "port") && ports.length ? `${ports[0]}(으)로 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
     ].filter(Boolean).join(" · "),
+    /** What stands over the map of it: the rest is in the list. */
+    sunkShort: (amount: string, at: string, seas: number, days: number, more: boolean) =>
+      `바다에서 잃은 보급 ${days > 1 ? `${days}일째, 모두 ` : ""}${amount} · ${at}${seas > 1 ? ` 외 ${seas - 1}곳` : ""}${more ? ` · 할 일은 "${S.log.title}"에` : ""}`,
+    /** The same warships again. */
+    times: (text: string, n: number) => `${text} · ${n}번째`,
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string, first: boolean) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다${first ? ` · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"` : ""}`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
