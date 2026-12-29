@@ -851,7 +851,8 @@ export const S = {
   nothingToRun: "실행할 작전이 없습니다. 작전을 맡기지 않았거나 이미 실행 중입니다.",
   nothingToStop: "실행 중인 작전이 없습니다.",
   canceled: (names: string) => `${names}의 명령을 모두 취소했습니다`,
-  nothingToCancel: (name: string) => `${name}에 거둘 명령이 없습니다`,
+  nothingToCancel: (name: string, led: number) =>
+    `${name}에 거둘 명령이 없습니다${led ? ` · 사단 ${led}개는 직접 받은 명령을 따르는 중입니다. 멈추려면 그 사단을 골라 X를 누르세요` : ""}`,
   stops: (n: number, max: number) => `이어 갈 곳 ${n} / ${max}`,
   stopsFull: (max: number) => `이어 갈 곳은 ${max}개까지 쌓을 수 있습니다`,
   queueDropped: (names: string[]) =>

@@ -129,6 +129,38 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await shot(page, "landed");
   });
 
+  await test.step("X tells of all that go on to land in one notice, and that a corps by itself has nothing to take back", async () => {
+    const both = async () => {
+      await card(page, corps.name).click();
+      await card(page, `${fleet}함대`).click({ modifiers: ["Control"] });
+    };
+    await both();
+    const at = await look(page, await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "브라이턴")!.id));
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    const afloat = () => {
+      const { store } = window.sandtable;
+      return store.escorts[0]?.sailing && store.escorts[0].troops.filter((id) => store.afloat(store.division(id)!)).length > 1;
+    };
+    await page.waitForFunction(afloat, undefined, { timeout: 60_000 });
+    await pause(page);
+    await card(page, corps.name).click();
+    await page.keyboard.press("x");
+    await expect(page.locator(".toast", { hasText: "거둘 명령이 없습니다" })).toContainText(/사단 \d+개는 직접 받은 명령을 따르는 중입니다/);
+    expect(await escorts(page)).toHaveLength(1);
+    await both();
+    await page.keyboard.press("x");
+    await expect.poll(() => escorts(page)).toHaveLength(0);
+    const landing = page.locator(".toast", { hasText: "내린 다음에 명령을 거둡니다" });
+    await expect(landing).toContainText(/ 외 \d+개/);
+    await expect(landing).toHaveCount(1);
+    await shot(page, "called-off");
+    await resume(page);
+    await page.waitForFunction((corps) => {
+      const { store } = window.sandtable;
+      return store.divisions.every((d) => d.army !== corps || (!store.afloat(d) && !d.path.length));
+    }, corps.id, { timeout: 60_000 });
+  });
+
   await test.step("a division that comes to the corps is picked with it, but not once the player has taken one out", async () => {
     const mine = () => page.evaluate((corps) => {
       const { store, selected } = window.sandtable;
@@ -148,9 +180,23 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await expect.poll(async () => (await mine()).all.length).toBe(all.length + 1);
     await expect.poll(async () => (await mine()).picked).toContain(other.id);
     await expect(page.locator(".army.picked")).toHaveCount(2);
+    // Nor is it any more when it goes to another corps.
     await send(other.id, other.army);
     await expect.poll(async () => (await mine()).all).toEqual(all);
-    await page.evaluate(([one, other]) => [one, other].forEach((id) => window.sandtable.selected.delete(id)), [all[0], other.id]);
+    await expect.poll(() => page.evaluate((id) => window.sandtable.selected.has(id), other.id)).toBe(false);
+    expect((await mine()).picked).toEqual(all);
+    // Without warships it is divisions that are picked, and not a corps.
+    await page.evaluate((ships) => ships.forEach((id) => window.sandtable.selected.delete(id)), ships);
+    await send(other.id, corps.id);
+    await expect.poll(async () => (await mine()).all.length).toBe(all.length + 1);
+    await page.waitForFunction((t) => window.sandtable.store.tick > t + 2, await page.evaluate(() => window.sandtable.store.tick));
+    expect((await mine()).picked).toEqual(all);
+    await send(other.id, other.army);
+    await expect.poll(async () => (await mine()).all).toEqual(all);
+    await page.evaluate(([one, ...ships]) => {
+      for (const id of ships) window.sandtable.selected.add(id);
+      window.sandtable.selected.delete(one);
+    }, [all[0], ...ships]);
     await send(other.id, corps.id);
     await expect.poll(async () => (await mine()).all.length).toBe(all.length + 1);
     await page.waitForFunction((t) => window.sandtable.store.tick > t + 2, await page.evaluate(() => window.sandtable.store.tick));
