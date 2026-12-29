@@ -10,7 +10,7 @@ import { armyColor } from "../render";
 import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, type Sorties, watchFacts, watchOf } from "../fleets";
 import { type Doing, doing, groupOf } from "../roster";
 import type { Army, Mission, StaticInfo, Store } from "../store";
-import { directlyLed, standing } from "../standing";
+import { directlyLed, standApart, standing } from "../standing";
 import { missionName, S } from "../strings";
 import { el, Press } from "./dom";
 
@@ -633,6 +633,12 @@ export class ArmyBar {
       const b = button(slots, "directly-led", S.directly(led.length));
       b.title = S.directlyHint;
       b.onclick = () => this.actions.pick(led);
+    }
+    const apart = standApart(store, army, plans);
+    if (apart.length) {
+      const b = button(slots, "directly-led apart", S.apart(apart.length));
+      b.title = S.apartHint;
+      b.onclick = () => this.actions.pick(apart);
     }
     const line = el("span", "summary-line", this.summary);
     if (destination !== undefined) {

@@ -37,7 +37,7 @@ pub mod replay;
 pub mod snapshot;
 pub mod tape;
 
-pub use dir::{create_dir, sync_dir, sync_parent};
+pub use dir::{create_dir, replace_file, sync_dir, sync_parent};
 pub use error::PersistError;
 pub use limit::{LimitFrom, settle_time_limit, write_time_limit};
 pub use lock::MatchLock;

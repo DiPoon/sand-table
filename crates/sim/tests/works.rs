@@ -6,8 +6,8 @@ mod common;
 use common::{Game, line, p, side};
 use sim::testkit::{add_army, add_division, add_rail, grid, idle_factories, order_to};
 use sim::{
-    ArmyId, Build, ByList, Command, DefeatCause, Hold, Job, MAX_WORKS, Order, PRODUCT, ProvinceId,
-    RejectReason, SplitMix64, State, Structure, UnitTypeId, WorkId, World,
+    ArmyId, Build, ByList, Command, DefeatCause, Hold, Job, MAX_WORKS, Order, PRODUCT, Planned,
+    ProvinceId, RejectReason, SplitMix64, State, Structure, UnitTypeId, WorkId, World,
 };
 
 /// 칸 0의 허브에 재고가 가득한 한 줄. 다른 칸에는 저마다 500씩 있다.
@@ -421,6 +421,42 @@ fn construction_orders_are_checked() {
         g.order(vec![raise(0, None, 20)]);
     }
     assert_eq!(give(&mut g, 0, &[factory(0, 1)]), [RejectReason::WorksFull]);
+}
+
+/// 칸의 주인을 바꾸면서 거기 걸린 일을 거두지 않으면, 검사하는 빌드에서는 그 틱에 멈춘다.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a work is left in a province that its faction does not control")]
+fn a_work_left_in_a_province_of_another_is_caught() {
+    let mut g = rich("0001");
+    g.order(vec![factory(1, 1)]);
+    g.state.provinces[1].controller = Some(side(1));
+    g.step();
+}
+
+/// 일의 번호는 거둬도 다시 쓰지 않는다. 다 쓰면 멈추지 않고 거부한다: 접수할 때도, 적용할 때도.
+#[test]
+fn when_the_work_numbers_run_out_new_works_are_refused() {
+    let mut g = rich("0001");
+    g.state.factions[0].last_work = u32::MAX - 2;
+    let faction = side(0);
+    let mut planned = Planned::default();
+    let mut plan = |order| {
+        let command = Command { faction, order };
+        g.engine.plan(&g.state, &command, &mut planned)
+    };
+    // 셋 가운데 둘만 붙일 수 있으면 하나도 시작하지 않는다.
+    assert_eq!(plan(raise(0, None, 3)), Err(RejectReason::WorksFull));
+    assert_eq!(plan(raise(0, None, 2)), Ok(()));
+    assert_eq!(plan(factory(0, 1)), Err(RejectReason::WorksFull));
+
+    let given = [raise(0, None, 3), raise(0, None, 2), factory(0, 1)];
+    let full = RejectReason::WorksFull;
+    assert_eq!(give(&mut g, 0, &given), [full, full]);
+    let ids: Vec<_> = g.state.factions[0].works.iter().map(|w| w.id).collect();
+    assert_eq!(ids, [WorkId(u32::MAX - 1), WorkId(u32::MAX)]);
+    // 그런 상태도 다시 읽힌다.
+    assert_eq!(g.state.check(g.engine.world()), Ok(()));
 }
 
 // ---- 철거
@@ -918,6 +954,71 @@ fn the_sites_of_a_tick_are_limited_refused_or_not() {
         };
         assert_eq!(give(&mut g, 0, &[order]), [RejectReason::Malformed]);
     }
+}
+
+/// 가리킨 군단 때문에 거부된 창설도 적은 곳으로 센다. 무엇으로 거부됐는가에 따라 한도가 달라지지 않는다.
+#[test]
+fn a_raise_refused_for_its_corps_still_counts_its_site() {
+    let mut world = grid(100, 10, 2, 1);
+    let corps = add_army(&mut world, 0, "A");
+    let g = Game::new(world);
+    let plan = |order: Order, planned: &mut sim::Planned| {
+        let faction = side(0);
+        let command = Command { faction, order };
+        g.engine.plan(&g.state, &command, planned)
+    };
+    let sites: Vec<_> = (0..1000)
+        .filter(|p| p % 100 < 50)
+        .take(333)
+        .map(ProvinceId::from_index)
+        .collect();
+    // 같은 333곳의 목표를 세 번 고쳐, 한도에서 하나 모자라게 적어 둔다. 해체는 적는 곳이 없는 명령이다.
+    let nearly_full = |dissolved: bool| {
+        let mut planned = sim::Planned::default();
+        for level in 1..=3 {
+            let order = Order::Build {
+                facility: Build::Factory,
+                provinces: sites.clone(),
+                level,
+                by: None,
+            };
+            assert_eq!(plan(order, &mut planned), Ok(()));
+        }
+        if dissolved {
+            let army = corps.since(0);
+            assert_eq!(plan(Order::DissolveCorps { army }, &mut planned), Ok(()));
+        }
+        planned
+    };
+    let last = || raise(0, None, 1);
+    assert_eq!(plan(last(), &mut nearly_full(true)), Ok(()));
+
+    let unknown = raise(0, Some(ArmyId(999)), 1);
+    let stale = Order::Raise {
+        at: p(0),
+        unit_type: UnitTypeId(0),
+        army: Some(corps.since(7)),
+        count: 1,
+        by: None,
+    };
+    let cases = [
+        // 허브가 없는 칸: 군단과 상관없이 거부되는 것과 견준다.
+        (raise(1, None, 1), true, RejectReason::NoHub),
+        // 같은 틱에 먼저 해체한 군단, 있던 적이 없는 군단, 만든 틱이 다른 군단.
+        (raise(0, Some(corps), 1), true, RejectReason::NotYourArmy),
+        (unknown, false, RejectReason::NotYourArmy),
+        (stale, false, RejectReason::Stale),
+    ];
+    for (refused, dissolved, reason) in cases {
+        let mut planned = nearly_full(dissolved);
+        // 한도 안에서는 거부 사유가 그대로다.
+        let checked = plan(refused.clone(), &mut planned);
+        assert_eq!(checked, Err(reason), "{refused:?}");
+        let full = Err(RejectReason::QueueFull);
+        assert_eq!(plan(last(), &mut planned), full, "{refused:?}");
+    }
+    // 틱이 지나면 다시 센다.
+    assert_eq!(plan(last(), &mut sim::Planned::default()), Ok(()));
 }
 
 /// 한 곳씩 시키는 것과 한꺼번에 시키는 것은 같다. 적힌 곳이 많을 때만 일을 찾는 표를 만든다.

@@ -41,6 +41,15 @@ pub(crate) fn advance(
             tick,
         });
     }
+    // 엔진은 진영의 번호를 믿고 그 자리를 읽는다. 방은 앉은 자리의 진영만 넣지만, 파일에는 무엇이든 적혀 있을 수 있다.
+    let factions = engine.world().factions.len();
+    if let Some(stray) = commands.iter().find(|c| c.faction.index() >= factions) {
+        return Err(PersistError::UnknownFaction {
+            tick,
+            faction: stray.faction.get(),
+            factions,
+        });
+    }
     engine.step(state, commands);
     Ok(())
 }
@@ -137,6 +146,8 @@ pub struct Report {
     pub limit_from: LimitFrom,
     /// 제한 시간이 되기 전에 호스트가 끝낸 판인가.
     pub stopped: bool,
+    /// 로그의 끝에서 읽히지 않는 바이트 수. 그 앞까지만 대조했다. 서버로 열면 잘린다.
+    pub torn_bytes: u64,
 }
 
 /// 방 디렉토리의 명령 로그를 틱 0부터 다시 돌려, 모든 `HASH` 레코드와 모든 스냅샷을
@@ -169,6 +180,7 @@ pub fn verify_dir(mut world: World, dir: &Path) -> Result<Report, PersistError> 
         final_hash: state.hash(),
         limit_from,
         stopped: false,
+        torn_bytes: log.torn_bytes,
     };
     for (i, record) in log.records.iter().enumerate() {
         if i > 0 {

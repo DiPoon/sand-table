@@ -10,11 +10,12 @@ use std::time::Duration;
 use persist::{CommandLog, LOG_FILE, Record, read_log, verify_dir};
 use server::film::Watched;
 use server::message::{Outgoing, Phase};
-use server::room::{ClientId, Event, OUTBOX_CAPACITY, Room, RoomConfig};
+use server::outbox::{self, OUTBOX_CAPACITY, Queue};
+use server::room::{ClientId, Event, Room, RoomConfig};
 use server::shelf::Kept;
 use sim::testkit::Script;
 use sim::{Order, World};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use view::View;
 
 fn world(scenario: &str, time_limit: Option<u64>) -> World {
@@ -42,7 +43,7 @@ fn open(world: World, dir: Option<PathBuf>) -> Room {
 /// 앉은 사람 하나.
 struct Client {
     id: ClientId,
-    queue: mpsc::Receiver<Outgoing>,
+    queue: Queue,
     token: String,
     match_key: String,
 }
@@ -62,7 +63,7 @@ impl Client {
 }
 
 fn join(room: &mut Room, id: u64, faction: &str) -> Client {
-    let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
+    let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
     let (dropped, _) = oneshot::channel();
     room.handle(Event::Join {
         client: ClientId(id),
