@@ -22,7 +22,7 @@ import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
 import { type ArmyCommand, assignable, covers, frontSize, independent, type Move, orderCommand, sharers, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
-import { followers } from "../standing";
+import { directlyLed, followers } from "../standing";
 import {
   type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
@@ -231,6 +231,8 @@ export class Game {
   private cancelled: number[] = [];
   /** The warships of each fleet in the last plan. */
   private crews = new Map<number, number[]>();
+  /** The divisions of each corps then. */
+  private ranks = new Map<number, number[]>();
   /** Warships were given another fleet, and no plan has shown it yet: the last order that did, and whether it is answered. */
   private regroup: { seq: number; answered: boolean } | null = null;
   private frame = 0;
@@ -501,6 +503,8 @@ export class Game {
       for (const id of this.selected) if (!this.store.division(id)?.own) this.selected.delete(id);
       if (c === "snapshot") {
         // What was not answered before the connection broke never will be.
+        this.recalls.clear();
+        this.recalled = [];
         this.cancels.clear();
         this.cancelled = [];
         this.regroup = null;
@@ -539,12 +543,13 @@ export class Game {
     }
     if (c === "plan") {
       if (this.regroup?.answered) this.regroup = null;
-      this.tellRecalled(this.recalled.splice(0));
+      this.tellRecalled();
       this.tellCancelled();
     }
     if (c === "snapshot" || c === "delta" || c === "plan") {
       timed("notices", () => {
         this.followFleets();
+        this.followCorps();
         this.tellWatches();
         this.syncPending();
         this.followUp();
@@ -1408,6 +1413,28 @@ export class Game {
     this.crews = new Map(this.store.fleets.map((f) => [f.number, f.ships]));
   }
 
+  /**
+   * The same for a division that comes to a corps whose card is picked along with warships. Otherwise one that is raised in
+   * the meantime stays behind when they are sent across. A corps that the player has taken some out of is not picked.
+   * One that leaves such a corps for another is not picked any more, or it would be sent along with those it was with.
+   */
+  private followCorps() {
+    const own = this.store.divisions.filter((d) => d.own && d.army > 0 && !this.store.isShip(d));
+    const mixed = this.isMixed();
+    const ranks = new Map<number, number[]>();
+    for (const d of own) ranks.set(d.army, [...ranks.get(d.army) ?? [], d.id]);
+    for (const [corps, all] of mixed ? this.ranks : []) {
+      const stay = ranks.get(corps) ?? [];
+      if (!stay.some((id) => all.includes(id)) || !all.every((id) => this.selected.has(id) || !this.store.division(id))) continue;
+      for (const id of all) if (!stay.includes(id)) this.selected.delete(id);
+    }
+    for (const [corps, ids] of ranks) {
+      const before = this.ranks.get(corps)?.filter((id) => ids.includes(id));
+      if (mixed && before?.length && before.every((id) => this.selected.has(id))) for (const id of ids) this.selected.add(id);
+    }
+    this.ranks = ranks;
+  }
+
   private tellWatches() {
     const { status, factionId, whole } = this.store;
     const news = this.fleetWatch.observe(this.store);
@@ -1681,7 +1708,11 @@ export class Game {
       if (seq && afloat.length) this.cancels.set(seq, afloat);
       return seq;
     });
-    if (!busy.length && armies.length) this.toasts.show(S.nothingToCancel(armies.map((a) => a.name).join(", ")));
+    if (!busy.length && armies.length) {
+      // Those with a direct order keep it, and the card tells of what they do.
+      const led = new Set(armies.flatMap((a) => directlyLed(this.store, a, this.store.armies)));
+      this.toasts.show(S.nothingToCancel(armies.map((a) => a.name).join(", "), led.size), "info", led.size ? 8000 : undefined);
+    }
     return sent;
   }
 
@@ -1761,8 +1792,10 @@ export class Game {
     return [...new Set(shores)].map((p) => provinceName(this.store, p));
   }
 
-  /** Recalled divisions that go on: over the sea to where they land (unless their corps is gathering, which calls them itself), or fighting for their corps or with no way out. */
-  private tellRecalled(ids: number[]) {
+  /** Recalled divisions that go on: over the sea to where they land (unless their corps is gathering, which calls them itself), or fighting for their corps or with no way out. Told of together, once every order is answered. */
+  private tellRecalled() {
+    if (this.recalls.size) return;
+    const ids = this.recalled.splice(0);
     const sailing = this.landingFirst(ids);
     if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length, this.shoresOf(sailing)));
     for (const id of ids) {
@@ -2420,7 +2453,7 @@ export class Game {
       this.updatePanel();
       this.tellStranded();
     }
-    this.recalls.delete(r.clientSeq);
+    if (this.recalls.delete(r.clientSeq)) this.tellRecalled();
     if (this.cancels.delete(r.clientSeq)) this.tellCancelled();
     // Refused by the staff or by the server: on receipt, or (rarely) later when it was applied.
     this.pending.delete(r.clientSeq);

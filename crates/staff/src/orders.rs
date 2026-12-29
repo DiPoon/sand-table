@@ -30,10 +30,11 @@ impl Desk {
             } => {
                 self.send_division(map, pathfinder, division, destination)?;
                 self.fleets.detach(division);
+                self.leave_gathering(map, &[division]);
                 Ok(())
             }
             &Order::Recall { division } => {
-                self.recall(map, division)?;
+                self.recall_from_escort(map, pathfinder, division)?;
                 self.recall_ship(division);
                 Ok(())
             }
@@ -43,6 +44,7 @@ impl Desk {
             } => {
                 self.send_division_next(map, pathfinder, division, destination)?;
                 self.fleets.detach(division);
+                self.leave_gathering(map, &[division]);
                 Ok(())
             }
             Order::Assign { divisions, to } => self.assign(map, divisions, *to),
@@ -57,7 +59,11 @@ impl Desk {
             &Order::RecallFleet { fleet } => self.recall_fleet(map, fleet),
             &Order::WatchFleet { fleet, on } => self.watch_fleet(fleet, on),
             Order::Chase { ships, prey, at } => self.chase(map, pathfinder, ships, prey, *at),
-            Order::Escort { ships, troops, to } => self.escort(map, pathfinder, ships, troops, *to),
+            Order::Escort { ships, troops, to } => {
+                self.escort(map, pathfinder, ships, troops, *to)?;
+                self.leave_gathering(map, troops);
+                Ok(())
+            }
             _ => {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
@@ -239,8 +245,14 @@ impl Desk {
         }
         self.founding += u32::from(to == Membership::New);
         for index in own {
+            let owner = self.owner(&self.divisions[index]);
             self.take_out(map, index);
             self.transfer(map, index, corps);
+            if let Some(before) = owner
+                && self.owner(&self.divisions[index]) != owner
+            {
+                self.end_left_rally(map, before);
+            }
         }
         Ok(())
     }

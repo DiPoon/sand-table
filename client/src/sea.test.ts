@@ -15,7 +15,7 @@ import { byDanger, danger, EnemyShips, huntable, supplied } from "./enemy-ships"
 import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
-import { Store, type Work } from "./store";
+import { RAIL_DAY, Store, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus } from "./ui/works";
 
@@ -771,6 +771,39 @@ describe("news of the sea", () => {
     next({});
     store.planned(create(StaffPlanSchema, {}));
     expect(watch.observe(store)).toEqual([]);
+  });
+
+  it("tells once of divisions that stand at sea with no order, and again of those that the others leave there", () => {
+    begin([ours(1, 3), ours(2, 3), ours(3, 0)]);
+    const idle = (divisions: Troop[] = [], ticks = 1) => {
+      let news: SeaEvent[] = [];
+      for (let i = 0; i < ticks; i++) news = [...news, ...after(i ? {} : { divisions })];
+      return news.filter((e) => e.kind === "idle");
+    };
+    const text = (news: SeaEvent[]) => seaNotices(news, (p) => `P${p}`, String);
+    const day = RAIL_DAY;
+    expect(idle([], day - 1)).toEqual([]);
+    const news = idle();
+    expect(news).toMatchObject([{ troops: [1, 2], province: 3, left: false, again: true }]);
+    expect(text(news)).toMatchObject([{ divisions: [1, 2], province: 3 }]);
+    expect(text(news)[0].text).toBe("사단 2개가 P3에서 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내리고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다");
+    expect(idle([], 2 * day)).toEqual([]);
+    // One that comes later only changes what that notice says.
+    expect(idle([ours(3, 3)])).toMatchObject([{ troops: [1, 2, 3], again: false }]);
+    // The others are sent on, and it stays: that is news.
+    expect(idle([ours(1, 3, { path: [4, 5] }), ours(2, 3, { path: [4, 5] })], day)).toEqual([]);
+    const left = idle();
+    expect(left).toMatchObject([{ troops: [3], left: true, again: true }]);
+    expect(text(left)[0].text).toContain("사단 1개가 P3에 남아 명령을 기다립니다");
+    // Not of those that wait for a convoy, or for the rest of their corps, nor of those it was told that they were driven there.
+    begin([ours(1, 3), ours(2, 3, { army: 1 }), ours(3, 3, { retreating: true }), ship(8, 3)]);
+    const plan = create(StaffPlanSchema, { escorts: [{ ships: [8], troops: [1], gather: 3, waters: 3, to: 5, sailing: false }], armies: [{ id: 1, destination: 3 }] });
+    const told = [];
+    for (let i = 0; i < 2 * day; i++) {
+      store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...(i ? {} : { armies: [{ id: 1 }], divisions: [ours(3, 3)] }) }), plan);
+      told.push(...watch.observe(store).filter((e) => e.kind === "idle"));
+    }
+    expect(told).toEqual([]);
   });
 
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {
