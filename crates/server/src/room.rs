@@ -41,7 +41,7 @@ const MOST_UNREAD: usize = 256;
 /// 한순간에 수백, 수천 개가 쌓인다. 다만 쏟아붓기만 하고 읽지 않는 세션이 메모리를 끝없이 쓰지 못하게 묶는다.
 pub const OUTBOX_CAPACITY: usize = 16_384;
 
-/// 맡아 두는 계획 하나의 가장 큰 크기(protocol.md §8). 이보다 큰 것을 보내면 끊는다.
+/// 맡아 두는 계획 하나의 가장 큰 크기(protocol.md §3). 이보다 큰 것을 보내면 끊는다.
 pub const MOST_KEPT: usize = 256 << 10;
 
 /// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.

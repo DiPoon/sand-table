@@ -26,6 +26,8 @@
   - 자동 보급: 공장에서 허브로, 허브에서 싸우는 곳으로 생산품을 보낸다. 길이 끊기면 돌아서 보낸다
   - 자동 생산 목록: 남는 생산품으로 전선의 빈 칸에 사단을 만들어 넣고, 떨어진 허브를 철도로 잇고, 막힌 철도를 넓히거나 지름길을 놓고, 재고를 채우고, 생산 시설을 짓고, 사단을 만든다. 무엇을 먼저, 어디까지 할지만 정한다. 새 판은 모두 켜진 채로 시작한다
   - 자기 진영에 보이는 것만 본다. 새로고침해도, 다른 브라우저로 들어와도 서버가 맡아 둔 계획에서 잇는다
+- **상대 (러스트, 서버에서 돈다)**
+  - 사람이 없는 나라를 맡아 국경을 지키고, 이웃을 치고, 상륙한다. 같은 참모와 규칙을 쓰고 보너스가 없으며 자기 나라에 보이는 것만 본다. 대기실에서 끌 수 있다([opponents.md](docs/opponents.md))
 - **웹 클라이언트 (TypeScript, Canvas 2D)**
   - 생성 맵의 다각형 경계와 그 경계를 지나는 이동 경로·사단 카운터. 중심 좌표만 있는 기존 맵은 Voronoi 방식으로 표시한다.
   - 정치·지형·경제 지도 모드, 강·철도·보급 허브 표시. 큰 도시의 이름은 지도 전체를 볼 때도 보인다. 어느 지도에서나 생산 시설의 자리와 크기가 보인다. 멀리서는 모여 선 사단이 나라마다 수를 적은 표식 하나로 묶인다. 경제 지도는 칸의 재고, 길마다 지나는 양과 한도, 고른 칸으로 드나드는 생산품, 끊긴 철도, 멈춘 허브와 공장을 보인다
@@ -47,14 +49,14 @@
 ```sh
 make build                 # 웹 클라이언트(client/dist)와 실행 파일(bin/: 서버, 맵 생성기, 도구)
 bin/sandtable-server       # http://127.0.0.1:8080
-bin/sandtable-server --scenario generated --state-dir var/generated-v14   # 생성 맵으로
+bin/sandtable-server --scenario generated --state-dir var/generated-v16   # 생성 맵으로
 bin/sandtable-server --scenario lifeline --in-memory                 # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵
 bin/sandtable-server --scenario europe --in-memory                   # 실제 유럽. 나라 열 가운데 하나를 고른다
 bin/sandtable-server --in-memory                                     # 파일에 남기지 않는 판
 bin/sandtable-server --scenario europe --in-memory --log-level debug # 어느 나라가 언제 치러 나서는지까지 로그에 찍는다
 ```
 
-**v14 저장 호환성**  서버와 클라이언트를 함께 빌드한 뒤 브라우저를 새로 고치세요. v14에서는 v13까지의 저장 게임과 명령 로그를 불러올 수 없습니다. 기존 방의 기록을 보존하고 새 판을 시작하려면 `bin/sandtable-server --state-dir var/v14`처럼 새 경로를 지정하세요.
+**v16 저장 호환성**  서버와 클라이언트를 함께 빌드한 뒤 브라우저를 새로 고치세요. 시뮬레이션의 버전은 16이고, v15까지의 저장 게임과 명령 로그를 불러올 수 없습니다. 기존 방의 기록을 보존하고 새 판을 시작하려면 `bin/sandtable-server --state-dir var/v16`처럼 새 경로를 지정하세요.
 
 브라우저로 <http://127.0.0.1:8080>에 접속해 이름과 진영을 고르면 참가합니다. 탭 두 개로 두 진영을 잡을 수 있고, 먼저 들어온 쪽(호스트)이 대기실에서 시작합니다. 작전은 탭이 이끕니다: 탭을 닫으면 그 군은 받은 길까지만 가고 서고, 정한 것은 서버가 맡아 두므로 어느 브라우저로든 다시 들어오면 이어집니다. 사람이 모두 나가면 판이 멈춥니다.
 
@@ -126,11 +128,13 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에�
 | [operations.md](docs/operations.md) | 작전과 참모: 전선, 지역 점령, 섬멸, 야전군의 규칙과, 그것을 브라우저에서 계산하는 프로그램 |
 | [opponents.md](docs/opponents.md) | 상대: 사람이 없는 나라를 맡는 프로그램의 방침과 방에 앉는 법 |
 | [economy.md](docs/economy.md) | 경제: 칸마다의 재고와 보내기, 철도, 회복, 자동 보급, 자동 생산 목록. 수치와 근거, 비용 |
+| [late-game.md](docs/late-game.md) | 후반의 시간: `?perf=1`과 `make perf`로 재는 법, 잰 값 |
 | [persistence.md](docs/persistence.md) | 영속성: 명령 로그, 해시, 스냅샷, 복구, 리플레이 |
 | [client-plan.md](docs/client-plan.md) | 웹 클라이언트 계획과 구현하면서 달라진 점 |
 | [product-direction.md](docs/product-direction.md) | 제품 방향: 지휘관 수집과 네 가지 모드, 만드는 순서 (초안) |
 | [land-war-plan.md](docs/land-war-plan.md) | 3단계 계획: 한 판이 성립하는 지상전 (진행 중) |
 | [m2-plan.md](docs/m2-plan.md) | 3단계 M2 상세 계획: 사단 세 종류, 하루 단위의 증원 (구현 완료. 증원은 v9에서 경제로 바뀌었다) |
+| [m3-plan.md](docs/m3-plan.md) | 3단계 M3 상세 계획: 세 종류의 역할이 드러나는 전투 공식 (초안. 구현하지 않았다) |
 | [pr-36.md](docs/pr-36.md) | v7 생성 지도와 작전 명령 개편 기록 |
 | [issue-35.md](docs/issue-35.md) | v5 그림판 작전의 합의 사항, 구현 단계와 검증 기록 |
 | [operations-plan.md](docs/operations-plan.md) | 이전 작전 계층의 설계 기록 |
