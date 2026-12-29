@@ -1,6 +1,6 @@
 // Build orders while paused, then use a persistent occupation to cut off a real pocket.
 import { expect, test } from "@playwright/test";
-import { MissionKind, Stance, Wait } from "../src/gen/sandtable/v1/staff_pb";
+import { MissionKind, Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, applied, clickCell, frontier, pause, planned, pointAt, redrawn, resume, settled, shot, startMatch, stroke } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8097" });
@@ -71,9 +71,8 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
   });
 
   await test.step("a paused plan survives a reload, with what the server has yet to apply", async () => {
-    await page.getByLabel("군단장", { exact: true }).selectOption({ label: "Test Commander (Bold)" });
-    await page.getByLabel("성향", { exact: true }).selectOption({ label: "공격적" });
-    const orders = { queue: [mainland, front, mainland, sweep], orderIds: [1n, 2n, 3n, 4n], lastOrderId: 4n, running: false, stance: Stance.AGGRESSIVE };
+    await page.getByLabel("군단장", { exact: true }).selectOption({ label: "공격적인 멧돼지" });
+    const orders = { queue: [mainland, front, mainland, sweep], orderIds: [1n, 2n, 3n, 4n], lastOrderId: 4n, running: false };
     const pending = { ...orders, commander: 1 };
     await expect.poll(() => planned(page)).toMatchObject(pending);
     const plan = () => page.evaluate(() => window.sandtable.store.army(2)!);
@@ -84,7 +83,7 @@ test("edit and restore a paused queue, then encircle and destroy a pocket", asyn
     await select(2);
     expect(await planned(page)).toMatchObject(pending);
     expect(await plan()).toMatchObject({ ...orders, commander: 0 });
-    await expect(page.getByLabel("성향", { exact: true })).toHaveValue(String(Stance.AGGRESSIVE));
+    await expect(page.getByLabel("군단장", { exact: true }).locator("option:checked")).toHaveText("공격적인 멧돼지");
     await advance(page);
     expect(await applied(page)).toMatchObject({ ...pending, wait: Wait.START });
     await expect(page.locator(".pending")).toHaveCount(0);

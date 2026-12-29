@@ -7,8 +7,8 @@ mod common;
 
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, add_division, edge, empty_world, grid, province};
-use sim::{ArmyId, FactionId, ProvinceId, World};
-use staff::{Assignment, Mission, Order, Refusal, Stance, Task, Wait};
+use sim::{ArmyId, FactionId, ProvinceId, Stance, World};
+use staff::{Assignment, Mission, Order, Refusal, Task, Wait};
 
 fn faction(n: u8) -> FactionId {
     FactionId::new(n).unwrap()
@@ -474,15 +474,11 @@ fn cancelling_a_corps_preserves_direct_moves_and_retreats() {
     }
     let mut engine = Engine::new(world);
     let mut state = engine.initial_state(4);
-    let aggressive = Order::SetStance {
-        army: a,
-        stance: Stance::Aggressive,
-    };
+    state.seat(a, Stance::Aggressive);
     step(
         &mut engine,
         &mut state,
         &[
-            command(1, aggressive),
             front(1, a, 3),
             command(
                 1,

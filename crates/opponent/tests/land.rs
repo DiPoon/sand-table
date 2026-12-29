@@ -1,7 +1,8 @@
 //! 바다가 없는 판에서 상대가 내는 명령은 해군이 들어오기 전과 같다.
 //!
 //! 해군(이슈 #86)을 넣기 전의 상대끼리 둔 판을 기록해 두고(`testdata/reference/opponent/*.txt`), 바닷길을 지운 같은 지도에서
-//! 틱마다 같은 명령이 나오는지 본다. 바다를 다루는 코드가 땅의 판단을 건드리면 여기서 걸린다.
+//! 틱마다 같은 명령이 나오는지 본다. 바다를 다루는 코드가 땅의 판단을 건드리면 여기서 걸린다. 기록한 때의 상대는 군단장을 앉히지 않았으므로
+//! (이슈 #121) 고를 사람도 지운다. 군단장이 없는 판에서는 그때와 같은 명령을 낸다.
 //!
 //! 땅의 판단이나 규칙, 지도를 일부러 바꾼 날에만 `make reference`로 다시 쓴다. 바다의 일을 고치다가 깨졌으면 덮지 않는다.
 //!
@@ -28,13 +29,14 @@ fn path(scenario: &str, seed: u64) -> PathBuf {
     dir.join(format!("{scenario}-{seed}.txt"))
 }
 
-/// 바닷길과 군함을 지운 세계.
+/// 바닷길과 군함과 군단장을 지운 세계.
 fn dry(scenario: &str) -> World {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let mut world = data::load(&data, scenario).unwrap();
     for province in &mut world.provinces {
         province.lanes.clear();
     }
+    world.commanders.clear();
     let types = &world.unit_types;
     (world.initial_divisions).retain(|d| !types[d.unit_type.index()].naval);
     world

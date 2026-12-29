@@ -17,8 +17,9 @@ test.use({ viewport: { width: 1440, height: 860 } });
 const plan = (page: Page) => page.evaluate(() => {
   const { store } = window.sandtable;
   return {
-    armies: store.armies.map((a) => ({ id: a.id, field: a.field, parent: a.parent, stance: a.stance, running: a.running, orders: a.orderIds.map(String), queue: a.queue.map((m) => m.kind) })),
+    armies: store.armies.map((a) => ({ id: a.id, field: a.field, parent: a.parent, commander: a.commander, running: a.running, orders: a.orderIds.map(String), queue: a.queue.map((m) => m.kind) })),
     lines: store.production.list,
+    favored: [...store.supply.favored],
     receivers: store.production.receivers.map((r) => r.army),
     rally: [...store.supply.rally],
   };
@@ -26,7 +27,7 @@ const plan = (page: Page) => page.evaluate(() => {
 /** Where every division goes. */
 const ways = (page: Page) => page.evaluate(() =>
   window.sandtable.store.divisions.filter((d) => d.own).map((d) => ({ id: d.id, path: [...d.path], waypoints: [...d.waypoints], post: d.post })));
-const stance = (page: Page, corps: number) => page.evaluate((id) => window.sandtable.store.army(id)!.stance, corps);
+const favored = (page: Page, corps: number) => page.evaluate((id) => window.sandtable.store.supply.favored.includes(id), corps);
 const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
 /** The tick of the match, asked of the server itself. */
 const serverTick = async (port: number) => ((await (await fetch(`http://127.0.0.1:${port}/api/match?id=default`)).json()) as { tick: number }).tick;
@@ -125,7 +126,7 @@ test("the plan is the same after a reload and in another browser, and what never
       });
       const { lines } = await plan(home);
       await order(home,
-        { case: "setStance", value: { armyId: first, stance: 3 } },
+        { case: "favorCorps", value: { armyId: first, on: true } },
         { case: "createField", value: { armyId: first } },
         { case: "queueOrder", value: { armyId: second, orderId: 1n, task: { kind: 1, provinces: [land] } } },
         { case: "queueOrder", value: { armyId: second, orderId: 2n, task: { kind: 2, provinces: [land] } } },
@@ -135,11 +136,18 @@ test("the plan is the same after a reload and in another browser, and what never
         { case: "rallyStock", value: { province: land, on: true } },
         { case: "setProduction", value: { list: { ...lines, stock: 700, works: 5, lines: lines.lines.map((l) => ({ ...l, on: true })) } } },
       );
+      const cautious = await home.evaluate((armyId) => {
+        const { session, store } = window.sandtable;
+        const { id } = store.static!.commanders.find((c) => c.key === "careful_1")!;
+        session.command({ case: "setCommander", value: { armyId, commander: id } });
+        return id;
+      }, second);
       await resume(home);
       const at = await tick(home);
       await home.waitForFunction((t) => window.sandtable.store.tick >= t, at + 30);
       await pause(home);
       const [decided, going, stands] = [await plan(home), await ways(home), await tick(home)];
+      expect(decided.armies.find((a) => a.id === second)!.commander).toBe(cautious);
       expect(going.filter((d) => d.path.length).length, "some are on their way").toBeGreaterThan(3);
       expect(decided.armies.find((a) => a.id === second)).toMatchObject({ running: true, orders: [expect.anything(), expect.anything()] });
       expect(decided.armies.some((a) => a.field), "a field army").toBe(true);
@@ -190,7 +198,7 @@ test("the plan is the same after a reload and in another browser, and what never
       await elsewhere(home, browser, async (other) => {
         await settled(other);
         expect(await plan(other)).toEqual(before);
-        await order(other, { case: "setStance", value: { armyId: second, stance: 1 } }, { case: "cancelOrders", value: { armyId: third } });
+        await order(other, { case: "favorCorps", value: { armyId: second, on: true } }, { case: "cancelOrders", value: { armyId: third } });
         there = await plan(other);
         expect(there).not.toEqual(before);
       }, relay.url);
@@ -200,19 +208,19 @@ test("the plan is the same after a reload and in another browser, and what never
 
     await test.step("a decision that never got to the server is told of, over a lost connection and over a reload", async () => {
       const kept = relay.kept.length;
-      await order(home, { case: "setStance", value: { armyId: first, stance: 2 } });
+      await order(home, { case: "favorCorps", value: { armyId: first, on: false } });
       await expect.poll(() => relay.kept.length).toBeGreaterThan(kept); // the server gets this one: what is held back is only what comes after
       for (const reload of [false, true]) {
         relay.holdUp();
-        await order(home, { case: "setStance", value: { armyId: first, stance: 3 } });
-        expect(await stance(home, first)).toBe(3);
+        await order(home, { case: "favorCorps", value: { armyId: first, on: true } });
+        expect(await favored(home, first)).toBe(true);
         if (reload) {
           relay.cut();
           await home.reload();
           await home.waitForFunction(() => window.sandtable?.store.joined);
         } else relay.cut();
         await expect(toast(home, UNDONE)).toBeVisible();
-        await expect.poll(() => stance(home, first)).toBe(2);
+        await expect.poll(() => favored(home, first)).toBe(false);
         await home.reload(); // told once
         await home.waitForFunction(() => window.sandtable?.store.joined);
         await settled(home);

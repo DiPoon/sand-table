@@ -114,12 +114,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 15u32.to_le_bytes());
+    assert_eq!(bytes[..4], 16u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 14;
+    other_format[0] = 15;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(14))
+        Err(DecodeError::UnknownFormat(15))
     );
 }
 

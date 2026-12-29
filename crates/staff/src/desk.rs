@@ -161,7 +161,7 @@ impl Desk {
         self.founding = 0;
         self.gathering.clear();
         let rebuilt = self.see_sites(view);
-        let gone = self.meet_corps(view);
+        let gone = self.meet_corps(map, view);
         self.enemies.clear();
         let enemies = view.divisions.iter().filter(|d| d.own.is_none());
         self.enemies.extend(enemies.map(Enemy::seen));
@@ -238,8 +238,9 @@ impl Desk {
 
     /// 서버에 있는 군단을 조직의 목록에 넣고, 없어진 것은 뺀다. 야전군은 서버가 모르는 참모의 것이다.
     ///
-    /// 해체한 군단의 번호로 새 군단이 생겼으면 걸어 둔 것을 잇지 않는다. 해체한 군단들을 돌려준다.
-    pub(crate) fn meet_corps(&mut self, view: &View) -> Vec<ArmyId> {
+    /// 해체한 군단의 번호로 새 군단이 생겼으면 걸어 둔 것을 잇지 않는다. 성향이 다른 군단장이 앉았으면(비었거나) 자리를 다시
+    /// 나눈다. 해체한 군단들을 돌려준다.
+    pub(crate) fn meet_corps(&mut self, map: &Map, view: &View) -> Vec<ArmyId> {
         let gone = self.dissolved(view);
         for &id in &gone {
             if let Some(i) = army::find(&self.armies, id) {
@@ -249,12 +250,18 @@ impl Desk {
         }
         for seen in &view.armies {
             let known = self.armies.binary_search_by_key(&seen.id, |a| a.id);
+            let stance = map.rules.stance(seen.commander);
             let i = known.unwrap_or_else(|i| {
-                let new = Army::corps(seen.id, seen.name.clone());
+                let mut new = Army::corps(seen.id, seen.name.clone());
+                new.stance = stance;
                 self.armies.insert(i, new);
                 i
             });
             let army = &mut self.armies[i];
+            if army.stance != stance {
+                army.stance = stance;
+                army.redeploy = true;
+            }
             if army.name != seen.name {
                 army.name.clone_from(&seen.name);
             }
@@ -288,7 +295,7 @@ impl Desk {
         view: &View,
         pending: &[sim::Order],
     ) -> Vec<ArmyId> {
-        let mut gone = self.meet_corps(view);
+        let mut gone = self.meet_corps(map, view);
         self.founding = 0;
         for index in 0..self.divisions.len() {
             let seen = view.division(self.divisions[index].id);

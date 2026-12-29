@@ -601,7 +601,7 @@ async fn corps_over_the_wire() {
     };
     assert_eq!((armies(&a), armies(&b)), (vec![1], vec![2]));
     let data = a.static_data.as_ref().unwrap();
-    assert_eq!((data.commanders.len(), data.max_queued), (2, 3));
+    assert_eq!((data.commanders.len(), data.max_queued), (9, 3));
     assert_eq!(data.operations.as_ref().unwrap().thresholds[0].min_org, 900);
 
     let seat = |army| Order::SetCommander {

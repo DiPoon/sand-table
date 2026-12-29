@@ -6,10 +6,10 @@
 use std::collections::BTreeSet;
 
 use opponent::{Landing, Opponent, Phase, Policy, tuning};
-use sim::testkit::{add_army, add_division, flood, grid, infantry, warship};
+use sim::testkit::{add_army, add_division, flood, grid, infantry, plain_commanders, warship};
 use sim::{
-    Command, Division, DivisionId, Engine, Entry, FactionId, Job, Order, ProvinceId, Role, State,
-    UnitTypeId, World,
+    Command, Division, DivisionId, Engine, Entry, FactionId, Job, Order, ProvinceId, Role, Stance,
+    State, UnitTypeId, World,
 };
 use view::View;
 
@@ -171,6 +171,7 @@ fn two_islands(ours: usize, theirs: usize, ships: usize) -> World {
 fn an_attacker_lands_on_an_empty_coast() {
     let mut world = two_islands(16, 0, 3);
     world.unit_types[1].speed = 2; // 군함이 군단보다 늦게 온다
+    world.commanders = plain_commanders();
     let mut g = Match::new(world, [ATTACK, None]);
     g.until("a landing is planned", 300, |g| {
         g.opponent(0).general().landing().is_some()
@@ -184,6 +185,12 @@ fn an_attacker_lands_on_an_empty_coast() {
     }
     let escorts = g.of(0, true).filter(|d| d.location == landing.waters);
     assert!(escorts.count() >= tuning::ESCORT);
+    // 건너가는 군단에는 공격적인 사람이, 남는 군단에는 신중한 사람이 앉아 있다.
+    for army in &View::build(&g.world, &g.state, side(0)).armies {
+        let leads = army.commander.map(|c| g.world.commanders[c.index()].stance);
+        let expected = [Stance::Cautious, Stance::Aggressive][usize::from(army.id == landing.army)];
+        assert_eq!(leads, Some(expected), "{}", army.name);
+    }
     g.until("the port is taken", 400, |g| {
         g.state.controller(p(8)) == Some(side(0))
     });

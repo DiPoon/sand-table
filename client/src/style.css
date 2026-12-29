@@ -2663,6 +2663,17 @@ canvas.map.drawing {
   background: #1a1f25;
   border: 1px solid #4b5969;
 }
+.commander-of {
+  max-width: 130px;
+  font-size: 13px;
+  color: #b8c4d0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.commander-of[hidden] {
+  display: none;
+}
 .attack:enabled {
   color: #ffeaa8;
   border-color: #b59238;

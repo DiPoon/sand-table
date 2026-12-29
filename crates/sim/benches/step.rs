@@ -206,6 +206,7 @@ fn floods(c: &mut Criterion) {
     world.commanders.push(sim::Commander {
         key: "c".into(),
         name: "C".into(),
+        stance: sim::Stance::Balanced,
         attack_bonus: 0,
         defense_bonus: 0,
     });

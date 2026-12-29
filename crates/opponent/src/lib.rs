@@ -24,8 +24,9 @@
 //! 4. `organize.rs`: 군단을 묶어 국경에 세우고 자동 생산 목록을 정한다. 두 방침이 함께 쓴다.
 //! 5. `offensive.rs`: 어디를 무엇으로 칠지, 언제 거둘지.
 //! 6. `navy.rs`: 항구를 지키고, 군함을 세우고, 상륙한다.
-//! 7. `ground.rs`: 뷰에서 읽은 땅. 이어진 땅, 국경, 보이는 적의 힘.
-//! 8. `written.rs`: 시나리오가 방침을 "자유"로 둔 나라의 방침을 판의 시드로 정한다.
+//! 7. `commanders.rs`: 군단이 맡은 일에 맞는 군단장을 앉힌다.
+//! 8. `ground.rs`: 뷰에서 읽은 땅. 이어진 땅, 국경, 보이는 적의 힘.
+//! 9. `written.rs`: 시나리오가 방침을 "자유"로 둔 나라의 방침을 판의 시드로 정한다.
 //!
 //! 시계도 난수도 없고 `no_std`다: 같은 뷰를 같은 차례로 주면 어느 기계에서나 같은 명령을 낸다.
 
@@ -39,6 +40,7 @@ use sim::{FactionId, World};
 use staff::{Map, Order, Staff};
 use view::View;
 
+mod commanders;
 mod general;
 mod ground;
 mod lanes;
@@ -149,6 +151,7 @@ impl Opponent {
                 self.staff.production().raise,
             ));
             orders.extend(navy::Navy::build(ground));
+            orders.extend(commanders::seat(ground, |id| self.general.duty(id)));
         }
         orders
     }

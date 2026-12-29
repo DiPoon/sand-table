@@ -4,7 +4,6 @@ use alloc::vec::Vec;
 
 use sim::{ArmyId, CorpsRef, DivisionId, Membership, ProvinceId, WorkId};
 
-use crate::army::Stance;
 use crate::objectives::Task;
 use crate::production::ProductionList;
 
@@ -167,13 +166,6 @@ pub enum Order {
         troops: Vec<DivisionId>,
         /// 가려는 땅.
         to: ProvinceId,
-    },
-    /// 군단의 성향을 고른다.
-    SetStance {
-        /// 군단.
-        army: ArmyId,
-        /// 성향.
-        stance: Stance,
     },
     /// 자동 생산 목록을 통째로 바꾼다. 다음 뷰부터 그대로 시킨다.
     SetProduction(ProductionList),

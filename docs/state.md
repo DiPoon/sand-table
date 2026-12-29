@@ -31,7 +31,7 @@
 data/
 ├── rules.yaml                # 전투·시야·작전·경제 상수, 지형 타입
 ├── units.yaml                # 유닛 타입(보병사단, 돌파사단, 기갑사단, 군함)
-├── commanders.yaml           # 지휘관 (지금은 시험용 둘)
+├── commanders.yaml           # 지휘관 아홉 (세 유형에 셋씩)
 ├── maps/sample.yaml          # 프로빈스 + 간선 (손으로 쓴 16칸)
 ├── maps/generated.yaml       # sandtable-mapgen이 만든 맵 (강, 철도 포함)
 ├── maps/lifeline.yaml        # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵 (손으로 쓴 42칸)
@@ -68,8 +68,9 @@ railways:
   reinforce_chance: 20      # 예비대에서 전선으로 합류할 틱당 확률 (‰)
 
 # commanders.yaml (모두 ‰)
-- id: bold
-  name: Test Commander (Bold)
+- id: aggressive_1
+  name: 공격적인 멧돼지
+  stance: aggressive        # careful, balanced, aggressive: 참모가 그 군단으로 싸우는 법
   attack_bonus: 60          # 공격 전선의 공격력
   defense_bonus: 0          # 방어 측으로 받는 피해의 감소
 
@@ -114,7 +115,7 @@ naval:
 operations:
   army_size: 20             # 군단장의 보정이 온전한 사단 수
   max_queued: 3             # 현재 작전 다음에 예약할 수 있는 수
-  modes:                    # 군단의 성향마다, 새로 공격에 나서는 데 필요한 최소 조직력과 병력 (‰)
+  modes:                    # 군단장의 성향마다, 새로 공격에 나서는 데 필요한 최소 조직력과 병력 (‰)
     careful:    {min_org: 900, min_strength: 750}
     balanced:   {min_org: 650, min_strength: 450}
     aggressive: {min_org: 300, min_strength: 150}
@@ -188,7 +189,7 @@ operations:
 `State`를 바이트열로 바꾸는 방법은 하나뿐이다.
 
 - 정수는 고정 폭 little-endian, `bool`은 1바이트(0/1), 문자열과 배열은 `u32 길이 + 원소`.
-- 맨 앞에 형식 버전 15(u32)을 쓰고 이어서 §4의 표 순서대로 쓴다. `sim_version`도 15다. 이전 버전의 저장 파일은 읽기 전에 헤더로 구분한다.
+- 맨 앞에 형식 버전 16(u32)을 쓰고 이어서 §4의 표 순서대로 쓴다. `sim_version`도 16이다. 이전 버전의 저장 파일은 읽기 전에 헤더로 구분한다.
 - 같은 상태는 항상 같은 바이트가 된다.
 
 이 바이트열을 세 곳에서 쓴다: **상태 해시의 입력**, **스냅샷 본문**, 그리고 명령 레코드도 같은 방식으로 인코딩한다. 인코더가 하나이므로 "스냅샷에 들어가는 것 = 해시가 덮는 것"이 보장된다.

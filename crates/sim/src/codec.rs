@@ -28,7 +28,8 @@ use crate::verdict::{Defeat, DefeatCause};
 use crate::works::{ByList, Hold, Job, Structure, Work};
 use crate::world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, Lane,
-    ModeThreshold, NavalRules, OperationRules, Province, River, Rules, Terrain, UnitType, World,
+    ModeThreshold, NavalRules, OperationRules, Province, River, Rules, Stance, Terrain, UnitType,
+    World,
 };
 
 /// 상태와 데이터의 인코딩 형식 버전. 2에서 군과 작전의 필드가 들어왔다(operations-plan.md §5.11).
@@ -47,7 +48,9 @@ use crate::world::{
 /// 걸어 둔 보내기와 철거하는 일, 보통 칸과 길의 상수가 들어왔다(economy.md).
 /// 14에서 일에 누가 시켰고 누가 멈췄는지가, 명령에 목록의 표지와 군단을 만든 틱이 들어왔다.
 /// 15에서 바다가 들어왔다: 군함이 보급을 쳤는지, 보내기와 칸마다 잃은 양, 바닷길과 바다의 상수.
-const FORMAT: u32 = 15;
+///
+/// 16에서 군단장에 성향이 들어왔다. 정적 데이터에만 있고 상태의 모양과 규칙은 15와 같다.
+const FORMAT: u32 = 16;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1305,11 +1308,17 @@ fn encode_commander(e: &mut Encoder, commander: &Commander) {
     let Commander {
         key,
         name,
+        stance,
         attack_bonus,
         defense_bonus,
     } = commander;
     e.str(key);
     e.str(name);
+    e.u8(match stance {
+        Stance::Cautious => 0,
+        Stance::Balanced => 1,
+        Stance::Aggressive => 2,
+    });
     e.i64(*attack_bonus);
     e.i64(*defense_bonus);
 }

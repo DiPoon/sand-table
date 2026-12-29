@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MissionKind, Stance, Wait, Ending } from "./gen/sandtable/v1/staff_pb";
+import { MissionKind, Wait, Ending } from "./gen/sandtable/v1/staff_pb";
 import { Guide, type Scene, teaches } from "./guide";
 import type { Army, Mission, StaticInfo } from "./store";
 import { S } from "./strings";
@@ -9,7 +9,7 @@ const mission = (kind: MissionKind): Mission => ({ kind, targets: [1], territory
 /** A corps with these orders. */
 function corps(id: number, orders: MissionKind[] = [], more: Partial<Army> = {}): Army {
   return {
-    id, name: `${id}`, commander: 0, stance: Stance.BALANCED, queue: orders.map(mission), orderIds: orders.map((_, i) => BigInt(i + 1)),
+    id, name: `${id}`, commander: 0, queue: orders.map(mission), orderIds: orders.map((_, i) => BigInt(i + 1)),
     lastOrderId: BigInt(orders.length), running: false, wait: Wait.UNSPECIFIED, field: false, dissolved: false, founded: 0, place: id, parent: 0,
     waypoints: [], pins: [], sectors: [], due: [], sweepLost: false, resumes: false, gathered: false, endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
   };

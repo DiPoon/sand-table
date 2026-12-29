@@ -111,6 +111,8 @@ pub(crate) struct ModeFile {
 pub(crate) struct CommanderFile {
     pub id: String,
     pub name: String,
+    /// `careful`, `balanced`, `aggressive` 가운데 하나. `operations.modes`의 이름과 같다. 꼭 적는다.
+    pub stance: String,
     pub attack_bonus: i64,
     pub defense_bonus: i64,
 }

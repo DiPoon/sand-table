@@ -22,9 +22,9 @@ import type {
   Welcome,
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { Halt, type MatchPhase, RemoveReason, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, type MatchPhase, RemoveReason, Stance, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import {
-  type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan, Stance,
+  type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan,
   type TaskKind, Wait, type BrokenEscort_Reason,
 } from "./gen/sandtable/v1/staff_pb";
 import { Designator, missionFrom } from "./area";
@@ -120,6 +120,7 @@ export interface Commander {
   id: number; // index + 1; 0 means none
   key: string;
   name: string;
+  stance: Stance;
   attackBonus: number;
   defenseBonus: number;
 }
@@ -232,6 +233,7 @@ export class StaticInfo {
       id: i + 1,
       key: c.key,
       name: c.name,
+      stance: c.stance,
       attackBonus: Number(c.attackBonus),
       defenseBonus: Number(c.defenseBonus),
     }));
@@ -280,6 +282,11 @@ export class StaticInfo {
 
   faction(id: number): Faction | undefined {
     return id >= 1 ? this.factions[id - 1] : undefined;
+  }
+
+  /** How a corps under this commander fights; one without any is balanced. */
+  stance(commander: number): Stance {
+    return this.commander(commander)?.stance ?? Stance.BALANCED;
   }
 
   commander(id: number): Commander | undefined {
@@ -609,7 +616,6 @@ export interface Army {
   id: number;
   name: string;
   commander: number; // commander ID, 0 = none
-  stance: Stance; // of a corps
   queue: Mission[]; // current mission first
   orderIds: bigint[]; // one stable ID per mission, in queue order
   lastOrderId: bigint; // also includes missions that have ended or been removed
@@ -799,7 +805,6 @@ const unplanned = ({ id, name, commander, founded, place }: Corps): Army => ({
   commander,
   founded,
   place,
-  stance: Stance.BALANCED,
   field: false,
   dissolved: false,
   parent: 0,
@@ -826,7 +831,6 @@ function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "comma
     commander,
     founded,
     place,
-    stance: a.stance,
     field: a.field,
     dissolved: false,
     parent: a.parent,

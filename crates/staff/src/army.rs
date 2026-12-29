@@ -6,21 +6,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use sim::{ArmyId, CorpsRef, ProvinceId};
+use sim::{ArmyId, CorpsRef, ProvinceId, Stance};
 
 use crate::objectives::Mission;
-
-/// 군단의 성향. 언제 사단을 내보내고 얼마나 남겨 둘지를 정한다(operations.md §6).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum Stance {
-    /// 신중: 접경 한 칸에 한 사단을 남기고, 많이 회복한 뒤에 나선다.
-    Cautious,
-    /// 균형: 절반까지 내보낸다.
-    #[default]
-    Balanced,
-    /// 공격적: 전부 내보낼 수 있고, 덜 회복해도 나선다.
-    Aggressive,
-}
 
 /// 실행을 기다리거나 일부만 진행하는 까닭. 중지와 실패는 플레이어가 해제한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +73,7 @@ pub struct Army {
     pub(crate) founded: Option<u64>,
     /// 군단의 상위 야전군.
     pub parent: Option<ArmyId>,
-    /// 군단의 성향. 야전군은 쓰지 않는다.
+    /// 마지막 뷰에서 앉아 있던 군단장의 성향. 군단장이 없으면 균형이다. 야전군은 쓰지 않는다.
     pub stance: Stance,
     /// 배치를 다시 계산해야 하는가.
     pub(crate) redeploy: bool,

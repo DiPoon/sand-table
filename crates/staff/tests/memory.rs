@@ -522,6 +522,7 @@ fn missed_ticks_and_late_orders_are_survived() {
                 }
                 let arrives = state.tick + u64::try_from(dice.roll(4)).unwrap();
                 let faction = factions[f];
+                underway.extend(scripts[f].seats().into_iter().map(|seat| (arrives, seat)));
                 let given = staff.commands().into_iter();
                 underway.extend(given.map(|order| (arrives, Command { faction, order })));
             }
