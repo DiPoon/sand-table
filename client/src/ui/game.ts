@@ -1336,6 +1336,7 @@ export class Game {
     this.army = army;
     this.picked.clear();
     this.sector = 0;
+    this.armyBar.reveal();
     this.updatePanel();
     this.setTool(null);
   }
