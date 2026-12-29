@@ -5,8 +5,9 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { join, redrawn, resume, run } from "./army-match";
+import { url } from "./ports";
 
-const url = (port: number) => process.env.SANDTABLE_URL ?? `http://127.0.0.1:${port}`;
+const at = (port: number) => process.env.SANDTABLE_URL ?? url(port);
 
 async function shot(page: Page, name: string) {
   await redrawn(page);
@@ -23,7 +24,7 @@ async function match(page: Page): Promise<MatchInfo> {
 const others = `Object.fromEntries(s.divisions.filter((d) => d.faction !== s.factionId).map((d) => [d.id, d.province]))`;
 
 test.describe("on the map of Europe", () => {
-  test.use({ baseURL: url(8120), viewport: { width: 1280, height: 760 } });
+  test.use({ baseURL: at(8120), viewport: { width: 1280, height: 760 } });
 
   test("the neighbours come to the border and cross it, and the match waits for its person", async ({ page, context }) => {
     test.setTimeout(420_000);
@@ -99,7 +100,7 @@ async function shot2(page: Page, name: string) {
 }
 
 test.describe("on the symmetric map", () => {
-  test.use({ baseURL: url(8121) });
+  test.use({ baseURL: at(8121) });
 
   test("turned off in the lobby, the nation stays free for someone who comes later", async ({ page, context }) => {
     await join(page, "alice", "fuzaldhas");

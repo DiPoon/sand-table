@@ -4,8 +4,9 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { advance, applied, clickCell, focus, join, pause, planned, pointAt, redrawn, run } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8140", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: process.env.SANDTABLE_URL ?? url(8140), viewport: { width: 1440, height: 860 } });
 
 async function shot(page: Page, name: string) {
   await redrawn(page);

@@ -1,9 +1,10 @@
 // The generated map, on its own server (see playwright.config.ts).
 import { expect, test, type Page } from "@playwright/test";
 import { largestFactory, written } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs the generated map on its own server");
-test.use({ baseURL: "http://127.0.0.1:8092" });
+test.use({ baseURL: url(8092) });
 
 /**
  * Waits until the camera has stopped and the frame showing it is drawn: hit
