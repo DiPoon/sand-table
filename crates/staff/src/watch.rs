@@ -147,11 +147,13 @@ impl Watch {
 }
 
 /// 군함 여럿의 힘. 병력의 합과 조직력의 합을 곱한다: 병력이 주는 피해이고 조직력이 버티는 시간이라, 수가 두 배면 네 배 세다.
+///
+/// 조직력이 없는 배도 없는 배가 아니다. 물러나기 전에 한 번은 되받아치므로, 똑같이 지친 배는 거기서 또 진다. 그래서 가장 약하게라도 센다.
 fn might(ships: impl Iterator<Item = (i32, i32)>) -> i64 {
     let sum = ships.fold((0_i64, 0_i64), |sum, (strength, org)| {
         (sum.0 + i64::from(strength), sum.1 + i64::from(org))
     });
-    sum.0.saturating_mul(sum.1)
+    sum.0.saturating_mul(sum.1.max(1))
 }
 
 /// 가는 길에서 가장 센 적과 그 바다.
@@ -329,13 +331,53 @@ impl Desk {
         might(ships.map(|d| (d.strength, d.org)))
     }
 
-    /// `at`으로 갈 때 견줄 우리의 힘. 제자리로는 쉬는 군함까지 모두 돌아간다.
-    fn might_for(&self, ships: &[DivisionId], watch: &Watch, at: ProvinceId) -> i64 {
+    /// `at`으로 갈 때 견줄 우리의 힘. 제자리로는 함께 돌아가는 무리 가운데 가장 센 것이다.
+    fn might_for(
+        &self,
+        look: &Lookout<'_>,
+        ships: &[DivisionId],
+        watch: &Watch,
+        at: ProvinceId,
+    ) -> i64 {
         if at != watch.home {
             return self.might_of(&self.ready(ships, watch));
         }
-        let all = ships.iter().filter_map(|&ship| self.on_watch(ship, watch));
-        self.might_of(&all.collect::<Vec<_>>())
+        let groups = self.homeward(look, ships, watch).into_values();
+        groups.map(|g| self.might_of(&g)).max().unwrap_or(0)
+    }
+
+    /// 제자리로 돌아갈 때 함께 싸울 무리. 선 칸마다 하나이고, 거기 선 배와 이미 제자리나 그 옆에 가 있는 배다. 딴 항구에서 저마다 쉬다가
+    /// 나은 배들은 따로 도착하므로, 함대의 힘을 다 더해 견주면 하나씩 들어가 하나씩 진다.
+    ///
+    /// 성한 배만 센다. 모두 쉬는 중이면 모두가 한 무리다: 쉬는 배가 갈 데는 [`Desk::berth`]가 저마다 따로 정한다.
+    fn homeward(
+        &self,
+        look: &Lookout<'_>,
+        ships: &[DivisionId],
+        watch: &Watch,
+    ) -> BTreeMap<ProvinceId, Vec<usize>> {
+        let on_watch = ships
+            .iter()
+            .filter_map(|&s| Some((s, self.on_watch(s, watch)?)));
+        let (fit, worn): (Vec<_>, Vec<_>) = on_watch.partition(|(s, _)| !watch.resting.contains(s));
+        let numbers = |ships: Vec<(DivisionId, usize)>| -> Vec<_> {
+            ships.into_iter().map(|(_, i)| i).collect()
+        };
+        let (fit, worn) = (numbers(fit), numbers(worn));
+        let place = |i: usize| self.divisions[i].location;
+        if fit.is_empty() {
+            let at = worn.first().map(|&i| place(i));
+            return at.into_iter().map(|at| (at, worn.clone())).collect();
+        }
+        let near: BTreeSet<_> = look.around(watch.home).collect();
+        let mut groups = BTreeMap::new();
+        for at in fit.iter().map(|&i| place(i)) {
+            let together = |&i: &usize| place(i) == at || near.contains(&place(i));
+            groups
+                .entry(at)
+                .or_insert_with(|| fit.iter().copied().filter(together).collect());
+        }
+        groups
     }
 
     /// 이 군함들 가운데 갈 수 있는 첫 배가 `to`까지 지날 칸들. 이미 거기로 가고 있으면 남은 길이고, 거기 서 있으면 비어 있다. 아무도 못 가면 `None`이다.
@@ -382,7 +424,7 @@ impl Desk {
         self.wear_out(look, ships, watch);
         let mut outmatched = core::mem::take(&mut watch.outmatched);
         outmatched.retain(|o| {
-            let ours = self.might_for(ships, watch, o.at);
+            let ours = self.might_for(look, ships, watch, o.at);
             let stronger = !look.visible(o.by) || look.might_at(o.by) > ours;
             tick < o.since.saturating_add(WARY) && stronger
         });
@@ -436,11 +478,14 @@ impl Desk {
         }
         let since = look.view.tick;
         let mut sighted = core::mem::take(&mut watch.sighted);
-        sighted.retain(|s| !look.visible(s.at) && since < s.since.saturating_add(REMEMBER));
+        // 비어 보여도 그 옆 바다가 보이지 않으면, 적은 거기로 비켰다가 다시 들어올 수 있다.
+        let searched = |sea| look.around(sea).all(|sea| look.visible(sea));
+        sighted.retain(|s| !searched(s.at) && since < s.since.saturating_add(REMEMBER));
         let seas: BTreeSet<_> = look.hostile().map(|d| d.province).collect();
         for at in seas {
             let might = look.might_at(at);
             if might > 0 {
+                sighted.retain(|s| s.at != at);
                 sighted.push(Sighted { at, might, since });
             }
         }
@@ -673,22 +718,29 @@ impl Desk {
             .iter()
             .filter_map(|&ship| Some((ship, self.on_watch(ship, watch)?)))
             .collect();
-        // 제자리나 그 이웃, 돌아가는 길에 더 센 적이 있으면 하나씩 돌아가 맞지 않고 밖에서 기다린다. 제자리에 남은 군함이 있으면 도우러 간다.
-        // 플레이어가 보낸 길이면 끼어들지 않는다.
-        let away = on_watch.iter().map(|&(_, i)| i);
-        let away: Vec<_> = away.filter(|i| !holds(self, i)).collect();
-        if watch.out.is_none()
-            && !watch.ordered
-            && !watch.is_outmatched(home)
-            && away.len() == on_watch.len()
-        {
-            let way = self.way_to(look, pathfinder, &away, home);
+        // 제자리나 그 이웃, 돌아가는 길에 더 센 적이 있으면 하나씩 돌아가 맞지 않고 밖에서 기다린다. 제자리에 남은 군함과 함께 이길 만하면
+        // 도우러 간다. 플레이어가 보낸 길이면 끼어들지 않는다.
+        let mut kept_out = BTreeMap::new();
+        let mut groups = BTreeMap::new();
+        if watch.out.is_none() && !watch.ordered {
+            groups = self.homeward(look, ships, watch);
+        }
+        for (&at, group) in &groups {
+            let there = |i: &usize| self.divisions[*i].location == at;
+            let there: Vec<_> = group.iter().copied().filter(there).collect();
+            let way = self.way_to(look, pathfinder, &there, home);
             let seas = way.map(|way| way.into_iter().chain(look.around(home)));
             let peril = seas.and_then(|seas| look.peril(seas));
-            let ours = self.might_for(ships, watch, home);
-            if let Some(peril) = peril.filter(|peril| peril.might > ours) {
-                watch.give_up(home, peril, look.view.tick);
+            if let Some(peril) = peril.filter(|p| at != home && p.might > self.might_of(group)) {
+                kept_out.insert(at, peril);
             }
+        }
+        let none_home = !groups.values().flatten().any(|i| holds(self, i));
+        if let Some(&peril) = kept_out.values().next()
+            && kept_out.len() == groups.len()
+            && none_home
+        {
+            watch.give_up(home, peril, look.view.tick);
         }
         let mut sent = false;
         for &(ship, i) in &on_watch {
@@ -711,6 +763,7 @@ impl Desk {
                 }
                 Some(sortie) => sortie.at,
                 None if watch.is_outmatched(home) && d.location != home => d.location,
+                None if kept_out.contains_key(&d.location) => d.location,
                 None => home,
             };
             if bound == goal {
