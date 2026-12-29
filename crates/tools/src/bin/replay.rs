@@ -61,6 +61,13 @@ fn main() -> ExitCode {
             if report.stopped {
                 println!("the host ended the match at tick {}", report.last_tick);
             }
+            if report.torn_bytes > 0 {
+                println!(
+                    "note: the last {} bytes of the log do not read, so nothing after tick {} was \
+                     checked; the server cuts them off when it opens the match",
+                    report.torn_bytes, report.last_tick
+                );
+            }
             let used = match report.limit_from {
                 LimitFrom::Log => None,
                 LimitFrom::File => Some("the time-limit file"),

@@ -118,6 +118,30 @@ fn a_damaged_record_in_the_middle_is_reported() {
     );
 }
 
+/// 끝이 망가진 기록은 서버가 열 때 그만큼 잘린다. 맞는 데까지는 OK이지만 그것을 알린다.
+#[test]
+fn a_damaged_end_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    write_match(dir.path(), false);
+    let path = dir.path().join(LOG_FILE);
+    let whole = std::fs::read(&path).unwrap();
+    // 마지막 레코드(틱 288의 해시나 그 뒤의 명령)의 체크섬.
+    let mut bytes = whole.clone();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0x40;
+    std::fs::write(&path, &bytes).unwrap();
+    let (code, text) = replay(dir.path());
+    assert_eq!(code, Some(0), "{text}");
+    let cut = CommandLog::open(&path).unwrap().torn_bytes;
+    assert!(cut > 0);
+    let note = format!("note: the last {cut} bytes of the log do not read");
+    assert!(text.contains("OK: ") && text.contains(&note), "{text}");
+
+    std::fs::write(&path, &whole).unwrap();
+    let (_, text) = replay(dir.path());
+    assert!(!text.contains("do not read"), "{text}");
+}
+
 #[test]
 fn a_directory_without_a_log_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
