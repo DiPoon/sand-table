@@ -17,8 +17,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{Army, ArmyId, DivisionId, FactionId, Job, ProvinceId, UnitTypeId};
-use staff::{Fleet, Map, Mission, Order, Staff, Task};
+use sim::{ArmyId, DivisionId, FactionId, Job, ProvinceId, UnitTypeId};
+use staff::{Army, Fleet, Map, Mission, Order, Staff, Task};
 use view::{DivisionView, View};
 
 use crate::ground::{Ground, full_power, power};
