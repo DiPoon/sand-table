@@ -99,6 +99,9 @@ function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standi
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
+  // Not some of them: all are at sea, where an operation calls nobody.
+  const led = wait === Wait.APART && destination === undefined ? followers(store, army, plans).filter((d) => !d.retreating) : [];
+  if (led.length && led.every((d) => store.afloat(d) && !d.path.length)) return { short: S.roster.doing.adrift, text: S.standing.adrift(led.length), waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
     const over = wait === Wait.NO_PATH ? overLand(store, army, plans) : undefined;

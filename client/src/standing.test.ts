@@ -5,6 +5,7 @@ import { Ending, Lack, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { doing, leftOut } from "./roster";
 import { directlyLed, standApart, standing } from "./standing";
 import { type Army, type Division, type Mission, Store, StaticInfo } from "./store";
+import { S } from "./strings";
 
 // Ours are 0 and 1, the enemy's is 2. Cautious corps set out at 90% organization, balanced ones at 65%.
 const st = new StaticInfo(create(StaticDataSchema, {
@@ -52,6 +53,17 @@ describe("what a corps is at", () => {
     expect(short(army(1))).toBe("정지");
     const field = army(9, { field: true, ...destroy });
     expect(short(army(1, { parent: 9 }), [], [field])).toBe("야전군 작전");
+  });
+
+  it("is said to wait at sea if all of it is there, and to be apart if some are", () => {
+    const front = army(1, { queue: [mission(MissionKind.FRONT)], orderIds: [1n], running: true, wait: Wait.APART });
+    const at = (...provinces: number[]) => {
+      const store = makeStore(provinces.map((province, i) => division(i + 1, { province })), [front]);
+      store.afloat = (d) => d.province === 3;
+      return standing(store, front, [front]);
+    };
+    expect(at(3, 3)).toEqual({ short: "바다에서 기다림", text: S.standing.adrift(2), waits: true });
+    expect(at(3, 1).short).toBe("일부 떨어져 있음");
   });
 
   it("is not said to stand still while divisions of it are on the water", () => {

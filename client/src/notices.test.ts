@@ -1,10 +1,10 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, ProductionKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, ProductionKind, ProductionProgress, Wait } from "./gen/sandtable/v1/staff_pb";
 import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, OVER_FOR, refusal, STOPPED_FOR, Watch } from "./notices";
 import type { Advice } from "./lack";
-import { type Army, type Division, type Mission, type OwnProvince, Store, StaticInfo } from "./store";
+import { type Army, type Division, type Mission, type OwnProvince, RAIL_DAY, Store, StaticInfo } from "./store";
 import { S, span } from "./strings";
 
 const st = new StaticInfo(create(StaticDataSchema, {
@@ -40,6 +40,32 @@ describe("what is news", () => {
       { kind: "taken", factory: true, hub: true, province: 0 },
     ]);
     expect(watch.observe(store)).toEqual([]);
+  });
+
+  it("is that no corps can get new divisions, a day after it began, once", () => {
+    const store = makeStore(500);
+    store.armies = [{ id: 1, name: "First" }, { id: 2, name: "Second" }] as Army[];
+    store.divisions = [{ ...division(1), army: 1 }];
+    const watch = new Watch();
+    const { WORKING, NO_HUB, BARREN, GIVEN_UP } = ProductionProgress;
+    const days = (ticks: number, ...progress: ProductionProgress[]) => {
+      store.production = { ...store.production, receivers: progress.map((progress, i) => ({ army: i + 1, progress })) };
+      return Array.from({ length: ticks }, () => (store.tick++, watch.observe(store))).flat();
+    };
+    expect(days(3, WORKING)).toEqual([]);
+    expect(days(RAIL_DAY, NO_HUB)).toEqual([]); // as long as it crosses the sea
+    expect(days(1, WORKING)).toEqual([]);
+    expect(days(RAIL_DAY, NO_HUB)).toEqual([]);
+    const news = days(1, NO_HUB);
+    expect(news).toEqual([{ kind: "unmade", name: "First", count: 1, barren: false, province: 1 }]);
+    expect(bundle(news, String)).toEqual({ text: S.notice.unmade("First", false), province: 1 });
+    expect(days(5 * RAIL_DAY, NO_HUB)).toEqual([]);
+    // Another corps gets them.
+    expect(days(3 * RAIL_DAY, NO_HUB, WORKING)).toEqual([]);
+    expect(days(RAIL_DAY + 1, BARREN, BARREN)).toMatchObject([{ count: 2, barren: true }]);
+    expect(days(1, WORKING)).toEqual([]);
+    // What the player called off is none.
+    expect(days(3 * RAIL_DAY, GIVEN_UP)).toEqual([]);
   });
 
   /** Eight factories at hubs in a row of which the last has no way to another; each makes one a tick. */
@@ -255,7 +281,7 @@ describe("what became of operations", () => {
     endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
   });
   const look = (watch: ArmyWatch, controllers: number[], ...armies: Army[]) =>
-    watch.observe({ armies, factionId: 1, provinces: controllers.map((controller) => ({ controller }) as Store["provinces"][number]) }).map((e) => `${e.army} ${e.kind}`);
+    watch.observe({ armies, static: null, factionId: 1, provinces: controllers.map((controller) => ({ controller }) as Store["provinces"][number]) }).map((e) => `${e.army} ${e.kind}`);
 
   it("starts over for a corps that has the ID of one that was dissolved", () => {
     const broken = { wait: Wait.FAILED, ending: Ending.DESTROY, endedOrder: 1n };
@@ -283,6 +309,25 @@ describe("what became of operations", () => {
     const other = new ArmyWatch();
     look(other, [], army(1));
     expect(look(other, [], both)).toEqual(["1 destroy", "1 gathered"]);
+  });
+
+  it("says in one line that all are at sea, where they can go on with nothing", () => {
+    const sea = { isSea: (p: number) => p === 3 } as unknown as StaticInfo;
+    const front = { queue: [mission(MissionKind.FRONT)], orderIds: [1n] };
+    const told = (goal: number, ...after: Army[]) => {
+      const watch = new ArmyWatch();
+      const see = (armies: Army[]) => watch.observe({ armies, static: sea, factionId: 1, provinces: [] }).map((e) => `${e.army} ${e.kind}`);
+      see([army(1, { parent: 9, destination: goal }), ...after.slice(1)]);
+      return [see(after), see(after)].flat();
+    };
+    const gone = { ...front, running: true, gathered: true, wait: Wait.APART };
+    expect(told(3, army(1, gone))).toEqual(["1 moored"]);
+    expect(told(2, army(1, gone))).toEqual(["1 resumed", "1 apart"]);
+    // Nor does the button to run what is left help there.
+    expect(told(3, army(1, { ...front, gathered: true, wait: Wait.PAUSED }))).toEqual(["1 moored"]);
+    expect(told(3, army(1, { parent: 9, gathered: true }), army(9, { field: true, ...front, running: true }))).toEqual(["1 moored"]);
+    // Without an operation there is nothing to go on with.
+    expect(told(3, army(1, { gathered: true }))).toEqual(["1 gathered"]);
   });
 
   it("says where a corps goes that has gathered: back to its operations, to those of its field army, or nowhere", () => {
@@ -357,7 +402,7 @@ describe("what became of operations", () => {
 
   it("is about the corps of that time, not about a later one that has its ID", () => {
     const watch = new ArmyWatch();
-    const over = (founded: number) => watch.observe({ armies: [army(1, { founded, wait: Wait.FAILED })], factionId: 1, provinces: [] });
+    const over = (founded: number) => watch.observe({ armies: [army(1, { founded, wait: Wait.FAILED })], static: null, factionId: 1, provinces: [] });
     const both = [...over(3), ...over(8)];
     expect(armyNotices(both).map((n) => n.armies)).toEqual([[{ id: 1, founded: 3 }, { id: 1, founded: 8 }]]);
   });

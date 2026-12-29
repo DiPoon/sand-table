@@ -3,9 +3,10 @@
 // want of room. Compares each view with the one before. Knows the store, not the DOM.
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, ProductionProgress, Wait } from "./gen/sandtable/v1/staff_pb";
 import { type Advice, adviceFor, cutOff, Survey } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
+import { RAIL_DAY } from "./store";
 import { gatheredBy, gathersAt, leftOut } from "./roster";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
@@ -17,6 +18,8 @@ export type Happening =
   | { kind: "raised"; name: string; province: number; ship: boolean; waits?: boolean }
   // Such as were there when the player came in: `count` of one corps, the first of them at `province`.
   | { kind: "waiting"; count: number; province: number }
+  // No corps that takes new divisions can get any: the first of them, and how many there are.
+  | { kind: "unmade"; name: string; count: number; barren: boolean; province?: number }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
   | { kind: "empty" }
   | { kind: "stopped"; province: number; advice: Advice };
@@ -47,6 +50,8 @@ export function runDry(store: Store): boolean {
   return storage > 0 && stock <= storage * DRY;
 }
 
+const OUT_OF_REACH: ReadonlySet<ProductionProgress> = new Set([ProductionProgress.NO_HUB, ProductionProgress.BARREN]);
+
 interface Seen {
   divisions: Map<number, { name: string; province: number; ship: boolean }>;
   facilities: { own: boolean; factory: number; hub: number }[];
@@ -73,6 +78,9 @@ export class Watch {
   /** For how many views on end the loss was news, and for how many it was next to nothing. */
   private heavy = 0;
   private calm = 0;
+
+  /** Since when no corps can get new divisions, and whether that was told. */
+  private unmade: { since: number; told: boolean } | null = null;
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -160,6 +168,7 @@ export class Watch {
         built(WorkKind.RAIL, r.level, r.a, r.b);
       }
     }
+    news.push(...this.watchReceivers(store));
     if (!this.dry && runDry(store)) {
       this.dry = true;
       // A list that spends all there is does what it was asked to.
@@ -167,6 +176,25 @@ export class Watch {
     } else if (stock >= storage * REFILLED) this.dry = false;
     news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province, survey) })));
     return news;
+  }
+
+  /**
+   * That the list makes no divisions since all the corps that take them are out of reach. It is so for as long as a corps
+   * crosses the sea, so it is told after a day. What the player called off is no news.
+   */
+  private watchReceivers(store: Store): Happening[] {
+    const { receivers } = store.production;
+    const out = receivers.filter((r) => OUT_OF_REACH.has(r.progress));
+    if (!out.length || receivers.some((r) => !OUT_OF_REACH.has(r.progress) && r.progress !== ProductionProgress.GIVEN_UP)) {
+      this.unmade = null;
+      return [];
+    }
+    this.unmade ??= { since: store.tick, told: false };
+    if (this.unmade.told || store.tick - this.unmade.since < RAIL_DAY) return [];
+    this.unmade.told = true;
+    const [first] = out;
+    const province = store.divisions.find((d) => d.own && d.army === first.army)?.province;
+    return [{ kind: "unmade", name: store.army(first.army)?.name ?? "", count: out.length, barren: out.every((r) => r.progress === ProductionProgress.BARREN), province }];
   }
 
   /**
@@ -235,6 +263,8 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   const already = news.filter((n) => n.kind === "waiting");
   if (already.length) parts.push(S.notice.waiting(already.reduce((n, { count }) => n + count, 0)));
   if (ships.length) parts.push(ships.length === 1 ? S.notice.ship(ships[0].name) : S.notice.ships(ships.length));
+  const unmade = news.find((n) => n.kind === "unmade");
+  if (unmade) parts.push(S.notice.unmade(unmade.count > 1 ? S.organizations(unmade.count, 0) : unmade.name, unmade.barren));
   if (sites.length === 1) {
     const [{ facility, province, level }] = sites;
     parts.push(S.notice.built(facility === WorkKind.HUB ? S.supplyHub : S.factory, nameOf(province), level));
@@ -249,7 +279,7 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
     const helps = (advice: Advice) => stopped.filter((n) => n.advice === advice).length;
     parts.push(S.advice[stopped.map((n) => n.advice).reduce((a, b) => (helps(b) > helps(a) ? b : a))]);
   }
-  return { text: parts.join(" · "), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0] ?? already[0])?.province };
+  return { text: parts.join(" · "), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0] ?? unmade ?? already[0])?.province };
 }
 
 /** What became of the operations of a corps or a field army without the player's doing. */
@@ -258,6 +288,7 @@ export type ArmyEventKind =
   // All are where the player sent them: they go on with their operations, with those of their field
   // army, or stay there.
   | "resumed" | "rejoined" | "gathered" | "stayed"
+  | "moored" // all are at the sea where they were to gather, and what they have to go on with is on land
   | "apart" // some are at sea or over it, and wait to be fetched
   | "cutOff" | "repelled" | "nobody" // they do not get there: no way, worn out, or none left to send
   | "secured" // an occupation holds all it was to take, and goes on holding it
@@ -279,6 +310,8 @@ interface ArmySeen {
   failed: boolean;
   lost: boolean;
   gathered: boolean;
+  /** Where it was to gather when last seen on its way. */
+  goal?: number;
   ended: string;
   /** Where it was going or the operation it was at, with what was told of it since. */
   stuck: string[];
@@ -309,12 +342,13 @@ export class ArmyWatch {
     this.seen.clear();
   }
 
-  observe({ armies, provinces, factionId }: Pick<Store, "armies" | "provinces" | "factionId">): ArmyEvent[] {
+  observe({ armies, provinces, factionId, static: world }: Pick<Store, "armies" | "provinces" | "factionId" | "static">): ArmyEvent[] {
     const out: ArmyEvent[] = [];
     for (const id of this.seen.keys()) if (!armies.some((a) => a.id === id)) this.seen.delete(id);
     for (const a of armies) {
       const before = this.seen.get(a.id);
       const last = before?.founded === a.founded ? before : undefined; // the ID of a dissolved corps is used again
+      let moored = false;
       const tell = (kind: ArmyEventKind) =>
         out.push({ kind, army: a.id, founded: a.founded, name: a.name, field: a.field, more: a.queue.length > 0 });
       const failed = a.wait === Wait.FAILED;
@@ -328,18 +362,23 @@ export class ArmyWatch {
         const field = armies.find((p) => p.id === a.parent);
         const kind = a.running ? "resumed" : a.queue.length ? "gathered" : field && a.wait === Wait.PAUSED ? "stayed" : field?.running ? "rejoined" : "gathered";
         // After a reload only what still waits for the player is worth a word.
-        if (last || kind === "stayed" || (kind === "gathered" && a.queue.length)) tell(kind);
+        if (last || kind === "stayed" || (kind === "gathered" && a.queue.length)) {
+          // At sea it can go on with nothing, whether it is told to or not.
+          moored = last?.goal !== undefined && !!world?.isSea(last.goal) && (kind !== "gathered" || a.queue.length > 0);
+          tell(moored ? "moored" : kind);
+        }
       }
       // Once for each place and reason: an attack can break off again and again.
       const place = a.destination !== undefined ? String(a.destination) : a.running ? `operation ${a.orderIds[0]}` : "";
       const stuck = place && last?.stuck[0] === place ? last.stuck : [place];
+      if (moored) stuck.push("apart"); // that says it all
       // What else holds up an operation shows on its card.
       const hindrance = place && (a.destination !== undefined || a.wait === Wait.APART) ? HINDRANCES[a.wait] : undefined;
       if (hindrance && !stuck.includes(hindrance)) {
         stuck.push(hindrance);
         tell(hindrance);
       }
-      const now: ArmySeen = { founded: a.founded, failed, lost: a.sweepLost, gathered: a.gathered, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
+      const now: ArmySeen = { founded: a.founded, failed, lost: a.sweepLost, gathered: a.gathered, goal: a.destination, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
       const occupation = underWay(a);
       if (occupation) {
         const { key, targets } = occupation;

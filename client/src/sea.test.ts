@@ -814,7 +814,7 @@ describe("news of the sea", () => {
     const left = idle();
     expect(left).toMatchObject([{ troops: [3], left: true, again: true }]);
     expect(text(left)[0].text).toContain("사단 1개가 P3에 남아 명령을 기다립니다");
-    // Not of those that wait for a convoy, or for the rest of their corps, nor of those it was told that they were driven there.
+    // Not of those that wait for a convoy, or for the rest of their corps.
     begin([ours(1, 3), ours(2, 3, { army: 1 }), ours(3, 3, { retreating: true }), ship(8, 3)]);
     const plan = create(StaffPlanSchema, { escorts: [{ ships: [8], troops: [1], gather: 3, waters: 3, to: 5, sailing: false }], armies: [{ id: 1, destination: 3 }] });
     const told = [];
@@ -822,7 +822,8 @@ describe("news of the sea", () => {
       store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...(i ? {} : { armies: [{ id: 1 }], divisions: [ours(3, 3)] }) }), plan);
       told.push(...watch.observe(store).filter((e) => e.kind === "idle"));
     }
-    expect(told).toEqual([]);
+    // One that was driven there is told of again after a day.
+    expect(told).toMatchObject([{ troops: [3], again: true }]);
   });
 
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {
