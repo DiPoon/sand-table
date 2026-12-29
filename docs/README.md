@@ -2,7 +2,7 @@
 
 서버 권위형 그랜드 스트래티지 시뮬레이션. 판은 서버만 시뮬레이션한다. 서버는 사단의 이동 같은 기본 명령만 받아 집행하고 판단하지 않는다. 플레이어의 작전을 사단마다의 이동으로 바꾸는 것은 브라우저에서 도는 [참모](operations.md)다.
 
-> v14의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 가진 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
+> v16의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 가진 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
 
 ## 실행
 
@@ -310,6 +310,11 @@ sandtable/
 │   │   ├── geometry.ts        # 다각형과 경계, 프로빈스 찾기, 진행도 → 좌표, 카메라 (DOM 없음)
 │   │   ├── area.ts            # 작전 대상의 미리보기: 화면에 띄운 참모의 wasm에 지금의 전황으로 묻는다
 │   │   ├── ops.ts             # 아직 계획이나 뷰에 들지 않은 명령을 미리 얹어 보이기
+│   │   ├── works.ts           # 짓기와 만들기: 보냈지만 아직 적용되지 않은 명령까지 얹은 일의 목록 (DOM 없음)
+│   │   ├── roster.ts          # 군단의 사단 목록: 줄의 차례, 저마다 하는 일, 줄을 누르면 고르는 것 (DOM 없음)
+│   │   ├── lack.ts            # 사단이 받지 못하고 공장이 멈춘 까닭을 글로 (DOM 없음)
+│   │   ├── notices.ts         # 저절로 일어나 알릴 일: 앞의 뷰와 견줘 찾는다 (DOM 없음)
+│   │   ├── guide.ts           # 첫 판 따라 하기: 다음에 할 일을 지금의 작전에서 읽는다
 │   │   ├── staff.ts           # wasm으로 빌드한 참모를 부르는 창구
 │   │   ├── staff-worker.ts, staff-desk.ts, staff-link.ts   # 줄과 참모가 도는 스레드, 참모가 요청 하나에 하는 일, 화면 쪽의 끝
 │   │   ├── render.ts          # Canvas 그리기: 프레임 하나를 짜 맞춘다
@@ -324,7 +329,7 @@ sandtable/
 └── docs/
 ```
 
-의존 방향은 한쪽으로만 흐른다: `sim` ← `data`·`view`·`persist` ← `staff` ← `proto` ← `server`·`tools`·`staff-client`. `mapgen`은 `sim`(난수)과 `data`(규칙 읽기) 위에 있다: 규칙과 유닛을 서버와 같은 코드로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. Cargo가 거꾸로 된 의존을 막는다. `sim`, `view`, `staff`, `opponent`는 `no_std`라 시계·스레드·파일·네트워크를 쓸 수 없고, Protobuf와 YAML을 모른다. 읽는 순서는 [rust-guide.md](rust-guide.md).
+의존 방향은 한쪽으로만 흐른다: `sim` ← `data`·`view`·`persist` ← `staff` ← `opponent`·`proto` ← `server`·`tools`·`staff-client`. `mapgen`은 `sim`(난수)과 `data`(규칙 읽기) 위에 있다: 규칙과 유닛을 서버와 같은 코드로 읽어 서버가 거부하는 규칙으로는 맵을 만들지 않고, 맵은 YAML로 쓴다. Cargo가 거꾸로 된 의존을 막는다. `sim`, `view`, `staff`, `opponent`는 `no_std`라 시계·스레드·파일·네트워크를 쓸 수 없고, Protobuf와 YAML을 모른다. 읽는 순서는 [rust-guide.md](rust-guide.md).
 
 ## 의존성
 
