@@ -67,7 +67,7 @@ export function placeName(at: Point, w: number, h: number, back: -1 | 1, names: 
       const box = { x: at.x + back * (w / 2 + 8) + dx, y: at.y + r * h * 0.6, w, h };
       const off = Math.abs(dx) + Math.abs(box.y - at.y) * 1.3 + (dx * back < 0 ? 14 : 0);
       if (off >= least || names.under(box)) continue;
-      const cost = off + 16 * Math.min(4, lines.under(box));
+      const cost = off + 24 * Math.min(8, lines.under(box));
       if (cost < least) [best, least] = [box, cost];
     }
   }

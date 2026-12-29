@@ -118,6 +118,47 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720]]) {
   });
 }
 
+test("names leave the front and the edge of what is surrounded to be seen", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  for (let i = 0; i < 11; i++) {
+    await page.evaluate((i) => (window as unknown as Shown).sandtableHistory.show(i), i);
+    await page.waitForTimeout(100);
+    /** How much of these lines, in pixels, lies under the names of armies and towns, and how long they are. */
+    const { front, rings, smolensk } = await page.evaluate(() => {
+      const h = (window as unknown as Shown).sandtableHistory;
+      const { scale, formations, towns } = h.map!["layout"]!;
+      const day = h.record!.days[h.at];
+      const under = (lines: { x: number; y: number }[][], boxes: { x: number; y: number; w: number; h: number }[]) => {
+        let [hidden, all] = [0, 0];
+        for (const points of lines) {
+          for (let k = 0; k + 1 < points.length; k++) {
+            const [a, b] = [points[k], points[k + 1]];
+            const n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * scale);
+            for (let j = 0; j < n; j++) {
+              const [x, y] = [(a.x + ((b.x - a.x) * j) / n) * scale, (a.y + ((b.y - a.y) * j) / n) * scale];
+              all++;
+              if (boxes.some((o) => Math.abs(o.x - x) < o.w / 2 && Math.abs(o.y - y) < o.h / 2)) hidden++;
+            }
+          }
+        }
+        return { hidden, share: hidden / Math.max(1, all) };
+      };
+      const boxes = [...formations, ...towns].map((l) => l.box);
+      const front = day.front.map((s) => s.points);
+      return {
+        front: under(front, boxes),
+        rings: under(day.rings.map((r) => [...r.points, r.points[0]]), boxes),
+        smolensk: under(front, towns.filter((t) => t.name === "스몰렌스크").map((t) => t.box)),
+      };
+    });
+    expect(front.share, `front of day ${i}`).toBeLessThan(0.05);
+    expect(rings.share, `rings of day ${i}`).toBeLessThan(0.1);
+    // On 19 July the front turns around the town on three sides.
+    if (i !== 5) expect(smolensk.hidden, `Smolensk on day ${i}`).toBeLessThan(10);
+  }
+});
+
 test("the button of the day can be read while the pointer is on it", async ({ page }) => {
   await open(page);
   const button = day(page, "7월 27일");

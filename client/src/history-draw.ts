@@ -193,7 +193,9 @@ export class HistoryMap {
     const names = new Taken(), lines = new Taken(), markers = new Taken();
     const on = (p: Point): Point => ({ x: p.x * scale, y: p.y * scale });
     const back = (side: Side) => (side === "axis" ? -1 : 1);
-    for (const s of day.front) for (const { x, y } of along(s.points.map(on), 12)) lines.add({ x, y, w: 8, h: 8 });
+    // What a name should leave to be seen: the fronts, and the edge of what is surrounded.
+    const edges = [...day.front, ...day.others, ...day.rings.map((r) => ({ points: [...r.points, r.points[0]] }))];
+    for (const { points } of edges) for (const { x, y } of along(points.map(on), 12)) lines.add({ x, y, w: 8, h: 8 });
     const size = this.markerSize(scale);
     for (const d of day.divisions) markers.add({ ...on(d.at), w: size, h: size });
     const place = <T extends { at: Point; side: Side }>(what: T, text: string, font: string, h: number, reach: number): Laid<T>[] => {
@@ -204,14 +206,15 @@ export class HistoryMap {
     const town = ({ name, at, great }: Town) => {
       const site = on(at);
       const w = this.widthOf(name, townFont(great)) + 4;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1], [0, 1]]) {
-        const box = { x: site.x + dx * (w / 2 + 6), y: site.y + dy * 14, w, h: 15 };
-        // A great city is named also where divisions stand, and always in the same place.
-        if (names.under(box) || (!great && markers.under(box))) continue;
-        names.add(box);
-        return [{ name, great, box, at: site }];
-      }
-      return [];
+      // A great city is named also where divisions stand. Beside it if the front leaves it room there, else where it hides the least of it.
+      const free = [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]]
+        .map(([dx, dy]) => ({ x: site.x + dx * (w / 2 + (dy ? 2 : 6)), y: site.y + dy * 14, w, h: 15 }))
+        .filter((box) => !names.under(box) && (great || !markers.under(box)))
+        .map((box) => ({ box, hides: lines.under(box) }));
+      if (!free.length) return [];
+      const { box } = free.reduce((a, b) => (b.hides < a.hides ? b : a));
+      names.add(box);
+      return [{ name, great, box, at: site }];
     };
     const others = this.record.towns.filter((t) => !t.great);
     const towns = this.record.towns.filter((t) => t.great).flatMap(town);
