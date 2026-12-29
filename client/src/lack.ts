@@ -15,18 +15,53 @@ const NOTHING: ReadonlySet<number> = new Set();
 /** Below this share of its strength a division that is not refilled needs the player. */
 const WORN = 0.9;
 
-const abroad = (store: Store, d: Division) => d.lack === Lack.FIGHTING && store.provinces[d.province]?.controller !== d.faction;
+/** Whether it stands in land that is not its own: it draws on the province it came from (rules.md section 5). */
+const abroad = (store: Store, d: Division) => !store.static?.isSea(d.province) && store.provinces[d.province]?.controller !== d.faction;
 
-/** The reason in the words of the province it is in, or "". */
+/** Whether nothing gets to it there at all: there is no such province, or it is fought over too. */
+const unbacked = (store: Store, d: Division) => abroad(store, d) && (d.lack === Lack.CUT || d.lack === Lack.FIGHTING);
+
+/** Where supply comes from: the rule of the server, `is_source`. */
+const isSource = (p: ProvinceState) => p.hub > 0 || p.factory > 0;
+
+/** The reason in the words of the province whose stock it draws on, or "". */
 export function lackText(store: Store, d: Division): string {
+  if (d.lack === Lack.UNSPECIFIED) return "";
+  if (abroad(store, d)) return behind(store, d);
   const port = store.isShip(d) && d.lack === Lack.EMPTY ? portOf(store, d) : -1;
   if (port >= 0) return S.lackPort(placeName(store.static, port));
   if (d.lack === Lack.CUT || d.lack === Lack.EMPTY) {
     const shore = portless(store, d.province);
-    if (shore) return S.lackPortless[shore];
+    if (shore) return d.lack === Lack.CUT ? `${S.lackPortless[shore]} · ${S.noRest}` : S.lackPortless[shore];
   }
-  if (!abroad(store, d)) return S.lack[d.lack];
-  return d.retreating ? S.lackLeaving : S.lackAbroad;
+  return d.lack === Lack.CUT && isTrapped(store, d) ? `${S.lack[d.lack]} · ${S.trapped}` : S.lack[d.lack];
+}
+
+/** The same of a division in land of another nation. */
+function behind(store: Store, d: Division): string {
+  if (d.retreating) return S.lackLeaving;
+  const from = store.provinces[d.enteredFrom];
+  if (!from || store.static?.isSea(d.enteredFrom)) return S.lackBehind.sea;
+  const name = placeName(store.static, d.enteredFrom);
+  if (from.controller !== d.faction) return S.lackBehind.lost(name);
+  if (d.lack === Lack.FIGHTING) return S.lackBehind.fighting(name);
+  if (d.lack === Lack.CUT) return S.lackBehind.cut(name);
+  return d.lack === Lack.EMPTY ? S.lackBehind.empty(name) : S.lackBehind.other(name, S.lack[d.lack]);
+}
+
+/**
+ * Whether it can get out only once others open a way: no land of the player's leads to where supply comes from, and it
+ * is too worn to enter that of the enemy.
+ */
+function isTrapped(store: Store, d: Division): boolean {
+  if (!store.isSpent(d)) return false;
+  const st = store.static!;
+  const land = new Set([d.province]);
+  for (const here of land) {
+    if (isSource(store.provinces[here])) return false;
+    for (const next of st.neighbours[here]) if (store.provinces[next]?.own && st.passable(next)) land.add(next);
+  }
+  return true;
 }
 
 /**
@@ -84,7 +119,7 @@ export function portHint(store: Store, province: number): string {
   // "Being built" says no more than the work that stands still for want of ships.
   if (store.supply.shut.includes(province) || store.supply.severed.includes(province)) return "";
   // Where there is a hub or a factory there may be all that it takes: then only a division that goes short says so.
-  if (joined(store, province).some((p) => store.provinces[p].hub > 0 || store.provinces[p].factory > 0)) return "";
+  if (joined(store, province).some((p) => isSource(store.provinces[p]))) return "";
   const shore = portless(store, province);
   return shore && S.lackPortless[shore];
 }
@@ -104,7 +139,7 @@ export function shutHint(store: Store, province: number): string {
 }
 
 /** The same in a word or two, or "". */
-export const lackWord = (store: Store, d: Division): string => (abroad(store, d) ? S.lackShortAbroad : S.lackShort[d.lack]);
+export const lackWord = (store: Store, d: Division): string => (unbacked(store, d) ? S.lackShortBehind : S.lackShort[d.lack]);
 
 /**
  * Why a factory stands still for want of room, with what frees it (`S.advice`):
@@ -271,6 +306,7 @@ export function fullText(store: Store, province: number): string {
  * little comes. What is on its way, or a battle, passes.
  */
 export function urgent(store: Store, d: Division): boolean {
+  if (unbacked(store, d)) return false; // it is over when the battle is
   const worn = d.strength < WORN * (store.static?.unitTypes[d.type]?.maxStrength ?? 0);
   if (d.lack === Lack.CUT) return portless(store, d.province) !== "building";
   if (d.lack === Lack.EMPTY && portless(store, d.province) === "building") return false;

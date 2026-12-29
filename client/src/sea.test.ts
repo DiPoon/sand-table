@@ -1012,15 +1012,18 @@ describe("land over the sea without a port", () => {
     ({ id: 1, kind: WorkKind.HUB, province: 5, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: Lack.COMING, ...more });
   const status = () => jobStatus(store, store.building.jobs(store.works)[0]);
 
+  const no = (text: string) => `${text} · ${S.noRest}`; // without a hub nothing recovers there either
+  const cut = { building: no(S.lackPortless.building), paused: no(S.lackPortless.paused), here: no(S.lackPortless.here), coast: no(S.lackPortless.coast) };
+
   it("says what gives it one", () => {
     const { shore, inland } = land();
-    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.here, S.lackPortless.coast]);
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([cut.here, cut.coast]);
     expect(urgent(store, shore)).toBe(true);
     store.works = [work()];
-    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.building, S.lackPortless.building]);
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([cut.building, cut.building]);
     expect(urgent(store, inland)).toBe(false);
     store.works = [work({ paused: true })];
-    expect(lackText(store, shore)).toBe(S.lackPortless.paused);
+    expect(lackText(store, shore)).toBe(cut.paused);
     expect(urgent(store, shore)).toBe(true);
   });
 
@@ -1071,7 +1074,7 @@ describe("land over the sea without a port", () => {
     expect(lackText(store, inland)).toBe(S.lack[Lack.CUT]);
     // Nor can ships come from one.
     store.provinces[5] = { ...store.provinces[5], hub: 0, inBattle: false };
-    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    expect(lackText(store, shore)).toBe(cut.here);
     store.provinces[1] = { ...store.provinces[1], inBattle: true };
     expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
   });
@@ -1090,7 +1093,7 @@ describe("land over the sea without a port", () => {
     store.provinces[1].hub = 0;
     expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
     store.provinces[1].hub = 1;
-    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    expect(lackText(store, shore)).toBe(cut.here);
     const { lanes } = store.static!;
     const [near, open] = [lanes[2], lanes[3]];
     [lanes[2], lanes[3]] = [near.filter((p) => p !== 3), open.filter((p) => p !== 2)];

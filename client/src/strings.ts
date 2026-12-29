@@ -540,7 +540,7 @@ export const S = {
   railTo: (name: string) => `철도 → ${name}`,
   railLoad: (flow: string, capacity: string) => `${flow} / ${capacity}`,
   railState: { open: "", full: "한도까지 참", cut: "끊김" } as Record<"open" | "full" | "cut", string>,
-  halted: "교전 중 · 들어오지도 나가지도 못함 · 지키는 사단은 쌓인 것을 씀",
+  halted: "교전 중 · 들어오기는 하지만 나가지 못함 · 지키는 사단이 씀",
   factoryHalted: "교전으로 멈춤",
   terrain: "지형",
   impassable: "통행 불가",
@@ -772,9 +772,9 @@ export const S = {
   lack: {
     [Lack.UNSPECIFIED]: "",
     [Lack.EMPTY]: "이 칸에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음",
-    [Lack.CUT]: "길이 끊김 · 허브나 공장과 이어진 땅이 없음 · 조직력은 느리게 돌아옴",
+    [Lack.CUT]: "보급 끊김 · 내 허브나 공장과 내 땅으로 이어지지 않음 · 조직력이 돌아오지 않고, 병력은 이 칸에 쌓인 것으로만 채움",
     [Lack.NARROW]: "구간이 좁음 · 오는 길이 하루에 나를 만큼 다 참",
-    [Lack.FIGHTING]: "교전 중이라 들어오지 못함 · 이 칸에 쌓인 것만 씀",
+    [Lack.FIGHTING]: "교전 중이라 받지 못함",
     [Lack.COMING]: "보급이 오는 중",
     [Lack.WAITING]: "차례를 기다림 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르는 중",
     [Lack.RAIDED]: "바닷길 막힘 · 적 군함이 지나는 보급을 가라앉힘 · 보급을 잃은 바다에 내 군함을 세우거나 적을 몰아내면 다시 옴",
@@ -789,22 +789,33 @@ export const S = {
     here: "항구가 없어 보급이 오지 못함 · 이 해안에 보급 허브를 지으면 배로 옴",
     coast: "항구가 없어 보급이 오지 못함 · 이 땅의 해안에 보급 허브를 지으면 배로 옴",
   },
-  /** Where a division fights in land that is not its own: nothing gets in, and nothing there is its own. */
-  lackAbroad: "적의 칸이라 들어오지 못함 · 이기면 받음",
+  /** Of a division that cannot rest there. */
+  noRest: "그때까지 조직력도 돌아오지 않음",
+  /** Of one that is cut off and too worn to break out. */
+  trapped: "조직력이 모자라 스스로 뚫고 나오지 못함 · 밖에서 길을 열어 줘야 함",
+  /** Where a division fights in land that is not its own: it draws on the province it came from. */
+  lackBehind: {
+    sea: "배에서 내려 싸우는 중이라 받지 못함 · 뒤에 내 땅이 없음",
+    lost: (name: string) => `떠나온 칸(${name})을 잃어 받지 못함 · 되찾으면 다시 받음`,
+    fighting: (name: string) => `떠나온 칸(${name})도 교전 중이라 받지 못함 · 거기 싸움이 끝나면 다시 받음`,
+    cut: (name: string) => `떠나온 칸(${name})의 보급이 끊김 · 내 허브나 공장과 내 땅으로 이어지지 않음`,
+    empty: (name: string) => `떠나온 칸(${name})에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,
+    other: (name: string, why: string) => `떠나온 칸(${name})의 재고로 채움 · ${why}`,
+  },
   lackLeaving: "적의 칸을 지나는 동안에는 받지 못함",
   /** The same in a word or two, beside what it is doing. */
   lackShort: {
     [Lack.UNSPECIFIED]: "",
     [Lack.EMPTY]: "재고 없음",
-    [Lack.CUT]: "길 끊김",
+    [Lack.CUT]: "보급 끊김",
     [Lack.NARROW]: "구간 좁음",
-    [Lack.FIGHTING]: "비축 모자람",
+    [Lack.FIGHTING]: "교전 중",
     [Lack.COMING]: "오는 중",
     [Lack.WAITING]: "차례 기다림",
     [Lack.RAIDED]: "바닷길 막힘",
     [Lack.FORBIDDEN]: "막은 바다",
   } satisfies Record<Lack, string>,
-  lackShortAbroad: "적의 칸",
+  lackShortBehind: "받지 못함",
   location: "위치",
   destination: "목적지",
   holding: "정지",
@@ -1221,7 +1232,7 @@ export const S = {
     overseasText: "대기 · 맡은 땅이 바다 건너에 있음 · 여기 땅을 새로 맡기거나, 거기로 우클릭해 보내세요",
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
-    recovering: (n: number) => `회복 중 ${n}`,
+    recovering: (n: number, cut: number) => [n && `회복 중 ${n}`, cut && `보급 끊김 ${cut}`].filter(Boolean).join(" · "),
     leaving: "적 후퇴 중",
     short: {
       [Wait.UNSPECIFIED]: "",
@@ -1527,10 +1538,13 @@ export function missionName({ kind, everyone, shore, borders, ports, coast }: Mi
 }
 
 /** `resting` is how many divisions recover, if that is known. Without a `kind` it is about a direct movement. */
-export function waitLabel(wait: Wait, kind?: MissionKind, resting = 0): string {
-  if (wait === Wait.RECOVERING && resting) return `대기 · 사단 ${resting}개 회복 중`;
+/** `cut`: how many more would rest, but are cut off from supply. */
+export function waitLabel(wait: Wait, kind?: MissionKind, resting = 0, cut = 0): string {
+  const stuck = cut ? `사단 ${cut}개는 보급이 끊겨 회복하지 못함 · 길을 다시 이어야 함` : "";
+  const both = (rest: string) => [resting && rest, stuck].filter(Boolean).join(" · ");
+  if (wait === Wait.RECOVERING && (resting || cut)) return `대기 · ${both(`사단 ${resting}개 회복 중`)}`;
   if (wait === Wait.PARTIAL && kind === undefined) {
-    return resting ? `일부 이동 · 사단 ${resting}개 회복 중` : "일부 이동 · 나머지는 회복 중이거나 경로 차단";
+    return resting || cut ? `일부 이동 · ${both(`사단 ${resting}개 회복 중`)}` : "일부 이동 · 나머지는 회복 중이거나 경로 차단";
   }
   // A captured destroy target can still contain defenders who are retreating.
   if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) {

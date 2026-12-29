@@ -121,6 +121,10 @@ describe("what a corps is at", () => {
     // Nobody in command is as good as a balanced one.
     expect([0, 1, 2].map((id) => short(a(id), divisions))).toEqual(["회복 중 1", "회복 중 3", "회복 중 1"]);
     expect(short(a(3), divisions)).toBe("회복 중"); // of nobody
+    // Those that are cut off from supply do not recover: they are told apart.
+    const cut = divisions.map((d, i) => (i < 2 ? { ...d, lack: Lack.CUT } : d));
+    expect(short(a(1), cut)).toBe("회복 중 1 · 보급 끊김 2");
+    expect(short(a(1), cut.slice(0, 2))).toBe("보급 끊김 2");
     // A field army asks each corps of it, but not one with orders of its own.
     const field = army(9, { field: true, ...destroy, running: true, wait: Wait.RECOVERING });
     const under = [army(1, { parent: 9, commander: 1 }), army(2, { parent: 9 }), army(3, { parent: 9, ...destroy })];

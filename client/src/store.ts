@@ -1087,7 +1087,7 @@ export class Store {
     };
     const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
     const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];
-    for (const d of this.divisions) if (d.own) d.lack = this.still(divisions.get(d.id), [d.province]);
+    for (const d of this.divisions) if (d.own) d.lack = this.still(divisions.get(d.id), [d.enteredFrom < 0 ? d.province : d.enteredFrom]);
     for (const w of this.works) w.lack = this.still(works.get(w.id), w.kind === WorkKind.RAIL ? [w.province, w.other] : [w.province]);
   }
 
@@ -1331,7 +1331,8 @@ export class Store {
     const ends = [this.provinces[r.a], this.provinces[r.b]];
     const ours = ends.filter((p) => p?.controller === this.factionId).length;
     if (ours === 0) return undefined;
-    if (ours < 2 || r.flow === undefined || ends.some((p) => p.inBattle)) return "cut";
+    // Into a province in a battle products still go, but none leave it.
+    if (ours < 2 || r.flow === undefined || (!r.flow && ends.some((p) => p.inBattle))) return "cut";
     return isFullWay(r.flow, this.railCapacity(r)) ? "full" : "open";
   }
 

@@ -3,9 +3,9 @@
 // are made and the staff sends them to the hubs and on to the front, as much as
 // the railway carries; an attack outruns the railways, and the hub behind it keeps
 // what the last way is too narrow for; a battle on the railway
-// sends them round; nothing gets into a province where there is a battle, and
-// it changes hands with its stock; a division cut off recovers no strength and
-// loses nothing; and the panel says why a division goes without. Screenshots
+// sends them round; products get into a province where there is a battle but none
+// leave it, and it changes hands with its stock; a division cut off recovers
+// neither strength nor organization and loses nothing; and the panel says why a division goes without. Screenshots
 // go to test-results/screens.
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
@@ -328,27 +328,23 @@ test.describe("battles and products", () => {
       const [hub, shut] = [await provinceId(a, "b07"), await provinceId(a, "c07")];
       const round = `s.sends.some((x) => x.moved > 0 && x.path.at(-1) === ${hub} && x.path.length > 2 && !x.path.includes(${shut}))`;
       await runUntil(a, b, "a fight in c07, and products for b07 going round it",
-        `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && ${round}`);
-      expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.includes(shut)).length, shut)).toBe(0);
-      expect(await railShows(a, "c06", "c07", CUT)).toBeGreaterThan(3); // dashed
+        `at("c07").inBattle && s.railState(rail("b07", "c07")) === "cut" && ${round}`);
+      expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.slice(0, -1).includes(shut)).length, shut)).toBe(0);
+      expect(await railShows(a, "b07", "c07", CUT)).toBeGreaterThan(3); // dashed
       await shot(a, "3-detour");
       await runUntil(a, b, "the fight in c07 ends",
         `!at("c07").inBattle && at("c07").own && Math.abs(rail("c06", "c07").flow) > 0`);
-      expect(await railShows(a, "c06", "c07", CUT)).toBe(0);
+      expect(await railShows(a, "b07", "c07", CUT)).toBe(0);
       await shot(a, "3-open-again");
     });
 
-    await test.step("nothing gets into a hub in a battle; its stock goes to whoever takes it", async () => {
+    await test.step("products get into a hub in a battle but do not leave it; its stock goes to whoever takes it", async () => {
       await send(b, ["12th Infantry", "13th Infantry", "12th Armored"], "b07");
       await runUntil(a, b, "a battle at b07", `at("b07").inBattle`);
-      const before = (await stockOf(a, "b07"))!;
-      expect(before).toBeGreaterThan(0);
       await runUntil(a, b, "three more ticks of it", await later(a, 3));
-      // Those who defend it live off what lies there.
-      expect(await stockOf(a, "b07")).toBeLessThanOrEqual(before);
-      expect(await a.evaluate((hub) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.includes(hub)).length, await provinceId(a, "b07"))).toBe(0);
+      expect(await a.evaluate((hub) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.slice(0, -1).includes(hub)).length, await provinceId(a, "b07"))).toBe(0);
       await openProvince(a, "b07");
-      await expect(a.locator(".panel")).toContainText("교전 중 · 들어오지도 나가지도 못함");
+      await expect(a.locator(".panel")).toContainText("교전 중 · 들어오기는 하지만 나가지 못함");
       expect(await stoppedHubs(a)).toEqual(["b07"]);
       await shot(a, "4-hub-in-battle");
       // The defenders leave: the province and what is in it fall to the attackers.
@@ -363,7 +359,7 @@ test.describe("battles and products", () => {
       await shot(b, "4-captured-hub");
     });
 
-    await test.step("a division cut off recovers no strength and loses nothing", async () => {
+    await test.step("a division cut off recovers nothing and loses nothing", async () => {
       await send(b, ["12th Armored"], "b06");
       await runUntil(a, b, "crimson takes b06", `at("b06").controller === 2`);
       await send(b, ["12th Armored"], "a06");
@@ -381,9 +377,9 @@ test.describe("battles and products", () => {
             await runUntil(a, b, "twenty ticks", await later(a, 20));
       const after = await look();
       expect(after).toMatchObject({ strength: before.strength, lack: Lack.CUT });
-      expect(after.org).toBeGreaterThanOrEqual(before.org); // a quarter of the usual
+      expect(after.org).toBe(before.org);
       await select(a, worn!);
-      await expect(a.locator(".panel .shortage")).toContainText("길이 끊김");
+      await expect(a.locator(".panel .shortage")).toContainText("보급 끊김");
       await shot(a, "5-cut-off");
     });
   });

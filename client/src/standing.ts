@@ -3,7 +3,7 @@
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { Stance } from "./gen/sandtable/v1/sandtable_pb";
-import { MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Lack, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { alarms, alarmText } from "./alarm";
 import { convoyText } from "./fleets";
 import { placeName } from "./names";
@@ -35,8 +35,8 @@ export function directlyLed(store: Store, army: Army, plans: readonly Army[]): n
   return store.divisions.filter((d) => d.own && corps.has(d.army) && !d.retreating && doing(store, d).direct).map((d) => d.id);
 }
 
-/** How many of them still recover before they can set out to attack. */
-function recovering(store: Store, army: Army, plans: readonly Army[]): number {
+/** How many of them still recover before they can set out to attack, and how many would but are cut off from supply. */
+function recovering(store: Store, army: Army, plans: readonly Army[]): { n: number; cut: number } {
   const st = store.static!;
   const ready = (d: Division) => {
     if (d.halt === Halt.ORGANIZATION) return false;
@@ -46,7 +46,9 @@ function recovering(store: Store, army: Army, plans: readonly Army[]): number {
     const needs = st.thresholds[Math.max(0, stance - Stance.CAUTIOUS)];
     return !type || !needs || (d.org * 1000 >= needs.minOrg * type.maxOrg && d.strength * 1000 >= needs.minStrength * type.maxStrength);
   };
-  return followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct && !ready(d)).length;
+  const tired = followers(store, army, plans).filter((d) => !d.retreating && !doing(store, d).direct && !ready(d));
+  const cut = tired.filter((d) => d.lack === Lack.CUT).length;
+  return { n: tired.length - cut, cut };
 }
 
 /** Whether some of what an operation is about lies on the same land as a division of it, whoever holds what is between. Undefined if it is about nothing, or has nobody. */
@@ -94,11 +96,12 @@ function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standi
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
   if (wait !== Wait.UNSPECIFIED) {
-    const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
+    const rests = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined);
+    const { n, cut } = rests ? recovering(store, army, plans) : { n: 0, cut: 0 };
     const over = wait === Wait.NO_PATH ? overLand(store, army, plans) : undefined;
-    const text = over ? S.noWayByLand(kind === MissionKind.OCCUPY) : over === false ? S.standing.overseasText : waitLabel(wait, kind, n);
+    const text = over ? S.noWayByLand(kind === MissionKind.OCCUPY) : over === false ? S.standing.overseasText : waitLabel(wait, kind, n, cut);
     let short = over === false ? S.standing.overseas : S.standing.short[wait];
-    if (wait === Wait.RECOVERING && n) short = S.standing.recovering(n);
+    if (wait === Wait.RECOVERING && (n || cut)) short = S.standing.recovering(n, cut);
     else if (wait === Wait.PARTIAL && destination !== undefined) short = S.standing.gathering;
     else if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) short = S.standing.leaving;
     return { short, text, waits: true };

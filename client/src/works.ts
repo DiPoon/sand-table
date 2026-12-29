@@ -406,9 +406,10 @@ export class Works {
     const line = (kind: ProductionKind) => rows.find((r) => r.line === kind);
     const short = new Map<Row, Map<Lack, number>>();
     for (const d of divisions) {
-      // Nothing gets into land of another nation: who fights there is on neither line.
-      if (!d.own || provinces[d.province]?.controller !== factionId) continue;
-      const fighting = !d.retreating && front(d.province);
+      // Who fights in land of another nation draws on the province it came from. Without one it is on neither line.
+      const at = [d.province, d.enteredFrom].find((p) => provinces[p]?.controller === factionId);
+      if (!d.own || at === undefined) continue;
+      const fighting = !d.retreating && front(at);
       const row = line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
       if (!row) continue;
       row.received += d.received;

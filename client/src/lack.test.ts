@@ -4,6 +4,7 @@ import { StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
 import { adviceFor, cutOff, fullText, lackText, shortIn, urgent } from "./lack";
 import { type Army, type Division, type Standing, StaticInfo, Store, type Work } from "./store";
+import { placeName } from "./names";
 import { S } from "./strings";
 
 const division = (id: number, province: number, lack: Lack, strength = 100) =>
@@ -20,10 +21,16 @@ function makeStore(...divisions: Division[]) {
 
 describe("why a division goes short", () => {
   it("is told in the words of the province: a battle at home is not one in enemy land", () => {
-    const [home, abroad] = [division(1, 0, Lack.FIGHTING), division(2, 1, Lack.FIGHTING)];
-    const store = makeStore(home, abroad);
-    expect(lackText(store, home)).toBe("교전 중이라 들어오지 못함 · 이 칸에 쌓인 것만 씀");
-    expect(lackText(store, abroad)).toBe(S.lackAbroad);
+    const store = makeStore();
+    const abroad = (lack: Lack, enteredFrom = 0) => lackText(store, { ...division(2, 1, lack), enteredFrom });
+    expect(lackText(store, division(1, 0, Lack.EMPTY))).toBe(S.lack[Lack.EMPTY]);
+    expect(abroad(Lack.EMPTY)).toBe(S.lackBehind.empty(placeName(store.static, 0)));
+    expect(abroad(Lack.COMING)).toContain(S.lack[Lack.COMING]);
+    expect(abroad(Lack.FIGHTING)).toContain("도 교전 중이라 받지 못함");
+    expect(abroad(Lack.CUT)).toContain("의 보급이 끊김");
+    store.provinces[0].controller = 2;
+    expect(abroad(Lack.CUT)).toContain("을 잃어 받지 못함");
+    expect(abroad(Lack.CUT, -1)).toBe(S.lackBehind.sea);
     expect(lackText(store, division(3, 0, Lack.UNSPECIFIED))).toBe("");
   });
 
@@ -32,7 +39,27 @@ describe("why a division goes short", () => {
     const of = (lack: Lack, strength: number) => urgent(store, division(1, 0, lack, strength));
     expect(of(Lack.CUT, 100)).toBe(true);
     expect([of(Lack.NARROW, 89), of(Lack.EMPTY, 89)]).toEqual([true, true]);
+    // One that fights in enemy land without anything behind it waits for the end of the battle.
+    expect(urgent(store, { ...division(1, 1, Lack.CUT, 10), enteredFrom: -1 })).toBe(false);
     expect([of(Lack.NARROW, 95), of(Lack.COMING, 10), of(Lack.FIGHTING, 10)]).toEqual([false, false, false]);
+  });
+
+  it("tells one that is cut off when it cannot get out by itself", () => {
+    const store = new Store();
+    // Our 0 and 1, the enemy's 2. It takes a quarter of the organization to break out.
+    store.static = new StaticInfo(create(StaticDataSchema, {
+      unitTypes: [{ maxStrength: 100, maxOrg: 100 }], terrains: [{ passable: true }], provinces: [{}, {}, {}],
+      edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }], operations: { minAdvanceOrg: 250n },
+    }));
+    store.factionId = 1;
+    const own = { stock: 0, factoryWork: 0, hubWork: 0 };
+    store.provinces = [1, 1, 2].map((controller) => ({ controller, visible: true, inBattle: false, factory: 0, hub: 0, ...(controller === 1 && { own }) }));
+    const text = (org: number, lack = Lack.CUT) => lackText(store, { ...division(1, 0, lack), org });
+    expect(text(24)).toBe(`${S.lack[Lack.CUT]} · ${S.trapped}`);
+    expect([text(25), text(24, Lack.EMPTY)]).toEqual([S.lack[Lack.CUT], S.lack[Lack.EMPTY]]);
+    // Its own land leads to a hub, which is fought over: it may walk there.
+    store.provinces[1] = { ...store.provinces[1], hub: 1, inBattle: true };
+    expect(text(24)).toBe(S.lack[Lack.CUT]);
   });
 
   it("is no promise to a division on its way out of enemy land", () => {

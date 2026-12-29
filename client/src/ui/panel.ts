@@ -464,7 +464,8 @@ export class InfoPanel {
 
   /** What went to divisions, building and new divisions in a province in the last tick, in words. */
   private used(store: Store, id: number): string {
-    const repaired = store.divisionsIn(id).reduce((n, d) => n + (d.own ? d.received : 0), 0);
+    // Those who fight in the next province draw on the one they came from.
+    const repaired = store.divisions.reduce((n, d) => n + (d.own && (d.enteredFrom < 0 ? d.province : d.enteredFrom) === id ? d.received : 0), 0);
     // A railway takes from the end that had more. Where what it took leaves that open, both ends tell it.
     const stock = (p: number) => store.provinces[p]?.own?.stock ?? 0;
     const here = (w: Work) => {
