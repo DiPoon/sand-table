@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sim::testkit::{add_army, add_division, add_rail, faction, grid};
+use sim::testkit::{Script, add_army, add_division, add_rail, faction, grid, mixed_grid};
 use sim::{
     ArmyId, Build, Command, DivisionId, Engine, Entry, FactionId, Order as Basic, PRODUCT,
     ProvinceId, SendId, State, UnitTypeId, World,
@@ -170,7 +170,6 @@ impl Match {
 fn field(width: usize) -> World {
     let mut world = grid(width, 2, 1, 0);
     world.factions.push(faction("f2".into(), "B".into()));
-    world.rules.economy.unsupplied_recovery = 250;
     world.initial_stock = 0;
     for (index, province) in world.provinces.iter_mut().enumerate() {
         let column = index % width;
@@ -247,7 +246,7 @@ fn scene_2_a_cut_railway_is_gone_round_and_a_cut_land_starves() {
     });
 }
 
-/// 장면 3. 포위된 사단은 그 칸에 쌓인 것을 다 쓰면 병력을 채우지 못하고, 조직력도 느리게만 돌아온다.
+/// 장면 3. 포위된 사단은 그 칸에 쌓인 것을 다 쓰면 병력을 채우지 못하고, 조직력은 돌아오지 않는다.
 #[test]
 fn scene_3_a_pocket_lives_off_what_lies_there() {
     let mut game = Match::new(field(9));
@@ -261,10 +260,8 @@ fn scene_3_a_pocket_lives_off_what_lies_there() {
     game.look();
     game.step(Vec::new());
     assert_eq!((game.d(1).strength, game.stock(7)), (9_300, 0));
-    let org = game.d(1).org;
     game.run(40);
-    assert_eq!(game.d(1).strength, 9_300);
-    assert_eq!(game.d(1).org, org + 100, "온전하면 400이다");
+    assert_eq!((game.d(1).strength, game.d(1).org), (9_300, 100));
     assert_eq!(game.lack(1), Some(Lack::Cut));
 }
 
@@ -314,20 +311,24 @@ fn scene_5_a_railway_lets_more_through() {
     assert_eq!([0, 1, 2].map(rate), [10, 60, 120]);
 }
 
-/// 장면 6. 싸움이 난 칸에는 들어가지 못한다. 미리 쌓아 둔 쪽이 더 오래 버틴다.
+/// 장면 6. 길이 이어져 있으면 싸우는 동안에도 들어와 더 오래 버틴다. 끊기면 미리 쌓아 둔 만큼만 더 버틴다.
 #[test]
-fn scene_6_a_battle_shuts_the_province_and_a_store_holds_it_longer() {
-    let hold = |store: i64| {
+fn scene_6_an_open_way_or_a_store_holds_a_province_longer() {
+    let hold = |store: i64, linked: bool| {
         let mut world = field(9);
         // 조직력이 먼저 무너지면 쌓아 둔 것과 상관없이 물러난다. 병력으로 갈리는 싸움을 본다.
         world.rules.org_damage = 100;
         world.rules.strength_damage = 1500;
+        add_rail(&mut world, 6, 7, 3);
         for _ in 0..2 {
             add_division(&mut world, 1, 8, None);
         }
         let mut game = Match::new(world);
         game.set_stock(6, 3000);
         game.set_stock(7, store);
+        for at in [6, 16] {
+            game.take(at, usize::from(!linked));
+        }
         for d in game.state.divisions.iter_mut().skip(1) {
             d.entry = Some(Entry {
                 from: d.location,
@@ -343,15 +344,19 @@ fn scene_6_a_battle_shuts_the_province_and_a_store_holds_it_longer() {
             .division(DivisionId(1))
             .is_some_and(|d| d.strength > 8_500)
         {
-            assert!(game.sends().iter().all(|s| s.1 != 7 || s.2 == 0));
+            let comes = game.sends().iter().any(|s| s.1 == 7 && s.2 > 0);
+            assert!(linked || !comes);
             game.step(Vec::new());
             ticks += 1;
             assert!(ticks < 300, "{:?}", game.state.divisions);
         }
         ticks
     };
-    let (stored, empty) = (hold(500), hold(0));
-    assert!(stored >= empty + 3, "{stored} {empty}");
+    let [linked, stored, empty] = [(0, true), (500, false), (0, false)].map(|h| hold(h.0, h.1));
+    assert!(
+        linked >= empty + 3 && stored >= empty + 3,
+        "{linked} {stored} {empty}"
+    );
 }
 
 /// 장면 7. 사단 만들기와 짓기는 그 칸의 재고로 하고, 목록의 위쪽 줄이 먼저 받는다. 같은 칸에서도 그렇다: 서버는
@@ -529,6 +534,7 @@ fn a_railway_halted_by_a_battle_holds_nothing_back() {
         for d in &mut game.state.divisions[1..] {
             (d.strength, d.org) = (10_000, 1000);
         }
+        game.set_stock(16, 500); // 싸우는 칸이 옆 칸의 것을 받아 갈 일이 없게
         game.step(Vec::new());
     }
     assert!(game.state.embattled()[16]);
@@ -1208,15 +1214,15 @@ fn a_division_of_the_list_leaves_what_is_gathered() {
     game.staffs[0].order(&order).unwrap();
     let rally = |on| Order::Rally { province: p(5), on };
     game.staffs[0].order(&rally(true)).unwrap();
+    // 공장에서 오는 것이 있는 동안에는 돌지만, 모은 것이 줄면 오는 것도 모으기가 먼저 받아 멈춘다.
+    let least = full * 8 / 10;
     for _ in 0..200 {
-        game.set_stock(5, full);
         game.run(1);
-        assert!(game.stock(5) >= full - 200, "{}", game.stock(5));
+        assert!(game.stock(5) >= least, "{}", game.stock(5));
     }
-    let works = &game.state.factions[0].works;
-    assert!(!works.is_empty() && works.iter().all(|w| w.received == 0));
+    assert!(!game.state.factions[0].works.is_empty());
     game.staffs[0].order(&rally(false)).unwrap();
-    game.until("it goes on", 48, |g| g.stock(5) < full - 200);
+    game.until("it goes on", 96, |g| g.stock(5) < least);
 }
 
 /// 먼저 채울 군단의 사단이 선 칸에 먼저 보낸다.
@@ -1257,22 +1263,204 @@ fn a_favored_corps_is_supplied_before_the_others() {
 
 // ---- 까닭 ----
 
+/// 사단 `id`가 `from`에서 `at`으로 들어가 싸우는 것으로 놓는다.
+fn break_in(game: &mut Match, id: u32, from: usize, at: usize) {
+    let index = game.state.division_index(DivisionId(id)).unwrap();
+    let d = &mut game.state.divisions[index];
+    d.location = p(at);
+    d.entry = Some(Entry {
+        from: p(from),
+        tick: game.state.tick,
+    });
+}
+
+/// 싸움이 끝나지 않게 모두의 조직력과 병력을 되돌리며 한 틱을 보내고, 사단 1이 받은 양을 돌려준다.
+fn fight_on(game: &mut Match) -> i64 {
+    for d in &mut game.state.divisions {
+        (d.org, d.strength) = (1000, 5000);
+    }
+    game.step(Vec::new());
+    game.d(1).received / PRODUCT
+}
+
+/// 싸움이 난 칸에도, 치는 사단이 떠나온 칸에도 참모가 보급을 계속 보낸다. 싸움이 났다고 보내던 것을 거두지 않는다.
+#[test]
+fn a_battle_is_fed_on_both_sides_of_the_border() {
+    for attacking in [false, true] {
+        let mut world = field(9);
+        add_division(&mut world, 1, 8, None);
+        let mut game = Match::new(world);
+        game.set_stock(6, 3000);
+        game.hurt(1, 5000);
+        game.look();
+        game.until("supply is on its way", 10, |g| g.carried(6, 7) > 0);
+        if attacking {
+            break_in(&mut game, 1, 7, 8);
+        } else {
+            break_in(&mut game, 2, 8, 7);
+        }
+        let first = game.sends();
+        let received: i64 = (0..40).map(|_| fight_on(&mut game)).sum();
+        assert!(received > 300, "{attacking}: {received}");
+        // 잃은 것이 길이 하루에 나르는 양보다 많다. 막힌 것이 아니라 좁은 것이다.
+        assert_eq!(game.lack(1), Some(Lack::Narrow), "{attacking}");
+        assert!(first.iter().any(|s| s.1 == 7), "{attacking}: {first:?}");
+    }
+}
+
+/// 싸우는 칸으로 가는 길이 좁아도 철도를 넓히려 들지 않는다: 거기에는 놓지 못한다. 싸우지 않으면 넓힌다.
+#[test]
+fn a_narrow_way_to_a_battle_is_not_widened() {
+    for fighting in [false, true] {
+        let mut world = field(9);
+        add_division(&mut world, 1, 8, None);
+        let mut game = Match::new(world);
+        game.set_stock(6, 3000);
+        game.look();
+        let mut list = ProductionList::standard(&Map::of(game.world()));
+        for (line, on) in &mut list.lines {
+            if ![Line::Fighting, Line::Resting, Line::Manual].contains(line) {
+                *on = *line == Line::Rails;
+            }
+        }
+        game.staffs[0].order(&Order::SetProduction(list)).unwrap();
+        if fighting {
+            break_in(&mut game, 2, 8, 7);
+        }
+        let mut widened = false;
+        for _ in 0..60 {
+            fight_on(&mut game);
+            game.set_stock(6, 3000);
+            widened |= !game.state.factions[0].works.is_empty();
+        }
+        assert_eq!(widened, !fighting);
+    }
+}
+
+/// 싸우는 칸을 지나는 길로는 보내지 않는다. 돌아가는 길이 있으면 그리로 간다.
+#[test]
+fn no_way_leads_through_a_battle() {
+    let mut world = field(9);
+    add_division(&mut world, 0, 4, None);
+    add_division(&mut world, 1, 8, None);
+    let mut game = Match::new(world);
+    game.set_stock(1, 6000);
+    break_in(&mut game, 3, 5, 4);
+    game.look();
+    for _ in 0..30 {
+        fight_on(&mut game);
+        let mut paths = game.state.sends[0].list.iter().map(|s| &s.path);
+        assert!(paths.all(|path| !path[..path.len() - 1].contains(&p(4))));
+    }
+    assert!(game.carried(12, 13) > 0, "아랫줄로 돌아간다");
+    let mut sends = game.sends().into_iter();
+    assert!(sends.any(|s| s.1 == 4), "싸우는 칸으로도 간다");
+}
+
+/// 적의 칸에서 싸우는 사단이 받지 못하는 까닭은 떠나온 칸이 정한다.
+#[test]
+fn the_staff_says_why_an_attacker_goes_without() {
+    let attack = |change: &dyn Fn(&mut Match)| {
+        let mut world = field(9);
+        add_division(&mut world, 1, 8, None);
+        add_division(&mut world, 1, 8, None);
+        let mut game = Match::new(world);
+        game.hurt(1, 100);
+        break_in(&mut game, 1, 7, 8);
+        change(&mut game);
+        game.look();
+        game.lack(1)
+    };
+    assert_eq!(attack(&|g| g.set_stock(7, 500)), None, "거기 재고로 채운다");
+    assert_eq!(attack(&|g| g.set_stock(6, 3000)), Some(Lack::Coming));
+    assert_eq!(attack(&|_| {}), Some(Lack::Empty));
+    assert_eq!(attack(&|g| g.take(7, 1)), Some(Lack::Cut), "빼앗겼다");
+    let fought = attack(&|g| {
+        g.set_stock(7, 500);
+        break_in(g, 2, 8, 7);
+    });
+    assert_eq!(fought, Some(Lack::Fighting), "거기서도 싸운다");
+    let cut = attack(&|g| {
+        for at in [6, 16] {
+            g.take(at, 1);
+        }
+    });
+    assert_eq!(cut, Some(Lack::Cut), "떠나온 칸이 끊겼다");
+}
+
+/// 끊긴 칸에서는 재고가 있어도, 조직력만 모자라도 끊겼다고 말한다: 조직력이 돌아오지 않는다.
+#[test]
+fn a_rested_division_is_told_that_it_is_cut_off() {
+    let rest = |cut: bool| {
+        let mut game = Match::new(field(9));
+        game.set_stock(7, 500);
+        game.state.divisions[0].org = 200;
+        for at in [6, 16] {
+            game.take(at, usize::from(cut));
+        }
+        game.look();
+        game.lack(1)
+    };
+    assert_eq!((rest(true), rest(false)), (Some(Lack::Cut), None));
+}
+
+/// 서버가 조직력을 되돌려 주는 사단과, 참모가 끊겼다고 하지 않는 사단은 언제나 같다. 규칙이 두 곳에 있으므로 아무렇게나 도는
+/// 판에서 틱마다 견준다.
+#[test]
+fn the_staff_and_the_server_agree_on_who_is_cut_off() {
+    let mut seen = [0, 0];
+    for seed in 0..12 {
+        let mut world = mixed_grid();
+        // 싸움이 조직력을 깎지 않게 하고 모두 지친 채 시작한다. 그러면 조직력이 달라지는 것은 회복뿐이다.
+        world.rules.org_damage = 0;
+        for unit in &mut world.unit_types {
+            unit.org_recovery = 1;
+        }
+        for (at, province) in world.provinces.iter_mut().enumerate() {
+            let source = (at + seed) % 17 == 0;
+            province.hub = u8::from(source && at % 2 == 0);
+            province.factory = u8::from(source && at % 2 == 1);
+        }
+        let map = Map::of(&world);
+        let mut script = Script::new(&world, 40 + seed as u64);
+        let mut engine = Engine::new(world);
+        let mut state = engine.initial_state(seed as u64);
+        for d in &mut state.divisions {
+            d.org /= 2;
+        }
+        for _ in 0..150 {
+            let before = state.clone();
+            let commands = script.commands(engine.world(), &state, 30);
+            engine.step(&mut state, &commands);
+            for faction in 0..state.factions.len() {
+                let view = View::build(engine.world(), &state, side(faction));
+                let mut staff = new_staff(&map, faction);
+                staff.observe(&view);
+                for d in state
+                    .divisions
+                    .iter()
+                    .filter(|d| d.faction == side(faction))
+                {
+                    let here = &view.provinces[d.location.index()];
+                    let rests = here.own.is_some() && !here.in_battle && !d.retreating;
+                    let whole = engine.world().unit_type(d.unit_type).max_org;
+                    let Some(old) = before.division(d.id).filter(|_| rests && d.org < whole) else {
+                        continue;
+                    };
+                    let lacks = staff.lacking_divisions();
+                    let cut = lacks.contains(&(d.id, Lack::Cut));
+                    assert_eq!(d.org > old.org, !cut, "{seed} {} {:?}", state.tick, d.id);
+                    seen[usize::from(cut)] += 1;
+                }
+            }
+        }
+    }
+    assert!(seen.iter().all(|&n| n > 200), "{seen:?}");
+}
+
 /// 채우지 못하는 까닭이 그 칸의 말로 나온다.
 #[test]
 fn the_staff_says_why_a_division_goes_without() {
-    // 적의 칸에서 싸운다.
-    let mut world = field(9);
-    add_division(&mut world, 1, 8, None);
-    let mut game = Match::new(world);
-    game.set_stock(6, 3000);
-    game.hurt(1, 500);
-    game.state.divisions[0].entry = Some(Entry {
-        from: p(7),
-        tick: 0,
-    });
-    game.state.divisions[0].location = p(8);
-    game.look();
-    assert_eq!(game.lack(1), Some(Lack::Fighting));
     // 보내는 중이다.
     let mut game = Match::new(field(9));
     game.set_stock(6, 3000);

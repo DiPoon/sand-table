@@ -218,6 +218,76 @@ fn nothing_crosses_without_a_need() {
     }
 }
 
+/// 땅으로 둘러싸인 채 싸우는 항구에도 배로 보낸다. 바다가 막히면 그것이 까닭이다.
+#[test]
+fn a_port_besieged_by_land_is_supplied_by_sea() {
+    let siege = |shut: bool| {
+        let mut world = island();
+        world.initial_divisions[0].location = p(PORT);
+        add_division(&mut world, 1, 7, None);
+        let mut game = Match::new(world);
+        game.state.provinces[FRONT].controller = Some(side(1));
+        let foe = &mut game.state.divisions[1];
+        foe.location = p(PORT);
+        foe.entry = Some(sim::Entry {
+            from: p(FRONT),
+            tick: 0,
+        });
+        game.look();
+        game.forbid(&[3], shut);
+        let mut received = 0;
+        for tick in 0..40 {
+            for d in &mut game.state.divisions {
+                (d.org, d.strength) = (1000, 5000);
+            }
+            game.step();
+            assert!(game.state.is_embattled(p(PORT)));
+            // 막기 전에 떠난 것이 한 번 닿는다.
+            if tick >= 3 {
+                received += game.state.divisions[0].received / PRODUCT;
+            }
+        }
+        (received, game.lack(1))
+    };
+    let (received, lack) = siege(false);
+    assert!(received > 1000, "{received}");
+    assert_eq!(lack, Some(Lack::Coming));
+    assert_eq!(siege(true), (0, Some(Lack::Forbidden)));
+}
+
+/// 싸우는 항구에 내린 것은 더 나가지 못한다. 옆 땅의 몫은 멀어도 그 땅의 항구에 내린다.
+#[test]
+fn what_the_land_beside_needs_does_not_land_at_a_port_in_a_battle() {
+    let mut world = island();
+    world.provinces[FRONT].hub = 1;
+    flood(&mut world, 4, &[3, PORT, FRONT]);
+    add_division(&mut world, 0, PORT, None);
+    add_division(&mut world, 1, 7, None);
+    let mut game = Match::new(world);
+    let foe = &mut game.state.divisions[2];
+    foe.location = p(PORT);
+    foe.entry = Some(sim::Entry {
+        from: p(4), // 배로 왔다
+        tick: 0,
+    });
+    game.look();
+    let (mut received, mut voyages) = ([0, 0], Vec::new());
+    for _ in 0..40 {
+        for d in &mut game.state.divisions {
+            (d.org, d.strength) = (1000, 5000);
+        }
+        game.step();
+        for (sum, d) in received.iter_mut().zip(&game.state.divisions) {
+            *sum += d.received / PRODUCT;
+        }
+        voyages.extend(game.voyages());
+    }
+    assert!(received.iter().all(|&sum| sum > 1000), "{received:?}");
+    for port in [PORT, FRONT] {
+        assert!(voyages.contains(&(HOME, port)), "{port}: {voyages:?}");
+    }
+}
+
 /// 항구 없는 땅에는 바다로 보급하지 못한다. 까닭은 "끊겼다"이다.
 #[test]
 fn land_without_a_port_gets_nothing_by_sea() {
