@@ -5,8 +5,8 @@
 //! `float_arithmetic`이 부동소수점 연산을, `disallowed_types`가 다른 크레이트의 해시맵을
 //! 막는다. 그래도 타입 이름으로만 쓰는 `f64`(필드, 변환)와 연산 없이 쓴 리터럴(`let r = 0.5;`)은
 //! 린트에 걸리지 않으므로 소스를 한 번 더 본다. 결정론을 지키는 크레이트가 늘면
-//! `DETERMINISTIC`에, 그 밖의 서버 쪽 크레이트가 늘면 `OTHERS`에 더한다. 서버 쪽 전체에
-//! 부동소수점이 없다(§3).
+//! `DETERMINISTIC`에, 그 밖의 서버 쪽 크레이트가 늘면 `OTHERS`에 더한다. 어느 쪽에도 넣지 않은 크레이트가
+//! 있으면 실패한다. 서버 쪽 전체에 부동소수점이 없다(§3).
 //!
 //! 소스는 글자로 읽지 않고 러스트의 토큰으로 읽는다. 토큰으로 나누는 일은 `proc-macro2`의
 //! 렉서(컴파일러의 어휘 규칙을 따르도록 만든 것. 컴파일러가 거부하는 드문 모양을 받아들이기는
@@ -17,7 +17,8 @@
 //! 가져오는 것까지 막지는 않는다. 그래서 `sim`, `view`, `staff`, `opponent`가 기대는 크레이트의 목록도 본다
 //! (Go의 결정론 린트가 import의 허용 목록으로 하던 일). 목록은 Cargo에게 묻는다
 //! (`cargo metadata`). 그 크레이트 안에 `extern crate std;`를 적으면 표준 라이브러리가 통째로
-//! 돌아오므로 그 줄도 막는다.
+//! 돌아오므로 그 줄도 막는다. 전역 상태(`static`)와, 빌드나 실행마다 달라지는 값(주소, `TypeId`)은 `core`에도
+//! 있어 이름으로 막는다.
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -27,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::Lit;
 
 /// 결정론을 지키는 크레이트: 부동소수점도 해시맵도 없다(docs/rust-plan.md §4.3).
@@ -38,8 +39,19 @@ const DETERMINISTIC: [&str; 7] = [
 const OTHERS: [&str; 4] = ["proto", "server", "tools", "staff-client"];
 /// `#![no_std]`인 크레이트. 소스에서 다시 세어 견준다.
 const NO_STD: [&str; 4] = ["opponent", "sim", "staff", "view"];
-const FLOATS: [&str; 2] = ["f32", "f64"];
+/// 부동소수점 타입의 이름. 뒤의 둘은 C의 이름으로 부르는 같은 타입이다(`core::ffi`).
+const FLOATS: [&str; 6] = ["f16", "f32", "f64", "f128", "c_float", "c_double"];
 const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
+/// 데이터, 시드, 명령에 없는 것을 `core`만으로 들여오는 이름: 판과 판 사이에 남는 전역 상태와, 실행이나 빌드마다
+/// 달라지는 값(메모리의 주소, 타입의 번호). 바뀌지 않는 표는 `static`이 아니라 `const`로 적는다.
+const HIDDEN_INPUTS: [&str; 6] = [
+    "static",
+    "thread_local",
+    "TypeId",
+    "type_id",
+    "addr",
+    "expose_provenance",
+];
 
 /// 레포의 `crates/`.
 fn crates_dir() -> PathBuf {
@@ -62,33 +74,77 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// - 이름(식별자)이 `names`의 하나인 곳. `let x: f64`의 `f64`, `HashMap::new()`의 `HashMap`.
 /// - 부동소수점 리터럴: `0.5`, `1e9`, `2.`(`syn`의 `Lit::Float`), 그리고 `3f64`처럼 접미사가
 ///   부동소수점인 정수 리터럴(`syn`은 접미사가 붙은 `Lit::Int`로 가른다).
+/// - 부동소수점을 주고받는 메서드: 이름이 `_f32`나 `_f64`로 끝난다(`Duration::as_secs_f64`).
 ///
 /// `file`은 토큰으로 나누지 못했을 때 알리는 데만 쓴다.
 fn forbidden(file: &Path, source: &str, names: &[&str]) -> Vec<(usize, String)> {
-    let tokens = TokenStream::from_str(source).unwrap_or_else(|e| {
+    let mut found = Vec::new();
+    collect(tokens_of(file, source), names, &mut found);
+    found
+}
+
+fn tokens_of(file: &Path, source: &str) -> TokenStream {
+    TokenStream::from_str(source).unwrap_or_else(|e| {
         let line = e.span().start().line;
         panic!("{}:{line}: cannot split into tokens: {e}", file.display())
-    });
-    let mut found = Vec::new();
-    collect(tokens, names, &mut found);
-    found
+    })
+}
+
+/// 테스트에만 컴파일되는 항목(`#[cfg(test)]`가 붙은 것)을 뺀 토큰. 항목은 처음 나오는 중괄호 무리나 `;`, `,`에서
+/// 끝난 것으로 본다. 더 긴 항목이면 나머지가 남아 검사에 걸릴 뿐이고, 검사할 것을 빠뜨리지는 않는다.
+fn without_tests(tokens: TokenStream) -> TokenStream {
+    let mut kept = Vec::new();
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        let marked = matches!(&token, TokenTree::Punct(p) if p.as_char() == '#')
+            && tokens.peek().is_some_and(|next| {
+                // 토큰을 글로 적을 때 사이에 빈칸이 든다.
+                next.to_string().replace(' ', "") == "[cfg(test)]"
+            });
+        if marked {
+            for skipped in tokens.by_ref() {
+                let ends = match &skipped {
+                    TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
+                    TokenTree::Punct(p) => matches!(p.as_char(), ';' | ','),
+                    _ => false,
+                };
+                if ends {
+                    break;
+                }
+            }
+            continue;
+        }
+        kept.push(match token {
+            TokenTree::Group(group) => {
+                let mut inside = Group::new(group.delimiter(), without_tests(group.stream()));
+                inside.set_span(group.span());
+                TokenTree::Group(inside)
+            }
+            other => other,
+        });
+    }
+    kept.into_iter().collect()
 }
 
 /// 토큰을 차례로 보며 `found`에 모은다. 괄호로 묶인 무리(`Group`)는 그 안으로 들어간다.
 fn collect(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>) {
     // 바로 앞에 이어진 점(`.`)의 수. 튜플 필드를 알아보는 데 쓴다(아래).
     let mut dots_before = 0;
+    // 바로 앞이 작은따옴표인가. 그러면 다음 이름은 수명이다(`'static`).
+    let mut after_quote = false;
     for token in tokens {
         // 줄 번호는 proc-macro2의 `span-locations` 기능이 준다. 1부터 센다.
         let line = token.span().start().line;
         let is_dot = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '.');
+        let is_quote = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '\'');
         match token {
             TokenTree::Group(group) => collect(group.stream(), names, found),
+            TokenTree::Ident(_) if after_quote => {}
             TokenTree::Ident(ident) => {
                 // 원시 식별자(`r#f64`)도 같은 이름이다. 앞의 `r#`를 떼고 견준다.
                 let text = ident.to_string();
                 let bare = text.strip_prefix("r#").unwrap_or(&text);
-                if names.contains(&bare) {
+                if names.contains(&bare) || bare.ends_with("_f32") || bare.ends_with("_f64") {
                     found.push((line, text));
                 }
             }
@@ -108,6 +164,7 @@ fn collect(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>
             TokenTree::Literal(_) | TokenTree::Punct(_) => {}
         }
         dots_before = if is_dot { dots_before + 1 } else { 0 };
+        after_quote = is_quote;
     }
 }
 
@@ -125,11 +182,83 @@ fn find_in_crate(name: &str, names: &[&str], found: &mut Vec<String>) {
     }
 }
 
+/// `crates/`의 크레이트는 모두 [`DETERMINISTIC`]이나 [`OTHERS`]에 있다. 새 크레이트를 더하면 어느 쪽인지 정해야 한다.
+#[test]
+fn every_crate_is_on_one_of_the_lists() {
+    let mut listed = [&DETERMINISTIC[..], &OTHERS].concat();
+    listed.sort_unstable();
+    assert_eq!(crate_names(), listed);
+}
+
+/// `crates/` 아래에서 `Cargo.toml`이 있는 폴더의 이름. 이름 순이다.
+fn crate_names() -> Vec<String> {
+    let dirs = fs::read_dir(crates_dir()).unwrap();
+    let dirs = dirs.map(|entry| entry.unwrap().path());
+    let crates = dirs.filter(|dir| dir.join("Cargo.toml").exists());
+    let mut names: Vec<String> = crates
+        .map(|dir| dir.file_name().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// `Cargo.toml`에서 `[section]`의 줄들. 주석과 빈 줄은 뺀다.
+fn section(manifest: &Path, section: &str) -> Vec<String> {
+    let text = fs::read_to_string(manifest).unwrap();
+    let lines = text.lines().map(str::trim);
+    let lines = lines
+        .skip_while(|line| *line != format!("[{section}]"))
+        .skip(1);
+    let lines = lines.take_while(|line| !line.starts_with('['));
+    lines
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 루트의 린트가 모든 크레이트에 걸린다. `staff-client`만 물려받지 않고 옮겨 적는데, 다른 것은 `unsafe_code`
+/// 하나다(까닭은 그 `Cargo.toml`에 있다).
+#[test]
+fn every_crate_has_the_lints_of_the_workspace() {
+    let root = crates_dir().join("../Cargo.toml");
+    for name in crate_names() {
+        let manifest = crates_dir().join(&name).join("Cargo.toml");
+        if name != "staff-client" {
+            assert_eq!(section(&manifest, "lints"), ["workspace = true"], "{name}");
+            continue;
+        }
+        for of in ["rust", "clippy"] {
+            let mut lints = section(&root, &format!("workspace.lints.{of}"));
+            assert!(!lints.is_empty());
+            for lint in &mut lints {
+                if lint == r#"unsafe_code = "forbid""# {
+                    *lint = r#"unsafe_code = "deny""#.into();
+                }
+            }
+            assert_eq!(section(&manifest, &format!("lints.{of}")), lints, "{name}");
+        }
+    }
+}
+
+/// `no_std` 크레이트에는 전역 상태도, 주소나 타입의 번호를 읽는 곳도 없다(docs/tick.md §5의 6).
+#[test]
+fn no_std_crates_have_no_hidden_inputs() {
+    let mut found = Vec::new();
+    for name in NO_STD {
+        find_in_crate(name, &HIDDEN_INPUTS, &mut found);
+    }
+    assert!(
+        found.is_empty(),
+        "global state or addresses in no_std crates:\n{}",
+        found.join("\n")
+    );
+}
+
 #[test]
 fn no_floats_or_hash_maps_in_deterministic_crates() {
     let mut found = Vec::new();
     for name in DETERMINISTIC {
-        find_in_crate(name, &[FLOATS, HASH_MAPS].concat(), &mut found);
+        find_in_crate(name, &[&FLOATS[..], &HASH_MAPS].concat(), &mut found);
     }
     assert!(
         found.is_empty(),
@@ -171,10 +300,39 @@ fn what_the_check_finds() {
         let j = 0..0.5;
         let k = x.0 .1;
         let l: r#f64 = 1;
+        let m = wait.as_secs_f64() > limit;
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n: &'static str = "static";
     "##;
-    let found = forbidden(Path::new("example.rs"), source, &["f64", "HashMap"]);
+    let names = ["f64", "HashMap", "static"];
+    let found = forbidden(Path::new("example.rs"), source, &names);
     let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
-    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 16], "{found:?}");
+    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 16, 17, 18], "{found:?}");
+}
+
+/// 테스트의 항목만 빠지고, 그 뒤의 코드는 남는다.
+#[test]
+fn what_is_left_without_tests() {
+    let source = r##"
+        #[cfg(test)] use sim::{State, World};
+        fn a(state: &State) {}
+        // #[cfg(test)]
+        const B: &str = "#[cfg(test)]"; type C = State;
+        #[cfg(test)]
+        #[allow(dead_code)]
+        mod tests { fn d(state: &State) {} }
+        mod inner { #[cfg(test)] fn e(_: State) {} fn f(_: State) {} }
+        #[cfg(not(test))] type G = State;
+    "##;
+    let file = Path::new("example.rs");
+    let mut found = Vec::new();
+    collect(
+        without_tests(tokens_of(file, source)),
+        &["State"],
+        &mut found,
+    );
+    let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [3, 5, 9, 10], "{found:?}");
 }
 
 /// 토큰의 줄에서 `pattern`이 나오는 줄 번호. `pattern`은 토큰을 빈칸으로 띄어 적은 것이고, 괄호로
@@ -335,15 +493,16 @@ fn the_staff_and_the_opponent_name_nothing_but_the_view() {
         assert!(!files.is_empty());
         for file in files {
             let source = fs::read_to_string(&file).unwrap();
-            // 맨 끝의 검사(`mod tests`)는 세계를 만들어 쓴다.
-            let source = source.split("#[cfg(test)]").next().unwrap();
+            // 파일 안의 검사(`mod tests`)는 세계를 만들어 쓴다.
+            let tokens = without_tests(tokens_of(&file, &source));
             let outside: &[&str] = &["World"];
             let names = if file.ends_with(door) {
                 hidden
             } else {
                 outside
             };
-            let found = forbidden(&file, source, &[&STATE[..], names].concat());
+            let mut found = Vec::new();
+            collect(tokens, &[&STATE[..], names].concat(), &mut found);
             assert!(found.is_empty(), "{}: {found:?}", file.display());
         }
     }
