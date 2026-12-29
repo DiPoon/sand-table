@@ -654,11 +654,19 @@ fn put(g: &mut Match, id: DivisionId, at: usize) {
     d.path.clear();
 }
 
-/// 적 군함이 지키고 선 바다로는 그보다 많이 보낼 수 있을 때만 가고, 막힌 항구에서는 군함을 만들지 않는다.
+/// 적 군함이 지키고 선 바다로는 그보다 많고 힘에서도 밀리지 않을 때만 가고, 막힌 항구에서는 군함을 만들지 않는다.
 #[test]
 fn ships_do_not_trickle_into_a_stronger_fleet() {
     // 우리 항구 7의 앞바다는 8 하나이고, 거기 적 군함 둘이 선다.
-    for (ours, goes) in [(0, false), (1, false), (2, false), (3, true)] {
+    // (우리 배의 수와 조직력, 가는가). 조직력이 절반이면 셋이 둘에게 밀리고, 다섯이면 이긴다.
+    for (ours, org, goes) in [
+        (0, 600, false),
+        (1, 600, false),
+        (2, 600, false),
+        (3, 600, true),
+        (3, 300, false),
+        (5, 300, true),
+    ] {
         let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
         add_division(&mut world, 0, 0, None);
         add_division(&mut world, 1, 6, None);
@@ -672,9 +680,12 @@ fn ships_do_not_trickle_into_a_stronger_fleet() {
         }
         let mut g = Match::new(world, [DEFEND, None]);
         for d in &mut g.state.divisions {
-            if d.faction == side(1) {
-                d.org = 600;
-            }
+            let ship = d.unit_type == SHIP;
+            d.org = if ship && d.faction == side(0) {
+                org
+            } else {
+                600
+            };
         }
         let mut went = false;
         for _ in 0..30 {
@@ -685,7 +696,33 @@ fn ships_do_not_trickle_into_a_stronger_fleet() {
                 "{ours}: 막힌 항구에서 만든다"
             );
         }
-        assert_eq!(went, goes, "{ours}");
+        assert_eq!(went, goes, "{ours} {org}");
+    }
+}
+
+/// 자리로 가는 길에 저보다 센 적 군함이 보이면 가지 않는다. 이길 만한 적이면 지나간다.
+#[test]
+fn a_ship_does_not_go_to_its_station_past_a_stronger_one() {
+    // 우리 항구 0의 앞바다는 1이고 배는 5에 있다. 적은 그 사이의 3에 선다.
+    for (ours, theirs, goes) in [(300, 600, false), (600, 300, true)] {
+        let mut world = chart(&["1~~~~~~~~2"]);
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 1, 9, None);
+        add_ship(&mut world, 0, 5);
+        add_ship(&mut world, 1, 3);
+        let mut g = Match::new(world, [DEFEND, None]);
+        g.world.rules.vision_range = 3;
+        for d in &mut g.state.divisions {
+            if d.unit_type == SHIP {
+                d.org = if d.faction == side(0) { ours } else { theirs };
+            }
+        }
+        let mut went = false;
+        for _ in 0..12 {
+            g.tick(&[]);
+            went |= g.of(0, true).any(|d| d.path.contains(&p(3)));
+        }
+        assert_eq!(went, goes, "{ours} {theirs}");
     }
 }
 
@@ -2307,6 +2344,39 @@ fn a_ship_far_off_or_as_strong_is_let_be() {
             g.tick(&[]);
             assert_eq!(chases(&g), 0, "{at} {org}");
         }
+    }
+}
+
+/// 약한 적이라도 그 앞에 이기지 못할 적이 서 있으면 쫓지 않는다.
+#[test]
+fn a_weaker_ship_behind_a_stronger_one_is_let_be() {
+    for (between, chased) in [(400, true), (600, false)] {
+        let mut world = chart(&["1~~~~~~~~~2"]);
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 1, 10, None);
+        add_ship(&mut world, 0, 1);
+        add_ship(&mut world, 1, 4);
+        add_ship(&mut world, 1, 2);
+        world.rules.vision_range = 4;
+        let mut g = Match::new(world, [DEFEND, None]);
+        let mut seen = false;
+        for _ in 0..30 {
+            let mut foes = g.state.divisions.iter_mut();
+            for (at, org) in [(4, 200), (2, between)] {
+                let foe = foes.find(|d| d.unit_type == SHIP && d.faction == side(1));
+                let foe = foe.unwrap();
+                (foe.location, foe.org) = (p(at), org);
+            }
+            for d in g.state.divisions.iter_mut() {
+                if d.unit_type == SHIP && d.faction == side(0) {
+                    (d.location, d.org) = (p(1), 500);
+                }
+            }
+            g.tick(&[]);
+            let staff = g.opponent(0).staff();
+            seen |= staff.chases().iter().any(|c| c.at == p(4));
+        }
+        assert_eq!(seen, chased, "{between}");
     }
 }
 
