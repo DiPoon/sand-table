@@ -56,6 +56,8 @@ export type SeaEvent =
   | { kind: "routed"; ships: number[]; name: string; province: number; foe: Enemies; how: Fought; to: number; watched: Watched; port: boolean }
   // No warships go with divisions any more. How many of them still land, stand on the water, and fight for a shore; the others stop, at so many `places`.
   | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number; places: number }
+  // Divisions that stand at sea with no order for a day. `left`: others that stood there with them have gone.
+  | ({ kind: "idle"; troops: number[]; province: number; left: boolean } & Goes)
   // All the divisions that these warships went with are ashore, the last of them at `province`. `home`: the fleets that go
   // back to the sea they keep, or are there; `stay`: those that stand off the shore.
   | { kind: "crossed"; ships: number[]; province: number; home: { fleet: number; sea: number; then: Then }[]; stay: number[]; loose: boolean }
@@ -100,6 +102,16 @@ const NEAR = 2;
 const HELD = 5;
 /** What happens within so many of each other is one story. */
 const TOGETHER = 3;
+
+/** Divisions that stand in one sea with nothing to do. */
+interface Idlers {
+  story: number;
+  ids: number[];
+  /** Since when, or since others of them went on. */
+  since: number;
+  left: boolean;
+  told: boolean;
+}
 
 interface Foe {
   faction: number;
@@ -205,6 +217,10 @@ export class SeaWatch {
   private turned = new Map<number, { faction: number; province: number }>();
   /** Those of which it was told that they did not land on the player's, until they are at sea again. */
   private sentHome = new Set<number>();
+  /** By sea: those that wait there for an order. */
+  private idlers = new Map<number, Idlers>();
+  /** Those that were driven into the water, which is told by itself, until they go on. */
+  private readonly washed = new Set<number>();
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -237,6 +253,8 @@ export class SeaWatch {
     this.turned.clear();
     this.lostLand.clear();
     this.sentHome.clear();
+    this.idlers.clear();
+    this.washed.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -275,7 +293,7 @@ export class SeaWatch {
     const { chases, convoys } = this;
     const beaten = [...this.dropped(store), ...this.lost(store)];
     if (last) news.push(...this.fought(store, last, chases, convoys, beaten));
-    news.push(...this.sighted(store, !last), ...beaten, ...this.worn(store, !last), ...this.unguarded(store), ...this.crossed(store), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.wentBack(store), ...this.left(store));
+    news.push(...this.sighted(store, !last), ...beaten, ...this.worn(store, !last), ...this.unguarded(store), ...this.idle(store, last), ...this.crossed(store), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.wentBack(store), ...this.left(store));
     const ports = new Set(store.provinces.flatMap((_, p) => (store.isPort(p) ? [p] : [])));
     const won = [...ports].filter((p) => !this.ports.has(p));
     this.ports = ports;
@@ -570,6 +588,37 @@ export class SeaWatch {
       const stopped = ashore.filter((id) => !store.attacks(of(id)));
       const places = new Set(stopped.map((id) => of(id).province)).size;
       return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting: ashore.length - stopped.length, places }];
+    });
+  }
+
+  /**
+   * Divisions that stand at sea for a day with no order, all of one sea together. They may have come there after the others
+   * were sent on, and nothing on the map stands out about them. Told once; and once more if some go on and the rest do not.
+   * Not of those that wait for the rest of their corps or of a convoy.
+   */
+  private idle(store: Store, last: ReadonlyMap<number, Seen> | null): SeaEvent[] {
+    const convoys = new Set(store.escorts.flatMap((e) => e.troops));
+    const gathering = new Set(store.armies.filter((a) => a.destination !== undefined).flatMap((a) => followers(store, a, store.armies)).map((d) => d.id));
+    const at = new Map<number, number[]>();
+    for (const d of store.divisions) {
+      const stands = d.own && store.afloat(d) && !store.isShip(d) && !d.retreating && !d.path.length && !d.waypoints.length;
+      if (!stands) this.washed.delete(d.id);
+      else if (last?.get(d.id)?.retreating) this.washed.add(d.id);
+      if (!stands || convoys.has(d.id) || this.washed.has(d.id) || gathering.has(d.id)) continue;
+      at.set(d.province, [...at.get(d.province) ?? [], d.id]);
+    }
+    for (const sea of this.idlers.keys()) if (!at.has(sea)) this.idlers.delete(sea);
+    return [...at].flatMap(([province, ids]): SeaEvent[] => {
+      const before = this.idlers.get(province);
+      const now = before ?? { story: ++this.stories, ids, since: store.tick, left: false, told: false };
+      this.idlers.set(province, now);
+      const more = ids.some((id) => !now.ids.includes(id));
+      if (now.ids.some((id) => store.division(id) && !ids.includes(id))) Object.assign(now, { since: store.tick, left: true, told: false });
+      now.ids = ids;
+      const again = !now.told && store.tick - now.since >= RAIL_DAY;
+      if (!again && !(now.told && more)) return [];
+      now.told = true;
+      return [{ kind: "idle", story: now.story, again, troops: ids, province, left: now.left }];
     });
   }
 
@@ -923,17 +972,18 @@ export function seaNotices(
   // Of each story what it has come to.
   const stories = new Map<number, Extract<SeaEvent, Goes>>();
   for (const e of events) {
-    if (e.kind !== "sighted" && e.kind !== "sunk") continue;
+    if (e.kind !== "sighted" && e.kind !== "sunk" && e.kind !== "idle") continue;
     const again = e.again || !!stories.get(e.story)?.again;
     stories.set(e.story, { ...e, again });
   }
   for (const e of stories.values()) {
     const { province, story, again } = e;
     const text = e.kind === "sighted" ? S.seaNews.sighted(e.nation, e.ships, e.count, nameOf(e.shore))
+      : e.kind === "idle" ? S.seaNews.idle(e.troops.length, nameOf(province), e.left)
       : S.seaNews.sunk(amountOf(Math.max(1, e.amount)), nameOf(province), e.seas, e.days, e.ports.map(nameOf), e.seen, e.advice);
     // What there is to press is in the panel of the port by then.
     const to = e.kind === "sunk" && e.advice === "port" ? e.ports[0] : province;
-    out.push({ text, urgent: true, province: to, divisions: [], story, again });
+    out.push({ text, urgent: true, province: to, divisions: e.kind === "idle" ? e.troops : [], story, again });
   }
   return out;
 }

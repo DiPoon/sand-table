@@ -469,6 +469,38 @@ impl Desk {
         Some((here, ahead))
     }
 
+    /// 사단의 `X`. 호위에 든 사단이면 [`Desk::call_ashore`]처럼 거둔다. 호위에서 빼는 것은 [`Desk::recall_ship`]이 한다.
+    pub(crate) fn recall_from_escort(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        id: DivisionId,
+    ) -> Result<(), Refusal> {
+        let mut escorts = self.fleets.escorts.iter();
+        let escort = escorts.find(|escort| escort.troops.contains(&id)).cloned();
+        match escort {
+            Some(escort) => self.call_ashore(map, pathfinder, id, &escort),
+            None => self.recall(map, id),
+        }
+    }
+
+    /// 호위에 든 사단 하나의 명령을 거둔다.
+    ///
+    /// 바다에서 모이는 동안에는 받은 길이 모이는 바다에서 끝난다. 그대로 거두면 바다 한가운데에 서므로, 먼저 가려던 곳으로
+    /// 보낸 다음에 거둔다. 그러면 처음 닿는 해안에 내려 멈춘다. 거기로 갈 길이 없어졌으면 바다에 선다.
+    fn call_ashore(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        id: DivisionId,
+        escort: &Escort,
+    ) -> Result<(), Refusal> {
+        if !escort.sailing && map.is_sea(escort.gather) {
+            let _ = self.send_division(map, pathfinder, id, escort.to);
+        }
+        self.recall(map, id)
+    }
+
     /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 해안에 내려 싸우고 있으면 바다로 돌아 나오지 않고 그
     /// 칸까지는 차지한다. 바다에는 군함을 이긴 적이 있다.
     fn give_up(
@@ -488,7 +520,7 @@ impl Desk {
             let _ = if !map.is_sea(at) && at_sea(map, d).is_some() {
                 self.send_division(map, pathfinder, id, at)
             } else {
-                self.recall(map, id)
+                self.call_ashore(map, pathfinder, id, escort)
             };
         }
         self.fleets.broken.push(Broken {

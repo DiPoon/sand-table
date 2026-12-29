@@ -53,21 +53,25 @@ export function* along(points: readonly Point[], step: number): Generator<Point>
   if (points.length) yield points[points.length - 1];
 }
 
+/** How many pixels further away a name rather goes than over a piece of a line, than ahead of its unit, and than onto the land of the other side. */
+const COST = { line: 40, ahead: 90, foreign: 90 };
+
 /**
  * A place for a name near `at`: never over another name, and rather a little further away than over the
  * front or on the wrong side of it. `back` is the way from the front to its own side, -1 for west and 1 for
- * east. Null where everything within `reach` is taken.
+ * east. `foreign` is the land of the other side, where a name goes only if its own has no room near. Null where
+ * everything within `reach` is taken.
  */
-export function placeName(at: Point, w: number, h: number, back: -1 | 1, names: Taken, lines: Taken, reach: number): Box | null {
+export function placeName(at: Point, w: number, h: number, back: -1 | 1, names: Taken, lines: Taken, reach: number, foreign = new Taken()): Box | null {
   let best: Box | null = null;
   let least = Infinity;
   const rows = Math.ceil(reach / (h * 0.6));
   for (let r = -rows; r <= rows; r++) {
     for (let dx = -reach; dx <= reach; dx += 12) {
       const box = { x: at.x + back * (w / 2 + 8) + dx, y: at.y + r * h * 0.6, w, h };
-      const off = Math.abs(dx) + Math.abs(box.y - at.y) * 1.3 + (dx * back < 0 ? 14 : 0);
+      const off = Math.abs(dx) + Math.abs(box.y - at.y) * 1.3 + (dx * back < 0 ? COST.ahead : 0);
       if (off >= least || names.under(box)) continue;
-      const cost = off + 16 * Math.min(4, lines.under(box));
+      const cost = off + COST.line * Math.min(8, lines.under(box)) + (foreign.under({ x: box.x, y: box.y, w: 1, h: 1 }) ? COST.foreign : 0);
       if (cost < least) [best, least] = [box, cost];
     }
   }

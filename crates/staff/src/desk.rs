@@ -189,7 +189,12 @@ impl Desk {
         self.arrivals();
         self.settle();
         self.mark_losses(map);
+        let lost = self.divisions.iter().filter(|d| !d.is_alive());
+        let short: Vec<_> = lost.filter_map(|d| self.owner(d)).collect();
         self.divisions.retain(Division::is_alive);
+        for owner in short {
+            self.end_left_rally(map, owner);
+        }
         self.meet_divisions(view);
         if first {
             self.form_fleets(map);
