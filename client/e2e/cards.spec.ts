@@ -3,8 +3,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { ProductionProgress, Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { join, pause, resume, settled, shot } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8173", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8173), viewport: { width: 1440, height: 860 } });
 
 const card = (page: Page, corps: number) => page.locator(`.army[data-army="${corps}"]`);
 const ids = (page: Page) => page.evaluate(() => window.sandtable.store.corps().map((a) => a.id));
