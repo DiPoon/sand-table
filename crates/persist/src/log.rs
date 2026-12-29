@@ -225,6 +225,8 @@ pub struct LogContents {
     pub records: Vec<Record>,
     /// 온전한 앞부분의 길이(바이트). 끝이 잘렸으면 파일보다 짧다.
     pub valid_len: u64,
+    /// 그 뒤의 읽히지 않는 끝의 길이(바이트). 0이면 온전하다.
+    pub torn_bytes: u64,
     /// 머리가 `LIMIT`이 있는 로그의 것인가.
     pub marked: bool,
 }
@@ -354,11 +356,12 @@ pub fn read_log(path: &Path) -> Result<LogContents, PersistError> {
         records.push(record);
         rest = next;
     }
-    let valid_len = u64::try_from(bytes.len() - rest.len()).expect("파일 길이는 u64에 들어간다");
+    let length = |bytes: usize| u64::try_from(bytes).expect("파일 길이는 u64에 들어간다");
     Ok(LogContents {
         header,
         records,
-        valid_len,
+        valid_len: length(bytes.len() - rest.len()),
+        torn_bytes: length(rest.len()),
         marked: bytes.starts_with(MAGIC_WITH_LIMIT),
     })
 }
