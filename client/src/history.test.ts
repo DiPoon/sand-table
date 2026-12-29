@@ -34,6 +34,13 @@ describe("the file of the record", () => {
     expect(back.map((p) => p.name)).toEqual(["벨리키예루키 남동", "합살루 남쪽"]);
   });
 
+  it("has the coast behind the German line of 19 July on the German side", () => {
+    // The line faces north from Lihula. A week later it has gone back to Pärnu.
+    const coast = record.st.provinces.findIndex((p) => p.name === "합살루 남쪽");
+    const sides = Object.fromEntries(record.days.map((d) => [d.date, d.held[coast]]));
+    expect([sides["1941-07-10"], sides["1941-07-19"], sides["1941-07-27"]]).toEqual(["axis", "axis", "soviet"]);
+  });
+
   it("has Hanko on every day", () => {
     for (const day of record.days) expect(day.rings.map((r) => r.name), day.date).toContain("한코");
   });
