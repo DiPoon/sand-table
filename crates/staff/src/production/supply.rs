@@ -856,7 +856,8 @@ impl Production {
     }
 }
 
-/// 다 차지 않았는데 칸에 쓸 것이 모자란 자기 사단과 그 까닭.
+/// 다 차지 않았는데 칸에 쓸 것이 모자란 자기 사단과 그 까닭. 끊긴 칸에서 쉬는 사단은 온전해도 든다: 싸워서 깎이면 되찾지
+/// 못하므로, 깎이기 전에 알아야 한다.
 ///
 /// 조직력에는 재고가 들지 않으므로 까닭도 하나뿐이다: 보급이 닿지 않는 칸에 있다.
 fn lacking(
@@ -886,7 +887,6 @@ fn lacking(
             continue;
         };
         let fighting = view.provinces[stands.index()].in_battle;
-        let tired = d.org < map.unit_type(d.unit_type).max_org;
         let hurt = missing(map, d) > 0;
         let short = |at: ProvinceId| {
             let stock = view.provinces[at.index()].own.map_or(0, |own| own.stock);
@@ -895,9 +895,7 @@ fn lacking(
         };
         let lack = match place(d) {
             // 재고가 있어도 끊긴 것은 끊긴 것이다: 조직력이 돌아오지 않는다.
-            Some(at) if at == stands && !fighting && !net.is_joined(at) => {
-                (hurt || tired).then_some(Lack::Cut)
-            }
+            Some(at) if at == stands && !fighting && !net.is_joined(at) => Some(Lack::Cut),
             Some(at) if hurt => short(at),
             Some(_) => None,
             // 적의 칸에 있고, 떠나온 칸에서도 받지 못한다. 배로 왔거나, 잃었거나, 거기서도 싸우고 있다.

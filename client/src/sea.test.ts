@@ -1004,7 +1004,7 @@ describe("land over the sea without a port", () => {
   const land = (cut: Troop[] = [ours(1, 5), ours(2, 6)]) => {
     start(cut);
     for (const id of [5, 6]) store.provinces[id] = { ...store.provinces[id], controller: 1, own: { ...store.provinces[0].own! } };
-    for (const d of store.divisions) d.lack = Lack.CUT;
+    for (const d of store.divisions) Object.assign(d, { lack: Lack.CUT, strength: d.strength - 1 });
     const [shore, inland] = store.divisions;
     return { shore, inland };
   };
@@ -1066,6 +1066,12 @@ describe("land over the sea without a port", () => {
     expect(landsWithoutPort(store, { path: [3, 2, 1], lands: 1 })).toBe(false);
     store.provinces[1].hub = 0;
     expect(to(...over)).toBe(false);
+  });
+
+  it("tells one that is whole what a battle would cost it", () => {
+    const { shore } = land();
+    shore.strength += 1;
+    expect(lackText(store, shore)).toBe(`${S.lackPortless.here} · ${S.cutWhole}`);
   });
 
   it("does not take a port that is fought over for none", () => {

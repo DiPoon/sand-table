@@ -391,6 +391,10 @@ describe("where the products went", () => {
     const strength = store.static!.unitTypes[0].maxStrength;
     store.divisions = [division(1, { strength })];
     expect(store.building.rows().map((r) => r.wanting)).toEqual([false, false, true, false, false, false, false, false, false]);
+    // Nor does one that is cut off, but whole.
+    store.divisions = [division(1, { strength, lack: Lack.CUT })];
+    expect(store.building.rows()[1].wanting).toBe(false);
+    expect(store.building.rows()[1].lack).toBeUndefined();
     store.divisions = [division(1, { strength: strength - 1 })];
     expect(store.building.rows()[1].wanting).toBe(true);
     store.divisions = [division(1, { province: 6, strength: strength - 1 })];

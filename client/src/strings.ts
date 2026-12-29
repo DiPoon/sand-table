@@ -791,6 +791,8 @@ export const S = {
   },
   /** Of a division that cannot rest there. */
   noRest: "그때까지 조직력도 돌아오지 않음",
+  cutWhole: "지금은 온전하지만, 싸워서 깎이면 돌아오지 않음",
+  unjoined: "내 허브나 공장과 내 땅으로 이어지지 않음",
   /** Of one that is cut off and too worn to break out. */
   trapped: "조직력이 모자라 스스로 뚫고 나오지 못함 · 밖에서 길을 열어 줘야 함",
   /** Where a division fights in land that is not its own: it draws on the province it came from. */
@@ -1233,6 +1235,8 @@ export const S = {
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
     recovering: (n: number, cut: number) => [n && `회복 중 ${n}`, cut && `보급 끊김 ${cut}`].filter(Boolean).join(" · "),
+    cut: (n: number) => `보급 끊김 ${n}`,
+    cutText: (n: number) => `사단 ${n}개는 보급이 끊김 · 깎인 조직력이 돌아오지 않음 · 길을 다시 이어야 함`,
     leaving: "적 후퇴 중",
     short: {
       [Wait.UNSPECIFIED]: "",

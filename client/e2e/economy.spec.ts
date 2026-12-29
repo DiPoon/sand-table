@@ -373,6 +373,11 @@ test.describe("battles and products", () => {
       }, [inside, name] as const);
       await runUntil(a, b, "a division of azure stands in a07", `${inside}.length > 0`);
       const worn = (await look())!.name;
+      // It hears of it before it is worn, and so does its corps.
+      await select(a, worn);
+      await expect(a.locator(".panel .shortage")).toContainText("보급 끊김");
+      await expect(a.locator(".army[data-army] :is(.army-wait, .army-exec)")).toContainText(/보급 끊김 [1-9]/);
+      await shot(a, "5-cut-off-whole");
       await send(a, [worn], "b07");
       await runUntil(a, b, "it is beaten back", `${inside}.some((d) => d.name === ${JSON.stringify(worn)} && d.org < 0.5 * s.static.unitTypes[d.type].maxOrg) && !at("b07").inBattle`);
       const before = (await look(worn))!;

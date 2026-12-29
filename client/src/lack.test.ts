@@ -57,6 +57,8 @@ describe("why a division goes short", () => {
     const text = (org: number, lack = Lack.CUT) => lackText(store, { ...division(1, 0, lack), org });
     expect(text(24)).toBe(`${S.lack[Lack.CUT]} · ${S.trapped}`);
     expect([text(25), text(24, Lack.EMPTY)]).toEqual([S.lack[Lack.CUT], S.lack[Lack.EMPTY]]);
+    // One that is whole hears what a battle would cost it.
+    expect(text(100)).toBe(`${S.lackShort[Lack.CUT]} · ${S.unjoined} · ${S.cutWhole}`);
     // Its own land leads to a hub, which is fought over: it may walk there.
     const [, empty, enemy] = store.provinces;
     for (const facility of [{ hub: 1 }, { factory: 1 }]) {

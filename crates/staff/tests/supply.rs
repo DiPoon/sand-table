@@ -1391,17 +1391,23 @@ fn the_staff_says_why_an_attacker_goes_without() {
 /// 끊긴 칸에서는 재고가 있어도, 조직력만 모자라도 끊겼다고 말한다: 조직력이 돌아오지 않는다.
 #[test]
 fn a_rested_division_is_told_that_it_is_cut_off() {
-    let rest = |cut: bool| {
+    let rest = |cut: bool, org: Option<i32>| {
         let mut game = Match::new(field(9));
         game.set_stock(7, 500);
-        game.state.divisions[0].org = 200;
+        if let Some(org) = org {
+            game.state.divisions[0].org = org;
+        }
         for at in [6, 16] {
             game.take(at, usize::from(cut));
         }
         game.look();
         game.lack(1)
     };
-    assert_eq!((rest(true), rest(false)), (Some(Lack::Cut), None));
+    // 온전한 사단도 듣는다: 깎인 뒤에는 늦다.
+    for org in [Some(200), None] {
+        assert_eq!(rest(true, org), Some(Lack::Cut), "{org:?}");
+        assert_eq!(rest(false, org), None, "{org:?}");
+    }
 }
 
 /// 서버가 조직력을 되돌려 주는 사단과, 참모가 끊겼다고 하지 않는 사단은 언제나 같다. 규칙이 두 곳에 있으므로 아무렇게나 도는

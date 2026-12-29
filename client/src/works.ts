@@ -413,8 +413,10 @@ export class Works {
       const row = line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
       if (!row) continue;
       row.received += d.received;
-      row.wanting ||= d.received > 0 || !!d.lack || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
-      if (d.lack !== Lack.UNSPECIFIED) {
+      // One that is cut off may want nothing yet.
+      const wants = d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
+      row.wanting ||= d.received > 0 || wants;
+      if (wants && d.lack !== Lack.UNSPECIFIED) {
         const count = short.get(row) ?? new Map<Lack, number>();
         short.set(row, count.set(d.lack, (count.get(d.lack) ?? 0) + 1));
       }

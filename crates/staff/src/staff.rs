@@ -670,7 +670,7 @@ impl Staff {
         &self.production.supply.favored
     }
 
-    /// 다 차지 않았는데 선 칸에 쓸 것이 없는 자기 사단과 그 까닭. 번호 순이다.
+    /// 다 차지 않았는데 선 칸에 쓸 것이 없는 자기 사단과 그 까닭. 끊긴 칸에서 쉬는 사단은 온전해도 든다. 번호 순이다.
     pub fn lacking_divisions(&self) -> &[(DivisionId, Lack)] {
         &self.production.supply.divisions
     }

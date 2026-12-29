@@ -24,6 +24,12 @@ const unbacked = (store: Store, d: Division) => abroad(store, d) && (d.lack === 
 /** Where supply comes from: the rule of the server, `is_source`. */
 const isSource = (p: ProvinceState) => p.hub > 0 || p.factory > 0;
 
+/** Whether it lacks nothing yet. */
+const isWhole = (store: Store, d: Division): boolean => {
+  const type = store.static?.unitTypes[d.type];
+  return !!type && d.strength >= type.maxStrength && d.org >= type.maxOrg;
+};
+
 /** The reason in the words of the province whose stock it draws on, or "". */
 export function lackText(store: Store, d: Division): string {
   if (d.lack === Lack.UNSPECIFIED) return "";
@@ -32,8 +38,9 @@ export function lackText(store: Store, d: Division): string {
   if (port >= 0) return S.lackPort(placeName(store.static, port));
   if (d.lack === Lack.CUT || d.lack === Lack.EMPTY) {
     const shore = portless(store, d.province);
-    if (shore) return d.lack === Lack.CUT ? `${S.lackPortless[shore]} · ${S.noRest}` : S.lackPortless[shore];
+    if (shore) return d.lack === Lack.CUT ? `${S.lackPortless[shore]} · ${isWhole(store, d) ? S.cutWhole : S.noRest}` : S.lackPortless[shore];
   }
+  if (d.lack === Lack.CUT && isWhole(store, d)) return `${S.lackShort[d.lack]} · ${S.unjoined} · ${S.cutWhole}`;
   return d.lack === Lack.CUT && isTrapped(store, d) ? `${S.lack[d.lack]} · ${S.trapped}` : S.lack[d.lack];
 }
 
