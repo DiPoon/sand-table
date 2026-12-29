@@ -335,7 +335,9 @@ fn play(dir: &Path) -> (Room, Player) {
         }
         for (side, player) in players.iter_mut().enumerate() {
             let new_view = player.catch_up();
-            assert!(new_view || tick == 1, "tick {tick}: 새 뷰가 온다");
+            // 기록하는 사람의 첫 뷰는 대기실에서 읽었다.
+            let read = tick == 1 && side == 0;
+            assert!(new_view || read, "tick {tick}: 새 뷰가 온다");
             for order in script(tick, side, &map, &room) {
                 let result = player.order(&order);
                 assert_eq!(result.is_err(), side == 0 && tick == 46, "{order:?}");

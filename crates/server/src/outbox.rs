@@ -203,6 +203,10 @@ impl Drop for Queue {
 
 #[cfg(test)]
 mod tests {
+    use sim::testkit::grid;
+    use sim::{Engine, FactionId};
+    use view::{Delta, View};
+
     use super::*;
     use crate::message::{ErrorCode, ErrorMessage, Phase, Status};
 
@@ -239,6 +243,26 @@ mod tests {
         })
     }
 
+    fn view(tick: u64) -> View {
+        let world = grid(2, 1, 2, 0);
+        let state = Engine::new(world.clone()).initial_state(1);
+        View {
+            tick,
+            ..View::build(&world, &state, FactionId::from_index(0))
+        }
+    }
+
+    fn snapshot(tick: u64) -> Outgoing {
+        Outgoing::Snapshot {
+            view: view(tick),
+            whole: false,
+        }
+    }
+
+    fn delta(tick: u64) -> Outgoing {
+        Outgoing::Delta(Delta::between(&view(tick - 1), &view(tick), &[]))
+    }
+
     fn drain(queue: &mut Queue) -> Vec<Outgoing> {
         std::iter::from_fn(|| queue.try_recv().ok()).collect()
     }
@@ -256,6 +280,38 @@ mod tests {
             outbox.send(message).unwrap();
         }
         assert_eq!(drain(&mut queue), [status(3), error(), status(5)]);
+    }
+
+    /// 새 스냅샷은 밀린 델타를 넘어 앞으로 가지 않는다. 넘어가면 받는 쪽이 새 스냅샷 위에 옛 델타를 얹는다.
+    #[test]
+    fn a_snapshot_does_not_go_ahead_of_a_delta() {
+        let (outbox, mut queue) = channel(8);
+        for message in [snapshot(1), delta(2), snapshot(2), delta(3)] {
+            outbox.send(message).unwrap();
+        }
+        let expected = [snapshot(1), delta(2), snapshot(2), delta(3)];
+        assert_eq!(drain(&mut queue), expected);
+    }
+
+    /// 대신하는 것은 앞의 것이 있던 자리에 들어간다. 그래서 상태는 먼저 넣은 명령의 결과보다 앞서 나갈 수 있고, 새 스냅샷은
+    /// 먼저 넣은 상태보다 앞서 나갈 수 있다. 뒤의 것이면 다음 상태가 올 때까지 상태가 스냅샷보다 옛것이다.
+    ///
+    /// 뒤의 차례는 대기실에서 제한 시간을 거듭 고를 때만 생기고, 방은 스냅샷에 이어 늘 새 상태를 보낸다.
+    #[test]
+    fn what_replaces_goes_out_in_the_old_place() {
+        let (outbox, mut queue) = channel(8);
+        for message in [status(1), answer(1), status(2)] {
+            outbox.send(message).unwrap();
+        }
+        assert_eq!(drain(&mut queue), [status(2), answer(1)]);
+        for message in [snapshot(1), status(1), snapshot(2)] {
+            outbox.send(message).unwrap();
+        }
+        assert_eq!(drain(&mut queue), [snapshot(2), status(1)]);
+        for message in [snapshot(3), status(3), snapshot(4), status(4)] {
+            outbox.send(message).unwrap();
+        }
+        assert_eq!(drain(&mut queue), [snapshot(4), status(4)]);
     }
 
     /// 비어 있는 큐를 기다리는 쪽은 새것이 올 때도, 큐가 닫힐 때도 깨어난다. 닫히기 전에 넣은 것은 다 나간다.
