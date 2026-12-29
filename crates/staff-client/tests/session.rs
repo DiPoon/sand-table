@@ -19,7 +19,7 @@ use persist::{LOG_FILE, Record, read_log, verify_dir};
 use prost::Message;
 use proto::convert::{order_from_message, static_data};
 use proto::{pb, staff as wire};
-use server::message::Outgoing;
+use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::shelf::Kept;
 use server::wire::server_message;
@@ -28,7 +28,7 @@ use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
 use staff::{Army, CancelStage, Change, Line, Map, Order, ProductionList, Task};
 use staff_client::{Error, Session};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
@@ -76,7 +76,7 @@ const CANCEL: u32 = 1_000_000;
 /// 방에 접속한 사람 하나.
 struct Player {
     id: ClientId,
-    queue: mpsc::Receiver<Outgoing>,
+    queue: Queue,
     _dropped: oneshot::Receiver<server::message::ErrorMessage>,
     session: Session,
     static_data: pb::StaticData,
@@ -87,7 +87,7 @@ struct Player {
 
 impl Player {
     fn join(room: &mut Room, id: u64, faction: &str, world: &World) -> Self {
-        let (outbox, queue) = mpsc::channel(64);
+        let (outbox, queue) = outbox::channel(64);
         let (dropped, _dropped) = oneshot::channel();
         room.handle(Event::Join {
             client: ClientId(id),
@@ -315,16 +315,17 @@ fn play(dir: &Path) -> (Room, Player) {
     let world = data::load(&data, "sample").unwrap();
     let map = Map::of(&world);
     let mut room = open(world.clone(), Some(dir.to_path_buf()));
-    let mut players = ["azure", "crimson"]
-        .into_iter()
-        .zip(1..)
-        .map(|(faction, id)| Player::join(&mut room, id, faction, &world))
-        .collect::<Vec<_>>();
+    // 읽지 않은 상태는 뒤의 것으로 바뀌므로, 기록하는 사람은 그때그때 읽는다.
+    let mut recorded = Player::join(&mut room, 1, "azure", &world);
+    recorded.tape.note(Call::Open, 0, &[]);
+    assert!(recorded.catch_up(), "대기실의 뷰");
+    let other = Player::join(&mut room, 2, "crimson", &world);
+    recorded.catch_up();
+    let mut players = [recorded, other];
     room.handle(Event::Start {
         client: ClientId(1),
     });
     room.settle();
-    players[0].tape.note(Call::Open, 0, &[]);
     for tick in 1..=TICKS {
         if tick == 70 {
             let player = &mut players[0];
@@ -333,7 +334,8 @@ fn play(dir: &Path) -> (Room, Player) {
             player.rejoin(&mut room, 3, "azure", &world);
         }
         for (side, player) in players.iter_mut().enumerate() {
-            assert!(player.catch_up(), "tick {tick}: 새 뷰가 온다");
+            let new_view = player.catch_up();
+            assert!(new_view || tick == 1, "tick {tick}: 새 뷰가 온다");
             for order in script(tick, side, &map, &room) {
                 let result = player.order(&order);
                 assert_eq!(result.is_err(), side == 0 && tick == 46, "{order:?}");
@@ -347,7 +349,8 @@ fn play(dir: &Path) -> (Room, Player) {
         player.catch_up();
         assert_eq!(player.refused, 0);
     }
-    (room, players.remove(0))
+    let [recorded, _] = players;
+    (room, recorded)
 }
 
 /// 서버로는 기본 명령만 가고, 참모 없이 명령 로그만으로 판이 똑같이 다시 흐른다.
