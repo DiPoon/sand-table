@@ -15,6 +15,7 @@
 //! ## 읽는 순서
 //!
 //! 1. [`message`]: 방이 세션에 보내는 메시지와 오류 코드.
+//!    [`outbox`]: 그것을 담는 송신 큐.
 //! 2. [`room`]: 방 하나. 명령 큐, 대기실, 틱, 참가자에게 보내기.
 //! 3. [`storage`]: 방의 명령 로그와 스냅샷, 복구. [`shelf`]: 참가자가 맡겨 둔 계획.
 //!    [`film`]: 끝난 판의 다시 보기.
@@ -28,6 +29,7 @@
 pub mod film;
 pub mod http;
 pub mod message;
+pub mod outbox;
 pub mod room;
 pub mod room_loop;
 pub mod seat;

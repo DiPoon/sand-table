@@ -19,17 +19,23 @@ use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use proto::convert::order_from_message;
 use proto::pb;
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{Semaphore, oneshot};
 use tokio::time::{MissedTickBehavior, timeout};
 
 use crate::http::{Hosted, Server, read_limit};
 use crate::message::{ErrorCode, ErrorMessage, Outgoing};
-use crate::room::{ClientId, Event, MOST_KEPT, OUTBOX_CAPACITY};
+use crate::outbox::{self, OUTBOX_CAPACITY, Queue};
+use crate::room::{ClientId, Event, MOST_KEPT};
 use crate::shelf::Kept;
 use crate::wire::{error_message, server_message};
 
 /// 첫 메시지(`Hello`)를 기다리는 시간.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// `Hello`의 가장 큰 크기(바이트). 이름 셋과 토큰 하나다.
+const MOST_HELLO: usize = 4 << 10;
+/// 참가자의 이름의 가장 긴 길이(글자). 이름은 방의 상태마다 모두에게 가므로, 길면 남의 망을 채운다. 기본 화면의 입력
+/// 칸(`client/src/ui/join.ts`)과 같다.
+const MOST_NAME: usize = 32;
 /// 메시지 하나를 쓰는 데 기다리는 시간. 넘으면 연결이 죽은 것으로 본다.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// 서버가 ping을 보내는 간격. 그때마다 `Alive`도 보낸다: 브라우저의 코드는 ping을 보지 못한다.
@@ -63,8 +69,8 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
     let (mut sender, mut receiver) = socket.split();
 
     let first = match timeout(HELLO_TIMEOUT, read_message(&mut receiver, None)).await {
-        Ok(Ok((message, _))) => message,
-        Ok(Err(ReadError::Bad)) => {
+        Ok(Ok((message, size))) if size <= MOST_HELLO => message,
+        Ok(Ok(_) | Err(ReadError::Bad)) => {
             return refuse(&mut sender, ErrorCode::BadMessage, "malformed message").await;
         }
         // 닫혔거나 시간이 지났다. 알릴 것이 없다.
@@ -86,12 +92,17 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
         )
         .await;
     }
+    // 자르지 않고 거부한다. 자르면 남에게 보이는 이름이 적은 것과 다른데 적은 사람은 모른다.
+    if hello.player_name.chars().count() > MOST_NAME {
+        let message = format!("a player name has at most {MOST_NAME} characters");
+        return refuse(&mut sender, ErrorCode::BadMessage, &message).await;
+    }
     let Some(hosted) = server.rooms.get(&hello.match_id) else {
         return refuse(&mut sender, ErrorCode::UnknownMatch, "unknown match").await;
     };
 
     let client = server.new_client_id();
-    let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
+    let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
     let (dropped, drop_reason) = oneshot::channel();
     let join = Event::Join {
         client,
@@ -280,10 +291,10 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
 /// 연결의 쓰는 쪽과 큐를 돌려준다. 쓰는 쪽을 버리면 연결이 끊기므로, 언제 버릴지는 부르는 쪽이 정한다.
 async fn write_loop(
     mut sender: Sender,
-    mut queue: mpsc::Receiver<Outgoing>,
+    mut queue: Queue,
     mut drop_reason: oneshot::Receiver<ErrorMessage>,
     static_data: Arc<pb::StaticData>,
-) -> (Sender, mpsc::Receiver<Outgoing>) {
+) -> (Sender, Queue) {
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay); // 쓰기가 밀렸다고 ping을 몰아 보내지 않는다
     ping.tick().await; // 첫 tick은 바로 온다. 첫 ping은 한 간격 뒤에 보낸다.
@@ -344,7 +355,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use tokio::net::TcpListener;
-    use tokio::sync::watch;
+    use tokio::sync::{mpsc, watch};
     use tokio_tungstenite::tungstenite;
 
     use super::*;
@@ -425,7 +436,7 @@ mod tests {
             message: String::new(),
             fatal: false,
         };
-        outbox.try_send(Outgoing::Error(late)).unwrap();
+        outbox.send(Outgoing::Error(late)).unwrap();
         let end = async { while let Some(Ok(_)) = socket.next().await {} };
         tokio::pin!(end);
         let early = timeout(Duration::from_millis(300), &mut end).await;
