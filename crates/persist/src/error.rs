@@ -145,6 +145,19 @@ pub enum PersistError {
         previous_tick: u64,
     },
 
+    /// 명령이 이 판에 없는 진영의 것이다. 로그가 망가졌거나 다른 도구가 쓴 것이다.
+    #[error(
+        "a command at tick {tick} is of faction {faction}, but the match has {factions} factions"
+    )]
+    UnknownFaction {
+        /// 레코드의 틱.
+        tick: u64,
+        /// 명령의 진영 번호.
+        faction: u8,
+        /// 판의 진영 수.
+        factions: usize,
+    },
+
     /// 처음부터 다시 돌리는데, 이미 지난 틱의 레코드가 나왔다.
     #[error("{kind} record for tick {tick} comes after tick {replayed} was replayed")]
     AlreadyReplayed {

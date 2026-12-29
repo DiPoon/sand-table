@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use opponent::{Goal, Offensive, Opponent, Policy, Written, settle, tuning};
-use sim::testkit::{add_army, add_division, grid, plain_commanders};
+use sim::testkit::{add_army, add_division, give, grid, plain_commanders};
 use sim::{ArmyId, Command, Engine, FactionId, Order, ProvinceId, Stance, State, World};
 use staff::{Army, Mission};
 use view::View;
@@ -100,7 +100,7 @@ impl Match {
 
     fn give(&mut self, cells: &[usize], to: usize) {
         for &p in cells {
-            self.state.provinces[p].controller = Some(nation(to));
+            give(&mut self.state, cell(p), nation(to));
         }
     }
 
