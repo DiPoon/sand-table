@@ -1119,6 +1119,13 @@ fn a_corps_that_left_in_part_still_gathers() {
     assert_eq!([3, 4].map(|id| g.at(id)), [5, 5]);
 }
 
+/// 떠난 사단 없이 비기만 한 군단은 거기에 계속 모인다. 새로 든 사단이 간다.
+#[test]
+fn a_corps_that_lost_all_still_gathers() {
+    let g = crossing_corps(&[], |g, _| g.state.divisions.retain(|d| d.id.0 > 3));
+    assert_eq!(g.at(4), 5);
+}
+
 /// 땅에 모이는 집결은 끝나지 않는다. 직접 명령을 마친 사단은 거기로 돌아온다.
 #[test]
 fn a_corps_that_gathers_on_land_is_still_called_there() {

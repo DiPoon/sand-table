@@ -157,7 +157,8 @@ impl Desk {
     }
 
     /// 바다에 모이던 조직의 사단이 이제 모두 직접 명령으로 떠났으면 그 집결을 끝낸다. 남겨 두면 건너편에 내린 사단과 그 뒤에 새로
-    /// 나온 사단이 빈 바다로 불려 간다.
+    /// 나온 사단이 빈 바다로 불려 간다. 물러나는 사단은 직접 명령이 거둬졌으므로 떠난 것이 아니고, 사단이 하나도 없는 조직은 새로 올
+    /// 사단을 기다린다.
     ///
     /// 사단이 직접 명령을 받거나, 조직에서 빠지거나, 없어졌을 때만 부른다. 틱마다 보면, 저마다 가고 있는 사단들에게 새로 건 집결이
     /// 걸자마자 끝난다.
@@ -168,7 +169,7 @@ impl Desk {
         let troops = self.divisions.iter().filter(|d| d.is_alive());
         let mut troops = troops
             .filter(|d| self.owner(d) == Some(owner))
-            .map(|d| !d.retreating && d.assignment == Assignment::Manual)
+            .map(|d| d.assignment == Assignment::Manual)
             .peekable();
         let left = troops.peek().is_some() && troops.all(|sent| sent);
         if at_sea && left {
