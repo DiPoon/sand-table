@@ -187,8 +187,9 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
-    use crate::message::{ErrorMessage, Outgoing, Status};
-    use crate::room::{ClientId, OUTBOX_CAPACITY, RoomConfig};
+    use crate::message::{ErrorMessage, Outgoing, Phase, Status};
+    use crate::outbox::{self, OUTBOX_CAPACITY, Queue};
+    use crate::room::{ClientId, RoomConfig};
 
     const HOST: ClientId = ClientId(1);
     const GUEST: ClientId = ClientId(2);
@@ -230,7 +231,7 @@ mod tests {
         let mut queues = Vec::new();
         let mut reasons: Vec<oneshot::Receiver<ErrorMessage>> = Vec::new();
         for (client, faction) in [(HOST, "azure"), (GUEST, "crimson")] {
-            let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
+            let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
             let (dropped, reason) = oneshot::channel();
             queues.push(queue);
             reasons.push(reason);
@@ -295,6 +296,18 @@ mod tests {
         assert_eq!((again.state().tick, again.state().hash()), (tick, hash));
     }
 
+    /// 시작한 판에 앉은 사람이 `count`명이라는 상태가 올 때까지 읽는다.
+    async fn until_players(queue: &mut Queue, count: usize) -> Status {
+        loop {
+            if let Outgoing::Status(status) = queue.recv().await.unwrap()
+                && status.phase == Phase::Running
+                && status.players.len() == count
+            {
+                return status;
+            }
+        }
+    }
+
     /// 다음 틱의 때가 늘 이미 되어 있는 판도 마지막 사람이 나가면 멈춘다: 기다림의 끝을 틱보다 먼저 보고, 틱마다 새로
     /// 기다리지 않는다. 돌아왔다가 다시 나가면 앞의 기다림에 이어 세지 않는다.
     ///
@@ -321,7 +334,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (handle, task) = spawn(late_room(dir.path()), slow);
         let join = async |client, faction: &str| {
-            let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
+            let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
             let event = Event::Join {
                 client,
                 name: faction.into(),
@@ -342,9 +355,12 @@ mod tests {
         assert!(handle.send(quiet).await);
         assert!(handle.send(Event::Start { client: HOST }).await);
         assert!(handle.send(Event::Leave { client: HOST }).await);
+        // 읽지 않은 상태는 뒤의 것으로 바뀌므로, 걸음마다 읽고 넘어간다.
+        until_players(&mut seen, 1).await;
         tokio::time::sleep(RETURN_WAIT / 3).await;
 
         let _second = join(HOST, "azure").await;
+        until_players(&mut seen, 2).await;
         // 기계가 멎어 벌써 멈췄으면 다시 흐르게 한다. 흐르고 있으면 아무 일도 아니다.
         let resume = Event::SetPause {
             client: HOST,
@@ -356,24 +372,18 @@ mod tests {
 
         // 두 번째로 나간 것을 본 뒤로, 멈출 때까지 돈 틱을 센다.
         let most = RETURN_WAIT.as_millis() / LAP.as_millis() + SPARE;
-        let (mut leaves, mut together, mut ticks) = (0, false, 0);
-        let status = loop {
+        let mut status = until_players(&mut seen, 1).await;
+        let mut ticks = 0;
+        while !status.paused {
             match seen.recv().await.unwrap() {
-                Outgoing::Status(status) => {
-                    let two = status.players.len() == 2;
-                    leaves += u32::from(together && !two);
-                    together = two;
-                    if leaves == 2 && status.paused {
-                        break status;
-                    }
-                }
-                Outgoing::Delta(_) if leaves == 2 => {
+                Outgoing::Status(new) => status = new,
+                Outgoing::Delta(_) => {
                     ticks += 1;
                     assert!(ticks <= most, "틱이 늘 늦는 판이 제때 멈추지 않는다");
                 }
                 _ => {}
             }
-        };
+        }
         assert!(status.unattended);
         assert!(status.tick > 0, "나간 다음에도 틱이 돌았다");
         assert!(
@@ -396,7 +406,7 @@ mod tests {
         let (handle, task) = spawn(open(None, hour), std::future::pending());
         // 들어가서 받은 마지막 상태가 멈춰 있는가.
         let join = async |client| {
-            let (outbox, mut queue) = mpsc::channel(OUTBOX_CAPACITY);
+            let (outbox, mut queue) = outbox::channel(OUTBOX_CAPACITY);
             let event = Event::Join {
                 client,
                 name: "a".into(),

@@ -11,7 +11,8 @@ use std::time::Duration;
 use persist::{CommandLog, LOG_FILE, Record, read_log, verify_dir};
 use server::film::Watched;
 use server::message::{ErrorCode, Outgoing, Phase, Status};
-use server::room::{ClientId, Event, OUTBOX_CAPACITY, Room, RoomConfig};
+use server::outbox::{self, OUTBOX_CAPACITY, Queue};
+use server::room::{ClientId, Event, Room, RoomConfig};
 use server::seat::SEAT_CAPACITY;
 use server::storage::OpenError;
 use sim::{FactionId, Order, World};
@@ -62,7 +63,7 @@ fn try_open(
 struct Person {
     id: ClientId,
     faction: FactionId,
-    queue: mpsc::Receiver<Outgoing>,
+    queue: Queue,
     token: String,
     match_key: String,
     view: Option<View>,
@@ -74,7 +75,7 @@ struct Person {
 impl Person {
     /// 앉으려고 한다. 앉지 못하면 `None`이다.
     fn try_join(room: &mut Room, id: u64, faction: &str, token: &str) -> Option<Person> {
-        let (outbox, queue) = mpsc::channel(OUTBOX_CAPACITY);
+        let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
         let (dropped, _) = oneshot::channel();
         room.handle(Event::Join {
             client: ClientId(id),
