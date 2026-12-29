@@ -2,7 +2,7 @@
 // Knows the store, not the DOM.
 
 import type { Way } from "./crossing";
-import { WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
 import { placeName } from "./names";
 import { portOf } from "./roster";
@@ -11,6 +11,12 @@ import { S } from "./strings";
 import { isPortClosed, opensAgain, severedBy } from "./waters";
 
 const NOTHING: ReadonlySet<number> = new Set();
+
+/** Why a division does not go on into the next province on its way, or "". One that is cut off is not said to recover. */
+export function haltText(store: Store, d: Division): string {
+  const name = placeName(store.static, d.path[0]);
+  return d.halt === Halt.ORGANIZATION && d.lack === Lack.CUT ? S.haltCut(name) : S.halt[d.halt](name);
+}
 
 /** Below this share of its strength a division that is not refilled needs the player. */
 const WORN = 0.9;

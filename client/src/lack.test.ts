@@ -1,8 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { Halt, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
-import { adviceFor, cutOff, fullText, lackText, shortIn, urgent } from "./lack";
+import { adviceFor, cutOff, fullText, haltText, lackText, shortIn, urgent } from "./lack";
 import { type Army, type Division, type Standing, StaticInfo, Store, type Work } from "./store";
 import { placeName } from "./names";
 import { S } from "./strings";
@@ -68,6 +68,14 @@ describe("why a division goes short", () => {
       [store.provinces[1], store.provinces[2]] = [empty, { ...enemy, ...facility }];
       expect(text(24)).toBe(`${S.lack[Lack.CUT]} · ${S.trapped}`);
     }
+  });
+
+  it("does not say that one recovers which is cut off", () => {
+    const store = makeStore();
+    const waits = (lack: Lack) => haltText(store, { ...division(1, 0, lack), path: [1], halt: Halt.ORGANIZATION });
+    expect(waits(Lack.EMPTY)).toContain("회복 중");
+    expect(waits(Lack.CUT)).not.toContain("회복 중");
+    expect(waits(Lack.CUT)).toBe(S.haltCut("#1"));
   });
 
   it("is no promise to a division on its way out of enemy land", () => {

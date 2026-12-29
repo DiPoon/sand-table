@@ -9,7 +9,7 @@ import type { Enemies, Fought, Watched } from "./sea-news";
 import type { BuildTool } from "./works";
 import { DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason, Stance } from "./gen/sandtable/v1/sandtable_pb";
 import { BrokenEscort_Reason, Lack, MissionKind, ProductionKind, ProductionProgress, Wait } from "./gen/sandtable/v1/staff_pb";
-import type { Mission } from "./store";
+import type { Mission, RailState } from "./store";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -539,7 +539,7 @@ export const S = {
   stockpile: "재고",
   railTo: (name: string) => `철도 → ${name}`,
   railLoad: (flow: string, capacity: string) => `${flow} / ${capacity}`,
-  railState: { open: "", full: "한도까지 참", cut: "끊김" } as Record<"open" | "full" | "cut", string>,
+  railState: { open: "", full: "한도까지 참", inward: "교전 칸으로 들어가기만 함", cut: "끊김" } as Record<RailState, string>,
   halted: "교전 중 · 들어오기는 하지만 나가지 못함 · 지키는 사단이 씀",
   factoryHalted: "교전으로 멈춤",
   terrain: "지형",
@@ -830,6 +830,8 @@ export const S = {
     [Halt.ORGANIZATION]: (name: string): string => `${name} 앞에서 ${S.wait[Wait.RECOVERING]}`,
     [Halt.OPPOSED]: (name: string) => `${name} 쪽 적이 먼저 나서 길이 막힘 · 열리면 출발`,
   } satisfies Record<Halt, (name: string) => string>,
+  /** It waits to recover, but does not where it is cut off: `S.lack` says why. */
+  haltCut: (name: string) => `${name} 앞에서 멈춤 · 조직력이 모자라 들어가지 못함`,
   defenders: "방어",
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
@@ -958,7 +960,7 @@ export const S = {
     lack: {
       [Lack.UNSPECIFIED]: "",
       [Lack.EMPTY]: "보낼 재고가 없음",
-      [Lack.CUT]: "길이 끊김",
+      [Lack.CUT]: "보급 끊김",
       [Lack.NARROW]: "오는 길이 좁음",
       [Lack.FIGHTING]: "교전으로 멈춤",
       [Lack.COMING]: "보내는 중",

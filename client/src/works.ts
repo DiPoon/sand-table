@@ -543,3 +543,7 @@ export function edgesOf(route: readonly number[]): [number, number][] {
   });
   return [...seen.values()];
 }
+
+/** What divisions took from the stock of a province in the last tick. Those who fight in the next one draw on the one they came from. */
+export const repairedFrom = (store: Store, province: number): number =>
+  store.divisions.reduce((n, d) => n + (d.own && (d.enteredFrom < 0 ? d.province : d.enteredFrom) === province ? d.received : 0), 0);

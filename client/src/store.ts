@@ -353,6 +353,8 @@ export interface OwnProvince {
   hubWork: number;
 }
 
+export type RailState = "open" | "full" | "inward" | "cut";
+
 export interface Rail {
   a: number; // a < b
   b: number;
@@ -1322,17 +1324,19 @@ export class Store {
   }
 
   /**
-   * How the player can use a railway: "cut" while a battle or another faction
-   * holds one of its ends, "full" when it carried all it can in the last tick, else "open".
+   * How the player can use a railway: "cut" while another faction holds one of its ends, or both are fought over,
+   * "full" when it carried all it can in the last tick, "inward" when one end is fought over and nothing went along: products
+   * still go there, but none leave. Else "open".
    * Undefined for a railway the player holds neither end of, or that is not built yet.
    */
-  railState(r: Rail): "open" | "full" | "cut" | undefined {
+  railState(r: Rail): RailState | undefined {
     if (r.level === 0) return undefined;
     const ends = [this.provinces[r.a], this.provinces[r.b]];
     const ours = ends.filter((p) => p?.controller === this.factionId).length;
     if (ours === 0) return undefined;
-    // Into a province in a battle products still go, but none leave it.
-    if (ours < 2 || r.flow === undefined || (!r.flow && ends.some((p) => p.inBattle))) return "cut";
+    if (ours < 2 || r.flow === undefined) return "cut";
+    const fought = ends.filter((p) => p.inBattle).length;
+    if (!r.flow && fought) return fought === 2 ? "cut" : "inward";
     return isFullWay(r.flow, this.railCapacity(r)) ? "full" : "open";
   }
 

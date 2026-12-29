@@ -322,15 +322,17 @@ test.describe("battles and products", () => {
   test("a cut railway and its detour, a hub in a battle, taken, an encirclement", async ({ context }) => {
     const { a, b } = await start(context);
 
-    await test.step("an enemy on the railway cuts it, and the products go round", async () => {
+    await test.step("a battle on the railway lets nothing through, and the products go round", async () => {
       await send(b, ["11th Infantry"], "c07");
       // Whatever way the staff takes, it does not lead through the battle.
       const [hub, shut] = [await provinceId(a, "b07"), await provinceId(a, "c07")];
       const round = `s.sends.some((x) => x.moved > 0 && x.path.at(-1) === ${hub} && x.path.length > 2 && !x.path.includes(${shut}))`;
       await runUntil(a, b, "a fight in c07, and products for b07 going round it",
-        `at("c07").inBattle && s.railState(rail("b07", "c07")) === "cut" && ${round}`);
+        `at("c07").inBattle && s.railState(rail("b07", "c07")) !== "cut" && ${round}`);
       expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.slice(0, -1).includes(shut)).length, shut)).toBe(0);
-      expect(await railShows(a, "b07", "c07", CUT)).toBeGreaterThan(3); // dashed
+      expect(await railShows(a, "b07", "c07", CUT)).toBe(0); // what is needed there still gets in
+      await openProvince(a, "c07");
+      await expect(row(a, "철도 → Underhay")).not.toContainText("끊김");
       await shot(a, "3-detour");
       await runUntil(a, b, "the fight in c07 ends",
         `!at("c07").inBattle && at("c07").own && Math.abs(rail("c06", "c07").flow) > 0`);
@@ -352,6 +354,7 @@ test.describe("battles and products", () => {
       await send(a, ["2nd Armored"], "c06");
       await send(a, ["1st Armored"], "a05");
       await runUntil(a, b, "crimson takes b07", `at("b07").controller === 2`);
+      expect(await railShows(a, "b07", "c07", CUT)).toBeGreaterThan(3); // dashed
       expect(await stockOf(a, "b07")).toBeUndefined();
       expect(await stockOf(b, "b07")).toBeGreaterThan(0);
       await openProvince(b, "b07");

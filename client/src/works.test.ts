@@ -5,7 +5,7 @@ import { Lack, ProductionKind as Line, ProductionPlanSchema, ProductionProgress,
 import { type Division, LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus, lineStatus } from "./ui/works";
-import { edgesOf, MAX_WORKS, moved, standard, switched, type WorksCommand } from "./works";
+import { edgesOf, MAX_WORKS, moved, repairedFrom, standard, switched, type WorksCommand } from "./works";
 
 // Ours are 0–5. 3 is water, 6 is the enemy's.
 //   0 - 1 - 2 - 6
@@ -384,6 +384,20 @@ describe("where the products went", () => {
       division(6, { own: false, received: 99 }),
     ];
     expect(store.building.rows().map((r) => r.received)).toEqual([10, 50, 11, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("counts who fights in the enemy's land where it draws from", () => {
+    const store = makeStore();
+    // 2 borders on the land of the enemy, 6. One of them came from there, one stands there, one came by sea.
+    store.divisions = [
+      division(1, { province: 6, enteredFrom: 2, received: 10 }), division(2, { province: 2, enteredFrom: -1, received: 3 }),
+      division(3, { province: 6, enteredFrom: -1 }), division(4, { province: 6, enteredFrom: 2, own: false, received: 99 }),
+    ];
+    expect([2, 6, 0].map((p) => repairedFrom(store, p))).toEqual([13, 0, 0]);
+    const [front] = store.building.rows();
+    expect(front).toMatchObject({ line: Line.FIGHTING, received: 13, wanting: true });
+    store.divisions = store.divisions.slice(0, 1).map((d) => ({ ...d, received: 0, lack: Lack.FIGHTING }));
+    expect(store.building.rows()[0].lack).toBe(Lack.FIGHTING);
   });
 
   it("says nothing where nobody wants any", () => {
