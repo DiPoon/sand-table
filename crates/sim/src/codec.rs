@@ -522,8 +522,8 @@ impl State {
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 군단 하나는 이름이 비어 있을 때 12바이트다(4 + 1 + 4 + 2 + 1).
-        let army_count = d.read_len(12)?;
+        // 군단 하나는 이름이 비어 있을 때 20바이트다(4 + 1 + 4 + 2 + 1 + 8).
+        let army_count = d.read_len(20)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
@@ -1450,5 +1450,34 @@ mod tests {
         let bytes = e.into_bytes();
         let mut d = Decoder::new(&bytes);
         assert_eq!(d.read_len(42), Err(DecodeError::Truncated));
+    }
+
+    /// 남은 바이트가 적힌 수의 군단을 담지 못하면, 군단을 하나도 읽기 전에 거부한다.
+    #[test]
+    fn a_list_of_armies_longer_than_the_input_is_refused() {
+        let army = Army {
+            id: ArmyId(1),
+            faction: FactionId::from_index(0),
+            name: String::new(),
+            commander: None,
+            vacant: false,
+            founded: 0,
+        };
+        let mut e = Encoder::new();
+        army.encode(&mut e);
+        assert_eq!(e.into_bytes().len(), 20, "가장 작은 군단");
+
+        let mut e = Encoder::new();
+        e.u32(FORMAT);
+        e.u64(0);
+        e.u64(0);
+        for _ in ["provinces", "rails", "divisions"] {
+            e.write_len(0);
+        }
+        e.write_len(2);
+        let mut bytes = e.into_bytes();
+        // 둘에 한 바이트 모자란다. 읽기 시작했으면 첫 군단의 진영(0)이 틀렸다고 한다.
+        bytes.extend([0; 39]);
+        assert_eq!(State::decode(&bytes), Err(DecodeError::Truncated));
     }
 }
