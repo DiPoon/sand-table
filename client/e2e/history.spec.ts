@@ -18,6 +18,19 @@ async function open(page: Page) {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 6월 21일");
 }
 
+/**
+ * Gives every letter a width of its own, about that of a Korean font. Where names go is told by how wide they are,
+ * and a machine without a Korean font has them a quarter to two fifths narrower: what is measured here must not hang on that.
+ */
+const fixedWidths = (page: Page) =>
+  page.addInitScript(() => {
+    CanvasRenderingContext2D.prototype.measureText = function (text: string) {
+      const size = Number(/([\d.]+)px/.exec(this.font)![1]);
+      const em = [...text].reduce((sum, c) => sum + (/[가-힣]/.test(c) ? 0.92 : c === " " ? 0.3 : 0.62), 0);
+      return { width: em * size } as TextMetrics;
+    };
+  });
+
 /** The middle of the map at a place of the record, so many pixels to a km. */
 const look = (page: Page, i: number, scale: number, name: string) =>
   page.evaluate(([i, scale, name]) => {
@@ -120,6 +133,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720]]) {
 
 test("names leave the front and the edge of what is surrounded to be seen", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
+  await fixedWidths(page);
   await open(page);
   for (let i = 0; i < 11; i++) {
     await page.evaluate((i) => (window as unknown as Shown).sandtableHistory.show(i), i);
@@ -161,6 +175,7 @@ test("names leave the front and the edge of what is surrounded to be seen", asyn
 
 test("armies are named near where they stand, and not on the land of the other side", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
+  await fixedWidths(page);
   await open(page);
   const names = async (i: number) => {
     await page.evaluate((i) => (window as unknown as Shown).sandtableHistory.show(i), i);
