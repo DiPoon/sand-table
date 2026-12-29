@@ -3,9 +3,10 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { join } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match against an opponent on its own server");
-test.use({ baseURL: "http://127.0.0.1:8174", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: url(8174), viewport: { width: 1280, height: 800 } });
 
 const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
 const go = async (page: Page) => {

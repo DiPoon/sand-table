@@ -6,9 +6,10 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
 import { join, pause, resume } from "./army-match";
+import { url } from "./ports";
 import { elsewhere, rejoin, sendTo } from "./two-browsers";
 
-test.use({ baseURL: "http://127.0.0.1:8134", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8134), viewport: { width: 1440, height: 860 } });
 
 /** The corps of a division, as the server has it. */
 const corpsOf = (page: Page, division: number) => page.evaluate((id) => window.sandtable.store.division(id)!.army, division);

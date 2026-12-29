@@ -7,6 +7,7 @@ import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { type Advice, adviceFor, cutOff, Survey } from "./lack";
 import { standings } from "./outcome";
 import { MAX_WAYPOINTS } from "./ops";
+import { gatheredBy, gathersAt, leftOut } from "./roster";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
@@ -14,7 +15,10 @@ export type Happening =
   | { kind: "lost"; name: string; province: number; ship: boolean }
   // `big`: how much it weighs, for the few whose loss is told apart from the rest.
   | { kind: "taken"; factory: boolean; hub: boolean; province: number; big?: number }
-  | { kind: "raised"; name: string; province: number; ship: boolean }
+  // `waits`: its corps gathers at sea and does not call it.
+  | { kind: "raised"; name: string; province: number; ship: boolean; waits?: boolean }
+  // Such as were there when the player came in: `count` of one corps, the first of them at `province`.
+  | { kind: "waiting"; count: number; province: number }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
   | { kind: "empty" }
   | { kind: "stopped"; province: number; advice: Advice };
@@ -67,6 +71,8 @@ export class Watch {
   private seen: Seen | null = null;
   /** When the great losses were last told, by province. */
   private readonly great = new Map<number, number>();
+  /** The corps that gather at sea of whose new divisions was told that they wait. */
+  private waiting = new Set<number>();
   private dry = true;
   /** For how many views on end the factory of a province stands still for want of room. */
   private stopped = new Map<number, number>();
@@ -88,6 +94,20 @@ export class Watch {
   startOver() {
     this.reset();
     this.great.clear();
+    this.waiting.clear();
+  }
+
+  /** Those that wait for their corps when the player comes in, of the corps of which it was not told yet. */
+  private waitingAlready(store: Store): Happening[] {
+    const waiting = new Map<number, Division[]>();
+    for (const d of store.divisions) {
+      const by = leftOut(store, d) ? gatheredBy(store, d)!.army.id : undefined;
+      if (by !== undefined && !this.waiting.has(by)) waiting.set(by, [...(waiting.get(by) ?? []), d]);
+    }
+    return [...waiting].map(([army, divisions]) => {
+      this.waiting.add(army);
+      return { kind: "waiting", count: divisions.length, province: divisions[0].province };
+    });
   }
 
   observe(store: Store): Happening[] {
@@ -107,7 +127,7 @@ export class Watch {
     const full = this.watchRoom(store, !last, survey);
     if (!last) {
       this.dry = stock < storage * REFILLED;
-      return [];
+      return this.waitingAlready(store);
     }
     const news: Happening[] = [];
     // Each work of the list that is gone accounts for one new division.
@@ -127,8 +147,19 @@ export class Watch {
     for (const [id, d] of last.divisions) {
       if (!this.seen.divisions.has(id)) news.push({ kind: "lost", ...d });
     }
+    const whose = (d: Division) => (leftOut(store, d) ? gatheredBy(store, d) : undefined);
+    for (const id of this.waiting) {
+      const army = store.army(id);
+      if (!army || gathersAt(army) === undefined) this.waiting.delete(id);
+    }
     for (const d of store.divisions) {
-      if (d.own && !last.divisions.has(d.id) && !ordered(d)) news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d) });
+      if (!d.own || last.divisions.has(d.id)) continue;
+      const [byList, by] = [ordered(d), whose(d)];
+      const waits = by !== undefined && !!store.static?.isSea(by.at);
+      // What the list raises is no news, but that it has to be fetched is, once for as long as they gather.
+      if (byList && (!waits || this.waiting.has(by.army.id))) continue;
+      if (waits) this.waiting.add(by.army.id);
+      news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d), ...(waits && { waits }) });
     }
     this.seen.facilities.forEach((now, province) => {
       const before = last.facilities[province];
@@ -255,8 +286,8 @@ export class BrinkWatch {
   }
 }
 
-/** One line for everything that came together, and where it leads: the first place. */
-export function bundle(news: readonly Happening[], nameOf: (province: number) => string): { text: string; province?: number } {
+/** One line for everything that came together, and where it leads: the first place. `short` is for the map, where the list says more. */
+export function bundle(news: readonly Happening[], nameOf: (province: number) => string): { text: string; short?: string; province?: number } {
   const gone = news.filter((n) => n.kind === "lost");
   const [lost, sunk] = [gone.filter((n) => !n.ship), gone.filter((n) => n.ship)];
   const taken = news.filter((n) => n.kind === "taken");
@@ -266,12 +297,23 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   const rails = built.filter((b) => b.facility === WorkKind.RAIL);
   const sites = built.filter((b) => b.facility !== WorkKind.RAIL);
   const parts: string[] = [];
+  const shorter = new Map<string, string>();
+  const long = (text: string, short: string) => {
+    parts.push(text);
+    shorter.set(text, short);
+  };
   if (lost.length) parts.push(lost.length === 1 ? S.notice.lost(lost[0].name) : S.notice.lostMany(lost.length));
   if (sunk.length) parts.push(sunk.length === 1 ? S.notice.lostShip(sunk[0].name) : S.notice.lostShips(sunk.length));
   if (taken.length === 1) {
     parts.push(S.notice.taken(facilities(taken[0]), nameOf(taken[0].province)));
   } else if (taken.length) parts.push(S.notice.takenMany(taken.length));
   if (raised.length) parts.push(raised.length === 1 ? S.notice.raised(raised[0].name) : S.notice.raisedMany(raised.length));
+  const waiting = raised.filter((n) => n.waits).length;
+  const some = waiting < raised.length ? waiting : 0;
+  if (waiting) long(S.notice.raisedWait(some), S.notice.raisedWaitShort(some));
+  const already = news.filter((n) => n.kind === "waiting");
+  const all = already.reduce((n, { count }) => n + count, 0);
+  if (all) long(S.notice.waiting(all), S.notice.waitingShort(all));
   if (ships.length) parts.push(ships.length === 1 ? S.notice.ship(ships[0].name) : S.notice.ships(ships.length));
   if (sites.length === 1) {
     const [{ facility, province, level }] = sites;
@@ -287,7 +329,8 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
     const helps = (advice: Advice) => stopped.filter((n) => n.advice === advice).length;
     parts.push(S.advice[stopped.map((n) => n.advice).reduce((a, b) => (helps(b) > helps(a) ? b : a))]);
   }
-  return { text: parts.join(" · "), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
+  const short = shorter.size ? parts.map((p) => shorter.get(p) ?? p).join(" · ") : undefined;
+  return { text: parts.join(" · "), ...(short && { short }), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0] ?? already[0])?.province };
 }
 
 /** What became of the operations of a corps or a field army without the player's doing. */

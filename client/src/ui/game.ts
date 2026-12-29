@@ -723,14 +723,14 @@ export class Game {
 
   // ---- What happened on its own ----
 
-  /** A notice of something that happened, which can be read again in the list of them. */
-  private announce(text: string, kind: ToastKind, ms: number, go?: () => void) {
+  /** A notice of something that happened, which can be read again in the list of them. `short` is what stands over the map, where the list says more. */
+  private announce(text: string, kind: ToastKind, ms: number, go?: () => void, short = text) {
     // What is told before the first view gets its time from that view.
     let line: HTMLElement | undefined;
     const note = () => void (line = this.log.add(text, kind, clock(this.store.tick), go));
     if (this.store.joined) note();
     else this.untimed.push(note);
-    this.toasts.show(text, kind, ms, go, () => this.log.missed(line));
+    this.toasts.show(short, kind, ms, go, () => this.log.missed(line));
   }
 
   private tell(news: Happening[], armies: ArmyEvent[] = []) {
@@ -811,13 +811,13 @@ export class Game {
 
   private tellNews(news: Happening[]) {
     if (!news.length) return;
-    const { text, province } = bundle(news, (p) => provinceName(this.store, p));
+    const { text, short, province } = bundle(news, (p) => provinceName(this.store, p));
     // The economy map for what was built, unless it leads to something else.
     const economy = news.some((n) => n.kind === "built" || n.kind === "empty" || n.kind === "stopped") && !news.some((n) => n.kind === "lost" || n.kind === "taken");
     this.announce(text, "info", 7000, () => {
       if (economy) this.setMode("economy");
       if (province !== undefined) this.showProvince(province);
-    });
+    }, short);
   }
 
   /** Selects these organizations, as far as they are still there, and brings the first to the middle of the map. Several corps are picked together. */

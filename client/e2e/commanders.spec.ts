@@ -3,9 +3,10 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { advance, join, pause, settled, shot } from "./army-match";
+import { url } from "./ports";
 import { elsewhere } from "./two-browsers";
 
-test.use({ baseURL: "http://127.0.0.1:8172", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8172), viewport: { width: 1440, height: 860 } });
 
 const list = (page: Page) => page.getByLabel("군단장", { exact: true });
 const chosen = (page: Page) => list(page).locator("option:checked");
@@ -79,6 +80,6 @@ test("a corps fights the way of its commander, and there are three of each kind"
       expect(await seats(other)).toEqual(before);
       await card(other, corps[3]).click();
       await expect(chosen(other)).toHaveText("신중한 부엉이");
-    }, "http://127.0.0.1:8172/");
+    }, `${url(8172)}/`);
   });
 });

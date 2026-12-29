@@ -5,7 +5,7 @@ import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack } from "./gen/sandtable/v1/staff_pb";
 import { FLEET, fleetOf, isFleet } from "./fleets";
 import { stopsOf } from "./ops";
-import type { Division, Store } from "./store";
+import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
 /** The corps a unit is listed under, 0 for a division in none, or what stands for the fleet of a warship. */
@@ -49,7 +49,26 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 
-export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "holding";
+export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "apart" | "holding";
+
+/** Where an organization gathers, or lies at sea since all are there: that ends the order, but not the wait for the next. */
+export function gathersAt(army: Army): number | undefined {
+  return army.destination ?? army.liesAt;
+}
+
+/** What gathers its divisions somewhere, of the corps of a division and the field army that has it, and where. */
+export function gatheredBy(store: Store, d: Division): { army: Army; at: number } | undefined {
+  const own = store.army(d.army);
+  const army = [own, own && store.army(own.parent)].find((a) => a && gathersAt(a) !== undefined);
+  return army && { army, at: gathersAt(army)! };
+}
+
+/** Whether a division stands by itself while what it follows gathers at sea, or lies there since, and does not call it ({@link Division.uncalled}). */
+export function leftOut(store: Store, d: Division): boolean {
+  if (!d.uncalled || d.retreating || d.enteredFrom >= 0 || d.path.length || d.waypoints.length) return false;
+  const by = gatheredBy(store, d);
+  return by !== undefined && by.at !== d.province && !store.escorts.some((e) => e.troops.includes(d.id));
+}
 
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */
 export function doing(store: Store, d: Division): { what: Doing; direct: boolean } {
@@ -68,6 +87,7 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
     : attacks || store.provinces[d.province]?.inBattle ? "fighting"
     : next !== undefined && d.halt === Halt.UNSPECIFIED ? "moving" // a reason to wait is no march, whatever it is
     : next !== undefined && d.halt === Halt.OPPOSED ? "blocked"
+    : leftOut(store, d) ? "apart" // a new one recovers as well, but that it is left behind is what to know
     : !worn ? "holding"
     : d.lack === Lack.CUT ? "stranded" : "recovering";
   return { what, direct };

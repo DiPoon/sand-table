@@ -6,10 +6,11 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { advance, join, pause, run, settled } from "./army-match";
+import { port } from "./ports";
 import { Relay } from "./relay";
 import { sendTo } from "./two-browsers";
 
-const PORT = 8149;
+const PORT = port(8149);
 
 /** The first two corps get to both through Italy. HOME is a few provinces from where the first one starts, AWAY is further. */
 const [HOME, AWAY] = [72, 1268];
