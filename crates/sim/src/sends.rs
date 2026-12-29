@@ -178,21 +178,24 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
             let free = rules.storage(provinces[to].hub) - provinces[to].stock - coming;
             let free = quay.unwrap_or(free);
             let mut amount = send.left.min(provinces[from].stock).min(free);
-            if amount <= 0
-                || !send.path.iter().all(|&p| open(p))
-                || !send.path.windows(2).all(landing)
-            {
+            if amount <= 0 || !open(send.from()) {
                 continue;
             }
+            // 길은 한 번만, 막힌 데까지만 걷는다. 긴 보내기가 한도까지 쌓이면 거의 모두 앞의 것이 다 쓴 구간에 막혀
+            // 있으므로, 끝까지 걸으면 하나도 옮기지 않는 데 틱의 시간을 다 쓴다.
             crossed.clear();
-            for pair in send.path.windows(2) {
+            let clear = send.path.windows(2).all(|pair| {
+                if !open(pair[1]) || !landing(pair) {
+                    return false;
+                }
                 let segment = roads.segment(pair[0], pair[1]);
                 let segment = segment.expect("받을 때 이웃인지 봤다");
                 amount = amount.min(roads.room[segment]);
                 crossed.push(segment);
-            }
-            // 앞의 보내기가 어느 구간을 다 썼으면 이번 틱에는 떠나지 않는다. 바다를 지나는 것으로도 세지 않는다.
-            if amount == 0 {
+                amount > 0
+            });
+            // 막혔으면 이번 틱에는 떠나지 않는다. 바다를 지나는 것으로도 세지 않는다.
+            if !clear {
                 continue;
             }
             for &segment in &crossed {
