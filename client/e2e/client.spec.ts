@@ -2,7 +2,9 @@
 // two tabs from the join screen to a capture, mouse controls, and a refused join.
 // Screenshots go to test-results/screens for a person to look at.
 
+import { create, toBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
+import { ErrorCode, ServerMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
 import { listOff } from "./army-match";
 
 type Pt = { x: number; y: number };
@@ -250,5 +252,29 @@ test.describe.serial("web client", () => {
     await shot(other, "12-refused");
     // The owner was not disturbed.
     expect(await g<number>(owner, "g.store.factionId")).toBe(1);
+  });
+
+  test("a tab that was open before the server was built again hears that the versions differ", async ({ page }) => {
+    await page.goto("/");
+    const button = page.locator(".faction:enabled").first();
+    await expect(button).toBeEnabled();
+    await page.getByLabel("이름").fill("frank");
+    // The server has been built again since: none of the files this page has yet to fetch is there any more, the thread
+    // of the staff among them.
+    await page.route(/\/assets\/[^/]+\.(js|wasm)$/, (route) => route.fulfill({ status: 404 }));
+    // It speaks another version of the protocol now, and answers a hello as it does (crates/server/src/session.rs).
+    const error = { code: ErrorCode.UNSUPPORTED_VERSION, message: "unsupported protocol version", fatal: true };
+    const refusal = toBinary(ServerMessageSchema, create(ServerMessageSchema, { msg: { case: "error", value: error } }));
+    await page.routeWebSocket(/\/ws$/, (ws) => {
+      ws.onMessage(() => {
+        ws.send(Buffer.from(refusal));
+        ws.close();
+      });
+    });
+    await button.click();
+    await page.getByRole("button", { name: "참가하기" }).click();
+    // The page hears it without any of those files, and says the same as a tab that was in the match.
+    await expect(page.locator(".join-message")).toHaveText("서버와 프로토콜 버전이 다릅니다. 페이지를 새로고침해 주세요.");
+    await expect(page.locator(".toast")).toHaveCount(0);
   });
 });
