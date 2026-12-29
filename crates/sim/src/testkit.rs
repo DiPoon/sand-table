@@ -23,6 +23,12 @@ use crate::world::{
     World,
 };
 
+/// 칸의 주인을 바꾼다. 점령처럼, 잃은 칸에서 하던 일도 거둔다.
+pub fn give(state: &mut State, at: ProvinceId, to: FactionId) {
+    state.provinces[at.index()].controller = Some(to);
+    crate::works::release_lost(&state.provinces, &mut state.factions);
+}
+
 /// 규칙 검사와 기준 격자가 쓰는 상수. `data/rules.yaml`의 첫 값이고, 데이터의 밸런스를 고쳐도
 /// 따라 바꾸지 않는다: 검사가 보는 것은 식이지 수치가 아니다.
 pub fn sample_rules() -> Rules {

@@ -826,6 +826,34 @@ async fn a_match_pauses_when_no_answer_comes_and_the_server_says_it_is_alive() {
     a.pump("on again", |p| p.tick() > stopped).await;
 }
 
+fn hello_named(name: &str, token: &str) -> Message {
+    binary(&client_message(pb::client_message::Msg::Hello(pb::Hello {
+        protocol_version: proto::PROTOCOL_VERSION,
+        match_id: "m".into(),
+        faction: "azure".into(),
+        player_name: name.into(),
+        session_token: token.into(),
+    })))
+}
+
+/// 기본 화면이 받는 가장 긴 이름은 서버도 받는다. 바이트가 아니라 글자로 센다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_longest_name_is_taken_as_it_is() {
+    let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
+    let name = "가".repeat(32);
+    let mut b = Player::dial(&server.url(), "crimson", "").await;
+    b.pump("the snapshot", |p| p.view.is_some()).await;
+    let (mut a, _) = tokio_tungstenite::connect_async(server.url())
+        .await
+        .unwrap();
+    a.send(hello_named(&name, "")).await.unwrap();
+    let there = |p: &Player| {
+        let players = p.status.iter().flat_map(|s| &s.players);
+        players.map(|p| p.name.as_str()).any(|n| n == name)
+    };
+    b.pump("the long name", there).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals_before_joining() {
     let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
@@ -859,6 +887,13 @@ async fn refusals_before_joining() {
         ),
         (
             Message::Binary(vec![0xff, 0xff].into()),
+            pb::ErrorCode::BadMessage,
+        ),
+        // 이름은 방의 상태마다 모두에게 간다. 긴 이름으로 남의 접속을 채우지 못한다.
+        (hello_named(&"가".repeat(33), ""), pb::ErrorCode::BadMessage),
+        // 다른 칸으로도 큰 것을 보내지 못한다.
+        (
+            hello_named("x", &"t".repeat(4 << 10)),
             pb::ErrorCode::BadMessage,
         ),
     ];

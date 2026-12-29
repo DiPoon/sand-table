@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use persist::{
     CommandLog, Header, LOG_FILE, LimitFrom, MatchLock, NewLog, PersistError, Record, SNAPSHOT_DIR,
-    Snapshot, create_dir, load_latest_snapshot, new_log, replay, set_aside_snapshots_after,
-    settle_time_limit, snapshot_files, sync_dir, sync_parent, write_snapshot, write_time_limit,
+    Snapshot, create_dir, load_latest_snapshot, new_log, replace_file, replay,
+    set_aside_snapshots_after, settle_time_limit, snapshot_files, sync_dir, sync_parent,
+    write_snapshot, write_time_limit,
 };
 use sim::{Command, Engine, Hash, State};
 
@@ -351,10 +352,7 @@ impl Storage {
     pub fn save_opponents(&self, keys: &[&str]) -> Result<(), PersistError> {
         let path = self.dir.join(OPPONENTS_FILE);
         let lines: String = keys.iter().map(|key| format!("{key}\n")).collect();
-        let mut file = File::create(&path).map_err(io(&path))?;
-        file.write_all(lines.as_bytes()).map_err(io(&path))?;
-        file.sync_all().map_err(io(&path))?;
-        sync_dir(&self.dir)
+        replace_file(&path, lines.as_bytes())
     }
 
     /// 적어 둔 진영의 키. 상대가 생기기 전의 판이라 파일이 없으면 비어 있다.

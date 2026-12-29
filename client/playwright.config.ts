@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { port, url } from "./e2e/ports";
 
 // End-to-end checks in a real browser against the real server.
 //
@@ -22,7 +23,7 @@ import { defineConfig } from "@playwright/test";
 // and Europe on 8148 for a match that only opponents are left in, on 8149 for corps that the server does not dissolve and on
 // 8151 for what the player is told of the sea, on 8152 for what a crossing shows before it is ordered and on
 // 8153 for the first port of an island, on 8154 for fleets, on 8155 for the list of enemies at sea and on 8156 for a front that guards a coast),
-// so run `make build` first. Set SANDTABLE_URL to
+// so run `make build` first. E2E_PORT_BASE moves all of these ports (e2e/ports.ts). Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
 /** A whole match in half a minute: the last speed ticks fifty times a second. */
@@ -30,7 +31,7 @@ const FAST = "1000,500,250,100,20";
 /** Nations nobody takes are led by opponents, as on a server started plainly. Elsewhere they stay empty: those checks play alone. */
 const OPPONENTS = "opponents";
 
-const SERVERS: [scenario: string, port: number, speeds?: string, opponents?: string][] = [
+const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: string][] = [
   ["sample", 8091],
   ["generated", 8092],
   ["europe", 8105],
@@ -85,7 +86,7 @@ const SERVERS: [scenario: string, port: number, speeds?: string, opponents?: str
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */
-const origins = (external ? [new URL(external).origin] : SERVERS.map(([, port]) => `http://127.0.0.1:${port}`))
+const origins = (external ? [new URL(external).origin] : SERVERS.map(([, usual]) => url(usual)))
   .map((origin) => ({ origin, localStorage: [{ name: "sandtable.guide", value: "off" }] }));
 
 export default defineConfig({
@@ -96,7 +97,7 @@ export default defineConfig({
   reporter: "list",
   outputDir: "test-results/e2e",
   use: {
-    baseURL: external ?? "http://127.0.0.1:8091",
+    baseURL: external ?? url(8091),
     viewport: { width: 1100, height: 760 },
     screenshot: "only-on-failure",
     storageState: { cookies: [], origins },
@@ -124,12 +125,12 @@ export default defineConfig({
   // leaving.spec.ts on Europe on 8171, and commanders.spec.ts on 8172.
   webServer: external
     ? undefined
-    : SERVERS.map(([scenario, port, speeds, opponents]) => ({
+    : SERVERS.map(([scenario, usual, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         // The seed is given, so that every run plays the same matches.
-        command: `bin/sandtable-server --addr 127.0.0.1:${port} --in-memory --seed 42${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
+        command: `bin/sandtable-server --addr 127.0.0.1:${port(usual)} --in-memory --seed 42${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
         cwd: "..",
-        url: `http://127.0.0.1:${port}/api/match?id=default`,
+        url: `${url(usual)}/api/match?id=default`,
         reuseExistingServer: false,
         stdout: "ignore" as const,
         stderr: "pipe" as const,

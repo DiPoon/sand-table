@@ -5,11 +5,12 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import type { StaffCmd } from "../src/net";
 import { join, pause, resume, settled } from "./army-match";
+import { port } from "./ports";
 import { Relay } from "./relay";
 import { elsewhere, rejoin } from "./two-browsers";
 
-const EUROPE = 8142;
-const DUEL = 8143;
+const EUROPE = port(8142);
+const DUEL = port(8143);
 
 test.use({ viewport: { width: 1440, height: 860 } });
 

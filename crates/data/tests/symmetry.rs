@@ -6,14 +6,17 @@
 //!
 //! 여럿이 얽힌 전투에서 누구를 칠지는 사단마다의 난수라 짝이 어긋난다. 그래서 첫 그런 전투까지만
 //! 본다. 전투까지 넣은 공정함은 시드를 바꿔 가며 이긴 비율로 잰다(`examples/duel.rs`).
+//!
+//! 상태의 칸은 `..` 없이 풀어 적어, 새 칸이 생기면 견줄지 정하게 한다. 견주지 않는 것은 사단의 번호(짝은 이름으로
+//! 찾는다), 군단의 이름, 틱과 시드, 진 까닭(여기서는 아무도 지지 않는다)이다.
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use sim::{
-    ArmyId, Build, Command, Division, DivisionId, Engine, FactionId, Order, ProvinceId, State,
-    World,
+    Army, ArmyId, Build, Command, Division, DivisionId, Engine, Entry, FactionId, FactionState,
+    Job, Loss, Order, ProvinceId, ProvinceState, Rail, Role, Send, State, Work, World,
 };
 use staff::{Map, Staff, Task};
 use view::View;
@@ -101,6 +104,11 @@ impl Mirror {
                 level: *level,
                 by: None,
             },
+            Order::BuildRail { route, level, .. } => Order::BuildRail {
+                route: route.iter().map(p).collect(),
+                level: *level,
+                by: None,
+            },
             Order::Raise {
                 at,
                 unit_type,
@@ -125,56 +133,245 @@ impl Mirror {
     }
 }
 
-/// 진영 `f`의 눈으로 본 사단들: 종류와 이름으로 줄을 세워, 번호 대신 내용으로 견준다.
+/// 사단 하나에서 견주는 것: 이름, 종류, 칸, (병력, 조직력, 받은 양), 후퇴, 전투에서의 자리(전선인가), 떠나온 칸과
+/// 들어온 틱, 길과 진행도, 군단, 보급을 쳤는가.
 type Troop = (
     String,
+    u16,
     ProvinceId,
-    i32,
-    i32,
+    (i32, i32, i64),
     bool,
+    Option<bool>,
+    Option<(ProvinceId, u64)>,
+    (Vec<ProvinceId>, i64),
+    Option<ArmyId>,
     bool,
-    i64,
-    Vec<ProvinceId>,
 );
 
-fn troops(state: &State, f: usize, at: impl Fn(ProvinceId) -> ProvinceId) -> Vec<Troop> {
-    let own = state.divisions.iter().filter(|d| d.faction == side(f));
-    let mut list: Vec<_> = own
-        .map(|d: &Division| {
-            (
-                d.name.clone(),
-                at(d.location),
-                d.strength,
-                d.org,
-                d.retreating,
-                d.entry.is_some(),
-                d.progress,
-                d.path.iter().map(|&p| at(p)).collect(),
-            )
-        })
-        .collect();
-    list.sort();
-    list
+/// 진영 하나의 칸 번호와 군단 번호를 그대로 두거나(진영 0) 맞은편 것으로 바꾼다(진영 1). 그러면 두 진영의 것을 그대로
+/// 견줄 수 있다.
+struct Eyes<'a> {
+    mirror: Option<&'a Mirror>,
+}
+
+impl Eyes<'_> {
+    fn p(&self, p: ProvinceId) -> ProvinceId {
+        self.mirror.map_or(p, |mirror| mirror.p(p))
+    }
+
+    fn army(&self, army: ArmyId) -> ArmyId {
+        self.mirror.map_or(army, |mirror| mirror.armies[&army])
+    }
+
+    /// 두 칸을 잇는 것의 양 끝. 번호가 작은 쪽이 먼저다.
+    fn ends(&self, a: ProvinceId, b: ProvinceId) -> [ProvinceId; 2] {
+        let mut ends = [self.p(a), self.p(b)];
+        ends.sort_unstable();
+        ends
+    }
+
+    /// 사단들. 종류와 이름으로 줄을 세워, 번호 대신 내용으로 견준다.
+    fn troops(&self, state: &State, f: usize) -> Vec<Troop> {
+        let own = state.divisions.iter().filter(|d| d.faction == side(f));
+        let mut list: Vec<_> = own
+            .map(|d| {
+                let Division {
+                    id: _,
+                    faction: _,
+                    unit_type,
+                    name,
+                    location,
+                    strength,
+                    org,
+                    received,
+                    retreating,
+                    role,
+                    entry,
+                    path,
+                    progress,
+                    army,
+                    raided,
+                } = d;
+                (
+                    name.clone(),
+                    unit_type.0,
+                    self.p(*location),
+                    (*strength, *org, *received),
+                    *retreating,
+                    role.map(|role| role == Role::Front),
+                    entry.map(|Entry { from, tick }| (self.p(from), tick)),
+                    (path.iter().map(|&p| self.p(p)).collect(), *progress),
+                    army.map(|army| self.army(army)),
+                    *raided,
+                )
+            })
+            .collect();
+        list.sort();
+        list
+    }
+
+    /// 군단들. 번호와 앉은 사람, 빈 자리인가, 만든 틱.
+    fn corps(&self, state: &State, f: usize) -> Vec<(ArmyId, Option<sim::CommanderId>, bool, u64)> {
+        let own = state.armies.iter().filter(|a| a.faction == side(f));
+        let mut list: Vec<_> = own
+            .map(|army| {
+                let Army {
+                    id,
+                    faction: _,
+                    name: _,
+                    commander,
+                    vacant,
+                    founded,
+                } = army;
+                (self.army(*id), *commander, *vacant, *founded)
+            })
+            .collect();
+        list.sort_unstable();
+        list
+    }
+
+    /// 장부와 벌여 둔 일. 일은 번호와 차례까지 같아야 한다: 짝지은 명령을 같은 차례로 받는다.
+    fn book(&self, state: &State, f: usize) -> FactionState {
+        let FactionState {
+            potential,
+            made,
+            repaired,
+            built,
+            mustered,
+            wasted,
+            raised,
+            last_work,
+            works,
+            lost,
+            defeat,
+            sunk,
+        } = state.factions[f].clone();
+        assert_eq!(defeat, None);
+        let works = works.into_iter().map(|work| self.work(work)).collect();
+        let sunk = sunk.into_iter().map(|Loss { at, amount }| Loss {
+            at: self.p(at),
+            amount,
+        });
+        let mut sunk: Vec<_> = sunk.collect();
+        sunk.sort_unstable_by_key(|loss| loss.at);
+        FactionState {
+            potential,
+            made,
+            repaired,
+            built,
+            mustered,
+            wasted,
+            raised,
+            last_work,
+            works,
+            lost,
+            defeat,
+            sunk,
+        }
+    }
+
+    fn work(&self, mut work: Work) -> Work {
+        match &mut work.job {
+            Job::Factory { at, .. } | Job::Hub { at, .. } => *at = self.p(*at),
+            Job::Rail { a, b, .. } => [*a, *b] = self.ends(*a, *b),
+            Job::Raise { at, army, .. } => {
+                *at = self.p(*at);
+                *army = army.map(|army| self.army(army));
+            }
+            Job::Demolish { .. } => panic!("짝을 정하지 않은 일이다: {work:?}"),
+        }
+        work
+    }
+
+    /// 보내기들. 번호와 차례까지 같아야 한다.
+    fn sends(&self, state: &State, f: usize) -> Vec<Send> {
+        let list = state.sends[f].list.iter().map(|send| {
+            let Send {
+                id,
+                path,
+                left,
+                moved,
+                lost,
+            } = send;
+            Send {
+                id: *id,
+                path: path.iter().map(|&p| self.p(p)).collect(),
+                left: *left,
+                moved: *moved,
+                lost: *lost,
+            }
+        });
+        list.collect()
+    }
+
+    /// 지도의 철도를 양 끝의 순서로.
+    fn rails(&self, state: &State) -> Vec<([ProvinceId; 2], u8, i64)> {
+        let rails = state.rails.iter().map(|rail| {
+            let Rail { a, b, level, work } = rail;
+            (self.ends(*a, *b), *level, *work)
+        });
+        let mut rails: Vec<_> = rails.collect();
+        rails.sort_unstable();
+        rails
+    }
+}
+
+/// 두 목록에서 처음으로 다른 것.
+fn differs<T: PartialEq + std::fmt::Debug>(what: &str, a: &[T], b: &[T]) -> Option<String> {
+    if let Some((a, b)) = a.iter().zip(b).find(|(a, b)| a != b) {
+        return Some(format!("{what}: {a:?} and {b:?}"));
+    }
+    (a.len() != b.len()).then(|| format!("{what}: {} and {}", a.len(), b.len()))
 }
 
 /// 상태가 자기를 반 바퀴 돌린 것과 같은가. 다르면 무엇이 다른지 돌려준다.
 fn skew(mirror: &Mirror, state: &State) -> Option<String> {
+    let State {
+        tick: _,
+        seed: _,
+        provinces,
+        rails: _,
+        divisions: _,
+        armies: _,
+        factions: _,
+        sends,
+    } = state;
     let other = |f: Option<FactionId>| f.map(|f| side(1 - f.index()));
-    for (i, p) in state.provinces.iter().enumerate() {
-        let q = &state.provinces[mirror.provinces[i].index()];
-        let facts = |p: &sim::ProvinceState| {
-            let works = (p.factory_work, p.hub_work);
-            (p.factory, p.hub, works, p.stock, p.in_battle)
+    for (i, p) in provinces.iter().enumerate() {
+        let q = &provinces[mirror.provinces[i].index()];
+        let ProvinceState {
+            controller,
+            in_battle,
+            factory,
+            hub,
+            factory_work,
+            hub_work,
+            stock,
+        } = p.clone();
+        let turned = ProvinceState {
+            controller: other(controller),
+            in_battle,
+            factory,
+            hub,
+            factory_work,
+            hub_work,
+            stock,
         };
-        if other(p.controller) != q.controller || facts(p) != facts(q) {
+        if turned != *q {
             return Some(format!("province {i}: {p:?} and {q:?}"));
         }
     }
-    let (ours, theirs) = (troops(state, 0, |p| p), troops(state, 1, |p| mirror.p(p)));
-    if let Some((a, b)) = ours.iter().zip(&theirs).find(|(a, b)| a != b) {
-        return Some(format!("{a:?} and {b:?}"));
-    }
-    (ours.len() != theirs.len()).then(|| "the number of divisions".into())
+    let ours = Eyes { mirror: None };
+    let theirs = Eyes {
+        mirror: Some(mirror),
+    };
+    let books = [ours.book(state, 0), theirs.book(state, 1)];
+    differs("rails", &ours.rails(state), &theirs.rails(state))
+        .or_else(|| differs("troops", &ours.troops(state, 0), &theirs.troops(state, 1)))
+        .or_else(|| differs("corps", &ours.corps(state, 0), &theirs.corps(state, 1)))
+        .or_else(|| differs("books", &books[..1], &books[1..]))
+        .or_else(|| differs("sends", &ours.sends(state, 0), &theirs.sends(state, 1)))
+        .or_else(|| differs("last send", &[sends[0].last], &[sends[1].last]))
 }
 
 /// 진영 0이 첫 틱에 시키는 것: 세 군단이 국경 너머를 깊이 네 칸까지 나눠 빼앗고, 그동안 짓고
@@ -246,6 +443,18 @@ fn orders(world: &World, state: &State) -> (Vec<staff::Order>, Vec<Order>) {
         count: 2,
         by: None,
     });
+    // 가장 큰 생산 시설에서 나가는 길 하나. 철도가 있으면 한 레벨 넓힌다.
+    let from = largest_factory(world, 0);
+    let edges = world.province(from).edges.iter().map(|edge| edge.to);
+    let to = edges.filter(|&p| mine(p) && world.passable(p)).min();
+    let to = to.unwrap();
+    let ends = [from.min(to), from.max(to)];
+    let laid = state.rails.iter().find(|rail| [rail.a, rail.b] == ends);
+    out.push(Order::BuildRail {
+        route: vec![from, to],
+        level: laid.map_or(0, |rail| rail.level) + 1,
+        by: None,
+    });
     (plans, out)
 }
 
@@ -274,7 +483,8 @@ fn nothing_in_the_engine_favours_a_side() {
     // 길은 진영 0의 참모가 정하고, 진영 1에는 그것을 돌려 준다. 여기서 보는 것은 엔진이 받은
     // 명령을 치우침 없이 집행하는가다.
     let mut staff = Staff::new(Map::of(&world), side(0));
-    let (mut duels, mut moved) = (0, 0);
+    let (mut duels, mut moved, mut laid) = (0, 0, 0);
+    let railways = state.rails.clone();
     let mut tick = 0;
     while !is_a_melee(&state) {
         tick += 1;
@@ -306,9 +516,11 @@ fn nothing_in_the_engine_favours_a_side() {
         let sends = state.sends.iter().flat_map(|s| &s.list);
         moved += sends.filter(|s| s.moved > 0).count();
         duels += state.provinces.iter().filter(|p| p.in_battle).count();
+        laid += usize::from(state.rails != railways);
     }
     assert!(duels > 10, "전투가 {duels}번뿐이다");
     assert!(moved > 1000, "보내기가 {moved}번만 옮겼다");
+    assert!(laid > 10, "철도를 {laid}틱만 지었다");
 }
 
 /// 진영 0의 해안에서 바다를 돌아 맞은편 해안까지 가는 가장 짧은 바닷길. 양 끝은 땅이고 그 사이는 모두 바다다.

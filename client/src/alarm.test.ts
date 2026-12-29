@@ -30,7 +30,7 @@ const army = (more: Partial<Army> = {}): Army => ({
 });
 const division = (id: number, province: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `${id}`, province, strength: 100, org: 100, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, raided: false, army: 1, post: province, landing: false,
+  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, raided: false, army: 1, post: province, landing: false, uncalled: false,
   halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 const enemy = (id: number, province: number, more: Partial<Division> = {}) => division(id, province, { faction: 2, own: false, army: 0, post: -1, ...more });

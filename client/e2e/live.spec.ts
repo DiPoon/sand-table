@@ -5,8 +5,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import { advance, join, resume } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8101", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: url(8101), viewport: { width: 1280, height: 760 } });
 
 /** Waits for views to arrive while the button is down. */
 async function ticks(page: Page, n: number) {

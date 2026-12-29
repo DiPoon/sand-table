@@ -30,10 +30,15 @@ impl Desk {
             } => {
                 self.send_division(map, pathfinder, division, destination)?;
                 self.fleets.detach(division);
-                self.leave_gathering(map, &[division]);
+                self.leave_gathering(&[division]);
                 Ok(())
             }
             &Order::Recall { division } => {
+                // 직접 명령을 거둔 사단은 바다에 모이는 군단도 다시 부른다. 거둘 것이 없는 사단에는 아무 일도 없다.
+                let index = self.commandable(division)?;
+                if self.divisions[index].assignment == Assignment::Manual {
+                    self.call_back(division);
+                }
                 self.recall_from_escort(map, pathfinder, division)?;
                 self.recall_ship(division);
                 Ok(())
@@ -44,7 +49,7 @@ impl Desk {
             } => {
                 self.send_division_next(map, pathfinder, division, destination)?;
                 self.fleets.detach(division);
-                self.leave_gathering(map, &[division]);
+                self.leave_gathering(&[division]);
                 Ok(())
             }
             Order::Assign { divisions, to } => self.assign(map, divisions, *to),
@@ -61,7 +66,7 @@ impl Desk {
             Order::Chase { ships, prey, at } => self.chase(map, pathfinder, ships, prey, *at),
             Order::Escort { ships, troops, to } => {
                 self.escort(map, pathfinder, ships, troops, *to)?;
-                self.leave_gathering(map, troops);
+                self.leave_gathering(troops);
                 Ok(())
             }
             _ => {
@@ -138,13 +143,11 @@ impl Desk {
         let index = self.commandable(id)?;
         self.take_out(map, index);
         let d = &self.divisions[index];
-        let gathers = |id| {
-            army::effective(&self.armies, id).is_some_and(|i| self.armies[i].destination.is_some())
-        };
+        let owner = army::followed(&self.armies, d);
+        let called = owner.is_some_and(|i| self.armies[i].destination.is_some());
         // 바다 칸에 막 닿아 쌓아 둔 다음 길을 받기 직전에는 갈 길이 비어 있다.
         let goes_on = self.is_sailing(map, d) || !d.waypoints.is_empty();
         let crossing = map.is_sea(d.location) && goes_on;
-        let called = d.corps.is_some_and(gathers);
         let d = &mut self.divisions[index];
         // 다시 나누라고 따로 적지 않는다: 직접 명령을 거둔 사단은 자리를 지키는 사단이 아니므로
         // 다음 배치가 그 군단을 늘 다시 나눈다.
@@ -248,10 +251,9 @@ impl Desk {
             let owner = self.owner(&self.divisions[index]);
             self.take_out(map, index);
             self.transfer(map, index, corps);
-            if let Some(before) = owner
-                && self.owner(&self.divisions[index]) != owner
-            {
-                self.end_left_rally(map, before);
+            self.call_back(self.divisions[index].id);
+            if let Some(before) = owner {
+                self.end_left_rally(before);
             }
         }
         Ok(())
@@ -543,8 +545,7 @@ impl Desk {
                     a.running = !a.queue.is_empty();
                     a.wait = None;
                     // 모으던 중이면 그만두고 하던 작전으로 돌아간다.
-                    a.destination = None;
-                    a.waypoints.clear();
+                    a.stop_gathering();
                     a.redeploy = true;
                     a.tell_nothing();
                 }
@@ -570,7 +571,7 @@ impl Desk {
                 if !map.passable(*destination) && !map.is_sea(*destination) {
                     return Err(Refusal::NoPath);
                 }
-                armies[i].rally(*destination);
+                armies[i].rally(*destination, map.is_sea(*destination));
             }
             Order::MoveArmyNext { destination, .. } => {
                 let Some(current) = army.destination else {

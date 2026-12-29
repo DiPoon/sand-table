@@ -4,9 +4,10 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { fitted, join, pause, redrawn } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
-test.use({ baseURL: "http://127.0.0.1:8151", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: url(8151), viewport: { width: 1280, height: 800 } });
 
 const ticks = async (page: Page, n: number) => {
   const now = await page.evaluate(() => window.sandtable.store.tick);
