@@ -438,8 +438,7 @@ impl Desk {
             | Order::CreateField { army }
             | Order::DisbandField { army }
             | Order::AttachCorps { army, .. }
-            | Order::AssignSector { army, .. }
-            | Order::SetStance { army, .. } => *army,
+            | Order::AssignSector { army, .. } => *army,
         };
         let i = own(armies, id)?;
         // 야전군의 국경을 따로 맡은 군단인가. 명령 뒤에도 그대로면 야전군에게는 달라진 것이 없다.
@@ -575,13 +574,6 @@ impl Desk {
                 if last != *destination {
                     armies[i].waypoints.push(*destination);
                 }
-            }
-            Order::SetStance { stance, .. } => {
-                if army.field {
-                    return Err(Refusal::InvalidFormation);
-                }
-                armies[i].stance = *stance;
-                armies[i].redeploy = true;
             }
             Order::CreateField { .. } => {
                 if army.field {

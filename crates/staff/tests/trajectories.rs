@@ -5,7 +5,8 @@
 //! 지킨다. 기록에는 계획을 고치는 명령과, 틱마다 몸의 상태와 참모들이 낸 명령을 저마다 값 하나로 줄인
 //! 것이 있다. 앞의 값은 서버의 작전이 낸 판의 것이다.
 //!
-//! 기록한 뒤에 바뀐 표현은 기록을 고치지 않고 여기서 옛 모양으로 되돌려 견준다([`Old`]).
+//! 기록한 뒤에 바뀐 표현은 기록을 고치지 않고 여기서 옛 모양으로 되돌려 견준다([`Old`]). 성향을 고르던 명령
+//! ([`OldStance`])은 그 성향의 군단장을 앉힌 것으로 읽는다. 성향이 같으면 참모가 낸 명령도 같아야 한다.
 //!
 //! 한 줄에 한 항목이고 칸은 공백으로 나뉜다. 명령은 와이어 메시지의 바이트를 16진수로 쓴 것이다.
 //!
@@ -31,7 +32,10 @@ use prost::Message;
 use proto::convert::order_from_message;
 use proto::{pb, staff as wire};
 use sha2::{Digest, Sha256};
-use sim::{ArmyId, Command, CorpsRef, Encoder, Engine, FactionId, Membership, Order, State, World};
+use sim::testkit::{plain_commander, plain_commanders};
+use sim::{
+    ArmyId, Command, CorpsRef, Encoder, Engine, FactionId, Membership, Order, Stance, State, World,
+};
 use staff::{Map, Staff};
 use view::View;
 
@@ -228,8 +232,7 @@ impl Old {
             | O::CreateField { army }
             | O::DisbandField { army }
             | O::Favor { army, .. }
-            | O::Receive { army, .. }
-            | O::SetStance { army, .. } => now(army),
+            | O::Receive { army, .. } => now(army),
         }
         order
     }
@@ -243,6 +246,46 @@ impl Old {
             *army = self.corps_now(army.id, state);
         }
         order
+    }
+}
+
+/// 프로토콜 16까지, 계획을 고치는 명령 가운데 군단의 성향을 고르던 것.
+#[derive(Clone, PartialEq, Message)]
+struct OldOrder {
+    #[prost(message, optional, tag = "13")]
+    set_stance: Option<OldStance>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct OldStance {
+    #[prost(uint32, tag = "1")]
+    army_id: u32,
+    /// 1 신중, 2 균형, 3 공격적.
+    #[prost(uint32, tag = "2")]
+    stance: u32,
+}
+
+/// 다음 틱 앞에서 고른 성향대로 군단장을 앉힌다. 참모가 그 틱의 명령을 받기 전에 뷰에서 보게 한다. 수치를 주지 않는 사람들이라
+/// 싸움은 그대로다.
+fn seat_for_next_tick(state: &mut State, old: &Old, lines: &[&str]) {
+    let next = lines.iter().take_while(|line| !line.starts_with("t "));
+    for line in next.filter(|line| line.starts_with("o ")) {
+        let message = line.rsplit(' ').next().unwrap();
+        let order = OldOrder::decode(&bytes(message)[..]).unwrap();
+        let Some(OldStance { army_id, stance }) = order.set_stance else {
+            continue;
+        };
+        let stance = match stance {
+            1 => Stance::Cautious,
+            2 => Stance::Balanced,
+            3 => Stance::Aggressive,
+            _ => panic!("{line}"),
+        };
+        let index = old.army_now(ArmyId(army_id)).index().unwrap();
+        // 야전군의 성향은 고를 수 없었다.
+        if let Some(army) = state.armies.get_mut(index) {
+            army.commander = Some(plain_commander(stance, index));
+        }
     }
 }
 
@@ -271,15 +314,16 @@ fn land_only(world: &World) -> Map {
 /// 기록한 명령을 참모에게 주고 판을 다시 돌린다. 틱마다의 값만 새로 적은 기록을 돌려준다.
 fn replay(file: &str, text: &str) -> String {
     let mut out = String::new();
-    let mut lines = text.lines();
-    let head = lines.next().unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    let (head, lines) = lines.split_first().unwrap();
     writeln!(out, "{head}").unwrap();
     let head: Vec<_> = head.split(' ').collect();
     let ["match", name, seed, _] = head[..] else {
         panic!("{file}: {head:?}")
     };
     let seed = seed.parse().unwrap();
-    let world = world(name, seed);
+    let mut world = world(name, seed);
+    world.commanders = plain_commanders();
     let map = land_only(&world);
     let old = Old::of(&world);
     let mut engine = Engine::new(world.clone());
@@ -296,17 +340,22 @@ fn replay(file: &str, text: &str) -> String {
             staff.observe(&View::build(&world, state, faction));
         }
     };
+    seat_for_next_tick(&mut state, &old, lines);
     look(&state, &mut staffs);
     let mut commands = Vec::new();
-    for line in lines {
+    for (index, line) in lines.iter().enumerate() {
         let parts: Vec<_> = line.split(' ').collect();
         let faction = |id: &str| FactionId::new(id.parse().unwrap()).unwrap();
         match parts[..] {
             ["o", _, id, message] => {
-                let message = pb::StaffOrder::decode(&bytes(message)[..]).unwrap();
-                let order = wire::order_from_message(&message).unwrap();
-                // 각본은 받을 수 없는 명령도 낸다. 그때는 계획이 그대로다.
-                let _ = staffs[faction(id).index()].order(&old.plan(order, &state));
+                let message = bytes(message);
+                let chose = OldOrder::decode(&message[..]).unwrap();
+                if chose.set_stance.is_none() {
+                    let message = pb::StaffOrder::decode(&message[..]).unwrap();
+                    let order = wire::order_from_message(&message).unwrap();
+                    // 각본은 받을 수 없는 명령도 낸다. 그때는 계획이 그대로다.
+                    let _ = staffs[faction(id).index()].order(&old.plan(order, &state));
+                }
             }
             ["w", _, id, message] => {
                 let message = pb::Command::decode(&bytes(message)[..]).unwrap();
@@ -325,6 +374,7 @@ fn replay(file: &str, text: &str) -> String {
                 commands.extend(given);
                 engine.step(&mut state, &commands);
                 commands.clear();
+                seat_for_next_tick(&mut state, &old, &lines[index + 1..]);
                 look(&state, &mut staffs);
                 writeln!(out, "t {tick} {} {ordered}", digest(&state, &old)).unwrap();
                 if state.is_over(&world) {

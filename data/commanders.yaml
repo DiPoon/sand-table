@@ -1,11 +1,21 @@
-# Commanders sit at the head of a corps and give its divisions two numbers.
-# Ratios are permille (1000 = 100%). These two are for testing; cards and
-# real people come later.
-- id: bold
-  name: Test Commander (Bold)
-  attack_bonus: 60            # attack of divisions on an attacking front
-  defense_bonus: 0            # less damage taken when defending
-- id: steady
-  name: Test Commander (Steady)
-  attack_bonus: 0
-  defense_bonus: 50
+# Commanders sit at the head of a corps. One gives the divisions of the corps two numbers, and says how the
+# staff of the player fights with it: the stance is one of operations.modes in rules.yaml, and what it means is
+# in docs/operations.md section 6. The simulation uses the numbers only. A corps without a commander is balanced,
+# with no bonus.
+#
+# Ratios are permille (1000 = 100%). Three people of each type, so that every one of the nine corps can have one.
+# Those of a type give the same: the player chooses a type, not a person. The names say the type, and are of
+# nobody real. Cards take their place later.
+- id: careful_1
+  name: 신중한 부엉이
+  stance: careful
+  attack_bonus: 0             # attack of divisions on an attacking front
+  defense_bonus: 50           # less damage taken when defending
+- {id: careful_2, name: 신중한 두루미, stance: careful, attack_bonus: 0, defense_bonus: 50}
+- {id: careful_3, name: 신중한 고슴도치, stance: careful, attack_bonus: 0, defense_bonus: 50}
+- {id: balanced_1, name: 균형 잡힌 사슴, stance: balanced, attack_bonus: 30, defense_bonus: 25}
+- {id: balanced_2, name: 균형 잡힌 수달, stance: balanced, attack_bonus: 30, defense_bonus: 25}
+- {id: balanced_3, name: 균형 잡힌 기러기, stance: balanced, attack_bonus: 30, defense_bonus: 25}
+- {id: aggressive_1, name: 공격적인 멧돼지, stance: aggressive, attack_bonus: 60, defense_bonus: 0}
+- {id: aggressive_2, name: 공격적인 살쾡이, stance: aggressive, attack_bonus: 60, defense_bonus: 0}
+- {id: aggressive_3, name: 공격적인 말벌, stance: aggressive, attack_bonus: 60, defense_bonus: 0}

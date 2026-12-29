@@ -7,9 +7,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{ArmyId, FactionId, ProvinceId};
+use sim::{ArmyId, FactionId, ProvinceId, Stance};
 
-use crate::army::{Army, Stance, Wait, find};
+use crate::army::{Army, Wait, find};
 use crate::coast::{self, Landing, Owners, Seat, Stand, Stretch};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;

@@ -37,7 +37,7 @@ factions:
   - {id: west, name: West, provinces: [a, b]}
   - {id: east, name: East, provinces: [c, d]}
 armies:
-  - {id: wa, faction: west, name: West Army, commander: bold}
+  - {id: wa, faction: west, name: West Army, commander: aggressive_1}
   - {id: ea, faction: east, name: East Army}
 divisions:
   - {faction: west, type: infantry, name: W1, at: b, army: wa}
@@ -97,8 +97,18 @@ fn province(world: &World, key: &str) -> ProvinceId {
 fn armies_and_commanders() {
     let w = load_with(BASE_MAP, BASE_SCENARIO).unwrap();
     let keys: Vec<&str> = w.commanders.iter().map(|c| c.key.as_str()).collect();
-    assert_eq!(keys, ["bold", "steady"]);
-    assert_eq!(w.commanders[0].attack_bonus, 60);
+    let types = ["aggressive", "balanced", "careful"];
+    let three = |kind| (1..=3).map(move |n| format!("{kind}_{n}"));
+    assert_eq!(keys, types.into_iter().flat_map(three).collect::<Vec<_>>());
+    // 같은 유형은 같은 것을 준다. 유형마다 셋이라 군단 아홉에 하나씩 앉힐 수 있다.
+    let given = |c: &sim::Commander| (c.stance, c.attack_bonus, c.defense_bonus);
+    let given: Vec<_> = w.commanders.iter().map(given).collect();
+    let expected = [
+        (sim::Stance::Aggressive, 60, 0),
+        (sim::Stance::Balanced, 30, 25),
+        (sim::Stance::Cautious, 0, 50),
+    ];
+    assert_eq!(given, expected.map(|of| [of; 3]).concat());
     let armies: Vec<(&str, u8, Option<u16>)> = w
         .armies
         .iter()
@@ -120,7 +130,7 @@ fn armies_and_commanders() {
     // 군이 없는 시나리오도 읽힌다.
     let plain = BASE_SCENARIO
         .replace(
-            "  - {id: wa, faction: west, name: West Army, commander: bold}\n",
+            "  - {id: wa, faction: west, name: West Army, commander: aggressive_1}\n",
             "",
         )
         .replace("  - {id: ea, faction: east, name: East Army}\n", "")
@@ -331,7 +341,7 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "unknown commander",
-            "commander: bold}",
+            "commander: aggressive_1}",
             "commander: nobody}",
             r#"army "wa": unknown commander "nobody""#,
             true,
@@ -352,8 +362,8 @@ fn bad_maps_and_scenarios_are_refused() {
         ),
         (
             "one commander for two armies",
-            "  - {id: wa, faction: west, name: West Army, commander: bold}",
-            "  - {id: wa, faction: west, name: West Army, commander: bold}\n  - {id: wb, faction: west, name: B, commander: bold}",
+            "  - {id: wa, faction: west, name: West Army, commander: aggressive_1}",
+            "  - {id: wa, faction: west, name: West Army, commander: aggressive_1}\n  - {id: wb, faction: west, name: B, commander: aggressive_1}",
             r#"army "wb": its commander already leads another army of the faction"#,
             true,
         ),
@@ -726,7 +736,7 @@ fn a_province_needs_a_position() {
 #[test]
 fn empty_string_means_none() {
     let scenario = BASE_SCENARIO
-        .replacen("commander: bold", "commander: \"\"", 1)
+        .replacen("commander: aggressive_1", "commander: \"\"", 1)
         .replacen("army: wa", "army: \"\"", 1);
     let w = load_with(BASE_MAP, &scenario).unwrap();
     assert_eq!(w.initial_divisions[0].army, None);

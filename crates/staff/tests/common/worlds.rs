@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use sim::testkit::{add_army, add_division, armor, breakthrough, grid, plains};
+use sim::testkit::{add_army, add_division, armor, breakthrough, grid, plain_commanders, plains};
 use sim::{FactionId, SplitMix64, TerrainId, UnitTypeId, World};
 
 /// 레포의 시나리오.
@@ -42,6 +42,7 @@ pub fn random(seed: u64) -> World {
     hills.defense_bonus = 200;
     world.terrains.extend([sea, hills]);
     world.unit_types.extend([armor(), breakthrough()]);
+    world.commanders = plain_commanders();
     let cells = world.provinces.len();
     for p in 0..cells {
         match dice.roll(10) {

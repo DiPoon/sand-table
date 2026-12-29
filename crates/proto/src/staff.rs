@@ -4,12 +4,13 @@
 //! `staff.proto`의 메시지로 말한다. 필드를 빠뜨리지 않는 방법은 [`crate::convert`]와 같다.
 
 use sim::{
-    ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, UnitTypeId, WorkId,
+    ArmyId, DivisionId, FactionId, Hash, Membership, ModeThreshold, ProvinceId, Stance, UnitTypeId,
+    WorkId,
 };
 use staff::{
     Against, Army, Broken, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack,
     Landed, Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules,
-    Staff, Stance, Standing, Task, Unguarded, UnitType, Wait, Waits,
+    Staff, Standing, Task, Unguarded, UnitType, Wait, Waits,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -139,6 +140,11 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
             modes: modes
                 .try_into()
                 .map_err(|_| WireError("thresholds of the stances"))?,
+            commanders: message
+                .commanders
+                .iter()
+                .map(|c| stance(c.stance).ok_or(WireError("stance of a commander")))
+                .collect::<Result<_, _>>()?,
         },
         economy: Economy {
             factory_output: economy.factory_output.clone(),
@@ -332,15 +338,6 @@ pub fn order_from_message(message: &pb::StaffOrder) -> Option<Order> {
                 (true, _) => return None,
                 (false, 0) => Membership::Independent,
                 (false, army) => Membership::Corps(ArmyId(army).since(*army_founded)),
-            },
-        },
-        Wire::SetStance(pb::SetStance { army_id, stance }) => Order::SetStance {
-            army: ArmyId(*army_id),
-            stance: match pb::Stance::try_from(*stance).ok()? {
-                pb::Stance::Unspecified => return None,
-                pb::Stance::Cautious => Stance::Cautious,
-                pb::Stance::Balanced => Stance::Balanced,
-                pb::Stance::Aggressive => Stance::Aggressive,
             },
         },
         Wire::SetProduction(pb::SetProduction { list }) => {
@@ -557,10 +554,6 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
             Order::Assign { divisions, to } => {
                 Wire::AssignDivisions(assign_message(divisions, *to))
             }
-            Order::SetStance { army, stance } => Wire::SetStance(pb::SetStance {
-                army_id: army.0,
-                stance: i32::from(stance_message(*stance)),
-            }),
             Order::SetProduction(list) => Wire::SetProduction(pb::SetProduction {
                 list: Some(production_message(list)),
             }),
@@ -606,11 +599,13 @@ pub fn staff_order_message(order: &Order) -> pb::StaffOrder {
     }
 }
 
-fn stance_message(stance: Stance) -> pb::Stance {
-    match stance {
-        Stance::Cautious => pb::Stance::Cautious,
-        Stance::Balanced => pb::Stance::Balanced,
-        Stance::Aggressive => pb::Stance::Aggressive,
+/// 군단장의 성향. 모르는 값을 균형으로 읽지 않는다: 군단이 조용히 다르게 싸운다.
+fn stance(stance: i32) -> Option<Stance> {
+    match pb::Stance::try_from(stance).ok()? {
+        pb::Stance::Unspecified => None,
+        pb::Stance::Cautious => Some(Stance::Cautious),
+        pb::Stance::Balanced => Some(Stance::Balanced),
+        pb::Stance::Aggressive => Some(Stance::Aggressive),
     }
 }
 
@@ -902,7 +897,6 @@ fn army_message(army: &Army, due: &[ProvinceId]) -> pb::ArmyPlan {
         name: army.name.clone(),
         field: army.field,
         parent: army.parent.map_or(0, |p| p.0),
-        stance: i32::from(stance_message(army.stance)),
         queue: army.queue.iter().map(mission_message).collect(),
         order_ids: army.order_ids.clone(),
         last_order_id: army.last_order_id,

@@ -4,8 +4,8 @@ mod common;
 
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, add_division, grid};
-use sim::{ArmyId, DivisionId, FactionId, ProvinceId, World};
-use staff::{Assignment, Mission, Order, Stance, Task, Wait};
+use sim::{ArmyId, DivisionId, FactionId, ProvinceId, Stance, World};
+use staff::{Assignment, Mission, Order, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
 const B: ArmyId = ArmyId(2);

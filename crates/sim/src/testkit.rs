@@ -15,11 +15,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::command::{Command, Order};
-use crate::id::{ArmyId, FactionId, ProvinceId, TerrainId, UnitTypeId};
+use crate::id::{ArmyId, CommanderId, FactionId, ProvinceId, TerrainId, UnitTypeId};
 use crate::state::State;
 use crate::world::{
     BuildRules, Commander, EconomyRules, Edge, Faction, InitialArmy, InitialDivision, Lane,
-    ModeThreshold, NavalRules, OperationRules, PRODUCT, Province, Rules, Terrain, UnitType, World,
+    ModeThreshold, NavalRules, OperationRules, PRODUCT, Province, Rules, Stance, Terrain, UnitType,
+    World,
 };
 
 /// 규칙 검사와 기준 격자가 쓰는 상수. `data/rules.yaml`의 첫 값이고, 데이터의 밸런스를 고쳐도
@@ -461,16 +462,45 @@ pub fn add_division(world: &mut World, faction: usize, at: usize, army: Option<A
     });
 }
 
-/// 샘플 데이터의 시험용 지휘관 둘(`data/commanders.yaml`): `bold`와 `steady`
-/// (키의 사전순이라 번호 1, 2).
+/// 시험용 지휘관 둘: 공격만 주는 `bold`와 방어만 주는 `steady`(키의 사전순이라 번호 1, 2).
 pub fn sample_commanders() -> Vec<Commander> {
-    let commander = |key: &str, attack_bonus, defense_bonus| Commander {
+    let commander = |key: &str, stance, attack_bonus, defense_bonus| Commander {
         key: String::from(key),
         name: format!("Test Commander ({key})"),
+        stance,
         attack_bonus,
         defense_bonus,
     };
-    Vec::from([commander("bold", 60, 0), commander("steady", 0, 50)])
+    Vec::from([
+        commander("bold", Stance::Aggressive, 60, 0),
+        commander("steady", Stance::Cautious, 0, 50),
+    ])
+}
+
+/// 성향만 정하고 수치는 주지 않는 군단장: 성향마다 군단 아홉에 하나씩 앉힐 수 있게 아홉이다. 싸움을 바꾸지 않고
+/// 참모의 판단만 보려는 검사가 쓴다. 번호는 [`plain_commander`]가 안다.
+pub fn plain_commanders() -> Vec<Commander> {
+    let stances = [Stance::Cautious, Stance::Balanced, Stance::Aggressive];
+    let nine = |stance| {
+        (1..=9).map(move |n| Commander {
+            key: format!("{stance:?}{n}"),
+            name: format!("{stance:?} {n}"),
+            stance,
+            attack_bonus: 0,
+            defense_bonus: 0,
+        })
+    };
+    stances.into_iter().flat_map(nine).collect()
+}
+
+/// [`plain_commanders`] 가운데 성향이 `stance`인 `nth`번째(0부터) 사람의 번호.
+pub fn plain_commander(stance: Stance, nth: usize) -> CommanderId {
+    let kind = match stance {
+        Stance::Cautious => 0,
+        Stance::Balanced => 1,
+        Stance::Aggressive => 2,
+    };
+    CommanderId::from_index(kind * 9 + nth % 9)
 }
 
 /// 테스트용으로 정해진 명령열을 만든다. 같은 시드면 같은 명령이 나온다.

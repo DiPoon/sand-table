@@ -9,8 +9,9 @@ use std::collections::VecDeque;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-use sim::{ArmyId, DivisionId, FactionId, Halt, Membership, ProvinceId, World};
-use staff::{Assignment, Map, Order, Plans, Refusal, Staff, Stance};
+use sim::testkit::{plain_commander, plain_commanders};
+use sim::{ArmyId, DivisionId, FactionId, Halt, Membership, ProvinceId, Stance, World};
+use staff::{Assignment, Map, Order, Plans, Refusal, Staff};
 use view::View;
 
 /// 조직의 번호를 작은 번호로 바꾼다. 군단의 번호는 그대로이고, 참모가 붙인 야전군의 번호는 군단의
@@ -134,6 +135,17 @@ impl State {
     #[allow(dead_code)] // 이것을 쓰지 않는 검사 파일도 있다
     pub fn give_elsewhere(&mut self, faction: FactionId, order: sim::Order) {
         self.waiting.push(sim::Command { faction, order });
+    }
+
+    /// 이 성향의 군단장을 바로 앉히고 참모에게 보인다. 수치는 주지 않는 사람이다.
+    #[allow(dead_code)]
+    pub fn seat(&mut self, army: ArmyId, stance: Stance) {
+        let index = army.index().unwrap();
+        self.body.armies[index].commander = Some(plain_commander(stance, index));
+        self.looks += 1;
+        let world = Rc::clone(&self.world);
+        self.look(&world);
+        self.show(&world);
     }
 
     pub fn division(&self, id: DivisionId) -> Option<&Division> {
@@ -328,24 +340,26 @@ pub struct Engine {
     engine: sim::Engine,
     world: World,
     map: Map,
-    /// 군단의 처음 성향. 없으면 균형이다.
-    stances: Vec<(ArmyId, Stance)>,
 }
 
 impl Engine {
-    pub fn new(world: World) -> Self {
+    pub fn new(mut world: World) -> Self {
+        if world.commanders.is_empty() {
+            world.commanders = plain_commanders();
+        }
         let map = Map::of(&world);
         Self {
             engine: sim::Engine::new(world.clone()),
             world,
             map,
-            stances: Vec::new(),
         }
     }
 
-    /// 군단의 성향을 골라 둔다. 처음 상태를 만들기 전에 부른다.
+    /// 처음부터 이 성향의 군단장이 앉아 있게 한다. 수치는 주지 않는 사람이다. 처음 상태를 만들기 전에 부른다.
     pub fn choose(mut self, army: ArmyId, stance: Stance) -> Self {
-        self.stances.push((army, stance));
+        let index = army.index().unwrap();
+        self.world.armies[index].commander = Some(plain_commander(stance, index));
+        self.engine = sim::Engine::new(self.world.clone());
         self
     }
 
@@ -377,16 +391,6 @@ impl Engine {
             looks: 0,
         };
         state.look(&self.world);
-        for (index, army) in self.world.armies.iter().enumerate() {
-            let army_id = ArmyId::from_index(index);
-            let chosen = self.stances.iter().find(|(id, _)| *id == army_id);
-            let Some(&(_, stance)) = chosen else { continue };
-            let order = Order::SetStance {
-                army: army_id,
-                stance,
-            };
-            state.staffs[army.faction.index()].order(&order).unwrap();
-        }
         state.show(&self.world);
         state
     }
@@ -522,8 +526,7 @@ fn with_staff_ids(world: &World, faction: FactionId, mut order: Order) -> Order 
         | Order::CreateField { army }
         | Order::DisbandField { army }
         | Order::Favor { army, .. }
-        | Order::Receive { army, .. }
-        | Order::SetStance { army, .. } => id(army),
+        | Order::Receive { army, .. } => id(army),
     }
     order
 }

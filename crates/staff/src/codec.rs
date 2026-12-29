@@ -10,10 +10,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sim::{
-    ArmyId, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, UnitTypeId, WorkId,
+    ArmyId, DecodeError, Decoder, DivisionId, Encoder, FactionId, ProvinceId, Stance, UnitTypeId,
+    WorkId,
 };
 
-use crate::army::{AfterRally, Army, Ending, Stance, Wait};
+use crate::army::{AfterRally, Army, Ending, Wait};
 use crate::chase::{Chase, Waits};
 use crate::escort::Escort;
 use crate::fleets::{Fleet, Fleets};
@@ -30,7 +31,10 @@ use crate::watch::{Outmatched, Sighted, Sortie, Watch};
 const MAGIC: [u8; 4] = *b"STAF";
 /// 형식의 번호. 모양이 바뀌면 올리고 견본(`testdata/staff-plans.txt`)을 바꾼다. 올리지 않으면 검사가 실패한다. 다른 번호로 쓴 것은 읽지
 /// 않는다.
-const FORMAT: u32 = 19;
+///
+/// 20부터 군단의 성향은 플레이어가 고른 것이 아니라, 사단의 자리를 나눌 때 앉아 있던 군단장의 것이다. 돌아왔을 때 다른 성향의 사람이
+/// 앉아 있으면 자리를 다시 나눈다.
+const FORMAT: u32 = 20;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 

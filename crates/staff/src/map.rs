@@ -6,7 +6,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sim::{Hash, ModeThreshold, ProvinceId, UnitTypeId, World};
+use sim::{CommanderId, Hash, ModeThreshold, ProvinceId, Stance, UnitTypeId, World};
 
 /// 판이 도는 동안 바뀌지 않는 공개 정보 가운데 참모가 쓰는 것.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +151,16 @@ pub struct Rules {
     pub raid: i64,
     /// 성향마다의 출발 문턱. 신중, 균형, 공격적의 순서다.
     pub modes: [ModeThreshold; 3],
+    /// 군단장마다의 성향. 번호 순이다. 이런 사람들이 있다는 것은 모두에게 공개이고, 누가 어느 군단에 앉았는지는 제 뷰에만 있다.
+    pub commanders: Vec<Stance>,
+}
+
+impl Rules {
+    /// 이 사람이 앉은 군단의 성향. 아무도 앉지 않았으면 균형이다.
+    pub fn stance(&self, commander: Option<CommanderId>) -> Stance {
+        let of = |id: CommanderId| self.commanders.get(id.index());
+        commander.and_then(of).copied().unwrap_or_default()
+    }
 }
 
 /// 칸마다 걸어서 이어진 땅덩어리의 번호([`Map::landmass`]). 그 땅덩어리에서 번호가 가장 작은 칸의 번호다.
@@ -243,6 +253,7 @@ impl Map {
                 lane_capacity: world.rules.naval.lane_capacity,
                 raid: world.rules.naval.raid,
                 modes: operations.modes,
+                commanders: world.commanders.iter().map(|c| c.stance).collect(),
             },
             economy: Economy {
                 factory_output: economy.factory_output.clone(),

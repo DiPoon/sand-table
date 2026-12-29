@@ -4,7 +4,7 @@ use std::path::Path;
 
 use sim::{
     BuildRules, Commander, EconomyRules, ModeThreshold, NavalRules, OperationRules, PRODUCT, Rules,
-    Terrain, UnitType, World,
+    Stance, Terrain, UnitType, World,
 };
 
 use crate::error::Problems;
@@ -337,10 +337,22 @@ fn commanders_from(files: &[CommanderFile], keys: &Keys) -> Result<Vec<Commander
         p.range("defense_bonus", c.defense_bonus, -1000, 1000);
         p.finish(format_args!("commander {:?}", c.id))?;
 
+        let stance = match c.stance.as_str() {
+            "careful" => Stance::Cautious,
+            "balanced" => Stance::Balanced,
+            "aggressive" => Stance::Aggressive,
+            other => {
+                return Err(LoadError::invalid(format!(
+                    "commander {:?}: stance {other:?} is not careful, balanced or aggressive",
+                    c.id
+                )));
+            }
+        };
         let index = keys.get(&c.id).expect("Keys는 이 목록에서 만들었다");
         commanders[index] = Some(Commander {
             key: c.id.clone(),
             name: c.name.clone(),
+            stance,
             attack_bonus: c.attack_bonus,
             defense_bonus: c.defense_bonus,
         });

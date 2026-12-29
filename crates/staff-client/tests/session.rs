@@ -26,7 +26,7 @@ use server::wire::server_message;
 use sim::testkit::reference::REGENERATE;
 use sim::testkit::{add_army, add_division, grid};
 use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
-use staff::{Army, CancelStage, Change, Line, Map, Order, ProductionList, Stance, Task};
+use staff::{Army, CancelStage, Change, Line, Map, Order, ProductionList, Task};
 use staff_client::{Error, Session};
 use tokio::sync::{mpsc, oneshot};
 
@@ -262,10 +262,6 @@ fn script(tick: u64, side: usize, map: &Map, room: &Room) -> Vec<Order> {
     let east = (8..16).map(p).filter(passable).collect();
     match (side, tick) {
         (0, 1) => vec![
-            Order::SetStance {
-                army: corps,
-                stance: Stance::Aggressive,
-            },
             Order::CreateField { army: corps },
             queue(field, 1, Task::Occupy(east)),
             Order::Start { army: field },
@@ -879,10 +875,8 @@ fn what_is_kept_tells_decisions_from_the_ground_that_moves() {
         change
     };
     assert_eq!(kept(&mut game), Change::Nothing, "처음의 계획");
-    let stance = Stance::Aggressive;
     let (order_id, task) = (1, Task::Destroy(p(20)));
     for order in [
-        Order::SetStance { army: b, stance },
         Order::Queue {
             army: b,
             order_id,
