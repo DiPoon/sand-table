@@ -119,6 +119,15 @@ pub(crate) fn resume(
         .iter()
         .filter_map(|d| Some((d, d.own.as_ref()?)));
     desk.divisions = own.map(|(d, own)| Division::seen(d, own)).collect();
+    // 끊긴 사이에 나온 사단도 바다의 집결이 부르지 않는다. 기다리는 편입이 군단에 넣은 사단은 다시 부르므로 그보다 먼저 본다.
+    if let Some(plans) = plans {
+        for i in 0..desk.divisions.len() {
+            if Some(desk.divisions[i].id) > plans.newest {
+                let new = desk.divisions[i].clone();
+                desk.leave_out(&new);
+            }
+        }
+    }
     gone.extend(desk.realign(map, view, pending));
     let marches = marches(pending);
     let mut cut_short = Vec::new();
@@ -185,9 +194,9 @@ pub(crate) fn resume(
         // 직접 보낸 이동만 잃었으면 남은 길까지만 가고, 군단의 다른 사단은 그대로 둔다.
         if unheard && goals.is_none() {
             settled = false;
-            if let Some(corps) = d.corps {
+            if d.corps.is_some() {
                 // 자리를 나눠 준 명령이 닿지 않았다. 그대로 두면 작전은 실행 중인데 사단은 선 자리를 제 자리로 안다.
-                let owner = army::effective(&desk.armies, corps);
+                let owner = army::followed(&desk.armies, d);
                 again.extend(owner.map(|i| desk.armies[i].id));
             } else {
                 d.stop(); // 직접 멈춘 명령이 닿지 않았다. 싸우던 칸에서 물러나는 것은 그대로다
@@ -230,7 +239,7 @@ pub(crate) fn resume(
     // 다 모였는지도 끊기지 않은 참모처럼 새 뷰에서만 새로 본다. 이미 본 뷰에서 또 보면, 그 뒤에 거둔 길과 바뀐 편성까지 얹혀 있어
     // 집결이 한 틱 먼저 끝난다. 미룬 것은 다음 뷰가 오면 끝난다.
     if plans.is_some_and(|plans| plans.tick != view.tick) {
-        desk.arrivals();
+        desk.arrivals(map);
     } else {
         let gathering = desk.armies.iter().filter(|a| a.destination.is_some());
         desk.gathering = gathering.map(|a| a.id).collect();
@@ -272,7 +281,7 @@ impl Desk {
         path.truncate(shared);
         let start = path.back().copied().unwrap_or(d.location);
         if start != to {
-            let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+            let owner = army::followed(&self.armies, d);
             let gathers = owner.is_some_and(|i| self.armies[i].destination.is_some());
             let rest = if by_hand || gathers {
                 let unit = map.unit_type(d.unit_type);
@@ -361,7 +370,7 @@ impl Desk {
         if !d.path.is_empty() || d.entered_from.is_some() || d.retreating {
             return false;
         }
-        let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+        let owner = army::followed(&self.armies, d);
         let Some(to) = owner.and_then(|i| self.armies[i].destination) else {
             return false;
         };
@@ -375,7 +384,7 @@ impl Desk {
 
     /// 직접 받은 이동이 아닌 사단이 무엇을 하고 있었는지, 군단의 작전과 길의 끝에서 읽는다.
     fn recognize(&self, map: &Map, pathfinder: &mut Pathfinder, d: &mut Division, unheard: bool) {
-        let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+        let owner = army::followed(&self.armies, d);
         let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
         if let Some(owner) = owner.filter(|_| !d.retreating) {
             d.onward = owner.bound_for();

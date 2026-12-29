@@ -678,6 +678,7 @@ pub fn commands_message(orders: &[sim::Order]) -> pb::StaffCommands {
 pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
     let resting = staff.resting();
     let due = staff.due_ports();
+    let uncalled = staff.uncalled();
     pb::StaffPlan {
         armies: staff
             .armies()
@@ -689,7 +690,13 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
         divisions: staff
             .divisions()
             .iter()
-            .map(|d| division_message(d, resting.binary_search(&d.id).is_ok()))
+            .map(|d| {
+                division_message(
+                    d,
+                    resting.binary_search(&d.id).is_ok(),
+                    uncalled.binary_search(&d.id).is_ok(),
+                )
+            })
             .collect(),
         production: Some(production_plan(staff)),
         supply: Some(supply_plan(staff)),
@@ -907,6 +914,7 @@ fn army_message(army: &Army, due: &[ProvinceId]) -> pb::ArmyPlan {
         sectors: sectors(&army.sectors),
         sweep_lost: army.sweep_lost,
         gathered: army.gathered,
+        lies_at: army.lies_at.map(|p| p.0),
         resumes: army.resumes(),
         due: ids(due),
         ended_order: army.ended.map_or(0, |(order_id, _)| order_id),
@@ -918,7 +926,7 @@ fn army_message(army: &Army, due: &[ProvinceId]) -> pb::ArmyPlan {
     }
 }
 
-fn division_message(division: &Division, resting: bool) -> pb::DivisionPlan {
+fn division_message(division: &Division, resting: bool, uncalled: bool) -> pb::DivisionPlan {
     pb::DivisionPlan {
         id: division.id.0,
         path: division.path.iter().map(|p| p.0).collect(),
@@ -926,6 +934,7 @@ fn division_message(division: &Division, resting: bool) -> pb::DivisionPlan {
         post: division.post.map(|p| p.0),
         resting,
         landing: division.landing(),
+        uncalled,
     }
 }
 

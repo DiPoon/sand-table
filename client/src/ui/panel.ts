@@ -8,7 +8,7 @@ import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { placeName } from "../names";
 import { FLEET, fleetNumber, fleetOf, isFleet, type Sorties, vacantFleets, watchFacts, wholeFleets } from "../fleets";
-import { countOf, doing, portOf } from "../roster";
+import { countOf, doing, gatheredBy, leftOut, portOf } from "../roster";
 import { S } from "../strings";
 import { repairedFrom } from "../works";
 import { el, Press, swatch, whole } from "./dom";
@@ -283,6 +283,7 @@ export class InfoPanel {
       }
       if (d.halt !== Halt.UNSPECIFIED) state.push(haltText(store, d));
     }
+    if (leftOut(store, d)) state.push(S.standsApart(this.provName(store, gatheredBy(store, d)!.at)));
     if (d.raided) state.push(S.raiding);
     if (d.own && store.isWeary(d)) state.push(S.weary);
     if (state.length) el("p", "status-line", this.root, state.join(" · "));

@@ -3,9 +3,10 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { join, pause, redrawn, resume, run, settled } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
-test.use({ baseURL: "http://127.0.0.1:8157", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: url(8157), viewport: { width: 1280, height: 800 } });
 
 /** Brings a province to the middle of the map, each cell `size` pixels wide. */
 async function look(page: Page, id: number, size = 60) {

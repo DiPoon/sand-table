@@ -4,9 +4,10 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { join, pause, resume } from "./army-match";
+import { url } from "./ports";
 import { rejoin } from "./two-browsers";
 
-test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8141", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: process.env.SANDTABLE_URL ?? url(8141), viewport: { width: 1280, height: 760 } });
 
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/issue42-${name}.png` });
 const surrender = async (page: Page) => {

@@ -37,6 +37,9 @@ pub(crate) struct Wishes {
     pub forbidden: Vec<ProvinceId>,
     /// 보급을 많이 잃어 쉬고 있는 곳. 번호 순이다.
     pub shut: Vec<ShutWater>,
+    /// 보내려던 길에 적 군함이 보여 보내지 못한 바다([`Supply::barred`](super::supply::Supply::barred)). 번호 순이다. 보내지 않은 길은
+    /// 뷰에 없다: 맡기지 않으면 보급을 다시 따질 때까지, 거기를 지키러 나가던 함대가 돌아선다.
+    pub barred: Vec<ProvinceId>,
     /// 마지막으로 시험 삼아 보낸 것을 잃은 틱.
     pub failed: Option<u64>,
 }
@@ -103,6 +106,7 @@ impl Production {
             favored: self.supply.favored.clone(),
             forbidden: self.seaways.forbidden().to_vec(),
             shut: shut.collect(),
+            barred: self.supply.barred.iter().copied().collect(),
             failed: self.supply.failed,
         }
     }
@@ -176,7 +180,8 @@ impl Production {
             rally,
             favored,
             forbidden,
-            shut: _,   // 틱을 뷰에 맞춰 넣는다
+            shut: _, // 틱을 뷰에 맞춰 넣는다
+            barred,
             failed: _, // 틱을 뷰에 맞춰 넣는다
         } = wishes;
         self.list.clone_from(list);
@@ -191,6 +196,7 @@ impl Production {
         self.unrelieved.clone_from(unrelieved);
         self.supply.rally.clone_from(rally);
         self.supply.favored.clone_from(favored);
+        self.supply.barred = barred.iter().copied().collect();
         self.seaways.forbid(forbidden, true);
     }
 

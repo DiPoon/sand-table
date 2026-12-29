@@ -8,7 +8,7 @@ import { alarms, alarmText } from "./alarm";
 import { convoyText } from "./fleets";
 import { placeName } from "./names";
 import { independent } from "./ops";
-import { doing } from "./roster";
+import { doing, leftOut } from "./roster";
 import type { Army, Division, Escort, Store } from "./store";
 import { S, waitLabel } from "./strings";
 
@@ -33,6 +33,12 @@ export function followers(store: Store, army: Army, plans: readonly Army[]): Div
 export function directlyLed(store: Store, army: Army, plans: readonly Army[]): number[] {
   const corps = army.field ? new Set(plans.filter((a) => a.parent === army.id).map((a) => a.id)) : new Set([army.id]);
   return store.divisions.filter((d) => d.own && corps.has(d.army) && !d.retreating && doing(store, d).direct).map((d) => d.id);
+}
+
+/** The divisions of a corps, or of all the corps of a field army, that stand by themselves while the others gather. */
+export function standApart(store: Store, army: Army, plans: readonly Army[]): number[] {
+  const corps = army.field ? new Set(plans.filter((a) => a.parent === army.id).map((a) => a.id)) : new Set([army.id]);
+  return store.divisions.filter((d) => corps.has(d.army) && leftOut(store, d)).map((d) => d.id);
 }
 
 /** How many of them still recover before they can set out to attack. Those that are cut off from supply do not. */

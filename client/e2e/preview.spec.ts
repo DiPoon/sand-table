@@ -6,9 +6,10 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { Mission } from "../src/store";
 import { applied, join, pause, redrawn, run } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
-test.use({ baseURL: "http://127.0.0.1:8117", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: url(8117), viewport: { width: 1280, height: 800 } });
 
 /** What the pointer shows. */
 const shown = (page: Page) => page.evaluate(() => (window.sandtable["hl"].stroke?.mission ?? null) as Mission | null);

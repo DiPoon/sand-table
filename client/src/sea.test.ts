@@ -13,7 +13,7 @@ import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/s
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, huntable, supplied } from "./enemy-ships";
 import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
-import { countOf, doing, portOf, sections } from "./roster";
+import { countOf, doing, leftOut, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { RAIL_DAY, Store, type Work } from "./store";
 import { S } from "./strings";
@@ -69,6 +69,25 @@ function start(divisions: Troop[], hub = 1) {
 function next(delta: MessageInitShape<typeof Delta>) {
   store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...delta }));
 }
+
+describe("a corps that lies at sea", () => {
+  const troop = (id: number, province: number) => ours(id, province, { army: 1 });
+  const plan = (liesAt?: number, ...uncalled: number[]) => create(StaffPlanSchema, { armies: [{ id: 1, gathered: true, liesAt }], divisions: [1, 2, 3].map((id) => ({ id, uncalled: uncalled.includes(id) })) });
+  const apart = () => store.divisions.filter((d) => leftOut(store, d)).map((d) => d.id);
+
+  it("leaves nobody behind any more once it has landed, though no division disappeared", () => {
+    start([troop(1, 2), troop(2, 2), troop(3, 0)]);
+    store.delta(create(DeltaSchema, { tick: BigInt(++tick), armies: [{ id: 1 }] }), plan(2, 3));
+    expect(apart()).toEqual([3]);
+    store.delta(create(DeltaSchema, { tick: BigInt(++tick), divisions: [troop(1, 1), troop(2, 1)] }), plan());
+    expect(apart()).toEqual([]);
+    // An order between two views, as in a match that is paused.
+    store.planned(plan(3, 1));
+    expect(apart()).toEqual([1]);
+    store.planned(plan(3));
+    expect(apart()).toEqual([]);
+  });
+});
 
 describe("a map with a sea", () => {
   beforeEach(() => start([]));

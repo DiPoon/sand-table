@@ -2,8 +2,9 @@
 import { expect, test } from "@playwright/test";
 import { MissionKind, Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, applied, clickCell, frontier, pause, planned, pointAt, resume, settled, shot, startMatch } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8094" });
+test.use({ baseURL: url(8094) });
 
 test("field army sectors, stopped corps, and direct orders at all three levels", async ({ page }) => {
   const { other, north, south, rear, first } = await startMatch(page);

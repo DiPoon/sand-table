@@ -2228,6 +2228,10 @@ pub struct ArmyPlan {
     /// that are worth one. Where none stands is a gap, as on a border.
     #[prost(uint32, repeated, tag="20")]
     pub due: ::prost::alloc::vec::Vec<u32>,
+    /// The province at sea where all have gathered and wait for the next order. Whom the rally did not
+    /// call is still told of there ({@link DivisionPlan.uncalled}).
+    #[prost(uint32, optional, tag="21")]
+    pub lies_at: ::core::option::Option<u32>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DivisionPlan {
@@ -2249,6 +2253,10 @@ pub struct DivisionPlan {
     /// it lands.
     #[prost(bool, tag="6")]
     pub landing: bool,
+    /// What it follows gathers at sea, or lies there since, and does not call it: it was sent off
+    /// directly, or raised since.
+    #[prost(bool, tag="7")]
+    pub uncalled: bool,
 }
 /// The lines of the production list: what is left of the products goes down them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

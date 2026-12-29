@@ -37,6 +37,9 @@ pub struct Plans {
     pub(crate) marches: Vec<March>,
     /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단. 번호 순이다.
     pub(crate) waiting: Vec<Waiting>,
+    /// 마지막으로 본 우리 사단 가운데 가장 큰 번호. 바다에 모이는 조직이 있을 때만 적는다. 돌아왔을 때 그보다 큰 것은 끊긴 사이에
+    /// 나온 사단이라 그 집결이 부르지 않는다.
+    pub(crate) newest: Option<DivisionId>,
     /// 갈 곳은 달라졌는데 가까운 걸음이 같아 아직 이동을 내지 않은 사단. 번호 순이다.
     pub(crate) deferred: Vec<Deferred>,
     /// 자동 생산과 보급에 정해 둔 것.
@@ -97,6 +100,7 @@ impl Plans {
             divided: divided.map(|a| a.id).collect(),
             marches: marches.collect(),
             waiting: Vec::new(),
+            newest: newest(desk),
             deferred: Vec::new(),
             wishes,
         }
@@ -144,12 +148,13 @@ impl Plans {
                 divided,
                 marches,
                 waiting: _,
+                newest,
                 deferred,
                 wishes,
             } = a;
             (armies, fleets, left, owners) == (&b.armies, &b.fleets, &b.left, &b.owners)
-                && (divided, marches, deferred, wishes)
-                    == (&b.divided, &b.marches, &b.deferred, &b.wishes)
+                && (divided, marches, newest, deferred, wishes)
+                    == (&b.divided, &b.marches, &b.newest, &b.deferred, &b.wishes)
         };
         let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
         if same(self, kept) && !applied {
@@ -174,6 +179,14 @@ impl Plans {
         for mission in plans.armies.iter_mut().flat_map(|army| &mut army.queue) {
             mission.forget_ground();
         }
+        for army in &mut plans.armies {
+            army.lies_at = None; // 모인 것은 `gathered`가 말하고, 떠나면 저절로 지워진다
+            army.uncalled = army.uncalled.take().filter(|_| army.destination.is_some());
+        }
+        for uncalled in plans.armies.iter_mut().filter_map(|a| a.uncalled.as_mut()) {
+            uncalled.clear(); // 새로 나온 사단은 번호로 다시 알고, 플레이어가 보내거나 부른 것은 부르는 쪽이 안다
+        }
+        plans.newest = None;
         for chase in &mut plans.fleets.chases {
             chase.at = ProvinceId(0); // 쫓기는 배가 옮긴 것이다
         }
@@ -189,6 +202,7 @@ impl Plans {
             work.progress = 0;
         }
         plans.wishes.shut.clear();
+        plans.wishes.barred.clear();
         plans.wishes.failed = None;
         plans
     }
@@ -240,6 +254,12 @@ fn goals(d: &Division) -> Option<Vec<ProvinceId>> {
         .chain(d.waypoints.iter().copied())
         .collect();
     (!goals.is_empty()).then_some(goals)
+}
+
+/// 바다에 모이거나 모여서 기다리는 조직이 있으면, 가장 나중에 나온 우리 사단.
+pub(crate) fn newest(desk: &Desk) -> Option<DivisionId> {
+    desk.armies.iter().find(|army| army.uncalled.is_some())?;
+    desk.divisions.last().map(|d| d.id) // 번호 순이다
 }
 
 /// 예약까지 어디든 소탕이 있으면, 칸마다의 주인을 한데 줄인 값. 주인이 하나라도 바뀌면 달라진다.

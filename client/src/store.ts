@@ -590,6 +590,7 @@ export interface Division {
   army: number; // army ID, 0 = none
   post: number; // province its corps gave it to hold or reach, -1 = none
   landing: boolean; // its orders were taken back at sea: it stops where it lands
+  uncalled: boolean; // what it follows gathers at sea, or lies there since, and does not call it
   halt: Halt; // why it has not set out on its path
   enteredFrom: number; // province it came from while it fights in a province it does not hold, -1 = none
   /** What the server reported of its walk. The plan is laid over it again whenever the plan changes. */
@@ -639,6 +640,7 @@ export interface Army {
   resumes: boolean;
   /** All are at the destination it had, and nothing was ordered since. */
   gathered: boolean;
+  liesAt?: number; // at sea, where all have gathered and wait for the next order
   /** The order that ended on its own last, and why; 0n and unspecified when none. */
   endedOrder: bigint;
   ending: Ending;
@@ -735,6 +737,7 @@ function divisionFrom(d: DivisionView): Division {
     army: d.army,
     post: -1,
     landing: false,
+    uncalled: false,
     enteredFrom: d.enteredFrom ?? -1,
     walk,
   };
@@ -744,7 +747,7 @@ function divisionFrom(d: DivisionView): Division {
 function follow(d: Division, plan: DivisionPlan | undefined) {
   const { walk } = d;
   if (!plan) {
-    Object.assign(d, walk, { waypoints: [], post: -1, landing: false });
+    Object.assign(d, walk, { waypoints: [], post: -1, landing: false, uncalled: false });
     return;
   }
   // The server picks the way of a retreat. The staff hears of it like everybody else.
@@ -752,6 +755,7 @@ function follow(d: Division, plan: DivisionPlan | undefined) {
   d.waypoints = [...plan.waypoints];
   d.post = plan.post ?? -1;
   d.landing = plan.landing;
+  d.uncalled = plan.uncalled;
   // Until the server has the new way, what it reported is about the old one.
   const same = d.path[0] === walk.path[0];
   d.progress = same ? walk.progress : 0;
@@ -844,6 +848,7 @@ function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "comma
     sweepLost: a.sweepLost,
     resumes: a.resumes,
     gathered: a.gathered,
+    liesAt: a.liesAt,
     endedOrder: a.endedOrder,
     ending: a.ending,
     orderIds: [...a.orderIds],
