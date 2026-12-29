@@ -130,6 +130,7 @@ export type Told =
 /**
  * - broken: the staff stopped for good.
  * - unstarted: it could not even start.
+ * - inpage: its thread did not start, so it runs in the page's: all works, but the page stands still while the staff thinks.
  * - forgotten: it could not read the plans the server kept, and starts from none.
  * - undone: the last decisions of the player never got to the server.
  * - short: `count` divisions sent somewhere do not get there: they go only as far as the server has their way, if it has any.
@@ -137,7 +138,7 @@ export type Told =
  * - unheard: `count` commands of the player may not have been applied. The connection went before the server answered, or it took
  *   them and was shut down before their tick.
  */
-export type StaffNews = "broken" | "unstarted" | "forgotten" | "undone" | "short" | "oversized" | "unheard";
+export type StaffNews = "broken" | "unstarted" | "inpage" | "forgotten" | "undone" | "short" | "oversized" | "unheard";
 
 /** The plans that the server takes at most, in bytes. */
 export const MOST_KEPT = 256 << 10;

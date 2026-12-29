@@ -4,7 +4,7 @@
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type Advice, adviceFor, cutOff, walkable } from "./lack";
+import { type Advice, adviceFor, cutOff, Survey } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
 import { gatheredBy, gathersAt, leftOut } from "./roster";
 import type { Army, Division, Store } from "./store";
@@ -105,7 +105,8 @@ export class Watch {
         raised: auto.filter((w) => w.kind === WorkKind.RAISE).map((w) => recruit(w.province, w.unitType, w.army)),
       },
     };
-    const full = this.watchRoom(store, !last);
+    const survey = new Survey(store);
+    const full = this.watchRoom(store, !last, survey);
     if (!last) {
       this.dry = stock < storage * REFILLED;
       return this.waitingAlready(store);
@@ -164,8 +165,7 @@ export class Watch {
       // A list that spends all there is does what it was asked to.
       if (!auto.length) news.push({ kind: "empty" });
     } else if (stock >= storage * REFILLED) this.dry = false;
-    const land = full.length ? walkable(store) : undefined;
-    news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province, land) })));
+    news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province, survey) })));
     return news;
   }
 
@@ -175,12 +175,12 @@ export class Watch {
    * way out is told at any loss, once: the player has to win the way back. What the first view
    * shows is no news.
    */
-  private watchRoom(store: Store, first: boolean): number[] {
+  private watchRoom(store: Store, first: boolean, survey: Survey): number[] {
     const full = store.stopped();
     this.stopped = new Map(full.map((p) => [p, (this.stopped.get(p) ?? 0) + 1]));
     const { wasted, potential } = store.books;
     const share = potential > 0 ? wasted / potential : 0;
-    const cut = cutOff(store, full);
+    const cut = cutOff(store, full, survey);
     for (const [p, ran] of this.cutOff) {
       if (this.stopped.has(p)) this.cutOff.set(p, 0);
       else if (ran + 1 < OVER_FOR) this.cutOff.set(p, ran + 1);
