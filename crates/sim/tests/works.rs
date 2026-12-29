@@ -6,8 +6,8 @@ mod common;
 use common::{Game, line, p, side};
 use sim::testkit::{add_army, add_division, add_rail, grid, idle_factories, order_to};
 use sim::{
-    ArmyId, Build, ByList, Command, DefeatCause, Hold, Job, MAX_WORKS, Order, PRODUCT, ProvinceId,
-    RejectReason, SplitMix64, State, Structure, UnitTypeId, WorkId, World,
+    ArmyId, Build, ByList, Command, DefeatCause, Hold, Job, MAX_WORKS, Order, PRODUCT, Planned,
+    ProvinceId, RejectReason, SplitMix64, State, Structure, UnitTypeId, WorkId, World,
 };
 
 /// 칸 0의 허브에 재고가 가득한 한 줄. 다른 칸에는 저마다 500씩 있다.
@@ -421,6 +421,42 @@ fn construction_orders_are_checked() {
         g.order(vec![raise(0, None, 20)]);
     }
     assert_eq!(give(&mut g, 0, &[factory(0, 1)]), [RejectReason::WorksFull]);
+}
+
+/// 칸의 주인을 바꾸면서 거기 걸린 일을 거두지 않으면, 검사하는 빌드에서는 그 틱에 멈춘다.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a work is left in a province that its faction does not control")]
+fn a_work_left_in_a_province_of_another_is_caught() {
+    let mut g = rich("0001");
+    g.order(vec![factory(1, 1)]);
+    g.state.provinces[1].controller = Some(side(1));
+    g.step();
+}
+
+/// 일의 번호는 거둬도 다시 쓰지 않는다. 다 쓰면 멈추지 않고 거부한다: 접수할 때도, 적용할 때도.
+#[test]
+fn when_the_work_numbers_run_out_new_works_are_refused() {
+    let mut g = rich("0001");
+    g.state.factions[0].last_work = u32::MAX - 2;
+    let faction = side(0);
+    let mut planned = Planned::default();
+    let mut plan = |order| {
+        let command = Command { faction, order };
+        g.engine.plan(&g.state, &command, &mut planned)
+    };
+    // 셋 가운데 둘만 붙일 수 있으면 하나도 시작하지 않는다.
+    assert_eq!(plan(raise(0, None, 3)), Err(RejectReason::WorksFull));
+    assert_eq!(plan(raise(0, None, 2)), Ok(()));
+    assert_eq!(plan(factory(0, 1)), Err(RejectReason::WorksFull));
+
+    let given = [raise(0, None, 3), raise(0, None, 2), factory(0, 1)];
+    let full = RejectReason::WorksFull;
+    assert_eq!(give(&mut g, 0, &given), [full, full]);
+    let ids: Vec<_> = g.state.factions[0].works.iter().map(|w| w.id).collect();
+    assert_eq!(ids, [WorkId(u32::MAX - 1), WorkId(u32::MAX)]);
+    // 그런 상태도 다시 읽힌다.
+    assert_eq!(g.state.check(g.engine.world()), Ok(()));
 }
 
 // ---- 철거
