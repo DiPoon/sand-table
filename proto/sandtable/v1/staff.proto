@@ -503,6 +503,9 @@ message ArmyPlan {
   // The ports that its first operation, a front, sets divisions aside for: with few divisions not all
   // that are worth one. Where none stands is a gap, as on a border.
   repeated uint32 due = 20;
+  // The province at sea where all have gathered and wait for the next order. Whom the rally did not
+  // call is still told of there ({@link DivisionPlan.uncalled}).
+  optional uint32 lies_at = 21;
 }
 
 message DivisionPlan {
@@ -517,4 +520,7 @@ message DivisionPlan {
   // Nobody sends it any more: its orders were taken back on the way over the sea, and it stops where
   // it lands.
   bool landing = 6;
+  // What it follows gathers at sea, or lies there since, and does not call it: it was sent off
+  // directly, or raised since.
+  bool uncalled = 7;
 }

@@ -1326,6 +1326,89 @@ fn who_is_not_called_to_sea_can_be_called_again() {
     }
 }
 
+/// 다 모인 군단이 바다에서 기다리는 동안에도, 그 뒤에 나온 사단은 부르지 않은 것으로 알린다. 모두 떠나거나 내리면 그친다.
+#[test]
+fn who_comes_while_the_corps_lies_at_sea_is_told_of() {
+    let lies = |g: &mut Game, army| {
+        let army = g.staff.armies().find(|a| a.id == army).unwrap();
+        army.lies_at.map(|p| p.index())
+    };
+    let (mut g, army) = corps_at_sea();
+    assert_eq!((lies(&mut g, army), g.staff.uncalled()), (None, vec![]));
+    for _ in 0..40 {
+        g.step();
+    }
+    assert_eq!((g.at(3), lies(&mut g, army)), (5, Some(5)));
+    let new = g.raise(army, 0);
+    g.step();
+    assert_eq!(g.staff.uncalled(), [DivisionId(new)]);
+    // 다시 접속해도 그대로다.
+    g.restart();
+    assert_eq!(
+        (lies(&mut g, army), g.staff.uncalled()),
+        (Some(5), vec![DivisionId(new)])
+    );
+    // 하나만 내려도 나머지는 기다린다. 남은 사단이 없으면 그친다.
+    g.move_to(1, BEACH);
+    assert_eq!(lies(&mut g, army), Some(5));
+    g.move_to(2, BEACH);
+    g.move_to(3, BEACH);
+    assert_eq!((lies(&mut g, army), g.staff.uncalled()), (None, vec![]));
+}
+
+/// 다 모인 다음 하던 작전을 잇는 군단은 바다에서 명령을 기다리는 것이 아니다. 새 사단도 그 작전을 따른다.
+#[test]
+fn a_corps_that_goes_on_with_its_operation_does_not_lie_at_sea() {
+    let (mut g, army) = corps_at_sea();
+    let task = staff::Task::Occupy(vec![p(0), p(PIER)]);
+    let order_id = 1;
+    let queue = Order::Queue {
+        army,
+        order_id,
+        task,
+    };
+    g.staff.order(&queue).unwrap();
+    g.staff.order(&Order::Start { army }).unwrap();
+    g.gather(army, 5);
+    for _ in 0..60 {
+        g.step();
+    }
+    let on = g.staff.armies().any(|a| a.gathered && a.running);
+    assert!(on, "하던 작전을 잇지 않는다");
+    g.raise(army, 0);
+    for _ in 0..5 {
+        assert!(g.staff.armies().all(|a| a.lies_at.is_none()));
+        assert!(g.staff.uncalled().is_empty());
+        g.step();
+    }
+}
+
+/// 땅에 모인 군단은 사단 하나가 바다에 서 있어도 바다에 모인 것이 아니다. 뭍으로 다시 모으면 바다에서 기다리던 것도 잊는다.
+#[test]
+fn a_corps_that_gathered_on_land_lies_nowhere() {
+    let (mut g, army) = corps_at_sea();
+    let quiet = |g: &mut Game| {
+        assert!(g.staff.uncalled().is_empty());
+        assert!(g.staff.armies().all(|a| a.lies_at.is_none()));
+    };
+    for _ in 0..40 {
+        g.step();
+    }
+    assert!(g.staff.armies().any(|a| a.lies_at.is_some()));
+    g.gather(army, PIER);
+    for _ in 0..60 {
+        quiet(&mut g);
+        g.step();
+    }
+    assert!(g.staff.armies().any(|a| a.gathered));
+    g.move_to(1, 5);
+    for _ in 0..40 {
+        g.step();
+        quiet(&mut g);
+    }
+    assert_eq!((g.at(1), g.at(2)), (5, PIER));
+}
+
 /// 직접 명령이 없는 사단의 `X`는 아무 일도 하지 않는다. 기다리는 사단도 그대로 기다린다.
 #[test]
 fn nothing_is_called_back_that_has_no_order_of_its_own() {

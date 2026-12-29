@@ -538,6 +538,7 @@ fn write_army(e: &mut Encoder, army: &Army) {
         after_rally,
         waypoints,
         uncalled,
+        lies_at,
         pins,
         sectors: _,
         sweep_lost,
@@ -575,6 +576,7 @@ fn write_army(e: &mut Encoder, army: &Army) {
     write_all(e, uncalled.as_deref().unwrap_or_default(), |e, id| {
         e.u32(id.0);
     });
+    write_place(e, *lies_at);
     write_shares(e, pins);
     e.bool(*sweep_lost);
     e.bool(*gathered);
@@ -626,10 +628,12 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Army>
     army.waypoints = read_line(d, map)?;
     let at_sea = d.bool()?;
     let uncalled = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
-    // 바다에 모이는 조직에만 있고, 번호로 찾으므로 번호 순이다.
+    army.lies_at = read_place(d, map)?;
+    // 바다에 모이거나 모여서 기다리는 조직에만 있고, 번호로 찾으므로 번호 순이다.
+    let lies = army.lies_at.is_some();
     let possible = match at_sea {
-        true => army.destination.is_some() && uncalled.is_sorted_by(|a, b| a < b),
-        false => uncalled.is_empty(),
+        true => army.destination.is_some() != lies && uncalled.is_sorted_by(|a, b| a < b),
+        false => uncalled.is_empty() && !lies,
     };
     if !possible {
         return Err(DecodeError::Invalid("rally of the staff plans"));
@@ -1102,7 +1106,20 @@ mod tests {
         nowhere.armies[0].destination = None;
         let mut mixed = kept;
         mixed.armies[0].uncalled.as_mut().unwrap().reverse();
-        for wrong in [nowhere, mixed] {
+        // 다 모여 바다에서 기다리는 동안에도 남는다. 모이는 곳과 기다리는 곳이 함께 있지는 않다.
+        desk.armies[0].clear();
+        desk.armies[0].rally(ProvinceId(1), true);
+        desk.armies[0].leave_out(DivisionId(3));
+        desk.armies[0].finish_rally_at(ProvinceId(1));
+        let kept = plans(&map, &desk);
+        let read = again(&map, &kept).unwrap();
+        assert_eq!(read, kept);
+        let army = &read.armies[0];
+        assert_eq!(army.lies_at, Some(ProvinceId(1)));
+        assert_eq!(army.uncalled, Some(Vec::from([DivisionId(3)])));
+        let mut both = kept;
+        both.armies[0].destination = Some(ProvinceId(1));
+        for wrong in [nowhere, mixed, both] {
             assert!(again(&map, &wrong).is_err());
         }
     }
@@ -1507,6 +1524,7 @@ mod tests {
             after_rally: AfterRally::Stopped,
             waypoints: Vec::from([at(0)]),
             uncalled: Some(ids(&[1, 4])),
+            lies_at: None,
             pins: Vec::from([(at(0), ArmyId(1))]),
             sectors: Vec::new(),
             sweep_lost: true,

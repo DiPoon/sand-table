@@ -576,6 +576,13 @@ impl Staff {
         self.latest().armies.iter().filter(|a| !a.dissolved)
     }
 
+    /// 바다에 모이거나 거기서 기다리는 군단이 부르지 않는 사단. 번호 순이다.
+    pub fn uncalled(&mut self) -> Vec<DivisionId> {
+        let desk = self.latest();
+        let left = desk.divisions.iter().filter(|d| desk.leaves_out(d));
+        left.map(|d| d.id).collect()
+    }
+
     /// 화면이 그릴 사단마다의 일: 걷게 하려는 길, 쌓아 둔 목적지, 맡은 자리. 번호 순이다.
     pub fn divisions(&mut self) -> &[Division] {
         &self.latest().divisions

@@ -135,7 +135,7 @@ describe("what is news", () => {
   it("is a new division that waits while its corps gathers at sea, once for those of the list", () => {
     const store = makeStore(500);
     store.static = Object.assign(Object.create(st), { isSea: (p: number) => p === 2 });
-    const raised = (id: number) => ({ ...division(id), province: 0, type: 0, army: 4, retreating: false, enteredFrom: -1, path: [], waypoints: [], post: -1 }) as unknown as Division;
+    const raised = (id: number) => ({ ...division(id), province: 0, type: 0, army: 4, retreating: false, enteredFrom: -1, path: [], waypoints: [], post: -1, uncalled: true }) as unknown as Division;
     const work = (id: number) => ({ id, kind: WorkKind.RAISE, province: 0, other: 0, level: 0, unitType: 0, army: 4, progress: 0, paused: false, received: 0, lack: 0 });
     const corps = (destination?: number) => (store.armies = [{ id: 4, parent: 0, queue: [], destination, wait: Wait.UNSPECIFIED } as unknown as Army]);
     corps(2);
@@ -156,6 +156,13 @@ describe("what is news", () => {
     expect(next(5, 5, 6, 7, 8)).toEqual([]);
     corps(2);
     expect(next(6, 5, 6, 7, 8, 10)).toEqual(told(10));
+    // Of those that are there already when the player comes in it is told once as well.
+    const back = new Watch();
+    const already = [{ kind: "waiting", count: 5, province: 0 }];
+    expect(back.observe(store)).toEqual(already);
+    back.reset();
+    expect(back.observe(store)).toEqual([]);
+    expect(bundle(already as Happening[], String)).toEqual({ text: S.notice.waiting(5), province: 0 });
   });
 
   it("is a new division, a level more, and nothing of the first view", () => {

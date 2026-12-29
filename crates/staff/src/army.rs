@@ -99,6 +99,9 @@ pub struct Army {
     /// 집결지가 바다 칸이 될 때 빈 목록으로 생기고, 그 집결이 끝날 때까지 간다(그다음에 들를 곳이 해안이어도 그렇다). 땅의 집결에는 없다:
     /// 거기서는 떠났던 사단도 새로 나온 사단도 모이러 온다.
     pub(crate) uncalled: Option<Vec<DivisionId>>,
+    /// 다 모여 다음 명령을 기다리는 바다 칸. 집결은 끝났지만, 그 바다에 선 사단이 남아 있고 다른 일이 없는 동안은 `uncalled`를 이어
+    /// 적는다. 화면이 따로 기다리는 사단을 알리는 데에만 쓴다: 사단이 무엇을 따르는지는 바꾸지 않는다([`followed`]).
+    pub lies_at: Option<ProvinceId>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
     pub pins: Vec<(ProvinceId, ArmyId)>,
     /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
@@ -170,6 +173,7 @@ impl Army {
             after_rally: AfterRally::default(),
             waypoints: Vec::new(),
             uncalled: None,
+            lies_at: None,
             pins: Vec::new(),
             sectors: Vec::new(),
             sweep_lost: false,
@@ -230,6 +234,7 @@ impl Army {
         self.destination = Some(to);
         self.waypoints.clear();
         self.uncalled = at_sea.then(Vec::new);
+        self.lies_at = None;
         self.running = false;
         self.wait = None;
         self.redeploy = true;
@@ -269,6 +274,17 @@ impl Army {
         self.destination = None;
         self.waypoints.clear();
         self.uncalled = None;
+        self.lies_at = None;
+    }
+
+    /// 바다 칸 `sea`에 다 모였다([`Army::finish_rally`]). 이을 작전이 없으면 거기서 다음 명령을 기다린다.
+    pub(crate) fn finish_rally_at(&mut self, sea: ProvinceId) {
+        let uncalled = self.uncalled.take();
+        self.finish_rally();
+        if !self.running {
+            self.uncalled = Some(uncalled.unwrap_or_default());
+            self.lies_at = Some(sea);
+        }
     }
 
     /// 바다의 집결이 이제 이 사단을 부르지 않는다. 땅의 집결이면 아무 일도 없다.
@@ -328,5 +344,6 @@ pub(crate) fn effective(armies: &[Army], corps: ArmyId) -> Option<usize> {
 
 /// 이 사단이 지금 따를 조직([`effective`]). 그 조직이 바다에 모이는 중이고 이 사단을 부르지 않으면 없다.
 pub(crate) fn followed(armies: &[Army], d: &Division) -> Option<usize> {
-    effective(armies, d.corps?).filter(|&i| !armies[i].leaves_out(d.id))
+    let leaves_out = |army: &Army| army.destination.is_some() && army.leaves_out(d.id);
+    effective(armies, d.corps?).filter(|&i| !leaves_out(&armies[i]))
 }

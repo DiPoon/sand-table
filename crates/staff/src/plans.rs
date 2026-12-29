@@ -179,6 +179,10 @@ impl Plans {
         for mission in plans.armies.iter_mut().flat_map(|army| &mut army.queue) {
             mission.forget_ground();
         }
+        for army in &mut plans.armies {
+            army.lies_at = None; // 모인 것은 `gathered`가 말하고, 떠나면 저절로 지워진다
+            army.uncalled = army.uncalled.take().filter(|_| army.destination.is_some());
+        }
         for uncalled in plans.armies.iter_mut().filter_map(|a| a.uncalled.as_mut()) {
             uncalled.clear(); // 새로 나온 사단은 번호로 다시 알고, 플레이어가 보내거나 부른 것은 부르는 쪽이 안다
         }
@@ -252,7 +256,7 @@ fn goals(d: &Division) -> Option<Vec<ProvinceId>> {
     (!goals.is_empty()).then_some(goals)
 }
 
-/// 바다에 모이는 조직이 있으면, 가장 나중에 나온 우리 사단.
+/// 바다에 모이거나 모여서 기다리는 조직이 있으면, 가장 나중에 나온 우리 사단.
 pub(crate) fn newest(desk: &Desk) -> Option<DivisionId> {
     desk.armies.iter().find(|army| army.uncalled.is_some())?;
     desk.divisions.last().map(|d| d.id) // 번호 순이다

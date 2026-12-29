@@ -23,7 +23,7 @@ const army = (id: number, more: Partial<Army> = {}): Army => ({
 });
 const division = (id: number, more: Partial<Division> = {}): Division => ({
   id, faction: 1, type: 0, name: `${id}`, province: 1, strength: 100, org: 100, retreating: false, own: true,
-  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, raided: false, army: 1, post: 1, landing: false,
+  path: [], waypoints: [], progress: 0, lack: Lack.UNSPECIFIED, received: 0, raided: false, army: 1, post: 1, landing: false, uncalled: false,
   halt: Halt.UNSPECIFIED, enteredFrom: -1, walk: { path: [], progress: 0, halt: Halt.UNSPECIFIED }, ...more,
 });
 function makeStore(divisions: Division[], armies: Army[]) {
@@ -151,8 +151,8 @@ it("finds the divisions that go by direct orders, in all corps of a field army",
 });
 
 describe("who does not gather with the corps", () => {
-  // Province 3 is the sea they gather at. One without a post is not called.
-  const left = { post: -1 };
+  // Province 3 is the sea they gather at.
+  const left = { post: -1, uncalled: true };
   const at = (to: number, more: Partial<Division> = left, a: Partial<Army> = {}) => {
     const armies = [army(1, { destination: to, ...a }), army(9, { field: true })];
     const store = makeStore([division(1, more), division(2, { post: to })], armies);
@@ -160,7 +160,7 @@ describe("who does not gather with the corps", () => {
     return { store, armies, apart: standApart(store, armies[0], armies) };
   };
 
-  it("is one that stands without a place there", () => {
+  it("is one that it does not call and that stands elsewhere", () => {
     expect(at(3).apart).toEqual([1]);
     expect(doing(at(3).store, at(3).store.divisions[0]).what).toBe("apart");
     const fresh = at(3, { ...left, org: 0 });
@@ -172,30 +172,23 @@ describe("who does not gather with the corps", () => {
     expect(leftOut(store, store.divisions[0])).toBe(false);
   });
 
-  it("is nobody where all are called, unless they came by sea", () => {
-    // What cannot get there has no place there either, and then the corps says so.
-    for (const wait of [Wait.PARTIAL, Wait.NO_PATH]) expect(at(0, left, { wait }).apart).toEqual([]);
-    expect(at(0).apart).toEqual([1]);
-    expect(at(0, left, { destination: undefined }).apart).toEqual([]);
+  it("is nobody whom it calls, whatever keeps them from getting there", () => {
+    for (const wait of [Wait.UNSPECIFIED, Wait.PARTIAL, Wait.NO_PATH]) expect(at(3, { post: -1 }, { wait }).apart).toEqual([]);
+    expect(at(3, left, { destination: undefined }).apart).toEqual([]);
   });
 
   it("is one that comes when the others are all there, too, for as long as they lie at sea", () => {
-    const there = (more: Partial<Army>, others: Partial<Division> = {}) => {
-      const armies = [army(1, { gathered: true, ...more })];
-      const store = makeStore([division(1, left), division(2, { province: 3, post: -1, ...others })], armies);
-      store.static = Object.assign(Object.create(st), { isSea: (p: number) => p === 3 });
-      store.afloat = (d) => d.province === 3;
-      return standApart(store, armies[0], armies);
-    };
-    expect(there({})).toEqual([1]);
-    for (const [more, others] of [[{ gathered: false }], [{ running: true }], [{}, { province: 0 }], [{}, { path: [2] }]] as const) {
-      expect(there(more, others as Partial<Division>)).toEqual([]);
-    }
+    expect(at(3, left, { destination: undefined, gathered: true, liesAt: 3 }).apart).toEqual([1]);
+    // One of a corps that has gathered on land may lie at sea: the others are not left behind by that.
+    const armies = [army(1, { gathered: true })];
+    const store = makeStore([division(1, { post: -1 }), division(2, { province: 3, post: -1 })], armies);
+    store.afloat = (d) => d.province === 3;
+    expect(standApart(store, armies[0], armies)).toEqual([]);
   });
 
   it("is told of a field army that gathers too, but not of a corps with orders of its own", () => {
     const armies = [army(1, { parent: 9 }), army(2, { parent: 9, queue: [mission(MissionKind.FRONT)] }), army(9, { field: true, destination: 3 })];
-    const store = makeStore([division(1, left), division(2, { ...left, army: 2 })], armies);
+    const store = makeStore([division(1, left), division(2, { post: -1, army: 2 })], armies);
     store.static = Object.assign(Object.create(st), { isSea: (p: number) => p === 3 });
     expect(armies.map((a) => standApart(store, a, armies))).toEqual([[1], [], [1]]);
   });

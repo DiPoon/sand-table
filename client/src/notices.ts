@@ -15,6 +15,8 @@ export type Happening =
   | { kind: "taken"; factory: boolean; hub: boolean; province: number }
   // `waits`: its corps gathers at sea and does not call it.
   | { kind: "raised"; name: string; province: number; ship: boolean; waits?: boolean }
+  // Such as were there when the player came in: `count` of one corps, the first of them at `province`.
+  | { kind: "waiting"; count: number; province: number }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
   | { kind: "empty" }
   | { kind: "stopped"; province: number; advice: Advice };
@@ -77,6 +79,19 @@ export class Watch {
     this.seen = null;
   }
 
+  /** Those that wait for their corps when the player comes in, of the corps of which it was not told yet. */
+  private waitingAlready(store: Store): Happening[] {
+    const waiting = new Map<number, Division[]>();
+    for (const d of store.divisions) {
+      const by = leftOut(store, d) ? gatheredBy(store, d)!.army.id : undefined;
+      if (by !== undefined && !this.waiting.has(by)) waiting.set(by, [...(waiting.get(by) ?? []), d]);
+    }
+    return [...waiting].map(([army, divisions]) => {
+      this.waiting.add(army);
+      return { kind: "waiting", count: divisions.length, province: divisions[0].province };
+    });
+  }
+
   observe(store: Store): Happening[] {
     const last = this.seen;
     const auto = store.works.filter((w) => store.building.byList(w));
@@ -93,7 +108,7 @@ export class Watch {
     const full = this.watchRoom(store, !last);
     if (!last) {
       this.dry = stock < storage * REFILLED;
-      return [];
+      return this.waitingAlready(store);
     }
     const news: Happening[] = [];
     // Each work of the list that is gone accounts for one new division.
@@ -113,11 +128,10 @@ export class Watch {
     for (const [id, d] of last.divisions) {
       if (!this.seen.divisions.has(id)) news.push({ kind: "lost", ...d });
     }
-    // The plan was made before they were seen: on land they may still be called.
     const whose = (d: Division) => (leftOut(store, d) ? gatheredBy(store, d) : undefined);
     for (const id of this.waiting) {
       const army = store.army(id);
-      if (!army || gathersAt(store, army) === undefined) this.waiting.delete(id);
+      if (!army || gathersAt(army) === undefined) this.waiting.delete(id);
     }
     for (const d of store.divisions) {
       if (!d.own || last.divisions.has(d.id)) continue;
@@ -218,6 +232,8 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   if (raised.length) parts.push(raised.length === 1 ? S.notice.raised(raised[0].name) : S.notice.raisedMany(raised.length));
   const waiting = raised.filter((n) => n.waits).length;
   if (waiting) parts.push(S.notice.raisedWait(waiting < raised.length ? waiting : 0));
+  const already = news.filter((n) => n.kind === "waiting");
+  if (already.length) parts.push(S.notice.waiting(already.reduce((n, { count }) => n + count, 0)));
   if (ships.length) parts.push(ships.length === 1 ? S.notice.ship(ships[0].name) : S.notice.ships(ships.length));
   if (sites.length === 1) {
     const [{ facility, province, level }] = sites;
@@ -233,7 +249,7 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
     const helps = (advice: Advice) => stopped.filter((n) => n.advice === advice).length;
     parts.push(S.advice[stopped.map((n) => n.advice).reduce((a, b) => (helps(b) > helps(a) ? b : a))]);
   }
-  return { text: parts.join(" · "), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
+  return { text: parts.join(" · "), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0] ?? already[0])?.province };
 }
 
 /** What became of the operations of a corps or a field army without the player's doing. */

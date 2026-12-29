@@ -102,10 +102,13 @@ impl Desk {
     pub(crate) fn arrivals(&mut self, map: &Map) {
         // 야전군은 군단 뒤에 늘어서 있다.
         for i in 0..self.armies.len() {
+            if self.end_left_rally(i) {
+                continue;
+            }
             let Some(goal) = self.armies[i].destination else {
                 continue;
             };
-            if self.end_left_rally(i) || self.gathering.contains(&self.armies[i].id) {
+            if self.gathering.contains(&self.armies[i].id) {
                 continue;
             }
             let follows = |armies: &[Army], d: &Division| army::followed(armies, d) == Some(i);
@@ -124,7 +127,10 @@ impl Desk {
             }
             let army = &mut self.armies[i];
             if army.waypoints.is_empty() {
-                army.finish_rally();
+                match map.is_sea(goal) {
+                    true => army.finish_rally_at(goal),
+                    false => army.finish_rally(),
+                }
                 continue;
             }
             let next = army.waypoints.remove(0);
@@ -148,9 +154,24 @@ impl Desk {
         army::effective(&self.armies, corps)
     }
 
-    /// 이 사단이 따르는 조직이 바다에 모이는 중이면, 그 집결은 이제 이 사단을 부르지 않는다.
+    /// 이 사단을 모으거나, 모은 다음 바다에서 기다리는([`Army::lies_at`]) 조직. 따로 하는 일이 있으면 그 일을 맡긴 조직이다.
+    fn gatherer(&self, d: &Division) -> Option<usize> {
+        let lies = |id| army::find(&self.armies, id).filter(|&i| self.armies[i].lies_at.is_some());
+        self.owner(d).or_else(|| {
+            let corps = army::find(&self.armies, d.corps?)?;
+            lies(d.corps?).or_else(|| lies(self.armies[corps].parent?))
+        })
+    }
+
+    /// 바다에 모이거나 모여서 기다리는 조직이 이 사단을 부르지 않는가. 화면이 따로 기다리는 사단으로 보인다.
+    pub(crate) fn leaves_out(&self, d: &Division) -> bool {
+        let gatherer = self.gatherer(d);
+        gatherer.is_some_and(|i| self.armies[i].leaves_out(d.id))
+    }
+
+    /// 이 사단이 따르는 조직이 바다에 모이는 중이면, 그 집결은 이제 이 사단을 부르지 않는다. 모여서 기다리는 중이어도 적어 둔다.
     pub(crate) fn leave_out(&mut self, d: &Division) {
-        if let Some(owner) = self.owner(d) {
+        if let Some(owner) = self.gatherer(d) {
             self.armies[owner].leave_out(d.id);
         }
     }
@@ -160,7 +181,7 @@ impl Desk {
     pub(crate) fn leave_gathering(&mut self, sent: &[DivisionId]) {
         for &id in sent {
             let index = self.find_division(id);
-            if let Some(owner) = index.and_then(|i| self.owner(&self.divisions[i])) {
+            if let Some(owner) = index.and_then(|i| self.gatherer(&self.divisions[i])) {
                 self.armies[owner].leave_out(id);
                 self.end_left_rally(owner);
             }
@@ -177,8 +198,17 @@ impl Desk {
     }
 
     /// 바다의 집결에 부르는 사단이 하나도 남지 않았으면 끝낸다: 모두 직접 명령으로 떠났거나 그 뒤에 새로 나온 사단이다. 끝냈으면
-    /// 참이다. 사단이 아예 없는 조직의 집결은 그대로 둔다.
+    /// 참이다. 사단이 아예 없는 조직의 집결은 그대로 둔다. 다 모여 기다리던 바다에 부른 사단이 남지 않았으면 그 기다림을 끝낸다.
     pub(crate) fn end_left_rally(&mut self, owner: usize) -> bool {
+        if let Some(sea) = self.armies[owner].lies_at {
+            let army = &self.armies[owner];
+            let lies = |d: &Division| d.location == sea && d.path.is_empty() && !d.retreating;
+            let mut troops = self.divisions.iter().filter(|d| d.is_alive() && lies(d));
+            if !troops.any(|d| self.gatherer(d) == Some(owner) && !army.leaves_out(d.id)) {
+                self.armies[owner].stop_gathering();
+            }
+            return false;
+        }
         let troops = self.divisions.iter().filter(|d| d.is_alive());
         let mut troops = troops.filter(|d| self.owner(d) == Some(owner)).peekable();
         let army = &self.armies[owner];
