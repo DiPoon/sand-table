@@ -69,6 +69,9 @@ interface SiteStroke {
 /** What happens within this time is told in one notice. */
 const NOTICE_MS = 400;
 
+/** How long a page that goes waits for the last marches (Session.leave). Late in a big match they take some 50 ms. */
+const LEAVE_MS = 150;
+
 /** So long, in ms, a preview asks for ways over the sea. A corps at many places has as many, and the match goes on meanwhile. */
 const WAYS_MS = 3;
 
@@ -472,7 +475,13 @@ export class Game {
     // For screenshots and end-to-end checks.
     (window as unknown as { sandtable: unknown }).sandtable = this;
     this.updateChrome();
-    const leave = () => this.session.leave();
+    const leave = () => {
+      this.session.leave();
+      if (!this.store.heldBack()) return;
+      // A closed tab takes its workers with it at once, before they have sent the marches. They work on while this waits.
+      const until = performance.now() + LEAVE_MS;
+      while (performance.now() < until);
+    };
     addEventListener("pagehide", leave);
     this.cleanup.push(() => removeEventListener("pagehide", leave));
     this.session.start();

@@ -1237,6 +1237,11 @@ export class Store {
     return i >= 0 ? this.divisions[i] : undefined;
   }
 
+  /** Whether the server has yet to hear where some division goes in the end: the staff holds back what changes far off. */
+  heldBack(): boolean {
+    return this.divisions.some((d) => d.own && !d.retreating && d.path.length > 0 && d.path.at(-1) !== d.walk.path.at(-1));
+  }
+
   army(id: number): Army | undefined {
     return this.armies.find((a) => a.id === id);
   }

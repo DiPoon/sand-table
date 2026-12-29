@@ -96,7 +96,8 @@ test("the plan stays in the browser and survives it, and the server gets marches
     await shot(a, "1-planned-while-paused");
     await advance(a, 1);
     const walks = await a.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).map((d) => ({ path: d.path, given: d.walk.path })));
-    for (const { path, given } of walks) expect(given).toEqual(path);
+    // The server knows the next three provinces of each way. What changes further off is held back (operations.md section 7).
+    for (const { path, given } of walks) expect(given.slice(0, 3)).toEqual(path.slice(0, 3));
     await expect(a.locator(".toast.error")).toHaveCount(0);
     expect(sent.length).toBeGreaterThan(256);
     for (const kind of kinds(sent)) expect(["haltDivision", "marchDivision"]).toContain(kind);

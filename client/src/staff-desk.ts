@@ -16,6 +16,8 @@ export interface Request {
   begins?: boolean;
   /** A StaffOrder of the player. */
   order?: Uint8Array;
+  /** The page is going: the marches that the staff holds back go now. Alone in its request. */
+  leaving?: boolean;
 }
 
 export interface Answer {
@@ -51,6 +53,13 @@ function switchOn(staff: Staff) {
 
 export function answer(staff: Staff, request: Request): Answer {
   const out: Answer = {};
+  if (request.leaving) {
+    // Without the plans that follow from it: those the server has tell of the marches held back, so one that does not arrive
+    // is still known when the player returns. The plans without them would take it for lost.
+    const commands = staff.sendDeferred();
+    if (commands.length) out.commands = commands;
+    return out;
+  }
   let changed = false;
   for (const number of request.heard ?? []) staff.hear(number);
   if (request.message) {
@@ -102,6 +111,7 @@ export class StaffDesk implements StaffPort {
       (staff) => {
         if (this.loading !== loading) return;
         staff.expectAnswers(); // the line tells of them (Request.heard)
+        staff.deferFarTurns();
         this.staff = staff;
       },
       (e: unknown) => {
