@@ -188,6 +188,33 @@ test("armies are named near where they stand, and not on the land of the other s
   for (const i of [9, 10]) expect((await names(i)).filter((f) => f.foreign && !f.group).map((f) => f.name), `day ${i}`).toEqual([]);
 });
 
+test("no line from a name to its unit runs over a name, of a town as of an army", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  for (const zoom of [1, 2.4]) {
+    // What is drawn in one frame of 16 September, in its order.
+    const drawn = await page.evaluate(async (zoom) => {
+      const h = (window as unknown as Shown).sandtableHistory;
+      h.show(9);
+      const map = h.map as unknown as Record<"leader" | "text", (...args: unknown[]) => void>;
+      const calls: string[] = [];
+      for (const what of ["leader", "text"] as const) {
+        const was = map[what];
+        map[what] = function (...args) {
+          calls.push(what === "text" ? String(args[0]) : "line");
+          was.apply(this, args);
+        };
+      }
+      const { x, y, scale } = h.cam;
+      h.map!.draw(Object.assign(Object.create(Object.getPrototypeOf(h.cam)), h.cam, { x, y, scale: scale * zoom }), [], false);
+      for (const what of ["leader", "text"] as const) delete (map as Partial<typeof map>)[what];
+      return calls;
+    }, zoom);
+    expect(drawn).toEqual(expect.arrayContaining(["line", "키이우", "제2기갑집단"]));
+    expect(drawn.slice(drawn.findIndex((d) => d !== "line")), `zoom ${zoom}`).not.toContain("line");
+  }
+});
+
 test("the button of the day can be read while the pointer is on it", async ({ page }) => {
   await open(page);
   const button = day(page, "7월 27일");

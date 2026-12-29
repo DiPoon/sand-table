@@ -121,6 +121,9 @@ export class HistoryMap {
     this.view = { x: cam.x * scale, y: cam.y * scale };
     const [ox, oy] = [-cam.x * scale, -cam.y * scale];
     const at = (p: Point) => ({ x: p.x + ox, y: p.y + oy });
+    // All the lines before the first name, of a town as of an army, so that none runs over one.
+    for (const { what, box, at: site } of laid.corps) this.leader(at(site), at(box), box, SIDE[what.side], 26);
+    for (const { what, box, at: site } of laid.formations) this.leader(at(site), at(box), box, SIDE[what.side], what.group ? 60 : 24);
     if (scale >= NEAR.provinces) this.drawProvinces(cam, laid, at);
     const towns = (great: boolean) => {
       for (const { name, box, at: site } of laid.towns.filter((t) => t.great === great)) {
@@ -139,12 +142,9 @@ export class HistoryMap {
     if (!far) this.drawDivisions(cam, day);
     towns(true);
     for (const { what, box } of laid.numbers) this.text(divisionLabel(what), at(box), `700 11px ${FONT}`, SIDE[what.side], 3);
-    for (const { what, box, at: site } of laid.corps) {
-      this.leader(at(site), at(box), box, SIDE[what.side], 26);
+    for (const { what, box } of laid.corps) {
       this.text(corpsLabel(what.number), at(box), `italic 700 12px ${FONT}`, SIDE[what.side], 3);
     }
-    // All the lines before the first name, so that none runs over one.
-    for (const { what, box, at: site } of laid.formations) this.leader(at(site), at(box), box, SIDE[what.side], what.group ? 60 : 24);
     for (const { what, box } of laid.formations) {
       this.text(formationLabel(what.name), at(box), `800 ${what.group ? 16 : 13}px ${FONT}`, SIDE[what.side], 4);
     }
