@@ -58,8 +58,14 @@ describe("why a division goes short", () => {
     expect(text(24)).toBe(`${S.lack[Lack.CUT]} · ${S.trapped}`);
     expect([text(25), text(24, Lack.EMPTY)]).toEqual([S.lack[Lack.CUT], S.lack[Lack.EMPTY]]);
     // Its own land leads to a hub, which is fought over: it may walk there.
-    store.provinces[1] = { ...store.provinces[1], hub: 1, inBattle: true };
-    expect(text(24)).toBe(S.lack[Lack.CUT]);
+    const [, empty, enemy] = store.provinces;
+    for (const facility of [{ hub: 1 }, { factory: 1 }]) {
+      store.provinces[1] = { ...empty, ...facility, inBattle: true };
+      expect(text(24)).toBe(S.lack[Lack.CUT]);
+      // One in the land of the enemy is none.
+      [store.provinces[1], store.provinces[2]] = [empty, { ...enemy, ...facility }];
+      expect(text(24)).toBe(`${S.lack[Lack.CUT]} · ${S.trapped}`);
+    }
   });
 
   it("is no promise to a division on its way out of enemy land", () => {

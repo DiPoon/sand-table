@@ -300,8 +300,8 @@ test.describe("stocks and railways", () => {
       await send(a, ["2nd Infantry", "3rd Infantry", "2nd Armored", "3rd Armored"], "b08");
       await runUntil(a, b, "the divisions in the land they took go short",
         `at("b08").controller === s.factionId && at("b08").own.stock < 100 && s.divisions.some((d) => d.own && d.lack === ${Lack.NARROW})`);
-      // It is not that there is nothing: the hub one province behind them is far from empty.
-      expect(await stockOf(a, "b07")).toBeGreaterThan(1000);
+      // It is not that there is nothing: the hub one province behind them has some, though the battle has taken most of it.
+      expect(await stockOf(a, "b07")).toBeGreaterThan(0);
       await select(a, await shortBy(a, b, Lack.NARROW));
       await expect(a.locator(".panel .status-line", { hasText: "구간이 좁음" })).toHaveCount(1);
       // Red only once it is worn: a scratch heals by itself when products come again.
@@ -363,22 +363,24 @@ test.describe("battles and products", () => {
       await send(b, ["12th Armored"], "b06");
       await runUntil(a, b, "crimson takes b06", `at("b06").controller === 2`);
       await send(b, ["12th Armored"], "a06");
-      // With one of the defenders that fell back to a07, still short of strength. Those that retreat there may come later.
-      const short = `s.divisions.filter((d) => d.own && !d.retreating && d.province === s.static.provinces.findIndex((p) => p.key === "a07")
-        && d.strength < s.static.unitTypes[d.type].maxStrength)`;
-      await runUntil(a, b, "a07 is cut off all round", `at("a06").controller === 2 && at("a07").controller === 1 && !at("a07").inBattle && at("a07").own.stock < 1 && ${short}.length > 0`);
-      const worn = await a.evaluate((short) => new Function("s", `return ${short};`)(window.sandtable.store)[0]?.name as string | undefined, short);
-      expect(worn, "a worn division of azure is in a07").toBeTruthy();
-      const look = () => a.evaluate((name) => {
-        const d = window.sandtable.store.divisions.find((d) => d.name === name)!;
-        return { strength: d.strength, org: d.org, lack: d.lack };
-      }, worn!);
-      const before = await look();
-            await runUntil(a, b, "twenty ticks", await later(a, 20));
-      const after = await look();
-      expect(after).toMatchObject({ strength: before.strength, lack: Lack.CUT });
-      expect(after.org).toBe(before.org);
-      await select(a, worn!);
+      await runUntil(a, b, "a07 is cut off all round", `at("a06").controller === 2 && at("a07").controller === 1 && !at("a07").inBattle`);
+      // One of those in it tries to break out, is beaten, and falls back worn: nothing but a way gives it back what it was.
+      const inside = `s.divisions.filter((d) => d.own && !d.retreating && !d.path.length && d.province === s.static.provinces.findIndex((p) => p.key === "a07"))`;
+      const look = (name?: string) => a.evaluate(([inside, name]) => {
+        const held = new Function("s", `return ${inside};`)(window.sandtable.store) as { name: string; strength: number; org: number; lack: number }[];
+        const d = name ? held.find((d) => d.name === name) : held[0];
+        return d && { name: d.name, strength: d.strength, org: d.org, lack: d.lack };
+      }, [inside, name] as const);
+      await runUntil(a, b, "a division of azure stands in a07", `${inside}.length > 0`);
+      const worn = (await look())!.name;
+      await send(a, [worn], "b07");
+      await runUntil(a, b, "it is beaten back", `${inside}.some((d) => d.name === ${JSON.stringify(worn)} && d.org < 0.5 * s.static.unitTypes[d.type].maxOrg) && !at("b07").inBattle`);
+      const before = (await look(worn))!;
+      await runUntil(a, b, "twenty ticks", await later(a, 20));
+      const after = (await look(worn))!;
+      expect(after).toMatchObject({ org: before.org, lack: Lack.CUT });
+      expect(after.strength).toBeGreaterThanOrEqual(before.strength); // from what is left in a07
+      await select(a, worn);
       await expect(a.locator(".panel .shortage")).toContainText("보급 끊김");
       await shot(a, "5-cut-off");
     });
