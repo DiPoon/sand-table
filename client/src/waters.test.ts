@@ -10,7 +10,7 @@ import { seaNotices, SeaWatch } from "./sea-news";
 import { Store } from "./store";
 import { S } from "./strings";
 import { mapOf } from "./testkit";
-import { behindPort, boundThrough, closedBesides, closedWith, insteadOf, isPortClosed, offPort, onlyPort, portsBeside, openedWith, opensAgain, severedBy, water } from "./waters";
+import { behindPort, boundThrough, closedBesides, closedWith, heldUp, insteadOf, isPortClosed, offPort, onlyPort, portsBeside, openedWith, opensAgain, severedBy, water } from "./waters";
 
 // home(0) ~ 1 ~ 2 ~ 3 ~ isle(4) the short way, and home(0) ~ 5 ~ 6 ~ 7 ~ 8 ~ isle(4) the long one. Land 9 lies behind home.
 const SEAS = [1, 2, 3, 5, 6, 7, 8];
@@ -281,10 +281,21 @@ describe("a port cut off by the player", () => {
 
     it("names the others of its land, and says when ships are lost on the way there too", () => {
       expect(portsBeside(store, 4)).toEqual([10]);
-      expect(S.waters.portInstead(["p10", "p11"], [])).not.toContain("끊겨");
-      expect(S.waters.portInstead(["p10", "p11"], ["p11"])).toContain("지금은 p11도 바닷길이 끊겨 있습니다");
-      expect(S.waters.portInstead(["p10"], ["p10"])).toContain("지금은 거기도 바닷길이 끊겨 있습니다");
-      expect(S.waters.portClosed(["p10"], true)).toContain("지금은 거기도 바닷길이 끊김");
+      expect(S.waters.portInstead(["p10", "p11"], [], [])).not.toContain("지금은");
+      expect(S.waters.portInstead(["p10", "p11"], ["p11"], [])).toContain("지금은 p11도 바닷길이 끊겨 있습니다");
+      expect(S.waters.portInstead(["p10"], ["p10"], [])).toContain("지금은 거기도 바닷길이 끊겨 있습니다");
+      expect(S.waters.portInstead(["p10", "p11"], ["p11"], ["p10"])).toContain("지금은 p10에서 싸우고 있어, 끝날 때까지 받지 못합니다");
+      expect(S.waters.portClosed(["p10"], "shut")).toContain("지금은 거기도 바닷길이 끊김");
+      expect(S.waters.portClosed(["p10"], "fighting")).toContain("지금은 거기서 싸우고 있어");
+      expect(S.waters.portClosed(["p10"], null)).not.toContain("지금은");
+    });
+
+    it("tells which of the others take nothing in for now", () => {
+      expect(heldUp(store, [4, 10])).toEqual({ shut: [], fighting: [] });
+      store.provinces[10].inBattle = true;
+      expect(heldUp(store, [4, 10])).toEqual({ shut: [], fighting: [10] });
+      store.supply = { ...store.supply, shut: [4, 10] };
+      expect(heldUp(store, [4, 10])).toEqual({ shut: [4, 10], fighting: [] });
     });
 
     it("counts what lies behind all that are closed together", () => {
