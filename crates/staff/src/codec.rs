@@ -985,6 +985,7 @@ mod tests {
     use super::*;
     use crate::desk::Desk;
     use crate::objectives::{self, Task};
+    use crate::plans::Change;
     use crate::production::Production;
     use crate::{Order, Staff};
     use sim::testkit::{add_army, flood, grid, infantry};
@@ -1663,6 +1664,18 @@ mod tests {
             kept == now,
             "형식을 올렸다. testdata/staff-plans.txt를 이것으로 바꾼다:\n{now}"
         );
+    }
+
+    /// 미룬 이동의 목록만 달라져도 다시 맡긴다. 그러지 않으면 돌아온 참모가 옛 목록을 읽어, 사단을 옛 자리로 보낸다. 저절로 달라지는
+    /// 것이라 늦게 맡겨도 된다.
+    #[test]
+    fn a_change_of_the_deferred_marches_alone_is_kept() {
+        let (_, plans) = sample();
+        let mut without = plans.clone();
+        without.deferred.clear();
+        assert_eq!(plans.since(&plans), Change::Nothing);
+        assert_eq!(plans.since(&without), Change::Ground);
+        assert_eq!(without.since(&plans), Change::Ground);
     }
 
     /// 판을 돌려, 켠 줄들이 일을 벌이고 보내기를 걸어 둔 참모의 계획. 잘리면 거부한다. 망가졌는데 읽힌 것으로 새로 시작해도 멈추지

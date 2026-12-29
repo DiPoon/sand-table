@@ -141,17 +141,17 @@ impl Field {
         Self::of(world, defers)
     }
 
-    /// 왼쪽 끝과 오른쪽 끝만 땅인 바닷길에 군함 한 척이 있다.
-    fn at_sea() -> Self {
+    /// 왼쪽 끝과 오른쪽 끝만 땅인 바닷길에 군함 한 척이 `at`에 있다.
+    fn at_sea(at: usize) -> Self {
         let mut world = grid(40, 1, 2, 0);
         world.unit_types = vec![infantry(), warship()];
-        for at in 1..39 {
-            flood(&mut world, at, &[at - 1, at + 1]);
+        for sea in 1..39 {
+            flood(&mut world, sea, &[sea - 1, sea + 1]);
         }
         world.initial_control[39] = Some(FactionId::from_index(1));
         world.provinces[0].factory = 1;
         world.provinces[39].factory = 1;
-        add_division(&mut world, 0, 1, None);
+        add_division(&mut world, 0, at, None);
         world.initial_divisions[0].unit_type = UnitTypeId(1);
         Self::of(world, true)
     }
@@ -266,7 +266,7 @@ fn only_marches(mut orders: Vec<Basic>) -> Vec<Basic> {
 /// 멀리서 갈라지는 이동은 갈라지는 칸이 세 걸음 안에 들 때 낸다. 바다에서는 여섯 걸음이다.
 #[test]
 fn a_far_turn_is_given_when_it_comes_near() {
-    for (mut field, near) in [(Field::new(true), 3), (Field::at_sea(), 6)] {
+    for (mut field, near) in [(Field::new(true), 3), (Field::at_sea(1), 6)] {
         field.send(1, 20);
         field.run(1);
         field.send(1, 24); // 같은 길로 더 간다
@@ -280,6 +280,19 @@ fn a_far_turn_is_given_when_it_comes_near() {
         }
         assert_eq!(given, [near - 1], "steps left when it was given");
         assert_eq!(field.state.divisions[0].location, ProvinceId(24));
+    }
+}
+
+/// 항구에 있어도 곧 바다로 나설 배는 바다에 있는 것처럼 여섯 걸음을 본다. 나서면 땅에서보다 빨리 간다.
+#[test]
+fn a_ship_about_to_sail_looks_as_far_as_at_sea() {
+    for (to, given) in [(5, 1), (8, 0)] {
+        let mut field = Field::at_sea(0);
+        field.send(1, 20);
+        field.run(1);
+        assert_eq!(field.state.divisions[0].location, ProvinceId(0));
+        field.send(1, to); // 같은 길로 덜 간다
+        assert_eq!(field.marches().len(), given, "to {to}");
     }
 }
 
