@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use opponent::{Goal, Offensive, Opponent, Policy, Written, settle, tuning};
-use sim::testkit::{add_army, add_division, grid};
-use sim::{ArmyId, Command, Engine, FactionId, Order, ProvinceId, State, World};
+use sim::testkit::{add_army, add_division, grid, plain_commanders};
+use sim::{ArmyId, Command, Engine, FactionId, Order, ProvinceId, Stance, State, World};
 use staff::{Army, Mission};
 use view::View;
 
@@ -888,6 +888,67 @@ fn losing_more_to_the_target_than_it_gives_ends_the_offensive() {
     game.run(tuning::JUDGE_EVERY);
     let goal = game.offensive(1).map(|o| o.goal);
     assert_ne!(goal, Some(Goal::Nation(nation(2))));
+}
+
+/// 사단이 있는 군단마다 (번호, 앉은 군단장의 성향).
+fn stances(game: &Match, of: usize) -> Vec<(ArmyId, Option<Stance>)> {
+    let manned = |id| game.state.divisions.iter().any(|d| d.army == Some(id));
+    let corps = game.view(of).armies.into_iter().filter(|a| manned(a.id));
+    let people = &game.world.commanders;
+    let stance = |a: view::ArmyView| (a.id, a.commander.map(|c| people[c.index()].stance));
+    corps.map(stance).collect()
+}
+
+/// 치러 나간 군단에는 공격적인 사람, 국경의 군단에는 신중한 사람이 앉는다. 거두면 다시 바뀐다.
+#[test]
+fn a_corps_gets_the_commander_that_fits_its_duty() {
+    let mut world = strips([0, 48, 1]);
+    world.commanders = plain_commanders();
+    let mut game = Match::new(world, &[None, ATTACK, None]);
+    game.run(tuning::SETTLE);
+    let seated = stances(&game, 1);
+    assert!(seated.len() > 1);
+    assert!(seated.iter().all(|&(_, s)| s == Some(Stance::Cautious)));
+    game.until_offensive(1, 100);
+    game.run(2);
+    let out: Vec<_> = game.offensive(1).unwrap().corps.clone();
+    for (id, stance) in stances(&game, 1) {
+        let sent = out.iter().any(|&(c, _)| c == id);
+        let expected = [Stance::Cautious, Stance::Aggressive][usize::from(sent)];
+        assert_eq!(stance, Some(expected), "{id:?}");
+    }
+    // 땅에 하나뿐인 군단은 치면서 국경도 지킨다.
+    let mut world = strips([0, 8, 0]);
+    world.commanders = plain_commanders();
+    let mut game = Match::new(world, &[None, ATTACK, None]);
+    game.until_offensive(1, 100);
+    game.run(2);
+    let stances: Vec<_> = stances(&game, 1).into_iter().map(|(_, s)| s).collect();
+    assert_eq!(stances, [Some(Stance::Balanced)]);
+}
+
+/// 레포의 군단장은 유형마다 셋이다. 나라마다 사단이 있는 군단에 모두 다른 사람이 앉고, 하는 일이 그대로면 바꾸지 않는다.
+#[test]
+fn every_corps_of_europe_has_a_commander_and_keeps_it() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let world = data::load(&data, "europe").unwrap();
+    let nations = world.factions.len();
+    let mut game = Match::new(world, &vec![DEFEND; nations]);
+    game.run(tuning::SETTLE);
+    let seats = |game: &Match| -> Vec<_> {
+        let corps = |of| game.view(of).armies;
+        let seat = |a: view::ArmyView| (a.id, a.commander);
+        (0..nations).flat_map(corps).map(seat).collect()
+    };
+    for of in 0..nations {
+        let seated = stances(&game, of);
+        assert!(seated.iter().all(|(_, s)| s.is_some()), "{seated:?}");
+        let cautious = seated.iter().filter(|(_, s)| *s == Some(Stance::Cautious));
+        assert_eq!(cautious.count(), seated.len().min(3), "{seated:?}");
+    }
+    let before = seats(&game);
+    game.run(tuning::JUDGE_EVERY + 2);
+    assert_eq!(seats(&game), before);
 }
 
 /// 되찾을 때는 절반보다 많이 쓰되 다 쓰지는 않는다.

@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use sim::{ArmyId, FactionId, ProvinceId};
 use staff::{Staff, Task, Wait};
 
+use crate::commanders::Duty;
 use crate::ground::{Ground, full_power, power};
 use crate::organize::{self, Corps};
 use crate::tuning;
@@ -364,6 +365,14 @@ impl Offensive {
 
     pub(crate) fn uses(&self, id: ArmyId) -> bool {
         self.corps.iter().any(|&(corps, _)| corps == id)
+    }
+
+    /// 맡은 군단이 하는 일.
+    pub(crate) fn duty(&self) -> Duty {
+        match self.goal {
+            Goal::Nation(_) if !self.lone => Duty::Strike,
+            Goal::Nation(_) | Goal::Home => Duty::Both,
+        }
     }
 
     /// 잘되고 있는가. `taken`은 지난번에 따진 뒤에 우리 것이 된 칸인가다.
