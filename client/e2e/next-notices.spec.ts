@@ -16,14 +16,18 @@ const go = async (page: Page) => {
   await page.evaluate(() => void ((window.sandtable.store.static as { surrenderBelow: number }).surrenderBelow = 200));
   await page.locator(".speed", { hasText: "5" }).click();
 };
-/** The hub of the highest level goes to the other nation. */
+/** The hub of the highest level goes to the other nation, just as the page looks at what is new: the next tick may bring it back. */
 const fall = (page: Page) => page.evaluate(() => {
-  const { store } = window.sandtable;
-  const mine = store.provinces.map((p, id) => ({ ...p, id })).filter((p) => p.own);
-  const { id } = mine.reduce((a, b) => (b.hub > a.hub ? b : a));
-  store.provinces[id] = { ...store.provinces[id], controller: store.static!.factions.find((f) => f.id !== store.factionId)!.id, own: undefined };
+  const { store, watch } = window.sandtable as unknown as { store: typeof window.sandtable.store; watch: { observe(s: unknown): unknown } };
+  const observe = watch.observe.bind(watch);
+  watch.observe = (s) => {
+    watch.observe = observe;
+    const mine = store.provinces.map((p, id) => ({ ...p, id })).filter((p) => p.own);
+    const { id } = mine.reduce((a, b) => (b.hub > a.hub ? b : a));
+    store.provinces[id] = { ...store.provinces[id], controller: store.static!.factions.find((f) => f.id !== store.factionId)!.id, own: undefined };
+    return observe(s);
+  };
 });
-
 /** Its first fleet is worn out, as the staff would say. */
 const wornOut = (page: Page) => page.evaluate(() => {
   const g = window.sandtable as unknown as { fleetWatch: object; tellWatches(): void };
