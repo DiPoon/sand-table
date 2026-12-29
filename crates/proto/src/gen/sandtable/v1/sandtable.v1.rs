@@ -488,12 +488,6 @@ pub struct EconomyRules {
     /// of one strength
     #[prost(int64, tag="13")]
     pub repair_cost: i64,
-    /// of one organization at full speed
-    #[prost(int64, tag="14")]
-    pub org_cost: i64,
-    /// permille of that speed where there are no products
-    #[prost(int64, tag="15")]
-    pub unsupplied_recovery: i64,
     /// for one level
     #[prost(int64, tag="16")]
     pub demolish_ticks: i64,

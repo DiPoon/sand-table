@@ -452,7 +452,7 @@ impl Engine {
         taken |= occupation::run(&self.world, state, &self.occupancy);
 
         // 2.6 조직력 회복
-        recovery::run(&self.world, state, &self.occupancy);
+        recovery::run(&self.world, state, &self.occupancy, &self.roads);
 
         remove_dead(&self.world, state, &mut result.deaths);
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.

@@ -135,9 +135,9 @@ fn a_lost_province_stops_everything_beyond_it() {
     }
 }
 
-/// 싸움이 난 칸은 지나지도, 떠나지도, 들어가지도 못한다. 끝나면 잇는다.
+/// 싸움이 난 칸에는 들어가지만, 지나지도 거기서 떠나지도 못한다. 끝나면 잇는다.
 #[test]
-fn nothing_enters_leaves_or_crosses_a_battle() {
+fn a_send_enters_a_battle_but_neither_leaves_nor_crosses_it() {
     for at in 0..3 {
         let edges = [(0, 1), (1, 2), (0, 3), (1, 4), (2, 5)];
         let mut world = world("000111", &edges);
@@ -150,7 +150,8 @@ fn nothing_enters_leaves_or_crosses_a_battle() {
         g.break_in(1, at);
         g.step();
         assert!(g.state.provinces[at].in_battle);
-        assert_eq!(g.moved(), [0], "싸우는 칸 {at}");
+        let enters = at == 2;
+        assert_eq!(g.moved(), [if enters { 10 } else { 0 }], "싸우는 칸 {at}");
         g.state.divisions.remove(0);
         g.step();
         assert_eq!(g.moved(), [10]);

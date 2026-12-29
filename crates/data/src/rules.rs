@@ -122,8 +122,6 @@ fn economy_from(file: &EconomyFile) -> Result<EconomyRules, LoadError> {
         rail_capacity,
         road_capacity,
         repair_cost,
-        org_cost,
-        unsupplied_recovery,
         factory_cost,
         factory_pace,
         hub_cost,
@@ -148,10 +146,8 @@ fn economy_from(file: &EconomyFile) -> Result<EconomyRules, LoadError> {
         cell_storage: cell_storage * PRODUCT,
         rail_capacity: products(rail_capacity),
         road_capacity: road_capacity * PRODUCT,
-        // 병력이나 조직력 1,000에 드는 생산품은 1에 드는 1,000분의 1 단위의 생산품과 같은 수다.
+        // 병력 1,000에 드는 생산품은 1에 드는 1,000분의 1 단위의 생산품과 같은 수다.
         repair_cost: *repair_cost,
-        org_cost: *org_cost,
-        unsupplied_recovery: *unsupplied_recovery,
         factory_build: build(factory_cost, factory_pace),
         hub_build: build(hub_cost, hub_pace),
         rail_build: build(rail_cost, rail_pace),
@@ -242,13 +238,6 @@ fn check_economy(e: &EconomyFile) -> Result<(), LoadError> {
         p.range(&format!("economy.{name}_pace"), pace, 1, 1_000_000);
     }
     p.range("economy.repair_cost", e.repair_cost, 1, 1_000_000);
-    p.range("economy.org_cost", e.org_cost, 0, 1_000_000);
-    p.range(
-        "economy.unsupplied_recovery",
-        e.unsupplied_recovery,
-        0,
-        1000,
-    );
     p.range("economy.demolish_ticks", e.demolish_ticks, 1, 1_000_000);
     p.range("economy.max_sends", e.max_sends, 1, 10_000);
     p.range("economy.max_send", e.max_send, 1, 1_000_000);

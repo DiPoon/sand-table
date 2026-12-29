@@ -176,8 +176,6 @@ fn committed_scenarios_fill_every_field() {
             cell_storage,
             road_capacity,
             repair_cost,
-            org_cost,
-            unsupplied_recovery,
             demolish_ticks,
             max_sends,
             max_send,
@@ -196,8 +194,6 @@ fn committed_scenarios_fill_every_field() {
         mark("economy.cell_storage", cell_storage > 0);
         mark("economy.road_capacity", road_capacity > 0);
         mark("economy.repair_cost", repair_cost > 0);
-        mark("economy.org_cost", org_cost > 0);
-        mark("economy.unsupplied_recovery", unsupplied_recovery > 0);
         mark("economy.demolish_ticks", demolish_ticks > 0);
         mark("economy.max_sends", max_sends > 0);
         mark("economy.max_send", max_send > 0);

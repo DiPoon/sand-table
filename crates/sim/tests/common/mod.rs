@@ -21,7 +21,6 @@ pub fn p(index: usize) -> ProvinceId {
 /// 칸마다의 처음 주인(`0`, `1`)을 글자로 적고 이웃을 잇는다. 허브, 생산 시설, 재고는 없다.
 pub fn world(owners: &str, edges: &[(usize, usize)]) -> World {
     let mut world = empty_world("economy");
-    world.rules.economy.unsupplied_recovery = 250;
     world.factions = vec![
         faction("a".into(), "A".into()),
         faction("b".into(), "B".into()),

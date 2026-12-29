@@ -149,7 +149,7 @@ fn played(dir: Option<PathBuf>, ticks: u64) -> (Room, [Client; 2], Vec<View>) {
     let mut views = vec![View::whole(room.state())];
     while phase(&room) != Phase::Ended {
         // 쉬어 가며 싸운다. 내내 싸우면 제한 시간보다 먼저 한쪽이 이긴다.
-        let rate = if room.state().tick % 800 < 300 { 30 } else { 0 };
+        let rate = if room.state().tick % 800 < 120 { 30 } else { 0 };
         let mut commands = script.commands(room.world(), room.state(), rate);
         commands.extend(script.sends(room.world(), room.state(), 2));
         for command in commands {

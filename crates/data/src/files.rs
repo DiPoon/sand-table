@@ -53,10 +53,6 @@ pub(crate) struct EconomyFile {
     pub road_capacity: i64,
     /// 병력 1,000을 채우는 데 드는 생산품.
     pub repair_cost: i64,
-    /// 조직력 1,000을 온전한 빠르기로 되찾는 데 드는 생산품.
-    pub org_cost: i64,
-    /// 생산품이 없는 칸에서 조직력이 돌아오는 빠르기(‰).
-    pub unsupplied_recovery: i64,
     /// 레벨마다 바로 앞 레벨에서 올리는 값과, 한 곳이 틱마다 받는 한도.
     pub factory_cost: Vec<i64>,
     pub factory_pace: i64,

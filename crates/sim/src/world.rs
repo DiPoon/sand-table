@@ -195,10 +195,6 @@ pub struct EconomyRules {
     pub road_capacity: i64,
     /// 병력 1을 채우는 데 드는 생산품.
     pub repair_cost: i64,
-    /// 조직력 1을 온전한 빠르기로 되찾는 데 드는 생산품.
-    pub org_cost: i64,
-    /// 선 칸에 생산품이 없을 때 조직력이 돌아오는 빠르기(‰).
-    pub unsupplied_recovery: i64,
     /// 생산 시설을 짓는 값.
     pub factory_build: BuildRules,
     /// 허브를 짓는 값.

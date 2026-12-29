@@ -50,7 +50,8 @@ use crate::world::{
 /// 15에서 바다가 들어왔다: 군함이 보급을 쳤는지, 보내기와 칸마다 잃은 양, 바닷길과 바다의 상수.
 ///
 /// 16에서 군단장에 성향이 들어왔다. 정적 데이터에만 있고 상태의 모양과 규칙은 15와 같다.
-const FORMAT: u32 = 16;
+/// 17에서 조직력의 회복에 드는 값과 재고가 없을 때의 빠르기가 규칙에서 빠졌다.
+const FORMAT: u32 = 17;
 
 /// SHA-256 해시 값.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1257,8 +1258,6 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         rail_capacity,
         road_capacity,
         repair_cost,
-        org_cost,
-        unsupplied_recovery,
         factory_build,
         hub_build,
         rail_build,
@@ -1277,8 +1276,6 @@ fn encode_rules(e: &mut Encoder, rules: &Rules) {
         cell_storage,
         road_capacity,
         repair_cost,
-        org_cost,
-        unsupplied_recovery,
         demolish_ticks,
         max_send,
     ] {

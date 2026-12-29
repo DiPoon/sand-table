@@ -109,11 +109,15 @@ impl Roads {
         roads
     }
 
+    /// 이웃한 칸들. 바닷길로 이은 칸도 든다.
+    pub(crate) fn neighbours(&self, of: ProvinceId) -> &[ProvinceId] {
+        &self.neighbours[self.first[of.index()]..self.first[of.index() + 1]]
+    }
+
     /// 이웃한 두 칸 사이의 구간. 이웃이 아니면 없다.
     fn segment(&self, from: ProvinceId, to: ProvinceId) -> Option<usize> {
-        let (start, end) = (self.first[from.index()], self.first[from.index() + 1]);
-        let at = self.neighbours[start..end].iter().position(|&p| p == to)?;
-        Some(self.segments[start + at])
+        let at = self.neighbours(from).iter().position(|&p| p == to)?;
+        Some(self.segments[self.first[from.index()] + at])
     }
 
     /// 모든 구간을 이번 틱의 용량으로 되돌린다.
@@ -159,16 +163,18 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
             send.lost = 0;
             let (from, to) = (send.from().index(), send.to().index());
             let provinces = &state.provinces;
+            // 교전 중인 칸에는 들어갈 수 있지만, 지나가거나 거기서 떠나지는 못한다.
             let open = |p: ProvinceId| {
-                let ours = provinces[p.index()].controller == owner && !embattled[p.index()];
-                ours || world.is_sea(p)
+                let ours = provinces[p.index()].controller == owner;
+                (ours && (!embattled[p.index()] || p == send.to())) || world.is_sea(p)
             };
             // 배는 자기 항구에서만 싣고 내린다. 누구의 칸인지는 `open`이 본다.
             let port = |p: ProvinceId| provinces[p.index()].hub > 0 && world.is_harbor(p);
             let coming = expected.get(&send.to()).copied().unwrap_or(0);
-            // 다만 항구를 짓고 있는 해안에는 그 공사의 몫을 내린다.
+            // 다만 항구를 짓고 있는 해안에는 그 공사의 몫을 내린다. 싸우는 동안에는 공사가 멈추므로 내리지 않는다.
             let books = &state.factions[index];
-            let quay = quay(world, provinces, books, &send.path).map(|share| share - coming);
+            let quay = quay(world, provinces, books, &send.path).filter(|_| !embattled[to]);
+            let quay = quay.map(|share| share - coming);
             let landing = |pair: &[ProvinceId]| match (world.is_sea(pair[0]), world.is_sea(pair[1]))
             {
                 (true, false) => port(pair[1]) || (quay.is_some() && pair[1] == send.to()),
