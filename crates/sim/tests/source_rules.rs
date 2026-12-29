@@ -43,7 +43,8 @@ const NO_STD: [&str; 4] = ["opponent", "sim", "staff", "view"];
 const FLOATS: [&str; 6] = ["f16", "f32", "f64", "f128", "c_float", "c_double"];
 const HASH_MAPS: [&str; 2] = ["HashMap", "HashSet"];
 /// 데이터, 시드, 명령에 없는 것을 `core`만으로 들여오는 이름: 판과 판 사이에 남는 전역 상태와, 실행이나 빌드마다
-/// 달라지는 값(메모리의 주소, 타입의 번호). 바뀌지 않는 표는 `static`이 아니라 `const`로 적는다.
+/// 달라지는 값(메모리의 주소, 타입의 번호). 바뀌지 않는 표는 `static`이 아니라 `const`로 적는다. `type_id`는 부르는
+/// 것만 본다([`collect`]).
 const HIDDEN_INPUTS: [&str; 6] = [
     "static",
     "thread_local",
@@ -91,7 +92,8 @@ fn tokens_of(file: &Path, source: &str) -> TokenStream {
 }
 
 /// 테스트에만 컴파일되는 항목(`#[cfg(test)]`가 붙은 것)을 뺀 토큰. 항목은 처음 나오는 중괄호 무리나 `;`, `,`에서
-/// 끝난 것으로 본다. 더 긴 항목이면 나머지가 남아 검사에 걸릴 뿐이고, 검사할 것을 빠뜨리지는 않는다.
+/// 끝난 것으로 본다. 더 긴 항목이면 나머지가 남아 검사에 걸릴 뿐이다. 꺾쇠 안의 인자에 붙인 것(`<#[cfg(test)] T>`)만은
+/// 그 뒤까지 빠진다.
 fn without_tests(tokens: TokenStream) -> TokenStream {
     let mut kept = Vec::new();
     let mut tokens = tokens.into_iter().peekable();
@@ -132,13 +134,22 @@ fn collect(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>
     let mut dots_before = 0;
     // 바로 앞이 작은따옴표인가. 그러면 다음 이름은 수명이다(`'static`).
     let mut after_quote = false;
-    for token in tokens {
+    // 바로 앞에 이어진 쌍점(`:`)의 수. 둘이면 경로의 다음 이름이다.
+    let mut colons_before = 0;
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
         // 줄 번호는 proc-macro2의 `span-locations` 기능이 준다. 1부터 센다.
         let line = token.span().start().line;
         let is_dot = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '.');
         let is_quote = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '\'');
+        let is_colon = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == ':');
+        let is_called = matches!(tokens.peek(), Some(TokenTree::Group(group))
+            if group.delimiter() == Delimiter::Parenthesis);
         match token {
             TokenTree::Group(group) => collect(group.stream(), names, found),
+            // 사단의 종류를 담은 변수나 필드의 이름일 수 있다. 타입의 번호를 읽으려면 부르거나(`x.type_id()`)
+            // 경로로 가리켜야 한다(`Any::type_id`).
+            TokenTree::Ident(ident) if ident == "type_id" && !is_called && colons_before != 2 => {}
             TokenTree::Ident(_) if after_quote => {}
             TokenTree::Ident(ident) => {
                 // 원시 식별자(`r#f64`)도 같은 이름이다. 앞의 `r#`를 떼고 견준다.
@@ -165,6 +176,7 @@ fn collect(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>
         }
         dots_before = if is_dot { dots_before + 1 } else { 0 };
         after_quote = is_quote;
+        colons_before = if is_colon { colons_before + 1 } else { 0 };
     }
 }
 
@@ -182,24 +194,31 @@ fn find_in_crate(name: &str, names: &[&str], found: &mut Vec<String>) {
     }
 }
 
-/// `crates/`의 크레이트는 모두 [`DETERMINISTIC`]이나 [`OTHERS`]에 있다. 새 크레이트를 더하면 어느 쪽인지 정해야 한다.
+/// 워크스페이스의 크레이트는 모두 `crates/` 바로 아래에 있고, [`DETERMINISTIC`]이나 [`OTHERS`]에 있다. 새 크레이트를
+/// 더하면 어느 쪽인지 정해야 한다.
 #[test]
 fn every_crate_is_on_one_of_the_lists() {
-    let mut listed = [&DETERMINISTIC[..], &OTHERS].concat();
-    listed.sort_unstable();
-    assert_eq!(crate_names(), listed);
+    let listed = [&DETERMINISTIC[..], &OTHERS].concat();
+    let mut listed: Vec<PathBuf> = listed.iter().map(|n| Path::new("crates").join(n)).collect();
+    listed.sort();
+    assert_eq!(crate_dirs(), listed);
 }
 
-/// `crates/` 아래에서 `Cargo.toml`이 있는 폴더의 이름. 이름 순이다.
-fn crate_names() -> Vec<String> {
-    let dirs = fs::read_dir(crates_dir()).unwrap();
-    let dirs = dirs.map(|entry| entry.unwrap().path());
-    let crates = dirs.filter(|dir| dir.join("Cargo.toml").exists());
-    let mut names: Vec<String> = crates
-        .map(|dir| dir.file_name().unwrap().to_str().unwrap().to_owned())
+/// 워크스페이스에 든 크레이트의 폴더. 레포의 맨 위에서 본 경로이고, 경로 순이다. Cargo에게 물으므로 어디에 두었든 나온다.
+fn crate_dirs() -> Vec<PathBuf> {
+    let metadata = metadata();
+    let path = |value: &serde_json::Value| PathBuf::from(value.as_str().unwrap());
+    let root = path(&metadata["workspace_root"]);
+    let packages = metadata["packages"].as_array().unwrap().iter();
+    let manifests = packages.map(|package| path(&package["manifest_path"]));
+    let mut dirs: Vec<PathBuf> = manifests
+        .map(|manifest| {
+            let dir = manifest.parent().unwrap();
+            dir.strip_prefix(&root).unwrap().to_path_buf()
+        })
         .collect();
-    names.sort();
-    names
+    dirs.sort();
+    dirs
 }
 
 /// `Cargo.toml`에서 `[section]`의 줄들. 주석과 빈 줄은 뺀다.
@@ -216,15 +235,60 @@ fn section(manifest: &Path, section: &str) -> Vec<String> {
         .collect()
 }
 
+/// `Cargo.toml`이 루트의 린트를 물려받는가. Cargo에서 같은 뜻인 세 꼴을 모두 안다.
+fn inherits_lints(manifest: &str) -> bool {
+    let mut section = String::new();
+    for line in manifest.lines() {
+        // 주석과 빈칸을 뺀다. 여기서 볼 줄에는 문자열이 없다.
+        let line = line.split('#').next().unwrap().replace([' ', '\t'], "");
+        if line.starts_with('[') {
+            section = line;
+            continue;
+        }
+        let inherits = match section.as_str() {
+            "" => matches!(&*line, "lints.workspace=true" | "lints={workspace=true}"),
+            "[lints]" => line == "workspace=true",
+            _ => false,
+        };
+        if inherits {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn which_manifests_inherit_the_lints() {
+    for yes in [
+        "[package]\n[lints]\nworkspace = true\n",
+        "[lints] # all\n# why\nworkspace=true # yes\n[features]\n",
+        "lints.workspace = true\n[package]\n",
+        "lints = { workspace = true }\n[package]\n",
+    ] {
+        assert!(inherits_lints(yes), "{yes}");
+    }
+    for no in [
+        "[package]\n",
+        "[lints]\n# workspace = true\n",
+        "[lints]\nworkspace = false\n",
+        "[lints]\n[dependencies.x]\nworkspace = true\n",
+        "[package]\nlints.workspace = true\n",
+    ] {
+        assert!(!inherits_lints(no), "{no}");
+    }
+}
+
 /// 루트의 린트가 모든 크레이트에 걸린다. `staff-client`만 물려받지 않고 옮겨 적는데, 다른 것은 `unsafe_code`
 /// 하나다(까닭은 그 `Cargo.toml`에 있다).
 #[test]
 fn every_crate_has_the_lints_of_the_workspace() {
     let root = crates_dir().join("../Cargo.toml");
-    for name in crate_names() {
-        let manifest = crates_dir().join(&name).join("Cargo.toml");
-        if name != "staff-client" {
-            assert_eq!(section(&manifest, "lints"), ["workspace = true"], "{name}");
+    for dir in crate_dirs() {
+        let manifest = crates_dir().join("..").join(&dir).join("Cargo.toml");
+        let name = dir.display();
+        if !dir.ends_with("staff-client") {
+            let text = fs::read_to_string(&manifest).unwrap();
+            assert!(inherits_lints(&text), "{name} has its own lints");
             continue;
         }
         for of in ["rust", "clippy"] {
@@ -303,11 +367,18 @@ fn what_the_check_finds() {
         let m = wait.as_secs_f64() > limit;
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let n: &'static str = "static";
+        let type_id = Kind { type_id, of: type_id, n: d.type_id };
+        let o = unit.type_id();
+        let p = Any::type_id;
     "##;
-    let names = ["f64", "HashMap", "static"];
+    let names = ["f64", "HashMap", "static", "type_id"];
     let found = forbidden(Path::new("example.rs"), source, &names);
     let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
-    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 16, 17, 18], "{found:?}");
+    assert_eq!(
+        lines,
+        [2, 3, 4, 5, 6, 7, 14, 16, 17, 18, 21, 22],
+        "{found:?}"
+    );
 }
 
 /// 테스트의 항목만 빠지고, 그 뒤의 코드는 남는다.
@@ -419,27 +490,9 @@ fn what_the_std_check_finds() {
 }
 
 /// 크레이트 `name`이 기대는 크레이트의 이름. 개발용은 빼고, 빌드 스크립트용과 대상(target)별
-/// 의존은 넣는다. Cargo에게 묻는다: `cargo metadata`는 `Cargo.toml`을 Cargo가 읽는 그대로
-/// 읽은 결과를 JSON으로 준다. 외부 크레이트를 내려받지 않게 `--no-deps`, `--offline`으로 돌린다.
+/// 의존은 넣는다.
 fn dependencies(name: &str) -> Vec<String> {
-    // `CARGO`는 이 테스트를 빌드한 cargo의 경로다. 같은 툴체인으로 묻는다.
-    let output = Command::new(env!("CARGO"))
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--no-deps",
-            "--offline",
-        ])
-        .current_dir(crates_dir())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "cargo metadata failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let metadata = metadata();
     let package = metadata["packages"]
         .as_array()
         .unwrap()
@@ -458,6 +511,29 @@ fn dependencies(name: &str) -> Vec<String> {
     names
 }
 
+/// Cargo에게 묻는다: `cargo metadata`는 `Cargo.toml`을 Cargo가 읽는 그대로 읽은 결과를 JSON으로 준다. 외부
+/// 크레이트를 내려받지 않게 `--no-deps`, `--offline`으로 돌린다.
+fn metadata() -> serde_json::Value {
+    // `CARGO`는 이 테스트를 빌드한 cargo의 경로다. 같은 툴체인으로 묻는다.
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+        ])
+        .current_dir(crates_dir())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 /// 브라우저에서도 돌 수 있는 세 크레이트(`no_std`)는 정해 둔 크레이트에만 기댄다. 하나를 더할
 /// 때는 그 크레이트가 시계, 스레드, 운영체제의 난수, 해시맵의 순서에 기대지 않는지 보고 여기에
 /// 더한다.
@@ -467,6 +543,81 @@ fn no_std_crates_depend_only_on_what_is_allowed() {
     assert_eq!(dependencies("view"), ["sim"]);
     assert_eq!(dependencies("staff"), ["sim", "view"]);
     assert_eq!(dependencies("opponent"), ["sim", "staff", "view"]);
+}
+
+/// `sim`에서 `names`의 하나를 들여오는 곳: `sim::Division`, `use sim::{Order, Division}`. 참모에게도 이름이 같은 제
+/// 타입이 있어 이름만으로는 가르지 못한다. 어느 이름이 들어오는지 가리는 꼴(`sim::*`, `sim as other`)도 찾는다.
+fn from_sim(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>) {
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        if let TokenTree::Group(group) = &token {
+            from_sim(group.stream(), names, found);
+        }
+        if token.to_string() != "sim" {
+            continue;
+        }
+        // 경로의 나머지: 이름, `::`, `as`, 그리고 `::` 바로 뒤의 목록(중괄호)과 `*`. 다른 자리의 중괄호는 값을
+        // 만드는 것이고(`sim::Order::Assign { .. }`), 그 안은 위에서 따로 본다.
+        let mut rest = Vec::new();
+        let mut after_colon = false;
+        while let Some(next) = tokens.next_if(|next| match next {
+            TokenTree::Ident(_) => true,
+            TokenTree::Punct(p) => p.as_char() == ':' || (after_colon && p.as_char() == '*'),
+            TokenTree::Group(group) => after_colon && group.delimiter() == Delimiter::Brace,
+            TokenTree::Literal(_) => false,
+        }) {
+            after_colon = matches!(&next, TokenTree::Punct(p) if p.as_char() == ':');
+            rest.push(next);
+        }
+        let hiding = [names, &["*"]].concat();
+        if rest.first().is_some_and(|next| next.to_string() == "as") {
+            found.push((token.span().start().line, "sim as".into()));
+        }
+        named(rest.into_iter().collect(), &hiding, found);
+    }
+}
+
+/// 무리의 안까지, `names`의 하나인 토큰과 `self as`.
+fn named(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>) {
+    let mut before = String::new();
+    for token in tokens {
+        let line = token.span().start().line;
+        let text = token.to_string();
+        if names.contains(&&*text) || (before == "self" && text == "as") {
+            found.push((line, format!("sim::{text}")));
+        }
+        if let TokenTree::Group(group) = token {
+            named(group.stream(), names, found);
+        }
+        before = text;
+    }
+}
+
+#[test]
+fn what_comes_from_sim() {
+    let source = r##"
+        fn a(all: &[sim::Division]) {}
+        use sim::{Order, Division as Theirs};
+        use sim::*;
+        use sim as rules;
+        use sim::{self as rules, Order};
+        mod inner { use ::sim::{testkit::{Division}}; }
+        use crate::division::{Assignment, Division};
+        fn b(own: &Division, order: sim::Order) -> crate::Division {}
+        use sim::{Order, ProvinceId}; use crate::Division;
+        let c = sim::PRODUCT + 2; struct Division { id: sim::DivisionId }
+        // sim::Division
+        let d = sim::Order::Assign { to: *to, of: Division::seen(a) }; let e = sim::PRODUCT * 2;
+        let f = sim::Order::Assign { to: sim::Division::first() };
+    "##;
+    let mut found = Vec::new();
+    from_sim(
+        tokens_of(Path::new("example.rs"), source),
+        &["Division"],
+        &mut found,
+    );
+    let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14], "{found:?}");
 }
 
 /// 참모(`staff`)와 상대(`opponent`)는 진영의 뷰만 본다. 판의 상태를 가리키는 이름이 소스에 없고, 세계는
@@ -482,6 +633,9 @@ fn the_staff_and_the_opponent_name_nothing_but_the_view() {
         "Reach",
         "StepResult",
     ];
+    // 상태에 든 것의 타입. 이것을 받으면 다른 진영의 것까지 받을 수 있다. `Army`는 넣지 않는다: 상대가 군단 수의
+    // 상한(`Army::MAX_CORPS`)을 거기서 읽는다.
+    const PARTS: [&str; 2] = ["Division", "Sends"];
     const DEPLOYMENT: [&str; 3] = ["initial_divisions", "initial_stock", "armies"];
     let staff = [&DEPLOYMENT[..], &["initial_control"]].concat();
     for (name, door, hidden) in [
@@ -502,6 +656,7 @@ fn the_staff_and_the_opponent_name_nothing_but_the_view() {
                 outside
             };
             let mut found = Vec::new();
+            from_sim(tokens.clone(), &PARTS, &mut found);
             collect(tokens, &[&STATE[..], names].concat(), &mut found);
             assert!(found.is_empty(), "{}: {found:?}", file.display());
         }
