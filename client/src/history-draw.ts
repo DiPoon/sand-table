@@ -121,6 +121,9 @@ export class HistoryMap {
     this.view = { x: cam.x * scale, y: cam.y * scale };
     const [ox, oy] = [-cam.x * scale, -cam.y * scale];
     const at = (p: Point) => ({ x: p.x + ox, y: p.y + oy });
+    // All the lines before the first name, of a town as of an army, so that none runs over one.
+    for (const { what, box, at: site } of laid.corps) this.leader(at(site), at(box), box, SIDE[what.side], 26);
+    for (const { what, box, at: site } of laid.formations) this.leader(at(site), at(box), box, SIDE[what.side], what.group ? 60 : 24);
     if (scale >= NEAR.provinces) this.drawProvinces(cam, laid, at);
     const towns = (great: boolean) => {
       for (const { name, box, at: site } of laid.towns.filter((t) => t.great === great)) {
@@ -139,12 +142,10 @@ export class HistoryMap {
     if (!far) this.drawDivisions(cam, day);
     towns(true);
     for (const { what, box } of laid.numbers) this.text(divisionLabel(what), at(box), `700 11px ${FONT}`, SIDE[what.side], 3);
-    for (const { what, box, at: site } of laid.corps) {
-      this.leader(at(site), at(box), box, SIDE[what.side], 26);
+    for (const { what, box } of laid.corps) {
       this.text(corpsLabel(what.number), at(box), `italic 700 12px ${FONT}`, SIDE[what.side], 3);
     }
-    for (const { what, box, at: site } of laid.formations) {
-      this.leader(at(site), at(box), box, SIDE[what.side], what.group ? 60 : 24);
+    for (const { what, box } of laid.formations) {
       this.text(formationLabel(what.name), at(box), `800 ${what.group ? 16 : 13}px ${FONT}`, SIDE[what.side], 4);
     }
     for (const m of picked) {
@@ -193,29 +194,40 @@ export class HistoryMap {
     const names = new Taken(), lines = new Taken(), markers = new Taken();
     const on = (p: Point): Point => ({ x: p.x * scale, y: p.y * scale });
     const back = (side: Side) => (side === "axis" ? -1 : 1);
-    for (const s of day.front) for (const { x, y } of along(s.points.map(on), 12)) lines.add({ x, y, w: 8, h: 8 });
+    // What a name should leave to be seen: the fronts, and the edge of what is surrounded.
+    const edges = [...day.front, ...day.others, ...day.rings.map((r) => ({ points: [...r.points, r.points[0]] }))];
+    for (const { points } of edges) for (const { x, y } of along(points.map(on), 12)) lines.add({ x, y, w: 8, h: 8 });
     const size = this.markerSize(scale);
     for (const d of day.divisions) markers.add({ ...on(d.at), w: size, h: size });
+    // The provinces of either side, as squares of about their size.
+    const land: Record<Side, Taken> = { axis: new Taken(), soviet: new Taken() };
+    this.record.geo.sites.forEach((site, i) => {
+      const side = day.held[i];
+      if (side) land[side].add({ ...on(site), w: 60 * scale, h: 60 * scale });
+    });
     const place = <T extends { at: Point; side: Side }>(what: T, text: string, font: string, h: number, reach: number): Laid<T>[] => {
       const at = on(what.at);
-      const box = placeName(at, this.widthOf(text, font) + 6, h, back(what.side), names, lines, reach);
+      const box = placeName(at, this.widthOf(text, font) + 6, h, back(what.side), names, lines, reach, land[what.side === "axis" ? "soviet" : "axis"]);
       return box ? [{ what, box, at }] : [];
     };
     const town = ({ name, at, great }: Town) => {
       const site = on(at);
       const w = this.widthOf(name, townFont(great)) + 4;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1], [0, 1]]) {
-        const box = { x: site.x + dx * (w / 2 + 6), y: site.y + dy * 14, w, h: 15 };
-        // A great city is named also where divisions stand, and always in the same place.
-        if (names.under(box) || (!great && markers.under(box))) continue;
-        names.add(box);
-        return [{ name, great, box, at: site }];
-      }
-      return [];
+      // A great city is named also where divisions stand. Beside it if the front leaves it room there, else where it hides the least of it.
+      const free = [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]]
+        .map(([dx, dy]) => ({ x: site.x + dx * (w / 2 + (dy ? 2 : 6)), y: site.y + dy * 14, w, h: 15 }))
+        .filter((box) => !names.under(box) && (great || !markers.under(box)))
+        .map((box) => ({ box, hides: lines.under(box) }));
+      if (!free.length) return [];
+      const { box } = free.reduce((a, b) => (b.hides < a.hides ? b : a));
+      names.add(box);
+      return [{ name, great, box, at: site }];
     };
     const others = this.record.towns.filter((t) => !t.great);
     const towns = this.record.towns.filter((t) => t.great).flatMap(town);
-    const formations = [...day.formations].sort((a, b) => Number(b.group) - Number(a.group))
+    // The armored groups before the armies behind them: a spearhead named far to its rear reads as if it were there.
+    const first = (f: Formation) => (f.group ? 2 : f.name.includes("기갑") ? 1 : 0);
+    const formations = [...day.formations].sort((a, b) => first(b) - first(a))
       .flatMap((f) => place(f, formationLabel(f.name), `800 ${f.group ? 16 : 13}px ${FONT}`, f.group ? 20 : 16, f.group ? 170 : 110));
     towns.push(...others.flatMap(town));
     const corps = scale < NEAR.corps ? [] : day.corps.flatMap((k) => place(k, corpsLabel(k.number), `italic 700 12px ${FONT}`, 14, 40));
@@ -330,7 +342,7 @@ export class HistoryMap {
     });
   }
 
-  /** A thin line from a name to what it names, where they are apart. */
+  /** A line from a name to what it names, where they are apart, with a dot at that end. */
   private leader(from: Point, to: Point, box: Box, color: string, apart: number) {
     const x = Math.max(to.x - box.w / 2, Math.min(to.x + box.w / 2, from.x));
     const y = Math.max(to.y - box.h / 2, Math.min(to.y + box.h / 2, from.y));
@@ -339,11 +351,16 @@ export class HistoryMap {
     c.beginPath();
     c.moveTo(from.x, from.y);
     c.lineTo(x, y);
-    c.strokeStyle = color;
-    c.globalAlpha = 0.55;
-    c.lineWidth = 1;
+    c.strokeStyle = HALO;
+    c.lineWidth = 3.2;
     c.stroke();
-    c.globalAlpha = 1;
+    c.strokeStyle = color;
+    c.lineWidth = 1.4;
+    c.stroke();
+    c.beginPath();
+    c.arc(from.x, from.y, 2.6, 0, 7);
+    c.fillStyle = color;
+    c.fill();
   }
 
   private text(text: string, { x, y }: Point, font: string, color: string, halo: number) {
