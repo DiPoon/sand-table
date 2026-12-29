@@ -79,7 +79,7 @@ test("a division on the march, one whose way is blocked, and where they are foun
 
   await test.step("the one that waits for its way says so, in the row and under the pointer", async () => {
     expect(await look(waiter)).toEqual({ progress: 0, halt: Halt.OPPOSED, way: 1 });
-    await expect(doing(waiter)).toHaveText("길 막힘 · 직접 명령");
+    await expect(doing(waiter)).toHaveText("적이 먼저 나섬 · 직접 명령");
     await expect(doing(waiter)).toHaveAttribute("title", /길이 막힘 · 열리면 출발$/);
     await expect(doing(walker)).toHaveText("이동 중 · 직접 명령");
     await shot(waiter, "blocked");

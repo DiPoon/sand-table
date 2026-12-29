@@ -110,7 +110,8 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * Why a factory stands still for want of room, with what frees it (`S.advice`):
  * - rally: the player has the province filled up
  * - queue: the nation has as much on its way as it may at a time
- * - cut: no other hub can be reached
+ * - cut: no other hub can be reached: the way to one was lost, or can be won
+ * - noHub: there is no other hub in this land, and no land next to it to win one in
  * - carry, widen, unpaid, walled: there is a hub with room, but the ways there have all they can
  *   carry. The list does not widen railways, looks for one to widen, has no products for the one it
  *   found, or found no way that could carry more
@@ -119,7 +120,7 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * - noCorps: divisions are raised, but for no corps that stands in this land. Of a hub that reaches no other one too, if no way out can be won by land
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "rally" | "queue" | "saving" | "soon" | "noCorps";
+export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "noHub" | "rally" | "queue" | "saving" | "soon" | "noCorps";
 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
@@ -238,6 +239,10 @@ function borders(store: Store, province: number, land: Land): boolean {
   return [...land].some(([p, l]) => l === land.get(province) && st!.neighbours[p].some((n) => st!.passable(n) && !provinces[n]?.own));
 }
 
+/** Whether another hub stands in the land of a province, behind a battle, or might be won from there. */
+const hubToWin = (store: Store, province: number, land: Land): boolean =>
+  borders(store, province, land) || [...land].some(([p, l]) => p !== province && l === land.get(province) && store.provinces[p].hub > 0);
+
 /** To ask it of many provinces, go over the land once and pass it. */
 export function adviceFor(store: Store, province: number, land?: Land): Advice {
   const { supply } = store;
@@ -247,7 +252,10 @@ export function adviceFor(store: Store, province: number, land?: Land): Advice {
   };
   if (filledUp(store, province)) return "rally";
   if (supply.queued.includes(province)) return "queue";
-  if (isCutOff(store, province)) return store.provinces[province].hub > 0 && withoutCorps(true) ? "noCorps" : "cut";
+  if (isCutOff(store, province)) {
+    if (store.provinces[province].hub > 0 && withoutCorps(true)) return "noCorps";
+    return hubToWin(store, province, land ?? walkable(store)) ? "cut" : "noHub";
+  }
   // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
     if (!on(store, ProductionKind.RAILS)) return "carry";

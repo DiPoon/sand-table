@@ -178,7 +178,7 @@ test("a nation that lost most of its factories surrenders, and its last corner c
     await expect(poland.locator(".result")).toContainText(why);
     await expect(poland.locator(".result")).toContainText(left ? `남은 땅 ${left}칸이 독일에 넘어갔습니다.` : why);
     if (!left) await expect(poland.locator(".result")).not.toContainText("남은 땅");
-    await expect(poland.locator(".result")).toContainText("나머지 진영이 판을 이어 갑니다.");
+    await expect(poland.locator(".result")).toContainText("나머지 나라가 판을 이어 갑니다.");
     await expect(poland.locator(".watch:visible")).toHaveCount(0); // the whole map is for when it is over
     await shot(poland, "4-result");
     await expect(page.locator(".result")).toBeHidden();

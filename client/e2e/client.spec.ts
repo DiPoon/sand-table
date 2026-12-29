@@ -96,7 +96,7 @@ test.describe.serial("web client", () => {
     await expect(azure).toContainText("alice 사용 중");
     await shot(b, "2-join-taken");
     await joinAs(b, "bob", "crimson");
-    await expect(b.locator(".lobby-hint")).toHaveText("호스트가 게임을 시작하기를 기다리는 중입니다.");
+    await expect(b.locator(".lobby-hint")).toHaveText("호스트가 판을 시작하기를 기다리는 중입니다.");
     await expect(b.locator(".lobby button.primary")).toBeHidden();
     await expect(a.locator(".lobby-players li")).toHaveCount(2);
     await shot(a, "3-lobby-host");
@@ -245,7 +245,7 @@ test.describe.serial("web client", () => {
       sessionStorage.setItem("sandtable.session", JSON.stringify({ matchId: "default", faction: "azure", playerName: "eve", token: "bogus" })),
     );
     await other.reload();
-    await expect(other.locator(".join-message")).toHaveText("이미 다른 사람이 잡은 진영입니다");
+    await expect(other.locator(".join-message")).toHaveText("이미 다른 사람이 잡은 나라입니다");
     expect(await other.evaluate(() => sessionStorage.getItem("sandtable.session"))).toBeNull();
     await shot(other, "12-refused");
     // The owner was not disturbed.

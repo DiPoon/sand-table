@@ -156,7 +156,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await expect(card(a, 3)).toHaveAttribute("aria-pressed", "true");
     await shot(a, "1-by-number");
     await a.keyboard.press("9");
-    await expect(a.locator(".toast").last()).toContainText("9번 군단이 없습니다. 사단을 고르고 Ctrl+9을 누르면 새 군단이 생깁니다(다음 번호)");
+    await expect(a.locator(".toast").last()).toContainText("9번 군단이 없습니다. 사단을 고르고 Ctrl+9을 누르면 새 군단이 생깁니다(가장 앞의 빈 번호)");
   });
 
   await test.step("a division can leave its corps, and nobody else learns of any of it", async () => {
