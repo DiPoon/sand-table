@@ -245,8 +245,14 @@ impl Desk {
         }
         self.founding += u32::from(to == Membership::New);
         for index in own {
+            let owner = self.owner(&self.divisions[index]);
             self.take_out(map, index);
             self.transfer(map, index, corps);
+            if let Some(before) = owner
+                && self.owner(&self.divisions[index]) != owner
+            {
+                self.end_left_rally(map, before);
+            }
         }
         Ok(())
     }

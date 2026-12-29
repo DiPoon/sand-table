@@ -1056,9 +1056,60 @@ fn a_corps_that_has_left_the_sea_is_not_called_back_to_it() {
         }
     };
     for go in [convoy, each, next] {
-        let g = crossing_corps(&[], go);
+        let mut g = crossing_corps(&[], go);
         assert_eq!([1, 2, 3, 4].map(|id| g.at(id)), [BEACH, BEACH, BEACH, 0]);
+        // 모인 것이 아니므로 모였다고 알리지 않는다.
+        assert!(g.staff.armies().all(|a| !a.gathered));
     }
+}
+
+/// 나머지가 떠난 다음에 남은 하나가 없어지거나 군단에서 빠져도 같다.
+#[test]
+fn a_corps_whose_last_one_is_gone_is_not_called_back_to_the_sea() {
+    fn assign(g: &mut Game, to: sim::Membership) {
+        let divisions = vec![DivisionId(3)];
+        g.staff.order(&Order::Assign { divisions, to }).unwrap();
+    }
+    let lost = |g: &mut Game, _: &[u32]| {
+        convoy(g, &[1, 2]);
+        g.step();
+        g.state.divisions.retain(|d| d.id != DivisionId(3));
+    };
+    let freed = |g: &mut Game, _: &[u32]| {
+        convoy(g, &[1, 2]);
+        g.step();
+        assign(g, sim::Membership::Independent);
+    };
+    let founds = |g: &mut Game, _: &[u32]| {
+        convoy(g, &[1, 2]);
+        g.step();
+        assign(g, sim::Membership::New);
+    };
+    let ways: [fn(&mut Game, &[u32]); 3] = [lost, freed, founds];
+    for go in ways {
+        let g = crossing_corps(&[3], go);
+        assert_eq!([1, 2, 4].map(|id| g.at(id)), [BEACH, BEACH, 0]);
+    }
+}
+
+/// 저마다 직접 명령으로 가고 있는 사단들에게 새로 건 집결은 그대로다. 마치는 대로 거기로 간다.
+#[test]
+fn a_corps_that_is_called_to_sea_while_all_are_under_way_goes_there() {
+    let mut g = Game::new(&[0, 0], &[]);
+    let divisions = [1, 2].map(DivisionId).to_vec();
+    let to = sim::Membership::New;
+    g.staff.order(&Order::Assign { divisions, to }).unwrap();
+    g.step();
+    g.step();
+    let army = g.own(1).army.unwrap();
+    for id in [1, 2] {
+        g.move_to(id, PIER);
+    }
+    g.step();
+    let destination = p(5);
+    let gather = Order::MoveArmy { army, destination };
+    g.staff.order(&gather).unwrap();
+    g.until("they are there", |g| g.at(1) == 5 && g.at(2) == 5);
 }
 
 /// 하나라도 남았으면 군단은 거기에 계속 모인다.

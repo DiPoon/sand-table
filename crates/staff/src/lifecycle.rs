@@ -140,31 +140,41 @@ impl Desk {
         }
     }
 
-    /// 이 사단들이 직접 명령을 받았다. 바다에 모이던 조직의 사단이 이제 모두 그렇게 떠났으면 그 집결을 끝낸다. 남겨 두면
-    /// 건너편에 내린 사단과 그 뒤에 새로 나온 사단이 빈 바다로 불려 간다.
+    /// 이 사단이 따르는 조직. 군단이 야전군을 따르면 그 야전군이다.
+    pub(crate) fn owner(&self, d: &Division) -> Option<usize> {
+        let corps = d.corps?;
+        army::effective(&self.armies, corps)
+    }
+
+    /// 이 사단들이 직접 명령을 받았다. 그 조직에 바다로 모일 사단이 남았는지 본다([`Desk::end_left_rally`]).
     pub(crate) fn leave_gathering(&mut self, map: &Map, sent: &[DivisionId]) {
-        let owner = |desk: &Self, d: &Division| {
-            let corps = d.corps?;
-            army::effective(&desk.armies, corps)
-        };
         for &id in sent {
             let index = self.find_division(id);
-            let Some(index) = index.and_then(|i| owner(self, &self.divisions[i])) else {
-                continue;
-            };
-            let at_sea = self.armies[index]
-                .destination
-                .is_some_and(|p| map.is_sea(p));
-            let mut troops = self.divisions.iter();
-            let left = troops.all(|d| {
-                let sent = !d.retreating && d.assignment == Assignment::Manual;
-                sent || !d.is_alive() || owner(self, d) != Some(index)
-            });
-            if at_sea && left {
-                let army = &mut self.armies[index];
-                army.finish_rally();
-                army.gathered = false; // 모인 것이 아니라 떠났다
+            if let Some(owner) = index.and_then(|i| self.owner(&self.divisions[i])) {
+                self.end_left_rally(map, owner);
             }
+        }
+    }
+
+    /// 바다에 모이던 조직의 사단이 이제 모두 직접 명령으로 떠났으면 그 집결을 끝낸다. 남겨 두면 건너편에 내린 사단과 그 뒤에 새로
+    /// 나온 사단이 빈 바다로 불려 간다.
+    ///
+    /// 사단이 직접 명령을 받거나, 조직에서 빠지거나, 없어졌을 때만 부른다. 틱마다 보면, 저마다 가고 있는 사단들에게 새로 건 집결이
+    /// 걸자마자 끝난다.
+    pub(crate) fn end_left_rally(&mut self, map: &Map, owner: usize) {
+        let at_sea = self.armies[owner]
+            .destination
+            .is_some_and(|p| map.is_sea(p));
+        let troops = self.divisions.iter().filter(|d| d.is_alive());
+        let mut troops = troops
+            .filter(|d| self.owner(d) == Some(owner))
+            .map(|d| !d.retreating && d.assignment == Assignment::Manual)
+            .peekable();
+        let left = troops.peek().is_some() && troops.all(|sent| sent);
+        if at_sea && left {
+            let army = &mut self.armies[owner];
+            army.finish_rally();
+            army.gathered = false; // 모인 것이 아니라 떠났다
         }
     }
 
