@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 16이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 맡아 두는 계획의 상한(256 KiB)에 봉투의 몫을 더한 것과 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 전체 지도를 덮는 건설 명령도 한 번에 전송할 수 있다.
+- 현재 `protocol_version`은 17이다. 버전이 다르면 접속을 거부한다. 수신 메시지와 프레임의 상한은 맡아 두는 계획의 상한(256 KiB)에 봉투의 몫을 더한 것과 `5 × 서버에서 가장 큰 방의 프로빈스 수 + 64`바이트 중 큰 값이다. 뒤의 것은 지도 전체를 적은 건설 명령이 들어가던 크기다. 지금은 명령 하나에 칸을 400개까지만 적으므로([§4](#4-명령과-검증)) 명령은 이 상한에 닿지 않는다.
 
 ## 2. 접속 흐름
 
@@ -65,7 +65,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 메시지 | 필드 | 언제 |
 |---|---|---|
-| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_commands`, `match_key`, `kept_plans`(없을 수 있다) | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 지형, 유닛 타입, 진영, 군단장(성향과 공격, 방어), 참모가 쓰는 예약 한도 `max_queued`, 시나리오의 제한 시간 `time_limit`(틱, 0은 없음. 이 판의 것은 `MatchStatus`에 있다), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
+| `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_commands`, `match_key`, `kept_plans`(없을 수 있다) | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 바닷길 `lanes`(두 칸과 거리), 바다의 상수 `naval`(건너는 빠르기, 바닷길의 한도, 군함이 가라앉히는 양, 해안에서 쫓겨날 때의 손실), 지형, 유닛 타입, 진영, 군단장(성향과 공격, 방어), 참모가 쓰는 예약 한도 `max_queued`, 시나리오의 제한 시간 `time_limit`(틱, 0은 없음. 이 판의 것은 `MatchStatus`에 있다), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
 | `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]`, `whole` | `Welcome` 직후 1회, 대기실에서 제한 시간이 바뀌었을 때, 그리고 상대만 남았을 때. `whole`이 참이면 안개 없는 전체 지도이고([state.md §6](state.md#6-뷰-플레이어에게-보이는-상태)), 다음 `Snapshot`까지의 `Delta`도 그렇다. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다 지금 가진 생산 시설의 생산량 합(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `dissolved_armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
@@ -220,11 +220,24 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 - `StartMatch`, `SetPause`, `SetSpeed`, `SetOpponents`, `SetTimeLimit`, `Rematch`는 시뮬레이션 명령이 아니다. 즉시 적용되고 로그에 남지 않는다. `LOBBY` 단계에서 `SetPause`는 무시한다.
 - `EndMatch`도 즉시 적용되지만 로그에 남는다: `LIMIT` 레코드 하나다([persistence.md §3](persistence.md#3-명령-로그)).
-- 적용되면 `MatchStatus`를 방 전체에 보낸다. 범위 밖 배속은 `Error{INVALID_SPEED}`, 범위 밖 제한 시간은 `Error{INVALID_TIME_LIMIT}`, 호스트가 아닌 사람의 시작/배속/제한 시간/끝내기 요청은 `Error{NOT_HOST}` (모두 연결 유지).
+- 적용되면 `MatchStatus`를 방 전체에 보낸다. 범위 밖 배속은 `Error{INVALID_SPEED}`, 범위 밖 제한 시간은 `Error{INVALID_TIME_LIMIT}`, 호스트가 아닌 사람의 시작/배속/상대 채우기/제한 시간/끝내기/새 판 요청은 `Error{NOT_HOST}` (모두 연결 유지).
 
 ## 7. 오류와 연결 관리
 
-- `Error.code`: `BAD_MESSAGE`, `UNSUPPORTED_VERSION`, `UNKNOWN_MATCH`, `UNKNOWN_FACTION`, `FACTION_TAKEN`, `NOT_JOINED`, `NOT_HOST`, `INVALID_SPEED`, `SLOW_CONSUMER`, `SERVER_SHUTDOWN`, `INVALID_TIME_LIMIT`.
+- `Error.code`마다 보내는 때:
+
+  | 코드 | 언제 | 연결 |
+  |---|---|---|
+  | `BAD_MESSAGE` | 해석할 수 없는 메시지(`Hello` 앞이든 뒤든). 너무 큰 `Hello`와 너무 긴 이름도 그렇다(아래) | 끊는다 |
+  | `NOT_JOINED` | 첫 메시지가 `Hello`가 아니다 | 끊는다 |
+  | `UNSUPPORTED_VERSION` | `Hello`의 버전이 서버와 다르다 | 끊는다 |
+  | `UNKNOWN_MATCH`, `UNKNOWN_FACTION` | 없는 방, 없는 진영 | 끊는다 |
+  | `FACTION_TAKEN` | 상대가 맡았거나 다른 사람이 앉은 진영이다. 앉아 있던 자리를 다른 연결이 이어받았을 때도 앞의 연결에 보낸다(§2) | 끊는다 |
+  | `SLOW_CONSUMER` | 밀린 메시지가 상한을 넘었다(아래) | 끊는다 |
+  | `SERVER_SHUTDOWN` | 서버가 꺼진다 | 끊는다 |
+  | `NOT_HOST`, `INVALID_SPEED`, `INVALID_TIME_LIMIT` | §6 | 유지한다 |
+
+- `Hello`는 연결한 뒤 10초 안에 와야 한다. 오지 않으면 오류를 보내지 않고 닫는다. 들어온 뒤에 또 온 `Hello`는 무시한다.
 - 세션마다 상한이 있는 송신 큐를 둔다. 느린 클라이언트 때문에 틱 루프가 멈추지 않는다. 뷰와 오류가 256개 넘게 밀리면(가장 빠른 배속에서도 열 초가 넘는다) `SLOW_CONSUMER`로 끊고 (큐에 남은 메시지를 다 보낸 뒤 이 오류를 보낸다), 클라이언트는 재접속해 새 스냅샷을 받는다. 명령의 결과(`CommandResult`)는 이 수에 세지 않는다: 명령마다 하나라, 큰 군에 작전을 걸면 잘 읽고 있는 세션에도 한순간에 수백 개가 쌓인다. 결과까지 더해 16,384개가 밀려도 끊는다.
 - **아직 나가지 않은 `MatchStatus`와 `Snapshot`은 쌓이지 않고 새것으로 바뀐다**(`crates/server/src/outbox.rs`). 그 뒤에 명령의 결과와 `MatchStatus`밖에 없을 때만이라 델타와의 순서는 그대로다. 그래서 `MatchStatus`는 세지 않아도 한없이 쌓이지 않고, 일시정지나 제한 시간을 연타해도 다른 사람의 접속이 끊기지 않는다. 사이의 상태는 받지 못할 수 있고, 마지막 상태는 늘 받는다.
 - `Hello`는 4 KiB까지, 그 안의 `player_name`은 32자(유니코드 스칼라 값)까지 받는다. 넘으면 `BAD_MESSAGE`로 거부한다. 이름은 `MatchStatus`마다 모두에게 간다. 자르지 않는 것은, 자르면 남에게 보이는 이름이 적은 것과 다른데 적은 사람은 모르기 때문이다. 기본 화면은 32자 넘게 적지 못하게 한다.
@@ -260,7 +273,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 **`GET /api/map?id=<match>`** : 접속 전에 보여 줄 지도. 본문은 `Welcome.static`과 같은 `StaticData`이고 JSON이 아니라 protobuf다(`application/x-protobuf`, `no-store`). 나라를 고르는 화면이 나라의 자리(`provinces[].polygon`과 `start_controller`)와 크기(`factions[]`의 `start_provinces`, `start_factory_levels`, `start_divisions`)를 그린다.
 
 - 참가하지 않은 사람도 받으므로 시나리오와 지도에 적힌 것만 있다. 판이 흐르는 중에 물어도 **시작할 때의 값**이고, 지금의 사단과 재고는 들어 있지 않다. 방을 열 때 한 번 만들어 두므로 판이 무엇을 했든 바이트까지 같다.
-- 없는 방이면 `404`. 유럽(4,546칸)에서 약 470KB다.
+- 없는 방이면 `404`. 유럽(4,555칸)에서 약 520KB다.
 
 **`POST /api/replay`** : 끝난 판의 한때를 안개 없이 본다 (§9).
 

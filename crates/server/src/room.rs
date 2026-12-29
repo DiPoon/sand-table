@@ -32,7 +32,7 @@ const MAX_QUEUED_PER_FACTION: usize = 256;
 /// 한 진영이 한 틱에 낼 수 있는, 거부된 것까지 센 명령의 수. 거부될 것을 쏟아부어 서버에 검사만 시키지 못한다.
 const MAX_TRIED_PER_FACTION: usize = 2 * MAX_QUEUED_PER_FACTION;
 
-/// 맡아 두는 계획 하나의 가장 큰 크기(protocol.md §8). 이보다 큰 것을 보내면 끊는다.
+/// 맡아 두는 계획 하나의 가장 큰 크기(protocol.md §3). 이보다 큰 것을 보내면 끊는다.
 pub const MOST_KEPT: usize = 256 << 10;
 
 /// 틱의 소요 시간을 몇 틱마다 로그로 요약하는가.
