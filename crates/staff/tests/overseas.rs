@@ -411,6 +411,27 @@ fn a_fleet_clears_a_lane_that_is_shut() {
     assert_eq!(watch.out.map(|out| out.at), Some(p(4)));
 }
 
+/// 적 군함이 보여 보내지 않은 바닷길은 뷰에 없다. 다시 접속해도 그 바다를 잊지 않아, 보급을 다시 따지기 전에도 함대가 나선다.
+#[test]
+fn a_fleet_clears_a_lane_that_was_shut_before_a_restart() {
+    let mut game = blockaded_island(4, 2);
+    // 우리 군함보다 약한 배 하나만 남긴다. 보급은 막는다.
+    let mut foes = 0;
+    game.state.divisions.retain(|d| {
+        foes += usize::from(d.location == p(4));
+        d.location != p(4) || foes == 1
+    });
+    let foe = game.state.divisions.iter_mut().find(|d| d.location == p(4));
+    foe.unwrap().strength /= 2;
+    game.look();
+    game.reload();
+    let watch = Order::WatchFleet { fleet: 1, on: true };
+    game.staff.order(&watch).unwrap();
+    game.look();
+    let watch = game.staff.fleets()[0].watch.as_ref().unwrap();
+    assert_eq!(watch.out.map(|out| out.at), Some(p(4)));
+}
+
 /// 막힌 항구로는 떠나는 항구를 바꿔 가며 다시 보내지 않는다. 막은 군함이 보이면 처음부터 보내지 않고, 보이지 않으면 하루에 조금만
 /// 보내 본다. 군함이 없어지거나 내 군함이 함께 서면 하루 안에 다시 흐른다.
 #[test]

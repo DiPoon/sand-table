@@ -5,8 +5,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import { advance, join, largestFactory, pause, resume } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8103", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8103), viewport: { width: 1440, height: 860 } });
 
 async function shot(page: Page, name: string) {
   await page.waitForFunction(() => window.sandtable.drawn);

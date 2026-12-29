@@ -5,7 +5,7 @@
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { fleetNumber, isFleet } from "../fleets";
-import { choose, countOf, doing, kindOrder, type Section, sections, type Doing } from "../roster";
+import { choose, countOf, doing, gatheredBy, kindOrder, type Section, sections, type Doing } from "../roster";
 import { lackText, lackWord } from "../lack";
 import { placeName } from "../names";
 import type { Division, Store } from "../store";
@@ -317,6 +317,7 @@ export class Roster {
     state.className = `doing ${what}`;
     const next = placeName(store.static, d.path[0]);
     const why = what === "unfit" ? S.unfit(next) : what === "adrift" ? S.adrift : store.isWeary(d) ? S.weary : what === "damaged" ? S.damaged
+      : what === "apart" ? S.standsApart(placeName(store.static, gatheredBy(store, d)!.at))
       : d.halt !== Halt.UNSPECIFIED && d.path.length ? S.halt[d.halt](next) : lackText(store, d);
     if (state.title !== why) state.title = why;
     write(place, `${kindOf(store, d.type)} · ${placeName(store.static, d.province)}`);
@@ -329,7 +330,7 @@ export class Roster {
 }
 
 /** What it is doing does not say yet that it goes short. */
-const SHORT: ReadonlySet<Doing> = new Set(["fighting", "recovering", "moving", "blocked"]);
+const SHORT: ReadonlySet<Doing> = new Set(["fighting", "recovering", "moving", "blocked", "apart"]);
 
 function kindOf(store: Store, type: number): string {
   const t = store.static?.unitTypes[type];

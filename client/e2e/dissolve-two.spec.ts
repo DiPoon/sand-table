@@ -5,9 +5,10 @@
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { join, pause, resume } from "./army-match";
+import { url } from "./ports";
 import { elsewhere, sendTo } from "./two-browsers";
 
-test.use({ baseURL: "http://127.0.0.1:8133", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8133), viewport: { width: 1440, height: 860 } });
 
 const card = (page: Page, corps: number) => page.locator(`.army-cards .army[data-army="${corps}"]`);
 const founded = (page: Page, corps: number) => page.evaluate((id) => window.sandtable.store.army(id)?.founded, corps);

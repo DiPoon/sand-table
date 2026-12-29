@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
-import { adviceFor, cutOff, fullText, lackText, shortIn, urgent } from "./lack";
+import { adviceFor, cutOff, Survey, fullText, lackText, shortIn, urgent } from "./lack";
 import { type Army, type Division, type Standing, StaticInfo, Store, type Work } from "./store";
 import { S } from "./strings";
 
@@ -88,11 +88,54 @@ describe("what frees a factory without room", () => {
       store.supply.rally = ids.filter(() => !any(6));
       if (any(2)) store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true;
       const ours = ids.filter((id) => store.provinces[id].own);
+      // From each of them, over open land, as it is meant: does any other hub lie there?
+      const open = (id: number) => !!store.provinces[id].own && !store.provinces[id].inBattle && store.static!.passable(id);
+      const alone = (from: number) => {
+        const seen = new Set([from]);
+        for (const here of seen) for (const next of store.static!.neighbours[here]) if (open(next)) seen.add(next);
+        return ![...seen].some((id) => id !== from && store.provinces[id].hub > 0);
+      };
+      const raises = store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on;
+      const hub = (id: number) => store.provinces[id].hub > 0;
+      const waits = (id: number) => store.supply.queued.includes(id) || (!hub(id) && store.supply.rally.includes(id));
       const cut = cutOff(store, ours);
-      expect(cut).toEqual(ours.filter((id) => ["cut", "noHub"].includes(adviceFor(store, id))));
+      expect(cut).toEqual(ours.filter((id) => !waits(id) && (!hub(id) || raises) && alone(id)));
+      const survey = new Survey(store);
+      expect(ours.map((id) => adviceFor(store, id, survey))).toEqual(ours.map((id) => adviceFor(store, id)));
+      expect(cut).toEqual(ours.filter((id) => ["cut", "noHub"].includes(adviceFor(store, id, survey))));
       told.add(cut.length);
     }
     expect(told.size).toBeGreaterThan(4);
+  });
+
+  it("goes over the land once, however many factories stand still", () => {
+    const row = Array.from({ length: 200 }, (_, i) => i);
+    const looked = (stopped: number, room: boolean) => {
+      const store = new Store();
+      store.static = new StaticInfo(create(StaticDataSchema, {
+        terrains: [{ passable: true }], provinces: row.map(() => ({})), edges: row.slice(1).map((i) => ({ a: i - 1, b: i })),
+        economy: { hubStorage: [2_000_000n], cellStorage: 500_000n },
+      }));
+      store.factionId = 1;
+      // Without a way out, or with a full hub at the end; and divisions are raised, for a corps that stands there.
+      store.provinces = row.map((i) => ({
+        controller: 1, visible: true, inBattle: false, factory: 1, hub: Number(room && i === 199), own: { stock: 2000, factoryWork: 0, hubWork: 0 },
+      }));
+      store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true;
+      store.production.receivers = [{ army: 1, progress: ProductionProgress.WORKING }];
+      store.divisions = [{ ...division(1, 0, Lack.UNSPECIFIED), army: 1 }];
+      let steps = 0;
+      const { divisions } = store;
+      Object.defineProperty(store, "divisions", { get: () => (steps += 100, divisions) }); // may be thousands
+      const { neighbours } = store.static;
+      Object.assign(store.static, { neighbours: new Proxy(neighbours, { get: (all, at) => (steps++, Reflect.get(all, at)) }) });
+      const survey = new Survey(store);
+      const ids = row.slice(0, stopped);
+      expect(cutOff(store, ids, survey)).toEqual(room ? [] : ids);
+      expect(new Set(ids.map((id) => adviceFor(store, id, survey)))).toEqual(new Set([room ? "full" : "noHub"]));
+      return steps;
+    };
+    for (const room of [false, true]) expect(looked(150, room)).toBeLessThan(looked(1, room) + 200);
   });
 
   const turn = (store: Store, kind: ProductionKind, on = true) => (store.production.list.lines.find((l) => l.kind === kind)!.on = on);

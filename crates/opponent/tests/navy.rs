@@ -782,6 +782,83 @@ fn a_ship_does_not_turn_back_to_those_it_no_longer_sees() {
     }
 }
 
+/// 적 때문에 여럿을 보낸 자리의 배는, 그 적이 보이지 않게 돼도 하루는 그 수대로 둔다. 바로 하나로 줄이면 나머지가 빈 자리로 뽑혀 가고,
+/// 남은 한 척이 더 센 적에게 혼자 간다.
+#[test]
+fn a_fleet_keeps_its_number_for_those_it_no_longer_sees() {
+    // 우리 항구 0의 앞바다는 1, 적 항구 7의 앞바다는 6이다. 6에 선 적 군함은 우리 배 하나보다 세고 둘보다 약하다.
+    let mut world = chart(&["1~~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 7, None);
+    for at in [1, 2, 3] {
+        add_ship(&mut world, 0, at);
+    }
+    add_ship(&mut world, 1, 6);
+    world.unit_types[1].speed = 2; // 가는 동안 6이 보이지 않게, 하루에 한 칸쯤 간다
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.world.rules.vision_range = 8;
+    for d in &mut g.state.divisions {
+        if d.unit_type == SHIP {
+            d.org = if d.faction == side(0) { 300 } else { 450 };
+        }
+    }
+    g.tick(&[]);
+    g.world.rules.vision_range = 1;
+    let bound = |g: &Match, to: usize| {
+        let ships = g.of(0, true);
+        ships.filter(|d| d.path.back() == Some(&p(to))).count()
+    };
+    // 앞바다의 배는 제자리에 있고, 나머지 둘이 함께 적의 앞바다로 간다.
+    assert_eq!((bound(&g, 1), bound(&g, 6)), (0, 2));
+    // 앞바다의 배를 잃어 그 자리가 빈다.
+    let home = g.of(0, true).find(|d| d.location == p(1)).unwrap().id;
+    g.state.divisions.retain(|d| d.id != home);
+    while g.state.tick < tuning::REMEMBER {
+        g.tick(&[]);
+        assert_eq!((bound(&g, 1), bound(&g, 6)), (0, 2), "{}", g.state.tick);
+    }
+    // 하루가 지나면 하나는 빈 자리로 간다.
+    let soon = 2 * tuning::JUDGE_EVERY;
+    g.until("one goes home", soon, |g| bound(g, 1) == 1);
+    assert_eq!(bound(&g, 6), 1);
+}
+
+/// 상륙의 호위를 고를 때에도 내릴 곳의 앞바다에서 하루 안에 본 적 군함을 센다. 지금 보이는 것만 세면, 적이 눈에서 사라지자마자 그보다
+/// 적은 배를 보낸다.
+#[test]
+fn escorts_do_not_sail_to_those_they_saw_within_a_day() {
+    // 내릴 곳의 앞바다(7)에 적 군함 셋이 선다. 우리 배도 셋이라 가지 않는다. 시야가 한 칸이라 그 바다는 가끔 한 틱씩만 보인다.
+    let mut world = two_islands(16, 0, 3);
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    for _ in 0..3 {
+        add_ship(&mut world, 1, 7);
+    }
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.world.rules.vision_range = 1;
+    let landing = |g: &Match| g.opponent(0).general().landing().cloned();
+    let sails = |g: &Match| g.of(0, true).any(|d| d.path.contains(&p(7)));
+    let mut seen = 0;
+    while landing(&g).is_none() {
+        if g.state.tick.is_multiple_of(12) {
+            seen = g.state.tick;
+            g.world.rules.vision_range = 8;
+        }
+        g.tick(&[]);
+        g.world.rules.vision_range = 1;
+        assert!(!sails(&g), "{}", g.state.tick);
+        assert!(g.state.tick < 300, "상륙을 정하지 않는다");
+    }
+    assert_eq!(landing(&g).unwrap().waters, p(7));
+    // 상륙을 정한 뒤에도, 본 지 하루가 되지 않은 적보다 많지 않은 배는 떠나지 않는다.
+    while g.state.tick < seen + tuning::REMEMBER {
+        g.tick(&[]);
+        assert!(!sails(&g), "{}", g.state.tick);
+    }
+    // 하루가 지나면 호위가 떠난다.
+    g.until("the escorts sail", 2 * tuning::JUDGE_EVERY, sails);
+}
+
 /// 좁은 바다로 갈라진 제 땅끼리, 남는 사단을 모자란 땅으로 보낸다. 받는 땅에는 국경의 칸과 항구를 더한 다섯까지만 간다. 먼 땅과
 /// 적 군함이 막은 땅에는 보내지 않는다.
 #[test]

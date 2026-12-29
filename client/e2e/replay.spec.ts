@@ -5,8 +5,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
 import { fitted, join } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8144", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8144), viewport: { width: 1440, height: 860 } });
 test.setTimeout(120_000);
 
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/issue74-${name}.png` });

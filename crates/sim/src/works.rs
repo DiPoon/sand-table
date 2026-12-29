@@ -413,6 +413,12 @@ pub(crate) fn release_lost(provinces: &[ProvinceState], factions: &mut [FactionS
     }
 }
 
+/// 이 진영의 일이 모두 제 칸에 있는가. 칸의 주인을 바꾸는 쪽이 지키는 약속이다([`release_lost`]).
+pub(crate) fn all_at_home(state: &State, faction: FactionId) -> bool {
+    let mut works = state.factions[faction.index()].works.iter();
+    works.all(|w| w.job.all_sites(|p| state.controller(p) == Some(faction)))
+}
+
 /// 다 만든 사단을 내보낸다. 병력은 가득 차 있고 조직력은 0이다. 틱의 맨 끝에 하므로 나온 틱에는
 /// 싸우지도 회복하지도 않는다. 군함은 그 항구의 앞바다에 나온다.
 pub(crate) fn muster(world: &World, state: &mut State) {
@@ -628,7 +634,9 @@ fn start(faction: &mut FactionState, job: Job, by: Option<ByList>) -> Result<(),
     if faction.works.len() >= MAX_WORKS {
         return Err(Reject::WorksFull);
     }
-    faction.last_work += 1;
+    // 번호는 거둬도 다시 쓰지 않는다. 다 썼으면 멈추지 않고 거부한다.
+    let number = faction.last_work.checked_add(1);
+    faction.last_work = number.ok_or(Reject::WorksFull)?;
     faction.works.push(Work {
         id: WorkId(faction.last_work),
         job,
