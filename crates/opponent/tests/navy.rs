@@ -733,6 +733,55 @@ fn a_ship_does_not_go_to_its_station_past_a_stronger_one() {
     }
 }
 
+/// 길이나 자리에서 본 적 군함은 보이지 않게 돼도 하루는 있다고 친다. 바로 잊으면 비켜서서 다시 보내고, 가서 보고 또 비켜선다.
+#[test]
+fn a_ship_does_not_turn_back_to_those_it_no_longer_sees() {
+    // 지키는 나라의 배 하나는 제 항구 앞의 1로, 치는 나라의 둘째 배는 적 항구 앞의 6으로 간다. 적은 그 길이나 자리에 선다.
+    // (방침, 갈 자리, 적의 칸, 적마다의 조직력, 잊기 전에도 가는가)
+    for (policy, to, foe, theirs, goes) in [
+        (DEFEND, 1, 3, &[600][..], false),
+        (DEFEND, 1, 3, &[100], true),
+        (ATTACK, 6, 6, &[600], false),
+        (ATTACK, 6, 6, &[120, 120], false), // 힘으로는 이기지만 수가 모자란다
+    ] {
+        let mut world = chart(&["1~~~~~~2"]);
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 1, 7, None);
+        if policy == ATTACK {
+            add_ship(&mut world, 0, 1);
+            add_ship(&mut world, 0, 3);
+        } else {
+            add_ship(&mut world, 0, 5);
+        }
+        theirs.iter().for_each(|_| add_ship(&mut world, 1, foe));
+        let mut g = Match::new(world, [policy, None]);
+        g.world.rules.vision_range = 4;
+        let set = |g: &mut Match| {
+            let mut foes = theirs.iter();
+            for d in &mut g.state.divisions {
+                if d.unit_type == SHIP {
+                    let ours = d.faction == side(0);
+                    d.org = if ours { 300 } else { *foes.next().unwrap() };
+                }
+            }
+        };
+        set(&mut g);
+        g.tick(&[]);
+        g.world.rules.vision_range = 1;
+        let leaves = |g: &Match| g.of(0, true).any(|d| d.path.contains(&p(to)));
+        let mut went = leaves(&g);
+        for _ in 1..20 {
+            set(&mut g); // 서 있는 동안 회복하지 않는다
+            g.tick(&[]);
+            went |= leaves(&g);
+        }
+        assert_eq!(went, goes, "{to} {foe} {theirs:?}");
+        if !goes {
+            g.until("하루가 지나면 다시 간다", 24, leaves);
+        }
+    }
+}
+
 /// 좁은 바다로 갈라진 제 땅끼리, 남는 사단을 모자란 땅으로 보낸다. 받는 땅에는 국경의 칸과 항구를 더한 다섯까지만 간다. 먼 땅과
 /// 적 군함이 막은 땅에는 보내지 않는다.
 #[test]
