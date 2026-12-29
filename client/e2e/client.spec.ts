@@ -295,7 +295,32 @@ test.describe.serial("web client", () => {
     await joined();
     expect(page.workers(), "the staff runs in the page").toHaveLength(0);
     await expect(trouble).toContainText("작전 계산이 화면과 따로 돌지 못해");
-    await shot(page, "13-staff-in-page");
+    await test.step("it lies flat at the top, and leaves every tool to the pointer", async () => {
+      // Run by itself, this check finds the match not started yet.
+      const start = page.locator(".lobby").getByRole("button", { name: "시작", exact: true });
+      if (await start.isVisible()) await start.click();
+      await expect(page.locator(".lobby")).toBeHidden();
+      // Those before left the match, and the server stopped it: that banner is another one.
+      const stopped = page.locator(".unattended");
+      if (await stopped.isVisible()) await stopped.getByRole("button").click();
+      await expect(stopped).toBeHidden();
+      const { width, height } = page.viewportSize()!;
+      for (const wide of [390, 640, 1024, width]) {
+        await page.setViewportSize({ width: wide, height });
+        await expect.poll(async () => (await trouble.boundingBox())!.height, `${wide} wide`).toBeLessThan(80);
+        await shot(page, `13-staff-in-page-${wide}`);
+        const free = (tools: string) => expect.poll(() => page.locator(tools).evaluateAll((all) => all.filter((tool) => {
+          const { x, y, width, height } = tool.getBoundingClientRect();
+          return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".staffless");
+        }).map((tool) => tool.textContent)), `covered, ${wide} wide`).toEqual([]);
+        await expect(page.locator(".mapbar button")).toHaveCount(5);
+        await free(".mapbar button");
+        await page.getByRole("button", { name: "경제", exact: true }).click();
+        await expect(page.locator(".works .build-tool")).not.toHaveCount(0);
+        await free(".works .build-tool");
+        await page.getByRole("button", { name: "정치", exact: true }).click();
+      }
+    });
 
     // The same where the file is lost on the way.
     await page.unroute(thread);
