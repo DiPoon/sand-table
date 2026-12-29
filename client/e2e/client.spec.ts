@@ -277,4 +277,37 @@ test.describe.serial("web client", () => {
     await expect(page.locator(".join-message")).toHaveText("서버와 프로토콜 버전이 다릅니다. 페이지를 새로고침해 주세요.");
     await expect(page.locator(".toast")).toHaveCount(0);
   });
+
+  test("a page whose thread for the staff does not start says so, and a reload puts it right", async ({ page }) => {
+    const thread = /\/assets\/staff-worker[^/]*\.js$/;
+    const trouble = page.locator(".staffless");
+    const joined = () => page.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.session.ready);
+    const reload = () => Promise.all([page.waitForEvent("load"), trouble.getByRole("button", { name: "새로고침" }).click()]);
+    await page.goto("/");
+    const button = page.locator(".faction:enabled").first();
+    await expect(button).toBeEnabled();
+    await page.getByLabel("이름").fill("grace");
+    // The server has been built again with only the page changed: the version and the staff.wasm are the same, and just the
+    // file of the thread has another name.
+    await page.route(thread, (route) => route.fulfill({ status: 404 }));
+    await button.click();
+    await page.getByRole("button", { name: "참가하기" }).click();
+    await joined();
+    expect(page.workers(), "the staff runs in the page").toHaveLength(0);
+    await expect(trouble).toContainText("작전 계산이 화면과 따로 돌지 못해");
+    await shot(page, "13-staff-in-page");
+
+    // The same where the file is lost on the way.
+    await page.unroute(thread);
+    await page.route(thread, (route) => route.abort("connectionreset"));
+    await reload();
+    await joined();
+    await expect(trouble).toContainText("작전 계산이 화면과 따로 돌지 못해");
+
+    await page.unroute(thread);
+    await reload();
+    await joined();
+    expect(page.workers()).toHaveLength(1);
+    await expect(trouble).toBeHidden();
+  });
 });

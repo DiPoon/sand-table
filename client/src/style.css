@@ -1036,6 +1036,12 @@ input {
   font-weight: 500;
 }
 
+/* What it says takes two lines rather than the word on its button. */
+.banner.staffless button {
+  flex: none;
+  white-space: nowrap;
+}
+
 /* Nothing went wrong: it only says why the match stands still. */
 .banner.unattended {
   background: rgba(21, 25, 30, 0.95);
