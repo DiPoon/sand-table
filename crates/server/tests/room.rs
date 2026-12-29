@@ -19,7 +19,8 @@ use persist::{
     read_snapshot, snapshot_files,
 };
 use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
-use server::room::{ClientId, Event, Info, OUTBOX_CAPACITY, Room, RoomConfig};
+use server::outbox::{self, OUTBOX_CAPACITY, Queue};
+use server::room::{ClientId, Event, Info, Room, RoomConfig};
 use server::shelf::Kept;
 use server::storage::OpenError;
 use sim::testkit::{add_division, grid, order_to};
@@ -54,7 +55,7 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
 /// 접속 하나의 받는 쪽.
 struct Client {
     id: ClientId,
-    queue: mpsc::Receiver<Outgoing>,
+    queue: Queue,
     drop_reason: oneshot::Receiver<ErrorMessage>,
 }
 
@@ -73,7 +74,7 @@ impl Client {
 }
 
 fn join(room: &mut Room, id: u64, faction: &str, token: &str, capacity: usize) -> Client {
-    let (outbox, queue) = mpsc::channel(capacity);
+    let (outbox, queue) = outbox::channel(capacity);
     let (dropped, drop_reason) = oneshot::channel();
     room.handle(Event::Join {
         client: ClientId(id),
@@ -120,8 +121,12 @@ const CRIMSON: u8 = 2;
 #[test]
 fn a_dropped_client_leaves_no_stale_status() {
     let mut room = sample_room(None);
-    // Welcome, 스냅샷, 첫 상태만큼의 자리뿐이다.
-    let mut a = join(&mut room, 1, "azure", "", 3);
+    // Welcome, 스냅샷, 첫 상태와 오류 하나만큼의 자리뿐이다. 오류 뒤의 상태는 앞의 것을 대신하지 못한다.
+    let mut a = join(&mut room, 1, "azure", "", 4);
+    room.handle(Event::SetSpeed {
+        client: a.id,
+        speed: 99,
+    });
     let mut b = join(&mut room, 2, "crimson", "", 256);
 
     let (messages, _) = b.drain();
@@ -198,6 +203,58 @@ fn a_client_that_leaves_its_views_unread_is_dropped() {
         room.settle();
         assert!(!a.drain().1);
     }
+}
+
+/// 한 사람이 일시정지를 연타해도, 아직 읽지 못한 다른 사람은 끊기지 않는다. 밀린 상태는 쌓이지 않고 새것으로 바뀐다.
+#[test]
+fn pausing_over_and_over_drops_nobody() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    let mut b = join(&mut room, 2, "crimson", "", OUTBOX_CAPACITY);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    b.drain();
+    for nth in 0..1001 {
+        // 읽지 않는 사람이 낸 명령의 답이 사이에 끼어도 같다.
+        halt_many(&mut room, &b, 1);
+        room.handle(Event::SetPause {
+            client: a.id,
+            paused: nth % 2 == 0,
+        });
+        room.settle();
+        assert!(!a.drain().1); // 연타하는 쪽은 제때 읽는다
+        assert!(b.drop_reason.try_recv().is_err(), "dropped after {nth}");
+    }
+    let (messages, closed) = b.drain();
+    assert!(!closed);
+    let is_status = |m: &&Outgoing| matches!(m, Outgoing::Status(_));
+    assert_eq!(messages.iter().filter(is_status).count(), 1);
+    assert_eq!(results(&messages), 1001);
+    assert!(last_status(&messages).paused);
+}
+
+/// 대기실에서 제한 시간을 연타하면 모두에게 스냅샷이 간다. 그것도 쌓이지 않는다.
+#[test]
+fn choosing_time_limits_over_and_over_drops_nobody() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", OUTBOX_CAPACITY);
+    let mut b = join(&mut room, 2, "crimson", "", OUTBOX_CAPACITY);
+    b.drain();
+    for ticks in 1..=1000 {
+        room.handle(Event::SetTimeLimit {
+            client: a.id,
+            ticks,
+        });
+        room.settle();
+        assert!(!a.drain().1);
+        assert!(b.drop_reason.try_recv().is_err(), "dropped after {ticks}");
+    }
+    let (messages, closed) = b.drain();
+    assert!(!closed);
+    let [Outgoing::Snapshot { .. }, Outgoing::Status(status)] = &messages[..] else {
+        panic!("{} messages", messages.len());
+    };
+    assert_eq!(status.time_limit, Some(1000));
 }
 
 /// 명령을 쏟아붓기만 하고 답을 읽지 않으면 그 참가자만 끊는다.
