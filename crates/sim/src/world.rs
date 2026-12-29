@@ -44,7 +44,7 @@ pub struct UnitType {
     pub defense: i64,
     /// 이동 속도(km/틱).
     pub speed: i64,
-    /// 싸우지 않고 선 칸에 생산품이 있을 때 틱당 조직력 회복량.
+    /// 싸우지 않고 보급이 닿는 칸에 있을 때 틱당 조직력 회복량.
     pub org_recovery: i64,
     /// 전투 폭에서 차지하는 너비.
     pub width: i64,

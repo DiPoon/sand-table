@@ -6,7 +6,7 @@ mod common;
 
 use common::{Game, line, p, side, world};
 use sim::testkit::{Script, add_division, grid, mixed_grid};
-use sim::{Command, Order, PRODUCT, State, World};
+use sim::{Command, DivisionId, Order, PRODUCT, State, World};
 
 // ---- 만들기
 
@@ -333,6 +333,47 @@ fn a_battle_on_the_way_cuts_supply() {
         g.step();
         assert_eq!(g.d(1).org, if back { 310 } else { 300 }, "{fought:?}");
     }
+}
+
+/// 물러나는 동안에는 보급이 닿는 칸이어도 돌아오지 않는다. 닿으면 돌아오기 시작한다.
+#[test]
+fn a_retreating_division_does_not_recover() {
+    let mut world = line("0001");
+    world.provinces[0].hub = 1;
+    add_division(&mut world, 0, 2, None);
+    let mut g = Game::new(world);
+    let d = &mut g.state.divisions[0];
+    (d.retreating, d.org) = (true, 300);
+    d.path.push_back(p(1));
+    g.step();
+    assert!(g.d(1).retreating);
+    while g.d(1).retreating {
+        assert_eq!(g.d(1).org, 300);
+        g.step();
+    }
+    let arrived = g.d(1).org;
+    g.step();
+    assert_eq!((g.d(1).location, g.d(1).org), (p(1), arrived + 10));
+}
+
+/// 길의 싸움이 끝난 틱에 이미 이어진 것이다. 조직력은 전투 다음에, 그때의 칸으로 센다.
+#[test]
+fn organization_comes_back_in_the_tick_a_battle_ends() {
+    // 칸 0(허브) - 1 - 2, 적의 칸 3이 칸 1에 붙어 있다.
+    let mut world = world("0001", &[(0, 1), (1, 2), (1, 3)]);
+    world.provinces[0].hub = 1;
+    add_division(&mut world, 0, 2, None);
+    add_division(&mut world, 0, 1, None);
+    add_division(&mut world, 1, 3, None);
+    let mut g = Game::new(world);
+    g.state.divisions[0].org = 300;
+    g.break_in(3, 1);
+    g.step();
+    assert_eq!(g.d(1).org, 300, "길에서 싸우고 있다");
+    g.hurt(3, 9_999);
+    g.step();
+    assert!(g.state.division(DivisionId(3)).is_none(), "이번 틱에 졌다");
+    assert_eq!(g.d(1).org, 310);
 }
 
 /// 포위돼도 저절로 줄지 않는다. 병력은 쌓인 것으로 채우고, 조직력은 그대로다.

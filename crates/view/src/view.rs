@@ -167,7 +167,7 @@ pub struct OwnDetails {
     pub path: Vec<ProvinceId>,
     /// 다음 프로빈스까지 쌓은 진행도.
     pub progress: i64,
-    /// 지난 틱에 병력과 조직력을 되찾느라 쓴 생산품(1,000분의 1 단위).
+    /// 지난 틱에 병력을 되찾느라 쓴 생산품(1,000분의 1 단위).
     pub received: i64,
     /// 속한 군단.
     pub army: Option<ArmyId>,

@@ -6,8 +6,8 @@ mod common;
 use common::{Game, line, p, send, side, world};
 use sim::testkit::{add_division, add_rail, plains};
 use sim::{
-    Command, DivisionId, Order, PRODUCT, ProvinceId, RejectReason as Reject, SendId, Terrain,
-    TerrainId,
+    Command, DivisionId, Order, PRODUCT, Planned, ProvinceId, RejectReason as Reject, SendId,
+    Terrain, TerrainId,
 };
 
 /// 철도가 없는 구간은 조금만, 철도는 레벨만큼 나른다. 가장 좁은 구간이 전체를 정한다.
@@ -306,6 +306,10 @@ fn a_send_is_refused_once_the_numbers_have_run_out() {
         faction: side(0),
         order: send(&[0, 1], 1),
     };
+    // 접수할 때 이미 거부한다. 같은 틱에 먼저 접수한 것이 쓸 번호까지 센다.
+    let mut planned = Planned::default();
+    let accepted = [(); 2].map(|()| g.engine.plan(&g.state, &command, &mut planned));
+    assert_eq!(accepted, [Ok(()), Err(Reject::SendsFull)]);
     let twice = [command.clone(), command];
     assert_eq!(g.give(&twice), [Reject::SendsFull]);
     assert_eq!(g.state.sends[0].last, u32::MAX);
