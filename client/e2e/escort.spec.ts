@@ -203,4 +203,64 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await page.waitForFunction((t) => window.sandtable.store.tick > t + 2, await page.evaluate(() => window.sandtable.store.tick));
     expect((await mine()).picked).toEqual(all.slice(1));
   });
+
+  await test.step("a division raised while the corps gathers at sea stays where it is, and the page says how to take it along", async () => {
+    await pause(page);
+    const before = await page.evaluate(() => Math.max(...window.sandtable.store.divisions.filter((d) => d.own).map((d) => d.id)));
+    // A sea so far off that they are still on their way when the division is there.
+    const sea = await page.evaluate((ship) => {
+      const { store } = window.sandtable;
+      const st = store.static!;
+      const seen = new Set([store.division(ship)!.province]);
+      let edge = [...seen];
+      for (let far = 0; far < 9 && edge.length; far++) {
+        const next = [...new Set(edge.flatMap((p) => st.lanes[p]))].filter((p) => st.isSea(p) && !seen.has(p));
+        if (!next.length) break;
+        for (const p of next) seen.add(p);
+        edge = next;
+      }
+      return edge[0];
+    }, ships[0]);
+    await page.evaluate((armyId) => {
+      const { store, session } = window.sandtable;
+      const hubs = store.provinces.map((p, id) => ({ id, p })).filter(({ p }) => p.own && p.hub > 0 && !p.inBattle);
+      const { id } = hubs.sort((a, b) => b.p.own!.stock - a.p.own!.stock)[0];
+      session.command({ case: "raise", value: { province: id, unitType: 0, armyId, count: 1 } });
+    }, corps.id);
+    // The last tenth of the work is what the march has to outlast.
+    await resume(page);
+    await page.waitForFunction((army) => {
+      const { store } = window.sandtable;
+      const work = store.works.find((w) => w.army === army);
+      return work && work.progress >= 0.9 * Number(store.static!.unitTypes[work.unitType].raiseCost);
+    }, corps.id, { timeout: 90_000 });
+    await pause(page);
+    await card(page, corps.name).click();
+    const at = await look(page, sea);
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect(card(page, corps.name)).toContainText("모으는 중");
+    await resume(page);
+    await page.waitForFunction(([army, before]) => window.sandtable.store.divisions.some((d) => d.own && d.army === army && d.id > before), [corps.id, before], { timeout: 90_000 });
+    await expect(page.locator(".toast", { hasText: "군단이 바다에 모여 있어 나온 곳에서 기다립니다" })).toBeVisible();
+    await pause(page);
+    await card(page, corps.name).click();
+    const apart = page.locator(".slots .apart");
+    await expect(apart).toHaveText("따로 기다림 1");
+    await expect(card(page, corps.name)).toContainText("모으는 중");
+    await shot(page, "raised-waits");
+    await apart.click();
+    const [picked, ...rest] = await page.evaluate(() => [...window.sandtable.selected]);
+    expect([picked > before, rest]).toEqual([true, []]);
+    // The row says so in the list, and the panel at length once it is picked on the map.
+    await expect(page.locator("li .doing", { hasText: "따로 기다림" })).toHaveCount(1);
+    await page.evaluate((id) => window.sandtable.selectOnly(id), picked);
+    await expect(page.locator(".status-line", { hasText: "이 사단은 부르지 않음" })).toBeVisible();
+    await shot(page, "raised-waits-panel");
+    // Once the corps is told anew it is called with the others.
+    await card(page, corps.name).click();
+    const again = await look(page, sea);
+    await page.mouse.click(again.x, again.y, { button: "right" });
+    await expect(apart).toHaveCount(0);
+    await expect.poll(() => page.evaluate((id) => window.sandtable.store.division(id)!.path.at(-1), picked)).toBe(sea);
+  });
 });
