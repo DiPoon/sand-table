@@ -100,7 +100,7 @@ pub struct Army {
     /// 거기서는 떠났던 사단도 새로 나온 사단도 모이러 온다.
     pub(crate) uncalled: Option<Vec<DivisionId>>,
     /// 다 모여 다음 명령을 기다리는 바다 칸. 집결은 끝났지만, 그 바다에 선 사단이 남아 있고 다른 일이 없는 동안은 `uncalled`를 이어
-    /// 적는다. 화면이 따로 기다리는 사단을 알리는 데에만 쓴다: 사단이 무엇을 따르는지는 바꾸지 않는다([`followed`]).
+    /// 적는다. 화면이 따로 기다리는 사단을 알리는 데에만 쓴다: 사단이 무엇을 따르는지는 바꾸지 않는다.
     pub lies_at: Option<ProvinceId>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
     pub pins: Vec<(ProvinceId, ArmyId)>,
