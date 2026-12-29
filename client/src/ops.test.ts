@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { ArmyViewSchema, CommandSchema, DeltaSchema, SnapshotSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { assignable, blocked, covers, frontSize, independent, orderCommand, orderMarkers, restOfCoast, shared, sharers, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
+import { assignable, blocked, covers, frontSize, independent, LED_IN_FULL, orderCommand, orderMarkers, restOfCoast, shared, sharers, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
 import type { Staff } from "./staff";
 import { type Army, type Mission, type Division, Store, StaticInfo, type Task } from "./store";
 import { waitLabel } from "./strings";
@@ -819,4 +821,9 @@ describe("while nobody here can tell what an order takes on", () => {
     plans.sent(3, click(army, destroy(8), 1n));
     expect(plans.orders(army).queue[0]).toEqual(army.queue[0]);
   });
+});
+
+it("tells the number of divisions a commander leads in full as the server has it", () => {
+  const rules = readFileSync(join(import.meta.dirname, "../../data/rules.yaml"), "utf8");
+  expect(Number(/^ {2}army_size: (\d+)/m.exec(rules)?.[1])).toBe(LED_IN_FULL);
 });

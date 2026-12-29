@@ -116,7 +116,7 @@ export const S = {
     found: (): string => "새 군단은 판이 흘러야 만들어집니다. 판이 멈춰 있으면 Space로 흐르게 하세요.",
     done: "모든 군단이 싸우러 갑니다. 길을 찾고 싸우고 회복하는 것은 군단이 알아서 합니다.",
     spends: "남는 생산품도 저절로 쓰입니다.",
-    change: "명령은 언제든 바꿀 수 있습니다. 군단장을 앉히면 군단이 그 사람의 성향대로 싸웁니다.",
+    change: "명령은 언제든 바꿀 수 있습니다. 군단을 고르고 아래 목록에서 군단장을 앉히면 신중하게도 공격적으로도 싸웁니다.",
     aim: "시간이 끝날 때 위에 보이는 생산이 많은 쪽이 이깁니다.",
     paused: "지금은 판이 멈춰 있습니다. Space로 다시 시작하세요.",
     skip: "건너뛰기",
@@ -1113,15 +1113,16 @@ export const S = {
   armyDivisions: (n: number) => `사단 ${n}`,
   noCommander: "군단장 없음 · 균형",
   commander: "군단장",
+  /** Before the list: whose it is. With several corps picked it is that of one of them. */
+  commanderOf: (corps: string) => `${corps} 군단장`,
   /** What stands over the commanders of one kind in the list, and how many of them have no corps. */
   commanderKind: (stance: Stance, free: number, all: number) => `${S.stances[stance]} · ${free ? `${all}명 중 ${free}명 남음` : `${all}명 모두 앉아 있음`}`,
-  /** What everyone of that kind gives: the same for all, so that a name decides nothing. */
+  /** What everyone of that kind gives: the same for all, so that a name decides nothing. In two lines, or a narrow window cuts it off. */
   commanderGives: (stance: Stance, needs: { minOrg: number; minStrength: number } | undefined, attack: number, defense: number) => [
     ...(needs ? [`조직력 ${needs.minOrg / 10}% · 병력 ${needs.minStrength / 10}%부터 공격에 나섬`] : []),
-    S.stanceHints[stance],
-    ...(attack ? [`공격 ${signed(attack)}%`] : []),
-    ...(defense ? [`방어 ${signed(defense)}%`] : []),
-  ].join(" · "),
+    [...(attack ? [`공격 ${signed(attack)}%`] : []), ...(defense ? [`방어 ${signed(defense)}%`] : []), S.stanceHints[stance]].join(" · "),
+  ],
+  commanderShared: (size: number) => `공격과 방어는 사단이 ${size}개를 넘으면 줄어듦`,
   commanderTaken: (name: string, corps: string) => `${name} · ${corps}에서 데려오기`,
   stances: {
     [Stance.UNSPECIFIED]: "",

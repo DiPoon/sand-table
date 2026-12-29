@@ -46,6 +46,9 @@ export type ArmyOrder =
   | { case: "favorCorps"; value: { armyId: number; on: boolean } }
   | { case: "receiveDivisions"; value: { armyId: number; on: boolean } };
 
+/** Up to so many divisions a commander gives his corps all of his numbers, and less to more (`operations.army_size` in data/rules.yaml: the server does not send it). */
+export const LED_IN_FULL = 20;
+
 export type ArmyCommand = ArmyOrder | { case: "setCommander"; value: { armyId: number; commander: number } };
 
 interface Pending {

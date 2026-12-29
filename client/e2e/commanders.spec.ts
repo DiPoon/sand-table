@@ -30,13 +30,25 @@ test("a corps fights the way of its commander, and there are three of each kind"
     await expect(chosen(page)).toHaveText(nobody);
     expect(await kinds(page)).toEqual(["신중 · 3명 중 3명 남음", "균형 · 3명 중 3명 남음", "공격적 · 3명 중 3명 남음"]);
     await expect(list(page).locator("option.gives")).toHaveText([
-      "조직력 90% · 병력 75%부터 공격에 나섬 · 지역 점령에서 접경 칸마다 사단 하나를 남김 · 방어 +5%",
-      "조직력 65% · 병력 45%부터 공격에 나섬 · 지역 점령에 사단 절반을 내보냄 · 공격 +3% · 방어 +2.5%",
-      "조직력 30% · 병력 15%부터 공격에 나섬 · 지역 점령에 사단을 모두 내보냄 · 공격 +6%",
+      "조직력 90% · 병력 75%부터 공격에 나섬", "방어 +5% · 지역 점령에서 접경 칸마다 사단 하나를 남김",
+      "조직력 65% · 병력 45%부터 공격에 나섬", "공격 +3% · 방어 +2.5% · 지역 점령에 사단 절반을 내보냄",
+      "조직력 30% · 병력 15%부터 공격에 나섬", "공격 +6% · 지역 점령에 사단을 모두 내보냄",
     ]);
     expect(await list(page).locator("option.gives").evaluateAll((all) => all.every((o) => (o as HTMLOptionElement).disabled))).toBe(true);
+    await expect(list(page).locator("option.shared")).toHaveText("공격과 방어는 사단이 20개를 넘으면 줄어듦");
     await expect(page.getByLabel("성향")).toHaveCount(0);
     await shot(page, "commanders");
+  });
+
+  await test.step("with two corps picked it says whose commander it is, and only that corps gets one", async () => {
+    const of = (id: number) => page.evaluate((id) => `${window.sandtable.store.army(id)!.name} 군단장`, id);
+    await expect(page.locator(".commander-of")).toHaveText(await of(corps[0]));
+    await card(page, corps[1]).click({ modifiers: ["Control"] });
+    await expect(page.locator(".commander-of")).toHaveText(await of(corps[1]));
+    await list(page).selectOption({ label: "공격적인 멧돼지" });
+    await expect(card(page, corps[1]).locator(".army-commander")).toHaveText("공격적인 멧돼지");
+    await expect(card(page, corps[0]).locator(".army-commander")).toHaveText(nobody);
+    await list(page).selectOption({ label: nobody });
   });
 
   await test.step("once all of a kind have a corps it says so, and one of them is taken from his", async () => {
