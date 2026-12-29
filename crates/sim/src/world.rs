@@ -277,13 +277,30 @@ pub struct ModeThreshold {
     pub min_strength: i64,
 }
 
-/// 지휘관(`commanders.yaml`). 군단에 앉아 그 군단의 사단에 두 수치를 준다(rules.md §9).
+/// 군단의 성향. 군단에 앉은 군단장의 것이고, 군단장이 없으면 균형이다(operations.md §6).
+///
+/// 엔진은 쓰지 않는다. 참모가 언제 사단을 내보내고 얼마나 남겨 둘지를 이것으로 정한다.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stance {
+    /// 신중: 접경 한 칸에 한 사단을 남기고, 많이 회복한 뒤에 나선다.
+    Cautious,
+    /// 균형: 절반까지 내보낸다.
+    #[default]
+    Balanced,
+    /// 공격적: 전부 내보낼 수 있고, 덜 회복해도 나선다.
+    Aggressive,
+}
+
+/// 지휘관(`commanders.yaml`). 군단에 앉아 그 군단의 사단에 두 수치를 준다(rules.md §9). 성향은 엔진이 쓰지 않는다.
+/// 접속할 때 정적 데이터로 나가 참모가 쓴다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commander {
-    /// 데이터 파일의 키(`bold`).
+    /// 데이터 파일의 키(`careful_1`).
     pub key: String,
     /// 표시용 이름.
     pub name: String,
+    /// 이 사람이 앉은 군단의 성향.
+    pub stance: Stance,
     /// 공격 전선에 선 사단의 공격력(‰).
     pub attack_bonus: i64,
     /// 방어 측으로 받는 피해의 감소(‰).

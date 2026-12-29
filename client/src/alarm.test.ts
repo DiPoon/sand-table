@@ -4,7 +4,7 @@ import { create } from "@bufbuild/protobuf";
 import { beforeEach, describe, expect, it } from "vitest";
 import { alarms, alarmText, foothold, heldLands } from "./alarm";
 import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, Lack, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, Lack, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { seaNotices, SeaWatch } from "./sea-news";
 import { standing } from "./standing";
 import { type Army, type Division, type Mission, StaticInfo, Store } from "./store";
@@ -24,7 +24,7 @@ const front = (more: Partial<Mission> = {}): Mission => ({
   kind: MissionKind.FRONT, targets: [], territory: [], borders: [], nations: [], everyone: true, ports: [1, 3], coast: [0], shore: false, ...more,
 });
 const army = (more: Partial<Army> = {}): Army => ({
-  id: 1, name: "1", commander: 0, founded: 0, place: 1, stance: Stance.BALANCED, queue: [front()], orderIds: [1n], lastOrderId: 1n, running: true, wait: Wait.UNSPECIFIED,
+  id: 1, name: "1", commander: 0, founded: 0, place: 1, queue: [front()], orderIds: [1n], lastOrderId: 1n, running: true, wait: Wait.UNSPECIFIED,
   field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], due: [1, 3], sweepLost: false, gathered: false, resumes: false,
   endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });

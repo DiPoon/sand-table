@@ -2,13 +2,14 @@
 
 import { heldLands } from "../alarm";
 import { nationNames } from "../area";
-import { MissionKind, ProductionProgress, Stance } from "../gen/sandtable/v1/staff_pb";
+import { Stance } from "../gen/sandtable/v1/sandtable_pb";
+import { MissionKind, ProductionProgress } from "../gen/sandtable/v1/staff_pb";
 import { placeName } from "../names";
-import { type ArmyCommand, type Tool, borderCells, frontSize, independent, MAX_WAYPOINTS, restOfCoast, startable, stoppable, unmanned } from "../ops";
+import { type ArmyCommand, type Tool, borderCells, frontSize, independent, LED_IN_FULL, MAX_WAYPOINTS, restOfCoast, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
 import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, type Sorties, watchFacts, watchOf } from "../fleets";
 import { type Doing, doing, groupOf } from "../roster";
-import type { Army, Mission, Store } from "../store";
+import type { Army, Mission, StaticInfo, Store } from "../store";
 import { directlyLed, standing } from "../standing";
 import { missionName, S } from "../strings";
 import { el, Press } from "./dom";
@@ -98,6 +99,41 @@ function options(select: HTMLSelectElement, none: string, items: { id: number; n
   select.value = String(value);
 }
 
+/** All that a corps gets from this commander, or without one, line by line. */
+function gives(st: StaticInfo, id: number): string[] {
+  const stance = st.stance(id);
+  const c = st.commander(id);
+  return S.commanderGives(stance, st.thresholds[stance - Stance.CAUTIOUS], (c?.attackBonus ?? 0) / 10, (c?.defenseBonus ?? 0) / 10);
+}
+
+/** The same in one line, for the hint. */
+const givesAll = (st: StaticInfo, id: number) => [...gives(st, id), ...(st.commander(id) ? [S.commanderShared(LED_IN_FULL)] : [])].join(" · ");
+
+/** The commanders by kind, with what each kind gives, how many are left of it and which corps has the others. */
+function commanders(select: HTMLSelectElement, st: StaticInfo, plans: readonly Army[], army: Army) {
+  const seats = new Map(plans.filter((a) => a.commander && a.id !== army.id).map((a) => [a.commander, a.name]));
+  const key = JSON.stringify([army.id, army.commander, [...seats]]);
+  if (key !== select.dataset.items) {
+    select.dataset.items = key;
+    select.replaceChildren();
+    el("option", "", select, S.noCommander).value = "0";
+    el("option", "shared", select, S.commanderShared(LED_IN_FULL)).disabled = true;
+    for (const stance of [Stance.CAUTIOUS, Stance.BALANCED, Stance.AGGRESSIVE]) {
+      const kind = st.commanders.filter((c) => c.stance === stance);
+      if (!kind.length) continue;
+      const free = kind.filter((c) => c.id !== army.commander && !seats.has(c.id)).length;
+      const group = el("optgroup", "", select);
+      group.label = S.commanderKind(stance, free, kind.length);
+      for (const line of gives(st, kind[0].id)) el("option", "gives", group, line).disabled = true;
+      for (const c of kind) {
+        const [name, corps] = [c.name || c.key, seats.get(c.id)];
+        el("option", "", group, corps === undefined ? name : S.commanderTaken(name, corps)).value = String(c.id);
+      }
+    }
+  }
+  select.value = String(army.commander);
+}
+
 export class ArmyBar {
   readonly root: HTMLElement;
   private readonly cards: HTMLElement;
@@ -115,7 +151,7 @@ export class ArmyBar {
   private readonly erase: HTMLButtonElement;
   private readonly size: HTMLSelectElement;
   private readonly commander: HTMLSelectElement;
-  private readonly stance: HTMLSelectElement;
+  private readonly commanderOf: HTMLElement;
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
@@ -225,13 +261,8 @@ export class ArmyBar {
     }
 
     const formation = el("div", "formation", this.actionsRow);
+    this.commanderOf = el("span", "commander-of", formation);
     this.commander = property(formation, "commander", S.commander);
-    this.stance = property(formation, "stance", S.stance);
-    for (const stance of [Stance.CAUTIOUS, Stance.BALANCED, Stance.AGGRESSIVE] as const) {
-      const option = el("option", "", this.stance, S.stances[stance]);
-      option.value = String(stance);
-      option.title = S.stanceHints[stance];
-    }
     this.favor = button(formation, "favor", S.favor);
     this.favor.title = S.favorHint;
     this.parent = property(formation, "parent", S.parent);
@@ -401,7 +432,7 @@ export class ArmyBar {
       box.classList.toggle("own-orders", own);
       const c = st.commander(army.commander);
       const commander = c ? c.name || c.key : S.noCommander;
-      el("span", "army-commander", card, commander).title = commander;
+      el("span", "army-commander", card, commander).title = `${commander} · ${givesAll(st, army.commander)}`;
       const line = el("span", "army-line", card);
       el("span", "", line, S.armyDivisions(troops.get(army.id) ?? 0));
       note(line);
@@ -522,7 +553,7 @@ export class ArmyBar {
     this.cancel.disabled = !commanded.some(independent);
     this.cancel.onclick = () => this.actions.cancel();
 
-    this.commander.hidden = this.stance.hidden = this.parent.hidden = this.favor.hidden = army.field;
+    this.commanderOf.hidden = this.commander.hidden = this.parent.hidden = this.favor.hidden = army.field;
     // The brush takes their room while it is in hand.
     this.corpsTools.hidden = army.field || tool === "occupy";
     const several = state.picked.size;
@@ -534,13 +565,10 @@ export class ArmyBar {
       options(this.sector, S.sectorAuto, members, state.sector);
       this.disband.onclick = () => this.actions.send({ case: "disbandField", value: { armyId } });
     } else {
-      options(this.commander, S.noCommander, st.commanders.map((c) => ({ id: c.id, name: c.name || c.key })), army.commander);
+      commanders(this.commander, st, plans, army);
+      this.commanderOf.textContent = this.commanderOf.title = S.commanderOf(army.name);
       this.commander.onchange = () => this.actions.send({ case: "setCommander", value: { armyId, commander: Number(this.commander.value) } });
-      const commander = st.commander(army.commander);
-      this.commander.title = commander ? S.commanderHint(commander.attackBonus / 10, commander.defenseBonus / 10) : S.commander;
-      if (Number(this.stance.value) !== army.stance) this.stance.value = String(army.stance);
-      this.stance.title = `${S.stance} · ${S.stanceHints[army.stance]}`;
-      this.stance.onchange = () => this.actions.send({ case: "setStance", value: { armyId, stance: Number(this.stance.value) } });
+      this.commander.title = `${S.commander} · ${givesAll(st, army.commander)}`;
       // For the picked corps together: on for all of them, or off once all have it.
       const marks = [
         { b: this.favor, with: store.supply.favored, order: "favorCorps" },

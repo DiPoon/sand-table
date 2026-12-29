@@ -11,7 +11,7 @@ import {
   WorkKind,
   type DivisionView,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack, MissionKind, StaffPlanSchema, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Lack, MissionKind, StaffPlanSchema, Wait } from "./gen/sandtable/v1/staff_pb";
 import { railLook } from "./ground";
 import { railShown } from "./rails";
 import { edgeKey, Store } from "./store";
@@ -253,13 +253,13 @@ describe("Store", () => {
     const orderIds = [1n, lastOrderId - 2n, lastOrderId];
     const id = 2 ** 30;
     const field = { id, name: "Field", field: true, pins, sectors: pins, queue, orderIds, lastOrderId, running: true };
-    const plan = () => wire(StaffPlanSchema, { armies: [{ id: 1, parent: id, destination: 0, stance: Stance.CAUTIOUS }, field] });
+    const plan = () => wire(StaffPlanSchema, { armies: [{ id: 1, parent: id, destination: 0 }, field] });
     const given = plan();
     store.snapshot(wire(SnapshotSchema, { tick: 10n, armies: [{ id: 1, commander: 2 }, { id: 4, name: "Fourth" }] }), given);
     expect(store.armies.map((a) => a.id)).toEqual([1, 4, id]);
     expect(store.corps().map((a) => a.id)).toEqual([1, 4]);
-    expect(store.army(1)).toMatchObject({ parent: id, destination: 0, commander: 2, stance: Stance.CAUTIOUS });
-    expect(store.army(4)).toMatchObject({ name: "Fourth", stance: Stance.BALANCED, queue: [] }); // the staff has not seen it yet
+    expect(store.army(1)).toMatchObject({ parent: id, destination: 0, commander: 2 });
+    expect(store.army(4)).toMatchObject({ name: "Fourth", commander: 0, queue: [] }); // the staff has not seen it yet
     expect(store.army(id)?.destination).toBeUndefined();
     given.armies[1].queue[0].borders[0].friendly = 0;
     given.armies[1].queue[2].territory.reverse();

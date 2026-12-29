@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { Halt, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, Lack, MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Halt, Stance, StaticDataSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Ending, Lack, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { directlyLed, standing } from "./standing";
 import { type Army, type Division, type Mission, Store, StaticInfo } from "./store";
 
@@ -12,10 +12,11 @@ const st = new StaticInfo(create(StaticDataSchema, {
   edges: [{ a: 0, b: 1 }, { a: 1, b: 2 }],
   unitTypes: [{ key: "infantry", maxStrength: 100, maxOrg: 100 }],
   operations: { thresholds: [{ minOrg: 900n, minStrength: 750n }, { minOrg: 650n, minStrength: 450n }, { minOrg: 300n, minStrength: 150n }] },
+  commanders: [{ stance: Stance.CAUTIOUS }, { stance: Stance.BALANCED }, { stance: Stance.AGGRESSIVE }],
 }));
 const mission = (kind: MissionKind): Mission => ({ kind, targets: [2], territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false });
 const army = (id: number, more: Partial<Army> = {}): Army => ({
-  id, name: `${id}`, commander: 0, founded: 0, place: id, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
+  id, name: `${id}`, commander: 0, founded: 0, place: id, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
   field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], due: [], sweepLost: false, gathered: false, resumes: false,
   endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
 });
@@ -110,18 +111,19 @@ describe("what a corps is at", () => {
     expect(told(true, 1, 2).short).toBe("호위받아 건너는 중");
   });
 
-  it("counts the divisions that recover by the stance of their corps, not those that retreat or go by direct orders", () => {
+  it("counts the divisions that recover by the stance of the commander of their corps, not those that retreat or go by direct orders", () => {
     const tired = { org: 70 };
     const divisions = [
       division(1, tired), division(2, tired), division(3, { strength: 40 }), division(4), division(5, { ...tired, retreating: true }),
       division(6, { org: 10, post: -1, path: [0] }), division(7, { org: 10, army: 2 }),
     ];
-    const a = (stance: Stance) => army(1, { ...destroy, running: true, wait: Wait.RECOVERING, stance });
-    expect(short(a(Stance.CAUTIOUS), divisions)).toBe("회복 중 3");
-    expect(short(a(Stance.BALANCED), divisions)).toBe("회복 중 1");
+    const a = (commander: number) => army(1, { ...destroy, running: true, wait: Wait.RECOVERING, commander });
+    // Nobody in command is as good as a balanced one.
+    expect([0, 1, 2].map((id) => short(a(id), divisions))).toEqual(["회복 중 1", "회복 중 3", "회복 중 1"]);
+    expect(short(a(3), divisions)).toBe("회복 중"); // of nobody
     // A field army asks each corps of it, but not one with orders of its own.
     const field = army(9, { field: true, ...destroy, running: true, wait: Wait.RECOVERING });
-    const under = [army(1, { parent: 9, stance: Stance.CAUTIOUS }), army(2, { parent: 9 }), army(3, { parent: 9, ...destroy })];
+    const under = [army(1, { parent: 9, commander: 1 }), army(2, { parent: 9 }), army(3, { parent: 9, ...destroy })];
     expect(short(field, [...divisions, division(8, { org: 10, army: 3 })], under)).toBe("회복 중 4");
   });
 

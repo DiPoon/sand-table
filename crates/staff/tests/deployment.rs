@@ -4,8 +4,8 @@ mod common;
 
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, add_division, grid};
-use sim::{ArmyId, DivisionId, FactionId, ProvinceId, World};
-use staff::{Assignment, Mission, Order, Stance, Task, Wait};
+use sim::{ArmyId, DivisionId, FactionId, ProvinceId, Stance, World};
+use staff::{Assignment, Mission, Order, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
 const B: ArmyId = ArmyId(2);
@@ -522,6 +522,50 @@ fn occupation_balances_defense_and_attack_according_to_the_stance() {
             assert_ne!(state.controller(p(target + 1)), Some(ours()));
         }
     }
+}
+
+/// 군단장을 바꿔 앉히면 그 사람의 성향으로 자리를 다시 나눈다. 접속이 끊긴 사이에 바뀌었어도 돌아온 참모가 그렇게 한다.
+#[test]
+fn another_commander_divides_the_corps_anew() {
+    let out = |state: &State| {
+        let sent = state.divisions.iter();
+        sent.filter(|d| d.assignment == Assignment::Occupy).count()
+    };
+    for away in [false, true] {
+        let engine = Engine::new(board(6, 2, &[0, 6], &[])).choose(A, Stance::Cautious);
+        let area = Task::Occupy(vec![p(2), p(3), p(8), p(9)]);
+        let (mut engine, mut state) = launch(engine, area);
+        assert_eq!(out(&state), 0);
+        if away {
+            state.seat_unseen(A, Stance::Aggressive);
+            state = state.reloaded();
+        } else {
+            state.seat(A, Stance::Aggressive);
+        }
+        run(&mut engine, &mut state, 2);
+        assert_eq!(out(&state), 2, "away: {away}");
+    }
+}
+
+/// 군단장이 신중한 사람으로 바뀌어도, 벌어진 공격은 새 문턱에 못 미친다고 물리지 않는다.
+#[test]
+fn another_commander_calls_no_attack_off() {
+    let world = board(6, 2, &[1, 7], &[]);
+    let engine = Engine::new(world).choose(A, Stance::Aggressive);
+    let (mut engine, mut state) = launch(engine, Task::Destroy(p(5)));
+    run(&mut engine, &mut state, 1);
+    let attacks = |state: &State| {
+        let sent = state.divisions.iter();
+        sent.filter(|d| d.assignment == Assignment::Occupy).count()
+    };
+    assert_eq!(attacks(&state), 2);
+    // 신중한 사람의 문턱(90%)에 못 미친다.
+    for d in &mut state.divisions {
+        d.org = 500;
+    }
+    state.seat(A, Stance::Cautious);
+    run(&mut engine, &mut state, 1);
+    assert_eq!(attacks(&state), 2);
 }
 
 #[test]

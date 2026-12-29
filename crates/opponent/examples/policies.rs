@@ -9,7 +9,7 @@
 //! 명령도 내지 않으므로, 앉아서 보기만 하는 사람을 대신한다. 없으면 `-`다.
 //!
 //! 판마다 한 줄에 나라마다 `이름[*]:처음 치러 나선 틱/처음 남의 칸을 얻은 틱/진 틱/끝의 생산 몫(‰)/칸/공장 레벨의
-//! 합/사단/멈춘 창설/거기 묶인 생산품/멈춘 횟수/한 창설이 가장 많이 멈춘 횟수/이은 것을 다시 멈추기까지 가장 짧은 틱`을 적는다.
+//! 합/사단/멈춘 창설/거기 묶인 생산품/멈춘 횟수/한 창설이 가장 많이 멈춘 횟수/이은 것을 다시 멈추기까지 가장 짧은 틱/앉아 있던 군단장을 바꾼 횟수`를 적는다.
 //! `*`는 처음부터 치는 나라이고, 없던 일은 `-`다. 남의 칸은 시작할 때 다른 나라의 것이던 칸이다. 멈춘 것은 자동 생산이
 //! 재고를 기다리느라 멈춘 사단 창설만 센다.
 
@@ -45,6 +45,8 @@ struct Seen {
     resumed: BTreeMap<WorkId, u64>,
     /// 이은 것을 다시 멈추기까지 가장 짧았던 틱.
     shortest: Option<u64>,
+    /// 군단장이 앉아 있는 군단에 다른 사람을 앉힌 횟수.
+    reseated: u32,
 }
 
 /// 재고를 기다리느라 멈추고 잇는 명령의 표지([`sim::ByList::mark`]).
@@ -58,6 +60,10 @@ impl Seen {
             works.any(|w| w.id == *id && matches!(w.job, Job::Raise { .. }))
         };
         for order in orders {
+            if let Order::SetCommander { army, .. } = order {
+                let led = state.armies[army.id.index().unwrap()].commander.is_some();
+                self.reseated += u32::from(led);
+            }
             let Order::PauseWorks {
                 works,
                 paused,
@@ -200,7 +206,7 @@ fn main() {
                 ""
             };
             print!(
-                " {}{mark}:{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
+                " {}{mark}:{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
                 key(index),
                 or_dash(seen.launched),
                 or_dash(seen.took),
@@ -213,7 +219,8 @@ fn main() {
                 seen.tied / PRODUCT,
                 seen.pauses.values().sum::<u32>(),
                 seen.pauses.values().max().unwrap_or(&0),
-                or_dash(seen.shortest)
+                or_dash(seen.shortest),
+                seen.reseated
             );
             asleep += u32::from(seen.took.is_none() && idle != Some(index));
             lost += u32::from(seen.lost.is_some());

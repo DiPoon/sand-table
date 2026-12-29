@@ -6,6 +6,7 @@ use sim::{ArmyId, FactionId, ProvinceId};
 use staff::{Map, Order, Staff};
 use view::View;
 
+use crate::commanders::Duty;
 use crate::ground::Ground;
 use crate::lanes::Lanes;
 use crate::navy::{Landing, Navy};
@@ -163,6 +164,15 @@ impl General {
     /// 땅에서 치러 나간 군단인가.
     fn attacks(&self, id: ArmyId) -> bool {
         self.offensive.as_ref().is_some_and(|o| o.uses(id))
+    }
+
+    /// 군단이 지금 맡은 일. 군단장을 고르는 데 쓴다.
+    pub(crate) fn duty(&self, id: ArmyId) -> Duty {
+        match &self.offensive {
+            _ if self.navy.uses(id) => Duty::Strike,
+            Some(offensive) if offensive.uses(id) => offensive.duty(),
+            _ => Duty::Guard,
+        }
     }
 
     /// 빼앗기고 있어 `target`을 치러 나서지 못하는가. 거두는 문턱보다 낮다([`tuning::CALM`]).

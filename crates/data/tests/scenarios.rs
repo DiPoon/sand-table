@@ -41,7 +41,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "5e01856fc3cbe848a2103c2d6f2cc90c024bf51da464b9affd9c0aa395c90cf7"
+        "3e197f7fbbee6017c0dd3a4a9f14ba01f24741e056cf4c076bf7c0366d982f10"
     );
 }
 
@@ -248,12 +248,14 @@ fn committed_scenarios_fill_every_field() {
         for Commander {
             key,
             name,
+            stance,
             attack_bonus,
             defense_bonus,
         } in commanders
         {
             mark("commander.key", !key.is_empty());
             mark("commander.name", !name.is_empty());
+            mark("commander.stance", stance != sim::Stance::default());
             mark("commander.attack_bonus", attack_bonus != 0);
             mark("commander.defense_bonus", defense_bonus != 0);
         }

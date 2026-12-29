@@ -283,8 +283,8 @@ message NavalRules {
 message OperationRules {
   int64 min_advance_org = 1; // permille of the maximum organization it takes to enter enemy land
   int32 vision_range = 2; // provinces
-  // What a division needs to set out to attack, by the stance of its corps: cautious, balanced,
-  // aggressive.
+  // What a division needs to set out to attack, by the stance of the commander of its corps:
+  // cautious, balanced, aggressive.
   repeated Threshold thresholds = 3;
 }
 
@@ -329,6 +329,14 @@ message MapGeometry {
   repeated Point vertices = 2;
 }
 
+// How soon a corps attacks, and how much of it. That of its commander; balanced without one.
+enum Stance {
+  STANCE_UNSPECIFIED = 0;
+  STANCE_CAUTIOUS = 1;
+  STANCE_BALANCED = 2;
+  STANCE_AGGRESSIVE = 3;
+}
+
 // Sits at the head of an army. Ratios are permille.
 message Commander {
   string key = 1;
@@ -336,6 +344,7 @@ message Commander {
   int64 attack_bonus = 3;
   int64 defense_bonus = 4;
   reserved 5 to 7; // v9 operations
+  Stance stance = 8; // for the staff and the screen: the simulation does not use it
 }
 
 message Terrain {

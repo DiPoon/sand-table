@@ -143,14 +143,11 @@ fn rally_waits_until_ready_even_after_a_direct_attack_or_snapshot() {
 #[test]
 fn field_checks_both_thresholds_of_the_divisions_own_commander() {
     let (mut engine, mut state, _) = broken(Control::Field, true);
-    let bold = Order::SetStance {
-        army: ArmyId(1),
-        stance: staff::Stance::Aggressive,
-    };
     // 공격적이면 조직력 300, 병력 1,500이 필요하다.
     state.divisions[0].org = 300;
     state.divisions[0].strength = 1499;
-    step(&mut engine, &mut state, &[our(bold)]);
+    state.seat(ArmyId(1), sim::Stance::Aggressive);
+    step(&mut engine, &mut state, &[]);
     assert_eq!(state.divisions[0].progress, 0);
     state.divisions[0].org = 299;
     state.divisions[0].strength = 1500;

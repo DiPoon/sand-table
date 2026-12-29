@@ -7,8 +7,10 @@ mod common;
 
 use common::table::{Command, Engine, State};
 use sim::testkit::{add_army, add_division, flood, grid, infantry, warship, without_products};
-use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, SplitMix64, UnitTypeId, World};
-use staff::{Assignment, Order, ProductionList, Refusal, Stance, Task, Wait};
+use sim::{
+    ArmyId, DivisionId, FactionId, Membership, ProvinceId, SplitMix64, Stance, UnitTypeId, World,
+};
+use staff::{Assignment, Order, ProductionList, Refusal, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
 const SHIP: UnitTypeId = UnitTypeId(1);
@@ -1066,9 +1068,8 @@ fn nothing_the_player_does_meanwhile_strands_a_crossing() {
         ("stop the operation", &|g| {
             drop(g.order(&[Order::Stop { army: A }]));
         }),
-        ("another stance", &|g| {
-            let stance = Stance::Aggressive;
-            drop(g.order(&[Order::SetStance { army: A, stance }]));
+        ("a commander of another stance", &|g| {
+            g.state.seat(A, Stance::Aggressive);
         }),
         ("receive and favour", &|g| {
             let receive = Order::Receive { army: A, on: true };

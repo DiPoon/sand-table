@@ -10,8 +10,8 @@ use std::fmt;
 use sim::{
     ArmyId, Build, BuildRules, ByList, Commander, CommanderId, CorpsRef, DivisionId, EconomyRules,
     Edge, Faction, FactionId, Halt, Hold, Job, Lane, Loss, Membership, ModeThreshold, NavalRules,
-    Order, Province, ProvinceId, River, Send, SendId, Structure, Terrain, UnitType, UnitTypeId,
-    Work, WorkId, World,
+    Order, Province, ProvinceId, River, Send, SendId, Stance, Structure, Terrain, UnitType,
+    UnitTypeId, Work, WorkId, World,
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
@@ -187,6 +187,7 @@ fn commander_message(commander: &Commander) -> pb::Commander {
     let Commander {
         key,
         name,
+        stance,
         attack_bonus,
         defense_bonus,
     } = commander;
@@ -195,6 +196,11 @@ fn commander_message(commander: &Commander) -> pb::Commander {
         name: name.clone(),
         attack_bonus: *attack_bonus,
         defense_bonus: *defense_bonus,
+        stance: i32::from(match stance {
+            Stance::Cautious => pb::Stance::Cautious,
+            Stance::Balanced => pb::Stance::Balanced,
+            Stance::Aggressive => pb::Stance::Aggressive,
+        }),
     }
 }
 

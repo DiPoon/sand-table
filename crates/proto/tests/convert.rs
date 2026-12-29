@@ -19,7 +19,7 @@ use sim::{
     ArmyId, Build, ByList, CommanderId, DivisionId, FactionId, Halt, Hold, Job, Membership, Order,
     ProvinceId, Send, SendId, Structure, UnitTypeId, Work, WorkId,
 };
-use staff::{Refusal, Stance, Task};
+use staff::{Refusal, Task};
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
     ProvinceView, RailView, RemoveReason, Removed, SendUpdate, View,
@@ -416,18 +416,6 @@ fn the_orders_of_the_plan_survive_the_wire() {
             divisions: vec![DivisionId(24)],
             to: Membership::Independent,
         },
-        Order::SetStance {
-            army,
-            stance: Stance::Cautious,
-        },
-        Order::SetStance {
-            army,
-            stance: Stance::Balanced,
-        },
-        Order::SetStance {
-            army,
-            stance: Stance::Aggressive,
-        },
         Order::Rally {
             province: p(0),
             on: true,
@@ -490,9 +478,6 @@ fn malformed_orders_of_the_plan_are_refused() {
         (2, vec![1, 2]),
     ] {
         refused(queue(Some(pb::Task { kind, provinces })));
-    }
-    for stance in [0, 4] {
-        refused(Some(Wire::SetStance(pb::SetStance { army_id: 1, stance })));
     }
 }
 
@@ -826,13 +811,26 @@ fn the_static_data_of_the_generated_map() {
     );
     assert_eq!(message.factions.len(), world.factions.len());
     // 지휘관은 키의 사전순이고, 와이어의 번호는 칸 번호 + 1이다.
-    let commanders: Vec<(&str, i64)> = message
-        .commanders
-        .iter()
-        .map(|c| (c.key.as_str(), c.attack_bonus))
-        .collect();
-    assert_eq!(commanders, [("bold", 60), ("steady", 0)]);
-    assert_eq!(message.commanders[1].defense_bonus, 50);
+    assert_eq!(message.commanders.len(), world.commanders.len());
+    let first_of_each: Vec<_> = message.commanders.iter().step_by(3).collect();
+    let given = first_of_each.iter().map(|c| {
+        let numbers = (c.attack_bonus, c.defense_bonus);
+        (c.key.as_str(), c.stance(), numbers)
+    });
+    assert_eq!(
+        given.collect::<Vec<_>>(),
+        [
+            ("aggressive_1", pb::Stance::Aggressive, (60, 0)),
+            ("balanced_1", pb::Stance::Balanced, (30, 25)),
+            ("careful_1", pb::Stance::Cautious, (0, 50)),
+        ]
+    );
+    // 모르는 성향을 균형으로 읽지 않는다.
+    for stance in [0, 4] {
+        let mut broken = message.clone();
+        broken.commanders[1].stance = stance;
+        assert!(proto::staff::map_from_message(&broken).is_err(), "{stance}");
+    }
 
     let edge_ends: usize = world.provinces.iter().map(|p| p.edges.len()).sum();
     assert_eq!(message.edges.len() * 2, edge_ends);

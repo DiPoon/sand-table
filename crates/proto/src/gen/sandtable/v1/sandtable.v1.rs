@@ -440,8 +440,8 @@ pub struct OperationRules {
     /// provinces
     #[prost(int32, tag="2")]
     pub vision_range: i32,
-    /// What a division needs to set out to attack, by the stance of its corps: cautious, balanced,
-    /// aggressive.
+    /// What a division needs to set out to attack, by the stance of the commander of its corps:
+    /// cautious, balanced, aggressive.
     #[prost(message, repeated, tag="3")]
     pub thresholds: ::prost::alloc::vec::Vec<Threshold>,
 }
@@ -534,6 +534,9 @@ pub struct Commander {
     pub attack_bonus: i64,
     #[prost(int64, tag="4")]
     pub defense_bonus: i64,
+    /// for the staff and the screen: the simulation does not use it
+    #[prost(enumeration="Stance", tag="8")]
+    pub stance: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Terrain {
@@ -1061,6 +1064,39 @@ impl Facility {
         }
     }
 }
+/// How soon a corps attacks, and how much of it. That of its commander; balanced without one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Stance {
+    Unspecified = 0,
+    Cautious = 1,
+    Balanced = 2,
+    Aggressive = 3,
+}
+impl Stance {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "STANCE_UNSPECIFIED",
+            Self::Cautious => "STANCE_CAUTIOUS",
+            Self::Balanced => "STANCE_BALANCED",
+            Self::Aggressive => "STANCE_AGGRESSIVE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "STANCE_UNSPECIFIED" => Some(Self::Unspecified),
+            "STANCE_CAUTIOUS" => Some(Self::Cautious),
+            "STANCE_BALANCED" => Some(Self::Balanced),
+            "STANCE_AGGRESSIVE" => Some(Self::Aggressive),
+            _ => None,
+        }
+    }
+}
 /// Why a division with a path has not set out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1476,7 +1512,7 @@ impl ErrorCode {
 /// One change of the plan.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StaffOrder {
-    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29")]
+    #[prost(oneof="staff_order::Order", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29")]
     pub order: ::core::option::Option<staff_order::Order>,
 }
 /// Nested message and enum types in `StaffOrder`.
@@ -1508,8 +1544,7 @@ pub mod staff_order {
         /// also goes to the server
         #[prost(message, tag="12")]
         AssignDivisions(super::AssignDivisions),
-        #[prost(message, tag="13")]
-        SetStance(super::SetStance),
+        /// 13 was the stance of a corps, which is that of its commander since v17.
         #[prost(message, tag="14")]
         RecallDivision(super::RecallDivision),
         #[prost(message, tag="15")]
@@ -1806,14 +1841,6 @@ pub struct StartOperations {
 pub struct CancelOrders {
     #[prost(uint32, tag="1")]
     pub army_id: u32,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct SetStance {
-    /// corps
-    #[prost(uint32, tag="1")]
-    pub army_id: u32,
-    #[prost(enumeration="Stance", tag="2")]
-    pub stance: i32,
 }
 /// What to send to the server now, in this order. client_seq is left to the sender.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -2164,9 +2191,6 @@ pub struct ArmyPlan {
     /// field army the corps belongs to, 0 = none
     #[prost(uint32, tag="4")]
     pub parent: u32,
-    /// of a corps
-    #[prost(enumeration="Stance", tag="5")]
-    pub stance: i32,
     #[prost(message, repeated, tag="6")]
     pub queue: ::prost::alloc::vec::Vec<Mission>,
     /// one per queue entry in the same order
@@ -2358,39 +2382,6 @@ impl TaskKind {
             "TASK_KIND_DESTROY" => Some(Self::Destroy),
             "TASK_KIND_OCCUPY" => Some(Self::Occupy),
             "TASK_KIND_BORDER" => Some(Self::Border),
-            _ => None,
-        }
-    }
-}
-/// How soon a corps attacks, and how much of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
-pub enum Stance {
-    Unspecified = 0,
-    Cautious = 1,
-    Balanced = 2,
-    Aggressive = 3,
-}
-impl Stance {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "STANCE_UNSPECIFIED",
-            Self::Cautious => "STANCE_CAUTIOUS",
-            Self::Balanced => "STANCE_BALANCED",
-            Self::Aggressive => "STANCE_AGGRESSIVE",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "STANCE_UNSPECIFIED" => Some(Self::Unspecified),
-            "STANCE_CAUTIOUS" => Some(Self::Cautious),
-            "STANCE_BALANCED" => Some(Self::Balanced),
-            "STANCE_AGGRESSIVE" => Some(Self::Aggressive),
             _ => None,
         }
     }

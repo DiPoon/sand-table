@@ -11,7 +11,7 @@ import {
   ServerMessageSchema,
   type ClientMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, Stance, TaskKind } from "./gen/sandtable/v1/staff_pb";
+import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { MOST_KEPT, here, Line, LINE_SEQ, type Told } from "./line";
 import { BEHIND_MS, deltaTick, loadSession, RETRY_MS, Session, type SessionStorageLike, STOP_MS } from "./net";
 import type { ArmyOrder } from "./ops";
@@ -136,7 +136,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(16);
+    expect(h.protocolVersion).toBe(17);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -824,7 +824,6 @@ describe("Session with the staff", () => {
       { case: "assignSector", value: { armyId: 2 ** 30, province: 0, corps: 1 } },
       { case: "disbandField", value: { armyId: 2 ** 30 } },
       { case: "cancelOrders", value: { armyId: 1 } },
-      { case: "setStance", value: { armyId: 1, stance: Stance.AGGRESSIVE } },
     ];
     for (const order of orders) session.order(order);
     expect(staff.asked.slice(2).map((r) => fromBinary(StaffOrderSchema, r.order!).order)).toMatchObject(orders);

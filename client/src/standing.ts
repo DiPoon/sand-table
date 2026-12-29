@@ -2,7 +2,8 @@
 // its orders. Knows the store, not the DOM.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
-import { MissionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Stance } from "./gen/sandtable/v1/sandtable_pb";
+import { MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { alarms, alarmText } from "./alarm";
 import { convoyText } from "./fleets";
 import { placeName } from "./names";
@@ -41,7 +42,7 @@ function recovering(store: Store, army: Army, plans: readonly Army[]): number {
     if (d.halt === Halt.ORGANIZATION) return false;
     if (army.destination !== undefined) return true; // on a march all go by the same
     const type = st.unitTypes[d.type];
-    const stance = plans.find((a) => a.id === d.army)?.stance ?? Stance.BALANCED;
+    const stance = st.stance(plans.find((a) => a.id === d.army)?.commander ?? 0);
     const needs = st.thresholds[Math.max(0, stance - Stance.CAUTIOUS)];
     return !type || !needs || (d.org * 1000 >= needs.minOrg * type.maxOrg && d.strength * 1000 >= needs.minStrength * type.maxStrength);
   };

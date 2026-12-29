@@ -1,7 +1,9 @@
 //! 사람 대신 계획을 세우는 각본. 자기 뷰와 참모의 계획만 보고, 시드가 같으면 같은 명령을 낸다.
 
-use sim::{Build, Command, FactionId, Membership, ProvinceId, UnitTypeId, World};
-use staff::{Army, Order, Staff, Stance, Task, Wait};
+use sim::{
+    Build, Command, CommanderId, FactionId, Membership, ProvinceId, Stance, UnitTypeId, World,
+};
+use staff::{Army, Order, Staff, Task, Wait};
 use view::View;
 
 use super::worlds::Dice;
@@ -25,6 +27,8 @@ pub struct Script {
     faction: FactionId,
     dice: Dice,
     mood: Mood,
+    /// 군단장을 앉히는 명령. 서버로 바로 가므로 참모의 명령과 따로 모은다.
+    seats: Vec<sim::Order>,
 }
 
 impl Script {
@@ -34,6 +38,7 @@ impl Script {
             faction,
             dice: Dice::new(seed.wrapping_mul(7919) ^ salt),
             mood,
+            seats: Vec::new(),
         }
     }
 
@@ -217,7 +222,14 @@ impl Script {
                     _ => Stance::Aggressive,
                 };
                 if !army.field {
-                    out.push(Order::SetStance { army: id, stance });
+                    let people = world.commanders.iter().enumerate();
+                    let fits = people.filter(|(_, c)| c.stance == stance);
+                    let mut fits = fits.map(|(index, _)| CommanderId::from_index(index));
+                    let seated = |id| view.armies.iter().any(|a| a.commander == Some(id));
+                    self.seats.push(sim::Order::SetCommander {
+                        army: army.named(),
+                        commander: fits.find(|&id| !seated(id)),
+                    });
                 }
             }
             19 => {
@@ -250,10 +262,18 @@ impl Script {
         }
     }
 
-    /// 참모를 거치지 않는 명령: 이따금 사단을 만들고 생산 시설을 짓는다.
+    /// 모아 둔, 군단장을 앉히는 명령.
+    pub fn seats(&mut self) -> Vec<Command> {
+        let faction = self.faction;
+        let seats = self.seats.drain(..);
+        seats.map(|order| Command { faction, order }).collect()
+    }
+
+    /// 참모를 거치지 않는 명령: 군단장을 앉히고, 이따금 사단을 만들고 생산 시설을 짓는다.
     pub fn works(&mut self, world: &World, view: &View) -> Vec<Command> {
+        let mut works = self.seats();
         if self.dice.roll(30) != 0 {
-            return Vec::new();
+            return works;
         }
         let hubs: Vec<_> = (0..view.provinces.len())
             .filter(|&p| view.provinces[p].own.is_some() && view.provinces[p].hub > 0)
@@ -261,7 +281,7 @@ impl Script {
             .collect();
         let corps: Vec<_> = view.armies.iter().map(|a| a.id.since(a.founded)).collect();
         let Some(&at) = self.dice.pick(&hubs) else {
-            return Vec::new();
+            return works;
         };
         let order = if self.dice.roll(3) == 0 {
             sim::Order::Build {
@@ -282,9 +302,10 @@ impl Script {
                 by: None,
             }
         };
-        vec![Command {
+        works.push(Command {
             faction: self.faction,
             order,
-        }]
+        });
+        works
     }
 }
