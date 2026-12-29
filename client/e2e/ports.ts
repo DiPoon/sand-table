@@ -1,9 +1,10 @@
 // Where the servers of these checks listen. In the files each has its usual port, from 8091 on. With E2E_PORT_BASE all of them
-// move together, so that the checks of two working folders can run at the same time on one machine.
+// move together, so that the checks of two working folders can run at the same time on one machine. No check writes an address
+// or a port in another way (src/ports.test.ts).
 
-const USUAL = 8091;
+export const USUAL = 8091;
 /** So many ports from the first one on belong to one run. Those of `make perf` and `make client-sync` are among them. */
-const SPAN = 109;
+export const SPAN = 109;
 
 const base = Number(process.env.E2E_PORT_BASE || USUAL);
 if (!Number.isInteger(base) || base < 1024 || base + SPAN > 65_536) throw new Error(`E2E_PORT_BASE is no port to start from: ${process.env.E2E_PORT_BASE}`);
