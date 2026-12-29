@@ -717,3 +717,97 @@ fn raiding_supplies_favours_no_side() {
     }
     assert!(lost[0] > 0 && lost[0] == lost[1], "{lost:?}");
 }
+
+/// 거점을 짓고, 사단을 다 만들고, 사단을 잃는 것도 그렇다. 위의 판들에서는 이 셋이 한 번도 일어나지 않는다.
+///
+/// 양쪽의 사단 하나가 상대의 땅에 둘러싸인 칸에 서 있고, 상대의 하나가 그것을 친다. 하나씩 싸우므로 난수가 짝을 어긋나게
+/// 하지 않고, 물러날 곳이 없어 밀리면 사라진다.
+#[test]
+fn building_raising_and_losing_favour_no_side() {
+    let mut world = duel();
+    let middle = (world.rules.roll_min + world.rules.roll_max) / 2;
+    (world.rules.roll_min, world.rules.roll_max) = (middle, middle);
+    // 많이 만들게 해, 거점과 사단을 짧은 동안에 마친다.
+    for output in &mut world.rules.economy.factory_output {
+        *output *= 10;
+    }
+    world.initial_divisions.clear();
+    let mirror = Mirror::of(&world);
+    let around = |p: ProvinceId| world.province(p).edges.iter().map(|edge| edge.to);
+    let plain = |p: ProvinceId| {
+        let mine = world.initial_control[p.index()] == Some(side(0));
+        mine && world.passable(p) && world.province(p).factory == 0
+    };
+    let mut cells = (0..world.provinces.len()).map(ProvinceId::from_index);
+    // 이웃이 모두 자기 땅이라, 짝의 이웃과 겹치지 않는다.
+    let pocket = cells.find(|&p| plain(p) && around(p).count() > 3 && around(p).all(plain));
+    let pocket = pocket.unwrap();
+    let ring: Vec<_> = around(pocket).collect();
+    for &p in &ring {
+        world.initial_control[p.index()] = Some(side(1));
+        world.initial_control[mirror.p(p).index()] = Some(side(0));
+    }
+    for f in [0, 1] {
+        let place = |p: ProvinceId| if f == 0 { p } else { mirror.p(p) };
+        for (name, unit, at) in [
+            ("cut off", 1, place(pocket)),
+            // 상대의 고립된 사단 옆에 있다.
+            ("hunter", 2, mirror.p(place(ring[0]))),
+        ] {
+            world.initial_divisions.push(sim::InitialDivision {
+                faction: side(f),
+                unit_type: sim::UnitTypeId(unit),
+                name: name.into(),
+                location: at,
+                army: None,
+            });
+        }
+    }
+    let mut engine = Engine::new(world.clone());
+    let mut state = engine.initial_state(1);
+    for d in state.divisions.iter_mut().filter(|d| d.name == "cut off") {
+        (d.strength, d.org) = (500, 50);
+    }
+    let home = largest_factory(&world, 0);
+    let hub = state.provinces[home.index()].hub;
+    let hunter = state.divisions.iter().find(|d| d.name == "hunter").unwrap();
+    let ours = [
+        Order::March {
+            division: hunter.id,
+            path: vec![mirror.p(pocket)],
+            afresh: false,
+        },
+        Order::Build {
+            facility: Build::Hub,
+            provinces: vec![home],
+            level: hub + 1,
+            by: None,
+        },
+        Order::Raise {
+            at: home,
+            unit_type: sim::UnitTypeId(1),
+            army: None,
+            count: 1,
+            by: None,
+        },
+    ];
+    let theirs = ours.each_ref().map(|order| mirror.order(&state, order));
+    let mut commands: Vec<_> = (ours.into_iter().map(|order| (0, order)))
+        .chain(theirs.into_iter().map(|order| (1, order)))
+        .map(|(f, order)| Command {
+            faction: side(f),
+            order,
+        })
+        .collect();
+    let mut under_way = 0;
+    for tick in 1..=600 {
+        assert_eq!(engine.step(&mut state, &commands).rejections, []);
+        commands.clear();
+        assert_eq!(skew(&mirror, &state), None, "tick {tick}");
+        under_way += usize::from(state.provinces[home.index()].hub_work > 0);
+    }
+    assert!(under_way > 10, "거점을 {under_way}틱만 지었다");
+    assert_eq!(state.provinces[home.index()].hub, hub + 1);
+    let book = &state.factions[0];
+    assert_eq!((book.raised.iter().sum::<u32>(), book.lost), (1, 1));
+}

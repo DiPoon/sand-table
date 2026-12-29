@@ -242,6 +242,8 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await resume(page);
     await page.waitForFunction(([army, before]) => window.sandtable.store.divisions.some((d) => d.own && d.army === army && d.id > before), [corps.id, before], { timeout: 90_000 });
     await expect(page.locator(".toast", { hasText: "군단이 바다에 모여 있어 나온 곳에서 기다립니다" })).toBeVisible();
+    await expect(page.locator(".toast", { hasText: "내 해안으로 우클릭해" })).toHaveCount(0); // that is for the list
+    await expect(page.locator(".notice-log li", { hasText: "내 해안으로 우클릭해 모두 모으세요" })).not.toHaveCount(0);
     await pause(page);
     await card(page, corps.name).click();
     const apart = page.locator(".slots .apart");
