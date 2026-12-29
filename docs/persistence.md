@@ -8,7 +8,7 @@
 <state-dir>/<match-id>/
 ├── commands.log            # 명령 + 해시. append-only
 ├── match.key               # 클라이언트가 어느 판인지 가르는 이름([protocol.md](protocol.md)의 match_key). 없으면 새로 정한다
-├── opponents               # [상대](opponents.md)가 맡은 진영의 키. 첫 틱 전에 쓰고, 상대가 맡던 나라를 비워 두게 되면 고쳐 쓴다. 리플레이에는 쓰지 않는다
+├── opponents               # [상대](opponents.md)가 맡은 진영의 키. 첫 틱 전에 쓰고, 상대가 맡던 나라를 비워 두게 되면 고쳐 쓴다. 임시 파일에 다 쓴 다음 이름을 바꾸므로 쓰다 만 것이 남지 않는다. 리플레이에는 쓰지 않는다
 ├── time-limit              # 대기실에서 고른 제한 시간(틱, 0은 없음). 호스트가 고를 때와 새 판을 열 때 적는다. 첫 틱 전까지만 쓰고, 그다음은 로그의 `LIMIT`이 기준이다
 ├── plans/                  # 플레이어가 맡긴 계획(§7). 파일 이름 = 진영의 번호
 └── snapshots/
