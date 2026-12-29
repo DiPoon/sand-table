@@ -483,7 +483,7 @@ test("notices stay where they are under the pointer while the match runs", async
     expect(await clicks()).toBe(1);
   });
 
-  await test.step("the one under the pointer is not pushed out by the sixth", async () => {
+  await test.step("the one under the pointer is not pushed out by the fourth", async () => {
     // These two steps count them: the match, whose factories stop one after another, adds none.
     await pause(page);
     // Nor what happened just before and is still to be told.
@@ -491,14 +491,14 @@ test("notices stay where they are under the pointer while the match runs", async
       const { news, armyNews } = window.sandtable as unknown as { news: unknown[]; armyNews: unknown[] };
       return !news.length && !armyNews.length;
     });
-    for (let i = 1; i <= 5; i++) await notice(page, `쌓인 알림 ${i}`);
+    for (let i = 1; i <= 3; i++) await notice(page, `쌓인 알림 ${i}`);
     // Those of the steps before are gone by now, or go first.
-    await expect(page.locator(".toast:not(.gone)")).toHaveCount(5);
-    await expect(toast(page, "쌓인 알림 5")).toHaveClass(/link/);
+    await expect(page.locator(".toast:not(.gone)")).toHaveCount(3);
+    await expect(toast(page, "쌓인 알림 3")).toHaveClass(/link/);
     await over("쌓인 알림 1");
     const before = await box("쌓인 알림 1");
-    await notice(page, "여섯째");
-    await notice(page, "일곱째");
+    await notice(page, "넷째");
+    await notice(page, "다섯째");
     expect(await box("쌓인 알림 1")).toEqual(before);
     await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
     expect((await went(page)).at(-1)).toBe("쌓인 알림 1");
@@ -508,9 +508,9 @@ test("notices stay where they are under the pointer while the match runs", async
 
   await test.step("one that others push out is counted at the list, and can be read there", async () => {
     for (let i = 1; i <= 7; i++) await notice(page, `${i}번 소식`);
-    await expect(page.locator(".toast:not(.gone)")).toHaveCount(5);
+    await expect(page.locator(".toast:not(.gone)")).toHaveCount(3);
     const pushed = Number(await page.locator(".log-button .badge").textContent());
-    expect(pushed).toBeGreaterThanOrEqual(2);
+    expect(pushed).toBeGreaterThanOrEqual(4);
     await page.locator(".log-button").click();
     await expect(page.locator(".log-button .badge")).toBeHidden();
     const lines = page.locator(".notice-log li .link");
@@ -524,6 +524,59 @@ test("notices stay where they are under the pointer while the match runs", async
     await line.click();
     expect((await went(page)).at(-1)).toBe("3번 소식");
     await page.locator(".log-button").click();
+    await page.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: false } }));
+  });
+
+  await test.step("what there is no room for is one line below them, that moves none and opens the list", async () => {
+    await page.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: true } }));
+    await page.waitForFunction(() => window.sandtable.store.status!.paused);
+    const more = page.locator(".toasts .folded");
+    await expect(more).toBeHidden(); // the list was open meanwhile
+    for (let i = 1; i <= 3; i++) await notice(page, `쪽지 ${i}`);
+    const [before, last] = [Number((/\d+/.exec((await more.textContent())!) ?? [0])[0]), await box("쪽지 3")];
+    await notice(page, "쪽지 4");
+    await notice(page, "쪽지 5");
+    await expect(more).toHaveText(`외 ${before + 2}개`);
+    await expect(page.locator(".toast:not(.gone)")).toHaveCount(3);
+    // One place for all of them, whatever stands above it.
+    expect((await more.boundingBox())!.y).toBeGreaterThan(last.y);
+    const at = (await more.boundingBox())!;
+    await page.waitForTimeout(600); // one that just came up takes no click
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(more).toHaveClass(/over/);
+    // Counted since the step before.
+    await page.evaluate(() => void ((window.sandtable as unknown as { clicks: number }).clicks = 0));
+    const clicks = () => page.evaluate(() => (window.sandtable as unknown as { clicks: number }).clicks);
+    // The second of a double click is not meant for the map, which has that place by then.
+    await page.mouse.dblclick(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(page.locator(".notice-log")).toBeVisible();
+    expect(await clicks()).toBe(0);
+    await expect(more).toBeHidden();
+    await expect(page.locator(".notice-log li", { hasText: "쪽지 1" })).toHaveCount(1);
+    await page.locator(".log-button").click();
+    // With a tool in hand the click is the map's.
+    await page.mouse.move(at.x, at.y - 400);
+    await notice(page, "쪽지 6");
+    await expect(more).toBeVisible();
+    await page.waitForTimeout(600);
+    await page.keyboard.press("1");
+    await page.keyboard.press("f");
+    const low = (await more.boundingBox())!;
+    await page.mouse.move(low.x + low.width / 2, low.y + low.height / 2);
+    await expect(more).not.toHaveClass(/over/);
+    await page.mouse.click(low.x + low.width / 2, low.y + low.height / 2);
+    expect(await clicks()).toBe(1);
+    await expect(page.locator(".notice-log")).toBeHidden();
+    await page.keyboard.press("x");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.mouse.move(low.x, low.y - 400);
+    // It goes with the last of them.
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { toasts: { dismiss(t: Element): void } };
+      for (const t of document.querySelectorAll(".toast:not(.gone)")) g.toasts.dismiss(t);
+    });
+    await expect(more).toBeHidden();
     await page.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: false } }));
   });
 
