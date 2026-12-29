@@ -1,6 +1,6 @@
 # 러스트 코드 읽기 안내서
 
-> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`), `staff`와 `staff-client`(작전을 계산하는 참모)다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
+> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`), `staff`와 `staff-client`(작전을 계산하는 참모), `opponent`(사람이 없는 나라를 맡는 상대)다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
 
 러스트를 배우면서 이 레포를 읽는 사람을 위한 문서다. 규칙 자체는 [rules.md](rules.md), [tick.md](tick.md), [state.md](state.md)에 있고, 코드는 그 문서를 구현한다. 이 문서는 "어디서부터 어떤 순서로 읽는가"와 "이 코드에 나오는 러스트의 개념이 어디서 처음 나오는가"를 적는다.
 
@@ -105,8 +105,8 @@
 | `Option<T>` | "있거나 없다". `None`이 Go의 `-1`, `0`, `HasCapital` 같은 표시를 대신한다 | `id.rs`의 `FactionId::new`, `world.rs`의 `World::time_limit` | 6장 |
 | `Result<T, E>`와 `?` | 성공 또는 오류. `?`는 오류면 바로 돌려준다 | `codec.rs`의 `Decoder`, `data/src/lib.rs`의 `load` | 9장 |
 | `enum`과 `match` | 종류마다 다른 데이터를 담는 타입. `match`가 모든 종류를 다루지 않으면 컴파일되지 않는다 | `command.rs`의 `Order`, `engine.rs`의 `check` | 6장 |
-| `let … else` | 패턴이 맞지 않으면 `else`에서 빠져나간다 | `movement.rs`의 `let Some(mut next) = … else { continue; }` | 6장(6.3절) |
-| `if let` 사슬(let chains) | `if let Some(x) = … && 조건 && …`: 패턴과 조건을 `&&`로 잇는다. 2024 판(edition)부터 | `front.rs`의 `follow`(점령한 사단의 군에 전선이 있고 접촉 프로빈스면) | [참조서](https://doc.rust-lang.org/reference/expressions/if-expr.html) |
+| `let … else` | 패턴이 맞지 않으면 `else`에서 빠져나간다 | `movement.rs`의 `let Some(next) = … else { continue; }` | 6장(6.3절) |
+| `if let` 사슬(let chains) | `if let Some(x) = … && 조건 && …`: 패턴과 조건을 `&&`로 잇는다. 2024 판(edition)부터 | `staff/src/fleets.rs`의 `put`(함대에 지키기가 걸려 있고 군함이 늘었으면) | [참조서](https://doc.rust-lang.org/reference/expressions/if-expr.html) |
 | 새 타입(newtype) | 정수 하나를 감싼 구조체. 프로빈스 번호와 사단 번호를 섞어 쓰면 컴파일되지 않는다 | `id.rs` | 20장 |
 | `NonZeroU8` | 0이 될 수 없는 정수. `Option`이 0을 `None`의 표시로 쓸 수 있어 크기가 늘지 않는다 | `id.rs`의 `FactionId` | 표준 라이브러리 문서 |
 | 구조체와 `impl` | 데이터와 그 데이터의 메서드 | `state.rs`의 `Division`, `impl Division` | 5장 |
@@ -114,7 +114,7 @@
 | 트레이트를 손으로 구현 | `Display`로 값을 글로 쓰는 법을 정한다 | `codec.rs`의 `impl fmt::Display for Hash` | 10장 |
 | 트레이트 경계(trait bound) | 제네릭 타입이 갖춰야 할 트레이트 | `data/src/lib.rs`의 `read_yaml<T: DeserializeOwned>` | 10장 |
 | 반복자(iterator) | `iter`, `map`, `filter`, `zip`, `collect`, `min` | `retreat.rs`의 `target`, `engine.rs`의 `initial_state` | 13장 |
-| 클로저(closure) | 주변 값을 잡는 이름 없는 함수 | `economy/rails.rs`의 `let is_hub = \|p: ProvinceId\| …` | 13장 |
+| 클로저(closure) | 주변 값을 잡는 이름 없는 함수 | `economy.rs`의 `let stock = \|p: ProvinceId\| …` | 13장 |
 | 수명(lifetime) `'a` | 빌린 값이 얼마나 오래 사는지의 표시. 이 레포는 될 수 있으면 쓰지 않는다 | `codec.rs`의 `Decoder<'a>`(바이트열을 빌려 읽는다) | 10장 |
 | 모듈과 공개 범위 | `mod`(크레이트 안에서만), `pub mod`(밖에도), `pub(crate)`(크레이트 안에서만 쓰는 항목) | `lib.rs`의 모듈 목록 | 7장 |
 | 크레이트와 워크스페이스 | 여러 크레이트가 한 `Cargo.lock`과 한 `target/`을 나눠 쓴다 | 루트의 `Cargo.toml` | 14장 |
@@ -169,7 +169,7 @@
 
 - **정수만.** `f32`, `f64`가 없다. clippy의 `float_arithmetic`이 연산을, `source_rules.rs` 테스트가 타입 이름과 리터럴을 막는다(소스를 `proc-macro2`로 토큰으로 나눠 본다).
 - **곱한 뒤 나눈다.** 중간값은 `i64`. 러스트의 정수 나눗셈과 나머지는 Go와 같다(0 쪽으로 버리고, 나머지의 부호는 나뉘는 수를 따른다).
-- **순회 순서.** 번호로 인덱싱하는 `Vec`을 쓴다. `HashMap`, `HashSet`은 `sim`에서는 `no_std`라 아예 없고, `data`에서는 `clippy.toml`의 `disallowed-types`가 막는다. 키로 찾아야 하면 `BTreeMap`.
+- **순회 순서.** 번호로 인덱싱하는 `Vec`을 쓴다. `HashMap`, `HashSet`은 `sim`에서는 `no_std`라 아예 없고, 다른 크레이트에서는 `clippy.toml`의 `disallowed-types`가 막는다. 키로 찾아야 하면 `BTreeMap`.
 - **시간, 스레드, 파일, 네트워크 금지.** `sim`이 `no_std`라 쓸 수 없다.
 - **난수.** `rng.rs`의 SplitMix64뿐이다. 엔진은 키에서 새로 만들어 쓰고, 맵 생성기는 시드 하나로 만든 난수열(`sim::SplitMix64`)을 이어 쓴다.
 - **정렬.** 같은 값끼리의 순서가 결과에 닿는 곳은 키에 번호를 넣는다(예: `retreat.rs`는 `(비용, 프로빈스 번호)`의 최솟값, `staff/src/path.rs`의 큐는 `(비용, 프로빈스 번호)` 순).
@@ -204,7 +204,7 @@ cargo bench -p sim                 # 벤치(criterion). 결과는 target/criteri
 cargo fmt --all                    # 형식을 맞춘다
 cargo clippy --workspace --all-targets -- -D warnings   # 린트. 경고도 실패로 본다(CI와 같다)
 make test                          # CI의 rust 작업과 같게 한 번에: 형식, 린트, 테스트, 문서, wasm32 빌드
-cargo build -p sim -p view -p staff -p staff-client --target wasm32-unknown-unknown   # 브라우저용으로도 빌드되는지
+cargo build -p sim -p view -p staff -p opponent -p staff-client --target wasm32-unknown-unknown   # 브라우저용으로도 빌드되는지
 cargo run -p server --bin sandtable-server -- --in-memory    # 서버를 띄운다. 기본 경로(data, client/dist, var)는 레포 루트 기준이다
 cargo run -p tools --bin sandtable-replay -- --dir var/default   # 판 하나를 다시 돌려 검증한다
 cargo run -p mapgen --bin sandtable-mapgen -- --name try --land 400   # 맵을 data/maps/try.yaml, data/scenarios/try.yaml에 만든다
@@ -218,7 +218,7 @@ make reference
 # 같은 것: cargo test --workspace --locked write_reference_ -- --ignored
 ```
 
-파일을 쓰는 테스트(이름이 `write_reference_`로 시작한다. `data`, `view`, `persist`, `staff`, `staff-client`에 있다)에는 `#[ignore]`가 붙어 있다. 보통의 `cargo test`는 이것들을 건너뛰고(`ignored`로 센다), `--ignored`를 주어야 돈다. 그래서 대조하는 테스트(`…_reference_is_current`)는 언제 돌려도 대조만 한다. 무시된 테스트까지 함께 돌리는 `cargo test -- --include-ignored`는 쓰지 않는다: 같은 크레이트의 대조 테스트와 쓰는 테스트가 동시에 돌아, 쓰는 도중의 파일을 대조가 읽을 수 있다. 무시된 테스트를 붙여 두는 것(`#[ignore = "이유"]`)은 오래 걸리거나 따로 불러야 하는 테스트에 러스트가 흔히 쓰는 방법이다([책 11.2절](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
+파일을 쓰는 테스트(이름이 `write_reference_`로 시작한다. `data`, `view`, `persist`, `staff`, `opponent`, `staff-client`에 있다)에는 `#[ignore]`가 붙어 있다. 보통의 `cargo test`는 이것들을 건너뛰고(`ignored`로 센다), `--ignored`를 주어야 돈다. 그래서 대조하는 테스트(`…_reference_is_current`)는 언제 돌려도 대조만 한다. 무시된 테스트까지 함께 돌리는 `cargo test -- --include-ignored`는 쓰지 않는다: 같은 크레이트의 대조 테스트와 쓰는 테스트가 동시에 돌아, 쓰는 도중의 파일을 대조가 읽을 수 있다. 무시된 테스트를 붙여 두는 것(`#[ignore = "이유"]`)은 오래 걸리거나 따로 불러야 하는 테스트에 러스트가 흔히 쓰는 방법이다([책 11.2절](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). 대조 테스트가 `data hash …, want …`로 실패하면 엔진이 아니라 세계가 바뀐 것이다: 맵 생성기로 `generated` 맵을 다시 만들었거나 `data/`를 고쳤다. 이때도 일부러 바꾼 것이면 다시 쓴다. 일부러 바꾸지 않았는데 실패하면 엔진이 바뀐 것이니 다시 쓰지 말고 원인을 찾는다. CI는 `make reference`가 아무것도 바꾸지 않는지도 본다.
 
 ## 5. 벤치: Go와 러스트
 

@@ -522,7 +522,8 @@ impl State {
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 군단 하나는 이름이 비어 있을 때 12바이트다(4 + 1 + 4 + 2 + 1).
+        // 군단 하나는 이름이 비어 있을 때 20바이트다(4 + 1 + 4 + 2 + 1 + 8). 여기 적은 12는 그보다 작아
+        // 망가진 길이를 덜 엄하게 거를 뿐이고, 모자란 입력은 아래에서 읽다가 오류가 된다.
         let army_count = d.read_len(12)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
