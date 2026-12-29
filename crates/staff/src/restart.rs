@@ -16,7 +16,7 @@ use crate::division::{Assignment, Division};
 use crate::map::Map;
 use crate::objectives::{Enemy, Mission};
 use crate::path::Pathfinder;
-use crate::plans::{Plans, left_to_take, owners};
+use crate::plans::{Deferred, Plans, left_to_take, owners};
 
 /// 돌아온 책상과, 그러면서 알게 된 것.
 pub(crate) struct Resumed {
@@ -156,6 +156,10 @@ pub(crate) fn resume(
             astray.push(d.id);
         }
         let goals = plans.goals(d.id).filter(|_| !d.retreating);
+        let deferred = plans.deferred(d.id, end);
+        if let Some(deferred) = deferred.filter(|_| !unheard && !d.retreating) {
+            desk.turn_off(map, pathfinder, d, deferred, goals.is_some());
+        }
         let lands = goals.is_some() && plans.lands(d.id);
         let by_hand = goals.map(|goals| desk.go_on(map, pathfinder, d, goals));
         if lands && d.assignment == Assignment::Manual {
@@ -251,6 +255,40 @@ enum Way {
 }
 
 impl Desk {
+    /// 끊기기 전의 참모가 내지 않은 이동을 되살린다: 서버에 남은 길을 갈라지는 칸까지 가고, 거기서 바라던 끝으로 간다. 갈 길이 그새 없어졌으면
+    /// 서버의 길을 그대로 둔다. 새로 낼 것인지는 다음에 정할 때 늘 하던 대로 견준다.
+    fn turn_off(
+        &self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        d: &mut Division,
+        deferred: &Deferred,
+        by_hand: bool,
+    ) {
+        let &Deferred { from, to, .. } = deferred;
+        let mut path = d.path.clone();
+        // 갈라지는 칸을 이미 지났으면 지금 선 칸에서 찾는다.
+        let shared = path.iter().position(|&p| p == from).map_or(0, |i| i + 1);
+        path.truncate(shared);
+        let start = path.back().copied().unwrap_or(d.location);
+        if start != to {
+            let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
+            let gathers = owner.is_some_and(|i| self.armies[i].destination.is_some());
+            let rest = if by_hand || gathers {
+                let unit = map.unit_type(d.unit_type);
+                pathfinder.find_direct(map, unit, |p| self.ours(p), start, to)
+            } else {
+                // 작전은 우리 땅으로만 걷고 배를 타지 않는다. 칠 칸이면 그 칸만 적의 것이다.
+                pathfinder.find_within(map, start, to, |p| p == to || self.ours(p))
+            };
+            let Some(rest) = rest else {
+                return;
+            };
+            path.extend(rest);
+        }
+        d.walk(path);
+    }
+
     /// 직접 받은 이동을 잇는다. `d.path`는 서버에 있는 길이고, `goals`는 지금 가는 곳과 그다음에 들를 곳이다.
     ///
     /// 걸어 둔 명령은 계획대로일 때만 저절로 잇는다. 그래서 길의 끝이 가려던 곳이 아니면 명령을 다시 내지 않는다.

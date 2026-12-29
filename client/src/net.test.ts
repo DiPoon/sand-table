@@ -1004,6 +1004,56 @@ describe("Session with the staff", () => {
     expect(last(), "once each").toEqual([6, 7, 8, 9, 10, 11]);
   });
 
+  it("sends the marches the staff holds back when the page goes, after the plans that tell of them", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    for (const tick of [6, 7]) {
+      delta(ws, BigInt(tick));
+      staff.answer({ plan: {}, keep: kept(tick, false) });
+    }
+    const before = ws.sent.length;
+    session.leave();
+    expect(staff.asked.at(-1)).toEqual({ leaving: true });
+    staff.answer({ commands: [march(1), march(2)] });
+    expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual(["keepPlans", "command", "command"]);
+    // Somebody else may resume a paused match. In one that is over nobody walks.
+    ws.deliver({ msg: { case: "matchStatus", value: PAUSED } });
+    staff.answer({});
+    session.leave();
+    staff.answer({ commands: [march(3)] });
+    expect(sent(ws).length).toBe(3);
+    ws.deliver({ msg: { case: "matchStatus", value: { ...PAUSED, phase: MatchPhase.ENDED } } });
+    staff.answer({});
+    const asked = staff.asked.length;
+    session.leave();
+    expect(staff.asked.length).toBe(asked);
+  });
+
+  it("sends them as well when the player leaves the match, before the connection is closed", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    for (const tick of [6, 7]) {
+      delta(ws, BigInt(tick));
+      staff.answer({ plan: {}, keep: kept(tick, false) });
+    }
+    const before = ws.sent.length;
+    // As the staff in the thread of the line does: it answers while it is asked.
+    const ask = staff.ask.bind(staff);
+    let open = false;
+    staff.ask = (request, done) => {
+      open = ws.closedWith === undefined;
+      ask(request, done);
+      staff.answer({ commands: [march(1), march(2)] });
+    };
+    void session.stop();
+    expect(staff.asked.at(-1)).toEqual({ leaving: true });
+    expect(open).toBe(true);
+    expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual(["keepPlans", "command", "command"]);
+    expect(ws.closedWith).toBe(1000);
+    vi.advanceTimersByTime(3000);
+    expect(ws.sent.length, "once each").toBe(before + 3);
+  });
+
   it("does not give a new match what waited in the one before it", () => {
     const ws = connect();
     enter(ws, RUNNING);

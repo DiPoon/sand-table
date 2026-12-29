@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use sim::SplitMix64;
 use sim::testkit::{add_army, add_division, flood, grid, infantry, warship};
 use sim::{
     ArmyId, Command, DivisionId, Engine, FactionId, Membership, ProvinceId, State, UnitTypeId,
@@ -43,6 +44,8 @@ struct Late {
     lost: Option<u32>,
     /// 서버가 해체를 거부한다.
     refuses: bool,
+    /// 서버가 거부한 이동의 수.
+    refused: usize,
 }
 
 impl Late {
@@ -64,6 +67,7 @@ impl Late {
             log: Vec::new(),
             lost: None,
             refuses: false,
+            refused: 0,
         }
     }
 
@@ -159,7 +163,10 @@ impl Late {
                     order,
                 });
             }
-            self.engine.step(&mut self.state, &commands);
+            let result = self.engine.step(&mut self.state, &commands);
+            let marches = result.rejections.iter();
+            let marches = marches.filter(|r| commands[r.index].order.division().is_some());
+            self.refused += marches.count();
             let view = View::build(self.engine.world(), &self.state, us());
             self.unread.push_back((answered, view));
             if self.unread.len() > self.delay {
@@ -830,5 +837,78 @@ fn a_chase_seen_late_does_not_repeat_its_orders() {
         });
         game.lead(40);
         assert_eq!((game.given, game.again), (1, 0), "delay {delay}");
+    }
+}
+
+/// 60틱마다 사단과 군함 모두에 새 목적지를 준다. 격자의 위 일곱 줄은 땅이고 아래 다섯 줄은 바다다. 낸 이동과 거부된 이동의 수, 그리고 모두
+/// 멈춘 다음에 선 곳.
+fn wander(delay: usize, defers: bool, seed: u64) -> (u32, usize, Vec<ProvinceId>) {
+    const WIDTH: usize = 24;
+    let (land, all) = (7 * WIDTH, 12 * WIDTH);
+    let mut world = grid(WIDTH, 12, 2, 0);
+    world.unit_types = vec![infantry(), warship()];
+    for owner in &mut world.initial_control {
+        *owner = Some(us());
+    }
+    for at in land..all {
+        world.initial_control[at] = None;
+        let near: Vec<_> = (0..all)
+            .filter(|n| (n / WIDTH).abs_diff(at / WIDTH) + (n % WIDTH).abs_diff(at % WIDTH) == 1)
+            .collect();
+        flood(&mut world, at, &near);
+    }
+    world.initial_control[WIDTH - 1] = Some(FactionId::from_index(1));
+    world.provinces[0].factory = 1; // 시설이 없는 진영은 진다
+    world.provinces[WIDTH - 1].factory = 1;
+    for i in 0..12 {
+        let ship = i >= 6;
+        add_division(&mut world, 0, if ship { land + i } else { i }, None);
+        world.initial_divisions[i].unit_type = UnitTypeId(u8::from(ship).into());
+    }
+    let mut game = Late::new(world, delay);
+    if defers {
+        game.staff.defer_far_turns();
+    }
+    let mut dice = SplitMix64::new(seed);
+    let mut roll = |from: usize, to: usize| {
+        let span = u64::try_from(to - from).unwrap();
+        from + usize::try_from(dice.next_u64() % span).unwrap()
+    };
+    for _ in 0..12 {
+        for i in 0..12 {
+            // 땅의 사단은 오른쪽 끝 줄의 적을 건드리지 않는다.
+            let to = match i < 6 {
+                true => roll(1, 7) * WIDTH + roll(0, WIDTH),
+                false => roll(land, all),
+            };
+            let sent = game.staff.order(&Order::Move {
+                division: DivisionId(u32::try_from(i).unwrap() + 1),
+                destination: ProvinceId::from_index(to),
+            });
+            sent.unwrap();
+        }
+        game.lead(60);
+    }
+    game.lead(600);
+    assert!(game.standing(), "delay {delay}, seed {seed}");
+    (game.given, game.refused, game.places())
+}
+
+/// 먼 데서 갈라지는 이동을 미뤄도, 뷰가 늦는 접속에서 거부되는 이동이 늘지 않고 모두 마지막에 고른 곳에 선다. 갈라지는 칸에 닿기 전에 새 길이
+/// 닿기 때문이다([`Staff::defer_far_turns`]).
+#[test]
+fn deferring_far_turns_is_not_refused_more_often() {
+    for delay in [0, 1, 3, 5, 10] {
+        let (mut all, mut few) = ([0, 0], [0, 0]);
+        for seed in 0..4 {
+            let (given, refused, there) = wander(delay, false, seed);
+            all = [all[0] + given, all[1] + u32::try_from(refused).unwrap()];
+            let (given, refused, here) = wander(delay, true, seed);
+            few = [few[0] + given, few[1] + u32::try_from(refused).unwrap()];
+            assert_eq!(here, there, "delay {delay}, seed {seed}");
+        }
+        println!("delay {delay}: given, refused {all:?}, deferring {few:?}");
+        assert!(few[1] <= all[1], "delay {delay}: {few:?}, not {all:?}");
+        assert!(few[0] < all[0], "delay {delay}: {few:?}, not {all:?}");
     }
 }

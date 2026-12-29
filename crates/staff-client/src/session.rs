@@ -30,6 +30,8 @@ pub struct Session {
     game: Option<Game>,
     /// 이동마다 서버의 답을 들려주기로 했는가.
     answers: bool,
+    /// 가까운 걸음이 같은 이동을 미루기로 했는가.
+    defers: bool,
 }
 
 /// 판 하나.
@@ -60,6 +62,11 @@ impl Session {
         self.answers = true;
     }
 
+    /// 다음 스냅샷부터, 참모가 가까운 걸음이 같은 이동을 미룬다([`Staff::defer_far_turns`]).
+    pub fn defer_far_turns(&mut self) {
+        self.defers = true;
+    }
+
     /// 마지막 `Welcome` 뒤로 참모가 낸 것 가운데 `number`번째 이동이나 정지나 편입에 서버의 답이 왔다([`Staff::hear`]). 그것을 적용한 뷰보다 먼저
     /// 넣는다.
     pub fn hear(&mut self, number: u32) {
@@ -79,11 +86,14 @@ impl Session {
             }
             Some(Msg::Snapshot(snapshot)) => {
                 let view = view_from_message(&snapshot)?;
-                let answers = self.answers;
+                let (answers, defers) = (self.answers, self.defers);
                 let game = self.game()?;
                 game.see(view)?;
                 if let Some(staff) = game.staff.as_mut().filter(|_| answers) {
                     staff.expect_answers();
+                }
+                if let Some(staff) = game.staff.as_mut().filter(|_| defers) {
+                    staff.defer_far_turns();
                 }
                 Ok(true)
             }
@@ -158,6 +168,12 @@ impl Session {
     /// 지금 서버로 보낼 명령(`StaffCommands`). 이미 낸 것은 다시 내지 않는다.
     pub fn commands(&mut self) -> Vec<u8> {
         let orders = self.staff().map(Staff::commands);
+        wire::commands_message(&orders.unwrap_or_default()).encode_to_vec()
+    }
+
+    /// 미뤄 둔 이동까지 모두 낸 명령(`StaffCommands`). 판을 떠날 때 부른다([`Staff::send_deferred`]).
+    pub fn send_deferred(&mut self) -> Vec<u8> {
+        let orders = self.staff().map(Staff::send_deferred);
         wire::commands_message(&orders.unwrap_or_default()).encode_to_vec()
     }
 

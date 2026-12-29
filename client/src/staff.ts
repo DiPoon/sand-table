@@ -13,9 +13,11 @@ interface Exports {
   output_len(): number;
   receive(): number;
   expect_answers(): void;
+  defer_far_turns(): void;
   hear(number: number): void;
   order(): number;
   commands(): number;
+  send_deferred(): number;
   plan(): number;
   keep(): number;
   forgotten(): number;
@@ -48,6 +50,14 @@ export class Staff {
   }
 
   /**
+   * From the next Snapshot on a march is held back while the division's next steps are the same without it (docs/operations.md
+   * section 7). It goes once the turn comes near, or with sendDeferred().
+   */
+  deferFarTurns() {
+    this.wasm.defer_far_turns();
+  }
+
+  /**
    * The server has answered a march, a halt or a change of corps, by its number among those that commands() gave since the last Welcome, from 1.
    * Until then it is taken to be on the way, and is not given again. After it the next view shows whether it was applied.
    */
@@ -64,6 +74,11 @@ export class Staff {
   /** The StaffCommands to send to the server now. */
   commands(): Uint8Array {
     return this.take(this.wasm.commands());
+  }
+
+  /** The StaffCommands to send to the server now, with the marches held back until now: the page is going. */
+  sendDeferred(): Uint8Array {
+    return this.take(this.wasm.send_deferred());
   }
 
   /** The StaffPlan to draw. */

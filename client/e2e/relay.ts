@@ -72,6 +72,8 @@ export class Relay {
 
   /** When the browser gave the server its plans to keep, one after the other. */
   readonly kept: number[] = [];
+  /** The last province of every march that the browser gave the server, by division: the last march of each. */
+  readonly marches = new Map<number, number>();
 
   private constructor(private readonly server: Server, readonly url: string) {}
 
@@ -87,7 +89,10 @@ export class Relay {
   private join(near: Socket, far: Socket) {
     const ends: [Socket, Socket] = [near, far];
     near.on("data", reader((data) => {
-      if (fromBinary(ClientMessageSchema, data).msg.case === "keepPlans") this.kept.push(Date.now());
+      const { msg } = fromBinary(ClientMessageSchema, data);
+      if (msg.case === "keepPlans") this.kept.push(Date.now());
+      const cmd = msg.case === "command" ? msg.value.cmd : undefined;
+      if (cmd?.case === "marchDivision") this.marches.set(cmd.value.divisionId, cmd.value.path.at(-1)!);
     }));
     const ways: [Way, Way] = [new Way(near, far, this.up), new Way(far, near, this.down)];
     const line = {
