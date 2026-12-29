@@ -209,9 +209,11 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     await expect(guide(page)).toBeHidden();
   });
 
+  // At the speeds of a plain server, a minute for a match: the opponent is in the server and never late, and a staff in a page
+  // that is can lose what it should win. Whether it wins when nothing is late is asked in crates/opponent/tests/first_match.rs.
   await test.step("what was taught wins the match", async () => {
     await page.locator(".speed", { hasText: "5" }).click();
-    await page.waitForFunction((ended) => window.sandtable.store.status!.phase === ended, MatchPhase.ENDED, { timeout: 90_000 });
+    await page.waitForFunction((ended) => window.sandtable.store.status!.phase === ended, MatchPhase.ENDED, { timeout: 120_000 });
     await expect(page.locator(".result h2")).toHaveText("승리");
     await shot(page, "result");
   });

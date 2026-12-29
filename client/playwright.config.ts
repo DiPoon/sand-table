@@ -69,7 +69,7 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["duel", 8143, FAST],
   ["duel", 8144, FAST],
   ["europe", 8145, FAST],
-  ["duel", 8146, FAST, OPPONENTS],
+  ["duel", 8146, undefined, OPPONENTS], // a match that is to be won: at FAST the marches of the staff can come some ticks late
   ["duel", 8147, FAST],
   ["europe", 8148, FAST, OPPONENTS],
   ["europe", 8149, FAST],
