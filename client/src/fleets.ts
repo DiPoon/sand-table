@@ -326,6 +326,8 @@ export function watchFacts(store: Store, fleet: Fleet, sorties: Sorties): string
 /** Something the player has to see to: a fleet that waits, and the sea it is about. */
 export interface WatchNews {
   text: string;
+  /** What keeps it, in a word: the same again is no other news. */
+  kind: string;
   fleet: number;
   sea: number;
 }
@@ -354,7 +356,7 @@ export class FleetWatch {
 
   observe(store: Store): WatchNews[] {
     if (!store.hasPlan) return [];
-    const now = new Map<string, WatchNews & { kind: string }>();
+    const now = new Map<string, WatchNews>();
     this.unhush(store);
     for (const fleet of store.fleets) {
       const { number, watch } = fleet;
@@ -380,7 +382,8 @@ export class FleetWatch {
       this.waited = waits;
       return [];
     }
-    const news = [...now].flatMap(([key, { kind, ...news }]) => {
+    const news = [...now].flatMap(([key, news]) => {
+      const { kind } = news;
       if (before.has(key)) return [];
       // One that was beaten a moment ago is on no way either, until the staff has it go somewhere.
       if (STILL.has(kind) && !this.waited.has(`${news.fleet} ${kind}`)) {

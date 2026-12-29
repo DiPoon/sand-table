@@ -61,6 +61,24 @@ describe("a great loss", () => {
     expect(greatLosses(great.rest, name)).toBeNull();
   });
 
+  it("is one again in the next match, and not after joining the same one again", () => {
+    const { store, lose, regain } = makeNation([30]);
+    const watch = new Watch();
+    const lost = (tick: number) => {
+      regain(0);
+      store.tick = tick - 1;
+      watch.observe(store);
+      lose(0);
+      store.tick = tick;
+      return watch.observe(store).some((n) => n.kind === "taken" && !!n.big);
+    };
+    expect(lost(147)).toBe(true);
+    watch.reset();
+    expect(lost(200)).toBe(false);
+    watch.startOver();
+    expect(lost(300)).toBe(true);
+  });
+
   it("is one as any other when the same city is lost again soon", () => {
     const { store, lose, regain } = makeNation([30]);
     const watch = new Watch();
@@ -84,13 +102,13 @@ describe("a nation close to surrender", () => {
     lose(0);
     expect(see()).toBeNull(); // 60% is not below the line
     lose(1);
-    expect(see()).toEqual({ share: 590, left: 40, last: false });
+    expect(see()).toEqual({ share: 590, left: 40, step: 1 });
     regain(1);
     expect(see()).toBeNull();
     lose(1);
     expect(see()).toBeNull();
     lose(2, 3);
-    expect(see()).toEqual({ share: 290, left: 10, last: true });
+    expect(see()).toEqual({ share: 290, left: 10, step: 2 });
     regain(3);
     expect(see()).toBeNull();
     lose(3);
@@ -99,19 +117,44 @@ describe("a nation close to surrender", () => {
     regain(1, 2, 3);
     expect(see()).toBeNull();
     lose(1, 2, 3);
-    expect(see()).toMatchObject({ last: true });
+    expect(see()).toMatchObject({ step: 2 });
     regain(0, 1, 2, 3);
     expect(see()).toBeNull();
     lose(0, 1);
-    expect(see()).toMatchObject({ last: false });
+    expect(see()).toMatchObject({ step: 1 });
   });
 
-  it("is told of once if both lines are passed at a time, and not for what the first view shows or without the rule", () => {
+  it("is told of once more when a single level is left, and again only once it was no longer close", () => {
+    const { store, lose, regain } = makeNation([20, 5, 6, 69]);
+    const watch = new BrinkWatch();
+    const see = () => watch.observe(store);
+    see();
+    lose(3);
+    expect(see()).toMatchObject({ share: 310, step: 1 });
+    lose(1);
+    expect(see()).toMatchObject({ left: 7, step: 2 });
+    lose(2);
+    expect(see()).toEqual({ share: 200, left: 1, step: 3 });
+    for (let i = 0; i < 2; i++) {
+      regain(1);
+      expect(see()).toBeNull();
+      lose(1);
+      expect(see()).toBeNull();
+    }
+    regain(1, 2);
+    expect(see()).toBeNull();
+    lose(1, 2);
+    expect(see()).toMatchObject({ step: 3 });
+    lose(0);
+    expect(see()).toBeNull(); // it surrendered
+  });
+
+  it("is told of once if all lines are passed at a time, and not for what the first view shows or without the rule", () => {
     const { store, lose, regain } = makeNation([80, 20]);
     const watch = new BrinkWatch();
     watch.observe(store);
     lose(0);
-    expect(watch.observe(store)).toMatchObject({ share: 200, left: 1, last: true });
+    expect(watch.observe(store)).toMatchObject({ share: 200, left: 1, step: 3 });
     expect(watch.observe(store)).toBeNull();
     expect(new BrinkWatch().observe(store)).toBeNull();
     regain(0);

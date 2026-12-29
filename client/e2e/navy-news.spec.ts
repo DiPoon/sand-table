@@ -4,6 +4,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { fitted, join, pause, redrawn } from "./army-match";
+import { rejoin } from "./two-browsers";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 test.use({ baseURL: "http://127.0.0.1:8151", viewport: { width: 1280, height: 800 } });
@@ -212,5 +213,41 @@ test("what happens at sea is one notice each, and leads there while the match ru
     await expect(line(page, "에 져서")).toHaveCount(1);
     await expect(line(page, "3번째")).toHaveText(/에 져서 .*물러납니다.* · 3번째/);
   });
+
+  await test.step("a fleet that is worn out again and again is one line too, and leads to the fleet", async () => {
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { fleetWatch: { observe(store: unknown): unknown[] }; tellWatches(): void; store: typeof window.sandtable.store };
+      const { number, ships } = g.store.fleets[0];
+      const sea = g.store.division(ships[0])!.province;
+      const watch = g.fleetWatch;
+      g.fleetWatch = { observe: () => [{ text: `${number}함대가 지쳐서 지키기를 멈췄습니다`, kind: "spent", fleet: number, sea }] };
+      g.tellWatches();
+      g.tellWatches();
+      g.fleetWatch = watch;
+    });
+    await expect(line(page, "지키기를 멈췄습니다")).toHaveCount(1);
+    await expect(line(page, "지키기를 멈췄습니다")).toHaveText(/ · 2번째/);
+    await expect(toast(page, "지키기를 멈췄습니다")).toHaveCount(1);
+    await expect(toast(page, "지키기를 멈췄습니다")).toHaveClass(/link/); // not as it comes up
+    await click((await toast(page, "지키기를 멈췄습니다").boundingBox())!);
+    await expect(page.locator(".army.fleet.selected, .army.fleet.picked")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+  });
+
+  const londons = (kind = "") => page.locator(`.notice-log li${kind}`, { hasText: "런던의 생산 시설·보급 허브 빼앗김" });
+
+  await test.step("joined again in the same match, a city that falls once more is not a great loss once more", async () => {
+    // Its own again with the view of the server. The first time was long ago: this one is great.
+    await rejoin(page);
+    await ticks(page, 2);
+    await fall("런던");
+    await expect(londons(".great")).toHaveCount(2);
+    await rejoin(page);
+    await ticks(page, 2);
+    await fall("런던");
+    await expect(londons()).toHaveCount(3);
+    await expect(londons(".great")).toHaveCount(2);
+  });
+
   await pause(page);
 });

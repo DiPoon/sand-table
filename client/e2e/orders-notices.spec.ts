@@ -543,8 +543,13 @@ test("notices stay where they are under the pointer while the match runs", async
     await page.waitForTimeout(600); // one that just came up takes no click
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
     await expect(more).toHaveClass(/over/);
-    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    // Counted since the step before.
+    await page.evaluate(() => void ((window.sandtable as unknown as { clicks: number }).clicks = 0));
+    const clicks = () => page.evaluate(() => (window.sandtable as unknown as { clicks: number }).clicks);
+    // The second of a double click is not meant for the map, which has that place by then.
+    await page.mouse.dblclick(at.x + at.width / 2, at.y + at.height / 2);
     await expect(page.locator(".notice-log")).toBeVisible();
+    expect(await clicks()).toBe(0);
     await expect(more).toBeHidden();
     await expect(page.locator(".notice-log li", { hasText: "쪽지 1" })).toHaveCount(1);
     await page.locator(".log-button").click();
@@ -558,6 +563,10 @@ test("notices stay where they are under the pointer while the match runs", async
     const low = (await more.boundingBox())!;
     await page.mouse.move(low.x + low.width / 2, low.y + low.height / 2);
     await expect(more).not.toHaveClass(/over/);
+    await page.mouse.click(low.x + low.width / 2, low.y + low.height / 2);
+    expect(await clicks()).toBe(1);
+    await expect(page.locator(".notice-log")).toBeHidden();
+    await page.keyboard.press("x");
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await page.mouse.move(low.x, low.y - 400);

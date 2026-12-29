@@ -23,7 +23,7 @@ const TWICE = { ms: 500, px: 6 };
 export class Toasts {
   private readonly root: HTMLElement;
   private readonly links = new Map<Element, () => void>();
-  private readonly missed = new WeakMap<Element, () => boolean>();
+  private missed = new WeakMap<Element, () => boolean>();
   /** Says how many went by since the stack was last empty. It has a place of its own below them, so that it moves none. */
   private readonly more: HTMLElement;
   private folded = 0;
@@ -94,6 +94,12 @@ export class Toasts {
     if (!this.more.hidden) return;
     this.more.hidden = false;
     setTimeout(() => !this.more.hidden && this.links.set(this.more, () => this.list()), SETTLE_MS);
+  }
+
+  /** Another match: those that are up may go on to their end, but the list that they were in is gone. */
+  startOver() {
+    this.missed = new WeakMap();
+    this.unfold();
   }
 
   /** They can be read in the list, or it stood alone. */

@@ -79,9 +79,15 @@ export class Watch {
   private heavy = 0;
   private calm = 0;
 
-  /** Starts over from a view that is not the next one: what it shows is no news. */
+  /** Starts over from a view that is not the next one: what it shows is no news. What was told in this match stays told. */
   reset() {
     this.seen = null;
+  }
+
+  /** Another match. */
+  startOver() {
+    this.reset();
+    this.great.clear();
   }
 
   observe(store: Store): Happening[] {
@@ -219,36 +225,33 @@ export interface Brink {
   /** What it has left, in permille, and how many more levels it can lose, the last one included. */
   share: number;
   left: number;
-  last: boolean;
+  /** 1 to 3: which of the three notices it is. */
+  step: 1 | 2 | 3;
 }
 
 /**
- * Tells twice that the nation loses its factories: halfway from what it started with to where it surrenders, and
- * when only half as much again as that is left. Not again each time it goes up and down: only once it was back above
- * the line before, which for the first is all it started with.
+ * Tells three times that the nation loses its factories: halfway from what it started with to where it surrenders, close to
+ * that, and when a single level more is the end. Again only once it was back above the line before that, as in the next match:
+ * it starts with all of its factories.
  */
 export class BrinkWatch {
-  /** Which of the two was told, or undefined before the first view: what that shows is no news. */
-  private told: 0 | 1 | 2 | undefined;
-
-  /** Another match. */
-  reset() {
-    this.told = undefined;
-  }
+  /** Which of them was told last, 0 for none, or undefined before the first view: what that shows is no news. */
+  private told: 0 | 1 | 2 | 3 | undefined;
 
   observe(store: Pick<Store, "static" | "provinces" | "status" | "factionId">): Brink | null {
     const limit = store.static?.surrenderBelow ?? 0;
     const mine = standings(store).find((s) => s.id === store.factionId);
     if (!mine || mine.fallen) return null;
     const { share, left } = mine;
-    const half = (1000 + limit) / 2;
-    const now = share < 1.5 * limit ? 2 : share < half ? 1 : 0;
+    const [half, close] = [(1000 + limit) / 2, 1.5 * limit];
+    const now = left === 1 ? 3 : share < close ? 2 : share < half ? 1 : 0;
     if (this.told === undefined) this.told = now;
-    if (this.told === 2 && share >= half) this.told = 1;
+    if (this.told === 3 && left > 1 && share >= close) this.told = 2;
+    if (this.told === 2 && left > 1 && share >= half) this.told = 1;
     if (this.told === 1 && share >= 1000) this.told = 0;
-    if (now <= this.told) return null;
+    if (now === 0 || now <= this.told) return null;
     this.told = now;
-    return { share, left, last: now === 2 };
+    return { share, left, step: now };
   }
 }
 

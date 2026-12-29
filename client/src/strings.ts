@@ -413,9 +413,10 @@ export const S = {
     takenMany: (n: number) => `시설이 있는 ${n}칸 빼앗김`,
     /** The great ones, apart from the rest. */
     takenBig: (what: string, at: string, more: number) => `${at}의 ${what} 빼앗김${more ? ` · 큰 도시 ${more}곳 더` : ""}`,
-    /** `last`: it is close. */
-    brink: (share: string, limit: string, left: number, last: boolean) =>
-      `${last ? "곧 항복하게 됩니다 · " : ""}생산 시설이 처음의 ${share}로 줄었습니다 · ${limit}보다 적어지면 항복(앞으로 ${left}레벨)`,
+    /** `step`: 1 of what is on its way, 2 when it is close, 3 when one level is left. */
+    brink: (share: string, limit: string, left: number, step: 1 | 2 | 3) => (step === 3
+      ? `한 레벨만 더 잃으면 항복 처리됩니다 · 생산 시설이 처음의 ${share} 남음`
+      : `${step === 2 ? "곧 항복하게 됩니다 · " : ""}생산 시설이 처음의 ${share}로 줄었습니다 · ${limit}보다 적어지면 항복(앞으로 ${left}레벨)`),
     /** More went by than there is room for. */
     folded: (n: number) => `외 ${n}개`,
     both: (a: string, b: string) => `${a}·${b}`,
