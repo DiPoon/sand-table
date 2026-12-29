@@ -17,7 +17,7 @@
 | 프로빈스, 지형, 유닛 타입 | 데이터 파일에서는 문자열 키(`p03`, `hills`, `infantry`). 로드할 때 키 사전순으로 정렬해 0부터 정수 ID를 붙인다(유닛 타입은 `armor` 0, `breakthrough` 1, `infantry` 2, `warship` 3). 빈 키, 겹치는 키, 줄바꿈 같은 제어 문자가 든 키가 있으면 로드하지 않는다(진영과 지휘관의 키도 같다) |
 | 진영 | 같은 방식으로 1부터. `0`은 "없음" |
 | 지휘관 | 키의 사전순으로 1부터. `0`은 "없음" |
-| 군단 | 시나리오에 적힌 군단은 1부터 번호를 매긴다. 판 중에 만드는 군단은 그 뒤에 진영마다 정해진 자리를 쓴다: 진영을 차례로 돌며 첫 새 군단, 둘째 새 군단, …의 자리다. 그래서 자기 군단의 번호에 상대가 만든 것이 드러나지 않는다. 진영마다 9개까지다. `0`은 소속 없음. 야전군은 참모만 안다([operations.md §1](operations.md#1-누가-무엇을-아는가)) |
+| 군단 | 시나리오에 적힌 군단은 1부터 번호를 매긴다. 판 중에 만드는 군단은 그 진영의 가장 앞의 빈 자리에 선다. 해체한 군단의 자리(시나리오가 준 것도)가 비어 있으면 그것이고, 없으면 시나리오의 군단 뒤에 진영마다 정해진 자리다: 진영을 차례로 돌며 첫 새 군단, 둘째 새 군단, …의 자리다. 그래서 자기 군단의 번호에 상대가 만든 것이 드러나지 않는다. 진영마다 9개까지다. `0`은 소속 없음. 야전군은 참모만 안다([operations.md §1](operations.md#1-누가-무엇을-아는가)) |
 | 사단 | 1부터 순차 발급 (시나리오에 적힌 순서). 재사용하지 않는다 |
 | 시간 | 틱 (1틱 = 1시간) |
 | 거리 / 속도 | km / km÷틱 (정수) |
@@ -34,30 +34,34 @@ data/
 ├── commanders.yaml           # 지휘관 아홉 (세 유형에 셋씩)
 ├── maps/sample.yaml          # 프로빈스 + 간선 (손으로 쓴 16칸)
 ├── maps/generated.yaml       # sandtable-mapgen이 만든 맵 (강, 철도 포함)
+├── maps/duel.yaml            # sandtable-mapgen이 만든 점대칭 지도. 대전용
 ├── maps/lifeline.yaml        # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵 (손으로 쓴 42칸)
 ├── maps/europe.yaml          # 실제 유럽. geo/europe/의 지리 자료로 만든다
 ├── geo/                      # 실제 땅의 지도를 만드는 자료. 서버는 읽지 않는다 (geo/README.md)
+├── history/                  # 역사의 기록. 서버는 읽지 않는다 (history/README.md)
 └── scenarios/*.yaml          # 맵 참조, 허브의 처음 재고, 진영의 영토, 초기 사단, 제한 시간, 항복의 기준
 ```
 
 ```yaml
 # maps/sample.yaml
 provinces:
-  - {id: p01, name: Ashford, terrain: plains, pos: [120, 80], hub: 2, factory: 3, coast: true}   # hub, factory: 레벨. 없으면 0
+  - {id: p01, name: Ashford, terrain: plains, pos: [100, 100], factory: 1, coast: true}
+  - {id: p02, name: Brenwick, terrain: urban, pos: [200, 100], hub: 2, factory: 3, coast: true}   # hub, factory: 레벨. 없으면 0
 edges:
   - [p01, p02, 40]          # a, b, 거리(km). 양방향
 
 # coast는 바다나 지도 끝에 닿는 육지 표시다. 기본값은 거짓이며 데이터 해시에 들어간다.
 # maps/generated.yaml: 위에 더해 (모두 선택)
 provinces:
-  - {id: p0005, name: "Couzirria", terrain: urban, pos: [1094, 787], hub: 1, factory: 4}
+  - {id: p0019, name: "Oubostad", terrain: urban, pos: [1056, 975], polygon: [70, 71, 72, 73, 74, 75, 76], hub: 2, factory: 2}
 rivers:
-  - [p0025, p0039, small]   # a와 b의 경계를 따라 흐르는 강: small | large
+  - [p0084, p0133, small]   # a와 b의 경계를 따라 흐르는 강: small | large
 railways:
-  - [p0005, p0011, 1]       # 간선 a-b를 따라 놓인 철도와 레벨
+  - [p0006, p0059, 1]       # 간선 a-b를 따라 놓인 철도와 레벨
 
 # units.yaml
 - id: infantry
+  name: 보병
   max_strength: 10000
   max_org: 1000
   attack: 60
@@ -66,6 +70,8 @@ railways:
   org_recovery: 10          # 틱당. 싸우지 않고 닿는 허브가 있을 때
   width: 20                 # 전투 폭
   reinforce_chance: 20      # 예비대에서 전선으로 합류할 틱당 확률 (‰)
+  raise_cost: 13000         # 사단 하나를 만드는 데 드는 생산품
+  raise_pace: 100           # 틱마다 넣을 수 있는 가장 많은 생산품
 
 # commanders.yaml (모두 ‰)
 - id: aggressive_1
@@ -76,16 +82,21 @@ railways:
 
 # scenarios/sample.yaml
 map: sample
-stock: 500                  # 판을 시작할 때 허브의 재고 (최대 저장량 대비 ‰). 선택, 없으면 0
+stock: 250                  # 판을 시작할 때 허브의 재고 (최대 저장량 대비 ‰). 선택, 없으면 0
+factions:
+  - {id: azure, name: Azure League, provinces: [p01, p02, p03, p04, p05, p06, p07, p08]}
+armies:                     # 선택. 적힌 순서대로 군 번호 1, 2, …
+  - {id: a1, faction: azure, name: 1st Corps}   # 선택: commander: careful_1
+divisions:
+  - {faction: azure, type: infantry, name: 1st Infantry, at: p05, army: a1}   # army는 선택
+
+# scenarios/duel.yaml: 위에 더해
 time_limit: 1200            # 제한 시간 (틱, 1~1,000,000). 선택, 없으면 시간으로는 끝나지 않는다
+
+# scenarios/europe.yaml: 위에 더해
 surrender_below: 200        # 가진 생산 시설 레벨의 합이 시작할 때의 이만큼 (‰, 1~1000)보다 적으면 항복한다. 선택, 유럽에만 있다
 factions:
-  - {id: azure, name: Azure League, provinces: [p01, p02, p03]}
-  - {id: aldkras, name: Aldkras League, policy: defend, provinces: [p0001, p0004]}   # policy는 선택: 상대가 맡을 때의 방침(opponents.md), attack이나 defend, 판마다 정하는 free. 없으면 attack. 세계에 넣지 않으므로 데이터 해시와 상관없다
-armies:                     # 선택. 적힌 순서대로 군 번호 1, 2, …
-  - {id: a1, faction: azure, name: 1st Corps, commander: bold}   # commander는 선택
-divisions:
-  - {faction: azure, type: infantry, name: 1st Infantry, at: p01, army: a1}   # army는 선택
+  - {id: britain, name: "영국", policy: free, provinces: [p0001, p0017]}   # policy는 선택: 상대가 맡을 때의 방침(opponents.md), attack이나 defend, 판마다 정하는 free. 없으면 attack. 세계에 넣지 않으므로 데이터 해시와 상관없다
 ```
 
 `rules.yaml`의 `combat` 가운데 적지로 나아가는 조건([rules.md §2](rules.md#나아갈-조직력)):
@@ -142,7 +153,7 @@ operations:
 | `seed` | u64 | 방의 시드 |
 | `provinces[]` | | 프로빈스 ID 순 |
 | · `controller` | u8 | 통제 진영 (0 = 없음) |
-| · `in_battle` | bool | 직전 전투 단계에서 전투가 벌어졌고 아직 이어지는가. 다음 틱의 싸움이 새 전투인지를 가르는 표시라, 주인이 바뀐 칸에서는 다른 진영이 남아 있어도 꺼진다. 화면과 창설 명령의 검증(접수할 때와 틱에 적용할 때 모두), 점수는 이것이 아니라 사단이 선 자리에서 구한 교전(`State::embattled`)을 본다. 버전 9의 기록을 지키려고 적용할 때만 이것을 보던 구분(PR #53)은 버전 10에서 합쳤다 |
+| · `in_battle` | bool | 직전 전투 단계에서 전투가 벌어졌고 아직 이어지는가. 다음 틱의 싸움이 새 전투인지를 가르는 표시라, 주인이 바뀐 칸에서는 다른 진영이 남아 있어도 꺼진다. 화면과 창설 명령의 검증(접수할 때와 틱에 적용할 때 모두)은 이것이 아니라 사단이 선 자리에서 구한 교전(`State::embattled`)을 본다. 점수는 교전을 보지 않는다([rules.md §10.4](rules.md#104-견주는-생산량)). 버전 9의 기록을 지키려고 적용할 때만 이것을 보던 구분(PR #53)은 버전 10에서 합쳤다 |
 | · `factory`, `hub` | u8, u8 | 생산 시설과 보급 허브의 레벨. 0 = 없음 |
 | · `factory_work`, `hub_work` | i64, i64 | 다음 레벨까지 쌓인 건설 진행량. 취소하거나 주인이 바뀌어도 남는다 |
 | · `stock` | i64 | 칸의 재고. 주인이 바뀌어도 칸에 남는다 |
@@ -206,6 +217,7 @@ operations:
 | 프로빈스의 전투 여부(`State::embattled`) | 시야 안 | `in_battle` |
 | 생산 시설, 허브, 철도의 레벨 | 전원 | `factory`, `hub`, `rails[].level` |
 | 자기 칸의 물류 | 그 칸을 통제하는 진영 | 재고 |
+| 짓는 일 | 그 칸을 통제하는 진영. 철도는 양 끝을 모두 통제할 때 | 건설 진행량(`factory_work`, `hub_work`, `rails[].work`). 짓는 중인 첫 철도(레벨 0)는 이 진영에게만 보인다. 시킨 일의 목록(`works[]`)은 본인에게만 |
 | 보내기 | 본인 | 번호, 길, 남은 양, 지난 틱에 옮긴 양과 바다에서 잃은 양 |
 | 바다에서 잃은 칸(`sunk`) | 본인 | **그 칸이 시야 밖이어도** 칸과 잃은 양을 안다. 거기 있던 내 보급이 겪은 일이고, 어디인지 알아야 호위를 보낼 수 있다. 누가, 몇 척인지는 싣지 않고, 그 칸이 시야 안이 되지도 않는다. 다만 잃은 양으로 척 수를 어림할 수는 있다(한 척이면 틱마다 48~72) |
 | 내 군함이 보급을 쳤는가(`raided`) | 본인 | 누구의 것을 얼마나 가라앉혔는지는 싣지 않는다 |
@@ -216,7 +228,7 @@ operations:
 | 진 진영과 그 까닭, 남은 땅을 받은 진영과 칸의 수 | 전원 | 방의 상태(`MatchStatus`)에 싣는다 |
 | 끝난 판의 결과 | 전원 | 이긴 진영, 진영마다의 생산량과 잃은 사단의 수. 끝나기 전에는 보내지 않는다 |
 | 진영마다 지금 가진 생산 시설의 생산량 합 | 전원. 제한 시간이 있는 판에서만 싣는다 | `scores`. 시간이 다 되면 견줄 수다. 칸의 주인과 시설의 레벨에서 나오므로 새로 드러나는 것이 없다 |
-| 진영의 경제 장부 | 본인 | 만든 양, 회복과 건설과 창설에 쓴 양, 버린 양. 다른 진영의 것은 보내지 않는다 |
+| 진영의 경제 장부 | 본인 | 만든 양과 만들 수 있던 양(`potential`), 회복과 건설과 창설에 쓴 양, 버린 양. 다른 진영의 것은 보내지 않는다 |
 
 **모두가 보이는 뷰**(`View::whole`)는 시야를 거르지 않는다: 모든 진영의 사단과 군함, 전투가 보인다. **끝난 판의 다시 보기**([protocol.md §9](protocol.md#9-끝난-판-다시-보기))와 **상대만 남은 판**([rules.md §10.3](rules.md#103-판이-끝나는-때))에서만 만들고, 누구의 것도 "본인"이 아니므로 위에서 본인에게만 보이는 것(재고, 보내기와 바다에서 잃은 보급, 길과 진행도, 군단, 장부, 짓는 일)은 이때도 싣지 않는다. 짓는 중인 첫 철도와 `scores`도 없다. 다만 상대만 남은 판에서는 제한 시간이 있으면 방이 `scores`를 채워 보낸다: 전부터 모두에게 보이던 수다.
 
