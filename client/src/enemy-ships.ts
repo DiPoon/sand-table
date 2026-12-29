@@ -41,6 +41,15 @@ export interface Danger {
   supply: boolean;
 }
 
+/** Those of these units that warships can go after now, and the sea where most of them are, the first of those with as many. */
+export function huntable(store: Store, ids: readonly number[]): { prey: number[]; sea: number } {
+  const found = ids.flatMap((id) => store.division(id) ?? []).filter((d) => !d.own && !d.retreating && store.static!.isSea(d.province));
+  const seas = new Map<number, number>();
+  for (const { province } of found) seas.set(province, (seas.get(province) ?? 0) + 1);
+  const [most] = [...seas].sort(([a, n], [b, m]) => m - n || a - b);
+  return { prey: found.map((d) => d.id), sea: most?.[0] ?? -1 };
+}
+
 export class EnemyShips {
   groups: EnemyGroup[] = [];
   private units = new Map<number, Unit>();

@@ -11,7 +11,7 @@ import { dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver
 import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
-import { byDanger, danger, EnemyShips, supplied } from "./enemy-ships";
+import { byDanger, danger, EnemyShips, huntable, supplied } from "./enemy-ships";
 import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
 import { countOf, doing, portOf, sections } from "./roster";
 import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
@@ -1234,7 +1234,7 @@ describe("a fleet that keeps the sea lanes", () => {
     start([ship(2, 3), ship(3, 3)]);
     expect(says({ resting: [2, 3], home: 3 })).toEqual({ text: S.lanes.spent, stuck: true });
     // One that has left the fleet does not count for one that rests.
-    expect(says({ resting: [2, 5], home: 3 }).text).toBe(S.lanes.on("나루 먼바다"));
+    expect(says({ resting: [2, 5], home: 3 }).text).toBe(S.lanes.stranded("2함", 0, "나루 먼바다"));
     start([ship(2, 2), ship(3, 2)]);
     expect(says({ barred: true, outmatched: [4], resting: [2] })).toEqual({ text: S.lanes.shutOut, stuck: true });
     // Off another port, and on the way to one.
@@ -1251,6 +1251,22 @@ describe("a fleet that keeps the sea lanes", () => {
     // Beaten, it is bound nowhere yet.
     for (const id of [2, 3]) store.division(id)!.retreating = true;
     expect(says({ home: 4, resting: [2, 3] }).text).toBe(S.lanes.returning);
+    // A fit one waits outside while the other holds the place, or sails there. When none does, the staff says so itself.
+    start([ship(2, 2), ship(3, 3)]);
+    const waits = { text: S.lanes.apart("3함", 0, "나루 먼바다"), short: S.lanes.apartShort, stuck: true };
+    expect(says({})).toEqual(waits);
+    expect(says({ outmatched: [4] })).toEqual(waits);
+    expect(says({ out: 3 }).text).toBe(S.lanes.out("나루 먼바다"));
+    expect(says({ barred: true }).text).toBe(S.lanes.shutOut);
+    Object.assign(store.division(2)!, { province: 3, path: [2] });
+    expect(says({})).toEqual(waits);
+    store.division(2)!.path = [];
+    expect(says({}).text).toBe(ON); // back from where it went out, it is on its way with the next view
+    // Home by no port, a worn one does not mend there, whatever the rest does.
+    start([ship(2, 2), ship(3, 3)]);
+    const stranded = { text: S.lanes.stranded("3함", 0, "나루 먼바다"), short: S.lanes.strandedShort, stuck: true };
+    expect(says({ home: 3, resting: [2, 3] })).toEqual(stranded);
+    expect(says({ home: 3, resting: [3] })).toEqual(stranded);
     start([ship(2, 2), ship(3, 2)]);
     expect(says({ outmatched: [3, 4], home: 2 }).text).toBe(S.lanes.outmatched("나루 먼바다", 1));
     // An enemy warship at the port, or a fight, does not send it to look for another.
@@ -1359,8 +1375,86 @@ describe("a fleet that keeps the sea lanes", () => {
     at(2);
     expect(told({})).toEqual([]);
     for (let i = 0; i < 3; i++) expect(told({ home: 3, resting: [3] })).toEqual([]);
+    // One that is home, where it does not mend, while the other rests off a port.
+    store.tick += 24;
+    store.division(3)!.province = 3;
+    expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
+    expect(told({ home: 3, resting: [2, 3] })).toEqual([[S.lanes.toldStranded("3함", 0, "나루 먼바다"), 3]]);
+    expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
+    store.division(3)!.province = 2;
     news.reset();
     expect(told({ home: 3, resting: [2, 3] })).toEqual([]);
+  });
+
+  describe("a fleet that an enemy keeps out", () => {
+    const tells = () => {
+      start([ship(2, 2), ship(3, 3)]);
+      store.planned(create(StaffPlanSchema, {}));
+      const news = new FleetWatch();
+      const told = (watch: Partial<Watch>) => {
+        store.fleets = [fleet(watch)];
+        store.tick += 24;
+        return news.observe(store).length;
+      };
+      told({});
+      return told;
+    };
+    const go = (id: number, province: number, path: number[] = []) => Object.assign(store.division(id)!, { province, path });
+
+    it("is told of once while a worn one starts for home and stops again, until it has been there or has mended", () => {
+      const told = tells();
+      const worn = { resting: [3] };
+      expect([told(worn), told(worn), told(worn)]).toEqual([0, 1, 0]);
+      for (let i = 0; i < 3; i++) {
+        go(3, 3, [2]);
+        expect(told(worn)).toBe(0);
+        go(3, 3);
+        expect([told(worn), told(worn)]).toEqual([0, 0]);
+      }
+      // It mends off its home, or is fit: the next time is another.
+      for (const since of [() => { go(3, 2); return told(worn); }, () => told({})]) {
+        expect(since()).toBe(0);
+        go(3, 3);
+        expect([told(worn), told(worn)]).toEqual([0, 1]);
+      }
+      // Another that waits there with it is news.
+      go(3, 3, [2]);
+      expect(told(worn)).toBe(0);
+      go(2, 3);
+      go(3, 3);
+      expect([told({ resting: [2, 3] }), told({ resting: [2, 3] })]).toEqual([0, 1]);
+    });
+
+    it("is told of once while a part of it cannot join the rest", () => {
+    const told = tells();
+    go(3, 2);
+    expect(told({})).toBe(0);
+    go(3, 3);
+    // Not while the fleet is out after an enemy.
+    expect([told({ out: 3 }), told({ out: 3 })]).toEqual([0, 0]);
+    expect([told({}), told({}), told({})]).toEqual([0, 1, 0]);
+    go(3, 3, [2]);
+    expect(told({})).toBe(0);
+    go(3, 3);
+    expect([told({}), told({})]).toEqual([0, 0]);
+    go(3, 2);
+    expect(told({})).toBe(0);
+    go(3, 3);
+    expect([told({}), told({})]).toEqual([0, 1]);
+  });
+
+  it("is told of once while the fit cannot get home, until one of them has", () => {
+      const told = tells();
+      go(2, 3);
+      expect([told({ barred: true }), told({ barred: true })]).toEqual([1, 0]);
+      expect([told({}), told({ barred: true })]).toEqual([0, 0]);
+      go(2, 2);
+      go(3, 2);
+      expect(told({})).toBe(0);
+      go(2, 3);
+      go(3, 3);
+      expect(told({ barred: true })).toBe(1);
+    });
   });
 });
 
@@ -1376,6 +1470,13 @@ describe("the enemies at sea that are in sight", () => {
     next(delta);
     return enemies.observe(store);
   };
+
+  it("can be gone after from the list, where most of them are", () => {
+    begin([ship(1, 2), enemy(2, 4), enemy(3, 3), enemy(5, 3), enemy(6, 4, { retreating: true })]);
+    expect(huntable(store, [1, 2, 3, 5, 6, 9])).toEqual({ prey: [2, 3, 5], sea: 3 });
+    expect(huntable(store, [2, 3])).toEqual({ prey: [2, 3], sea: 3 });
+    expect(huntable(store, [6, 9])).toEqual({ prey: [], sea: -1 });
+  });
 
   it("are the warships and the divisions of others on the water, by nation", () => {
     const troops = { type: INFANTRY };

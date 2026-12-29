@@ -5,7 +5,7 @@ import { WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import type { Store } from "../store";
 import { S } from "../strings";
 import type { BuildKind, WorksCommand } from "../works";
-import { insteadOf, isPortClosed } from "../waters";
+import { heldUp, insteadOf, isPortClosed } from "../waters";
 import { placeName } from "../names";
 import { shutHint } from "../lack";
 import { el, setText, whole } from "./dom";
@@ -245,6 +245,8 @@ export class SiteControls {
 /** That the player closed a port, and where supplies for its land go instead. */
 function portClosed(store: Store, port: number): string {
   const instead = insteadOf(store, port);
-  const open = instead.filter((p) => !store.supply.shut.includes(p));
-  return S.waters.portClosed((open.length ? open : instead).map((p) => placeName(store.static, p)), !open.length);
+  const { shut, fighting } = heldUp(store, instead);
+  const open = instead.filter((p) => !shut.includes(p) && !fighting.includes(p));
+  const [ports, held] = open.length ? [open, null] : fighting.length ? [fighting, "fighting" as const] : [shut, "shut" as const];
+  return S.waters.portClosed(ports.map((p) => placeName(store.static, p)), held);
 }

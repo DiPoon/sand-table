@@ -15,7 +15,9 @@ interface Row {
   who: HTMLElement;
   place: HTMLElement;
   supply: HTMLElement;
+  chase: HTMLButtonElement;
   province: number;
+  units: readonly number[];
 }
 
 /** Leaves a text alone that says the same already. */
@@ -32,8 +34,8 @@ export class EnemyShipsList {
   private readonly rows = new Map<number, Row>();
   private last: { store: Store; groups: readonly EnemyGroup[] } | null = null;
 
-  /** The button goes into `bar`, the list over `map`. `show` brings a province to the middle of the map, `opened` makes room for the list. */
-  constructor(bar: HTMLElement, map: HTMLElement, private readonly show: (province: number) => void, private readonly opened: () => void) {
+  /** The button goes into `bar`, the list over `map`. `show` brings a province to the middle of the map, `chase` sends the picked warships after these units, `opened` makes room for the list. */
+  constructor(bar: HTMLElement, map: HTMLElement, private readonly show: (province: number) => void, private readonly chase: (units: readonly number[]) => void, private readonly opened: () => void) {
     this.button = el("button", "enemies-button", bar, S.enemies.title);
     this.button.type = "button";
     this.button.title = S.enemies.hint;
@@ -93,6 +95,8 @@ export class EnemyShipsList {
       const nation = st.faction(g.faction);
       const seen = g.ships + g.divisions > 0;
       row.province = g.province;
+      row.units = g.units.map((u) => u.id);
+      if (row.chase.hidden !== !seen) row.chase.hidden = !seen;
       row.color.style.background = factionColor(g.faction);
       write(row.who, `${nation?.name || nation?.key || "?"} ${seen ? S.enemies.units(g.ships, g.divisions) : S.enemies.units(...count(g))}`);
       // Right off the land of the player's it goes by that, whichever shore of the sea is nearer.
@@ -128,7 +132,10 @@ export class EnemyShipsList {
     b.type = "button";
     b.title = S.enemies.go;
     const color = b.appendChild(swatch(""));
-    const row: Row = { root, color, who: el("strong", "", b), place: el("span", "place", b), supply: el("span", "supply", b, S.enemies.supply), province: -1 };
+    const row: Row = { root, color, who: el("strong", "", b), place: el("span", "place", b), supply: el("span", "supply", b, S.enemies.supply), chase: el("button", "chase", root, S.enemies.chase), province: -1, units: [] };
+    row.chase.type = "button";
+    row.chase.title = S.enemies.chaseHint;
+    row.chase.onclick = () => this.chase(row.units);
     row.supply.hidden = true;
     b.onclick = () => this.show(row.province);
     this.rows.set(id, row);
