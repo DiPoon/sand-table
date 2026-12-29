@@ -179,6 +179,20 @@ describe("who does not gather with the corps", () => {
     expect(at(0, left, { destination: undefined }).apart).toEqual([]);
   });
 
+  it("is one that comes when the others are all there, too, for as long as they lie at sea", () => {
+    const there = (more: Partial<Army>, others: Partial<Division> = {}) => {
+      const armies = [army(1, { gathered: true, ...more })];
+      const store = makeStore([division(1, left), division(2, { province: 3, post: -1, ...others })], armies);
+      store.static = Object.assign(Object.create(st), { isSea: (p: number) => p === 3 });
+      store.afloat = (d) => d.province === 3;
+      return standApart(store, armies[0], armies);
+    };
+    expect(there({})).toEqual([1]);
+    for (const [more, others] of [[{ gathered: false }], [{ running: true }], [{}, { province: 0 }], [{}, { path: [2] }]] as const) {
+      expect(there(more, others as Partial<Division>)).toEqual([]);
+    }
+  });
+
   it("is told of a field army that gathers too, but not of a corps with orders of its own", () => {
     const armies = [army(1, { parent: 9 }), army(2, { parent: 9, queue: [mission(MissionKind.FRONT)] }), army(9, { field: true, destination: 3 })];
     const store = makeStore([division(1, left), division(2, { ...left, army: 2 })], armies);

@@ -51,11 +51,38 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
 
 export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "apart" | "holding";
 
-/** What gathers its divisions somewhere, of the corps of a division and the field army that has it. */
-export function gatheredBy(store: Store, d: Division): Army | undefined {
+/** Where most of the divisions of an organization lie at sea without an order. Found once for a view. */
+const lying = new WeakMap<readonly Division[], Map<number, number | undefined>>();
+function liesAt(store: Store, army: Army): number | undefined {
+  const known = lying.get(store.divisions) ?? new Map<number, number | undefined>();
+  lying.set(store.divisions, known);
+  if (!known.has(army.id)) {
+    const counts = new Map<number, number>();
+    for (const d of store.divisions) {
+      if (!d.own || store.isShip(d) || !store.afloat(d) || d.retreating || d.path.length || organizationOf(store, d)?.id !== army.id) continue;
+      counts.set(d.province, (counts.get(d.province) ?? 0) + 1);
+    }
+    known.set(army.id, [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]);
+  }
+  return known.get(army.id);
+}
+
+/** Its corps, or the field army that has it. */
+function organizationOf(store: Store, d: Division): Army | undefined {
   const own = store.army(d.army);
-  const army = own && !independent(own) ? store.army(own.parent) : own;
-  return army?.destination === undefined ? undefined : army;
+  return own && !independent(own) ? store.army(own.parent) ?? own : own;
+}
+
+/** Where an organization gathers, or lies at sea since it has: that it is all there ends the order, but not the wait for the next. */
+export function gathersAt(store: Store, army: Army): number | undefined {
+  return army.destination ?? (army.gathered && !army.running ? liesAt(store, army) : undefined);
+}
+
+/** What gathers its divisions somewhere, of the corps of a division and the field army that has it, and where. */
+export function gatheredBy(store: Store, d: Division): { army: Army; at: number } | undefined {
+  const army = organizationOf(store, d);
+  const at = army && gathersAt(store, army);
+  return at === undefined ? undefined : { army: army!, at };
 }
 
 /**
@@ -63,13 +90,13 @@ export function gatheredBy(store: Store, d: Division): Army | undefined {
  * that gathers at sea calls neither those that were sent off directly nor those that were raised since.
  */
 export function leftOut(store: Store, d: Division): boolean {
-  const army = d.own ? gatheredBy(store, d) : undefined;
-  if (!army || army.destination === d.province) return false;
+  const by = d.own ? gatheredBy(store, d) : undefined;
+  if (!by || by.at === d.province) return false;
   if (d.retreating || d.enteredFrom >= 0 || d.path.length || d.waypoints.length) return false;
   // One that is called has its place there, be it on its way or resting.
   if (d.post >= 0 || store.escorts.some((e) => e.troops.includes(d.id))) return false;
   // On land they are called all. But it may have come by sea, and be bound for a shore by now.
-  return !!store.static?.isSea(army.destination!) || army.wait === Wait.UNSPECIFIED;
+  return !!store.static?.isSea(by.at) || by.army.wait === Wait.UNSPECIFIED;
 }
 
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */

@@ -240,7 +240,7 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await expect(card(page, corps.name)).toContainText("모으는 중");
     await resume(page);
     await page.waitForFunction(([army, before]) => window.sandtable.store.divisions.some((d) => d.own && d.army === army && d.id > before), [corps.id, before], { timeout: 90_000 });
-    await expect(page.locator(".toast", { hasText: "군단이 바다에 모이는 중이라 나온 곳에서 기다립니다" })).toBeVisible();
+    await expect(page.locator(".toast", { hasText: "군단이 바다에 모여 있어 나온 곳에서 기다립니다" })).toBeVisible();
     await pause(page);
     await card(page, corps.name).click();
     const apart = page.locator(".slots .apart");
@@ -251,7 +251,7 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     const [picked, ...rest] = await page.evaluate(() => [...window.sandtable.selected]);
     expect([picked > before, rest]).toEqual([true, []]);
     // The row says so in the list, and the panel at length once it is picked on the map.
-    await expect(page.locator(".roster-row", { hasText: "따로 기다림" })).toHaveCount(1);
+    await expect(page.locator("li .doing", { hasText: "따로 기다림" })).toHaveCount(1);
     await page.evaluate((id) => window.sandtable.selectOnly(id), picked);
     await expect(page.locator(".status-line", { hasText: "이 사단은 부르지 않음" })).toBeVisible();
     await shot(page, "raised-waits-panel");

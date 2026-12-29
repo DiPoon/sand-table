@@ -6,7 +6,7 @@ import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { type Advice, adviceFor, cutOff, walkable } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
-import { gatheredBy, leftOut } from "./roster";
+import { gatheredBy, gathersAt, leftOut } from "./roster";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
@@ -115,14 +115,17 @@ export class Watch {
     }
     // The plan was made before they were seen: on land they may still be called.
     const whose = (d: Division) => (leftOut(store, d) ? gatheredBy(store, d) : undefined);
-    for (const id of this.waiting) if (store.army(id)?.destination === undefined) this.waiting.delete(id);
+    for (const id of this.waiting) {
+      const army = store.army(id);
+      if (!army || gathersAt(store, army) === undefined) this.waiting.delete(id);
+    }
     for (const d of store.divisions) {
       if (!d.own || last.divisions.has(d.id)) continue;
-      const [byList, army] = [ordered(d), whose(d)];
-      const waits = army !== undefined && !!store.static?.isSea(army.destination!);
+      const [byList, by] = [ordered(d), whose(d)];
+      const waits = by !== undefined && !!store.static?.isSea(by.at);
       // What the list raises is no news, but that it has to be fetched is, once for as long as they gather.
-      if (byList && (!waits || this.waiting.has(army.id))) continue;
-      if (waits) this.waiting.add(army.id);
+      if (byList && (!waits || this.waiting.has(by.army.id))) continue;
+      if (waits) this.waiting.add(by.army.id);
       news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d), ...(waits && { waits }) });
     }
     this.seen.facilities.forEach((now, province) => {

@@ -282,7 +282,7 @@ export class InfoPanel {
       }
       if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
     }
-    if (leftOut(store, d)) state.push(S.standsApart(this.provName(store, gatheredBy(store, d)!.destination!)));
+    if (leftOut(store, d)) state.push(S.standsApart(this.provName(store, gatheredBy(store, d)!.at)));
     if (d.raided) state.push(S.raiding);
     if (d.own && store.isWeary(d)) state.push(S.weary);
     if (state.length) el("p", "status-line", this.root, state.join(" · "));
