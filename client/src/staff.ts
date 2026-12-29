@@ -113,8 +113,8 @@ export class Staff {
 
   /**
    * The Mission that an order given now would take on, or nothing where it cannot be given. The
-   * question: the player's faction, who holds each province and the level of its factory, a byte
-   * each, and then the Task.
+   * question: the player's faction, then who holds each province, the level of its factory and that
+   * of its hub, a byte each, and then the Task.
    */
   designate(question: Uint8Array): Uint8Array {
     this.put(question);
