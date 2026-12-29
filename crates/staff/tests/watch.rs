@@ -420,20 +420,44 @@ fn one_fleet_tells_of_a_stronger_enemy() {
     assert_eq!((g.out(1), g.out(2)), (None, None));
 }
 
-/// 제자리를 지키는 배가 하나라도 있으면, 나가 있던 배는 돌아가는 길에 더 센 적이 있어도 도우러 간다.
+/// 함대가 갈라져 있으면, 함께 싸울 배끼리만 더해 적과 견준다. 딴 데서 저마다 오면 하나씩 들어가 하나씩 진다. 제자리에 남은 배와 함께 이길
+/// 만하면 도우러 간다.
 #[test]
-fn a_ship_goes_back_to_the_one_that_holds_the_place() {
-    for (other, waits) in [(4, false), (9, true)] {
-        let mut g = Game::watching(&[4, 4]);
-        g.own(1).location = p(9);
-        g.own(2).location = p(other);
-        for id in 0..3 {
-            g.foe(FOE + id, SHIP, 7);
+fn ships_that_come_apart_are_not_weighed_together() {
+    // (두 배의 자리와 조직력, 적의 자리와 수와 조직력, 첫 배가 기다리는가, 알리는가). 제자리는 20이고 조직력은 600이 최대다.
+    for (places, ours, foe_at, foes, org, waits, told) in [
+        ([15, 15], 600, 19, 2, 400, false, false),
+        ([15, 25], 600, 19, 2, 400, true, true),
+        ([15, 20], 600, 19, 2, 400, false, false),
+        ([15, 20], 600, 19, 3, 600, true, false),
+        ([15, 25], 600, 19, 1, 600, false, false),
+        // 한 배의 길만 막혔으면 다른 배는 돌아간다. 알릴 것은 아무도 돌아가지 못할 때다.
+        ([15, 25], 600, 17, 2, 400, true, false),
+        // 모두 지쳤을 때도 알린다. 하나라도 제자리에 있으면 알리지 않는다.
+        ([15, 25], 100, 19, 2, 400, true, true),
+        ([15, 20], 100, 19, 2, 400, true, false),
+    ] {
+        let mut world = world(&[20, 20]);
+        world.rules.vision_range = 6;
+        let mut g = Game::on(world);
+        let on = true;
+        g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+        (g.own(1).location, g.own(2).location) = (p(places[0]), p(places[1]));
+        (g.own(1).org, g.own(2).org) = (ours, ours);
+        for id in 0..foes {
+            g.foe(FOE + id, SHIP, foe_at);
+            g.own(FOE + id).org = org;
         }
         g.step();
-        assert_eq!(g.outmatched(1), if waits { vec![4] } else { vec![] });
+        let what = format!("{places:?} {ours} {foe_at} {foes}");
+        assert_eq!(!g.outmatched(1).is_empty(), told, "{what}");
         g.step();
-        assert_eq!(g.own(1).path.back(), (!waits).then_some(&p(4)));
+        let bound = g.own(1).path.back().copied();
+        assert_eq!(bound, (!waits).then_some(p(20)), "{what}");
+        for id in 0..foes {
+            g.remove(FOE + id);
+        }
+        g.until("both are home", |g| g.at(1) == 20 && g.at(2) == 20);
     }
 }
 
@@ -476,6 +500,25 @@ fn a_worn_ship_does_not_go_home_past_an_enemy() {
     }
 }
 
+/// 조직력이 없는 적도 적이다. 물러나기 전에 한 번은 치므로, 똑같이 지친 배는 거기서 또 진다.
+#[test]
+fn a_worn_ship_does_not_pass_a_broken_enemy() {
+    for foe_at in [7, 5] {
+        let mut g = Game::watching(&[4]);
+        g.own(1).org = 0;
+        g.look();
+        g.own(1).location = p(9);
+        g.foe(FOE, SHIP, foe_at);
+        g.own(FOE).org = 0;
+        for _ in 0..60 {
+            g.step();
+            assert!(!g.own(1).retreating && g.at(1) > foe_at, "{foe_at}");
+        }
+        g.remove(FOE);
+        g.until("it is home", |g| g.at(1) == 4);
+    }
+}
+
 /// 곁에 성한 배가 있어 이길 적이면 성한 배는 지나가고, 싸우지 못할 배만 남는다.
 #[test]
 fn a_worn_ship_stays_behind_while_a_fit_one_goes_through() {
@@ -490,6 +533,8 @@ fn a_worn_ship_stays_behind_while_a_fit_one_goes_through() {
     g.step();
     assert_eq!(g.own(1).path.back(), None);
     assert_eq!(g.own(2).path.back(), Some(&p(4)));
+    g.until("it is home", |g| g.at(2) == 4);
+    g.remove(FOE);
     g.until("both are home", |g| g.at(1) == 4 && g.at(2) == 4);
 }
 
@@ -568,6 +613,29 @@ fn a_worn_ship_kept_outside_rests_at_another_port() {
         g.until("it is home", |g| g.at(1) == home);
         assert!(g.own(1).org >= 450);
     }
+}
+
+/// 다른 항구에서 쉬고 돌아온 배가 나중에 또 지치면 새로 정한다. 제자리로 갈 수 있으면 전에 쉬던 항구로 가지 않는다.
+#[test]
+fn a_ship_that_tires_again_forgets_where_it_rested() {
+    let mut world = world(&[9, 9]);
+    world.rules.vision_range = 1;
+    let mut g = Game::on(world);
+    let on = true;
+    g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+    g.own(1).org = 100;
+    g.look();
+    g.own(1).location = p(5);
+    g.foe(FOE, SHIP, 6);
+    g.look();
+    g.until("it is there", |g| g.at(1) == 1);
+    g.remove(FOE);
+    g.until("it is home", |g| g.at(1) == 9);
+    g.own(1).org = 100;
+    g.own(1).location = p(12);
+    g.look();
+    g.step();
+    assert_eq!(g.own(1).path.back(), Some(&p(9)));
 }
 
 /// 지친 배는 제자리의 옆 바다에 적이 보여도 돌아가지 않는다. 돌아가면 곧 또 진다. 성한 함대도 모두 밖에 있으면, 이기지 못할 적이 그
@@ -831,6 +899,38 @@ fn a_beaten_ship_does_not_forget_the_enemy_at_home() {
             assert!(!g.own(1).retreating, "{ships:?} {}", g.at(1));
             assert!(g.at(1) > 4);
         }
+    }
+}
+
+/// 제자리가 비어 보여도, 그 너머의 바다가 보이지 않으면 적은 거기로 비켰을 수 있다. 하루 동안은 돌아가지 않는다. 너머까지 보이면 바로 돌아간다.
+#[test]
+fn an_empty_sea_is_not_safe_until_the_seas_beside_it_are_seen() {
+    for hidden in [true, false] {
+        let mut world = world(&[10, 30]);
+        world.rules.vision_range = 1;
+        let mut g = Game::on(world);
+        let on = true;
+        g.order(Order::WatchFleet { fleet: 1, on }).unwrap();
+        g.own(1).org = 0;
+        g.own(1).location = p(11);
+        g.foe(FOE, SHIP, 10);
+        g.look();
+        g.look();
+        g.own(FOE).location = p(9); // 11에서는 9가 보이지 않는다
+        if !hidden {
+            g.remove(FOE);
+            g.own(2).location = p(9);
+        }
+        g.look();
+        g.step();
+        let goes = (0..20).any(|_| {
+            g.step();
+            g.at(1) == 10
+        });
+        assert_eq!(goes, !hidden);
+        assert!(!g.own(1).retreating);
+        g.state.divisions.retain(|d| d.id.0 != FOE);
+        g.until("it is home", |g| g.at(1) == 10);
     }
 }
 
