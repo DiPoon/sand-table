@@ -6,13 +6,15 @@ import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { type Advice, adviceFor, cutOff, walkable } from "./lack";
 import { MAX_WAYPOINTS } from "./ops";
+import { gatheredBy, leftOut } from "./roster";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
 export type Happening =
   | { kind: "lost"; name: string; province: number; ship: boolean }
   | { kind: "taken"; factory: boolean; hub: boolean; province: number }
-  | { kind: "raised"; name: string; province: number; ship: boolean }
+  // `waits`: its corps gathers at sea and does not call it.
+  | { kind: "raised"; name: string; province: number; ship: boolean; waits?: boolean }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
   | { kind: "empty" }
   | { kind: "stopped"; province: number; advice: Advice };
@@ -56,6 +58,8 @@ const recruit = (province: number, type: number, army: number) => `${province}:$
 
 export class Watch {
   private seen: Seen | null = null;
+  /** The corps that gather at sea of whose new divisions was told that they wait. */
+  private waiting = new Set<number>();
   private dry = true;
   /** For how many views on end the factory of a province stands still for want of room. */
   private stopped = new Map<number, number>();
@@ -109,8 +113,17 @@ export class Watch {
     for (const [id, d] of last.divisions) {
       if (!this.seen.divisions.has(id)) news.push({ kind: "lost", ...d });
     }
+    // The plan was made before they were seen: on land they may still be called.
+    const whose = (d: Division) => (leftOut(store, d) ? gatheredBy(store, d) : undefined);
+    for (const id of this.waiting) if (store.army(id)?.destination === undefined) this.waiting.delete(id);
     for (const d of store.divisions) {
-      if (d.own && !last.divisions.has(d.id) && !ordered(d)) news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d) });
+      if (!d.own || last.divisions.has(d.id)) continue;
+      const [byList, army] = [ordered(d), whose(d)];
+      const waits = army !== undefined && !!store.static?.isSea(army.destination!);
+      // What the list raises is no news, but that it has to be fetched is, once for as long as they gather.
+      if (byList && (!waits || this.waiting.has(army.id))) continue;
+      if (waits) this.waiting.add(army.id);
+      news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d), ...(waits && { waits }) });
     }
     this.seen.facilities.forEach((now, province) => {
       const before = last.facilities[province];
@@ -200,6 +213,8 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
     parts.push(S.notice.taken(what, nameOf(province)));
   } else if (taken.length) parts.push(S.notice.takenMany(taken.length));
   if (raised.length) parts.push(raised.length === 1 ? S.notice.raised(raised[0].name) : S.notice.raisedMany(raised.length));
+  const waiting = raised.filter((n) => n.waits).length;
+  if (waiting) parts.push(S.notice.raisedWait(waiting < raised.length ? waiting : 0));
   if (ships.length) parts.push(ships.length === 1 ? S.notice.ship(ships[0].name) : S.notice.ships(ships.length));
   if (sites.length === 1) {
     const [{ facility, province, level }] = sites;

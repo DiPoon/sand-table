@@ -33,8 +33,9 @@ const MAGIC: [u8; 4] = *b"STAF";
 /// 않는다.
 ///
 /// 20부터 군단의 성향은 플레이어가 고른 것이 아니라, 사단의 자리를 나눌 때 앉아 있던 군단장의 것이다. 돌아왔을 때 다른 성향의 사람이
-/// 앉아 있으면 자리를 다시 나눈다.
-const FORMAT: u32 = 20;
+/// 앉아 있으면 자리를 다시 나눈다. 21부터 바다의 집결이 부르지 않는 사단([`Army::uncalled`])과, 그때까지 본 가장 큰 사단 번호, 적
+/// 군함이 보여 보급을 보내지 못한 바다를 적는다.
+const FORMAT: u32 = 21;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -48,6 +49,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         divided,
         marches,
         waiting,
+        newest,
         deferred,
         wishes,
     } = plans;
@@ -90,6 +92,7 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         write_place(e, *seen);
         write_place(e, *before);
     });
+    e.u32(newest.map_or(0, |id| id.0)); // 번호는 1부터다
     write_all(&mut e, deferred, |e, deferred| {
         let Deferred {
             division,
@@ -144,6 +147,7 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
                 before: read_place(d, map)?,
             })
         })?,
+        newest: Some(d.u32()?).filter(|&id| id != 0).map(DivisionId),
         deferred: read_all(&mut d, 16, |d| {
             Ok(Deferred {
                 division: DivisionId(d.u32()?),
@@ -533,6 +537,7 @@ fn write_army(e: &mut Encoder, army: &Army) {
         destination,
         after_rally,
         waypoints,
+        uncalled,
         pins,
         sectors: _,
         sweep_lost,
@@ -566,6 +571,10 @@ fn write_army(e: &mut Encoder, army: &Army) {
         AfterRally::Stopped => 2,
     });
     write_line(e, waypoints);
+    e.bool(uncalled.is_some());
+    write_all(e, uncalled.as_deref().unwrap_or_default(), |e, id| {
+        e.u32(id.0);
+    });
     write_shares(e, pins);
     e.bool(*sweep_lost);
     e.bool(*gathered);
@@ -615,6 +624,17 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Army>
         _ => return Err(DecodeError::Invalid("after the rally")),
     };
     army.waypoints = read_line(d, map)?;
+    let at_sea = d.bool()?;
+    let uncalled = read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?;
+    // 바다에 모이는 조직에만 있고, 번호로 찾으므로 번호 순이다.
+    let possible = match at_sea {
+        true => army.destination.is_some() && uncalled.is_sorted_by(|a, b| a < b),
+        false => uncalled.is_empty(),
+    };
+    if !possible {
+        return Err(DecodeError::Invalid("rally of the staff plans"));
+    }
+    army.uncalled = at_sea.then_some(uncalled);
     army.pins = read_shares(d, map)?;
     army.sweep_lost = d.bool()?;
     army.gathered = d.bool()?;
@@ -768,6 +788,7 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
         favored,
         forbidden,
         shut,
+        barred,
         failed,
     } = wishes;
     write_all(e, lines, |e, &(line, on)| {
@@ -837,6 +858,7 @@ fn write_wishes(e: &mut Encoder, wishes: &Wishes) {
         });
         e.u64(since);
     });
+    write_line(e, barred);
     e.bool(failed.is_some());
     e.u64(failed.unwrap_or(0));
 }
@@ -904,6 +926,7 @@ fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
                 since: d.u64()?,
             })
         })?,
+        barred: read_line(d, map)?,
         failed: {
             let (some, tick) = (d.bool()?, d.u64()?);
             some.then_some(tick)
@@ -914,7 +937,8 @@ fn read_wishes(d: &mut Decoder<'_>, map: &Map) -> Result<Wishes> {
         && wishes.rally.is_sorted_by(|a, b| a < b)
         && wishes.favored.is_sorted_by(|a, b| a < b)
         && wishes.forbidden.is_sorted_by(|a, b| a < b)
-        && wishes.shut.is_sorted_by(|a, b| a.at < b.at);
+        && wishes.shut.is_sorted_by(|a, b| a.at < b.at)
+        && wishes.barred.is_sorted_by(|a, b| a < b);
     sound
         .then_some(wishes)
         .ok_or(DecodeError::Invalid("production of the staff plans"))
@@ -1049,7 +1073,7 @@ mod tests {
     #[test]
     fn a_rally_and_its_end_are_kept() {
         let (map, mut desk) = desk(3);
-        desk.armies[0].rally(ProvinceId(1));
+        desk.armies[0].rally(ProvinceId(1), false);
         let mut other = Army::corps(ArmyId(2), "B".into());
         other.founded = Some(0);
         other.finish_rally();
@@ -1059,6 +1083,28 @@ mod tests {
         assert_eq!(read.armies[0].order_ids, [1, 2, 3]);
         assert_eq!(read.armies[0].after_rally, AfterRally::Resume);
         assert!(read.armies[1].gathered);
+    }
+
+    /// 바다의 집결이 부르지 않는 사단이 남는다. 모으지 않는 조직에 그 명단이 있거나 번호 순이 아니면 읽지 않는다.
+    #[test]
+    fn whom_a_rally_at_sea_does_not_call_is_kept() {
+        let (map, mut desk) = desk(3);
+        desk.armies[0].rally(ProvinceId(1), true);
+        for id in [7, 3, 7] {
+            desk.armies[0].leave_out(DivisionId(id));
+        }
+        let kept = plans(&map, &desk);
+        let read = again(&map, &kept).unwrap();
+        let ids = Vec::from([DivisionId(3), DivisionId(7)]);
+        assert_eq!(read.armies[0].uncalled, Some(ids));
+        assert_eq!(read, kept);
+        let mut nowhere = kept.clone();
+        nowhere.armies[0].destination = None;
+        let mut mixed = kept;
+        mixed.armies[0].uncalled.as_mut().unwrap().reverse();
+        for wrong in [nowhere, mixed] {
+            assert!(again(&map, &wrong).is_err());
+        }
     }
 
     /// 군함이 두 함대에 들었거나, 번호가 틀렸거나, 빈 함대가 있으면 읽지 않는다.
@@ -1377,16 +1423,18 @@ mod tests {
                     }
                 }),
             ),
+            barred: Vec::from([ProvinceId(1), ProvinceId(3)]),
             failed: Some(80),
         };
         assert_eq!(again(&map, &kept).unwrap(), kept);
-        let swaps: [fn(&mut Plans); 6] = [
+        let swaps: [fn(&mut Plans); 7] = [
             |p| p.marches.reverse(),
             |p| p.wishes.receivers.reverse(),
             |p| p.wishes.rally.reverse(),
             |p| p.wishes.favored.reverse(),
             |p| p.wishes.forbidden.reverse(),
             |p| p.wishes.shut.reverse(),
+            |p| p.wishes.barred.reverse(),
         ];
         for swap in swaps {
             let mut wrong = kept.clone();
@@ -1458,6 +1506,7 @@ mod tests {
             destination: Some(at(3)),
             after_rally: AfterRally::Stopped,
             waypoints: Vec::from([at(0)]),
+            uncalled: Some(ids(&[1, 4])),
             pins: Vec::from([(at(0), ArmyId(1))]),
             sectors: Vec::new(),
             sweep_lost: true,
@@ -1610,6 +1659,7 @@ mod tests {
                     since: 90,
                 })
                 .collect(),
+            barred: Vec::from([at(1), at(2)]),
             failed: Some(80),
         };
         let plans = Plans {
@@ -1629,6 +1679,7 @@ mod tests {
                 seen: Some(at(0)),
                 before: Some(at(3)),
             }]),
+            newest: Some(DivisionId(9)),
             deferred: Vec::from([Deferred {
                 division: DivisionId(3),
                 from: at(1),

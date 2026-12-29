@@ -560,7 +560,7 @@ impl Staff {
         };
         let decisions = decided.divisions.iter().zip(&self.desk.divisions);
         let moved = decisions.filter(|(new, old)| new.path != old.path);
-        let owners = moved.filter_map(|(new, _)| army::effective(&decided.armies, new.corps?));
+        let owners = moved.filter_map(|(new, _)| army::followed(&decided.armies, new));
         decided.put_off = owners.map(|i| decided.armies[i].id).collect();
         decided.divisions.clone_from(&self.desk.divisions);
     }

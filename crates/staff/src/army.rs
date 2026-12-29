@@ -6,8 +6,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use sim::{ArmyId, CorpsRef, ProvinceId, Stance};
+use sim::{ArmyId, CorpsRef, DivisionId, ProvinceId, Stance};
 
+use crate::division::Division;
 use crate::objectives::Mission;
 
 /// 실행을 기다리거나 일부만 진행하는 까닭. 중지와 실패는 플레이어가 해제한다.
@@ -93,6 +94,11 @@ pub struct Army {
     pub after_rally: AfterRally,
     /// 집결지에 다 모인 다음에 차례로 갈 곳.
     pub waypoints: Vec<ProvinceId>,
+    /// 바다의 집결이 부르지 않는 사단. 집결하는 중에 직접 명령으로 떠났거나, 집결을 시작한 뒤에 새로 나왔다. 번호 순이다.
+    ///
+    /// 집결지가 바다 칸이 될 때 빈 목록으로 생기고, 그 집결이 끝날 때까지 간다(그다음에 들를 곳이 해안이어도 그렇다). 땅의 집결에는 없다:
+    /// 거기서는 떠났던 사단도 새로 나온 사단도 모이러 온다.
+    pub(crate) uncalled: Option<Vec<DivisionId>>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
     pub pins: Vec<(ProvinceId, ArmyId)>,
     /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
@@ -163,6 +169,7 @@ impl Army {
             destination: None,
             after_rally: AfterRally::default(),
             waypoints: Vec::new(),
+            uncalled: None,
             pins: Vec::new(),
             sectors: Vec::new(),
             sweep_lost: false,
@@ -208,8 +215,9 @@ impl Army {
         self.queue.remove(index);
     }
 
-    /// 집결을 시작한다. 작전과 예약은 모으는 동안만 멈춰 둔다.
-    pub(crate) fn rally(&mut self, to: ProvinceId) {
+    /// 집결을 시작한다. 작전과 예약은 모으는 동안만 멈춰 둔다. 앞의 집결이 부르지 않던 사단도 이제 부른다. `at_sea`는 집결지가
+    /// 바다 칸인가다.
+    pub(crate) fn rally(&mut self, to: ProvinceId, at_sea: bool) {
         // 모으던 중에 갈 곳만 바꾸면 그 앞에 하던 것을 그대로 기억한다.
         if self.destination.is_none() {
             self.after_rally = match self.wait {
@@ -221,6 +229,7 @@ impl Army {
         }
         self.destination = Some(to);
         self.waypoints.clear();
+        self.uncalled = at_sea.then(Vec::new);
         self.running = false;
         self.wait = None;
         self.redeploy = true;
@@ -255,10 +264,31 @@ impl Army {
         (self.sweep_lost, self.ended, self.gathered) = (sweep_lost, ended, true);
     }
 
-    /// 작전과 집결을 멈춘다. 작전 목록은 그대로다.
-    pub(crate) fn halt(&mut self) {
+    /// 이제 모으지 않는다. 부르지 않던 사단도 이 조직을 다시 따른다.
+    pub(crate) fn stop_gathering(&mut self) {
         self.destination = None;
         self.waypoints.clear();
+        self.uncalled = None;
+    }
+
+    /// 바다의 집결이 이제 이 사단을 부르지 않는다. 땅의 집결이면 아무 일도 없다.
+    pub(crate) fn leave_out(&mut self, id: DivisionId) {
+        if let Some(uncalled) = &mut self.uncalled
+            && let Err(at) = uncalled.binary_search(&id)
+        {
+            uncalled.insert(at, id);
+        }
+    }
+
+    /// 지금의 집결이 이 사단을 부르지 않는가.
+    pub(crate) fn leaves_out(&self, id: DivisionId) -> bool {
+        let uncalled = self.uncalled.as_ref();
+        uncalled.is_some_and(|ids| ids.binary_search(&id).is_ok())
+    }
+
+    /// 작전과 집결을 멈춘다. 작전 목록은 그대로다.
+    pub(crate) fn halt(&mut self) {
+        self.stop_gathering();
         self.running = false;
         self.wait = Some(Wait::Paused);
         self.gathered = false;
@@ -266,8 +296,7 @@ impl Army {
     }
 
     pub(crate) fn clear(&mut self) {
-        self.destination = None;
-        self.waypoints.clear();
+        self.stop_gathering();
         self.queue.clear();
         self.order_ids.clear();
         self.running = false;
@@ -295,4 +324,9 @@ pub(crate) fn effective(armies: &[Army], corps: ArmyId) -> Option<usize> {
         return Some(index);
     }
     find(armies, armies[index].parent?).filter(|&i| !armies[i].dissolved && armies[i].independent())
+}
+
+/// 이 사단이 지금 따를 조직([`effective`]). 그 조직이 바다에 모이는 중이고 이 사단을 부르지 않으면 없다.
+pub(crate) fn followed(armies: &[Army], d: &Division) -> Option<usize> {
+    effective(armies, d.corps?).filter(|&i| !armies[i].leaves_out(d.id))
 }

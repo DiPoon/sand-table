@@ -2,10 +2,10 @@
 // each is doing, and what a click on a row selects. The list itself is ui/roster.ts.
 
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
-import { Lack } from "./gen/sandtable/v1/staff_pb";
+import { Lack, Wait } from "./gen/sandtable/v1/staff_pb";
 import { FLEET, fleetOf, isFleet } from "./fleets";
-import { stopsOf } from "./ops";
-import type { Division, Store } from "./store";
+import { independent, stopsOf } from "./ops";
+import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
 /** The corps a unit is listed under, 0 for a division in none, or what stands for the fleet of a warship. */
@@ -49,7 +49,28 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 
-export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "holding";
+export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "apart" | "holding";
+
+/** What gathers its divisions somewhere, of the corps of a division and the field army that has it. */
+export function gatheredBy(store: Store, d: Division): Army | undefined {
+  const own = store.army(d.army);
+  const army = own && !independent(own) ? store.army(own.parent) : own;
+  return army?.destination === undefined ? undefined : army;
+}
+
+/**
+ * Whether a division stands by itself while its corps, or the field army that has it, gathers somewhere else. A corps
+ * that gathers at sea calls neither those that were sent off directly nor those that were raised since.
+ */
+export function leftOut(store: Store, d: Division): boolean {
+  const army = d.own ? gatheredBy(store, d) : undefined;
+  if (!army || army.destination === d.province) return false;
+  if (d.retreating || d.enteredFrom >= 0 || d.path.length || d.waypoints.length) return false;
+  // One that is called has its place there, be it on its way or resting.
+  if (d.post >= 0 || store.escorts.some((e) => e.troops.includes(d.id))) return false;
+  // On land they are called all. But it may have come by sea, and be bound for a shore by now.
+  return !!store.static?.isSea(army.destination!) || army.wait === Wait.UNSPECIFIED;
+}
 
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */
 export function doing(store: Store, d: Division): { what: Doing; direct: boolean } {
@@ -68,6 +89,7 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
     : attacks || store.provinces[d.province]?.inBattle ? "fighting"
     : next !== undefined && d.halt === Halt.UNSPECIFIED ? "moving" // a reason to wait is no march, whatever it is
     : next !== undefined && d.halt === Halt.OPPOSED ? "blocked"
+    : leftOut(store, d) ? "apart" // a new one recovers as well, but that it is left behind is what to know
     : !worn ? "holding"
     : d.lack === Lack.CUT ? "stranded" : "recovering";
   return { what, direct };

@@ -132,6 +132,32 @@ describe("what is news", () => {
     expect(watch.observe(store)).toEqual([{ kind: "raised", name: "6th", province: 5, ship: false }]);
   });
 
+  it("is a new division that waits while its corps gathers at sea, once for those of the list", () => {
+    const store = makeStore(500);
+    store.static = Object.assign(Object.create(st), { isSea: (p: number) => p === 2 });
+    const raised = (id: number) => ({ ...division(id), province: 0, type: 0, army: 4, retreating: false, enteredFrom: -1, path: [], waypoints: [], post: -1 }) as unknown as Division;
+    const work = (id: number) => ({ id, kind: WorkKind.RAISE, province: 0, other: 0, level: 0, unitType: 0, army: 4, progress: 0, paused: false, received: 0, lack: 0 });
+    const corps = (destination?: number) => (store.armies = [{ id: 4, parent: 0, queue: [], destination, wait: Wait.UNSPECIFIED } as unknown as Army]);
+    corps(2);
+    store.works = [work(3), work(4), work(5), work(6)];
+    store.production.works = new Map([3, 4, 5, 6].map((id) => [id, 8]));
+    const watch = new Watch();
+    watch.observe(store);
+    const next = (id: number, ...divisions: number[]) => {
+      store.works = store.works.filter((w) => w.id !== id);
+      store.divisions = [division(1), ...divisions.map(raised)];
+      return watch.observe(store);
+    };
+    const told = (id: number) => [{ kind: "raised", name: `${id}th`, province: 0, ship: false, waits: true }];
+    expect(next(3, 5)).toEqual(told(5));
+    expect(next(4, 5, 6)).toEqual([]);
+    expect(next(0, 5, 6, 7)).toEqual(told(7)); // the player had it raised
+    corps();
+    expect(next(5, 5, 6, 7, 8)).toEqual([]);
+    corps(2);
+    expect(next(6, 5, 6, 7, 8, 10)).toEqual(told(10));
+  });
+
   it("is a new division, a level more, and nothing of the first view", () => {
     const store = makeStore(500);
     const watch = new Watch();
@@ -180,6 +206,9 @@ it("one line tells everything at once and leads to the first place", () => {
   const raised = (id: number): Happening => ({ kind: "raised", name: `${id}th`, province: id, ship: false });
   const built = (facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL, province: number): Happening => ({ kind: "built", facility, level: 2, province });
   expect(bundle([raised(3)], name)).toEqual({ text: "3th 창설 완료", province: 3 });
+  const waits = { ...raised(5), waits: true } as Happening;
+  expect(bundle([waits], name).text).toBe(`5th 창설 완료 · ${S.notice.raisedWait(0)}`);
+  expect(bundle([raised(3), waits], name).text).toBe(`사단 2개 창설 완료 · ${S.notice.raisedWait(1)}`);
   expect(bundle([built(WorkKind.HUB, 7)], name)).toEqual({ text: "P7 보급 허브 레벨 2 완공", province: 7 });
   expect(bundle([built(WorkKind.FACTORY, 4), raised(3), raised(5), built(WorkKind.HUB, 6), built(WorkKind.RAIL, 1), built(WorkKind.RAIL, 2), { kind: "empty" }], name))
     .toEqual({ text: "사단 2개 창설 완료 · 시설 2곳 완공 · 철도 2구간 완공 · 허브의 재고가 바닥났습니다", province: 3 });

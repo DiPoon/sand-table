@@ -186,15 +186,10 @@ impl Desk {
         }
         self.see_landings(map, view);
         self.advance_orders();
-        self.arrivals();
+        self.arrivals(map);
         self.settle();
         self.mark_losses(map);
-        let lost = self.divisions.iter().filter(|d| !d.is_alive());
-        let short: Vec<_> = lost.filter_map(|d| self.owner(d)).collect();
         self.divisions.retain(Division::is_alive);
-        for owner in short {
-            self.end_left_rally(map, owner);
-        }
         self.meet_divisions(view);
         if first {
             self.form_fleets(map);
@@ -506,9 +501,7 @@ impl Desk {
             // 계획의 전제가 깨졌다. 쌓아 둔 목적지로 혼자 이어 가지 않는다.
             d.waypoints.clear();
             d.retreating = true;
-            let owner = d
-                .corps
-                .and_then(|corps| army::effective(&self.armies, corps));
+            let owner = army::followed(&self.armies, d);
             let to = owner.and_then(|owner| self.armies[owner].destination);
             if attacking && let Some(to) = to {
                 d.assignment = Assignment::Recovering;
@@ -542,10 +535,7 @@ impl Desk {
         }
         let mut status = vec![Status::default(); self.armies.len()];
         for (d, waits) in self.divisions.iter().zip(waiting) {
-            let owner = d
-                .corps
-                .and_then(|corps| army::effective(&self.armies, corps));
-            let Some(owner) = owner else {
+            let Some(owner) = army::followed(&self.armies, d) else {
                 continue;
             };
             if !d.is_alive() {
@@ -574,7 +564,8 @@ impl Desk {
         }
     }
 
-    /// 처음 보는 사단을 목록에 넣는다.
+    /// 처음 보는 사단을 목록에 넣는다. 군단이 바다에 모이는 중이면 부르지 않는다: 막 나온 사단은 조직력이 없고, 바다에서는 돌아오지
+    /// 않는다. 군단은 이미 떠났을 수도 있다.
     fn meet_divisions(&mut self, view: &View) {
         for seen in &view.divisions {
             let Some(own) = &seen.own else {
@@ -583,6 +574,7 @@ impl Desk {
             if let Err(i) = self.divisions.binary_search_by_key(&seen.id, |d| d.id) {
                 let d = Division::seen(seen, own);
                 redeploy_corps(&mut self.armies, &d);
+                self.leave_out(&d);
                 self.divisions.insert(i, d);
             }
         }
@@ -594,7 +586,7 @@ impl Desk {
     pub(crate) fn decide(&mut self, map: &Map, buffers: Buffers<'_>) {
         self.start_next(map, buffers.0);
         self.advance_orders();
-        self.arrivals();
+        self.arrivals(map);
         self.deploy(map, buffers);
         self.put_off.clear();
         self.withdraw(map);
@@ -774,10 +766,8 @@ impl Desk {
 
     /// 이 조직을 따르는 가용 사단의 칸 번호.
     pub(crate) fn troops(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
-        let follows = move |d: &Division| {
-            let owner = d.corps.and_then(|id| army::effective(&self.armies, id));
-            d.available() && owner == Some(index)
-        };
+        let follows =
+            move |d: &Division| d.available() && army::followed(&self.armies, d) == Some(index);
         (0..self.divisions.len()).filter(move |&i| follows(&self.divisions[i]))
     }
 
@@ -894,10 +884,10 @@ impl Desk {
         for i in 0..self.divisions.len() {
             let crossing = self.is_crossing(map, &self.divisions[i]);
             let d = &mut self.divisions[i];
-            let Some(corps) = d.corps.filter(|_| d.available()) else {
+            if d.corps.is_none() || !d.available() {
                 continue;
-            };
-            let owner = army::effective(&self.armies, corps);
+            }
+            let owner = army::followed(&self.armies, d);
             if let Some(owner) = owner.filter(|&owner| self.armies[owner].active()) {
                 members[owner].push(i);
             } else if crossing {

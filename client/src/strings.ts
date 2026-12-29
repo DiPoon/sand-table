@@ -414,6 +414,8 @@ export const S = {
     both: (a: string, b: string) => `${a}·${b}`,
     raised: (name: string) => `${name} 창설 완료`,
     raisedMany: (n: number) => `사단 ${n}개 창설 완료`,
+    // `n`: how many of the new ones wait, 0 for the one that was told of
+    raisedWait: (n: number) => `군단이 바다에 모이는 중이라 ${n ? `${n}개는 ` : ""}나온 곳에서 기다립니다. 함께 보내려면 군단을 거기로 다시 우클릭하거나, 군함과 함께 골라 갈 곳을 우클릭하세요`,
     built: (what: string, at: string, level: number) => `${at} ${what} 레벨 ${level} 완공`,
     builtRails: (edges: number) => `철도 ${edges}구간 완공`,
     builtMany: (n: number) => `시설 ${n}곳 완공`,
@@ -687,6 +689,7 @@ export const S = {
   escortApart: (n: number) => `거기로 걸어갈 수 없는 사단 ${n}개는 군함 없이 따로 떠남`,
   escortWorn: "고른 군함이 모두 지쳐 지키지 못함 · 내 항구 앞바다에서 쉬게 하거나, 사단만 골라 건너세요",
   escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",
+  standsApart: (at: string) => `군단은 ${at}에 모이는 중이고 이 사단은 부르지 않음 · 함께 보내려면 거기로 우클릭하세요`,
   awaits: "군함과 다른 사단이 다 모이면 함께 건넘 · X로 그만두기",
   noCorpsForShips: "군함은 군단에 넣지 않습니다",
   controller: "통제",
@@ -880,6 +883,7 @@ export const S = {
       adrift: "바다에서 기다림",
       waiting: "호위를 기다림",
       damaged: "항구 밖에서 상함",
+      apart: "따로 기다림",
       holding: "정지",
     } satisfies Record<Doing, string>,
     direct: "직접 명령",
@@ -1207,6 +1211,8 @@ export const S = {
   stays: "모인 자리에 머묾",
   directly: (n: number) => `직접 명령 중 ${n}`,
   directlyHint: "직접 명령을 따르는 사단을 모두 고릅니다. 작전을 중지해도 이 사단들은 받은 명령을 계속합니다. X로 거둡니다.",
+  apart: (n: number) => `따로 기다림 ${n}`,
+  apartHint: "군단이 모이는 데로 가지 않고 따로 서 있는 사단을 모두 고릅니다. 바다에 모이는 군단은 직접 보낸 사단과, 모으기 시작한 뒤에 나온 사단을 부르지 않습니다. 함께 보내려면 고른 사단을 모이는 곳으로 우클릭하거나, 군함까지 골라 갈 곳을 우클릭하세요. 군단을 모이는 곳으로 다시 우클릭하면 모두 부릅니다.",
   // What an organization is at, on its card
   standing: {
     gathering: "모으는 중",
