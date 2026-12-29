@@ -321,9 +321,11 @@ dd.rail-cut {
 .toasts {
   position: absolute;
   left: 50%;
-  /* Above the hint, which has two lines at the most. */
-  bottom: 64px;
+  /* Above the hint, which has two lines at the most, and the line that says how many more there were. */
+  bottom: 92px;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: min(760px, 100% - 24px);
   display: flex;
   /* The newest on top: those below stay where they are. */
   flex-direction: column-reverse;
@@ -337,8 +339,30 @@ dd.rail-cut {
   .works:not([hidden]) ~ .toasts {
     left: 324px;
     right: 12px;
+    width: auto;
+    max-width: none;
     transform: none;
   }
+}
+
+.toasts .folded {
+  position: absolute;
+  top: calc(100% + 4px);
+  padding: 1px 12px;
+  border-radius: 11px;
+  font-size: 13px;
+  color: var(--accent);
+  background: rgba(30, 36, 44, 0.95);
+  border: 1px solid var(--line);
+}
+.toasts .folded[hidden] {
+  display: none;
+}
+.toasts .folded.over {
+  text-decoration: underline;
+}
+.toasts.aiming .folded {
+  opacity: 0.35;
 }
 
 .toast {
@@ -357,6 +381,12 @@ dd.rail-cut {
 
 .toast.link {
   border-color: var(--accent);
+}
+.toast.great,
+.toast.great.link {
+  border: 2px solid var(--danger);
+  background: rgba(92, 30, 26, 0.97);
+  font-weight: 700;
 }
 .toast.link::after {
   content: " ›";
@@ -460,6 +490,18 @@ dd.rail-cut {
 }
 .notice-log .error {
   color: #ffb3ab;
+}
+.notice-log .great {
+  margin: 0 -12px;
+  padding-left: 9px;
+  padding-right: 12px;
+  border-left: 3px solid var(--danger);
+  background: rgba(226, 87, 76, 0.22);
+  font-weight: 700;
+}
+.log-button .badge.great {
+  color: #fff;
+  background: var(--danger);
 }
 .notice-log .link {
   padding: 0;
@@ -2953,7 +2995,7 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   white-space: nowrap;
 }
 .game.whole .toasts {
-  bottom: calc(54px + var(--nations, 36px));
+  bottom: calc(82px + var(--nations, 36px));
 }
 /* Side by side there is no room for them: what the player opened lies over the card until it is closed. */
 @media (max-width: 880px) {

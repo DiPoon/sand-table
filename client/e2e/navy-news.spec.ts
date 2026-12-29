@@ -5,6 +5,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { fitted, join, pause, redrawn } from "./army-match";
 import { url } from "./ports";
+import { rejoin } from "./two-browsers";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 test.use({ baseURL: url(8151), viewport: { width: 1280, height: 800 } });
@@ -77,6 +78,8 @@ test("what happens at sea is one notice each, and leads there while the match ru
     // Told late on a busy machine it may be of more than one day already.
     await expect(toast(page, "바다에서 잃은 보급")).toHaveCount(1);
     await expect(toast(page, "바다에서 잃은 보급")).toHaveText(/^바다에서 잃은 보급 ([4-9]|\d\d+)일째/);
+    await expect(toast(page, "바다에서 잃은 보급")).not.toContainText("적이 보이지"); // that is in the list
+    expect((await toast(page, "바다에서 잃은 보급").boundingBox())!.height).toBeLessThan(45); // one line
     await page.locator(".log-button").click();
     await expect(line(page, "바다에서 잃은 보급")).toHaveCount(1);
     await expect(line(page, "가까운 바다에 보입니다")).toHaveCount(1);
@@ -128,5 +131,124 @@ test("what happens at sea is one notice each, and leads there while the match ru
     await ticks(page, 30);
     await expect(line(page, "지킬 성한 내 군함이 없습니다")).toHaveCount(1);
   });
+
+  /** These cities go to France, for as long as this page looks. */
+  const fall = (...names: string[]) => page.evaluate((names) => {
+    const { store } = window.sandtable;
+    const st = store.static!;
+    const france = st.factions.find((f) => f.key === "france")!.id;
+    for (const name of names) {
+      const p = st.provinces.find((p) => p.name === name)!.id;
+      store.provinces[p] = { ...store.provinces[p], controller: france, own: undefined };
+    }
+  }, names);
+  const great = page.locator(".toast.great:not(.gone):not(.leaving)");
+  const click = async (box: { x: number; y: number; width: number; height: number }) =>
+    page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+  await test.step("the capital that falls stands out, and the small ones do not push it out", async () => {
+    await page.mouse.move(5, 400); // on none of them, which it would hold
+    await fall("런던", "리즈");
+    await expect(great).toHaveText("런던의 생산 시설·보급 허브 빼앗김");
+    await expect(toast(page, "리즈의 생산 시설·보급 허브 빼앗김")).not.toHaveClass(/great/);
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { announce(text: string, kind: string, ms: number): void };
+      for (let i = 1; i <= 130; i++) g.announce(`작은 소식 ${i}`, "info", 600_000);
+    });
+    await expect(great).toHaveCount(1);
+    await expect(page.locator(".toast:not(.gone)")).toHaveCount(3);
+    await page.screenshot({ path: "test-results/screens/great-1.png" });
+    await expect(line(page, "리즈의")).toHaveCount(0); // so many came since
+    await expect(line(page, "런던의 생산 시설")).toHaveClass(/great/);
+  });
+
+  await test.step("a nation on its way to surrender is told so twice, and the notice opens what is left of all", async () => {
+    await expect(toast(page, "보다 적어지면 항복")).toHaveCount(0);
+    await fall("버밍엄", "맨체스터");
+    await expect(toast(page, "생산 시설이 처음의 39%로 줄었습니다 · 20%보다 적어지면 항복(앞으로 9레벨)")).toHaveClass(/great/);
+    await expect(toast(page, "곧 항복하게 됩니다")).toHaveCount(0);
+    await fall("글래스고");
+    await expect(toast(page, "곧 항복하게 됩니다")).toHaveClass(/link/);
+    await page.screenshot({ path: "test-results/screens/great-2.png" });
+    await expect(page.locator(".nations")).toBeHidden();
+    await click((await toast(page, "곧 항복하게 됩니다").boundingBox())!);
+    await expect(page.locator(".nations")).toBeVisible();
+    await ticks(page, 20);
+    await expect(line(page, "보다 적어지면 항복")).toHaveCount(2);
+    await page.locator(".nations-close").click();
+  });
+
+  await test.step("a great one that went by unread marks the button, and the list opens at it", async () => {
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { announce(text: string, kind: string, ms: number): void };
+      for (let i = 1; i <= 4; i++) g.announce(`큰 소식 ${i}`, "great", 600_000);
+      for (let i = 1; i <= 40; i++) g.announce(`또 작은 소식 ${i}`, "info", 600_000);
+    });
+    await expect(page.locator(".log-button .badge")).toHaveClass(/great/);
+    await page.locator(".log-button").click();
+    await expect(line(page, "런던의 생산 시설")).toBeInViewport(); // the first of those that went
+    await expect(line(page, "또 작은 소식 40")).not.toBeInViewport();
+    await page.screenshot({ path: "test-results/screens/great-3.png" });
+    await page.locator(".log-button").click();
+    await expect(page.locator(".log-button .badge")).toBeHidden();
+  });
+
+  await test.step("the same ship beaten again and again is one line", async () => {
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { seaNews: unknown[]; tell(news: unknown[]): void; store: typeof window.sandtable.store };
+      const ship = g.store.division(g.store.fleets[0].ships[0])!;
+      const beaten = () => {
+        g.seaNews.push({
+          kind: "routed", ships: [ship.id], name: ship.name, province: ship.province, foe: { nation: "이탈리아", count: 1, others: false },
+          how: "out", to: ship.province, watched: "all", port: false,
+        });
+        g.tell([]);
+      };
+      beaten();
+      return new Promise<void>((done) => {
+        setTimeout(beaten, 700);
+        setTimeout(() => { beaten(); done(); }, 1400);
+      });
+    });
+    await expect(line(page, "3번째")).toHaveCount(1);
+    await expect(line(page, "에 져서")).toHaveCount(1);
+    await expect(line(page, "3번째")).toHaveText(/에 져서 .*물러납니다.* · 3번째/);
+  });
+
+  await test.step("a fleet that is worn out again and again is one line too, and leads to the fleet", async () => {
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { fleetWatch: { observe(store: unknown): unknown[] }; tellWatches(): void; store: typeof window.sandtable.store };
+      const { number, ships } = g.store.fleets[0];
+      const sea = g.store.division(ships[0])!.province;
+      const watch = g.fleetWatch;
+      g.fleetWatch = { observe: () => [{ text: `${number}함대가 지쳐서 지키기를 멈췄습니다`, kind: "spent", fleet: number, sea }] };
+      g.tellWatches();
+      g.tellWatches();
+      g.fleetWatch = watch;
+    });
+    await expect(line(page, "지키기를 멈췄습니다")).toHaveCount(1);
+    await expect(line(page, "지키기를 멈췄습니다")).toHaveText(/ · 2번째/);
+    await expect(toast(page, "지키기를 멈췄습니다")).toHaveCount(1);
+    await expect(toast(page, "지키기를 멈췄습니다")).toHaveClass(/link/); // not as it comes up
+    await click((await toast(page, "지키기를 멈췄습니다").boundingBox())!);
+    await expect(page.locator(".army.fleet.selected, .army.fleet.picked")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+  });
+
+  const londons = (kind = "") => page.locator(`.notice-log li${kind}`, { hasText: "런던의 생산 시설·보급 허브 빼앗김" });
+
+  await test.step("joined again in the same match, a city that falls once more is not a great loss once more", async () => {
+    // Its own again with the view of the server. The first time was long ago: this one is great.
+    await rejoin(page);
+    await ticks(page, 2);
+    await fall("런던");
+    await expect(londons(".great")).toHaveCount(2);
+    await rejoin(page);
+    await ticks(page, 2);
+    await fall("런던");
+    await expect(londons()).toHaveCount(3);
+    await expect(londons(".great")).toHaveCount(2);
+  });
+
   await pause(page);
 });

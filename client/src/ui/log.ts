@@ -16,6 +16,8 @@ export class NoticeLog {
   private readonly empty: HTMLElement;
   /** How many went by before they could be read. */
   private unread = 0;
+  /** The first great one among them. */
+  private great: HTMLElement | null = null;
 
   /** The button goes into `bar`, the list over `map`. `opened` makes room for it. */
   constructor(bar: HTMLElement, map: HTMLElement, private readonly opened: () => void) {
@@ -47,11 +49,17 @@ export class NoticeLog {
       b.type = "button";
       b.onclick = go;
     } else el("span", "", li, text);
-    while (this.list.children.length > KEPT) this.list.firstElementChild!.remove();
+    while (this.list.children.length > KEPT) this.oldest().remove();
     this.empty.hidden = true;
     // Reading further up, or with the pointer on a line, it stays where it is.
     if (end && !this.list.matches(":hover")) this.list.scrollTop = this.list.scrollHeight;
     return li;
+  }
+
+  /** The one to go: the small ones do not push out the great ones, unless these fill half the list. */
+  private oldest(): Element {
+    const great = this.list.querySelectorAll(":scope > .great");
+    return (great.length > KEPT / 2 ? great[0] : this.list.querySelector(":scope > :not(.great)")) ?? this.list.firstElementChild!;
   }
 
   /** Says something else in a line. With `when` it is the newest again, unless the player may be about to click in the list. False if it is gone. */
@@ -68,11 +76,13 @@ export class NoticeLog {
     return true;
   }
 
-  /** One of them was pushed out by others. */
-  missed() {
-    if (!this.root.hidden) return;
+  /** One of them was pushed out by others. False while the list is open: there it can be read. */
+  missed(line?: HTMLElement): boolean {
+    if (!this.root.hidden) return false;
     this.unread++;
+    if (line?.classList.contains("great")) this.great ??= line;
     this.mark();
+    return true;
   }
 
   open(open: boolean) {
@@ -81,14 +91,22 @@ export class NoticeLog {
     this.button.classList.toggle("active", open);
     if (!open) return;
     this.opened();
-    this.unread = 0;
-    this.mark();
     this.list.scrollTop = this.list.scrollHeight;
+    // From the first great one that was missed, however much came after it.
+    if (this.great?.isConnected) this.list.scrollTop = Math.min(this.list.scrollTop, this.great.offsetTop - this.list.offsetTop);
+    this.forget();
+  }
+
+  private forget() {
+    this.unread = 0;
+    this.great = null;
+    this.mark();
   }
 
   private mark() {
     this.badge.hidden = !this.unread;
     this.badge.textContent = String(this.unread);
+    this.badge.classList.toggle("great", !!this.great);
     this.button.title = this.unread ? S.log.missed(this.unread) : S.log.hint;
   }
 
@@ -96,7 +114,6 @@ export class NoticeLog {
   clear() {
     this.list.replaceChildren();
     this.empty.hidden = false;
-    this.unread = 0;
-    this.mark();
+    this.forget();
   }
 }
