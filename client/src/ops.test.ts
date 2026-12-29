@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { ArmyViewSchema, CommandSchema, DeltaSchema, SnapshotSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { assignable, blocked, covers, frontSize, independent, orderCommand, orderMarkers, restOfCoast, shared, sharers, startable, stoppable, stopsOf, Stroke, unmanned } from "./ops";
 import type { Staff } from "./staff";
 import { type Army, type Mission, type Division, Store, StaticInfo, type Task } from "./store";
@@ -44,7 +44,7 @@ function makeStore() {
 
 function corps(...tasks: Task[]): Army {
   return {
-    id: armyId, name: "A", commander: 1, founded: 0, place: 1, stance: Stance.BALANCED, running: false, wait: Wait.UNSPECIFIED,
+    id: armyId, name: "A", commander: 1, founded: 0, place: 1, running: false, wait: Wait.UNSPECIFIED,
     field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], due: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED,
     queue: tasks.map((t) => designate(t)),
@@ -611,15 +611,13 @@ describe("pending organization commands", () => {
     const { plans } = makeStore();
     const army = corps();
     plans.sent(1, click(army, front));
-    plans.sent(2, { case: "setStance", value: { armyId, stance: Stance.AGGRESSIVE } });
     plans.sent(3, { case: "startOperations", value: { armyId } });
     plans.sent(4, { case: "setCommander", value: { armyId, commander: 3 } });
-    expect(plans.orders(army)).toMatchObject({ running: true, stance: Stance.AGGRESSIVE });
+    expect(plans.orders(army)).toMatchObject({ running: true, commander: 3 });
     expect(plans.rejected(3)).toBe(true);
     expect(plans.orders(army)).toMatchObject({ running: false, commander: 3, wait: Wait.START });
     plans.accepted(1, 0);
-    expect(plans.orders(army)).toMatchObject({ commander: 3, stance: Stance.AGGRESSIVE, queue: [] });
-    plans.accepted(2, 0);
+    expect(plans.orders(army)).toMatchObject({ commander: 3, queue: [] });
     plans.accepted(4, 13);
     plans.reached(12);
     expect(plans.orders(army)).toEqual({ ...army, commander: 3 });

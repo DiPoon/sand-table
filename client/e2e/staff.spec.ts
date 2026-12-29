@@ -5,7 +5,7 @@
 import { fromBinary } from "@bufbuild/protobuf";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema, type Command } from "../src/gen/sandtable/v1/sandtable_pb";
-import { MissionKind, Stance } from "../src/gen/sandtable/v1/staff_pb";
+import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, clickCell, join, largestFactory, pause, resume, settled } from "./army-match";
 
 test.use({ baseURL: "http://127.0.0.1:8106", viewport: { width: 1280, height: 760 } });
@@ -30,7 +30,7 @@ async function shot(page: Page, name: string) {
 
 /** What the player planned: everything of the armies but the land, which the match changes. */
 const plan = (page: Page) => page.evaluate(() => window.sandtable.store.armies.map((a) => ({
-  id: a.id, name: a.name, field: a.field, parent: a.parent, running: a.running, stance: a.stance,
+  id: a.id, name: a.name, field: a.field, parent: a.parent, running: a.running, commander: a.commander,
   kinds: a.queue.map((m) => m.kind), orderIds: a.orderIds.map(String), destination: a.destination,
 })));
 
@@ -111,7 +111,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
     }
     const [theirs, mine] = [await largestFactory(a, 2), await largestFactory(a, 1)];
     await a.keyboard.press("1");
-    await a.getByLabel("성향", { exact: true }).selectOption({ label: "공격적" });
+    await a.getByLabel("군단장", { exact: true }).selectOption({ label: "공격적인 멧돼지" });
     await a.keyboard.press("r");
     await clickCell(a, theirs);
     await a.locator(".attack").click();
@@ -237,7 +237,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
   await test.step("a reload goes on with the plan, and breaks off no attack", async () => {
     const before = { plan: await plan(a), own: await own(a) };
     expect(before.plan).toHaveLength(4);
-    expect(before.plan[0]).toMatchObject({ stance: Stance.AGGRESSIVE, kinds: [MissionKind.MAINLAND], running: true });
+    expect(before.plan[0]).toMatchObject({ commander: 1, kinds: [MissionKind.MAINLAND], running: true });
     expect(before.plan[3]).toMatchObject({ field: true, kinds: [MissionKind.MAINLAND, MissionKind.OCCUPY], running: true });
     await a.reload();
     await a.waitForFunction(() => window.sandtable?.store.joined);

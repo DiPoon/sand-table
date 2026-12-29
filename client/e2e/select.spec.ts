@@ -969,7 +969,7 @@ test("a list that was unfolded and closed leaves the arrow keys to the map, and 
     }
   }
   const all = [...seen].join("; ");
-  for (const name of ["commander", "stance", "size", "군단 없음", "얼마까지", "유형"]) expect(all).toContain(name);
+  for (const name of ["commander", "size", "군단 없음", "얼마까지", "유형"]) expect(all).toContain(name);
 });
 
 test("whatever the mouse was last used on, the keys of the map are the map's", async () => {
@@ -1034,7 +1034,7 @@ test("a list that unfolds stops the map, though the key goes up where the page d
   await page.keyboard.press("1");
   await fitted(page);
   await look((await crowded())[0], 40);
-  const box = (await page.locator("select.stance").boundingBox())!;
+  const box = (await page.locator("select.commander").boundingBox())!;
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   for (const close of [() => page.keyboard.press("Escape"), () => page.mouse.click(at.x, at.y)]) {
     await page.mouse.move(at.x, at.y);
@@ -1044,7 +1044,7 @@ test("a list that unfolds stops the map, though the key goes up where the page d
     expect((await moved(from)).x).toBeLessThan(0);
     await page.mouse.down();
     await page.mouse.up();
-    await expect.poll(() => page.evaluate(() => document.querySelector("select.stance")!.matches(":open"))).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.querySelector("select.commander")!.matches(":open"))).toBe(true);
     const still = await camera();
     await page.waitForTimeout(100);
     expect(await camera(), "while it is open").toEqual(still);

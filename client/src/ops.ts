@@ -4,7 +4,7 @@
 
 import { checkTask, sorted } from "./area";
 import type { Command } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, type Stance, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, TaskKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import type { Army, Division, Mission, StaticInfo, Store, Task } from "./store";
 
 /** Corps of a faction, as many as there are number keys. The server has the same limit. */
@@ -43,7 +43,6 @@ export type ArmyOrder =
   | { case: "disbandField"; value: { armyId: number } }
   | { case: "attachCorps"; value: { armyId: number; field: number } }
   | { case: "assignSector"; value: { armyId: number; province: number; corps: number } }
-  | { case: "setStance"; value: { armyId: number; stance: Stance } }
   | { case: "favorCorps"; value: { armyId: number; on: boolean } }
   | { case: "receiveDivisions"; value: { armyId: number; on: boolean } };
 
@@ -371,9 +370,6 @@ export class Plans {
           break;
         case "setCommander":
           out.commander = cmd.value.commander;
-          break;
-        case "setStance":
-          out.stance = cmd.value.stance;
           break;
         case "createField":
           // Wait for the plan that has its ID.

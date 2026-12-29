@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
-import { Ending, MissionKind, ProductionKind, Stance, Wait } from "./gen/sandtable/v1/staff_pb";
+import { Ending, MissionKind, ProductionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, OVER_FOR, refusal, STOPPED_FOR, Watch } from "./notices";
 import type { Advice } from "./lack";
 import { type Army, type Division, type Mission, type OwnProvince, Store, StaticInfo } from "./store";
@@ -214,7 +214,7 @@ describe("why an order was refused", () => {
 describe("what became of operations", () => {
   const mission = (kind: MissionKind, targets: number[] = []): Mission => ({ kind, targets, territory: [], borders: [], nations: [], everyone: false, ports: [], coast: [], shore: false });
   const army = (id: number, more: Partial<Army> = {}): Army => ({
-    id, name: `제${id}군단`, commander: 0, founded: 0, place: id, stance: Stance.BALANCED, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
+    id, name: `제${id}군단`, commander: 0, founded: 0, place: id, queue: [], orderIds: [], lastOrderId: 0n, running: false, wait: Wait.UNSPECIFIED,
     field: false, dissolved: false, parent: 0, waypoints: [], pins: [], sectors: [], due: [], sweepLost: false, gathered: false, resumes: false,
     endedOrder: 0n, ending: Ending.UNSPECIFIED, ...more,
   });
