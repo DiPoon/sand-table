@@ -295,6 +295,7 @@ fn needed(sighted: &[Sighting], at: ProvinceId, count: usize) -> usize {
 }
 
 /// `free`에서 이 바다에 세울 군함을 가까운 것부터 꺼낸다. 모두 `count`척이 서게 하고, `there`는 이미 거기를 맡고 있는 배다.
+/// 맡았어도 거기 있거나 거기로 가고 있지 않으면, 적과 견줄 때는 세지 않는다.
 ///
 /// 적 군함이 서 있는 바다에는 그보다 많고 힘에서도 밀리지 않을 때만 간다. 하나씩 보내면 하나씩 잃고, 다친 배는 수를 채워도 진다. 가는 길에
 /// 이기지 못할 적이 있는 배도 보내지 않는다. 적은 하루 안에 본 것까지 센다(`sighted`). 이미 거기 선 배는 남는다: 떠나면 호위하던 사단이 맞는다.
@@ -314,7 +315,10 @@ fn pick<'a>(
         .collect();
     near.sort_unstable_by_key(|(hops, d)| (*hops, d.id));
     let (hostile, foes) = foes_at(sighted, at);
-    let mut might: i64 = there.iter().map(|d| power(ground.map, d)).sum();
+    // 자리의 함대에 속해도 멀리 나가 있는 배는 이 싸움에 힘이 되지 못한다.
+    let here = there.iter().filter(|d| bound_for(d) == at);
+    let here: Vec<_> = here.map(|d| power(ground.map, d)).collect();
+    let mut might: i64 = here.iter().sum();
     let mut left = near.into_iter();
     let mut near = Vec::new();
     while there.len() + near.len() < count || might < foes {
@@ -323,7 +327,7 @@ fn pick<'a>(
         might += power(ground.map, d);
         near.push((hops, d));
     }
-    let few = there.len() + near.len() < count || might < foes;
+    let few = here.len() + near.len() < count || might < foes;
     if hostile > 0 && few {
         near.retain(|&(hops, _)| hops == 0);
     }

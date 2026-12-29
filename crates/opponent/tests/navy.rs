@@ -2231,6 +2231,110 @@ fn a_ship_that_stands_in_is_left_to_its_work() {
     assert!(ticks > 20, "{ticks}");
 }
 
+/// 두 섬 사이의 바다에 우리 배 `ours`와 적의 배 `theirs`가 있는 판. 우리 항구(7)의 앞바다는 8이다.
+fn strait(ours: usize, theirs: usize) -> Match {
+    let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 6, None);
+    for _ in 0..ours {
+        add_ship(&mut world, 0, 1);
+    }
+    for _ in 0..theirs {
+        add_ship(&mut world, 1, 12);
+    }
+    world.rules.vision_range = 2;
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    Match::new(world, [DEFEND, None])
+}
+
+/// 자리의 함대에 속해도 멀리 나서 있는 배는 그 자리의 적과 견줄 때 세지 않는다. 세면 남은 한 척이 저만큼 센 적에게 혼자 간다.
+#[test]
+fn a_ship_that_is_out_does_not_count_at_its_station() {
+    let mut g = strait(2, 1);
+    g.run(40);
+    let fleets = g.opponent(0).staff().fleets();
+    let posted = fleets.iter().find(|f| f.watch.is_some()).unwrap().ships[0];
+    let spare = g.of(0, true).find(|d| d.id != posted).unwrap().id;
+    let troop = g.of(1, false).next().unwrap().id;
+    let foe = g.of(1, true).next().unwrap().id;
+    put(&mut g, troop, 3);
+    g.until("it goes out", 20, |g| {
+        g.of(0, true)
+            .any(|d| d.id == posted && d.location == p(3))
+    });
+    put(&mut g, spare, 1);
+    put(&mut g, foe, 8);
+    for tick in 0..14 {
+        g.tick(&[]);
+        let ship = |id| g.of(0, true).find(|d| d.id == id).unwrap();
+        assert_ne!(ship(posted).location, p(8), "{tick}");
+        let d = ship(spare);
+        let bound = d.path.back().copied().unwrap_or(d.location);
+        assert_ne!(bound, p(8), "{tick}");
+    }
+}
+
+/// 함대에 남길 척수도 하루 안에 본 적으로 센다. 자리에서 잠깐 떨어져 적이 보이지 않는다고 함대를 쪼개면, 적은 수로 돌아간다.
+#[test]
+fn a_fleet_is_not_split_while_the_enemy_is_out_of_sight() {
+    let mut g = strait(3, 2);
+    let foes: Vec<_> = g.of(1, true).map(|d| d.id).collect();
+    for &foe in &foes {
+        put(&mut g, foe, 8);
+    }
+    let fleet = |g: &Match| {
+        let fleets = g.opponent(0).staff().fleets().iter();
+        fleets.map(|f| f.ships.len()).max().unwrap_or(0)
+    };
+    g.until("three go together", 40, |g| fleet(g) == 3);
+    // 제 칸만 보인다. 우리 배는 자리에 닿지 못한다.
+    g.world.rules.vision_range = 0;
+    let ours: Vec<_> = g.of(0, true).map(|d| d.id).collect();
+    for tick in 0..14 {
+        for &ship in &ours {
+            put(&mut g, ship, 3);
+        }
+        g.tick(&[]);
+        assert_eq!(fleet(&g), 3, "{tick}");
+    }
+}
+
+/// 상륙의 호위도 하루 안에 본 적보다 적은 수로는 내릴 곳의 앞바다에 가지 않는다.
+#[test]
+fn escorts_remember_the_enemy_off_the_shore() {
+    let mut world = two_islands(16, 0, 3);
+    for _ in 0..3 {
+        add_ship(&mut world, 1, 19);
+    }
+    world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+    let mut g = Match::new(world, [ATTACK, None]);
+    g.until("a landing is planned", 300, |g| {
+        g.opponent(0).general().landing().is_some()
+    });
+    let landing = g.opponent(0).general().landing().unwrap().clone();
+    let foes: Vec<_> = g.of(1, true).map(|d| d.id).collect();
+    let ours: Vec<_> = g.of(0, true).map(|d| d.id).collect();
+    let place = |g: &mut Match, at: usize| {
+        for &foe in &foes {
+            put(g, foe, landing.waters.index());
+        }
+        for &ship in &ours {
+            put(g, ship, at);
+        }
+    };
+    // 옆 바다에서 한 번 보고, 그다음에는 보이지 않는 데에 있다.
+    place(&mut g, landing.waters.index() - 1);
+    g.tick(&[]);
+    for tick in 0..14 {
+        place(&mut g, 4);
+        g.tick(&[]);
+        assert!(g.opponent(0).general().landing().is_some(), "{tick}");
+        for d in g.of(0, true) {
+            assert_ne!(d.path.back(), Some(&landing.waters), "{tick}");
+        }
+    }
+}
+
 // ---- 쫓기
 
 /// 폭 12의 바다. 항구는 왼쪽 아래(12)와 오른쪽 아래(23)이고, 우리 배는 앞바다(13)에 선다. 시야는 네 칸이다.
