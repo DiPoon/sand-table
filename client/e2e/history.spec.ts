@@ -159,6 +159,35 @@ test("names leave the front and the edge of what is surrounded to be seen", asyn
   }
 });
 
+test("armies are named near where they stand, and not on the land of the other side", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  const names = async (i: number) => {
+    await page.evaluate((i) => (window as unknown as Shown).sandtableHistory.show(i), i);
+    await page.waitForTimeout(100);
+    return page.evaluate(() => {
+      const h = (window as unknown as Shown).sandtableHistory;
+      const { scale, formations } = h.map!["layout"]!;
+      const { geo, days } = h.record!;
+      return formations.map(({ what, box, at }) => {
+        let [least, on] = [Infinity, -1];
+        geo.sites.forEach((s, k) => {
+          const far = Math.hypot(s.x * scale - box.x, s.y * scale - box.y);
+          if (far < least) [least, on] = [far, k];
+        });
+        const held = days[h.at].held[on];
+        const [dx, dy] = [Math.abs(box.x - at.x) - box.w / 2, Math.abs(box.y - at.y) - box.h / 2];
+        return { name: what.name, group: what.group, away: Math.hypot(Math.max(0, dx), Math.max(0, dy)), foreign: !!held && held !== what.side };
+      });
+    });
+  };
+  // On 28 June the armored groups are far ahead, and are not named behind the armies that follow them.
+  const armored = (await names(2)).filter((f) => /^제[23]기갑집단/.test(f.name));
+  expect(armored.length).toBe(2);
+  for (const f of armored) expect(f.away, f.name).toBeLessThan(90);
+  for (const i of [9, 10]) expect((await names(i)).filter((f) => f.foreign && !f.group).map((f) => f.name), `day ${i}`).toEqual([]);
+});
+
 test("the button of the day can be read while the pointer is on it", async ({ page }) => {
   await open(page);
   const button = day(page, "7월 27일");
