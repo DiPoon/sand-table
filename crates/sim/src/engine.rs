@@ -269,16 +269,17 @@ impl Engine {
         if !command.order.plans_works() {
             return self.validate(state, command);
         }
+        // 적힌 곳은 다른 것을 보기 전에 센다. 가리킨 군단이 없어 거부되는 창설도 한도에 든다.
+        planned.sites += works::sites(&command.order);
+        if planned.sites > works::MAX_SITES_A_TICK {
+            return Err(RejectReason::QueueFull);
+        }
         if let Order::Raise {
             army: Some(corps), ..
         } = &command.order
         {
             let armies = planned.armies.as_ref().unwrap_or(&state.armies);
             corps::known(armies, *corps, faction, state.tick + 1)?;
-        }
-        planned.sites += works::sites(&command.order);
-        if planned.sites > works::MAX_SITES_A_TICK {
-            return Err(RejectReason::QueueFull);
         }
         let books = planned.books.as_ref();
         let books = books.unwrap_or(&state.factions[faction.index()]);
