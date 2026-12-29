@@ -522,9 +522,8 @@ impl State {
         for _ in 0..division_count {
             divisions.push(Division::decode(&mut d)?);
         }
-        // 군단 하나는 이름이 비어 있을 때 20바이트다(4 + 1 + 4 + 2 + 1 + 8). 여기 적은 12는 그보다 작아
-        // 망가진 길이를 덜 엄하게 거를 뿐이고, 모자란 입력은 아래에서 읽다가 오류가 된다.
-        let army_count = d.read_len(12)?;
+        // 군단 하나는 이름이 비어 있을 때 20바이트다(4 + 1 + 4 + 2 + 1 + 8).
+        let army_count = d.read_len(20)?;
         let mut armies = Vec::with_capacity(army_count);
         for _ in 0..army_count {
             armies.push(Army::decode(&mut d)?);
@@ -1451,5 +1450,45 @@ mod tests {
         let bytes = e.into_bytes();
         let mut d = Decoder::new(&bytes);
         assert_eq!(d.read_len(42), Err(DecodeError::Truncated));
+    }
+
+    /// 가장 작은 군단(이름이 비어 있는 것) `count`개라고 적고, 그 뒤에 `rest`가 오는 상태.
+    fn state_with_armies(count: usize, rest: &[u8]) -> Result<State, DecodeError> {
+        let mut e = Encoder::new();
+        e.u32(FORMAT);
+        e.u64(0);
+        e.u64(0);
+        for _ in ["provinces", "rails", "divisions"] {
+            e.write_len(0);
+        }
+        e.write_len(count);
+        let mut bytes = e.into_bytes();
+        bytes.extend(rest);
+        State::decode(&bytes)
+    }
+
+    /// 남은 바이트가 적힌 수의 군단을 담지 못하면, 군단을 하나도 읽기 전에 거부한다. 딱 맞으면 읽는다.
+    #[test]
+    fn a_list_of_armies_longer_than_the_input_is_refused() {
+        let army = Army {
+            id: ArmyId(1),
+            faction: FactionId::from_index(0),
+            name: String::new(),
+            commander: None,
+            vacant: false,
+            founded: 0,
+        };
+        let mut e = Encoder::new();
+        for _ in 0..100 {
+            army.encode(&mut e);
+        }
+        for _ in ["factions", "sends"] {
+            e.write_len(0);
+        }
+        let state = state_with_armies(100, &e.into_bytes()).unwrap();
+        assert_eq!(state.armies, alloc::vec![army; 100]);
+
+        // 둘에 한 바이트 모자란다. 읽기 시작했으면 첫 군단의 진영(0)이 틀렸다고 한다.
+        assert_eq!(state_with_armies(2, &[0; 39]), Err(DecodeError::Truncated));
     }
 }
