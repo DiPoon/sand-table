@@ -1409,7 +1409,7 @@ fn a_rested_division_is_told_that_it_is_cut_off() {
 #[test]
 fn the_staff_and_the_server_agree_on_who_is_cut_off() {
     let mut seen = [0, 0];
-    for seed in 0..12 {
+    for (seed, offset) in (0..12).zip(0..) {
         let mut world = mixed_grid();
         // 싸움이 조직력을 깎지 않게 하고 모두 지친 채 시작한다. 그러면 조직력이 달라지는 것은 회복뿐이다.
         world.rules.org_damage = 0;
@@ -1417,14 +1417,14 @@ fn the_staff_and_the_server_agree_on_who_is_cut_off() {
             unit.org_recovery = 1;
         }
         for (at, province) in world.provinces.iter_mut().enumerate() {
-            let source = (at + seed) % 17 == 0;
+            let source = (at + offset) % 17 == 0;
             province.hub = u8::from(source && at % 2 == 0);
             province.factory = u8::from(source && at % 2 == 1);
         }
         let map = Map::of(&world);
-        let mut script = Script::new(&world, 40 + seed as u64);
+        let mut script = Script::new(&world, 40 + seed);
         let mut engine = Engine::new(world);
-        let mut state = engine.initial_state(seed as u64);
+        let mut state = engine.initial_state(seed);
         for d in &mut state.divisions {
             d.org /= 2;
         }
