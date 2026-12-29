@@ -8,8 +8,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import type { Division } from "../src/store";
 import { advance, clickCell, join, pause, run, settled } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8100", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: url(8100), viewport: { width: 1280, height: 760 } });
 
 const id = (page: Page, key: string) =>
   page.evaluate((key) => window.sandtable.store.static!.provinces.findIndex((p) => p.key === key), key);

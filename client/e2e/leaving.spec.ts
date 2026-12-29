@@ -3,9 +3,10 @@
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { goesOn, join, pause, resume } from "./army-match";
+import { port } from "./ports";
 import { Relay } from "./relay";
 
-const PORT = 8171;
+const PORT = port(8171);
 
 const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
 async function ticks(page: Page, n: number) {

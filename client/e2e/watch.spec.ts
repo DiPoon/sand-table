@@ -6,8 +6,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { fromBinary } from "@bufbuild/protobuf";
 import { ClientMessageSchema, MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
 import { join } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8148", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: process.env.SANDTABLE_URL ?? url(8148), viewport: { width: 1440, height: 860 } });
 test.setTimeout(240_000);
 
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/issue112-${name}.png` });

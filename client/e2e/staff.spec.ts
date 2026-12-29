@@ -7,8 +7,9 @@ import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema, type Command } from "../src/gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, clickCell, join, largestFactory, pause, resume, settled } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8106", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: url(8106), viewport: { width: 1280, height: 760 } });
 
 /** Every command a page sends. */
 function listen(page: Page): Command[] {

@@ -5,9 +5,10 @@
 import { expect, type Page, test } from "@playwright/test";
 import { GREAT } from "../src/history";
 import type { HistoryScreen } from "../src/ui/history";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs the client that is built here");
-test.use({ baseURL: "http://127.0.0.1:8091", viewport: { width: 1440, height: 900 } });
+test.use({ baseURL: url(8091), viewport: { width: 1440, height: 900 } });
 
 type Shown = Window & { sandtableHistory: HistoryScreen };
 const day = (page: Page, name: string) => page.getByRole("button", { name, exact: false });
@@ -278,7 +279,7 @@ test("the pointer tells of a unit, and of the land where there is none", async (
 });
 
 test("a tap tells of a unit as the pointer does", async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: "http://127.0.0.1:8091", viewport: { width: 1000, height: 800 }, hasTouch: true });
+  const context = await browser.newContext({ baseURL: url(8091), viewport: { width: 1000, height: 800 }, hasTouch: true });
   const page = await context.newPage();
   await open(page);
   await look(page, 6, 3, "제2기갑집단");

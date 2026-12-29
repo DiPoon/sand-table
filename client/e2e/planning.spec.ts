@@ -2,8 +2,9 @@
 import { expect, test } from "@playwright/test";
 import { MissionKind, Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, applied, clickCell, frontier, pause, planned, pointAt, redrawn, resume, settled, shot, startMatch, stroke } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8097" });
+test.use({ baseURL: url(8097) });
 
 test("edit and restore a paused queue, then encircle and destroy a pocket", async ({ page }) => {
   const { north, south, rear, first, pocket, ring } = await startMatch(page);
