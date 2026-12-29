@@ -231,6 +231,19 @@ fn pausing_over_and_over_drops_nobody() {
     assert_eq!(messages.iter().filter(is_status).count(), 1);
     assert_eq!(results(&messages), 1001);
     assert!(last_status(&messages).paused);
+
+    // 틱 사이마다 눌러도, 뷰가 밀린 사람이 그만큼 일찍 끊기지 않는다.
+    for _ in 0..200 {
+        for paused in [false, true, false] {
+            let client = a.id;
+            room.handle(Event::SetPause { client, paused });
+            room.settle();
+        }
+        room.tick().unwrap();
+        room.settle();
+        assert!(!a.drain().1);
+    }
+    assert!(b.drop_reason.try_recv().is_err());
 }
 
 /// 대기실에서 제한 시간을 연타하면 모두에게 스냅샷이 간다. 그것도 쌓이지 않는다.
@@ -2004,16 +2017,13 @@ fn a_match_pauses_when_nobody_is_heard_from() {
     assert_eq!(causes(&mut a), [(true, true)]);
     resume(&mut room, &a);
     assert!(room.is_running());
+    assert_eq!(causes(&mut a), [(false, false)]);
     room.handle(Event::SetPause {
         client: a.id,
         paused: true,
     });
     room.settle();
-    assert_eq!(
-        causes(&mut a),
-        [(false, false), (true, false)],
-        "사람이 멈췄다"
-    );
+    assert_eq!(causes(&mut a), [(true, false)], "사람이 멈췄다");
 }
 
 /// `Welcome`이 닿은 것을 알기 전에는 들어올 때 낸 토큰으로도 돌아온다. 한 자리에 듣는 토큰은 그것과 가장 새것, 둘까지다.

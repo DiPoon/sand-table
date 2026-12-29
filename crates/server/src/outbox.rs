@@ -273,6 +273,7 @@ mod tests {
         outbox.send(answer(1)).unwrap();
         tokio::task::yield_now().await;
         outbox.send(answer(2)).unwrap();
+        tokio::task::yield_now().await; // 다 읽고 다시 기다린다
         drop(outbox);
         assert_eq!(reader.await.unwrap(), [answer(1), answer(2)]);
     }

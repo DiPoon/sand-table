@@ -1452,7 +1452,22 @@ mod tests {
         assert_eq!(d.read_len(42), Err(DecodeError::Truncated));
     }
 
-    /// 남은 바이트가 적힌 수의 군단을 담지 못하면, 군단을 하나도 읽기 전에 거부한다.
+    /// 가장 작은 군단(이름이 비어 있는 것) `count`개라고 적고, 그 뒤에 `rest`가 오는 상태.
+    fn state_with_armies(count: usize, rest: &[u8]) -> Result<State, DecodeError> {
+        let mut e = Encoder::new();
+        e.u32(FORMAT);
+        e.u64(0);
+        e.u64(0);
+        for _ in ["provinces", "rails", "divisions"] {
+            e.write_len(0);
+        }
+        e.write_len(count);
+        let mut bytes = e.into_bytes();
+        bytes.extend(rest);
+        State::decode(&bytes)
+    }
+
+    /// 남은 바이트가 적힌 수의 군단을 담지 못하면, 군단을 하나도 읽기 전에 거부한다. 딱 맞으면 읽는다.
     #[test]
     fn a_list_of_armies_longer_than_the_input_is_refused() {
         let army = Army {
@@ -1464,20 +1479,16 @@ mod tests {
             founded: 0,
         };
         let mut e = Encoder::new();
-        army.encode(&mut e);
-        assert_eq!(e.into_bytes().len(), 20, "가장 작은 군단");
-
-        let mut e = Encoder::new();
-        e.u32(FORMAT);
-        e.u64(0);
-        e.u64(0);
-        for _ in ["provinces", "rails", "divisions"] {
+        for _ in 0..100 {
+            army.encode(&mut e);
+        }
+        for _ in ["factions", "sends"] {
             e.write_len(0);
         }
-        e.write_len(2);
-        let mut bytes = e.into_bytes();
+        let state = state_with_armies(100, &e.into_bytes()).unwrap();
+        assert_eq!(state.armies, alloc::vec![army; 100]);
+
         // 둘에 한 바이트 모자란다. 읽기 시작했으면 첫 군단의 진영(0)이 틀렸다고 한다.
-        bytes.extend([0; 39]);
-        assert_eq!(State::decode(&bytes), Err(DecodeError::Truncated));
+        assert_eq!(state_with_armies(2, &[0; 39]), Err(DecodeError::Truncated));
     }
 }
