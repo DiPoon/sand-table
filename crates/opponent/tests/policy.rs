@@ -954,7 +954,9 @@ fn every_corps_of_europe_has_a_commander_and_keeps_it() {
 /// 되찾을 때는 절반보다 많이 쓰되 다 쓰지는 않는다.
 #[test]
 fn taking_land_back_leaves_a_share_behind() {
-    let mut game = Match::new(strips([0, 24, 8]), &[None, DEFEND, None]);
+    let mut world = strips([0, 24, 8]);
+    world.commanders = plain_commanders();
+    let mut game = Match::new(world, &[None, DEFEND, None]);
     game.run(60);
     let lost: Vec<_> = (0..6).flat_map(|y| [y * 15 + 8, y * 15 + 9]).collect();
     for d in &mut game.state.divisions {
@@ -968,6 +970,14 @@ fn taking_land_back_leaves_a_share_behind() {
     game.give(&lost, 2);
     game.until_offensive(1, 2 * tuning::JUDGE_EVERY);
     assert_eq!(sent(&game), 16);
+    // 되찾는 군단은 치면서 지킨다.
+    game.run(2);
+    let out: Vec<_> = game.offensive(1).unwrap().corps.clone();
+    for (id, stance) in stances(&game, 1) {
+        let sent = out.iter().any(|&(c, _)| c == id);
+        let expected = [Stance::Cautious, Stance::Balanced][usize::from(sent)];
+        assert_eq!(stance, Some(expected), "{id:?}");
+    }
 }
 
 /// 1번의 사단을 앞의 `large`개와 나머지로 몰아 두 군단에 넣는다. 큰 군단이 치는 쪽에 가깝다. 칠 수 있게 된

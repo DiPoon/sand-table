@@ -71,6 +71,25 @@ fn load_with(map: &str, scenario: &str) -> Result<World, data::LoadError> {
     result
 }
 
+/// 성향은 셋 가운데 하나다. 모르는 것을 균형으로 읽지 않는다.
+#[test]
+fn a_commander_of_an_unknown_stance_is_refused() {
+    let dir = temp_dir();
+    for file in ["rules.yaml", "units.yaml", "commanders.yaml"] {
+        let mut text = fs::read_to_string(repo_data().join(file)).unwrap();
+        if file == "commanders.yaml" {
+            text = text.replacen("stance: balanced", "stance: reckless", 1);
+        }
+        fs::write(dir.join(file), text).unwrap();
+    }
+    fs::write(dir.join("maps/m.yaml"), BASE_MAP).unwrap();
+    fs::write(dir.join("scenarios/s.yaml"), BASE_SCENARIO).unwrap();
+    let refused = data::load(&dir, "s").unwrap_err().to_string();
+    fs::remove_dir_all(&dir).unwrap();
+    let why = r#"commander "balanced_1": stance "reckless""#;
+    assert!(refused.contains(why), "{refused}");
+}
+
 /// 규칙 파일 하나를 고쳐 읽는다.
 fn load_with_rules(file: &str, from: &str, to: &str) -> Result<World, data::LoadError> {
     let dir = temp_dir();

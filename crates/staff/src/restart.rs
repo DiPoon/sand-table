@@ -73,19 +73,14 @@ pub(crate) fn resume(
     // 끊기기 전의 참모가 해체하라고 한 군단. 그때 이미 남은 조직의 자리를 다시 정해 걷게 했다.
     let told = desk.armies.iter().filter(|a| !a.field && a.dissolved);
     let told: Vec<_> = told.map(|a| a.id).collect();
-    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다. 그사이에 성향이 다른 군단장이 앉은 군단은, 제 작전이 없으면 그 야전군의
-    // 자리까지 다시 나눈다.
+    // 소속 군단이 없어진 야전군은 남은 군단이 그 자리를 나눠 맡는다. 그사이에 성향이 다른 군단장이 앉은 군단도 자리를 다시 나눈다.
     let mut gone = desk.meet_corps(map, view);
     let bereft = |army: &Army| army.redeploy;
     let mut again: Vec<_> = desk
         .armies
         .iter()
         .filter(|a| bereft(a))
-        .flat_map(|a| {
-            let owner = army::effective(&desk.armies, a.id);
-            [Some(a.id), owner.map(|owner| desk.armies[owner].id)]
-        })
-        .flatten()
+        .map(|a| a.id)
         .collect();
     // 그 군단이 아직 있으면 서버가 거부했거나, 해체가 틱을 기다리고 있다. 거부됐으면 군단이 있는 것으로 자리를 도로 나눠야 한다.
     for i in told.iter().filter_map(|&id| army::find(&desk.armies, id)) {

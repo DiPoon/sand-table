@@ -137,11 +137,17 @@ impl State {
         self.waiting.push(sim::Command { faction, order });
     }
 
-    /// 이 성향의 군단장을 바로 앉히고 참모에게 보인다. 수치는 주지 않는 사람이다.
+    /// 접속이 끊긴 사이처럼, 참모에게 보이지 않고 이 성향의 군단장을 앉힌다. 수치는 주지 않는 사람이다.
     #[allow(dead_code)]
-    pub fn seat(&mut self, army: ArmyId, stance: Stance) {
+    pub fn seat_unseen(&mut self, army: ArmyId, stance: Stance) {
         let index = army.index().unwrap();
         self.body.armies[index].commander = Some(plain_commander(stance, index));
+    }
+
+    /// 이 성향의 군단장을 앉히고 바로 참모에게 보인다.
+    #[allow(dead_code)]
+    pub fn seat(&mut self, army: ArmyId, stance: Stance) {
+        self.seat_unseen(army, stance);
         self.looks += 1;
         let world = Rc::clone(&self.world);
         self.look(&world);

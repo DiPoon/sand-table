@@ -138,7 +138,10 @@ test("the plan stays in the browser and survives it, and the server gets marches
       return s.divisions.filter((d) => d.own && s.attacks(d) && s.provinces[d.province].inBattle).length >= 2;
     });
     await pause(a);
-    for (const list of [sent, b.sent]) for (const kind of kinds(list)) expect(["haltDivision", "marchDivision"]).toContain(kind);
+    // The commander is the one thing here that is the server's to know.
+    const marches = ["haltDivision", "marchDivision"];
+    for (const kind of kinds(sent)) expect([...marches, "setCommander"]).toContain(kind);
+    for (const kind of kinds(b.sent)) expect(marches).toContain(kind);
   });
 
   await test.step("however slow the drawing, the army keeps its pace, the map the last view, and a click goes through", async () => {
