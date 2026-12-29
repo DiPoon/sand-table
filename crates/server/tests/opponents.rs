@@ -13,6 +13,7 @@ use common::match_dir;
 use opponent::{Policy, Written};
 use persist::{LOG_FILE, Record, read_log, verify_dir};
 use server::message::{ErrorCode, Outgoing, Phase, Status};
+use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::room_loop;
 use server::seat::{News, SEAT_CAPACITY, Seat, written};
@@ -50,7 +51,7 @@ fn config(world: World, dir: Option<PathBuf>) -> RoomConfig {
 /// 사람 하나의 받는 쪽.
 struct Person {
     id: ClientId,
-    queue: mpsc::Receiver<Outgoing>,
+    queue: Queue,
 }
 
 impl Person {
@@ -88,8 +89,8 @@ impl Person {
     }
 }
 
-fn join(id: u64, faction: &str) -> (Event, mpsc::Receiver<Outgoing>) {
-    let (outbox, queue) = mpsc::channel(4096);
+fn join(id: u64, faction: &str) -> (Event, Queue) {
+    let (outbox, queue) = outbox::channel(4096);
     let (dropped, _) = oneshot::channel();
     let event = Event::Join {
         client: ClientId(id),
@@ -420,6 +421,23 @@ fn a_match_without_the_list_of_opponents_has_none() {
     assert_eq!(room.vacant_seats(), []);
     let mut b = Person::join(&mut room, 1, "crimson");
     assert_eq!(b.errors(), []);
+}
+
+/// 목록은 다 쓴 다음에 바꿔 넣는다. 고쳐 쓰는 도중에 꺼져도 앞의 것이 온전하게 남는다.
+#[test]
+fn the_list_of_opponents_is_never_half_written() {
+    let dir = match_dir();
+    let mut room = Room::open(config(world("sample"), Some(dir.path().to_path_buf()))).unwrap();
+    let list = dir.path().join("opponents");
+    std::fs::write(&list, "before\n").unwrap();
+    // 같은 파일의 다른 이름이다. 제자리에서 고쳐 쓰면 이것도 바뀐다.
+    let old = dir.path().join("old");
+    std::fs::hard_link(&list, &old).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    Seats::default().run(&mut room, 1);
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), "crimson\n");
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "before\n");
 }
 
 /// 상대의 스레드가 죽으면 자리를 비워 다시 앉힌다. 거듭 죽으면 비워 두고 판은 이어 간다.

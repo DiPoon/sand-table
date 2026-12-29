@@ -294,7 +294,9 @@ fn check_rules(r: &Rules) -> Result<(), LoadError> {
         10_000,
     );
     p.range("combat.min_advance_org", r.min_advance_org, 0, 1000);
-    p.range("vision.range", i64::from(r.vision_range), 0, 100);
+    // 이웃 칸은 보여야 한다. 이웃의 적을 보고 정해져 제 뷰에 실리는 것(`Halt`, 새 군함이 나오는 바다)이 그래야 새는
+    // 것이 아니다(rules.md §7).
+    p.range("vision.range", i64::from(r.vision_range), 1, 100);
     let o = &r.operations;
     // 군단의 사단 수로 나누는 식이 있어 1 이상이다(rules.md §9).
     p.range("operations.army_size", o.army_size, 1, 10_000);

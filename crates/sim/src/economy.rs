@@ -122,7 +122,13 @@ fn base(provinces: &[ProvinceState], embattled: &[bool], d: &Division) -> Option
 fn work(world: &World, state: &mut State, embattled: &[bool]) -> bool {
     let mut razed = false;
     for index in 0..state.factions.len() {
-        let open = |p: ProvinceId| !embattled[p.index()]; // 잃은 칸의 일은 이미 거뒀다
+        // 잃은 칸의 일은 이미 거뒀다([`works::release_lost`]). 칸의 주인을 바꾸면서 그것을 빠뜨리면 남의 재고를 쓰고 남의
+        // 시설을 철거하다가 한참 뒤에 엉뚱한 곳에서 멈춘다. 검사할 때는 여기서 바로 멈춘다.
+        debug_assert!(
+            works::all_at_home(state, FactionId::from_index(index)),
+            "a work is left in a province that its faction does not control"
+        );
+        let open = |p: ProvinceId| !embattled[p.index()];
         for raising in [true, false] {
             for number in 0..state.factions[index].works.len() {
                 let work = &mut state.factions[index].works[number];

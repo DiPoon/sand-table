@@ -942,3 +942,13 @@ edges:
     let want = r#"faction "west" starts with neither a division nor a factory"#;
     assert!(error.to_string().contains(want), "{error}");
 }
+
+/// 이웃 칸의 적을 보고 정해지는 것(나서지 못하는 까닭, 새 군함이 나오는 바다)이 제 뷰에 실린다. 이웃이 보이지 않는
+/// 판에서는 그것이 안개 너머를 알려 준다.
+#[test]
+fn a_match_where_the_next_province_is_not_seen_is_refused() {
+    let load = |range: &str| load_with_rules("rules.yaml", "range: 1", range);
+    assert_eq!(load("range: 1").unwrap().rules.vision_range, 1);
+    let refused = load("range: 0").unwrap_err().to_string();
+    assert!(refused.contains("vision.range"), "{refused}");
+}

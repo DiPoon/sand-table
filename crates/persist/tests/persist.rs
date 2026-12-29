@@ -15,7 +15,7 @@ use persist::{
     Snapshot, Tape, load_latest_snapshot, new_log, read_header, read_log, read_snapshot, replay,
     set_aside_snapshots_after, snapshot_files, verify_dir, write_snapshot,
 };
-use sim::{ByList, Command, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
+use sim::{ByList, Command, DivisionId, Engine, FactionId, Hash, Order, SIM_VERSION, WorkId};
 
 /// `HASH` 레코드 하나의 틀: 길이 4, 종류 1, 틱 8, 해시 32, CRC 4.
 const HASH_FRAME: usize = 4 + 1 + 8 + 32 + 4;
@@ -853,4 +853,26 @@ fn a_time_limit_only_changes_to_the_tick_it_is_written_in() {
         played,
         Err(PersistError::AfterTheEnd { ended: 50, .. })
     ));
+}
+
+/// 세계에 없는 진영의 명령이 적힌 기록은 망가진 것이다. 멈추지 않고 오류를 돌려준다.
+#[test]
+fn a_command_of_a_faction_that_is_not_there_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = world();
+    let mut log = CommandLog::create(&dir.path().join(LOG_FILE), &header(&world)).unwrap();
+    let command = |faction| Command {
+        faction: FactionId::new(faction).unwrap(),
+        order: Order::Halt {
+            division: DivisionId(1),
+        },
+    };
+    log.append_commands(1, &[command(3)]).unwrap();
+    log.append_commands(2, &[command(1), command(4)]).unwrap();
+    log.sync().unwrap();
+    let error = verify_dir(world, dir.path()).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "a command at tick 2 is of faction 4, but the match has 3 factions"
+    );
 }
