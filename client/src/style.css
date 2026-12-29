@@ -1075,7 +1075,34 @@ input {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* As wide as the map lets it be, not the half that is right of its left edge: on a phone it lies flat at the top. */
+  width: max-content;
+  max-width: calc(100% - 24px);
+  word-break: keep-all;
   font-weight: 500;
+}
+
+/* Beside the list of the economy map, as the toasts are, and not over its tools. On a phone, where there is no room for that,
+   the list lies over it. */
+@media (min-width: 640px) and (max-width: 1400px) {
+  .works:not([hidden]) ~ .banner.staffless {
+    left: 324px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+}
+@media (max-width: 639px) {
+  .game:has(.staffless:not([hidden])) .works {
+    z-index: 1;
+  }
+}
+
+/* What it says takes two lines rather than the word on its button. */
+.banner.staffless button {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Nothing went wrong: it only says why the match stands still. */

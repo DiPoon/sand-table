@@ -163,7 +163,7 @@ export class Game {
   private readonly banner: HTMLElement;
   /** That the server paused the match, as nobody was heard from. */
   private readonly unattended: HTMLElement;
-  /** Stays up while the match goes on without a staff. */
+  /** Stays up while the match goes on without a staff, or with one that holds the page up: a reload helps both. */
   private readonly staffless: HTMLElement;
   private conn: ConnState = "connecting";
   private lost = false; // the connection dropped and we are trying to get it back
@@ -407,7 +407,7 @@ export class Game {
     this.unattended.hidden = true;
     this.staffless = el("div", "banner staffless", wrap);
     this.staffless.setAttribute("role", "status");
-    el("span", undefined, this.staffless, S.staffDown);
+    const staffTrouble = el("span", undefined, this.staffless);
     el("button", "primary", this.staffless, S.reload).addEventListener("click", () => location.reload());
     this.staffless.hidden = true;
 
@@ -425,8 +425,10 @@ export class Game {
           if (what === "unheard") return this.announce(S.commandsUnheard(count), "error", 15_000);
           if (what === "short") return this.announce(S.planShort(count), "error", 15_000);
           if (what === "oversized") return this.announce(S.planOversized, "error", 15_000);
-          this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
+          staffTrouble.textContent = what === "inpage" ? S.staffInPage : S.staffDown;
           this.staffless.hidden = false;
+          if (what === "inpage") return; // it takes orders all the same
+          this.toasts.show(what === "broken" ? S.staffBroken : S.staffUnstarted, "error", 15_000);
           this.showPreview(); // the hint under a tool says what can still be done
         },
         behind: () => this.announce(S.fellBehind, "error", 15_000),
