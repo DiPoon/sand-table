@@ -3,7 +3,7 @@
 //! 참모는 틱과 틱 사이만 본다. 한 틱 안에서 무슨 일이 있었는지는 앞뒤의 뷰를 견줘 알아내고
 //! ([`Desk::observe`]), 다음 틱에 사단이 할 일은 그 틱이 시작되기 전에 정한다([`Desk::deploy`]).
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -96,6 +96,12 @@ pub(crate) fn held_back(
         })
 }
 
+/// `from`에 서서 길 `way`를 받은 사단이 그 길을 걸어 `now`에 있고 `rest`가 남았는가.
+fn has_walked(way: &[ProvinceId], from: ProvinceId, now: ProvinceId, rest: &[ProvinceId]) -> bool {
+    let walked = way.strip_suffix(rest);
+    walked.is_some_and(|walked| walked.last().copied().unwrap_or(from) == now)
+}
+
 impl Desk {
     pub(crate) fn new(faction: FactionId) -> Self {
         Self {
@@ -137,13 +143,15 @@ impl Desk {
     /// 참모는 틱이 끝난 전황만 본다. 한 틱 안에서 칸의 주인이 바뀐 차례는 뷰에 없으므로 되짚지 않고,
     /// 지난 뷰의 통제권에서 이번 뷰의 통제권으로 한 번에 바뀐 것으로 본다.
     ///
-    /// `joining`은 편입을 냈고 그것이 닿기 전의 뷰를 보고 있는 사단이다.
+    /// `joining`은 편입을 냈고 그것이 닿기 전의 뷰를 보고 있는 사단이다. `held`는 이동을 내지 않은 사단마다 서버에 있을
+    /// 길이다. 틱을 건너뛰었을 때만 있다.
     pub(crate) fn observe(
         &mut self,
         map: &Map,
         pathfinder: &mut Pathfinder,
         view: &View,
         joining: &[DivisionId],
+        held: &BTreeMap<DivisionId, Vec<ProvinceId>>,
     ) {
         let first = self.tick.is_none();
         let missed = self
@@ -165,7 +173,7 @@ impl Desk {
             broken,
             strayed,
             diverged,
-        } = self.follow_divisions(map, view, missed, &gone, joining);
+        } = self.follow_divisions(map, view, missed, &gone, joining, held);
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
         self.call_off(map, diverged);
@@ -308,6 +316,7 @@ impl Desk {
         missed: bool,
         gone: &[ArmyId],
         joining: &[DivisionId],
+        held: &BTreeMap<DivisionId, Vec<ProvinceId>>,
     ) -> Followed {
         let (mut broken, mut strayed, mut diverged) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..self.divisions.len() {
@@ -330,6 +339,9 @@ impl Desk {
             let goal = d.path.back().copied();
             let goal = goal.or(d.entered_from.map(|_| left));
             let moved = seen.province != left;
+            // 이동을 내지 않은 사단은 서버에 남은 길이 바라는 길과 다른 것이 당연하다. 옛 길을 제대로 걸었는지를 본다.
+            let walked = |way: &Vec<ProvinceId>| has_walked(way, left, seen.province, &own.path);
+            let on_course = held.get(&d.id).map(walked);
             d.location = seen.province;
             d.strength = seen.strength;
             d.org = seen.org;
@@ -350,7 +362,7 @@ impl Desk {
                     d.path.drain(..=passed);
                 } else if was_retreating {
                     d.path.clear();
-                } else if !breaks && missed {
+                } else if !breaks && missed && on_course != Some(true) {
                     diverged.push((i, own.path.clone()));
                     continue;
                 } else if !breaks {
@@ -371,7 +383,8 @@ impl Desk {
                 d.retreating = seen.retreating;
                 d.path = own.path.iter().copied().collect();
             }
-            if missed && !seen.retreating && !self.keeps_to(map, &self.divisions[i], &own.path) {
+            let keeps = |d| on_course.unwrap_or_else(|| self.keeps_to(map, d, &own.path));
+            if missed && !seen.retreating && !keeps(&self.divisions[i]) {
                 diverged.push((i, own.path.clone()));
             }
         }

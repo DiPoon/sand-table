@@ -73,9 +73,9 @@ export interface LinePort {
   send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
-  /** The page is going: what waits to be kept goes now. It may be too late for it to arrive. */
+  /** The page is going: what waits to be kept goes now, and the marches the staff holds back. It may be too late for them to arrive. */
   leave(): void;
-  /** Closes the connection for good. The page is told "stopped" once it is closed. */
+  /** Closes the connection for good, after what `leave` sends. The page is told "stopped" once it is closed. */
   stop(): void;
 }
 
@@ -241,6 +241,8 @@ export class Line implements LinePort {
   private lobby = false;
   /** The match stands still: paused, not started or over. */
   private still = false;
+  /** Begun and not over, also while it is paused. */
+  private running = false;
   /** The match being played, as the last welcome named it. */
   private match = "";
   /** That match and the faction. */
@@ -292,10 +294,13 @@ export class Line implements LinePort {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.dropLater();
     this.hush();
     this.waited();
-    const ws = this.ws;
+    const { ws } = this;
+    // The staff answers at once, being in this thread, and what a socket was given before it is closed still goes. A staff that
+    // is still loading holds nothing back.
+    this.leave();
+    this.dropLater();
     this.ws = null;
     this.staff.close();
     const stopped = () => this.tell({ kind: "stopped" });
@@ -406,8 +411,21 @@ export class Line implements LinePort {
     this.later = { send, timer: setTimeout(send, wait) };
   }
 
-  /** What waits to be kept goes now. */
+  /**
+   * The plans first: they tell of the marches that the staff holds back. Then those, so that the divisions do not go to their old
+   * places while nobody is here. In a paused match as well: somebody else may resume it.
+   */
   leave() {
+    this.keepNow();
+    if (!this.running || this.whole) return;
+    const { ws, key } = this;
+    this.staff.ask({ leaving: true }, (answer) => {
+      if (!this.past(ws, key)) this.take(answer);
+    });
+  }
+
+  /** What waits to be kept goes now. */
+  private keepNow() {
     const { later } = this;
     this.dropLater();
     later?.send();
@@ -415,8 +433,9 @@ export class Line implements LinePort {
 
   private follow(status: MatchStatus | undefined) {
     this.lobby = status?.phase === MatchPhase.LOBBY;
-    this.still = status?.phase !== MatchPhase.RUNNING || status.paused;
-    if (this.still) this.leave();
+    this.running = status?.phase === MatchPhase.RUNNING;
+    this.still = !this.running || !!status?.paused;
+    if (this.still) this.keepNow();
   }
 
   private dropLater() {

@@ -397,6 +397,25 @@ test("a click with a tool in hand, or where a notice has gone by itself, is the 
     expect(await went(page)).not.toContain("덮은 알림 위");
     expect(await page.evaluate(() => (window.sandtable as unknown as { clicks: number }).clicks)).toBe(1);
   });
+
+  await test.step("they come up beside the list of the economy map, not over it", async () => {
+    await page.keyboard.press("Escape");
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    const wide = page.viewportSize()!;
+    for (const width of [660, 820, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.evaluate(() => {
+        const g = window.sandtable as unknown as { toasts: { show(text: string, ...rest: unknown[]): HTMLElement } };
+        g.toasts.show("덮은 알림 · 제3함대의 구축함 3척이 지쳐서 도버 앞바다에서 기다립니다 · 제자리 둘레나 돌아갈 길에서 적 군함을 봤습니다", "info", 4000);
+      });
+      const toast = page.locator(".toast").last();
+      const [list, box] = [(await page.locator(".works").boundingBox())!, (await toast.boundingBox())!];
+      expect(box.x).toBeGreaterThan(list.x + list.width);
+      expect(box.x + box.width).toBeLessThanOrEqual(width - 12);
+      await page.screenshot({ path: `test-results/screens/notices-economy-${width}.png` });
+    }
+    await page.setViewportSize(wide);
+  });
 });
 
 test("notices stay where they are under the pointer while the match runs", async ({ page }) => {

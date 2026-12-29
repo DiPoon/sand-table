@@ -84,6 +84,12 @@ pub extern "C" fn expect_answers() {
     with(|i| i.session.expect_answers());
 }
 
+/// 다음 스냅샷부터, 가까운 걸음이 같은 이동을 미룬다.
+#[unsafe(no_mangle)]
+pub extern "C" fn defer_far_turns() {
+    with(|i| i.session.defer_far_turns());
+}
+
 /// 마지막 `Welcome` 뒤로 [`commands`]가 낸 것 가운데 `number`번째(1부터) 이동이나 정지나 편입에 서버의 답이 왔다. 그것을 적용한 뷰를 넣기 전에
 /// 부른다.
 #[unsafe(no_mangle)]
@@ -105,6 +111,15 @@ pub extern "C" fn order() -> i32 {
 pub extern "C" fn commands() -> usize {
     with(|i| {
         let bytes = i.session.commands();
+        i.answer(bytes)
+    })
+}
+
+/// 미뤄 둔 이동까지 모두 낸 명령(`StaffCommands`)을 내고 길이를 돌려준다. 판을 떠날 때 부른다.
+#[unsafe(no_mangle)]
+pub extern "C" fn send_deferred() -> usize {
+    with(|i| {
+        let bytes = i.session.send_deferred();
         i.answer(bytes)
     })
 }

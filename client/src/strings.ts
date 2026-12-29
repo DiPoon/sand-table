@@ -397,7 +397,12 @@ export const S = {
     supply: "내 보급이 배로 지나는 길목",
     hidden: (n: number) => `그 밖에 보이지 않게 된 것 ${n}`,
     lastSeen: (at: string) => `보이지 않음 · 마지막으로 본 곳 ${at}`,
-    go: "누르면 그 바다로 갑니다 · 고른 부대는 그대로입니다 · 함대를 골라 두었으면 거기서 적을 우클릭해 쫓습니다",
+    go: "누르면 그 바다로 갑니다 · 고른 부대는 그대로입니다",
+    chase: "쫓기",
+    chaseHint: "고른 군함으로 이 적을 쫓습니다 · 바다에서 적을 우클릭하는 것과 같습니다",
+    chaseWho: "쫓을 함대를 먼저 고르세요 · 아래에서 함대의 카드를 누른 다음 다시 누릅니다",
+    chaseAlone: "사단을 함께 골라 두어 쫓지 않습니다 · 군함만 고른 다음 다시 누르세요",
+    chaseGone: "쫓을 적이 보이지 않게 되었거나 물러나는 중입니다",
   },
 
   // What happened on its own, at the bottom of the map
@@ -606,6 +611,16 @@ export const S = {
     /** Worn warships of a fleet that wait for an enemy to leave the way home. */
     outside: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다림 · 제자리 둘레나 돌아갈 길에서 적 군함을 봄 · 여기서는 회복하지 못함`,
     outsideShort: "길이 막혀 밖에서 기다림",
+    /** Fit ones that do not go home one by one, while others of the fleet are there or on the way. */
+    apart: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} ${at}에서 기다림 · 제자리 둘레나 돌아갈 길의 적이 더 셈`,
+    apartShort: "일부가 밖에서 기다림",
+    toldApart: (name: string, others: number, at: string) =>
+      `${name}${others ? ` 외 ${others}척이` : "가"} 제자리로 돌아가지 않고 ${at}에서 기다립니다 · 제자리 둘레나 돌아갈 길의 적 군함이 더 셉니다 · 그래도 보내려면 함대를 통째로 골라 보내세요`,
+    /** Worn warships at a home that is by no port, while the rest of the fleet goes on, or mends elsewhere. */
+    stranded: (name: string, others: number, at: string) => `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 제자리 ${at}에 서 있음 · 항구 앞바다가 아니라 회복하지 못함`,
+    strandedShort: "지친 배가 회복하지 못함",
+    toldStranded: (name: string, others: number, at: string) =>
+      `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 제자리 ${at}에 멈췄습니다 · 항구 앞바다가 아니라 회복하지 못합니다 · 내 항구 앞바다로 보내면 쉬고 돌아옵니다`,
     toldOutside: (name: string, others: number, at: string) =>
       `${name}${others ? ` 외 ${others}척이` : "가"} 지쳐서 ${at}에서 기다립니다 · 제자리 둘레나 돌아갈 길에서 적 군함을 봤습니다 · 여기서는 회복하지 못합니다 · 다른 내 항구 앞바다로 보내면 거기서 쉽니다`,
     toldOutmatched: (fleet: string, sea: string) => `${sea}의 적 군함이 더 세서 ${fleet}가 나서지 않습니다 · 군함을 더 넣으면 다시 견줍니다`,
@@ -1281,7 +1296,7 @@ export const S = {
     portAsk: (at: string) => `${at}의 뱃길을 막을까요?`,
     portText: (ports: string[]) => `그 앞바다를 지나는 ${some(ports)}(으)로 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,
     /** Other ports of the same land take what the closed one does not. */
-    portInstead: (ports: string[], shut: string[]) => `이 땅으로 가는 보급은 이제 ${some(ports)}(으)로 갑니다.${shut.length ? ` 지금은 ${shut.length < ports.length ? some(shut) : "거기"}도 바닷길이 끊겨 있습니다.` : ""} 이 땅으로 아예 보내지 않으려면 함께 막으세요.`,
+    portInstead: (ports: string[], shut: string[], fighting: string[]) => `이 땅으로 가는 보급은 이제 ${some(ports)}(으)로 갑니다.${shut.length ? ` 지금은 ${shut.length < ports.length ? some(shut) : "거기"}도 바닷길이 끊겨 있습니다.` : ""}${fighting.length ? ` 지금은 ${fighting.length < ports.length ? some(fighting) : "거기"}에서 싸우고 있어, 끝날 때까지 받지 못합니다.` : ""} 이 땅으로 아예 보내지 않으려면 함께 막으세요.`,
     portTextAll: (ports: string[]) => `이 땅의 항구를 모두 막으면 ${some(ports)}(으)로 가는 뱃길도 없어집니다.`,
     portOpenAsk: (at: string) => `${at}의 뱃길을 다시 열까요?`,
     portOpenText: (ports: string[]) => `같은 땅의 ${some(ports)}도 막아 두었습니다.`,
@@ -1289,7 +1304,7 @@ export const S = {
     portsOpened: (at: string, ports: string[]) => `${at}의 뱃길을 열어, 앞바다를 함께 쓰는 ${some(ports)}의 뱃길도 열렸습니다`,
     portsClosed: (at: string, ports: string[]) => `${at}의 뱃길을 막아, 앞바다를 함께 쓰는 ${some(ports)}의 뱃길도 막혔습니다`,
     /** In the panel of a port that is closed. */
-    portClosed: (instead: string[], shut: boolean) => (instead.length ? `뱃길을 막아 둠 · 이 땅으로 가는 보급은 ${some(instead)}(으)로 감${shut ? " · 지금은 거기도 바닷길이 끊김" : ""}` : "뱃길을 막아 둠 · 배로 오가는 보급 없음"),
+    portClosed: (instead: string[], held: "shut" | "fighting" | null) => (instead.length ? `뱃길을 막아 둠 · 이 땅으로 가는 보급은 ${some(instead)}(으)로 감${held ? { shut: " · 지금은 거기도 바닷길이 끊김", fighting: " · 지금은 거기서 싸우고 있어 받지 못함" }[held] : ""}` : "뱃길을 막아 둠 · 배로 오가는 보급 없음"),
     portYes: "막기",
     portOne: "이 항구만",
     portAll: "이 땅의 항구 모두",
