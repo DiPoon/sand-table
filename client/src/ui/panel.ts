@@ -420,7 +420,7 @@ export class InfoPanel {
       el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
     }
     const hint = portHint(store, id);
-    if (hint && short.every(({ why }) => why !== hint)) el("p", "status-line", this.root, hint);
+    if (hint && short.every(({ why }) => !why.includes(hint))) el("p", "status-line", this.root, hint);
     const lost = store.lostTo(id);
     if (lost > 0) {
       const row = this.row(t, S.lostTo, whole(Math.ceil(lost)));

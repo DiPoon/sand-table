@@ -743,7 +743,7 @@ export const S = {
     rally: "먼저 모으기를 거두면 다시 허브로 나갑니다",
     queue: "나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다",
   } satisfies Record<Advice, string>,
-  shortHere: (n: number, why: string) => `사단 ${n}개가 덜 받음 · ${why}`,
+  shortHere: (n: number, why: string) => `사단 ${n}개: ${why}`,
   rally: "여기에 먼저 모으기",
   rallyHint: "이 칸을 먼저 채웁니다. 싸우는 사단 다음이고, 거둘 때까지 가득 채워 둡니다. 여기에 직접 시킨 일은 절반을 넘은 것만 쓰고, 자동 생산이 시킨 일은 모으기 다음입니다. 교전이 나면 들어오지 못하니 싸움이 날 곳에 미리 쌓아 두세요",
   rallyFactory: "허브가 없는 공장 칸이라, 다 차면 공장이 멈춥니다",
@@ -1243,8 +1243,9 @@ export const S = {
     overseasText: "대기 · 맡은 땅이 바다 건너에 있음 · 여기 땅을 새로 맡기거나, 거기로 우클릭해 보내세요",
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
-    recovering: (n: number, cut: number) => [n && `회복 중 ${n}`, cut && `보급 끊김 ${cut}`].filter(Boolean).join(" · "),
-    cut: (n: number) => `보급 끊김 ${n}`,
+    /** Those that are cut off have their own mark on the card: the word is of them only if nobody else recovers. */
+    recovering: (n: number, cut: number) => (n || !cut ? `회복 중 ${n}` : "보급 끊김"),
+    cut: (n: number) => `! ${n}`,
     cutText: (n: number) => `사단 ${n}개는 보급이 끊김 · 깎인 조직력이 돌아오지 않음 · 길을 다시 이어야 함`,
     leaving: "적 후퇴 중",
     short: {

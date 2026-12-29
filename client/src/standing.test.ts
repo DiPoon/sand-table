@@ -124,10 +124,10 @@ describe("what a corps is at", () => {
     expect(short(a(3), divisions)).toBe("회복 중"); // of nobody
     // Those that are cut off from supply do not recover: they are told apart.
     const cut = divisions.map((d, i) => (i < 2 ? { ...d, lack: Lack.CUT } : d));
-    expect(short(a(1), cut)).toBe("회복 중 1 · 보급 끊김 2");
-    expect(short(a(1), cut.slice(0, 2))).toBe("보급 끊김 2");
+    expect(short(a(1), cut)).toBe("회복 중 1");
+    expect(short(a(1), cut.slice(0, 2))).toBe("보급 끊김");
     // Also those that are whole: a battle would wear them for good.
-    expect(short(a(1), [division(1, tired), division(2, { lack: Lack.CUT })])).toBe("회복 중 1 · 보급 끊김 1");
+    expect(short(a(1), [division(1, tired), division(2, { lack: Lack.CUT })])).toBe("회복 중 1");
     // A field army asks each corps of it, but not one with orders of its own.
     const field = army(9, { field: true, ...destroy, running: true, wait: Wait.RECOVERING });
     const under = [army(1, { parent: 9, commander: 1 }), army(2, { parent: 9 }), army(3, { parent: 9, ...destroy })];
@@ -137,13 +137,15 @@ describe("what a corps is at", () => {
   it("tells of those that are cut off from supply whatever it is at, once", () => {
     const divisions = [division(1), division(2, { lack: Lack.CUT }), division(3, { army: 2, lack: Lack.CUT })];
     const told = (a: Army, others: Army[] = []) => standing(makeStore(divisions, [a, ...others]), a, [a, ...others]);
-    expect(told(army(1)).short).toBe(`${short(army(1))} · 보급 끊김 1`);
-    expect(told(army(1, { ...destroy, running: true })).short).toMatch(/ · 보급 끊김 1$/);
-    expect(told(army(1, { ...destroy, wait: Wait.START })).short).toBe("실행 전 · 보급 끊김 1");
+    // The word on the card stays what it was: a card that grew would push the others from under the pointer.
+    expect(told(army(1))).toMatchObject({ short: short(army(1)), cut: 1 });
+    expect(told(army(1, { ...destroy, running: true })).cut).toBe(1);
+    expect(told(army(1, { ...destroy, wait: Wait.START }))).toMatchObject({ short: "실행 전", cut: 1 });
+    expect(standing(makeStore([division(1)], [army(1)]), army(1), [army(1)]).cut).toBeUndefined();
     for (const wait of [Wait.START, Wait.RECOVERING, Wait.PARTIAL]) {
       expect(told(army(1, { destination: 0, wait })).text.split("보급이 끊").length).toBe(2);
     }
-    expect(told(army(9, { field: true }), [army(1, { parent: 9 }), army(2, { parent: 9 })]).short).toMatch(/ · 보급 끊김 2$/);
+    expect(told(army(9, { field: true }), [army(1, { parent: 9 }), army(2, { parent: 9 })]).cut).toBe(2);
   });
 
   it("says that it gathers, and then that all are there and the player has to say", () => {

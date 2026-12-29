@@ -331,7 +331,7 @@ test.describe("battles and products", () => {
       await runUntil(a, b, "a fight in c07, and products for b07 going round it",
         `at("c07").inBattle && s.railState(rail("b07", "c07")) !== "cut" && ${round}`);
       expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.slice(0, -1).includes(shut)).length, shut)).toBe(0);
-      expect(await railShows(a, "b07", "c07", CUT)).toBe(0); // what is needed there still gets in
+      expect(await railShows(a, "b07", "c07", CUT)).toBeLessThan(4); // not dashed: what is needed there still gets in. The marks of the battle are red too
       await openProvince(a, "c07");
       await expect(row(a, "철도 → Underhay")).not.toContainText("끊김");
       await shot(a, "3-detour");
@@ -380,7 +380,7 @@ test.describe("battles and products", () => {
       // It hears of it before it is worn, and so does its corps.
       await select(a, worn);
       await expect(a.locator(".panel .shortage")).toContainText("보급 끊김");
-      await expect(a.locator(".army[data-army] :is(.army-wait, .army-exec)")).toContainText(/보급 끊김 [1-9]/);
+      await expect(a.locator(".army[data-army] .army-cut")).toHaveText(/^! [1-9]$/);
       await shot(a, "5-cut-off-whole");
       await send(a, [worn], "b07");
       await runUntil(a, b, "it is beaten back", `${inside}.some((d) => d.name === ${JSON.stringify(worn)} && d.org < 0.5 * s.static.unitTypes[d.type].maxOrg) && !at("b07").inBattle`);

@@ -2449,6 +2449,7 @@ canvas.map.drawing {
   padding: 2px;
 }
 .army {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -2459,6 +2460,18 @@ canvas.map.drawing {
   padding: 5px 7px;
   border-left: 4px solid var(--army);
   font-size: 12px;
+}
+/* Over the corner, where it takes no room: the cards beside it stay where they are. The colour of the mark on the map. */
+.army > .army-cut {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: #b8520f;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
 }
 /* A field army is the frame around the cards of its corps. */
 .field-frame {

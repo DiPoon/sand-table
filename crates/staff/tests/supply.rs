@@ -1380,6 +1380,12 @@ fn the_staff_says_why_an_attacker_goes_without() {
         break_in(g, 2, 8, 7);
     });
     assert_eq!(fought, Some(Lack::Fighting), "거기서도 싸운다");
+    let leaving = attack(&|g| {
+        let d = &mut g.state.divisions[0];
+        (d.retreating, d.entry) = (true, None);
+        d.path.push_back(ProvinceId::from_index(7));
+    });
+    assert_eq!(leaving, Some(Lack::Fighting), "물러나는 중이다");
     let cut = attack(&|g| {
         for at in [6, 16] {
             g.take(at, 1);

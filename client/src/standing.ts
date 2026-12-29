@@ -19,6 +19,8 @@ export interface Standing {
   text: string;
   /** It does not do what it was told: it waits for the player, or for something to change. */
   waits: boolean;
+  /** How many of its divisions are cut off from supply, whatever it is at, if any. They are to be told of before a battle wears them. */
+  cut?: number;
 }
 
 /** The divisions that follow the orders of a corps or a field army, as far as they have no direct order. */
@@ -91,7 +93,7 @@ export function standing(store: Store, army: Army, plans: readonly Army[]): Stan
   // Of a few that cross it is told at length only, if the others wait for something or an enemy comes at them.
   // That nobody is left to go may well be since they cross.
   const others = !all && (urgent || (own.waits && army.wait !== Wait.NO_DIVISIONS));
-  return others ? { ...own, text: `${own.text} · ${convoy.short}` } : crossing;
+  return others ? { ...own, text: `${own.text} · ${convoy.short}` } : { ...crossing, ...(own.cut && { cut: own.cut }) };
 }
 
 /** Whether it waits for its divisions to recover: that they do not where no supply gets to is told of with it. */
@@ -105,14 +107,14 @@ function cutOffIn(store: Store, army: Army, plans: readonly Army[]): number {
   return n;
 }
 
-/** The same but for its convoys, and which of it are cut off whatever it is at: they are to be told of before a battle wears them. */
+/** The same but for its convoys. The word for the card stays as it is where some are cut off: a card that grew would push the others from under the pointer. */
 function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standing & { urgent?: boolean } {
   const cut = cutOffIn(store, army, plans);
   const told = atWork(store, army, plans, cut);
   if (!cut) return told;
   return {
     ...told,
-    short: army.wait === Wait.RECOVERING ? told.short : `${told.short} · ${S.standing.cut(cut)}`,
+    cut,
     text: rests(army) ? told.text : `${told.text} · ${S.standing.cutText(cut)}`,
   };
 }

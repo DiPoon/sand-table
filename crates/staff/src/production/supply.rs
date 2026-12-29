@@ -898,10 +898,11 @@ fn lacking(
             Some(at) if at == stands && !fighting && !net.is_joined(at) => Some(Lack::Cut),
             Some(at) if hurt => short(at),
             Some(_) => None,
-            // 적의 칸에 있고, 떠나온 칸에서도 받지 못한다. 배로 왔거나, 잃었거나, 거기서도 싸우고 있다.
+            // 적의 칸에 있고, 떠나온 칸에서도 받지 못한다. 배로 왔거나, 잃었거나, 거기서도 싸우고 있다. 물러나는
+            // 사단은 곧 떠나므로 끊긴 것이 아니다: 그렇게 말하면 이어진 칸에 닿은 뒤에도 한동안 남는다.
             None => {
                 let from = d.own.as_ref().and_then(|own| own.entered_from);
-                let back = from.is_some_and(ours);
+                let back = d.retreating || from.is_some_and(ours);
                 hurt.then_some(if back { Lack::Fighting } else { Lack::Cut })
             }
         };
