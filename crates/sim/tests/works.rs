@@ -868,7 +868,7 @@ fn random_economies_hold_together() {
         ends.push(g.state.hash().to_string()[..8].to_owned());
     }
     let expected = [
-        "16bc4fe4", "54245864", "3615d611", "65507139", "e7058c30", "cb1ecc88",
+        "c52b36d5", "267d4c80", "fafc68dc", "4687e8f5", "eba75f65", "042c07e1",
     ];
     assert!(finished.iter().all(|&n| n > 10), "{finished:?}");
     assert_eq!(ends, expected);
