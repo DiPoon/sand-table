@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Renderer } from "./render";
-import { IN_FULL, isCrowd, roads } from "./ways";
+import { byCorps, IN_FULL, isCrowd, roads } from "./ways";
 
 describe("the ways of a crowd", () => {
   it("are of a crowd from many on, and until few are left", () => {
@@ -26,6 +26,11 @@ describe("the ways of a crowd", () => {
     expect(steps).toHaveLength(60);
     expect(ends).toEqual([60]);
   });
+});
+
+it("a crowd is drawn corps by corps, in the same order wherever its divisions stand", () => {
+  // Those that are selected come last.
+  expect(byCorps([5, Infinity, 2, 5], (corps) => corps)).toEqual([[2, [2]], [5, [5, 5]], [Infinity, [Infinity]]]);
 });
 
 describe("what is drawn of the ways", () => {

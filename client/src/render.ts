@@ -39,7 +39,7 @@ import { Stamps } from "./stamps";
 import { type Army, type Mission, type Division, edgeKey, isFullWay, type ProvinceState, type Segment, type Send, type StaticInfo, type Store, tearsDown } from "./store";
 import { S } from "./strings";
 import { whole } from "./ui/dom";
-import { isCrowd, roads } from "./ways";
+import { byCorps, isCrowd, roads } from "./ways";
 
 export { factionColor, type MapMode } from "./palette";
 
@@ -1167,15 +1167,11 @@ export class Renderer {
     const { crowds } = this;
     if (crowds.others) this.drawRoadsOf(cam, others, "rgba(255, 255, 255, 0.85)");
     if (crowds.held) {
-      const by = new Map<string, PlacedCounter[]>();
-      for (const p of held) {
-        const color = hl.selected.has(p.d.id) ? CHOSEN : armyColor(store, p.d.army);
-        const some = by.get(color);
-        if (some) some.push(p);
-        else by.set(color, [p]);
+      // The selected ones last, over the others of their corps. Corps by their number: as they were placed, the colour
+      // of a road that two of them share would change while they walk.
+      for (const [army, some] of byCorps(held, (p) => (hl.selected.has(p.d.id) ? Infinity : p.d.army))) {
+        this.drawRoadsOf(cam, some, army === Infinity ? CHOSEN : armyColor(store, army));
       }
-      // The selected ones last, over the others of their corps.
-      for (const [color, some] of [...by].sort(([a], [b]) => Number(a === CHOSEN) - Number(b === CHOSEN))) this.drawRoadsOf(cam, some, color);
     }
     // The selected army's divisions: a thin line to the post they were given, when they are not there.
     if (hl.army && !crowds.held) for (const p of held) if (members.has(p.d.army)) this.drawPost(store, cam, p);

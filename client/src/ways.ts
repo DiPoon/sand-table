@@ -32,3 +32,14 @@ export function roads(divisions: Iterable<{ province: number; path: readonly num
   }
   return { steps: [...steps.values()], ends: [...ends] };
 }
+
+/** The divisions of a crowd by their corps, in the order of the corps, whatever order the divisions come in. */
+export function byCorps<T>(all: Iterable<T>, corps: (one: T) => number): [corps: number, some: T[]][] {
+  const by = new Map<number, T[]>();
+  for (const one of all) {
+    const some = by.get(corps(one));
+    if (some) some.push(one);
+    else by.set(corps(one), [one]);
+  }
+  return [...by].sort(([a], [b]) => (a < b ? -1 : 1));
+}
