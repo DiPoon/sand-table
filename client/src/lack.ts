@@ -177,7 +177,7 @@ function isOpen({ provinces, static: st }: Store, id: number): boolean {
   return !!provinces[id]?.own && !provinces[id].inBattle && st!.passable(id);
 }
 
-/** A province and all that products get to from there. */
+/** A province and all that products get to from there. To ask it of many, there is the {@link Survey}. */
 function joined(store: Store, province: number): number[] {
   const seen = new Set([province]);
   for (const here of seen) {
@@ -186,50 +186,76 @@ function joined(store: Store, province: number): number[] {
   return [...seen];
 }
 
-/** Whether a province reaches another hub of which this is so. */
-const reaches = (store: Store, province: number, hub: (p: ProvinceState) => boolean): boolean =>
-  joined(store, province).some((p) => p !== province && store.provinces[p].hub > 0 && hub(store.provinces[p]));
-
-/** Whether a factory that stands still has no way out at all, and nothing else holds it up. */
-const isCutOff = (store: Store, province: number): boolean =>
-  !filledUp(store, province) && !store.supply.queued.includes(province) && !reaches(store, province, () => true)
-  && (store.provinces[province].hub <= 0 || raises(store));
+/** Hubs, and those of them with room. */
+interface Hubs { hubs: number; roomy: number }
 
 /**
- * Those of these provinces that are. A large nation may have a thousand factories that stand still,
- * and this is asked with every view: its land is gone over once, not from each of them.
+ * The land as it is in one view, gone over at most once however many provinces are asked about: a large nation has
+ * thousands of them, and may have a thousand factories that stand still. It is of no use once the store has changed.
  */
-export function cutOff(store: Store, stopped: readonly number[]): number[] {
-  if (!stopped.length) return [];
-  const { provinces, static: st } = store;
-  const open = (id: number) => isOpen(store, id);
-  const land = new Map<number, { hubs: number }>(); // by province: what it is connected to
-  const landOf = (from: number) => {
-    const known = land.get(from);
+export class Survey {
+  /** By province: what products get to from there. */
+  private readonly open = new Map<number, Hubs>();
+  private walked?: Land;
+  private readonly told = new Map<string, boolean>();
+
+  constructor(private readonly store: Store) {}
+
+  /** Whether products get from a province to another hub, or to another one with room. */
+  reaches(province: number, room: boolean): boolean {
+    const { store } = this;
+    const count = ({ hubs, roomy }: Hubs) => (room ? roomy : hubs);
+    // Its own hub is no way out.
+    if (isOpen(store, province)) return count(this.around(province)) > count(this.hubsAt(province));
+    return store.static!.neighbours[province].some((next) => isOpen(store, next) && count(this.around(next)) > 0);
+  }
+
+  private hubsAt(province: number): Hubs {
+    const p = this.store.provinces[province];
+    if (p.hub <= 0) return { hubs: 0, roomy: 0 };
+    return { hubs: 1, roomy: Number(!!p.own && p.own.stock < ROOMY * this.store.storage(p)) };
+  }
+
+  private around(from: number): Hubs {
+    const { store, open } = this;
+    const known = open.get(from);
     if (known) return known;
-    const mine = { hubs: 0 };
+    const mine = { hubs: 0, roomy: 0 };
     const seen = [from];
-    land.set(from, mine);
+    open.set(from, mine);
     for (const here of seen) {
-      if (provinces[here].hub > 0) mine.hubs++;
-      for (const next of st!.neighbours[here]) {
-        if (land.has(next) || !open(next)) continue;
-        land.set(next, mine);
+      const { hubs, roomy } = this.hubsAt(here);
+      mine.hubs += hubs;
+      mine.roomy += roomy;
+      for (const next of store.static!.neighbours[here]) {
+        if (open.has(next) || !isOpen(store, next)) continue;
+        open.set(next, mine);
         seen.push(next);
       }
     }
     return mine;
-  };
-  const queued = new Set(store.supply.queued);
-  const use = raises(store);
-  return stopped.filter((p) => {
-    const hub = provinces[p].hub > 0;
-    if (filledUp(store, p) || queued.has(p) || (hub && !use)) return false;
-    // Its own hub is no way out.
-    if (open(p)) return landOf(p).hubs === (hub ? 1 : 0);
-    return st!.neighbours[p].every((next) => !open(next) || landOf(next).hubs === 0);
-  });
+  }
+
+  /** The answer to `what` about the land that a province lies in, asked once for each land. False for one in none. */
+  ofLand(what: "noCorps" | "borders", province: number): boolean {
+    const land = (this.walked ??= walkable(this.store));
+    const here = land.get(province);
+    if (here === undefined) return false;
+    const key = `${what} ${here}`;
+    let answer = this.told.get(key);
+    if (answer === undefined) this.told.set(key, (answer = (what === "borders" ? borders : noCorpsHere)(this.store, here, land)));
+    return answer;
+  }
 }
+
+/** Whether a factory that stands still has no way out at all, and nothing else holds it up. */
+const isCutOff = (store: Store, province: number, survey: Survey): boolean =>
+  !filledUp(store, province) && !store.supply.queued.includes(province)
+  && (store.provinces[province].hub <= 0 || raises(store)) && !survey.reaches(province, false);
+
+/** Those of these provinces that are. */
+export const cutOff = (store: Store, stopped: readonly number[], survey = new Survey(store)): number[] =>
+  stopped.filter((p) => isCutOff(store, p, survey));
 
 const filledUp = (store: Store, province: number) => store.provinces[province].hub <= 0 && store.supply.rally.includes(province);
 const on = (store: Store, kind: ProductionKind) => store.building.list().lines.some((l) => l.on && l.kind === kind);
@@ -286,23 +312,20 @@ function borders(store: Store, province: number, land: Land): boolean {
   return [...land].some(([p, l]) => l === land.get(province) && st!.neighbours[p].some((n) => st!.passable(n) && !provinces[n]?.own));
 }
 
-/** To ask it of many provinces, go over the land once and pass it. */
-export function adviceFor(store: Store, province: number, land?: Land): Advice {
+/** To ask it of many provinces, pass one survey for all. */
+export function adviceFor(store: Store, province: number, survey = new Survey(store)): Advice {
   const { supply } = store;
-  const withoutCorps = (closed: boolean) => {
-    const known = land ?? walkable(store);
-    return !(closed && borders(store, province, known)) && noCorpsHere(store, province, known);
-  };
+  const withoutCorps = (closed: boolean) => !(closed && survey.ofLand("borders", province)) && survey.ofLand("noCorps", province);
   if (filledUp(store, province)) return "rally";
   if (supply.queued.includes(province)) return "queue";
-  if (isCutOff(store, province)) return store.provinces[province].hub > 0 && withoutCorps(true) ? "noCorps" : "cut";
+  if (isCutOff(store, province, survey)) return store.provinces[province].hub > 0 && withoutCorps(true) ? "noCorps" : "cut";
   // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
     if (!on(store, ProductionKind.RAILS)) return "carry";
     return supply.walled.includes(province) ? "walled" : supply.unpaid.includes(province) ? "unpaid" : "widen";
   }
   if (supply.saving.includes(province)) return "saving";
-  if (reaches(store, province, (p) => !!p.own && p.own.stock < ROOMY * store.storage(p))) return "soon";
+  if (survey.reaches(province, true)) return "soon";
   if (!raises(store)) return "use";
   return withoutCorps(false) ? "noCorps" : "full";
 }
