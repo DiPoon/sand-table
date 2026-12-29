@@ -6,8 +6,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { DefeatCause, MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
 import { join, largestFactory, settled } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8102", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8102), viewport: { width: 1440, height: 860 } });
 test.setTimeout(120_000);
 
 async function shot(page: Page, name: string) {
