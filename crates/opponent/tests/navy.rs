@@ -2641,7 +2641,7 @@ fn a_stronger_one_on_the_way_is_remembered_before_a_chase() {
             g.world.rules.vision_range = if wide { 8 } else { 1 };
             let now = g.state.tick;
             g.tick(&[]);
-            chased = Some(now).filter(|_| chases(&g) > 0);
+            chased = (chases(&g) > 0).then_some(now);
         }
         let chased = chased.expect("쫓지 않는다");
         assert_eq!(chased >= tuning::REMEMBER, remembered, "{chased}");
