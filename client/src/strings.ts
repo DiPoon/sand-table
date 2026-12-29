@@ -484,6 +484,8 @@ export const S = {
         landing + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
       ].filter(Boolean).join(" · ");
     },
+    idle: (count: number, at: string, left: boolean) =>
+      `사단 ${count}개가 ${at}에${left ? " 남아" : "서"} 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내리고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다`,
     crossed: (at: string, home: { fleet: number; sea: string; then: "back" | "keep" | "out" | "wait" }[], stay: number[], loose: boolean) => {
       const names = (fleets: number[]) => fleets.map((n) => S.fleet(n)).join(", ");
       const then = {
@@ -849,7 +851,8 @@ export const S = {
   nothingToRun: "실행할 작전이 없습니다. 작전을 맡기지 않았거나 이미 실행 중입니다.",
   nothingToStop: "실행 중인 작전이 없습니다.",
   canceled: (names: string) => `${names}의 명령을 모두 취소했습니다`,
-  nothingToCancel: (name: string) => `${name}에 거둘 명령이 없습니다`,
+  nothingToCancel: (name: string, led: number) =>
+    `${name}에 거둘 명령이 없습니다${led ? ` · 사단 ${led}개는 직접 받은 명령을 따르는 중입니다. 멈추려면 그 사단을 골라 X를 누르세요` : ""}`,
   stops: (n: number, max: number) => `이어 갈 곳 ${n} / ${max}`,
   stopsFull: (max: number) => `이어 갈 곳은 ${max}개까지 쌓을 수 있습니다`,
   queueDropped: (names: string[]) =>
