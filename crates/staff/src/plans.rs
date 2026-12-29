@@ -37,6 +37,8 @@ pub struct Plans {
     pub(crate) marches: Vec<March>,
     /// 이동이나 정지를 내고 적용된 것을 아직 보지 못한 사단. 번호 순이다.
     pub(crate) waiting: Vec<Waiting>,
+    /// 갈 곳은 달라졌는데 가까운 걸음이 같아 아직 이동을 내지 않은 사단. 번호 순이다.
+    pub(crate) deferred: Vec<Deferred>,
     /// 자동 생산과 보급에 정해 둔 것.
     pub(crate) wishes: Wishes,
 }
@@ -95,6 +97,7 @@ impl Plans {
             divided: divided.map(|a| a.id).collect(),
             marches: marches.collect(),
             waiting: Vec::new(),
+            deferred: Vec::new(),
             wishes,
         }
     }
@@ -120,6 +123,13 @@ impl Plans {
         })
     }
 
+    /// 이 사단에게 내지 않은 이동. `end`는 돌아와 보니 가고 있는 곳이다. 거기가 적어 둔 옛 끝이 아니면, 그 뒤에 냈거나 다른 일이
+    /// 생긴 것이므로 없는 것과 같다.
+    pub(crate) fn deferred(&self, id: DivisionId, end: ProvinceId) -> Option<&Deferred> {
+        let at = self.deferred.binary_search_by_key(&id, |d| d.division);
+        Some(&self.deferred[at.ok()?]).filter(|d| d.held == end)
+    }
+
     /// 맡겨 둔 `kept` 뒤로 무엇이 달라졌는가. 틱만 다르면 달라진 것이 없다. 명령을 새로 낸 것도 그렇다: 정한 것이
     /// 달라져 냈으면 그것 때문에 맡긴다. 기다리던 명령이 적용됐으면 지운다. 묵은 것을 두면 사단이 나중에 옛 곳으로 갔을 때 닿지
     /// 않은 것으로 보인다.
@@ -134,12 +144,12 @@ impl Plans {
                 divided,
                 marches,
                 waiting: _,
+                deferred,
                 wishes,
             } = a;
-            (armies, fleets, left, owners, divided, marches, wishes)
-                == (
-                    &b.armies, &b.fleets, &b.left, &b.owners, &b.divided, &b.marches, &b.wishes,
-                )
+            (armies, fleets, left, owners) == (&b.armies, &b.fleets, &b.left, &b.owners)
+                && (divided, marches, deferred, wishes)
+                    == (&b.divided, &b.marches, &b.deferred, &b.wishes)
         };
         let applied = kept.waiting.iter().any(|w| !self.waiting.contains(w));
         if same(self, kept) && !applied {
@@ -173,6 +183,7 @@ impl Plans {
         plans.left.clear();
         plans.owners = None;
         plans.divided.clear();
+        plans.deferred.clear();
         plans.marches.clear(); // 플레이어가 이동을 새로 정한 것은 부르는 쪽이 안다
         for work in &mut plans.wishes.cancelled {
             work.progress = 0;
@@ -203,6 +214,21 @@ pub(crate) struct Waiting {
     pub(crate) seen: Option<ProvinceId>,
     /// 앞서 낸 것이 아직 서버에서 기다리고 있으면 그 길의 끝. 그것만 닿았을 수 있다. 새 명령도 그리로 가면 적지 않는다.
     pub(crate) before: Option<ProvinceId>,
+}
+
+/// 내지 않은 이동 하나. 서버에는 옛 끝(`held`)으로 가는 길이 있고, 참모가 바라는 길은 `from`까지 그것과 같다가 갈라져 `to`에서 끝난다.
+///
+/// 돌아온 참모는 사단이 맡은 자리를 서버에 남은 길의 끝에서 읽는다. 이것이 없으면 옛 자리를 맡은 줄 안다. 길을 통째로 적지 않는 것은
+/// 후반에 이런 사단이 수백이기 때문이다. 갈라진 뒤는 다시 찾는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Deferred {
+    pub(crate) division: DivisionId,
+    /// 두 길이 같은 마지막 칸.
+    pub(crate) from: ProvinceId,
+    /// 참모가 바라는 끝.
+    pub(crate) to: ProvinceId,
+    /// 서버에 있을 길의 끝.
+    pub(crate) held: ProvinceId,
 }
 
 /// 사단이 지금 가는 곳과 그다음에 들를 곳.
