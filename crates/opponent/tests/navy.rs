@@ -3233,3 +3233,62 @@ fn losses_of_long_ago_are_forgotten() {
         assert_eq!(closed, closes, "{pause}");
     }
 }
+
+/// 바다로 물러난 지친 사단은 조직력이 돌아오는 해안으로 간다. 가까운 섬(10)에는 허브도 생산 시설도 없고, 조금 먼 본토(0, 1)에는 있다.
+/// 섬의 허브가 가는 도중에 없어져도, 막 섬을 떠난 사단을 참모가 섬으로 되돌리려 해도 본토로 돌린다.
+#[test]
+fn a_division_driven_into_the_sea_rests_where_supply_gets_to() {
+    for (from, lost_after) in [(7, 0), (7, 8), (10, 1)] {
+        let mut world = chart(&["1A~~~~~~~~a~~2"]);
+        let corps = add_army(&mut world, 0, "1st");
+        for at in [1, 1, from] {
+            add_division(&mut world, 0, at, Some(corps));
+        }
+        let corps = add_army(&mut world, 1, "2nd");
+        add_division(&mut world, 1, 13, Some(corps));
+        let mut g = Match::new(world, [DEFEND, None]);
+        let id = g.of(0, false).find(|d| d.location == p(from)).unwrap().id;
+        let worn = |g: &mut Match, at: usize| {
+            let d = g.state.divisions.iter_mut().find(|d| d.id == id).unwrap();
+            (d.location, d.org) = (p(at), 100);
+            d.path.clear();
+        };
+        let of = |g: &Match| g.state.division(id).unwrap().clone();
+        worn(&mut g, from);
+        g.run(lost_after);
+        if from == 10 {
+            worn(&mut g, 9);
+        } else if lost_after > 0 {
+            assert_eq!(of(&g).path.back(), Some(&p(10)));
+        }
+        g.state.provinces[10].hub = 0;
+        g.run(500);
+        let d = of(&g);
+        let at = d.location;
+        assert!(d.org > 900, "{from} {lost_after}: at {at:?} with {}", d.org);
+    }
+}
+
+/// 쉴 수 있는 해안이 하나도 없으면 전처럼 가장 가까운 제 해안으로 간다. 바다에 서 있으면 적 군함에게 맞기만 한다.
+#[test]
+fn a_division_driven_into_the_sea_goes_ashore_even_where_no_supply_is() {
+    let mut world = chart(&["1A..~~~A~~2"]);
+    for cell in [2, 3] {
+        world.initial_control[cell] = Some(side(1));
+    }
+    let corps = add_army(&mut world, 0, "1st");
+    for _ in 0..3 {
+        add_division(&mut world, 0, 1, Some(corps));
+    }
+    let corps = add_army(&mut world, 1, "2nd");
+    add_division(&mut world, 1, 10, Some(corps));
+    let mut g = Match::new(world, [DEFEND, None]);
+    g.run(30);
+    let id = g.of(0, false).next().unwrap().id;
+    let d = g.state.divisions.iter_mut().find(|d| d.id == id).unwrap();
+    (d.location, d.org) = (p(5), 100);
+    d.path.clear();
+    g.run(60);
+    let d = g.state.divisions.iter().find(|d| d.id == id).unwrap();
+    assert_eq!(d.location, p(7));
+}
