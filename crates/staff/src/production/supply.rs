@@ -787,10 +787,14 @@ impl Production {
             return; // 위에서 정했다
         }
         // 반나절 쓸 것이 있으면 잇는다. 작은 허브는 비축을 빼면 그만큼 쌓이지 않으므로, 그때는 저장량의 4분의 1이고, 비축이
-        // 많아 그 위의 자리가 더 좁으면 그 자리가 절반 찼을 때다.
+        // 많아 그 위의 자리가 더 좁으면 그 자리가 절반 찼을 때다. 먼저 모으는 칸은 모두가 비축이라 그런 자리가 없다: 문턱을
+        // 낮추면 목록의 일이 모아 둔 것을 헌다.
         let storage = s.storage(need.at);
         let room = storage - s.kept.get(&need.at).copied().unwrap_or(0);
-        let filled = half_full(s.map, room, 1).min(storage / 4);
+        let filled = match self.supply.rally.binary_search(&need.at) {
+            Ok(_) => storage / 4,
+            Err(_) => half_full(s.map, room, 1).min(storage / 4),
+        };
         let enough = need.want.min(day / 2).min(filled);
         // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀려도 짓게 둔다. 멈춰 두면 서버가 내려 주지 않는다.
         let ferried = quay.is_some_and(|quay| quay.open);
@@ -1340,5 +1344,20 @@ mod tests {
         assert_eq!(left(&production), [(a, 10)]);
         production.note_narrow(vec![(a, None)], &[a], 14);
         assert_eq!(left(&production), [(a, 10)]);
+    }
+
+    /// 자리가 좁으면 허브마다 끝내 차지 않을 만큼을 뺀다. 그래도 하나도 없는데 찼다고 하지는 않는다.
+    #[test]
+    fn what_no_hub_fills_does_not_count_as_room() {
+        let map = Map::of(&sim::testkit::grid(3, 1, 1, 0));
+        let least = least(&map);
+        assert_eq!(half_full(&map, 10 * least, 1), 5 * least);
+        assert_eq!(half_full(&map, 3 * least / 2, 1), least / 2);
+        // 허브가 둘이면 둘 다 덜 찬 채 멎을 수 있다.
+        assert_eq!(half_full(&map, 3 * least, 1), 3 * least / 2);
+        assert_eq!(half_full(&map, 3 * least, 2), least);
+        for above in [least, least / 2, 0] {
+            assert_eq!(half_full(&map, above, 1), 1);
+        }
     }
 }
