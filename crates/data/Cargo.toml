@@ -19,6 +19,8 @@ sim = { workspace = true, features = ["testkit"] }
 staff = { workspace = true }
 view = { workspace = true }
 criterion = { workspace = true }
+# 검사가 데이터 파일을 값으로 읽어 키를 하나씩 뺀다. JSON은 YAML로도 읽힌다.
+serde_json = { workspace = true }
 
 [[bench]]
 name = "scenario"
