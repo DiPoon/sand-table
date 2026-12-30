@@ -172,8 +172,8 @@ export function shutHint(store: Store, province: number): string {
   return store.isPort(province) ? S.seaNews.shut(at, true) : S.seaNews.quay(at);
 }
 
-/** The same in a word or two, or "". */
-export const lackWord = (store: Store, d: Division): string => (unbacked(store, d) ? S.lackShortBehind : S.lackShort[d.lack]);
+/** The same in a word or two, or "". One that is cut off is counted as such on the card of its corps, wherever it fights. */
+export const lackWord = (store: Store, d: Division): string => (unbacked(store, d) && d.lack !== Lack.CUT ? S.lackShortBehind : S.lackShort[d.lack]);
 
 /**
  * Why a factory stands still for want of room, with what frees it (`S.advice`):
