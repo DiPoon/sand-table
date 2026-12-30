@@ -49,6 +49,8 @@ pub const READY: i64 = 700;
 pub const DEPTH: usize = 6;
 /// 한 번에 되찾는 제 땅의 칸 수.
 pub const HOME_AREA: usize = 24;
+/// 보급이 끊긴 제 사단과의 사이가 남의 칸 이만큼까지일 때 구하러 간다.
+pub const RELIEF_REACH: u32 = 3;
 /// 맡은 칸의 이만큼을 차지하면 다음으로 넘어간다.
 pub const DONE: usize = 800;
 
