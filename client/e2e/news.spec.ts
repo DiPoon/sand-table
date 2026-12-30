@@ -36,6 +36,36 @@ async function painted(page: Page, [r, g, b]: readonly number[], w: number, h: n
 const FACTORY = [0x3d, 0x3a, 0x52] as const;
 const DRY = [0xe2, 0x57, 0x1e] as const;
 
+/**
+ * The provinces where the map shows a dry hub and the server says that there is none. The hubs at the front run dry within
+ * ten ticks, and a busy machine pauses later than that: so what is dry comes from the stocks, at whatever tick it stands.
+ */
+async function wronglyDry(page: Page) {
+  await page.waitForFunction(() => window.sandtable.drawn);
+  return page.evaluate(([r, g, b]) => {
+    const { store: s } = window.sandtable;
+    const map = document.querySelector<HTMLCanvasElement>("canvas.map")!;
+    const { data } = map.getContext("2d")!.getImageData(0, 0, map.width, map.height);
+    const { left, top } = map.getBoundingClientRect();
+    const sites = s.provinces.map((_, id) => window.sandtable.screenOf(id)!).map((at) => ({ x: at.x - left, y: at.y - top }));
+    const wrong = new Set<string>();
+    const rows = new Array<number>(map.width).fill(0);
+    for (let y = 0, i = 0; y < map.height; y++) {
+      for (let x = 0, run = 0; x < map.width; x++, i += 4) {
+        run = data[i] === r && data[i + 1] === g && data[i + 2] === b ? run + 1 : 0;
+        rows[x] = run >= 12 ? rows[x] + 1 : 0;
+        if (rows[x] !== 3) continue;
+        // The middle of what was painted belongs to the province that is nearest.
+        const far = sites.map((at) => Math.hypot(at.x - (x - 6), at.y - (y - 1)));
+        const id = far.indexOf(Math.min(...far));
+        const p = s.provinces[id];
+        if (!(p.hub > 0 && p.own && p.own.stock * 10 < s.storage(p))) wrong.add(s.static!.provinces[id].key);
+      }
+    }
+    return [...wrong];
+  }, DRY);
+}
+
 /** Screen position of a province, from a rule run in the page. */
 async function pick(page: Page, which: "city" | "hub" | "bare") {
   // The bar of the corps may just have changed its size, and the map with it.
@@ -135,7 +165,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await a.keyboard.press("2");
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     expect(await painted(a, FACTORY, 2, 2), "small marks at the first zoom").toBeGreaterThan(10);
-    expect(await painted(a, DRY, 12, 3)).toBe(0);
+    expect(await wronglyDry(a), "hubs with products that look dry").toEqual([]);
     await tool("사단 창설").click();
     const hub = await pick(a, "hub");
     const bare = await pick(a, "bare");
