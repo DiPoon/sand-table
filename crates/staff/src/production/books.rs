@@ -20,6 +20,8 @@ pub(super) struct Books {
     pub stock: Vec<i64>,
     /// 이어진 땅마다의 허브의 최대 저장량.
     pub storage: Vec<i64>,
+    /// 이어진 땅마다의 허브의 수.
+    pub hubs: Vec<i64>,
     /// 이어진 땅마다 틱당 만드는 양.
     pub income: Vec<i64>,
 }
@@ -36,6 +38,7 @@ impl Books {
             pools,
             stock: vec![0; count],
             storage: vec![0; count],
+            hubs: vec![0; count],
             income: vec![0; count],
         };
         for (index, province) in view.provinces.iter().enumerate() {
@@ -44,6 +47,7 @@ impl Books {
             };
             books.income[pool] += Map::at_level(&map.economy.factory_output, province.factory);
             if province.hub > 0 {
+                books.hubs[pool] += 1;
                 books.stock[pool] += own.stock;
                 books.storage[pool] += Map::at_level(&map.economy.hub_storage, province.hub);
             }
