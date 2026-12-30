@@ -124,34 +124,39 @@ function nearestShore(store: Store, from: number, fits: (province: number) => bo
 /**
  * What those of a convoy that gathers at sea do that are on the water when its warships are far, as the staff has it: they
  * land on the nearest shore of the player's that supply gets to, or else on the nearest, if they are longer on it than it takes there and back out. `ashore` wait there,
- * and `onward` walk on from it to `dest` and leave the convoy. The others wait at sea.
+ * and `onward` walk on from it to `dest`, by these ways, and leave the convoy. The others wait at sea.
  */
 export function restAshore(
   store: Store, gather: number, dest: number, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
-): { ashore: number[]; onward: number[] } {
+): { ashore: number[]; onward: Way[] } {
   const st = store.static!;
-  const out = { ashore: [] as number[], onward: [] as number[] };
+  const out = { ashore: [] as number[], onward: [] as Way[] };
   const afloat = troops.filter((id) => st.isSea(store.division(id)?.province ?? -1));
   if (!st.isSea(gather) || !afloat.length) return out;
   const due = Math.max(0, ...(arrivals(store, gather, ships, ms, later) ?? []).flatMap((t) => t ?? []));
   const land = walkable(store);
   const fed = new Set([...land].filter(([p]) => isSource(store.provinces[p])).map(([, l]) => l));
+  const route = (type: number, from: number, to: number) => (from === to ? [] : store.designator.routes(store.provinces, store.factionId, [{ type, from }], to, ms).paths[0]);
   const takes = (type: number, from: number, to: number) => {
-    const path = store.designator.routes(store.provinces, store.factionId, [{ type, from }], to, ms).paths[0];
+    const path = route(type, from, to);
     return path ? st.ticks(type, from, path) : Infinity;
   };
-  const does = new Map<string, "ashore" | "onward" | undefined>();
+  const does = new Map<string, "ashore" | Way | undefined>();
   for (const id of afloat) {
     const { type, province } = store.division(id)!;
     const key = `${type} ${province}`;
     if (!does.has(key)) {
       const shores = [nearestShore(store, province, (p) => fed.has(land.get(p)!)), nearestShore(store, province, () => true)];
       const shore = shores.find((p) => p >= 0 && due > 2 * (takes(type, province, p) + takes(type, p, gather)));
-      does.set(key, shore === undefined ? undefined : land.get(shore) === land.get(dest) ? "onward" : "ashore");
+      // Not the fastest way there, which may go on over the sea past that shore.
+      const path = shore === undefined ? [] : [...(route(type, province, shore) ?? []), ...(route(type, shore, dest) ?? [])];
+      does.set(key, shore === undefined ? undefined : land.get(shore) !== land.get(dest) ? "ashore" : { type, from: province, path, boards: -1, lands: shore, divisions: [] });
     }
     const what = does.get(key);
-    if (what) out[what].push(id);
+    if (what === "ashore") out.ashore.push(id);
+    else what?.divisions.push(id);
   }
+  out.onward = [...does.values()].filter((w) => typeof w === "object");
   return out;
 }
 

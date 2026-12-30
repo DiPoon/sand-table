@@ -1900,12 +1900,17 @@ export class Game {
   private tellCancelled() {
     if (this.cancels.size) return;
     const landing = this.landingFirst(this.cancelled.splice(0));
-    if (landing.length) this.toasts.show(S.landThenStop(landing.length, this.shoresOf(landing)));
+    if (landing.length) this.toasts.show(S.landThenStop(landing.length, this.shoresOf(landing), this.comesHome(landing)));
   }
 
   /** Those of `ids` that are on the water and go on to a shore though nobody sends them any more. */
   private landingFirst(ids: number[]): Division[] {
     return ids.map((id) => this.store.division(id)).filter((d) => d !== undefined && d.landing && this.store.afloat(d)) as Division[];
+  }
+
+  /** Whether all of these on the water get off on shores of the player's: nobody has to tell them to come back. */
+  private comesHome(divisions: readonly Division[]): boolean {
+    return divisions.every((d) => !d.path.length || this.store.provinces[this.store.landing(d.path)]?.controller === this.store.factionId);
   }
 
   /** Where divisions on the water get off, by name, each once. */
@@ -1919,7 +1924,7 @@ export class Game {
     if (this.recalls.size) return;
     const ids = this.recalled.splice(0);
     const sailing = this.landingFirst(ids);
-    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length, this.shoresOf(sailing)));
+    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length, this.shoresOf(sailing), this.comesHome(sailing)));
     for (const id of ids) {
       const d = this.store.division(id);
       if (!d || !this.store.attacks(d) || d.retreating) continue;
@@ -2152,9 +2157,11 @@ export class Game {
     const all = mixed && !this.holding ? together(store, own) : null;
     const rested = all && restAshore(store, all.gather, dest, all.ways[0].divisions, guards, WAYS_MS, later);
     // Those that land beside the place they are sent to do not come back out for the others.
-    const goes = all?.ways[0].divisions.filter((id) => !rested!.onward.includes(id)) ?? [];
+    const onward = rested?.onward ?? [];
+    const walkOn = onward.flatMap((w) => w.divisions);
+    const goes = all?.ways[0].divisions.filter((id) => !walkOn.includes(id)) ?? [];
     const convoy = goes.length ? all : null;
-    const ways = convoy ? [{ ...convoy.ways[0], divisions: goes }, ...convoy.ways.slice(1)] : own;
+    const ways = convoy ? [{ ...convoy.ways[0], divisions: goes }, ...convoy.ways.slice(1)] : all ? [...onward, ...all.ways.slice(1)] : own;
     const [{ type, from, path, boards, lands }] = ways;
     const ticks = st.ticks(type, from, path);
     const name = (p: number) => provinceName(store, p);
@@ -2176,7 +2183,7 @@ export class Game {
     const coming = convoy ? comeAlone(store, convoy.gather, ways[0].divisions, WAYS_MS, later) : [];
     const wait = convoy && waitBare(store, convoy.gather, goes.filter((id) => !rested!.ashore.includes(id)), guards, WAYS_MS, later);
     const back = convoy ? convoy.back.filter((id) => goes.includes(id) && !rested!.ashore.includes(id)).length : 0;
-    const shown = [...ways, ...coming];
+    const shown = [...ways, ...(convoy ? onward : []), ...coming];
     const { unseen, ships, lost } = dangers(store, shown);
     const ashore = ways.filter((w) => w.lands >= 0);
     // Those that land at one place go on by one way.
@@ -2188,7 +2195,7 @@ export class Game {
       (count(ways) < ids.length ? S.ofThem(count(ways)) : "") + way,
       wait ? S.escortWait(wait.divisions, wait.ticks) : "",
       convoy && rested!.ashore.length ? S.escortRest(rested!.ashore.length) : "",
-      convoy && rested!.onward.length ? S.escortOnward(rested!.onward.length) : "",
+      walkOn.length ? S.escortOnward(walkOn.length) : "",
       lands >= 0 && lands !== dest ? S.onwards(name(dest), convoy ? (gathers ?? 0) + st.ticks(type, sail.from, sail.path) : ticks) : "",
       S.landElsewhere(elsewhere(ways).map(([p, n]) => [name(p), n])),
       unfed ? S.noPortThere(unfed < count(ashore) ? unfed : 0) : "",

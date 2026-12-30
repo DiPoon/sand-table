@@ -167,12 +167,18 @@ impl Desk {
             resting.extend(rest.map(|rest| (id, rest)));
         }
         // 내린 해안에서 목적지까지 걸어갈 수 있으면 되돌아 나올 까닭이 없다. 군함을 기다리지 않고 그대로 간다.
-        let goes_on = |id: &DivisionId| matches!(resting.get(id), Some(Rest::GoesOn));
+        let goes_on = |id: &DivisionId| matches!(resting.get(id), Some(Rest::GoesOn(_)));
         let (onward, together): (Vec<_>, Vec<_>) = together.into_iter().partition(goes_on);
-        let apart = in_order([apart, onward].concat());
         let left = self.each_goes(map, pathfinder, &apart, to);
+        for id in &onward {
+            if let Some(Rest::GoesOn(way)) = resting.remove(id) {
+                let index = self.commandable(*id)?;
+                self.set_out(map, index, way);
+            }
+        }
+        self.fleets.leave_escort(&onward);
         if together.is_empty() {
-            return left;
+            return if onward.is_empty() { left } else { Ok(()) };
         }
         self.fleets.end_chase(&ships);
         self.fleets.leave_escort(&ships);
@@ -350,8 +356,17 @@ impl Desk {
             trip.is_some_and(|trip| due > 2 * trip)
         })?;
         let ours = |p| self.ours(p);
-        let walks = shore == to || pathfinder.find_within(map, shore, to, ours).is_some();
-        Some(if walks { Rest::GoesOn } else { Rest::At(shore) })
+        let walk = match shore == to {
+            true => Some(VecDeque::new()),
+            false => pathfinder.find_within(map, shore, to, ours),
+        };
+        // 목적지까지의 가장 빠른 길은 이 해안을 지나쳐 배로 더 갈 수 있다. 그래서 여기까지의 뱃길에 뭍길을 이어 붙인다.
+        let Some(walk) = walk else {
+            return Some(Rest::At(shore));
+        };
+        let mut way = pathfinder.find_direct(map, unit, ours, d.location, shore)?;
+        way.extend(walk);
+        Some(Rest::GoesOn(way))
     }
 
     /// 이 군함들이 `waters`로 가면 모두 닿기까지의 틱. 갈 수 없는 군함은 세지 않는다.
@@ -597,9 +612,11 @@ impl Desk {
                 }
                 let goal = match self.rest_ashore(map, pathfinder, id, gather, escort.to, due) {
                     Some(Rest::At(shore)) => shore,
-                    Some(Rest::GoesOn) => {
+                    Some(Rest::GoesOn(way)) => {
+                        self.set_out(map, i, way);
+                        *sent = true;
                         goes_on.push(id);
-                        escort.to
+                        continue;
                     }
                     None => gather,
                 };
@@ -836,8 +853,8 @@ fn ticks(cost: i64, d: &Division, speed: i64) -> i64 {
 enum Rest {
     /// 이 해안에 내려 기다린다.
     At(ProvinceId),
-    /// 내린 데서 목적지까지 걸어갈 수 있다.
-    GoesOn,
+    /// 내린 데서 목적지까지 걸어갈 수 있다. 가까운 해안에 내려 거기서 걷는 길이다.
+    GoesOn(VecDeque<ProvinceId>),
 }
 
 /// `from`에서 이 길을 걷고 배로 지나는 데 드는 틱. `speed`는 걷는 빠르기다.

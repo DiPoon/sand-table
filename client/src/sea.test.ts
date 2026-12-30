@@ -311,7 +311,7 @@ describe("the ways of divisions that warships go with", () => {
     expect(restAshore(store, 2, 5, [1, 2, 3], [9])).toEqual({ ashore: [1, 2], onward: [] });
     expect(restAshore(store, 2, 5, [1, 2, 3], [8, 9])).toEqual({ ashore: [1, 2], onward: [] }); // the last of them counts
     expect(restAshore(store, 2, 5, [1, 2, 3], [8])).toEqual({ ashore: [], onward: [] });
-    expect(restAshore(store, 2, 0, [1, 2, 3], [9])).toEqual({ ashore: [], onward: [1, 2] });
+    expect(restAshore(store, 2, 0, [1, 2, 3], [9])).toEqual({ ashore: [], onward: [{ from: 2, path: [1, 0], boards: -1, lands: 1, type: INFANTRY, divisions: [1] }, { from: 4, path: [3, 2, 1, 0], boards: -1, lands: 1, type: INFANTRY, divisions: [2] }] });
     expect(restAshore(store, 1, 5, [1, 2, 3], [9])).toEqual({ ashore: [], onward: [] }); // they gather on land
     // Of two shores the nearer one, unless supply gets only to the other: there it walks on to the other place.
     for (const id of [5, 6]) Object.assign(store.provinces[id], { controller: 1, own: { stock: 0, factoryWork: 0, hubWork: 0 } });
@@ -319,7 +319,7 @@ describe("the ways of divisions that warships go with", () => {
     expect(restAshore(store, 3, 6, [1], [9])).toEqual({ ashore: [1], onward: [] });
     [store.provinces[1].hub, store.provinces[5].hub] = [0, 1];
     store.division(9)!.province = 2;
-    expect(restAshore(store, 3, 6, [1], [9])).toEqual({ ashore: [], onward: [1] });
+    expect(restAshore(store, 3, 6, [1], [9])).toMatchObject({ ashore: [], onward: [{ from: 3, path: [4, 5, 6], lands: 5, divisions: [1] }] });
     for (const p of store.provinces) p.own = undefined;
     expect(restAshore(store, 2, 5, [1, 2], [9])).toEqual({ ashore: [], onward: [] });
   });

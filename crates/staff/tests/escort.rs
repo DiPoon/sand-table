@@ -1176,6 +1176,23 @@ impl Game {
         panic!("{what}: not in 200 ticks");
     }
 
+    /// 지금 낸 명령이 이만큼의 틱 뒤에 닿는다. 그사이 걸어가 버렸으면 서버가 거부할 수 있다.
+    fn late(&mut self, ticks: usize) {
+        let mut underway = Vec::new();
+        for tick in 0..=ticks {
+            underway.extend(self.staff.commands());
+            let due = if tick == ticks { &underway[..] } else { &[] };
+            let orders = due.iter().cloned().map(|order| Command {
+                faction: side(0),
+                order,
+            });
+            self.engine
+                .step(&mut self.state, &orders.collect::<Vec<_>>());
+            let view = self.view();
+            self.staff.observe(&view);
+        }
+    }
+
     fn wait(&mut self, ticks: usize) {
         for _ in 0..ticks {
             self.step();
@@ -1727,6 +1744,91 @@ fn who_lands_beside_the_goal_goes_on_without_the_warships() {
     g.until("they are there", |g| g.at(1) == 1 && g.at(2) == 1);
     g.wait(60);
     assert_eq!([1, 2].map(|id| g.at(id)), [1; 2]);
+}
+
+/// 만. 뭍 0~7이 이어져 있고 바다는 8~29다. 8은 0에, 10은 7에 닿아서, 8에서 7로는 배로 가는 것이 가장 빠르다. 군함은 멀리 29에 있고 30은 적의 땅이다.
+fn bay(troops: &[usize]) -> Game {
+    let mut world = grid(31, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    world.initial_control[30] = Some(side(1));
+    for sea in 8..30 {
+        let beside: &[usize] = match sea {
+            8 => &[0, 9],
+            10 => &[7, 9, 11],
+            29 => &[28, 30],
+            _ => &[sea - 1, sea + 1],
+        };
+        flood(&mut world, sea, beside);
+    }
+    let troops: Vec<_> = troops.iter().map(|&at| (at, UnitTypeId(0))).collect();
+    Game::on(world, &troops, &[29])
+}
+
+/// 가까운 해안에 내려 걸어가기로 한 사단은 정말 거기 내려 걷는다. 목적지까지 배로 가는 것이 더 빨라도 그렇다.
+#[test]
+fn who_goes_on_by_land_does_not_sail_past_the_shore() {
+    let by_land: Vec<_> = (0..8).map(p).collect();
+    let mut g = bay(&[8, 8]);
+    g.move_to(1, 7);
+    g.step();
+    let fastest: Vec<_> = g.own(1).path.iter().copied().collect();
+    assert_eq!(fastest, [9, 10, 7].map(p));
+
+    let mut g = bay(&[8, 8]);
+    g.escort(&[3], &[1, 2], 7).unwrap();
+    assert_eq!(g.staff.escorts(), []);
+    g.step();
+    for id in [1, 2] {
+        let way: Vec<_> = g.own(id).path.iter().copied().collect();
+        assert_eq!(way, by_land);
+    }
+    g.until("they are there", |g| {
+        assert!(g.at(1) <= 8, "at sea again: {}", g.at(1));
+        g.at(1) == 7
+    });
+}
+
+/// 모이는 도중에 그러기로 다시 정해도 같다.
+#[test]
+fn who_goes_on_by_land_later_does_not_sail_past_the_shore_either() {
+    let mut g = bay(&[8, 8]);
+    g.own_mut(5).location = p(3); // 0을 지키던 사단
+    let hold = |g: &mut Game, of| {
+        for at in [0, 7] {
+            g.state.provinces[at].controller = Some(side(of));
+        }
+        g.step();
+    };
+    hold(&mut g, 1);
+    g.escort(&[3], &[1, 2], 5).unwrap();
+    g.wait(5);
+    assert_eq!(g.only().troops.len(), 2);
+    hold(&mut g, 0);
+    g.until("they are there", |g| {
+        assert!(g.at(1) <= 8, "at sea again: {}", g.at(1));
+        g.at(1) == 5
+    });
+}
+
+/// 그 명령이 늦게 닿아 그사이 옛 길로 한 칸을 더 갔어도, 다시 찾은 길은 그 해안에 내린다.
+#[test]
+fn who_goes_on_by_land_lands_there_though_the_order_is_late() {
+    let mut turned = 0;
+    for before in 1..60 {
+        let mut g = bay(&[8, 8]);
+        g.move_to(1, 10);
+        g.wait(before);
+        if g.at(1) != 8 {
+            break;
+        }
+        g.escort(&[3], &[1, 2], 7).unwrap();
+        g.late(8);
+        let strayed = g.at(1) != 8;
+        g.until("it lands", |g| g.at(1) < 8);
+        assert_eq!(g.at(1), 0, "{before}");
+        turned += u32::from(strayed);
+    }
+    assert!(turned > 0, "{turned}");
 }
 
 /// 내리려던 해안을 가는 도중에 빼앗기면 거기를 치지 않고, 다른 우리 해안이나 모이는 바다로 간다.

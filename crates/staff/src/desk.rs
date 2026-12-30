@@ -504,8 +504,8 @@ impl Desk {
     /// 참모가 준 길을 벗어난 사단에게 일을 다시 맡긴다. 새 길이 서버에 늦게 닿아 그사이에 옛 길로
     /// 걸은 것이다. 늦은 것은 바로 다음 뷰에서 드러난다.
     ///
-    /// 직접 받은 명령은 지금 있는 곳에서 같은 목적지로 길을 다시 찾는다. 군단의 자리는 거두고 다시
-    /// 나눈다.
+    /// 직접 받은 명령은 지금 있는 곳에서 같은 목적지로 길을 다시 찾는다. 바다에 있으면 내리려던 우리 해안은
+    /// 그대로 둔다. 군단의 자리는 거두고 다시 나눈다.
     fn redirect(
         &mut self,
         map: &Map,
@@ -515,7 +515,7 @@ impl Desk {
         let (control, faction) = (&self.control, Some(self.faction));
         for (i, goal) in strayed {
             let d = &mut self.divisions[i];
-            d.path.clear();
+            let way = core::mem::take(&mut d.path);
             match d.assignment {
                 // 되돌리는 길이 닿기 전에 건너편에 내렸다. 뭍이면 어디든 거기서 멈춘다.
                 Assignment::Manual if d.landing && !map.is_sea(d.location) => {
@@ -525,8 +525,17 @@ impl Desk {
                 Assignment::Manual => {
                     let ours = |p: ProvinceId| control[p.index()] == faction;
                     let unit = map.unit_type(d.unit_type);
-                    let path =
-                        goal.and_then(|to| pathfinder.find_direct(map, unit, ours, d.location, to));
+                    let lands = way.iter().position(|&p| !map.is_sea(p));
+                    let lands = lands.filter(|&i| map.is_sea(d.location) && ours(way[i]));
+                    let mut find = |to| pathfinder.find_direct(map, unit, ours, d.location, to);
+                    let path = match lands {
+                        // 우리 해안에 내려 가던 사단은 그 해안에 내린다. 다시 찾으면 거기를 지나쳐 배로 더 갈 수 있다.
+                        Some(i) => find(way[i]).map(|mut path| {
+                            path.extend(way.range(i + 1..));
+                            path
+                        }),
+                        None => goal.and_then(find),
+                    };
                     d.path = path.unwrap_or_default();
                     finish_orders(&mut self.armies, d);
                 }

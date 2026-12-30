@@ -877,8 +877,8 @@ export const S = {
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
   // Until the server can hand a fighting division back to its corps (issue #43), the stay order that takes back the queue is an order of the player's own.
-  landThenStop: (count: number, shores: string[]) => `바다를 건너는 사단 ${count}개는 ${ashore(shores)}내린 다음에 멈춥니다 · 돌아오려면 내 해안을 우클릭하세요`,
-  landsFirst: (name: string, count: number, shores: string[]) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, ${ashore(shores)}내린 다음에 명령을 거둡니다 · 돌아오려면 내 해안을 우클릭하세요`,
+  landThenStop: (count: number, shores: string[], home: boolean) => `바다를 건너는 사단 ${count}개는 ${ashore(shores)}내린 다음에 멈춥니다${home ? "" : " · 돌아오려면 내 해안을 우클릭하세요"}`,
+  landsFirst: (name: string, count: number, shores: string[], home: boolean) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, ${ashore(shores)}내린 다음에 명령을 거둡니다${home ? "" : " · 돌아오려면 내 해안을 우클릭하세요"}`,
   noWayOut: (name: string) => `${name} — 물러날 곳이 없어 계속 싸웁니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 끌어서 고르고, 숫자키로 군단을 선택하세요 · 방향키나 WASD로 지도 이동 · Space 일시정지 · + − 배속",
