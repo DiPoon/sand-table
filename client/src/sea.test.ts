@@ -843,6 +843,7 @@ describe("news of the sea", () => {
     const worn = { path: [4], halt: Halt.ORGANIZATION };
     const ways: [string, { army?: number; path?: number[]; halt?: Halt }, MessageInitShape<typeof StaffPlanSchema>][] = [
       ["by themselves", {}, {}],
+      ["called off, the shore they left is lost", { army: 1 }, { armies: [{ id: 1 }] }],
       ["with warships", {}, { escorts: [{ ships: [8], troops: [1], gather: 1, waters: 2, to: 4, sailing: true }] }],
       ["with their corps", { army: 1, ...worn }, { armies: [{ id: 1, destination: 4 }] }],
       ["with their corps, fit", { army: 1 }, { armies: [{ id: 1, destination: 4 }] }],
@@ -856,6 +857,13 @@ describe("news of the sea", () => {
         at.push(...watch.observe(store).filter((e) => e.kind === "idle").map(() => i));
       }
       expect([how, at]).toEqual([how, [RAIL_DAY]]);
+    }
+    // Not of those that wait for the rest of their field army.
+    begin([ours(1, 3, { army: 1 })]);
+    const plan = create(StaffPlanSchema, { armies: [{ id: 1, parent: 9 }, { id: 9, field: true, destination: 3 }] });
+    for (let i = 0; i < 2 * RAIL_DAY; i++) {
+      store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...(i ? {} : { armies: [{ id: 1 }] }) }), plan);
+      expect(watch.observe(store).filter((e) => e.kind === "idle")).toEqual([]);
     }
   });
 
