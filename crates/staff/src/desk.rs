@@ -504,8 +504,8 @@ impl Desk {
     /// 참모가 준 길을 벗어난 사단에게 일을 다시 맡긴다. 새 길이 서버에 늦게 닿아 그사이에 옛 길로
     /// 걸은 것이다. 늦은 것은 바로 다음 뷰에서 드러난다.
     ///
-    /// 직접 받은 명령은 지금 있는 곳에서 같은 목적지로 길을 다시 찾는다. 바다에 있으면 내리려던 우리 해안은
-    /// 그대로 둔다. 군단의 자리는 거두고 다시 나눈다.
+    /// 직접 받은 명령은 지금 있는 곳에서 같은 목적지로 길을 다시 찾는다. 바다에 있고 내리려던 우리 해안에서
+    /// 목적지까지 우리 땅으로 걸어갈 수 있으면 그 해안에 내린다. 군단의 자리는 거두고 다시 나눈다.
     fn redirect(
         &mut self,
         map: &Map,
@@ -525,17 +525,23 @@ impl Desk {
                 Assignment::Manual => {
                     let ours = |p: ProvinceId| control[p.index()] == faction;
                     let unit = map.unit_type(d.unit_type);
-                    let lands = way.iter().position(|&p| !map.is_sea(p));
-                    let lands = lands.filter(|&i| map.is_sea(d.location) && ours(way[i]));
-                    let mut find = |to| pathfinder.find_direct(map, unit, ours, d.location, to);
-                    let path = match lands {
-                        // 우리 해안에 내려 가던 사단은 그 해안에 내린다. 다시 찾으면 거기를 지나쳐 배로 더 갈 수 있다.
-                        Some(i) => find(way[i]).map(|mut path| {
-                            path.extend(way.range(i + 1..));
-                            path
-                        }),
-                        None => goal.and_then(find),
-                    };
+                    // 우리 해안에 내려 우리 땅으로 걸어가던 사단은 그 해안에 내린다. 다시 찾으면 거기를 지나쳐 배로 더 갈 수 있다. 해안이나
+                    // 거기서의 뭍길을 잃었으면 새로 찾는다.
+                    let shore = way.iter().copied().find(|&p| !map.is_sea(p));
+                    let shore = shore.filter(|&p| map.is_sea(d.location) && ours(p));
+                    let same = shore.zip(goal).and_then(|(shore, to)| {
+                        let walk = match shore == to {
+                            true => VecDeque::new(),
+                            false => pathfinder.find_within(map, shore, to, ours)?,
+                        };
+                        let mut path =
+                            pathfinder.find_direct(map, unit, ours, d.location, shore)?;
+                        path.extend(walk);
+                        Some(path)
+                    });
+                    let path = same.or_else(|| {
+                        goal.and_then(|to| pathfinder.find_direct(map, unit, ours, d.location, to))
+                    });
                     d.path = path.unwrap_or_default();
                     finish_orders(&mut self.armies, d);
                 }

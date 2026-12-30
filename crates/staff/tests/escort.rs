@@ -1831,6 +1831,29 @@ fn who_goes_on_by_land_lands_there_though_the_order_is_late() {
     assert!(turned > 0, "{turned}");
 }
 
+/// 길을 다시 찾을 때 그 해안에서 목적지까지의 뭍길을 이미 잃었으면, 거기 내려 적의 땅을 치지 않는다.
+#[test]
+fn who_strays_does_not_land_where_the_land_way_is_lost() {
+    let mut turned = 0;
+    for before in 1..60 {
+        let mut g = bay(&[8, 8]);
+        g.move_to(1, 10);
+        g.wait(before);
+        if g.at(1) != 8 {
+            break;
+        }
+        g.escort(&[3], &[1, 2], 7).unwrap();
+        g.state.provinces[4].controller = Some(side(1));
+        g.late(8);
+        if g.at(1) != 8 {
+            turned += 1;
+            g.until("it is there", |g| g.at(1) < 8);
+            assert_eq!(g.at(1), 7, "{before}");
+        }
+    }
+    assert!(turned > 0);
+}
+
 /// 내리려던 해안을 가는 도중에 빼앗기면 거기를 치지 않고, 다른 우리 해안이나 모이는 바다로 간다.
 #[test]
 fn who_goes_ashore_to_wait_does_not_fight_for_the_shore() {
