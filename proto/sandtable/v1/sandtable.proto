@@ -311,8 +311,7 @@ message EconomyRules {
   int64 cell_storage = 11; // what a province without a hub holds, not per tick
   int64 road_capacity = 12; // of a segment without a railway
   int64 repair_cost = 13; // of one strength
-  int64 org_cost = 14; // of one organization at full speed
-  int64 unsupplied_recovery = 15; // permille of that speed where there are no products
+  reserved 14, 15; // v17 what recovering organization took, and its speed without products
   int64 demolish_ticks = 16; // for one level
   uint32 max_sends = 17; // at once, for one faction
   int64 max_send = 18; // thousandths of a product

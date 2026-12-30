@@ -6,7 +6,7 @@
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { fleetNumber, isFleet } from "../fleets";
 import { choose, countOf, doing, gatheredBy, kindOrder, type Section, sections, type Doing } from "../roster";
-import { lackText, lackWord } from "../lack";
+import { cutRemedy, haltText, lackText, lackWord } from "../lack";
 import { placeName } from "../names";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
@@ -313,12 +313,12 @@ export class Roster {
     const type = store.static!.unitTypes[d.type];
     const { what, direct } = doing(store, d);
     write(name, d.name);
-    write(state, [S.roster.doing[what], SHORT.has(what) && lackWord(store, d), d.landing && S.roster.landing, direct && S.roster.direct].filter(Boolean).join(" · "));
+    write(state, [S.roster.doing[what], SHORT.has(what) && lackWord(store, d), what === "stranded" && S.remedy.short[cutRemedy(store, [d]).port || "way"], d.landing && S.roster.landing, direct && S.roster.direct].filter(Boolean).join(" · "));
     state.className = `doing ${what}`;
     const next = placeName(store.static, d.path[0]);
     const why = what === "unfit" ? S.unfit(next) : what === "adrift" ? S.adrift : store.isWeary(d) ? S.weary : what === "damaged" ? S.damaged
       : what === "apart" ? S.standsApart(placeName(store.static, gatheredBy(store, d)!.at))
-      : d.halt !== Halt.UNSPECIFIED && d.path.length ? S.halt[d.halt](next) : lackText(store, d);
+      : d.halt !== Halt.UNSPECIFIED && d.path.length ? haltText(store, d) : lackText(store, d);
     if (state.title !== why) state.title = why;
     write(place, `${kindOf(store, d.type)} · ${placeName(store.static, d.province)}`);
     const [strength, org] = [...bars.children] as HTMLElement[];

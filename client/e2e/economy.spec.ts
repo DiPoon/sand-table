@@ -3,9 +3,9 @@
 // are made and the staff sends them to the hubs and on to the front, as much as
 // the railway carries; an attack outruns the railways, and the hub behind it keeps
 // what the last way is too narrow for; a battle on the railway
-// sends them round; nothing gets into a province where there is a battle, and
-// it changes hands with its stock; a division cut off recovers no strength and
-// loses nothing; and the panel says why a division goes without. Screenshots
+// sends them round; products get into a province where there is a battle but none
+// leave it, and it changes hands with its stock; a division cut off recovers
+// neither strength nor organization and loses nothing; and the panel says why a division goes without. Screenshots
 // go to test-results/screens.
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
@@ -301,8 +301,8 @@ test.describe("stocks and railways", () => {
       await send(a, ["2nd Infantry", "3rd Infantry", "2nd Armored", "3rd Armored"], "b08");
       await runUntil(a, b, "the divisions in the land they took go short",
         `at("b08").controller === s.factionId && at("b08").own.stock < 100 && s.divisions.some((d) => d.own && d.lack === ${Lack.NARROW})`);
-      // It is not that there is nothing: the hub one province behind them is far from empty.
-      expect(await stockOf(a, "b07")).toBeGreaterThan(1000);
+      // It is not that there is nothing: the hub one province behind them has some, though the battle has taken most of it.
+      expect(await stockOf(a, "b07")).toBeGreaterThan(0);
       await select(a, await shortBy(a, b, Lack.NARROW));
       await expect(a.locator(".panel .status-line", { hasText: "구간이 좁음" })).toHaveCount(1);
       // Red only once it is worn: a scratch heals by itself when products come again.
@@ -323,7 +323,7 @@ test.describe("battles and products", () => {
   test("a cut railway and its detour, a hub in a battle, taken, an encirclement", async ({ context }) => {
     const { a, b } = await start(context);
 
-    await test.step("an enemy on the railway cuts it, and the products go round", async () => {
+    await test.step("a battle on the railway lets nothing through, and the products go round", async () => {
       await send(b, ["11th Infantry"], "c07");
       // Whatever way the staff takes, it does not lead through the battle.
       const [hub, shut] = [await provinceId(a, "b07"), await provinceId(a, "c07")];
@@ -331,29 +331,27 @@ test.describe("battles and products", () => {
       // One division holds c07 for a few ticks: at the last speed all of them can go by before the pause.
       await a.locator(".speed", { hasText: "3" }).click();
       await runUntil(a, b, "a fight in c07, and products for b07 going round it",
-        `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && ${round}`);
-      expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.includes(shut)).length, shut)).toBe(0);
-      expect(await railShows(a, "c06", "c07", CUT)).toBeGreaterThan(3); // dashed
+        `at("c07").inBattle && s.railState(rail("b07", "c07")) !== "cut" && ${round}`);
+      expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.slice(0, -1).includes(shut)).length, shut)).toBe(0);
+      expect(await railShows(a, "b07", "c07", CUT)).toBeLessThan(4); // not dashed: what is needed there still gets in. The marks of the battle are red too
+      await openProvince(a, "c07");
+      await expect(row(a, "철도 → Underhay")).not.toContainText("끊김");
       await shot(a, "3-detour");
       await a.locator(".speed", { hasText: "5" }).click();
       await runUntil(a, b, "the fight in c07 ends",
         `!at("c07").inBattle && at("c07").own && Math.abs(rail("c06", "c07").flow) > 0`);
-      expect(await railShows(a, "c06", "c07", CUT)).toBe(0);
+      expect(await railShows(a, "b07", "c07", CUT)).toBe(0);
       await shot(a, "3-open-again");
     });
 
-    await test.step("nothing gets into a hub in a battle; its stock goes to whoever takes it", async () => {
+    await test.step("products get into a hub in a battle but do not leave it; its stock goes to whoever takes it", async () => {
       await send(b, ["12th Infantry", "13th Infantry", "12th Armored"], "b07");
       await a.locator(".speed", { hasText: "3" }).click(); // so that it is not over before the pause
       await runUntil(a, b, "a battle at b07", `at("b07").inBattle`);
-      const before = (await stockOf(a, "b07"))!;
-      expect(before).toBeGreaterThan(0);
       await runUntil(a, b, "three more ticks of it", await later(a, 3));
-      // Those who defend it live off what lies there.
-      expect(await stockOf(a, "b07")).toBeLessThanOrEqual(before);
-      expect(await a.evaluate((hub) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.includes(hub)).length, await provinceId(a, "b07"))).toBe(0);
+      expect(await a.evaluate((hub) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.slice(0, -1).includes(hub)).length, await provinceId(a, "b07"))).toBe(0);
       await openProvince(a, "b07");
-      await expect(a.locator(".panel")).toContainText("교전 중 · 들어오지도 나가지도 못함");
+      await expect(a.locator(".panel")).toContainText("교전 중 · 들어오기는 하지만 나가지 못함");
       expect(await stoppedHubs(a)).toEqual(["b07"]);
       await shot(a, "4-hub-in-battle");
       await a.locator(".speed", { hasText: "5" }).click();
@@ -362,6 +360,7 @@ test.describe("battles and products", () => {
       await send(a, ["2nd Armored"], "c06");
       await send(a, ["1st Armored"], "a05");
       await runUntil(a, b, "crimson takes b07", `at("b07").controller === 2`);
+      expect(await railShows(a, "b07", "c07", CUT)).toBeGreaterThan(3); // dashed
       expect(await stockOf(a, "b07")).toBeUndefined();
       expect(await stockOf(b, "b07")).toBeGreaterThan(0);
       await openProvince(b, "b07");
@@ -369,27 +368,34 @@ test.describe("battles and products", () => {
       await shot(b, "4-captured-hub");
     });
 
-    await test.step("a division cut off recovers no strength and loses nothing", async () => {
+    await test.step("a division cut off recovers nothing and loses nothing", async () => {
       await send(b, ["12th Armored"], "b06");
       await runUntil(a, b, "crimson takes b06", `at("b06").controller === 2`);
       await send(b, ["12th Armored"], "a06");
-      // With one of the defenders that fell back to a07, still short of strength. Those that retreat there may come later.
-      const short = `s.divisions.filter((d) => d.own && !d.retreating && d.province === s.static.provinces.findIndex((p) => p.key === "a07")
-        && d.strength < s.static.unitTypes[d.type].maxStrength)`;
-      await runUntil(a, b, "a07 is cut off all round", `at("a06").controller === 2 && at("a07").controller === 1 && !at("a07").inBattle && at("a07").own.stock < 1 && ${short}.length > 0`);
-      const worn = await a.evaluate((short) => new Function("s", `return ${short};`)(window.sandtable.store)[0]?.name as string | undefined, short);
-      expect(worn, "a worn division of azure is in a07").toBeTruthy();
-      const look = () => a.evaluate((name) => {
-        const d = window.sandtable.store.divisions.find((d) => d.name === name)!;
-        return { strength: d.strength, org: d.org, lack: d.lack };
-      }, worn!);
-      const before = await look();
-            await runUntil(a, b, "twenty ticks", await later(a, 20));
-      const after = await look();
-      expect(after).toMatchObject({ strength: before.strength, lack: Lack.CUT });
-      expect(after.org).toBeGreaterThanOrEqual(before.org); // a quarter of the usual
-      await select(a, worn!);
-      await expect(a.locator(".panel .shortage")).toContainText("길이 끊김");
+      await runUntil(a, b, "a07 is cut off all round", `at("a06").controller === 2 && at("a07").controller === 1 && !at("a07").inBattle`);
+      // One of those in it tries to break out, is beaten, and falls back worn: nothing but a way gives it back what it was.
+      const inside = `s.divisions.filter((d) => d.own && !d.retreating && !d.path.length && d.province === s.static.provinces.findIndex((p) => p.key === "a07"))`;
+      const look = (name?: string) => a.evaluate(([inside, name]) => {
+        const held = new Function("s", `return ${inside};`)(window.sandtable.store) as { name: string; strength: number; org: number; lack: number }[];
+        const d = name ? held.find((d) => d.name === name) : held[0];
+        return d && { name: d.name, strength: d.strength, org: d.org, lack: d.lack };
+      }, [inside, name] as const);
+      await runUntil(a, b, "a division of azure stands in a07", `${inside}.length > 0`);
+      const worn = (await look())!.name;
+      // It hears of it before it is worn, and so does its corps.
+      await select(a, worn);
+      await expect(a.locator(".panel .shortage")).toContainText("보급 끊김");
+      await expect(a.locator(".army[data-army] .army-cut")).toHaveText(/^! [1-9]$/);
+      await shot(a, "5-cut-off-whole");
+      await send(a, [worn], "b07");
+      await runUntil(a, b, "it is beaten back", `${inside}.some((d) => d.name === ${JSON.stringify(worn)} && d.org < 0.5 * s.static.unitTypes[d.type].maxOrg) && !at("b07").inBattle`);
+      const before = (await look(worn))!;
+      await runUntil(a, b, "twenty ticks", await later(a, 20));
+      const after = (await look(worn))!;
+      expect(after).toMatchObject({ org: before.org, lack: Lack.CUT });
+      expect(after.strength).toBeGreaterThanOrEqual(before.strength); // from what is left in a07
+      await select(a, worn);
+      await expect(a.locator(".panel .shortage")).toContainText("보급 끊김");
       await shot(a, "5-cut-off");
     });
   });

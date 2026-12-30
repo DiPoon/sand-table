@@ -4,9 +4,9 @@
 
 mod common;
 
-use common::{Game, line, p, side};
+use common::{Game, line, p, side, world};
 use sim::testkit::{Script, add_division, grid, mixed_grid};
-use sim::{Command, Order, PRODUCT, State};
+use sim::{Command, DivisionId, Order, PRODUCT, State, World};
 
 // ---- 만들기
 
@@ -142,9 +142,9 @@ fn strength_costs_what_the_rules_say() {
     assert_eq!(healed(99, 40), (39, 97_500, 1500));
 }
 
-/// 지키는 사단은 싸우면서도 그 칸의 재고로 채우고, 채운 다음에 싸운다. 들어가 싸우는 쪽은 받지 못한다.
+/// 싸우는 두 쪽 모두 채운 다음에 싸운다. 지키는 사단은 그 칸의 재고로, 들어가 싸우는 사단은 떠나온 칸의 재고로 채운다.
 #[test]
-fn the_defender_heals_from_its_province_and_the_attacker_gets_nothing() {
+fn both_sides_heal_before_they_fight() {
     let fight = |stock: i64, lost: i32| {
         let mut world = line("0011");
         world.provinces[0].hub = 5;
@@ -165,8 +165,7 @@ fn the_defender_heals_from_its_province_and_the_attacker_gets_nothing() {
     assert!(blow(&hurt) < blow(&fresh));
     assert_eq!(healed.state.factions[1].repaired, 400 * PRODUCT);
     for g in [&healed, &fresh, &hurt] {
-        assert_eq!(g.d(1).received, 0, "적의 칸에서는 받지 못한다");
-        assert_eq!(g.stock(1), 500, "떠나온 칸의 것도 쓰지 못한다");
+        assert_eq!((g.d(1).received, g.stock(1)), (100 * PRODUCT, 400));
     }
 }
 
@@ -191,67 +190,193 @@ fn a_retreat_through_enemy_land_gets_nothing() {
     assert_eq!(g.d(1).strength, 10_000);
 }
 
+// ---- 떠나온 칸의 재고
+
+/// 우리 칸 0, 1과 적의 칸 2, 3에 사단들을 (진영, 칸)대로 놓은 판. 번호는 놓은 차례로 1부터다.
+fn front(divisions: &[(usize, usize)]) -> Game {
+    let mut world = line("0011");
+    for &(owner, at) in divisions {
+        add_division(&mut world, owner, at, None);
+    }
+    Game::new(world)
+}
+
+/// 사단 1이 칸 1에서 칸 2로 들어가 사단 2와 싸우고 있다. 병력 1,000을 잃었고, 칸 1에 재고 500이 있다.
+fn assault() -> Game {
+    let mut g = front(&[(0, 1), (1, 2)]);
+    g.hurt(1, 1000);
+    g.break_in(1, 2);
+    g.set_stock(1, 500);
+    g
+}
+
+/// 적의 칸에서 싸우는 사단은 떠나온 칸의 재고로 병력을 채운다. 선 칸은 적의 것이라 거기 재고는 쓰지 못한다.
+#[test]
+fn an_attacker_draws_on_the_province_it_came_from() {
+    let mut g = assault();
+    g.set_stock(2, 400);
+    g.step();
+    assert_eq!((g.d(1).received, g.stock(1)), (500 * PRODUCT, 0));
+    assert_eq!((g.d(2).received, g.stock(2)), (0, 400));
+    g.step();
+    assert_eq!(g.d(1).received, 0, "다 썼다");
+}
+
+/// 떠나온 칸을 빼앗겼으면 받지 못한다. 되찾으면 다시 받는다.
+#[test]
+fn an_attacker_gets_nothing_from_a_province_it_lost() {
+    let mut g = assault();
+    g.state.provinces[1].controller = Some(side(1));
+    g.step();
+    assert_eq!((g.d(1).received, g.stock(1)), (0, 500));
+    g.state.provinces[1].controller = Some(side(0));
+    g.step();
+    assert!(g.d(1).received > 0);
+}
+
+/// 떠나온 칸에서도 싸우고 있으면 받지 못한다. 거기 남은 사단은 받는다.
+#[test]
+fn an_attacker_gets_nothing_through_a_battle() {
+    let mut g = front(&[(0, 1), (1, 2), (0, 1), (1, 2)]);
+    g.hurt(1, 1000);
+    g.hurt(3, 200);
+    g.break_in(1, 2);
+    g.break_in(4, 1);
+    g.set_stock(1, 500);
+    g.step();
+    let received = [1, 3].map(|id| g.d(id).received / PRODUCT);
+    assert_eq!((received, g.stock(1)), ([0, 200], 300));
+}
+
+/// 칸에 남은 사단과 거기서 떠나 싸우는 사단이 잃은 만큼에 비례해 나눈다.
+#[test]
+fn those_who_stayed_and_those_who_left_share_by_loss() {
+    let mut g = front(&[(0, 1), (1, 2), (0, 1)]);
+    g.hurt(1, 3000);
+    g.hurt(3, 1000);
+    g.break_in(1, 2);
+    g.set_stock(1, 400);
+    g.step();
+    let received = [1, 3].map(|id| g.d(id).received / PRODUCT);
+    assert_eq!((received, g.stock(1)), ([300, 100], 0));
+}
+
 // ---- 조직력
 
-/// 선 칸에 재고가 있으면 온전한 빠르기로 돌아오며 조금 쓰고, 없으면 4분의 1로 돌아오며 쓰지 않는다.
-#[test]
-fn organization_comes_back_fully_only_where_there_are_products() {
-    let mut world = line("01");
-    add_division(&mut world, 0, 0, None);
-    let run = |stock: i64, ticks: usize| {
-        let mut g = Game::new(world.clone());
-        g.state.divisions[0].org = 300;
-        g.set_stock(0, stock);
-        for _ in 0..ticks {
-            g.step();
-        }
-        (g.d(1).org, g.state.provinces[0].stock)
-    };
-    assert_eq!(run(100, 1), (310, 98 * PRODUCT), "10을 되찾는 데 2가 든다");
-    assert_eq!(run(100, 40), (700, 20 * PRODUCT));
-    assert_eq!(run(0, 40), (400, 0), "한 틱에 2.5씩이라 네 틱에 10이다");
-    let mut g = Game::new(world.clone());
-    g.set_stock(0, 100);
-    g.step();
-    assert_eq!(g.stock(0), 100, "다 찬 사단은 쓰지 않는다");
-}
-
-/// 그 칸에서 쉬는 사단 모두의 몫이 있어야 한다. 모자라면 모두 느리다: 번호가 작은 사단만 빨라지지 않는다.
-#[test]
-fn a_province_supplies_the_rest_of_all_its_divisions_or_of_none() {
-    let mut world = line("01");
-    for _ in 0..3 {
-        add_division(&mut world, 0, 0, None);
-    }
-    let orgs = |stock: i64| {
-        let mut g = Game::new(world.clone());
-        for d in &mut g.state.divisions {
-            d.org = 300;
-        }
-        g.state.tick = 3; // 다음 틱에 느린 쪽의 몫이 3이다(2.5씩, 네 틱에 10)
-        g.set_stock(0, stock);
-        g.step();
-        ([1, 2, 3].map(|id| g.d(id).org), g.stock(0))
-    };
-    assert_eq!(orgs(6), ([310; 3], 0));
-    assert_eq!(orgs(5), ([303; 3], 5));
-}
-
-/// 병력이 먼저다. 병력을 채우고 남은 것이 있어야 조직력이 온전히 돌아온다.
-#[test]
-fn strength_is_served_before_organization() {
-    let mut world = line("01");
-    add_division(&mut world, 0, 0, None);
+/// 재고가 있는 칸 2에서 조직력 300인 사단 하나가 40틱을 쉰 다음의 조직력.
+fn rest_at_2(mut world: World) -> i32 {
+    world.rules.economy.factory_output.fill(0);
+    add_division(&mut world, 0, 2, None);
     let mut g = Game::new(world);
-    g.hurt(1, 50);
+    g.set_stock(2, 100);
     g.state.divisions[0].org = 300;
-    g.state.tick = 3;
-    g.set_stock(0, 50);
-    g.step();
-    assert_eq!((g.d(1).strength, g.d(1).org), (10_000, 303));
+    for _ in 0..40 {
+        g.step();
+    }
+    assert_eq!(g.stock(2), 100, "조직력에는 생산품이 들지 않는다");
+    g.d(1).org
 }
 
-/// 포위돼도 저절로 줄지 않는다. 쌓인 것을 다 쓰면 병력은 그대로이고 조직력은 느리게 돌아온다.
+/// 열린 내 칸으로만 이어서 내 허브나 생산 시설에 닿으면 온전한 빠르기로 돌아온다. 끊기면 재고가 있어도 돌아오지 않는다.
+#[test]
+fn organization_comes_back_where_supply_reaches() {
+    let with = |owners: &str, hub: Option<usize>, factory: Option<usize>| {
+        let mut world = line(owners);
+        for (at, province) in world.provinces.iter_mut().enumerate() {
+            province.hub = u8::from(hub == Some(at));
+            province.factory = u8::from(factory == Some(at));
+        }
+        rest_at_2(world)
+    };
+    assert_eq!(with("00001", Some(0), None), 700, "두 칸 떨어진 허브");
+    assert_eq!(with("00001", None, Some(0)), 700, "생산 시설도 허브와 같다");
+    assert_eq!(with("00001", Some(2), None), 700, "선 칸의 허브");
+    assert_eq!(with("00001", None, None), 300, "근원이 없다");
+    assert_eq!(with("01001", Some(0), None), 300, "길이 적의 칸에 끊겼다");
+    assert_eq!(
+        with("00010", Some(3), Some(4)),
+        300,
+        "적의 시설은 근원이 아니다"
+    );
+}
+
+/// 길이 다시 이어지면 바로 돌아오기 시작한다.
+#[test]
+fn organization_comes_back_as_soon_as_the_way_opens() {
+    let mut world = line("0101");
+    world.provinces[0].hub = 1;
+    add_division(&mut world, 0, 2, None);
+    let mut g = Game::new(world);
+    g.state.divisions[0].org = 300;
+    g.step();
+    assert_eq!(g.d(1).org, 300);
+    g.state.provinces[1].controller = Some(side(0));
+    g.step();
+    assert_eq!(g.d(1).org, 310);
+}
+
+/// 교전 중인 칸은 길을 잇지 못하고, 교전 중인 허브는 근원이 아니다.
+#[test]
+fn a_battle_on_the_way_cuts_supply() {
+    // 칸 0(허브) - 1 - 2, 적의 칸 3이 칸 0과 1에 붙어 있다.
+    for (fought, back) in [(None, true), (Some(1), false), (Some(0), false)] {
+        let mut world = world("0001", &[(0, 1), (1, 2), (0, 3), (1, 3)]);
+        world.provinces[0].hub = 1;
+        add_division(&mut world, 0, 2, None);
+        add_division(&mut world, 0, fought.unwrap_or(0), None);
+        add_division(&mut world, 1, 3, None);
+        let mut g = Game::new(world);
+        g.state.divisions[0].org = 300;
+        if let Some(at) = fought {
+            g.break_in(3, at);
+        }
+        g.step();
+        assert_eq!(g.d(1).org, if back { 310 } else { 300 }, "{fought:?}");
+    }
+}
+
+/// 물러나는 동안에는 보급이 닿는 칸이어도 돌아오지 않는다. 닿으면 돌아오기 시작한다.
+#[test]
+fn a_retreating_division_does_not_recover() {
+    let mut world = line("0001");
+    world.provinces[0].hub = 1;
+    add_division(&mut world, 0, 2, None);
+    let mut g = Game::new(world);
+    let d = &mut g.state.divisions[0];
+    (d.retreating, d.org) = (true, 300);
+    d.path.push_back(p(1));
+    g.step();
+    assert!(g.d(1).retreating);
+    while g.d(1).retreating {
+        assert_eq!(g.d(1).org, 300);
+        g.step();
+    }
+    let arrived = g.d(1).org;
+    g.step();
+    assert_eq!((g.d(1).location, g.d(1).org), (p(1), arrived + 10));
+}
+
+/// 길의 싸움이 끝난 틱에 이미 이어진 것이다. 조직력은 전투 다음에, 그때의 칸으로 센다.
+#[test]
+fn organization_comes_back_in_the_tick_a_battle_ends() {
+    // 칸 0(허브) - 1 - 2, 적의 칸 3이 칸 1에 붙어 있다.
+    let mut world = world("0001", &[(0, 1), (1, 2), (1, 3)]);
+    world.provinces[0].hub = 1;
+    add_division(&mut world, 0, 2, None);
+    add_division(&mut world, 0, 1, None);
+    add_division(&mut world, 1, 3, None);
+    let mut g = Game::new(world);
+    g.state.divisions[0].org = 300;
+    g.break_in(3, 1);
+    g.step();
+    assert_eq!(g.d(1).org, 300, "길에서 싸우고 있다");
+    g.hurt(3, 9_999);
+    g.step();
+    assert!(g.state.division(DivisionId(3)).is_none(), "이번 틱에 졌다");
+    assert_eq!(g.d(1).org, 310);
+}
+
+/// 포위돼도 저절로 줄지 않는다. 병력은 쌓인 것으로 채우고, 조직력은 그대로다.
 #[test]
 fn isolation_takes_nothing_away() {
     let mut world = line("101");
@@ -265,8 +390,7 @@ fn isolation_takes_nothing_away() {
     for _ in 0..40 {
         g.step();
     }
-    assert_eq!(g.d(1).strength, 9_300);
-    assert!((200..=205).contains(&g.d(1).org), "{}", g.d(1).org);
+    assert_eq!((g.d(1).strength, g.d(1).org), (9_300, 100));
 }
 
 /// 전투력에 재고는 들지 않는다: 병력이 같으면 똑같이 친다.

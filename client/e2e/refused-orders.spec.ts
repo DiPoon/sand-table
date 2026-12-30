@@ -123,7 +123,8 @@ test("a refused order leaves nothing behind", async ({ page }) => {
     await expect.poll(async () => (await told(page)).join()).toContain("명령 거부");
     await pickFleet();
     await page.keyboard.press("v");
-    await expect(fleet).not.toContainText("지키는 중");
+    // Its plan itself, whatever the card says of a fleet on its way: that plan would end the wait that comes next.
+    await expect.poll(() => home(page, number)).toBeUndefined();
     await pickFleet();
     await answer(page, "assignShips", true);
     await page.keyboard.press("Control+8");

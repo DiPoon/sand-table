@@ -61,6 +61,7 @@ mod naval;
 mod occupancy;
 mod occupation;
 mod precedence;
+mod reach;
 mod recovery;
 mod retreat;
 mod rng;
@@ -80,6 +81,7 @@ pub use id::{
     ArmyId, CommanderId, CorpsRef, DivisionId, FactionId, ProvinceId, SendId, TerrainId,
     UnitTypeId, WorkId,
 };
+pub use reach::is_source;
 // 난수 모듈은 감춰 두고, 맵 생성기가 쓰는 난수열 타입만 내보낸다.
 pub use rng::SplitMix64;
 pub use sends::{Loss, Send, Sends};
@@ -117,4 +119,6 @@ pub use world::{
 /// 가리키는 명령은 그 군단을 만든 틱도 적는다. 제한 시간의 판정은 멈춘 시설도 센다(rules.md §10.4).
 /// 15에서 바다가 열렸다: 사단이 배로 건너고, 군함이 바다를 지키고, 보급이 항구로 드나든다(rules.md §11).
 /// 16에서 허브를 짓고 있는 해안에, 항구가 아니어도 그 공사의 몫을 배로 내린다(rules.md §11.4).
-pub const SIM_VERSION: u32 = 16;
+/// 17에서 보급이 길로만 끊긴다: 적의 칸에서 싸우는 사단이 떠나온 칸의 재고로 병력을 채우고, 보내기가 교전 중인 칸에
+/// 들어가고, 조직력은 재고 대신 보급이 닿는지를 본다(economy.md §6).
+pub const SIM_VERSION: u32 = 17;

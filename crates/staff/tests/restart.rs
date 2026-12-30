@@ -955,8 +955,9 @@ fn a_return_after_a_while_mans_the_same_provinces() {
         }
     }
     println!("{compared} corps on guard, {unlike} on other provinces, {restless} moves too many");
-    // 자리를 다시 나누지 않으면 38이다. 남은 셋은 지키는 것과 집결이나 공격을 달리 읽은 것이다.
-    assert!(compared > 1_000 && unlike <= 3 && restless == 0);
+    // 자리를 다시 나누지 않으면 38이다. 남은 셋은 지키는 것과 집결이나 공격을 달리 읽은 것이다. 더 간 하나는 끊긴 사이에 둘레의
+    // 땅이 여러 번 바뀐 전선이다: 돌아온 참모는 지금의 땅에서 다시 그어, 줄어든 채로 있던 전선보다 넓게 지킨다(operations.md §8).
+    assert!(compared > 1_000 && unlike <= 3 && restless <= 1);
 }
 
 /// 자리를 비운 사이에 한 군단의 사단이 다른 칸에 섰어도, 같은 국경을 따로 맡은 다른 군단은 그대로 서 있다. 걷던 사단은 가던 칸으로

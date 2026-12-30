@@ -44,7 +44,7 @@ pub struct UnitType {
     pub defense: i64,
     /// 이동 속도(km/틱).
     pub speed: i64,
-    /// 싸우지 않고 선 칸에 생산품이 있을 때 틱당 조직력 회복량.
+    /// 싸우지 않고 보급이 닿는 칸에 있을 때 틱당 조직력 회복량.
     pub org_recovery: i64,
     /// 전투 폭에서 차지하는 너비.
     pub width: i64,
@@ -195,10 +195,6 @@ pub struct EconomyRules {
     pub road_capacity: i64,
     /// 병력 1을 채우는 데 드는 생산품.
     pub repair_cost: i64,
-    /// 조직력 1을 온전한 빠르기로 되찾는 데 드는 생산품.
-    pub org_cost: i64,
-    /// 선 칸에 생산품이 없을 때 조직력이 돌아오는 빠르기(‰).
-    pub unsupplied_recovery: i64,
     /// 생산 시설을 짓는 값.
     pub factory_build: BuildRules,
     /// 허브를 짓는 값.
