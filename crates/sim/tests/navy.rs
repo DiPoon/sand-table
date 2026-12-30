@@ -1185,6 +1185,34 @@ fn what_comes_by_land_to_the_first_port_is_stock() {
     assert_eq!((hub(&g, 4), g.moved(), g.stock(4)), ((0, 0), vec![10], 10));
 }
 
+/// 옆 항구에 내려 땅으로 온 것은 바다를 건넜어도 재고가 되므로, 배가 공사에 내릴 몫을 줄이지 않는다.
+#[test]
+fn what_comes_by_land_leaves_the_first_port_its_share() {
+    // 항구 0 ~~ 짓는 해안 3 - 항구 4. 1과 2가 바다이고 3과 4가 모두 2에 닿는다.
+    let mut world = grid(5, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    flood(&mut world, 1, &[0, 2]);
+    flood(&mut world, 2, &[1, 3, 4]);
+    for (at, province) in world.provinces.iter_mut().enumerate() {
+        province.hub = u8::from(at == 0 || at == 4);
+    }
+    idle_factories(&mut world, &[0]);
+    world.rules.economy.hub_build.cost.fill(1000 * PRODUCT);
+    world.rules.economy.hub_build.pace = 30 * PRODUCT;
+    let by_land = send(&[0, 1, 2, 4, 3], 10);
+    let by_ship = send(&[0, 1, 2, 3], 500);
+    for (sends, moved) in [
+        ([by_land.clone(), by_ship.clone()], [10, 30]),
+        ([by_ship, by_land], [30, 10]),
+    ] {
+        let mut g = Game::new(world.clone());
+        g.set_stock(0, 1000);
+        g.order([vec![build_hub(3, 1)], sends.to_vec()].concat());
+        assert_eq!((hub(&g, 3), g.stock(3)), ((0, 30), 10));
+        assert_eq!(g.moved(), moved);
+    }
+}
+
 /// 항구를 짓는 해안에 닿기 전에 지나는 다른 해안은 여느 때처럼 항구여야 한다.
 #[test]
 fn the_way_to_the_first_port_lands_nowhere_else_without_a_port() {

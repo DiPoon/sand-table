@@ -154,7 +154,8 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
     let mut crossed = Vec::new();
     // 바다를 지나는 것은 맞고 남은 만큼만 닿는다. 모두 정해질 때까지 받는 칸에 넣지 않고 자리만 잡아 둔다.
     let mut afloat = Vec::new();
-    let mut expected: BTreeMap<ProvinceId, i64> = BTreeMap::new();
+    // 같은 칸으로 와도 재고가 될 것과 첫 항구의 공사에 바로 들어갈 것은 따로 센다: 하나가 다른 하나의 자리를 줄이지 않는다.
+    let mut expected: BTreeMap<(ProvinceId, bool), i64> = BTreeMap::new();
     for (index, sends) in state.sends.iter_mut().enumerate() {
         let owner = Some(FactionId::from_index(index));
         let mut sailed: Vec<usize> = Vec::new(); // 이 진영이 쓴 바닷길
@@ -170,19 +171,19 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
             };
             // 배는 자기 항구에서만 싣고 내린다. 누구의 칸인지는 `open`이 본다.
             let port = |p: ProvinceId| provinces[p.index()].hub > 0 && world.is_harbor(p);
-            let coming = expected.get(&send.to()).copied().unwrap_or(0);
             // 다만 항구를 짓고 있는 해안에는 그 공사의 몫을 내린다. 싸우는 동안에는 공사가 멈추므로 내리지 않는다.
             let books = &state.factions[index];
             let quay = quay(world, provinces, books, &send.path).filter(|_| !embattled[to]);
-            let quay = quay.map(|share| share - coming);
+            let bound = (send.to(), quay.is_some());
+            let coming = expected.get(&bound).copied().unwrap_or(0);
             let landing = |pair: &[ProvinceId]| match (world.is_sea(pair[0]), world.is_sea(pair[1]))
             {
                 (true, false) => port(pair[1]) || (quay.is_some() && pair[1] == send.to()),
                 (false, true) => port(pair[0]),
                 _ => true,
             };
-            let free = rules.storage(provinces[to].hub) - provinces[to].stock - coming;
-            let free = quay.unwrap_or(free);
+            let space = quay.unwrap_or(rules.storage(provinces[to].hub) - provinces[to].stock);
+            let free = space - coming;
             let mut amount = send.left.min(provinces[from].stock).min(free);
             if amount <= 0 || !open(send.from()) {
                 continue;
@@ -214,7 +215,7 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
             let before = sailed.len();
             sailed.extend(lanes);
             if sailed.len() > before {
-                *expected.entry(send.to()).or_default() += amount;
+                *expected.entry(bound).or_default() += amount;
                 afloat.push((index, nth));
             } else {
                 state.provinces[to].stock += amount;
