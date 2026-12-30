@@ -4,7 +4,7 @@ use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
+use sim::{ArmyId, DivisionId, FactionId, MAX_PATH, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::{self, Army};
@@ -489,10 +489,13 @@ impl Staff {
         let deferred = own.filter_map(|d| {
             let (held, route) = (self.held_way(d.id)?, desk.route(&self.map, d));
             let shared = held.iter().zip(&route).take_while(|(a, b)| a == b).count();
+            // 길이의 상한에 잘린 길이면 그 끝은 맡은 자리가 아니다.
+            let cut = route.len() == MAX_PATH;
+            let to = if cut { d.path.back() } else { route.last() };
             (held != route).then_some(Deferred {
                 division: d.id,
                 from: route[..shared].last().copied()?,
-                to: route.last().copied()?,
+                to: to.copied()?,
                 held: held.last().copied()?,
             })
         });

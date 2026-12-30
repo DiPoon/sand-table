@@ -414,3 +414,33 @@ fn a_march_given_after_the_plans_were_kept_stands() {
     let ends = [40 + 38, 38].map(|at| Some(ProvinceId(at)));
     assert_eq!(field.wishes()[..2], ends);
 }
+
+/// 자리를 비운 사이에 적이 길을 막아 갈라지는 칸에서 되돌아와야 하면, 거기까지 갔다가 오지 않고 선 칸에서 바로 새 길로 간다.
+#[test]
+fn a_return_does_not_walk_to_the_turn_and_back() {
+    let mut field = Field::new(true);
+    field.send(1, 35);
+    field.run(1);
+    field.send(1, 30 + 6 * 40);
+    assert_eq!(field.marches(), Vec::new(), "the turn is far enough");
+    let plans = field.staff.plans();
+    let held = &field.state.divisions[0].path;
+    let wished = &field.staff.divisions()[0].path;
+    let shared = held.iter().zip(wished).take_while(|(a, b)| a == b);
+    let turn = shared.last().unwrap().0.index() % 40;
+    assert!((10..35).contains(&turn), "{turn}");
+    // 갈라지는 칸의 오른쪽과 아래가 막힌다. 맨 아랫줄만 남는다.
+    let blocked = (0..6).map(|row| row * 40 + turn + 1);
+    for at in blocked.chain((1..6).map(|row| row * 40 + turn)) {
+        field.state.provinces[at].controller = Some(FactionId::from_index(1));
+    }
+    let map = Map::of(field.engine.world());
+    let mut again = Staff::restart(map, us(), &field.view(), &[], Some(&plans));
+    let path: Vec<_> = again.divisions()[0].path.iter().copied().collect();
+    let mut once = path.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), path.len(), "{path:?}");
+    assert_eq!(path.last(), Some(&ProvinceId(30 + 6 * 40)));
+    assert_eq!(path.len(), 36);
+}

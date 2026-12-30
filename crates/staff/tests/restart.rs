@@ -1278,3 +1278,43 @@ fn a_return_leaves_the_divisions_of_another_corps_on_their_way() {
         }
     }
 }
+
+/// 전선이나 집결지까지의 길이 서버가 받는 길이를 넘어도, 돌아온 참모는 걷던 사단을 세우지 않는다. 몇 칸을 걸은 다음이든, 먼 갈림길을
+/// 미루는 참모든 그렇다.
+#[test]
+fn a_corps_on_a_way_longer_than_the_server_keeps_walks_on() {
+    let army = ArmyId(1);
+    for defers in [false, true] {
+        for rallies in [false, true] {
+            for ticks in [1, 30, 300, 700, 1200] {
+                let (mut game, _) = Away::new(300, 1, 299, &[0]);
+                if defers {
+                    game.staff.defer_far_turns();
+                }
+                match rallies {
+                    // 적의 칸에 모인다. 문턱에 못 미치면 그 앞에서 쉰다.
+                    true => {
+                        let destination = p(299);
+                        let order = Order::MoveArmy { army, destination };
+                        game.staff.order(&order).unwrap();
+                    }
+                    false => game.start(army, Task::Front(p(299))),
+                }
+                game.run(ticks);
+                let (mut again, mut staff) = game.lose_sight(&[]);
+                let note = format!("defers {defers}, rallies {rallies}, {ticks} ticks");
+                if defers {
+                    again.defer_far_turns();
+                }
+                let job = |staff: &mut Staff| {
+                    let d = &staff.divisions()[0];
+                    (d.assignment, d.post, d.path.clone())
+                };
+                assert_eq!(job(&mut again), job(&mut staff), "{note}");
+                let orders = again.commands();
+                let halts = orders.iter().any(|o| matches!(o, Basic::Halt { .. }));
+                assert!(!halts, "{note}: {orders:?}");
+            }
+        }
+    }
+}

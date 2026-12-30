@@ -822,6 +822,13 @@ impl Desk {
         (pathfinder, pairs, costs): Buffers<'_>,
         divided: &[ArmyId],
     ) {
+        // 다시 접속한 참모의 비용은 아직 아무 땅도 우리 것으로 보지 않는다.
+        let ours: Vec<bool> = self
+            .control
+            .iter()
+            .map(|&c| c == Some(self.faction))
+            .collect();
+        costs.follow(map, &ours);
         for index in 0..self.armies.len() {
             let army = &self.armies[index];
             let shared = army.running || divided.contains(&army.id);

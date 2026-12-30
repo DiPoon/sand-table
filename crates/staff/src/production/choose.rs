@@ -687,8 +687,10 @@ impl Production {
             return;
         }
         let limit = self.list.per_corps;
-        let limit = limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
-        if limit < usize::MAX {
+        let limit = limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+        // `None`은 한도 없음이다. 브라우저(32비트)에서는 가장 큰 `u32`가 `usize`의 끝이라, 그 값으로 한도 없음을 적으면 둘을 가리지 못한다.
+        let under = |n: usize| limit.is_none_or(|limit| n < limit);
+        if let Some(limit) = limit {
             for &(_, id) in &corps {
                 let short = limit.saturating_sub(members(j.desk, id));
                 standing.goal += count(short);
@@ -701,14 +703,14 @@ impl Production {
         let mut outcome = Outcome::default();
         corps.retain(|&(_, id)| {
             let gave_up = self.gave_up(GivenUp::Corps(Line::Raise, Some(id)));
-            let missed = gave_up && members(j.desk, id) < limit;
+            let missed = gave_up && under(members(j.desk, id));
             outcome.give_up(missed);
             let of = each.iter_mut().find(|e| e.0 == id);
             of.into_iter().for_each(|e| e.1.give_up(missed));
             !gave_up
         });
         while let Some(&(n, id)) = corps.iter().min() {
-            if n >= limit {
+            if !under(n) {
                 break;
             }
             let hubs = j.hubs_for(&lands, id);
@@ -728,7 +730,7 @@ impl Production {
         // 자리가 다 차서 차례가 오지 않은 군단. 자리가 나도 만들지 못할 까닭이 있으면 그것을 적는다.
         for (n, id) in corps {
             let of = each.iter_mut().find(|e| e.0 == id);
-            let Some((_, own)) = of.filter(|e| n < limit && e.1.untried()) else {
+            let Some((_, own)) = of.filter(|e| under(n) && e.1.untried()) else {
                 continue;
             };
             let hubs = j.hubs_for(&lands, id);
