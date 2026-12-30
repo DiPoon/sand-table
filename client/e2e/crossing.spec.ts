@@ -2,7 +2,7 @@
 // Great Britain: every way that a corps would take, where each part of it lands, and what is in sight on the way.
 
 import { expect, type Page, test } from "@playwright/test";
-import { fitted, join, pause, redrawn, resume } from "./army-match";
+import { fitted, focus, join, pause, redrawn, resume } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
@@ -57,6 +57,9 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
   await test.step("land without a port says so before they go, and land with one does not", async () => {
     await expect(hint(page)).not.toContainText("항구가 없음");
     const dublin = await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "더블린")!.id);
+    // With all of Europe on the map a province on this coast is a few pixels wide, and a pixel beside it is sea. From here, between
+    // the two of them, both are on the map when it is nearer.
+    await focus(page, brighton);
     await point(page, dublin);
     await expect(hint(page)).toContainText("내릴 땅에는 보급이 올 항구가 없음 · 그 해안에 보급 허브를 지으면 배로 옴");
     await page.screenshot({ path: "test-results/screens/crossing-no-port.png" });

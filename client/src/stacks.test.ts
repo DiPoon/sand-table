@@ -96,6 +96,45 @@ describe("room on the map", () => {
     expect(boxes).toEqual([box(0, 0), box(60, 0)]);
   });
 
+  describe("comparing only what stands close", () => {
+    const same = (boxes: Box[], fixed: Box[], slid: { x: number; y: number }[] = []) => {
+      const all = boxes.map((b) => ({ ...b }));
+      separate(boxes, fixed, 40, slid);
+      separate(all, fixed, 40, slid, 2, Infinity);
+      expect(boxes).toEqual(all);
+    };
+
+    it("gives the same places as comparing all, frame after frame", () => {
+      let seed = 1;
+      const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+      for (const [count, width, height] of [[40, 300, 200], [120, 900, 500], [150, 300, 200]]) {
+        const some = (n: number, w: number) => Array.from({ length: n }, () => box(random(width), random(height), 16 + random(w), 12 + random(12)));
+        const home = some(count, 20);
+        const fixed = some(count / 4, 80);
+        let slid: { x: number; y: number }[] = [];
+        for (let frame = 0; frame < 6; frame++) {
+          const boxes = home.map((b) => ({ ...b }));
+          same(boxes, fixed, slid);
+          slid = boxes.map((b, i) => ({ x: b.x - home[i].x, y: b.y - home[i].y }));
+          for (const b of home) b.x += random(3) - 1;
+        }
+      }
+    });
+
+    // Each of `steps` stands so that it pushes the one at 0 by `far`, from where those before have pushed it to.
+    const row = (from: number, steps: number, far: number) =>
+      Array.from({ length: steps }, (_, k) => box(from + far * k - Math.sign(far) * 5, 0, 24, 90));
+
+    it("also where a row of others pushes one far out of its surroundings", () => {
+      same([box(0, 0, 24, 90), ...row(0, 30, -10.5)], []);
+    });
+
+    it("and where the fixed ones push it back in", () => {
+      same([box(0, 0, 24, 90)], [...row(0, 6, -21), ...row(-126, 8, 21)]);
+      same([box(0, 0, 24, 90), ...row(0, 30, -10.5)], row(-315, 14, 21));
+    });
+  });
+
   it("takes the first free place, or the one that covers the least", () => {
     const places = [box(0, 0), box(0, 20), box(0, 40)];
     expect(freePlace(places, [])).toBe(places[0]);
