@@ -427,7 +427,8 @@ export class ArmyWatch {
     this.seen.clear();
   }
 
-  observe({ armies, provinces, factionId, static: world }: Pick<Store, "armies" | "provinces" | "factionId" | "static">): ArmyEvent[] {
+  /** `atSea`: whether all of an organization stand at sea. */
+  observe({ armies, provinces, factionId, static: world }: Pick<Store, "armies" | "provinces" | "factionId" | "static">, atSea: (army: Army) => boolean = () => false): ArmyEvent[] {
     const out: ArmyEvent[] = [];
     for (const id of this.seen.keys()) if (!armies.some((a) => a.id === id)) this.seen.delete(id);
     for (const a of armies) {
@@ -446,9 +447,8 @@ export class ArmyWatch {
       if (a.gathered && !last?.gathered) {
         const field = armies.find((p) => p.id === a.parent);
         const kind = a.running ? "resumed" : a.queue.length ? "gathered" : field && a.wait === Wait.PAUSED ? "stayed" : field?.running ? "rejoined" : "gathered";
-        // At sea it can go on with nothing, whether it is told to or not. After a reload the plan still says where it lies.
-        const at = last?.goal ?? a.liesAt;
-        moored = at !== undefined && !!world?.isSea(at) && (kind !== "gathered" || a.queue.length > 0);
+        // At sea it can go on with nothing, whether it is told to or not. After a reload nobody saw where it was going.
+        moored = (last ? last.goal !== undefined && !!world?.isSea(last.goal) : atSea(a)) && (kind !== "gathered" || a.queue.length > 0);
         // After a reload only what still waits for the player is worth a word.
         if (last || moored || kind === "stayed" || (kind === "gathered" && a.queue.length)) {
           tell(moored ? "moored" : kind);

@@ -72,7 +72,7 @@ describe("what a corps is at", () => {
     expect(at(landing, worn, 3, 1).short).toBe("일부 떨어져 있음");
     // All where they were to gather, with their operations stopped: to run these is no help at sea, which the notice says too.
     const lies = { ...front, running: false, gathered: true, wait: Wait.PAUSED };
-    expect(at({ ...lies, liesAt: 3 }, {}, 3, 3)).toEqual({ short: "바다에서 기다림", text: S.standing.mooredText, waits: true });
+    for (const corps of [lies, { ...lies, gathered: false }]) expect(at(corps, {}, 3, 3)).toEqual({ short: "바다에서 기다림", text: S.standing.mooredText, waits: true });
     expect(at(lies, {}, 1, 1).short).toBe("모임");
   });
 

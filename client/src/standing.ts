@@ -29,6 +29,12 @@ export function followers(store: Store, army: Army, plans: readonly Army[]): Div
   return store.divisions.filter((d) => d.own && corps.has(d.army));
 }
 
+/** Whether all that a corps or a field army leads stand at sea, where they can go on with no operation. */
+export function isAtSea(store: Store, army: Army, plans: readonly Army[]): boolean {
+  const led = followers(store, army, plans).filter((d) => !d.retreating && !leftOut(store, d));
+  return led.length > 0 && led.every((d) => standsAtSea(store, d));
+}
+
 /** The divisions of a corps, or of all the corps of a field army, that go by orders the player gave them directly. */
 export function directlyLed(store: Store, army: Army, plans: readonly Army[]): number[] {
   const corps = army.field ? new Set(plans.filter((a) => a.parent === army.id).map((a) => a.id)) : new Set([army.id]);
@@ -101,11 +107,13 @@ function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standi
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   // At sea it can go on with nothing, so to start its operations is no help.
-  if (wait === Wait.PAUSED && army.liesAt !== undefined && (army.queue.length || army.parent)) return { short: S.roster.doing.adrift, text: S.standing.mooredText, waits: true };
+  if (wait === Wait.PAUSED && isAtSea(store, army, plans) && (army.queue.length || army.parent)) return { short: S.roster.doing.adrift, text: S.standing.mooredText, waits: true };
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
   // Not some of them: all are at sea, where an operation calls nobody.
-  const led = wait === Wait.APART ? followers(store, army, plans).filter((d) => !d.retreating) : [];
-  if (led.length && led.every((d) => standsAtSea(store, d))) return { short: S.roster.doing.adrift, text: S.standing.adrift(led.length), waits: true };
+  if (wait === Wait.APART && isAtSea(store, army, plans)) {
+    const led = followers(store, army, plans).filter((d) => !d.retreating);
+    return { short: S.roster.doing.adrift, text: S.standing.adrift(led.length), waits: true };
+  }
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
     const over = wait === Wait.NO_PATH ? overLand(store, army, plans) : undefined;
