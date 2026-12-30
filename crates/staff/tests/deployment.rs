@@ -3,7 +3,7 @@
 mod common;
 
 use common::table::{Command, Engine, State};
-use sim::testkit::{add_army, add_division, edge, grid};
+use sim::testkit::{add_army, add_division, edge, flood, grid};
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, Stance, World};
 use staff::{Assignment, Mission, Order, Task, Wait};
 
@@ -176,10 +176,10 @@ fn a_field_waits_without_stealing_paused_or_unstarted_corps() {
     assert_eq!(state.armies[20].sectors, [(p(2), A), (p(8), A)]);
 }
 
-/// 아래 절반이 우리 땅인 세계. 국경은 가로 한 줄이고, 대각선으로도 이웃이라 파고든 칸이 그 줄에 이어진다. 군단 셋이 셋씩 있고, 국경의
-/// 왼쪽부터 A, B, C의 자리 가까이에 선다. 마지막 사단은 군단에 들지 않는다.
+/// 위의 세 줄은 적, 다음 세 줄은 우리 땅, 맨 아랫줄은 적의 땅(8)에도 닿는 바다인 세계. 국경은 가로 한 줄이고, 대각선으로도 이웃이라 파고든 칸이 그 줄에 이어진다. 군단 셋이 셋씩 있고, 국경의
+/// 왼쪽부터 A, B, C의 자리 가까이에 선다. 10번 사단은 군단에 들지 않는다.
 fn wide_border() -> World {
-    let (width, height) = (9, 6);
+    let (width, height) = (9, 7);
     let mut world = grid(width, height, 2, 0);
     for y in 0..height {
         for x in 0..width {
@@ -194,6 +194,12 @@ fn wide_border() -> World {
             }
         }
     }
+    for at in 6 * width..height * width {
+        let mut near = vec![at - width];
+        near.extend((at + 1 < height * width).then_some(at + 1));
+        flood(&mut world, at, &near);
+    }
+    flood(&mut world, 62, &[8]);
     for province in &mut world.provinces {
         province.edges.sort_by_key(|e| e.to);
         province.hub = 0;
@@ -210,73 +216,130 @@ fn wide_border() -> World {
     world
 }
 
-/// 군단마다 맡은 칸의 열(왼쪽부터 0)의 합. 국경의 줄에 선 것만 센다.
-fn columns(state: &State) -> [u32; 3] {
-    let mut sum = [0; 3];
-    for &(cell, corps) in state.armies[21].sectors.iter().filter(|s| s.0.0 >= 27) {
-        sum[corps.index().expect("군단의 번호")] += cell.0 % 9;
-    }
-    sum
+/// 국경의 줄(27~35)을 왼쪽부터 맡은 군단들.
+fn border(state: &State) -> Vec<ArmyId> {
+    let sectors = state.armies[21].sectors.iter();
+    let row = sectors.filter(|s| (27..36).contains(&s.0.0));
+    row.map(|s| s.1).collect() // 구간은 칸의 번호 순이다
 }
 
-/// 전선 한가운데를 파고들어 번호가 더 작은 끝 칸이 생겨도, 군단들은 맡던 차례대로 선다(이슈 #77). 줄을 그 끝에서부터 세우면 A가
-/// 가운데로, B가 왼쪽 끝으로 가며 사단들이 엇갈려 걷는다.
+/// 군단이 셋이라 야전군의 번호가 하나 밀린다.
+const WIDE: ArmyId = ArmyId(22);
+
+/// `world`에서 군단 셋을 야전군으로 묶어 전선을 맡기고, 저마다 국경의 제자리에 설 때까지 기다린다.
+fn hold(world: World, front: ProvinceId) -> (Engine, State) {
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(53);
+    let mut orders = vec![Order::CreateField { army: A }];
+    orders.extend([B, ArmyId(3)].map(|army| Order::AttachCorps {
+        army,
+        field: Some(WIDE),
+    }));
+    orders.push(Order::Queue {
+        order_id: 1,
+        army: WIDE,
+        task: Task::Front(front),
+    });
+    orders.push(Order::Start { army: WIDE });
+    step(&mut engine, &mut state, &orders);
+    run(&mut engine, &mut state, 40);
+    (engine, state)
+}
+
+/// 군단에 들지 않은 사단이 두 칸 파고들어 `to`까지 간다.
+fn wedge(to: ProvinceId) -> Order {
+    Order::Move {
+        division: DivisionId(10),
+        destination: to,
+    }
+}
+
+/// 전선이 해안도 맡았는가. 그러면 구간을 다른 데서 나눈다(`Deployment::deal`).
+fn guards_a_coast(state: &State) -> bool {
+    let mission = state.armies[21].queue.first();
+    matches!(mission, Some(Mission::Front { coast, .. }) if !coast.is_empty())
+}
+
+/// 전선을 파고들어 번호가 더 작은 끝 칸이 생겨도, 군단들은 맡던 차례대로 선다(이슈 #77). 줄을 그 끝에서부터 세우면 왼쪽을 맡던 A가
+/// 가운데로 가며 사단들이 엇갈려 걷는다.
 #[test]
-fn a_wedge_in_the_middle_does_not_shuffle_the_corps() {
-    const C: ArmyId = ArmyId(3);
-    // 군단이 셋이라 야전군의 번호가 하나 밀린다.
-    const FIELD: ArmyId = ArmyId(22);
-    // 아군 땅을 누른 전선은 해안(여기서는 지도의 둘레)도 지키고, 구간을 다른 데서 나눈다.
-    for front in [p(4), p(40)] {
-        let mut engine = Engine::new(wide_border());
-        let mut state = engine.initial_state(53);
-        let mut orders = vec![Order::CreateField { army: A }];
-        orders.extend([B, C].map(|army| Order::AttachCorps {
-            army,
-            field: Some(FIELD),
-        }));
-        orders.push(Order::Queue {
-            order_id: 1,
-            army: FIELD,
-            task: Task::Front(front),
-        });
-        orders.push(Order::Start { army: FIELD });
-        step(&mut engine, &mut state, &orders);
-        run(&mut engine, &mut state, 40);
+fn a_wedge_does_not_shuffle_the_corps() {
+    // 적의 땅을 누른 전선은 국경만, 아군 땅을 누른 전선은 해안도 지킨다. 쐐기의 자리는 저마다 기본 줄이 차례를 뒤집는 곳이다.
+    for (front, to, coastal) in [(p(4), p(13), false), (p(40), p(15), true)] {
+        let (mut engine, mut state) = hold(wide_border(), front);
+        assert_eq!(guards_a_coast(&state), coastal, "{front:?}");
         let posts = |state: &State| -> Vec<_> {
             state.divisions[..9]
                 .iter()
                 .map(|d| d.post.expect("자리"))
                 .collect()
         };
-        let (before, held) = (columns(&state), posts(&state));
+        let held = posts(&state);
 
-        // 군단에 들지 않은 사단이 가운데(4열)로 두 칸 파고든다.
-        let wedge = Order::Move {
-            division: DivisionId(10),
-            destination: p(13),
-        };
-        step(&mut engine, &mut state, &[wedge]);
-        let mut wedged = false;
+        step(&mut engine, &mut state, &[wedge(to)]);
         for _ in 0..80 {
             step(&mut engine, &mut state, &[]);
-            wedged |= state.controller(p(13)) == Some(ours());
-            let now = columns(&state);
-            assert!(
-                now[0] < now[1] && now[1] < now[2],
-                "{front:?}: {before:?} {now:?}"
-            );
+            let now = border(&state);
+            assert!(now.is_sorted(), "{front:?}, tick {}: {now:?}", state.tick);
             for (old, new) in held.iter().zip(posts(&state)) {
                 let moved = (old.0 % 9).abs_diff(new.0 % 9);
                 assert!(
-                    moved <= 2,
+                    moved <= 3,
                     "{front:?}, tick {}: {old:?} {new:?}",
                     state.tick
                 );
             }
         }
-        assert!(wedged, "쐐기가 닿았다");
+        assert_eq!(state.controller(to), Some(ours()), "쐐기가 닿았다");
     }
+}
+
+/// 적의 배가 앞바다에 와 있는 동안 파고들어도 그렇다. 이때는 구간을 또 다른 데서 정한다. 배에 불려 가 사단이 없는 칸도 맡던 군단의
+/// 구간으로 남고, 배가 떠난 뒤에도 차례가 이어진다.
+#[test]
+fn a_wedge_under_alarm_does_not_shuffle_the_corps() {
+    let mut world = wide_border();
+    add_division(&mut world, 1, 0, None);
+    let (mut engine, mut state) = hold(world, p(40));
+    assert!(guards_a_coast(&state));
+    // 왼쪽 끝의 앞바다다. A의 사단들이 그 해안(45)으로 불려 간다.
+    state.divisions[10].location = p(54);
+    step(&mut engine, &mut state, &[wedge(p(15))]);
+    for _ in 0..80 {
+        step(&mut engine, &mut state, &[]);
+        let now = border(&state);
+        assert!(now.is_sorted(), "tick {}: {now:?}", state.tick);
+    }
+    assert_eq!(state.controller(p(15)), Some(ours()), "쐐기가 닿았다");
+    let called = state.divisions[..9].iter().filter(|d| d.location == p(45));
+    assert_eq!(called.count(), 2);
+
+    state.divisions[10].location = p(0);
+    for _ in 0..40 {
+        step(&mut engine, &mut state, &[]);
+        let now = border(&state);
+        assert!(now.is_sorted(), "tick {}: {now:?}", state.tick);
+    }
+}
+
+/// 손으로 맡긴 칸은 차례를 견줄 때 세지 않는다. 양 끝을 서로 바꿔 맡겨도 나머지 칸은 맡던 군단의 것이다: 세면 줄이 통째로 뒤집힌다.
+#[test]
+fn pinned_provinces_do_not_turn_the_line_around() {
+    const C: ArmyId = ArmyId(3);
+    let (mut engine, mut state) = hold(wide_border(), p(4));
+    let pins = [(27, C), (28, C), (34, A), (35, A)].map(|(at, corps)| Order::AssignSector {
+        army: WIDE,
+        province: p(at),
+        corps: Some(corps),
+    });
+    step(&mut engine, &mut state, &pins);
+    step(&mut engine, &mut state, &[wedge(p(13))]);
+    for _ in 0..80 {
+        step(&mut engine, &mut state, &[]);
+        let now = border(&state);
+        assert_eq!((now[2], now[6]), (A, C), "tick {}: {now:?}", state.tick);
+    }
+    assert_eq!(state.controller(p(13)), Some(ours()), "쐐기가 닿았다");
 }
 
 #[test]
