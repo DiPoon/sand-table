@@ -104,8 +104,11 @@ pub struct Army {
     pub lies_at: Option<ProvinceId>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
     pub pins: Vec<(ProvinceId, ArmyId)>,
-    /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
+    /// 야전군이 현재 분배한 칸과 군단 번호 쌍. 칸의 번호 순이다.
     pub sectors: Vec<(ProvinceId, ArmyId)>,
+    /// 마지막으로 나눈 구간을, 나눌 때 칸을 세운 줄의 차례로 적은 것. 다음에 나눌 때 군단이 맡던 차례를 잇는다([`crate::lineup`]).
+    /// `sectors`와 달리 그 뒤에 잃은 칸도 남아 있다: 군단이 맡던 칸을 모두 잃어도 어디에 있었는지를 안다.
+    pub(crate) line: Vec<(ProvinceId, ArmyId)>,
     /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
     pub sweep_lost: bool,
     /// 집결지에 다 모였다. 하던 작전이 있었으면 이미 그것을 잇고 있다(`running`). 다음 명령을 받으면 지운다.
@@ -176,6 +179,7 @@ impl Army {
             lies_at: None,
             pins: Vec::new(),
             sectors: Vec::new(),
+            line: Vec::new(),
             sweep_lost: false,
             gathered: false,
             ended: None,
@@ -238,7 +242,7 @@ impl Army {
         self.running = false;
         self.wait = None;
         self.redeploy = true;
-        self.sectors.clear();
+        self.forget_sectors();
         self.tell_nothing();
     }
 
@@ -311,6 +315,28 @@ impl Army {
         self.redeploy = true;
     }
 
+    /// 새로 나눈 구간을 적는다. `line`은 나눌 때의 줄의 차례다.
+    pub(crate) fn divide_into(&mut self, line: Vec<(ProvinceId, ArmyId)>) {
+        self.sectors.clone_from(&line);
+        self.sectors.sort_unstable();
+        self.line = line;
+    }
+
+    /// 전선에서 빠진 칸(`present`가 아닌 것)을 구간과 지정에서 지운다. 구간의 차례에는 남긴다([`Army::line`]). 다만 손으로 맡긴 칸은
+    /// 줄의 차례와 상관없으므로 차례에서도 뺀다.
+    pub(crate) fn keep_cells(&mut self, present: impl Fn(ProvinceId) -> bool) {
+        let pins = &self.pins;
+        self.line.retain(|s| present(s.0) || !pins.contains(s));
+        self.pins.retain(|s| present(s.0));
+        self.sectors.retain(|s| present(s.0));
+    }
+
+    /// 구간과 그 차례를 잊는다. 다음에는 처음부터 나눈다.
+    pub(crate) fn forget_sectors(&mut self) {
+        self.sectors.clear();
+        self.line.clear();
+    }
+
     pub(crate) fn clear(&mut self) {
         self.stop_gathering();
         self.queue.clear();
@@ -319,7 +345,7 @@ impl Army {
         self.wait = None;
         self.redeploy = true;
         self.pins.clear();
-        self.sectors.clear();
+        self.forget_sectors();
         self.tell_nothing();
     }
 }
