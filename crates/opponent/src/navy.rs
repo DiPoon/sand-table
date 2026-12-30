@@ -449,10 +449,10 @@ impl Navy {
         self.sighted.sort_unstable_by_key(|s| s.at);
     }
 
-    /// 고치러 가는 배 바로 앞에 적 군함이 있으면 그 자리에 세운다. 따지는 여섯 틱 사이에 두 칸을 지나기도 해서, 그때까지 두면 적에게
+    /// 고치러 가는 배 바로 앞에 적 군함이 있으면 그 자리에 세운다. 따지는 여섯 틱 사이에 네 칸까지 지나기도 해서, 그때까지 두면 적에게
     /// 들어간다. 다음 갈 곳은 따질 때 정한다([`refuge`]).
     ///
-    /// 앞의 두 칸만 본다. 더 먼 적은 닿기 전에 다시 따진다. 먼 길을 스쳐 가는 적에게까지 서면, 설 때마다 건너던 것을 잃어 떠나지 못한다.
+    /// 앞의 두 칸만 본다. 더 먼 적은 다음 틱에 다시 본다. 먼 길을 스쳐 가는 적에게까지 서면, 설 때마다 건너던 것을 잃어 떠나지 못한다.
     pub fn halt(&self, view: &View, us: FactionId, staff: &mut Staff) {
         let ours = view.divisions.iter().filter(|d| d.faction == us);
         for d in ours.filter(|d| !d.retreating && self.mending.contains(&d.id)) {
