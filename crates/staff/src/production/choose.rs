@@ -19,7 +19,7 @@ use sim::{
 use view::View;
 
 use super::books::{Books, remaining};
-use super::supply::pace;
+use super::supply::{half_full, pace};
 use super::{
     Asked, AutoWork, Avoided, Cause, FULL_FOR, GivenUp, Held, Lack, Line, MOST_IN_ALL, Production,
     Progress, STARVED_FOR, Stage, Standing, Task,
@@ -64,6 +64,8 @@ pub(super) struct Judgement<'a> {
     short: Vec<bool>,
     /// 무리마다, 목표를 넘어 더 쌓을 수 있는 재고.
     above: Vec<i64>,
+    /// 무리마다, 그 자리가 절반 찼다고 볼 재고([`half_full`]).
+    enough: Vec<i64>,
     /// 무리마다, 들어올 것까지 세고 벌인 일(만들고 있는 사단, 사단을 만들지 못하는 땅의 공장 짓기)이 모두 틱당 받을 수 있는 양.
     pace: Vec<i64>,
     /// 무리마다, 지금 줄에 아직 잇지 못한 창설이 있는가. 아래의 줄을 기다리게 할지 정한다.
@@ -153,6 +155,7 @@ impl Production {
             guarded: false,
             short: vec![false; pools],
             above: vec![0; pools],
+            enough: vec![1; pools],
             pace,
             waiting: vec![false; pools],
             behind: vec![false; pools],
@@ -830,6 +833,7 @@ impl Judgement<'_> {
             let goal = part(self.books.storage[pool], permille);
             self.short[pool] = self.books.stock[pool] < goal;
             self.above[pool] = self.books.storage[pool] - goal;
+            self.enough[pool] = half_full(self.map, self.above[pool], self.books.hubs[pool]);
             self.left[pool] -= goal;
             // 생산품이 모이지 않는 무리는 차지 않는다. 그것을 기다리지 않는다.
             if self.books.income[pool] > 0 {
@@ -938,7 +942,7 @@ impl Judgement<'_> {
     /// 끝이 있는 줄은 세지 않는다: 들어오는 것을 모두 가져가 아래의 창설에 남는 것이 없다.
     fn spares(&self, pool: Pool, cost: i64, ticks: i64) -> bool {
         let left = self.left[pool];
-        let first = !self.busy[pool] && left > 0 && left >= self.above[pool] / 2;
+        let first = !self.busy[pool] && left >= self.enough[pool];
         let pays = left >= cost || first;
         let pace = cost / ticks.max(1);
         !self.short[pool] && (pays || self.endless[pool] && self.comes_in(pool, cost, pace, ticks))

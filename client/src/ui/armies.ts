@@ -667,6 +667,9 @@ export class ArmyBar {
       if (army.waypoints.length) el("span", "waypoints", line, S.stops(army.waypoints.length, MAX_WAYPOINTS));
       if (!queue.length && army.parent) el("span", "muted", line, army.resumes ? S.rejoins : S.stays);
     }
+    // On a narrow window the line ends in an ellipsis. The title is on what stays: the line is made anew at every tick.
+    const whole = waits ? text : "";
+    if (this.summary.title !== whole) this.summary.title = whole;
     if (waits) el("span", "army-wait", line, text);
     else if (destination === undefined && !queue.length) el("span", "muted", line, S.noTasks);
 

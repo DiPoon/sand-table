@@ -795,7 +795,7 @@ export const S = {
   lack: {
     [Lack.UNSPECIFIED]: "",
     [Lack.EMPTY]: "이 칸에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음",
-    [Lack.CUT]: "보급 끊김 · 내 허브나 공장과 내 땅으로 이어지지 않음 · 조직력이 돌아오지 않고, 병력은 이 칸에 쌓인 것으로만 채움",
+    [Lack.CUT]: "보급 끊김 · 내 허브나 생산 시설과 내 땅으로 이어지지 않음 · 조직력이 돌아오지 않고, 병력은 이 칸에 쌓인 것으로만 채움",
     [Lack.NARROW]: "구간이 좁음 · 오는 길이 하루에 나를 만큼 다 참",
     [Lack.FIGHTING]: "교전 중이라 받지 못함",
     [Lack.COMING]: "보급이 오는 중",
@@ -815,7 +815,7 @@ export const S = {
   /** Of a division that cannot rest there. */
   noRest: "그때까지 조직력도 돌아오지 않음",
   cutWhole: "지금은 온전하지만, 싸워서 깎이면 돌아오지 않음",
-  unjoined: "내 허브나 공장과 내 땅으로 이어지지 않음",
+  unjoined: "내 허브나 생산 시설과 내 땅으로 이어지지 않음",
   /** What there is to do for those that are cut off. */
   remedy: {
     way: "길을 다시 이어야 함",
@@ -830,10 +830,10 @@ export const S = {
   trapped: "조직력이 모자라 스스로 뚫고 나오지 못함 · 밖에서 길을 열어 줘야 함",
   /** Where a division fights in land that is not its own: it draws on the province it came from. */
   lackBehind: {
-    sea: "배에서 내려 싸우는 중이라 받지 못함 · 뒤에 내 땅이 없음",
-    lost: (name: string) => `떠나온 칸(${name})을 잃어 받지 못함 · 되찾으면 다시 받음`,
+    sea: "보급 끊김 · 배에서 내려 싸우는 중이고 뒤에 내 땅이 없음",
+    lost: (name: string) => `보급 끊김 · 떠나온 칸(${name})을 잃음 · 되찾으면 다시 받음`,
     fighting: (name: string) => `떠나온 칸(${name})도 교전 중이라 받지 못함 · 거기 싸움이 끝나면 다시 받음`,
-    cut: (name: string) => `떠나온 칸(${name})의 보급이 끊김 · 내 허브나 공장과 내 땅으로 이어지지 않음`,
+    cut: (name: string) => `떠나온 칸(${name})의 보급이 끊김 · 내 허브나 생산 시설과 내 땅으로 이어지지 않음`,
     empty: (name: string) => `떠나온 칸(${name})에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,
     other: (name: string, why: string) => `떠나온 칸(${name})의 재고로 채움 · ${why}`,
   },

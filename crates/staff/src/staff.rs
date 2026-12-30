@@ -61,13 +61,15 @@ pub struct Staff {
     segments: Segments,
     /// 새로 시작할 때 직접 보낸 곳까지 잇지 못한 사단.
     cut_short: Vec<DivisionId>,
-    /// 이동과 편입마다 서버의 답을 듣기로 했는가([`Staff::expect_answers`]).
+    /// 이동과 편입과 해체마다 서버의 답을 듣기로 했는가([`Staff::expect_answers`]).
     answers: bool,
     /// 가까운 걸음이 같은 이동을 미루는가([`Staff::defer_far_turns`]).
     defers: bool,
     /// 답이 아직 오지 않은 편입의 번호와 사단들. 답은 편입을 적용한 뷰보다 먼저 오므로, 그때까지 보는 뷰에는 옛 소속이 적혀 있다.
     joining: BTreeMap<u32, Vec<DivisionId>>,
-    /// 지금까지 낸 이동과 정지와 편입의 수. 마지막 것의 번호이기도 하다.
+    /// 답이 아직 오지 않은 해체의 번호와 군단. 그때까지 보는 뷰에는 군단이 남아 있지만, 거부된 것은 아니다.
+    dissolving: BTreeMap<u32, ArmyId>,
+    /// 지금까지 낸 이동과 정지와 편입과 해체의 수. 마지막 것의 번호이기도 하다.
     given: u32,
 }
 
@@ -124,11 +126,12 @@ impl Staff {
             answers: false,
             defers: false,
             joining: BTreeMap::new(),
+            dissolving: BTreeMap::new(),
             given: 0,
         }
     }
 
-    /// 앞으로 낼 이동과 정지와 편입마다 서버의 답을 [`Staff::hear`]로 들려주겠다고 한다.
+    /// 앞으로 낼 이동과 정지와 편입과 해체마다 서버의 답을 [`Staff::hear`]로 들려주겠다고 한다.
     ///
     /// 뷰가 늦게 읽히는 접속에서는 방금 낸 것이 다음 뷰에 보이지 않아도 잃은 것이 아니다. 답을 들으면 그 둘을 가릴 수 있어, 가는
     /// 중인 것을 틱마다 다시 내지 않는다. 듣지 않으면 뷰에 한 번 보이지 않은 것을 다시 낸다.
@@ -146,10 +149,11 @@ impl Staff {
         self.defers = true;
     }
 
-    /// 낸 것 가운데 `number`번째 이동이나 정지나 편입([`Staff::commands`]가 낸 차례로 1부터)에 서버의 답이 왔다. 그것을 적용한 뷰를
+    /// 낸 것 가운데 `number`번째 이동이나 정지나 편입이나 해체([`Staff::commands`]가 낸 차례로 1부터)에 서버의 답이 왔다. 그것을 적용한 뷰를
     /// 보기 전에 들려준다. 접수했는지 거부했는지는 다음 뷰에서 드러나므로 묻지 않는다: 보이지 않으면 잃은 것이다.
     pub fn hear(&mut self, number: u32) {
         self.joining.remove(&number);
+        self.dissolving.remove(&number);
         // 그 뒤에 같은 사단에 새로 냈으면 앞의 것이 어떻게 됐든 상관없다.
         let mut sent = self.sent.values_mut();
         if let Some(sent) = sent.find(|sent| sent.number == number) {
@@ -223,7 +227,7 @@ impl Staff {
         if self.desk.tick != Some(view.tick) {
             let held = self.held_ways(view);
             gone = self.desk.dissolved(view);
-            self.keep_those_still_there(&gone);
+            let waiting = self.keep_those_still_there(&gone);
             if let Some(decided) = self.decided.take() {
                 self.desk = decided;
             }
@@ -235,6 +239,9 @@ impl Staff {
             let pathfinder = &mut self.pathfinder;
             self.desk
                 .observe(&self.map, pathfinder, view, &joining, &held);
+            for army in waiting {
+                self.desk.leave(army);
+            }
         }
         // 없어진 군단의 칸은 남은 군단이 이번에 나눠 맡는다. 자리를 정한 다음에 따져야 전선 채우기가 곧 찰 칸에 사단을 만들지 않는다.
         if !gone.is_empty() {
@@ -266,16 +273,26 @@ impl Staff {
 
     /// 해체하라고 했는데 아직 뷰에 있는 군단은 걸어 둔 것을 그대로 잇는다. 서버가 거부했거나 명령이 아직 닿지 않은 것이다. 닿으면
     /// 그때의 뷰에서 없어진다. `gone`은 이 뷰에서 없어진 군단들이다.
-    fn keep_those_still_there(&mut self, gone: &[ArmyId]) {
+    ///
+    /// 답을 기다리는 군단들을 돌려준다. 거부되면 돌아올 것이 이 뷰를 따라가도록 잇지만, 뷰를 본 다음에는 도로 해체하기로 한
+    /// 군단이다([`Desk::leave`]). 화면에는 돌아온 적이 없다.
+    fn keep_those_still_there(&mut self, gone: &[ArmyId]) -> Vec<ArmyId> {
         let still = self.desk.leaving.iter().filter(|id| !gone.contains(id));
         let still: Vec<_> = still.copied().collect();
         if still.is_empty() {
-            return;
+            return still;
         }
-        for army in still {
+        let awaited = |army: &ArmyId| self.dissolving.values().any(|a| a == army);
+        let (waiting, kept): (Vec<_>, Vec<_>) = still.into_iter().partition(awaited);
+        for army in kept {
             self.keep_corps(army);
         }
+        for &army in &waiting {
+            self.desk.keep(army);
+            self.decided = None;
+        }
         self.decide(); // 이 틱에 하기로 한 일도 그 군단이 있는 것으로 다시 정한다
+        waiting
     }
 
     /// 해체하라고 한 군단을 해체하지 않는다. 걸어 둔 것이 모두 돌아온다.
@@ -448,11 +465,20 @@ impl Staff {
         let due = self.due();
         let mut out = core::mem::take(&mut self.postings);
         for order in &out {
-            if let sim::Order::Assign { divisions, .. } = order {
-                self.given += 1;
-                if self.answers {
-                    self.joining.insert(self.given, divisions.clone());
+            match order {
+                sim::Order::Assign { divisions, .. } => {
+                    self.given += 1;
+                    if self.answers {
+                        self.joining.insert(self.given, divisions.clone());
+                    }
                 }
+                sim::Order::DissolveCorps { army } => {
+                    self.given += 1;
+                    if self.answers {
+                        self.dissolving.insert(self.given, army.id);
+                    }
+                }
+                _ => {}
             }
         }
         for (division, route, afresh) in due {

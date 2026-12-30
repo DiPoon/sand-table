@@ -269,9 +269,16 @@ impl Desk {
         if self.armies[i].founded != Some(founded) {
             return Err(Refusal::Stale);
         }
-        self.armies[i].dissolved = true;
-        self.leaving.push(id);
+        self.leave(id);
         Ok(())
+    }
+
+    /// 해체를 기다리는 군단으로 적는다.
+    pub(crate) fn leave(&mut self, corps: ArmyId) {
+        if let Some(i) = find(&self.armies, corps) {
+            self.armies[i].dissolved = true;
+            self.leaving.push(corps);
+        }
     }
 
     /// 해체하라고 한 군단을 해체하지 않는다. 서버가 거부했거나, 아직 뷰에 있다. 해체하라고 한 군단이 아니면 거짓이다.

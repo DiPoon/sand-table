@@ -33,7 +33,7 @@ struct Late {
     delay: usize,
     /// 아직 읽지 않은 것: 답과, 그다음에 온 뷰.
     unread: VecDeque<(Vec<u32>, View)>,
-    /// 낸 이동과 정지와 편입의 수.
+    /// 낸 이동과 정지와 편입과 해체의 수.
     given: u32,
     last: BTreeMap<DivisionId, Vec<ProvinceId>>,
     /// 사단마다 바로 앞에 낸 것과 길이 똑같은 것을 다시 낸 수.
@@ -44,6 +44,8 @@ struct Late {
     lost: Option<u32>,
     /// 서버가 해체를 거부한다.
     refuses: bool,
+    /// 다음 틱에 다른 브라우저가 해체하는 군단. 참모는 뷰에서야 안다.
+    elsewhere: Option<ArmyId>,
     /// 서버가 거부한 이동의 수.
     refused: usize,
 }
@@ -67,6 +69,7 @@ impl Late {
             log: Vec::new(),
             lost: None,
             refuses: false,
+            elsewhere: None,
             refused: 0,
         }
     }
@@ -142,8 +145,12 @@ impl Late {
                         continue;
                     }
                 }
-                if self.refuses && matches!(order, sim::Order::DissolveCorps { .. }) {
-                    continue;
+                if matches!(order, sim::Order::DissolveCorps { .. }) {
+                    self.given += 1;
+                    answered.push(self.given);
+                    if self.refuses {
+                        continue;
+                    }
                 }
                 if let Some(division) = order.division() {
                     self.given += 1;
@@ -162,6 +169,12 @@ impl Late {
                     faction: us(),
                     order,
                 });
+            }
+            if let Some(army) = self.elsewhere.take() {
+                let army = army.since(0);
+                let order = sim::Order::DissolveCorps { army };
+                let faction = us();
+                commands.push(Command { faction, order });
             }
             let result = self.engine.step(&mut self.state, &commands);
             let marches = result.rejections.iter();
@@ -449,6 +462,90 @@ fn a_corps_that_is_dissolved_leaves_its_divisions_where_they_would_be_on_time() 
             let places = game.places();
             let expected = on_time.get_or_insert_with(|| places.clone());
             assert_eq!(places, *expected, "delay {delay}, turned at {turn}");
+        }
+    }
+}
+
+/// 해체하라고 한 군단은, 뷰가 늦어 아직 거기 있는 것으로 보여도 되돌아오지 않는다(이슈 #261).
+#[test]
+fn a_corps_that_is_dissolved_does_not_come_back_however_late_the_views() {
+    for delay in DELAYS {
+        let mut game = Late::corps(delay);
+        let army = ArmyId(1);
+        game.order(&Order::MoveArmy {
+            army,
+            destination: p(48),
+        });
+        game.order(&Order::Receive { army, on: true });
+        game.lead(7);
+        game.order(&Order::DissolveCorps {
+            army: army.since(0),
+        });
+        for tick in 0..delay + 5 {
+            let case = format!("delay {delay}, {tick} after");
+            assert!(game.staff.armies().all(|a| a.id != army), "{case}");
+            assert!(game.staff.receivers().is_empty(), "{case}");
+            game.lead(1);
+        }
+        let view = View::build(game.engine.world(), &game.state, us());
+        assert!(view.armies.iter().all(|a| a.id != army));
+    }
+}
+
+/// 답이 거부였으면, 뷰가 얼마나 늦었든 그때 걸어 둔 것이 모두 돌아온다. 거부됐다는 말을 따로 듣지 못했어도 그렇다.
+#[test]
+fn a_corps_that_is_not_dissolved_comes_back_with_the_answer() {
+    for delay in DELAYS {
+        for told in [false, true] {
+            let mut game = Late::corps(delay);
+            let army = ArmyId(1);
+            game.order(&Order::MoveArmy {
+                army,
+                destination: p(48),
+            });
+            game.order(&Order::Receive { army, on: true });
+            game.lead(7);
+            game.refuses = true;
+            let corps = army.since(0);
+            game.order(&Order::DissolveCorps { army: corps });
+            game.lead(delay);
+            assert!(game.staff.armies().all(|a| a.id != army) || delay == 0);
+            if told {
+                game.order(&Order::Dropped(sim::Order::DissolveCorps { army: corps }));
+            } else {
+                game.lead(1);
+            }
+            let case = format!("delay {delay}, told {told}");
+            let back = game.staff.armies().find(|a| a.id == army);
+            assert_eq!(back.unwrap().destination, Some(p(48)), "{case}");
+            assert_eq!(game.staff.receivers().len(), 1, "{case}");
+        }
+    }
+}
+
+/// 해체를 기다리는 군단의 사단에 따로 내린 명령은 뷰가 늦어도 남는다.
+#[test]
+fn a_division_sent_from_a_corps_being_dissolved_gets_there_however_late_the_views() {
+    for delay in DELAYS {
+        for refuses in [false, true] {
+            let mut game = Late::corps(delay);
+            let army = ArmyId(1);
+            game.order(&Order::MoveArmy {
+                army,
+                destination: p(48),
+            });
+            game.lead(7);
+            game.refuses = refuses;
+            game.order(&Order::DissolveCorps {
+                army: army.since(0),
+            });
+            game.order(&Order::Move {
+                division: DivisionId(2),
+                destination: p(29),
+            });
+            game.lead(250);
+            let case = format!("delay {delay}, refused {refuses}");
+            assert_eq!(game.places()[1], p(29), "{case}");
         }
     }
 }
@@ -761,8 +858,7 @@ fn a_division_does_not_wait_for_a_corps_that_is_gone() {
     for delay in DELAYS {
         let (mut game, corps) = two_corps(delay, [28, 5]);
         game.lead(25);
-        let army = corps[1].since(0);
-        game.order(&Order::DissolveCorps { army });
+        game.elsewhere = Some(corps[1]);
         game.lead(1);
         // 늦게 읽으면 군단이 아직 뷰에 있어 넣을 수 있다. 서버는 거부한다.
         let taken = game.staff.order(&join(corps[1])).is_ok();
