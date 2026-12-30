@@ -54,7 +54,10 @@ export function lackText(store: Store, d: Division): string {
 function behind(store: Store, d: Division): string {
   if (d.retreating) return S.lackLeaving;
   const from = store.provinces[d.enteredFrom];
-  if (!from || store.static?.isSea(d.enteredFrom)) return S.lackBehind.sea;
+  if (!from || store.static?.isSea(d.enteredFrom)) {
+    const { port } = cutRemedy(store, [d]);
+    return port ? `${S.lackBehind.sea} · ${S.remedy[port]}` : S.lackBehind.sea;
+  }
   const name = placeName(store.static, d.enteredFrom);
   if (from.controller !== d.faction) return S.lackBehind.lost(name);
   if (d.lack === Lack.FIGHTING) return S.lackBehind.fighting(name);
@@ -172,8 +175,8 @@ export function shutHint(store: Store, province: number): string {
   return store.isPort(province) ? S.seaNews.shut(at, true) : S.seaNews.quay(at);
 }
 
-/** The same in a word or two, or "". */
-export const lackWord = (store: Store, d: Division): string => (unbacked(store, d) ? S.lackShortBehind : S.lackShort[d.lack]);
+/** The same in a word or two, or "". One that is cut off is counted as such on the card of its corps, wherever it fights. */
+export const lackWord = (store: Store, d: Division): string => (unbacked(store, d) && d.lack !== Lack.CUT ? S.lackShortBehind : S.lackShort[d.lack]);
 
 /**
  * Why a factory stands still for want of room, with what frees it (`S.advice`):

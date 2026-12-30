@@ -1614,6 +1614,86 @@ fn raising_that_waited_goes_on_at_a_small_hub() {
     );
 }
 
+/// 우리 땅이 다섯 칸이고 허브는 2에 하나뿐인 판. 적은 4의 옆에 있고, 거기 선 사단에 군단이 있다.
+fn one_hub(rules: &sim::Rules, hub: u8, site: usize) -> Match {
+    let mut world = strip(5, &[2], &[]);
+    world.rules = rules.clone();
+    world.provinces[0].factory = 0;
+    world.provinces[site].factory = 3;
+    world.provinces[2].hub = hub;
+    let enemy = 5;
+    world.provinces[enemy].edges.push(sim::testkit::edge(4));
+    world.provinces[4].edges.push(sim::testkit::edge(enemy));
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 4, Some(army));
+    Match::new(world)
+}
+
+/// 재고 목표가 무엇이든, 허브 하나뿐인 땅에서 멈춘 창설이 다시 이어져 사단이 나온다. 목표 위의 자리는 목표가 높을수록 좁다.
+#[test]
+fn raising_goes_on_whatever_the_goal_of_the_stock() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let rules = data::load(&dir, "europe").unwrap().rules;
+    // 허브의 레벨, 공장이 선 칸(허브는 2다), 목표. 공장이 떨어져 있으면 허브는 끝까지 차지 않을 수 있다.
+    for case in [
+        (1, 1, 900),
+        (2, 1, 850),
+        (3, 1, 900),
+        (1, 2, 100),
+        (1, 2, 800),
+        (1, 2, 900),
+        (3, 2, 900),
+    ] {
+        let (hub, site, goal) = case;
+        let mut game = one_hub(&rules, hub, site);
+        let mut list = game.list(&[Line::Stock, Line::Raise]);
+        list.stock = goal;
+        game.give(&list);
+        let before = game.state.divisions.len();
+        let mut waited = 0;
+        for _ in 0..4000 {
+            game.run(1);
+            let going = game.works().iter().any(|w| !w.paused());
+            waited = if going { 0 } else { waited + 1 };
+            assert!(waited < 700, "{case:?}: {:?}", game.works());
+        }
+        assert!(game.state.divisions.len() > before, "{case:?}");
+    }
+}
+
+/// 먼저 모으는 허브가 차고 나면, 목록이 거기에 벌인 창설은 그 재고를 헐지 않는다. 재고 목표가 무엇이든 그렇다.
+#[test]
+fn raising_leaves_a_hub_that_gathers_full() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let rules = data::load(&dir, "europe").unwrap().rules;
+    // 허브의 레벨, 공장이 선 칸(허브는 2다), 목표.
+    for case in [(2, 1, 500), (3, 1, 500), (2, 2, 500), (2, 1, 900)] {
+        let (hub, site, goal) = case;
+        let mut game = one_hub(&rules, hub, site);
+        let mut list = game.list(&[Line::Stock, Line::Raise]);
+        list.stock = goal;
+        game.give(&list);
+        game.run(400);
+        assert!(!game.works().is_empty(), "{case:?}: 벌인 창설이 있다");
+        let (province, on) = (p(2), true);
+        let gather = Order::Rally { province, on };
+        game.staff.order(&gather).unwrap();
+        let full = game.world().rules.economy.storage(hub);
+        let stock = |game: &Match| game.state.provinces[2].stock;
+        for _ in 0..1000 {
+            if stock(&game) >= full * 97 / 100 {
+                break;
+            }
+            game.run(1);
+        }
+        for _ in 0..2000 {
+            game.run(1);
+            let now = stock(&game);
+            assert!(now >= full * 95 / 100, "{case:?}: {}", now / PRODUCT);
+        }
+    }
+}
+
 /// 많이 만드는 나라는 창고가 차 가면 그만큼 많은 사단을 함께 만든다. 재고 채우기의 아래에서도 그렇다.
 #[test]
 fn a_land_that_makes_much_raises_many_at_once() {

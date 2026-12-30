@@ -1,13 +1,13 @@
 //! 아무도 싸우지 않는 판에서 한 나라의 자동 생산이 사단을 어떻게 만드는지 센다(docs/economy.md §12). 검사가 아니라 재는
 //! 도구다.
 //!
-//! `cargo run --release -p staff --example alone [틱 수] [시드] [나라들] [시나리오] [raze] [데이터 디렉토리]`
-//! (레포의 루트에서. 기본은 2400, 1, `britain,germany,italy,france`, `europe`, 철거하지 않음, `data`)
+//! `cargo run --release -p staff --example alone [틱 수] [시드] [나라들] [시나리오] [raze] [데이터 디렉토리] [재고 목표(‰)]`
+//! (레포의 루트에서. 기본은 2400, 1, `britain,germany,italy,france`, `europe`, 철거하지 않음, `data`, 목록의 처음 목표)
 //!
 //! 나라마다 판 하나다. 목록은 화면이 새 판에 주는 것(모두 켬, 처음 차례)이고, 받는 군단은 정하지 않고, 다른 나라는 가만히
 //! 있다. `raze`면 목록이 첫 사단을 만들기 시작할 때 플레이어가 그 칸의 허브를 철거한다.
 //!
-//! 줄마다 나온 사단, 재고를 기다리느라 멈춰 있는 창설과 거기 묶인 생산품(판 내내의 평균), 끝에 멈춰 있는 것과 돌고 있는 것, 멈춘
+//! 줄마다 나온 사단, 재고나 차례를 기다리느라 멈춰 있는 창설과 거기 묶인 생산품(판 내내의 평균), 끝에 멈춰 있는 것과 돌고 있는 것, 멈춘
 //! 횟수, 멈춘 적이 있는 창설 하나가 멈춘 횟수의 평균과 가장 많은 것, 이은 것을 다시 멈추기까지 가장 짧았던 틱, 멈춘 것을 두고
 //! 새로 시작한 창설(떨어진 땅의 것도 센다), 끝의 공장 레벨의 합과 버린 생산품을 적는다.
 
@@ -40,17 +40,17 @@ struct Tally {
     wasted: i64,
 }
 
-/// 재고를 기다리느라 멈추고 잇는 명령의 표지([`sim::ByList::mark`]).
-const FOR_STOCK: u32 = 1;
+/// 재고를, 차례를 기다리느라 멈추고 잇는 명령의 표지([`sim::ByList::mark`]).
+const WAITS: [u32; 2] = [1, 2];
 
 fn raises(work: &&Work) -> bool {
     matches!(work.job, Job::Raise { .. })
 }
 
-/// 목록이 재고를 기다리느라 멈춰 둔 창설.
+/// 목록이 재고나 차례를 기다리느라 멈춰 둔 창설.
 fn held(state: &State, us: FactionId) -> impl Iterator<Item = &Work> {
     let works = state.factions[us.index()].works.iter().filter(raises);
-    works.filter(|w| w.hold == Hold::ByList(FOR_STOCK))
+    works.filter(|w| WAITS.map(Hold::ByList).contains(&w.hold))
 }
 
 /// 멈춰 둔 창설 가운데 이번에도 잇지 않는 것이 있는가.
@@ -63,13 +63,21 @@ fn left_waiting(state: &State, us: FactionId, orders: &[Basic]) -> bool {
     held(state, us).any(|w| !resumed(&w.id))
 }
 
-fn play(world: &World, us: FactionId, ticks: u64, seed: u64, raze: bool) -> (Tally, State) {
+fn play(
+    world: &World,
+    us: FactionId,
+    ticks: u64,
+    seed: u64,
+    raze: bool,
+    goal: Option<i64>,
+) -> (Tally, State) {
     let map = Map::of(world);
     let mut engine = Engine::new(world.clone());
     let mut state = engine.initial_state(seed);
     let mut staff = Staff::new(map.clone(), us);
     let mut list = ProductionList::standard(&map);
     list.lines = Line::STANDARD.map(|line| (line, true)).to_vec();
+    list.stock = goal.unwrap_or(list.stock);
     staff.order(&Order::SetProduction(list)).unwrap();
     let mut tally = Tally::default();
     let mut resumed: BTreeMap<WorkId, u64> = BTreeMap::new();
@@ -89,7 +97,7 @@ fn play(world: &World, us: FactionId, ticks: u64, seed: u64, raze: bool) -> (Tal
                     works,
                     paused,
                     by: Some(by),
-                } if by.mark == FOR_STOCK => {
+                } if WAITS.contains(&by.mark) => {
                     for id in works.iter().filter(|id| raising(id)) {
                         if !paused {
                             resumed.insert(*id, state.tick);
@@ -150,13 +158,14 @@ fn main() {
     let raze = arg(4, "-") == "raze";
     let mut world = data::load(Path::new(&arg(5, "data")), &arg(3, "europe")).unwrap();
     world.time_limit = None;
+    let goal = args.get(6).map(|goal| goal.parse().unwrap());
     println!(
         "nation raised held tied held-at-end running pauses mean-for-one most-for-one shortest started-past factories wasted"
     );
     for key in arg(2, "britain,germany,italy,france").split(',') {
         let index = world.factions.iter().position(|f| f.key == key).unwrap();
         let us = FactionId::from_index(index);
-        let (tally, state) = play(&world, us, ticks, seed, raze);
+        let (tally, state) = play(&world, us, ticks, seed, raze, goal);
         let count = held(&state, us).count();
         let works = state.factions[index].works.iter().filter(raises);
         let own = state.provinces.iter().filter(|p| p.controller == Some(us));

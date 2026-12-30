@@ -1378,13 +1378,16 @@ describe("Session with the staff", () => {
     expect(staff.asked.at(-1)!.heard).toEqual([1]);
   });
 
-  it("counts the player's changes of corps among them, as the staff does", () => {
+  it.each([
+    ["divisions join a new corps", assign(1), { case: "assignDivisions", value: { ...corps(1), armyId: 0 } }],
+    ["a corps is dissolved", { cmd: { case: "dissolveCorps" as const, value: { armyId: 1 } } }, { case: "dissolveCorps", value: { armyId: 1 } }],
+  ] as const)("counts the player's changes of corps among them, as the staff does: %s", (_, given, order) => {
     const ws = connect();
     enter(ws, RUNNING);
     delta(ws, 6n);
     while (staff.waits) staff.answer();
-    const seq = session.order({ case: "assignDivisions", value: { ...corps(1), armyId: 0 } });
-    staff.answer({ refusal: 0, plan: {}, commands: [assign(1), march(1)] });
+    const seq = session.order(order);
+    staff.answer({ refusal: 0, plan: {}, commands: [given, march(1)] });
     const result = (clientSeq: number) =>
       ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 7n } } });
     result(seq);

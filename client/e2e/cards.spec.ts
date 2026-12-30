@@ -78,6 +78,14 @@ test("the cards say all there is to say, and the one that is picked is in view",
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await page.setViewportSize({ width: 1024, height: 768 });
     await expect(card(page, corps[8])).toBeInViewport({ ratio: 0.95 });
+    // What it waits for, below its orders, may be longer than the window: it ends in dots there, and is whole in the hint.
+    const line = await page.locator(".summary-line").evaluate((e) => {
+      const said = document.createElement("span");
+      said.textContent = "아주 긴 말이 여기에 들어가면 자리가 없습니다 · ".repeat(6);
+      e.replaceChildren(said);
+      return { style: getComputedStyle(e).textOverflow, over: e.scrollWidth > e.clientWidth, out: e.getBoundingClientRect().right > innerWidth };
+    });
+    expect(line).toEqual({ style: "ellipsis", over: true, out: false });
     await resume(page);
     await page.waitForFunction((t) => window.sandtable.store.tick > t + 5, await page.evaluate(() => window.sandtable.store.tick));
     await expect(card(page, corps[8])).toBeInViewport({ ratio: 0.95 });

@@ -242,8 +242,8 @@ export class Game {
   /** Warships were given another fleet, and no plan has shown it yet: the orders that are not answered, and whether one was accepted since the last plan. */
   private readonly regroups = new Set<number>();
   private regrouped = false;
-  /** What to tell once an order is accepted, by its number: not of what is refused in the end. */
-  private readonly whenAccepted = new Map<number, string>();
+  /** Who waits for the answer to an order, by its number (`whenTaken`). */
+  private readonly whenAnswered = new Map<number, ((accepted: boolean) => void)[]>();
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
@@ -523,7 +523,7 @@ export class Game {
         this.cancelled = [];
         this.regroups.clear();
         this.regrouped = false;
-        this.whenAccepted.clear();
+        this.whenAnswered.clear();
         this.pending.clear(); // a reconnect: earlier results will not come
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = this.store.surrendering ? -1 : 0;
@@ -950,11 +950,11 @@ export class Game {
   }
 
   /** Tells the staff to send no supplies over these seas, or to do so again. */
-  private closeWaters(provinces: readonly number[], on: boolean): boolean {
-    if (!provinces.length) return false;
+  private closeWaters(provinces: readonly number[], on: boolean): number {
+    if (!provinces.length) return 0;
     const seq = this.session.order({ case: "forbidWaters", value: { provinces: [...provinces], on } });
     if (!seq) this.unsent();
-    return !!seq;
+    return seq;
   }
 
   /**
@@ -969,9 +969,9 @@ export class Game {
     const go = (ports: number[]) => () => {
       const others = on ? closedWith(store, ports) : openedWith(store, ...ports);
       const off = new Set(ports.flatMap((p) => offPort(st, p)));
-      if (this.closeWaters([...off].filter((p) => store.supply.forbidden.includes(p) !== on), on) && others.length) {
-        this.toasts.show(S.waters[on ? "portsClosed" : "portsOpened"](S.waters.names(names(ports)), names(others)));
-      }
+      const text = S.waters[on ? "portsClosed" : "portsOpened"](S.waters.names(names(ports)), names(others));
+      const seq = this.closeWaters([...off].filter((p) => store.supply.forbidden.includes(p) !== on), on);
+      if (seq && others.length) this.whenTaken([seq], () => this.toasts.show(text));
     };
     const land = on ? insteadOf(store, port) : closedBesides(store, port);
     // The others of its land get by land what goes to those.
@@ -1045,8 +1045,7 @@ export class Game {
     const seq = this.session.order({ case: "chaseShips", value: { divisionIds: ships, prey, province: sea } });
     if (seq) this.pending.set(seq, ships.map((division) => ({ division, dest: sea, append: false })));
     else this.unsent();
-    const left = this.leaving(ships);
-    if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
+    if (seq) this.tellLeft(seq, ships);
     this.syncPending();
     this.requestDraw();
   }
@@ -1518,7 +1517,7 @@ export class Game {
     const newCorps = corps === "new";
     const sent = this.sendToArmy({ case: "assignDivisions", value: { divisionIds, armyId: newCorps ? 0 : corps, newCorps } });
     if (!sent) return;
-    if (news) this.whenAccepted.set(sent, news);
+    if (news) this.whenTaken([sent], () => this.toasts.show(news));
     this.assigned();
   }
 
@@ -1713,6 +1712,27 @@ export class Game {
     return sent;
   }
 
+  /** Tells of orders once all of them are answered, by the numbers of those that were taken: never of what was refused in the end. */
+  private whenTaken(seqs: readonly number[], tell: (taken: number[]) => void) {
+    const taken: number[] = [];
+    let left = seqs.length;
+    for (const seq of seqs) {
+      const hear = (accepted: boolean) => {
+        if (accepted) taken.push(seq);
+        if (!--left && taken.length) tell(taken);
+      };
+      this.whenAnswered.set(seq, [...this.whenAnswered.get(seq) ?? [], hear]);
+    }
+  }
+
+  /** Warships that retreat stay behind when the others go. When none can go, the refusal says it. */
+  private tellLeft(seq: number, ships: readonly number[]) {
+    const left = this.leaving(ships);
+    if (!left.length || left.length === ships.length) return;
+    const text = S.shipsLeft(left.map((d) => d.name).join(", "));
+    this.whenTaken([seq], () => this.toasts.show(text));
+  }
+
   private sendToArmy(cmd: ArmyCommand): number {
     this.toasts.dismiss(this.inputError);
     const seq = cmd.case === "setCommander" ? this.session.command(cmd) : this.session.order(cmd);
@@ -1747,17 +1767,18 @@ export class Game {
   }
 
   /** Takes back every order of the picked corps, or of the selected organization. */
-  private cancelArmyOrders(ids = this.commanded()): Army[] {
+  private cancelArmyOrders(ids = this.commanded()): { army: Army; seq: number }[] {
     const armies = ids.map((id) => this.ordersOf(id)).filter((a) => a !== null);
     const busy = armies.filter(independent);
-    const sent = busy.filter(({ id }) => {
+    const sent = busy.map((army) => {
+      const { id } = army;
       // Those under its orders on the water, but not the ones with a direct order of their own: that one stays.
       const under = (d: Division) => d.own && d.post >= 0 && (d.army === id || this.store.army(d.army)?.parent === id);
       const afloat = this.store.divisions.filter((d) => under(d) && this.store.afloat(d)).map((d) => d.id);
       const seq = this.sendToArmy({ case: "cancelOrders", value: { armyId: id } });
       if (seq && afloat.length) this.cancels.set(seq, afloat);
-      return seq;
-    });
+      return { army, seq };
+    }).filter((s) => s.seq);
     if (!busy.length && armies.length) {
       // Those with a direct order keep it, and the card tells of what they do.
       const led = new Set(armies.flatMap((a) => directlyLed(this.store, a, this.store.armies)));
@@ -1774,7 +1795,9 @@ export class Game {
   /** The same for the corps whose list the selected divisions were picked from. Its orders are out of sight: say so. */
   private cancelListedOrders() {
     const sent = this.cancelArmyOrders([...this.listedArmies()]);
-    if (sent.length) this.toasts.show(S.canceled(sent.map((a) => a.name).join(", ")));
+    this.whenTaken(sent.map((s) => s.seq), (taken) => {
+      this.toasts.show(S.canceled(sent.filter((s) => taken.includes(s.seq)).map((s) => s.army.name).join(", ")));
+    });
   }
 
   /**
@@ -1787,7 +1810,12 @@ export class Game {
     const { fleets, others } = this.wholeFleets(this.selected);
     const able = this.store.fleets.filter((f) => fleets.includes(f.number) && (f.watch || this.leaving(f.ships).length < f.ships.length));
     const { called, led, dropped } = calledOff(this.store, fleets, others);
-    for (const { number: fleet } of able) if (!this.session.order({ case: "recallFleet", value: { fleet } })) return this.unsent();
+    const seqs: number[] = [];
+    for (const { number: fleet } of able) {
+      const seq = this.session.order({ case: "recallFleet", value: { fleet } });
+      if (!seq) return this.unsent();
+      seqs.push(seq);
+    }
     for (const id of called) {
       const d = this.store.division(id);
       if (!d?.own || d.retreating) continue;
@@ -1797,10 +1825,13 @@ export class Game {
         return;
       }
       this.recalls.set(seq, id);
+      seqs.push(seq);
     }
-    if (led.length) this.toasts.show(S.lanes.calledOff(led.map(S.fleet).join(", ")), "info", 8000);
-    // A fleet keeps nothing any more once one of its warships alone is called off (docs/operations.md section 5.9).
-    if (dropped.length) this.toasts.show(S.lanes.dropped(dropped.map(S.fleet).join(", ")), "info", 8000);
+    this.whenTaken(seqs, () => {
+      if (led.length) this.toasts.show(S.lanes.calledOff(led.map(S.fleet).join(", ")), "info", 8000);
+      // A fleet keeps nothing any more once one of its warships alone is called off (docs/operations.md section 5.9).
+      if (dropped.length) this.toasts.show(S.lanes.dropped(dropped.map(S.fleet).join(", ")), "info", 8000);
+    });
     this.syncPending();
     this.requestDraw();
   }
@@ -1891,9 +1922,10 @@ export class Game {
       return;
     }
     const behind = this.editing === undefined && army.queue.some((m) => m.kind === MissionKind.FRONT && (m.ports.length || m.coast.length));
-    if (!this.sendToArmy(orderCommand(army, task, this.editing))) return;
-    if (behind) this.toasts.show(S.behindFront(task.kind === TaskKind.OCCUPY), "info", 10_000);
-    if (mission) this.tellShared(army, mission);
+    const seq = this.sendToArmy(orderCommand(army, task, this.editing));
+    if (!seq) return;
+    if (behind) this.whenTaken([seq], () => this.toasts.show(S.behindFront(task.kind === TaskKind.OCCUPY), "info", 10_000));
+    if (mission) this.tellShared(seq, army, mission);
   }
 
   /** What a front that is pointed at comes to: which ports it is about, and how far the divisions of the army go. */
@@ -1905,9 +1937,11 @@ export class Game {
   }
 
   /** Others that hold the same border with a front of their own, rather than as one field army. */
-  private tellShared(army: Army, front: Mission) {
+  private tellShared(seq: number, army: Army, front: Mission) {
     const { others, cells, fields, on } = sharers(army, front, this.hl.armies);
-    if (others.length) this.toasts.show(S.sharedFront(others.map((a) => a.name), cells, fields, on), "info", 10_000);
+    if (!others.length) return;
+    const text = S.sharedFront(others.map((a) => a.name), cells, fields, on);
+    this.whenTaken([seq], () => this.toasts.show(text, "info", 10_000));
   }
 
   private editedMission() {
@@ -2416,7 +2450,7 @@ export class Game {
     const together = ashore && !append && ships.length > 0 && going.length > 0;
     const ways = together ? waysOver(this.store, going, dest, (id) => this.store.division(id)?.province ?? -1) : [];
     const escort = ways === undefined || !!ways?.length; // as long as nobody here can tell, the staff sees who walks
-    if (going.length < this.selected.size && !escort) this.toasts.show(going.length ? S.shipsStayBehind : S.shipsStay, going.length ? "info" : "error");
+    if (!going.length) this.toasts.show(S.shipsStay, "error");
     const { ids: prey, sea } = append || this.troops().length ? { ids: [], sea: dest } : this.prey.at(this.store, dest, performance.now());
     const { fleets, others } = this.wholeFleets(going);
     const move = (seq: number, ids: readonly number[], to = dest) => {
@@ -2426,9 +2460,10 @@ export class Game {
     };
     if (escort) {
       const seq = this.session.order({ case: "escortShips", value: { ships, troops: going, province: dest } });
-      if (move(seq, going)) this.convoys.add(seq);
-      const left = this.leaving(ships);
-      if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
+      if (move(seq, going)) {
+        this.convoys.add(seq);
+        this.tellLeft(seq, ships);
+      }
       this.syncPending();
       return this.requestDraw();
     }
@@ -2439,12 +2474,19 @@ export class Game {
       const seq = this.session.order({ case: "moveFleet", value: { fleet: number, destination: dest, append } });
       if (!move(seq, ships)) return;
       const home = this.store.fleets.find((f) => f.number === number)?.watch?.home ?? dest;
-      if (home !== dest && this.leaving(ships).length < ships.length) this.whenAccepted.set(seq, S.lanes.moved(S.fleet(number), provinceName(this.store, dest)));
-      // The fleet goes without those that retreat. When none can go, the refusal says it.
-      const left = this.leaving(ships);
-      if (left.length && left.length < ships.length) this.toasts.show(S.shipsLeft(left.map((d) => d.name).join(", ")));
+      if (home !== dest && this.leaving(ships).length < ships.length) {
+        const text = S.lanes.moved(S.fleet(number), provinceName(this.store, dest));
+        this.whenTaken([seq], () => this.toasts.show(text));
+      }
+      this.tellLeft(seq, ships);
     }
-    for (const id of others) if (!move(this.session.move(id, dest, append), [id])) return;
+    const alone: number[] = [];
+    for (const id of others) {
+      const seq = this.session.move(id, dest, append);
+      if (!move(seq, [id])) return;
+      alone.push(seq);
+    }
+    if (going.length < this.selected.size) this.whenTaken(alone, () => this.toasts.show(S.shipsStayBehind));
     this.syncPending();
     this.requestDraw();
   }
@@ -2489,9 +2531,9 @@ export class Game {
     const accepted = r.status === CommandStatus.ACCEPTED;
     // One that is refused changes nothing, and no plan comes of it.
     if (this.regroups.delete(r.clientSeq) && accepted) this.regrouped = true;
-    const news = this.whenAccepted.get(r.clientSeq);
-    this.whenAccepted.delete(r.clientSeq);
-    if (news && accepted) this.toasts.show(news);
+    const waiting = this.whenAnswered.get(r.clientSeq);
+    this.whenAnswered.delete(r.clientSeq);
+    for (const hear of waiting ?? []) hear(accepted);
     const moves = this.pending.get(r.clientSeq);
     if (accepted) {
       this.pending.delete(r.clientSeq); // the plan that follows has it
