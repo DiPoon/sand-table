@@ -93,6 +93,8 @@ test("what happens at sea is one notice each, and leads there while the match ru
     await page.mouse.up();
     await expect.poll(() => offCentre(page, sea)).toBeLessThan(5);
     await page.screenshot({ path: "test-results/screens/navy-news.png" });
+    // No more of them: told anew every few days, they would push out what the steps below look at.
+    await page.evaluate(() => { delete (window.sandtable.store as { lostIn?: unknown }).lostIn; });
   });
 
   await test.step("a fleet that beats an enemy says so, and one that is sent away what it leaves to itself", async () => {
@@ -150,7 +152,8 @@ test("what happens at sea is one notice each, and leads there while the match ru
     await page.mouse.move(5, 400); // on none of them, which it would hold
     await fall("런던", "리즈");
     await expect(great).toHaveText("런던의 생산 시설·보급 허브 빼앗김");
-    await expect(toast(page, "리즈의 생산 시설·보급 허브 빼앗김")).not.toHaveClass(/great/);
+    // In the list: what the running match tells by itself, as of factories that stop, may have pushed the small one out by now.
+    await expect(line(page, "리즈의 생산 시설·보급 허브 빼앗김")).not.toHaveClass(/great/);
     await page.evaluate(() => {
       const g = window.sandtable as unknown as { announce(text: string, kind: string, ms: number): void };
       for (let i = 1; i <= 130; i++) g.announce(`작은 소식 ${i}`, "info", 600_000);

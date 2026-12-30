@@ -55,6 +55,27 @@ describe("what a corps is at", () => {
     expect(short(army(1, { parent: 9 }), [], [field])).toBe("야전군 작전");
   });
 
+  it("is said to wait at sea if all of it is there, and to be apart if some are", () => {
+    const front = army(1, { queue: [mission(MissionKind.FRONT)], orderIds: [1n], running: true, wait: Wait.APART });
+    const at = (corps: Army, more: Partial<Division>, ...provinces: number[]) => {
+      const store = makeStore(provinces.map((province, i) => division(i + 1, { province, ...more })), [corps]);
+      store.afloat = (d) => d.province === 3;
+      return standing(store, corps, [corps]);
+    };
+    const waits = { short: "바다에서 기다림", text: S.standing.adrift(2), waits: true };
+    expect(at(front, {}, 3, 3)).toEqual(waits);
+    expect(at(front, {}, 3, 1).short).toBe("일부 떨어져 있음");
+    // Driven back from the shore where they were to gather, too worn to land there.
+    const landing = army(1, { destination: 2, wait: Wait.APART });
+    const worn = { path: [2], halt: Halt.ORGANIZATION };
+    expect(at(landing, worn, 3, 3)).toEqual(waits);
+    expect(at(landing, worn, 3, 1).short).toBe("일부 떨어져 있음");
+    // All where they were to gather, with their operations stopped: to run these is no help at sea, which the notice says too.
+    const lies = { ...front, running: false, gathered: true, wait: Wait.PAUSED };
+    for (const corps of [lies, { ...lies, gathered: false }]) expect(at(corps, {}, 3, 3)).toEqual({ short: "바다에서 기다림", text: S.standing.mooredText, waits: true });
+    expect(at(lies, {}, 1, 1).short).toBe("모임");
+  });
+
   it("is not said to stand still while divisions of it are on the water", () => {
     const at = (more: Partial<Division>) => {
       const store = makeStore([division(1, more)], [army(1)]);
@@ -106,6 +127,16 @@ describe("what a corps is at", () => {
     expect(told(true, 1, 2).short).toBe("호위받아 건너는 중");
     expect(told(true, 1).short).toBe("1개 호위받아 건너는 중");
     expect(told(true, 3).short).toBe("나설 사단 없음");
+    // Who was driven back from the shore does not cross any more, be it one of them or all.
+    const back = (...afloat: number[]) => {
+      const store = makeStore([1, 2].map((id) => division(id, afloat.includes(id) ? { province: 3 } : { path: [2] })), [army(1)]);
+      store.afloat = (d) => d.province === 3;
+      store.escorts = [{ ships: [9], troops: [1, 2], gather: 1, waters: 3, to: 2, sailing: true }];
+      return standing(store, army(1), [army(1)]);
+    };
+    expect(back(1, 2)).toEqual({ short: "바다에서 기다림", text: S.standing.adrift(2), waits: true });
+    expect(back(1).short).toBe("바다에서 기다림");
+    expect(back().short).toBe("호위받아 건너는 중");
     // What the others wait for is not hidden by the few that cross.
     a.wait = Wait.NO_PATH;
     const stuck = told(true, 3);

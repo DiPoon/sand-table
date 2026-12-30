@@ -5,6 +5,7 @@
 import { BrokenEscort_Reason } from "./gen/sandtable/v1/staff_pb";
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { type Alarm, alarms, type Held, heldLands } from "./alarm";
+import { standsAtSea } from "./fleets";
 import { stopsOf } from "./ops";
 import { followers } from "./standing";
 import { type Chase, type Division, type Escort, RAIL_DAY, type StaticInfo, type Store } from "./store";
@@ -219,8 +220,6 @@ export class SeaWatch {
   private sentHome = new Set<number>();
   /** By sea: those that wait there for an order. */
   private idlers = new Map<number, Idlers>();
-  /** Those that were driven into the water, which is told by itself, until they go on. */
-  private readonly washed = new Set<number>();
 
   /** Starts over from a view that is not the next one: what it shows is no news. */
   reset() {
@@ -254,7 +253,6 @@ export class SeaWatch {
     this.lostLand.clear();
     this.sentHome.clear();
     this.idlers.clear();
-    this.washed.clear();
   }
 
   observe(store: Store): SeaEvent[] {
@@ -293,7 +291,7 @@ export class SeaWatch {
     const { chases, convoys } = this;
     const beaten = [...this.dropped(store), ...this.lost(store)];
     if (last) news.push(...this.fought(store, last, chases, convoys, beaten));
-    news.push(...this.sighted(store, !last), ...beaten, ...this.worn(store, !last), ...this.unguarded(store), ...this.idle(store, last), ...this.crossed(store), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.wentBack(store), ...this.left(store));
+    news.push(...this.sighted(store, !last), ...beaten, ...this.worn(store, !last), ...this.unguarded(store), ...this.idle(store), ...this.crossed(store), ...this.arrived(store), ...this.bare(store), ...this.won(store), ...this.wentBack(store), ...this.left(store));
     const ports = new Set(store.provinces.flatMap((_, p) => (store.isPort(p) ? [p] : [])));
     const won = [...ports].filter((p) => !this.ports.has(p));
     this.ports = ports;
@@ -594,17 +592,13 @@ export class SeaWatch {
   /**
    * Divisions that stand at sea for a day with no order, all of one sea together. They may have come there after the others
    * were sent on, and nothing on the map stands out about them. Told once; and once more if some go on and the rest do not.
-   * Not of those that wait for the rest of their corps or of a convoy.
+   * Those that were driven into the water are told of again by this: a day later they are easily forgotten.
+   * Not of those that wait for the rest of their corps or of a convoy ({@link standsAtSea}).
    */
-  private idle(store: Store, last: ReadonlyMap<number, Seen> | null): SeaEvent[] {
-    const convoys = new Set(store.escorts.flatMap((e) => e.troops));
-    const gathering = new Set(store.armies.filter((a) => a.destination !== undefined).flatMap((a) => followers(store, a, store.armies)).map((d) => d.id));
+  private idle(store: Store): SeaEvent[] {
     const at = new Map<number, number[]>();
     for (const d of store.divisions) {
-      const stands = d.own && store.afloat(d) && !store.isShip(d) && !d.retreating && !d.path.length && !d.waypoints.length;
-      if (!stands) this.washed.delete(d.id);
-      else if (last?.get(d.id)?.retreating) this.washed.add(d.id);
-      if (!stands || convoys.has(d.id) || this.washed.has(d.id) || gathering.has(d.id)) continue;
+      if (!standsAtSea(store, d)) continue;
       at.set(d.province, [...at.get(d.province) ?? [], d.id]);
     }
     for (const sea of this.idlers.keys()) if (!at.has(sea)) this.idlers.delete(sea);

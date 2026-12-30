@@ -154,7 +154,7 @@ describe("what frees a factory without room", () => {
       expect(cut).toEqual(ours.filter((id) => !waits(id) && (!hub(id) || raises) && alone(id)));
       const survey = new Survey(store);
       expect(ours.map((id) => adviceFor(store, id, survey))).toEqual(ours.map((id) => adviceFor(store, id)));
-      expect(cut).toEqual(ours.filter((id) => adviceFor(store, id, survey) === "cut"));
+      expect(cut).toEqual(ours.filter((id) => ["cut", "noHub", "onlyHub"].includes(adviceFor(store, id, survey))));
       told.add(cut.length);
     }
     expect(told.size).toBeGreaterThan(4);
@@ -184,7 +184,7 @@ describe("what frees a factory without room", () => {
       const survey = new Survey(store);
       const ids = row.slice(0, stopped);
       expect(cutOff(store, ids, survey)).toEqual(room ? [] : ids);
-      expect(new Set(ids.map((id) => adviceFor(store, id, survey)))).toEqual(new Set([room ? "full" : "cut"]));
+      expect(new Set(ids.map((id) => adviceFor(store, id, survey)))).toEqual(new Set([room ? "full" : "noHub"]));
       return steps;
     };
     for (const room of [false, true]) expect(looked(150, room)).toBeLessThan(looked(1, room) + 200);
@@ -216,8 +216,8 @@ describe("what frees a factory without room", () => {
     expect(adviceFor(store, 0)).toBe("use"); // nothing is raised at all
     turn(store, ProductionKind.RAISE);
     expect(adviceFor(store, 0)).toBe("noCorps");
-    // The only hub of its land: a way out is not what it needs, but it is told as one that has none.
-    expect(adviceFor(store, 3)).toBe("cut");
+    // The only hub of its land, and nobody else's land next to it: there is no way to win back.
+    expect(adviceFor(store, 3)).toBe("onlyHub");
     store.divisions = corps(1, 0);
     expect(adviceFor(store, 3)).toBe("noCorps");
     expect(cutOff(store, [0, 3])).toEqual([3]);
@@ -316,7 +316,7 @@ describe("what frees a factory without room", () => {
     };
     const own = (stock: number) => ({ own: { stock, factoryWork: 0, hubWork: 0 } });
     expect(full(own(store.storage(store.provinces[0]) - 1))).toBe("");
-    expect(full(own(store.storage(store.provinces[0])))).toBe("칸이 가득 차 공장이 멈춤 · 닿는 허브에 자리가 거의 없습니다. 자동 생산 목록의 사단 창설을 켜면 남는 생산품을 씁니다");
+    expect(full(own(store.storage(store.provinces[0])))).toBe("칸이 가득 차 생산 시설이 멈춤 · 닿는 허브에 자리가 거의 없습니다. 자동 생산 목록의 사단 창설을 켜면 남는 생산품을 씁니다");
     store.supply.saving = [0];
     expect(fullText(store, 0)).toContain("쓸 몫으로 쌓아 두고 있습니다");
     store.supply.pent = [0];
@@ -326,6 +326,25 @@ describe("what frees a factory without room", () => {
     expect(full({ inBattle: true })).toBe("");
     expect(S.lack[Lack.WAITING]).toContain("차례를 기다림");
     expect(S.lack[Lack.NARROW]).toContain("구간이 좁음");
+  });
+
+  it("is that there is no other hub, where none was cut off and none can be won", () => {
+    const store = make();
+    store.provinces[2].hub = 0;
+    expect(adviceFor(store, 0)).toBe("noHub");
+    expect(S.advice.noHub).not.toMatch(/길|다른/);
+    // Its own hub is no way out, and there is no other one.
+    store.provinces[0].hub = 1;
+    turn(store, ProductionKind.RAISE);
+    expect(adviceFor(store, 0)).toBe("onlyHub");
+    store.provinces[0].hub = 0;
+    // Behind a battle on own land there is one, and land of others next to it may hold one.
+    store.provinces[2].hub = 1;
+    store.provinces[1].inBattle = true;
+    expect(adviceFor(store, 0)).toBe("cut");
+    store.provinces[1].inBattle = false;
+    store.provinces[2] = { ...store.provinces[2], controller: 2, own: undefined };
+    expect(adviceFor(store, 0)).toBe("cut");
   });
 
   it("is to win back the way where no hub can be reached, and to take back the order that fills it up", () => {

@@ -336,7 +336,7 @@ describe("what those at sea are doing", () => {
     const waits = [S.lanes.drivenBack(0), true];
     expect(card(ours(1, 4), ours(2, 4))).toEqual(waits);
     expect(card(ours(1, 4))).toEqual(waits); // the other is ashore, or lost
-    expect(convoyText(store, convoy).text).toBe("밀려난 사단 1개 곁에서 기다림 · 그 사단을 다시 보낼 때까지");
+    expect(convoyText(store, convoy).text).toBe("밀려난 사단 1개 곁에서 기다림 · 그 사단을 골라 내 해안이나 가던 해안으로 우클릭하세요");
     // Not while one still falls back or has somewhere to go, nor as they are about to go on board.
     expect(card(ours(1, 4), ours(2, 4, { retreating: true }))[1]).toBe(false);
     expect(card(ours(1, 4), ours(2, 4, { path: [5] }))[1]).toBe(false);
@@ -805,7 +805,7 @@ describe("news of the sea", () => {
     const news = idle();
     expect(news).toMatchObject([{ troops: [1, 2], province: 3, left: false, again: true }]);
     expect(text(news)).toMatchObject([{ divisions: [1, 2], province: 3 }]);
-    expect(text(news)[0].text).toBe("사단 2개가 P3에서 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내리고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다");
+    expect(text(news)[0].text).toBe("사단 2개가 P3에서 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내려서 회복하고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다");
     expect(idle([], 2 * day)).toEqual([]);
     // One that comes later only changes what that notice says.
     expect(idle([ours(3, 3)])).toMatchObject([{ troops: [1, 2, 3], again: false }]);
@@ -814,7 +814,7 @@ describe("news of the sea", () => {
     const left = idle();
     expect(left).toMatchObject([{ troops: [3], left: true, again: true }]);
     expect(text(left)[0].text).toContain("사단 1개가 P3에 남아 명령을 기다립니다");
-    // Not of those that wait for a convoy, or for the rest of their corps, nor of those it was told that they were driven there.
+    // Not of those that wait for a convoy, or for the rest of their corps.
     begin([ours(1, 3), ours(2, 3, { army: 1 }), ours(3, 3, { retreating: true }), ship(8, 3)]);
     const plan = create(StaffPlanSchema, { escorts: [{ ships: [8], troops: [1], gather: 3, waters: 3, to: 5, sailing: false }], armies: [{ id: 1, destination: 3 }] });
     const told = [];
@@ -822,7 +822,30 @@ describe("news of the sea", () => {
       store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...(i ? {} : { armies: [{ id: 1 }], divisions: [ours(3, 3)] }) }), plan);
       told.push(...watch.observe(store).filter((e) => e.kind === "idle"));
     }
-    expect(told).toEqual([]);
+    // One that was driven there is told of again after a day.
+    expect(told).toMatchObject([{ troops: [3], again: true }]);
+  });
+
+  it("tells again of those that were driven back from the shore, however they were sent", () => {
+    // Sent by themselves they have no way left; with warships they stay among those that these went with; and those of a corps
+    // that gathers there keep the way that they are too worn to go.
+    const worn = { path: [4], halt: Halt.ORGANIZATION };
+    const ways: [string, { army?: number; path?: number[]; halt?: Halt }, MessageInitShape<typeof StaffPlanSchema>][] = [
+      ["by themselves", {}, {}],
+      ["with warships", {}, { escorts: [{ ships: [8], troops: [1], gather: 1, waters: 2, to: 4, sailing: true }] }],
+      ["with their corps", { army: 1, ...worn }, { armies: [{ id: 1, destination: 4 }] }],
+      ["with their corps, fit", { army: 1 }, { armies: [{ id: 1, destination: 4 }] }],
+      ["with their field army", { army: 1, ...worn }, { armies: [{ id: 1, parent: 9 }, { id: 9, field: true, destination: 4 }] }],
+    ];
+    for (const [how, more, plan] of ways) {
+      begin([ours(1, 3, { ...more, retreating: true }), ship(8, 3)]);
+      const at: number[] = [];
+      for (let i = 0; i < 3 * RAIL_DAY; i++) {
+        store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...(i ? {} : { armies: [{ id: 1 }], divisions: [ours(1, 3, more)] }) }), create(StaffPlanSchema, plan));
+        at.push(...watch.observe(store).filter((e) => e.kind === "idle").map(() => i));
+      }
+      expect([how, at]).toEqual([how, [RAIL_DAY]]);
+    }
   });
 
   it("puts losses close to each other in one story, with the sea where most of it was and the enemies seen there", () => {
