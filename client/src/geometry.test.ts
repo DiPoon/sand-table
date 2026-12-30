@@ -15,6 +15,7 @@ import {
   battleRows,
   towards,
   waterLabelCells,
+  type CityName,
   type Point,
 } from "./geometry";
 import { edgeKey, StaticInfo, type Division } from "./store";
@@ -394,7 +395,7 @@ describe("networkWeights", () => {
 
 describe("shownCities", () => {
   const city = (id: number, level: number, x: number, y = 0) => ({ id, level, x, y, w: 40, h: 16 });
-  const ids = (cities: ReturnType<typeof city>[], most = 99) => shownCities(cities, most).map((c) => c.id);
+  const ids = (cities: ReturnType<typeof city>[], most = 99) => shownCities(cities, most, 0, (c) => c).map((c) => c.id);
 
   it("names the largest factories first, as many as asked", () => {
     expect(ids([city(1, 2, 0), city(2, 10, 100), city(3, 7, 200)], 2)).toEqual([2, 3]);
@@ -404,13 +405,21 @@ describe("shownCities", () => {
     expect(ids([city(1, 5, 0), city(2, 9, 30)])).toEqual([2]);
     expect(ids([city(1, 5, 0), city(2, 9, 30), city(3, 2, 0, 20)])).toEqual([2, 3]);
     expect(ids([city(1, 5, 0), city(2, 9, 41)])).toEqual([2, 1]);
-    expect(shownCities([city(1, 5, 0), city(2, 9, 41)], 99, 2).map((c) => c.id)).toEqual([2]);
+    expect(shownCities([city(1, 5, 0), city(2, 9, 41)], 99, 2, (c) => c).map((c) => c.id)).toEqual([2]);
   });
 
   it("lets a large city try its other places before a smaller one has its turn", () => {
     const second = { ...city(2, 9, 10), others: [{ x: 10, y: 8 }, { x: 10, y: 20 }] };
-    const shown = shownCities([city(1, 10, 0), second, city(3, 3, 10, 22)], 99);
+    const shown = shownCities([city(1, 10, 0), second, city(3, 3, 10, 22)], 99, 0, (c: CityName) => c);
     expect(shown.map(({ id, x, y }) => [id, x, y])).toEqual([[1, 0, 0], [2, 10, 20]]);
+  });
+
+  it("works out the places of no more than get their turn", () => {
+    const asked: number[] = [];
+    const cities = [city(1, 2, 0), city(2, 7, 100), city(3, 7, 110), city(4, 10, 200), city(5, 7, 300), city(6, 1, 400)];
+    const shown = shownCities(cities, 3, 0, (c) => (asked.push(c.id), c));
+    expect(shown.map((c) => c.id)).toEqual([4, 2, 5]);
+    expect(asked).toEqual([4, 2, 3, 5]);
   });
 
   it("does not depend on where the map is", () => {

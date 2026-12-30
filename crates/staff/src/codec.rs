@@ -34,8 +34,9 @@ const MAGIC: [u8; 4] = *b"STAF";
 ///
 /// 20부터 군단의 성향은 플레이어가 고른 것이 아니라, 사단의 자리를 나눌 때 앉아 있던 군단장의 것이다. 돌아왔을 때 다른 성향의 사람이
 /// 앉아 있으면 자리를 다시 나눈다. 21부터 바다의 집결이 부르지 않는 사단([`Army::uncalled`])과, 그때까지 본 가장 큰 사단 번호, 적
-/// 군함이 보여 보급을 보내지 못한 바다를 적는다.
-const FORMAT: u32 = 21;
+/// 군함이 보여 보급을 보내지 못한 바다를 적는다. 22부터 야전군의 구간([`Army::sectors`])과 그것을 나눈 줄을 적는다: 다음에 나눌 때
+/// 군단이 맡던 차례를 잇는다.
+const FORMAT: u32 = 22;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -46,7 +47,6 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
         fleets,
         left,
         owners,
-        divided,
         marches,
         waiting,
         newest,
@@ -71,7 +71,6 @@ pub(crate) fn write(map: &Map, faction: FactionId, plans: &Plans) -> Vec<u8> {
     if let Some(owners) = owners {
         e.hash(owners);
     }
-    write_all(&mut e, divided, |e, army| e.u32(army.0));
     write_all(&mut e, marches, |e, march| {
         let March {
             division,
@@ -132,7 +131,6 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
         fleets: read_fleets(&mut d, map)?,
         left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
         owners: d.bool()?.then(|| d.hash()).transpose()?,
-        divided: read_all(&mut d, 4, |d| Ok(ArmyId(d.u32()?)))?,
         marches: read_all(&mut d, 9, |d| {
             Ok(March {
                 division: DivisionId(d.u32()?),
@@ -540,7 +538,8 @@ fn write_army(e: &mut Encoder, army: &Army) {
         uncalled,
         lies_at,
         pins,
-        sectors: _,
+        sectors,
+        line,
         sweep_lost,
         gathered,
         ended,
@@ -578,6 +577,8 @@ fn write_army(e: &mut Encoder, army: &Army) {
     });
     write_place(e, *lies_at);
     write_shares(e, pins);
+    write_shares(e, sectors);
+    write_shares(e, line);
     e.bool(*sweep_lost);
     e.bool(*gathered);
     e.bool(ended.is_some());
@@ -640,6 +641,8 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Army>
     }
     army.uncalled = at_sea.then_some(uncalled);
     army.pins = read_shares(d, map)?;
+    army.sectors = read_shares(d, map)?;
+    army.line = read_shares(d, map)?;
     army.sweep_lost = d.bool()?;
     army.gathered = d.bool()?;
     if d.bool()? {
@@ -1316,14 +1319,13 @@ mod tests {
         }
     }
 
-    /// 참모가 계산하는 것은 맡기지 않는다: 다시 나누라는 표시, 야전군의 구간, 뷰를 보고 아는 까닭, 군단의 이름.
+    /// 참모가 계산하는 것은 맡기지 않는다: 다시 나누라는 표시, 뷰를 보고 아는 까닭, 군단의 이름.
     #[test]
     fn what_the_staff_works_out_is_not_kept() {
         let (map, mut desk) = desk(3);
         let bare = plans(&map, &desk);
         let army = &mut desk.armies[0];
         army.redeploy = true;
-        army.sectors.push((ProvinceId(0), ArmyId(1)));
         army.wait = Some(Wait::Partial);
         army.name.push('B');
         assert_eq!(plans(&map, &desk), bare);
@@ -1526,7 +1528,8 @@ mod tests {
             uncalled: Some(ids(&[1, 4])),
             lies_at: None,
             pins: Vec::from([(at(0), ArmyId(1))]),
-            sectors: Vec::new(),
+            sectors: Vec::from([(at(0), ArmyId(1)), (at(3), ArmyId(2))]),
+            line: Vec::from([(at(3), ArmyId(2)), (at(0), ArmyId(1))]),
             sweep_lost: true,
             gathered: false, // 이웃한 둘이 다르다: 자리가 바뀌면 드러난다
             ended: Some((19, Ending::Destroy)),
@@ -1686,7 +1689,6 @@ mod tests {
             fleets,
             left: Vec::from([(ArmyId(1), Vec::from([at(3)]))]),
             owners: Some(Hash([9; 32])),
-            divided: Vec::from([ArmyId(1)]),
             marches: Vec::from([March {
                 division: DivisionId(1),
                 goals: Vec::from([at(3)]),

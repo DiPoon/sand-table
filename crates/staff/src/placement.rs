@@ -14,6 +14,7 @@ use crate::coast::{self, Landing, Owners, Seat, Stand, Stretch};
 use crate::costs::{Entry, HomeCosts, entries};
 use crate::desk;
 use crate::division::{Assignment, Division};
+use crate::lineup;
 use crate::map::Map;
 use crate::objectives::{Coast, Enemy, Mission};
 use crate::path::Pathfinder;
@@ -224,6 +225,9 @@ impl Deployment<'_> {
         for stretch in stretches {
             let plan = stretch.plan(self.map, owners, self.landings, &stands);
             let alarmed = plan.is_some();
+            // 다른 땅에 있던 구간은 이 땅의 줄과 견주지 않는다. 잃은 칸은 어느 땅의 것이었는지 모르므로 함께 본다.
+            let near =
+                |p: ProvinceId| stretch.has(p) || owners.control[p.index()] != Some(owners.us);
             let sent = plan.unwrap_or_default();
             let free = |i: &usize| sent.iter().all(|c| c.0 != *i);
             let here = stretch.troops.iter().copied().filter(free);
@@ -240,7 +244,8 @@ impl Deployment<'_> {
                 cells.sort_unstable();
                 cells.dedup();
                 if army.field {
-                    let sectors = line_up(self.map, &cells).into_iter().enumerate();
+                    let line = self.in_order(line_up(self.map, &cells), army, near);
+                    let sectors = line.into_iter().enumerate();
                     guard.sectors.extend(sectors.map(|(rank, p)| {
                         // 구간은 거기에 가장 많이 세우는 군단의 것이다. 아무도 서지 않으면 지정한 군단, 그다음은 줄의 차례다.
                         let there = posts.iter().filter(|post| post.1 == p);
@@ -255,16 +260,19 @@ impl Deployment<'_> {
                     }));
                 }
                 guard.cells.extend(cells);
-                guard.cells.extend(stretch.due);
+                guard.cells.extend(stretch.due.iter().copied());
                 guard.posts.extend(posts);
                 continue;
             }
             guard.cells.extend(seats.iter().map(|s| s.0));
-            guard.cells.extend(stretch.due);
+            guard.cells.extend(stretch.due.iter().copied());
             if !army.field {
                 guard.parties.push((here, seats));
                 continue;
             }
+            let line = seats.iter().map(|s| s.0).collect();
+            let line = self.in_order(line, army, near);
+            seats.sort_by_key(|s| line.iter().position(|&p| p == s.0));
             let groups = here.chunk_by(|&a, &b| divisions[a].corps == divisions[b].corps);
             let mut groups: Vec<_> = groups
                 .map(|group| {
@@ -310,7 +318,6 @@ impl Deployment<'_> {
             }
             guard.parties.extend(groups.into_iter().map(|g| (g.1, g.2)));
         }
-        guard.sectors.sort_unstable();
         guard
     }
 
@@ -437,7 +444,9 @@ impl Deployment<'_> {
         let parties = groups.into_iter().map(|group| {
             let corps = divisions[group[0]].corps;
             let mine = sectors.iter().filter(|s| Some(s.1) == corps);
-            (group, mine.map(|s| s.0).collect())
+            let mut mine: Vec<_> = mine.map(|s| s.0).collect();
+            mine.sort_unstable();
+            (group, mine)
         });
         (parties.collect(), sectors)
     }
@@ -591,7 +600,7 @@ impl Deployment<'_> {
         area: &[ProvinceId],
         divisions: &[Division],
     ) -> Sectors {
-        let line = line_up(self.map, area);
+        let line = self.in_order(line_up(self.map, area), army, |_| true);
         let ours = |p: ProvinceId| self.ours(p);
         let attacking = line.iter().any(|&p| !ours(p));
         let mut best = vec![None; line.len()];
@@ -641,13 +650,21 @@ impl Deployment<'_> {
                 }
             }
         }
-        let mut sectors: Vec<_> = line
+        let best = best
             .into_iter()
-            .zip(best)
-            .map(|(p, score)| (p, score.expect("하나 이상의 가용 군단이 있다").4))
-            .collect();
-        sectors.sort_unstable();
-        sectors
+            .map(|score| score.expect("하나 이상의 가용 군단이 있다").4);
+        line.into_iter().zip(best).collect()
+    }
+
+    /// 줄 `line`을 지난 구간([`Army::line`])의 차례에 맞춘 것. 지난 구간의 칸은 `near`인 것만 본다.
+    fn in_order(
+        &self,
+        line: Vec<ProvinceId>,
+        army: &Army,
+        near: impl Fn(ProvinceId) -> bool,
+    ) -> Vec<ProvinceId> {
+        let before = army.line.iter().copied().filter(|s| near(s.0));
+        lineup::in_order(self.map, line, &before.collect::<Vec<_>>(), &army.pins)
     }
 
     /// 우리 칸으로만 이어진 땅으로 가른 [`lands`].

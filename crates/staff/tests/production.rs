@@ -1661,6 +1661,41 @@ fn raising_goes_on_whatever_the_goal_of_the_stock() {
     }
 }
 
+/// 허브가 둘이면 둘 다 조금씩 덜 찬 데서 멎을 수 있다. 목표 위가 그만큼 비어 있어도, 창설을 벌인다.
+#[test]
+fn raising_begins_though_each_of_two_hubs_stays_a_little_short() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut world = strip(7, &[2, 4], &[]);
+    world.rules = data::load(&dir, "europe").unwrap().rules;
+    for hub in [2, 4] {
+        world.provinces[hub].hub = 1;
+    }
+    let enemy = 7;
+    world.provinces[enemy].edges.push(sim::testkit::edge(6));
+    world.provinces[6].edges.push(sim::testkit::edge(enemy));
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 6, Some(army));
+    let mut game = Match::new(world);
+    let mut list = game.list(&[Line::Stock, Line::Raise]);
+    list.stock = 900;
+    game.give(&list);
+    // 허브는 저마다 2,000을 쌓고 목표는 둘이 합쳐 3,600이다.
+    let hold = |game: &mut Match, stock: i64| {
+        for hub in [2, 4] {
+            game.state.provinces[hub].stock = stock * PRODUCT;
+        }
+        game.run(1);
+    };
+    for _ in 0..60 {
+        hold(&mut game, 1800);
+    }
+    assert!(game.works().is_empty(), "{:?}", game.works());
+    for _ in 0..60 {
+        hold(&mut game, 1890); // 목표 위에 180이 있다. 빈 자리는 저마다 한 번에 보내는 가장 적은 양(120)보다 좁다
+    }
+    assert!(!game.works().is_empty());
+}
+
 /// 먼저 모으는 허브가 차고 나면, 목록이 거기에 벌인 창설은 그 재고를 헐지 않는다. 재고 목표가 무엇이든 그렇다.
 #[test]
 fn raising_leaves_a_hub_that_gathers_full() {
@@ -1691,6 +1726,144 @@ fn raising_leaves_a_hub_that_gathers_full() {
             let now = stock(&game);
             assert!(now >= full * 95 / 100, "{case:?}: {}", now / PRODUCT);
         }
+    }
+}
+
+/// 차례를 기다리느라 멈춘 일은, 값이 얼마 남았든 허브에 남는 것이 있고 길이 열려 있으면 이어져 끝난다(이슈 #264). 칸에 있는
+/// 것으로는 모자라지만 모자란 것이 적어 보내지 않는 사이에 끼이지 않는다.
+#[test]
+fn what_waits_for_its_turn_is_finished_however_little_is_left() {
+    // 일에 남은 값과, 전선의 칸에 사단의 비축을 넘어 있는 재고.
+    let left = [10, 60, 100, 130, 160, 300];
+    for case in left
+        .into_iter()
+        .flat_map(|left| [0, 10, 44].map(|spare| (left, spare)))
+    {
+        let (left, spare) = case;
+        let (mut world, _) = rich(1);
+        for (a, b) in [(1, 2), (2, 3), (3, 11)] {
+            add_rail(&mut world, a, b, 1);
+        }
+        world.initial_stock = 0;
+        let mut game = Match::new(world);
+        let list = game.list(&[]);
+        game.give(&list);
+        // 우리 땅에 만드는 것도 쌓인 것도 없고, 전선의 칸에 있는 것은 모두 사단의 몫이다. 그러면 일이 차례를 기다린다.
+        let dry = |game: &mut Match| {
+            for province in &mut game.state.provinces {
+                (province.stock, province.factory) = (0, 0);
+            }
+            game.state.sends[0].list.clear();
+            game.state.provinces[3].stock = 150 * PRODUCT;
+        };
+        let remains = |game: &mut Match, left: i64| {
+            let mut rails = game.state.rails.iter_mut();
+            let rail = rails.find(|r| (r.a, r.b) == (p(3), p(11))).unwrap();
+            rail.work = (500 - left) * PRODUCT;
+        };
+        // 멈추기 전에 끝나지 않게, 그때까지는 많이 남겨 둔다.
+        remains(&mut game, 300);
+        dry(&mut game);
+        game.look();
+        game.step(vec![Basic::BuildRail {
+            route: vec![p(3), p(11)],
+            level: 2,
+            by: None,
+        }]);
+        for _ in 0..40 {
+            if game.works()[0].paused() {
+                break;
+            }
+            dry(&mut game);
+            remains(&mut game, 300);
+            game.look();
+            game.step(Vec::new());
+        }
+        assert!(game.works()[0].paused(), "{case:?}");
+        remains(&mut game, left);
+        // 허브가 모두 가득 찬다.
+        fill(&mut game);
+        for at in [0, 8, 16, 24] {
+            game.state.provinces[at].factory = 10;
+        }
+        let unit = game.world().unit_types[0].clone();
+        for d in &mut game.state.divisions {
+            (d.org, d.strength) = (unit.max_org, unit.max_strength);
+        }
+        game.state.provinces[11].stock = 0;
+        game.state.provinces[3].stock = (300 + spare) * PRODUCT;
+        game.look();
+        let (mut stops, mut stood) = (0, true);
+        for _ in 0..100 {
+            let Some(work) = game.works().first() else {
+                break;
+            };
+            stops += usize::from(work.paused() && !stood);
+            stood = work.paused();
+            game.step(Vec::new());
+        }
+        assert!(game.works().is_empty(), "{case:?}: {:?}", game.works());
+        assert!(stops <= 1, "{case:?}: {stops}");
+    }
+}
+
+/// 먼저 모으는 허브에서는 그렇게 잇지 않는다: 목록이 멈춰 둔 창설에 남은 값이 적고 모자란 것도 적지만, 이으면 모아 둔 것을
+/// 헐어 끝낸다. 옆 허브에 조금 남은 것이 그 일의 몫으로 오는 때다.
+#[test]
+fn what_waits_at_a_hub_that_gathers_does_not_draw_on_it() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let rules = data::load(&dir, "europe").unwrap().rules;
+    // 창설에 남은 값과, 옆 허브에 있는 재고.
+    for case in [(100, 50), (200, 100)] {
+        let (left, beside) = case;
+        let mut world = strip(5, &[1, 2], &[0, 1, 2, 3]);
+        world.rules = rules.clone();
+        world.provinces[0].factory = 3;
+        for hub in [1, 2] {
+            world.provinces[hub].hub = 2;
+        }
+        let enemy = 5;
+        world.provinces[enemy].edges.push(sim::testkit::edge(4));
+        world.provinces[4].edges.push(sim::testkit::edge(enemy));
+        let army = add_army(&mut world, 0, "A");
+        add_division(&mut world, 0, 4, Some(army));
+        let mut game = Match::new(world);
+        let mut list = game.list(&[Line::Stock, Line::Raise]);
+        list.stock = 300;
+        game.give(&list);
+        game.run(200);
+        let (province, on) = (p(2), true);
+        game.staff.order(&Order::Rally { province, on }).unwrap();
+        let waits = |w: &Work| matches!(w.job, Job::Raise { at, .. } if at == p(2)) && w.paused();
+        game.until("모으는 허브의 창설이 멈춘다", 200, |game| {
+            game.works().iter().any(waits)
+        });
+        // 그 일만 남기고, 모으는 허브는 가득 채운다. 더 만드는 것도, 다른 데서 쓰는 것도 없다.
+        let unit = game.world().unit_types[0].clone();
+        let full = game.world().rules.economy.storage(2);
+        let works = &mut game.state.factions[0].works;
+        let mut work = works.iter().find(|w| waits(w)).unwrap().clone();
+        let Job::Raise { progress, .. } = &mut work.job else {
+            unreachable!()
+        };
+        *progress = unit.raise_cost - left * PRODUCT;
+        *works = vec![work.clone()];
+        // 전선의 사단이 쓰는 것도 이 허브에서 나가므로, 창설이 헌 것만 보이게 사단을 치운다.
+        game.state.divisions.clear();
+        for province in &mut game.state.provinces[..5] {
+            (province.stock, province.factory) = (0, 0);
+        }
+        game.state.sends[0].list.clear();
+        game.state.provinces[1].stock = beside * PRODUCT;
+        game.state.provinces[2].stock = full;
+        game.look();
+        for _ in 0..60 {
+            game.step(Vec::new());
+            let stock = game.state.provinces[2].stock;
+            assert_eq!(stock, full, "{case:?}: {}", stock / PRODUCT);
+        }
+        let still = game.works().iter().find(|w| w.id == work.id);
+        assert!(still.is_some_and(Work::paused), "{case:?}: {still:?}");
     }
 }
 

@@ -156,6 +156,15 @@ describe("what frees a factory without room", () => {
       expect(ours.map((id) => adviceFor(store, id, survey))).toEqual(ours.map((id) => adviceFor(store, id)));
       expect(cut).toEqual(ours.filter((id) => ["cut", "noHub", "onlyHub"].includes(adviceFor(store, id, survey))));
       told.add(cut.length);
+      // The land of the last view is kept: what is lost, won, or fought over since is seen all the same.
+      for (let view = 0; view < 4; view++) {
+        const p = store.provinces[any(ids.length)];
+        if (any(2)) p.inBattle = !p.inBattle;
+        else p.own = p.own ? undefined : { stock: 0, factoryWork: 0, hubWork: 0 };
+        if (!any(3)) p.hub = 1 - p.hub;
+        const held = ids.filter((id) => store.provinces[id].own);
+        expect(cutOff(store, held)).toEqual(held.filter((id) => !waits(id) && (!hub(id) || raises) && alone(id)));
+      }
     }
     expect(told.size).toBeGreaterThan(4);
   });

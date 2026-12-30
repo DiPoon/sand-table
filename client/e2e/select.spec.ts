@@ -74,8 +74,9 @@ async function look(at = -1, cell = 0) {
   await page.evaluate(([at, cell]) => {
     const g = window.sandtable;
     const { bounds, typical, sites } = g.geometry!;
-    const { width, height } = document.querySelector("canvas.map")!.getBoundingClientRect();
-    g.cam.fit(bounds, width, height, 16, typical);
+    const { width, height, top } = document.querySelector("canvas.map")!.getBoundingClientRect();
+    // As the game itself shows the whole map, above the hint: it is then its own view, that it fits anew when the bar grows.
+    g.cam.fit(bounds, width, document.querySelector(".hint")!.getBoundingClientRect().top - top, 16, typical);
     if (at >= 0) {
       g.cam.zoomAt({ x: 0, y: 0 }, cell / (typical * g.cam.scale));
       const s = g.cam.toScreen(sites[at]);

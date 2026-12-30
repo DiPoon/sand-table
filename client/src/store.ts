@@ -963,6 +963,8 @@ export class Store {
   production: Production = productionFrom(undefined);
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
   lastRemoved: { id: number; destroyed: boolean }[] = [];
+  /** Those of others among them that the viewer saw die, as they were in the view before. */
+  lastFallen: Division[] = [];
 
   private listeners = new Set<(c: Change) => void>();
 
@@ -1185,6 +1187,7 @@ export class Store {
     this.surrendering = this.pendingCommands.some(({ cmd }) => cmd.case === "surrender");
     this.pendingCommands = [];
     this.lastRemoved = [];
+    this.lastFallen = [];
     this.emit("snapshot");
   }
 
@@ -1208,6 +1211,11 @@ export class Store {
       const gone = rail.level === 0 && rail.work === undefined;
       this.rails.splice(at, known ? 1 : 0, ...(gone ? [] : [rail]));
     }
+    this.lastRemoved = d.removed.map((r) => ({ id: r.id, destroyed: r.reason === RemoveReason.DESTROYED }));
+    this.lastFallen = this.lastRemoved.flatMap(({ id, destroyed }) => {
+      const x = destroyed ? this.division(id) : undefined;
+      return x && !x.own ? [x] : [];
+    });
     if (d.removed.length > 0) {
       const gone = new Set(d.removed.map((r) => r.id));
       this.divisions = this.divisions.filter((x) => !gone.has(x.id));
@@ -1245,7 +1253,6 @@ export class Store {
     this.plan = plan;
     this.layPlan();
     if (d.scores.length) this.scores = d.scores.map(products);
-    this.lastRemoved = d.removed.map((r) => ({ id: r.id, destroyed: r.reason === RemoveReason.DESTROYED }));
     this.emit("delta");
     return true;
   }

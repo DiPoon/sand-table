@@ -1,7 +1,7 @@
 // The ways over the sea of divisions that are about to be sent somewhere: where each of them gets on and
 // off a ship, and what the player can see on the way. Knows the store, not the DOM.
 
-import { walkable } from "./lack";
+import { isSource, walkable } from "./lack";
 import type { Store } from "./store";
 
 /** A way over the sea, from where it begins, and the shores where the divisions get on and off, or -1. */
@@ -27,8 +27,10 @@ export interface Rest {
 /**
  * The same ways when warships go with them: all gather where most of them take the ship and go over by the way from there.
  * Those that cannot walk there over the player's land go on their own, `apart`. `waters`: the sea off it, where the warships wait.
+ * If some are at sea already they all gather there, or in the waters where most of the others take the ship. `back`: those
+ * that are at sea and turn round for that.
  */
-export function together(store: Store, ways: readonly Way[]): { gather: number; waters: number; ways: Way[]; apart: number } {
+export function together(store: Store, ways: readonly Way[]): { gather: number; waters: number; ways: Way[]; apart: number; back: number[] } {
   const st = store.static!;
   const board = (w: Way) => (w.boards < 0 ? w.from : w.boards);
   // The staff counts them by the water they go out to as well: that is where the warships stand.
@@ -39,15 +41,27 @@ export function together(store: Store, ways: readonly Way[]): { gather: number; 
     const of = groups.get(key) ?? { at: board(w), count: 0, first: Infinity };
     groups.set(key, { at: of.at, count: of.count + w.divisions.length, first: Math.min(of.first, ...w.divisions) });
   }
-  const [{ at: gather }] = [...groups.values()].sort((a, b) => b.count - a.count || a.first - b.first);
+  const [{ at }] = [...groups.values()].sort((a, b) => b.count - a.count || a.first - b.first);
+  const lead = ways.find((w) => board(w) === at)!;
+  const gather = ways.some((w) => st.isSea(w.from)) ? waters(lead) : at;
   const land = walkable(store);
-  const comes = (w: Way) => board(w) === gather || (st.isSea(gather) ? st.isSea(w.from) : land.get(w.from) !== undefined && land.get(w.from) === land.get(gather));
-  const lead = ways.find((w) => board(w) === gather)!;
+  const comes = (w: Way) => st.isSea(gather) || board(w) === gather || (land.get(w.from) !== undefined && land.get(w.from) === land.get(gather));
   const alone = ways.filter((w) => !comes(w));
-  return {
-    gather, waters: waters(lead), ways: [{ ...lead, divisions: ways.filter(comes).flatMap((w) => w.divisions) }, ...alone],
-    apart: alone.reduce((n, w) => n + w.divisions.length, 0),
-  };
+  const back = ways.filter((w) => st.isSea(w.from) && w.from !== gather && !w.path.includes(gather));
+  return { gather, waters: waters(lead), ways: [{ ...lead, divisions: ways.filter(comes).flatMap((w) => w.divisions) }, ...alone], apart: count(alone), back: back.flatMap((w) => w.divisions) };
+}
+
+const count = (ways: readonly Way[]) => ways.reduce((n, w) => n + w.divisions.length, 0);
+
+/**
+ * The ways of those that come to a convoy that gathers at sea over other waters, where no warship is with them. `later` as for
+ * {@link waysOver}: the ways that nobody here can tell yet are left out.
+ */
+export function comeAlone(store: Store, gather: number, troops: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void): Way[] {
+  const st = store.static!;
+  if (!st.isSea(gather)) return [];
+  const ways = waysOver(store, troops, gather, (id) => store.division(id)?.province ?? -1, ms, later) ?? [];
+  return ways.filter((w) => [w.from, ...w.path].some((p) => p !== gather && st.isSea(p)));
 }
 
 /** The part of this way that begins at `gather`, for those that walk there first. */
@@ -63,19 +77,107 @@ export function onwardFrom({ from, path }: Crossing, gather: number): { from: nu
 export function gathersIn(
   store: Store, { gather, waters }: { gather: number; waters: number }, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
 ): number | null | undefined {
+  const come = arrivals(store, gather, troops, ms, later);
+  const sail = come && arrivals(store, waters, ships, ms, later);
+  if (!sail) return undefined;
+  if (sail.length && sail.every((t) => t === null)) return null;
+  return Math.max(0, ...[...come, ...sail].flatMap((t) => t ?? []));
+}
+
+/** How long each of these takes to `to`, null for one with no way there. Those that retreat are left behind. Undefined while nobody here can tell. */
+function arrivals(store: Store, to: number, ids: readonly number[], ms: number, later?: (left: "old" | "missing") => void): (number | null)[] | undefined {
   const st = store.static!;
-  let ticks = 0;
-  for (const [ids, to] of [[troops, gather], [ships, waters]] as const) {
-    const all = ids.flatMap((id) => store.division(id) ?? []).filter((d) => d.province !== to && !d.retreating);
-    const units = [...new Map(all.map(({ type, province: from }) => [`${type} ${from}`, { type, from }])).values()];
-    const { paths, left } = store.designator.routes(store.provinces, store.factionId, units, to, ms);
-    if (left) later?.(left);
-    if (paths.includes(undefined)) return undefined;
-    const fit = ids.filter((id) => !store.division(id)?.retreating).length; // those that retreat are left behind
-    if (ids === ships && all.length && all.length === fit && paths.every((path) => !path)) return null;
-    for (const [i, path] of paths.entries()) if (path) ticks = Math.max(ticks, st.ticks(units[i].type, units[i].from, path));
+  const all = ids.flatMap((id) => store.division(id) ?? []).filter((d) => !d.retreating);
+  const key = (d: { type: number; province: number }) => `${d.type} ${d.province}`;
+  const units = [...new Map(all.filter((d) => d.province !== to).map((d) => [key(d), { type: d.type, from: d.province }]))];
+  const { paths, left } = store.designator.routes(store.provinces, store.factionId, units.map(([, unit]) => unit), to, ms);
+  if (left) later?.(left);
+  if (paths.includes(undefined)) return undefined;
+  const ticks = new Map(units.map(([k, { type, from }], i) => [k, paths[i] ? st.ticks(type, from, paths[i]!) : null]));
+  return all.map((d) => (d.province === to ? 0 : ticks.get(key(d))!));
+}
+
+/** The nearest shore of the player's over the sea from here that `fits`, of two alike one with no enemy beside it and then the first in number, or -1. */
+function nearestShore(store: Store, from: number, fits: (province: number) => boolean): number {
+  const st = store.static!;
+  const foe = (p: number) => store.provinces[p].controller > 0 && store.provinces[p].controller !== store.factionId;
+  const rank = (p: number) => (st.isSea(p) ? 0 : 1 + Number(st.neighbours[p].some(foe)));
+  const far = new Map([[from, 0]]);
+  const done = new Set<number>();
+  for (;;) {
+    let at = -1;
+    for (const [p, cost] of far) if (!done.has(p) && (at < 0 || cost < far.get(at)! || (cost === far.get(at)! && (rank(p) - rank(at) || p - at) < 0))) at = p;
+    if (at < 0) return at;
+    done.add(at);
+    if (!st.isSea(at)) {
+      if (fits(at)) return at;
+      continue;
+    }
+    for (const to of st.lanes[at]) {
+      const cost = st.stepCost(at, to);
+      if (cost === undefined || !(st.isSea(to) || store.provinces[to].own)) continue;
+      far.set(to, Math.min(far.get(to) ?? Infinity, far.get(at)! + cost));
+    }
   }
-  return ticks;
+}
+
+/**
+ * What those of a convoy that gathers at sea do that are on the water when the last of it is far, as the staff has it: they
+ * land on the nearest shore of the player's that supply gets to, or else on the nearest, if they are longer on it than it takes there and back out. `ashore` wait there,
+ * and `onward` walk on from it to `dest`, by these ways, if they are there no later than with the others, and leave the convoy. The others wait at sea.
+ */
+export function restAshore(
+  store: Store, gather: number, dest: number, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
+): { ashore: number[]; onward: Way[] } {
+  const st = store.static!;
+  const out = { ashore: [] as number[], onward: [] as Way[] };
+  const afloat = troops.filter((id) => st.isSea(store.division(id)?.province ?? -1));
+  if (!st.isSea(gather) || !afloat.length) return out;
+  // Until the last of them all is there, be it a warship or a division that walks from afar.
+  const due = gathersIn(store, { gather, waters: gather }, troops, ships, ms, later) ?? 0;
+  const land = walkable(store);
+  const fed = new Set([...land].filter(([p]) => isSource(store.provinces[p])).map(([, l]) => l));
+  const route = (type: number, from: number, to: number) => (from === to ? [] : store.designator.routes(store.provinces, store.factionId, [{ type, from }], to, ms).paths[0]);
+  const takes = (type: number, from: number, to: number) => {
+    const path = route(type, from, to);
+    return path ? st.ticks(type, from, path) : Infinity;
+  };
+  const does = new Map<string, "ashore" | Way | undefined>();
+  for (const id of afloat) {
+    const { type, province } = store.division(id)!;
+    const key = `${type} ${province}`;
+    if (!does.has(key)) {
+      const shores = [nearestShore(store, province, (p) => fed.has(land.get(p)!)), nearestShore(store, province, () => true)];
+      const shore = shores.find((p) => p >= 0 && due > 2 * (takes(type, province, p) + takes(type, p, gather)));
+      // Not the fastest way there, which may go on over the sea past that shore.
+      const path = shore === undefined ? [] : [...(route(type, province, shore) ?? []), ...(route(type, shore, dest) ?? [])];
+      const walks = land.get(shore ?? -1) === land.get(dest) && st.ticks(type, province, path) <= due + takes(type, gather, dest);
+      does.set(key, shore === undefined ? undefined : !walks ? "ashore" : { type, from: province, path, boards: -1, lands: shore, divisions: [] });
+    }
+    const what = does.get(key);
+    if (what === "ashore") out.ashore.push(id);
+    else what?.divisions.push(id);
+  }
+  out.onward = [...does.values()].filter((w) => typeof w === "object");
+  return out;
+}
+
+/**
+ * Of a convoy that gathers at sea: how many of those that are on the water already are there before any warship that can guard
+ * them, and how long until the first of these is. Those on land wait for the warships ashore. Null if nobody waits like that,
+ * or nobody here can tell yet.
+ */
+export function waitBare(
+  store: Store, gather: number, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
+): { divisions: number; ticks: number } | null {
+  const st = store.static!;
+  if (!st.isSea(gather)) return null;
+  const come = arrivals(store, gather, troops.filter((id) => st.isSea(store.division(id)?.province ?? -1)), ms, later);
+  const guards = arrivals(store, gather, ships.filter((id) => !store.isWeary(store.division(id)!)), ms, later)?.flatMap((t) => t ?? []);
+  if (!come || !guards?.length) return null;
+  const ticks = Math.min(...guards);
+  const divisions = come.filter((t) => t !== null && t < ticks).length;
+  return divisions ? { divisions, ticks } : null;
 }
 
 /**

@@ -5,7 +5,7 @@
 //!
 //! 야전군의 번호는 참모가 붙이는 것 대신 작은 번호로 보인다([`shown`]).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -226,20 +226,25 @@ impl State {
     pub fn reloaded(&self) -> Self {
         let mut state = self.clone();
         state.body = sim::State::decode(&self.body.to_bytes()).unwrap();
-        for (index, staff) in state.staffs.iter_mut().enumerate() {
-            let faction = FactionId::from_index(index);
-            let given = staff.commands();
-            let saved = staff.plans().write(&self.map, faction);
-            let plans = Plans::read(&self.map, faction, &saved).unwrap();
-            let mut view = View::build(&self.world, &state.body, faction);
-            view.tick = self.looks;
-            *staff = Staff::restart(self.map.clone(), faction, &view, &given, Some(&plans));
-            let given = given.into_iter();
-            let given = given.map(|order| sim::Command { faction, order });
-            state.waiting.extend(given);
+        for index in 0..state.staffs.len() {
+            state.restart(FactionId::from_index(index));
         }
         state.show(&self.world);
         state
+    }
+
+    /// 이 진영의 참모를 맡겨 둔 계획과 지금의 뷰에서 새로 시작한다.
+    fn restart(&mut self, faction: FactionId) {
+        let staff = &mut self.staffs[faction.index()];
+        let given = staff.commands();
+        let saved = staff.plans().write(&self.map, faction);
+        let plans = Plans::read(&self.map, faction, &saved).unwrap();
+        let mut view = View::build(&self.world, &self.body, faction);
+        view.tick = self.looks;
+        *staff = Staff::restart(self.map.clone(), faction, &view, &given, Some(&plans));
+        let given = given.into_iter();
+        let given = given.map(|order| sim::Command { faction, order });
+        self.waiting.extend(given);
     }
 
     pub fn division_index(&self, id: DivisionId) -> Option<usize> {
@@ -405,9 +410,20 @@ impl Engine {
     fn settle(&self, state: &mut State) {
         let body = state.edited();
         if body != state.body {
+            // 검사가 뭍의 사단을 바다에 옮겨 놓았으면 그 참모는 처음부터 거기서 본다. 이어서 보면, 멈추라는 명령이 닿기 전에 배를 탄
+            // 것으로 알고 뭍으로 돌려보낸다. 서버의 사단은 명령 없이 배를 타지 않는다.
+            let sea = |p: ProvinceId| self.world.is_sea(p);
+            let pairs = state.body.divisions.iter().filter_map(|before| {
+                let now = body.divisions.iter().find(|d| d.id == before.id)?;
+                (!sea(before.location) && sea(now.location)).then_some(now.faction)
+            });
+            let put_to_sea: BTreeSet<_> = pairs.collect();
             state.body = body;
             let known = |d: &Division| state.divisions.iter().any(|now| now.id == d.id);
             state.shown.retain(known);
+            for faction in put_to_sea {
+                state.restart(faction);
+            }
             state.looks += 1;
             state.look(&self.world);
         }

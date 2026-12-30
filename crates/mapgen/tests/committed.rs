@@ -1,4 +1,4 @@
-//! 커밋된 생성 맵(기본 맵 `generated`, 대전 맵 `duel`, 실제 땅의 `europe`)의 두 파일이 지금의
+//! 커밋된 생성 맵(기본 맵 `generated`, 대전 맵 `duel`, 실제 땅의 `europe`과 `north-africa`)의 두 파일이 지금의
 //! 생성기와 지금의 규칙으로 그 파일의 첫 줄이 만드는 것과 같고, 처음부터 보급이 닿는가.
 //!
 //! 생성기나 규칙을 고치고 맵을 다시 만들지 않으면 여기서 걸린다. 그대로 두면 그 맵으로 시작한
@@ -15,7 +15,7 @@ use clap::Parser;
 use mapgen::cli::Args;
 use mapgen::{DEFAULT_DATA, GENERATED_MARK};
 
-const COMMITTED: [&str; 3] = ["generated", "duel", "europe"];
+const COMMITTED: [&str; 4] = ["generated", "duel", "europe", "north-africa"];
 
 #[test]
 fn committed_files_are_current() {

@@ -10,7 +10,7 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { type Crossing, dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "../crossing";
+import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, restAshore, together, waitBare, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
@@ -46,7 +46,7 @@ import { calledOff, FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, Prey, S
 import { groupOf, sections } from "../roster";
 import { Repeats, type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, type Brink, BrinkWatch, bundle, greatLosses, type Happening, refusal, Watch } from "../notices";
+import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, type Brink, BrinkWatch, bundle, greatLosses, type Happening, type Kill, killsOf, KillStory, refusal, Watch } from "../notices";
 import { behindPort, boundThrough, closedBesides, closedWith, heldUp, insteadOf, offPort, openedWith, portsBeside, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
@@ -71,6 +71,11 @@ const GREAT_MS = 15_000;
 
 /** What happens within this time is told in one notice. */
 const NOTICE_MS = 400;
+/**
+ * A notice of something that goes on: who tells it, and its number there. Each of them counts for itself, so that a number
+ * alone would mix them up: what goes on at sea, what happens to the same warships again and again, and enemies destroyed.
+ */
+type StoryKey = `${"sea" | "again" | "kills"} ${number}`;
 
 /** How long a page that goes waits for the last marches (Session.leave). Late in a big match they take some 50 ms. */
 const LEAVE_MS = 150;
@@ -91,6 +96,13 @@ const SLIP = 6; // px a press with a building tool may move and still be a click
  * once, as when the map is dragged: a click waits for one of them at the most.
  */
 const REST_FROM_MS = 50;
+
+/**
+ * At the fast speeds a tick comes every 50 ms, sooner than anyone reads, and late in a match the
+ * texts of the panels are half of what the page does for it. Ticks write them this often at the
+ * most; what the player picks or orders is written at once.
+ */
+const PANELS_MS = 200;
 
 /**
  * While the wheel turns, and this long after, a map that takes long to paint is stretched rather
@@ -146,13 +158,15 @@ export class Game {
   private readonly seaWatch = new SeaWatch();
   private readonly prey = new Prey();
   private seaNews: SeaEvent[] = [];
+  private kills: Kill[] = [];
+  private readonly killStory = new KillStory();
   private readonly fleetWatch = new FleetWatch();
   private readonly sorties = new Sorties();
   /** The pointer is on the button that has a fleet keep the lanes. */
   private aiming = false;
   /** The notices of what goes on at sea: where each leads now, the one that is up, and its line in the list. */
   private readonly repeats = new Repeats();
-  private readonly seaStories = new Map<number, { province: number; ships: number[]; fleet?: number; toast?: HTMLElement; line?: HTMLElement }>();
+  private readonly stories = new Map<StoryKey, { province: number; ships: number[]; fleet?: number; toast?: HTMLElement; line?: HTMLElement }>();
   /** What was told before there was a view to tell the time by. */
   private untimed: (() => void)[] = [];
   private telling: ReturnType<typeof setTimeout> | null = null;
@@ -244,6 +258,9 @@ export class Game {
   private regrouped = false;
   /** Who waits for the answer to an order, by its number (`whenTaken`). */
   private readonly whenAnswered = new Map<number, ((accepted: boolean) => void)[]>();
+  /** When the panels were last written, and the wait until they are again (`PANELS_MS`). */
+  private panelsAt = -Infinity;
+  private panelsDue: ReturnType<typeof setTimeout> | null = null;
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
@@ -423,7 +440,7 @@ export class Game {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
         staff: (what, count = 0) => {
-          if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000);
+          if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000, undefined, S.planForgottenShort);
           if (what === "undone") return this.announce(S.planUndone, "error", 15_000);
           if (what === "unheard") return this.announce(S.commandsUnheard(count), "error", 15_000);
           if (what === "short") return this.announce(S.planShort(count), "error", 15_000);
@@ -467,14 +484,21 @@ export class Game {
       hover: (p) => this.setHover(p),
       over: (x, y) => this.toasts.follow(x, y),
       press: (p) => {
+        this.catchUp();
         this.pressed = this.renderer.hit(p);
         if (this.store.whole && this.geo) this.pressedCells = cellsAt(p, this.renderer, this.cam, this.geo, this.store);
         this.ground = this.cam.toWorld(p);
         this.spot = p;
       },
       click: (p, add) => this.click(p, add),
-      rightClick: (p, shift) => this.order(p, shift),
-      key: (e) => this.key(e),
+      rightClick: (p, shift) => {
+        this.catchUp();
+        this.order(p, shift);
+      },
+      key: (e) => {
+        this.catchUp();
+        this.key(e);
+      },
       shift: (holding) => this.hold({ holding }),
       drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
       strokeStart: (p, shift) => (this.building ? this.siteStart(p, shift) : this.strokeStart(p)),
@@ -541,6 +565,7 @@ export class Game {
         if (this.store.whole && this.hl.mode === "economy") this.setMode("political");
         this.whole = this.store.whole;
         this.watch.reset();
+        this.killStory.joined(this.store.tick);
         this.seaWatch.reset();
         this.prey.reset();
         this.fleetWatch.reset();
@@ -553,6 +578,7 @@ export class Game {
       this.prey.observe(this.store, performance.now());
       timed("notices", () => {
         this.seaNews.push(...this.seaWatch.observe(this.store));
+        this.kills.push(...killsOf(this.store));
         this.brink = (!this.store.whole && this.brinkWatch.observe(this.store)) || this.brink;
         this.tell(this.watch.observe(this.store));
         this.enemyList.update(this.store, this.enemyShips.observe(this.store));
@@ -578,11 +604,28 @@ export class Game {
     this.tellFallen();
     this.tellAim();
     this.confirm.update();
-    timed("panel", () => this.updatePanel());
     timed("chrome", () => this.updateChrome());
+    const wait = this.panelsAt + PANELS_MS - performance.now();
+    if (c === "delta" && wait > 0) {
+      timed("armies", () => this.updateArmies(false)); // the map draws from it
+      this.panelsDue ??= setTimeout(() => this.showPanels(), wait);
+    } else this.showPanels();
+    this.requestDraw();
+  }
+
+  /** Writes the panel, the cards of the corps and the list of production anew. */
+  private showPanels() {
+    if (this.panelsDue) clearTimeout(this.panelsDue);
+    this.panelsDue = null;
+    this.panelsAt = performance.now();
+    timed("panel", () => this.updatePanel());
     timed("armies", () => this.updateArmies());
     timed("works", () => this.updateWorks());
-    this.requestDraw();
+  }
+
+  /** What the player does next goes by what is picked, and a list drops those that have left it as it is written. */
+  private catchUp() {
+    if (this.panelsDue) this.showPanels();
   }
 
   /** The match of the last snapshot. */
@@ -627,9 +670,11 @@ export class Game {
     this.news = [];
     this.armyNews = [];
     this.seaNews = [];
+    this.kills = [];
+    this.killStory.startOver();
     this.brink = null;
     this.repeats.reset();
-    this.seaStories.clear();
+    this.stories.clear();
     this.log.clear();
     this.toasts.startOver();
     this.toasts.show(S.end.newMatch);
@@ -747,10 +792,11 @@ export class Game {
       this.seaNews = [];
       this.brink = null;
     }
-    if ((!this.news.length && !this.armyNews.length && !this.seaNews.length && !this.brink) || this.telling) return;
+    if ((!this.news.length && !this.armyNews.length && !this.seaNews.length && !this.kills.length && !this.brink) || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
-      const { news, armyNews, seaNews, brink } = this;
+      const { news, armyNews, seaNews, kills, brink } = this;
+      this.kills = [];
       this.brink = null;
       this.news = [];
       this.seaNews = [];
@@ -764,11 +810,11 @@ export class Game {
         const { text, urgent, province, divisions } = notice;
         if (notice.repeats) {
           const { story, times, again } = this.repeats.tell(notice.repeats, divisions, this.store.tick);
-          this.tellStory(story, { ...notice, again, text: times > 1 ? S.seaNews.times(text, times) : text }, true);
+          this.tellStory(`again ${story}`, { ...notice, again, text: times > 1 ? S.seaNews.times(text, times) : text }, true);
           continue;
         }
         if (notice.story !== undefined) {
-          this.tellStory(notice.story, notice);
+          this.tellStory(`sea ${notice.story}`, notice);
           continue;
         }
         this.announce(text, urgent ? "error" : "info", 8000, () => this.showUnits(divisions, province));
@@ -776,6 +822,8 @@ export class Game {
       for (const { text, urgent, armies } of armyNotices(armyNews)) {
         this.announce(text, urgent ? "error" : "info", 8000, () => this.showArmies(armies));
       }
+      const killed = this.killStory.tell(kills, status?.defeats ?? [], this.store.tick, this.toasts.shows(this.stories.get(`kills ${this.killStory.story}`)?.toast), (p) => provinceName(this.store, p));
+      if (killed) this.tellStory(`kills ${killed.story}`, { ...killed, urgent: false, divisions: [], again: true });
       // The last to come is on top.
       if (great) this.announce(great.text, "great", GREAT_MS, () => void this.showProvince(great.province));
       if (brink) {
@@ -796,9 +844,9 @@ export class Game {
    * One notice for something that goes on: what it says changes, and it comes up again when that is worth it.
    * What happens to `units` again and again is the newest in the list each time. It leads to `fleet`, if it is about one.
    */
-  private tellStory(id: number, { text, short, urgent, province, divisions, again }: SeaNotice, units = false, fleet?: number) {
-    const story = this.seaStories.get(id) ?? { province, ships: [] };
-    this.seaStories.set(id, story);
+  private tellStory(key: StoryKey, { text, short, urgent, province, divisions, again }: SeaNotice, units = false, fleet?: number) {
+    const story = this.stories.get(key) ?? { province, ships: [] };
+    this.stories.set(key, story);
     story.province = province;
     story.fleet = fleet;
     if (units) story.ships = divisions;
@@ -1269,7 +1317,8 @@ export class Game {
     this.tell([], this.armyWatch.observe(this.store, (a) => isAtSea(this.store, a, this.store.armies)));
   }
 
-  private updateArmies() {
+  /** `cards`: writes them too. Without, only what the map shows of the corps follows, unless there is a new corps or one is gone. */
+  private updateArmies(cards = true) {
     const shown = !this.armyBar.root.hidden;
     const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
     // A new corps can have the number of one that was dissolved, where this did not see the gap: what was chosen of the old one is
@@ -1304,15 +1353,17 @@ export class Game {
     if (this.root.dataset.guide !== asks) this.root.dataset.guide = asks;
     this.guideCard.update(this.store, followed, this.guide.stands(!!this.store.status?.paused));
     const mixed = this.isMixed();
-    this.marked = this.marks();
-    this.armyBar.update(this.store, {
-      selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
-      size: this.size, sector: this.sector, plans, picked: this.picked,
-      loose: this.listed[0] === 0,
-      fleets: mixed ? this.wholeFleets(this.selected).fleets.map((n) => FLEET + n) : this.listed.filter(isFleet),
-      marked: new Set(mixed ? this.wholeCorps() : []),
-      asked: followed?.step.kind === "pick" ? followed.step.corps : [],
-    });
+    if (cards || !this.armyBar.shows(plans)) {
+      this.marked = this.marks();
+      this.armyBar.update(this.store, {
+        selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
+        size: this.size, sector: this.sector, plans, picked: this.picked,
+        loose: this.listed[0] === 0,
+        fleets: mixed ? this.wholeFleets(this.selected).fleets.map((n) => FLEET + n) : this.listed.filter(isFleet),
+        marked: new Set(mixed ? this.wholeCorps() : []),
+        asked: followed?.step.kind === "pick" ? followed.step.corps : [],
+      });
+    }
     this.legend.replaceChildren();
     if (army) {
       const front = army.queue[0]?.kind === MissionKind.FRONT;
@@ -1470,7 +1521,11 @@ export class Game {
     const own = this.store.divisions.filter((d) => d.own && d.army > 0 && !this.store.isShip(d));
     const mixed = this.isMixed();
     const ranks = new Map<number, number[]>();
-    for (const d of own) ranks.set(d.army, [...ranks.get(d.army) ?? [], d.id]);
+    for (const d of own) {
+      const rank = ranks.get(d.army);
+      if (rank) rank.push(d.id);
+      else ranks.set(d.army, [d.id]);
+    }
     for (const [corps, all] of mixed ? this.ranks : []) {
       const stay = ranks.get(corps) ?? [];
       if (!stay.some((id) => all.includes(id)) || !all.every((id) => this.selected.has(id) || !this.store.division(id))) continue;
@@ -1491,7 +1546,7 @@ export class Game {
       // Of which sea an enemy is too strong for it is news each time that it is another.
       const { story, times, again } = this.repeats.tell(kind === "out" ? `out ${sea}` : kind, [fleet], this.store.tick);
       const notice = { text: times > 1 ? S.seaNews.times(text, times) : text, urgent: true, province: sea, divisions: [], again };
-      this.tellStory(story, notice, true, fleet);
+      this.tellStory(`again ${story}`, notice, true, fleet);
     }
   }
 
@@ -1859,12 +1914,17 @@ export class Game {
   private tellCancelled() {
     if (this.cancels.size) return;
     const landing = this.landingFirst(this.cancelled.splice(0));
-    if (landing.length) this.toasts.show(S.landThenStop(landing.length, this.shoresOf(landing)));
+    if (landing.length) this.toasts.show(S.landThenStop(landing.length, this.shoresOf(landing), this.comesHome(landing)));
   }
 
   /** Those of `ids` that are on the water and go on to a shore though nobody sends them any more. */
   private landingFirst(ids: number[]): Division[] {
     return ids.map((id) => this.store.division(id)).filter((d) => d !== undefined && d.landing && this.store.afloat(d)) as Division[];
+  }
+
+  /** Whether all of these on the water get off on shores of the player's: nobody has to tell them to come back. */
+  private comesHome(divisions: readonly Division[]): boolean {
+    return divisions.every((d) => !d.path.length || this.store.provinces[this.store.landing(d.path)]?.controller === this.store.factionId);
   }
 
   /** Where divisions on the water get off, by name, each once. */
@@ -1878,7 +1938,7 @@ export class Game {
     if (this.recalls.size) return;
     const ids = this.recalled.splice(0);
     const sailing = this.landingFirst(ids);
-    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length, this.shoresOf(sailing)));
+    if (sailing.length) this.toasts.show(S.landsFirst(sailing[0].name, sailing.length, this.shoresOf(sailing), this.comesHome(sailing)));
     for (const id of ids) {
       const d = this.store.division(id);
       if (!d || !this.store.attacks(d) || d.retreating) continue;
@@ -1921,10 +1981,11 @@ export class Game {
       this.toasts.show(S.already);
       return;
     }
-    const behind = this.editing === undefined && army.queue.some((m) => m.kind === MissionKind.FRONT && (m.ports.length || m.coast.length));
+    // A front takes nothing: what is behind it waits until others take the last of its borders, and nothing else would say so.
+    const behind = this.editing === undefined && army.queue.some((m) => m.kind === MissionKind.FRONT);
     const seq = this.sendToArmy(orderCommand(army, task, this.editing));
     if (!seq) return;
-    if (behind) this.whenTaken([seq], () => this.toasts.show(S.behindFront(task.kind === TaskKind.OCCUPY), "info", 10_000));
+    if (behind) this.whenTaken([seq], () => this.toasts.show(S.behindFront(mission ? mission.kind : null), "info", 10_000));
     if (mission) this.tellShared(seq, army, mission);
   }
 
@@ -2106,8 +2167,15 @@ export class Game {
     if (own === null) return none;
     if (!own?.length) return null; // nobody here can tell yet, or they walk
     const mixed = !this.army && !fleet && troops.length < this.selected.size && !st.isSea(dest);
-    const convoy = mixed && !this.holding ? together(store, own) : null;
-    const ways = convoy?.ways ?? own;
+    const guards = [...this.selected].filter((id) => !troops.includes(id));
+    const all = mixed && !this.holding ? together(store, own) : null;
+    const rested = all && restAshore(store, all.gather, dest, all.ways[0].divisions, guards, WAYS_MS, later);
+    // Those that land beside the place they are sent to do not come back out for the others.
+    const onward = rested?.onward ?? [];
+    const walkOn = onward.flatMap((w) => w.divisions);
+    const goes = all?.ways[0].divisions.filter((id) => !walkOn.includes(id)) ?? [];
+    const convoy = goes.length ? all : null;
+    const ways = convoy ? [{ ...convoy.ways[0], divisions: goes }, ...convoy.ways.slice(1)] : all ? [...onward, ...all.ways.slice(1)] : own;
     const [{ type, from, path, boards, lands }] = ways;
     const ticks = st.ticks(type, from, path);
     const name = (p: number) => provinceName(store, p);
@@ -2120,14 +2188,17 @@ export class Game {
     const sail = convoy ? onwardFrom(ways[0], convoy.gather) : { from, path };
     const landed = lands < 0 ? ticks : st.ticks(type, sail.from, sail.path.slice(0, sail.path.indexOf(lands) + 1));
     if (boards < 0 && lands < 0) return null; // on the water and to stay there
-    const guards = [...this.selected].filter((id) => !troops.includes(id));
     const gathers = convoy ? gathersIn(store, convoy, ways[0].divisions, guards, WAYS_MS, later) : undefined;
     if (convoy && guards.every((id) => store.isWeary(store.division(id)!))) return { text: S.escortWorn, invalid: true, crossing: ways };
     if (gathers === null) return { text: S.escortNoWay, invalid: true };
     const way = convoy && lands >= 0 ? S.escortPreview(name(convoy.gather), name(lands), gathers, landed)
       : lands < 0 ? S.boardingPreview(name(boards), ticks)
       : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
-    const { unseen, ships, lost } = dangers(store, ways);
+    const coming = convoy ? comeAlone(store, convoy.gather, ways[0].divisions, WAYS_MS, later) : [];
+    const wait = convoy && waitBare(store, convoy.gather, goes.filter((id) => !rested!.ashore.includes(id)), guards, WAYS_MS, later);
+    const back = convoy ? convoy.back.filter((id) => goes.includes(id) && !rested!.ashore.includes(id)).length : 0;
+    const shown = [...ways, ...(convoy ? onward : []), ...coming];
+    const { unseen, ships, lost } = dangers(store, shown);
     const ashore = ways.filter((w) => w.lands >= 0);
     // Those that land at one place go on by one way.
     const bare = new Map(ashore.map((w) => [w.lands, w]));
@@ -2136,6 +2207,9 @@ export class Game {
     const unfed = count(ashore.filter((w) => bare.has(w.lands)));
     const text = [
       (count(ways) < ids.length ? S.ofThem(count(ways)) : "") + way,
+      wait ? S.escortWait(wait.divisions, wait.ticks) : "",
+      convoy && rested!.ashore.length ? S.escortRest(rested!.ashore.length) : "",
+      walkOn.length ? S.escortOnward(walkOn.length) : "",
       lands >= 0 && lands !== dest ? S.onwards(name(dest), convoy ? (gathers ?? 0) + st.ticks(type, sail.from, sail.path) : ticks) : "",
       S.landElsewhere(elsewhere(ways).map(([p, n]) => [name(p), n])),
       unfed ? S.noPortThere(unfed < count(ashore) ? unfed : 0) : "",
@@ -2144,11 +2218,13 @@ export class Game {
       unseen ? S.unseenSeas(unseen) : "",
       spent ? S.someSpent(spent) : "",
       convoy ? (convoy.apart ? S.escortApart(convoy.apart) : "") : mixed ? S.shipsStayBehind : "",
+      coming.length ? S.escortBare(count(coming)) : "",
+      back ? S.escortBack(back) : "",
       rest.walk ? S.restWalk(rest.walk, rest.ticks) : "",
       rest.stay ? S.restStay(rest.stay) : "",
       !mixed && !this.holding && !st.isSea(dest) && store.fleets.length && (unseen || ships || lost.length) ? S.escortHint : "",
     ].filter(Boolean).join(" · ");
-    return { text, crossing: ways, lost };
+    return { text, crossing: shown, lost };
   }
 
   /** That a click of the fleet there goes after an enemy, and which, or null. */
@@ -2698,14 +2774,21 @@ export class Game {
     // player still has the original overview, preserving every pan and zoom.
     const fit = this.fitted;
     const { x, y, scale } = this.cam;
+    const height = this.renderer.height - this.hintRoom();
     if (this.geo && this.renderer.width > 1 && (!fit || (x === fit.x && y === fit.y && scale === fit.scale))) {
-      this.cam.fit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
+      this.cam.fit(this.geo.bounds, this.renderer.width, height, 16, this.geo.typical);
       this.fitted = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
     } else if (this.geo && this.renderer.width > 1) {
       // Elsewhere the view stays, but how far it can be zoomed out goes by the window as it is now.
-      this.cam.limit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
+      this.cam.limit(this.geo.bounds, this.renderer.width, height, 16, this.geo.typical);
     }
     this.draw();
+  }
+
+  /** How much of the map the hint lies over, from the bottom: the whole map is shown above it. */
+  private hintRoom(): number {
+    const hint = this.hint.getBoundingClientRect();
+    return hint.height ? Math.max(0, this.canvas.getBoundingClientRect().bottom - hint.top) : 0;
   }
 
   /** A tool means the cell under the pointer, where a click without one means a whole marker. */
@@ -2860,6 +2943,7 @@ export class Game {
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.resting) clearTimeout(this.resting);
+    if (this.panelsDue) clearTimeout(this.panelsDue);
     if (this.blink) clearTimeout(this.blink);
     if (this.settle) clearTimeout(this.settle);
     if (this.telling) clearTimeout(this.telling);

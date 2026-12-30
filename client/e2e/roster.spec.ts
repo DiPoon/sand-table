@@ -142,7 +142,7 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await row(page, ids[2]).click();
     await row(page, ids[5]).click({ modifiers: ["Shift"] });
     expect(await selected(page)).toEqual(ids.slice(2, 6));
-    await ticks(page, 3);
+    await ticks(page, 7); // the list was written anew meanwhile
     expect(await marked(page)).toEqual(ids.slice(2, 6));
     expect(await listed(page)).toEqual(ids);
     await shot(page, "picked");

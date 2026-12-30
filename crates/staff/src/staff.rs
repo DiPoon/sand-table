@@ -4,7 +4,7 @@ use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DivisionId, FactionId, ProvinceId, WorkId};
+use sim::{ArmyId, DivisionId, FactionId, MAX_PATH, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::{self, Army};
@@ -84,6 +84,8 @@ struct Sent {
     late: bool,
     /// 몇 번째로 낸 것인가.
     number: u32,
+    /// 이것을 낼 때 마지막으로 본 뷰의 틱.
+    tick: u64,
     /// 서버의 답을 듣기로 했는데 아직 오지 않았다. 답은 이 이동을 적용한 뷰보다 먼저 오므로, 지금 보는 뷰는 이것이 닿기 전의 것이다.
     awaited: bool,
     /// 낸 뒤에 새 뷰를 봤는데, 그것도 이 이동이 닿기 전의 것이었다.
@@ -182,8 +184,7 @@ impl Staff {
         } = resumed;
         (staff.desk, staff.cut_short) = (desk, cut_short);
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
-        let divided = plans.map_or(&[][..], |plans| &plans.divided);
-        staff.desk.draw_sectors(&staff.map, buffers, divided);
+        staff.desk.draw_sectors(&staff.map, buffers);
         // 맡긴 계획이 이 틱의 것이어도 본다. 돌아와서 이동을 다음 뷰로 미룬 채 또 끊겼을 수 있다.
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
         staff.desk.mark_uneven(&staff.map, buffers);
@@ -198,6 +199,7 @@ impl Staff {
                 afresh,
                 late: false,
                 number: 0,
+                tick: view.tick,
                 awaited: false,
                 carried: false,
             };
@@ -329,7 +331,10 @@ impl Staff {
     }
 
     /// 앞서 낸 명령이 새 뷰에 닿았는지 본다. 사단이 그 길에 있지 않으면 틱에 늦어 다음 틱을 기다리고 있을 수 있다.
+    ///
+    /// 처음 보인 뷰에서, 내고 나서 서버가 적용하기까지 놓친 틱도 안다. 늦지 않은 접속이면 바로 다음 뷰에 보여 0이다.
     fn recall(&mut self, view: &View) {
+        let mut lag = None;
         self.sent.retain(|&id, sent| {
             if sent.awaited && view.division(id).is_some() {
                 sent.carried = true;
@@ -342,10 +347,18 @@ impl Staff {
                 let arrived = path.last().is_none_or(|&to| to == d.province);
                 path.ends_with(left) && (!left.is_empty() || arrived)
             });
+            if applied && !sent.late {
+                let missed = view.tick.saturating_sub(sent.tick.saturating_add(1));
+                lag = lag.max(Some(missed));
+            }
             let forget = applied || sent.late; // 두 번 기다리지 않는다
             sent.late = true;
             !forget
         });
+        // 늦어지면 바로 따르고, 빨라지면 천천히 따른다.
+        if let Some(lag) = lag {
+            self.desk.lag = lag.max(self.desk.lag.saturating_sub(1));
+        }
     }
 
     /// 계획을 고친다. 받을 수 없으면 까닭을 돌려주고 계획은 그대로다.
@@ -487,6 +500,7 @@ impl Staff {
                 afresh,
                 late: false,
                 number: self.given,
+                tick: self.desk.tick.unwrap_or(0),
                 awaited: self.answers,
                 carried: false,
             };
@@ -515,10 +529,13 @@ impl Staff {
         let deferred = own.filter_map(|d| {
             let (held, route) = (self.held_way(d.id)?, desk.route(&self.map, d));
             let shared = held.iter().zip(&route).take_while(|(a, b)| a == b).count();
+            // 길이의 상한에 잘린 길이면 그 끝은 맡은 자리가 아니다.
+            let cut = route.len() == MAX_PATH;
+            let to = if cut { d.path.back() } else { route.last() };
             (held != route).then_some(Deferred {
                 division: d.id,
                 from: route[..shared].last().copied()?,
-                to: route.last().copied()?,
+                to: to.copied()?,
                 held: held.last().copied()?,
             })
         });

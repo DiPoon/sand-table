@@ -411,6 +411,10 @@ export const S = {
   notice: {
     lost: (name: string) => `${name} 소멸`,
     lostMany: (n: number) => `사단 ${n}개 소멸`,
+    /** Of the enemy. `more`: in how many other places. */
+    destroyed: (n: number, at: string, more: number) => `적 사단 ${n}개 섬멸 · ${at}${more ? ` 외 ${more}곳` : ""}`,
+    /** In the list only: with those of before, as far as this page saw them. */
+    destroyedSoFar: (text: string, all: number) => `${text} · 지금까지 본 섬멸 ${all}개`,
     taken: (what: string, at: string) => `${at}의 ${what} 빼앗김`,
     takenMany: (n: number) => `시설이 있는 ${n}칸 빼앗김`,
     /** The great ones, apart from the rest. */
@@ -492,19 +496,19 @@ export const S = {
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 하루를 기다려도 칠 적이 바다에 나오지 않아 쫓기를 마쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
     another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
-    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; places: number }) => {
-      const { count, landing, adrift, fighting, places } = of;
+    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; places: number; gathered: boolean }) => {
+      const { count, landing, adrift, fighting, places, gathered } = of;
       if (why === BrokenEscort_Reason.LEFT_BEHIND) return `사단 ${count}개가 배를 타지 못해 군함과 함께 가지 못합니다 · ${at} · 건너려면 다시 우클릭하세요`;
       const cause = why === BrokenEscort_Reason.SENT_AWAY ? "함께 건너던 군함에 다른 명령을 내려"
         : why === BrokenEscort_Reason.NO_WAY ? "군함과 함께 갈 바닷길이 없어져" : "함께 건너던 군함이 지거나 지쳐";
       const stopped = count - landing - adrift - fighting;
       return [
         `${cause} 호위가 끊겼습니다`,
-        landing ? `바다의 사단 ${landing}개는 가던 해안에 내린 다음 멈춥니다` : "",
+        landing ? `바다의 사단 ${landing}개는 ${gathered ? "가까운 내" : "가던"} 해안에 내린 다음 멈춥니다` : "",
         adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
         fighting ? `내리려고 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
         stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",
-        landing + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
+        (gathered ? 0 : landing) + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
       ].filter(Boolean).join(" · ");
     },
     idle: (count: number, at: string, left: boolean) =>
@@ -707,6 +711,14 @@ export const S = {
     `${from}에 모두 모이면${gathers === undefined ? "" : `(${span(gathers)})`} 군함과 함께 떠남 · ${to}에 내림(${span(ticks)}${gathers === undefined ? "" : " 더"})`,
   /** How many cannot walk to where the others gather, and go on their own. */
   escortApart: (n: number) => `거기로 걸어갈 수 없는 사단 ${n}개는 군함 없이 따로 떠남`,
+  /** How many come to a gathering at sea on their own, and how many of those at sea turn round for it. */
+  escortBare: (n: number) => `사단 ${n}개는 모이는 바다까지 군함 없이 배로 감 · 적 군함을 만나면 잃을 수 있음`,
+  /** How many lie at sea until the first warship is with them. */
+  escortWait: (n: number, ticks: number) => `가장 빠른 군함이 모이는 바다에 닿기까지 ${span(ticks)} · 그동안 사단 ${n}개가 군함 없이 바다에서 기다림`,
+  /** How many of those at sea land meanwhile, and how many are as good as there once they have. */
+  escortRest: (n: number) => `바다의 사단 ${n}개는 가까운 내 해안에 내려 나머지가 모이기를 기다림`,
+  escortOnward: (n: number) => `바다의 사단 ${n}개는 나머지를 기다리지 않고 가까운 내 해안에 내려 걸어감`,
+  escortBack: (n: number) => `사단 ${n}개는 모이는 바다로 되돌아옴`,
   escortWorn: "고른 군함이 모두 지쳐 지키지 못함 · 내 항구 앞바다에서 쉬게 하거나, 사단만 골라 건너세요",
   escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",
   standsApart: (at: string) => `군단은 ${at}에 모이고 이 사단은 함께 건너지 않음 · 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요`,
@@ -869,8 +881,8 @@ export const S = {
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
   // Until the server can hand a fighting division back to its corps (issue #43), the stay order that takes back the queue is an order of the player's own.
-  landThenStop: (count: number, shores: string[]) => `바다를 건너는 사단 ${count}개는 ${ashore(shores)}내린 다음에 멈춥니다 · 돌아오려면 내 해안을 우클릭하세요`,
-  landsFirst: (name: string, count: number, shores: string[]) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, ${ashore(shores)}내린 다음에 명령을 거둡니다 · 돌아오려면 내 해안을 우클릭하세요`,
+  landThenStop: (count: number, shores: string[], home: boolean) => `바다를 건너는 사단 ${count}개는 ${ashore(shores)}내린 다음에 멈춥니다${home ? "" : " · 돌아오려면 내 해안을 우클릭하세요"}`,
+  landsFirst: (name: string, count: number, shores: string[], home: boolean) => `${name}${count > 1 ? ` 외 ${count - 1}개` : ""} — 바다를 건너는 중이라, ${ashore(shores)}내린 다음에 명령을 거둡니다${home ? "" : " · 돌아오려면 내 해안을 우클릭하세요"}`,
   noWayOut: (name: string) => `${name} — 물러날 곳이 없어 계속 싸웁니다`,
   selectedCount: (n: number) => `사단 ${n}개 선택`,
   hintSelect: "사단을 클릭하거나 끌어서 고르고, 숫자키로 군단을 선택하세요 · 방향키나 WASD로 지도 이동 · Space 일시정지 · + − 배속",
@@ -1324,6 +1336,7 @@ export const S = {
     stayed: (name: string) => `${name} · 모두 모였습니다. 작전 실행(V)을 누르면 야전군의 작전으로 돌아갑니다.`,
     rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
     moored: (name: string) => `${name} · 바다에 모두 모였습니다. 맡은 작전은 뭍에 있어 바다에서는 잇지 못합니다. 군함과 함께 골라 건너편을 우클릭하면 함께 건너고, 내 해안을 우클릭하면 내립니다.`,
+    adrift: (name: string) => `${name} · 사단이 모두 바다에 서서 명령을 기다립니다. 조직력은 뭍에서만 돌아오니 내 해안으로 우클릭하세요.`,
     apart: (name: string) => `${name} · 바다에 있거나 바다 건너에 있어 따라가지 못하는 사단이 있습니다. 우클릭으로 데려오세요.`,
     secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
   } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,
@@ -1412,8 +1425,10 @@ export const S = {
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
   persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다. 목록에서 눌러 고치거나, 명령 취소(X)로 지우고 새로 맡기세요.`,
-  behindFront: (occupy: boolean): string => "먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · " +
-    (occupy ? `전선을 두고 그 땅을 치려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})을 그 군단에 맡기세요` : "먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V"),
+  /** Neither an occupation nor a sweep can have the front after it: another corps has to do that. */
+  behindFront: (kind: MissionKind | null): string => "먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · " +
+    (kind === MissionKind.OCCUPY ? `전선을 두고 그 땅을 치려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})을 그 군단에 맡기세요`
+      : kind === MissionKind.SWEEP ? "전선을 두고 포위 지역을 소탕하려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, 섬멸(R)을 그 군단에 맡기세요" : "먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V"),
   appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   createField: "야전군 생성",
   creating: "야전군 생성 대기",
@@ -1470,7 +1485,8 @@ export const S = {
   strandedDivisions: (n: number) => `새 군단이 생기지 않았거나 다른 번호로 생겨, 거기에 넣으려던 사단 ${n}개를 넣지 않았습니다. 필요하면 다시 넣으세요.`,
   lapsedCorps: (n: number) => `다시 접속해서, 야전군이 생기면 넣으려던 군단 ${n}개를 넣지 않았습니다. 필요하면 다시 넣으세요.`,
   fellBehind: "화면이 판을 따라가지 못해 다시 접속했습니다. 작전은 그대로입니다.",
-  planForgotten: "서버에 맡겨 둔 작전을 읽지 못해 빈 계획으로 시작합니다.",
+  planForgotten: "서버에 맡겨 둔 작전을 읽지 못해 빈 계획으로 시작합니다. 야전군의 묶음, 걸어 둔 작전, 새 사단 받기가 비워졌습니다. 자동 생산 목록은 차례와 목표가 처음으로 돌아가고, 맨 앞의 회복 두 줄과 직접 시킨 일 말고는 모두 꺼졌습니다. 작전을 다시 걸고, 경제 지도의 자동 생산 목록에서 쓰던 줄을 다시 켜세요.",
+  planForgottenShort: '맡겨 둔 작전을 읽지 못해 비웠습니다 · 작전을 다시 걸고 자동 생산 목록을 다시 켜세요 · 비워진 것은 "지난 알림"에',
   planUndone: "마지막에 정한 것이 서버에 닿지 않아 되돌아갔습니다.",
   commandsUnheard: (n: number) => `연결이 끊겨, 마지막에 내린 명령 ${n}개가 적용되었는지 알 수 없습니다. 확인해 주세요.`,
   planShort: (n: number) => `직접 보낸 사단 ${n}개는 명령이 끊겨 보낸 곳까지 가지 않습니다. 확인하고 다시 보내세요.`,

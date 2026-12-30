@@ -4,7 +4,7 @@
 //! 사단이 무엇을 하고 있었는지는 맡기지 않으므로 길에서 읽는다. 길의 끝이 군단의 작전이 맡은 칸이면 그 칸을 맡은 것이다. 자리를
 //! 처음부터 다시 나누면 멈춘 판에서 새로고침만 해도 사단들이 서로 자리를 바꾼다.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
 use sim::{ArmyId, DivisionId, MAX_PATH, Order, ProvinceId};
@@ -188,8 +188,9 @@ pub(crate) fn resume(
         if desk.fleets.is_waiting(d) {
             d.assignment = Assignment::Manual;
         }
-        if d.assignment != Assignment::Manual {
-            desk.recognize(map, pathfinder, d, unheard);
+        if d.assignment != Assignment::Manual && desk.recognize(map, pathfinder, d, unheard) {
+            let owner = army::followed(&desk.armies, d);
+            again.extend(owner.map(|i| desk.armies[i].id));
         }
         // 직접 보낸 이동만 잃었으면 남은 길까지만 가고, 군단의 다른 사단은 그대로 둔다.
         if unheard && goals.is_none() {
@@ -280,21 +281,31 @@ impl Desk {
         let shared = path.iter().position(|&p| p == from).map_or(0, |i| i + 1);
         path.truncate(shared);
         let start = path.back().copied().unwrap_or(d.location);
-        if start != to {
-            let owner = army::followed(&self.armies, d);
-            let gathers = owner.is_some_and(|i| self.armies[i].destination.is_some());
-            let rest = if by_hand || gathers {
+        let owner = army::followed(&self.armies, d);
+        let gathers = owner.is_some_and(|i| self.armies[i].destination.is_some());
+        let mut find = |start| {
+            if start == to {
+                Some(VecDeque::new())
+            } else if by_hand || gathers {
                 let unit = map.unit_type(d.unit_type);
                 pathfinder.find_direct(map, unit, |p| self.ours(p), start, to)
             } else {
                 // 작전은 우리 땅으로만 걷고 배를 타지 않는다. 칠 칸이면 그 칸만 적의 것이다.
                 pathfinder.find_within(map, start, to, |p| p == to || self.ours(p))
-            };
-            let Some(rest) = rest else {
+            }
+        };
+        let Some(mut rest) = find(start) else {
+            return;
+        };
+        // 땅의 주인이 바뀌어 거기서 되돌아오게 됐으면 갔다가 오지 않고 여기서 바로 간다.
+        if rest.iter().any(|p| *p == d.location || path.contains(p)) {
+            let Some(straight) = find(d.location) else {
                 return;
             };
-            path.extend(rest);
+            path.clear();
+            rest = straight;
         }
+        path.extend(rest);
         d.walk(path);
     }
 
@@ -382,8 +393,15 @@ impl Desk {
         })
     }
 
-    /// 직접 받은 이동이 아닌 사단이 무엇을 하고 있었는지, 군단의 작전과 길의 끝에서 읽는다.
-    fn recognize(&self, map: &Map, pathfinder: &mut Pathfinder, d: &mut Division, unheard: bool) {
+    /// 직접 받은 이동이 아닌 사단이 무엇을 하고 있었는지, 군단의 작전과 길의 끝에서 읽는다. 맡은 자리를 어림했으면 참이다: 그 조직은
+    /// 자리를 다시 나눠야 한다.
+    fn recognize(
+        &self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        d: &mut Division,
+        unheard: bool,
+    ) -> bool {
         let owner = army::followed(&self.armies, d);
         let owner = owner.map(|i| &self.armies[i]).filter(|a| a.active());
         if let Some(owner) = owner.filter(|_| !d.retreating) {
@@ -391,13 +409,13 @@ impl Desk {
         }
         if let Some(to) = owner.and_then(|owner| owner.destination) {
             if unheard {
-                return; // 마지막 명령을 잃었다. 서버의 길은 집결지와 상관이 없으므로 지금 있는 칸에서 새로 찾는다
+                return false; // 마지막 명령을 잃었다. 서버의 길은 집결지와 상관이 없으므로 지금 있는 칸에서 새로 찾는다
             }
             if self.rallies(map, pathfinder, d, to) || d.retreating {
-                return;
+                return false;
             }
         } else if d.retreating {
-            return;
+            return false;
         } else if let Some(mission) = owner.and_then(|owner| owner.queue.first()) {
             let end = d.path.back().copied().unwrap_or(d.location);
             let assignment = if self.ours(end) {
@@ -408,7 +426,17 @@ impl Desk {
             };
             if let Some(assignment) = assignment {
                 (d.assignment, d.post) = (assignment, Some(end));
-                return;
+                return false;
+            }
+            // 이만큼 긴 길은 서버가 받는 길이([`MAX_PATH`])에 잘린 앞부분이다. 어느 자리로 가던 것인지는 알 수 없으므로, 멈춰 세우지 않고
+            // 거기서 가장 가까운 자리까지 걷게 둔다.
+            if d.path.len() >= MAX_PATH / 2
+                && let Some(rest) = self.to_nearest_post(map, mission, end)
+            {
+                d.post = rest.last().copied();
+                d.path.extend(rest);
+                d.assignment = Assignment::Hold;
+                return true;
             }
         }
         if d.entered_from.is_some() {
@@ -419,6 +447,33 @@ impl Desk {
             // 해체한 군단의 사단은 걷던 길을 마저 걷는다.
             d.assignment = Assignment::Manual;
         }
+        false
+    }
+
+    /// `from`에서 우리 땅으로만 걸어, 이 작전이 지키고 설 칸 가운데 걸음 수가 가장 적은 곳까지 가는 길. 없으면 `None`이다.
+    fn to_nearest_post(
+        &self,
+        map: &Map,
+        mission: &Mission,
+        from: ProvinceId,
+    ) -> Option<Vec<ProvinceId>> {
+        let mut came: BTreeMap<ProvinceId, ProvinceId> = BTreeMap::new();
+        let mut queue = VecDeque::from([from]);
+        while let Some(here) = queue.pop_front() {
+            if here != from && self.holds(mission, here) {
+                let back = core::iter::successors(Some(here), |p| came.get(p).copied());
+                let mut way: Vec<_> = back.take_while(|&p| p != from).collect();
+                way.reverse();
+                return Some(way);
+            }
+            for road in map.roads(here).iter().filter(|road| self.ours(road.to)) {
+                if road.to != from && !came.contains_key(&road.to) {
+                    came.insert(road.to, here);
+                    queue.push_back(road.to);
+                }
+            }
+        }
+        None
     }
 
     /// 군단이 `to`에 모이는 중이다. 갈 길이 없으면 거짓이다.
@@ -436,15 +491,22 @@ impl Desk {
             (d.assignment, d.post) = (Assignment::Recovering, Some(to));
             return true;
         }
-        let given = d.path.len();
         let end = d.path.back().copied().unwrap_or(d.location);
+        // 적지 앞이 아닌 데서 끝나는 길은 서버가 받는 길이([`MAX_PATH`])에 잘린 것이다. 그 뒤로 걸은 만큼은 더 짧다.
+        let hostile = |p: ProvinceId| !self.ours(p) && !map.is_sea(p);
+        let halts = |at| {
+            let mut roads = map.roads(at).iter().filter(|r| r.passable());
+            roads.any(|road| hostile(road.to))
+        };
+        let mut cut = d.path.len() >= MAX_PATH;
         if end != to {
             let ours = |p: ProvinceId| self.ours(p);
             let unit = map.unit_type(d.unit_type);
             let Some(mut rest) = pathfinder.find_direct(map, unit, ours, end, to) else {
                 return false;
             };
-            if given < MAX_PATH && rest.front().is_some_and(|&p| self.ours(p)) {
+            cut |= !d.path.is_empty() && rest.front().is_some_and(|&p| self.ours(p)) && !halts(end);
+            if !cut && rest.front().is_some_and(|&p| self.ours(p)) {
                 // 아군 칸에서 멈춘 까닭은 다음 칸이 적지라는 것이다. 다시 찾은 길이 아군 땅으로 돌아가면 그 길이 아니다.
                 let beyond = map.roads(end).iter().filter(|r| r.passable());
                 let beyond = beyond.map(|r| r.to).filter(|&p| !self.ours(p));
@@ -462,7 +524,7 @@ impl Desk {
             }
             d.path.extend(rest);
         }
-        let whole = end == to || given >= MAX_PATH;
+        let whole = end == to || cut;
         d.assignment = match whole {
             true => Assignment::Rally,
             false => Assignment::Recovering,

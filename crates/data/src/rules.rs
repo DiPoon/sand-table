@@ -357,28 +357,45 @@ fn terrains_from(file: &RulesFile, keys: &Keys) -> Result<Vec<Terrain>, LoadErro
     for t in &file.terrain {
         // 바다는 적지 않아도 걸어 들어갈 수 없다.
         let passable = t.passable.unwrap_or(!t.sea);
-        if t.sea {
-            let mut p = Problems::default();
-            if passable {
-                p.add("a sea cannot be passable on foot".into());
+        let mut p = Problems::default();
+        if t.sea && passable {
+            p.add("a sea cannot be passable on foot".into());
+        }
+        // 쓰는 지형에서는 꼭 있어야 하고 범위 안이어야 한다. 쓰지 않는 지형에서는 적지 않은 것을 0으로 둔다.
+        let mut amount = |name: &str, value: Option<i64>, used: bool, (lo, hi), but: &str| {
+            match value {
+                Some(value) if used => p.range(name, value, lo, hi),
+                None if used => p.add(format!("missing {name} (only {but} goes without it)")),
+                _ => {}
             }
-            p.range("move_cost", t.move_cost, 1, 100_000);
-            p.finish(format_args!("terrain {:?}", t.id))?;
-        }
-        if passable {
-            let mut p = Problems::default();
-            p.range("move_cost", t.move_cost, 1, 100_000);
-            p.range("defense_bonus", t.defense_bonus, 0, 1000);
-            p.range("combat_width", t.combat_width, 1, 100_000);
-            p.finish(format_args!("terrain {:?}", t.id))?;
-        }
+            value.unwrap_or(0)
+        };
+        let (closed, closed_or_sea) = ("passable: false", "passable: false or sea: true");
+        let crossed = passable || t.sea;
+        let move_cost = amount("move_cost", t.move_cost, crossed, (1, 100_000), closed);
+        let defense_bonus = amount(
+            "defense_bonus",
+            t.defense_bonus,
+            passable,
+            (0, 1000),
+            closed_or_sea,
+        );
+        let combat_width = amount(
+            "combat_width",
+            t.combat_width,
+            passable,
+            (1, 100_000),
+            closed_or_sea,
+        );
+        p.finish(format_args!("terrain {:?}", t.id))?;
+
         let index = keys.get(&t.id).expect("Keys는 이 목록에서 만들었다");
         terrains[index] = Some(Terrain {
             key: t.id.clone(),
             name: t.name.clone(),
-            move_cost: t.move_cost,
-            defense_bonus: t.defense_bonus,
-            combat_width: t.combat_width,
+            move_cost,
+            defense_bonus,
+            combat_width,
             passable,
             sea: t.sea,
         });
