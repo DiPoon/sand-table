@@ -165,7 +165,7 @@ struct Siege {
 }
 
 /// 보병 셋이 지키는 칸을 보병 셋이 되풀이해 친다. `cut`인 쪽(0 공격, 1 방어)의 칸에는 재고가 없어
-/// 병력이 돌아오지 않고 조직력은 느리게 돌아온다. 다른 쪽의 칸은 늘 차 있다. 시드마다 (공격 측이 칸을 차지한 틱, 전투마다 끝난 뒤의 공격 측과
+/// 병력이 돌아오지 않고 조직력도 돌아오지 않는다. 다른 쪽의 칸은 늘 차 있다. 시드마다 (공격 측이 칸을 차지한 틱, 전투마다 끝난 뒤의 공격 측과
 /// 방어 측의 병력 %)를 잰다. 지친 쪽은 조직력의 65%까지 쉬고 다시 온다.
 fn siege(world: &World, cut: Option<usize>, refill_org: bool, seed: u64) -> Siege {
     let mut small = grid(4, 1, 2, 0);
@@ -175,6 +175,8 @@ fn siege(world: &World, cut: Option<usize>, refill_org: bool, seed: u64) -> Sieg
         (province.hub, province.factory) = (0, 0);
     }
     for side in [0, 1] {
+        // 끊기지 않은 쪽의 뒤 칸에는 허브가 있어 조직력이 돌아온다.
+        small.provinces[3 * side].hub = u8::from(cut != Some(side));
         for _ in 0..3 {
             add_division(&mut small, side, 1 + side, None);
         }

@@ -786,16 +786,16 @@ fn warships_are_repaired_off_their_own_port() {
     let mut g = Game::new(world());
     hurt(&mut g, 1);
     hurt(&mut g, 2);
-    // 재고가 없어도 항구 앞에서는 조직력이 조금씩 돌아온다. 먼바다에서는 그러지 않는다.
+    // 재고가 없어도 항구 앞에서는 조직력이 온전한 빠르기로 돌아온다. 먼바다에서는 그러지 않는다.
     g.wait(4);
-    assert_eq!((facts(&g, 1), facts(&g, 2)), ((3000, 106), (3000, 100)));
+    assert_eq!((facts(&g, 1), facts(&g, 2)), ((3000, 124), (3000, 100)));
     g.set_stock(1, 500);
     g.step();
-    assert_eq!((facts(&g, 1), facts(&g, 2)), ((3500, 107), (3000, 100)));
+    assert_eq!((facts(&g, 1), facts(&g, 2)), ((3500, 130), (3000, 100)));
     g.set_stock(1, 2000);
     g.step();
-    assert_eq!((facts(&g, 1), facts(&g, 2)), ((4000, 113), (3000, 100)));
-    assert!(g.d(1).received > 500 * PRODUCT);
+    assert_eq!((facts(&g, 1), facts(&g, 2)), ((4000, 136), (3000, 100)));
+    assert_eq!(g.d(1).received, 500 * PRODUCT, "병력에만 든다");
 
     // 남의 항구 앞에서는 고치지 못한다.
     let mut g = Game::new(world());
@@ -1011,7 +1011,11 @@ fn build_hub(at: usize, level: u8) -> Order {
 
 /// 허브가 없는 섬의 해안 4에 허브를 짓는 판. 하나에 1,000이 들고 한 틱에 30까지 받는다.
 fn first_port(ships: &[(usize, usize)], level: u8) -> Game {
-    let mut world = navy(&[(0, 4)], ships);
+    first_port_with(&[(0, 4)], ships, level)
+}
+
+fn first_port_with(troops: &[(usize, usize)], ships: &[(usize, usize)], level: u8) -> Game {
+    let mut world = navy(troops, ships);
     world.initial_control[4] = Some(side(0));
     world.provinces[5].edges.clear();
     world.provinces[4].edges.clear();
@@ -1181,6 +1185,34 @@ fn what_comes_by_land_to_the_first_port_is_stock() {
     assert_eq!((hub(&g, 4), g.moved(), g.stock(4)), ((0, 0), vec![10], 10));
 }
 
+/// 옆 항구에 내려 땅으로 온 것은 바다를 건넜어도 재고가 되므로, 배가 공사에 내릴 몫을 줄이지 않는다.
+#[test]
+fn what_comes_by_land_leaves_the_first_port_its_share() {
+    // 항구 0 ~~ 짓는 해안 3 - 항구 4. 1과 2가 바다이고 3과 4가 모두 2에 닿는다.
+    let mut world = grid(5, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    flood(&mut world, 1, &[0, 2]);
+    flood(&mut world, 2, &[1, 3, 4]);
+    for (at, province) in world.provinces.iter_mut().enumerate() {
+        province.hub = u8::from(at == 0 || at == 4);
+    }
+    idle_factories(&mut world, &[0]);
+    world.rules.economy.hub_build.cost.fill(1000 * PRODUCT);
+    world.rules.economy.hub_build.pace = 30 * PRODUCT;
+    let by_land = send(&[0, 1, 2, 4, 3], 10);
+    let by_ship = send(&[0, 1, 2, 3], 500);
+    for (sends, moved) in [
+        ([by_land.clone(), by_ship.clone()], [10, 30]),
+        ([by_ship, by_land], [30, 10]),
+    ] {
+        let mut g = Game::new(world.clone());
+        g.set_stock(0, 1000);
+        g.order([vec![build_hub(3, 1)], sends.to_vec()].concat());
+        assert_eq!((hub(&g, 3), g.stock(3)), ((0, 30), 10));
+        assert_eq!(g.moved(), moved);
+    }
+}
+
 /// 항구를 짓는 해안에 닿기 전에 지나는 다른 해안은 여느 때처럼 항구여야 한다.
 #[test]
 fn the_way_to_the_first_port_lands_nowhere_else_without_a_port() {
@@ -1222,10 +1254,10 @@ fn two_sends_share_the_last_of_the_first_port() {
     assert_eq!(g.stock(1), 3000 - 1000);
 }
 
-/// 싣거나 내릴 항구에서 싸우는 동안에는 기다린다.
+/// 싸우는 항구에서는 싣지 못하고 기다리지만, 싸우는 항구에 내리는 것은 된다: 포위된 항구를 배로 버티게 할 수 있다.
 #[test]
-fn supplies_wait_while_a_port_is_fought_over() {
-    for (port, inland) in [(1, 0), (4, 5)] {
+fn supplies_land_at_a_port_fought_over_but_do_not_leave_one() {
+    for (port, inland, lands) in [(1, 0, false), (4, 5, true)] {
         let mut world = navy(&[(0, port), (1, inland)], &[]);
         world.initial_control[4] = Some(side(0));
         world.initial_control[inland] = Some(side(1));
@@ -1238,12 +1270,26 @@ fn supplies_wait_while_a_port_is_fought_over() {
         g.until("they fight", |g| g.d(2).location == p(port));
         g.order(vec![send(&ACROSS, 50)]);
         g.wait(3);
-        assert_eq!((g.stock(1), g.stock(4)), (100, 0), "{port}");
+        assert!(g.state.is_embattled(p(port)));
+        let landed = if lands { 50 } else { 0 };
+        assert_eq!((g.stock(1), g.stock(4)), (100 - landed, landed), "{port}");
         g.order(vec![g.march(2, &[inland])]);
         g.until("they are gone", |g| g.d(2).location == p(inland));
         g.wait(2);
         assert_eq!((g.stock(1), g.stock(4)), (50, 50), "{port}");
     }
+}
+
+/// 첫 항구를 짓는 해안에서 싸우는 동안에는 공사가 멈추므로 배도 내리지 않는다.
+#[test]
+fn nothing_lands_for_a_first_port_fought_over() {
+    let mut g = first_port_with(&[(0, 4), (1, 3)], &[], 1);
+    let built = hub(&g, 4);
+    g.break_in(2, 4); // 적이 앞바다에서 내렸다
+    let stock = g.stock(1);
+    g.step();
+    assert!(g.state.is_embattled(p(4)));
+    assert_eq!((hub(&g, 4), g.moved(), g.stock(1)), (built, vec![0], stock));
 }
 
 /// 바다에 쌓아 두거나, 바다에서 꺼내거나, 바다를 건너뛰는 보내기는 받지 않는다.

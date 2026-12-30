@@ -41,7 +41,7 @@ fn golden_hash() {
     let state = run(scenario("sample"), 42, 7, 1500);
     assert_eq!(
         state.hash().to_string(),
-        "3e197f7fbbee6017c0dd3a4a9f14ba01f24741e056cf4c076bf7c0366d982f10"
+        "6933f5d9e3913076fb4a23aeef94b227e388c27160dc2a2ef751102db16d776e"
     );
 }
 
@@ -176,8 +176,6 @@ fn committed_scenarios_fill_every_field() {
             cell_storage,
             road_capacity,
             repair_cost,
-            org_cost,
-            unsupplied_recovery,
             demolish_ticks,
             max_sends,
             max_send,
@@ -196,8 +194,6 @@ fn committed_scenarios_fill_every_field() {
         mark("economy.cell_storage", cell_storage > 0);
         mark("economy.road_capacity", road_capacity > 0);
         mark("economy.repair_cost", repair_cost > 0);
-        mark("economy.org_cost", org_cost > 0);
-        mark("economy.unsupplied_recovery", unsupplied_recovery > 0);
         mark("economy.demolish_ticks", demolish_ticks > 0);
         mark("economy.max_sends", max_sends > 0);
         mark("economy.max_send", max_send > 0);

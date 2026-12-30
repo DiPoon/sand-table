@@ -105,8 +105,16 @@ pub(crate) struct Net<'a> {
     segments: &'a Segments,
     /// 생산품이 지나갈 수 있는 칸인가: 우리 땅이고 교전이 없다.
     pub open: Vec<bool>,
+    /// 생산품이 들어갈 수 있는 칸인가: 열린 칸과, 싸우는 우리 칸. 싸우는 칸은 지나가거나 거기서 떠나지 못한다.
+    pub enterable: Vec<bool>,
     /// 열린 칸마다 이어진 땅의 번호.
     pub pools: Vec<Option<Pool>>,
+    /// 싸우는 우리 칸마다, 거기로 보급이 들어올 맞닿은 이어진 땅. 여럿이면 남는 재고가 가장 많은 곳이다.
+    gates: Vec<Option<Pool>>,
+    /// 싸우는 우리 항구. 저마다 땅 하나로 친다: 배로 온 것은 거기서 더 나가지 못하므로, 거기서 쓸 만큼만 바로 보낸다.
+    islets: BTreeMap<ProvinceId, Pool>,
+    /// 이어진 땅마다, 보급의 근원([`sim::is_source`])이 있는가.
+    alive: Vec<bool>,
     /// 이어진 땅마다의 남는 재고의 합.
     spare: Vec<i64>,
     /// 칸마다, 아직 쓸 곳을 정하지 않은 재고. 허브의 공장이 곧 만들 것(`soon`)까지 친다.
@@ -162,8 +170,20 @@ impl<'a> Net<'a> {
                 p.own.is_some() && !p.in_battle && map.passable(ProvinceId::from_index(index))
             })
             .collect();
+        let enterable = view
+            .provinces
+            .iter()
+            .enumerate()
+            .map(|(index, p)| p.own.is_some() && map.passable(ProvinceId::from_index(index)));
+        let enterable = enterable.collect();
         let pools = joined(map, &open);
         let count = pools.iter().flatten().max().map_or(0, |&last| last + 1);
+        let mut alive = vec![false; count];
+        for (province, pool) in view.provinces.iter().zip(&pools) {
+            if let Some(pool) = pool {
+                alive[*pool] |= sim::is_source(province.hub, province.factory);
+            }
+        }
         let economy = &map.economy;
         let mut rails = vec![0; segments.count];
         for rail in view.rails.iter().filter(|r| r.level > 0) {
@@ -185,13 +205,17 @@ impl<'a> Net<'a> {
             afloat: BTreeMap::new(),
             rails,
             open,
+            enterable,
             pools,
+            gates: vec![None; size],
+            islets: BTreeMap::new(),
+            alive,
             spares: [None, None, None],
             roomy: None,
             patient: false,
         };
         for (index, province) in view.provinces.iter().enumerate() {
-            if let Some(own) = province.own.filter(|_| net.open[index]) {
+            if let Some(own) = province.own.filter(|_| net.enterable[index]) {
                 net.free[index] = own.stock;
             }
         }
@@ -204,19 +228,19 @@ impl<'a> Net<'a> {
         for send in sends {
             let from = send.from().index();
             let amount = send.left.min(net.free[from] + making[from]);
-            if amount <= 0
-                || !send
-                    .path
-                    .iter()
-                    .all(|&p| net.open[p.index()] || map.is_sea(p))
-            {
+            let way = &send.path[..send.path.len() - 1];
+            let runs = way.iter().all(|&p| net.open[p.index()] || map.is_sea(p));
+            // 바다에서 항구가 아닌 해안에 내리는 것은 거기 짓는 첫 항구에 바로 들어간다. 칸의 재고가 되지 않고, 싸우는 동안에는
+            // 공사가 멈춰 내리지도 못한다.
+            let founds = view.provinces[send.to().index()].hub == 0 && lands(map, &send.path);
+            let ends = if founds { &net.open } else { &net.enterable };
+            if amount <= 0 || !runs || !ends[send.to().index()] {
                 continue;
             }
             // 받는 칸이 차서 서 있는 것은 구간도 떠나는 칸의 재고도 쓰지 않는다. 자리가 나면 간다.
             let to = &view.provinces[send.to().index()];
             let full = to.own.is_some_and(|o| o.stock >= economy.storage(to.hub));
-            // 바다에서 항구가 아닌 해안에 내리는 것은 거기 짓는 첫 항구에 바로 들어간다. 칸의 재고가 되지 않는다.
-            if to.hub > 0 || !lands(map, &send.path) {
+            if !founds {
                 net.coming[send.to().index()] += amount;
                 net.bound[send.to().index()] += amount;
             }
@@ -242,7 +266,52 @@ impl<'a> Net<'a> {
                 net.spare[pool] += free;
             }
         }
+        net.find_gates(view);
         net
+    }
+
+    /// 싸우는 우리 칸마다 보급이 어디로 들어올지 정한다.
+    fn find_gates(&mut self, view: &View) {
+        let is_port = |at: ProvinceId| view.provinces[at.index()].hub > 0 && self.map.is_harbor(at);
+        let cells = (0..self.open.len()).map(ProvinceId::from_index);
+        for at in cells.filter(|at| self.enterable[at.index()] && !self.open[at.index()]) {
+            let roads = self.map.roads(at).iter().filter(|road| road.passable());
+            let beside = roads.filter_map(|road| self.pools[road.to.index()]);
+            let gate = beside.max_by_key(|&pool| (self.spare[pool], Reverse(pool)));
+            self.gates[at.index()] = gate;
+            if is_port(at) {
+                self.islets.insert(at, self.spare.len());
+                self.spare.push(0);
+            }
+        }
+    }
+
+    /// 이 칸이 땅으로 받을 수 있는 이어진 땅. 싸우는 칸이면 맞닿은 땅이다.
+    pub(crate) fn source(&self, at: ProvinceId) -> Option<Pool> {
+        self.pools[at.index()].or(self.gates[at.index()])
+    }
+
+    /// 이 칸에 모자란 것을 바다 건너에서 보낼 때, 어느 땅의 것으로 세는가.
+    pub(crate) fn shore(&self, at: ProvinceId) -> Option<Pool> {
+        self.islets.get(&at).copied().or_else(|| self.source(at))
+    }
+
+    /// 이 칸이 받을 땅에 보급의 근원이 있는가. 없으면 길이 끊긴 것이다. 교전이 없는 우리 칸이면 거기서 쉬는 사단이
+    /// 조직력을 되찾는다는 뜻이고, 서버의 규칙과 같아야 한다(rules.md §6).
+    pub(crate) fn is_joined(&self, at: ProvinceId) -> bool {
+        self.source(at).is_some_and(|pool| self.alive[pool])
+    }
+
+    /// 이 칸에 보급이 닿는가. 싸우는 칸은 맞닿은 이어진 땅 가운데 하나에라도 근원이 있으면 닿는다: 고른 문([`Self::source`])이
+    /// 재고만 남은 끊긴 땅일 수 있다. 제가 근원이면 끊긴 것이 아니다.
+    pub(crate) fn is_reached(&self, view: &View, at: ProvinceId) -> bool {
+        if self.open[at.index()] {
+            return self.is_joined(at);
+        }
+        let here = &view.provinces[at.index()];
+        let roads = self.map.roads(at).iter().filter(|road| road.passable());
+        let mut beside = roads.filter_map(|road| self.pools[road.to.index()]);
+        sim::is_source(here.hub, here.factory) || beside.any(|pool| self.alive[pool])
     }
 
     /// 이제부터 정하는 것이 덜 급한 것인가.
@@ -295,6 +364,7 @@ impl<'a> Net<'a> {
             map: self.map,
             segments: self.segments,
             open: &self.open,
+            enterable: &self.enterable,
             pools: &self.pools,
             room: &self.room,
             rails: &self.rails,
@@ -415,7 +485,7 @@ impl<'a> Net<'a> {
     ///
     /// `bare`면 그 칸에 쓸 것이 하나도 없으므로 조금이라도 있는 곳을 찾는다.
     pub(crate) fn nearest_spare(&mut self, at: ProvinceId, bare: bool) -> Way {
-        let Some(pool) = self.pools[at.index()] else {
+        let Some(pool) = self.source(at) else {
             return Way::Empty;
         };
         if self.spare[pool] < LOT {
@@ -488,7 +558,7 @@ impl<'a> Net<'a> {
     /// `at`과 이어진 땅에, 철도 한 단계가 반나절에 나를 만큼은 재고가 남았는가. 그보다 적으면 길을 넓혀도 보낼
     /// 것이 없다.
     pub(crate) fn plenty(&self, at: ProvinceId) -> bool {
-        let spare = self.pools[at.index()].map_or(0, |pool| self.spare[pool]);
+        let spare = self.source(at).map_or(0, |pool| self.spare[pool]);
         2 * spare >= self.map.economy.capacity(1) * DAY
     }
 

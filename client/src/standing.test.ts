@@ -154,10 +154,34 @@ describe("what a corps is at", () => {
     // Nobody in command is as good as a balanced one.
     expect([0, 1, 2].map((id) => short(a(id), divisions))).toEqual(["회복 중 1", "회복 중 3", "회복 중 1"]);
     expect(short(a(3), divisions)).toBe("회복 중"); // of nobody
+    // Those that are cut off from supply do not recover: they are told apart.
+    const cut = divisions.map((d, i) => (i < 2 ? { ...d, lack: Lack.CUT } : d));
+    expect(short(a(1), cut)).toBe("회복 중 1");
+    expect(short(a(1), cut.slice(0, 2))).toBe("보급 끊김");
+    // Also those that are whole: a battle would wear them for good.
+    expect(short(a(1), [division(1, tired), division(2, { lack: Lack.CUT })])).toBe("회복 중 1");
     // A field army asks each corps of it, but not one with orders of its own.
     const field = army(9, { field: true, ...destroy, running: true, wait: Wait.RECOVERING });
     const under = [army(1, { parent: 9, commander: 1 }), army(2, { parent: 9 }), army(3, { parent: 9, ...destroy })];
     expect(short(field, [...divisions, division(8, { org: 10, army: 3 })], under)).toBe("회복 중 4");
+  });
+
+  it("tells of those that are cut off from supply whatever it is at, once", () => {
+    const divisions = [division(1), division(2, { lack: Lack.CUT }), division(3, { army: 2, lack: Lack.CUT })];
+    const told = (a: Army, others: Army[] = []) => standing(makeStore(divisions, [a, ...others]), a, [a, ...others]);
+    // The word on the card stays what it was: a card that grew would push the others from under the pointer.
+    expect(told(army(1))).toMatchObject({ short: short(army(1)), cut: 1 });
+    expect(told(army(1, { ...destroy, running: true })).cut).toBe(1);
+    expect(told(army(1, { ...destroy, wait: Wait.START }))).toMatchObject({ short: "실행 전", cut: 1 });
+    expect(standing(makeStore([division(1)], [army(1)]), army(1), [army(1)]).cut).toBeUndefined();
+    for (const wait of [Wait.START, Wait.RECOVERING, Wait.PARTIAL]) {
+      expect(told(army(1, { destination: 0, wait })).text.split("보급이 끊").length).toBe(2);
+    }
+    expect(told(army(9, { field: true }), [army(1, { parent: 9 }), army(2, { parent: 9 })]).cut).toBe(2);
+    // With what there is to do, on the mark as well as in the text.
+    expect(told(army(1)).cutText).toBe(S.standing.cutText(1, S.remedy.way));
+    expect(told(army(1)).text).toContain(S.remedy.way);
+    expect(told(army(1, { destination: 0, wait: Wait.RECOVERING })).text).toContain(S.remedy.way);
   });
 
   it("says that it gathers, and then that all are there and the player has to say", () => {
@@ -195,6 +219,9 @@ describe("who does not gather with the corps", () => {
   it("is one that it does not call and that stands elsewhere", () => {
     expect(at(3).apart).toEqual([1]);
     expect(doing(at(3).store, at(3).store.divisions[0]).what).toBe("apart");
+    // That it is cut off from supply is the worse news; that it stands apart is still told of its corps.
+    const cut = at(3, { ...left, lack: Lack.CUT });
+    expect([cut.apart, doing(cut.store, cut.store.divisions[0]).what]).toEqual([[1], "stranded"]);
     const fresh = at(3, { ...left, org: 0 });
     expect([fresh.apart, doing(fresh.store, fresh.store.divisions[0]).what]).toEqual([[1], "apart"]);
     // On its way by a direct order, routed, or there already.

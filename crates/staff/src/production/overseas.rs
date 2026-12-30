@@ -406,9 +406,9 @@ impl Shipping<'_, '_> {
             return;
         }
         let mut coming: BTreeMap<Pool, i64> = BTreeMap::new();
-        for (pool, coming_here) in self.net.pools.iter().zip(&self.net.coming) {
-            if let Some(pool) = pool {
-                *coming.entry(*pool).or_default() += coming_here;
+        for (index, coming_here) in self.net.coming.iter().enumerate() {
+            if let Some(pool) = self.net.shore(ProvinceId::from_index(index)) {
+                *coming.entry(pool).or_default() += coming_here;
             }
         }
         let harbours = self.harbours();
@@ -419,7 +419,7 @@ impl Shipping<'_, '_> {
             // 첫 항구를 짓는 데로 가는 것은 그 땅의 다른 곳에 쓰이지 않는다.
             if let Some((_, to)) = ports(self.map, path)
                 && self.view.provinces[to.index()].hub > 0
-                && let Some(pool) = self.net.pools[to.index()]
+                && let Some(pool) = self.net.shore(to)
             {
                 states.insert(pool, Passage::Coming);
             }
@@ -442,12 +442,15 @@ impl Shipping<'_, '_> {
         }
         self.probe();
         let explain = |at: ProvinceId, lack: &mut Lack| {
-            let state = self.net.pools[at.index()].and_then(|pool| states.get(&pool));
-            match (state, &lack) {
-                (Some(Passage::Coming), Lack::Empty) => *lack = Lack::Coming,
-                (Some(Passage::Resting), Lack::Empty) => *lack = Lack::Raided,
-                (Some(Passage::Forbidden), Lack::Empty) => *lack = Lack::Forbidden,
-                _ => {}
+            let state = self.net.shore(at).and_then(|pool| states.get(&pool));
+            // 땅으로 끊긴 곳에도 배가 닿는 데가 있다: 포위된 채 싸우는 항구다.
+            if matches!(lack, Lack::Empty | Lack::Cut) {
+                *lack = match state {
+                    Some(Passage::Coming) => Lack::Coming,
+                    Some(Passage::Resting) => Lack::Raided,
+                    Some(Passage::Forbidden) => Lack::Forbidden,
+                    None => *lack,
+                };
             }
         };
         for (&at, lack) in cells.iter_mut() {
@@ -462,13 +465,13 @@ impl Shipping<'_, '_> {
         }
     }
 
-    /// 우리 항구와, 그것이 있는 이어진 땅.
+    /// 우리 항구와, 그것이 있는 이어진 땅([`Net::shore`]). 싸우는 항구도 든다: 배가 떠나지는 못해도 내린다.
     fn harbours(&self) -> Vec<(ProvinceId, Pool)> {
         let provinces = self.view.provinces.iter().enumerate();
         let provinces = provinces.map(|(index, p)| (ProvinceId::from_index(index), p));
         provinces
             .filter(|(at, p)| p.hub > 0 && self.map.is_harbor(*at))
-            .filter_map(|(at, _)| Some((at, self.net.pools[at.index()]?)))
+            .filter_map(|(at, _)| Some((at, self.net.shore(at)?)))
             .collect()
     }
 

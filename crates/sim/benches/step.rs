@@ -8,9 +8,10 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use sim::testkit::{Script, grid};
+use sim::testkit::{Script, flood, grid, warship};
 use sim::{
-    Build, Command, Encoder, Engine, FactionId, MAX_PATH, Order, PRODUCT, ProvinceId, State, World,
+    Build, Command, Encoder, Engine, FactionId, InitialDivision, MAX_PATH, Order, PRODUCT,
+    ProvinceId, State, UnitTypeId, World,
 };
 
 /// 시드 42, 스크립트 7로 200틱을 미리 돌려 이동과 전투가 있는 판을 만든 뒤, 틱마다
@@ -499,6 +500,120 @@ fn mass_sends(c: &mut Criterion) {
     });
 }
 
+/// 긴 보내기가 한도까지 쌓인 판(이슈 #94): 1만 칸, 나라 스물, 사단 1,500에, 나라마다 보내기를 한도(1,000개)까지
+/// 겹치는 길로 걸었다. 앞의 것이 구간을 다 써서, 뒤의 것은 거의 모두 하나도 옮기지 못한다. 실제 판에서 나온 것이
+/// 아니라 허용된 부하의 위쪽 끝이다.
+///
+/// 나라마다 다섯 칸 너비의 세로 띠를 가진다. 땅의 길은 띠를 뱀처럼 훑고, 바다의 길은 띠의 오른쪽 두 줄을 바다로 바꿔
+/// 항구에서 항구로 그 두 줄을 훑는다. `sea-raided`에는 바다마다 다른 나라의 군함 셋이 있다.
+fn long_sends(c: &mut Criterion) {
+    const SIZE: usize = 100;
+    const NATIONS: usize = 20;
+    const BAND: usize = SIZE / NATIONS;
+    const PORTS: usize = 2; // 띠에서 항구가 서는 줄. 그 오른쪽이 바다다
+    let at = |nation: usize, row: usize, column: usize| row * SIZE + nation * BAND + column;
+    // 너비가 `width`인 띠를 뱀처럼 훑을 때 `step`번째의 줄과 칸.
+    let snake = |step: usize, width: usize| {
+        let (row, along) = (step / width, step % width);
+        let back = row % 2 == 1;
+        (row, if back { width - 1 - along } else { along })
+    };
+    let land = grid(SIZE, SIZE, NATIONS, 75);
+    let mut sea = land.clone();
+    sea.initial_divisions
+        .retain(|d| d.location.index() % BAND <= PORTS);
+    for (nation, row) in (0..NATIONS).flat_map(|n| (0..SIZE).map(move |row| (n, row))) {
+        sea.provinces[at(nation, row, PORTS)].hub = 1;
+        for column in PORTS + 1..BAND {
+            let here = at(nation, row, column);
+            let above = (row > 0).then(|| here - SIZE);
+            let neighbours: Vec<_> = above.into_iter().chain([here - 1]).collect();
+            (sea.provinces[here].hub, sea.provinces[here].factory) = (0, 0);
+            flood(&mut sea, here, &neighbours);
+        }
+    }
+    let mut raided = sea.clone();
+    raided.unit_types.push(warship());
+    for (nation, nth) in (0..NATIONS).flat_map(|n| (0..3).map(move |nth| (n, nth))) {
+        raided.initial_divisions.push(InitialDivision {
+            faction: FactionId::from_index((nation + 1) % NATIONS),
+            unit_type: UnitTypeId(1),
+            name: format!("S{nation}-{nth}"),
+            location: ProvinceId::from_index(at(nation, SIZE / 4 * (nth + 1), PORTS + 1)),
+            army: None,
+        });
+    }
+    let by_land = |nation: usize, nth: usize, cells: usize| -> Vec<ProvinceId> {
+        let start = nth * 7 % (BAND * SIZE - cells + 1);
+        let cell = |step| {
+            let (row, column) = snake(step, BAND);
+            ProvinceId::from_index(at(nation, row, column))
+        };
+        (start..start + cells).map(cell).collect()
+    };
+    // 양 끝이 항구다. 바다의 줄이 짝수여야 항구 옆에서 끝난다.
+    let by_sea = |nation: usize, nth: usize, cells: usize| -> Vec<ProvinceId> {
+        let rows = (cells - 2) / 2;
+        let top = nth * 7 % (SIZE - rows + 1);
+        let port = |row| ProvinceId::from_index(at(nation, row, PORTS));
+        let water = (0..2 * rows).map(|step| {
+            let (row, column) = snake(step, 2);
+            ProvinceId::from_index(at(nation, top + row, PORTS + 1 + column))
+        });
+        let ends = (port(top), port(top + rows - 1));
+        [ends.0].into_iter().chain(water).chain([ends.1]).collect()
+    };
+    type Way<'a> = &'a dyn Fn(usize, usize, usize) -> Vec<ProvinceId>;
+    let cases: [(&str, &World, Way<'_>, &[usize]); 3] = [
+        ("land", &land, &by_land, &[24, 64, 128]),
+        ("sea", &sea, &by_sea, &[26, 66, 126]),
+        ("sea-raided", &raided, &by_sea, &[126]),
+    ];
+    for (name, world, way, lengths) in cases {
+        let most = world.rules.economy.max_sends;
+        for &cells in lengths {
+            let mut engine = Engine::new(world.clone());
+            let mut busy = engine.initial_state(42);
+            let send = |nation: usize, nth: usize| Command {
+                faction: FactionId::from_index(nation),
+                order: Order::Send {
+                    path: way(nation, nth, cells),
+                    amount: 10_000 * PRODUCT,
+                },
+            };
+            let commands: Vec<_> = (0..NATIONS)
+                .flat_map(|nation| (0..most).map(move |nth| (nation, nth)))
+                .map(|(nation, nth)| send(nation, nth))
+                .collect();
+            assert_eq!(engine.step(&mut busy, &commands).rejections, []);
+            for province in busy.provinces.iter_mut().filter(|p| p.controller.is_some()) {
+                province.stock = 250 * PRODUCT; // 보낼 것도 받을 자리도 늘 있다
+            }
+            let mut after = busy.clone();
+            engine.step(&mut after, &[]);
+            let sends = || after.sends.iter().flat_map(|s| &s.list);
+            let moving = sends().filter(|s| s.moved > 0).count();
+            let lost = sends().filter(|s| s.lost > 0).count();
+            println!(
+                "long-sends/{name}-{cells}: {moving} of {} move, {lost} lose some",
+                sends().count()
+            );
+            assert!(moving > 0 && moving < NATIONS * most / 10);
+            assert_eq!(lost > 0, name == "sea-raided");
+            c.bench_function(&format!("step/long-sends/{name}-{cells}"), |b| {
+                b.iter_batched(
+                    || busy.clone(),
+                    |mut state| {
+                        engine.step(&mut state, &[]);
+                        state
+                    },
+                    criterion::BatchSize::SmallInput,
+                );
+            });
+        }
+    }
+}
+
 /// 해시와 스냅샷을 잴 상태: 1만 칸 격자를 100틱 돌린 것.
 fn bench_state() -> State {
     let world = grid(125, 80, 4, 1250);
@@ -534,6 +649,7 @@ criterion_group!(
     mass_recovery,
     mass_works,
     mass_sends,
+    long_sends,
     floods,
     hash_and_snapshot
 );

@@ -10,12 +10,12 @@ import {
 import { dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
+import { lackText, landsWithoutPort, portHint, remedyText, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, huntable, supplied } from "./enemy-ships";
 import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
 import { countOf, doing, leftOut, portOf, sections } from "./roster";
 import { Repeats, type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
-import { RAIL_DAY, Store, type Work } from "./store";
+import { type Division, RAIL_DAY, Store, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus } from "./ui/works";
 
@@ -1046,7 +1046,7 @@ describe("land over the sea without a port", () => {
   const land = (cut: Troop[] = [ours(1, 5), ours(2, 6)]) => {
     start(cut);
     for (const id of [5, 6]) store.provinces[id] = { ...store.provinces[id], controller: 1, own: { ...store.provinces[0].own! } };
-    for (const d of store.divisions) d.lack = Lack.CUT;
+    for (const d of store.divisions) Object.assign(d, { lack: Lack.CUT, strength: d.strength - 1 });
     const [shore, inland] = store.divisions;
     return { shore, inland };
   };
@@ -1054,15 +1054,18 @@ describe("land over the sea without a port", () => {
     ({ id: 1, kind: WorkKind.HUB, province: 5, other: 0, level: 1, unitType: 0, army: 0, progress: 0, paused: false, received: 0, lack: Lack.COMING, ...more });
   const status = () => jobStatus(store, store.building.jobs(store.works)[0]);
 
+  const no = (text: string) => `${text} · ${S.noRest}`; // without a hub nothing recovers there either
+  const cut = { building: no(S.lackPortless.building), paused: no(S.lackPortless.paused), here: no(S.lackPortless.here), coast: no(S.lackPortless.coast) };
+
   it("says what gives it one", () => {
     const { shore, inland } = land();
-    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.here, S.lackPortless.coast]);
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([cut.here, cut.coast]);
     expect(urgent(store, shore)).toBe(true);
     store.works = [work()];
-    expect([lackText(store, shore), lackText(store, inland)]).toEqual([S.lackPortless.building, S.lackPortless.building]);
+    expect([lackText(store, shore), lackText(store, inland)]).toEqual([cut.building, cut.building]);
     expect(urgent(store, inland)).toBe(false);
     store.works = [work({ paused: true })];
-    expect(lackText(store, shore)).toBe(S.lackPortless.paused);
+    expect(lackText(store, shore)).toBe(cut.paused);
     expect(urgent(store, shore)).toBe(true);
   });
 
@@ -1107,13 +1110,34 @@ describe("land over the sea without a port", () => {
     expect(to(...over)).toBe(false);
   });
 
+  it("tells one that is whole what a battle would cost it", () => {
+    const { shore } = land();
+    shore.strength += 1;
+    expect(lackText(store, shore)).toBe(`${S.lackPortless.here} · ${S.cutWhole}`);
+  });
+
+  it("says what there is to do for a corps some of whose divisions are cut off, by what they need", () => {
+    const { shore, inland } = land();
+    const home = { ...shore, province: 0 };
+    const text = (...divisions: Division[]) => remedyText(store, divisions);
+    expect([text(shore), text(inland), text(shore, inland)]).toEqual(Array(3).fill(S.remedy.needed));
+    expect(text(home)).toBe(S.remedy.way);
+    expect(text(home, shore)).toBe(S.remedy.both(S.remedy.needed));
+    // One that fights just off its ship needs what the land will once it is taken.
+    store.provinces[5] = { ...store.provinces[5], controller: 2, own: undefined };
+    expect(text({ ...shore, enteredFrom: 3 })).toBe(S.remedy.needed);
+    store.provinces[5] = { ...store.provinces[5], controller: 1, own: { ...store.provinces[0].own! } };
+    store.works = [work()];
+    expect(text(shore)).toBe(S.remedy.coming);
+  });
+
   it("does not take a port that is fought over for none", () => {
     const { shore, inland } = land();
     store.provinces[5] = { ...store.provinces[5], hub: 1, inBattle: true };
     expect(lackText(store, inland)).toBe(S.lack[Lack.CUT]);
     // Nor can ships come from one.
     store.provinces[5] = { ...store.provinces[5], hub: 0, inBattle: false };
-    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    expect(lackText(store, shore)).toBe(cut.here);
     store.provinces[1] = { ...store.provinces[1], inBattle: true };
     expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
   });
@@ -1132,7 +1156,7 @@ describe("land over the sea without a port", () => {
     store.provinces[1].hub = 0;
     expect(lackText(store, shore)).toBe(S.lack[Lack.CUT]);
     store.provinces[1].hub = 1;
-    expect(lackText(store, shore)).toBe(S.lackPortless.here);
+    expect(lackText(store, shore)).toBe(cut.here);
     const { lanes } = store.static!;
     const [near, open] = [lanes[2], lanes[3]];
     [lanes[2], lanes[3]] = [near.filter((p) => p !== 3), open.filter((p) => p !== 2)];

@@ -9,7 +9,7 @@ import type { Enemies, Fought, Watched } from "./sea-news";
 import type { BuildTool } from "./works";
 import { DefeatCause, ErrorCode, Halt, MatchPhase, RejectReason, Stance } from "./gen/sandtable/v1/sandtable_pb";
 import { BrokenEscort_Reason, Lack, MissionKind, ProductionKind, ProductionProgress, Wait } from "./gen/sandtable/v1/staff_pb";
-import type { Mission } from "./store";
+import type { Mission, RailState } from "./store";
 
 /** Tick → "N일차 HH시". One tick is one hour of game time; day 1 starts at tick 0. */
 export function clock(tick: number): string {
@@ -561,8 +561,8 @@ export const S = {
   stockpile: "재고",
   railTo: (name: string) => `철도 → ${name}`,
   railLoad: (flow: string, capacity: string) => `${flow} / ${capacity}`,
-  railState: { open: "", full: "한도까지 참", cut: "끊김" } as Record<"open" | "full" | "cut", string>,
-  halted: "교전 중 · 들어오지도 나가지도 못함 · 지키는 사단은 쌓인 것을 씀",
+  railState: { open: "", full: "한도까지 참", inward: "교전 칸으로 들어가기만 함", cut: "끊김" } as Record<RailState, string>,
+  halted: "교전 중 · 들어오기는 하지만 나가지 못함 · 지키는 사단이 씀",
   factoryHalted: "교전으로 멈춤",
   terrain: "지형",
   impassable: "통행 불가",
@@ -762,9 +762,9 @@ export const S = {
     rally: "먼저 모으기를 거두면 다시 허브로 나갑니다",
     queue: "나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다",
   } satisfies Record<Advice, string>,
-  shortHere: (n: number, why: string) => `사단 ${n}개가 덜 받음 · ${why}`,
+  shortHere: (n: number, why: string) => `사단 ${n}개: ${why}`,
   rally: "여기에 먼저 모으기",
-  rallyHint: "이 칸을 먼저 채웁니다. 싸우는 사단 다음이고, 거둘 때까지 가득 채워 둡니다. 여기에 직접 시킨 일은 절반을 넘은 것만 쓰고, 자동 생산이 시킨 일은 모으기 다음입니다. 교전이 나면 들어오지 못하니 싸움이 날 곳에 미리 쌓아 두세요",
+  rallyHint: "이 칸을 먼저 채웁니다. 싸우는 사단 다음이고, 거둘 때까지 가득 채워 둡니다. 여기에 직접 시킨 일은 절반을 넘은 것만 쓰고, 자동 생산이 시킨 일은 모으기 다음입니다. 교전 중에도 들어오지만 그것으로는 모자라니, 싸움이 날 곳에 미리 쌓아 두세요",
   rallyFactory: "생산 시설이 있고 허브가 없는 칸이라, 다 차면 생산 시설이 멈춥니다",
   rallies: "먼저 모으는 칸",
   rallyOff: (name: string) => `${name} · 먼저 모으기를 거둡니다`,
@@ -795,9 +795,9 @@ export const S = {
   lack: {
     [Lack.UNSPECIFIED]: "",
     [Lack.EMPTY]: "이 칸에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음",
-    [Lack.CUT]: "길이 끊김 · 허브나 공장과 이어진 땅이 없음 · 조직력은 느리게 돌아옴",
+    [Lack.CUT]: "보급 끊김 · 내 허브나 공장과 내 땅으로 이어지지 않음 · 조직력이 돌아오지 않고, 병력은 이 칸에 쌓인 것으로만 채움",
     [Lack.NARROW]: "구간이 좁음 · 오는 길이 하루에 나를 만큼 다 참",
-    [Lack.FIGHTING]: "교전 중이라 들어오지 못함 · 이 칸에 쌓인 것만 씀",
+    [Lack.FIGHTING]: "교전 중이라 받지 못함",
     [Lack.COMING]: "보급이 오는 중",
     [Lack.WAITING]: "차례를 기다림 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르는 중",
     [Lack.RAIDED]: "바닷길 끊김 · 적 군함이 지나는 보급을 가라앉힘 · 보급을 잃은 바다에 내 군함을 세우거나 적을 몰아내면 다시 옴",
@@ -812,22 +812,45 @@ export const S = {
     here: "항구가 없어 보급이 오지 못함 · 이 해안에 보급 허브를 지으면 배로 옴",
     coast: "항구가 없어 보급이 오지 못함 · 이 땅의 해안에 보급 허브를 지으면 배로 옴",
   },
-  /** Where a division fights in land that is not its own: nothing gets in, and nothing there is its own. */
-  lackAbroad: "적의 칸이라 들어오지 못함 · 이기면 받음",
+  /** Of a division that cannot rest there. */
+  noRest: "그때까지 조직력도 돌아오지 않음",
+  cutWhole: "지금은 온전하지만, 싸워서 깎이면 돌아오지 않음",
+  unjoined: "내 허브나 공장과 내 땅으로 이어지지 않음",
+  /** What there is to do for those that are cut off. */
+  remedy: {
+    way: "길을 다시 이어야 함",
+    needed: "그 땅의 해안에 보급 허브를 지어야 함",
+    coming: "보급이 올 항구를 짓는 중",
+    /** Some of them can be reached by land, and others only by ship. */
+    both: (port: string) => `배로만 닿는 사단: ${port} · 나머지: 길을 다시 이어야 함`,
+    /** For the list of divisions, next to that it is cut off. */
+    short: { way: "길 잇기", needed: "허브 짓기", coming: "항구 짓는 중" },
+  },
+  /** Of one that is cut off and too worn to break out. */
+  trapped: "조직력이 모자라 스스로 뚫고 나오지 못함 · 밖에서 길을 열어 줘야 함",
+  /** Where a division fights in land that is not its own: it draws on the province it came from. */
+  lackBehind: {
+    sea: "배에서 내려 싸우는 중이라 받지 못함 · 뒤에 내 땅이 없음",
+    lost: (name: string) => `떠나온 칸(${name})을 잃어 받지 못함 · 되찾으면 다시 받음`,
+    fighting: (name: string) => `떠나온 칸(${name})도 교전 중이라 받지 못함 · 거기 싸움이 끝나면 다시 받음`,
+    cut: (name: string) => `떠나온 칸(${name})의 보급이 끊김 · 내 허브나 공장과 내 땅으로 이어지지 않음`,
+    empty: (name: string) => `떠나온 칸(${name})에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,
+    other: (name: string, why: string) => `떠나온 칸(${name})의 재고로 채움 · ${why}`,
+  },
   lackLeaving: "적의 칸을 지나는 동안에는 받지 못함",
   /** The same in a word or two, beside what it is doing. */
   lackShort: {
     [Lack.UNSPECIFIED]: "",
     [Lack.EMPTY]: "재고 없음",
-    [Lack.CUT]: "길 끊김",
+    [Lack.CUT]: "보급 끊김",
     [Lack.NARROW]: "구간 좁음",
-    [Lack.FIGHTING]: "비축 모자람",
+    [Lack.FIGHTING]: "교전 중",
     [Lack.COMING]: "오는 중",
     [Lack.WAITING]: "차례 기다림",
     [Lack.RAIDED]: "바닷길 끊김",
     [Lack.FORBIDDEN]: "막은 바다",
   } satisfies Record<Lack, string>,
-  lackShortAbroad: "적의 칸",
+  lackShortBehind: "받지 못함",
   location: "위치",
   destination: "목적지",
   holding: "정지",
@@ -840,6 +863,8 @@ export const S = {
     [Halt.ORGANIZATION]: (name: string): string => `${name} 앞에서 ${S.wait[Wait.RECOVERING]}`,
     [Halt.OPPOSED]: (name: string) => `${name} 쪽 적이 먼저 나서 길이 막힘 · 열리면 출발`,
   } satisfies Record<Halt, (name: string) => string>,
+  /** It waits to recover, but does not where it is cut off: `S.lack` says why. */
+  haltCut: (name: string) => `${name} 앞에서 멈춤 · 조직력이 모자라 들어가지 못함`,
   defenders: "방어",
   attackers: "공격",
   armySentIt: (name: string) => `${name} — 군단의 작전으로 싸우는 중입니다. 작전을 중지하거나 아군 칸을 우클릭하세요`,
@@ -969,7 +994,7 @@ export const S = {
     lack: {
       [Lack.UNSPECIFIED]: "",
       [Lack.EMPTY]: "보낼 재고가 없음",
-      [Lack.CUT]: "길이 끊김",
+      [Lack.CUT]: "보급 끊김",
       [Lack.NARROW]: "오는 길이 좁음",
       [Lack.FIGHTING]: "교전으로 멈춤",
       [Lack.COMING]: "보내는 중",
@@ -1248,7 +1273,10 @@ export const S = {
     mooredText: "모두 바다에 있음 · 맡은 작전은 뭍에 있어 바다에서는 잇지 못함 · 군함과 함께 골라 건너편을 우클릭하면 함께 건너고, 내 해안을 우클릭하면 내림",
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
-    recovering: (n: number) => `회복 중 ${n}`,
+    /** Those that are cut off have their own mark on the card: the word is of them only if nobody else recovers. */
+    recovering: (n: number, cut: number) => (n || !cut ? `회복 중 ${n}` : "보급 끊김"),
+    cut: (n: number) => `! ${n}`,
+    cutText: (n: number, remedy: string) => `사단 ${n}개는 보급이 끊김 · 깎인 조직력이 돌아오지 않음 · ${remedy}`,
     leaving: "적 후퇴 중",
     short: {
       [Wait.UNSPECIFIED]: "",
@@ -1559,10 +1587,13 @@ export function missionName({ kind, everyone, shore, borders, ports, coast }: Mi
 }
 
 /** `resting` is how many divisions recover, if that is known. Without a `kind` it is about a direct movement. */
-export function waitLabel(wait: Wait, kind?: MissionKind, resting = 0): string {
-  if (wait === Wait.RECOVERING && resting) return `대기 · 사단 ${resting}개 회복 중`;
+/** `cut`: how many more would rest, but are cut off from supply. */
+export function waitLabel(wait: Wait, kind?: MissionKind, resting = 0, cut = 0, remedy = ""): string {
+  const stuck = cut ? `사단 ${cut}개는 보급이 끊겨 회복하지 못함 · ${remedy}` : "";
+  const both = (rest: string) => [resting && rest, stuck].filter(Boolean).join(" · ");
+  if (wait === Wait.RECOVERING && (resting || cut)) return `대기 · ${both(`사단 ${resting}개 회복 중`)}`;
   if (wait === Wait.PARTIAL && kind === undefined) {
-    return resting ? `일부 이동 · 사단 ${resting}개 회복 중` : "일부 이동 · 나머지는 회복 중이거나 경로 차단";
+    return resting || cut ? `일부 이동 · ${both(`사단 ${resting}개 회복 중`)}` : "일부 이동 · 나머지는 회복 중이거나 경로 차단";
   }
   // A captured destroy target can still contain defenders who are retreating.
   if (wait === Wait.NO_TARGETS && (kind === MissionKind.MAINLAND || kind === MissionKind.POCKET)) {

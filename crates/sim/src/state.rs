@@ -87,7 +87,7 @@ pub struct Division {
     pub strength: i32,
     /// 조직력.
     pub org: i32,
-    /// 지난 틱에 병력과 조직력을 되찾느라 쓴 생산품(1,000분의 1 단위).
+    /// 지난 틱에 병력을 되찾느라 쓴 생산품(1,000분의 1 단위).
     pub received: i64,
     /// 후퇴 중인가(rules.md §3).
     pub retreating: bool,

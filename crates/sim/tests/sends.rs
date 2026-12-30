@@ -6,8 +6,8 @@ mod common;
 use common::{Game, line, p, send, side, world};
 use sim::testkit::{add_division, add_rail, plains};
 use sim::{
-    Command, DivisionId, Order, PRODUCT, ProvinceId, RejectReason as Reject, SendId, Terrain,
-    TerrainId,
+    Command, DivisionId, Order, PRODUCT, Planned, ProvinceId, RejectReason as Reject, SendId,
+    Terrain, TerrainId,
 };
 
 /// 철도가 없는 구간은 조금만, 철도는 레벨만큼 나른다. 가장 좁은 구간이 전체를 정한다.
@@ -135,9 +135,9 @@ fn a_lost_province_stops_everything_beyond_it() {
     }
 }
 
-/// 싸움이 난 칸은 지나지도, 떠나지도, 들어가지도 못한다. 끝나면 잇는다.
+/// 싸움이 난 칸에는 들어가지만, 지나지도 거기서 떠나지도 못한다. 끝나면 잇는다.
 #[test]
-fn nothing_enters_leaves_or_crosses_a_battle() {
+fn a_send_enters_a_battle_but_neither_leaves_nor_crosses_it() {
     for at in 0..3 {
         let edges = [(0, 1), (1, 2), (0, 3), (1, 4), (2, 5)];
         let mut world = world("000111", &edges);
@@ -150,7 +150,8 @@ fn nothing_enters_leaves_or_crosses_a_battle() {
         g.break_in(1, at);
         g.step();
         assert!(g.state.provinces[at].in_battle);
-        assert_eq!(g.moved(), [0], "싸우는 칸 {at}");
+        let enters = at == 2;
+        assert_eq!(g.moved(), [if enters { 10 } else { 0 }], "싸우는 칸 {at}");
         g.state.divisions.remove(0);
         g.step();
         assert_eq!(g.moved(), [10]);
@@ -294,6 +295,24 @@ fn there_is_a_limit_to_the_sends_of_a_faction() {
     let all = [cancel.clone(), command.clone(), cancel.clone()];
     assert_eq!(g.give(&all), [Reject::UnknownSend]);
     assert_eq!(g.state.sends[0].list.len(), 3);
+}
+
+/// 붙일 번호를 다 쓰면 서버가 멈추지 않고, 새 보내기를 거부한다.
+#[test]
+fn a_send_is_refused_once_the_numbers_have_run_out() {
+    let mut g = Game::new(line("001"));
+    g.state.sends[0].last = u32::MAX - 1;
+    let command = Command {
+        faction: side(0),
+        order: send(&[0, 1], 1),
+    };
+    // 접수할 때 이미 거부한다. 같은 틱에 먼저 접수한 것이 쓸 번호까지 센다.
+    let mut planned = Planned::default();
+    let accepted = [(); 2].map(|()| g.engine.plan(&g.state, &command, &mut planned));
+    assert_eq!(accepted, [Ok(()), Err(Reject::SendsFull)]);
+    let twice = [command.clone(), command];
+    assert_eq!(g.give(&twice), [Reject::SendsFull]);
+    assert_eq!(g.state.sends[0].last, u32::MAX);
 }
 
 /// 진 진영의 보내기는 사라진다.
