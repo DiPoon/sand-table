@@ -83,12 +83,15 @@ fn play(world: &World, us: FactionId, seed: u64) -> Outcome {
 }
 
 /// 어느 자리에 앉아도 이긴다. 시드 42는 브라우저 검사(`client/e2e/guide.spec.ts`)가 두는 판의 것이다.
+///
+/// 덜 하면 지는 판을 골라, 이기게 하는 것이 가르치는 것인지를 본다. 둘째 자리의 시드 10은 아무것도 하지 않거나 두 군단만 섬멸하면
+/// 지고, 시드 42는 한 군단만 섬멸하면 진다.
 #[test]
 fn what_is_taught_wins() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "duel").unwrap();
     std::thread::scope(|scope| {
-        for (seat, seed) in [(0, 42), (1, 42)] {
+        for (seat, seed) in [(0, 42), (1, 42), (1, 10)] {
             let world = &world;
             scope.spawn(move || {
                 let us = FactionId::from_index(seat);
