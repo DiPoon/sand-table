@@ -1,8 +1,8 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { DefeatCause, DeltaSchema, RejectReason, RemoveReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, ProductionKind, ProductionProgress, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type ArmyEvent, armyNotices, ArmyWatch, BrinkWatch, bundle, greatLosses, type Happening, LOST_AGAIN, OVER_FOR, refusal, STOPPED_FOR, Watch } from "./notices";
+import { type ArmyEvent, armyNotices, ArmyWatch, BrinkWatch, bundle, greatLosses, type Happening, type Kill, killsOf, KillStory, LOST_AGAIN, OVER_FOR, refusal, SAME_FIGHT, STOPPED_FOR, Watch } from "./notices";
 import type { Advice } from "./lack";
 import { type Army, type Division, type Mission, type OwnProvince, RAIL_DAY, Store, StaticInfo } from "./store";
 import { S, span } from "./strings";
@@ -43,6 +43,92 @@ function makeNation(factories: number[], hubs: number[] = []) {
   };
   return { store, lose, regain };
 }
+
+describe("enemy divisions destroyed", () => {
+  const name = (p: number) => `P${p}`;
+  const map = new StaticInfo(create(StaticDataSchema, {
+    terrains: [{ passable: true }, { passable: true, sea: true }], provinces: [{}, {}, { terrain: 1 }],
+    unitTypes: [{}, { naval: true }],
+  }));
+  const unit = (id: number, faction: number, province: number, type = 0) => ({ id, own: faction === 1, faction, province, type, name: `${id}th` }) as Division;
+  /** The player is nation 1. After these divisions are gone from the view, for that reason. */
+  function after(divisions: Division[], gone: number[], reason = RemoveReason.DESTROYED, owners = [1, 2, 0]) {
+    const store = new Store();
+    store.factionId = 1;
+    store.static = map;
+    store.provinces = owners.map((controller) => ({ controller, visible: true, inBattle: false, factory: 0, hub: 0 }));
+    store.divisions = divisions;
+    store.tick = 4;
+    expect(store.delta(create(DeltaSchema, { tick: 5n, removed: gone.map((id) => ({ id, reason })) }))).toBe(true);
+    return store;
+  }
+  const kill = (province: number, faction = 2, landless = false): Kill => ({ faction, province, landless });
+
+  it("are those that were seen to die, and not those that went out of sight", () => {
+    const all = [unit(1, 1, 1), unit(2, 2, 1), unit(3, 2, 1)];
+    expect(killsOf(after(all, [2, 3]))).toEqual([kill(1), kill(1)]);
+    expect(killsOf(after(all, [2, 3], RemoveReason.OUT_OF_SIGHT))).toEqual([]);
+    expect(killsOf(after(all, [1]))).toEqual([]); // the player's own
+  });
+
+  it("are told once", () => {
+    const store = after([unit(2, 2, 1)], [2]);
+    expect(killsOf(store)).toHaveLength(1);
+    store.delta(create(DeltaSchema, { tick: 6n }));
+    expect(killsOf(store)).toEqual([]);
+  });
+
+  it("are not those at sea, nor those that others fought among themselves", () => {
+    expect(killsOf(after([unit(2, 2, 2), unit(3, 2, 0, 1)], [2, 3]))).toEqual([]);
+    expect(killsOf(after([unit(2, 2, 1), unit(4, 3, 1)], [2]))).toEqual([]);
+    expect(killsOf(after([unit(1, 1, 1), unit(2, 2, 1), unit(4, 3, 1)], [2]))).toEqual([kill(1)]);
+    expect(killsOf(after([unit(2, 2, 1), unit(5, 2, 1)], [2]))).toEqual([kill(1)]); // cut off, with nobody left to fight
+  });
+
+  it("are not those that go with a nation that surrenders", () => {
+    const [gone] = killsOf(after([unit(2, 2, 1)], [2], RemoveReason.DESTROYED, [1, 1, 0]));
+    expect(gone).toEqual(kill(1, 2, true));
+    const fell = (cause: DefeatCause) => [{ factionId: 2, cause, heir: 1, left: 1 }];
+    expect(new KillStory().tell([gone], fell(DefeatCause.OVERRUN), 5, false, name)).toBeNull();
+    expect(new KillStory().tell([gone], fell(DefeatCause.SURRENDERED), 5, false, name)).toBeNull();
+    // It fell since the last of them on land was destroyed; or it stands, without land; or this one died before.
+    expect(new KillStory().tell([gone], fell(DefeatCause.DESTROYED), 5, false, name)).not.toBeNull();
+    expect(new KillStory().tell([gone], [], 5, false, name)).not.toBeNull();
+    expect(new KillStory().tell([kill(1)], fell(DefeatCause.OVERRUN), 5, false, name)).not.toBeNull();
+  });
+
+  it("are one notice for a day, that leads to where most of them were", () => {
+    const story = new KillStory();
+    expect(story.tell([], [], 9, false, name)).toBeNull();
+    const first = story.tell([kill(0), kill(0)], [], 10, false, name)!;
+    expect(first).toMatchObject({ short: "적 사단 2개 섬멸 · P0", text: "적 사단 2개 섬멸 · P0", province: 0 });
+    const more = story.tell([kill(1), kill(1), kill(1)], [], 9 + SAME_FIGHT, false, name)!;
+    expect(more).toMatchObject({ story: first.story, text: "적 사단 5개 섬멸 · P1 외 1곳", province: 1 });
+    const next = story.tell([kill(0)], [], 10 + SAME_FIGHT, false, name)!;
+    expect(next.story).not.toBe(first.story);
+    expect(next).toMatchObject({ short: "적 사단 1개 섬멸 · P0", text: "적 사단 1개 섬멸 · P0 · 지금까지 본 섬멸 6개" });
+  });
+
+  it("go on in the notice that is still up, however fast the days go by", () => {
+    const story = new KillStory();
+    const first = story.tell([kill(0)], [], 10, false, name)!;
+    expect(story.tell([kill(0)], [], 200, true, name)).toMatchObject({ story: first.story, text: "적 사단 2개 섬멸 · P0" });
+    expect(story.tell([kill(0)], [], 400, false, name)!.story).not.toBe(first.story);
+  });
+
+  it("are counted only as long as the page saw all of the match", () => {
+    const story = new KillStory();
+    const next = (tick: number) => story.tell([kill(0)], [], tick, false, name)!.text;
+    story.joined(0);
+    next(10);
+    expect(next(100)).toContain("지금까지 본 섬멸 2개");
+    story.joined(120);
+    expect(next(200)).toBe("적 사단 1개 섬멸 · P0");
+    story.startOver();
+    next(10);
+    expect(next(100)).toContain("지금까지 본 섬멸 2개");
+  });
+});
 
 describe("a great loss", () => {
   const name = (p: number) => `P${p}`;

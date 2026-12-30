@@ -2,14 +2,14 @@
 // or destroyed, a facility is built or taken, the stocks have run dry, a factory stands still for
 // want of room. Compares each view with the one before. Knows the store, not the DOM.
 
-import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { DefeatCause, RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, ProductionProgress, Wait } from "./gen/sandtable/v1/staff_pb";
 import { type Advice, adviceFor, cutOff, Survey } from "./lack";
 import { standings } from "./outcome";
 import { MAX_WAYPOINTS } from "./ops";
 import { RAIL_DAY } from "./store";
 import { gatheredBy, gathersAt, leftOut } from "./roster";
-import type { Army, Division, Rail, Store } from "./store";
+import type { Army, Division, Rail, Status, Store } from "./store";
 import { S } from "./strings";
 
 export type Happening =
@@ -336,6 +336,76 @@ export class BrinkWatch {
     if (now === 0 || now <= this.told) return null;
     this.told = now;
     return { share, left, step: now };
+  }
+}
+
+/** An enemy division that the player saw destroyed. */
+export interface Kill {
+  faction: number;
+  province: number;
+  /** No land of its nation is left: it may have gone with the nation, not in a fight. */
+  landless: boolean;
+}
+
+/**
+ * The enemy divisions that the last view shows as destroyed. The server says so only where the player can see: one that went
+ * out of sight is none. Nor is one that others fought with none of the player's there. What is at sea is told with the fights
+ * of the warships.
+ */
+export function killsOf(store: Store): Kill[] {
+  if (store.whole) return [];
+  return store.lastFallen.flatMap((d): Kill[] => {
+    if (store.isShip(d) || store.static?.isSea(d.province)) return [];
+    const there = store.divisionsIn(d.province);
+    if (!there.some((o) => o.own) && there.some((o) => o.faction !== d.faction)) return [];
+    return [{ faction: d.faction, province: d.province, landless: !store.provinces.some((p) => p.controller === d.faction) }];
+  });
+}
+
+/** For so many ticks after the first of them more are told in the same notice, or for as long as that is up: a pocket falls bit by bit. */
+export const SAME_FIGHT = RAIL_DAY;
+
+/** Puts the kills of a day, which is soon over at high speed, into one notice, and counts those of the match. */
+export class KillStory {
+  /** The number of the last notice. */
+  story = 0;
+  private since = -Infinity;
+  private places = new Map<number, number>();
+  private total = 0;
+  /** This page has seen the match from its start without a break. Otherwise there is no telling how many it missed. */
+  private unbroken = true;
+
+  startOver() {
+    this.since = -Infinity;
+    this.places = new Map();
+    this.total = 0;
+    this.unbroken = true;
+  }
+
+  /** A view that does not follow on the last one. */
+  joined(tick: number) {
+    if (tick > 0) this.unbroken = false;
+  }
+
+  /**
+   * What to say of these, null for nothing. A nation that surrenders takes its divisions with it, which is no kill. One that
+   * falls since it has nothing left on land lost the last of it in fights. `up`: the last notice can still be read.
+   */
+  tell(kills: readonly Kill[], defeats: Status["defeats"], tick: number, up: boolean, nameOf: (province: number) => string): { story: number; text: string; short: string; province: number } | null {
+    const gone = new Set(defeats.filter((d) => d.cause !== DefeatCause.DESTROYED).map((d) => d.factionId));
+    const fought = kills.filter((k) => !(k.landless && gone.has(k.faction)));
+    if (!fought.length) return null;
+    if (tick - this.since >= SAME_FIGHT && !(up && this.places.size)) {
+      this.story--; // below zero: the stories of the sea count up
+      this.since = tick;
+      this.places = new Map();
+    }
+    for (const { province } of fought) this.places.set(province, (this.places.get(province) ?? 0) + 1);
+    this.total += fought.length;
+    const count = [...this.places.values()].reduce((a, b) => a + b, 0);
+    const [province] = [...this.places].reduce((a, b) => (b[1] > a[1] ? b : a));
+    const short = S.notice.destroyed(count, nameOf(province), this.places.size - 1);
+    return { story: this.story, short, text: this.unbroken && this.total > count ? S.notice.destroyedSoFar(short, this.total) : short, province };
   }
 }
 

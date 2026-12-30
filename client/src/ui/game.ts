@@ -46,7 +46,7 @@ import { calledOff, FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, Prey, S
 import { groupOf, sections } from "../roster";
 import { Repeats, type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, type Brink, BrinkWatch, bundle, greatLosses, type Happening, refusal, Watch } from "../notices";
+import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, type Brink, BrinkWatch, bundle, greatLosses, type Happening, type Kill, killsOf, KillStory, refusal, Watch } from "../notices";
 import { behindPort, boundThrough, closedBesides, closedWith, heldUp, insteadOf, offPort, openedWith, portsBeside, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
@@ -153,6 +153,8 @@ export class Game {
   private readonly seaWatch = new SeaWatch();
   private readonly prey = new Prey();
   private seaNews: SeaEvent[] = [];
+  private kills: Kill[] = [];
+  private readonly killStory = new KillStory();
   private readonly fleetWatch = new FleetWatch();
   private readonly sorties = new Sorties();
   /** The pointer is on the button that has a fleet keep the lanes. */
@@ -558,6 +560,7 @@ export class Game {
         if (this.store.whole && this.hl.mode === "economy") this.setMode("political");
         this.whole = this.store.whole;
         this.watch.reset();
+        this.killStory.joined(this.store.tick);
         this.seaWatch.reset();
         this.prey.reset();
         this.fleetWatch.reset();
@@ -570,6 +573,7 @@ export class Game {
       this.prey.observe(this.store, performance.now());
       timed("notices", () => {
         this.seaNews.push(...this.seaWatch.observe(this.store));
+        this.kills.push(...killsOf(this.store));
         this.brink = (!this.store.whole && this.brinkWatch.observe(this.store)) || this.brink;
         this.tell(this.watch.observe(this.store));
         this.enemyList.update(this.store, this.enemyShips.observe(this.store));
@@ -661,6 +665,8 @@ export class Game {
     this.news = [];
     this.armyNews = [];
     this.seaNews = [];
+    this.kills = [];
+    this.killStory.startOver();
     this.brink = null;
     this.repeats.reset();
     this.seaStories.clear();
@@ -781,10 +787,11 @@ export class Game {
       this.seaNews = [];
       this.brink = null;
     }
-    if ((!this.news.length && !this.armyNews.length && !this.seaNews.length && !this.brink) || this.telling) return;
+    if ((!this.news.length && !this.armyNews.length && !this.seaNews.length && !this.kills.length && !this.brink) || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
-      const { news, armyNews, seaNews, brink } = this;
+      const { news, armyNews, seaNews, kills, brink } = this;
+      this.kills = [];
       this.brink = null;
       this.news = [];
       this.seaNews = [];
@@ -810,6 +817,8 @@ export class Game {
       for (const { text, urgent, armies } of armyNotices(armyNews)) {
         this.announce(text, urgent ? "error" : "info", 8000, () => this.showArmies(armies));
       }
+      const killed = this.killStory.tell(kills, status?.defeats ?? [], this.store.tick, this.toasts.shows(this.seaStories.get(this.killStory.story)?.toast), (p) => provinceName(this.store, p));
+      if (killed) this.tellStory(killed.story, { ...killed, urgent: false, divisions: [], again: true });
       // The last to come is on top.
       if (great) this.announce(great.text, "great", GREAT_MS, () => void this.showProvince(great.province));
       if (brink) {
