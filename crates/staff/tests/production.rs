@@ -4012,7 +4012,6 @@ fn what_many_of_the_costliest_divisions_lack_does_not_overflow() {
         for unit in &mut world.unit_types {
             unit.max_org = 1_000_000_000;
         }
-        world.rules.economy.org_cost = 1_000_000;
         world.provinces[0].hub = u8::from(!building) * 5;
         if front {
             world.initial_control[1] = Some(FactionId::from_index(1));

@@ -181,8 +181,7 @@ fn repeating_the_order_finds_the_route_again() {
 fn an_encircled_division_waits_and_then_breaks_out() {
     for supplied in [true, false] {
         let mut world = board();
-        // 조직력은 그 칸에 생산품이 있어야 돌아온다.
-        world.rules.economy.unsupplied_recovery = 0;
+        // 조직력은 허브나 생산 시설이 이어져 있어야 돌아온다.
         world.provinces[START.index()].hub = u8::from(supplied);
         world.provinces[START.index()].factory = u8::from(supplied);
         world.initial_control[3] = Some(side(1));

@@ -406,14 +406,17 @@ export class Works {
     const line = (kind: ProductionKind) => rows.find((r) => r.line === kind);
     const short = new Map<Row, Map<Lack, number>>();
     for (const d of divisions) {
-      // Nothing gets into land of another nation: who fights there is on neither line.
-      if (!d.own || provinces[d.province]?.controller !== factionId) continue;
-      const fighting = !d.retreating && front(d.province);
+      // Who fights in land of another nation draws on the province it came from. Without one it is on neither line.
+      const at = [d.province, d.enteredFrom].find((p) => provinces[p]?.controller === factionId);
+      if (!d.own || at === undefined) continue;
+      const fighting = !d.retreating && front(at);
       const row = line(fighting ? ProductionKind.FIGHTING : ProductionKind.RESTING);
       if (!row) continue;
       row.received += d.received;
-      row.wanting ||= d.received > 0 || !!d.lack || d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
-      if (d.lack !== Lack.UNSPECIFIED) {
+      // One that is cut off may want nothing yet.
+      const wants = d.strength < (st?.unitTypes[d.type]?.maxStrength ?? 0);
+      row.wanting ||= d.received > 0 || wants;
+      if (wants && d.lack !== Lack.UNSPECIFIED) {
         const count = short.get(row) ?? new Map<Lack, number>();
         short.set(row, count.set(d.lack, (count.get(d.lack) ?? 0) + 1));
       }
@@ -540,3 +543,7 @@ export function edgesOf(route: readonly number[]): [number, number][] {
   });
   return [...seen.values()];
 }
+
+/** What divisions took from the stock of a province in the last tick. Those who fight in the next one draw on the one they came from. */
+export const repairedFrom = (store: Store, province: number): number =>
+  store.divisions.reduce((n, d) => n + (d.own && (d.enteredFrom < 0 ? d.province : d.enteredFrom) === province ? d.received : 0), 0);

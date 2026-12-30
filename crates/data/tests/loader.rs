@@ -206,8 +206,7 @@ fn economy_tables_are_read_in_thousandths() {
     assert_eq!(economy.cell_storage, 500_000);
     assert_eq!(economy.rail_capacity[1], 120_000);
     assert_eq!(economy.road_capacity, 20_000);
-    assert_eq!((economy.repair_cost, economy.org_cost), (1_000, 200));
-    assert_eq!(economy.unsupplied_recovery, 250);
+    assert_eq!(economy.repair_cost, 1_000);
     assert_eq!(economy.demolish_ticks, 24);
     let limits = (economy.max_sends, economy.max_send, economy.max_route);
     assert_eq!(limits, (1000, 20_000_000, 128));
@@ -561,18 +560,6 @@ fn bad_rules_are_refused() {
             "road_capacity:  20 ",
             "road_capacity:  61 ",
             "economy.road_capacity = 61 out of range [0, 60]",
-        ),
-        (
-            "rules.yaml",
-            "unsupplied_recovery: 250 ",
-            "unsupplied_recovery: 1001 ",
-            "economy.unsupplied_recovery = 1001 out of range [0, 1000]",
-        ),
-        (
-            "rules.yaml",
-            "org_cost: 200 ",
-            "org_cost: -1 ",
-            "economy.org_cost = -1 out of range",
         ),
         (
             "rules.yaml",

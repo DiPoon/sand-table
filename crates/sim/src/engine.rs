@@ -13,7 +13,7 @@ use crate::movement;
 use crate::occupancy::Occupancy;
 use crate::occupation;
 use crate::recovery;
-use crate::sends::{self, Roads};
+use crate::sends::{self, Roads, Sends};
 use crate::state::{Army, Division, FactionState, ProvinceState, Rail, State};
 use crate::verdict::{self, DefeatCause};
 use crate::works;
@@ -65,8 +65,8 @@ enum Accepted {
     Works(FactionState),
     /// 편성 명령. [`corps::apply`]가 그 자리에서 적용한다.
     Organization,
-    /// 새 보내기.
-    Send,
+    /// 새 보내기에 붙일 번호.
+    Send(u32),
     /// 보내기를 거둔다.
     /// 거두고 남은 번호.
     CancelSends(Vec<SendId>),
@@ -230,12 +230,13 @@ impl Engine {
         let faction = command.faction;
         still_playing(state, faction)?;
         if command.order.ships() {
-            let list = &state.sends[faction.index()].list;
+            let sends = &state.sends[faction.index()];
+            let list = &sends.list;
             match &command.order {
-                Order::CancelSends { sends } => {
+                Order::CancelSends { sends: named } => {
                     let all = || list.iter().map(|s| s.id).collect();
                     let live = planned.live.get_or_insert_with(all);
-                    sends::cancel(&self.world, live, sends)?;
+                    sends::cancel(&self.world, live, named)?;
                 }
                 order => {
                     let Order::Send { path, .. } = order else {
@@ -246,7 +247,7 @@ impl Engine {
                         return Err(RejectReason::QueueFull);
                     }
                     let live = planned.live.as_ref().map_or(list.len(), Vec::len);
-                    self.check_send(order, live + planned.sends)?;
+                    self.check_send(order, sends, live, planned.sends)?;
                     planned.sends += 1;
                 }
             }
@@ -293,16 +294,29 @@ impl Engine {
         Ok(())
     }
 
-    /// 새 보내기의 명령이 맞는가. `live`는 이미 걸려 있는 수다.
-    fn check_send(&self, order: &Order, live: usize) -> Result<(), RejectReason> {
+    /// 새 보내기의 명령이 맞는가. 맞으면 붙일 번호를 돌려준다. `live`는 `sends`에서 거두지 않고 남긴 수이고,
+    /// `earlier`는 같은 틱에 먼저 접수했지만 아직 `sends`에 없는 수다.
+    fn check_send(
+        &self,
+        order: &Order,
+        sends: &Sends,
+        live: usize,
+        earlier: usize,
+    ) -> Result<u32, RejectReason> {
         let Order::Send { path, amount } = order else {
             return Err(RejectReason::Malformed);
         };
         // 길을 훑는 것보다 먼저 본다. 자리가 없는 줄 알면서 쏟아부어도 하는 일이 없게 한다.
-        if live >= self.world.rules.economy.max_sends {
+        if live + earlier >= self.world.rules.economy.max_sends {
             return Err(RejectReason::SendsFull);
         }
-        sends::check(&self.world, path, *amount)
+        // 번호는 거둬도 다시 쓰지 않는다. 다 썼으면 멈추지 않고 거부한다.
+        let number = u32::try_from(earlier)
+            .ok()
+            .and_then(|earlier| sends.last.checked_add(earlier)?.checked_add(1))
+            .ok_or(RejectReason::SendsFull)?;
+        sends::check(&self.world, path, *amount)?;
+        Ok(number)
     }
 
     /// 검증하고, 통과하면 적용할 내용을 돌려준다. 검사 순서가 거부 사유를 정한다. `now`는 이 명령이 적용될 틱이다.
@@ -331,8 +345,9 @@ impl Engine {
                 works::check(&self.world, state, command.faction, books, order).map(Accepted::Works)
             }
             order @ Order::Send { .. } => {
-                let live = state.sends[command.faction.index()].list.len();
-                self.check_send(order, live).map(|()| Accepted::Send)
+                let sends = &state.sends[command.faction.index()];
+                self.check_send(order, sends, sends.list.len(), 0)
+                    .map(Accepted::Send)
             }
             Order::CancelSends { sends } => {
                 let list = &state.sends[command.faction.index()].list;
@@ -413,9 +428,10 @@ impl Engine {
                 Ok(Accepted::Organization) => {
                     corps::apply(&self.world, state, command.faction, &command.order);
                 }
-                Ok(Accepted::Send) => {
+                Ok(Accepted::Send(number)) => {
                     if let Order::Send { path, amount } = &command.order {
-                        sends::add(&mut state.sends[command.faction.index()], path, *amount);
+                        let sends = &mut state.sends[command.faction.index()];
+                        sends::add(sends, number, path, *amount);
                     }
                 }
                 Ok(Accepted::CancelSends(live)) => {
@@ -453,7 +469,7 @@ impl Engine {
         taken |= occupation::run(&self.world, state, &self.occupancy);
 
         // 2.6 조직력 회복
-        recovery::run(&self.world, state, &self.occupancy);
+        recovery::run(&self.world, state, &self.occupancy, &self.roads);
 
         remove_dead(&self.world, state, &mut result.deaths);
         // 다 만든 사단은 맨 끝에 나온다. 나온 틱에는 아무 단계도 거치지 않는다.

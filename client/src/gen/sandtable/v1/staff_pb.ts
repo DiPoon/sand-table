@@ -1381,7 +1381,8 @@ export type SupplyPlan = Message<"sandtable.v1.SupplyPlan"> & {
   favored: number[];
 
   /**
-   * own divisions short of strength or organization
+   * Own divisions that are short of strength and do not get all they need, and those that are cut off: these also
+   * while they are whole, while they fight, and while the province still has products.
    *
    * @generated from field: repeated sandtable.v1.Lacking divisions = 3;
    */
@@ -2141,7 +2142,7 @@ export enum Lack {
   EMPTY = 1,
 
   /**
-   * no hub and no factory is joined to it
+   * no hub and no factory is joined to it, or a division has no land of its own behind it
    *
    * @generated from enum value: LACK_CUT = 2;
    */
@@ -2155,7 +2156,7 @@ export enum Lack {
   NARROW = 3,
 
   /**
-   * nothing enters a battle, nor enemy land
+   * a work stands still in a battle, or the province an attacker came from is fought over too, or it retreats
    *
    * @generated from enum value: LACK_FIGHTING = 4;
    */

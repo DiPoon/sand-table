@@ -167,8 +167,15 @@ describe("Store", () => {
     expect(store.railState({ ...own, flow: 59 })).toBe("open");
     expect(store.railState({ ...own, flow: 0 })).toBe("open");
     expect(store.railState(crossing)).toBe("cut"); // the other end is the enemy's
+    // Into a province in a battle products still go, but none leave it.
     store.provinces[1].inBattle = true;
-    expect(store.railState(own)).toBe("cut");
+    expect(store.railState(own)).toBe("full");
+    expect(store.railState({ ...own, flow: 0 })).toBe("inward");
+    const day = { state: "open", way: 1 } as const;
+    expect(railShown(store, { ...own, flow: 0, day })).toEqual(day); // on the map as it is used
+    store.provinces[0].inBattle = true; // out of neither end
+    expect(store.railState({ ...own, flow: 0 })).toBe("cut");
+    store.provinces[0].inBattle = false;
     store.provinces[1].controller = 2;
     expect(store.railState(crossing)).toBeUndefined(); // none of the player's business
   });

@@ -87,9 +87,9 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
     : attacks || store.provinces[d.province]?.inBattle ? "fighting"
     : next !== undefined && d.halt === Halt.UNSPECIFIED ? "moving" // a reason to wait is no march, whatever it is
     : next !== undefined && d.halt === Halt.OPPOSED ? "blocked"
+    : d.lack === Lack.CUT ? "stranded" // also while it is whole: what it loses from now on stays lost
     : leftOut(store, d) ? "apart" // a new one recovers as well, but that it is left behind is what to know
-    : !worn ? "holding"
-    : d.lack === Lack.CUT ? "stranded" : "recovering";
+    : worn ? "recovering" : "holding";
   return { what, direct };
 }
 

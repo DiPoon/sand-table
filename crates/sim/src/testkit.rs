@@ -61,8 +61,6 @@ pub fn sample_economy() -> EconomyRules {
         rail_capacity: levels(5, 60),
         road_capacity: 10 * PRODUCT,
         repair_cost: PRODUCT,
-        org_cost: PRODUCT / 5,
-        unsupplied_recovery: 1000,
         factory_build: build(10, 1800, 30),
         hub_build: build(5, 3000, 40),
         rail_build: build(5, 500, 20),
@@ -405,11 +403,10 @@ pub fn mixed_grid() -> World {
     world
 }
 
-/// 생산 시설과 처음 재고를 없앤다. 병력이 채워지지 않으므로 전투의 피해만 볼 수 있다. 조직력은 재고가
-/// 없어도 온전한 빠르기로 돌아오게 둔다.
+/// 생산 시설과 처음 재고를 없앤다. 병력이 채워지지 않으므로 전투의 피해만 볼 수 있다. 허브마저
+/// 없는 판에서는 보급의 근원이 없어 조직력도 돌아오지 않는다.
 pub fn without_products(world: &mut World) {
     world.initial_stock = 0;
-    world.rules.economy.unsupplied_recovery = 1000;
     for province in &mut world.provinces {
         province.factory = 0;
     }
