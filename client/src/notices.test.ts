@@ -527,6 +527,9 @@ describe("what became of operations", () => {
     const back = (more: Partial<Army>, atSea = true) => new ArmyWatch().observe({ armies: [army(1, { ...front, gathered: true, ...more })], static: sea, factionId: 1, provinces: [] }, () => atSea).map((e) => e.kind);
     expect(back({ running: true, wait: Wait.APART })).toEqual(["moored"]);
     expect(back({ wait: Wait.PAUSED })).toEqual(["moored"]);
+    // Driven back from where they were to gather: none of them is behind the others.
+    expect(back({ gathered: false, destination: 2, wait: Wait.APART })).toEqual(["adrift"]);
+    expect(back({ gathered: false, destination: 2, wait: Wait.APART }, false)).toEqual(["apart"]);
     expect(back({ wait: Wait.PAUSED }, false)).toEqual(["gathered"]);
     expect(back({ queue: [], orderIds: [] })).toEqual([]);
     // Without an operation there is nothing to go on with.

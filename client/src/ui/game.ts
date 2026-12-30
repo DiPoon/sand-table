@@ -1962,10 +1962,11 @@ export class Game {
       this.toasts.show(S.already);
       return;
     }
-    const behind = this.editing === undefined && army.queue.some((m) => m.kind === MissionKind.FRONT && (m.ports.length || m.coast.length));
+    // A front takes nothing: what is behind it waits until others take the last of its borders, and nothing else would say so.
+    const behind = this.editing === undefined && army.queue.some((m) => m.kind === MissionKind.FRONT);
     const seq = this.sendToArmy(orderCommand(army, task, this.editing));
     if (!seq) return;
-    if (behind) this.whenTaken([seq], () => this.toasts.show(S.behindFront(task.kind === TaskKind.OCCUPY), "info", 10_000));
+    if (behind) this.whenTaken([seq], () => this.toasts.show(S.behindFront(mission ? mission.kind : null), "info", 10_000));
     if (mission) this.tellShared(seq, army, mission);
   }
 
@@ -2739,14 +2740,21 @@ export class Game {
     // player still has the original overview, preserving every pan and zoom.
     const fit = this.fitted;
     const { x, y, scale } = this.cam;
+    const height = this.renderer.height - this.hintRoom();
     if (this.geo && this.renderer.width > 1 && (!fit || (x === fit.x && y === fit.y && scale === fit.scale))) {
-      this.cam.fit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
+      this.cam.fit(this.geo.bounds, this.renderer.width, height, 16, this.geo.typical);
       this.fitted = { x: this.cam.x, y: this.cam.y, scale: this.cam.scale };
     } else if (this.geo && this.renderer.width > 1) {
       // Elsewhere the view stays, but how far it can be zoomed out goes by the window as it is now.
-      this.cam.limit(this.geo.bounds, this.renderer.width, this.renderer.height, 16, this.geo.typical);
+      this.cam.limit(this.geo.bounds, this.renderer.width, height, 16, this.geo.typical);
     }
     this.draw();
+  }
+
+  /** How much of the map the hint lies over, from the bottom: the whole map is shown above it. */
+  private hintRoom(): number {
+    const hint = this.hint.getBoundingClientRect();
+    return hint.height ? Math.max(0, this.canvas.getBoundingClientRect().bottom - hint.top) : 0;
   }
 
   /** A tool means the cell under the pointer, where a click without one means a whole marker. */

@@ -243,13 +243,16 @@ impl Desk {
         for escort in &self.fleets.escorts {
             let beside = match escort.sailing {
                 true => self.beside_the_first(map, escort),
-                false => Some((escort.waters, None)),
+                false => Some((escort.waters, Vec::new())),
             };
             // 떠 있는 사단이 없으면 군함이 어디 있어야 하는지 알 수 없다.
             let Some((here, ahead)) = beside else {
                 continue;
             };
-            let wanted = [here, ahead.map_or(here, |next| next.at)];
+            let wanted: Vec<_> = [here]
+                .into_iter()
+                .chain(ahead.iter().map(|next| next.at))
+                .collect();
             // 끊긴 동안 길이 끝나 뒤처진 지친 배도 진 배와 가려지지 않아 함께 빠진다. 모두 그러면 두어서, 지쳐서 끝난 호위로 거두게 한다.
             let mut out = escort.ships.clone();
             out.retain(|&ship| beaten(ship, &wanted));

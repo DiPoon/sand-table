@@ -399,6 +399,7 @@ export type ArmyEventKind =
   | "resumed" | "rejoined" | "gathered" | "stayed"
   | "moored" // all are at the sea where they were to gather, and what they have to go on with is on land
   | "apart" // some are at sea or over it, and wait to be fetched
+  | "adrift" // the same of all of them, none is left that the others wait for
   | "cutOff" | "repelled" | "nobody" // they do not get there: no way, worn out, or none left to send
   | "secured" // an occupation holds all it was to take, and goes on holding it
   | "breach" | "sweep"; // it failed, or lost what it was about
@@ -486,7 +487,7 @@ export class ArmyWatch {
       const hindrance = place && (a.destination !== undefined || a.wait === Wait.APART) ? HINDRANCES[a.wait] : undefined;
       if (hindrance && !stuck.includes(hindrance)) {
         stuck.push(hindrance);
-        tell(hindrance);
+        tell(hindrance === "apart" && atSea(a) ? "adrift" : hindrance);
       }
       const now: ArmySeen = { founded: a.founded, failed, lost: a.sweepLost, gathered: a.gathered, goal: a.destination, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
       const occupation = underWay(a);
@@ -533,7 +534,7 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
     const [{ kind, more }] = group;
     const fields = group.filter((e) => e.field).length;
     const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
-    const urgent = ["breach", "sweep", "apart", "cutOff", "repelled", "nobody"].includes(kind);
+    const urgent = ["breach", "sweep", "apart", "adrift", "cutOff", "repelled", "nobody"].includes(kind);
     return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => ({ id: e.army, founded: e.founded })) };
   });
 }

@@ -118,6 +118,16 @@ test("what happens at sea is one notice each, and leads there while the match ru
     await redrawn(page);
     const bare = toast(page, "지킬 성한 내 군함이 없습니다");
     await expect(bare).toHaveCount(0);
+    // Close enough that the click is on that sea: from far a cell is a few pixels, and the land beside it takes the click.
+    await page.evaluate((far) => {
+      const g = window.sandtable;
+      const { width, height } = document.querySelector("canvas.map")!.getBoundingClientRect();
+      g.cam.zoomAt({ x: 0, y: 0 }, 60 / (g.geometry!.typical * g.cam.scale));
+      const s = g.cam.toScreen(g.geometry!.sites[far]);
+      g.cam.pan(width / 2 - s.x, height / 3 - s.y); // above the notices
+      g.requestDraw();
+    }, far);
+    await redrawn(page);
     const at = (await page.evaluate((far) => window.sandtable.screenOf(far), far))!;
     await page.mouse.click(at.x, at.y, { button: "right" });
     await expect(bare).toHaveText(/^런던 앞바다를 지킬/);
