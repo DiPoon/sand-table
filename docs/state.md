@@ -37,6 +37,7 @@ data/
 ├── maps/duel.yaml            # sandtable-mapgen이 만든 점대칭 지도. 대전용
 ├── maps/lifeline.yaml        # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵 (손으로 쓴 42칸)
 ├── maps/europe.yaml          # 실제 유럽. geo/europe/의 지리 자료로 만든다
+├── maps/north-africa.yaml    # 튀니지와 리비아. 유럽의 자료를 잘라 만든 전역 하나짜리 맵
 ├── geo/                      # 실제 땅의 지도를 만드는 자료. 서버는 읽지 않는다 (geo/README.md)
 ├── history/                  # 역사의 기록. 서버는 읽지 않는다 (history/README.md)
 └── scenarios/*.yaml          # 맵 참조, 허브의 처음 재고, 진영의 영토, 초기 사단, 제한 시간, 항복의 기준
@@ -94,7 +95,7 @@ divisions:
 time_limit: 1200            # 제한 시간 (틱, 1~1,000,000). 선택, 없으면 시간으로는 끝나지 않는다
 
 # scenarios/europe.yaml: 위에 더해
-surrender_below: 200        # 가진 생산 시설 레벨의 합이 시작할 때의 이만큼 (‰, 1~1000)보다 적으면 항복한다. 선택, 유럽에만 있다
+surrender_below: 200        # 가진 생산 시설 레벨의 합이 시작할 때의 이만큼 (‰, 1~1000)보다 적으면 항복한다. 선택, 실제 땅의 지도에만 있다
 factions:
   - {id: britain, name: "영국", policy: free, provinces: [p0001, p0017]}   # policy는 선택: 상대가 맡을 때의 방침(opponents.md), attack이나 defend, 판마다 정하는 free. 없으면 attack. 세계에 넣지 않으므로 데이터 해시와 상관없다
 ```

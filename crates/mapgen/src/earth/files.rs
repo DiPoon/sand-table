@@ -13,9 +13,14 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use sim::Army;
 
+use crate::earth::cut::Cut;
 use crate::economy::MAX_FACTORY;
 use crate::geometry::{Point, divide_rounded};
 use crate::options::{MAX_SPACING, MIN_SPACING, NAME_RULE, valid_name};
+
+/// 바다와 호수의 번호(`region.pgm`). 그 뒤는 [`Frame::regions`]의 차례다.
+pub(crate) const SEA: u16 = 0;
+pub(crate) const LAKE: u16 = 1;
 
 /// 지리 자료를 읽지 못한 까닭.
 #[derive(Debug, thiserror::Error)]
@@ -108,15 +113,18 @@ pub(crate) struct City {
     pub key: String,
     /// 한국어 이름.
     pub name: String,
+    /// 나라의 부호.
+    pub country: String,
     /// 실제 km.
     pub at: Point,
 }
 
 impl From<(String, String, String, i64, i64, i64)> for City {
-    fn from((key, name, _country, _people, x, y): (String, String, String, i64, i64, i64)) -> Self {
+    fn from((key, name, country, _people, x, y): (String, String, String, i64, i64, i64)) -> Self {
         City {
             key,
             name,
+            country,
             at: Point { x, y },
         }
     }
@@ -130,10 +138,15 @@ pub(crate) struct Stream(pub i64, pub String, pub Vec<i64>);
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Setup {
+    /// 자료를 다른 지도에서 잘라 쓴다. 적지 않으면 같은 폴더의 자료 전체다.
+    pub cut: Option<Cut>,
     pub scale: Scale,
     pub countries: Vec<Country>,
     pub straits: Vec<Strait>,
     pub marshes: Vec<Marsh>,
+    /// 자료에 없는 마을. 칸에 이름을 붙이는 데만 쓴다.
+    #[serde(default)]
+    pub towns: Vec<Town>,
     /// 자료의 이름 → 지도에 적을 이름.
     pub names: BTreeMap<String, String>,
 }
@@ -201,6 +214,14 @@ pub(crate) struct Marsh {
     pub name: String,
     pub at: Degrees,
     pub radius: i64,
+}
+
+/// 표에 적는 마을 하나.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Town {
+    pub name: String,
+    pub at: Degrees,
 }
 
 /// `51.15N 1.1E`처럼 적은 자리. 1/1,000도로 읽는다.
@@ -290,7 +311,16 @@ impl Geography {
         if !valid_name(name) {
             return Err(GeoError::BadName(name.to_string()));
         }
-        let dir = data.join("geo").join(name);
+        let home = data.join("geo").join(name);
+        let setup: Setup = yaml(&home.join("setup.yaml"))?;
+        // 뽑은 자료는 같은 폴더에 있거나, 잘라 쓰는 지도의 폴더에 있다.
+        let dir = match &setup.cut {
+            None => home,
+            Some(Cut { from, .. }) if valid_name(from) => data.join("geo").join(from),
+            Some(Cut { from, .. }) => {
+                return Err(GeoError::Setup(format!("cut from {from:?}: {NAME_RULE}")));
+            }
+        };
         let frame: Frame = yaml(&dir.join("frame.yaml"))?;
         let grid = |file: &str| -> Result<Grid, GeoError> {
             let path = dir.join(file);
@@ -303,7 +333,7 @@ impl Geography {
                     reason: format!("not a binary PGM of {} x {}", size[0], size[1]),
                 })
         };
-        let geography = Geography {
+        let mut geography = Geography {
             name: name.to_string(),
             land: grid("land.pgm")?,
             region: grid("region.pgm")?,
@@ -311,10 +341,24 @@ impl Geography {
             trees: grid("trees.pgm")?,
             cities: yaml(&dir.join("cities.yaml"))?,
             rivers: yaml(&dir.join("rivers.yaml"))?,
-            setup: yaml(&dir.join("setup.yaml"))?,
+            setup,
             frame,
         };
+        if let Some(cut) = geography.setup.cut.clone() {
+            cut.check(&geography.frame).map_err(GeoError::Setup)?;
+            cut.apply(&mut geography);
+        }
         geography.check()?;
+        // 사람이 많은 순이라 맨 뒤에 둔다: 자료의 도시가 든 칸의 이름은 바뀌지 않는다.
+        for Town { name, at } in &geography.setup.towns {
+            let at = geography.frame.graticule.place(*at);
+            geography.cities.push(City {
+                key: name.clone(),
+                name: name.clone(),
+                country: String::new(),
+                at: at.expect("방금 확인한 자리"),
+            });
+        }
         Ok(geography)
     }
 
@@ -322,10 +366,12 @@ impl Geography {
     fn check(&self) -> Result<(), GeoError> {
         let wrong = |text: String| Err(GeoError::Setup(text));
         let Setup {
+            cut: _,
             scale,
             countries,
             straits,
             marshes,
+            towns,
             names,
         } = &self.setup;
         // 지도와 시나리오의 한 줄에 그대로 쓰는 글이다.
@@ -334,6 +380,7 @@ impl Geography {
             .chain(self.frame.lakes.iter().map(|(name, _, _)| name))
             .chain(countries.iter().map(|c| &c.name))
             .chain(straits.iter().flat_map(|s| &s.names))
+            .chain(towns.iter().map(|t| &t.name))
             .chain(names.values());
         if let Some(text) = texts.into_iter().find(|t| t.chars().any(char::is_control)) {
             return wrong(format!("{text:?}: no control characters in names"));
@@ -346,7 +393,7 @@ impl Geography {
         }
         let known = |code: &String| {
             let regions = &self.frame.regions;
-            regions.iter().any(|(a, b, _)| a == code || b == code)
+            !code.is_empty() && regions.iter().any(|(a, b, _)| a == code || b == code)
         };
         // 나라의 ID는 시나리오가 따옴표 없이 적고, 군단과 사단이 나라를 가리키는 열쇠다.
         let mut ids = BTreeSet::new();
@@ -411,7 +458,8 @@ impl Geography {
         let places = straits
             .iter()
             .flat_map(|s| s.between.iter().map(move |&at| (&s.name, at)))
-            .chain(marshes.iter().map(|m| (&m.name, m.at)));
+            .chain(marshes.iter().map(|m| (&m.name, m.at)))
+            .chain(towns.iter().map(|t| (&t.name, t.at)));
         for (name, at) in places {
             let inside = |p: Point| {
                 (0..self.frame.width).contains(&p.x) && (0..self.frame.height).contains(&p.y)

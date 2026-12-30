@@ -1,13 +1,11 @@
 //! 격자에서 읽는 것: 그 자리가 땅인가, 칸마다 어느 픽셀을 덮는가, 칸의 지형.
 
-use crate::earth::files::{Geography, Grid, Scale, round};
+use crate::earth::files::{Geography, Grid, LAKE, Scale, round};
 use crate::geometry::{Point, SUBUNITS};
 use crate::map::Terrain;
 
 /// 육지의 몫이 이 값 이상이면 땅이다(200이 모두 땅).
 pub(crate) const HALF: u16 = 100;
-/// 바다와 호수의 번호(`region.pgm`).
-const LAKE: u16 = 1;
 
 impl Grid {
     pub fn index(&self, column: usize, row: usize) -> usize {

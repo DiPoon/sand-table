@@ -9,7 +9,7 @@
 //!
 //! ## 읽는 순서
 //!
-//! `files.rs`(자료) → [`generate`](이 파일) → `place.rs`(자리와 칸)와
+//! `files.rs`(자료. 다른 지도의 한 부분이면 `cut.rs`가 자른다) → [`generate`](이 파일) → `place.rs`(자리와 칸)와
 //! `gaps.rs`(좁은 바다와 좁은 땅) → `terrain.rs`(지형) →
 //! `coast.rs`(해안의 모양) → `rivers.rs` → `settle.rs`(나라, 이름, 시설) → `supply.rs`(허브와
 //! 철도) → `corps.rs`(처음 사단) → `fleet.rs`(처음 군함).
@@ -23,6 +23,7 @@ use crate::{GenerateError, Options, Rules, land};
 
 mod coast;
 mod corps;
+mod cut;
 mod files;
 mod fleet;
 mod gaps;
