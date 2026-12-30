@@ -229,8 +229,11 @@ test("the plan stays in the browser and survives it, and the server gets marches
     expect(answers[Math.floor(answers.length / 2)]).toBeLessThan(20);
     const marches = after.marches - before.marches;
     expect(marches).toBeGreaterThan(0);
-    expect(after.late - before.late, "marches that came too late").toBeLessThanOrEqual(marches / 50);
-    expect(longest, "ticks a division with a way stood").toBeLessThan(5);
+    // Both ask whether the marches are in time, which they cannot be where the server's words are held back on purpose.
+    if (!process.env.E2E_LATE) {
+      expect(after.late - before.late, "marches that came too late").toBeLessThanOrEqual(marches / 50);
+      expect(longest, "ticks a division with a way stood").toBeLessThan(5);
+    }
     // The page keeps up with the views: no backlog that grows, only the drawing at the most. When the page does not rest
     // between two drawings, half of the views wait for longer than this.
     expect(shown[Math.floor(shown.length / 2)]).toBeLessThan(300);

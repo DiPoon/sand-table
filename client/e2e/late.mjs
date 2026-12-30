@@ -1,6 +1,7 @@
 // late.mjs <port> <ms> <server on a free port…>: starts the server, which is to find a port itself, and stands before it on <port>. What the
 // server says gets to the browser so much later, and what the browser says goes through at once: the page always looks at a match
 // that is some ticks further already. With E2E_LATE=300 every server of the checks is started this way (playwright.config.ts).
+// It learns the port from the line "listening addr=…" in the log of the server: without that line nothing is served.
 import { spawn } from "node:child_process";
 import { connect, createServer } from "node:net";
 
