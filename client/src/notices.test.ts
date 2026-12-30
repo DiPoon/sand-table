@@ -209,6 +209,7 @@ describe("what is news", () => {
     expect(days(1, WORKING)).toEqual([]);
     // What the player called off is none.
     expect(days(3 * RAIL_DAY, GIVEN_UP)).toEqual([]);
+    expect(days(RAIL_DAY + 1, GIVEN_UP, NO_HUB)).toMatchObject([{ name: "Second", count: 1 }]);
   });
 
   /** Eight factories at hubs in a row of which the last has no way to another; each makes one a tick. */
