@@ -235,7 +235,9 @@ describe("Store", () => {
     expect(told()).toBe(Lack.CUT);
     here.hub = 1; // the staff looks again only some ticks later
     expect(told()).toBe(Lack.UNSPECIFIED);
-    [here.hub, next.hub] = [0, 1];
+    [here.hub, here.factory] = [0, 1]; // products come from it as well
+    expect(told()).toBe(Lack.UNSPECIFIED);
+    [here.factory, next.hub] = [0, 1];
     expect(told()).toBe(Lack.UNSPECIFIED);
     next.inBattle = true;
     expect(told()).toBe(Lack.CUT);

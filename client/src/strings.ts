@@ -830,8 +830,8 @@ export const S = {
   trapped: "조직력이 모자라 스스로 뚫고 나오지 못함 · 밖에서 길을 열어 줘야 함",
   /** Where a division fights in land that is not its own: it draws on the province it came from. */
   lackBehind: {
-    sea: "배에서 내려 싸우는 중이라 받지 못함 · 뒤에 내 땅이 없음",
-    lost: (name: string) => `떠나온 칸(${name})을 잃어 받지 못함 · 되찾으면 다시 받음`,
+    sea: "보급 끊김 · 배에서 내려 싸우는 중이고 뒤에 내 땅이 없음",
+    lost: (name: string) => `보급 끊김 · 떠나온 칸(${name})을 잃음 · 되찾으면 다시 받음`,
     fighting: (name: string) => `떠나온 칸(${name})도 교전 중이라 받지 못함 · 거기 싸움이 끝나면 다시 받음`,
     cut: (name: string) => `떠나온 칸(${name})의 보급이 끊김 · 내 허브나 생산 시설과 내 땅으로 이어지지 않음`,
     empty: (name: string) => `떠나온 칸(${name})에 재고가 없음 · 이어진 땅에도 보낼 것이 남지 않음`,

@@ -29,8 +29,10 @@ describe("why a division goes short", () => {
     expect(abroad(Lack.FIGHTING)).toContain("도 교전 중이라 받지 못함");
     expect(abroad(Lack.CUT)).toContain("의 보급이 끊김");
     store.provinces[0].controller = 2;
-    expect(abroad(Lack.CUT)).toContain("을 잃어 받지 못함");
+    expect(abroad(Lack.CUT)).toBe(S.lackBehind.lost(placeName(store.static, 0)));
     expect(abroad(Lack.CUT, -1)).toBe(S.lackBehind.sea);
+    // The word that the list and the card have for it.
+    for (const text of [S.lackBehind.sea, S.lackBehind.lost("")]) expect(text).toContain(S.lackShort[Lack.CUT]);
     expect(lackText(store, division(3, 0, Lack.UNSPECIFIED))).toBe("");
   });
 

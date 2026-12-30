@@ -1102,7 +1102,9 @@ describe("land over the sea without a port", () => {
     expect(text(home, shore)).toBe(S.remedy.both(S.remedy.needed));
     // One that fights just off its ship needs what the land will once it is taken.
     store.provinces[5] = { ...store.provinces[5], controller: 2, own: undefined };
-    expect(text({ ...shore, enteredFrom: 3 })).toBe(S.remedy.needed);
+    const landed = { ...shore, enteredFrom: 3 };
+    expect(text(landed)).toBe(S.remedy.needed);
+    expect(lackText(store, landed)).toBe(`${S.lackBehind.sea} · ${S.remedy.needed}`);
     store.provinces[5] = { ...store.provinces[5], controller: 1, own: { ...store.provinces[0].own! } };
     store.works = [work()];
     expect(text(shore)).toBe(S.remedy.coming);
