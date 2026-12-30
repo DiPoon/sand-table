@@ -46,7 +46,7 @@ import { calledOff, FLEET, FleetWatch, fleetNumber, isFleet, laneWithin, Prey, S
 import { groupOf, sections } from "../roster";
 import { Repeats, type SeaEvent, type SeaNotice, seaNotices, SeaWatch } from "../sea-news";
 import { ids, jobName, provinceName, WorksPanel } from "./works";
-import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, type Brink, BrinkWatch, bundle, greatLosses, type Happening, refusal, Watch } from "../notices";
+import { type ArmyEvent, type ArmyNotice, armyNotices, ArmyWatch, type Brink, BrinkWatch, bundle, greatLosses, type Happening, type Kill, killsOf, KillStory, refusal, Watch } from "../notices";
 import { behindPort, boundThrough, closedBesides, closedWith, heldUp, insteadOf, offPort, openedWith, portsBeside, severedBy, WATER_LAYERS, water } from "../waters";
 import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
@@ -71,6 +71,11 @@ const GREAT_MS = 15_000;
 
 /** What happens within this time is told in one notice. */
 const NOTICE_MS = 400;
+/**
+ * A notice of something that goes on: who tells it, and its number there. Each of them counts for itself, so that a number
+ * alone would mix them up: what goes on at sea, what happens to the same warships again and again, and enemies destroyed.
+ */
+type StoryKey = `${"sea" | "again" | "kills"} ${number}`;
 
 /** How long a page that goes waits for the last marches (Session.leave). Late in a big match they take some 50 ms. */
 const LEAVE_MS = 150;
@@ -153,13 +158,15 @@ export class Game {
   private readonly seaWatch = new SeaWatch();
   private readonly prey = new Prey();
   private seaNews: SeaEvent[] = [];
+  private kills: Kill[] = [];
+  private readonly killStory = new KillStory();
   private readonly fleetWatch = new FleetWatch();
   private readonly sorties = new Sorties();
   /** The pointer is on the button that has a fleet keep the lanes. */
   private aiming = false;
   /** The notices of what goes on at sea: where each leads now, the one that is up, and its line in the list. */
   private readonly repeats = new Repeats();
-  private readonly seaStories = new Map<number, { province: number; ships: number[]; fleet?: number; toast?: HTMLElement; line?: HTMLElement }>();
+  private readonly stories = new Map<StoryKey, { province: number; ships: number[]; fleet?: number; toast?: HTMLElement; line?: HTMLElement }>();
   /** What was told before there was a view to tell the time by. */
   private untimed: (() => void)[] = [];
   private telling: ReturnType<typeof setTimeout> | null = null;
@@ -558,6 +565,7 @@ export class Game {
         if (this.store.whole && this.hl.mode === "economy") this.setMode("political");
         this.whole = this.store.whole;
         this.watch.reset();
+        this.killStory.joined(this.store.tick);
         this.seaWatch.reset();
         this.prey.reset();
         this.fleetWatch.reset();
@@ -570,6 +578,7 @@ export class Game {
       this.prey.observe(this.store, performance.now());
       timed("notices", () => {
         this.seaNews.push(...this.seaWatch.observe(this.store));
+        this.kills.push(...killsOf(this.store));
         this.brink = (!this.store.whole && this.brinkWatch.observe(this.store)) || this.brink;
         this.tell(this.watch.observe(this.store));
         this.enemyList.update(this.store, this.enemyShips.observe(this.store));
@@ -661,9 +670,11 @@ export class Game {
     this.news = [];
     this.armyNews = [];
     this.seaNews = [];
+    this.kills = [];
+    this.killStory.startOver();
     this.brink = null;
     this.repeats.reset();
-    this.seaStories.clear();
+    this.stories.clear();
     this.log.clear();
     this.toasts.startOver();
     this.toasts.show(S.end.newMatch);
@@ -781,10 +792,11 @@ export class Game {
       this.seaNews = [];
       this.brink = null;
     }
-    if ((!this.news.length && !this.armyNews.length && !this.seaNews.length && !this.brink) || this.telling) return;
+    if ((!this.news.length && !this.armyNews.length && !this.seaNews.length && !this.kills.length && !this.brink) || this.telling) return;
     this.telling = setTimeout(() => {
       this.telling = null;
-      const { news, armyNews, seaNews, brink } = this;
+      const { news, armyNews, seaNews, kills, brink } = this;
+      this.kills = [];
       this.brink = null;
       this.news = [];
       this.seaNews = [];
@@ -798,11 +810,11 @@ export class Game {
         const { text, urgent, province, divisions } = notice;
         if (notice.repeats) {
           const { story, times, again } = this.repeats.tell(notice.repeats, divisions, this.store.tick);
-          this.tellStory(story, { ...notice, again, text: times > 1 ? S.seaNews.times(text, times) : text }, true);
+          this.tellStory(`again ${story}`, { ...notice, again, text: times > 1 ? S.seaNews.times(text, times) : text }, true);
           continue;
         }
         if (notice.story !== undefined) {
-          this.tellStory(notice.story, notice);
+          this.tellStory(`sea ${notice.story}`, notice);
           continue;
         }
         this.announce(text, urgent ? "error" : "info", 8000, () => this.showUnits(divisions, province));
@@ -810,6 +822,8 @@ export class Game {
       for (const { text, urgent, armies } of armyNotices(armyNews)) {
         this.announce(text, urgent ? "error" : "info", 8000, () => this.showArmies(armies));
       }
+      const killed = this.killStory.tell(kills, status?.defeats ?? [], this.store.tick, this.toasts.shows(this.stories.get(`kills ${this.killStory.story}`)?.toast), (p) => provinceName(this.store, p));
+      if (killed) this.tellStory(`kills ${killed.story}`, { ...killed, urgent: false, divisions: [], again: true });
       // The last to come is on top.
       if (great) this.announce(great.text, "great", GREAT_MS, () => void this.showProvince(great.province));
       if (brink) {
@@ -830,9 +844,9 @@ export class Game {
    * One notice for something that goes on: what it says changes, and it comes up again when that is worth it.
    * What happens to `units` again and again is the newest in the list each time. It leads to `fleet`, if it is about one.
    */
-  private tellStory(id: number, { text, short, urgent, province, divisions, again }: SeaNotice, units = false, fleet?: number) {
-    const story = this.seaStories.get(id) ?? { province, ships: [] };
-    this.seaStories.set(id, story);
+  private tellStory(key: StoryKey, { text, short, urgent, province, divisions, again }: SeaNotice, units = false, fleet?: number) {
+    const story = this.stories.get(key) ?? { province, ships: [] };
+    this.stories.set(key, story);
     story.province = province;
     story.fleet = fleet;
     if (units) story.ships = divisions;
@@ -1532,7 +1546,7 @@ export class Game {
       // Of which sea an enemy is too strong for it is news each time that it is another.
       const { story, times, again } = this.repeats.tell(kind === "out" ? `out ${sea}` : kind, [fleet], this.store.tick);
       const notice = { text: times > 1 ? S.seaNews.times(text, times) : text, urgent: true, province: sea, divisions: [], again };
-      this.tellStory(story, notice, true, fleet);
+      this.tellStory(`again ${story}`, notice, true, fleet);
     }
   }
 

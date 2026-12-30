@@ -2096,7 +2096,6 @@ describe("the same warships beaten again and again", () => {
     const repeats = new Repeats();
     const tell = (tick: number, ships = [1], what = "routed") => repeats.tell(what, ships, tick);
     const { story } = tell(0);
-    expect(story).toBeLessThan(0);
     expect(tell(10)).toEqual({ story, times: 2, again: false });
     expect(tell(71, [1, 2])).toEqual({ story, times: 3, again: false });
     expect(tell(72, [2])).toEqual({ story, times: 4, again: true });
