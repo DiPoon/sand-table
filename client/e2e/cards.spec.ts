@@ -83,13 +83,21 @@ test("the cards say all there is to say, and the one that is picked is in view",
     await expect(card(page, corps[8])).toBeInViewport({ ratio: 0.95 });
     await pause(page);
     await shot(page, "cards-1024");
+    // A field army is founded: all cards are built anew, and its frame pushes the one that is in view aside.
+    const send = (cmd: object) => page.evaluate((cmd) => void window.sandtable["sendToArmy"](cmd as never), cmd);
+    const found = async (corps: number) => {
+      await send({ case: "createField", value: { armyId: corps } });
+      await expect.poll(() => page.evaluate((id) => window.sandtable.store.army(id)!.parent, corps)).not.toBe(0);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    };
+    await found(corps[1]);
+    await expect(card(page, corps[8])).toBeInViewport({ ratio: 0.95 });
     // Looked for elsewhere by hand, the same digit brings it back.
     await card(page, corps[8]).evaluate((b) => b.closest<HTMLElement>(".card-row")!.scrollTo({ left: 0 }));
     await expect(card(page, corps[8])).not.toBeInViewport({ ratio: 0.95 });
-    // It stays there when all of them are built anew for a field army, and when a line comes to a card or goes, which makes
+    // It stays there when all of them are built anew for another field army, and when a line comes to a card or goes, which makes
     // them higher or lower.
     const bar = page.locator(".army-cards");
-    const send = (cmd: object) => page.evaluate((cmd) => void window.sandtable["sendToArmy"](cmd as never), cmd);
     const own = card(page, corps[1]).locator(".army-own");
     const high: number[] = [];
     const stays = async () => {
@@ -97,8 +105,7 @@ test("the cards say all there is to say, and the one that is picked is in view",
       high.push((await bar.boundingBox())!.height);
       await expect(card(page, corps[8])).not.toBeInViewport({ ratio: 0.95 });
     };
-    await send({ case: "createField", value: { armyId: corps[1] } });
-    await expect.poll(() => page.evaluate((id) => window.sandtable.store.army(id)!.parent, corps[1])).not.toBe(0);
+    await found(corps[2]);
     await stays();
     await send({ case: "moveArmy", value: { armyId: corps[1], destination: await page.evaluate((id) => {
       const { store } = window.sandtable;
