@@ -1751,22 +1751,32 @@ fn a_fresh_pocket_breaks_out_when_nobody_can_come() {
     }
 }
 
-/// 남의 나라를 치는 동안에도 다른 군단으로 구하러 간다. 두 공세가 한 군단을 함께 쓰지 않는다. 치는 곳이 구하는 곳의
-/// 반대쪽일 때와 같은 쪽일 때를 본다.
+/// 남의 나라를 치는 동안에도 다른 군단으로 구하러 간다. 어느 쪽을 먼저 벌였든 한 군단을 함께 쓰지 않는다: 나머지가
+/// 지쳤으면 나중 것은 벌이지 않는다.
 #[test]
 fn a_pocket_is_opened_while_another_offensive_goes_on() {
-    for west in [true, false] {
+    for (relief_first, others_are_worn) in
+        [(true, false), (true, true), (false, false), (false, true)]
+    {
         let mut game = with_a_pocket(24, (2, 100), 0);
-        if west {
-            // 서쪽 띠를 0번에게 돌려준다. 공장이 많아 그쪽을 친다.
-            let cells: Vec<_> = (0..90).filter(|p| p % 15 < 5).collect();
-            game.give(&cells, 0);
-        }
         game.opponents[1] = Some(Opponent::of(&game.world, nation(1), Policy::Attack));
         let mut together = 0;
-        for _ in 0..200 {
-            // 구하는 것이 먼저 끝나지 않게, 얻은 길은 도로 빼앗는다.
-            game.give(&WAY, 2);
+        // 국경을 세운 다음 치러 나설 때를 지나도록 본다.
+        for _ in 0..2 * tuning::SETTLE {
+            let general = game.opponent(1).general();
+            let struck = general.offensive().is_some();
+            let all = general.relief().into_iter().chain(general.offensive());
+            let out: Vec<_> = all.flat_map(|o| o.corps.clone()).collect();
+            // 허브가 있는 동안은 끊긴 땅이 아니다.
+            game.state.provinces[POCKET].hub = u8::from(!relief_first && !struck);
+            for d in &mut game.state.divisions {
+                if out.iter().any(|c| d.army == Some(c.0)) {
+                    // 먼저 끝나지 않게 붙들어 둔다.
+                    d.progress = 0;
+                } else if others_are_worn && !out.is_empty() {
+                    d.strength = 6000;
+                }
+            }
             game.tick();
             let (Some(relief), Some(offensive)) = (relief(&game), game.offensive(1)) else {
                 continue;
@@ -1776,6 +1786,10 @@ fn a_pocket_is_opened_while_another_offensive_goes_on() {
                 assert!(offensive.corps.iter().all(|c| c.0 != *id), "{id:?}");
             }
         }
-        assert!(together > 0, "서쪽 {west}");
+        assert_eq!(
+            together > 0,
+            !others_are_worn,
+            "구하기가 먼저 {relief_first}"
+        );
     }
 }
