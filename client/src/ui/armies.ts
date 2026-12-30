@@ -177,7 +177,7 @@ export class ArmyBar {
   private picking = false; // several corps are picked
   /** The corps whose card is to be in view, or 0 for that of the fleet picked last. */
   private selected = 0;
-  /** Its card may have moved: it is another, all of them were built anew, or the player asked for it again. */
+  /** Its card may have moved: it is another, all of them were built anew while it was in view, or the player asked for it again. */
   private moved = false;
   private shownFleets = "";
   private shownOrders = "";
@@ -193,8 +193,13 @@ export class ArmyBar {
     this.cards.setAttribute("aria-label", S.armies);
     this.ghost = el("div", "army founding");
     this.rows = [el("div", "card-row", this.cards), el("div", "card-row", this.cards)];
-    // A narrower window, or tools beside them.
-    new ResizeObserver(() => this.show()).observe(this.cards);
+    // A narrower window, or tools beside them. Not when only a line comes to a card or goes: the player may have scrolled away.
+    let width = 0;
+    new ResizeObserver(() => {
+      const now = this.cards.clientWidth;
+      if (now !== width) this.show();
+      width = now;
+    }).observe(this.cards);
     this.loose = button(this.rows[0], "army loose");
     this.loose.dataset.army = "0";
     this.loose.title = S.roster.looseHint;
@@ -523,8 +528,10 @@ export class ArmyBar {
     // A drag holds on to its card: rebuild them when it is over.
     if (key !== this.shownArmies && !this.drag?.ghost) {
       this.shownArmies = key;
+      // Not back to it if the player has moved the cards away from it.
+      const seen = this.inView();
       this.buildCards(store, plans);
-      this.moved = true;
+      this.moved ||= seen;
     }
     this.showCards(store, state);
     const fleet = state.fleets.join();
@@ -543,9 +550,21 @@ export class ArmyBar {
 
   private show() {
     this.moved = false;
+    this.picture()?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** The card of what is picked. */
+  private picture(): HTMLElement | undefined {
     const fleet = Number(this.shownFleets.split(",").at(-1));
-    const box = this.boxes.get(this.selected) ?? this.fleets.find((b) => this.shownFleets && Number(b.dataset.army) === fleet);
-    box?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return this.boxes.get(this.selected) ?? this.fleets.find((b) => this.shownFleets && Number(b.dataset.army) === fleet);
+  }
+
+  private inView(): boolean {
+    const card = this.picture()?.getBoundingClientRect();
+    if (!card) return false;
+    const row = this.cards.classList.contains("stacked") ? this.rows.find((r) => r.contains(this.picture()!))! : this.cards;
+    const { left, right } = row.getBoundingClientRect();
+    return card.left >= left - 1 && card.right <= right + 1;
   }
 
   private drawOrders(store: Store, state: ArmyBarState) {
