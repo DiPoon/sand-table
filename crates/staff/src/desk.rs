@@ -56,8 +56,8 @@ pub(crate) struct Desk {
     pub gathering: Vec<ArmyId>,
     /// 낸 이동이 다음 틱보다 몇 틱 늦게 적용되는가. 낸 것이 뷰에 보일 때 안다. 뷰가 늦지 않으면 0이다.
     pub lag: u64,
-    /// 떠나온 해안으로 되돌려 보낸 사단과 그 해안([`Desk::put_ashore`]).
-    returning: Vec<(DivisionId, ProvinceId)>,
+    /// 떠나온 해안으로 되돌려 보냈거나([`Desk::put_ashore`]) 호위가 끝나 가까운 해안으로 보낸 사단과 그 해안.
+    pub returning: Vec<(DivisionId, ProvinceId)>,
 }
 
 /// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.

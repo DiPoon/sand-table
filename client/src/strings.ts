@@ -500,7 +500,7 @@ export const S = {
       const stopped = count - landing - adrift - fighting;
       return [
         `${cause} 호위가 끊겼습니다`,
-        landing ? `바다의 사단 ${landing}개는 가던 해안에 내린 다음 멈춥니다` : "",
+        landing ? `바다의 사단 ${landing}개는 해안에 내린 다음 멈춥니다` : "",
         adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
         fighting ? `내리려고 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
         stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",

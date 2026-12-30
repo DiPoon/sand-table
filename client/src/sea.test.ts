@@ -828,7 +828,7 @@ describe("news of the sea", () => {
     const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND } = BrokenEscort_Reason;
     const news = told(WORN, 1, 2);
     expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, places: 1 }]);
-    expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
     expect(text(told(SENT_AWAY, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 사단 1개는 P1에서 멈췄습니다 · 그래도 건너려면 다시 우클릭하세요");
     expect(text(told(WORN, 2))).toContain("그래도 건너려면 사단만 골라 다시 우클릭하세요"); // with those warships it would end the same way
     expect(text(told(NO_WAY, 2))).toContain("바닷길이 없어져");

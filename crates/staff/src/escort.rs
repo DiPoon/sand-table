@@ -5,10 +5,12 @@
 //! 머물다가, 그 사단과 같은 틱에 다음 바다에 닿도록 나선다. 군함이 함께 있는 바다에서는 사단이 맞지 않는다(rules.md §11).
 //!
 //! 걸어 둔 명령이라 계획대로일 때만 저절로 잇는다. 나설 군함이 없어지면 사단의 명령을 거둔다: 땅에 있으면 멈추고, 바다에 있으면
-//! 가던 해안에 내린 다음 멈춘다. 왜 거뒀는지는 [`Broken`]으로 화면에 알린다.
+//! 가던 해안에 내린 다음 멈춘다. 떠나기 전에 바다에서 모이던 중이면 가장 가까운 우리 해안에 내린다. 왜 거뒀는지는 [`Broken`]으로 화면에 알린다.
 
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{BTreeMap, BinaryHeap, VecDeque};
+use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use sim::{DivisionId, ProvinceId};
 
@@ -609,8 +611,8 @@ impl Desk {
 
     /// 호위에 든 사단 하나의 명령을 거둔다.
     ///
-    /// 바다에서 모이는 동안에는 받은 길이 모이는 바다에서 끝난다. 그대로 거두면 바다 한가운데에 서므로, 먼저 가려던 곳으로
-    /// 보낸 다음에 거둔다. 그러면 처음 닿는 해안에 내려 멈춘다. 거기로 갈 길이 없어졌으면 바다에 선다.
+    /// 바다에서 모이던 사단은 아직 건너기 시작하지 않았다. 군함 없이 건너편으로 보내지 않고, 가장 가까운 우리 해안에 내려 멈추게 한다.
+    /// 그런 해안이 없거나 가는 도중에 빼앗기면 바다에 선다. 떠난 다음이면 가던 해안에 내린 다음 멈춘다.
     fn call_ashore(
         &mut self,
         map: &Map,
@@ -618,10 +620,39 @@ impl Desk {
         id: DivisionId,
         escort: &Escort,
     ) -> Result<(), Refusal> {
-        if !escort.sailing && map.is_sea(escort.gather) {
-            let _ = self.send_division(map, pathfinder, id, escort.to);
+        let at = self.divisions[self.commandable(id)?].location;
+        if escort.sailing || !map.is_sea(at) {
+            return self.recall(map, id);
         }
-        self.recall(map, id)
+        let shore = self.nearest_shore(map, at);
+        if let Some(shore) = shore {
+            self.send_division(map, pathfinder, id, shore)?;
+        }
+        self.recall(map, id)?;
+        self.returning.extend(shore.map(|shore| (id, shore)));
+        Ok(())
+    }
+
+    /// 이 바다에서 뱃길로 가장 가까운 우리 해안. 같은 거리면 번호가 작은 곳이다.
+    fn nearest_shore(&self, map: &Map, from: ProvinceId) -> Option<ProvinceId> {
+        let mut seen = vec![false; map.provinces.len()];
+        // 가까운 것부터 꺼내려고 거리를 뒤집어 넣는다.
+        let mut queue = BinaryHeap::from([Reverse((0, from))]);
+        while let Some(Reverse((far, at))) = queue.pop() {
+            if !map.is_sea(at) {
+                return Some(at);
+            }
+            if core::mem::replace(&mut seen[at.index()], true) {
+                continue;
+            }
+            for lane in map.lanes(at) {
+                let open = map.is_sea(lane.to) || self.ours(lane.to);
+                if let Some(cost) = lane.cost.filter(|_| open) {
+                    queue.push(Reverse((far + cost, lane.to)));
+                }
+            }
+        }
+        None
     }
 
     /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 해안에 내려 싸우고 있으면 바다로 돌아 나오지 않고 그

@@ -942,7 +942,7 @@ fn gathering_at_sea() -> Game {
     g
 }
 
-/// 바다에서 모이는 동안 받은 길은 바다에서 끝난다. 그때 군함을 잃어도 바다 한가운데에 서지 않고 가던 해안에 내린다.
+/// 바다에서 모이는 동안 받은 길은 바다에서 끝난다. 그때 군함을 잃어도 바다 한가운데에 서지 않고 저마다 가장 가까운 우리 해안에 내린다.
 #[test]
 fn who_gathers_at_sea_lands_when_the_escort_ends() {
     type End = (fn(&mut Game), Unguarded);
@@ -966,29 +966,25 @@ fn who_gathers_at_sea_lands_when_the_escort_ends() {
             if restarts {
                 g.restart();
             }
-            g.until("they land", |g| {
-                [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
-            });
-            for _ in 0..30 {
-                g.step();
-            }
-            assert_eq!([g.at(1), g.at(2), g.at(3)], [BEACH; 3]);
+            g.wait(120);
+            assert_eq!([g.at(1), g.at(2), g.at(3)], [BEACH, BEACH, PIER]);
         }
     }
 }
 
-/// 그사이 적의 땅이 된 해안에는 싸워서 내린다. 떠난 다음에 호위가 끝난 사단과 같다.
+/// 그사이 적의 땅이 된 해안에는 군함 없이 싸워서 내리지 않고, 우리 해안으로 돌아온다. 돌아오는 도중에 거기마저 빼앗기면 바다에 선다.
 #[test]
-fn who_gathers_at_sea_fights_for_a_shore_that_was_lost() {
+fn who_gathers_at_sea_does_not_fight_alone_for_a_shore_that_was_lost() {
     let mut g = gathering_at_sea();
     g.state.provinces[BEACH].controller = Some(side(1));
     g.step();
     g.recall(5);
-    g.until("they land", |g| {
-        [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
-    });
-    g.step();
-    assert_eq!(g.state.provinces[BEACH].controller, Some(side(0)));
+    g.until("they come back", |g| g.at(1) == 4);
+    g.remove(4); // 부두에 서 있으면 그 칸을 바로 되찾는다
+    g.state.provinces[PIER].controller = Some(side(1));
+    g.wait(120);
+    assert!([1, 2, 3].iter().all(|&id| is_at_sea(g.at(id))));
+    assert_eq!(g.state.provinces[BEACH].controller, Some(side(1)));
 }
 
 /// 사단 하나의 `X`도 같다. 나머지는 그대로 모여 함께 건넌다.
@@ -999,7 +995,8 @@ fn who_is_called_off_while_they_gather_at_sea_lands_alone() {
         g.recall(id);
         let told = g.staff.divisions().iter().any(|d| d.landing());
         assert!(told, "the page tells of it by this");
-        g.until("it lands", |g| g.at(id) == BEACH);
+        let near = if id == 3 { PIER } else { BEACH };
+        g.until("it lands", |g| g.at(id) == near);
         let others: Vec<_> = [1, 2, 3].into_iter().filter(|&other| other != id).collect();
         assert_eq!(g.staff.broken_escorts(), []);
         g.until("the others land", |g| {
@@ -1574,7 +1571,7 @@ fn those_on_land_wait_there_until_the_warships_are_near() {
 #[test]
 fn those_who_wait_on_the_shore_are_not_led_away_by_their_corps() {
     for restarts in [false, true] {
-        let mut g = Game::new(&[4, 0, 0], &[LAST]);
+        let mut g = Game::new(&[4, PIER, PIER], &[LAST]);
         let divisions = [1, 2, 3].map(DivisionId).to_vec();
         let to = sim::Membership::New;
         g.staff.order(&Order::Assign { divisions, to }).unwrap();
@@ -1620,6 +1617,30 @@ fn who_waits_on_the_shore_stays_there_when_the_escort_ends() {
     }
 }
 
+/// 모이는 동안 어느 틱에 군함을 잃어도, 아무도 군함 없이 건너편을 치러 가지 않는다.
+#[test]
+fn nobody_attacks_alone_when_the_warship_is_lost_while_they_gather() {
+    for (from, ship) in [(4, LAST), (4, FIRST), (6, 6)] {
+        for lost in 0..400 {
+            let mut g = Game::new(&[from, PIER, PIER, 0], &[ship]);
+            g.state.provinces[BEACH].controller = Some(side(1));
+            g.step();
+            g.escort(&[5], &[1, 2, 3, 4], BEACH).unwrap();
+            for _ in 0..lost {
+                g.step();
+            }
+            if g.only().sailing {
+                assert!(lost > 5);
+                break;
+            }
+            g.own_mut(5).org = 1; // 지쳐서 지키지 못한다
+            g.wait(120);
+            let at = [1, 2, 3, 4].map(|id| g.at(id));
+            assert!(at.iter().all(|&at| at <= PIER), "{ship} {lost}: {at:?}");
+        }
+    }
+}
+
 /// 건너편에 내려 목적지까지 걸어갈 수 있는 사단은 바다로 도로 부르지 않는다. 목적지가 또 바다 건너면 나온다.
 #[test]
 fn who_has_landed_comes_back_to_the_sea_only_for_another_shore() {
@@ -1637,7 +1658,7 @@ fn who_has_landed_comes_back_to_the_sea_only_for_another_shore() {
     assert_eq!([1, 2, 3].map(|id| g.at(id)), [6; 3]);
 }
 
-/// 뭍에서 모이는 바다로 오던 중에 호위가 끝나면, 아직 뭍이면 그 자리에 서고 바다면 가던 해안에 내린다. `X`도 같다.
+/// 뭍에서 모이는 바다로 오던 중에 호위가 끝나면, 아직 뭍이면 그 자리에 서고 바다면 가장 가까운 우리 해안에 내린다. `X`도 같다.
 #[test]
 fn who_comes_from_land_stops_there_when_the_escort_ends() {
     let ends: [fn(&mut Game); 2] = [
@@ -1658,7 +1679,8 @@ fn who_comes_from_land_stops_there_when_the_escort_ends() {
                 g.restart();
             }
             end(&mut g);
-            g.until("two land", |g| [1, 2].iter().all(|&id| g.at(id) == BEACH));
+            g.wait(120);
+            assert_eq!([g.at(1), g.at(2)], [PIER, PIER]);
             for _ in 0..30 {
                 g.step();
             }
