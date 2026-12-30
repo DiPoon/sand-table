@@ -2,6 +2,7 @@
 import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { fromBinary } from "@bufbuild/protobuf";
 import { ClientMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
+import { address } from "./ports";
 
 /** Reads what a browser says on a WebSocket: each binary message, whole. Anything before the upgrade is no concern of it. */
 function reader(message: (data: Buffer) => void): (data: Buffer) => void {
@@ -81,7 +82,7 @@ export class Relay {
   static async open(port: number): Promise<Relay> {
     const server = createServer();
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const relay = new Relay(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const relay = new Relay(server, address((server.address() as AddressInfo).port));
     server.on("connection", (near) => relay.join(near, connect(port, "127.0.0.1")));
     return relay;
   }
