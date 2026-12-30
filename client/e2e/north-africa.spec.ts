@@ -3,16 +3,15 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { fitted, join, pause, redrawn, run } from "./army-match";
+import { fitted, focus, join, pause, redrawn, run } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of North Africa on its own server");
 test.use({ baseURL: url(8182), viewport: { width: 1440, height: 900 } });
 
-async function shot(page: Page, name: string) {
-  await redrawn(page);
+const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: `test-results/screens/north-africa-${name}.png` });
-}
+};
 
 /** The own provinces that touch the enemy, and those of them that are on the map and under nothing. */
 const front = (page: Page) => page.evaluate(() => {
@@ -41,6 +40,14 @@ test("the whole front is on one screen, a division there is picked and sent, and
   await redrawn(page);
   await shot(page, "2-start");
 
+  // The middle of the front in the middle of the map, and one step nearer.
+  const middle = await page.evaluate((all) => {
+    const { provinces } = window.sandtable.store.static!;
+    return [...all].sort((a, b) => provinces[a].y - provinces[b].y)[all.length >> 1];
+  }, (await front(page)).all);
+  await focus(page, middle);
+  await redrawn(page);
+  await shot(page, "3-front");
   const { all, open } = await front(page);
   expect(all.length).toBeGreaterThan(8);
   expect(open).toEqual(all);
@@ -69,12 +76,13 @@ test("the whole front is on one screen, a division there is picked and sent, and
   }, counter.at);
   await page.mouse.click(to.x, to.y, { button: "right" });
   await expect.poll(() => page.evaluate((id) => window.sandtable.store.division(id)!.path.at(-1), counter.ids[0])).toBe(to.p);
-  await shot(page, "3-sent");
+  await shot(page, "4-sent");
 
   // Nothing is ordered from here on, and the opponent comes over the border.
   const held = await page.evaluate(() => window.sandtable.store.provinces.filter((p) => p.controller === window.sandtable.store.factionId).length);
   await page.locator(".speed", { hasText: "5" }).click();
   const { ok } = await run(page, 600, `s.provinces.filter((p) => p.controller === s.factionId).length <= ${held - 3}`);
-  await shot(page, "4-attacked");
+  await redrawn(page);
+  await shot(page, "5-attacked");
   expect(ok, "the opponent has taken nothing").toBe(true);
 });
