@@ -6,7 +6,7 @@ import { Halt, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
 import { placeName } from "./names";
 import { portOf } from "./roster";
-import type { Division, ProvinceState, Store, Work } from "./store";
+import type { Division, ProvinceState, StaticInfo, Store, Work } from "./store";
 import { S } from "./strings";
 import { isPortClosed, opensAgain, severedBy } from "./waters";
 
@@ -214,13 +214,52 @@ function joined(store: Store, province: number): number[] {
 /** Hubs, and those of them with room. */
 interface Hubs { hubs: number; roomy: number }
 
+/** Which provinces products go through (`isOpen`), and in which piece of that land each lies: they get anywhere within one. */
+interface Pieces { open: Uint8Array; piece: Int32Array; count: number }
+
+/**
+ * The pieces of the last view of each map. They change only where land or a battle does, and to go over thousands of
+ * provinces at every tick is much: it is done again only if `open` differs.
+ */
+const lastPieces = new WeakMap<StaticInfo, Pieces>();
+
+function piecesOf(store: Store): Pieces {
+  const st = store.static!;
+  const last = lastPieces.get(st);
+  const open = new Uint8Array(store.provinces.length);
+  let same = last?.open.length === open.length;
+  for (let p = 0; p < open.length; p++) {
+    open[p] = Number(isOpen(store, p));
+    same &&= open[p] === last!.open[p];
+  }
+  if (same) return last!;
+  const piece = new Int32Array(open.length).fill(-1);
+  let count = 0;
+  for (let from = 0; from < open.length; from++) {
+    if (!open[from] || piece[from] >= 0) continue;
+    const seen = [from];
+    piece[from] = count;
+    for (const here of seen) {
+      for (const next of st.neighbours[here]) {
+        if (!open[next] || piece[next] >= 0) continue;
+        piece[next] = count;
+        seen.push(next);
+      }
+    }
+    count++;
+  }
+  const pieces = { open, piece, count };
+  lastPieces.set(st, pieces);
+  return pieces;
+}
+
 /**
  * The land as it is in one view, gone over at most once however many provinces are asked about: a large nation has
  * thousands of them, and may have a thousand factories that stand still. It is of no use once the store has changed.
  */
 export class Survey {
-  /** By province: what products get to from there. */
-  private readonly open = new Map<number, Hubs>();
+  /** The hubs of each piece of the land that products go through. */
+  private pieces?: { piece: Int32Array; hubs: Hubs[] };
   private walked?: Land;
   private readonly told = new Map<string, boolean>();
 
@@ -241,24 +280,22 @@ export class Survey {
     return { hubs: 1, roomy: Number(!!p.own && p.own.stock < ROOMY * this.store.storage(p)) };
   }
 
+  /** What products get to from a province that they go through. */
   private around(from: number): Hubs {
-    const { store, open } = this;
-    const known = open.get(from);
-    if (known) return known;
-    const mine = { hubs: 0, roomy: 0 };
-    const seen = [from];
-    open.set(from, mine);
-    for (const here of seen) {
-      const { hubs, roomy } = this.hubsAt(here);
-      mine.hubs += hubs;
-      mine.roomy += roomy;
-      for (const next of store.static!.neighbours[here]) {
-        if (open.has(next) || !isOpen(store, next)) continue;
-        open.set(next, mine);
-        seen.push(next);
-      }
-    }
-    return mine;
+    this.pieces ??= this.countHubs();
+    return this.pieces.hubs[this.pieces.piece[from]];
+  }
+
+  private countHubs(): { piece: Int32Array; hubs: Hubs[] } {
+    const { piece, count } = piecesOf(this.store);
+    const all = Array.from({ length: count }, () => ({ hubs: 0, roomy: 0 }));
+    this.store.provinces.forEach((p, id) => {
+      if (p.hub <= 0 || piece[id] < 0) return;
+      const { hubs, roomy } = this.hubsAt(id);
+      all[piece[id]].hubs += hubs;
+      all[piece[id]].roomy += roomy;
+    });
+    return { piece, hubs: all };
   }
 
   /** The answer to `what` about the land that a province lies in, asked once for each land. False for one in none. */
@@ -275,8 +312,9 @@ export class Survey {
 
 /** Whether a factory that stands still has no way out at all, and nothing else holds it up. */
 const isCutOff = (store: Store, province: number, survey: Survey): boolean =>
-  !filledUp(store, province) && !store.supply.queued.includes(province)
-  && (store.provinces[province].hub <= 0 || raises(store)) && !survey.reaches(province, false);
+  // This first: it holds for few, and the lists of the others are gone through for each.
+  !survey.reaches(province, false) && !filledUp(store, province) && !store.supply.queued.includes(province)
+  && (store.provinces[province].hub <= 0 || raises(store));
 
 /** Those of these provinces that are. */
 export const cutOff = (store: Store, stopped: readonly number[], survey = new Survey(store)): number[] =>
