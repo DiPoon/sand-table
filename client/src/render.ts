@@ -228,7 +228,7 @@ export class Renderer {
   private extents: number[] = [];
   private readonly segments = new Map<number, Border[]>();
   /** Which ways the last frame drew as those of a crowd. */
-  private crowds = { held: false, others: false };
+  private crowds = { held: false, others: false, posts: false };
   /** The provinces whose ports the last picture shows. */
   private ports: number[] = [];
   private readonly rails = new Rails();
@@ -1165,9 +1165,15 @@ export class Renderer {
     const inHand = placed.filter((p) => this.isHeld(hl, members, p.d));
     const rest = placed.filter((p) => p.d.own && !this.isHeld(hl, members, p.d));
     // Only what crosses the screen counts: who comes closer sees each way again, though the corps walks all over the land.
-    const held = inHand.filter((p) => this.wayShows(cam, p) || (hl.army && members.has(p.d.army) && this.postShows(cam, p)));
+    const held = inHand.filter((p) => this.wayShows(cam, p));
     const others = rest.filter((p) => this.wayShows(cam, p));
-    this.crowds = { held: isCrowd(this.crowds.held, held.length), others: isCrowd(this.crowds.others, others.length) };
+    // The lines to their posts are not among the ways: many of them do not keep a few ways from being drawn in full.
+    const posted = hl.army ? inHand.filter((p) => members.has(p.d.army) && this.postShows(cam, p)) : [];
+    this.crowds = {
+      held: isCrowd(this.crowds.held, held.length),
+      others: isCrowd(this.crowds.others, others.length),
+      posts: isCrowd(this.crowds.posts, posted.length),
+    };
     const { crowds } = this;
     if (crowds.others) this.drawRoadsOf(cam, others, "rgba(255, 255, 255, 0.85)", 1.5);
     if (crowds.held) {
@@ -1178,8 +1184,8 @@ export class Renderer {
       }
     }
     // The selected army's divisions: a thin line to the post they were given, when they are not there.
-    if (hl.army && !crowds.held) for (const p of held) if (members.has(p.d.army)) this.drawPost(store, cam, p);
-    const full = [...(crowds.others ? [] : others), ...(crowds.held ? [] : held.filter((p) => p.route))];
+    if (!crowds.held && !crowds.posts) for (const p of posted) this.drawPost(store, cam, p);
+    const full = [...(crowds.others ? [] : others), ...(crowds.held ? [] : held)];
     for (const selected of [false, true]) this.drawPaths(cam, full.filter((p) => hl.selected.has(p.d.id) === selected), selected);
     // What is queued after the path, with the numbers of the selected divisions' stops.
     const numbered = new Set<string>();
