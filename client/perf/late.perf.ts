@@ -21,7 +21,7 @@ import { resolve } from "node:path";
 import { type Page, test } from "@playwright/test";
 import { TaskKind } from "../src/gen/sandtable/v1/staff_pb";
 import type { Game } from "../src/ui/game";
-import { port as moved } from "../e2e/ports";
+import { address, port as moved } from "../e2e/ports";
 import type { Taken } from "../src/counter";
 import type { Perf } from "../src/ui/perf";
 
@@ -274,7 +274,7 @@ for (const size of sizes) {
       const says: string[] = [];
       page.on("console", (m) => m.type() === "warning" && says.push(m.text()));
       try {
-        await page.goto(`http://127.0.0.1:${port}/?perf=1`);
+        await page.goto(`${address(port)}/?perf=1`);
         await page.getByLabel("이름").fill("perf");
         await page.locator(`.faction[data-key="${NATION}"]`).click();
         await page.getByRole("button", { name: "참가하기" }).click();
