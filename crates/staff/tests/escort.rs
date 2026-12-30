@@ -1787,6 +1787,66 @@ fn those_at_sea_wait_ashore_for_who_walks_from_afar() {
     }
 }
 
+/// 걸어오던 사단이 모이는 바다까지 갈 수 없게 되면, 나머지는 그 사단을 영영 기다리지 않고 떠난다. 무너져 물러나거나, 배를 탈 해안을 적이
+/// 차지해 거기서 싸우는 것이다.
+#[test]
+fn nobody_waits_for_who_cannot_come_any_more() {
+    // 섬 0~3에서 넷째가 걸어온다. 배를 탈 해안은 3이다. 바다 4~8, 부두 9, 바다 10~12, 적의 땅 13. 8은 10과도 닿는다.
+    let take_shore = |g: &mut Game| {
+        for d in g
+            .state
+            .divisions
+            .iter_mut()
+            .filter(|d| d.faction == side(1))
+        {
+            d.location = p(3);
+        }
+        g.state.provinces[3].controller = Some(side(1));
+    };
+    let ends: [&dyn Fn(&mut Game); 2] = [
+        &|g| {
+            let d = g.own_mut(4);
+            (d.retreating, d.org, d.progress) = (true, 0, 0);
+            d.path = [p(0)].into();
+        },
+        // 지쳐서 그 앞에 멈춰 선다. 섬에는 보급이 없어 조직력이 돌아오지 않는다.
+        &|g| {
+            take_shore(g);
+            g.own_mut(4).org = 100;
+        },
+    ];
+    for end in ends {
+        for restarts in [false, true] {
+            let mut world = grid(14, 1, 2, 0);
+            world.initial_control.fill(Some(side(0)));
+            world.initial_control[13] = Some(side(1));
+            for at in (4..=8).chain(10..=12) {
+                let beside: &[usize] = if at == 8 {
+                    &[7, 9, 10]
+                } else {
+                    &[at - 1, at + 1]
+                };
+                flood(&mut world, at, beside);
+            }
+            let troops = [10, 9, 9, 0].map(|at| (at, UnitTypeId(0)));
+            let mut g = Game::on(world, &troops, &[10]);
+            g.escort(&[5], &[1, 2, 3, 4], 13).unwrap();
+            assert_eq!((g.only().gather, g.only().troops.len()), (p(10), 4));
+            g.until("it is on its way", |g| g.at(4) == 1);
+            assert_eq!([g.at(2), g.at(3)], [9; 2]);
+            end(&mut g);
+            g.step();
+            if restarts {
+                g.restart();
+            }
+            g.until("the others set out", |g| {
+                g.staff.escorts().iter().any(|e| e.sailing)
+            });
+            assert_eq!(g.only().troops, [1, 2, 3].map(DivisionId));
+        }
+    }
+}
+
 /// 만. 뭍 0~7이 이어져 있고 바다는 8~29다. 8은 0에, 10은 7에 닿아서, 8에서 7로는 배로 가는 것이 가장 빠르다. 군함은 `ship`에 있고 30은 적의 땅이다.
 fn bay_with(troops: &[usize], ship: usize) -> Game {
     let mut world = grid(31, 1, 2, 0);
