@@ -439,7 +439,7 @@ export const S = {
     lostShip: (name: string) => `${name} 가라앉음`,
     lostShips: (n: number) => `군함 ${n}척 가라앉음`,
     empty: "허브의 재고가 바닥났습니다",
-    unmade: (who: string, barren: boolean) => `${who}의 새 사단이 나오지 않습니다 · 거기까지 걸어갈 수 있는 땅에 ${barren ? "재고도 공장도 없습니다" : "사단을 만들 허브가 없습니다"} · 그 땅에서 항구를 얻으면 거기서 만듭니다 · 본국에서 만들려면 본국에 있는 군단에 "새 사단 받기"를 누르세요`,
+    unmade: (who: string, barren: boolean) => `${who}의 새 사단이 나오지 않습니다 · 거기까지 걸어갈 수 있는 땅에 ${barren ? "재고도 공장도 없습니다" : "사단을 만들 허브가 없습니다"} · 그 해안에 보급 허브를 짓거나 항구를 얻으면 거기서 만듭니다 · 본국에서 만들려면 본국에 있는 군단에 "새 사단 받기"를 누르세요`,
     unmadeShort: (who: string, barren: boolean) => `${who}의 새 사단이 나오지 않습니다 · 거기에 ${barren ? "재고도 공장도" : "사단을 만들 허브가"} 없습니다 · 할 일은 "지난 알림"에`,
     stopped: (at: string) => `${at} 칸이 가득 차 공장이 멈췄습니다`,
     stoppedMany: (n: number) => `칸이 가득 차 공장 ${n}곳이 멈췄습니다`,
@@ -509,7 +509,7 @@ export const S = {
       ].filter(Boolean).join(" · ");
     },
     idle: (count: number, at: string, left: boolean) =>
-      `사단 ${count}개가 ${at}에${left ? " 남아" : "서"} 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내리고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다`,
+      `사단 ${count}개가 ${at}에${left ? " 남아" : "서"} 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내려서 회복하고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다`,
     crossed: (at: string, home: { fleet: number; sea: string; then: "back" | "keep" | "out" | "wait" }[], stay: number[], loose: boolean) => {
       const names = (fleets: number[]) => fleets.map((n) => S.fleet(n)).join(", ");
       const then = {
@@ -622,7 +622,7 @@ export const S = {
     /** The same once all of them are at the shore, and still fight for it. */
     storming: (n: number, to: string) => (n ? `사단 ${n}개 호위 중 · ${to}에 내리려고 싸우는 중` : `내리려고 싸우는 중 · ${to}`),
     /** Divisions at sea that fell back from the shore, or 0 where there is no room for how many. */
-    drivenBack: (n: number) => (n ? `밀려난 사단 ${n}개 곁에서 기다림 · 그 사단을 다시 보낼 때까지` : "밀려난 사단 곁에서 기다림"),
+    drivenBack: (n: number) => (n ? `밀려난 사단 ${n}개 곁에서 기다림 · 그 사단을 골라 내 해안이나 가던 해안으로 우클릭하세요` : "밀려난 사단 곁에서 기다림"),
     resting: "쉬는 중",
     returning: "지쳐서 돌아가는 중",
     /** Home is not safe: worn, it goes to rest off another port, or rests there. */
@@ -1247,6 +1247,7 @@ export const S = {
     convoy: (text: string) => `군함과 함께 바다를 건넘 · ${text}`,
     overseas: "맡은 땅은 바다 건너",
     overseasText: "대기 · 맡은 땅이 바다 건너에 있음 · 여기 땅을 새로 맡기거나, 거기로 우클릭해 보내세요",
+    mooredText: "바다에 모두 모임 · 맡은 작전은 뭍에 있어 바다에서는 잇지 못함 · 군함과 함께 골라 건너편을 우클릭하면 함께 건너고, 내 해안을 우클릭하면 내림",
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
     recovering: (n: number) => `회복 중 ${n}`,

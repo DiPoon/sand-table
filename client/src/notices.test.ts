@@ -503,6 +503,12 @@ describe("what became of operations", () => {
     // Nor does the button to run what is left help there.
     expect(told(3, army(1, { ...front, gathered: true, wait: Wait.PAUSED }))).toEqual(["1 moored"]);
     expect(told(3, army(1, { parent: 9, gathered: true }), army(9, { field: true, ...front, running: true }))).toEqual(["1 moored"]);
+    // The same after a reload, when the plan still says where it lies, but nobody saw where it was going.
+    const back = (more: Partial<Army>) => new ArmyWatch().observe({ armies: [army(1, { ...front, gathered: true, ...more })], static: sea, factionId: 1, provinces: [] }).map((e) => e.kind);
+    expect(back({ liesAt: 3, running: true, wait: Wait.APART })).toEqual(["moored"]);
+    expect(back({ liesAt: 3, wait: Wait.PAUSED })).toEqual(["moored"]);
+    expect(back({ wait: Wait.PAUSED })).toEqual(["gathered"]);
+    expect(back({ liesAt: 3, queue: [], orderIds: [] })).toEqual([]);
     // Without an operation there is nothing to go on with.
     expect(told(3, army(1, { gathered: true }))).toEqual(["1 gathered"]);
   });

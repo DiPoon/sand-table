@@ -5,7 +5,7 @@ import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { Stance } from "./gen/sandtable/v1/sandtable_pb";
 import { MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { alarms, alarmText } from "./alarm";
-import { convoyText } from "./fleets";
+import { convoyText, standsAtSea } from "./fleets";
 import { placeName } from "./names";
 import { independent } from "./ops";
 import { doing, leftOut } from "./roster";
@@ -75,11 +75,13 @@ function overLand(store: Store, army: Army, plans: readonly Army[]): boolean | u
 /** What a corps is at some of whose divisions cross the sea along with warships, or null. */
 function escorted(store: Store, army: Army): (Standing & { all: boolean }) | null {
   const all = army.field ? [] : store.divisions.filter((d) => d.own && d.army === army.id).map((d) => d.id);
-  const counted = store.escorts.map((e) => ({ e, n: e.troops.filter((id) => all.includes(id)).length }));
+  // Who was driven back does not cross any more.
+  const crosses = (id: number) => all.includes(id) && !standsAtSea(store, store.division(id)!);
+  const counted = store.escorts.map((e) => ({ e, n: e.troops.filter(crosses).length }));
   const { e, n } = counted.reduce((a, b) => (b.n > a.n ? b : a), { e: undefined as Escort | undefined, n: 0 });
   if (!e || !n) return null;
   const some = n < all.length ? n : 0;
-  const text = S.standing.convoy(convoyText(store, { ...e, troops: e.troops.filter((id) => all.includes(id)) }).text);
+  const text = S.standing.convoy(convoyText(store, { ...e, troops: e.troops.filter(crosses) }).text);
   return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false, all: !some };
 }
 
@@ -98,10 +100,12 @@ export function standing(store: Store, army: Army, plans: readonly Army[]): Stan
 function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standing & { urgent?: boolean } {
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
+  // At sea it can go on with nothing, so to start its operations is no help.
+  if (wait === Wait.PAUSED && army.liesAt !== undefined && (army.queue.length || army.parent)) return { short: S.roster.doing.adrift, text: S.standing.mooredText, waits: true };
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
   // Not some of them: all are at sea, where an operation calls nobody.
-  const led = wait === Wait.APART && destination === undefined ? followers(store, army, plans).filter((d) => !d.retreating) : [];
-  if (led.length && led.every((d) => store.afloat(d) && !d.path.length)) return { short: S.roster.doing.adrift, text: S.standing.adrift(led.length), waits: true };
+  const led = wait === Wait.APART ? followers(store, army, plans).filter((d) => !d.retreating) : [];
+  if (led.length && led.every((d) => standsAtSea(store, d))) return { short: S.roster.doing.adrift, text: S.standing.adrift(led.length), waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined) ? recovering(store, army, plans) : 0;
     const over = wait === Wait.NO_PATH ? overLand(store, army, plans) : undefined;

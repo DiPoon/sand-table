@@ -5,6 +5,7 @@
 import { BrokenEscort_Reason } from "./gen/sandtable/v1/staff_pb";
 import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { type Alarm, alarms, type Held, heldLands } from "./alarm";
+import { standsAtSea } from "./fleets";
 import { stopsOf } from "./ops";
 import { followers } from "./standing";
 import { type Chase, type Division, type Escort, RAIL_DAY, type StaticInfo, type Store } from "./store";
@@ -592,15 +593,12 @@ export class SeaWatch {
    * Divisions that stand at sea for a day with no order, all of one sea together. They may have come there after the others
    * were sent on, and nothing on the map stands out about them. Told once; and once more if some go on and the rest do not.
    * Those that were driven into the water are told of again by this: a day later they are easily forgotten.
-   * Not of those that wait for the rest of their corps or of a convoy.
+   * Not of those that wait for the rest of their corps or of a convoy ({@link standsAtSea}).
    */
   private idle(store: Store): SeaEvent[] {
-    const convoys = new Set(store.escorts.flatMap((e) => e.troops));
-    const gathering = new Set(store.armies.filter((a) => a.destination !== undefined).flatMap((a) => followers(store, a, store.armies)).map((d) => d.id));
     const at = new Map<number, number[]>();
     for (const d of store.divisions) {
-      const stands = d.own && store.afloat(d) && !store.isShip(d) && !d.retreating && !d.path.length && !d.waypoints.length;
-      if (!stands || convoys.has(d.id) || gathering.has(d.id)) continue;
+      if (!standsAtSea(store, d)) continue;
       at.set(d.province, [...at.get(d.province) ?? [], d.id]);
     }
     for (const sea of this.idlers.keys()) if (!at.has(sea)) this.idlers.delete(sea);

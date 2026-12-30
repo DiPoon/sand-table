@@ -446,10 +446,11 @@ export class ArmyWatch {
       if (a.gathered && !last?.gathered) {
         const field = armies.find((p) => p.id === a.parent);
         const kind = a.running ? "resumed" : a.queue.length ? "gathered" : field && a.wait === Wait.PAUSED ? "stayed" : field?.running ? "rejoined" : "gathered";
+        // At sea it can go on with nothing, whether it is told to or not. After a reload the plan still says where it lies.
+        const at = last?.goal ?? a.liesAt;
+        moored = at !== undefined && !!world?.isSea(at) && (kind !== "gathered" || a.queue.length > 0);
         // After a reload only what still waits for the player is worth a word.
-        if (last || kind === "stayed" || (kind === "gathered" && a.queue.length)) {
-          // At sea it can go on with nothing, whether it is told to or not.
-          moored = last?.goal !== undefined && !!world?.isSea(last.goal) && (kind !== "gathered" || a.queue.length > 0);
+        if (last || moored || kind === "stayed" || (kind === "gathered" && a.queue.length)) {
           tell(moored ? "moored" : kind);
         }
       }
