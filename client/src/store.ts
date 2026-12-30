@@ -1098,7 +1098,8 @@ export class Store {
       if (!d.own) continue;
       const at = d.enteredFrom < 0 ? d.province : d.enteredFrom;
       d.lack = this.still(divisions.get(d.id), [at]);
-      if (d.lack === Lack.CUT && this.isJoined(at)) d.lack = Lack.UNSPECIFIED;
+      // Nor is one that was driven back to its ships: at sea nothing gets to any.
+      if (d.lack === Lack.CUT && (this.static?.isSea(d.province) || this.isJoined(at))) d.lack = Lack.UNSPECIFIED;
     }
     for (const w of this.works) w.lack = this.still(works.get(w.id), w.kind === WorkKind.RAIL ? [w.province, w.other] : [w.province]);
   }
