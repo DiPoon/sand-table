@@ -337,7 +337,6 @@ export class Plans {
         }
         case "startOperations":
           out.running = out.queue.length > 0;
-          out.liesAt = undefined;
           out.wait = Wait.UNSPECIFIED;
           out.resumes = false;
           out.destination = undefined;
@@ -365,7 +364,6 @@ export class Plans {
           // any goes back to its field army, unless it was stopped.
           if (out.destination === undefined) out.resumes = out.running || (!out.queue.length && !!out.parent && out.wait !== Wait.PAUSED);
           out.destination = cmd.value.destination;
-          out.liesAt = undefined;
           out.waypoints = [];
           out.running = false;
           out.wait = Wait.UNSPECIFIED;
@@ -409,7 +407,6 @@ function vacancy(stands: readonly Stand[]): number {
 }
 
 function clearOrders(army: Army) {
-  army.liesAt = undefined;
   army.queue = [];
   army.orderIds = [];
   army.running = false;

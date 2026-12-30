@@ -102,7 +102,7 @@ describe("what frees a factory without room", () => {
       expect(cut).toEqual(ours.filter((id) => !waits(id) && (!hub(id) || raises) && alone(id)));
       const survey = new Survey(store);
       expect(ours.map((id) => adviceFor(store, id, survey))).toEqual(ours.map((id) => adviceFor(store, id)));
-      expect(cut).toEqual(ours.filter((id) => ["cut", "noHub"].includes(adviceFor(store, id, survey))));
+      expect(cut).toEqual(ours.filter((id) => ["cut", "noHub", "onlyHub"].includes(adviceFor(store, id, survey))));
       told.add(cut.length);
     }
     expect(told.size).toBeGreaterThan(4);
@@ -165,7 +165,7 @@ describe("what frees a factory without room", () => {
     turn(store, ProductionKind.RAISE);
     expect(adviceFor(store, 0)).toBe("noCorps");
     // The only hub of its land, and nobody else's land next to it: there is no way to win back.
-    expect(adviceFor(store, 3)).toBe("noHub");
+    expect(adviceFor(store, 3)).toBe("onlyHub");
     store.divisions = corps(1, 0);
     expect(adviceFor(store, 3)).toBe("noCorps");
     expect(cutOff(store, [0, 3])).toEqual([3]);
@@ -280,11 +280,11 @@ describe("what frees a factory without room", () => {
     const store = make();
     store.provinces[2].hub = 0;
     expect(adviceFor(store, 0)).toBe("noHub");
-    expect(S.advice.noHub).not.toContain("길");
+    expect(S.advice.noHub).not.toMatch(/길|다른/);
     // Its own hub is no way out, and there is no other one.
     store.provinces[0].hub = 1;
     turn(store, ProductionKind.RAISE);
-    expect(adviceFor(store, 0)).toBe("noHub");
+    expect(adviceFor(store, 0)).toBe("onlyHub");
     store.provinces[0].hub = 0;
     // Behind a battle on own land there is one, and land of others next to it may hold one.
     store.provinces[2].hub = 1;

@@ -111,15 +111,15 @@ export const S = {
       + ` “${S.cancelOrders}”(${S.runKeys.cancel})로 지우고 적의 땅에 섬멸을 찍으세요.`,
     run: (): string => `명령은 적어 두었지만 군단은 아직 나서지 않았습니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
     found: (): string => "새 군단은 판이 흘러야 만들어집니다. 판이 멈춰 있으면 Space로 흐르게 하세요.",
-    done: "모든 군단이 싸우러 갑니다. 길을 찾고 싸우고 회복하는 것은 군단이 알아서 합니다.",
-    /** `goal`: how full the hubs are to be, in percent, before what waits for that. */
-    spends: ({ goal, factories, divisions }: { goal: number; factories: boolean; divisions: boolean }) => {
+    done: "모든 군단이 싸우러 갑니다. 길 찾기, 싸움, 회복은 군단이 알아서 합니다.",
+    /** `goal`: how full the hubs are to be, in percent, before what waits for that. `piles`: neither of the two is on at all. */
+    spends: ({ goal, factories, divisions, piles }: { goal: number; factories: boolean; divisions: boolean; piles: boolean }) => {
       const later = [factories && "생산 시설", divisions && "새 사단"].filter(Boolean).join("과 ");
-      return later
-        ? `생산품은 잃은 병력을 채우는 데 먼저 쓰이고, 허브의 재고가 ${goal}%까지 찬 뒤에야 ${later}에 쓰입니다. 차례는 경제 지도의 자동 생산 목록에서 바꿉니다.`
-        : "생산품은 잃은 병력을 채우는 데 먼저 쓰이고, 남는 것도 저절로 쓰입니다.";
+      const first = "생산품은 잃은 병력을 채우는 데 먼저 쓰이고, ";
+      if (piles) return `${first}남는 것은 쌓입니다. 경제 지도의 자동 생산 목록에서 생산 시설 짓기나 사단 창설을 켜면 거기에 쓰입니다.`;
+      return first + (later ? `허브의 재고가 ${goal}%까지 찬 뒤에야 ${later}에 쓰입니다. 차례는 경제 지도의 자동 생산 목록에서 바꿉니다.` : "남는 것도 저절로 쓰입니다.");
     },
-    change: "명령은 언제든 바꿀 수 있습니다. 군단을 고르고 아래 목록에서 군단장을 앉히면 신중하게도 공격적으로도 싸웁니다.",
+    change: "명령은 언제든 바꿀 수 있고, 군단을 골라 군단장을 앉히면 신중하게도 공격적으로도 싸웁니다.",
     aim: "시간이 끝날 때 위에 보이는 생산이 많은 쪽이 이깁니다.",
     paused: "지금은 판이 멈춰 있습니다. Space로 다시 시작하세요.",
     skip: "건너뛰기",
@@ -425,11 +425,11 @@ export const S = {
     raised: (name: string) => `${name} 창설 완료`,
     raisedMany: (n: number) => `사단 ${n}개 창설 완료`,
     // `n`: how many of the new ones wait, 0 for the one that was told of
-    raisedWait: (n: number) => `군단이 바다에 모여 있어 ${n ? `${n}개는 ` : ""}나온 곳에서 기다립니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요. 새 사단도 거기로 오고, 뭍에서는 조직력도 회복합니다`,
-    waiting: (n: number) => `바다에 모인 군단이 부르지 않는 사단 ${n}개가 따로 기다립니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요. 이 사단도 거기로 오고, 뭍에서는 조직력도 회복합니다`,
+    raisedWait: (n: number) => `군단이 바다에 모여 있어 새 사단${n ? ` ${n}개는` : "은"} 함께 건너지 않고 나온 곳에 남습니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요. 새 사단도 거기로 오고, 뭍에서는 조직력도 회복합니다`,
+    waiting: (n: number) => `군단이 바다에 모여 있어 사단 ${n}개는 함께 건너지 않고 따로 기다립니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요. 이 사단도 거기로 오고, 뭍에서는 조직력도 회복합니다`,
     /** The same over the map: how to have them come along is said in the list. */
-    raisedWaitShort: (n: number) => `군단이 바다에 모여 있어 ${n ? `${n}개는 ` : ""}나온 곳에서 기다립니다 · 할 일은 "지난 알림"에`,
-    waitingShort: (n: number) => `바다에 모인 군단이 부르지 않는 사단 ${n}개가 따로 기다립니다 · 할 일은 "지난 알림"에`,
+    raisedWaitShort: (n: number) => `군단이 바다에 모여 있어 새 사단${n ? ` ${n}개는` : "은"} 함께 건너지 않습니다 · 할 일은 "지난 알림"에`,
+    waitingShort: (n: number) => `군단이 바다에 모여 있어 사단 ${n}개는 함께 건너지 않습니다 · 할 일은 "지난 알림"에`,
     built: (what: string, at: string, level: number) => `${at} ${what} 레벨 ${level} 완공`,
     builtRails: (edges: number) => `철도 ${edges}구간 완공`,
     builtMany: (n: number) => `시설 ${n}곳 완공`,
@@ -438,6 +438,8 @@ export const S = {
     lostShip: (name: string) => `${name} 가라앉음`,
     lostShips: (n: number) => `군함 ${n}척 가라앉음`,
     empty: "허브의 재고가 바닥났습니다",
+    unmade: (who: string, barren: boolean) => `${who}의 새 사단이 나오지 않습니다 · 거기까지 걸어갈 수 있는 땅에 ${barren ? "재고도 생산 시설도 없습니다" : "사단을 만들 허브가 없습니다"} · 그 해안에 보급 허브를 짓거나 항구를 얻으면 거기서 만듭니다 · 본국에서 만들려면 본국에 있는 군단에 "새 사단 받기"를 누르세요`,
+    unmadeShort: (who: string, barren: boolean) => `${who}의 새 사단이 나오지 않습니다 · 거기에 ${barren ? "재고도 생산 시설도" : "사단을 만들 허브가"} 없습니다 · 할 일은 "지난 알림"에`,
     stopped: (at: string) => `${at} 칸이 가득 차 생산 시설이 멈췄습니다`,
     stoppedMany: (n: number) => `칸이 가득 차 생산 시설 ${n}곳이 멈췄습니다`,
   },
@@ -506,7 +508,7 @@ export const S = {
       ].filter(Boolean).join(" · ");
     },
     idle: (count: number, at: string, left: boolean) =>
-      `사단 ${count}개가 ${at}에${left ? " 남아" : "서"} 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내리고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다`,
+      `사단 ${count}개가 ${at}에${left ? " 남아" : "서"} 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내려서 회복하고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다`,
     crossed: (at: string, home: { fleet: number; sea: string; then: "back" | "keep" | "out" | "wait" }[], stay: number[], loose: boolean) => {
       const names = (fleets: number[]) => fleets.map((n) => S.fleet(n)).join(", ");
       const then = {
@@ -618,7 +620,7 @@ export const S = {
     /** The same once all of them are at the shore, and still fight for it. */
     storming: (n: number, to: string) => (n ? `사단 ${n}개 호위 중 · ${to}에 내리려고 싸우는 중` : `내리려고 싸우는 중 · ${to}`),
     /** Divisions at sea that fell back from the shore, or 0 where there is no room for how many. */
-    drivenBack: (n: number) => (n ? `밀려난 사단 ${n}개 곁에서 기다림 · 그 사단을 다시 보낼 때까지` : "밀려난 사단 곁에서 기다림"),
+    drivenBack: (n: number) => (n ? `밀려난 사단 ${n}개 곁에서 기다림 · 그 사단을 골라 내 해안이나 가던 해안으로 우클릭하세요` : "밀려난 사단 곁에서 기다림"),
     resting: "쉬는 중",
     returning: "지쳐서 돌아가는 중",
     /** Home is not safe: worn, it goes to rest off another port, or rests there. */
@@ -707,7 +709,7 @@ export const S = {
   escortApart: (n: number) => `거기로 걸어갈 수 없는 사단 ${n}개는 군함 없이 따로 떠남`,
   escortWorn: "고른 군함이 모두 지쳐 지키지 못함 · 내 항구 앞바다에서 쉬게 하거나, 사단만 골라 건너세요",
   escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",
-  standsApart: (at: string) => `군단은 ${at}에 모이고 이 사단은 부르지 않음 · 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요`,
+  standsApart: (at: string) => `군단은 ${at}에 모이고 이 사단은 함께 건너지 않음 · 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요`,
   awaits: "군함과 다른 사단이 다 모이면 함께 건넘 · X로 그만두기",
   noCorpsForShips: "군함은 군단에 넣지 않습니다",
   controller: "통제",
@@ -754,7 +756,8 @@ export const S = {
     unpaid: "나가는 길 어딘가가 한도까지 찼습니다. 자동 생산 목록이 넓힐 철도를 찾았지만 값을 댈 생산품이 모자랍니다",
     walled: "나가는 길 어딘가가 한도까지 찼고, 자동 생산 목록은 더 나를 길을 찾지 못했습니다. 그 칸의 허브를 늘리면 더 쌓아 둡니다",
     cut: "닿는 다른 허브가 없습니다. 길이 끊겼으면 되찾고, 없으면 허브를 지으세요",
-    noHub: "이 땅에는 내보낼 다른 허브가 없습니다. 허브를 짓거나 늘리세요",
+    noHub: "이 땅에는 허브가 없어 내보낼 곳이 없습니다. 허브를 지으세요",
+    onlyHub: "이 땅에는 내보낼 다른 허브가 없습니다. 허브를 짓거나 늘리세요",
     saving: "여기의 일과 사단이나 전선이 쓸 몫으로 쌓아 두고 있습니다. 쓰는 대로 다시 돕니다",
     rally: "먼저 모으기를 거두면 다시 허브로 나갑니다",
     queue: "나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다",
@@ -1229,7 +1232,7 @@ export const S = {
   directly: (n: number) => `직접 명령 중 ${n}`,
   directlyHint: "직접 명령을 따르는 사단을 모두 고릅니다. 작전을 중지해도 이 사단들은 받은 명령을 계속합니다. X로 거둡니다.",
   apart: (n: number) => `따로 기다림 ${n}`,
-  apartHint: "군단이 모이는 데로 가지 않고 따로 서 있는 사단을 모두 고릅니다. 바다에 모이는 군단은 직접 보낸 사단과, 모으기 시작한 뒤에 나온 사단을 부르지 않습니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요: 이 사단들도 거기로 오고, 뭍에서는 조직력도 회복합니다. 조직력이 찬 사단은 모이는 바다로 우클릭해 바로 보내도 됩니다. 모으지 않고 군함과 함께 건너편으로 보내면 땅에 있는 사단은 군함 없이 따로 건넙니다.",
+  apartHint: "군단이 모이는 데로 가지 않고 따로 서 있는 사단을 모두 고릅니다. 바다에 모이는 군단은 직접 보낸 사단과, 모으기 시작한 뒤에 나온 사단을 부르지 않습니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요. 이 사단들도 거기로 오고, 뭍에서는 조직력도 회복합니다. 조직력이 찬 사단은 모이는 바다로 우클릭해 바로 보내도 됩니다. 모으지 않고 군함과 함께 건너편으로 보내면 땅에 있는 사단은 군함 없이 따로 건넙니다.",
   // What an organization is at, on its card
   standing: {
     gathering: "모으는 중",
@@ -1242,6 +1245,7 @@ export const S = {
     convoy: (text: string) => `군함과 함께 바다를 건넘 · ${text}`,
     overseas: "맡은 땅은 바다 건너",
     overseasText: "대기 · 맡은 땅이 바다 건너에 있음 · 여기 땅을 새로 맡기거나, 거기로 우클릭해 보내세요",
+    mooredText: "모두 바다에 있음 · 맡은 작전은 뭍에 있어 바다에서는 잇지 못함 · 군함과 함께 골라 건너편을 우클릭하면 함께 건너고, 내 해안을 우클릭하면 내림",
     gatheredText: "모두 모임 · 실행(V)을 누르면 남은 작전으로",
     stayedText: "모두 모임 · 실행(V)을 누르면 야전군의 작전으로",
     recovering: (n: number) => `회복 중 ${n}`,
@@ -1291,6 +1295,7 @@ export const S = {
     nobody: (name: string, more: boolean) => `${name} · 모을 사단이 없습니다.${waiting(more)}`,
     stayed: (name: string) => `${name} · 모두 모였습니다. 작전 실행(V)을 누르면 야전군의 작전으로 돌아갑니다.`,
     rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
+    moored: (name: string) => `${name} · 바다에 모두 모였습니다. 맡은 작전은 뭍에 있어 바다에서는 잇지 못합니다. 군함과 함께 골라 건너편을 우클릭하면 함께 건너고, 내 해안을 우클릭하면 내립니다.`,
     apart: (name: string) => `${name} · 바다에 있거나 바다 건너에 있어 따라가지 못하는 사단이 있습니다. 우클릭으로 데려오세요.`,
     secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
   } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,
