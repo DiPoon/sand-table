@@ -672,7 +672,7 @@ impl Desk {
             let (wait, sectors) = deployment.assign(army, members, &mut self.divisions);
             let army = &mut self.armies[index];
             army.wait = wait;
-            army.sectors = sectors;
+            army.divide_into(sectors);
             army.redeploy = false;
         }
         self.tell_apart(map, &members, &adrift);
@@ -771,24 +771,23 @@ impl Desk {
         (0..self.divisions.len()).filter(move |&i| follows(&self.divisions[i]))
     }
 
-    /// 야전군이 나눈 구간을 지금 선 사단들로 다시 그린다. 사단의 자리는 그대로다. 다시 접속했을 때 쓴다. `divided`는 멈춰 둔 야전군
-    /// 가운데 구간이 있던 것이다.
-    pub(crate) fn draw_sectors(
-        &mut self,
-        map: &Map,
-        (pathfinder, pairs, costs): Buffers<'_>,
-        divided: &[ArmyId],
-    ) {
+    /// 야전군이 나눈 구간을 지금 선 사단들로 다시 그린다. 사단의 자리는 그대로다. 다시 접속했을 때 쓴다. 맡겨 둔
+    /// 구간의 차례를 잇는다. 멈춰 둔 야전군의 구간은 맡겨 둔 그대로다.
+    pub(crate) fn draw_sectors(&mut self, map: &Map, (pathfinder, pairs, costs): Buffers<'_>) {
         for index in 0..self.armies.len() {
             let army = &self.armies[index];
-            let shared = army.running || divided.contains(&army.id);
-            if !army.field || !shared || army.destination.is_some() {
+            if !army.running && army.wait == Some(Wait::Paused) {
+                continue;
+            }
+            if !army.field || !army.running || army.destination.is_some() {
+                self.armies[index].sectors.clear();
                 continue;
             }
             // 바다에 선 사단은 구간을 나눌 때 세지 않는다([`Desk::leave_out_adrift`]).
             let ashore = |&i: &usize| !map.is_sea(self.divisions[i].location);
             let mut troops: Vec<_> = self.troops(index).filter(ashore).collect();
             if troops.is_empty() {
+                self.armies[index].sectors.clear();
                 continue;
             }
             troops.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
@@ -808,7 +807,7 @@ impl Desk {
             if let Some(front) = mission.filter(|_| guards) {
                 // 어느 군단이 어느 칸에 몇을 세우는지는 [`Desk::mark_uneven`]이 견준다. 한 칸에 두 군단이 설 수도 있다.
                 let guard = deployment.deal(army, front, &troops, &self.divisions);
-                self.armies[index].sectors = guard.sectors;
+                self.armies[index].divide_into(guard.sectors);
                 continue;
             }
             let area = match mission {
@@ -816,11 +815,12 @@ impl Desk {
                 front => front_cells(front).unwrap_or_default(),
             };
             if area.is_empty() {
+                self.armies[index].sectors.clear();
                 continue;
             }
             let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);
             // 제 군단의 구간이 아닌 칸에 선 사단은 맡은 칸이 없다. 전선의 칸에 서 있어도 그 칸을 맡은 것으로 읽지 않는다.
-            for &i in troops.iter().filter(|_| army.running) {
+            for &i in troops.iter() {
                 let d = &mut self.divisions[i];
                 let posted = sectors
                     .iter()
@@ -829,7 +829,7 @@ impl Desk {
                     d.stop();
                 }
             }
-            self.armies[index].sectors = sectors;
+            self.armies[index].divide_into(sectors);
         }
     }
 

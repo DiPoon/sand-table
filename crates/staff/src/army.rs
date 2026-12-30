@@ -104,8 +104,10 @@ pub struct Army {
     pub lies_at: Option<ProvinceId>,
     /// 야전군 전선의 수동 분담 요청. 아군 칸과 군단 번호 쌍.
     pub pins: Vec<(ProvinceId, ArmyId)>,
-    /// 야전군이 현재 분배한 칸과 군단 번호 쌍.
+    /// 야전군이 현재 분배한 칸과 군단 번호 쌍. 칸의 번호 순이다.
     pub sectors: Vec<(ProvinceId, ArmyId)>,
+    /// `sectors`를 나눌 때 칸을 세운 줄. 다음에 나눌 때 군단이 맡던 차례를 이으려고 적어 둔다([`crate::lineup`]).
+    pub(crate) line: Vec<ProvinceId>,
     /// 담당 아군 땅이 사라져 소탕 임무가 취소됐다.
     pub sweep_lost: bool,
     /// 집결지에 다 모였다. 하던 작전이 있었으면 이미 그것을 잇고 있다(`running`). 다음 명령을 받으면 지운다.
@@ -176,6 +178,7 @@ impl Army {
             lies_at: None,
             pins: Vec::new(),
             sectors: Vec::new(),
+            line: Vec::new(),
             sweep_lost: false,
             gathered: false,
             ended: None,
@@ -309,6 +312,19 @@ impl Army {
         self.wait = Some(Wait::Paused);
         self.gathered = false;
         self.redeploy = true;
+    }
+
+    /// 새로 나눈 구간을 적는다. `sectors`는 나눌 때의 줄의 차례다.
+    pub(crate) fn divide_into(&mut self, mut sectors: Vec<(ProvinceId, ArmyId)>) {
+        self.line = sectors.iter().map(|s| s.0).collect();
+        sectors.sort_unstable();
+        self.sectors = sectors;
+    }
+
+    /// 지금의 구간을 나눌 때의 줄의 차례로. 그 뒤에 잃은 칸은 빠져 있다.
+    pub(crate) fn sectors_in_line(&self) -> impl Iterator<Item = (ProvinceId, ArmyId)> + '_ {
+        let sector = |p| self.sectors.iter().find(move |s| s.0 == p).copied();
+        self.line.iter().filter_map(move |&p| sector(p))
     }
 
     pub(crate) fn clear(&mut self) {

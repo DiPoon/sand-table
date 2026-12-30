@@ -53,6 +53,7 @@ mod division;
 mod escort;
 mod fleets;
 mod lifecycle;
+mod lineup;
 mod map;
 mod order;
 mod orders;

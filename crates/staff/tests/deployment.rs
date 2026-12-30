@@ -3,7 +3,7 @@
 mod common;
 
 use common::table::{Command, Engine, State};
-use sim::testkit::{add_army, add_division, grid};
+use sim::testkit::{add_army, add_division, edge, grid};
 use sim::{ArmyId, DivisionId, FactionId, ProvinceId, Stance, World};
 use staff::{Assignment, Mission, Order, Task, Wait};
 
@@ -174,6 +174,109 @@ fn a_field_waits_without_stealing_paused_or_unstarted_corps() {
     step(&mut engine, &mut state, &[Order::Cancel { army: A }]);
     assert_eq!(state.armies[20].wait, None);
     assert_eq!(state.armies[20].sectors, [(p(2), A), (p(8), A)]);
+}
+
+/// 아래 절반이 우리 땅인 세계. 국경은 가로 한 줄이고, 대각선으로도 이웃이라 파고든 칸이 그 줄에 이어진다. 군단 셋이 셋씩 있고, 국경의
+/// 왼쪽부터 A, B, C의 자리 가까이에 선다. 마지막 사단은 군단에 들지 않는다.
+fn wide_border() -> World {
+    let (width, height) = (9, 6);
+    let mut world = grid(width, height, 2, 0);
+    for y in 0..height {
+        for x in 0..width {
+            let at = y * width + x;
+            world.initial_control[at] = Some(FactionId::from_index(usize::from(y < 3)));
+            for dx in [width - 1, width + 1] {
+                let side = if dx < width { x > 0 } else { x + 1 < width };
+                if side && y + 1 < height {
+                    world.provinces[at].edges.push(edge(at + dx));
+                    world.provinces[at + dx].edges.push(edge(at));
+                }
+            }
+        }
+    }
+    for province in &mut world.provinces {
+        province.edges.sort_by_key(|e| e.to);
+        province.hub = 0;
+        province.factory = 0;
+    }
+    world.provinces[0].factory = 1;
+    for (corps, name) in ["A", "B", "C"].into_iter().enumerate() {
+        let id = add_army(&mut world, 0, name);
+        for x in 0..3 {
+            add_division(&mut world, 0, 4 * width + corps * 3 + x, Some(id));
+        }
+    }
+    add_division(&mut world, 0, 4 * width + 4, None);
+    world
+}
+
+/// 군단마다 맡은 칸의 열(왼쪽부터 0)의 합. 국경의 줄에 선 것만 센다.
+fn columns(state: &State) -> [u32; 3] {
+    let mut sum = [0; 3];
+    for &(cell, corps) in state.armies[21].sectors.iter().filter(|s| s.0.0 >= 27) {
+        sum[corps.index().expect("군단의 번호")] += cell.0 % 9;
+    }
+    sum
+}
+
+/// 전선 한가운데를 파고들어 번호가 더 작은 끝 칸이 생겨도, 군단들은 맡던 차례대로 선다(이슈 #77). 줄을 그 끝에서부터 세우면 A가
+/// 가운데로, B가 왼쪽 끝으로 가며 사단들이 엇갈려 걷는다.
+#[test]
+fn a_wedge_in_the_middle_does_not_shuffle_the_corps() {
+    const C: ArmyId = ArmyId(3);
+    // 군단이 셋이라 야전군의 번호가 하나 밀린다.
+    const FIELD: ArmyId = ArmyId(22);
+    // 아군 땅을 누른 전선은 해안(여기서는 지도의 둘레)도 지키고, 구간을 다른 데서 나눈다.
+    for front in [p(4), p(40)] {
+        let mut engine = Engine::new(wide_border());
+        let mut state = engine.initial_state(53);
+        let mut orders = vec![Order::CreateField { army: A }];
+        orders.extend([B, C].map(|army| Order::AttachCorps {
+            army,
+            field: Some(FIELD),
+        }));
+        orders.push(Order::Queue {
+            order_id: 1,
+            army: FIELD,
+            task: Task::Front(front),
+        });
+        orders.push(Order::Start { army: FIELD });
+        step(&mut engine, &mut state, &orders);
+        run(&mut engine, &mut state, 40);
+        let posts = |state: &State| -> Vec<_> {
+            state.divisions[..9]
+                .iter()
+                .map(|d| d.post.expect("자리"))
+                .collect()
+        };
+        let (before, held) = (columns(&state), posts(&state));
+
+        // 군단에 들지 않은 사단이 가운데(4열)로 두 칸 파고든다.
+        let wedge = Order::Move {
+            division: DivisionId(10),
+            destination: p(13),
+        };
+        step(&mut engine, &mut state, &[wedge]);
+        let mut wedged = false;
+        for _ in 0..80 {
+            step(&mut engine, &mut state, &[]);
+            wedged |= state.controller(p(13)) == Some(ours());
+            let now = columns(&state);
+            assert!(
+                now[0] < now[1] && now[1] < now[2],
+                "{front:?}: {before:?} {now:?}"
+            );
+            for (old, new) in held.iter().zip(posts(&state)) {
+                let moved = (old.0 % 9).abs_diff(new.0 % 9);
+                assert!(
+                    moved <= 2,
+                    "{front:?}, tick {}: {old:?} {new:?}",
+                    state.tick
+                );
+            }
+        }
+        assert!(wedged, "쐐기가 닿았다");
+    }
 }
 
 #[test]
