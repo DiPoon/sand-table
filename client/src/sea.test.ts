@@ -75,6 +75,17 @@ describe("a corps that lies at sea", () => {
   const plan = (liesAt?: number, ...uncalled: number[]) => create(StaffPlanSchema, { armies: [{ id: 1, gathered: true, liesAt }], divisions: [1, 2, 3].map((id) => ({ id, uncalled: uncalled.includes(id) })) });
   const apart = () => store.divisions.filter((d) => leftOut(store, d)).map((d) => d.id);
 
+  it("does not count one that was driven back to its ships among those cut off, though the staff said so a tick ago", () => {
+    start([ours(1, 5, { enteredFrom: 4 }), ours(2, 5, { enteredFrom: 4 })]);
+    const told = () => {
+      store.planned(create(StaffPlanSchema, { supply: { divisions: [{ id: 1, why: Lack.CUT }, { id: 2, why: Lack.CUT }] } }));
+      return store.divisions.map((d) => d.lack);
+    };
+    expect(told()).toEqual([Lack.CUT, Lack.CUT]);
+    store.division(2)!.province = 4;
+    expect(told()).toEqual([Lack.CUT, Lack.UNSPECIFIED]);
+  });
+
   it("leaves nobody behind any more once it has landed, though no division disappeared", () => {
     start([troop(1, 2), troop(2, 2), troop(3, 0)]);
     store.delta(create(DeltaSchema, { tick: BigInt(++tick), armies: [{ id: 1 }] }), plan(2, 3));
@@ -1125,7 +1136,9 @@ describe("land over the sea without a port", () => {
     expect(text(home, shore)).toBe(S.remedy.both(S.remedy.needed));
     // One that fights just off its ship needs what the land will once it is taken.
     store.provinces[5] = { ...store.provinces[5], controller: 2, own: undefined };
-    expect(text({ ...shore, enteredFrom: 3 })).toBe(S.remedy.needed);
+    const landed = { ...shore, enteredFrom: 3 };
+    expect(text(landed)).toBe(S.remedy.needed);
+    expect(lackText(store, landed)).toBe(`${S.lackBehind.sea} · ${S.remedy.needed}`);
     store.provinces[5] = { ...store.provinces[5], controller: 1, own: { ...store.provinces[0].own! } };
     store.works = [work()];
     expect(text(shore)).toBe(S.remedy.coming);
