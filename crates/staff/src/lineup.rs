@@ -117,22 +117,23 @@ impl Marks {
         crossed
     }
 
-    /// 이어진 토막 하나를 늘어놓는 여러 길 가운데 가장 덜 엇갈리는 것. 같으면 지금의 것이다.
+    /// 이어진 토막 하나를 늘어놓는 여러 길 가운데 가장 덜 엇갈리는 것. 엇갈림이 같으면 이웃한 칸끼리 덜 끊긴 것이고, 그것도 같으면
+    /// 지금의 것이다.
+    ///
+    /// 끊긴 줄은 한 군단에 떨어진 두 칸을 주고, 그 구간이 다음 나누기의 기준이 되어 스스로 돌아오지 않는다.
     fn best_way(&self, map: &Map, piece: Vec<ProvinceId>) -> Vec<ProvinceId> {
-        let mut least = self.crossed(&piece);
+        let mut least = (self.crossed(&piece), broken(map, &piece));
         let mut best = piece.clone();
         for &start in &piece {
-            if least == 0 {
-                break;
-            }
-            let way = follow(map, &piece, start);
-            let (there, back) = (self.crossed(&way), self.crossed(way.iter().rev()));
-            if there.min(back) < least {
-                least = there.min(back);
-                best = way;
-                if back < there {
-                    best.reverse();
+            let mut way = follow(map, &piece, start);
+            let gaps = broken(map, &way);
+            for _ in 0..2 {
+                let score = (self.crossed(&way), gaps);
+                if score < least {
+                    least = score;
+                    best.clone_from(&way);
                 }
+                way.reverse();
             }
         }
         best
@@ -144,6 +145,12 @@ impl Marks {
         let (sum, n) = ranks.fold((0, 0), |(sum, n), rank| (sum + rank, n + 1));
         (n > 0).then_some((sum, n))
     }
+}
+
+/// 줄에서 잇달아 있으면서 서로 이웃하지 않은 칸의 쌍의 수.
+fn broken(map: &Map, line: &[ProvinceId]) -> usize {
+    let joined = |a: ProvinceId, b| map.roads(a).iter().any(|road| road.to == b);
+    line.windows(2).filter(|w| !joined(w[0], w[1])).count()
 }
 
 /// 줄에서 `from`에 가장 가까운 칸. 거리가 같으면 번호가 작은 것이다. [`NEAR`] 안에 없으면 `None`이다.
@@ -199,4 +206,56 @@ fn follow(map: &Map, cells: &[ProvinceId], start: ProvinceId) -> Vec<ProvinceId>
         stack.extend(beside);
     }
     way
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::army::Army;
+    use sim::testkit::grid;
+
+    fn cells(ids: &[u32]) -> Vec<ProvinceId> {
+        ids.iter().map(|&p| ProvinceId(p)).collect()
+    }
+
+    /// 군단마다 맡은 칸을 줄의 차례로.
+    fn sectors(shares: &[(u32, &[u32])]) -> Vec<(ProvinceId, ArmyId)> {
+        let of = |&(corps, ids): &(u32, &[u32])| -> Vec<_> {
+            ids.iter()
+                .map(|&p| (ProvinceId(p), ArmyId(corps)))
+                .collect()
+        };
+        shares.iter().flat_map(of).collect()
+    }
+
+    /// 군단의 차례를 지키는 줄이 여럿이면 덜 끊긴 것을 고른다. 12에서 시작하는 줄도 차례는 지키지만 10 다음에 13으로 건너뛰므로,
+    /// 다음에 몫이 달라지면 한 군단이 떨어진 두 칸을 받는다.
+    #[test]
+    fn of_the_lines_that_keep_the_order_the_least_broken_is_taken() {
+        let map = Map::of(&grid(10, 2, 2, 0));
+        let before = sectors(&[(1, &[10, 11, 12]), (2, &[13, 14, 15]), (3, &[16, 17, 18])]);
+        // 가운데에 번호가 가장 작은 끝(4)이 생겼다.
+        let line = cells(&[4, 14, 13, 12, 11, 10, 15, 16, 17, 18]);
+        let want = cells(&[10, 11, 12, 13, 14, 4, 15, 16, 17, 18]);
+        assert_eq!(in_order(&map, line, &before, &[]), want);
+    }
+
+    /// 맡던 칸을 모두 잃은 군단도 어디에 있었는지로 견준다. 잊으면 나머지 군단끼리는 차례대로라, 가운데에서 시작하는 줄을 그대로
+    /// 써서 군단들이 자리를 옮긴다.
+    #[test]
+    fn a_corps_that_lost_its_only_province_keeps_its_place() {
+        let map = Map::of(&grid(10, 3, 2, 0));
+        let mut army = Army::field_army(0);
+        let before = [
+            (1, &[20, 21, 22, 23][..]),
+            (2, &[24]),
+            (3, &[25, 26, 27, 28]),
+        ];
+        army.divide_into(sectors(&before));
+        // 24를 잃고 그 둘레(13, 14, 15)와 끝 하나(4)가 새 전선이 됐다.
+        army.keep_cells(|p| p != ProvinceId(24));
+        let line = cells(&[4, 14, 13, 23, 22, 21, 20, 15, 25, 26, 27, 28]);
+        let want = cells(&[20, 21, 22, 23, 13, 14, 4, 15, 25, 26, 27, 28]);
+        assert_eq!(in_order(&map, line, &army.line, &army.pins), want);
+    }
 }

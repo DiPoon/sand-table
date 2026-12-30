@@ -171,8 +171,7 @@ impl Plans {
             mission.forget_ground();
         }
         for army in &mut plans.armies {
-            army.sectors.clear(); // 전선이 옮겨 가면 다시 나뉜다
-            army.line.clear();
+            army.forget_sectors(); // 전선이 옮겨 가면 다시 나뉜다
             army.lies_at = None; // 모인 것은 `gathered`가 말하고, 떠나면 저절로 지워진다
             army.uncalled = army.uncalled.take().filter(|_| army.destination.is_some());
         }

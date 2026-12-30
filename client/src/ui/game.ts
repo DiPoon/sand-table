@@ -433,7 +433,7 @@ export class Game {
         commandResult: (r) => this.onCommandResult(r),
         error: (e) => this.onServerError(e),
         staff: (what, count = 0) => {
-          if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000);
+          if (what === "forgotten") return this.announce(S.planForgotten, "error", 15_000, undefined, S.planForgottenShort);
           if (what === "undone") return this.announce(S.planUndone, "error", 15_000);
           if (what === "unheard") return this.announce(S.commandsUnheard(count), "error", 15_000);
           if (what === "short") return this.announce(S.planShort(count), "error", 15_000);

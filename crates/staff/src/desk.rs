@@ -621,7 +621,7 @@ impl Desk {
             // 다른 조직의 손실·회복 때문에 이 조직의 대기 사유나 분담이 바뀌면 안 된다.
             if group.lost && !group.available && army.active() {
                 army.wait = Some(Wait::NoDivisions);
-                army.sectors.clear();
+                army.forget_sectors();
             } else if group.waiting && (army.destination.is_some() || !group.moving) {
                 army.wait = Some(if group.moving {
                     Wait::Partial
@@ -719,7 +719,7 @@ impl Desk {
             }
             if members.is_empty() {
                 self.armies[index].wait = Some(Wait::NoDivisions);
-                self.armies[index].sectors.clear();
+                self.armies[index].forget_sectors();
                 continue;
             }
             if self.settled(army, members) {
@@ -855,14 +855,14 @@ impl Desk {
                 continue;
             }
             if !army.field || !army.running || army.destination.is_some() {
-                self.armies[index].sectors.clear();
+                self.armies[index].forget_sectors();
                 continue;
             }
             // 바다에 선 사단은 구간을 나눌 때 세지 않는다([`Desk::leave_out_adrift`]).
             let ashore = |&i: &usize| !map.is_sea(self.divisions[i].location);
             let mut troops: Vec<_> = self.troops(index).filter(ashore).collect();
             if troops.is_empty() {
-                self.armies[index].sectors.clear();
+                self.armies[index].forget_sectors();
                 continue;
             }
             troops.sort_unstable_by_key(|&i| (self.divisions[i].corps, self.divisions[i].id));
@@ -890,7 +890,7 @@ impl Desk {
                 front => front_cells(front).unwrap_or_default(),
             };
             if area.is_empty() {
-                self.armies[index].sectors.clear();
+                self.armies[index].forget_sectors();
                 continue;
             }
             let (_, sectors) = deployment.parties(army, &troops, &area, &self.divisions);

@@ -656,14 +656,14 @@ impl Deployment<'_> {
         line.into_iter().zip(best).collect()
     }
 
-    /// 줄 `line`을 지난 구간([`Army::sectors`])의 차례에 맞춘 것. 지난 구간의 칸은 `near`인 것만 본다.
+    /// 줄 `line`을 지난 구간([`Army::line`])의 차례에 맞춘 것. 지난 구간의 칸은 `near`인 것만 본다.
     fn in_order(
         &self,
         line: Vec<ProvinceId>,
         army: &Army,
         near: impl Fn(ProvinceId) -> bool,
     ) -> Vec<ProvinceId> {
-        let before = army.sectors_in_line().filter(|s| near(s.0));
+        let before = army.line.iter().copied().filter(|s| near(s.0));
         lineup::in_order(self.map, line, &before.collect::<Vec<_>>(), &army.pins)
     }
 

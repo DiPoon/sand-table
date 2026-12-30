@@ -578,7 +578,7 @@ fn write_army(e: &mut Encoder, army: &Army) {
     write_place(e, *lies_at);
     write_shares(e, pins);
     write_shares(e, sectors);
-    write_line(e, line);
+    write_shares(e, line);
     e.bool(*sweep_lost);
     e.bool(*gathered);
     e.bool(ended.is_some());
@@ -642,7 +642,7 @@ fn read_army(d: &mut Decoder<'_>, map: &Map, faction: FactionId) -> Result<Army>
     army.uncalled = at_sea.then_some(uncalled);
     army.pins = read_shares(d, map)?;
     army.sectors = read_shares(d, map)?;
-    army.line = read_line(d, map)?;
+    army.line = read_shares(d, map)?;
     army.sweep_lost = d.bool()?;
     army.gathered = d.bool()?;
     if d.bool()? {
@@ -1529,7 +1529,7 @@ mod tests {
             lies_at: None,
             pins: Vec::from([(at(0), ArmyId(1))]),
             sectors: Vec::from([(at(0), ArmyId(1)), (at(3), ArmyId(2))]),
-            line: Vec::from([at(3), at(0)]),
+            line: Vec::from([(at(3), ArmyId(2)), (at(0), ArmyId(1))]),
             sweep_lost: true,
             gathered: false, // 이웃한 둘이 다르다: 자리가 바뀌면 드러난다
             ended: Some((19, Ending::Destroy)),
