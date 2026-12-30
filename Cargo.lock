@@ -416,6 +416,7 @@ dependencies = [
  "criterion",
  "serde",
  "serde-saphyr",
+ "serde_json",
  "sim",
  "staff",
  "thiserror",
