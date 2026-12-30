@@ -1507,7 +1507,11 @@ export class Game {
     const own = this.store.divisions.filter((d) => d.own && d.army > 0 && !this.store.isShip(d));
     const mixed = this.isMixed();
     const ranks = new Map<number, number[]>();
-    for (const d of own) ranks.set(d.army, [...ranks.get(d.army) ?? [], d.id]);
+    for (const d of own) {
+      const rank = ranks.get(d.army);
+      if (rank) rank.push(d.id);
+      else ranks.set(d.army, [d.id]);
+    }
     for (const [corps, all] of mixed ? this.ranks : []) {
       const stay = ranks.get(corps) ?? [];
       if (!stay.some((id) => all.includes(id)) || !all.every((id) => this.selected.has(id) || !this.store.division(id))) continue;
