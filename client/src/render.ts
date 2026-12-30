@@ -1940,23 +1940,25 @@ export class Renderer {
     const size = Math.round(Math.min(16, Math.max(12, cell / 8)));
     const font = `700 ${size}px ${FONT}`;
     const closer = cam.scale / cam.whole;
-    const cities = store.provinces.flatMap((view, id): CityName[] => {
-      const name = st.provinces[id].name;
-      if (view.factory <= 0 || !name) return [];
+    const cities: { id: number; level: number }[] = [];
+    store.provinces.forEach(({ factory }, id) => {
+      if (factory > 0 && st.provinces[id].name) cities.push({ id, level: factory });
+    });
+    const placed = ({ id, level }: { id: number; level: number }): CityName => {
       const s = cam.toScreen(geo.sites[id]);
       const across = geo.spacing[id] * cam.scale;
-      const [w, h] = [this.widthOf(name, font) + 8, size + 4];
-      if (!far) return [{ id, level: view.factory, x: s.x, y: s.y - Math.max(size, across * 0.3), w, h }];
+      const [w, h] = [this.widthOf(st.provinces[id].name, font) + 8, size + 4];
+      if (!far) return { id, level, x: s.x, y: s.y - Math.max(size, across * 0.3), w, h };
       // Beside the mark of its factory, on the first side that is free: with the whole map in a
       // corner of the screen, the great cities stand within a name of each other.
-      const off = industrySide(across, view.factory) / 2 + 1;
+      const off = industrySide(across, level) / 2 + 1;
       const beside = (across: number, down: number) => ({ x: s.x + across * (off + w / 2), y: s.y + down * (off + h / 2) });
       const others = [beside(1, 0), beside(-1, 0), beside(0, 1), beside(0.6, -1), beside(-0.6, -1), beside(0.6, 1), beside(-0.6, 1)];
-      return [{ id, level: view.factory, ...beside(0, -1), w, h, others }];
-    });
+      return { id, level, ...beside(0, -1), w, h, others };
+    };
     // As many to a screen at every zoom, and fewer on a map smaller than the screen.
     const most = Math.ceil(CITIES * Math.max(0.5, closer, closer ** 2));
-    return { font, shown: shownCities(cities, most, CITY_GAP * Math.min(1, closer ** 2)) };
+    return { font, shown: shownCities(cities, most, CITY_GAP * Math.min(1, closer ** 2), placed) };
   }
 
   /**
