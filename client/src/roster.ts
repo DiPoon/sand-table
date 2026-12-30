@@ -49,7 +49,7 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 
-export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "damaged" | "apart" | "holding";
+export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "others" | "damaged" | "apart" | "holding";
 
 /** Where an organization gathers, or lies at sea since all are there: that ends the order, but not the wait for the next. */
 export function gathersAt(army: Army): number | undefined {
@@ -73,7 +73,12 @@ export function leftOut(store: Store, d: Division): boolean {
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */
 export function doing(store: Store, d: Division): { what: Doing; direct: boolean } {
   // Where they gather to cross the sea with warships, or on the shore if that is at sea, it stands still by the order of the player.
-  if (!d.retreating && !d.path.length && !store.provinces[d.province]?.inBattle && store.escorts.some((e) => !e.sailing && (e.gather === d.province || (e.gather === e.waters && !store.static!.isSea(d.province))) && e.troops.includes(d.id))) return { what: "waiting", direct: d.army !== 0 };
+  const convoy = store.escorts.find((e) => !e.sailing && (e.gather === d.province || (e.gather === e.waters && !store.static!.isSea(d.province))) && e.troops.includes(d.id));
+  if (convoy && !d.retreating && !d.path.length && !store.provinces[d.province]?.inBattle) {
+    // With the warships there already it waits for the divisions that are still on their way.
+    const guarded = convoy.ships.every((id) => (store.division(id)?.province ?? convoy.waters) === convoy.waters);
+    return { what: guarded ? "others" : "waiting", direct: d.army !== 0 };
+  }
   const type = store.static?.unitTypes[d.type];
   const attacks = store.attacks(d);
   const next = d.path.at(0);
