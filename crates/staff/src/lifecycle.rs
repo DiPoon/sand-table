@@ -58,9 +58,9 @@ impl Desk {
                 known.push((old, mission.clone()));
             }
             if let Some(front @ Mission::Front { .. }) = a.queue.first() {
-                let present = |p: &ProvinceId| front.holds(*p);
-                a.pins.retain(|(p, _)| present(p));
-                a.sectors.retain(|(p, _)| present(p));
+                let front = front.clone();
+                let present = |p| front.holds(p);
+                a.keep_cells(present);
             }
             // 취소된 아군 소탕은 예약 중이라도 제거한다. 선행 임무에는 영향이 없다.
             if matches!(a.queue.last(), Some(Mission::Sweep { territory, .. }) if territory.is_empty())
@@ -340,7 +340,7 @@ fn advance(a: &mut Army) {
         }
         a.remove_order(0);
         a.pins.clear();
-        a.sectors.clear();
+        a.forget_sectors();
         a.redeploy = true;
         if failed {
             a.running = false;

@@ -184,8 +184,7 @@ impl Staff {
         } = resumed;
         (staff.desk, staff.cut_short) = (desk, cut_short);
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
-        let divided = plans.map_or(&[][..], |plans| &plans.divided);
-        staff.desk.draw_sectors(&staff.map, buffers, divided);
+        staff.desk.draw_sectors(&staff.map, buffers);
         // 맡긴 계획이 이 틱의 것이어도 본다. 돌아와서 이동을 다음 뷰로 미룬 채 또 끊겼을 수 있다.
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
         staff.desk.mark_uneven(&staff.map, buffers);

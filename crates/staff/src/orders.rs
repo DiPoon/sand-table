@@ -537,7 +537,7 @@ impl Desk {
                     if at == 0 {
                         a.redeploy = true;
                         a.pins.clear();
-                        a.sectors.clear();
+                        a.forget_sectors();
                     }
                     a.queue[at] = m;
                     a.tell_nothing();
@@ -772,6 +772,7 @@ pub(crate) fn attach(armies: &mut [Army], i: usize, field: Option<ArmyId>) {
         let previous = &mut armies[old];
         previous.pins.retain(|&(_, c)| c != id);
         previous.sectors.retain(|&(_, c)| c != id);
+        previous.line.retain(|&(_, c)| c != id);
         previous.redeploy |= !apart;
     }
     armies[i].parent = field;
