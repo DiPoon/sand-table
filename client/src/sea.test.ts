@@ -7,7 +7,7 @@ import { designatorOf, mapOf } from "./testkit";
 import {
   type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, RemoveReason, SnapshotSchema, WelcomeSchema, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { comeAlone, dangers, elsewhere, gathersIn, onwardFrom, together, waitBare, type Way, waysOver } from "./crossing";
+import { comeAlone, dangers, elsewhere, gathersIn, onwardFrom, restAshore, together, waitBare, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, remedyText, shortIn, shutHint, urgent } from "./lack";
@@ -33,6 +33,7 @@ const map = mapOf({
   unitTypes: [
     { key: "infantry", speed: 4n, maxOrg: 100, maxStrength: 100, raiseCost: 50_000n, raisePace: 1000n },
     { key: "warship", speed: 10n, maxOrg: 100, maxStrength: 100, raiseCost: 400_000n, raisePace: 1000n, naval: true },
+    { key: "hulk", speed: 1n, maxOrg: 100, maxStrength: 100, raiseCost: 400_000n, raisePace: 1000n, naval: true },
   ],
   provinces: NAMES.map((name, i) => ({ key: `p${i}`, name, terrain: TERRAIN[i] })),
   edges: [{ a: 0, b: 1, distance: 40n }, { a: 5, b: 6, distance: 40n }],
@@ -267,7 +268,7 @@ describe("the ways of divisions that warships go with", () => {
     start([]);
     // 0 and 1 are the player's and lie side by side, 5 and 6 are the enemy's.
     const near = together(store, [way(0, 0, 1), way(1, 1, 2, 3), way(6, 5, 4)]);
-    expect(near).toEqual({ gather: 1, waters: 2, ways: [way(1, 1, 2, 3, 1), way(6, 5, 4)].map((w, i) => (i ? w : { ...w, divisions: [1, 2, 3] })), apart: 1, back: 0 });
+    expect(near).toEqual({ gather: 1, waters: 2, ways: [way(1, 1, 2, 3, 1), way(6, 5, 4)].map((w, i) => (i ? w : { ...w, divisions: [1, 2, 3] })), apart: 1, back: [] });
     // By the water off the shore as well, as the staff counts them.
     const off = (w: Way, sea: number): Way => ({ ...w, path: [sea, 5] });
     expect(together(store, [off(way(1, 1, 1, 2), 2), off(way(1, 1, 3, 4), 3), way(0, 0, 5, 6, 7)]).gather).toBe(0);
@@ -287,7 +288,7 @@ describe("the ways of divisions that warships go with", () => {
     const sent = (...ids: number[]) => {
       const { gather, waters, ways, apart, back } = together(store, waysOver(store, ids, 5, from)!);
       const alone = comeAlone(store, gather, ways[0].divisions).flatMap((w) => w.divisions);
-      return { gather, waters, apart, back, alone: alone.sort() };
+      return { gather, waters, apart, back: back.length, alone: alone.sort() };
     };
     // Most are at sea: those on land come there, over a sea with no warship. The one ahead of them turns round.
     expect(sent(1, 2, 4)).toEqual({ gather: 3, waters: 3, apart: 0, back: 0, alone: [4] });
@@ -296,9 +297,24 @@ describe("the ways of divisions that warships go with", () => {
     expect(sent(1, 4, 6)).toEqual({ gather: 2, waters: 2, apart: 0, back: 1, alone: [1] });
     // One that is on its way over that sea anyway does not turn round.
     expect(sent(3, 1)).toEqual({ gather: 3, waters: 3, apart: 0, back: 1, alone: [3] });
-    expect(together(store, waysOver(store, [2, 3], 5, from)!.map((w) => (w.from === 4 ? { ...w, divisions: [3, 9] } : w)))).toMatchObject({ gather: 4, back: 0 });
+    expect(together(store, waysOver(store, [2, 3], 5, from)!.map((w) => (w.from === 4 ? { ...w, divisions: [3, 9] } : w)))).toMatchObject({ gather: 4, back: [] });
     // Nobody is at sea: on land as before, and nobody comes over the water.
     expect(sent(4, 5, 6)).toEqual({ gather: 1, waters: 2, apart: 0, back: 0, alone: [] });
+  });
+
+  it("have those at sea wait ashore for warships that are far, or go on by themselves from there", async () => {
+    start([ours(1, 2), ours(2, 4), ours(3, 1), ship(8, 4), ship(9, 4, { type: 2 })]);
+    Object.assign(store, { designator: await designatorOf(map) });
+    const st = store.static!;
+    // The shore of the player's is a short way from the first, and the warship that crawls is far longer under way.
+    expect(st.ticks(2, 4, [3, 2])).toBeGreaterThan(2 * (st.ticks(INFANTRY, 4, [3, 2, 1]) + st.ticks(INFANTRY, 1, [2])));
+    expect(restAshore(store, 2, 5, [1, 2, 3], [9])).toEqual({ ashore: [1, 2], onward: [] });
+    expect(restAshore(store, 2, 5, [1, 2, 3], [8, 9])).toEqual({ ashore: [1, 2], onward: [] }); // the last of them counts
+    expect(restAshore(store, 2, 5, [1, 2, 3], [8])).toEqual({ ashore: [], onward: [] });
+    expect(restAshore(store, 2, 0, [1, 2, 3], [9])).toEqual({ ashore: [], onward: [1, 2] });
+    expect(restAshore(store, 1, 5, [1, 2, 3], [9])).toEqual({ ashore: [], onward: [] }); // they gather on land
+    for (const p of store.provinces) p.own = undefined;
+    expect(restAshore(store, 2, 5, [1, 2], [9])).toEqual({ ashore: [], onward: [] });
   });
 
   it("tell of those that lie at sea until the first warship is with them, and not of those on land", async () => {
@@ -827,8 +843,12 @@ describe("news of the sea", () => {
     const text = (news: SeaEvent[]) => seaNotices(news, (p) => `P${p}`, String)[0].text;
     const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND } = BrokenEscort_Reason;
     const news = told(WORN, 1, 2);
-    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, places: 1 }]);
-    expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, places: 1, gathered: false }]);
+    expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
+    // Before they set out nobody goes over: it is a shore of the player's, and there is nothing to turn back from.
+    store.planned(create(StaffPlanSchema, { escorts: [{ ships: [8], troops: [1, 2], gather: 3, waters: 3, to: 5, sailing: false }] }));
+    watch.observe(store);
+    expect(text(told(WORN, 1))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가까운 내 해안에 내린 다음 멈춥니다");
     expect(text(told(SENT_AWAY, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 사단 1개는 P1에서 멈췄습니다 · 그래도 건너려면 다시 우클릭하세요");
     expect(text(told(WORN, 2))).toContain("그래도 건너려면 사단만 골라 다시 우클릭하세요"); // with those warships it would end the same way
     expect(text(told(NO_WAY, 2))).toContain("바닷길이 없어져");

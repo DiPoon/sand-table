@@ -56,7 +56,7 @@ export type SeaEvent =
   | { kind: "attacked"; ships: number[]; names: string[]; province: number; foe: Enemies; watched: Watched; port: boolean }
   | { kind: "routed"; ships: number[]; name: string; province: number; foe: Enemies; how: Fought; to: number; watched: Watched; port: boolean }
   // No warships go with divisions any more. How many of them still land, stand on the water, and fight for a shore; the others stop, at so many `places`.
-  | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number; places: number }
+  | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number; places: number; gathered: boolean }
   // Divisions that stand at sea with no order for a day. `left`: others that stood there with them have gone.
   | ({ kind: "idle"; troops: number[]; province: number; left: boolean } & Goes)
   // All the divisions that these warships went with are ashore, the last of them at `province`. `home`: the fleets that go
@@ -243,6 +243,7 @@ export class SeaWatch {
     this.advised.clear();
     this.chases = [];
     this.convoys = [];
+    this.gathering = new Set();
     this.hunted.clear();
     this.called.clear();
     this.weary.clear();
@@ -574,8 +575,13 @@ export class SeaWatch {
     });
   }
 
+  /** Those that had not set out yet with their convoy, in the view before. They come back to a shore of the player's when it breaks. */
+  private gathering: ReadonlySet<number> = new Set();
+
   /** Divisions that stop, or are left behind, since no warships go with them any more. */
   private unguarded(store: Store): SeaEvent[] {
+    const { gathering } = this;
+    this.gathering = new Set(store.escorts.filter((e) => !e.sailing).flatMap((e) => e.troops));
     return store.brokenEscorts.flatMap(({ troops, reason }): SeaEvent[] => {
       const left = troops.filter((id) => store.division(id));
       if (!left.length) return [];
@@ -585,7 +591,7 @@ export class SeaWatch {
       const ashore = left.filter((id) => !afloat.includes(id));
       const stopped = ashore.filter((id) => !store.attacks(of(id)));
       const places = new Set(stopped.map((id) => of(id).province)).size;
-      return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting: ashore.length - stopped.length, places }];
+      return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting: ashore.length - stopped.length, places, gathered: left.some((id) => gathering.has(id)) }];
     });
   }
 

@@ -159,7 +159,14 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await expect(hint).toContainText("사단 1개는 모이는 바다로 되돌아옴");
     await shot(page, "comes-back");
 
-    // With a fleet that is days away the one at sea waits, and the preview says so. The others wait on land.
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect.poll(async () => (await escorts(page))[0]?.troops.includes(first)).toBe(true);
+    const [{ gather, troops }] = await escorts(page);
+    expect(troops.length).toBeGreaterThan(1);
+    expect(await page.evaluate((p) => window.sandtable.store.static!.isSea(p), gather)).toBe(true);
+
+    // With a fleet that is days away the one at sea lands to wait, and the preview says so. The others wait where they are.
+    const over = await look(page, await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "더블린")!.id));
     const far = await page.evaluate((from) => {
       const { store, geometry } = window.sandtable;
       const { sites } = geometry!;
@@ -168,36 +175,34 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     }, home);
     await card(page, corps.name).click();
     await card(page, `${far}함대`).click({ modifiers: ["Control"] });
-    await page.mouse.move(at.x, at.y + 60);
-    await page.mouse.move(at.x, at.y);
-    await expect(hint).toContainText(/가장 빠른 군함이 모이는 바다에 닿기까지 \d+일.* · 그동안 사단 1개가 군함 없이 바다에서 기다림/);
+    await page.mouse.move(over.x, over.y + 60);
+    await page.mouse.move(over.x, over.y);
+    await expect(hint).toContainText("바다의 사단 1개는 가까운 내 해안에 내려 군함을 기다림");
+    await expect(hint).not.toContainText("군함 없이 바다에서 기다림");
     await shot(page, "far");
     const here = () => page.evaluate((army) => {
       const { store } = window.sandtable;
       return store.divisions.filter((d) => d.army === army).map((d) => [d.id, store.afloat(d), d.path.length]);
     }, corps.id);
     const before = await here();
-    await page.mouse.click(at.x, at.y, { button: "right" });
+    await page.mouse.click(over.x, over.y, { button: "right" });
     await expect.poll(async () => (await escorts(page))[0]?.troops.length).toBe(before.length);
     const now = await page.evaluate(() => window.sandtable.store.tick);
     await resume(page);
     await page.waitForFunction((t) => window.sandtable.store.tick >= t, now + 48);
     await pause(page);
     expect((await escorts(page))[0].sailing).toBe(false);
-    expect((await here()).filter(([id, afloat]) => afloat && id !== first)).toEqual([]);
+    expect((await here()).filter(([, afloat]) => afloat)).toEqual([]);
     await expect(card(page, corps.name)).toContainText("모이는 중");
     await shot(page, "far-waits");
 
     await both();
+    await look(page, home);
     await page.mouse.move(at.x, at.y + 60);
     await page.mouse.move(at.x, at.y);
     await expect(hint).toContainText("군함과 함께 떠남");
     await page.mouse.click(at.x, at.y, { button: "right" });
     await expect.poll(async () => (await escorts(page))[0]?.ships).toEqual(ships);
-    await expect.poll(async () => (await escorts(page))[0]?.troops.includes(first)).toBe(true);
-    const [{ gather, troops }] = await escorts(page);
-    expect(troops.length).toBeGreaterThan(1);
-    expect(await page.evaluate((p) => window.sandtable.store.static!.isSea(p), gather)).toBe(true);
     await resume(page);
     const afloat = () => {
       const { store } = window.sandtable;

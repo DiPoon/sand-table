@@ -492,19 +492,19 @@ export const S = {
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 하루를 기다려도 칠 적이 바다에 나오지 않아 쫓기를 마쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
     another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
-    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; places: number }) => {
-      const { count, landing, adrift, fighting, places } = of;
+    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; places: number; gathered: boolean }) => {
+      const { count, landing, adrift, fighting, places, gathered } = of;
       if (why === BrokenEscort_Reason.LEFT_BEHIND) return `사단 ${count}개가 배를 타지 못해 군함과 함께 가지 못합니다 · ${at} · 건너려면 다시 우클릭하세요`;
       const cause = why === BrokenEscort_Reason.SENT_AWAY ? "함께 건너던 군함에 다른 명령을 내려"
         : why === BrokenEscort_Reason.NO_WAY ? "군함과 함께 갈 바닷길이 없어져" : "함께 건너던 군함이 지거나 지쳐";
       const stopped = count - landing - adrift - fighting;
       return [
         `${cause} 호위가 끊겼습니다`,
-        landing ? `바다의 사단 ${landing}개는 해안에 내린 다음 멈춥니다` : "",
+        landing ? `바다의 사단 ${landing}개는 ${gathered ? "가까운 내" : "가던"} 해안에 내린 다음 멈춥니다` : "",
         adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
         fighting ? `내리려고 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
         stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",
-        landing + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
+        (gathered ? 0 : landing) + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
       ].filter(Boolean).join(" · ");
     },
     idle: (count: number, at: string, left: boolean) =>
@@ -711,6 +711,9 @@ export const S = {
   escortBare: (n: number) => `사단 ${n}개는 모이는 바다까지 군함 없이 배로 감 · 적 군함을 만나면 잃을 수 있음`,
   /** How many lie at sea until the first warship is with them. */
   escortWait: (n: number, ticks: number) => `가장 빠른 군함이 모이는 바다에 닿기까지 ${span(ticks)} · 그동안 사단 ${n}개가 군함 없이 바다에서 기다림`,
+  /** How many of those at sea land meanwhile, and how many are as good as there once they have. */
+  escortRest: (n: number) => `바다의 사단 ${n}개는 가까운 내 해안에 내려 군함을 기다림`,
+  escortOnward: (n: number) => `바다의 사단 ${n}개는 군함을 기다리지 않고 가까운 내 해안에 내려 걸어감`,
   escortBack: (n: number) => `사단 ${n}개는 모이는 바다로 되돌아옴`,
   escortWorn: "고른 군함이 모두 지쳐 지키지 못함 · 내 항구 앞바다에서 쉬게 하거나, 사단만 골라 건너세요",
   escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",
