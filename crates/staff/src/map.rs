@@ -45,8 +45,6 @@ pub struct Economy {
     pub road_capacity: i64,
     /// 병력 1을 채우는 값.
     pub repair_cost: i64,
-    /// 조직력 1을 온전한 빠르기로 되찾는 값.
-    pub org_cost: i64,
     /// 함께 걸어 둘 수 있는 보내기의 수.
     pub max_sends: usize,
     /// 보내기 하나의 최대 양.
@@ -262,7 +260,6 @@ impl Map {
                 rail_capacity: economy.rail_capacity.clone(),
                 road_capacity: economy.road_capacity,
                 repair_cost: economy.repair_cost,
-                org_cost: economy.org_cost,
                 max_sends: economy.max_sends,
                 max_send: economy.max_send,
                 max_route: economy.max_route,

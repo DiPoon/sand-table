@@ -153,7 +153,6 @@ pub fn map_from_message(message: &pb::StaticData) -> Result<Map, WireError> {
             rail_capacity: economy.rail_capacity.clone(),
             road_capacity: economy.road_capacity,
             repair_cost: economy.repair_cost,
-            org_cost: economy.org_cost,
             max_sends: index(economy.max_sends),
             max_send: economy.max_send,
             max_route: index(economy.max_route),

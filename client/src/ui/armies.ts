@@ -422,7 +422,8 @@ export class ArmyBar {
         el("kbd", "army-number", name, String(number)).title = S.corpsKey(number);
       }
       name.append(army.name);
-      const { short, text, waits } = standing(store, army, plans);
+      const { short, text, waits, cut, cutText } = standing(store, army, plans);
+      if (cut) el("span", "army-cut", card, S.standing.cut(cut)).title = cutText ?? "";
       const note = (parent: HTMLElement) => {
         el("span", waits ? "army-wait" : "army-exec", parent, short).title = text;
       };

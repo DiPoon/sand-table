@@ -410,7 +410,9 @@ fn defenders_walking_out_give_the_province_away_unless_relieved() {
 #[test]
 fn an_exhausted_division_retreats_only_from_a_fight() {
     let mut world = line(6, &[(0, 2), (1, 3)]);
-    world.rules.economy.unsupplied_recovery = 0; // 조직력이 돌아오지 않는다.
+    for unit in &mut world.unit_types {
+        unit.org_recovery = 0;
+    }
     let mut g = Game::new(world);
     g.d_mut(1).org = 0;
     for _ in 0..5 {

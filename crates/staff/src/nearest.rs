@@ -25,6 +25,8 @@ pub(crate) struct Ground<'b> {
     pub map: &'b Map,
     pub segments: &'b Segments,
     pub open: &'b [bool],
+    /// 들어갈 수는 있는 칸. 열리지 않았으면 싸우는 칸이라 지나가지는 못한다.
+    pub enterable: &'b [bool],
     pub pools: &'b [Option<Pool>],
     pub room: &'b [i64],
     pub rails: &'b [u8],
@@ -201,9 +203,9 @@ impl Nearest {
         }
     }
 
-    /// 이 칸을 지나 한 칸 더 가도 한 번에 보낼 수 있는 길이 안인가.
+    /// 이 칸을 지나 한 칸 더 갈 수 있는가: 싸우는 칸이 아니고, 한 번에 보낼 수 있는 길이 안이다.
     fn passes(&self, ground: &Ground<'_>, at: ProvinceId) -> bool {
-        self.cells[at.index()] < ground.map.economy.max_route
+        ground.open[at.index()] && self.cells[at.index()] < ground.map.economy.max_route
     }
 
     fn lead(&mut self, from: ProvinceId, to: ProvinceId, total: i64) {
@@ -220,12 +222,12 @@ impl Nearest {
             }
             for &(beside, segment) in ground.segments.from(here) {
                 let to = beside.index();
-                if !ground.open[to] {
+                if !ground.enterable[to] {
                     continue;
                 }
                 let length = self.lengths[segment];
                 if length == CLOSED {
-                    if let Some(pool) = ground.pools[to] {
+                    if let Some(pool) = ground.pools[here.index()] {
                         self.narrow[pool] = true;
                     }
                     continue;
@@ -263,27 +265,31 @@ mod tests {
             seed / 64 % n
         };
         let open: Vec<bool> = (0..size).map(|_| pick(9) > 0).collect();
+        // 닫힌 칸의 절반은 싸우는 우리 칸이다: 들어가되 지나가지 못한다.
+        let enterable: Vec<bool> = open.iter().map(|&open| open || pick(2) == 0).collect();
         let pools = crate::supply::joined(&map, &open);
         let rails: Vec<u8> = (0..count).map(|_| u8::from(pick(3) == 0)).collect();
         let full = |rail: u8| map.economy.capacity(rail) * DAY;
         let mut room: Vec<i64> = rails.iter().map(|&r| full(r)).collect();
         let mut goal: Vec<bool> = open.iter().map(|&open| open && pick(14) == 0).collect();
+        type Land = (Vec<bool>, Vec<bool>, Vec<Option<Pool>>, Vec<u8>);
         fn look<'b>(
             map: &'b Map,
             segments: &'b Segments,
-            (open, pools, rails): &'b (Vec<bool>, Vec<Option<Pool>>, Vec<u8>),
+            (open, enterable, pools, rails): &'b Land,
             room: &'b [i64],
         ) -> Ground<'b> {
             Ground {
                 map,
                 segments,
                 open,
+                enterable,
                 pools,
                 room,
                 rails,
             }
         }
-        let land = (open, pools, rails);
+        let land = (open, enterable, pools, rails);
         let ground = look(&map, &segments, &land, &room);
         let mut nearest = Nearest::new(&ground, DAY / 2, LOT, goal.clone());
         let mut reached = Vec::new();
@@ -325,6 +331,8 @@ mod tests {
                     nearest.fits(&ground, segment)
                 };
                 assert!(way.windows(2).all(fits), "찬 구간을 지나지 않는다");
+                let through = way[1..].iter().all(|p| land.0[p.index()]);
+                assert!(through, "싸우는 칸을 지나지 않는다");
             }
             reached.push(fresh.distance.iter().filter(|&&d| d != i64::MAX).count());
         }

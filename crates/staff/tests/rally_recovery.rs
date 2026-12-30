@@ -64,7 +64,6 @@ fn breaking(control: Control, supplied: bool) -> (Engine, State, ArmyId) {
     world.provinces[0].hub = u8::from(supplied);
     if !supplied {
         without_products(&mut world);
-        world.rules.economy.unsupplied_recovery = 0;
     }
     let corps = add_army(&mut world, 0, "A");
     add_division(&mut world, 0, 1, Some(corps));

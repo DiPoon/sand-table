@@ -791,16 +791,12 @@ fn the_static_data_of_the_generated_map() {
         (
             economy.cell_storage,
             economy.road_capacity,
-            economy.org_cost,
-            economy.unsupplied_recovery,
             economy.demolish_ticks,
             economy.max_send,
         ),
         (
             rules.cell_storage,
             rules.road_capacity,
-            rules.org_cost,
-            rules.unsupplied_recovery,
             rules.demolish_ticks,
             rules.max_send,
         )

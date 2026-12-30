@@ -114,12 +114,12 @@ fn decode_rejects_broken_input() {
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(State::decode(&longer), Err(DecodeError::TrailingBytes));
-    assert_eq!(bytes[..4], 16u32.to_le_bytes());
+    assert_eq!(bytes[..4], 17u32.to_le_bytes());
     let mut other_format = bytes.clone();
-    other_format[0] = 15;
+    other_format[0] = 16;
     assert_eq!(
         State::decode(&other_format),
-        Err(DecodeError::UnknownFormat(15))
+        Err(DecodeError::UnknownFormat(16))
     );
 }
 
@@ -454,11 +454,9 @@ fn data_hash_sees_changes() {
     let mut changed = world.clone();
     changed.rules.economy.hub_build.pace += 1;
     assert_ne!(changed.data_hash(), base);
-    let spoils: [fn(&mut sim::EconomyRules); 8] = [
+    let spoils: [fn(&mut sim::EconomyRules); 6] = [
         |e| e.cell_storage += 1,
         |e| e.road_capacity += 1,
-        |e| e.org_cost += 1,
-        |e| e.unsupplied_recovery -= 1,
         |e| e.demolish_ticks += 1,
         |e| e.max_sends += 1,
         |e| e.max_send += 1,

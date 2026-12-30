@@ -328,7 +328,9 @@ message WatchPlan {
 message SupplyPlan {
   repeated uint32 rally = 1; // provinces where products pile up first
   repeated uint32 favored = 2; // corps supplied first
-  repeated Lacking divisions = 3; // own divisions short of strength or organization
+  // Own divisions that are short of strength and do not get all they need, and those that are cut off: these also
+  // while they are whole, while they fight, and while the province still has products.
+  repeated Lacking divisions = 3;
   repeated Lacking works = 4; // works that did not get all they could take
   // Provinces with a factory that wait to send what they have: the nation has as many sends under way
   // as it may. The ways are not too narrow.
@@ -361,9 +363,9 @@ message Lacking {
 enum Lack {
   LACK_UNSPECIFIED = 0;
   LACK_EMPTY = 1; // nothing is left for it in all the land joined to it
-  LACK_CUT = 2; // no hub and no factory is joined to it
+  LACK_CUT = 2; // no hub and no factory is joined to it, or a division has no land of its own behind it
   LACK_NARROW = 3; // there are products, but the segments on the way carry all they can for a day
-  LACK_FIGHTING = 4; // nothing enters a battle, nor enemy land
+  LACK_FIGHTING = 4; // a work stands still in a battle, or the province an attacker came from is fought over too, or it retreats
   LACK_COMING = 5; // on the way
   LACK_WAITING = 6; // not looked at this time: as many sends as may be are given already
   LACK_RAIDED = 7; // it has to cross the sea, where warships sank too much of it: no more is sent for a day

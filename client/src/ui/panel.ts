@@ -2,7 +2,7 @@
 
 import { Halt, WorkKind } from "../gen/sandtable/v1/sandtable_pb";
 import { Lack } from "../gen/sandtable/v1/staff_pb";
-import { fullText, lackText, portHint, shortIn, urgent } from "../lack";
+import { fullText, haltText, lackText, portHint, shortIn, urgent } from "../lack";
 import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
@@ -10,6 +10,7 @@ import { placeName } from "../names";
 import { FLEET, fleetNumber, fleetOf, isFleet, type Sorties, vacantFleets, watchFacts, wholeFleets } from "../fleets";
 import { countOf, doing, gatheredBy, leftOut, portOf } from "../roster";
 import { S } from "../strings";
+import { repairedFrom } from "../works";
 import { el, Press, swatch, whole } from "./dom";
 import { drag } from "./drag";
 import { Roster, type RosterActions } from "./roster";
@@ -280,7 +281,7 @@ export class InfoPanel {
         if (next === undefined) state.push(S.attacking(here));
         else state.push((leaving ? S.withdrawing : S.attackingThrough)(here, this.provName(store, next)));
       }
-      if (d.halt !== Halt.UNSPECIFIED) state.push(S.halt[d.halt](this.provName(store, d.path[0])));
+      if (d.halt !== Halt.UNSPECIFIED) state.push(haltText(store, d));
     }
     if (leftOut(store, d)) state.push(S.standsApart(this.provName(store, gatheredBy(store, d)!.at)));
     if (d.raided) state.push(S.raiding);
@@ -419,7 +420,7 @@ export class InfoPanel {
       el("p", urgent ? "status-line shortage" : "status-line", this.root, S.shortHere(divisions, why));
     }
     const hint = portHint(store, id);
-    if (hint && short.every(({ why }) => why !== hint)) el("p", "status-line", this.root, hint);
+    if (hint && short.every(({ why }) => !why.includes(hint))) el("p", "status-line", this.root, hint);
     const lost = store.lostTo(id);
     if (lost > 0) {
       const row = this.row(t, S.lostTo, whole(Math.ceil(lost)));
@@ -465,7 +466,7 @@ export class InfoPanel {
 
   /** What went to divisions, building and new divisions in a province in the last tick, in words. */
   private used(store: Store, id: number): string {
-    const repaired = store.divisionsIn(id).reduce((n, d) => n + (d.own ? d.received : 0), 0);
+    const repaired = repairedFrom(store, id);
     // A railway takes from the end that had more. Where what it took leaves that open, both ends tell it.
     const stock = (p: number) => store.provinces[p]?.own?.stock ?? 0;
     const here = (w: Work) => {

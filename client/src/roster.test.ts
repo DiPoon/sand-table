@@ -82,6 +82,7 @@ describe("doing", () => {
     expect(of({ org: 30 }).what).toBe("recovering");
     expect(of({ strength: 50 }).what).toBe("recovering");
     expect(of({ org: 30, lack: Lack.CUT }).what).toBe("stranded");
+    expect(of({ lack: Lack.CUT }).what).toBe("stranded"); // whole as it is
     expect(of({ org: 30, path: [1], post: 1 })).toEqual({ what: "moving", direct: false });
     expect(of({ org: 10, path: [2], post: 2, halt: Halt.ORGANIZATION }).what).toBe("recovering"); // waits at the border
     expect(of({ org: 30, path: [2], halt: Halt.OPPOSED })).toEqual({ what: "blocked", direct: true });
