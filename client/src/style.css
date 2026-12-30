@@ -2818,6 +2818,12 @@ canvas.map.drawing {
 }
 .order-summary {
   flex: none;
+  max-width: 100%;
+}
+.summary-line {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .edit {
   border: none;

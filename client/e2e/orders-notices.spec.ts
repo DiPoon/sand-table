@@ -222,6 +222,7 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     expect((await run(page, 600, `s.army(${two}).wait === 7`)).ok).toBe(true);
     await expect(card(page, two).locator(".army-wait")).toHaveText(/^회복 중 [1-8]$/);
     await expect(page.locator(".order-summary .army-wait")).toHaveText(/^대기 · 사단 [1-8]개 회복 중( · 사단 [1-8]개는 보급이 끊겨 회복하지 못함 · 길을 다시 이어야 함)?$/);
+    await expect(page.locator(".order-summary")).toHaveAttribute("title", (await page.locator(".order-summary .army-wait").textContent())!);
     await shot(page, "recovering");
   });
 });

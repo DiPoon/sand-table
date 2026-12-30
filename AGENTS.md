@@ -5,7 +5,7 @@
 - 서버: `make test`(형식, 린트, 테스트, 문서, wasm32 빌드). 한 크레이트만: `cargo test -p sim`.
 - 클라이언트: `cd client && npm test && npm run build`.
 - 브라우저: `make build` 다음에 `cd client && npm run e2e`. 서버를 스스로 띄우고, 쓰는 포트는 `client/playwright.config.ts`에 있다.
-- 올리기 전에 셋을 모두 돌린다. 틱에서 도는 코드를 고쳤으면 `make bench`로 전후를 잰다(목표는 틱 평균 5ms).
+- 올리기 전에는 고친 곳에 닿는 검사만 돌린다. 셋 전체는 CI가 PR마다 돌리고, CI가 모두 통과해야 병합한다. 틱에서 도는 코드를 고쳤으면 `make bench`로 전후를 잰다(목표는 틱 평균 5ms).
 
 ## 깨면 안 되는 것
 

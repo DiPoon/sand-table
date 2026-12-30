@@ -528,8 +528,8 @@ export class Line implements LinePort {
       for (const { cmd } of fromBinary(StaffCommandsSchema, answer.commands).commands) {
         if (reshapes(cmd.case)) {
           const seq = this.command(cmd, posting);
-          const number = cmd.case === "assignDivisions" ? ++this.numbered : 0; // counted even if the socket is closing
-          if (seq && number) this.numbers.set(seq, number);
+          const number = ++this.numbered; // counted even if the socket is closing
+          if (seq) this.numbers.set(seq, number);
           if (!seq) unsent = true;
           else if (posting !== undefined) this.unheard.set(posting, { cmd, applied: -1 });
         }
