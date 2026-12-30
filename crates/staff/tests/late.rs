@@ -1137,3 +1137,60 @@ fn a_new_order_while_boarding_is_carried_out_however_late_the_views() {
     }
     assert!(wrong.is_empty(), "{}: {wrong:?}", wrong.len());
 }
+
+/// 떠나온 해안을 빼앗겼으면 거둔 사단을 되돌려 보내지 않는다. 돌아가는 도중에 빼앗겨도 바다에 선다. 시키지 않은 상륙이 되기 때문이다.
+///
+/// 해안까지 다섯 틱이다. 배를 탄 지 세 틱 안에 빼앗겼으면, 그 소식이 되돌리는 이동을 뒤따라가 해안에 닿기 전에 세운다. 그보다 뒤에
+/// 빼앗기면 소식이 늦어 막을 수 없다.
+#[test]
+fn a_crossing_that_is_called_off_does_not_storm_the_shore_it_left() {
+    let mut boards = 0;
+    for delay in DELAYS {
+        for tick in 20..40 {
+            for later in [0, 2] {
+                let mut game = Late::coast(delay, false);
+                let (division, shore) = (DivisionId(2), p(13));
+                game.order(&Order::Move {
+                    division,
+                    destination: p(17),
+                });
+                let mut afloat = 0;
+                for _ in 0..tick {
+                    game.lead(1);
+                    afloat += usize::from(game.places()[1] == p(14));
+                }
+                // 서버에서는 배를 탔고 뷰에는 아직 해안에 있는 때만 본다.
+                let seen = game.staff.observed().1;
+                let ashore = seen.iter().any(|d| d.id == division && d.location == shore);
+                if !ashore || afloat == 0 || afloat + later > 4 {
+                    continue;
+                }
+                boards += 1;
+                game.order(&Order::Recall { division });
+                let taken = Some(FactionId::from_index(1));
+                game.lead(later);
+                game.state.provinces[shore.index()].controller = taken;
+                game.lead(110);
+                let why = format!("delay {delay}, tick {tick}, taken {later} later");
+                assert_eq!(game.state.controller(shore), taken, "{why}");
+                assert_eq!(game.places()[1], p(14), "{why}");
+                assert!(game.standing(), "{why}");
+            }
+        }
+    }
+    assert_eq!(boards, 12);
+}
+
+/// 군단의 집결지를 바꾸는 사이에 배를 탄 사단은 떠나온 해안에 서지 않고 새 집결지로 간다.
+#[test]
+fn a_corps_that_gathers_elsewhere_while_boarding_leaves_nobody_behind() {
+    for turn in [21, 23, 25, 27, 29] {
+        let mut game = Late::coast(5, false);
+        let army = ArmyId(1);
+        for (destination, ticks) in [(p(26), turn), (p(23), 300)] {
+            game.order(&Order::MoveArmy { army, destination });
+            game.lead(ticks);
+        }
+        assert_eq!(game.places()[..3], [p(23); 3], "turned at {turn}");
+    }
+}

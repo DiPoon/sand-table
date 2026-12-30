@@ -56,6 +56,8 @@ pub(crate) struct Desk {
     pub gathering: Vec<ArmyId>,
     /// 낸 이동이 다음 틱보다 몇 틱 늦게 적용되는가. 낸 것이 뷰에 보일 때 안다. 뷰가 늦지 않으면 0이다.
     pub lag: u64,
+    /// 떠나온 해안으로 되돌려 보낸 사단과 그 해안([`Desk::put_ashore`]).
+    returning: Vec<(DivisionId, ProvinceId)>,
 }
 
 /// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.
@@ -124,6 +126,7 @@ impl Desk {
             put_off: Vec::new(),
             gathering: Vec::new(),
             lag: 0,
+            returning: Vec::new(),
         }
     }
 
@@ -422,7 +425,8 @@ impl Desk {
 
     /// 뭍에 세웠거나 뭍의 자리를 준 사단이 바다에 있다. 뷰에는 아직 부두에 있었지만 서버에서는 그 명령이 닿기 전에 배를 탔다. 바다에서는
     /// 조직력이 돌아오지 않고 작전도 바다의 사단을 배치하지 않으므로, 떠나온 칸으로 돌려보내 거기서 멈추게 한다([`Desk::recall`]).
-    /// 거기로 돌아갈 길이 없으면 바다에 선다.
+    /// 거기로 돌아갈 길이 없으면 바다에 선다. 그 해안을 그사이에 빼앗겼어도, 돌아가는 도중에 빼앗겨도 그렇다: 거두라고 한 사단이 시키지 않은
+    /// 상륙을 하지 않는다.
     fn put_ashore(
         &mut self,
         map: &Map,
@@ -433,14 +437,32 @@ impl Desk {
             let d = &self.divisions[i];
             let unit = map.unit_type(d.unit_type);
             let back = pathfinder.find_direct(map, unit, |p| self.ours(p), d.location, left);
+            let back = back.filter(|_| self.ours(left));
             let d = &mut self.divisions[i];
             d.stop();
             if let Some(back) = back {
                 d.walk(back);
                 d.assignment = Assignment::Manual;
                 d.landing = true;
+                self.returning.push((d.id, left));
             }
         }
+        let mut returning = core::mem::take(&mut self.returning);
+        returning.retain(|&(id, shore)| {
+            let Some(i) = self.find_division(id) else {
+                return false;
+            };
+            let lost = !self.ours(shore);
+            let d = &mut self.divisions[i];
+            // 그 뒤에 다른 명령을 받았거나 이미 내렸으면 돌아가는 중이 아니다.
+            let on_the_way = d.landing && map.is_sea(d.location) && d.path.back() == Some(&shore);
+            if on_the_way && lost {
+                d.stop();
+                d.landing = false;
+            }
+            on_the_way && !lost
+        });
+        self.returning = returning;
     }
 
     /// 서버에 남은 길(`given`)이 참모가 준 길의 앞부분인가. 다 걸었으면 둘 다 비어 있다.

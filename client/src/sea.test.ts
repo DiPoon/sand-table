@@ -832,6 +832,7 @@ describe("news of the sea", () => {
     const worn = { path: [4], halt: Halt.ORGANIZATION };
     const ways: [string, { army?: number; path?: number[]; halt?: Halt }, MessageInitShape<typeof StaffPlanSchema>][] = [
       ["by themselves", {}, {}],
+      ["called off, the shore they left is lost", { army: 1 }, { armies: [{ id: 1 }] }],
       ["with warships", {}, { escorts: [{ ships: [8], troops: [1], gather: 1, waters: 2, to: 4, sailing: true }] }],
       ["with their corps", { army: 1, ...worn }, { armies: [{ id: 1, destination: 4 }] }],
       ["with their corps, fit", { army: 1 }, { armies: [{ id: 1, destination: 4 }] }],
