@@ -260,7 +260,7 @@ describe("being led", () => {
 describe("what the products go to", () => {
   const list = (lines: readonly Line[], off: Line[] = []) => ({ lines: lines.map((kind) => ({ kind, on: !off.includes(kind) })), stock: 500 });
 
-  const both = { goal: 50, factories: true, divisions: true };
+  const both = { goal: 50, factories: true, divisions: true, piles: false };
 
   it("waits for the hubs as the list starts, and says how full", () => {
     expect(savesUpTo(list(LINES))).toEqual(both);
@@ -275,9 +275,17 @@ describe("what the products go to", () => {
     expect(savesUpTo(list(LINES, [Line.FACTORIES]))).toEqual(divisions);
     expect(savesUpTo(list(first(Line.RAISE)))).toEqual(factories);
     expect(savesUpTo(list(first(Line.FACTORIES)))).toEqual(divisions);
-    for (const nothing of [list(LINES, [Line.FACTORIES, Line.RAISE]), list(LINES, [Line.STOCK])]) expect(savesUpTo(nothing)).toEqual(none);
+    expect(savesUpTo(list(LINES, [Line.STOCK]))).toEqual(none);
     expect(S.guide.spends(factories)).toContain("뒤에야 생산 시설에 쓰입니다");
     expect(S.guide.spends(divisions)).toContain("뒤에야 새 사단에 쓰입니다");
+    expect(S.guide.spends(none)).toContain("남는 것도 저절로 쓰입니다");
     expect(S.guide.spends(none)).not.toContain("재고");
+  });
+
+  it("only piles up while neither divisions nor factories are on", () => {
+    const piles = savesUpTo(list(LINES, [Line.FACTORIES, Line.RAISE]));
+    expect(piles).toEqual({ goal: 50, factories: false, divisions: false, piles: true });
+    expect(S.guide.spends(piles)).toContain("남는 것은 쌓입니다");
+    expect(savesUpTo(list(LINES, [Line.STOCK, Line.RAISE])).piles).toBe(false);
   });
 });
