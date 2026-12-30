@@ -1303,7 +1303,7 @@ export class Game {
     this.tell([], this.armyWatch.observe(this.store, (a) => isAtSea(this.store, a, this.store.armies)));
   }
 
-  /** `cards`: writes them too. Without, only what the map shows of the corps follows. */
+  /** `cards`: writes them too. Without, only what the map shows of the corps follows, unless there is a new corps or one is gone. */
   private updateArmies(cards = true) {
     const shown = !this.armyBar.root.hidden;
     const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
@@ -1339,7 +1339,7 @@ export class Game {
     if (this.root.dataset.guide !== asks) this.root.dataset.guide = asks;
     this.guideCard.update(this.store, followed, this.guide.stands(!!this.store.status?.paused));
     const mixed = this.isMixed();
-    if (cards) {
+    if (cards || !this.armyBar.shows(plans)) {
       this.marked = this.marks();
       this.armyBar.update(this.store, {
         selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,

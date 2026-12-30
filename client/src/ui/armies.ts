@@ -134,6 +134,9 @@ function commanders(select: HTMLSelectElement, st: StaticInfo, plans: readonly A
   select.value = String(army.commander);
 }
 
+/** The cards that these have, and the frames around them. */
+const cardsOf = (plans: Army[]) => plans.map((a) => `${a.id}:${a.parent}`).join(",");
+
 export class ArmyBar {
   readonly root: HTMLElement;
   private readonly cards: HTMLElement;
@@ -519,13 +522,18 @@ export class ArmyBar {
     this.held.redraw(() => this.draw(store, state));
   }
 
+  /** Whether there is a card for each of these, and for no other. */
+  shows(plans: Army[]): boolean {
+    return cardsOf(plans) === this.shownArmies;
+  }
+
   private draw(store: Store, state: ArmyBarState) {
     const st = store.static;
     const { plans } = state;
     this.root.hidden = !st || (!plans.length && !store.divisions.some((d) => d.own && !store.plans.corpsOf(d)));
     if (!st || this.root.hidden) return;
     this.picking = state.picked.size > 0;
-    const key = plans.map((a) => `${a.id}:${a.parent}`).join(",");
+    const key = cardsOf(plans);
     // A drag holds on to its card: rebuild them when it is over.
     if (key !== this.shownArmies && !this.drag?.ghost) {
       this.shownArmies = key;

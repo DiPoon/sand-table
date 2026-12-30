@@ -94,6 +94,32 @@ test("what is held down survives the ticks", async ({ context }) => {
     expect(got.behind).toBe(0);
   });
 
+  await test.step("the card of a new corps is there in the tick that brings it", async () => {
+    const cards = await a.evaluate(async () => {
+      const { store } = window.sandtable;
+      const g = window.sandtable as unknown as { panelsDue: unknown };
+      const cards = () => document.querySelectorAll(".army[data-army]").length;
+      const armies = store.armies;
+      while (!g.panelsDue) await new Promise((next) => setTimeout(next, 5));
+      // As if the next view had one more, and the one after it no longer.
+      const [before, seen] = [cards(), [] as number[]];
+      const stop = store.subscribe(() => seen.push(cards()));
+      const tick = async () => {
+        const from = store.tick;
+        while (store.tick === from) await new Promise((next) => setTimeout(next, 1));
+      };
+      Object.defineProperty(store, "armies", { configurable: true, get: () => [...armies, { ...armies[0], id: 2, name: "2" }], set: () => {} });
+      await tick();
+      const more = seen.at(-1)!;
+      delete (store as { armies?: unknown }).armies;
+      store.armies = armies;
+      await tick();
+      stop();
+      return [more - before, seen.at(-1)! - before];
+    });
+    expect(cards).toEqual([1, 0]);
+  });
+
   await test.step("building tools draw over every province on the way", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
     for (const [tool, keys, kind, count] of [
