@@ -227,3 +227,50 @@ jobs:
       - run: tar -xzf e2e-build.tgz all.json
       - name: Together they ran every check once
         run: node client/e2e/shards.ts all.json shard-*.json
+
+  # A folder to play from on Windows without building anything: the server, the
+  # data, the web client and a file to double-click (windows/sandtable.cmd). Of
+  # every commit on main, and not of pull requests; a branch named ci/windows…
+  # tries a change to it. An artifact of the run, no release.
+  windows-bundle:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci/windows')
+    needs: e2e-build # its web client is the one packed
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # Without a cache: what it takes runs next to the longer jobs, and the room for caches is full.
+      - run: cargo build --release --locked -p server
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static # no Visual C++ runtime to install first
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-build
+      - name: Put the bundle together
+        id: bundle
+        run: |
+          tar -xzf e2e-build.tgz client/dist
+          mkdir -p bundle/client
+          cp target/release/sandtable-server.exe windows/sandtable.cmd bundle/
+          cp -r data bundle/data
+          cp -r client/dist bundle/client/dist
+          sim=$(sed -n 's/^pub const SIM_VERSION: u32 = \([0-9]*\);.*/\1/p' crates/sim/src/lib.rs)
+          test -n "$sim"
+          commit=$(git rev-parse --short=8 HEAD)
+          printf 'commit %s\r\ndate %s\r\nsim %s\r\n' "$commit" "$(git log -1 --format=%cs)" "$sim" > bundle/version.txt
+          cat bundle/version.txt
+          echo "name=sandtable-windows-$commit" >> "$GITHUB_OUTPUT"
+      - name: It starts, and there is a game to play
+        shell: pwsh
+        run: windows/check.ps1 bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: bundle
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true # by a run of the failed jobs again
