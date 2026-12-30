@@ -23,7 +23,9 @@ function Start-Launcher([string]$name) {
     -NoNewWindow -RedirectStandardInput $nothing -RedirectStandardOutput (Join-Path $temp "$name.out") -RedirectStandardError (Join-Path $temp "$name.err")
 }
 
-function Read-Log { Get-Content -Raw -Encoding utf8 (Get-ChildItem -Recurse $saves -Filter server.log).FullName }
+# Only what is ours: the browser that the launcher opens keeps its files next to it.
+$ours = Join-Path $saves 'sandtable'
+function Read-Log { Get-Content -Raw -Encoding utf8 (Get-ChildItem -Recurse $ours -Filter server.log).FullName }
 
 function Show([string]$name) {
   foreach ($end in 'out', 'err') { Get-Content -Encoding utf8 (Join-Path $temp "$name.$end") | ForEach-Object { Write-Host "  $name.$end | $_" } }
@@ -72,6 +74,6 @@ try {
 } finally {
   foreach ($launched in $first, $again) { if ($launched -and -not $launched.HasExited) { Stop-Launcher $launched } }
   foreach ($name in 'first', 'second', 'again') { if (Test-Path (Join-Path $temp "$name.out")) { Show $name } }
-  Get-ChildItem -Recurse $saves | ForEach-Object { Write-Host "  $($_.FullName)" }
+  if (Test-Path $ours) { Get-ChildItem -Recurse $ours | ForEach-Object { Write-Host "  $($_.FullName)" } }
 }
 exit 0
