@@ -912,3 +912,103 @@ fn deferring_far_turns_is_not_refused_more_often() {
         assert!(few[0] < all[0], "delay {delay}: {few:?}, not {all:?}");
     }
 }
+
+/// 건너던 것을 거두는 길. 군단의 사단은 1, 2, 3이고 군함은 4다.
+#[derive(Clone, Copy, Debug)]
+enum CallOff {
+    /// 사단 하나의 `X`.
+    Division,
+    /// 전선을 맡은 군단의 사단 하나의 `X`. 돌아가면 군단의 일을 한다.
+    WithFront,
+    /// 군단을 모으다가 명령 취소.
+    Corps,
+    /// 호위하던 군함에 다른 명령을 내린다.
+    Escort,
+}
+
+/// 건너는 도중 어느 틱에 거둬도, 뷰가 얼마나 늦든, 사단은 뭍에서 멈춘다. 뷰에는 아직 부두에 있는데 서버에서는 이미 배를 탔을 수 있다.
+#[test]
+fn a_crossing_that_is_called_off_ends_ashore_however_late_the_views() {
+    let ways = [
+        CallOff::Division,
+        CallOff::WithFront,
+        CallOff::Corps,
+        CallOff::Escort,
+    ];
+    let mut wrong = Vec::new();
+    for way in ways {
+        for delay in DELAYS {
+            // 배를 타기 조금 전부터, 가장 늦은 뷰에 바다가 보일 때까지. 호위는 군함을 기다리느라 더 늦게 떠난다.
+            let ticks = match way {
+                CallOff::Escort => 34..60,
+                _ => 20..40,
+            };
+            for tick in ticks {
+                let mut game = Late::coast(delay, false);
+                let (army, over) = (ArmyId(1), p(17));
+                let cancelled = match way {
+                    CallOff::Division | CallOff::WithFront => {
+                        if matches!(way, CallOff::WithFront) {
+                            let task = Task::Occupy(vec![p(0), p(10), p(20)]);
+                            game.order(&Order::Queue {
+                                army,
+                                order_id: 1,
+                                task,
+                            });
+                            game.order(&Order::Start { army });
+                        }
+                        let division = DivisionId(2);
+                        game.order(&Order::Move {
+                            division,
+                            destination: over,
+                        });
+                        Order::Recall { division }
+                    }
+                    CallOff::Corps => {
+                        game.order(&Order::MoveArmy {
+                            army,
+                            destination: over,
+                        });
+                        Order::Cancel { army }
+                    }
+                    CallOff::Escort => {
+                        game.order(&Order::Escort {
+                            ships: vec![DivisionId(4)],
+                            troops: vec![DivisionId(1), DivisionId(2)],
+                            to: over,
+                        });
+                        Order::Move {
+                            division: DivisionId(4),
+                            destination: p(25),
+                        }
+                    }
+                };
+                game.lead(tick);
+                game.order(&cancelled);
+                game.lead(110);
+                let troops = game.state.divisions.iter().filter(|d| d.id.0 <= 3);
+                let afloat = troops.filter(|d| (4..6).contains(&(d.location.0 % 10)));
+                let count = afloat.count();
+                if count > 0 || !game.standing() {
+                    wrong.push((way, delay, tick, count));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}: {wrong:?}", wrong.len());
+}
+
+/// 플레이어가 바다 칸으로 보낸 사단은 거기 선다. 뷰가 늦어도 되돌리지 않는다.
+#[test]
+fn a_division_sent_to_sea_stays_there_however_late_the_views() {
+    for delay in DELAYS {
+        let mut game = Late::coast(delay, false);
+        let division = DivisionId(2);
+        game.order(&Order::Move {
+            division,
+            destination: p(15),
+        });
+        game.lead(120);
+        assert_eq!(game.places()[1], p(15), "delay {delay}");
+    }
+}

@@ -205,7 +205,8 @@ impl Desk {
             .unwrap_or(Err(Refusal::NotYourDivision))
     }
 
-    /// 이 사단이 `to`로 가면서 배를 타는 곳과 그 앞바다. 바다에 있으면 둘 다 그 바다다. 걸어서 가거나 갈 수 없으면 `None`이다.
+    /// 이 사단이 `to`로 가면서 배를 타는 곳과 그 앞바다. 바다에 있으면 둘 다 그 바다다. 걸어서 가거나 갈 수 없으면 `None`이다. 바다에
+    /// 있어도 갈 길을 찾아본다: 갈 수 없는 데로 보내면 하던 건너기까지 잃는다.
     fn boarding(
         &self,
         map: &Map,
@@ -218,10 +219,10 @@ impl Desk {
         if unit.naval {
             return None;
         }
+        let path = pathfinder.find_direct(map, unit, |p| self.ours(p), d.location, to)?;
         if map.is_sea(d.location) {
             return Some((d.location, d.location));
         }
-        let path = pathfinder.find_direct(map, unit, |p| self.ours(p), d.location, to)?;
         let sea = path.iter().position(|&p| map.is_sea(p))?;
         let gather = sea.checked_sub(1).map_or(d.location, |i| path[i]);
         Some((gather, path[sea]))

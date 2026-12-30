@@ -1472,3 +1472,25 @@ fn a_rally_called_while_all_are_under_way_outlasts_a_loss() {
     g.remove(2);
     g.until("the others are there", |g| g.at(1) == 4 && g.at(3) == 4);
 }
+
+/// 바다에 있는 사단을 갈 수 없는 데로 보내면 거부하고, 하던 건너기는 그대로 잇는다.
+#[test]
+fn a_way_that_is_not_there_does_not_end_the_crossing() {
+    let mut world = grid(WIDTH, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    world.initial_control[11] = Some(side(1));
+    for at in FIRST..=LAST {
+        flood(&mut world, at, &[at - 1, at + 1]);
+    }
+    // 마지막 칸은 어디에서도 갈 수 없다.
+    world.provinces[10].edges.retain(|e| e.to != p(11));
+    world.provinces[11].edges.clear();
+    let unit = UnitTypeId(0);
+    let mut g = Game::on(world, &[(PIER, unit), (PIER, unit)], &[FIRST]);
+    g.escort(&[3], &[1, 2], BEACH).unwrap();
+    g.until("they are on the water", |g| is_at_sea(g.at(1)));
+    let before = g.staff.escorts().to_vec();
+    assert_eq!(g.escort(&[3], &[1, 2], 11), Err(Refusal::NoPath));
+    assert_eq!(g.staff.escorts(), before);
+    g.until("they landed", |g| g.at(1) == BEACH && g.at(2) == BEACH);
+}
