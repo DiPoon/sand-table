@@ -791,14 +791,19 @@ impl Production {
         // 낮추면 목록의 일이 모아 둔 것을 헌다.
         let storage = s.storage(need.at);
         let room = storage - s.kept.get(&need.at).copied().unwrap_or(0);
-        let filled = match self.supply.rally.binary_search(&need.at) {
-            Ok(_) => storage / 4,
-            Err(_) => half_full(s.map, room, 1).min(storage / 4),
+        let gathers = self.supply.rally.binary_search(&need.at).is_ok();
+        let filled = match gathers {
+            true => storage / 4,
+            false => half_full(s.map, room, 1).min(storage / 4),
         };
         let enough = need.want.min(day / 2).min(filled);
         // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀려도 짓게 둔다. 멈춰 두면 서버가 내려 주지 않는다.
         let ferried = quay.is_some_and(|quay| quay.open);
-        if turn && (ferried || served.got >= enough) {
+        // 모자란 것이 적어 더 보내지 않으면([`Shipping::fetch`]) 기다려도 늘지 않는다. 있는 것으로 잇는다: 그것을 다 쓰고도 남은
+        // 값이 있으면, 칸에 쓸 것이 없으므로 그때는 적어도 보낸다.
+        let missing = need.want - served.got;
+        let last = !gathers && served.got > 0 && missing < s.least_sent();
+        if turn && (ferried || served.got >= enough || last) {
             resume.push(work.id);
         } else if held.is_none()
             && !work.paused()
@@ -1013,12 +1018,7 @@ impl Shipping<'_, '_> {
         let (mut sent, mut lack) = (0, None);
         for _ in 0..MOST_WAYS {
             let missing = missing - sent;
-            let least = if self.net.is_patient() {
-                least(self.map)
-            } else {
-                LOT
-            };
-            if missing <= 0 || (missing < least && !(bare && sent == 0)) {
+            if missing <= 0 || (missing < self.least_sent() && !(bare && sent == 0)) {
                 break;
             }
             if !self.may_send() {
@@ -1055,6 +1055,14 @@ impl Shipping<'_, '_> {
             }
         }
         (sent, lack)
+    }
+
+    /// 이보다 적게 모자란 칸에는, 쓸 것이 조금이라도 있으면 보내지 않는다.
+    fn least_sent(&self) -> i64 {
+        match self.net.is_patient() {
+            true => least(self.map),
+            false => LOT,
+        }
     }
 
     /// 하나 더 걸어도 되는가.
