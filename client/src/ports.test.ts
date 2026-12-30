@@ -6,16 +6,20 @@ import { describe, expect, it } from "vitest";
 import { port, SPAN, url, USUAL } from "../e2e/ports";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const ADDRESS = /(?:127\.0\.0\.1|0\.0\.0\.0|localhost|\[::1\]):\d/;
+const HOST = String.raw`(?:127\.0\.0\.1|0\.0\.0\.0|localhost|\[::1\])`;
+/** With its port, or put together from one: what builds addresses beside ports.ts takes any number for a port. */
+const ADDRESS = new RegExp(String.raw`${HOST}:\d|//${HOST}:(?:\$\{|["'\x60])`);
+const INSTEAD = "use url(…) or port(…) of e2e/ports.ts instead, or address(…) for a port found while the check runs";
 /** What a check may write the usual port into. */
 const NAMED = /\b(?:url|port|at|moved)\(\d+\)/g;
 
 /** Why a line of a check would not move with the others. */
 function fixed(line: string): string | null {
   if (/^\s*(?:\/\/|\/?\*)/.test(line)) return null;
-  if (ADDRESS.test(line)) return "an address";
-  const numbers = line.replace(NAMED, "").match(/(?<![\w.])\d{4}(?![\w.])/g) ?? [];
-  return numbers.some((n) => Number(n) >= USUAL && Number(n) < USUAL + SPAN) ? "a port" : null;
+  const code = line.replace(/\s\/\/ .*$/, "");
+  if (ADDRESS.test(code)) return "an address";
+  const numbers = code.replace(NAMED, "").match(/(?<![\w.])\d{4}(?![\w.])/g) ?? [];
+  return numbers.some((n) => Number(n) >= USUAL && Number(n) < USUAL + SPAN) ? "a port (a number that is none: 8_192)" : null;
 }
 
 describe("the ports of the browser checks", () => {
@@ -27,7 +31,7 @@ describe("the ports of the browser checks", () => {
     expect(files).toContain("perf/late.perf.ts");
     const found = files.flatMap((file) => readFileSync(resolve(ROOT, file), "utf8").split("\n").flatMap((line, i) => {
       const what = fixed(line);
-      return what ? [`${file}:${i + 1} writes ${what}: use url(…) or port(…) of e2e/ports.ts instead: ${line.trim()}`] : [];
+      return what ? [`${file}:${i + 1} writes ${what}: ${INSTEAD}: ${line.trim()}`] : [];
     }));
     expect(found, "use url(…) or port(…) of e2e/ports.ts, so that E2E_PORT_BASE moves it").toEqual([]);
   });
@@ -39,12 +43,18 @@ describe("the ports of the browser checks", () => {
       "const PORT = 8173;",
       "const relay = await Relay.open(8173);",
       "test.use({ baseURL: `http://127.0.0.1:${8173}` });",
+      // As two of them once did: url(8146) then looks like the one of ports.ts.
+      "const url = (port: number) => process.env.SANDTABLE_URL ?? `http://127.0.0.1:${port}`;",
+      'const url = (port: number) => "http://127.0.0.1:" + port;',
       "test.use({ baseURL: url(8172) }); const other = 8173;",
     ]) expect(fixed(line), line).not.toBeNull();
     for (const line of [
       "test.use({ baseURL: url(8173), viewport: { width: 1280, height: 760 } });",
       "const PORT = port(8173);",
-      "const host = await open(browser, `http://127.0.0.1:${PORT}`);",
+      "const host = await open(browser, address(PORT));",
+      '"--addr", `127.0.0.1:${port}`, "--in-memory",',
+      "await page.waitForTimeout(8_100);",
+      "await page.waitForTimeout(500); // on 8173",
       "relay.delayUp(8000);",
       "// on http://127.0.0.1:8173",
     ]) expect(fixed(line), line).toBeNull();

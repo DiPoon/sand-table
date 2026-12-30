@@ -2308,6 +2308,62 @@ fn a_ship_that_stands_in_is_left_to_its_work() {
     assert!(ticks > 20, "{ticks}");
 }
 
+/// 자리의 함대에 속해도 멀리 나서 있는 배는 그 자리의 적과 견줄 때 세지 않는다. 세면 남은 배가 저보다 센 적에게 간다. 수로 견줄 때도
+/// (온전한 한 척이 남음), 힘으로 견줄 때도(다친 세 척이 남음) 그렇다.
+#[test]
+fn a_ship_that_is_out_does_not_count_at_its_station() {
+    for (spares, org, theirs) in [(1, 600, 1), (3, 290, 2)] {
+        let mut world = chart(&["A~~~~~B", "1~~~~~2"]);
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 1, 6, None);
+        for _ in 0..=spares {
+            add_ship(&mut world, 0, 1);
+        }
+        for _ in 0..theirs {
+            add_ship(&mut world, 1, 12);
+        }
+        world.rules.vision_range = 2;
+        world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+        let mut g = Match::new(world, [DEFEND, None]);
+        g.run(40);
+        let fleets = g.opponent(0).staff().fleets();
+        let posted = fleets.iter().find(|f| f.watch.is_some()).unwrap().ships[0];
+        let spare: Vec<_> = g
+            .of(0, true)
+            .map(|d| d.id)
+            .filter(|&id| id != posted)
+            .collect();
+        let troop = g.of(1, false).next().unwrap().id;
+        let foes: Vec<_> = g.of(1, true).map(|d| d.id).collect();
+        put(&mut g, troop, 3);
+        g.until("it goes out", 20, |g| {
+            g.of(0, true).any(|d| d.id == posted && d.location == p(3))
+        });
+        for &id in &spare {
+            put(&mut g, id, 1);
+        }
+        for &foe in &foes {
+            put(&mut g, foe, 8);
+        }
+        let bound = |d: &sim::Division| d.path.back().copied().unwrap_or(d.location);
+        let mut ticks = 0;
+        // 나서 있던 배가 돌아오기 시작하면 함께 갈 만하다.
+        while ticks < 30 && g.of(0, true).any(|d| d.id == posted && bound(d) != p(8)) {
+            for d in g.of(0, true).filter(|d| d.id != posted) {
+                assert_ne!(bound(d), p(8), "{spares} {ticks}");
+            }
+            // 항구의 앞바다라 그대로 두면 회복한다.
+            let hurt = g.state.divisions.iter_mut();
+            for d in hurt.filter(|d| spare.contains(&d.id)) {
+                d.org = org;
+            }
+            g.tick(&[]);
+            ticks += 1;
+        }
+        assert!(ticks > tuning::JUDGE_EVERY, "{spares} {ticks}");
+    }
+}
+
 // ---- 쫓기
 
 /// 폭 12의 바다. 항구는 왼쪽 아래(12)와 오른쪽 아래(23)이고, 우리 배는 앞바다(13)에 선다. 시야는 네 칸이다.
@@ -2391,6 +2447,41 @@ fn a_hurt_ship_does_not_go_to_mend_where_an_enemy_lies() {
             }
         }
     }
+}
+
+/// 고치러 가는 배는 바로 앞에 적이 나타나면 그 틱에 선다. 먼 앞을 스쳐 가는 적에게는 서지 않는다: 설 때마다 건너던 것을 잃어, 적이 자주
+/// 지나는 바다에서는 떠나지 못한다.
+#[test]
+fn a_hurt_ship_stops_for_a_foe_close_ahead_only() {
+    // 배는 6에서 항구 0의 앞바다 1로 간다. 적은 한 틱만 보였다 사라진다. 따지는 여섯 틱의 어디에서 보여도 그런지 본다.
+    let stops = |foe_at: usize| {
+        let stopped = |offset: u64| {
+            let mut world = chart(&["1~~~~~~~~~~2"]);
+            add_division(&mut world, 0, 0, None);
+            add_division(&mut world, 1, 11, None);
+            add_ship(&mut world, 0, 6);
+            add_ship(&mut world, 1, 10);
+            world.rules.vision_range = 4;
+            world.unit_types[1].speed = 1; // 보는 동안 칸을 옮기지 않는다
+            world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+            let mut g = Match::new(world, [DEFEND, None]);
+            for d in g.state.divisions.iter_mut().filter(|d| d.unit_type == SHIP) {
+                d.org = if d.faction == side(0) { 100 } else { 1000 };
+            }
+            let goes = |g: &Match| g.of(0, true).next().unwrap().path.back() == Some(&p(1));
+            g.until("it goes to mend", 12, goes);
+            g.run(offset);
+            assert!(goes(&g));
+            foe(&mut g, foe_at, 1000);
+            g.tick(&[]);
+            assert_eq!(g.of(0, true).next().unwrap().location, p(6));
+            !goes(&g)
+        };
+        (0..tuning::JUDGE_EVERY).filter(|&n| stopped(n)).count()
+    };
+    assert_eq!((stops(5), stops(4)), (6, 6));
+    // 따지는 틱에 보인 것만 센다.
+    assert_eq!(stops(3), 1);
 }
 
 /// 군함은 옆 바다까지만 본다. 비켜서 보이지 않게 된 적을 하루 동안 기억하므로, 다친 배가 도로 그 적에게 가지 않는다. 적이 떠나면 고친다.
@@ -2510,6 +2601,50 @@ fn a_weaker_ship_behind_a_stronger_one_is_let_be() {
             seen |= staff.chases().iter().any(|c| c.at == p(4));
         }
         assert_eq!(seen, chased, "{between}");
+    }
+}
+
+/// 쫓으러 가는 길의 이기지 못할 적은, 지금 보이지 않아도 본 지 하루가 되지 않았으면 센다. 보이는 것만 세면 모르고 그 적에게 간다.
+#[test]
+fn a_stronger_one_on_the_way_is_remembered_before_a_chase() {
+    for remembered in [true, false] {
+        let mut world = chart(&["1~~~~~~~~~2"]);
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 0, 0, None);
+        add_division(&mut world, 1, 10, None);
+        add_ship(&mut world, 0, 1);
+        add_ship(&mut world, 1, 4);
+        add_ship(&mut world, 1, 3);
+        world.rules.vision_range = 1;
+        world.unit_types[1].raise_cost = 1_000_000 * sim::PRODUCT;
+        let mut g = Match::new(world, [DEFEND, None]);
+        let (ship, scout) = (
+            g.of(0, true).next().unwrap().id,
+            g.of(0, false).next().unwrap().id,
+        );
+        let foes: Vec<_> = g.of(1, true).map(|d| d.id).collect();
+        let mut chased = None;
+        while chased.is_none() && g.state.tick < 2 * tuning::REMEMBER {
+            // 우리 배(1)는 2까지만 본다. 바다에 뜬 우리 사단(5)이 약한 적(4)을 보지만, 그 앞의 센 적(3)은 못 본다.
+            for (id, at, org) in [
+                (ship, 1, 500),
+                (scout, 5, 500),
+                (foes[0], 4, 200),
+                (foes[1], 3, 600),
+            ] {
+                put(&mut g, id, at);
+                let mut all = g.state.divisions.iter_mut();
+                all.find(|d| d.id == id).unwrap().org = org;
+            }
+            // 처음 한 틱만 멀리 본다.
+            let wide = remembered && g.state.tick == 0;
+            g.world.rules.vision_range = if wide { 8 } else { 1 };
+            let now = g.state.tick;
+            g.tick(&[]);
+            chased = (chases(&g) > 0).then_some(now);
+        }
+        let chased = chased.expect("쫓지 않는다");
+        assert_eq!(chased >= tuning::REMEMBER, remembered, "{chased}");
     }
 }
 

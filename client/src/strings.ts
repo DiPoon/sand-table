@@ -112,7 +112,10 @@ export const S = {
     run: (): string => `명령은 적어 두었지만 군단은 아직 나서지 않았습니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
     found: (): string => "새 군단은 판이 흘러야 만들어집니다. 판이 멈춰 있으면 Space로 흐르게 하세요.",
     done: "모든 군단이 싸우러 갑니다. 길을 찾고 싸우고 회복하는 것은 군단이 알아서 합니다.",
-    spends: "남는 생산품도 저절로 쓰입니다.",
+    /** `goal`: how full the hubs are to be, in percent, before anything is built or raised, or 0 for no such thing. */
+    spends: (goal: number) => goal
+      ? `생산품은 싸우느라 잃은 병력을 채우는 데 먼저 쓰이고, 허브의 재고가 ${goal}%까지 찬 뒤에야 생산 시설과 새 사단에 쓰입니다. 이 차례는 경제 지도의 자동 생산 목록에서 바꿉니다.`
+      : "생산품은 싸우느라 잃은 병력을 채우는 데 먼저 쓰이고, 남는 것도 저절로 쓰입니다.",
     change: "명령은 언제든 바꿀 수 있습니다. 군단을 고르고 아래 목록에서 군단장을 앉히면 신중하게도 공격적으로도 싸웁니다.",
     aim: "시간이 끝날 때 위에 보이는 생산이 많은 쪽이 이깁니다.",
     paused: "지금은 판이 멈춰 있습니다. Space로 다시 시작하세요.",
