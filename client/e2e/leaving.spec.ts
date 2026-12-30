@@ -83,8 +83,9 @@ test("the marches held back get to the server when the page goes", async ({ brow
       // The server has them, and the staff that came back finds everybody on the way to where it was sent. The first view can
       // be from before the marches took effect. And a division that crossed into the next province while its march was under way
       // goes on to its old place, as the server refused the march (docs/operations.md section 7): the staff knows where to,
-      // and holds the march back again while the next steps are the same. Counted: two of 48 at the
-      // most, and seven where the server was heard 0.3 s late.
+      // and holds the march back again while the next steps are the same. Counted: two of 48 at the most, and seven where the
+      // server was heard 0.3 s late. None once the server takes a march without the provinces already behind the division
+      // (issue #133).
       const ends = () => page.evaluate((held) => {
         const astray: object[] = [];
         let refused = 0;
@@ -98,7 +99,7 @@ test("the marches held back get to the server when the page goes", async ({ brow
         return { astray, refused };
       }, held);
       await expect.poll(async () => (await ends()).astray, `${how}: divisions that go elsewhere`).toEqual([]);
-      await expect.poll(async () => (await ends()).refused, `${how}: marches refused, of ${held.length}`).toBeLessThan(held.length / 3);
+      await expect.poll(async () => (await ends()).refused, `${how}: marches refused, of ${held.length}`).toBeLessThanOrEqual(process.env.E2E_LATE ? held.length / 3 : 3);
       await expect(page.locator(".toast", { hasText: "닿지" })).toHaveCount(0);
       await goesOn(page);
     }
