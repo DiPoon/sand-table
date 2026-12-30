@@ -2024,7 +2024,8 @@ pub struct SupplyPlan {
     /// corps supplied first
     #[prost(uint32, repeated, tag="2")]
     pub favored: ::prost::alloc::vec::Vec<u32>,
-    /// own divisions short of strength or organization
+    /// Own divisions that are short of strength and do not get all they need, and those that are cut off: these also
+    /// while they are whole, while they fight, and while the province still has products.
     #[prost(message, repeated, tag="3")]
     pub divisions: ::prost::alloc::vec::Vec<Lacking>,
     /// works that did not get all they could take
@@ -2395,11 +2396,11 @@ pub enum Lack {
     Unspecified = 0,
     /// nothing is left for it in all the land joined to it
     Empty = 1,
-    /// no hub and no factory is joined to it
+    /// no hub and no factory is joined to it, or a division has no land of its own behind it
     Cut = 2,
     /// there are products, but the segments on the way carry all they can for a day
     Narrow = 3,
-    /// nothing enters a battle, nor enemy land
+    /// a work stands still in a battle, or the province an attacker came from is fought over too, or it retreats
     Fighting = 4,
     /// on the way
     Coming = 5,
