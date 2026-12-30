@@ -1413,8 +1413,10 @@ export const S = {
   editing: "수정 중",
   editHint: "클릭하여 이 명령의 종류나 대상을 수정합니다.",
   persistent: (name: string) => `${name}은 자동으로 종료되지 않는 지속 임무이므로 후속 명령을 예약할 수 없습니다. 목록에서 눌러 고치거나, 명령 취소(X)로 지우고 새로 맡기세요.`,
-  behindFront: (occupy: boolean): string => "먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · " +
-    (occupy ? `전선을 두고 그 땅을 치려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})을 그 군단에 맡기세요` : "먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V"),
+  /** Neither an occupation nor a sweep can have the front after it: another corps has to do that. */
+  behindFront: (kind: MissionKind | null): string => "먼저 맡은 전선은 국경이나 해안이 남아 있는 동안 끝나지 않아, 이 명령은 시작하지 않습니다 · " +
+    (kind === MissionKind.OCCUPY ? `전선을 두고 그 땅을 치려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, ${S.tool.occupy}(${S.toolKeys.occupy})을 그 군단에 맡기세요`
+      : kind === MissionKind.SWEEP ? "전선을 두고 포위 지역을 소탕하려면 사단을 고르고 Ctrl+숫자로 다른 군단을 만들어, 섬멸(R)을 그 군단에 맡기세요" : "먼저 하려면 X로 모두 지우고 섬멸(R), 전선(F)의 차례로 찍은 뒤 V"),
   appendToOccupation: "지역 점령 뒤에는 다른 명령을 둘 수 없습니다. 지역 점령(G)으로 칠하면 지금의 지역 점령에 칸을 더합니다.",
   createField: "야전군 생성",
   creating: "야전군 생성 대기",
