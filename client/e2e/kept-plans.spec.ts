@@ -5,7 +5,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import type { StaffCmd } from "../src/net";
 import { join, pause, resume, settled } from "./army-match";
-import { port } from "./ports";
+import { address, port } from "./ports";
 import { Relay } from "./relay";
 import { elsewhere, rejoin } from "./two-browsers";
 
@@ -31,7 +31,7 @@ const ways = (page: Page) => page.evaluate(() =>
 const favored = (page: Page, corps: number) => page.evaluate((id) => window.sandtable.store.supply.favored.includes(id), corps);
 const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
 /** The tick of the match, asked of the server itself. */
-const serverTick = async (port: number) => ((await (await fetch(`http://127.0.0.1:${port}/api/match?id=default`)).json()) as { tick: number }).tick;
+const serverTick = async (port: number) => ((await (await fetch(`${address(port)}/api/match?id=default`)).json()) as { tick: number }).tick;
 const toast = (page: Page, text: string) => page.locator(".toast", { hasText: text });
 const STALE = "명령 거부: 그사이 판이나 군단이 바뀌어 적용하지 않았습니다";
 const UNDONE = "마지막에 정한 것이 서버에 닿지 않아 되돌아갔습니다";
@@ -284,7 +284,7 @@ test("the plan is the same after a reload and in another browser, and what never
 test("an order to the last match does nothing in the next one, however late it comes", async ({ browser }) => {
   const relay = await Relay.open(DUEL);
   const open = async (browser: Browser, baseURL: string) => (await browser.newContext({ baseURL, viewport: { width: 1440, height: 860 } })).newPage();
-  const host = await open(browser, `http://127.0.0.1:${DUEL}`);
+  const host = await open(browser, address(DUEL));
   const guest = await open(browser, relay.url);
   try {
     await join(host, "alice", "fuzaldhas");

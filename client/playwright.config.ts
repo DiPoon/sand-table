@@ -71,6 +71,7 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["europe", 8145, FAST],
   ["duel", 8146, FAST, OPPONENTS],
   ["duel", 8147, FAST],
+  ["duel", 8174, FAST, OPPONENTS],
   ["europe", 8148, FAST, OPPONENTS],
   ["europe", 8149, FAST],
   ["europe", 8151, FAST],
@@ -119,7 +120,7 @@ export default defineConfig({
   // dissolve.spec.ts on 8132, dissolve-two.spec.ts on 8133
   // rejoin.spec.ts on 8134, and kept-plans.spec.ts on Europe on 8142 and on the symmetric map on 8143.
   // replay.spec.ts on the symmetric map on 8144, navy.spec.ts on Europe on 8145, and guide.spec.ts on the
-  // symmetric map on 8146, against an opponent, and 8147. watch.spec.ts on Europe on 8148, against opponents.
+  // symmetric map on 8146, against an opponent, and 8147. next-notices.spec.ts there on 8174, against one too. watch.spec.ts on Europe on 8148, against opponents.
   // dissolve-refused.spec.ts on Europe on 8149, navy-news.spec.ts on 8151, crossing.spec.ts on 8152, and
   // navy-port.spec.ts on 8153. enemy-ships.spec.ts on 8155, coast-front.spec.ts on 8156, lanes.spec.ts on 8157, escort.spec.ts on 8158.
   // leaving.spec.ts on Europe on 8171, and commanders.spec.ts on 8172.
