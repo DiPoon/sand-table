@@ -19,8 +19,8 @@ use crate::map::Map;
 /// 갈 수 없는 칸의 비용.
 const FAR: i64 = i64::MAX;
 
-/// 기억하는 비용의 수의 한도(16MiB). 바다까지 5천 칸인 지도에서 출발점 400곳이다. 넘으면 오래 쓰지 않은 것부터
-/// 지우되, 이번과 지난번 땅에서 쓴 것은 지우지 않는다. 사단이 선 칸이 이보다 많을 때 그것까지 지우면, 틱마다
+/// 기억하는 비용의 수의 한도(16MiB). 바다까지 5천 칸인 지도에서 출발점 400곳이다. 차면 가장 오래 쓰지 않은
+/// 것의 자리를 쓰되, 이번과 지난번에 쓴 것은 지우지 않는다. 그래서 넘기도 하는데, 그때는 그 둘만 남긴다. 사단이 선 칸이 이보다 많을 때 그것까지 지우면, 틱마다
 /// 다시 쓸 것을 쓰기 바로 앞에 지워 모두 새로 구하게 된다.
 const CAPACITY: usize = 1 << 21;
 
@@ -130,6 +130,9 @@ impl HomeCosts {
         let changed = changed.filter_map(|(at, (now, was))| (now != was).then_some(at));
         let changed: Vec<usize> = changed.collect();
         self.clock += 1;
+        if self.rows.len() * ours.len() > CAPACITY {
+            self.rows.retain(|row| row.used + 1 >= self.clock);
+        }
         if changed.is_empty() {
             return;
         }
@@ -415,6 +418,12 @@ mod tests {
             }
         }
         assert_eq!(costs.rows.len(), n);
+        // 한도를 넘은 동안 두 번 내리 쓰지 않은 것은 지운다. 그래서 끝없이 늘지 않는다.
+        costs.follow(&map, &ours);
+        costs.from(ProvinceId(0));
+        assert_eq!(costs.rows.len(), n);
+        costs.follow(&map, &ours);
+        assert_eq!(origins(&costs), [0]);
         // 지워진 것, 남은 것, 땅이 아주 많이 바뀐 다음의 것.
         check(&map, &mut costs, &ours, ProvinceId(1));
         check(&map, &mut costs, &ours, ProvinceId(0));
