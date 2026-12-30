@@ -387,6 +387,14 @@ pub(super) fn pace(map: &Map, work: &Job) -> i64 {
     }
 }
 
+/// 허브 `hubs`개에 비축을 빼고 남은 자리(`above`)가 절반 찼다고 볼 재고.
+///
+/// 자리가 좁으면 절반보다 적을 수 있다: 공장의 칸은 [`least`]보다 좁은 자리에는 보내지 않으므로, 허브마다 그만큼은 끝내 차지
+/// 않을 수 있다. 하나도 없는데 찼다고 하지는 않는다.
+pub(super) fn half_full(map: &Map, above: i64, hubs: i64) -> i64 {
+    (above / 2).min(above - least(map) * hubs).max(1)
+}
+
 /// 이 허브가 넘치는 것을 더 받을 수 있는 양. 오고 있는 것은 온 것으로 친다.
 fn room(map: &Map, view: &View, net: &Net<'_>, at: ProvinceId) -> i64 {
     let province = &view.provinces[at.index()];
@@ -778,8 +786,12 @@ impl Production {
         if gathered.is_some() {
             return; // 위에서 정했다
         }
-        // 반나절 쓸 것이 있으면 잇는다. 작은 허브는 비축을 빼면 그만큼 쌓이지 않으므로, 그때는 저장량의 4분의 1이다.
-        let enough = need.want.min(day / 2).min(s.storage(need.at) / 4);
+        // 반나절 쓸 것이 있으면 잇는다. 작은 허브는 비축을 빼면 그만큼 쌓이지 않으므로, 그때는 저장량의 4분의 1이고, 비축이
+        // 많아 그 위의 자리가 더 좁으면 그 자리가 절반 찼을 때다.
+        let storage = s.storage(need.at);
+        let room = storage - s.kept.get(&need.at).copied().unwrap_or(0);
+        let filled = half_full(s.map, room, 1).min(storage / 4);
+        let enough = need.want.min(day / 2).min(filled);
         // 배로 온 것은 칸의 재고를 거치지 않고 공사에 들어가므로, 위의 줄에 밀려도 짓게 둔다. 멈춰 두면 서버가 내려 주지 않는다.
         let ferried = quay.is_some_and(|quay| quay.open);
         if turn && (ferried || served.got >= enough) {

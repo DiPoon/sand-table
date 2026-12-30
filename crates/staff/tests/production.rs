@@ -1614,6 +1614,48 @@ fn raising_that_waited_goes_on_at_a_small_hub() {
     );
 }
 
+/// 재고 목표가 무엇이든, 허브 하나뿐인 땅에서 멈춘 창설이 다시 이어져 사단이 나온다. 목표 위의 자리는 목표가 높을수록 좁다.
+#[test]
+fn raising_goes_on_whatever_the_goal_of_the_stock() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let rules = data::load(&dir, "europe").unwrap().rules;
+    // 허브의 레벨, 공장이 선 칸(허브는 2다), 목표. 공장이 떨어져 있으면 허브는 끝까지 차지 않을 수 있다.
+    for case in [
+        (1, 1, 900),
+        (2, 1, 850),
+        (3, 1, 900),
+        (1, 2, 100),
+        (1, 2, 800),
+        (1, 2, 900),
+        (3, 2, 900),
+    ] {
+        let (hub, site, goal) = case;
+        let mut world = strip(5, &[2], &[]);
+        world.rules = rules.clone();
+        world.provinces[0].factory = 0;
+        world.provinces[site].factory = 3;
+        world.provinces[2].hub = hub;
+        let enemy = 5;
+        world.provinces[enemy].edges.push(sim::testkit::edge(4));
+        world.provinces[4].edges.push(sim::testkit::edge(enemy));
+        let army = add_army(&mut world, 0, "A");
+        add_division(&mut world, 0, 4, Some(army));
+        let mut game = Match::new(world);
+        let mut list = game.list(&[Line::Stock, Line::Raise]);
+        list.stock = goal;
+        game.give(&list);
+        let before = game.state.divisions.len();
+        let mut waited = 0;
+        for _ in 0..4000 {
+            game.run(1);
+            let going = game.works().iter().any(|w| !w.paused());
+            waited = if going { 0 } else { waited + 1 };
+            assert!(waited < 700, "{case:?}: {:?}", game.works());
+        }
+        assert!(game.state.divisions.len() > before, "{case:?}");
+    }
+}
+
 /// 많이 만드는 나라는 창고가 차 가면 그만큼 많은 사단을 함께 만든다. 재고 채우기의 아래에서도 그렇다.
 #[test]
 fn a_land_that_makes_much_raises_many_at_once() {

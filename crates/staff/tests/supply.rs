@@ -1357,6 +1357,37 @@ fn no_way_leads_through_a_battle() {
     assert!(sends.any(|s| s.1 == 4), "싸우는 칸으로도 간다");
 }
 
+/// "여기에 먼저 모으기"는 가리킨 칸이 싸우는 동안에도 채운다. 사단의 몫과 전선의 비축을 넘어 가득 채운다.
+#[test]
+fn a_rally_fills_its_province_in_a_battle_too() {
+    let play = |rally: bool| {
+        let mut world = field(9);
+        world.provinces[7].hub = 1;
+        add_division(&mut world, 1, 8, None);
+        let mut game = Match::new(world);
+        game.set_stock(1, 6000);
+        break_in(&mut game, 2, 8, 7);
+        game.look();
+        if rally {
+            let (province, on) = (p(7), true);
+            game.staffs[0]
+                .order(&Order::Rally { province, on })
+                .unwrap();
+        }
+        for _ in 0..120 {
+            // 아무도 다치지 않으므로 채우는 것은 비축뿐이다.
+            for d in &mut game.state.divisions {
+                (d.org, d.strength) = (1000, 10_000);
+            }
+            game.step(Vec::new());
+            assert!(game.state.is_embattled(p(7)));
+        }
+        game.stock(7)
+    };
+    let (rallied, left) = (play(true), play(false));
+    assert!(rallied > 1500 && left < 1300, "{rallied} {left}");
+}
+
 /// 적의 칸에서 싸우는 사단이 받지 못하는 까닭은 떠나온 칸이 정한다.
 #[test]
 fn the_staff_says_why_an_attacker_goes_without() {
