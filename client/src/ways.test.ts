@@ -45,8 +45,8 @@ it("a crowd is drawn corps by corps, in the same order wherever its divisions st
 describe("what is drawn of the ways", () => {
   // A row of provinces, 100 apart, and a renderer without a screen that counts what it draws.
   const LONG = 30;
-  interface Scene { count: number; selected?: number; queued?: boolean; width?: number; army?: number; at?: (id: number) => number; walks?: (id: number) => boolean; left?: boolean }
-  const draw = ({ count, selected = 0, queued = false, width = 100 * LONG, army = 7, at = (id) => id % (LONG - 2), walks = () => true, left = false }: Scene) => {
+  interface Scene { count: number; selected?: number; queued?: boolean; width?: number; army?: number; at?: (id: number) => number; walks?: (id: number) => boolean; left?: boolean; posts?: boolean }
+  const draw = ({ count, selected = 0, queued = false, width = 100 * LONG, army = 7, at = (id) => id % (LONG - 2), walks = () => true, left = false, posts = false }: Scene) => {
     // A path knows its circles, and its corners from one closing to the next.
     vi.stubGlobal("Path2D", class {
       arcs: number[] = [];
@@ -75,7 +75,7 @@ describe("what is drawn of the ways", () => {
     const renderer = Object.assign(Object.create(Renderer.prototype), {
       ctx: new Proxy({}, { get: (_, name) => counted(name), set: (_, name, value) => ((pen[name] = value), true) }),
       geo: { sites: Array.from({ length: LONG }, (_, i) => ({ x: 100 * i, y: 50 })), spacing: Array(LONG).fill(100) },
-      st: {}, width, height: 100, crowds: { held: false, others: false, posts: false },
+      st: {}, width, height: 100, crowds: { held: false, others: false, posts },
     });
     const placed = Array.from({ length: count }, (_, id) => {
       const province = at(id);
@@ -129,6 +129,12 @@ describe("what is drawn of the ways", () => {
     expect(thin(posts(3500))).toBeLessThan(thin(ways));
     const broad = ({ lines }: { lines: string[] }) => lines.filter((line) => !line.endsWith(" 1.5"));
     expect(broad(posts(3500))).toEqual(broad(ways));
+  });
+
+  it("has no lines to posts, once there were too many, until few of them are left", () => {
+    const lines = (count: number, posts: boolean) => draw({ count, walks: () => false, posts }).calls.stroke;
+    expect([lines(35, false), lines(30, true)].every((n) => n >= 30)).toBe(true);
+    expect([lines(35, true), lines(41, false)]).toEqual([0, 0]);
   });
 
   it("has heads that point at where a crowd goes, from the side it comes from", () => {
