@@ -577,12 +577,24 @@ fn from_sim(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)
     }
 }
 
-/// 무리의 안까지, `names`의 하나인 토큰과 `self as`.
+/// 무리의 안까지, `names`의 하나인 토큰과 `self as`. 타입에 딸린 이름(`Job::Rail`)은 그 타입의 것이라 지나간다.
 fn named(tokens: TokenStream, names: &[&str], found: &mut Vec<(usize, String)>) {
     let mut before = String::new();
+    // `::`로 이어진 앞의 이름이 타입인가. 타입만 대문자로 시작한다.
+    let mut of_a_type = false;
     for token in tokens {
         let line = token.span().start().line;
         let text = token.to_string();
+        if text == ":" {
+            before = text;
+            continue;
+        }
+        let owned = of_a_type && before == ":";
+        of_a_type = owned || text.starts_with(char::is_uppercase);
+        if owned {
+            before = text;
+            continue;
+        }
         if names.contains(&&*text) || (before == "self" && text == "as") {
             found.push((line, format!("sim::{text}")));
         }
@@ -609,15 +621,21 @@ fn what_comes_from_sim() {
         // sim::Division
         let d = sim::Order::Assign { to: *to, of: Division::seen(a) }; let e = sim::PRODUCT * 2;
         let f = sim::Order::Assign { to: sim::Division::first() };
+        use sim::state;
+        fn g(all: &[sim::state::Entry]) {}
+        use sim::{ProvinceId, state as board};
+        let h = sim::Job::Division { a }; use sim::Job::{Division, Hub};
+        use sim::{Job::Division as Job, Division};
+        let i = view.state; let j = sim::ProvinceId(0).state;
     "##;
     let mut found = Vec::new();
     from_sim(
         tokens_of(Path::new("example.rs"), source),
-        &["Division"],
+        &["Division", "state"],
         &mut found,
     );
     let lines: Vec<usize> = found.iter().map(|(line, _)| *line).collect();
-    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14], "{found:?}");
+    assert_eq!(lines, [2, 3, 4, 5, 6, 7, 14, 15, 16, 17, 19], "{found:?}");
 }
 
 /// 참모(`staff`)와 상대(`opponent`)는 진영의 뷰만 본다. 판의 상태를 가리키는 이름이 소스에 없고, 세계는
@@ -633,9 +651,12 @@ fn the_staff_and_the_opponent_name_nothing_but_the_view() {
         "Reach",
         "StepResult",
     ];
-    // 상태에 든 것의 타입. 이것을 받으면 다른 진영의 것까지 받을 수 있다. `Army`는 넣지 않는다: 상대가 군단 수의
-    // 상한(`Army::MAX_CORPS`)을 거기서 읽는다.
-    const PARTS: [&str; 2] = ["Division", "Sends"];
+    // 상태에 든 것의 타입. 이것을 받으면 다른 진영의 것까지 받을 수 있다. 그 모듈도 막는다: `use sim::state;` 다음의
+    // `state::Division`에는 `sim`이 없다. `Send`와 `Loss`는 넣지 않는다:
+    // 뷰가 자기 진영의 보내기와 바다에서 잃은 보급을 그 타입 그대로 보여 준다.
+    const PARTS: [&str; 8] = [
+        "Army", "Division", "Entry", "Rail", "Role", "Sends", "sends", "state",
+    ];
     const DEPLOYMENT: [&str; 3] = ["initial_divisions", "initial_stock", "armies"];
     let staff = [&DEPLOYMENT[..], &["initial_control"]].concat();
     for (name, door, hidden) in [
