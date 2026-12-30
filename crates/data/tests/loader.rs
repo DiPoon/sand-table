@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use data::Policy;
+use serde_json::Value;
 use sim::{FactionId, ProvinceId, River, World};
 
 /// 줄로 놓인 프로빈스 a-b-c-d와 호수 x.
@@ -331,7 +332,7 @@ fn bad_maps_and_scenarios_are_refused() {
         (
             "a faction without land",
             "{id: west, name: West, provinces: [a, b]}",
-            "{id: west, name: West}",
+            "{id: west, name: West, provinces: []}",
             r#"faction "west" controls no province at the start"#,
             true,
         ),
@@ -532,11 +533,117 @@ fn bad_maps_and_scenarios_are_refused() {
 }
 
 #[test]
-fn queued_task_limit_distinguishes_missing_and_zero() {
-    for (setting, expected) in [("", 3), ("max_queued: 0", 0), ("max_queued: 16", 16)] {
+fn queued_task_limit_may_be_zero() {
+    for (setting, expected) in [("max_queued: 0", 0), ("max_queued: 16", 16)] {
         let world = load_with_rules("rules.yaml", "max_queued: 3", setting).unwrap();
         assert_eq!(world.rules.operations.max_queued, expected);
     }
+}
+
+/// `value` 안의 모든 키의 자리(`terrain/0/move_cost`).
+fn keys_in(value: &Value, at: &str, out: &mut Vec<String>) {
+    let mut visit = |key: &str, inner: &Value, is_key: bool| {
+        let here = format!("{at}/{key}");
+        if is_key {
+            out.push(here.clone());
+        }
+        keys_in(inner, &here, out);
+    };
+    match value {
+        Value::Object(fields) => fields.iter().for_each(|(key, v)| visit(key, v, true)),
+        Value::Array(items) => {
+            let items = items.iter().enumerate();
+            items.for_each(|(i, v)| visit(&i.to_string(), v, false));
+        }
+        _ => {}
+    }
+}
+
+/// 저장소의 네 파일과 맵·시나리오에서 키를 하나씩 빼며 읽어, 그래도 읽히는 자리를 모은다. 거부한 것은 모두 그
+/// 키의 이름을 대야 한다.
+fn keys_that_may_be_missing(files: &[(&str, Value)]) -> Vec<String> {
+    let dir = temp_dir();
+    // 한 줄짜리 JSON은 YAML이기도 하다.
+    let write = |file: &str, value: &Value| fs::write(dir.join(file), value.to_string()).unwrap();
+    for (file, value) in files {
+        write(file, value);
+    }
+    data::load(&dir, "s").expect("빼기 전에는 읽힌다");
+    let mut optional = Vec::new();
+    for (file, whole) in files {
+        let mut keys = Vec::new();
+        keys_in(whole, "", &mut keys);
+        for at in keys {
+            let (parent, key) = at.rsplit_once('/').unwrap();
+            let mut without = whole.clone();
+            let holder = without.pointer_mut(parent).unwrap();
+            holder.as_object_mut().unwrap().remove(key).unwrap();
+            write(file, &without);
+            match data::load(&dir, "s") {
+                Ok(_) => optional.push(format!("{file}{at}")),
+                Err(e) => {
+                    let names = [
+                        format!("missing field `{key}`"),
+                        // 지형의 수치와, 그것을 적지 않아도 되게 하는 표시.
+                        format!("missing {key} "),
+                        format!("{key}: false"),
+                        format!("{key}: true"),
+                    ];
+                    let said = e.to_string();
+                    assert!(names.iter().any(|n| said.contains(n)), "{file}{at}: {said}");
+                }
+            }
+        }
+        write(file, whole);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+    optional
+}
+
+fn parsed(text: &str) -> Value {
+    serde_saphyr::from_str(text).unwrap()
+}
+
+fn repo_file(name: &str) -> Value {
+    parsed(&fs::read_to_string(repo_data().join(name)).unwrap())
+}
+
+/// 규칙의 값은 0이 맞는 값인 것까지 하나라도 빠지면 거부한다. 빠진 것을 0으로 읽으면 `data/`와 버전이 어긋난 서버가
+/// 다른 규칙으로 돈다(이슈 #253). 빼도 되는 것은 여기 적은 것이 전부다.
+#[test]
+fn a_missing_value_is_refused_by_its_name() {
+    // 동쪽도 사단을 하나 두어, 공장이 없어도 이미 진 진영이 아니게 한다. 사단은 군에 들지 않아, 군을 빼도
+    // 없는 군을 가리키지 않는다.
+    let east = "  - {faction: east, type: infantry, name: E1, at: c}\n";
+    let scenario = format!("{BASE_SCENARIO}{east}").replace(", army: wa", "");
+    let files = [
+        ("rules.yaml", repo_file("rules.yaml")),
+        ("units.yaml", repo_file("units.yaml")),
+        ("commanders.yaml", repo_file("commanders.yaml")),
+        ("maps/m.yaml", parsed(BASE_MAP)),
+        ("scenarios/s.yaml", parsed(&scenario)),
+    ];
+    // 군함이라는 표시가 없으면 땅의 사단이다.
+    let units = files[1].1.as_array().unwrap();
+    let warship = units.iter().position(|u| u["id"] == "warship").unwrap();
+    let mut expected = vec![
+        format!("units.yaml/{warship}/naval"),
+        // 시설이 없는 칸, 강과 철도가 없는 지도.
+        "maps/m.yaml/provinces/0/factory".into(),
+        "maps/m.yaml/provinces/0/hub".into(),
+        "maps/m.yaml/provinces/3/factory".into(),
+        "maps/m.yaml/provinces/3/hub".into(),
+        "maps/m.yaml/railways".into(),
+        "maps/m.yaml/rivers".into(),
+        // 지휘관이 없는 군, 군이 없는 판, 빈 허브로 시작하는 판.
+        "scenarios/s.yaml/armies".into(),
+        "scenarios/s.yaml/armies/0/commander".into(),
+        "scenarios/s.yaml/stock".into(),
+    ];
+    expected.sort();
+    let mut optional = keys_that_may_be_missing(&files);
+    optional.sort();
+    assert_eq!(optional, expected);
 }
 
 #[test]
@@ -721,6 +828,7 @@ map: m
 factions:
   - {id: west, name: West, provinces: [p00000]}
   - {id: east, name: East, provinces: [p00001]}
+divisions: []
 ";
     let w = load_with(&map, scenario).unwrap();
     assert_eq!(w.provinces.len(), N);
@@ -732,8 +840,7 @@ fn a_province_needs_a_position() {
     let map = BASE_MAP.replacen(", pos: [40, 0]", "", 1);
     let e = load_with(&map, BASE_SCENARIO).err().unwrap();
     assert!(
-        e.to_string()
-            .contains(r#"province "b": pos must be [x, y]"#),
+        e.to_string().contains("m.yaml") && e.to_string().contains("missing field `pos`"),
         "{e}"
     );
 }
@@ -818,7 +925,7 @@ factions:
 /// 바다끼리, 바다와 땅은 바닷길이고, 호수는 아니다. 땅끼리는 간선이다.
 #[test]
 fn lanes_join_the_sea_with_the_sea_and_the_land_but_not_with_lakes() {
-    let world = load_with(SEA_MAP, SEA_SCENARIO).unwrap();
+    let world = load_with(SEA_MAP, &format!("{SEA_SCENARIO}divisions: []\n")).unwrap();
     let lanes = |key: &str| -> Vec<(String, i64)> {
         let lanes = world.province(province(&world, key)).lanes.iter();
         lanes

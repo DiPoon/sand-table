@@ -5,8 +5,10 @@
 //! `scenario` 모듈)가 본다.
 //!
 //! - `#[serde(deny_unknown_fields)]`: 모르는 필드가 있으면 오류다. 오타를 잡는다.
-//! - `#[serde(default)]`: 빠진 필드는 0, 빈 문자열, 빈 목록이다. 지금의 데이터 파일이
-//!   그렇게 쓴다(예: 들어갈 수 없는 지형에는 `move_cost`가 없다).
+//! - 빠진 필드도 오류다. 값이 빠진 것을 0으로 읽으면, 서버와 `data/`의 버전이 어긋났을 때 아무 말 없이 다른 규칙으로
+//!   돈다(이슈 #253). 0이 맞는 값이면 0이라고 적는다.
+//! - 적지 않아도 되는 필드에만 `#[serde(default)]`를 달거나 `Option`으로 읽고(serde는 빠진 `Option`을 `None`으로
+//!   읽는다), 적지 않은 것이 무슨 뜻인지를 그 필드에 적는다. 구조체 전체에는 달지 않는다.
 
 use serde::Deserialize;
 
@@ -18,8 +20,8 @@ pub(crate) fn key_or_none(key: &Option<String>) -> Option<&str> {
 }
 
 /// `rules.yaml`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RulesFile {
     pub combat: CombatFile,
     pub vision: VisionFile,
@@ -30,8 +32,8 @@ pub(crate) struct RulesFile {
 }
 
 /// `rules.yaml`의 `naval`(rules.md §11). 생산품의 양은 1 단위다.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct NavalFile {
     pub transport_speed: i64,
     pub lane_capacity: i64,
@@ -40,8 +42,8 @@ pub(crate) struct NavalFile {
 }
 
 /// `rules.yaml`의 `economy`(economy.md §9). 생산품의 양은 1 단위다.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct EconomyFile {
     /// 레벨마다의 값. 레벨 1부터.
     pub factory_output: Vec<i64>,
@@ -70,23 +72,17 @@ pub(crate) struct EconomyFile {
 
 /// `rules.yaml`의 `operations`: 군단장의 지휘 규모(rules.md §9)와, 참모가 쓰는 예약 한도와 문턱
 /// (operations.md §5, §6).
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OperationsFile {
-    #[serde(default = "default_max_queued")]
     pub max_queued: i64,
     pub army_size: i64,
     pub modes: ModesFile,
 }
 
-// 생략하면 세 건을 더 예약할 수 있다. 명시적으로 0을 적으면 현재 명령만 받는다.
-fn default_max_queued() -> i64 {
-    3
-}
-
 /// `operations.modes`의 성향마다 다른 문턱.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ModesFile {
     pub careful: ModeFile,
     pub balanced: ModeFile,
@@ -94,28 +90,28 @@ pub(crate) struct ModesFile {
 }
 
 /// 성향 하나의 문턱(‰).
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ModeFile {
     pub min_org: i64,
     pub min_strength: i64,
 }
 
 /// `commanders.yaml`의 한 항목. 파일 전체는 이것의 목록이다.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CommanderFile {
     pub id: String,
     pub name: String,
-    /// `careful`, `balanced`, `aggressive` 가운데 하나. `operations.modes`의 이름과 같다. 꼭 적는다.
+    /// `careful`, `balanced`, `aggressive` 가운데 하나. `operations.modes`의 이름과 같다.
     pub stance: String,
     pub attack_bonus: i64,
     pub defense_bonus: i64,
 }
 
 /// `rules.yaml`의 `combat`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CombatFile {
     pub roll_min: i64,
     pub roll_max: i64,
@@ -127,29 +123,33 @@ pub(crate) struct CombatFile {
 }
 
 /// `rules.yaml`의 `vision`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct VisionFile {
     pub range: i32,
 }
 
 /// `rules.yaml`의 `terrain` 한 항목.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TerrainFile {
     pub id: String,
     pub name: String,
-    pub move_cost: i64,
-    pub defense_bonus: i64,
-    pub combat_width: i64,
-    /// 적지 않으면 들어갈 수 있다.
+    /// 들어갈 수 없는 지형(호수)에는 쓸 곳이 없어 셋 다 적지 않는다. 바다는 배가 건너므로 `move_cost`만 적는다. 걸어
+    /// 들어가는 지형에서 빠지면 `rules` 모듈이 거부한다.
+    pub move_cost: Option<i64>,
+    pub defense_bonus: Option<i64>,
+    pub combat_width: Option<i64>,
+    /// 적지 않으면 들어갈 수 있다. 바다는 적지 않아도 걸어 들어갈 수 없다.
     pub passable: Option<bool>,
+    /// 적지 않으면 바다가 아니다.
+    #[serde(default)]
     pub sea: bool,
 }
 
 /// `units.yaml`의 한 항목. 파일 전체는 이것의 목록이다.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UnitFile {
     pub id: String,
     pub name: String,
@@ -163,20 +163,25 @@ pub(crate) struct UnitFile {
     pub reinforce_chance: i64,
     pub raise_cost: i64,
     pub raise_pace: i64,
+    /// 적지 않으면 땅에서 싸우는 사단이다.
+    #[serde(default)]
     pub naval: bool,
 }
 
 /// `maps/<이름>.yaml`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct MapFile {
+    /// 손으로 쓴 지도에는 다각형이 없다.
     pub geometry: Option<GeometryFile>,
     pub provinces: Vec<ProvinceFile>,
     /// `[a, b, 거리(km)]`. 양방향 간선 하나.
     pub edges: Vec<(String, String, i64)>,
-    /// `[a, b, small | large]`: a와 b의 경계를 따라 흐르는 강.
+    /// `[a, b, small | large]`: a와 b의 경계를 따라 흐르는 강. 적지 않으면 없다.
+    #[serde(default)]
     pub rivers: Vec<(String, String, RiverFile)>,
-    /// `[a, b, 레벨]`: 간선 a-b를 따라 놓인 철도.
+    /// `[a, b, 레벨]`: 간선 a-b를 따라 놓인 철도. 적지 않으면 없다.
+    #[serde(default)]
     pub railways: Vec<(String, String, i64)>,
 }
 
@@ -189,23 +194,25 @@ pub(crate) struct GeometryFile {
 }
 
 /// 맵의 프로빈스 하나.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ProvinceFile {
     pub id: String,
     pub name: String,
     pub terrain: String,
     /// `[x, y]`(km). 원소가 둘이 아니면 serde가 거부한다.
-    ///
-    /// 구조체의 `#[serde(default)]`는 빠진 필드를 기본값으로 채운다. 좌표는 빠지면 (0, 0)이
-    /// 되어 버리므로 `Option`으로 읽고, 빠졌으면 `map` 모듈이 거부한다.
-    pub pos: Option<[i32; 2]>,
+    pub pos: [i32; 2],
+    /// `geometry.vertices`의 번호. `geometry`가 없는 지도에는 적지 않는다.
+    #[serde(default)]
     pub polygon: Vec<u32>,
     /// 보급 허브의 레벨. 적지 않으면 허브가 없다(0).
+    #[serde(default)]
     pub hub: i64,
     /// 생산 시설의 레벨. 적지 않으면 생산 시설이 없다(0).
+    #[serde(default)]
     pub factory: i64,
     /// 바다나 지도의 끝과 맞닿은 육지(attack-lines-plan.md §5.10). 적지 않으면 거짓이다.
+    #[serde(default)]
     pub coast: bool,
 }
 
@@ -218,15 +225,17 @@ pub(crate) enum RiverFile {
 }
 
 /// `scenarios/<이름>.yaml`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ScenarioFile {
     pub map: String,
     pub factions: Vec<FactionFile>,
     /// 군. 적힌 순서대로 군 번호 1, 2, …를 받는다. 없어도 된다.
+    #[serde(default)]
     pub armies: Vec<ArmyFile>,
     pub divisions: Vec<DivisionFile>,
-    /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰). 적지 않으면 0이다.
+    /// 판을 시작할 때 허브의 재고(최대 저장량 대비 ‰). 적지 않으면 빈 채로 시작한다(0).
+    #[serde(default)]
     pub stock: i64,
     /// 제한 시간(틱). 적지 않으면 시간으로는 끝나지 않는다.
     pub time_limit: Option<i64>,
@@ -236,37 +245,38 @@ pub(crate) struct ScenarioFile {
 }
 
 /// 시나리오의 군 하나.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ArmyFile {
     pub id: String,
     pub faction: String,
     pub name: String,
-    /// 처음에 앉은 지휘관의 키. 빈 문자열도 없음이다([`key_or_none`]).
+    /// 처음에 앉은 지휘관의 키. 적지 않으면 없고, 빈 문자열도 없음이다([`key_or_none`]).
     pub commander: Option<String>,
 }
 
 /// 시나리오의 진영 하나.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FactionFile {
     pub id: String,
     pub name: String,
     /// 상대가 맡을 때의 방침. 적지 않으면 치는 나라다.
+    #[serde(default)]
     pub policy: Policy,
     /// 처음에 통제하는 프로빈스.
     pub provinces: Vec<String>,
 }
 
 /// 시나리오가 처음에 놓는 사단 하나.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DivisionFile {
     pub faction: String,
     #[serde(rename = "type")]
     pub unit_type: String,
     pub name: String,
     pub at: String,
-    /// 속한 군의 키. 빈 문자열도 없음이다([`key_or_none`]).
+    /// 속한 군의 키. 적지 않으면 없고, 빈 문자열도 없음이다([`key_or_none`]).
     pub army: Option<String>,
 }
