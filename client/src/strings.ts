@@ -1444,7 +1444,12 @@ export const S = {
   planOversized: "계획이 너무 커서 서버에 맡기지 못했습니다. 지금 접속이 끊기면 마지막으로 맡긴 계획으로 돌아갑니다.",
   fullWhilePaused: "멈춰 둔 동안 받을 수 있는 만큼을 다 받았습니다. 재개하면 다시 받습니다",
   commandRejected: (reason: string) => `명령 거부: ${reason}`,
-  rejectedDivisions: (names: string[], reason: string) => (names.length > 1 ? `사단 ${names.length}개 — ${reason}` : `${names[0]} — ${reason}`),
+  /** `ships`: how many of them are warships. */
+  rejectedDivisions: (names: string[], ships: number, reason: string) => {
+    if (names.length === 1) return `${names[0]} — ${reason}`;
+    const divisions = names.length - ships;
+    return `${[divisions && `사단 ${divisions}개`, ships && `군함 ${ships}척`].filter(Boolean).join(", ")} — ${reason}`;
+  },
   reject: {
     [RejectReason.UNSPECIFIED]: "알 수 없는 이유",
     [RejectReason.MALFORMED]: "명령을 해석할 수 없습니다",
