@@ -166,7 +166,7 @@ impl Desk {
             let rest = self.rest_ashore(map, pathfinder, id, gather, to, due);
             resting.extend(rest.map(|rest| (id, rest)));
         }
-        // 내린 해안에서 목적지까지 걸어갈 수 있으면 되돌아 나올 까닭이 없다. 군함을 기다리지 않고 그대로 간다.
+        // 내린 해안에서 걸어가는 것이 함께 건너는 것보다 늦지 않으면 되돌아 나올 까닭이 없다. 군함을 기다리지 않고 그대로 간다.
         let goes_on = |id: &DivisionId| matches!(resting.get(id), Some(Rest::GoesOn(_)));
         let (onward, together): (Vec<_>, Vec<_>) = together.into_iter().partition(goes_on);
         let left = self.each_goes(map, pathfinder, &apart, to);
@@ -355,6 +355,7 @@ impl Desk {
                 .map(|(there, back)| there + back);
             trip.is_some_and(|trip| due > 2 * trip)
         })?;
+        let together = due.saturating_add(takes(gather, to).unwrap_or(i64::MAX));
         let ours = |p| self.ours(p);
         let walk = match shore == to {
             true => Some(VecDeque::new()),
@@ -366,6 +367,10 @@ impl Desk {
         };
         let mut way = pathfinder.find_direct(map, unit, ours, d.location, shore)?;
         way.extend(walk);
+        // 만을 멀리 돌아야 하면 군함을 기다려 함께 건너는 것이 먼저 닿는다.
+        if way_ticks(map, unit.speed, d.location, &way) > together {
+            return Some(Rest::At(shore));
+        }
         Some(Rest::GoesOn(way))
     }
 
@@ -853,7 +858,7 @@ fn ticks(cost: i64, d: &Division, speed: i64) -> i64 {
 enum Rest {
     /// 이 해안에 내려 기다린다.
     At(ProvinceId),
-    /// 내린 데서 목적지까지 걸어갈 수 있다. 가까운 해안에 내려 거기서 걷는 길이다.
+    /// 내린 데서 목적지까지 걸어가는 것이 함께 건너는 것보다 늦지 않다. 가까운 해안에 내려 거기서 걷는 길이다.
     GoesOn(VecDeque<ProvinceId>),
 }
 

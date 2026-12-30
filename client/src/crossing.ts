@@ -124,7 +124,7 @@ function nearestShore(store: Store, from: number, fits: (province: number) => bo
 /**
  * What those of a convoy that gathers at sea do that are on the water when its warships are far, as the staff has it: they
  * land on the nearest shore of the player's that supply gets to, or else on the nearest, if they are longer on it than it takes there and back out. `ashore` wait there,
- * and `onward` walk on from it to `dest`, by these ways, and leave the convoy. The others wait at sea.
+ * and `onward` walk on from it to `dest`, by these ways, if they are there no later than with the warships, and leave the convoy. The others wait at sea.
  */
 export function restAshore(
   store: Store, gather: number, dest: number, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
@@ -150,7 +150,8 @@ export function restAshore(
       const shore = shores.find((p) => p >= 0 && due > 2 * (takes(type, province, p) + takes(type, p, gather)));
       // Not the fastest way there, which may go on over the sea past that shore.
       const path = shore === undefined ? [] : [...(route(type, province, shore) ?? []), ...(route(type, shore, dest) ?? [])];
-      does.set(key, shore === undefined ? undefined : land.get(shore) !== land.get(dest) ? "ashore" : { type, from: province, path, boards: -1, lands: shore, divisions: [] });
+      const walks = land.get(shore ?? -1) === land.get(dest) && st.ticks(type, province, path) <= due + takes(type, gather, dest);
+      does.set(key, shore === undefined ? undefined : !walks ? "ashore" : { type, from: province, path, boards: -1, lands: shore, divisions: [] });
     }
     const what = does.get(key);
     if (what === "ashore") out.ashore.push(id);

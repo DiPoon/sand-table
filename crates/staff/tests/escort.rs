@@ -1746,8 +1746,8 @@ fn who_lands_beside_the_goal_goes_on_without_the_warships() {
     assert_eq!([1, 2].map(|id| g.at(id)), [1; 2]);
 }
 
-/// 만. 뭍 0~7이 이어져 있고 바다는 8~29다. 8은 0에, 10은 7에 닿아서, 8에서 7로는 배로 가는 것이 가장 빠르다. 군함은 멀리 29에 있고 30은 적의 땅이다.
-fn bay(troops: &[usize]) -> Game {
+/// 만. 뭍 0~7이 이어져 있고 바다는 8~29다. 8은 0에, 10은 7에 닿아서, 8에서 7로는 배로 가는 것이 가장 빠르다. 군함은 `ship`에 있고 30은 적의 땅이다.
+fn bay_with(troops: &[usize], ship: usize) -> Game {
     let mut world = grid(31, 1, 2, 0);
     world.initial_control.fill(Some(side(0)));
     world.initial_control[30] = Some(side(1));
@@ -1761,7 +1761,56 @@ fn bay(troops: &[usize]) -> Game {
         flood(&mut world, sea, beside);
     }
     let troops: Vec<_> = troops.iter().map(|&at| (at, UnitTypeId(0))).collect();
-    Game::on(world, &troops, &[29])
+    Game::on(world, &troops, &[ship])
+}
+
+fn bay(troops: &[usize]) -> Game {
+    bay_with(troops, 29)
+}
+
+/// 바다의 사단이 무엇을 하는가는 군함이 닿는 때로 정한다. 해안까지 갔다 오는 시간의 두 배보다 늦게 오면 내리고, 걸어서 닿는 때가 함께
+/// 건너 닿는 때보다 늦지 않으면 내린 데서 걸어간다. 시간은 실제로 보내 보고 잰다.
+#[test]
+fn those_at_sea_land_and_walk_on_only_when_it_is_worth_it() {
+    let takes = |ship: usize, id: u32, stops: &[usize]| {
+        let mut g = bay_with(&[8, 8], ship);
+        let mut ticks = 0;
+        for &to in stops {
+            g.move_to(id, to);
+            g.until("it is there", |g| {
+                ticks += 1;
+                g.at(id) == to
+            });
+        }
+        ticks - 1
+    };
+    let trip = takes(29, 1, &[0, 8]);
+    let walk = takes(29, 1, &[0, 7]);
+    let cross = takes(29, 1, &[7]);
+    let (mut stay, mut near, mut wait, mut on) = (0, 0, 0, 0);
+    for ship in 11..=29 {
+        let due = takes(ship, 3, &[8]);
+        let mut g = bay_with(&[8, 8], ship);
+        g.escort(&[3], &[1, 2], 7).unwrap();
+        g.step();
+        let onward = g.staff.escorts().is_empty();
+        let lands = g.own(1).path.back() == Some(&p(if onward { 7 } else { 0 }));
+        // 몇 틱은 재는 데서 어긋난다.
+        if i32::abs(due - 2 * trip) > 3 {
+            assert_eq!(lands, due > 2 * trip, "{ship}: {due} {trip}");
+        }
+        if lands && i32::abs(walk - due - cross) > 3 {
+            assert_eq!(onward, walk < due + cross, "{ship}: {walk} {due} {cross}");
+        }
+        stay += u32::from(!lands);
+        near += u32::from(!lands && due > trip + 3);
+        wait += u32::from(lands && !onward);
+        on += u32::from(onward);
+    }
+    assert!(
+        [stay, near, wait, on].iter().all(|&n| n > 0),
+        "{stay} {near} {wait} {on}"
+    );
 }
 
 /// 가까운 해안에 내려 걸어가기로 한 사단은 정말 거기 내려 걷는다. 목적지까지 배로 가는 것이 더 빨라도 그렇다.
@@ -1804,6 +1853,7 @@ fn who_goes_on_by_land_later_does_not_sail_past_the_shore_either() {
     g.wait(5);
     assert_eq!(g.only().troops.len(), 2);
     hold(&mut g, 0);
+    assert_eq!(g.staff.escorts(), []);
     g.until("they are there", |g| {
         assert!(g.at(1) <= 8, "at sea again: {}", g.at(1));
         g.at(1) == 5
