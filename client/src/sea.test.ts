@@ -402,10 +402,10 @@ describe("what those at sea are doing", () => {
   });
 
   it("of one that gathers with others: it waits for the warships by the order of the player", () => {
-    start([ours(1, 1, { army: 3 }), ours(2, 0, { army: 3 }), ours(3, 1, { army: 3, path: [0] })]);
+    start([ours(1, 1, { army: 3 }), ours(2, 0, { army: 3 }), ours(3, 1, { army: 3, path: [0] }), ship(8, 2), ship(9, 4)]);
     const convoy = { ships: [9], troops: [1, 2, 3], gather: 1, waters: 2, to: 5, sailing: false };
     store.escorts = [convoy];
-    const all = () => store.divisions.map((d) => doing(store, d));
+    const all = () => store.divisions.filter((d) => !store.isShip(d)).map((d) => doing(store, d));
     expect(all()).toEqual([{ what: "waiting", direct: true }, { what: "holding", direct: false }, { what: "moving", direct: true }]);
     store.provinces[1].inBattle = true;
     expect(all()[0].what).toBe("fighting");
@@ -415,6 +415,12 @@ describe("what those at sea are doing", () => {
     // They gather at sea: on any shore it waits for the warships to come near.
     store.escorts = [{ ...convoy, gather: 2 }];
     expect(all().map((d) => d.what)).toEqual(["waiting", "waiting", "moving"]);
+    // All the warships are there: now it is the others that it waits for.
+    store.division(9)!.province = 2;
+    expect(all().map((d) => d.what)).toEqual(["others", "others", "moving"]);
+    store.escorts = [{ ...convoy, ships: [8, 9] }];
+    store.division(8)!.province = 3;
+    expect(all()[0].what).toBe("waiting");
   });
 
   it("of an escort whose divisions were driven back: it waits with them until they are sent again", () => {

@@ -177,7 +177,7 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await card(page, `${far}함대`).click({ modifiers: ["Control"] });
     await page.mouse.move(over.x, over.y + 60);
     await page.mouse.move(over.x, over.y);
-    await expect(hint).toContainText("바다의 사단 1개는 가까운 내 해안에 내려 나머지가 모이기를 기다림");
+    await expect(hint).toContainText("바다의 사단 1개는 가까운 내 해안에 내려 함께 건널 부대가 모이기를 기다림");
     await expect(hint).not.toContainText("군함 없이 바다에서 기다림");
     await shot(page, "far");
     const here = () => page.evaluate((army) => {
