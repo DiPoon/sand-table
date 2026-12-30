@@ -396,7 +396,7 @@ export class KillStory {
     const fought = kills.filter((k) => !(k.landless && gone.has(k.faction)));
     if (!fought.length) return null;
     if (tick - this.since >= SAME_FIGHT && !(up && this.places.size)) {
-      this.story--; // below zero: the stories of the sea count up
+      this.story++;
       this.since = tick;
       this.places = new Map();
     }

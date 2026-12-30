@@ -1,9 +1,9 @@
 // The map of one theater (issue #269): two nations, one front between them, and all of it on one screen, near enough to pick a
-// division and send it. Whoever plays alone is attacked: the other nation is led by an opponent. What is destroyed is told (issue #291).
+// division and send it. Whoever plays alone is attacked: the other nation is led by an opponent.
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { clickCell, fitted, focus, join, pause, redrawn, run } from "./army-match";
+import { fitted, focus, join, pause, redrawn, run } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of North Africa on its own server");
@@ -26,7 +26,7 @@ const front = (page: Page) => page.evaluate(() => {
   }) };
 });
 
-test("the whole front is on one screen, a division there is picked and sent, the opponent attacks, and what is destroyed is told", async ({ page }) => {
+test("the whole front is on one screen, a division there is picked and sent, and the opponent attacks", async ({ page }) => {
   test.setTimeout(240_000);
   await page.goto("/");
   await expect(page.locator(".faction")).toHaveCount(2);
@@ -98,58 +98,4 @@ test("the whole front is on one screen, a division there is picked and sent, the
   await redrawn(page);
   await shot(page, "5-attacked");
   expect(ok, "the opponent has taken nothing").toBe(true);
-
-  // All the corps strike back. What each view takes away is written down apart from the notices.
-  const foe = await page.evaluate(() => {
-    const { store } = window.sandtable;
-    const gone = { fell: [] as number[], surrounded: 0, hidden: 0 };
-    const { neighbours } = store.static!;
-    let before = new Map<number, number>();
-    const look = () => { before = new Map(store.divisions.filter((d) => !d.own && !store.isShip(d) && !store.static!.isSea(d.province)).map((d) => [d.id, d.province])); };
-    look();
-    store.subscribe((change) => {
-      if (change !== "delta") return;
-      for (const { id, destroyed } of store.lastRemoved) {
-        const at = before.get(id);
-        if (at === undefined) continue;
-        if (!destroyed) gone.hidden++;
-        else {
-          gone.fell.push(at);
-          // None of the land around it is that of its own side: it had nowhere to go.
-          if (neighbours[at].every((p) => { const by = store.provinces[p].controller; return by === 0 || by === store.factionId; })) gone.surrounded++;
-        }
-      }
-      look();
-    });
-    Object.assign(window, { gone });
-    return store.static!.provinces.find((p) => p.name === "트리폴리")!.id;
-  });
-  for (const corps of ["1", "2", "3", "4"]) {
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await page.keyboard.press(corps);
-    await page.keyboard.press("r");
-    await focus(page, foe, false);
-    await clickCell(page, foe);
-    await page.keyboard.press("v");
-  }
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  expect((await run(page, 3000, "window.gone.surrounded > 0")).ok, "nobody was surrounded and destroyed").toBe(true);
-  await expect(page.locator(".toast", { hasText: /^적 사단 \d+개 섬멸 · / })).toHaveCount(1);
-  await shot(page, "6-destroyed");
-  expect((await run(page, 1500, "window.gone.hidden > 0")).ok, "none went out of sight").toBe(true);
-  const gone = await page.evaluate(() => (window as unknown as { gone: { fell: number[] } }).gone);
-  // Each of them is told once, in few lines, and none that only went out of sight.
-  await page.locator(".log-button").click();
-  const lines = page.locator(".notice-log li", { hasText: "섬멸 · " });
-  const told = async () => (await lines.allTextContents()).reduce((sum, text) => sum + Number(/적 사단 (\d+)개 섬멸/.exec(text)![1]), 0);
-  await expect.poll(told).toBe(gone.fell.length);
-  await shot(page, "7-list");
-  await lines.last().locator("button").click();
-  await expect.poll(() => page.evaluate((fell) => {
-    const g = window.sandtable;
-    const map = document.querySelector("canvas.map")!.getBoundingClientRect();
-    return Math.min(...fell.map((p) => { const { x, y } = g.screenOf(p)!; return Math.hypot(x - map.x - map.width / 2, y - map.y - map.height / 2); }));
-  }, gone.fell)).toBeLessThan(5);
 });

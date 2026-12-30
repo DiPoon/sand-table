@@ -68,7 +68,15 @@ describe("enemy divisions destroyed", () => {
     const all = [unit(1, 1, 1), unit(2, 2, 1), unit(3, 2, 1)];
     expect(killsOf(after(all, [2, 3]))).toEqual([kill(1), kill(1)]);
     expect(killsOf(after(all, [2, 3], RemoveReason.OUT_OF_SIGHT))).toEqual([]);
-    expect(killsOf(after(all, [1]))).toEqual([]); // the player's own
+  });
+
+  it("are neither the player's own nor anyone's while the player only watches", () => {
+    // Alone there: nothing else would leave it out.
+    expect(killsOf(after([unit(1, 1, 1)], [1]))).toEqual([]);
+    const store = after([unit(2, 2, 1)], [2]);
+    expect(killsOf(store)).toHaveLength(1);
+    store.whole = true;
+    expect(killsOf(store)).toEqual([]);
   });
 
   it("are told once", () => {
