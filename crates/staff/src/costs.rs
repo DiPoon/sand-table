@@ -19,8 +19,9 @@ use crate::map::Map;
 /// 갈 수 없는 칸의 비용.
 const FAR: i64 = i64::MAX;
 
-/// 기억하는 비용의 수의 한도(16MiB). 바다까지 5천 칸인 지도에서 출발점 400곳이다. 한 틱에 쓰는
-/// 출발점(사단이 선 칸)이 이보다 많으면 쓰기 전에 지워져, 기억하지 않는 것처럼 느려진다.
+/// 기억하는 비용의 수의 한도(16MiB). 바다까지 5천 칸인 지도에서 출발점 400곳이다. 넘으면 오래 쓰지 않은 것부터
+/// 지우되, 이번과 지난번 땅에서 쓴 것은 지우지 않는다. 사단이 선 칸이 이보다 많을 때 그것까지 지우면, 틱마다
+/// 다시 쓸 것을 쓰기 바로 앞에 지워 모두 새로 구하게 된다.
 const CAPACITY: usize = 1 << 21;
 
 /// 한 번에 이보다 많은 칸의 주인이 바뀌었으면 고치지 않고 다시 구한다. 처음 본 뷰이거나, 참모가 오래
@@ -194,13 +195,14 @@ impl HomeCosts {
         Costs(row)
     }
 
-    /// 출발점 하나의 비용을 구해 넣고 그 자리를 돌려준다. 한도에 닿았으면 가장 오래 쓰지 않은 줄의
-    /// 자리를 쓴다.
+    /// 출발점 하나의 비용을 구해 넣고 그 자리를 돌려준다. 한도에 닿았으면([`CAPACITY`]) 가장 오래 쓰지 않은
+    /// 줄의 자리를 쓴다.
     fn search(&mut self, from: ProvinceId) -> usize {
         let provinces = self.ours.len();
         let full = (self.rows.len() + 1) * provinces > CAPACITY;
         let oldest = (0..self.rows.len()).min_by_key(|&i| self.rows[i].used);
-        let mut cost = match oldest.filter(|_| full) {
+        let oldest = oldest.filter(|&i| full && self.rows[i].used + 1 < self.clock);
+        let mut cost = match oldest {
             Some(oldest) => self.rows.remove(oldest).cost,
             None => Vec::new(),
         };
@@ -405,6 +407,14 @@ mod tests {
         let recent = last - (limit - 1)..last;
         let expected: Vec<u32> = core::iter::once(0).chain(recent).collect();
         assert_eq!(origins(&costs), expected);
+        // 한도보다 많아도 틱마다 쓰는 것은 모두 남는다.
+        for _ in 0..3 {
+            costs.follow(&map, &ours);
+            for from in (0..n).map(ProvinceId::from_index) {
+                costs.from(from);
+            }
+        }
+        assert_eq!(costs.rows.len(), n);
         // 지워진 것, 남은 것, 땅이 아주 많이 바뀐 다음의 것.
         check(&map, &mut costs, &ours, ProvinceId(1));
         check(&map, &mut costs, &ours, ProvinceId(0));

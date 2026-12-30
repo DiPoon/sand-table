@@ -2,7 +2,7 @@
 //! 먼저 군단별 담당지를 나눈다. 섬멸은 모든 가용 군단이 함께 적 병력에 집중한다.
 
 use alloc::borrow::Cow;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -413,16 +413,10 @@ impl Deployment<'_> {
             let to = to.filter_map(|(rank, s)| Some((costs.to(s.0)?, divisions[i].id.0, rank, i)));
             pairs.extend(to);
         }
-        pairs.sort_unstable();
         let mut left: Vec<_> = seats.iter().map(|s| s.1).collect();
-        let mut posts: Vec<(usize, ProvinceId)> = Vec::new();
-        for (_, _, rank, i) in pairs {
-            if left[rank] > 0 && posts.iter().all(|post| post.0 != i) {
-                left[rank] -= 1;
-                posts.push((i, seats[rank].0));
-            }
-        }
-        posts
+        let seated = seat_nearest(&mut pairs, &mut left, troops.len());
+        let seated = seated.into_iter();
+        seated.map(|(i, rank)| (i, seats[rank].0)).collect()
     }
 
     /// 자리를 따로 나눠 줄 사단들과 저마다 맡은 칸, 그리고 야전군의 담당 구간. 군단이면 하나이고,
@@ -1046,7 +1040,7 @@ impl Seating<'_> {
     /// `taken`은 후보마다 이미 가 있는 사단의 수다. 그만큼을 정원에서 뺀다.
     fn distribute(
         &self,
-        pairs: &mut [Pair],
+        pairs: &mut Vec<Pair>,
         line: &[ProvinceId],
         assignment: Assignment,
         posts: &mut [Option<Post>],
@@ -1086,22 +1080,63 @@ impl Seating<'_> {
         for (quota, taken) in quota.iter_mut().zip(taken) {
             *quota = quota.saturating_sub(*taken);
         }
-        pairs.sort_unstable();
+        pairs.retain(|pair| posts[pair.3].is_none());
         let mut count = 0;
+        // 정원을 지켜 앉히고, 남은 사단은 정원이 없는 것처럼 앉힌다.
         for strict in [true, false] {
-            for &(_, _, rank, slot) in pairs.iter() {
-                if posts[slot].is_none() && (!strict || quota[rank] != 0) {
-                    posts[slot] = Some((assignment, line[rank]));
-                    quota[rank] = quota[rank].saturating_sub(1);
-                    count += 1;
-                    if count == total {
-                        return count;
-                    }
-                }
+            if !strict {
+                pairs.retain(|pair| posts[pair.3].is_none());
+                quota.fill(usize::MAX);
+            }
+            for (slot, rank) in seat_nearest(pairs, &mut quota, total - count) {
+                posts[slot] = Some((assignment, line[rank]));
+                count += 1;
             }
         }
         count
     }
+}
+
+/// 가까운 짝부터 앉힌다: (비용, 사단 번호, 자리의 순번)의 차례로 보며, 아직 앉지 않은 사단과 자리가 남은(`left`) 칸의 짝이면
+/// 앉힌다. 앉힌 차례대로 (사단의 순번, 자리의 순번)을 `limit`까지 돌려준다. `pairs`에서 한 사단의 짝은 붙어 있어야 하고, 그
+/// 안의 차례는 바뀐다.
+///
+/// 짝을 모두 정렬해 훑는 것과 답이 같다. 짝은 수만이고 앉는 것은 사단마다 한 번이라, 사단마다 갈 수 있는 가장 가까운 짝 하나만
+/// 줄에 세운다. 자리는 줄기만 하므로, 줄의 맨 앞의 짝에 자리가 있으면 그것이 남은 것 가운데 가장 가깝다. 자리가 찼으면 그
+/// 사단의 다음 짝으로 바꿔 다시 세운다.
+fn seat_nearest(pairs: &mut [Pair], left: &mut [usize], limit: usize) -> Vec<(usize, usize)> {
+    // 사단마다 아직 보지 않은 짝. 다시 세울 때 비로소 정렬한다: 대부분은 첫 자리에 앉는다.
+    let mut rows: Vec<(bool, &mut [Pair])> = pairs
+        .chunk_by_mut(|a, b| a.3 == b.3)
+        .map(|row| (false, row))
+        .collect();
+    let first = |(at, row): (usize, &(bool, &mut [Pair]))| {
+        let open = row.1.iter().filter(|pair| left[pair.2] > 0);
+        open.min().map(|&pair| Reverse((pair, at)))
+    };
+    // `BinaryHeap`은 가장 큰 것을 먼저 꺼내므로 뒤집어 가장 가까운 것을 먼저 꺼낸다.
+    let mut queue: BinaryHeap<_> = rows.iter().enumerate().filter_map(first).collect();
+    let mut seated = Vec::new();
+    while seated.len() < limit
+        && let Some(Reverse(((_, _, rank, slot), at))) = queue.pop()
+    {
+        if left[rank] > 0 {
+            left[rank] -= 1;
+            seated.push((slot, rank));
+            continue;
+        }
+        let (sorted, row) = &mut rows[at];
+        if !*sorted {
+            row.sort_unstable();
+            *sorted = true;
+        }
+        // 찬 자리는 다시 나지 않으므로 지나간 짝은 버린다.
+        let next = row.iter().position(|pair| left[pair.2] > 0);
+        let next = next.unwrap_or(row.len());
+        *row = &mut core::mem::take(row)[next..];
+        queue.extend(row.first().map(|&pair| Reverse((pair, at))));
+    }
+    seated
 }
 
 /// 갈 수 있는 후보(`ranks`)를 닿는 사단이 선 땅끼리 나눈 것과, 자리가 없는 그 사단의 수. 두 땅에서 모두 닿는 적의 칸이 있으면
@@ -1189,4 +1224,50 @@ fn quotas(
         }
     }
     quota
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::SplitMix64;
+
+    /// 짝을 모두 정렬해 차례대로 훑는다. [`seat_nearest`]가 지켜야 하는 답이다.
+    fn sorted(pairs: &[Pair], left: &mut [usize], limit: usize) -> Vec<(usize, usize)> {
+        let mut pairs = pairs.to_vec();
+        pairs.sort_unstable();
+        let mut seated: Vec<(usize, usize)> = Vec::new();
+        for (_, _, rank, slot) in pairs {
+            if seated.len() < limit && left[rank] > 0 && seated.iter().all(|s| s.0 != slot) {
+                left[rank] -= 1;
+                seated.push((slot, rank));
+            }
+        }
+        seated
+    }
+
+    #[test]
+    fn seating_one_pair_at_a_time_is_the_same_as_sorting_them_all() {
+        for seed in 0..300 {
+            let mut dice = SplitMix64::new(seed);
+            let mut roll = |n: usize| usize::try_from(dice.below(n.try_into().unwrap())).unwrap();
+            let (troops, seats) = (1 + roll(20), 1 + roll(12));
+            let mut pairs: Vec<Pair> = Vec::new();
+            for slot in 0..troops {
+                // 비용이 같은 짝이 많고, 닿지 못하는 자리도 있다. 사단 번호의 차례는 순번의 차례와 다르다.
+                let id = u32::try_from((slot * 7) % 23).unwrap();
+                for rank in 0..seats {
+                    if roll(5) > 0 {
+                        pairs.push((i64::try_from(roll(6)).unwrap(), id, rank, slot));
+                    }
+                }
+            }
+            let mut left: Vec<_> = (0..seats).map(|_| roll(4)).collect();
+            let limit = roll(troops + 2);
+            let mut expected_left = left.clone();
+            let expected = sorted(&pairs, &mut expected_left, limit);
+            let seated = seat_nearest(&mut pairs, &mut left, limit);
+            assert_eq!(seated, expected, "시드 {seed}");
+            assert_eq!(left, expected_left, "시드 {seed}");
+        }
+    }
 }
