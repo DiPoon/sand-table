@@ -91,8 +91,9 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
   });
 
   await test.step("they set out together, and whoever is first on the water has the warships beside it", async () => {
-    // On every tick: a division at sea with nobody ahead of it is where the warships are.
-    await page.evaluate(() => {
+    // On every tick: a division at sea with nobody ahead of it is where the warships are. When the server's words come late they
+    // may be there first, and wait in the next waters.
+    await page.evaluate((late) => {
       const g = window.sandtable as unknown as { store: Window["sandtable"]["store"]; alone: number[]; beside: number };
       [g.alone, g.beside] = [[], 0];
       let last = -1;
@@ -106,11 +107,11 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
         const first = Math.min(...left.map((d) => d.path.length));
         const ahead = left.filter((d) => d.path.length === first && store.afloat(d));
         if (!ahead.length) return;
-        if (ahead.some((d) => convoy.ships.some((id) => store.division(id)?.province === d.province))) g.beside++;
+        if (ahead.some((d) => convoy.ships.some((id) => [d.province, ...(late ? [d.path[0]] : [])].includes(store.division(id)?.province ?? -1)))) g.beside++;
         else g.alone.push(last);
       };
       look();
-    });
+    }, !!process.env.E2E_LATE);
     await resume(page);
     await expect(card(page, `${fleet}함대`)).toContainText("호위 중", { timeout: 60_000 });
     await page.waitForFunction(() => {
@@ -241,7 +242,7 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await expect(card(page, corps.name)).toContainText("모으는 중");
     await resume(page);
     await page.waitForFunction(([army, before]) => window.sandtable.store.divisions.some((d) => d.own && d.army === army && d.id > before), [corps.id, before], { timeout: 90_000 });
-    await expect(page.locator(".toast", { hasText: "군단이 바다에 모여 있어 나온 곳에서 기다립니다" })).toBeVisible();
+    await expect(page.locator(".toast", { hasText: "군단이 바다에 모여 있어 새 사단은 함께 건너지 않습니다" })).toBeVisible();
     await expect(page.locator(".toast", { hasText: "내 해안으로 우클릭해" })).toHaveCount(0); // that is for the list
     await expect(page.locator(".notice-log li", { hasText: "내 해안으로 우클릭해 모두 모으세요" })).not.toHaveCount(0);
     await pause(page);
@@ -256,7 +257,7 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     // The row says so in the list, and the panel at length once it is picked on the map.
     await expect(page.locator("li .doing", { hasText: "따로 기다림" })).toHaveCount(1);
     await page.evaluate((id) => window.sandtable.selectOnly(id), picked);
-    await expect(page.locator(".status-line", { hasText: "이 사단은 부르지 않음" })).toBeVisible();
+    await expect(page.locator(".status-line", { hasText: "이 사단은 함께 건너지 않음" })).toBeVisible();
     await shot(page, "raised-waits-panel");
     // Once the corps is told anew it is called with the others.
     await card(page, corps.name).click();

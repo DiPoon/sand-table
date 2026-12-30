@@ -3,7 +3,7 @@
 // again after a reload.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join, pause, redrawn, run, settled } from "./army-match";
+import { advance, join, pause, redrawn, run, settled } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
@@ -227,7 +227,7 @@ test("warships go in fleets", async ({ page }) => {
         return delta(d, plan);
       };
     }, sea);
-    await run(page, 1);
+    await advance(page, 1); // no more: it would be there already
     await expect(page.locator(".toast", { hasText: "더 세서 8함대가 나서지 않습니다" })).toBeVisible();
     // Of one of its warships alone there is nothing to ask.
     await page.locator(".roster-list li[data-division]").first().click();
@@ -247,7 +247,7 @@ test("warships go in fleets", async ({ page }) => {
 
   await test.step("all of it is there after a reload", async () => {
     const before = await fleets(page);
-    await run(page, 2);
+    await advance(page);
     await page.reload();
     await settled(page);
     expect(await fleets(page)).toEqual(before);
