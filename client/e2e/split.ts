@@ -12,11 +12,11 @@ import { readFileSync } from "node:fs";
 const SECONDS: Record<string, number> = {
   "dissolve-refused.spec.ts": 160,
   "select.spec.ts": 80,
+  "guide.spec.ts": 80,
   "cut-off.spec.ts": 60,
   "kept-plans.spec.ts": 50,
   "rejoin.spec.ts": 40,
   "navy.spec.ts": 40,
-  "guide.spec.ts": 40,
   "building.spec.ts": 40,
   "receive.spec.ts": 40,
   "duel.spec.ts": 35,
