@@ -1607,6 +1607,36 @@ fn the_first_port_tells_what_it_waits_for() {
     assert_eq!(work_lack(&game), Some(Lack::Cut));
 }
 
+/// 짓던 해안에서 싸움이 나면 첫 항구로 가던 배는 내리지 못해 떠나지 않는다. 그 몫으로 본토의 재고를 묶어 두지 않는다.
+#[test]
+fn a_battle_at_a_first_port_frees_what_was_meant_for_it() {
+    let mut game = first_port(|world| {
+        world.provinces[0].factory = 0;
+        add_division(world, 1, 7, None);
+        add_division(world, 0, 0, None);
+    });
+    game.until("a ship leaves", 10, |g| !g.voyages().is_empty());
+    let foe = &mut game.state.divisions[2];
+    foe.location = p(PORT);
+    foe.entry = Some(sim::Entry {
+        from: p(4), // 배로 왔다
+        tick: 0,
+    });
+    // 본토에 남은 것은 모두 그 배의 몫이다.
+    let meant = game.state.sends[0].list.iter().map(|s| s.left).sum();
+    game.state.provinces[HOME].stock = meant;
+    game.hurt(4, 5000);
+    for _ in 0..12 {
+        for d in &mut game.state.divisions[..3] {
+            (d.org, d.strength) = (1000, 5000);
+        }
+        game.step();
+        assert!(game.state.is_embattled(p(PORT)));
+    }
+    assert!(!game.voyages().is_empty(), "걸어 둔 것은 그대로 있다");
+    assert!(game.strength(4) > 5000, "{:?}", game.lack(4));
+}
+
 /// 짓는 동안 칸을 잃으면 보내기를 거둔다.
 #[test]
 fn nothing_goes_to_a_lost_shore() {

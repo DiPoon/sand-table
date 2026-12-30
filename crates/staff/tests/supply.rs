@@ -1215,11 +1215,13 @@ fn a_division_of_the_list_leaves_what_is_gathered() {
     let rally = |on| Order::Rally { province: p(5), on };
     game.staffs[0].order(&rally(true)).unwrap();
     // 공장에서 오는 것이 있는 동안에는 돌지만, 모은 것이 줄면 오는 것도 모으기가 먼저 받아 멈춘다.
-    let least = full * 8 / 10;
+    let least = full * 85 / 100;
     for _ in 0..200 {
         game.run(1);
         assert!(game.stock(5) >= least, "{}", game.stock(5));
     }
+    // 멈춘 뒤로 도로 찬다.
+    assert!(game.stock(5) >= full * 95 / 100, "{}", game.stock(5));
     assert!(!game.state.factions[0].works.is_empty());
     game.staffs[0].order(&rally(false)).unwrap();
     game.until("it goes on", 96, |g| g.stock(5) < least);
@@ -1355,6 +1357,37 @@ fn no_way_leads_through_a_battle() {
     assert!(game.carried(12, 13) > 0, "아랫줄로 돌아간다");
     let mut sends = game.sends().into_iter();
     assert!(sends.any(|s| s.1 == 4), "싸우는 칸으로도 간다");
+}
+
+/// "여기에 먼저 모으기"는 가리킨 칸이 싸우는 동안에도 채운다. 사단의 몫과 전선의 비축을 넘어 가득 채운다.
+#[test]
+fn a_rally_fills_its_province_in_a_battle_too() {
+    let play = |rally: bool| {
+        let mut world = field(9);
+        world.provinces[7].hub = 1;
+        add_division(&mut world, 1, 8, None);
+        let mut game = Match::new(world);
+        game.set_stock(1, 6000);
+        break_in(&mut game, 2, 8, 7);
+        game.look();
+        if rally {
+            let (province, on) = (p(7), true);
+            game.staffs[0]
+                .order(&Order::Rally { province, on })
+                .unwrap();
+        }
+        for _ in 0..120 {
+            // 아무도 다치지 않으므로 채우는 것은 비축뿐이다.
+            for d in &mut game.state.divisions {
+                (d.org, d.strength) = (1000, 10_000);
+            }
+            game.step(Vec::new());
+            assert!(game.state.is_embattled(p(7)));
+        }
+        game.stock(7)
+    };
+    let (rallied, left) = (play(true), play(false));
+    assert!(rallied > 1500 && left < 1300, "{rallied} {left}");
 }
 
 /// 적의 칸에서 싸우는 사단이 받지 못하는 까닭은 떠나온 칸이 정한다.
