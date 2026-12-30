@@ -182,9 +182,22 @@ export async function run(page: Page, ticks: number, condition = "false", caught
   return seen;
 }
 
-/** Lets some ticks go by: commands are applied in the next one. */
+/**
+ * Lets some ticks go by: commands are applied in the next one. A few go by at half a second each, whatever the speed of the
+ * match: the pause gets to the server before the next one even when the page hears of a tick late. At the last speed a busy
+ * machine lets fifteen more go by. Only the host can do that.
+ */
 export async function advance(page: Page, ticks = 2) {
+  const speed = await page.evaluate(() => (window.sandtable.store.isHost ? window.sandtable.store.status!.speed : 0));
+  const slow = ticks <= 6 && speed > 2;
+  if (slow) await setSpeed(page, 2);
   await run(page, ticks);
+  if (slow) await setSpeed(page, speed);
+}
+
+async function setSpeed(page: Page, speed: number) {
+  await page.evaluate((speed) => window.sandtable.session.send({ case: "setSpeed", value: { speed } }), speed);
+  await page.waitForFunction((speed) => window.sandtable.store.status!.speed === speed, speed);
 }
 
 /** All initial contacts are one connected front on this generated map. */
