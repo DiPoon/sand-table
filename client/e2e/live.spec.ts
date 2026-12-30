@@ -62,15 +62,19 @@ test("what is held down survives the ticks", async ({ context }) => {
 
   await test.step("building tools draw over every province on the way", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
+    const list = a.locator("button.fold", { hasText: "자동 생산 목록" });
+    await list.click(); // folded: it covers the cells where the strokes begin
+    await expect(list).toHaveAttribute("aria-expanded", "false");
     for (const [tool, keys, kind, count] of [
       ["철도", row("c", 2, 7), WorkKind.RAIL, 5],
       ["허브", row("a", 4, 7), WorkKind.HUB, 4],
-      ["생산 시설", row("c", 5, 7), WorkKind.FACTORY, 3], // the list at the side covers the others by now
+      ["생산 시설", row("c", 5, 7), WorkKind.FACTORY, 3],
     ] as const) {
       await a.locator(".build-tool", { hasText: tool }).click();
       await draw(a, keys);
       await expect.poll(async () => (await works(kind)).length, { message: tool, intervals: [50] }).toBe(count);
     }
+    await list.click();
     await a.keyboard.press("Escape");
   });
 
