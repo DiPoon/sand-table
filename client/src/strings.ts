@@ -1324,6 +1324,7 @@ export const S = {
     stayed: (name: string) => `${name} · 모두 모였습니다. 작전 실행(V)을 누르면 야전군의 작전으로 돌아갑니다.`,
     rejoined: (name: string) => `${name} · 모두 모였습니다. 야전군의 작전으로 돌아갑니다.`,
     moored: (name: string) => `${name} · 바다에 모두 모였습니다. 맡은 작전은 뭍에 있어 바다에서는 잇지 못합니다. 군함과 함께 골라 건너편을 우클릭하면 함께 건너고, 내 해안을 우클릭하면 내립니다.`,
+    adrift: (name: string) => `${name} · 사단이 모두 바다에 서서 명령을 기다립니다. 조직력은 뭍에서만 돌아오니 내 해안으로 우클릭하세요.`,
     apart: (name: string) => `${name} · 바다에 있거나 바다 건너에 있어 따라가지 못하는 사단이 있습니다. 우클릭으로 데려오세요.`,
     secured: (name: string) => `${name}의 지역 점령 · 맡은 칸을 모두 확보했습니다. 계속 지킵니다.`,
   } satisfies Record<ArmyEventKind, (name: string, more: boolean) => string>,

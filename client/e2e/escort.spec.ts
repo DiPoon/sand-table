@@ -91,8 +91,9 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
   });
 
   await test.step("they set out together, and whoever is first on the water has the warships beside it", async () => {
-    // On every tick: a division at sea with nobody ahead of it is where the warships are.
-    await page.evaluate(() => {
+    // On every tick: a division at sea with nobody ahead of it is where the warships are. When the server's words come late they
+    // may be there first, and wait in the next waters.
+    await page.evaluate((late) => {
       const g = window.sandtable as unknown as { store: Window["sandtable"]["store"]; alone: number[]; beside: number };
       [g.alone, g.beside] = [[], 0];
       let last = -1;
@@ -106,11 +107,11 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
         const first = Math.min(...left.map((d) => d.path.length));
         const ahead = left.filter((d) => d.path.length === first && store.afloat(d));
         if (!ahead.length) return;
-        if (ahead.some((d) => convoy.ships.some((id) => store.division(id)?.province === d.province))) g.beside++;
+        if (ahead.some((d) => convoy.ships.some((id) => [d.province, ...(late ? [d.path[0]] : [])].includes(store.division(id)?.province ?? -1)))) g.beside++;
         else g.alone.push(last);
       };
       look();
-    });
+    }, !!process.env.E2E_LATE);
     await resume(page);
     await expect(card(page, `${fleet}함대`)).toContainText("호위 중", { timeout: 60_000 });
     await page.waitForFunction(() => {
