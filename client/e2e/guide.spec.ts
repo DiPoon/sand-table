@@ -195,6 +195,8 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     expect(first).toEqual(Array(3).fill({ kind: MissionKind.MAINLAND, running: true, destination: undefined }));
     await paused(page, false);
     await expect(text(page)).toContainText("생산이 많은 쪽이 이깁니다");
+    // Of a list as it starts: what is left over raises no division until the hubs are half full.
+    await expect(text(page)).toContainText("허브의 재고가 50%까지 찬 뒤에야 생산 시설과 새 사단에");
     await shot(page, "done");
   });
 

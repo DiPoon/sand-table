@@ -71,6 +71,7 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["europe", 8145, FAST],
   ["duel", 8146, undefined, OPPONENTS], // a match that is to be won: at FAST the marches of the staff can come some ticks late
   ["duel", 8147, FAST],
+  ["duel", 8174, FAST, OPPONENTS],
   ["europe", 8148, FAST, OPPONENTS],
   ["europe", 8149, FAST],
   ["europe", 8151, FAST],
@@ -83,6 +84,7 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["europe", 8158, FAST],
   ["europe", 8171, FAST],
   ["europe", 8172, FAST],
+  ["europe", 8173, FAST],
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */
@@ -119,10 +121,10 @@ export default defineConfig({
   // dissolve.spec.ts on 8132, dissolve-two.spec.ts on 8133
   // rejoin.spec.ts on 8134, and kept-plans.spec.ts on Europe on 8142 and on the symmetric map on 8143.
   // replay.spec.ts on the symmetric map on 8144, navy.spec.ts on Europe on 8145, and guide.spec.ts on the
-  // symmetric map on 8146, against an opponent, and 8147. watch.spec.ts on Europe on 8148, against opponents.
+  // symmetric map on 8146, against an opponent, and 8147. next-notices.spec.ts there on 8174, against one too. watch.spec.ts on Europe on 8148, against opponents.
   // dissolve-refused.spec.ts on Europe on 8149, navy-news.spec.ts on 8151, crossing.spec.ts on 8152, and
   // navy-port.spec.ts on 8153. enemy-ships.spec.ts on 8155, coast-front.spec.ts on 8156, lanes.spec.ts on 8157, escort.spec.ts on 8158.
-  // leaving.spec.ts on Europe on 8171, and commanders.spec.ts on 8172.
+  // leaving.spec.ts on Europe on 8171, commanders.spec.ts on 8172, and cards.spec.ts on 8173.
   webServer: external
     ? undefined
     : SERVERS.map(([scenario, usual, speeds, opponents]) => ({

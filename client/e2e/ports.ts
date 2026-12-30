@@ -16,4 +16,7 @@ export function port(usual: number): number {
 }
 
 /** The address of that server. */
-export const url = (usual: number) => `http://127.0.0.1:${port(usual)}`;
+export const url = (usual: number) => address(port(usual));
+
+/** The address of a port as it is: one that port() gave, or that was found while the check runs. */
+export const address = (real: number) => `http://127.0.0.1:${real}`;

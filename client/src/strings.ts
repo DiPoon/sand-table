@@ -115,7 +115,10 @@ export const S = {
     run: (): string => `명령은 적어 두었지만 군단은 아직 나서지 않았습니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
     found: (): string => "새 군단은 판이 흘러야 만들어집니다. 판이 멈춰 있으면 Space로 흐르게 하세요.",
     done: "모든 군단이 싸우러 갑니다. 길을 찾고 싸우고 회복하는 것은 군단이 알아서 합니다.",
-    spends: "남는 생산품도 저절로 쓰입니다.",
+    /** `goal`: how full the hubs are to be, in percent, before anything is built or raised, or 0 for no such thing. */
+    spends: (goal: number) => goal
+      ? `생산품은 싸우느라 잃은 병력을 채우는 데 먼저 쓰이고, 허브의 재고가 ${goal}%까지 찬 뒤에야 생산 시설과 새 사단에 쓰입니다. 이 차례는 경제 지도의 자동 생산 목록에서 바꿉니다.`
+      : "생산품은 싸우느라 잃은 병력을 채우는 데 먼저 쓰이고, 남는 것도 저절로 쓰입니다.",
     change: "명령은 언제든 바꿀 수 있습니다. 군단을 고르고 아래 목록에서 군단장을 앉히면 신중하게도 공격적으로도 싸웁니다.",
     aim: "시간이 끝날 때 위에 보이는 생산이 많은 쪽이 이깁니다.",
     paused: "지금은 판이 멈춰 있습니다. Space로 다시 시작하세요.",
@@ -411,12 +414,23 @@ export const S = {
     lostMany: (n: number) => `사단 ${n}개 소멸`,
     taken: (what: string, at: string) => `${at}의 ${what} 빼앗김`,
     takenMany: (n: number) => `시설이 있는 ${n}칸 빼앗김`,
+    /** The great ones, apart from the rest. */
+    takenBig: (what: string, at: string, more: number) => `${at}의 ${what} 빼앗김${more ? ` · 큰 도시 ${more}곳 더` : ""}`,
+    /** `step`: 1 of what is on its way, 2 when it is close, 3 when one level is left. */
+    brink: (share: string, limit: string, left: number, step: 1 | 2 | 3) => (step === 3
+      ? `한 레벨만 더 잃으면 항복 처리됩니다 · 생산 시설이 처음의 ${share} 남음`
+      : `${step === 2 ? "곧 항복하게 됩니다 · " : ""}생산 시설이 처음의 ${share}로 줄었습니다 · ${limit}보다 적어지면 항복(앞으로 ${left}레벨)`),
+    /** More went by than there is room for. */
+    folded: (n: number) => `외 ${n}개`,
     both: (a: string, b: string) => `${a}·${b}`,
     raised: (name: string) => `${name} 창설 완료`,
     raisedMany: (n: number) => `사단 ${n}개 창설 완료`,
     // `n`: how many of the new ones wait, 0 for the one that was told of
     raisedWait: (n: number) => `군단이 바다에 모여 있어 ${n ? `${n}개는 ` : ""}나온 곳에서 기다립니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요. 새 사단도 거기로 오고, 뭍에서는 조직력도 회복합니다`,
     waiting: (n: number) => `바다에 모인 군단이 부르지 않는 사단 ${n}개가 따로 기다립니다. 함께 건너려면 군단을 내 해안으로 우클릭해 모두 모으세요. 이 사단도 거기로 오고, 뭍에서는 조직력도 회복합니다`,
+    /** The same over the map: how to have them come along is said in the list. */
+    raisedWaitShort: (n: number) => `군단이 바다에 모여 있어 ${n ? `${n}개는 ` : ""}나온 곳에서 기다립니다 · 할 일은 "지난 알림"에`,
+    waitingShort: (n: number) => `바다에 모인 군단이 부르지 않는 사단 ${n}개가 따로 기다립니다 · 할 일은 "지난 알림"에`,
     built: (what: string, at: string, level: number) => `${at} ${what} 레벨 ${level} 완공`,
     builtRails: (edges: number) => `철도 ${edges}구간 완공`,
     builtMany: (n: number) => `시설 ${n}곳 완공`,
@@ -446,6 +460,11 @@ export const S = {
       advice === "all" || advice === "ways" ? `그 바다만 피하려면 경제 지도의 "${S.work.tool.waters}"로 칠하기` : "",
       (advice === "all" || advice === "port") && ports.length ? `${ports[0]}(으)로 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
     ].filter(Boolean).join(" · "),
+    /** What stands over the map of it: the rest is in the list. */
+    sunkShort: (amount: string, at: string, seas: number, days: number, more: boolean) =>
+      `바다에서 잃은 보급 ${days > 1 ? `${days}일째, 모두 ` : ""}${amount} · ${at}${seas > 1 ? ` 외 ${seas - 1}곳` : ""}${more ? ` · 할 일은 "${S.log.title}"에` : ""}`,
+    /** The same warships again. */
+    times: (text: string, n: number) => `${text} · ${n}번째`,
     arrived: (name: string, n: number, at: string, places: number) => `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 다 왔습니다`,
     shut: (at: string, first: boolean) => `${at} 항구로 오는 바닷길이 끊겨 보급을 멈췄습니다 · 보급을 잃은 바다에 내 군함을 세우거나 적 군함을 몰아내면 다시 보냅니다${first ? ` · 아예 보내지 않으려면 그 항구의 "${S.waters.closePort}"` : ""}`,
     quay: (at: string) => `${at}에 짓는 항구로 오는 배가 적 군함에 막혀 공사가 멈췄습니다 · 그 바다에 내 군함을 세우거나 적 군함을 몰아내면 이어 짓습니다`,
