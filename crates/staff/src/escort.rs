@@ -380,7 +380,7 @@ impl Desk {
             true => self.beside_the_first(map, escort),
             false => Some((escort.waters, Vec::new())),
         };
-        let lag = i64::try_from(self.lag).unwrap_or(i64::MAX);
+        let lag = i64::try_from(self.lag).map_or(MAX_LEAD, |lag| lag.min(MAX_LEAD));
         let Some((here, ahead)) = beside else {
             return true; // 떠 있는 사단이 없다. 군함은 있던 데서 기다린다.
         };
@@ -393,11 +393,18 @@ impl Desk {
             // 저마다 제 빠르기로 그 사단과 같은 틱에 닿게 나선다. 이미 나선 군함은 남은 틱이 함께 줄어 가던 대로 간다. 뷰가 늦으면 명령도 그만큼
             // 늦게 닿으므로 그만큼 먼저 낸다.
             let speed = map.unit_type(d.unit_type).speed;
+            // 벌써 앞 바다에 가 있는 군함은 거기서부터 센다.
+            let there = ahead.iter().position(|next| next.at == d.location);
+            let start = there.map_or(0, |at| at + 1);
+            // 군함이 닿은 것을 보고서 다음 걸음을 내면 늦으므로, 걸음을 더해 가며 쉬지 않고 가야 하는 데까지 센다.
             let mut takes = 0;
             let due = ahead.iter().enumerate().take_while(|(index, next)| {
-                takes += match index {
-                    0 => ticks(next.cost, d, speed),
-                    _ => steps(next.cost, speed),
+                if *index < start {
+                    return true;
+                }
+                takes += match *index == start {
+                    true => ticks(next.cost, d, speed),
+                    false => steps(next.cost, speed),
                 };
                 next.left <= takes + lag
             });
@@ -567,6 +574,10 @@ fn at_sea(map: &Map, d: &Division) -> Option<ProvinceId> {
     let sea = |p: ProvinceId| map.is_sea(p).then_some(p);
     sea(d.location).or_else(|| d.entered_from.and_then(sea))
 }
+
+/// 뷰가 늦을 때 군함이 먼저 나서는 틱의 한도. 먼저 나선 만큼 사단이 앞 바다에 군함 없이 남으므로, 늦음을 크게 잘못 재거나 접속이 잠깐
+/// 멎었던 뒤에도 군함이 멀리 앞서지 않게 한다. 가장 빠른 배속(초당 20틱)에서 0.4초다.
+const MAX_LEAD: i64 = 8;
 
 /// 맨 앞의 사단이 지날 바다.
 pub(crate) struct Ahead {
