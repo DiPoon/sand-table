@@ -1012,3 +1012,48 @@ fn a_division_sent_to_sea_stays_there_however_late_the_views() {
         assert_eq!(game.places()[1], p(15), "delay {delay}");
     }
 }
+
+/// 군함은 맨 앞의 사단보다 늦게 다음 바다에 닿지 않는다. 뷰가 늦으면 그만큼 먼저 나선다.
+#[test]
+fn an_escort_keeps_up_with_the_first_division_when_the_views_are_late() {
+    for delay in [0, 1, 2, 5] {
+        // 부두(1)와 건너편(8) 사이가 바다 여섯 칸이다.
+        let mut world = grid(10, 1, 2, 0);
+        world.unit_types = vec![infantry(), warship()];
+        world.unit_types[1].speed = 10; // 사단이 탄 배(8)보다 조금만 빠르다
+        world.initial_control[9] = Some(FactionId::from_index(1));
+        for sea in 2..8 {
+            flood(&mut world, sea, &[sea - 1, sea + 1]);
+        }
+        for lane in world.provinces.iter_mut().flat_map(|p| &mut p.lanes) {
+            lane.distance *= 4; // 한 칸이 스무 틱쯤이다
+        }
+        world.provinces[0].factory = 1;
+        world.provinces[9].factory = 1;
+        for at in [1, 1, 3] {
+            add_division(&mut world, 0, at, None);
+        }
+        world.initial_divisions[2].unit_type = UnitTypeId(1);
+        let mut game = Late::new(world, delay);
+        game.order(&Order::Escort {
+            ships: vec![DivisionId(3)],
+            troops: vec![DivisionId(1), DivisionId(2)],
+            to: p(8),
+        });
+        let mut waited = 0;
+        for tick in 0..800 {
+            game.lead(1);
+            let [first, second, ship] = game.places()[..] else {
+                panic!();
+            };
+            let ahead = first.max(second).0;
+            if (2..8).contains(&ahead) {
+                assert!(ship.0 >= ahead, "delay {delay}, tick {tick}: {ahead}");
+                waited += usize::from(ship.0 > ahead);
+            }
+        }
+        assert_eq!(game.places()[..2], [p(8); 2], "delay {delay}");
+        // 앞서 가 기다리는 것도 늦은 만큼을 넘지 않는다. 늦지 않으면 늘 같은 틱에 닿는다.
+        assert!(waited <= 6 * delay, "delay {delay}: {waited}");
+    }
+}

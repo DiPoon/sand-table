@@ -54,6 +54,8 @@ pub(crate) struct Desk {
     pub put_off: Vec<ArmyId>,
     /// 이 뷰에서 다 모였는지를 이미 본 조직. 다시 접속했을 때만 있고, 다음 뷰까지 또 보지 않는다.
     pub gathering: Vec<ArmyId>,
+    /// 낸 이동이 다음 틱보다 몇 틱 늦게 적용되는가. 낸 것이 뷰에 보일 때 안다. 뷰가 늦지 않으면 0이다.
+    pub lag: u64,
 }
 
 /// 정할 때 쓰는 탐색과 배치의 버퍼, 그리고 기억해 둔 비용. 참모가 들고 있다.
@@ -121,6 +123,7 @@ impl Desk {
             leaving: Vec::new(),
             put_off: Vec::new(),
             gathering: Vec::new(),
+            lag: 0,
         }
     }
 

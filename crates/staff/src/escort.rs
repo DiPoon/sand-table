@@ -378,8 +378,9 @@ impl Desk {
         });
         let beside = match escort.sailing {
             true => self.beside_the_first(map, escort),
-            false => Some((escort.waters, None)),
+            false => Some((escort.waters, Vec::new())),
         };
+        let lag = i64::try_from(self.lag).unwrap_or(i64::MAX);
         let Some((here, ahead)) = beside else {
             return true; // 떠 있는 사단이 없다. 군함은 있던 데서 기다린다.
         };
@@ -389,12 +390,23 @@ impl Desk {
                 return false;
             };
             let d = &self.divisions[i];
-            // 저마다 제 빠르기로 그 사단과 같은 틱에 닿게 나선다. 이미 나선 군함은 남은 틱이 함께 줄어 가던 대로 간다.
+            // 저마다 제 빠르기로 그 사단과 같은 틱에 닿게 나선다. 이미 나선 군함은 남은 틱이 함께 줄어 가던 대로 간다. 뷰가 늦으면 명령도 그만큼
+            // 늦게 닿으므로 그만큼 먼저 낸다.
             let speed = map.unit_type(d.unit_type).speed;
-            let ahead = ahead.as_ref();
-            let ahead = ahead.filter(|n| n.left <= ticks(n.cost, d, speed));
-            let at = ahead.map_or(here, |n| n.at);
-            if d.path.back().copied().unwrap_or(d.location) == at {
+            let mut takes = 0;
+            let due = ahead.iter().enumerate().take_while(|(index, next)| {
+                takes += match index {
+                    0 => ticks(next.cost, d, speed),
+                    _ => steps(next.cost, speed),
+                };
+                next.left <= takes + lag
+            });
+            // 뷰가 늦으면 다음 바다에 닿은 것을 보고 그다음으로 내보내서는 늦을 수 있어, 때가 된 데까지 한 번에 보낸다.
+            let due = due.take(if lag > 0 { ahead.len() } else { 1 }).count();
+            let at = due.checked_sub(1).map_or(here, |last| ahead[last].at);
+            let bound = d.path.back().copied().unwrap_or(d.location);
+            // 벌써 더 앞으로 간 군함을 도로 부르지 않는다.
+            if bound == at || ahead[due..].iter().any(|next| next.at == bound) {
                 return true;
             }
             let went = self.send_division(map, pathfinder, ship, at).is_ok();
@@ -447,26 +459,44 @@ impl Desk {
         Some(way)
     }
 
-    /// 떠 있는 사단 가운데 맨 앞의 것이 있는 바다와, 거기서 바다로 더 가면 다음 바다.
+    /// 떠 있는 사단 가운데 맨 앞의 것이 있는 바다와, 거기서 바다로 더 가면 지날 바다들.
     pub(crate) fn beside_the_first(
         &self,
         map: &Map,
         escort: &Escort,
-    ) -> Option<(ProvinceId, Option<Ahead>)> {
+    ) -> Option<(ProvinceId, Vec<Ahead>)> {
         let troops = escort.troops.iter();
         let troops = troops.filter_map(|&id| self.find_division(id));
-        let troops = troops.map(|i| &self.divisions[i]);
-        let troops = troops.filter_map(|d| Some((d, at_sea(map, d)?)));
+        let troops: Vec<_> = troops.map(|i| &self.divisions[i]).collect();
+        let afloat = troops.iter().filter_map(|d| Some((*d, at_sea(map, d)?)));
         // 갈 길이 남은 사단 가운데 가장 앞선 것. 모두 서 있으면 번호가 가장 작은 것이다.
-        let first = troops.min_by_key(|(d, _)| (d.path.is_empty(), d.path.len(), d.id));
-        let (first, here) = first?;
-        let next = first.next_province().filter(|&p| map.is_sea(p));
-        let ahead = next.and_then(|at| {
-            let mut lanes = map.lanes(here).iter();
-            let cost = lanes.find(|lane| lane.to == at)?.cost?;
-            let left = ticks(cost, first, map.rules.transport_speed);
-            Some(Ahead { at, cost, left })
-        });
+        let first = afloat.min_by_key(|(d, _)| (d.path.is_empty(), d.path.len(), d.id));
+        // 뷰가 늦으면 배에 탄 것을 보았을 때는 이미 얼마쯤 간 뒤다. 그래서 타고 있는 사단부터 본다.
+        let boards = |d: &&&Division| d.next_province().is_some_and(|p| map.is_sea(p));
+        let boarding = match first {
+            None if self.lag > 0 => troops.iter().filter(boards).min_by_key(|d| d.path.len()),
+            _ => None,
+        };
+        let (first, start) = first.or(boarding.map(|d| (*d, d.location)))?;
+        let speed = map.rules.transport_speed;
+        let (mut ahead, mut from, mut left) = (Vec::new(), start, 0);
+        for &at in first.path.iter().take_while(|&&p| map.is_sea(p)) {
+            let cost = map.lanes(from).iter().find(|lane| lane.to == at);
+            let Some(cost) = cost.and_then(|lane| lane.cost) else {
+                break;
+            };
+            left += match ahead.is_empty() {
+                true => ticks(cost, first, speed),
+                false => steps(cost, speed),
+            };
+            ahead.push(Ahead { at, cost, left });
+            from = at;
+        }
+        // 타고 있는 사단에게는 곧 뜰 바다가 지금 있는 바다다.
+        let here = match boarding {
+            Some(_) if !ahead.is_empty() => ahead.remove(0).at,
+            _ => start,
+        };
         Some((here, ahead))
     }
 
@@ -538,10 +568,10 @@ fn at_sea(map: &Map, d: &Division) -> Option<ProvinceId> {
     sea(d.location).or_else(|| d.entered_from.and_then(sea))
 }
 
-/// 맨 앞의 사단이 가고 있는 다음 바다.
+/// 맨 앞의 사단이 지날 바다.
 pub(crate) struct Ahead {
     pub at: ProvinceId,
-    /// 거기까지의 거리에 든 비용.
+    /// 바로 앞 칸에서 거기까지의 거리에 든 비용.
     cost: i64,
     /// 그 사단이 닿기까지 남은 틱.
     left: i64,
@@ -549,6 +579,11 @@ pub(crate) struct Ahead {
 
 /// `cost`인 구간을 이만큼의 빠르기로 마저 가는 데 드는 틱.
 fn ticks(cost: i64, d: &Division, speed: i64) -> i64 {
+    steps(cost - d.progress, speed)
+}
+
+/// 처음부터 끝까지 가는 데 드는 틱.
+fn steps(cost: i64, speed: i64) -> i64 {
     let step = speed * 1000;
-    (cost - d.progress + step - 1) / step // 올림
+    (cost + step - 1) / step // 올림
 }
