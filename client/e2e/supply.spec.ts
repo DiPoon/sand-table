@@ -72,11 +72,13 @@ test("products on their way, and what the player does about them", async ({ page
   await pause(page);
   for (const p of [page, other]) await p.locator('.mapmodes button[data-mode="economy"]').click();
   await page.locator(".works .fold").click(); // the rear lies under the list
-  // Paused until it looks: the first products come to b07 in the ticks 7 to 26 only, half a second at this speed.
-  await page.locator(".speed", { hasText: "5" }).click();
+  // Paused until it looks, and four ticks a second until then: the first products come to b07 in the ticks 7 to 26 only.
+  await page.locator(".speed", { hasText: "3" }).click();
 
   await test.step("a province tells what comes, what leaves and what is used there", async () => {
     expect((await run(page, 60, `s.traffic(${await id(page, "b07")}).coming.some((t) => t.moved > 0)`)).ok).toBe(true);
+    // Here and not later: at the highest speed a factory may fill its province before the staff has sent for the products.
+    await expect(page.locator(".topbar .made .value")).toHaveText("+40 / 40");
     await open(page, "b07");
     await expect(panel(page).locator(".traffic.coming li").first()).toContainText(/^← .+\+\d+\/시간 · 남은 /);
     expect((await strokes(page))[COMING]).toBeGreaterThan(0);
@@ -96,6 +98,7 @@ test("products on their way, and what the player does about them", async ({ page
     const seen = await strokes(other);
     expect([seen[COMING], seen[GOING]]).toEqual([undefined, undefined]);
   });
+  await page.locator(".speed", { hasText: "5" }).click();
 
   await test.step("what can be pressed keeps its place while the rows below come and go", async () => {
     await open(page, "b01"); // a factory: its products leave in one go after another
@@ -149,7 +152,6 @@ test("products on their way, and what the player does about them", async ({ page
   });
 
   await test.step("a factory stands still when its province is full: told, marked, and over once the products are used", async () => {
-    await expect(page.locator(".topbar .made .value")).toHaveText("+40 / 40");
     expect((await run(page, 900, "s.stopped().length > 0")).ok).toBe(true);
     await page.locator(".pause", { hasText: "재개" }).click();
     const toast = page.locator(".toast", { hasText: "가득 차 생산 시설" });
@@ -168,8 +170,11 @@ test("products on their way, and what the player does about them", async ({ page
     await shot(page, "3-stopped");
     await page.locator(".works .fold").click();
     await page.locator('.claim[data-line="raise"] .switch').click();
+    // Slower, for the same reason: one could be full again by the pause. The other is the host since the reload.
+    await other.locator(".speed", { hasText: "3" }).click();
     expect((await run(page, 200, "s.stopped().length === 0 && s.books.made === s.books.potential")).ok, "they run again").toBe(true);
     await expect(page.locator(".topbar .made .value")).not.toHaveClass(/wasting/);
+    await other.locator(".speed", { hasText: "5" }).click();
     expect(await page.evaluate((raise) => [...window.sandtable.store.production.works.values()].includes(raise), ProductionKind.RAISE)).toBe(true);
     await page.locator(".works .fold").click();
   });

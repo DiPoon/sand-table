@@ -57,7 +57,7 @@ impl Session {
         Self::default()
     }
 
-    /// 다음 스냅샷부터, 참모가 낸 이동과 편입마다 서버의 답을 [`Session::hear`]로 들려주겠다고 한다([`Staff::expect_answers`]).
+    /// 다음 스냅샷부터, 참모가 낸 이동과 편입과 해체마다 서버의 답을 [`Session::hear`]로 들려주겠다고 한다([`Staff::expect_answers`]).
     pub fn expect_answers(&mut self) {
         self.answers = true;
     }

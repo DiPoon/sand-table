@@ -1094,7 +1094,13 @@ export class Store {
     };
     const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
     const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];
-    for (const d of this.divisions) if (d.own) d.lack = this.still(divisions.get(d.id), [d.enteredFrom < 0 ? d.province : d.enteredFrom]);
+    for (const d of this.divisions) {
+      if (!d.own) continue;
+      const at = d.enteredFrom < 0 ? d.province : d.enteredFrom;
+      d.lack = this.still(divisions.get(d.id), [at]);
+      // Nor is one that was driven back to its ships: at sea nothing gets to any.
+      if (d.lack === Lack.CUT && (this.static?.isSea(d.province) || this.isJoined(at))) d.lack = Lack.UNSPECIFIED;
+    }
     for (const w of this.works) w.lack = this.still(works.get(w.id), w.kind === WorkKind.RAIL ? [w.province, w.other] : [w.province]);
   }
 
@@ -1102,6 +1108,17 @@ export class Store {
   private still(lack: Lack | undefined, at: number[]): Lack {
     const over = lack === Lack.FIGHTING && at.every((p) => this.provinces[p]?.own && !this.provinces[p].inBattle);
     return lack === undefined || over ? Lack.UNSPECIFIED : lack;
+  }
+
+  /** Whether supply gets to a province of the player's by now, over land without a battle: a hub was built there, or a way opened. */
+  private isJoined(at: number): boolean {
+    const open = (p: number) => !!this.provinces[p]?.own && !this.provinces[p].inBattle && !!this.static?.passable(p);
+    const land = new Set(open(at) ? [at] : []);
+    for (const here of land) {
+      if (this.provinces[here].hub > 0 || this.provinces[here].factory > 0) return true;
+      for (const next of this.static!.neighbours[here]) if (open(next)) land.add(next);
+    }
+    return false;
   }
 
   /** Works out what went along each segment: only what is on the way is told. */

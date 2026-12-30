@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Halt, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Lack, MissionKind, ProductionKind, ProductionProgress } from "./gen/sandtable/v1/staff_pb";
-import { adviceFor, cutOff, fullText, haltText, lackText, shortIn, Survey, urgent } from "./lack";
+import { adviceFor, cutOff, fullText, haltText, lackText, lackWord, shortIn, Survey, urgent } from "./lack";
 import { type Army, type Division, type Standing, StaticInfo, Store, type Work } from "./store";
 import { placeName } from "./names";
 import { S } from "./strings";
@@ -29,9 +29,18 @@ describe("why a division goes short", () => {
     expect(abroad(Lack.FIGHTING)).toContain("도 교전 중이라 받지 못함");
     expect(abroad(Lack.CUT)).toContain("의 보급이 끊김");
     store.provinces[0].controller = 2;
-    expect(abroad(Lack.CUT)).toContain("을 잃어 받지 못함");
+    expect(abroad(Lack.CUT)).toBe(S.lackBehind.lost(placeName(store.static, 0)));
     expect(abroad(Lack.CUT, -1)).toBe(S.lackBehind.sea);
+    // The word that the list and the card have for it.
+    for (const text of [S.lackBehind.sea, S.lackBehind.lost("")]) expect(text).toContain(S.lackShort[Lack.CUT]);
     expect(lackText(store, division(3, 0, Lack.UNSPECIFIED))).toBe("");
+  });
+
+  it("calls one that is cut off by the same word wherever it fights: the card of its corps counts it", () => {
+    const store = makeStore();
+    const word = (lack: Lack, province = 1) => lackWord(store, { ...division(2, province, lack), enteredFrom: -1 });
+    expect([word(Lack.CUT), word(Lack.CUT, 0)]).toEqual(Array(2).fill(S.lackShort[Lack.CUT]));
+    expect(word(Lack.FIGHTING)).toBe(S.lackShortBehind);
   });
 
   it("is for the player to act on when nothing can come, or too little comes to one that is worn", () => {

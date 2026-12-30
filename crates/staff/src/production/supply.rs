@@ -918,7 +918,11 @@ fn lacking(
             Some(at) if (at == stands || !d.retreating) && !net.is_reached(view, at) => {
                 Some(Lack::Cut)
             }
-            Some(at) if hurt => short(at),
+            // 포위된 채 싸우는 제 허브나 공장에는 보낼 길이 없지만, 거기가 근원이라 끊긴 것은 아니다. 재고가 없는 것이다.
+            Some(at) if hurt => match short(at) {
+                Some(Lack::Cut) if net.is_reached(view, at) => Some(Lack::Empty),
+                lack => lack,
+            },
             Some(_) => None,
             // 적의 칸에 있고, 떠나온 칸에서도 받지 못한다. 배로 왔거나, 잃었거나, 거기서도 싸우고 있다. 물러나는
             // 사단은 곧 떠나므로 끊긴 것이 아니다: 그렇게 말하면 이어진 칸에 닿은 뒤에도 한동안 남는다.

@@ -225,6 +225,24 @@ describe("Store", () => {
     expect(store.division(1)?.lack).toBe(Lack.UNSPECIFIED);
   });
 
+  it("forgets that a division was cut off once a hub stands on its land", () => {
+    const [here, next] = [store.provinces[0], store.provinces[1]];
+    const told = () => {
+      store.planned(wire(StaffPlanSchema, { supply: { divisions: [{ id: 1, why: Lack.CUT }] } }));
+      return store.division(1)?.lack;
+    };
+    [here.hub, here.factory] = [0, 0];
+    expect(told()).toBe(Lack.CUT);
+    here.hub = 1; // the staff looks again only some ticks later
+    expect(told()).toBe(Lack.UNSPECIFIED);
+    [here.hub, here.factory] = [0, 1]; // products come from it as well
+    expect(told()).toBe(Lack.UNSPECIFIED);
+    [here.factory, next.hub] = [0, 1];
+    expect(told()).toBe(Lack.UNSPECIFIED);
+    next.inBattle = true;
+    expect(told()).toBe(Lack.CUT);
+  });
+
   it("follows what is on the way from delta to delta", () => {
     const flow = () => store.rails[0].flow;
     store.delta(wire(DeltaSchema, { tick: 11n, sends: [{ id: 3, left: 1000n, moved: 4000n }, { id: 7, path: [1, 0], left: 9000n, moved: 1000n }], finishedSends: [4, 6] }));

@@ -1479,6 +1479,30 @@ fn a_division_that_fights_is_told_that_it_is_cut_off() {
     }
 }
 
+/// 포위된 제 허브나 공장을 지키며 싸우는 사단은 끊긴 것이 아니다. 온전할 때는 말할 것이 없고, 다치면 재고가 없는 것이다.
+#[test]
+fn a_division_that_holds_its_own_source_is_not_told_that_it_is_cut_off() {
+    let hold = |hub: u8, factory: u8, lost: i32| {
+        let mut world = field(9);
+        (world.provinces[7].hub, world.provinces[7].factory) = (hub, factory);
+        add_division(&mut world, 1, 8, None);
+        let mut game = Match::new(world);
+        for at in [6, 16] {
+            game.take(at, 1);
+        }
+        break_in(&mut game, 2, 8, 7);
+        game.hurt(1, lost);
+        game.look();
+        game.lack(1)
+    };
+    for (hub, factory) in [(1, 0), (0, 1)] {
+        assert_eq!(hold(hub, factory, 0), None, "{hub} {factory}");
+        let lack = hold(hub, factory, 4_000);
+        assert_eq!(lack, Some(Lack::Empty), "{hub} {factory}");
+    }
+    assert_eq!(hold(0, 0, 4_000), Some(Lack::Cut));
+}
+
 /// 서버가 조직력을 되돌려 주는 사단과, 참모가 끊겼다고 하지 않는 사단은 언제나 같다. 규칙이 두 곳에 있으므로 아무렇게나 도는
 /// 판에서 틱마다 견준다.
 #[test]
