@@ -5,6 +5,7 @@ import { Ending, Lack, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { doing, leftOut } from "./roster";
 import { directlyLed, standApart, standing } from "./standing";
 import { type Army, type Division, type Mission, Store, StaticInfo } from "./store";
+import { S } from "./strings";
 
 // Ours are 0 and 1, the enemy's is 2. Cautious corps set out at 90% organization, balanced ones at 65%.
 const st = new StaticInfo(create(StaticDataSchema, {
@@ -146,6 +147,10 @@ describe("what a corps is at", () => {
       expect(told(army(1, { destination: 0, wait })).text.split("보급이 끊").length).toBe(2);
     }
     expect(told(army(9, { field: true }), [army(1, { parent: 9 }), army(2, { parent: 9 })]).cut).toBe(2);
+    // With what there is to do, on the mark as well as in the text.
+    expect(told(army(1)).cutText).toBe(S.standing.cutText(1, S.remedy.way));
+    expect(told(army(1)).text).toContain(S.remedy.way);
+    expect(told(army(1, { destination: 0, wait: Wait.RECOVERING })).text).toContain(S.remedy.way);
   });
 
   it("says that it gathers, and then that all are there and the player has to say", () => {

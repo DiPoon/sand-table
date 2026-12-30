@@ -7,6 +7,7 @@ import { Lack, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
 import { alarms, alarmText } from "./alarm";
 import { convoyText } from "./fleets";
 import { placeName } from "./names";
+import { remedyText } from "./lack";
 import { independent } from "./ops";
 import { doing, leftOut } from "./roster";
 import type { Army, Division, Escort, Store } from "./store";
@@ -21,6 +22,8 @@ export interface Standing {
   waits: boolean;
   /** How many of its divisions are cut off from supply, whatever it is at, if any. They are to be told of before a battle wears them. */
   cut?: number;
+  /** What there is to do about those, at length. */
+  cutText?: string;
 }
 
 /** The divisions that follow the orders of a corps or a field army, as far as they have no direct order. */
@@ -93,41 +96,43 @@ export function standing(store: Store, army: Army, plans: readonly Army[]): Stan
   // Of a few that cross it is told at length only, if the others wait for something or an enemy comes at them.
   // That nobody is left to go may well be since they cross.
   const others = !all && (urgent || (own.waits && army.wait !== Wait.NO_DIVISIONS));
-  return others ? { ...own, text: `${own.text} · ${convoy.short}` } : { ...crossing, ...(own.cut && { cut: own.cut }) };
+  return others ? { ...own, text: `${own.text} · ${convoy.short}` } : { ...crossing, ...(own.cut && { cut: own.cut, cutText: own.cutText }) };
 }
 
 /** Whether it waits for its divisions to recover: that they do not where no supply gets to is told of with it. */
 const rests = ({ wait, destination }: Army): boolean => wait === Wait.RECOVERING || (wait === Wait.PARTIAL && destination !== undefined);
 
-/** How many divisions of a corps, or of all the corps of a field army, are cut off from supply. */
-function cutOffIn(store: Store, army: Army, plans: readonly Army[]): number {
+/** The divisions of a corps, or of all the corps of a field army, that are cut off from supply. */
+function cutOffIn(store: Store, army: Army, plans: readonly Army[]): Division[] {
   const corps = new Set(army.field ? plans.filter((a) => a.parent === army.id).map((a) => a.id) : [army.id]);
-  let n = 0;
-  for (const d of store.divisions) if (d.lack === Lack.CUT && d.own && corps.has(d.army)) n++;
-  return n;
+  return store.divisions.filter((d) => d.lack === Lack.CUT && d.own && corps.has(d.army));
 }
 
 /** The same but for its convoys. The word for the card stays as it is where some are cut off: a card that grew would push the others from under the pointer. */
 function withoutConvoy(store: Store, army: Army, plans: readonly Army[]): Standing & { urgent?: boolean } {
-  const cut = cutOffIn(store, army, plans);
-  const told = atWork(store, army, plans, cut);
-  if (!cut) return told;
+  const those = cutOffIn(store, army, plans);
+  const cut = those.length;
+  if (!cut) return atWork(store, army, plans);
+  const remedy = remedyText(store, those);
+  const told = atWork(store, army, plans, cut, remedy);
+  const cutText = S.standing.cutText(cut, remedy);
   return {
     ...told,
     cut,
-    text: rests(army) ? told.text : `${told.text} · ${S.standing.cutText(cut)}`,
+    cutText,
+    text: rests(army) ? told.text : `${told.text} · ${cutText}`,
   };
 }
 
 /** The same but for its divisions that cross the sea along with warships. `urgent`: an enemy comes at it. */
-function atWork(store: Store, army: Army, plans: readonly Army[], cut: number): Standing & { urgent?: boolean } {
+function atWork(store: Store, army: Army, plans: readonly Army[], cut = 0, remedy = ""): Standing & { urgent?: boolean } {
   const { wait, destination } = army;
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
   if (wait === Wait.PAUSED && army.gathered && (army.queue.length || army.parent)) return { short: S.standing.gathered, text: army.queue.length ? S.standing.gatheredText : S.standing.stayedText, waits: true };
   if (wait !== Wait.UNSPECIFIED) {
     const n = rests(army) ? recovering(store, army, plans) : 0;
     const over = wait === Wait.NO_PATH ? overLand(store, army, plans) : undefined;
-    const text = over ? S.noWayByLand(kind === MissionKind.OCCUPY) : over === false ? S.standing.overseasText : waitLabel(wait, kind, n, rests(army) ? cut : 0);
+    const text = over ? S.noWayByLand(kind === MissionKind.OCCUPY) : over === false ? S.standing.overseasText : waitLabel(wait, kind, n, rests(army) ? cut : 0, remedy);
     let short = over === false ? S.standing.overseas : S.standing.short[wait];
     if (wait === Wait.RECOVERING && (n || cut)) short = S.standing.recovering(n, cut);
     else if (wait === Wait.PARTIAL && destination !== undefined) short = S.standing.gathering;

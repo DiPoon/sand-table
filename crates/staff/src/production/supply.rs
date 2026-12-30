@@ -856,8 +856,8 @@ impl Production {
     }
 }
 
-/// 다 차지 않았는데 칸에 쓸 것이 모자란 자기 사단과 그 까닭. 끊긴 칸에서 쉬는 사단은 온전해도 든다: 싸워서 깎이면 되찾지
-/// 못하므로, 깎이기 전에 알아야 한다.
+/// 다 차지 않았는데 칸에 쓸 것이 모자란 자기 사단과 그 까닭. 끊긴 칸의 사단은 싸우고 있어도, 온전하고 재고가 남아 있어도 든다:
+/// 깎이면 되찾지 못하므로 깎이기 전에 알아야 하고, 포위된 채 맞고 있을 때 가장 그렇다.
 ///
 /// 조직력에는 재고가 들지 않으므로 까닭도 하나뿐이다: 보급이 닿지 않는 칸에 있다.
 fn lacking(
@@ -886,7 +886,6 @@ fn lacking(
         let Some(stands) = station(map, view, d) else {
             continue;
         };
-        let fighting = view.provinces[stands.index()].in_battle;
         let hurt = missing(map, d) > 0;
         let short = |at: ProvinceId| {
             let stock = view.provinces[at.index()].own.map_or(0, |own| own.stock);
@@ -894,8 +893,10 @@ fn lacking(
             cells.get(&at).copied().flatten().filter(|_| !enough)
         };
         let lack = match place(d) {
-            // 재고가 있어도 끊긴 것은 끊긴 것이다: 조직력이 돌아오지 않는다.
-            Some(at) if at == stands && !fighting && !net.is_joined(at) => Some(Lack::Cut),
+            // 재고가 있어도 끊긴 것은 끊긴 것이다: 조직력이 돌아오지 않는다. 적의 칸에서 물러나는 사단은 곧 다른 칸에 선다.
+            Some(at) if (at == stands || !d.retreating) && !net.is_reached(view, at) => {
+                Some(Lack::Cut)
+            }
             Some(at) if hurt => short(at),
             Some(_) => None,
             // 적의 칸에 있고, 떠나온 칸에서도 받지 못한다. 배로 왔거나, 잃었거나, 거기서도 싸우고 있다. 물러나는
@@ -903,7 +904,10 @@ fn lacking(
             None => {
                 let from = d.own.as_ref().and_then(|own| own.entered_from);
                 let back = d.retreating || from.is_some_and(ours);
-                hurt.then_some(if back { Lack::Fighting } else { Lack::Cut })
+                // 떠나온 땅을 잃었으면 온전해도 끊긴 것이다. 배에서 막 내린 사단은 깎이면 말한다.
+                let lost = !back && from.is_some_and(|from| !map.is_sea(from));
+                let lack = if back { Lack::Fighting } else { Lack::Cut };
+                (hurt || lost).then_some(lack)
             }
         };
         out.extend(lack.map(|lack| (d.id, lack)));

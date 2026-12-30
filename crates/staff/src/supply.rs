@@ -302,6 +302,18 @@ impl<'a> Net<'a> {
         self.source(at).is_some_and(|pool| self.alive[pool])
     }
 
+    /// 이 칸에 보급이 닿는가. 싸우는 칸은 맞닿은 이어진 땅 가운데 하나에라도 근원이 있으면 닿는다: 고른 문([`Self::source`])이
+    /// 재고만 남은 끊긴 땅일 수 있다. 제가 근원이면 끊긴 것이 아니다.
+    pub(crate) fn is_reached(&self, view: &View, at: ProvinceId) -> bool {
+        if self.open[at.index()] {
+            return self.is_joined(at);
+        }
+        let here = &view.provinces[at.index()];
+        let roads = self.map.roads(at).iter().filter(|road| road.passable());
+        let mut beside = roads.filter_map(|road| self.pools[road.to.index()]);
+        sim::is_source(here.hub, here.factory) || beside.any(|pool| self.alive[pool])
+    }
+
     /// 이제부터 정하는 것이 덜 급한 것인가.
     pub(crate) fn set_patient(&mut self, patient: bool) {
         self.patient = patient;

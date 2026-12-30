@@ -110,6 +110,27 @@ function portless(store: Store, province: number, taken: ReadonlySet<number> = N
 }
 
 /**
+ * What there is to do for divisions that are cut off: to build a port where only ships can bring them supplies, which
+ * may be under way, or to open the way over land again. Some may need the one and some the other.
+ */
+export function cutRemedy(store: Store, divisions: readonly Division[]): { way: boolean; port: "" | "needed" | "coming" } {
+  const st = store.static!;
+  const shores = new Set<string>();
+  // Those that fight just off their ships need what the land they fight for will.
+  const landed = (d: Division) => abroad(store, d) && (d.enteredFrom < 0 || st.isSea(d.enteredFrom));
+  const places = new Map(divisions.map((d) => [abroad(store, d) && !landed(d) ? d.enteredFrom : d.province, landed(d)]));
+  for (const [at, taken] of places) shores.add(portless(store, at, taken ? new Set([at]) : NOTHING));
+  const way = shores.delete("");
+  return { way, port: !shores.size ? "" : [...shores].every((s) => s === "building") ? "coming" : "needed" };
+}
+
+/** The same at length. */
+export function remedyText(store: Store, divisions: readonly Division[]): string {
+  const { way, port } = cutRemedy(store, divisions);
+  return !port ? S.remedy.way : way ? S.remedy.both(S.remedy[port]) : S.remedy[port];
+}
+
+/**
  * Whether those that go ashore on this way, and on to its end, would stand on land that no ship brings supplies to until
  * a hub is built on its coast. Not where no hub would help, or one is being built.
  */

@@ -10,12 +10,12 @@ import {
 import { dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
-import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
+import { lackText, landsWithoutPort, portHint, remedyText, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, huntable, supplied } from "./enemy-ships";
 import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
 import { countOf, doing, leftOut, portOf, sections } from "./roster";
 import { Repeats, type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
-import { RAIL_DAY, Store, type Work } from "./store";
+import { type Division, RAIL_DAY, Store, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus } from "./ui/works";
 
@@ -1091,6 +1091,21 @@ describe("land over the sea without a port", () => {
     const { shore } = land();
     shore.strength += 1;
     expect(lackText(store, shore)).toBe(`${S.lackPortless.here} · ${S.cutWhole}`);
+  });
+
+  it("says what there is to do for a corps some of whose divisions are cut off, by what they need", () => {
+    const { shore, inland } = land();
+    const home = { ...shore, province: 0 };
+    const text = (...divisions: Division[]) => remedyText(store, divisions);
+    expect([text(shore), text(inland), text(shore, inland)]).toEqual(Array(3).fill(S.remedy.needed));
+    expect(text(home)).toBe(S.remedy.way);
+    expect(text(home, shore)).toBe(S.remedy.both(S.remedy.needed));
+    // One that fights just off its ship needs what the land will once it is taken.
+    store.provinces[5] = { ...store.provinces[5], controller: 2, own: undefined };
+    expect(text({ ...shore, enteredFrom: 3 })).toBe(S.remedy.needed);
+    store.provinces[5] = { ...store.provinces[5], controller: 1, own: { ...store.provinces[0].own! } };
+    store.works = [work()];
+    expect(text(shore)).toBe(S.remedy.coming);
   });
 
   it("does not take a port that is fought over for none", () => {

@@ -1416,6 +1416,36 @@ fn a_rested_division_is_told_that_it_is_cut_off() {
     }
 }
 
+/// 끊긴 칸의 사단은 싸우는 동안에도 끊겼다고 말한다. 온전하고 그 칸에 재고가 남아 있어도 그렇다. 이어진 땅이 맞닿아 있으면
+/// 싸우는 칸은 끊긴 것이 아니다.
+#[test]
+fn a_division_that_fights_is_told_that_it_is_cut_off() {
+    // 7에 선 사단이 8로 쳐 나가거나(`out`), 7에서 공격받는다.
+    let fight = |cut: bool, out: bool| {
+        let mut world = field(9);
+        add_division(&mut world, 1, 8, None);
+        let mut game = Match::new(world);
+        // 7에 맞닿은 것은 허브로 이어지는 6과, 혼자 떨어져 재고만 많은 16이다.
+        for at in [15, 17] {
+            game.take(at, 1);
+        }
+        game.take(6, usize::from(cut));
+        for at in [7, 16] {
+            game.set_stock(at, 500);
+        }
+        match out {
+            true => break_in(&mut game, 1, 7, 8),
+            false => break_in(&mut game, 2, 8, 7),
+        }
+        game.look();
+        game.lack(1)
+    };
+    for out in [false, true] {
+        assert_eq!(fight(true, out), Some(Lack::Cut), "{out}");
+        assert_eq!(fight(false, out), None, "{out}");
+    }
+}
+
 /// 서버가 조직력을 되돌려 주는 사단과, 참모가 끊겼다고 하지 않는 사단은 언제나 같다. 규칙이 두 곳에 있으므로 아무렇게나 도는
 /// 판에서 틱마다 견준다.
 #[test]

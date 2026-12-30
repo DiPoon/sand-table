@@ -813,6 +813,16 @@ export const S = {
   noRest: "그때까지 조직력도 돌아오지 않음",
   cutWhole: "지금은 온전하지만, 싸워서 깎이면 돌아오지 않음",
   unjoined: "내 허브나 공장과 내 땅으로 이어지지 않음",
+  /** What there is to do for those that are cut off. */
+  remedy: {
+    way: "길을 다시 이어야 함",
+    needed: "그 땅의 해안에 보급 허브를 지어야 함",
+    coming: "보급이 올 항구를 짓는 중",
+    /** Some of them can be reached by land, and others only by ship. */
+    both: (port: string) => `배로만 닿는 사단: ${port} · 나머지: 길을 다시 이어야 함`,
+    /** For the list of divisions, next to that it is cut off. */
+    short: { way: "길 잇기", needed: "허브 짓기", coming: "항구 짓는 중" },
+  },
   /** Of one that is cut off and too worn to break out. */
   trapped: "조직력이 모자라 스스로 뚫고 나오지 못함 · 밖에서 길을 열어 줘야 함",
   /** Where a division fights in land that is not its own: it draws on the province it came from. */
@@ -1262,7 +1272,7 @@ export const S = {
     /** Those that are cut off have their own mark on the card: the word is of them only if nobody else recovers. */
     recovering: (n: number, cut: number) => (n || !cut ? `회복 중 ${n}` : "보급 끊김"),
     cut: (n: number) => `! ${n}`,
-    cutText: (n: number) => `사단 ${n}개는 보급이 끊김 · 깎인 조직력이 돌아오지 않음 · 길을 다시 이어야 함`,
+    cutText: (n: number, remedy: string) => `사단 ${n}개는 보급이 끊김 · 깎인 조직력이 돌아오지 않음 · ${remedy}`,
     leaving: "적 후퇴 중",
     short: {
       [Wait.UNSPECIFIED]: "",
@@ -1570,8 +1580,8 @@ export function missionName({ kind, everyone, shore, borders, ports, coast }: Mi
 
 /** `resting` is how many divisions recover, if that is known. Without a `kind` it is about a direct movement. */
 /** `cut`: how many more would rest, but are cut off from supply. */
-export function waitLabel(wait: Wait, kind?: MissionKind, resting = 0, cut = 0): string {
-  const stuck = cut ? `사단 ${cut}개는 보급이 끊겨 회복하지 못함 · 길을 다시 이어야 함` : "";
+export function waitLabel(wait: Wait, kind?: MissionKind, resting = 0, cut = 0, remedy = ""): string {
+  const stuck = cut ? `사단 ${cut}개는 보급이 끊겨 회복하지 못함 · ${remedy}` : "";
   const both = (rest: string) => [resting && rest, stuck].filter(Boolean).join(" · ");
   if (wait === Wait.RECOVERING && (resting || cut)) return `대기 · ${both(`사단 ${resting}개 회복 중`)}`;
   if (wait === Wait.PARTIAL && kind === undefined) {
