@@ -165,7 +165,8 @@ pub(crate) fn raiders(world: &World, state: &State) -> BTreeMap<ProvinceId, Raid
     raiders
 }
 
-/// 부대가 병력과 조직력을 되찾을 때 쓰는 재고가 있는 칸. 사단이면 선 칸, 군함이면 항구다. 없으면 `None`이다.
+/// 부대가 되찾는 칸. 병력은 이 칸의 재고로 채우고, 조직력은 이 칸에 보급이 닿으면 재고 없이 돌아온다. 사단이면 선 칸,
+/// 군함이면 항구다. 없으면 `None`이다.
 pub(crate) fn depot(
     world: &World,
     provinces: &[ProvinceState],

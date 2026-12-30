@@ -347,3 +347,37 @@ pub(crate) fn followed(armies: &[Army], d: &Division) -> Option<usize> {
     let leaves_out = |army: &Army| army.destination.is_some() && army.leaves_out(d.id);
     effective(armies, d.corps?).filter(|&i| !leaves_out(&armies[i]))
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use sim::Engine;
+    use sim::testkit::{add_army, add_division, grid};
+    use view::View;
+
+    /// 바다에 모이는 군단은 부르지 않는 사단을 놓아주지만, 다 모인 다음 기다리는 동안에는 그 사단도 군단의 명령을 따른다.
+    /// 그 명단은 그동안 화면에 알리는 데에만 쓴다.
+    #[test]
+    fn a_corps_that_lies_at_sea_still_leads_whom_it_did_not_call() {
+        let mut world = grid(3, 1, 1, 0);
+        let corps = add_army(&mut world, 0, "A");
+        add_division(&mut world, 0, 0, Some(corps));
+        let state = Engine::new(world.clone()).initial_state(1);
+        let view = View::build(&world, &state, sim::FactionId::from_index(0));
+        let own = view.divisions[0].own.as_ref().unwrap();
+        let mut division = Division::seen(&view.divisions[0], own);
+        division.corps = Some(corps);
+
+        let sea = ProvinceId(1); // 어디가 바다인지는 부르는 쪽이 안다
+        let mut armies = [Army::corps(corps, "A".into())];
+        armies[0].push_order(1, Mission::Occupy(Vec::from([ProvinceId(0)])));
+        armies[0].rally(sea, true);
+        armies[0].leave_out(division.id);
+        assert_eq!(followed(&armies, &division), None);
+        armies[0].finish_rally_at(sea);
+        assert!(armies[0].leaves_out(division.id));
+        assert_eq!(followed(&armies, &division), Some(0));
+    }
+}

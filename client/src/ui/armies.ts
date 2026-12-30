@@ -175,7 +175,10 @@ export class ArmyBar {
   private dragged = false; // the click that ends a drag selects nothing
   private latest: Army[] = [];
   private picking = false; // several corps are picked
-  private shownSelected = 0;
+  /** The corps whose card is to be in view, or 0 for that of the fleet picked last. */
+  private selected = 0;
+  /** Its card may have moved: it is another, all of them were built anew while it was in view, or the player asked for it again. */
+  private moved = false;
   private shownFleets = "";
   private shownOrders = "";
   private readonly held: Press;
@@ -190,6 +193,13 @@ export class ArmyBar {
     this.cards.setAttribute("aria-label", S.armies);
     this.ghost = el("div", "army founding");
     this.rows = [el("div", "card-row", this.cards), el("div", "card-row", this.cards)];
+    // A narrower window, or tools beside them. Not when only a line comes to a card or goes: the player may have scrolled away.
+    let width = 0;
+    new ResizeObserver(() => {
+      const now = this.cards.clientWidth;
+      if (now !== width) this.show();
+      width = now;
+    }).observe(this.cards);
     this.loose = button(this.rows[0], "army loose");
     this.loose.dataset.army = "0";
     this.loose.title = S.roster.looseHint;
@@ -406,7 +416,6 @@ export class ArmyBar {
       card.classList.toggle("waiting", army !== store.army(army.id));
       card.classList.toggle("asked", state.asked.includes(army.id));
       card.replaceChildren();
-      card.title = army.name;
       const name = el("span", "army-name", card);
       if (!army.field) {
         const number = store.corpsNumber(army.id);
@@ -426,6 +435,7 @@ export class ArmyBar {
         if (waits && army.queue.length) el("span", "", line, S.mission[army.queue[0].kind]);
         note(line);
         box.classList.toggle("empty", !members.length);
+        card.title = `${army.name} · ${S.fieldStrength(members.length, divisions)}`;
         continue;
       }
       // A corps with orders of its own does not take part in those of its field army.
@@ -433,7 +443,8 @@ export class ArmyBar {
       box.classList.toggle("own-orders", own);
       const c = st.commander(army.commander);
       const commander = c ? c.name || c.key : S.noCommander;
-      el("span", "army-commander", card, commander).title = `${commander} · ${givesAll(st, army.commander)}`;
+      const lead = el("span", "army-lead", card);
+      el("span", "army-commander", lead, commander).title = `${commander} · ${givesAll(st, army.commander)}`;
       const line = el("span", "army-line", card);
       el("span", "", line, S.armyDivisions(troops.get(army.id) ?? 0));
       note(line);
@@ -442,8 +453,10 @@ export class ArmyBar {
       const receiver = store.production.receivers.find((r) => r.army === army.id);
       if (receiver) {
         const blocked = BLOCKED.has(receiver.progress);
-        el("span", blocked ? "army-receives blocked" : "army-receives", line, blocked ? S.receiveBlocked : S.receiveTag).title = S.receiveWhy[receiver.progress];
+        el("span", blocked ? "army-receives blocked" : "army-receives", lead, blocked ? S.receiveBlocked : S.receiveTag).title = S.receiveWhy[receiver.progress];
       }
+      // What a card has no room for ends in dots.
+      card.title = [army.name, ...[...lead.children, ...line.children].map((e) => e.textContent)].join(" · ");
     }
     const founding = store.plans.lineup().flatMap(({ id, place }) => (id < 0 ? [place] : []));
     this.ghost.remove();
@@ -508,7 +521,7 @@ export class ArmyBar {
 
   private draw(store: Store, state: ArmyBarState) {
     const st = store.static;
-    const { plans, tool, editing, erase } = state;
+    const { plans } = state;
     this.root.hidden = !st || (!plans.length && !store.divisions.some((d) => d.own && !store.plans.corpsOf(d)));
     if (!st || this.root.hidden) return;
     this.picking = state.picked.size > 0;
@@ -516,20 +529,48 @@ export class ArmyBar {
     // A drag holds on to its card: rebuild them when it is over.
     if (key !== this.shownArmies && !this.drag?.ghost) {
       this.shownArmies = key;
+      // Not back to it if the player has moved the cards away from it.
+      const seen = this.inView();
       this.buildCards(store, plans);
+      this.moved ||= seen;
     }
     this.showCards(store, state);
-    if (state.selected !== this.shownSelected) {
-      this.shownSelected = state.selected;
-      this.boxes.get(state.selected)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-
     const fleet = state.fleets.join();
-    if (fleet !== this.shownFleets) {
-      this.shownFleets = fleet;
-      const box = this.fleets.find((b) => Number(b.dataset.army) === state.fleets.at(-1));
-      box?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+    if (state.selected !== this.selected || fleet !== this.shownFleets) this.moved = true;
+    this.selected = state.selected;
+    this.shownFleets = fleet;
+    this.drawOrders(store, state);
+    // Last, as the tools beside the cards take their room.
+    if (this.moved) this.show();
+  }
+
+  /** Has the card of what is picked in view after the next update, wherever the player has moved the cards to. */
+  reveal() {
+    this.moved = true;
+  }
+
+  private show() {
+    this.moved = false;
+    this.picture()?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** The card of what is picked. */
+  private picture(): HTMLElement | undefined {
+    const fleet = Number(this.shownFleets.split(",").at(-1));
+    return this.boxes.get(this.selected) ?? this.fleets.find((b) => this.shownFleets && Number(b.dataset.army) === fleet);
+  }
+
+  private inView(): boolean {
+    const card = this.picture()?.getBoundingClientRect();
+    if (!card) return false;
+    const row = this.cards.classList.contains("stacked") ? this.rows.find((r) => r.contains(this.picture()!))! : this.cards;
+    const { left, right } = row.getBoundingClientRect();
+    return card.left >= left - 1 && card.right <= right + 1;
+  }
+
+  private drawOrders(store: Store, state: ArmyBarState) {
+    const st = store.static!;
+    const { plans, tool, editing, erase } = state;
 
     const army = plans.find((a) => a.id === state.selected);
     this.actionsRow.hidden = this.orders.hidden = !army;

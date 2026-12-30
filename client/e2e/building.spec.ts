@@ -194,8 +194,8 @@ test("build, widen, raise, order and capture", async ({ context }) => {
       await click(a, "b08", "right");
     }
     await a.keyboard.press("Escape");
-    await until(a, "more than the old railway could carry", `Math.abs(s.rails.find((r) => r.level === 2 && Math.abs(r.flow ?? 0) > 61)?.flow ?? 0) > 61`);
-    expect(await flow(a, "c05", "c06")).toBeGreaterThan(60);
+    // Seen in the tick itself: some ticks later nothing may be on the way there.
+    await until(a, "more than the old railway could carry", `Math.abs(rail("c05", "c06").flow ?? 0) > 60`);
     await shot(a, "2-wider-railway");
   });
 

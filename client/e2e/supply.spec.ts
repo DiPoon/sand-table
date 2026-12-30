@@ -152,7 +152,7 @@ test("products on their way, and what the player does about them", async ({ page
     await expect(page.locator(".topbar .made .value")).toHaveText("+40 / 40");
     expect((await run(page, 900, "s.stopped().length > 0")).ok).toBe(true);
     await page.locator(".pause", { hasText: "재개" }).click();
-    const toast = page.locator(".toast", { hasText: "가득 차 공장" });
+    const toast = page.locator(".toast", { hasText: "가득 차 생산 시설" });
     await expect(toast).toContainText("사단 창설을 켜면", { timeout: 30_000 });
     // It lets a little go now and then, until there is no room anywhere: only then the panel says so, and not that the products
     // leave soon or that their way is full. The match goes on for some ticks until the pause is heard, and one may run again.
@@ -164,7 +164,7 @@ test("products on their way, and what the player does about them", async ({ page
     }).toPass({ timeout: 60_000 });
     await expect(page.locator(".topbar .made .value")).toHaveClass(/wasting/);
     await open(page, "b01");
-    await expect(panel(page).locator(".full-here")).toContainText("칸이 가득 차 공장이 멈춤 · 닿는 허브에 자리가 거의 없습니다. 자동 생산 목록의 사단 창설을 켜면");
+    await expect(panel(page).locator(".full-here")).toContainText("칸이 가득 차 생산 시설이 멈춤 · 닿는 허브에 자리가 거의 없습니다. 자동 생산 목록의 사단 창설을 켜면");
     await shot(page, "3-stopped");
     await page.locator(".works .fold").click();
     await page.locator('.claim[data-line="raise"] .switch').click();
