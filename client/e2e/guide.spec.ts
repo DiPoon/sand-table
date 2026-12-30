@@ -214,7 +214,12 @@ test("a first match is followed along, and then not again", async ({ browser }) 
   await test.step("what was taught wins the match", async () => {
     await page.locator(".speed", { hasText: "5" }).click();
     await page.waitForFunction((ended) => window.sandtable.store.status!.phase === ended, MatchPhase.ENDED, { timeout: 120_000 });
-    await expect(page.locator(".result h2")).toHaveText("승리");
+    // Said when it is not won: how close it was, and how much the server refused, which it does to orders that come late.
+    const how = await page.evaluate(() => {
+      const { store, measured } = window.sandtable;
+      return JSON.stringify({ output: store.status!.result!.factions.map((f) => Number(f.output)), marches: measured.marches, refused: measured.refused });
+    });
+    await expect(page.locator(".result h2"), how).toHaveText("승리");
     await shot(page, "result");
   });
 
