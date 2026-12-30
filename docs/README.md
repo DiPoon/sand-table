@@ -234,6 +234,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에 p
 | `e2e-build` | Linux x64 | `make build`(러스트 서버), `make client-sync`. 서버와 웹 클라이언트, 브라우저 검사의 전체 목록을 다음 작업에 넘긴다 |
 | `e2e-shard` | Linux x64, 셋이 나란히 | `npm run e2e`를 파일 단위로, 걸리는 시간이 비슷하게 셋으로 나눠(`client/e2e/split.ts`) 돌린다. 실패하면 화면과 기록을 아티팩트 `e2e-results-<번호>`로 올린다 |
 | `e2e` | Linux x64 | 조각이 하나라도 실패했으면 실패한다. 조각들이 돌린 검사를 전체 목록과 견줘, 빠지거나 두 번 돈 것이 있어도 실패한다(`client/e2e/shards.ts`) |
+| `windows-bundle` | Windows x64. `main`과, 이름이 `ci/windows`로 시작하는 브랜치에서만 | 짓지 않고 해 보는 묶음(서버, `data/`, 웹 클라이언트, 더블클릭으로 켜는 `windows/sandtable.cmd`)을 만들어 아티팩트 `sandtable-windows-<커밋>`으로 올린다. 올리기 전에 켜는 파일로 서버를 띄워 첫 화면이 오는지, 다시 켜면 하던 판을 잇는지 본다(`windows/check.ps1`). 릴리스는 만들지 않는다 |
 
 통과해야 머지할 수 있게 막지는 않는다. 정한 것과 이유는 [ci-plan.md](ci-plan.md)에 있다.
 
@@ -335,6 +336,7 @@ sandtable/
 │   │   ├── input.ts           # 마우스·키보드
 │   │   └── ui/                # 게임 화면, 접속 화면, 상단 바, 대기실, 패널, 알림
 │   └── e2e/                   # Playwright 종단 테스트
+├── windows/                   # 윈도우용 묶음의 켜는 파일과 그 검사 (CI의 windows-bundle)
 ├── data/                      # 규칙·유닛·맵·시나리오 (YAML)
 │   └── geo/                   # 실제 땅의 지도를 만드는 지리 자료와 출처. 서버는 읽지 않는다
 └── docs/
