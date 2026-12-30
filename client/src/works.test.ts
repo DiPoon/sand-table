@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
@@ -293,8 +294,8 @@ describe("what a line of the list says", () => {
     };
     expect(says(Line.FRONT)).toContain("빈 칸까지 걸어갈 수 있는 허브가 없음 · 빈 칸 2");
     expect(says(Line.RAISE)).toContain("창설할 허브가 없음");
-    expect(says(Line.FRONT, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 공장도 없음 · 빈 칸 2");
-    expect(says(Line.RAISE, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 공장도 없음");
+    expect(says(Line.FRONT, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 생산 시설도 없음 · 빈 칸 2");
+    expect(says(Line.RAISE, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 생산 시설도 없음");
     expect(says(Line.CONNECT, ProductionProgress.BARREN)).toContain("철도를 놓을 생산품이 모자람");
     // Nothing to raise, but not full: what is empty waits for its divisions.
     expect(says(Line.FRONT, ProductionProgress.WORKING, 0n)).toBe("자리로 돌아올 사단을 기다림");
@@ -500,4 +501,15 @@ describe("how a line of the list is getting on", () => {
     store.works = [...store.works, { ...store.works[0], id: 2, kind: WorkKind.FACTORY, province: 2, level: 1, lack: Lack.CUT }];
     expect(status(store, Line.MANUAL).text).toBe(S.work.lack[Lack.CUT]);
   });
+});
+
+it("names the kind that the staff raises for the fronts: the land unit with the highest defence, the cheaper of two", () => {
+  const units = readFileSync(new URL("../../data/units.yaml", import.meta.url), "utf8").split(/^- id: /m).slice(1).map((unit) => ({
+    name: /^ +name: (.+)$/m.exec(unit)![1],
+    naval: /^ +naval: true$/m.test(unit),
+    defense: Number(/^ +defense: (\d+)$/m.exec(unit)![1]),
+    cost: Number(/^ +raise_cost: (\d+)$/m.exec(unit)![1]),
+  }));
+  const [best] = units.filter((u) => !u.naval).sort((a, b) => b.defense - a.defense || a.cost - b.cost);
+  expect(S.line.nameHint[Line.FRONT]).toContain(`허브에서 ${best.name}`);
 });

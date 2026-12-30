@@ -1,6 +1,7 @@
 // Fleets: warships that the player orders together. Only the staff knows of them (docs/operations.md
 // section 5.8). Where a list of corps is asked for, a fleet stands among them by a number of its own.
 
+import { Halt } from "./gen/sandtable/v1/sandtable_pb";
 import { placeName } from "./names";
 import type { Division, Escort, Fleet, Store } from "./store";
 import { S } from "./strings";
@@ -40,11 +41,25 @@ export function wholeFleets(store: Store, ids: Iterable<number>): { fleets: numb
 const left = (store: Store, ids: readonly number[]) =>
   Math.max(0, ...ids.flatMap((id) => store.division(id) ?? []).map((d) => store.static!.ticks(d.type, d.province, d.path, d.progress)));
 
+/**
+ * Whether a division stands at sea and waits for nobody: it was sent no further, or driven back from the shore that it was to
+ * land on, and goes on only when it is sent again. One that is too worn to land keeps its way, and one that was driven back is
+ * still counted among those that its corps gathers or that warships went with: neither will bring it ashore.
+ */
+export function standsAtSea(store: Store, d: Division): boolean {
+  const stands = (!d.path.length || d.halt !== Halt.UNSPECIFIED) && !d.waypoints.length;
+  if (!d.own || d.retreating || !stands || !store.afloat(d) || store.isShip(d)) return false;
+  // There the rest of its corps comes, or of its convoy.
+  const corps = store.army(d.army);
+  const gathers = [corps, corps && store.army(corps.parent)].some((a) => a?.destination === d.province);
+  return !gathers && !store.escorts.some((e) => !e.sailing && e.troops.includes(d.id));
+}
+
 /** What a convoy is at, `short` for a card. */
 export function convoyText(store: Store, { ships, troops, gather, to, sailing }: Escort): { short: string; text: string; stuck: boolean } {
   // Those that were driven back to the sea stay there until they are sent again, and the warships with them.
   const waiting = troops.flatMap((id) => store.division(id) ?? []);
-  if (sailing && waiting.length && waiting.every((d) => store.afloat(d) && !d.retreating && !d.path.length)) {
+  if (sailing && waiting.length && waiting.every((d) => standsAtSea(store, d))) {
     return { short: S.lanes.drivenBack(0), text: S.lanes.drivenBack(waiting.length), stuck: true };
   }
   const ticks = left(store, sailing ? troops : [...troops, ...ships]);
