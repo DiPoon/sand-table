@@ -587,16 +587,8 @@ impl Navy {
     // ---- 바다로 물러난 사단 ----
 
     /// 할 일 없이 바다에 있거나 조직력이 모자라 내리지 못하는 사단을 가까운 제 해안으로 불러들인다. 바다에서는 조직력이
-    /// 돌아오지 않으므로 두면 영영 쓰지 못한다. 허브도 생산 시설도 없는 땅에서도 돌아오지 않으므로(rules.md §6), 있는 땅의 해안이 멀어도
-    /// 먼저다.
+    /// 돌아오지 않으므로 두면 영영 쓰지 못한다.
     fn call_home(&self, ground: &Ground, staff: &mut Staff) {
-        let source = |&p: &ProvinceId| {
-            let p = &ground.view.provinces[p.index()];
-            sim::is_source(p.hub, p.factory)
-        };
-        let pieces = ground.pieces.iter();
-        let supplied: Vec<_> = pieces.map(|piece| piece.cells.iter().any(source)).collect();
-        let rests = |p: ProvinceId| ground.piece_of[p.index()].is_some_and(|piece| supplied[piece]);
         for d in ground.troops().filter(|d| is_troop(ground, d)) {
             let Some(own) = &d.own else { continue };
             if d.retreating || !ground.sea(d.province) {
@@ -604,8 +596,7 @@ impl Navy {
             }
             let spent = is_spent(ground, d);
             let to = own.path.iter().find(|&&p| !ground.sea(p));
-            // 지친 사단이 가던 땅의 허브를 그 사이에 빼앗겼으면 쉴 수 있는 해안을 다시 고른다.
-            let homeward = to.is_some_and(|&p| ground.ours(p) && (!spent || rests(p)));
+            let homeward = to.is_some_and(|&p| ground.ours(p));
             // 건너는 군단은 앞바다에서 뒤따르는 사단을 기다린다.
             let landing = self.landing.as_ref().filter(|l| own.army == Some(l.army));
             let crossing = landing.is_some_and(|l| l.phase == Phase::Crossing);
@@ -618,9 +609,9 @@ impl Navy {
             let cells = (0..ground.view.provinces.len()).map(ProvinceId::from_index);
             let shores = cells.filter(|&p| ground.ours(p)).filter_map(|p| {
                 let near = ground.lanes(p).filter_map(|q| hops[q.index()]).min()?;
-                Some((!rests(p), near, !ground.is_port(p), p))
+                Some((near, !ground.is_port(p), p))
             });
-            if let Some((_, _, _, shore)) = shores.min() {
+            if let Some((_, _, shore)) = shores.min() {
                 send(staff, d, shore);
             }
         }
