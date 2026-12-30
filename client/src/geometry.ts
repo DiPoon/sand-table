@@ -352,11 +352,19 @@ export interface CityName {
  * of the whole map, the answer depends on the zoom alone, so that names do not
  * come and go while the map is dragged. A city whose place is taken tries its
  * others before a smaller one gets its turn.
+ *
+ * The cities come in the order of their ids. Few of thousands get a name, on every
+ * frame: only of those that get their turn does `name` work out where it goes.
  */
-export function shownCities(cities: readonly CityName[], most: number, gap = 0): CityName[] {
+export function shownCities<C extends Pick<CityName, "id" | "level">>(
+  cities: readonly C[], most: number, gap: number, name: (city: C) => CityName,
+): CityName[] {
+  const byLevel: C[][] = [];
+  for (const city of cities) (byLevel[city.level] ??= []).push(city);
   const shown: CityName[] = [];
-  for (const city of [...cities].sort((a, b) => b.level - a.level || a.id - b.id)) {
+  for (const each of byLevel.reverse().flatMap((some) => some)) {
     if (shown.length >= most) break;
+    const city = name(each);
     const free = [city, ...(city.others ?? [])].find(({ x, y }) => {
       const around = { x, y, w: city.w + 2 * gap, h: city.h + 2 * gap };
       return !shown.some((other) => overlap(around, other));
