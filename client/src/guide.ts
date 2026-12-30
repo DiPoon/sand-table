@@ -157,10 +157,10 @@ export class Guide {
   }
 }
 
-/** How full the hubs are to be, in percent, before the list builds factories or raises divisions. 0 if one of these is not to wait for that. */
-export function savesUpTo({ lines, stock }: Pick<Production["list"], "lines" | "stock">): number {
+/** How full the hubs are to be, in percent, before the list builds factories or raises divisions, and which of these wait for that. */
+export function savesUpTo({ lines, stock }: Pick<Production["list"], "lines" | "stock">): { goal: number; factories: boolean; divisions: boolean } {
   const on = lines.filter((l) => l.on).map((l) => l.kind);
   const at = on.indexOf(ProductionKind.STOCK);
-  const early = [ProductionKind.FACTORIES, ProductionKind.RAISE].some((kind) => on.slice(0, Math.max(at, 0)).includes(kind));
-  return at < 0 || early ? 0 : stock / 10;
+  const waits = (kind: ProductionKind) => at >= 0 && on.indexOf(kind) > at;
+  return { goal: stock / 10, factories: waits(ProductionKind.FACTORIES), divisions: waits(ProductionKind.RAISE) };
 }
