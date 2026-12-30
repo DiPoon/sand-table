@@ -110,7 +110,8 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * Why a factory stands still for want of room, with what frees it (`S.advice`):
  * - rally: the player has the province filled up
  * - queue: the nation has as much on its way as it may at a time
- * - cut: no other hub can be reached
+ * - cut: no other hub can be reached: the way to one was lost, or can be won
+ * - noHub: there is no other hub in this land, and no land next to it to win one in
  * - carry, widen, unpaid, walled: there is a hub with room, but the ways there have all they can
  *   carry. The list does not widen railways, looks for one to widen, has no products for the one it
  *   found, or found no way that could carry more
@@ -119,7 +120,7 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * - noCorps: divisions are raised, but for no corps that stands in this land. Of a hub that reaches no other one too, if no way out can be won by land
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "rally" | "queue" | "saving" | "soon" | "noCorps";
+export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "noHub" | "rally" | "queue" | "saving" | "soon" | "noCorps";
 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
@@ -189,13 +190,13 @@ export class Survey {
   }
 
   /** The answer to `what` about the land that a province lies in, asked once for each land. False for one in none. */
-  ofLand(what: "noCorps" | "borders", province: number): boolean {
+  ofLand(what: keyof typeof OF_LAND, province: number): boolean {
     const land = (this.walked ??= walkable(this.store));
     const here = land.get(province);
     if (here === undefined) return false;
     const key = `${what} ${here}`;
     let answer = this.told.get(key);
-    if (answer === undefined) this.told.set(key, (answer = (what === "borders" ? borders : noCorpsHere)(this.store, here, land)));
+    if (answer === undefined) this.told.set(key, (answer = OF_LAND[what](this.store, here, land)));
     return answer;
   }
 }
@@ -264,13 +265,28 @@ function borders(store: Store, province: number, land: Land): boolean {
   return [...land].some(([p, l]) => l === land.get(province) && st!.neighbours[p].some((n) => st!.passable(n) && !provinces[n]?.own));
 }
 
+/** Whether a land has so many hubs, behind battles too. */
+const hasHubs = (n: number) => (store: Store, here: number, land: Land): boolean => {
+  let left = n;
+  for (const [p, l] of land) if (l === here && store.provinces[p].hub > 0 && --left <= 0) return true;
+  return false;
+};
+
+/** What a {@link Survey} is asked about a land. */
+const OF_LAND = { noCorps: noCorpsHere, borders, hub: hasHubs(1), hubs: hasHubs(2) };
+
 /** To ask it of many provinces, pass one survey for all. */
 export function adviceFor(store: Store, province: number, survey = new Survey(store)): Advice {
   const { supply } = store;
   const withoutCorps = (closed: boolean) => !(closed && survey.ofLand("borders", province)) && survey.ofLand("noCorps", province);
   if (filledUp(store, province)) return "rally";
   if (supply.queued.includes(province)) return "queue";
-  if (isCutOff(store, province, survey)) return store.provinces[province].hub > 0 && withoutCorps(true) ? "noCorps" : "cut";
+  if (isCutOff(store, province, survey)) {
+    const hub = store.provinces[province].hub > 0;
+    if (hub && withoutCorps(true)) return "noCorps";
+    // Another hub of this land, behind a battle, or one that might be won from here.
+    return survey.ofLand("borders", province) || survey.ofLand(hub ? "hubs" : "hub", province) ? "cut" : "noHub";
+  }
   // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
     if (!on(store, ProductionKind.RAILS)) return "carry";

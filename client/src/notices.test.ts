@@ -261,7 +261,7 @@ describe("what is news", () => {
     ticks(1, [], 1000);
     expect(ticks(STOPPED_FOR - 1, [7], 1000)).toEqual([]);
     store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true; // so that its stock is of no use to it
-    expect(watch.observe(store)).toEqual([{ kind: "stopped", province: 7, advice: "cut" }]);
+    expect(watch.observe(store)).toEqual([{ kind: "stopped", province: 7, advice: "noHub" }]);
     expect([...ticks(100, [7], 1000), ...ticks(5, [], 1000), ...ticks(50, [7], 1000)]).toEqual([]);
     ticks(OVER_FOR, [], 1000);
     expect(ticks(50, [7], 1000)).toEqual([7]);
@@ -307,7 +307,7 @@ describe("what is news", () => {
   it("says why they stand still, in the words of most of them", () => {
     const stopped = (province: number, advice: Advice): Happening => ({ kind: "stopped", province, advice });
     expect(bundle([stopped(0, "use"), stopped(1, "queue"), stopped(0, "use"), stopped(2, "queue")], String).text)
-      .toBe("칸이 가득 차 공장 3곳이 멈췄습니다 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다");
+      .toBe("칸이 가득 차 생산 시설 3곳이 멈췄습니다 · 나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다");
     expect(bundle([stopped(0, "full")], () => "가")!.text).toContain("닿는 허브에 자리가 거의 없습니다");
   });
 

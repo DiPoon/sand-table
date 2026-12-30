@@ -85,6 +85,7 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["europe", 8171, FAST],
   ["europe", 8172, FAST],
   ["europe", 8173, FAST],
+  ["europe", 8181, FAST],
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */
@@ -124,7 +125,7 @@ export default defineConfig({
   // symmetric map on 8146, against an opponent, and 8147. next-notices.spec.ts there on 8174, against one too. watch.spec.ts on Europe on 8148, against opponents.
   // dissolve-refused.spec.ts on Europe on 8149, navy-news.spec.ts on 8151, crossing.spec.ts on 8152, and
   // navy-port.spec.ts on 8153. enemy-ships.spec.ts on 8155, coast-front.spec.ts on 8156, lanes.spec.ts on 8157, escort.spec.ts on 8158.
-  // leaving.spec.ts on Europe on 8171, commanders.spec.ts on 8172, and cards.spec.ts on 8173.
+  // leaving.spec.ts on Europe on 8171, commanders.spec.ts on 8172, cards.spec.ts on 8173, and refused-orders.spec.ts on 8181.
   webServer: external
     ? undefined
     : SERVERS.map(([scenario, usual, speeds, opponents]) => ({
