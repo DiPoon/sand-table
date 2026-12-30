@@ -40,6 +40,19 @@ test("the whole front is on one screen, a division there is picked and sent, and
   await redrawn(page);
   await shot(page, "2-start");
 
+  // Nothing at the bottom lies over the map, on screens of any size, until the player moves it.
+  for (const [width, height] of [[1920, 1080], [1024, 768], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await fitted(page);
+    await redrawn(page);
+    const room = await page.evaluate(() => {
+      const { cam, geometry } = window.sandtable;
+      const map = document.querySelector("canvas.map")!.getBoundingClientRect();
+      return document.querySelector(".hint")!.getBoundingClientRect().top - map.top - (geometry!.bounds.y1 - cam.y) * cam.scale;
+    });
+    expect(room, `${width} x ${height}`).toBeGreaterThan(0);
+  }
+
   // The middle of the front in the middle of the map, and one step nearer.
   const middle = await page.evaluate((all) => {
     const { provinces } = window.sandtable.store.static!;
