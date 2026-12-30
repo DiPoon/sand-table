@@ -652,9 +652,11 @@ fn the_staff_and_the_opponent_name_nothing_but_the_view() {
         "StepResult",
     ];
     // 상태에 든 것의 타입. 이것을 받으면 다른 진영의 것까지 받을 수 있다. 그 모듈도 막는다: `use sim::state;` 다음의
-    // `state::Division`에는 `sim`이 없다. `Army`는 넣지 않는다: 상대가 군단 수의
-    // 상한(`Army::MAX_CORPS`)을 거기서 읽는다.
-    const PARTS: [&str; 5] = ["Division", "Rail", "Sends", "sends", "state"];
+    // `state::Division`에는 `sim`이 없다. `Send`와 `Loss`는 넣지 않는다:
+    // 뷰가 자기 진영의 보내기와 바다에서 잃은 보급을 그 타입 그대로 보여 준다.
+    const PARTS: [&str; 8] = [
+        "Army", "Division", "Entry", "Rail", "Role", "Sends", "sends", "state",
+    ];
     const DEPLOYMENT: [&str; 3] = ["initial_divisions", "initial_stock", "armies"];
     let staff = [&DEPLOYMENT[..], &["initial_control"]].concat();
     for (name, door, hidden) in [
