@@ -1807,6 +1807,66 @@ fn what_waits_for_its_turn_is_finished_however_little_is_left() {
     }
 }
 
+/// 먼저 모으는 허브에서는 그렇게 잇지 않는다: 목록이 멈춰 둔 창설에 남은 값이 적고 모자란 것도 적지만, 이으면 모아 둔 것을
+/// 헐어 끝낸다. 옆 허브에 조금 남은 것이 그 일의 몫으로 오는 때다.
+#[test]
+fn what_waits_at_a_hub_that_gathers_does_not_draw_on_it() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let rules = data::load(&dir, "europe").unwrap().rules;
+    // 창설에 남은 값과, 옆 허브에 있는 재고.
+    for case in [(100, 50), (200, 100)] {
+        let (left, beside) = case;
+        let mut world = strip(5, &[1, 2], &[0, 1, 2, 3]);
+        world.rules = rules.clone();
+        world.provinces[0].factory = 3;
+        for hub in [1, 2] {
+            world.provinces[hub].hub = 2;
+        }
+        let enemy = 5;
+        world.provinces[enemy].edges.push(sim::testkit::edge(4));
+        world.provinces[4].edges.push(sim::testkit::edge(enemy));
+        let army = add_army(&mut world, 0, "A");
+        add_division(&mut world, 0, 4, Some(army));
+        let mut game = Match::new(world);
+        let mut list = game.list(&[Line::Stock, Line::Raise]);
+        list.stock = 300;
+        game.give(&list);
+        game.run(200);
+        let (province, on) = (p(2), true);
+        game.staff.order(&Order::Rally { province, on }).unwrap();
+        let waits = |w: &Work| matches!(w.job, Job::Raise { at, .. } if at == p(2)) && w.paused();
+        game.until("모으는 허브의 창설이 멈춘다", 200, |game| {
+            game.works().iter().any(waits)
+        });
+        // 그 일만 남기고, 모으는 허브는 가득 채운다. 더 만드는 것도, 다른 데서 쓰는 것도 없다.
+        let unit = game.world().unit_types[0].clone();
+        let full = game.world().rules.economy.storage(2);
+        let works = &mut game.state.factions[0].works;
+        let mut work = works.iter().find(|w| waits(w)).unwrap().clone();
+        let Job::Raise { progress, .. } = &mut work.job else {
+            unreachable!()
+        };
+        *progress = unit.raise_cost - left * PRODUCT;
+        *works = vec![work.clone()];
+        // 전선의 사단이 쓰는 것도 이 허브에서 나가므로, 창설이 헌 것만 보이게 사단을 치운다.
+        game.state.divisions.clear();
+        for province in &mut game.state.provinces[..5] {
+            (province.stock, province.factory) = (0, 0);
+        }
+        game.state.sends[0].list.clear();
+        game.state.provinces[1].stock = beside * PRODUCT;
+        game.state.provinces[2].stock = full;
+        game.look();
+        for _ in 0..60 {
+            game.step(Vec::new());
+            let stock = game.state.provinces[2].stock;
+            assert_eq!(stock, full, "{case:?}: {}", stock / PRODUCT);
+        }
+        let still = game.works().iter().find(|w| w.id == work.id);
+        assert!(still.is_some_and(Work::paused), "{case:?}: {still:?}");
+    }
+}
+
 /// 많이 만드는 나라는 창고가 차 가면 그만큼 많은 사단을 함께 만든다. 재고 채우기의 아래에서도 그렇다.
 #[test]
 fn a_land_that_makes_much_raises_many_at_once() {
