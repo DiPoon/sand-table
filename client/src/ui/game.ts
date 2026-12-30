@@ -22,7 +22,7 @@ import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
 import { type ArmyCommand, assignable, covers, frontSize, independent, type Move, orderCommand, sharers, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
-import { directlyLed, followers } from "../standing";
+import { directlyLed, followers, isAtSea } from "../standing";
 import {
   type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
@@ -1267,7 +1267,7 @@ export class Game {
     }
     this.queued = queued;
     if (dropped.length) this.announce(S.queueDropped(dropped), "error", 8000);
-    this.tell([], this.armyWatch.observe(this.store));
+    this.tell([], this.armyWatch.observe(this.store, (a) => isAtSea(this.store, a, this.store.armies)));
   }
 
   private updateArmies() {
