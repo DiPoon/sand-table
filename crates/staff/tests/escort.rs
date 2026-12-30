@@ -1621,8 +1621,9 @@ fn who_waits_on_the_shore_stays_there_when_the_escort_ends() {
 fn wide(troops: &[usize], ship: usize, far: bool) -> Game {
     let mut world = grid(24, 1, 2, 0);
     world.initial_control.fill(Some(side(0)));
-    for at in 21..24 {
-        world.initial_control[at] = Some(side(usize::from(!far || at > 21)));
+    world.initial_control[21..].fill(Some(side(1)));
+    if far {
+        world.initial_control[21] = Some(side(0));
     }
     for at in FIRST..=20 {
         flood(&mut world, at, &[at - 1, at + 1]);
