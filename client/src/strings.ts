@@ -111,15 +111,15 @@ export const S = {
       + ` “${S.cancelOrders}”(${S.runKeys.cancel})로 지우고 적의 땅에 섬멸을 찍으세요.`,
     run: (): string => `명령은 적어 두었지만 군단은 아직 나서지 않았습니다. “${S.attack}”(${S.runKeys.attack})을 누르세요.`,
     found: (): string => "새 군단은 판이 흘러야 만들어집니다. 판이 멈춰 있으면 Space로 흐르게 하세요.",
-    done: "모든 군단이 싸우러 갑니다. 길을 찾고 싸우고 회복하는 것은 군단이 알아서 합니다.",
-    /** `goal`: how full the hubs are to be, in percent, before what waits for that. */
-    spends: ({ goal, factories, divisions }: { goal: number; factories: boolean; divisions: boolean }) => {
+    done: "모든 군단이 싸우러 갑니다. 길 찾기, 싸움, 회복은 군단이 알아서 합니다.",
+    /** `goal`: how full the hubs are to be, in percent, before what waits for that. `piles`: neither of the two is on at all. */
+    spends: ({ goal, factories, divisions, piles }: { goal: number; factories: boolean; divisions: boolean; piles: boolean }) => {
       const later = [factories && "생산 시설", divisions && "새 사단"].filter(Boolean).join("과 ");
-      return later
-        ? `생산품은 잃은 병력을 채우는 데 먼저 쓰이고, 허브의 재고가 ${goal}%까지 찬 뒤에야 ${later}에 쓰입니다. 차례는 경제 지도의 자동 생산 목록에서 바꿉니다.`
-        : "생산품은 잃은 병력을 채우는 데 먼저 쓰이고, 남는 것도 저절로 쓰입니다.";
+      const first = "생산품은 잃은 병력을 채우는 데 먼저 쓰이고, ";
+      if (piles) return `${first}남는 것은 쌓입니다. 경제 지도의 자동 생산 목록에서 생산 시설 짓기나 사단 창설을 켜면 거기에 쓰입니다.`;
+      return first + (later ? `허브의 재고가 ${goal}%까지 찬 뒤에야 ${later}에 쓰입니다. 차례는 경제 지도의 자동 생산 목록에서 바꿉니다.` : "남는 것도 저절로 쓰입니다.");
     },
-    change: "명령은 언제든 바꿀 수 있습니다. 군단을 고르고 아래 목록에서 군단장을 앉히면 신중하게도 공격적으로도 싸웁니다.",
+    change: "명령은 언제든 바꿀 수 있고, 군단을 골라 군단장을 앉히면 신중하게도 공격적으로도 싸웁니다.",
     aim: "시간이 끝날 때 위에 보이는 생산이 많은 쪽이 이깁니다.",
     paused: "지금은 판이 멈춰 있습니다. Space로 다시 시작하세요.",
     skip: "건너뛰기",
@@ -756,7 +756,8 @@ export const S = {
     unpaid: "나가는 길 어딘가가 한도까지 찼습니다. 자동 생산 목록이 넓힐 철도를 찾았지만 값을 댈 생산품이 모자랍니다",
     walled: "나가는 길 어딘가가 한도까지 찼고, 자동 생산 목록은 더 나를 길을 찾지 못했습니다. 그 칸의 허브를 늘리면 더 쌓아 둡니다",
     cut: "닿는 다른 허브가 없습니다. 길이 끊겼으면 되찾고, 없으면 허브를 지으세요",
-    noHub: "이 땅에는 내보낼 다른 허브가 없습니다. 허브를 짓거나 늘리세요",
+    noHub: "이 땅에는 허브가 없어 내보낼 곳이 없습니다. 허브를 지으세요",
+    onlyHub: "이 땅에는 내보낼 다른 허브가 없습니다. 허브를 짓거나 늘리세요",
     saving: "여기의 일과 사단이나 전선이 쓸 몫으로 쌓아 두고 있습니다. 쓰는 대로 다시 돕니다",
     rally: "먼저 모으기를 거두면 다시 허브로 나갑니다",
     queue: "나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다",
