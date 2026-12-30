@@ -78,9 +78,14 @@ export class Toasts {
    * a longer text would move the others.
    */
   rewrite(t: HTMLElement | undefined, text: string): boolean {
-    if (!t || !up(t) || t.classList.contains("leaving")) return false;
+    if (!t || !this.shows(t)) return false;
     if (!this.under() && t.textContent !== text) t.textContent = text;
     return true;
+  }
+
+  /** Whether it is up, and stays for now. */
+  shows(t: HTMLElement | undefined): boolean {
+    return !!t && up(t) && !t.classList.contains("leaving");
   }
 
   /** All but the one that says how many more there were. The oldest is first. */
