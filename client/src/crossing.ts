@@ -1,7 +1,7 @@
 // The ways over the sea of divisions that are about to be sent somewhere: where each of them gets on and
 // off a ship, and what the player can see on the way. Knows the store, not the DOM.
 
-import { walkable } from "./lack";
+import { isSource, walkable } from "./lack";
 import type { Store } from "./store";
 
 /** A way over the sea, from where it begins, and the shores where the divisions get on and off, or -1. */
@@ -97,16 +97,22 @@ function arrivals(store: Store, to: number, ids: readonly number[], ms: number, 
   return all.map((d) => (d.province === to ? 0 : ticks.get(key(d))!));
 }
 
-/** The nearest shore of the player's over the sea from here, of two alike the first in number, or -1. */
-function nearestShore(store: Store, from: number): number {
+/** The nearest shore of the player's over the sea from here that `fits`, of two alike one with no enemy beside it and then the first in number, or -1. */
+function nearestShore(store: Store, from: number, fits: (province: number) => boolean): number {
   const st = store.static!;
+  const foe = (p: number) => store.provinces[p].controller > 0 && store.provinces[p].controller !== store.factionId;
+  const rank = (p: number) => (st.isSea(p) ? 0 : 1 + Number(st.neighbours[p].some(foe)));
   const far = new Map([[from, 0]]);
   const done = new Set<number>();
   for (;;) {
     let at = -1;
-    for (const [p, cost] of far) if (!done.has(p) && (at < 0 || cost < far.get(at)! || (cost === far.get(at)! && p < at))) at = p;
-    if (at < 0 || !st.isSea(at)) return at;
+    for (const [p, cost] of far) if (!done.has(p) && (at < 0 || cost < far.get(at)! || (cost === far.get(at)! && (rank(p) - rank(at) || p - at) < 0))) at = p;
+    if (at < 0) return at;
     done.add(at);
+    if (!st.isSea(at)) {
+      if (fits(at)) return at;
+      continue;
+    }
     for (const to of st.lanes[at]) {
       const cost = st.stepCost(at, to);
       if (cost === undefined || !(st.isSea(to) || store.provinces[to].own)) continue;
@@ -117,7 +123,7 @@ function nearestShore(store: Store, from: number): number {
 
 /**
  * What those of a convoy that gathers at sea do that are on the water when its warships are far, as the staff has it: they
- * land on the nearest shore of the player's if they are longer on it than it takes there and back out. `ashore` wait there,
+ * land on the nearest shore of the player's that supply gets to, or else on the nearest, if they are longer on it than it takes there and back out. `ashore` wait there,
  * and `onward` walk on from it to `dest` and leave the convoy. The others wait at sea.
  */
 export function restAshore(
@@ -129,6 +135,7 @@ export function restAshore(
   if (!st.isSea(gather) || !afloat.length) return out;
   const due = Math.max(0, ...(arrivals(store, gather, ships, ms, later) ?? []).flatMap((t) => t ?? []));
   const land = walkable(store);
+  const fed = new Set([...land].filter(([p]) => isSource(store.provinces[p])).map(([, l]) => l));
   const takes = (type: number, from: number, to: number) => {
     const path = store.designator.routes(store.provinces, store.factionId, [{ type, from }], to, ms).paths[0];
     return path ? st.ticks(type, from, path) : Infinity;
@@ -138,9 +145,9 @@ export function restAshore(
     const { type, province } = store.division(id)!;
     const key = `${type} ${province}`;
     if (!does.has(key)) {
-      const shore = nearestShore(store, province);
-      const rests = shore >= 0 && due > 2 * (takes(type, province, shore) + takes(type, shore, gather));
-      does.set(key, !rests ? undefined : land.get(shore) === land.get(dest) ? "onward" : "ashore");
+      const shores = [nearestShore(store, province, (p) => fed.has(land.get(p)!)), nearestShore(store, province, () => true)];
+      const shore = shores.find((p) => p >= 0 && due > 2 * (takes(type, province, p) + takes(type, p, gather)));
+      does.set(key, shore === undefined ? undefined : land.get(shore) === land.get(dest) ? "onward" : "ashore");
     }
     const what = does.get(key);
     if (what) out[what].push(id);

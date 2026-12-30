@@ -321,7 +321,7 @@ impl Desk {
     }
 
     /// 바다에 떠 있는 사단이 모이는 바다에서 군함을 기다리는 대신 내릴 가까운 우리 해안. 바다에서는 조직력이 돌아오지 않고 적의 군함에
-    /// 맞으므로, 내렸다가 다시 모이는 바다로 오는 시간보다 뭍에서 쉬는 시간이 더 길면 내린다. 그렇지 않거나 내릴 데가 없으면 `None`이다.
+    /// 맞으므로, 내렸다가 다시 모이는 바다로 오는 시간보다 뭍에서 쉬는 시간이 더 길면 내린다. 조직력이 돌아오게 보급이 닿는 해안을 먼저 본다. 그렇지 않거나 내릴 데가 없으면 `None`이다.
     fn rest_ashore(
         &self,
         map: &Map,
@@ -335,17 +335,20 @@ impl Desk {
         if !map.is_sea(gather) || !map.is_sea(d.location) {
             return None;
         }
-        let shore = self.nearest_shore(map, d.location)?;
         let unit = map.unit_type(d.unit_type);
         let mut takes = |from, to| {
             let way = pathfinder.find_direct(map, unit, |p| self.ours(p), from, to)?;
             Some(way_ticks(map, unit.speed, from, &way))
         };
-        let there = takes(d.location, shore)?;
-        let back = takes(shore, gather)?;
-        if due <= 2 * (there + back) {
-            return None;
-        }
+        let fed = self.supplied(map);
+        let fed = self.nearest_shore(map, d.location, |p| fed[p.index()]);
+        let near = self.nearest_shore(map, d.location, |_| true);
+        let shore = [fed, near].into_iter().flatten().find(|&shore| {
+            let trip = takes(d.location, shore)
+                .zip(takes(shore, gather))
+                .map(|(there, back)| there + back);
+            trip.is_some_and(|trip| due > 2 * trip)
+        })?;
         let ours = |p| self.ours(p);
         let walks = shore == to || pathfinder.find_within(map, shore, to, ours).is_some();
         Some(if walks { Rest::GoesOn } else { Rest::At(shore) })
@@ -715,7 +718,7 @@ impl Desk {
         if escort.sailing || !map.is_sea(at) {
             return self.recall(map, id);
         }
-        let shore = self.nearest_shore(map, at);
+        let shore = self.nearest_shore(map, at, |_| true);
         if let Some(shore) = shore {
             self.send_division(map, pathfinder, id, shore)?;
         }
@@ -724,26 +727,55 @@ impl Desk {
         Ok(())
     }
 
-    /// 이 바다에서 뱃길로 가장 가까운 우리 해안. 같은 거리면 번호가 작은 곳이다.
-    fn nearest_shore(&self, map: &Map, from: ProvinceId) -> Option<ProvinceId> {
+    /// 이 바다에서 뱃길로 가장 가까운, `fits`인 우리 해안. 같은 거리면 적과 맞닿지 않은 곳이, 그다음은 번호가 작은 곳이 먼저다.
+    fn nearest_shore(
+        &self,
+        map: &Map,
+        from: ProvinceId,
+        fits: impl Fn(ProvinceId) -> bool,
+    ) -> Option<ProvinceId> {
+        let foe = |p: ProvinceId| self.control[p.index()].is_some_and(|of| of != self.faction);
         let mut seen = vec![false; map.provinces.len()];
         // 가까운 것부터 꺼내려고 거리를 뒤집어 넣는다.
-        let mut queue = BinaryHeap::from([Reverse((0, from))]);
-        while let Some(Reverse((far, at))) = queue.pop() {
-            if !map.is_sea(at) {
-                return Some(at);
-            }
+        let mut queue = BinaryHeap::from([Reverse((0, false, from))]);
+        while let Some(Reverse((far, _, at))) = queue.pop() {
             if core::mem::replace(&mut seen[at.index()], true) {
+                continue;
+            }
+            if !map.is_sea(at) {
+                if fits(at) {
+                    return Some(at);
+                }
                 continue;
             }
             for lane in map.lanes(at) {
                 let open = map.is_sea(lane.to) || self.ours(lane.to);
                 if let Some(cost) = lane.cost.filter(|_| open) {
-                    queue.push(Reverse((far + cost, lane.to)));
+                    let front = map.roads(lane.to).iter().any(|road| foe(road.to));
+                    queue.push(Reverse((far + cost, front, lane.to)));
                 }
             }
         }
         None
+    }
+
+    /// 칸마다, 우리 땅으로 이어 보급의 근원에 닿는가. 닿지 않는 땅에서는 조직력이 돌아오지 않는다.
+    fn supplied(&self, map: &Map) -> Vec<bool> {
+        let mut fed = vec![false; map.provinces.len()];
+        let all = (0..fed.len()).map(ProvinceId::from_index);
+        let mut queue: Vec<_> = all
+            .filter(|&p| {
+                self.ours(p) && sim::is_source(self.hubs[p.index()], self.factories[p.index()])
+            })
+            .collect();
+        while let Some(at) = queue.pop() {
+            if core::mem::replace(&mut fed[at.index()], true) {
+                continue;
+            }
+            let roads = map.roads(at).iter().filter(|road| road.passable());
+            queue.extend(roads.map(|road| road.to).filter(|&p| self.ours(p)));
+        }
+        fed
     }
 
     /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 해안에 내려 싸우고 있으면 바다로 돌아 나오지 않고 그

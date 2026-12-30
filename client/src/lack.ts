@@ -28,7 +28,7 @@ const abroad = (store: Store, d: Division) => !store.static?.isSea(d.province) &
 const unbacked = (store: Store, d: Division) => abroad(store, d) && (d.lack === Lack.CUT || d.lack === Lack.FIGHTING);
 
 /** Where supply comes from: the rule of the server, `is_source`. */
-const isSource = (p: ProvinceState) => p.hub > 0 || p.factory > 0;
+export const isSource = (p: ProvinceState) => p.hub > 0 || p.factory > 0;
 
 /** Whether it lacks nothing yet. */
 const isWhole = (store: Store, d: Division): boolean => {

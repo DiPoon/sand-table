@@ -313,6 +313,13 @@ describe("the ways of divisions that warships go with", () => {
     expect(restAshore(store, 2, 5, [1, 2, 3], [8])).toEqual({ ashore: [], onward: [] });
     expect(restAshore(store, 2, 0, [1, 2, 3], [9])).toEqual({ ashore: [], onward: [1, 2] });
     expect(restAshore(store, 1, 5, [1, 2, 3], [9])).toEqual({ ashore: [], onward: [] }); // they gather on land
+    // Of two shores the nearer one, unless supply gets only to the other: there it walks on to the other place.
+    for (const id of [5, 6]) Object.assign(store.provinces[id], { controller: 1, own: { stock: 0, factoryWork: 0, hubWork: 0 } });
+    store.division(1)!.province = 3;
+    expect(restAshore(store, 3, 6, [1], [9])).toEqual({ ashore: [1], onward: [] });
+    [store.provinces[1].hub, store.provinces[5].hub] = [0, 1];
+    store.division(9)!.province = 2;
+    expect(restAshore(store, 3, 6, [1], [9])).toEqual({ ashore: [], onward: [1] });
     for (const p of store.provinces) p.own = undefined;
     expect(restAshore(store, 2, 5, [1, 2], [9])).toEqual({ ashore: [], onward: [] });
   });

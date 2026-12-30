@@ -1543,6 +1543,7 @@ fn those_on_land_wait_there_until_the_warships_are_near() {
             let from_land = [2, 3].into_iter().filter(|&id| !is_at_sea(g.at(id)));
             let from_land: Vec<_> = from_land.collect();
             let (mut waited, mut last) = (0, None);
+            let (mut met, mut stood) = (false, Vec::new());
             for tick in 0..400 {
                 if g.only().sailing {
                     last = Some(tick);
@@ -1555,6 +1556,16 @@ fn those_on_land_wait_there_until_the_warships_are_near() {
                     let there = ids.iter().all(|&ship| g.at(ship) == gather);
                     assert!(g.at(id) != gather || there, "{troops:?}: {id} at {tick}");
                     waited += u32::from(g.at(id) == PIER && g.own(id).path.is_empty());
+                }
+                // 부두에서 기다리던 사단은 마지막 군함과 같은 틱에 닿는다.
+                if !met && ids.iter().all(|&ship| g.at(ship) == gather) {
+                    met = true;
+                    let late = stood.iter().filter(|&&id| g.at(id) != gather).count();
+                    assert!(restarts || late == 0, "{troops:?}: {late} at {tick}");
+                }
+                let stands = |id: &u32| g.at(*id) == PIER && g.own(*id).path.is_empty();
+                if tick > 1 && !met {
+                    stood.extend(from_land.iter().copied().filter(stands));
                 }
                 g.step();
             }
@@ -1657,6 +1668,35 @@ fn those_at_sea_wait_ashore_when_the_warships_are_far() {
                 [1, 2, 3, 4].iter().all(|&id| g.at(id) == 21)
             });
         }
+    }
+}
+
+/// 기다릴 해안은 보급이 닿는 곳이 먼저고, 거리가 같으면 적과 맞닿지 않은 곳이다. 두 해안(부두와 21)은 4에서 똑같이 두 칸이다.
+#[test]
+fn who_waits_ashore_does_so_where_supply_gets_to_and_no_enemy_is() {
+    for (hubs, shore) in [
+        (&[PIER][..], PIER),
+        (&[21], 21),
+        (&[PIER, 21], 21),
+        (&[], 21),
+    ] {
+        let mut world = grid(24, 1, 2, 0);
+        world.initial_control.fill(Some(side(0)));
+        world.initial_control[1] = Some(side(1)); // 부두에 맞닿은 적의 땅
+        world.initial_control[23] = Some(side(1));
+        for at in FIRST..=20 {
+            let beside: &[usize] = if at == 5 { &[21] } else { &[] };
+            flood(&mut world, at, &[&[at - 1, at + 1], beside].concat());
+        }
+        let unit = UnitTypeId(0);
+        let mut g = Game::on(world, &[(4, unit), (4, unit)], &[20]);
+        for (at, province) in g.state.provinces.iter_mut().enumerate() {
+            (province.hub, province.factory) = (u8::from(hubs.contains(&at)), 0);
+        }
+        g.step();
+        g.escort(&[3], &[1, 2], 1).unwrap();
+        g.until("they land", |g| !is_at_sea_of(g, 1));
+        assert_eq!([1, 2].map(|id| g.at(id)), [shore; 2], "{hubs:?}");
     }
 }
 
