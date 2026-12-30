@@ -26,6 +26,9 @@ import { port, url } from "./e2e/ports";
 // so run `make build` first. E2E_PORT_BASE moves all of these ports (e2e/ports.ts). Set SANDTABLE_URL to
 // use a server that is already running instead (it must host a fresh match).
 const external = process.env.SANDTABLE_URL;
+/** What the servers say gets to the browser so many milliseconds late: finds what counts on a view that is up to date. */
+const late = Number(process.env.E2E_LATE || 0);
+if (!Number.isInteger(late) || late < 0) throw new Error(`E2E_LATE is no number of milliseconds: ${process.env.E2E_LATE}`);
 /** A whole match in half a minute: the last speed ticks fifty times a second. */
 const FAST = "1000,500,250,100,20";
 /** Nations nobody takes are led by opponents, as on a server started plainly. Elsewhere they stay empty: those checks play alone. */
@@ -130,7 +133,7 @@ export default defineConfig({
     : SERVERS.map(([scenario, usual, speeds, opponents]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         // The seed is given, so that every run plays the same matches.
-        command: `bin/sandtable-server --addr 127.0.0.1:${port(usual)} --in-memory --seed 42${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
+        command: `${late ? `node client/e2e/late.mjs ${port(usual)} ${late} bin/sandtable-server --addr 127.0.0.1:0` : `bin/sandtable-server --addr 127.0.0.1:${port(usual)}`} --in-memory --seed 42${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
         cwd: "..",
         url: `${url(usual)}/api/match?id=default`,
         reuseExistingServer: false,
