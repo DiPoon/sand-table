@@ -2497,7 +2497,7 @@ canvas.map.drawing {
   align-items: flex-start;
   gap: 1px;
   min-width: 110px;
-  max-width: 170px;
+  max-width: 210px;
   padding: 5px 7px;
   border-left: 4px solid var(--army);
   font-size: 12px;
@@ -2651,9 +2651,22 @@ canvas.map.drawing {
   font-size: 11px;
   color: #b8c4d0;
 }
+.army-lead,
 .army-line {
   display: flex;
   gap: 6px;
+  font-size: 11px;
+}
+/* What there is no room for ends in dots, but the number of divisions has its room. */
+.army-lead > *,
+.army-line > :not(:first-child) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.army-lead > .army-receives,
+.army-line > :first-child {
+  flex: none;
 }
 .army-exec {
   color: var(--text);

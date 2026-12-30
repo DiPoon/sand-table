@@ -2,7 +2,7 @@
 // and why. What to press lights up by itself, by `data-guide` on the game and `asked` on the cards
 // (style.css).
 
-import type { Followed, Step } from "../guide";
+import { type Followed, savesUpTo, type Step } from "../guide";
 import { factionColor } from "../palette";
 import { type Store, switchable } from "../store";
 import { S } from "../strings";
@@ -50,7 +50,7 @@ export class GuideCard {
       : step.kind === "target" ? S.guide.target(enemy.name || enemy.key)
       : step.kind === "clear" ? S.guide.clear(step.mission)
       // The match goes on by itself now, unless the player paused it.
-      : step.kind === "done" ? [S.guide.done, spends ? S.guide.spends : "", S.guide.change, store.timeLimit ? S.guide.aim : "", paused ? S.guide.paused : ""].filter(Boolean).join(" ")
+      : step.kind === "done" ? [S.guide.done, spends ? S.guide.spends(savesUpTo(store.production.list)) : "", S.guide.change, store.timeLimit ? S.guide.aim : "", paused ? S.guide.paused : ""].filter(Boolean).join(" ")
       : S.guide[step.kind]();
     // The text is read out when it changes, and only then.
     const key = [step.kind, sent, all, text].join("\n");
