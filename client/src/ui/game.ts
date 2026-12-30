@@ -93,6 +93,13 @@ const SLIP = 6; // px a press with a building tool may move and still be a click
 const REST_FROM_MS = 50;
 
 /**
+ * At the fast speeds a tick comes every 50 ms, sooner than anyone reads, and late in a match the
+ * texts of the panels are half of what the page does for it. Ticks write them this often at the
+ * most; what the player picks or orders is written at once.
+ */
+const PANELS_MS = 200;
+
+/**
  * While the wheel turns, and this long after, a map that takes long to paint is stretched rather
  * than painted anew at every notch. Then it is drawn sharp.
  */
@@ -244,6 +251,9 @@ export class Game {
   private regrouped = false;
   /** Who waits for the answer to an order, by its number (`whenTaken`). */
   private readonly whenAnswered = new Map<number, ((accepted: boolean) => void)[]>();
+  /** When the panels were last written, and the wait until they are again (`PANELS_MS`). */
+  private panelsAt = -Infinity;
+  private panelsDue: ReturnType<typeof setTimeout> | null = null;
   private frame = 0;
   /**
    * A drawing waits for this to start: after a slow one while the match runs, the page is left free
@@ -467,14 +477,21 @@ export class Game {
       hover: (p) => this.setHover(p),
       over: (x, y) => this.toasts.follow(x, y),
       press: (p) => {
+        this.catchUp();
         this.pressed = this.renderer.hit(p);
         if (this.store.whole && this.geo) this.pressedCells = cellsAt(p, this.renderer, this.cam, this.geo, this.store);
         this.ground = this.cam.toWorld(p);
         this.spot = p;
       },
       click: (p, add) => this.click(p, add),
-      rightClick: (p, shift) => this.order(p, shift),
-      key: (e) => this.key(e),
+      rightClick: (p, shift) => {
+        this.catchUp();
+        this.order(p, shift);
+      },
+      key: (e) => {
+        this.catchUp();
+        this.key(e);
+      },
       shift: (holding) => this.hold({ holding }),
       drawing: () => this.buildTool !== null || (this.tool === "occupy" && this.army !== 0),
       strokeStart: (p, shift) => (this.building ? this.siteStart(p, shift) : this.strokeStart(p)),
@@ -578,11 +595,28 @@ export class Game {
     this.tellFallen();
     this.tellAim();
     this.confirm.update();
-    timed("panel", () => this.updatePanel());
     timed("chrome", () => this.updateChrome());
+    const wait = this.panelsAt + PANELS_MS - performance.now();
+    if (c === "delta" && wait > 0) {
+      timed("armies", () => this.updateArmies(false)); // the map draws from it
+      this.panelsDue ??= setTimeout(() => this.showPanels(), wait);
+    } else this.showPanels();
+    this.requestDraw();
+  }
+
+  /** Writes the panel, the cards of the corps and the list of production anew. */
+  private showPanels() {
+    if (this.panelsDue) clearTimeout(this.panelsDue);
+    this.panelsDue = null;
+    this.panelsAt = performance.now();
+    timed("panel", () => this.updatePanel());
     timed("armies", () => this.updateArmies());
     timed("works", () => this.updateWorks());
-    this.requestDraw();
+  }
+
+  /** What the player does next goes by what is picked, and a list drops those that have left it as it is written. */
+  private catchUp() {
+    if (this.panelsDue) this.showPanels();
   }
 
   /** The match of the last snapshot. */
@@ -1269,7 +1303,8 @@ export class Game {
     this.tell([], this.armyWatch.observe(this.store, (a) => isAtSea(this.store, a, this.store.armies)));
   }
 
-  private updateArmies() {
+  /** `cards`: writes them too. Without, only what the map shows of the corps follows. */
+  private updateArmies(cards = true) {
     const shown = !this.armyBar.root.hidden;
     const plans = this.store.armies.map((a) => this.plans.orders(a)).filter((a) => !a.dissolved);
     // A new corps can have the number of one that was dissolved, where this did not see the gap: what was chosen of the old one is
@@ -1304,15 +1339,17 @@ export class Game {
     if (this.root.dataset.guide !== asks) this.root.dataset.guide = asks;
     this.guideCard.update(this.store, followed, this.guide.stands(!!this.store.status?.paused));
     const mixed = this.isMixed();
-    this.marked = this.marks();
-    this.armyBar.update(this.store, {
-      selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
-      size: this.size, sector: this.sector, plans, picked: this.picked,
-      loose: this.listed[0] === 0,
-      fleets: mixed ? this.wholeFleets(this.selected).fleets.map((n) => FLEET + n) : this.listed.filter(isFleet),
-      marked: new Set(mixed ? this.wholeCorps() : []),
-      asked: followed?.step.kind === "pick" ? followed.step.corps : [],
-    });
+    if (cards) {
+      this.marked = this.marks();
+      this.armyBar.update(this.store, {
+        selected: this.army, tool: this.tool, editing: this.editingIndex(army), erase: this.erasing,
+        size: this.size, sector: this.sector, plans, picked: this.picked,
+        loose: this.listed[0] === 0,
+        fleets: mixed ? this.wholeFleets(this.selected).fleets.map((n) => FLEET + n) : this.listed.filter(isFleet),
+        marked: new Set(mixed ? this.wholeCorps() : []),
+        asked: followed?.step.kind === "pick" ? followed.step.corps : [],
+      });
+    }
     this.legend.replaceChildren();
     if (army) {
       const front = army.queue[0]?.kind === MissionKind.FRONT;
@@ -2860,6 +2897,7 @@ export class Game {
     for (const f of this.cleanup) f();
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.resting) clearTimeout(this.resting);
+    if (this.panelsDue) clearTimeout(this.panelsDue);
     if (this.blink) clearTimeout(this.blink);
     if (this.settle) clearTimeout(this.settle);
     if (this.telling) clearTimeout(this.telling);

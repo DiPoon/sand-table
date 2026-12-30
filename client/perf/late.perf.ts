@@ -64,6 +64,7 @@ const SCENES: Scene[] = [
   { name: "border-drag", speed: 5, seconds: 8, cell: 60, drag: true },
   { name: "corps", speed: 5, seconds: 8, corps: true },
   { name: "economy", speed: 5, seconds: 8, economy: true },
+  { name: "economy-corps", speed: 5, seconds: 8, economy: true, corps: true },
 ];
 
 const sizes = env("PERF_SIZES", "early,middle,late").split(",");
