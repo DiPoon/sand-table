@@ -272,6 +272,33 @@ describe("what is news", () => {
     expect(small.ticks(100, [7], 1)).toEqual([7]);
   });
 
+  it("goes over the land once however many factories stop at once", () => {
+    const steps = (count: number) => {
+      const { store, watch } = makeFactories();
+      const size = 60;
+      const row = Array.from({ length: size - 1 }, (_, a) => ({ a, b: a + 1 }));
+      const st = new StaticInfo(create(StaticDataSchema, { terrains: [{ passable: true }], provinces: Array.from({ length: size }, () => ({})), edges: row, economy: { hubStorage: [1_000_000n] } }));
+      let read = 0;
+      Object.defineProperty(st, "neighbours", { value: new Proxy(st.neighbours, { get: (all, key, self) => (read++, Reflect.get(all, key, self) as unknown) }) });
+      store.static = st;
+      store.provinces = Array.from({ length: size }, () => ({ controller: 1, visible: true, inBattle: false, factory: 1, hub: 1, own: own(500) }));
+      store.books = { ...store.books, potential: size, made: size, wasted: 0 };
+      watch.observe(store);
+      store.provinces.forEach((p, i) => (p.own!.stock = i < count ? store.storage(p) : 500));
+      store.books = { ...store.books, made: 0, wasted: size };
+      let told = 0;
+      let most = 0;
+      for (let k = 0; k < 200 && !told; k++) {
+        read = 0;
+        told = watch.observe(store).filter((n) => n.kind === "stopped").length;
+        most = Math.max(most, read);
+      }
+      expect(told).toBe(count);
+      return most;
+    };
+    expect(steps(40)).toBeLessThan(2 * steps(1));
+  });
+
   it("is no news that factories stood still when the player came in", () => {
     const { ticks } = makeFactories();
     expect(ticks(200, [0, 1, 7])).toEqual([]);

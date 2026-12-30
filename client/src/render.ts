@@ -39,7 +39,7 @@ import { Stamps } from "./stamps";
 import { type Army, type Mission, type Division, edgeKey, isFullWay, type ProvinceState, type Segment, type Send, type StaticInfo, type Store, tearsDown } from "./store";
 import { S } from "./strings";
 import { whole } from "./ui/dom";
-import { byCorps, isCrowd, roads } from "./ways";
+import { byCorps, crosses, IN_FULL, isCrowd, roads } from "./ways";
 
 export { factionColor, type MapMode } from "./palette";
 
@@ -55,6 +55,8 @@ const PORT_CELL = 24;
 const INK = "#1b1d21";
 /** What is selected. */
 const CHOSEN = "#fff6c8";
+/** Half the widest line that is drawn along a way, with the circle at its end. */
+const PATH_PAD = 12;
 /** The hubs that can raise a division, while the player chooses one. */
 const OFFERED = "#8dff7a";
 const FACTORY = "#3d3a52";
@@ -314,7 +316,7 @@ export class Renderer {
 
   /** Whether a line lies wholly beyond one side of the screen, so that none of it shows. */
   private lineOff(a: Point, z: Point): boolean {
-    const pad = 12; // half the widest line, and its cap
+    const pad = PATH_PAD;
     return (
       (a.x < -pad && z.x < -pad) ||
       (a.y < -pad && z.y < -pad) ||
@@ -1160,17 +1162,19 @@ export class Renderer {
    * that it takes: those in hand and the others are told apart, so that a few selected ones are drawn in full among many.
    */
   private drawWays(store: Store, cam: Camera, hl: Highlight, placed: readonly PlacedCounter[], members: ReadonlySet<number>) {
-    const seen = placed.filter((p) => this.shows(cam, p));
-    const held = seen.filter((p) => this.isHeld(hl, members, p.d));
-    const others = seen.filter((p) => p.route && !this.isHeld(hl, members, p.d));
+    const inHand = placed.filter((p) => this.isHeld(hl, members, p.d));
+    const rest = placed.filter((p) => p.d.own && !this.isHeld(hl, members, p.d));
+    // Only what crosses the screen counts: who comes closer sees each way again, though the corps walks all over the land.
+    const held = inHand.filter((p) => this.wayShows(cam, p) || (hl.army && members.has(p.d.army) && this.postShows(cam, p)));
+    const others = rest.filter((p) => this.wayShows(cam, p));
     this.crowds = { held: isCrowd(this.crowds.held, held.length), others: isCrowd(this.crowds.others, others.length) };
     const { crowds } = this;
-    if (crowds.others) this.drawRoadsOf(cam, others, "rgba(255, 255, 255, 0.85)");
+    if (crowds.others) this.drawRoadsOf(cam, others, "rgba(255, 255, 255, 0.85)", 1.5);
     if (crowds.held) {
       // The selected ones last, over the others of their corps. Corps by their number: as they were placed, the colour
       // of a road that two of them share would change while they walk.
       for (const [army, some] of byCorps(held, (p) => (hl.selected.has(p.d.id) ? Infinity : p.d.army))) {
-        this.drawRoadsOf(cam, some, army === Infinity ? CHOSEN : armyColor(store, army));
+        this.drawRoadsOf(cam, some, army === Infinity ? CHOSEN : armyColor(store, army), army === Infinity ? 3 : 1.5);
       }
     }
     // The selected army's divisions: a thin line to the post they were given, when they are not there.
@@ -1190,7 +1194,7 @@ export class Renderer {
       const known = !!p.route && stops[0] === p.d.path.at(-1);
       const from = known || stops[0] === p.d.province ? undefined : { x: p.x + p.w / 2, y: p.y + p.h / 2 };
       if (stops.length > 1 || (from && stops.length)) {
-        if (this.isHeld(hl, members, p.d) ? crowds.held : crowds.others) {
+        if ((this.isHeld(hl, members, p.d) ? inHand : rest).length > IN_FULL) {
           const same = `${from ? p.d.province : ""} ${key} ${selected}`;
           if (queued.has(same)) continue;
           queued.add(same);
@@ -1201,32 +1205,32 @@ export class Renderer {
     }
   }
 
-  /** Whether any of a division, its way and its post can be on the screen. */
-  private shows(cam: Camera, p: PlacedCounter): boolean {
-    const { sites } = this.geo!;
-    const at = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
-    const [min, max] = [{ ...at }, { ...at }];
-    const reach = (point: Point) => {
-      const { x, y } = cam.toScreen(point);
-      min.x = Math.min(min.x, x);
-      min.y = Math.min(min.y, y);
-      max.x = Math.max(max.x, x);
-      max.y = Math.max(max.y, y);
-    };
-    for (const point of p.route?.points ?? []) reach(point);
-    if (p.d.own && sites[p.d.post]) reach(sites[p.d.post]);
-    return !this.lineOff(min, max);
+  /** Whether any of the way that a division walks is on the screen. */
+  private wayShows(cam: Camera, p: PlacedCounter): boolean {
+    let from = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
+    return (p.route?.points ?? []).some((point) => {
+      const to = cam.toScreen(point);
+      const shows = crosses(from, to, this.width, this.height, PATH_PAD);
+      from = to;
+      return shows;
+    });
+  }
+
+  /** Whether any of the line from a division to its post is on the screen. It has none where it stands at it. */
+  private postShows(cam: Camera, { x, y, w, h, d }: PlacedCounter): boolean {
+    const post = d.post === d.province ? undefined : this.geo!.sites[d.post];
+    return !!post && crosses({ x: x + w / 2, y: y + h / 2 }, cam.toScreen(post), this.width, this.height, PATH_PAD);
   }
 
   private isHeld(hl: Highlight, members: ReadonlySet<number>, d: Division): boolean {
     return hl.selected.has(d.id) || (!!hl.army && d.own && members.has(d.army));
   }
 
-  /** The roads that these divisions walk, each once however many are on it, and a dot where they end. */
-  private drawRoadsOf(cam: Camera, placed: readonly PlacedCounter[], color: string) {
+  /** The roads that these divisions walk, each once however many are on it, and a dot where they end with a head that points at it. */
+  private drawRoadsOf(cam: Camera, placed: readonly PlacedCounter[], color: string, wide: number) {
     const { sites } = this.geo!;
     const segments = this.st!.geometry ? this.segments : undefined;
-    const { steps, ends } = roads(placed.map((p) => p.d), sites.length);
+    const { steps, arrivals } = roads(placed.map((p) => p.d), sites.length);
     const lines = new Path2D();
     for (const [from, to] of steps) {
       const a = cam.toScreen(sites[from]);
@@ -1238,15 +1242,27 @@ export class Renderer {
     const c = this.ctx;
     c.lineCap = "round";
     c.lineJoin = "round";
-    for (const [width, style] of [[3.5, "rgba(15, 18, 24, 0.55)"], [1.5, color]] as const) {
+    for (const [width, style] of [[wide + 2, "rgba(15, 18, 24, 0.55)"], [wide, color]] as const) {
       c.lineWidth = width;
       c.strokeStyle = style;
       c.stroke(lines);
     }
     const dots = new Path2D();
-    for (const p of ends) {
-      const { x, y } = cam.toScreen(sites[p]);
-      if (this.offScreen({ x, y }, 4)) continue;
+    const dotted = new Set<number>();
+    for (const [from, to] of arrivals) {
+      const { x, y } = cam.toScreen(sites[to]);
+      if (this.offScreen({ x, y }, PATH_PAD)) continue;
+      // A small head that points at the dot: along a road there is no telling which way they walk.
+      const { crossing } = movementRoute(sites, from, [to], segments);
+      const back = cam.toScreen(crossing ?? sites[from]);
+      const far = Math.hypot(back.x - x, back.y - y) || 1;
+      const [ux, uy] = [(back.x - x) / far, (back.y - y) / far];
+      dots.moveTo(x + 5 * ux, y + 5 * uy);
+      dots.lineTo(x + 12 * ux - 5 * uy, y + 12 * uy + 5 * ux);
+      dots.lineTo(x + 12 * ux + 5 * uy, y + 12 * uy - 5 * ux);
+      dots.closePath();
+      if (dotted.has(to)) continue;
+      dotted.add(to);
       dots.moveTo(x + 4, y);
       dots.arc(x, y, 4, 0, Math.PI * 2);
     }
@@ -1529,6 +1545,7 @@ export class Renderer {
 
   /** Remaining routes from the counters to their destinations, each kind of line in one stroke. */
   private drawPaths(cam: Camera, placed: readonly PlacedCounter[], selected: boolean) {
+    if (!placed.length) return;
     const c = this.ctx;
     const under = new Path2D();
     const walking = new Path2D();
