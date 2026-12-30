@@ -2473,6 +2473,10 @@ canvas.map.drawing {
   font-size: 11px;
   font-weight: 700;
 }
+/* Room for it beside the name, also while nobody is cut off. */
+.army[data-army]:not(.fleet) > .army-name {
+  padding-right: 24px;
+}
 /* A field army is the frame around the cards of its corps. */
 .field-frame {
   display: flex;
