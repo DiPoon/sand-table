@@ -146,11 +146,11 @@ test("a corps that goes over the sea shows all its ways, and says what is in sig
     await resume(page);
     const count = page.getByLabel("군함 수");
     await count.focus();
-    await ticks(page, 3);
+    await ticks(page, 7); // the panel was written anew meanwhile
     await expect(count).toBeFocused();
     await count.selectOption("3");
     await expect(ship).toHaveText(/^군함 3척 만들기 \(48,000\)$/);
-    await ticks(page, 3);
+    await ticks(page, 7);
     await expect(ship).toHaveText(/^군함 3척/);
     await ship.click();
     await expect(ship).toHaveText(one!); // the next is one again

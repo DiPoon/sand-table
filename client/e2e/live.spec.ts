@@ -34,7 +34,10 @@ async function draw(page: Page, keys: string[]) {
   await page.mouse.up();
 }
 
-/** Presses and lets go only after several ticks. */
+/** Ticks in which the panels are surely written anew: at speed 5 they are every 200 ms, four ticks. */
+const WRITTEN = 7;
+
+/** Presses and lets go only after the panels were written anew. */
 async function press(page: Page, selector: string) {
   // In one go: a tick may replace the element.
   const at = await page.evaluate((selector) => {
@@ -43,7 +46,7 @@ async function press(page: Page, selector: string) {
   }, selector);
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
-  await ticks(page, 3);
+  await ticks(page, WRITTEN);
   await page.mouse.up();
 }
 
@@ -60,17 +63,78 @@ test("what is held down survives the ticks", async ({ context }) => {
   const works = (kind: WorkKind) =>
     a.evaluate((kind) => window.sandtable.store.works.filter((w) => w.kind === kind).map((w) => [w.province, w.other]), kind);
 
+  await test.step("the ticks write the panels a few times a second, and what the player does writes them at once", async () => {
+    const got = await a.evaluate(async () => {
+      const g = window.sandtable as unknown as { armyBar: { update(...of: unknown[]): void }; panelsDue: unknown };
+      const { store } = window.sandtable;
+      const update = g.armyBar.update.bind(g.armyBar);
+      const from = store.tick;
+      let written = 0;
+      let last = -1;
+      g.armyBar.update = (...of) => {
+        written++;
+        last = store.tick;
+        update(...of);
+      };
+      const until = async (done: () => unknown) => {
+        while (!done()) await new Promise((next) => setTimeout(next, 5));
+      };
+      await until(() => store.tick >= from + 40);
+      const [ticks, times] = [store.tick - from, written];
+      if (times >= ticks / 2) return { ticks, times, behind: -1 }; // nothing is put off, and the wait below would not end
+      // A tick has come that the panels do not show yet.
+      await until(() => g.panelsDue && last < store.tick);
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyQ", key: "q", bubbles: true }));
+      const behind = store.tick - last;
+      delete (g.armyBar as { update?: unknown }).update;
+      return { ticks, times, behind };
+    });
+    expect(got.times).toBeGreaterThan(2);
+    expect(got.times).toBeLessThan(got.ticks / 2);
+    expect(got.behind).toBe(0);
+  });
+
+  await test.step("the card of a new corps is there in the tick that brings it", async () => {
+    const cards = await a.evaluate(async () => {
+      const { store } = window.sandtable;
+      const g = window.sandtable as unknown as { panelsDue: unknown };
+      const cards = () => document.querySelectorAll(".army[data-army]").length;
+      const armies = store.armies;
+      while (!g.panelsDue) await new Promise((next) => setTimeout(next, 5));
+      // As if the next view had one more, and the one after it no longer.
+      const [before, seen] = [cards(), [] as number[]];
+      const stop = store.subscribe(() => seen.push(cards()));
+      const tick = async () => {
+        const from = store.tick;
+        while (store.tick === from) await new Promise((next) => setTimeout(next, 1));
+      };
+      Object.defineProperty(store, "armies", { configurable: true, get: () => [...armies, { ...armies[0], id: 2, name: "2" }], set: () => {} });
+      await tick();
+      const more = seen.at(-1)!;
+      delete (store as { armies?: unknown }).armies;
+      store.armies = armies;
+      await tick();
+      stop();
+      return [more - before, seen.at(-1)! - before];
+    });
+    expect(cards).toEqual([1, 0]);
+  });
+
   await test.step("building tools draw over every province on the way", async () => {
     await a.locator('.mapmodes button[data-mode="economy"]').click();
+    const list = a.locator("button.fold", { hasText: "자동 생산 목록" });
+    await list.click(); // folded: it covers the cells where the strokes begin
+    await expect(list).toHaveAttribute("aria-expanded", "false");
     for (const [tool, keys, kind, count] of [
       ["철도", row("c", 2, 7), WorkKind.RAIL, 5],
       ["허브", row("a", 4, 7), WorkKind.HUB, 4],
-      ["생산 시설", row("c", 5, 7), WorkKind.FACTORY, 3], // the list at the side covers the others by now
+      ["생산 시설", row("c", 5, 7), WorkKind.FACTORY, 3],
     ] as const) {
       await a.locator(".build-tool", { hasText: tool }).click();
       await draw(a, keys);
       await expect.poll(async () => (await works(kind)).length, { message: tool, intervals: [50] }).toBe(count);
     }
+    await list.click();
     await a.keyboard.press("Escape");
   });
 
@@ -110,21 +174,22 @@ test("what is held down survives the ticks", async ({ context }) => {
     });
     await a.mouse.click(at.x, at.y);
     await expect(a.locator(".site-controls .raise-button")).toBeVisible();
-    // None, some and more than fit, in turn with the ticks; in one list, and in the three of a battle.
+    // None, some and more than fit, in turn: each stays for five ticks, so that the panel shows every one. In one list, and in the three of a battle.
     await a.evaluate(() => {
       const { store } = window.sandtable;
       const real = store.divisionsIn.bind(store);
       const own = store.divisions.filter((d) => d.own);
       store.divisionsIn = (id) => {
-        const n = [0, 3, 40, 1][store.tick % 4];
-        return [...real(id).slice(0, 0), ...Array.from({ length: n }, (_, i) => ({ ...own[i % own.length], retreating: store.tick % 8 > 3 && i % 2 > 0 }))];
+        const turn = Math.floor(store.tick / 5);
+        const n = [0, 3, 40, 1][turn % 4];
+        return [...real(id).slice(0, 0), ...Array.from({ length: n }, (_, i) => ({ ...own[i % own.length], retreating: turn % 8 > 3 && i % 2 > 0 }))];
       };
     });
     const seen = await a.evaluate(async () => {
       const { store } = window.sandtable;
       const places = new Set<string>();
       const lengths = new Set<number>();
-      const until = store.tick + 16;
+      const until = store.tick + 45;
       while (store.tick < until) {
         const buttons = [...document.querySelectorAll(".site-controls .raise-button, .site-controls .build-hub, .site-controls .rally")];
         places.add(buttons.map((b) => Math.round(b.getBoundingClientRect().top)).join());
@@ -159,9 +224,9 @@ test("what is held down survives the ticks", async ({ context }) => {
     const card = (await a.locator('.army[data-army="1"]').boundingBox())!;
     await a.mouse.move(card.x + 20, card.y + 20);
     await a.mouse.down();
-    await ticks(a, 2);
+    await ticks(a, WRITTEN);
     await a.mouse.move(card.x + 320, card.y + 22, { steps: 4 });
-    await ticks(a, 2);
+    await ticks(a, WRITTEN);
     await a.mouse.up();
     await expect.poll(() => a.evaluate(() => window.sandtable.store.army(1)!.parent)).toBe(0);
   });
@@ -171,7 +236,7 @@ test("what is held down survives the ticks", async ({ context }) => {
     const commander = a.locator("select.commander");
     const kept = await commander.evaluateHandle((s: HTMLSelectElement) => [...s.options]);
     await commander.focus();
-    await ticks(a, 3);
+    await ticks(a, WRITTEN);
     expect(await commander.evaluate((s: HTMLSelectElement, kept) => kept.every((o, i) => s.options[i] === o), kept)).toBe(true);
     await expect(commander).toBeFocused();
     await a.keyboard.press("Escape");

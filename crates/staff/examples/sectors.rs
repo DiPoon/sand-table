@@ -182,7 +182,6 @@ fn play(world: &World, us: FactionId, own_land: bool, seed: u64, ticks: u64, cou
         }
         count.redrawn += usize::from(redrawn);
         count.swapped += usize::from(swapped);
-        let before = sectors.clone();
         if !now.is_empty() {
             sectors = now;
         }
@@ -198,34 +197,6 @@ fn play(world: &World, us: FactionId, own_land: bool, seed: u64, ticks: u64, cou
                 count.far += usize::from(redrawn && far > FAR);
                 count.far_swapped += usize::from(swapped && far > FAR);
             }
-        }
-        if std::env::var_os("SHOW").is_some() && swapped {
-            let line = |s: &BTreeMap<ProvinceId, ArmyId>| -> String {
-                let cells: Vec<_> = s.keys().map(|p| p.index()).collect();
-                let near = |p: usize| world.provinces[p].edges.iter().map(|e| e.to.index());
-                let line = sim::line_up(&cells, near);
-                let of = |p: &usize| format!("{p}:{}", s[&ProvinceId::from_index(*p)].0);
-                line.iter().map(of).collect::<Vec<_>>().join(" ")
-            };
-            let moves = held.iter().filter_map(|(id, new)| {
-                let old = posts.get(id).filter(|old| *old != new)?;
-                let corps = ours.divisions().iter().find(|d| d.id == *id)?.corps?;
-                let far = hops(world, *old)[new.index()].unwrap_or(0);
-                Some(format!(
-                    "{}:{}>{}({far})",
-                    corps.0,
-                    old.index(),
-                    new.index()
-                ))
-            });
-            let moves: Vec<_> = moves.collect();
-            println!(
-                "own {own_land} seed {seed} t{}\n  was {}\n  now {}\n  moves {}",
-                state.tick,
-                line(&before),
-                line(&sectors),
-                moves.join(" ")
-            );
         }
         posts = held;
         if let Some(Mission::Front { edges, .. }) = army.queue.first() {

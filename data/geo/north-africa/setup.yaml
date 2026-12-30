@@ -1,0 +1,70 @@
+# What people decided about this map: one theater, cut out of the data of Europe. data/geo/README.md
+# explains `cut`, and data/geo/europe/setup.yaml the rest of the table.
+
+# Tunisia, the east of Algeria and the west of Libya. The box is chosen so that the land front is one:
+# the border of Tunisia and Libya. Further south the desert border of Algeria and Libya would make it much longer,
+# and further east, across the Gulf of Sirte, a landing at Benghazi would open a second front far from the first.
+# Only the land of these three countries is kept, so Sicily and Malta are sea.
+cut: {from: europe, west: 1390, north: 3560, east: 2370, south: 4450, land: [DZA, TUN, LBY]}
+
+# Provinces are a quarter smaller across than those of Europe (40 km), so that there is room to cut an enemy off. The front is then 12 or 13 provinces long.
+scale: {map: 40, real: 30}
+
+# Part of the works stand inland and each side has one warship at the start. An opponent takes two to a landing and picks
+# the port with the largest works: with more ships both sides landed at the other's empty capital within ten days, far
+# behind the front. With three corps each instead of four, neither was strong enough to attack for 45 days.
+countries:
+  - id: france
+    name: 프랑스
+    policy: attack
+    land: [DZA, TUN]
+    center: Tunis
+    factories: {Tunis: 5, Constantine: 5, Annaba: 3, Qairouan: 3, Sfax: 2}
+    corps: [{facing: italy, count: 4}]
+    fleet: {Sfax: 1}
+  - id: italy
+    name: 이탈리아
+    policy: attack
+    land: [LBY]
+    center: Tripoli
+    factories: {Tripoli: 5, Misratah: 4, Surt: 3, Bani Walid: 3, Al Khums: 2, Gharyan: 1}
+    corps: [{facing: france, count: 4}]
+    fleet: {Tripoli: 1}
+
+straits: []
+
+# The salt lake south of the mountains, which leaves a narrow way along the coast.
+marshes:
+  - {name: 제리드 염호, at: 33.7N 8.4E, radius: 55}
+
+# Small places the data does not have. They only name provinces, which would otherwise go by a town far away.
+towns:
+  - {name: 타바르카, at: 36.95N 8.76E}
+  - {name: 켈리비아, at: 36.85N 11.1E}
+  - {name: 엔피다, at: 36.13N 10.38E}
+  - {name: 탈라, at: 35.57N 8.67E}
+  - {name: 켄셸라, at: 35.43N 7.14E}
+  - {name: 비르엘아테르, at: 34.74N 8.06E}
+  - {name: 마크나시, at: 34.6N 9.6E}
+  - {name: 네그린, at: 34.48N 7.52E}
+  - {name: 메틀라위, at: 34.33N 8.4E}
+  - {name: 스키라, at: 34.3N 10.07E}
+  - {name: 엘하마, at: 33.89N 9.8E}
+  - {name: 마레트, at: 33.63N 10.3E}
+  - {name: 마트마타, at: 33.54N 9.97E}
+  - {name: 두즈, at: 33.46N 9.02E}
+  - {name: 크사르길란, at: 32.99N 9.64E}
+  - {name: 레마다, at: 32.31N 10.39E}
+  - {name: 엘보르마, at: 31.69N 9.23E}
+  - {name: 즐리텐, at: 32.47N 14.57E}
+  - {name: 타르후나, at: 32.43N 13.63E}
+  - {name: 이프렌, at: 32.06N 12.53E}
+  - {name: 타와르가, at: 32.02N 15.1E}
+  - {name: 자두, at: 31.95N 12.02E}
+  - {name: 티지, at: 32.02N 11.37E}
+  - {name: 카다히야, at: 31.37N 15.23E}
+  - {name: 티아레트, at: 30.95N 10.05E}
+  - {name: 데브데브, at: 29.97N 9.42E}
+  - {name: 시나운, at: 31.03N 10.6E}
+
+names: {}

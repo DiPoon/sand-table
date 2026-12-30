@@ -58,6 +58,20 @@ test("a corps sent somewhere keeps its front, and says what it waits for", async
     await expect(page.locator(".hint")).toContainText("이미 목록의 끝에 있습니다");
     expect((await applied(page, two)).queue).toHaveLength(1);
     await expect(card(page, two).locator(".army-wait")).toHaveText("실행 전");
+
+    // What is put behind it would wait without a word: this front has a border and no coast, and does not end either.
+    expect((await applied(page, two)).queue[0]).toMatchObject({ ports: [], coast: [] });
+    const waits = toast(page, "이 명령은 시작하지 않습니다");
+    await expect(waits).toHaveCount(0);
+    await page.keyboard.press("r");
+    await clickCell(page, poland);
+    await expect(waits).toContainText("섬멸(R), 전선(F)의 차례로");
+    expect((await applied(page, two)).queue).toHaveLength(2);
+    // Back to the front alone.
+    await page.keyboard.press("x");
+    await page.keyboard.press("f");
+    await clickCell(page, poland);
+    expect((await applied(page, two)).queue).toHaveLength(1);
     await page.keyboard.press("3");
     await page.keyboard.press("f");
     await clickCell(page, poland);

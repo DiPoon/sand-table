@@ -182,7 +182,7 @@ impl Late {
             self.refused += marches.count();
             let view = View::build(self.engine.world(), &self.state, us());
             self.unread.push_back((answered, view));
-            if self.unread.len() > self.delay {
+            while self.unread.len() > self.delay {
                 let (answered, view) = self.unread.pop_front().unwrap();
                 for number in answered {
                     self.staff.hear(number);
@@ -1006,5 +1006,287 @@ fn deferring_far_turns_is_not_refused_more_often() {
         println!("delay {delay}: given, refused {all:?}, deferring {few:?}");
         assert!(few[1] <= all[1], "delay {delay}: {few:?}, not {all:?}");
         assert!(few[0] < all[0], "delay {delay}: {few:?}, not {all:?}");
+    }
+}
+
+/// 건너던 것을 거두는 길. 군단의 사단은 1, 2, 3이고 군함은 4다.
+#[derive(Clone, Copy, Debug)]
+enum CallOff {
+    /// 사단 하나의 `X`.
+    Division,
+    /// 전선을 맡은 군단의 사단 하나의 `X`. 돌아가면 군단의 일을 한다.
+    WithFront,
+    /// 군단을 모으다가 명령 취소.
+    Corps,
+    /// 호위하던 군함에 다른 명령을 내린다.
+    Escort,
+}
+
+/// 건너는 도중 어느 틱에 거둬도, 뷰가 얼마나 늦든, 사단은 뭍에서 멈춘다. 뷰에는 아직 부두에 있는데 서버에서는 이미 배를 탔을 수 있다.
+#[test]
+fn a_crossing_that_is_called_off_ends_ashore_however_late_the_views() {
+    let ways = [
+        CallOff::Division,
+        CallOff::WithFront,
+        CallOff::Corps,
+        CallOff::Escort,
+    ];
+    let mut wrong = Vec::new();
+    for way in ways {
+        for delay in DELAYS {
+            // 배를 타기 조금 전부터, 가장 늦은 뷰에 바다가 보일 때까지. 호위는 군함을 기다리느라 더 늦게 떠난다.
+            let ticks = match way {
+                CallOff::Escort => 34..60,
+                _ => 20..40,
+            };
+            for tick in ticks {
+                let mut game = Late::coast(delay, false);
+                let (army, over) = (ArmyId(1), p(17));
+                let cancelled = match way {
+                    CallOff::Division | CallOff::WithFront => {
+                        if matches!(way, CallOff::WithFront) {
+                            let task = Task::Occupy(vec![p(0), p(10), p(20)]);
+                            game.order(&Order::Queue {
+                                army,
+                                order_id: 1,
+                                task,
+                            });
+                            game.order(&Order::Start { army });
+                        }
+                        let division = DivisionId(2);
+                        game.order(&Order::Move {
+                            division,
+                            destination: over,
+                        });
+                        Order::Recall { division }
+                    }
+                    CallOff::Corps => {
+                        game.order(&Order::MoveArmy {
+                            army,
+                            destination: over,
+                        });
+                        Order::Cancel { army }
+                    }
+                    CallOff::Escort => {
+                        game.order(&Order::Escort {
+                            ships: vec![DivisionId(4)],
+                            troops: vec![DivisionId(1), DivisionId(2)],
+                            to: over,
+                        });
+                        Order::Move {
+                            division: DivisionId(4),
+                            destination: p(25),
+                        }
+                    }
+                };
+                game.lead(tick);
+                game.order(&cancelled);
+                game.lead(110);
+                let troops = game.state.divisions.iter().filter(|d| d.id.0 <= 3);
+                let afloat = troops.filter(|d| (4..6).contains(&(d.location.0 % 10)));
+                let count = afloat.count();
+                if count > 0 || !game.standing() {
+                    wrong.push((way, delay, tick, count));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}: {wrong:?}", wrong.len());
+}
+
+/// 플레이어가 바다 칸으로 보낸 사단은 거기 선다. 뷰가 늦어도 되돌리지 않는다.
+#[test]
+fn a_division_sent_to_sea_stays_there_however_late_the_views() {
+    for delay in DELAYS {
+        let mut game = Late::coast(delay, false);
+        let division = DivisionId(2);
+        game.order(&Order::Move {
+            division,
+            destination: p(15),
+        });
+        game.lead(120);
+        assert_eq!(game.places()[1], p(15), "delay {delay}");
+    }
+}
+
+/// 군함은 맨 앞의 사단보다 늦게 다음 바다에 닿지 않는다. 뷰가 늦으면 그만큼 먼저 나선다.
+#[test]
+fn an_escort_keeps_up_with_the_first_division_when_the_views_are_late() {
+    for delay in [0, 1, 2, 5, 8] {
+        // 부두(1)와 건너편(8) 사이가 바다 여섯 칸이다.
+        let mut world = grid(10, 1, 2, 0);
+        world.unit_types = vec![infantry(), warship()];
+        world.unit_types[1].speed = 10; // 사단이 탄 배(8)보다 조금만 빠르다
+        world.initial_control[9] = Some(FactionId::from_index(1));
+        for sea in 2..8 {
+            flood(&mut world, sea, &[sea - 1, sea + 1]);
+        }
+        for lane in world.provinces.iter_mut().flat_map(|p| &mut p.lanes) {
+            lane.distance *= 4; // 한 칸이 스무 틱쯤이다
+        }
+        world.provinces[0].factory = 1;
+        world.provinces[9].factory = 1;
+        for at in [1, 1, 3] {
+            add_division(&mut world, 0, at, None);
+        }
+        world.initial_divisions[2].unit_type = UnitTypeId(1);
+        let mut game = Late::new(world, delay);
+        game.order(&Order::Escort {
+            ships: vec![DivisionId(3)],
+            troops: vec![DivisionId(1), DivisionId(2)],
+            to: p(8),
+        });
+        let mut waited = 0;
+        for tick in 0..800 {
+            game.lead(1);
+            let [first, second, ship] = game.places()[..] else {
+                panic!();
+            };
+            let ahead = first.max(second).0;
+            if (2..8).contains(&ahead) {
+                assert!(ship.0 >= ahead, "delay {delay}, tick {tick}: {ahead}");
+                waited += usize::from(ship.0 > ahead);
+            }
+        }
+        assert_eq!(game.places()[..2], [p(8); 2], "delay {delay}");
+        // 앞서 가 기다리는 것도 늦은 만큼을 넘지 않는다. 늦지 않으면 늘 같은 틱에 닿는다.
+        assert!(waited <= 6 * delay, "delay {delay}: {waited}");
+    }
+}
+
+/// 접속이 크게 늦었다가 나아진 뒤에도 군함은 여덟 틱 넘게 앞서지 않는다.
+#[test]
+fn an_escort_does_not_run_ahead_after_the_views_were_very_late() {
+    let mut world = grid(10, 1, 2, 0);
+    world.unit_types = vec![infantry(), warship()];
+    world.unit_types[1].speed = 10;
+    world.initial_control[9] = Some(FactionId::from_index(1));
+    for sea in 2..8 {
+        flood(&mut world, sea, &[sea - 1, sea + 1]);
+    }
+    for lane in world.provinces.iter_mut().flat_map(|p| &mut p.lanes) {
+        lane.distance *= 4;
+    }
+    world.provinces[0].factory = 1;
+    world.provinces[9].factory = 1;
+    for at in [1, 0, 3] {
+        add_division(&mut world, 0, at, None);
+    }
+    world.initial_divisions[2].unit_type = UnitTypeId(1);
+    let mut game = Late::new(world, 40);
+    // 뷰가 밀린 뒤에 낸 이동으로 늦음을 재게 한다.
+    game.lead(50);
+    game.order(&Order::Move {
+        division: DivisionId(2),
+        destination: p(1),
+    });
+    game.lead(100);
+    game.delay = 0;
+    game.lead(1);
+    game.order(&Order::Escort {
+        ships: vec![DivisionId(3)],
+        troops: vec![DivisionId(1)],
+        to: p(8),
+    });
+    let (mut run, mut longest, mut together) = (0, 0, 0);
+    for _ in 0..800 {
+        game.lead(1);
+        let (first, ship) = (game.places()[0].0, game.places()[2].0);
+        if (2..8).contains(&first) {
+            run = if ship == first { 0 } else { run + 1 };
+            together += usize::from(ship == first);
+            longest = longest.max(run);
+        }
+    }
+    assert_eq!(game.places()[0], p(8));
+    assert!(
+        together > 0 && longest <= 8,
+        "{longest} ticks apart, {together} together"
+    );
+}
+
+/// 배를 타는 사이에 새 명령을 받은 사단은 되돌아가 서지 않고 새로 받은 곳으로 간다.
+#[test]
+fn a_new_order_while_boarding_is_carried_out_however_late_the_views() {
+    let mut wrong = Vec::new();
+    let ways = [(false, p(10)), (true, p(10)), (true, p(15))];
+    for (corps, last) in ways {
+        for delay in DELAYS {
+            for tick in 20..40 {
+                let mut game = Late::coast(delay, false);
+                let (division, army) = (DivisionId(2), ArmyId(1));
+                for destination in [p(17), last] {
+                    game.order(&match corps {
+                        true => Order::MoveArmy { army, destination },
+                        false => Order::Move {
+                            division,
+                            destination,
+                        },
+                    });
+                    game.lead(if destination == p(17) { tick } else { 200 });
+                }
+                if game.places()[1] != last {
+                    wrong.push((corps, last, delay, tick, game.places()[1]));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}: {wrong:?}", wrong.len());
+}
+
+/// 떠나온 해안을 빼앗겼으면 거둔 사단을 되돌려 보내지 않는다. 돌아가는 도중에 빼앗겨도 바다에 선다. 시키지 않은 상륙이 되기 때문이다.
+///
+/// 해안까지 다섯 틱이다. 배를 탄 지 세 틱 안에 빼앗겼으면, 그 소식이 되돌리는 이동을 뒤따라가 해안에 닿기 전에 세운다. 그보다 뒤에
+/// 빼앗기면 소식이 늦어 막을 수 없다.
+#[test]
+fn a_crossing_that_is_called_off_does_not_storm_the_shore_it_left() {
+    let mut boards = 0;
+    for delay in DELAYS {
+        for tick in 20..40 {
+            for later in [0, 2] {
+                let mut game = Late::coast(delay, false);
+                let (division, shore) = (DivisionId(2), p(13));
+                game.order(&Order::Move {
+                    division,
+                    destination: p(17),
+                });
+                let mut afloat = 0;
+                for _ in 0..tick {
+                    game.lead(1);
+                    afloat += usize::from(game.places()[1] == p(14));
+                }
+                // 서버에서는 배를 탔고 뷰에는 아직 해안에 있는 때만 본다.
+                let seen = game.staff.observed().1;
+                let ashore = seen.iter().any(|d| d.id == division && d.location == shore);
+                if !ashore || afloat == 0 || afloat + later > 4 {
+                    continue;
+                }
+                boards += 1;
+                game.order(&Order::Recall { division });
+                let taken = Some(FactionId::from_index(1));
+                game.lead(later);
+                game.state.provinces[shore.index()].controller = taken;
+                game.lead(110);
+                let why = format!("delay {delay}, tick {tick}, taken {later} later");
+                assert_eq!(game.state.controller(shore), taken, "{why}");
+                assert_eq!(game.places()[1], p(14), "{why}");
+                assert!(game.standing(), "{why}");
+            }
+        }
+    }
+    assert_eq!(boards, 12);
+}
+
+/// 군단의 집결지를 바꾸는 사이에 배를 탄 사단은 떠나온 해안에 서지 않고 새 집결지로 간다.
+#[test]
+fn a_corps_that_gathers_elsewhere_while_boarding_leaves_nobody_behind() {
+    for turn in [21, 23, 25, 27, 29] {
+        let mut game = Late::coast(5, false);
+        let army = ArmyId(1);
+        for (destination, ticks) in [(p(26), turn), (p(23), 300)] {
+            game.order(&Order::MoveArmy { army, destination });
+            game.lead(ticks);
+        }
+        assert_eq!(game.places()[..3], [p(23); 3], "turned at {turn}");
     }
 }

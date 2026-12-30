@@ -384,6 +384,26 @@ describe("what is news", () => {
     expect(watch.observe(store)).toEqual([]);
   });
 
+  it("is a railway whose level rose, whatever others come into sight, go out of it or are begun", () => {
+    let state = 11;
+    const any = (n: number) => Math.floor((state = (state * 48271) % 2147483647) / 1000) % n;
+    const store = makeStore(500);
+    const watch = new Watch();
+    let before = new Map<string, number>();
+    let told = 0;
+    for (let view = 0; view < 200; view++) {
+      // In the order of the store, by both ends. Some are another's: their work is not seen.
+      store.rails = [0, 1, 2, 3].flatMap((a) => [4, 5, 6].flatMap((b) => (any(4) ? [{ a, b, level: any(3), flow: 0, ...(any(5) && { work: 0 }) }] : [])));
+      const news = watch.observe(store);
+      const seen = store.rails.filter((r) => r.work !== undefined);
+      const risen = seen.filter((r) => r.level > (before.get(`${r.a}-${r.b}`) ?? 9));
+      if (view) expect(news).toEqual(risen.map((r) => ({ kind: "built", facility: WorkKind.RAIL, level: r.level, province: r.a })));
+      told += news.length;
+      before = new Map(seen.map((r) => [`${r.a}-${r.b}`, r.level]));
+    }
+    expect(told).toBeGreaterThan(100);
+  });
+
   it("is not what was captured, nor what a new connection shows", () => {
     const store = makeStore(500);
     const watch = new Watch();
@@ -507,6 +527,9 @@ describe("what became of operations", () => {
     const back = (more: Partial<Army>, atSea = true) => new ArmyWatch().observe({ armies: [army(1, { ...front, gathered: true, ...more })], static: sea, factionId: 1, provinces: [] }, () => atSea).map((e) => e.kind);
     expect(back({ running: true, wait: Wait.APART })).toEqual(["moored"]);
     expect(back({ wait: Wait.PAUSED })).toEqual(["moored"]);
+    // Driven back from where they were to gather: none of them is behind the others.
+    expect(back({ gathered: false, destination: 2, wait: Wait.APART })).toEqual(["adrift"]);
+    expect(back({ gathered: false, destination: 2, wait: Wait.APART }, false)).toEqual(["apart"]);
     expect(back({ wait: Wait.PAUSED }, false)).toEqual(["gathered"]);
     expect(back({ queue: [], orderIds: [] })).toEqual([]);
     // Without an operation there is nothing to go on with.
