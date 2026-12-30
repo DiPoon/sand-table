@@ -886,6 +886,31 @@ export interface SeaNotice {
   /** The notice of something that goes on: a later one takes its place. */
   story?: number;
   again?: boolean;
+  /** What stands over the map, where that is shorter than what the list says. */
+  short?: string;
+  /** It can happen to the same warships again and again: what it is, for `Repeats`. */
+  repeats?: "gaveIn" | "attacked" | "routed" | "dropped";
+}
+
+/** The same warships are beaten again and again while their fleet keeps a sea: that is one line, and does not come up over the map each time. */
+export class Repeats {
+  private stories: { id: number; what: string; ships: readonly number[]; times: number; at: number; shown: number }[] = [];
+  private last = 0;
+
+  /** Another match. */
+  reset() {
+    this.stories = [];
+  }
+
+  /** The story this belongs to, by a number below 0, the how manieth time it is, and whether it is worth another look. */
+  tell(what: string, ships: readonly number[], tick: number): { story: number; times: number; again: boolean } {
+    this.stories = this.stories.filter((s) => tick >= s.at && tick < s.at + PATROL);
+    let story = this.stories.find((s) => s.what === what && s.ships.some((id) => ships.includes(id)));
+    if (!story) this.stories.push((story = { id: --this.last, what, ships, times: 0, at: tick, shown: -OVER }));
+    const again = tick >= story.shown + OVER;
+    Object.assign(story, { ships, at: tick, times: story.times + 1, shown: again ? tick : story.shown });
+    return { story: story.id, times: story.times, again };
+  }
 }
 
 /** One line for each kind of thing that happened, and where it leads: the first place, or the divisions it is about. */
@@ -949,14 +974,14 @@ export function seaNotices(
       const name = e.names[e.ships.indexOf(ships[0])];
       if (ships.length) out.push({ text: S.seaNews.weary(name, ships.length, nameOf(e.province)), urgent: false, province: e.province, divisions: ships });
     }
-    if (e.kind === "gaveIn") out.push({ text: S.seaNews.gaveIn(e.name, e.ships.length, nameOf(e.province), e.watched), urgent: true, province: e.province, divisions: e.ships });
+    if (e.kind === "gaveIn") out.push({ text: S.seaNews.gaveIn(e.name, e.ships.length, nameOf(e.province), e.watched), urgent: true, province: e.province, divisions: e.ships, repeats: e.kind });
     if (e.kind === "attacked" && !events.some((won, i) => won.kind === "beaten" && won.ships && won.province === e.province && i > events.indexOf(e))) {
       const ships = e.ships.filter((id) => !beaten.has(id));
       const name = e.names[e.ships.indexOf(ships[0])];
-      if (ships.length) out.push({ text: S.seaNews.attacked(name, ships.length, nameOf(e.province), e.foe, e.port ? "" : e.watched), urgent: true, province: e.province, divisions: ships });
+      if (ships.length) out.push({ text: S.seaNews.attacked(name, ships.length, nameOf(e.province), e.foe, e.port ? "" : e.watched), urgent: true, province: e.province, divisions: ships, repeats: e.kind });
     }
-    if (e.kind === "routed") out.push({ text: S.seaNews.routed(e.name, e.ships.length, nameOf(e.province), e.foe, e.how, e.to === e.province ? "" : nameOf(e.to) === nameOf(e.province) ? S.seaNews.beside : nameOf(e.to), e.port && e.watched === "none" ? "" : e.watched), urgent: true, province: e.province, divisions: e.ships });
-    if (e.kind === "dropped") out.push({ text: S.seaNews.dropped(e.name, e.ships.length, nameOf(e.province), e), urgent: true, province: e.province, divisions: e.ships });
+    if (e.kind === "routed") out.push({ text: S.seaNews.routed(e.name, e.ships.length, nameOf(e.province), e.foe, e.how, e.to === e.province ? "" : nameOf(e.to) === nameOf(e.province) ? S.seaNews.beside : nameOf(e.to), e.port && e.watched === "none" ? "" : e.watched), urgent: true, province: e.province, divisions: e.ships, repeats: e.kind });
+    if (e.kind === "dropped") out.push({ text: S.seaNews.dropped(e.name, e.ships.length, nameOf(e.province), e), urgent: true, province: e.province, divisions: e.ships, repeats: e.kind });
     if (e.kind === "gaveUp") out.push({ text: S.seaNews.gaveUp(e.name, e.ships.length, nameOf(e.province), e.home), urgent: false, province: e.province, divisions: e.ships });
   }
   const arrived = events.filter((e) => e.kind === "arrived");
@@ -977,9 +1002,10 @@ export function seaNotices(
     const text = e.kind === "sighted" ? S.seaNews.sighted(e.nation, e.ships, e.count, nameOf(e.shore))
       : e.kind === "idle" ? S.seaNews.idle(e.troops.length, nameOf(province), e.left)
       : S.seaNews.sunk(amountOf(Math.max(1, e.amount)), nameOf(province), e.seas, e.days, e.ports.map(nameOf), e.seen, e.advice);
+    const short = e.kind === "sunk" ? S.seaNews.sunkShort(amountOf(Math.max(1, e.amount)), nameOf(province), e.seas, e.days, !!e.advice) : undefined;
     // What there is to press is in the panel of the port by then.
     const to = e.kind === "sunk" && e.advice === "port" ? e.ports[0] : province;
-    out.push({ text, urgent: true, province: to, divisions: e.kind === "idle" ? e.troops : [], story, again });
+    out.push({ text, urgent: true, province: to, divisions: e.kind === "idle" ? e.troops : [], story, again, ...(short && { short }) });
   }
   return out;
 }

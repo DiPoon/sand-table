@@ -7,8 +7,9 @@ import { expect, test } from "@playwright/test";
 import { Halt } from "../src/gen/sandtable/v1/sandtable_pb";
 import { Wait } from "../src/gen/sandtable/v1/staff_pb";
 import { advance, applied, clickCell, join, pause, resume, shot } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8098" });
+test.use({ baseURL: url(8098) });
 
 test("divisions fight inside the province they attack", async ({ page }) => {
   const other = await page.context().newPage();

@@ -7,8 +7,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { Told } from "../src/line";
 import { clickCell, fitted, join, pause, redrawn, resume, settled } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8105", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: url(8105), viewport: { width: 1280, height: 760 } });
 
 async function ticks(page: Page, n: number) {
   const at = await page.evaluate(() => window.sandtable.store.tick);

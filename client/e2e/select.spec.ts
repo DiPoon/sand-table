@@ -5,6 +5,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { fitted, listOff, pause, redrawn, resume } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
 
@@ -27,7 +28,7 @@ declare global {
 let page: Page;
 
 test.beforeAll(async ({ browser }) => {
-  page = await browser.newPage({ baseURL: "http://127.0.0.1:8118", viewport: VIEW, hasTouch: true });
+  page = await browser.newPage({ baseURL: url(8118), viewport: VIEW, hasTouch: true });
   await page.addInitScript(() => {
     window.marks = () => {
       const g = window.sandtable;

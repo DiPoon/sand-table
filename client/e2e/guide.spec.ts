@@ -7,12 +7,13 @@ import { expect, type Page, test } from "@playwright/test";
 import { MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { applied, fitted, redrawn } from "./army-match";
+import { url } from "./ports";
 import { rejoin } from "./two-browsers";
 
 // As a browser that never was here: elsewhere the checks start as players who know the game (playwright.config.ts).
 test.use({ viewport: { width: 1280, height: 760 }, storageState: { cookies: [], origins: [] } });
 
-const url = (port: number) => process.env.SANDTABLE_URL ?? `http://127.0.0.1:${port}`;
+const at = (port: number) => process.env.SANDTABLE_URL ?? url(port);
 
 let shots = 0;
 async function shot(page: Page, name: string) {
@@ -66,7 +67,7 @@ async function clickLand(page: Page, own: boolean) {
 }
 
 test("a first match is followed along, and then not again", async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: url(8146) });
+  const context = await browser.newContext({ baseURL: at(8146) });
   const page = await context.newPage();
 
   await test.step("the lobby offers it, on the first visit without a click", async () => {
@@ -194,6 +195,8 @@ test("a first match is followed along, and then not again", async ({ browser }) 
     expect(first).toEqual(Array(3).fill({ kind: MissionKind.MAINLAND, running: true, destination: undefined }));
     await paused(page, false);
     await expect(text(page)).toContainText("생산이 많은 쪽이 이깁니다");
+    // Of a list as it starts: what is left over raises no division until the hubs are half full.
+    await expect(text(page)).toContainText("허브의 재고가 50%까지 찬 뒤에야 생산 시설과 새 사단에");
     await shot(page, "done");
   });
 
@@ -251,7 +254,7 @@ test("a first match is followed along, and then not again", async ({ browser }) 
 });
 
 test("the production list starts switched on, and what is switched off stays off", async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: url(8147) });
+  const context = await browser.newContext({ baseURL: at(8147) });
   const [page, other] = [await context.newPage(), await context.newPage()];
   const line = (key: string) => page.locator(`.claim.line[data-line="${key}"] .switch`);
   const economy = () => page.locator('.mapmodes [data-mode="economy"]').click();

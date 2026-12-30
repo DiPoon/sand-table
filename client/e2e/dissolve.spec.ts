@@ -5,8 +5,9 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { goesOn, join, pause, resume } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8132", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8132), viewport: { width: 1440, height: 860 } });
 
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/dissolve-${name}.png` });
 const card = (page: Page, corps: number) => page.locator(`.army-cards .army[data-army="${corps}"]`);

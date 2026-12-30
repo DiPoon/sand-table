@@ -4,36 +4,62 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { advance, join, largestFactory, pause, resume } from "./army-match";
+import { advance, join, largestFactory, pause, resume, run } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8103", viewport: { width: 1440, height: 860 } });
+test.use({ baseURL: url(8103), viewport: { width: 1440, height: 860 } });
 
 async function shot(page: Page, name: string) {
   await page.waitForFunction(() => window.sandtable.drawn);
   await page.screenshot({ path: `test-results/screens/news-${name}.png` });
 }
 
-/** How many solid blocks of this size and colour the map shows: a railway may have the colour, but not the width. */
-async function painted(page: Page, [r, g, b]: readonly number[], w: number, h: number) {
+/** The middles of the solid blocks of this size and colour on the map: a railway may have the colour, but not the width. */
+async function blocks(page: Page, [r, g, b]: readonly number[], w: number, h: number) {
   await page.waitForFunction(() => window.sandtable.drawn);
   return page.evaluate(([r, g, b, w, h]) => {
     const map = document.querySelector<HTMLCanvasElement>("canvas.map")!;
     const { data } = map.getContext("2d")!.getImageData(0, 0, map.width, map.height);
     // For each pixel, the side-by-side run that ends there, and how many rows above have runs as long.
     const rows = new Array<number>(map.width).fill(0);
-    let blocks = 0;
+    const found: { x: number; y: number }[] = [];
     for (let y = 0, i = 0; y < map.height; y++) {
       for (let x = 0, run = 0; x < map.width; x++, i += 4) {
         run = data[i] === r && data[i + 1] === g && data[i + 2] === b ? run + 1 : 0;
         rows[x] = run >= w ? rows[x] + 1 : 0;
-        if (rows[x] === h) blocks++;
+        if (rows[x] === h) found.push({ x: x - w / 2, y: y - h / 2 });
       }
     }
-    return blocks;
+    return found;
   }, [r, g, b, w, h]);
 }
 const FACTORY = [0x3d, 0x3a, 0x52] as const;
 const DRY = [0xe2, 0x57, 0x1e] as const;
+const dryBars = (page: Page) => blocks(page, DRY, 12, 3);
+/** Whether a province has a hub that is dry, by the stock that the server tells. */
+const IS_DRY = "(p) => p.hub > 0 && !!p.own && p.own.stock * 10 < s.storage(p)";
+
+/**
+ * The provinces that the map shows as dry hubs, and those of them that are none. Only while the match is paused, at the
+ * first zoom (closer up the sign of a full factory has the colour too) and with one pixel of the canvas to one of the page.
+ */
+async function shownDry(page: Page) {
+  const bars = await dryBars(page);
+  return page.evaluate(([bars, isDry]) => {
+    const { store: s } = window.sandtable;
+    const dry = new Function("s", `return ${isDry};`)(s) as (p: (typeof s.provinces)[number]) => boolean;
+    const { left, top } = document.querySelector("canvas.map")!.getBoundingClientRect();
+    const sites = s.provinces.map((_, id) => window.sandtable.screenOf(id)!);
+    // What is painted belongs to the province that is nearest.
+    const nearest = bars.map(({ x, y }) => {
+      const far = sites.map((at) => Math.hypot(at.x - left - x, at.y - top - y));
+      return far.indexOf(Math.min(...far));
+    });
+    const shown = [...new Set(nearest)];
+    const key = (id: number) => s.static!.provinces[id].key;
+    return { shown: shown.map(key), wrong: shown.filter((id) => !dry(s.provinces[id])).map(key) };
+  }, [bars, IS_DRY] as const);
+}
 
 /** Screen position of a province, from a rule run in the page. */
 async function pick(page: Page, which: "city" | "hub" | "bare") {
@@ -133,8 +159,12 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await a.keyboard.press("Escape");
     await a.keyboard.press("2");
     await a.locator('.mapmodes button[data-mode="economy"]').click();
-    expect(await painted(a, FACTORY, 2, 2), "small marks at the first zoom").toBeGreaterThan(10);
-    expect(await painted(a, DRY, 12, 3)).toBe(0);
+    expect((await blocks(a, FACTORY, 2, 2)).length, "small marks at the first zoom").toBeGreaterThan(10);
+    // Some hubs at the front run dry within ten ticks, and the others do not.
+    expect((await run(a, 60, `s.provinces.some(${IS_DRY})`)).ok, "a hub is dry").toBe(true);
+    const { shown, wrong } = await shownDry(a);
+    expect(wrong, "hubs with products that look dry").toEqual([]);
+    expect(shown.length, "dry hubs that look dry").toBeGreaterThan(0);
     await tool("사단 창설").click();
     const hub = await pick(a, "hub");
     const bare = await pick(a, "bare");
@@ -295,7 +325,7 @@ test("raise a division, find the button, and hear of what is ready", async ({ co
     await pause(a);
     await expect(a.locator('.claim[data-line="manual"] .claim-received')).toHaveText(/^\+[1-9]\d*\/시간$/);
     await shot(a, "5-dry");
-    expect(await painted(a, DRY, 12, 3), "the bars of empty hubs").toBeGreaterThan(0);
+    expect((await dryBars(a)).length, "the bars of empty hubs").toBeGreaterThan(0);
     await advance(a, 60);
     await expect(toast("허브의 재고가 바닥났습니다")).toHaveCount(1);
   });

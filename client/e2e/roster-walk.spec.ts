@@ -7,8 +7,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { Halt } from "../src/gen/sandtable/v1/sandtable_pb";
 import { advance, clickCell, fitted, join, pause, redrawn, resume } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8111", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: url(8111), viewport: { width: 1280, height: 760 } });
 
 interface Side {
   page: Page;

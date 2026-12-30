@@ -9,8 +9,9 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
 import { clickCell, join, pause, resume } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8104" });
+test.use({ baseURL: url(8104) });
 
 test("a division with no way out fights on, and forgets where it was to go next", async ({ page }) => {
   // What the page sends to move its divisions.

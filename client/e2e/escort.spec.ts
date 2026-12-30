@@ -3,9 +3,10 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { join, pause, redrawn, resume, settled } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
-test.use({ baseURL: "http://127.0.0.1:8158", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: url(8158), viewport: { width: 1280, height: 800 } });
 
 /** Brings a province to the middle of the map, and says where it is free of counters. */
 async function look(page: Page, id: number) {
@@ -240,7 +241,9 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await expect(card(page, corps.name)).toContainText("모으는 중");
     await resume(page);
     await page.waitForFunction(([army, before]) => window.sandtable.store.divisions.some((d) => d.own && d.army === army && d.id > before), [corps.id, before], { timeout: 90_000 });
-    await expect(page.locator(".toast", { hasText: "군단이 바다에 모여 있어 나온 곳에서 기다립니다" })).toBeVisible();
+    await expect(page.locator(".toast", { hasText: "군단이 바다에 모여 있어 새 사단은 함께 건너지 않습니다" })).toBeVisible();
+    await expect(page.locator(".toast", { hasText: "내 해안으로 우클릭해" })).toHaveCount(0); // that is for the list
+    await expect(page.locator(".notice-log li", { hasText: "내 해안으로 우클릭해 모두 모으세요" })).not.toHaveCount(0);
     await pause(page);
     await card(page, corps.name).click();
     const apart = page.locator(".slots .apart");
@@ -253,7 +256,7 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     // The row says so in the list, and the panel at length once it is picked on the map.
     await expect(page.locator("li .doing", { hasText: "따로 기다림" })).toHaveCount(1);
     await page.evaluate((id) => window.sandtable.selectOnly(id), picked);
-    await expect(page.locator(".status-line", { hasText: "이 사단은 부르지 않음" })).toBeVisible();
+    await expect(page.locator(".status-line", { hasText: "이 사단은 함께 건너지 않음" })).toBeVisible();
     await shot(page, "raised-waits-panel");
     // Once the corps is told anew it is called with the others.
     await card(page, corps.name).click();

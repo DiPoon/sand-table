@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { RejectReason, StaticDataSchema, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, ProductionKind, ProductionProgress, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type ArmyEvent, armyNotices, ArmyWatch, bundle, type Happening, OVER_FOR, refusal, STOPPED_FOR, Watch } from "./notices";
+import { type ArmyEvent, armyNotices, ArmyWatch, BrinkWatch, bundle, greatLosses, type Happening, LOST_AGAIN, OVER_FOR, refusal, STOPPED_FOR, Watch } from "./notices";
 import type { Advice } from "./lack";
 import { type Army, type Division, type Mission, type OwnProvince, RAIL_DAY, Store, StaticInfo } from "./store";
 import { S, span } from "./strings";
@@ -25,6 +25,146 @@ function makeStore(stock: number) {
   store.rails = [{ a: 0, b: 1, level: 0, flow: 0, work: 5 }, { a: 1, b: 2, level: 1 }];
   return store;
 }
+
+/** A nation that started with 100 levels: so many in each of its provinces, with hubs of these levels. */
+function makeNation(factories: number[], hubs: number[] = []) {
+  const store = new Store();
+  store.factionId = 1;
+  store.static = new StaticInfo(create(StaticDataSchema, {
+    terrains: [{ passable: true }], provinces: factories.map(() => ({})), economy: { hubStorage: [1n, 1n, 1n] },
+    surrenderBelow: 200, factions: [{ startFactoryLevels: 100 }],
+  }));
+  store.provinces = factories.map((factory, i) => ({ controller: 1, visible: true, inBattle: false, factory, hub: hubs[i] ?? 0, own: own() }));
+  const lose = (...ids: number[]) => {
+    store.provinces = store.provinces.map((p, i) => (ids.includes(i) ? { ...p, controller: 2, own: undefined } : p));
+  };
+  const regain = (...ids: number[]) => {
+    store.provinces = store.provinces.map((p, i) => (ids.includes(i) ? { ...p, controller: 1, own: own() } : p));
+  };
+  return { store, lose, regain };
+}
+
+describe("a great loss", () => {
+  const name = (p: number) => `P${p}`;
+
+  it("is the capital or a city with a tenth of the factories, and has a line of its own", () => {
+    const { store, lose } = makeNation([10, 9, 0, 30], [2, 2, 3, 0]);
+    const watch = new Watch();
+    watch.observe(store);
+    store.tick = 10;
+    lose(0, 1, 2);
+    const news = watch.observe(store);
+    expect(news.map((n) => n.kind === "taken" && !!n.big)).toEqual([true, false, true]);
+    const great = greatLosses(news, name)!;
+    expect(great).toMatchObject({ text: "P2의 보급 허브 빼앗김 · 큰 도시 1곳 더", province: 2 });
+    expect(bundle(great.rest, name).text).toBe("P1의 생산 시설·보급 허브 빼앗김");
+    expect(greatLosses(great.rest, name)).toBeNull();
+  });
+
+  it("is one again in the next match, and not after joining the same one again", () => {
+    const { store, lose, regain } = makeNation([30]);
+    const watch = new Watch();
+    const lost = (tick: number) => {
+      regain(0);
+      store.tick = tick - 1;
+      watch.observe(store);
+      lose(0);
+      store.tick = tick;
+      return watch.observe(store).some((n) => n.kind === "taken" && !!n.big);
+    };
+    expect(lost(147)).toBe(true);
+    watch.reset();
+    expect(lost(200)).toBe(false);
+    watch.startOver();
+    expect(lost(300)).toBe(true);
+  });
+
+  it("is one as any other when the same city is lost again soon", () => {
+    const { store, lose, regain } = makeNation([30]);
+    const watch = new Watch();
+    const again = (tick: number) => {
+      regain(0);
+      watch.observe(store);
+      store.tick = tick;
+      lose(0);
+      return watch.observe(store).some((n) => n.kind === "taken" && n.big);
+    };
+    expect([0, 50, LOST_AGAIN - 1, LOST_AGAIN].map(again)).toEqual([true, false, false, true]);
+  });
+});
+
+describe("a nation close to surrender", () => {
+  it("is told of twice, and not again while it goes up and down", () => {
+    const { store, lose, regain } = makeNation([40, 1, 25, 5, 9, 20]);
+    const watch = new BrinkWatch();
+    const see = () => watch.observe(store);
+    expect(see()).toBeNull();
+    lose(0);
+    expect(see()).toBeNull(); // 60% is not below the line
+    lose(1);
+    expect(see()).toEqual({ share: 590, left: 40, step: 1 });
+    regain(1);
+    expect(see()).toBeNull();
+    lose(1);
+    expect(see()).toBeNull();
+    lose(2, 3);
+    expect(see()).toEqual({ share: 290, left: 10, step: 2 });
+    regain(3);
+    expect(see()).toBeNull();
+    lose(3);
+    expect(see()).toBeNull();
+    // Back above the line before, it is close again.
+    regain(1, 2, 3);
+    expect(see()).toBeNull();
+    lose(1, 2, 3);
+    expect(see()).toMatchObject({ step: 2 });
+    regain(0, 1, 2, 3);
+    expect(see()).toBeNull();
+    lose(0, 1);
+    expect(see()).toMatchObject({ step: 1 });
+  });
+
+  it("is told of once more when a single level is left, and again only once it was no longer close", () => {
+    const { store, lose, regain } = makeNation([20, 5, 6, 69]);
+    const watch = new BrinkWatch();
+    const see = () => watch.observe(store);
+    see();
+    lose(3);
+    expect(see()).toMatchObject({ share: 310, step: 1 });
+    lose(1);
+    expect(see()).toMatchObject({ left: 7, step: 2 });
+    lose(2);
+    expect(see()).toEqual({ share: 200, left: 1, step: 3 });
+    for (let i = 0; i < 2; i++) {
+      regain(1);
+      expect(see()).toBeNull();
+      lose(1);
+      expect(see()).toBeNull();
+    }
+    regain(1, 2);
+    expect(see()).toBeNull();
+    lose(1, 2);
+    expect(see()).toMatchObject({ step: 3 });
+    lose(0);
+    expect(see()).toBeNull(); // it surrendered
+  });
+
+  it("is told of once if all lines are passed at a time, and not for what the first view shows or without the rule", () => {
+    const { store, lose, regain } = makeNation([80, 20]);
+    const watch = new BrinkWatch();
+    watch.observe(store);
+    lose(0);
+    expect(watch.observe(store)).toMatchObject({ share: 200, left: 1, step: 3 });
+    expect(watch.observe(store)).toBeNull();
+    expect(new BrinkWatch().observe(store)).toBeNull();
+    regain(0);
+    const none = new BrinkWatch();
+    (store.static as { surrenderBelow: number }).surrenderBelow = 0;
+    none.observe(store);
+    lose(0);
+    expect(none.observe(store)).toBeNull();
+  });
+});
 
 describe("what is news", () => {
   it("is a division of ours that is gone, and a facility that was taken", () => {
@@ -58,8 +198,11 @@ describe("what is news", () => {
     expect(days(RAIL_DAY, NO_HUB)).toEqual([]);
     const news = days(1, NO_HUB);
     expect(news).toEqual([{ kind: "unmade", name: "First", count: 1, barren: false, province: 1 }]);
-    expect(bundle(news, String)).toEqual({ text: S.notice.unmade("First", false), province: 1 });
+    expect(bundle(news, String)).toEqual({ text: S.notice.unmade("First", false), short: S.notice.unmadeShort("First", false), province: 1 });
     expect(days(5 * RAIL_DAY, NO_HUB)).toEqual([]);
+    // Another match is told of it anew.
+    watch.startOver();
+    expect(days(RAIL_DAY + 2, NO_HUB)).toEqual(news); // the first view of a match is no news
     // Another corps gets them.
     expect(days(3 * RAIL_DAY, NO_HUB, WORKING)).toEqual([]);
     expect(days(RAIL_DAY + 1, BARREN, BARREN)).toMatchObject([{ count: 2, barren: true }]);
@@ -188,7 +331,13 @@ describe("what is news", () => {
     expect(back.observe(store)).toEqual(already);
     back.reset();
     expect(back.observe(store)).toEqual([]);
-    expect(bundle(already as Happening[], String)).toEqual({ text: S.notice.waiting(5), province: 0 });
+    // In the next match it is news again, though its corps has the number of one of this.
+    back.startOver();
+    expect(back.observe(store)).toEqual(already);
+    // Over the map it is short: the list has what to do about it.
+    expect(bundle(already as Happening[], String)).toEqual({ text: S.notice.waiting(5), short: S.notice.waitingShort(5), province: 0 });
+    const both = bundle([{ kind: "built", facility: WorkKind.HUB, level: 2, province: 1 }, ...(told(5) as Happening[])], String);
+    expect(both.short).toBe(`5th 창설 완료 · ${S.notice.raisedWaitShort(0)} · 1 보급 허브 레벨 2 완공`);
   });
 
   it("is a new division, a level more, and nothing of the first view", () => {
