@@ -328,11 +328,14 @@ test.describe("battles and products", () => {
       // Whatever way the staff takes, it does not lead through the battle.
       const [hub, shut] = [await provinceId(a, "b07"), await provinceId(a, "c07")];
       const round = `s.sends.some((x) => x.moved > 0 && x.path.at(-1) === ${hub} && x.path.length > 2 && !x.path.includes(${shut}))`;
+      // One division holds c07 for a few ticks: at the last speed all of them can go by before the pause.
+      await a.locator(".speed", { hasText: "3" }).click();
       await runUntil(a, b, "a fight in c07, and products for b07 going round it",
         `at("c07").inBattle && s.railState(rail("c06", "c07")) === "cut" && ${round}`);
       expect(await a.evaluate((shut) => window.sandtable.store.sends.filter((x) => x.moved > 0 && x.path.includes(shut)).length, shut)).toBe(0);
       expect(await railShows(a, "c06", "c07", CUT)).toBeGreaterThan(3); // dashed
       await shot(a, "3-detour");
+      await a.locator(".speed", { hasText: "5" }).click();
       await runUntil(a, b, "the fight in c07 ends",
         `!at("c07").inBattle && at("c07").own && Math.abs(rail("c06", "c07").flow) > 0`);
       expect(await railShows(a, "c06", "c07", CUT)).toBe(0);
@@ -341,6 +344,7 @@ test.describe("battles and products", () => {
 
     await test.step("nothing gets into a hub in a battle; its stock goes to whoever takes it", async () => {
       await send(b, ["12th Infantry", "13th Infantry", "12th Armored"], "b07");
+      await a.locator(".speed", { hasText: "3" }).click(); // so that it is not over before the pause
       await runUntil(a, b, "a battle at b07", `at("b07").inBattle`);
       const before = (await stockOf(a, "b07"))!;
       expect(before).toBeGreaterThan(0);
@@ -352,6 +356,7 @@ test.describe("battles and products", () => {
       await expect(a.locator(".panel")).toContainText("교전 중 · 들어오지도 나가지도 못함");
       expect(await stoppedHubs(a)).toEqual(["b07"]);
       await shot(a, "4-hub-in-battle");
+      await a.locator(".speed", { hasText: "5" }).click();
       // The defenders leave: the province and what is in it fall to the attackers.
       await send(a, ["2nd Infantry", "3rd Infantry"], "c07");
       await send(a, ["2nd Armored"], "c06");

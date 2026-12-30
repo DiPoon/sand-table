@@ -80,10 +80,25 @@ test("the marches held back get to the server when the page goes", async ({ brow
       await page.waitForFunction(() => window.sandtable?.store.joined);
       const there = held.filter(({ id, to }) => relay.marches.get(id) === to);
       expect(there.length, how).toBe(held.length);
-      // The server has them, and the staff that came back finds everybody on the way to where it was sent.
-      const now = await page.evaluate(() => window.sandtable.store.divisions.filter((d) => d.own).map((d) => [d.id, d.path.at(-1), d.walk.path.at(-1)]));
-      const ends = new Map(now.map(([id, staff, server]) => [id, [staff, server]]));
-      for (const { id, to } of held) expect(ends.get(id), `division ${id}`).toEqual([to, to]);
+      // The server has them, and the staff that came back finds everybody on the way to where it was sent. The first view can
+      // be from before the marches took effect. And a division that crossed into the next province while its march was under way
+      // goes on to its old place, as the server refused the march (docs/operations.md section 7): the staff knows where to,
+      // and holds the march back again while the next steps are the same. Counted: two of 48 at the
+      // most, and seven where the server was heard 0.3 s late.
+      const ends = () => page.evaluate((held) => {
+        const astray: object[] = [];
+        let refused = 0;
+        for (const { id, to } of held) {
+          const d = window.sandtable.store.divisions.find((d) => d.id === id);
+          const [way, walk] = [d?.path ?? [], d?.walk.path ?? []];
+          if (way.at(-1) === to && walk.at(-1) === to) continue;
+          if (way.at(-1) === to && way.length >= 3 && way.slice(0, 3).every((p, k) => p === walk[k])) refused++;
+          else astray.push({ id, to, staff: way.at(-1), server: walk.at(-1) });
+        }
+        return { astray, refused };
+      }, held);
+      await expect.poll(async () => (await ends()).astray, `${how}: divisions that go elsewhere`).toEqual([]);
+      await expect.poll(async () => (await ends()).refused, `${how}: marches refused, of ${held.length}`).toBeLessThan(held.length / 3);
       await expect(page.locator(".toast", { hasText: "닿지" })).toHaveCount(0);
       await goesOn(page);
     }
