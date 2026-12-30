@@ -900,11 +900,11 @@ export class Repeats {
     this.stories = [];
   }
 
-  /** The story this belongs to, by a number below 0, the how manieth time it is, and whether it is worth another look. */
+  /** The story this belongs to, by its number here, the how manieth time it is, and whether it is worth another look. */
   tell(what: string, ships: readonly number[], tick: number): { story: number; times: number; again: boolean } {
     this.stories = this.stories.filter((s) => tick >= s.at && tick < s.at + PATROL);
     let story = this.stories.find((s) => s.what === what && s.ships.some((id) => ships.includes(id)));
-    if (!story) this.stories.push((story = { id: --this.last, what, ships, times: 0, at: tick, shown: -OVER }));
+    if (!story) this.stories.push((story = { id: ++this.last, what, ships, times: 0, at: tick, shown: -OVER }));
     const again = tick >= story.shown + OVER;
     Object.assign(story, { ships, at: tick, times: story.times + 1, shown: again ? tick : story.shown });
     return { story: story.id, times: story.times, again };

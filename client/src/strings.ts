@@ -411,6 +411,10 @@ export const S = {
   notice: {
     lost: (name: string) => `${name} 소멸`,
     lostMany: (n: number) => `사단 ${n}개 소멸`,
+    /** Of the enemy. `more`: in how many other places. */
+    destroyed: (n: number, at: string, more: number) => `적 사단 ${n}개 섬멸 · ${at}${more ? ` 외 ${more}곳` : ""}`,
+    /** In the list only: with those of before, as far as this page saw them. */
+    destroyedSoFar: (text: string, all: number) => `${text} · 지금까지 본 섬멸 ${all}개`,
     taken: (what: string, at: string) => `${at}의 ${what} 빼앗김`,
     takenMany: (n: number) => `시설이 있는 ${n}칸 빼앗김`,
     /** The great ones, apart from the rest. */
