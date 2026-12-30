@@ -72,8 +72,8 @@ export function leftOut(store: Store, d: Division): boolean {
 
 /** What a division is doing, and whether the player ordered it directly rather than its corps. */
 export function doing(store: Store, d: Division): { what: Doing; direct: boolean } {
-  // Where they gather to cross the sea with warships it stands still by the order of the player.
-  if (!d.retreating && !d.path.length && !store.provinces[d.province]?.inBattle && store.escorts.some((e) => !e.sailing && e.gather === d.province && e.troops.includes(d.id))) return { what: "waiting", direct: d.army !== 0 };
+  // Where they gather to cross the sea with warships, or on the shore if that is at sea, it stands still by the order of the player.
+  if (!d.retreating && !d.path.length && !store.provinces[d.province]?.inBattle && store.escorts.some((e) => !e.sailing && (e.gather === d.province || (e.gather === e.waters && !store.static!.isSea(d.province))) && e.troops.includes(d.id))) return { what: "waiting", direct: d.army !== 0 };
   const type = store.static?.unitTypes[d.type];
   const attacks = store.attacks(d);
   const next = d.path.at(0);

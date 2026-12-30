@@ -942,7 +942,7 @@ fn gathering_at_sea() -> Game {
     g
 }
 
-/// 바다에서 모이는 동안 받은 길은 바다에서 끝난다. 그때 군함을 잃어도 바다 한가운데에 서지 않고 가던 해안에 내린다.
+/// 바다에서 모이는 동안 받은 길은 바다에서 끝난다. 그때 군함을 잃어도 바다 한가운데에 서지 않고 저마다 가장 가까운 우리 해안에 내린다.
 #[test]
 fn who_gathers_at_sea_lands_when_the_escort_ends() {
     type End = (fn(&mut Game), Unguarded);
@@ -966,29 +966,25 @@ fn who_gathers_at_sea_lands_when_the_escort_ends() {
             if restarts {
                 g.restart();
             }
-            g.until("they land", |g| {
-                [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
-            });
-            for _ in 0..30 {
-                g.step();
-            }
-            assert_eq!([g.at(1), g.at(2), g.at(3)], [BEACH; 3]);
+            g.wait(120);
+            assert_eq!([g.at(1), g.at(2), g.at(3)], [BEACH, BEACH, PIER]);
         }
     }
 }
 
-/// 그사이 적의 땅이 된 해안에는 싸워서 내린다. 떠난 다음에 호위가 끝난 사단과 같다.
+/// 그사이 적의 땅이 된 해안에는 군함 없이 싸워서 내리지 않고, 우리 해안으로 돌아온다. 돌아오는 도중에 거기마저 빼앗기면 바다에 선다.
 #[test]
-fn who_gathers_at_sea_fights_for_a_shore_that_was_lost() {
+fn who_gathers_at_sea_does_not_fight_alone_for_a_shore_that_was_lost() {
     let mut g = gathering_at_sea();
     g.state.provinces[BEACH].controller = Some(side(1));
     g.step();
     g.recall(5);
-    g.until("they land", |g| {
-        [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
-    });
-    g.step();
-    assert_eq!(g.state.provinces[BEACH].controller, Some(side(0)));
+    g.until("they come back", |g| g.at(1) == 4);
+    g.remove(4); // 부두에 서 있으면 그 칸을 바로 되찾는다
+    g.state.provinces[PIER].controller = Some(side(1));
+    g.wait(120);
+    assert!([1, 2, 3].iter().all(|&id| is_at_sea(g.at(id))));
+    assert_eq!(g.state.provinces[BEACH].controller, Some(side(1)));
 }
 
 /// 사단 하나의 `X`도 같다. 나머지는 그대로 모여 함께 건넌다.
@@ -999,7 +995,8 @@ fn who_is_called_off_while_they_gather_at_sea_lands_alone() {
         g.recall(id);
         let told = g.staff.divisions().iter().any(|d| d.landing());
         assert!(told, "the page tells of it by this");
-        g.until("it lands", |g| g.at(id) == BEACH);
+        let near = if id == 3 { PIER } else { BEACH };
+        g.until("it lands", |g| g.at(id) == near);
         let others: Vec<_> = [1, 2, 3].into_iter().filter(|&other| other != id).collect();
         assert_eq!(g.staff.broken_escorts(), []);
         g.until("the others land", |g| {
@@ -1177,6 +1174,23 @@ impl Game {
             self.step();
         }
         panic!("{what}: not in 200 ticks");
+    }
+
+    /// 지금 낸 명령이 이만큼의 틱 뒤에 닿는다. 그사이 걸어가 버렸으면 서버가 거부할 수 있다.
+    fn late(&mut self, ticks: usize) {
+        let mut underway = Vec::new();
+        for tick in 0..=ticks {
+            underway.extend(self.staff.commands());
+            let due = if tick == ticks { &underway[..] } else { &[] };
+            let orders = due.iter().cloned().map(|order| Command {
+                faction: side(0),
+                order,
+            });
+            self.engine
+                .step(&mut self.state, &orders.collect::<Vec<_>>());
+            let view = self.view();
+            self.staff.observe(&view);
+        }
     }
 
     fn wait(&mut self, ticks: usize) {
@@ -1496,4 +1510,535 @@ fn a_way_that_is_not_there_does_not_end_the_crossing() {
     assert_eq!(g.escort(&[3], &[1, 2], 11), Err(Refusal::NoPath));
     assert_eq!(g.staff.escorts(), before);
     g.until("they landed", |g| g.at(1) == BEACH && g.at(2) == BEACH);
+}
+
+/// 몇이 이미 바다에 있으면 뭍에 남은 사단도 모이는 바다로 먼저 와서 함께 건넌다. 뭍에 더 많으면 그 해안의 앞바다에서 모인다.
+#[test]
+fn those_on_land_come_to_the_sea_where_the_others_are() {
+    // (사단이 선 곳, 모이는 바다)
+    let ways: [(&[usize], usize); 4] = [
+        (&[6, 6, PIER], 6),
+        (&[6, 6, 0], 6),
+        (&[6, PIER, PIER], FIRST),
+        (&[6, PIER, 0], FIRST), // 먼 데서 걸어올 사단도 같은 부두에서 탄다
+    ];
+    for (troops, gather) in ways {
+        let mut g = Game::new(troops, &[4]);
+        g.escort(&[4], &[1, 2, 3], BEACH).unwrap();
+        let escort = g.only();
+        assert_eq!((escort.gather, escort.waters), (p(gather), p(gather)));
+        assert_eq!(escort.troops.len(), 3);
+        g.until("they set out", |g| g.only().sailing);
+        let all = |g: &Game| [1, 2, 3, 4].map(|id| g.at(id));
+        assert_eq!(all(&g), [gather; 4], "{troops:?}");
+        g.until("all are ashore", |g| {
+            for id in [1, 2, 3] {
+                let covered = !is_at_sea(g.at(id)) || g.at(4) == g.at(id);
+                assert!(covered, "{troops:?}: {id} at {}", g.at(id));
+            }
+            [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
+        });
+    }
+}
+
+/// 군함이 멀면 뭍의 사단은 배를 탈 해안에서 기다린다. 군함보다 먼저 바다에 나가 서 있지 않는다. 도중에 다시 접속해도 같다.
+#[test]
+fn those_on_land_wait_there_until_the_warships_are_near() {
+    // (사단이 선 곳, 군함이 선 곳, 모이는 바다)
+    let ways: [(&[usize], &[usize], usize); 4] = [
+        (&[4, PIER, 0], &[LAST], FIRST),
+        (&[4, PIER, PIER], &[FIRST, LAST], FIRST),
+        (&[5, 5, PIER], &[LAST], 5),
+        (&[5, 5, 0], &[LAST], 5),
+    ];
+    for (troops, ships, gather) in ways {
+        for restarts in [false, true] {
+            let mut g = Game::new(troops, ships);
+            let ids: Vec<u32> = (4..).take(ships.len()).collect();
+            g.escort(&ids, &[1, 2, 3], BEACH).unwrap();
+            assert_eq!(g.only().gather, p(gather));
+            let from_land = [2, 3].into_iter().filter(|&id| !is_at_sea(g.at(id)));
+            let from_land: Vec<_> = from_land.collect();
+            let (mut waited, mut last) = (0, None);
+            let (mut met, mut stood) = (false, Vec::new());
+            let walks = troops.contains(&0);
+            for tick in 0..400 {
+                if g.only().sailing {
+                    last = Some(tick);
+                    break;
+                }
+                if restarts && tick % 7 == 3 {
+                    g.restart();
+                }
+                for &id in &from_land {
+                    let there = ids.iter().all(|&ship| g.at(ship) == gather);
+                    assert!(g.at(id) != gather || there, "{troops:?}: {id} at {tick}");
+                    waited += u32::from(g.at(id) == PIER && g.own(id).path.is_empty());
+                }
+                // 부두에서 기다리던 사단은 마지막 군함과 같은 틱에 닿는다. 더 늦게 걸어올 사단이 있으면 그 사단을 기다린다.
+                if !met && ids.iter().all(|&ship| g.at(ship) == gather) {
+                    met = true;
+                    let late = stood.iter().filter(|&&id| g.at(id) != gather).count();
+                    assert!(
+                        restarts || walks || late == 0,
+                        "{troops:?}: {late} at {tick}"
+                    );
+                }
+                let stands = |id: &u32| g.at(*id) == PIER && g.own(*id).path.is_empty();
+                if tick > 1 && !met {
+                    stood.extend(from_land.iter().copied().filter(stands));
+                }
+                g.step();
+            }
+            assert!(last.is_some() && waited > 0, "{troops:?} {waited}");
+            assert_eq!(g.only().troops.len(), 3);
+            g.until("all are ashore", |g| {
+                [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
+            });
+        }
+    }
+}
+
+/// 거기서 기다리는 사단을 군단이 제자리로 데려가지 않는다. 모이는 곳이 바다여도 그렇다.
+#[test]
+fn those_who_wait_on_the_shore_are_not_led_away_by_their_corps() {
+    for restarts in [false, true] {
+        let mut g = Game::new(&[4, PIER, PIER], &[LAST]);
+        let divisions = [1, 2, 3].map(DivisionId).to_vec();
+        let to = sim::Membership::New;
+        g.staff.order(&Order::Assign { divisions, to }).unwrap();
+        g.step();
+        g.step();
+        let army = g.own(2).army.unwrap();
+        let destination = p(1);
+        g.staff
+            .order(&Order::MoveArmy { army, destination })
+            .unwrap();
+        g.escort(&[4], &[1, 2, 3], BEACH).unwrap();
+        let mut waited = 0;
+        g.until("they set out", |g| {
+            let came = g.at(2) == PIER;
+            waited += u32::from(came);
+            assert!(waited == 0 || g.at(2) >= PIER, "at {}", g.at(2));
+            g.only().sailing
+        });
+        assert!(waited > 5);
+        if restarts {
+            g.restart();
+        }
+        assert_eq!(g.only().troops.len(), 3);
+    }
+}
+
+/// 배를 탈 해안에서 기다리던 중에 `X`를 누르거나 군함을 돌리면 그 자리에 선다.
+#[test]
+fn who_waits_on_the_shore_stays_there_when_the_escort_ends() {
+    let ends: [fn(&mut Game); 2] = [|g| g.move_to(4, LAST), |g| g.recall(2)];
+    for end in ends {
+        for restarts in [false, true] {
+            let mut g = Game::new(&[4, 1, 1], &[LAST]);
+            g.escort(&[4], &[1, 2, 3], BEACH).unwrap();
+            g.until("it waits", |g| g.at(2) == PIER && g.own(2).path.is_empty());
+            if restarts {
+                g.restart();
+            }
+            end(&mut g);
+            g.wait(60);
+            assert_eq!((g.at(2), g.own(2).path.len()), (PIER, 0));
+        }
+    }
+}
+
+/// 바다가 넓은 판. 우리 땅 0~2, 바다 3~20, 건너편 21~23. `far`면 건너편 21도 우리 땅이고, 나머지는 적의 땅이다.
+fn wide(troops: &[usize], ship: usize, far: bool) -> Game {
+    let mut world = grid(24, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    world.initial_control[21..].fill(Some(side(1)));
+    if far {
+        world.initial_control[21] = Some(side(0));
+    }
+    for at in FIRST..=20 {
+        flood(&mut world, at, &[at - 1, at + 1]);
+    }
+    let troops: Vec<_> = troops.iter().map(|&at| (at, UnitTypeId(0))).collect();
+    Game::on(world, &troops, &[ship])
+}
+
+/// 군함이 멀면 이미 바다에 있던 사단도 가까운 우리 해안에 내려 기다리다가, 군함이 닿을 때에 맞춰 다시 탄다. 가까우면 바다에서 기다린다.
+#[test]
+fn those_at_sea_wait_ashore_when_the_warships_are_far() {
+    for (ship, lands) in [(20, true), (6, false)] {
+        for restarts in [false, true] {
+            let mut g = wide(&[4, PIER, PIER, PIER], ship, false);
+            g.escort(&[5], &[1, 2, 3, 4], 21).unwrap();
+            let (mut rested, mut alone) = (0, 0);
+            g.until("they set out", |g| {
+                rested += u32::from(g.at(1) == PIER);
+                alone += u32::from(is_at_sea_of(g, 1) && g.at(5) != g.at(1));
+                g.only().sailing
+            });
+            assert_eq!(rested > 0, lands, "{ship}: {rested}");
+            assert!(!lands || alone < rested, "{alone} {rested}");
+            assert_eq!([1, 2, 3, 4, 5].map(|id| g.at(id)), [FIRST; 5]);
+            g.step(); // 떠나라는 이동이 서버에 닿는다
+            if restarts {
+                g.restart();
+            }
+            g.wait(400); // 바다가 넓다
+            g.until("all are ashore", |g| {
+                [1, 2, 3, 4].iter().all(|&id| g.at(id) == 21)
+            });
+        }
+    }
+}
+
+/// 기다릴 해안은 보급이 닿는 곳이 먼저고, 거리가 같으면 적과 맞닿지 않은 곳이다. 두 해안(부두와 21)은 4에서 똑같이 두 칸이다.
+#[test]
+fn who_waits_ashore_does_so_where_supply_gets_to_and_no_enemy_is() {
+    for (hubs, shore) in [
+        (&[PIER][..], PIER),
+        (&[21], 21),
+        (&[PIER, 21], 21),
+        (&[], 21),
+    ] {
+        let mut world = grid(24, 1, 2, 0);
+        world.initial_control.fill(Some(side(0)));
+        world.initial_control[1] = Some(side(1)); // 부두에 맞닿은 적의 땅
+        world.initial_control[23] = Some(side(1));
+        for at in FIRST..=20 {
+            let beside: &[usize] = if at == 5 { &[21] } else { &[] };
+            flood(&mut world, at, &[&[at - 1, at + 1], beside].concat());
+        }
+        let unit = UnitTypeId(0);
+        let mut g = Game::on(world, &[(4, unit), (4, unit)], &[20]);
+        for (at, province) in g.state.provinces.iter_mut().enumerate() {
+            (province.hub, province.factory) = (u8::from(hubs.contains(&at)), 0);
+        }
+        g.step();
+        g.escort(&[3], &[1, 2], 1).unwrap();
+        g.until("they land", |g| !is_at_sea_of(g, 1));
+        assert_eq!([1, 2].map(|id| g.at(id)), [shore; 2], "{hubs:?}");
+    }
+}
+
+/// 다시 접속해도 내리러 가던 사단은 그대로 내리고, 기다리던 사단은 그대로 기다린다.
+#[test]
+fn a_restart_does_not_call_back_who_waits_ashore() {
+    for restart in [1, 5, 10, 20, 40] {
+        let mut g = wide(&[4, PIER, PIER, PIER], 20, false);
+        g.escort(&[5], &[1, 2, 3, 4], 21).unwrap();
+        g.wait(restart);
+        g.restart();
+        let mut rested = 0;
+        g.until("they set out", |g| {
+            rested += u32::from(g.at(1) == PIER);
+            g.only().sailing
+        });
+        assert!(rested > 0);
+        assert_eq!(g.only().troops.len(), 4);
+    }
+}
+
+/// 내릴 해안에서 목적지까지 걸어갈 수 있으면 군함을 기다리지 않고 그대로 간다. 다 와서 되돌아 나오지 않는다.
+#[test]
+fn who_lands_beside_the_goal_goes_on_without_the_warships() {
+    let mut g = wide(&[4, 4, 21], 20, true);
+    g.escort(&[4], &[1, 2, 3], 1).unwrap();
+    assert_eq!(g.only().troops, [DivisionId(3)]);
+    g.until("they are there", |g| g.at(1) == 1 && g.at(2) == 1);
+    g.wait(60);
+    assert_eq!([1, 2].map(|id| g.at(id)), [1; 2]);
+}
+
+/// 군함이 곁에 있어도 뭍의 사단이 멀리서 걸어오면, 바다의 사단은 내려서 기다리다가 그 사단이 닿을 때에 맞춰 다시 탄다. 배를 탈 해안에 먼저
+/// 와 있던 사단도 그때까지 뭍에 있는다. 가까이서 오면 바다에서 기다린다.
+#[test]
+fn those_at_sea_wait_ashore_for_who_walks_from_afar() {
+    // 뭍 0~9, 바다 10~14, 적의 땅 15. 9가 배를 탈 해안이다.
+    for (from, lands) in [(0, true), (8, false)] {
+        for restarts in [false, true] {
+            let mut world = grid(16, 1, 2, 0);
+            world.initial_control.fill(Some(side(0)));
+            world.initial_control[15] = Some(side(1));
+            for at in 10..15 {
+                flood(&mut world, at, &[at - 1, at + 1]);
+            }
+            let troops = [10, 10, 9, from].map(|at| (at, UnitTypeId(0)));
+            let mut g = Game::on(world, &troops, &[10]);
+            g.escort(&[5], &[1, 2, 3, 4], 15).unwrap();
+            assert_eq!(g.only().gather, p(10));
+            let (mut ashore, mut bare, mut tick) = (0, 0, 0);
+            g.until("they set out", |g| {
+                tick += 1;
+                ashore += u32::from(g.at(1) == 9);
+                bare += u32::from(tick > 1 && g.at(3) == 10 && g.at(4) != 10);
+                g.only().sailing
+            });
+            assert_eq!(ashore > 0, lands, "{from}: {ashore}");
+            assert_eq!([1, 2, 3, 4, 5].map(|id| g.at(id)), [10; 5]);
+            // 먼저 나온 사단이 바다에 서 있는 것은 몇 틱뿐이다.
+            assert!(bare < 5, "{from}: {bare}");
+            if restarts {
+                g.step();
+                g.restart();
+            }
+            g.until("all are ashore", |g| (1..=4).all(|id| g.at(id) == 15));
+        }
+    }
+}
+
+/// 만. 뭍 0~7이 이어져 있고 바다는 8~29다. 8은 0에, 10은 7에 닿아서, 8에서 7로는 배로 가는 것이 가장 빠르다. 군함은 `ship`에 있고 30은 적의 땅이다.
+fn bay_with(troops: &[usize], ship: usize) -> Game {
+    let mut world = grid(31, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    world.initial_control[30] = Some(side(1));
+    for sea in 8..30 {
+        let beside: &[usize] = match sea {
+            8 => &[0, 9],
+            10 => &[7, 9, 11],
+            29 => &[28, 30],
+            _ => &[sea - 1, sea + 1],
+        };
+        flood(&mut world, sea, beside);
+    }
+    let troops: Vec<_> = troops.iter().map(|&at| (at, UnitTypeId(0))).collect();
+    Game::on(world, &troops, &[ship])
+}
+
+fn bay(troops: &[usize]) -> Game {
+    bay_with(troops, 29)
+}
+
+/// 바다의 사단이 무엇을 하는가는 군함이 닿는 때로 정한다. 해안까지 갔다 오는 시간의 두 배보다 늦게 오면 내리고, 걸어서 닿는 때가 함께
+/// 건너 닿는 때보다 늦지 않으면 내린 데서 걸어간다. 시간은 실제로 보내 보고 잰다.
+#[test]
+fn those_at_sea_land_and_walk_on_only_when_it_is_worth_it() {
+    let takes = |ship: usize, id: u32, stops: &[usize]| {
+        let mut g = bay_with(&[8, 8], ship);
+        let mut ticks = 0;
+        for &to in stops {
+            g.move_to(id, to);
+            g.until("it is there", |g| {
+                ticks += 1;
+                g.at(id) == to
+            });
+        }
+        ticks - 1
+    };
+    let trip = takes(29, 1, &[0, 8]);
+    let walk = takes(29, 1, &[0, 7]);
+    let cross = takes(29, 1, &[7]);
+    let (mut stay, mut near, mut wait, mut on) = (0, 0, 0, 0);
+    for ship in 11..=29 {
+        let due = takes(ship, 3, &[8]);
+        let mut g = bay_with(&[8, 8], ship);
+        g.escort(&[3], &[1, 2], 7).unwrap();
+        g.step();
+        let onward = g.staff.escorts().is_empty();
+        let lands = g.own(1).path.back() == Some(&p(if onward { 7 } else { 0 }));
+        // 몇 틱은 재는 데서 어긋난다.
+        if i32::abs(due - 2 * trip) > 3 {
+            assert_eq!(lands, due > 2 * trip, "{ship}: {due} {trip}");
+        }
+        if lands && i32::abs(walk - due - cross) > 3 {
+            assert_eq!(onward, walk < due + cross, "{ship}: {walk} {due} {cross}");
+        }
+        stay += u32::from(!lands);
+        near += u32::from(!lands && due > trip + 3);
+        wait += u32::from(lands && !onward);
+        on += u32::from(onward);
+    }
+    assert!(
+        [stay, near, wait, on].iter().all(|&n| n > 0),
+        "{stay} {near} {wait} {on}"
+    );
+}
+
+/// 가까운 해안에 내려 걸어가기로 한 사단은 정말 거기 내려 걷는다. 목적지까지 배로 가는 것이 더 빨라도 그렇다.
+#[test]
+fn who_goes_on_by_land_does_not_sail_past_the_shore() {
+    let by_land: Vec<_> = (0..8).map(p).collect();
+    let mut g = bay(&[8, 8]);
+    g.move_to(1, 7);
+    g.step();
+    let fastest: Vec<_> = g.own(1).path.iter().copied().collect();
+    assert_eq!(fastest, [9, 10, 7].map(p));
+
+    let mut g = bay(&[8, 8]);
+    g.escort(&[3], &[1, 2], 7).unwrap();
+    assert_eq!(g.staff.escorts(), []);
+    g.step();
+    for id in [1, 2] {
+        let way: Vec<_> = g.own(id).path.iter().copied().collect();
+        assert_eq!(way, by_land);
+    }
+    g.until("they are there", |g| {
+        assert!(g.at(1) <= 8, "at sea again: {}", g.at(1));
+        g.at(1) == 7
+    });
+}
+
+/// 모이는 도중에 그러기로 다시 정해도 같다.
+#[test]
+fn who_goes_on_by_land_later_does_not_sail_past_the_shore_either() {
+    let mut g = bay(&[8, 8]);
+    g.own_mut(5).location = p(3); // 0을 지키던 사단
+    let hold = |g: &mut Game, of| {
+        for at in [0, 7] {
+            g.state.provinces[at].controller = Some(side(of));
+        }
+        g.step();
+    };
+    hold(&mut g, 1);
+    g.escort(&[3], &[1, 2], 5).unwrap();
+    g.wait(5);
+    assert_eq!(g.only().troops.len(), 2);
+    hold(&mut g, 0);
+    assert_eq!(g.staff.escorts(), []);
+    g.until("they are there", |g| {
+        assert!(g.at(1) <= 8, "at sea again: {}", g.at(1));
+        g.at(1) == 5
+    });
+}
+
+/// 그 명령이 늦게 닿아 그사이 옛 길로 한 칸을 더 갔어도, 다시 찾은 길은 그 해안에 내린다.
+#[test]
+fn who_goes_on_by_land_lands_there_though_the_order_is_late() {
+    let mut turned = 0;
+    for before in 1..60 {
+        let mut g = bay(&[8, 8]);
+        g.move_to(1, 10);
+        g.wait(before);
+        if g.at(1) != 8 {
+            break;
+        }
+        g.escort(&[3], &[1, 2], 7).unwrap();
+        g.late(8);
+        let strayed = g.at(1) != 8;
+        g.until("it lands", |g| g.at(1) < 8);
+        assert_eq!(g.at(1), 0, "{before}");
+        turned += u32::from(strayed);
+    }
+    assert!(turned > 0, "{turned}");
+}
+
+/// 길을 다시 찾을 때 그 해안에서 목적지까지의 뭍길을 이미 잃었으면, 거기 내려 적의 땅을 치지 않는다.
+#[test]
+fn who_strays_does_not_land_where_the_land_way_is_lost() {
+    // 뭍길의 한가운데를 잃거나, 내리려던 해안을 잃는다.
+    for lost in [4, 0] {
+        let mut turned = 0;
+        for before in 1..60 {
+            let mut g = bay(&[8, 8]);
+            g.own_mut(5).location = p(3); // 0을 지키던 사단
+            g.move_to(1, 10);
+            g.wait(before);
+            if g.at(1) != 8 {
+                break;
+            }
+            g.escort(&[3], &[1, 2], 7).unwrap();
+            g.state.provinces[lost].controller = Some(side(1));
+            g.late(8);
+            if g.at(1) != 8 {
+                turned += 1;
+                g.until("it is there", |g| g.at(1) < 8);
+                assert_eq!(g.at(1), 7, "{lost} {before}");
+            }
+        }
+        assert!(turned > 0);
+    }
+}
+
+/// 내리려던 해안을 가는 도중에 빼앗기면 거기를 치지 않고, 다른 우리 해안이나 모이는 바다로 간다.
+#[test]
+fn who_goes_ashore_to_wait_does_not_fight_for_the_shore() {
+    let mut g = wide(&[4, 4, 4], 20, false);
+    g.escort(&[4], &[1, 2, 3], 21).unwrap();
+    g.until("they are near the shore", |g| g.at(1) == FIRST);
+    g.state.provinces[PIER].controller = Some(side(1));
+    g.until("they set out", |g| {
+        assert!(is_at_sea_of(g, 1), "at {}", g.at(1));
+        g.only().sailing
+    });
+}
+
+/// 넓은 판에서 바다에 있는가.
+fn is_at_sea_of(g: &Game, id: u32) -> bool {
+    (FIRST..=20).contains(&g.at(id))
+}
+
+/// 모이는 동안 어느 틱에 군함을 잃어도, 아무도 군함 없이 건너편을 치러 가지 않는다.
+#[test]
+fn nobody_attacks_alone_when_the_warship_is_lost_while_they_gather() {
+    for (from, ship) in [(4, LAST), (4, FIRST), (6, 6)] {
+        for lost in 0..400 {
+            let mut g = Game::new(&[from, PIER, PIER, 0], &[ship]);
+            g.state.provinces[BEACH].controller = Some(side(1));
+            g.step();
+            g.escort(&[5], &[1, 2, 3, 4], BEACH).unwrap();
+            for _ in 0..lost {
+                g.step();
+            }
+            if g.only().sailing {
+                assert!(lost > 5);
+                break;
+            }
+            g.own_mut(5).org = 1; // 지쳐서 지키지 못한다
+            g.wait(120);
+            let at = [1, 2, 3, 4].map(|id| g.at(id));
+            assert!(at.iter().all(|&at| at <= PIER), "{ship} {lost}: {at:?}");
+        }
+    }
+}
+
+/// 건너편에 내려 목적지까지 걸어갈 수 있는 사단은 바다로 도로 부르지 않는다. 목적지가 또 바다 건너면 나온다.
+#[test]
+fn who_has_landed_comes_back_to_the_sea_only_for_another_shore() {
+    let mut g = Game::new(&[6, PIER, BEACH], &[6]);
+    g.state.provinces[10].controller = Some(side(0));
+    g.step();
+    g.escort(&[4], &[1, 2, 3], 10).unwrap();
+    assert_eq!(g.only().troops, [DivisionId(1), DivisionId(2)]);
+    g.until("it walks there", |g| g.at(3) == 10);
+
+    let mut g = Game::new(&[6, 6, BEACH], &[6]);
+    g.escort(&[4], &[1, 2, 3], PIER).unwrap();
+    assert_eq!(g.only().troops.len(), 3);
+    g.until("they set out", |g| g.only().sailing);
+    assert_eq!([1, 2, 3].map(|id| g.at(id)), [6; 3]);
+}
+
+/// 뭍에서 모이는 바다로 오던 중에 호위가 끝나면, 아직 뭍이면 그 자리에 서고 바다면 가장 가까운 우리 해안에 내린다. `X`도 같다.
+#[test]
+fn who_comes_from_land_stops_there_when_the_escort_ends() {
+    let ends: [fn(&mut Game); 2] = [
+        |g| g.move_to(4, 5),
+        |g| {
+            for id in [1, 2, 3] {
+                g.recall(id);
+            }
+        },
+    ];
+    // 셋째가 아직 걸어오는 때와, 배를 타고 모이는 바다로 가는 때.
+    // 9도 우리 땅이고, 6에서는 부두보다 가깝다.
+    let ways = [([6, PIER, 0], 1, PIER), ([6, 6, 0], 4, BEACH)];
+    for (end, (troops, at, shore)) in ends.into_iter().flat_map(|end| ways.map(|way| (end, way))) {
+        for restarts in [false, true] {
+            let mut g = Game::new(&troops, &[6]);
+            g.escort(&[4], &[1, 2, 3], BEACH).unwrap();
+            g.until("it is under way", |g| g.at(3) == at);
+            assert!(!g.only().sailing);
+            if restarts {
+                g.restart();
+            }
+            end(&mut g);
+            g.wait(120);
+            assert_eq!([g.at(1), g.at(2)], [shore; 2]);
+            for _ in 0..30 {
+                g.step();
+            }
+            assert!(g.at(3) <= PIER && g.own(3).path.is_empty(), "{}", g.at(3));
+            assert_eq!(g.staff.escorts(), []);
+        }
+    }
 }
