@@ -1,6 +1,7 @@
 //! 호위(operations.md §5.11): 군함과 사단을 함께 골라 바다 건너를 우클릭하면 함께 건넌다.
 //!
-//! 사단은 배를 탈 해안에 모여 기다리고, 군함은 그 앞바다에 선다. 모두 모이면 한꺼번에 떠난다. 군함은 맨 앞 사단과 같은 바다에
+//! 사단은 배를 탈 해안에 모여 기다리고, 군함은 그 앞바다에 선다. 바다에서 모이면 뭍의 사단은 군함이 거기 닿을 때에 맞춰 배를 탄다. 모두
+//! 모이면 한꺼번에 떠난다. 군함은 맨 앞 사단과 같은 바다에
 //! 머물다가, 그 사단과 같은 틱에 다음 바다에 닿도록 나선다. 군함이 함께 있는 바다에서는 사단이 맞지 않는다(rules.md §11).
 //!
 //! 걸어 둔 명령이라 계획대로일 때만 저절로 잇는다. 나설 군함이 없어지면 사단의 명령을 거둔다: 땅에 있으면 멈추고, 바다에 있으면
@@ -75,13 +76,15 @@ impl Fleets {
             .any(|escort| escort.ships.contains(&ship))
     }
 
-    /// 이 사단은 모이는 곳에서 군함과 나머지 사단을 기다리는가.
+    /// 이 사단은 군함과 나머지 사단을 기다리는가. 모이는 곳에서 기다리거나, 바다에서 모이면 배를 탈 해안에서 기다린다.
     pub(crate) fn is_waiting(&self, d: &Division) -> bool {
         d.path.is_empty()
             && !d.retreating
             && self.escorts.iter().any(|escort| {
-                let here = !escort.sailing && d.location == escort.gather;
-                here && escort.troops.binary_search(&d.id).is_ok()
+                // 뭍에서 모이면 모이는 곳과 앞바다가 다르다.
+                let at_sea = escort.gather == escort.waters;
+                let here = at_sea || d.location == escort.gather;
+                !escort.sailing && here && escort.troops.binary_search(&d.id).is_ok()
             })
     }
 
@@ -165,8 +168,13 @@ impl Desk {
         for &ship in &ships {
             self.send_division(map, pathfinder, ship, waters)?;
         }
+        let due = self.ships_due(map, &ships, waters);
         for &id in &together {
-            self.send_division(map, pathfinder, id, gather)?;
+            if self.comes_from_land(map, id, gather) {
+                self.come_aboard(map, pathfinder, id, gather, due);
+            } else {
+                self.send_division(map, pathfinder, id, gather)?;
+            }
         }
         let escort = Escort {
             ships: in_order(ships),
@@ -260,6 +268,61 @@ impl Desk {
         way.is_some()
     }
 
+    /// 바다에서 모이는데 아직 뭍에 있는 사단인가.
+    fn comes_from_land(&self, map: &Map, id: DivisionId, gather: ProvinceId) -> bool {
+        let at = self.find_division(id);
+        map.is_sea(gather) && at.is_some_and(|i| !map.is_sea(self.divisions[i].location))
+    }
+
+    /// 뭍의 사단을 모이는 바다로 부른다. 군함보다 먼저 닿으면 거기서 군함 없이 맞고 조직력도 돌아오지 않는다. 그래서 배를 탈 해안까지만
+    /// 가서 기다리다가, 군함이 모두 닿기까지(`due`)보다 뱃길이 짧지 않을 때 배를 탄다. 갈 길이 없거나 할 일이 없으면 거짓이다.
+    fn come_aboard(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        id: DivisionId,
+        gather: ProvinceId,
+        due: i64,
+    ) -> bool {
+        let Ok(index) = self.commandable(id) else {
+            return false;
+        };
+        let d = &self.divisions[index];
+        let unit = map.unit_type(d.unit_type);
+        let Some(mut path) =
+            pathfinder.find_direct(map, unit, |p| self.ours(p), d.location, gather)
+        else {
+            return false;
+        };
+        let walk = path.iter().take_while(|&&p| !map.is_sea(p)).count();
+        let sail = sea_ticks(map, d.location, &path, map.rules.transport_speed);
+        // 걸어가는 동안 군함이 늦어질 수 있으므로, 배를 탈지는 해안에 닿은 다음에 정한다.
+        if walk > 0 || sail < due {
+            path.truncate(walk);
+        }
+        if path == d.path {
+            return false; // 기다리거나, 가던 대로 간다
+        }
+        self.set_out(map, index, path);
+        true
+    }
+
+    /// 군함이 모두 앞바다에 닿기까지 남은 틱. 거기로 가지 않는 군함이 있으면 알 수 없으므로 끝이 없는 것으로 본다.
+    fn ships_due(&self, map: &Map, ships: &[DivisionId], waters: ProvinceId) -> i64 {
+        let ships = ships.iter().filter_map(|&id| self.find_division(id));
+        let due = ships.map(|i| {
+            let d = &self.divisions[i];
+            if d.path.back().copied().unwrap_or(d.location) != waters {
+                return i64::MAX;
+            }
+            let speed = map.unit_type(d.unit_type).speed;
+            let left = sea_ticks(map, d.location, &d.path, speed);
+            // 첫 칸에서 이미 간 만큼을 뺀다.
+            left - d.progress / (speed * 1000)
+        });
+        due.max().unwrap_or(0)
+    }
+
     /// 모이는 곳에 먼저 닿아 기다리는 사단은 직접 받은 명령을 하고 있다. 그러지 않으면 군단이 제 작전으로 데려간다.
     /// 하나라도 붙들었으면 참이다.
     pub(crate) fn keep_waiting(&mut self) -> bool {
@@ -315,6 +378,17 @@ impl Desk {
         escort.troops.retain(lives);
         // 떠난 다음에는 내린 사단을 뺀다. 해안에서 싸우거나 져서 물러나는 사단은 바다로 밀려날 수 있어 아직 지킨다. 떠나기 전에는
         // 무너졌거나 모이는 곳까지 갈 길이 끊겨 멈춘 사단을 두고 간다.
+        // 바다에서 모이면, 뭍에 선 사단은 군함이 가까워지기를 기다리는 것이다. 거기로 나갈 길이 있는 동안만 그렇다.
+        let gather = escort.gather;
+        let mut coming = Vec::new();
+        if !escort.sailing {
+            coming.extend(escort.troops.iter().copied().filter(|&id| {
+                let at = self.find_division(id);
+                at.is_some_and(|i| self.divisions[i].path.is_empty())
+                    && self.comes_from_land(map, id, gather)
+                    && self.comes_to(map, pathfinder, id, gather)
+            }));
+        }
         let stays = |id: &DivisionId| {
             self.find_division(*id).is_some_and(|i| {
                 let d = &self.divisions[i];
@@ -322,7 +396,8 @@ impl Desk {
                     let boards = d.path.iter().any(|&p| map.is_sea(p));
                     return boards || d.retreating || at_sea(map, d).is_some();
                 }
-                !d.retreating && (d.location == escort.gather || !d.path.is_empty())
+                let comes = d.location == escort.gather || coming.contains(id);
+                !d.retreating && (comes || !d.path.is_empty())
             })
         };
         let (stay, gone): (Vec<_>, Vec<_>) = escort.troops.iter().partition(|id| stays(id));
@@ -434,6 +509,12 @@ impl Desk {
                 false => Unguarded::NoWay,
             };
             return self.give_up(map, pathfinder, escort, why);
+        }
+        if !escort.sailing {
+            let due = self.ships_due(map, &escort.ships, escort.waters);
+            for id in coming {
+                *sent |= self.come_aboard(map, pathfinder, id, gather, due);
+            }
         }
         true
     }
@@ -595,6 +676,16 @@ pub(crate) struct Ahead {
 /// `cost`인 구간을 이만큼의 빠르기로 마저 가는 데 드는 틱.
 fn ticks(cost: i64, d: &Division, speed: i64) -> i64 {
     steps(cost - d.progress, speed)
+}
+
+/// `from`에서 이 길을 가며 배로 지나는 데 드는 틱. 걷는 구간은 세지 않는다.
+fn sea_ticks(map: &Map, from: ProvinceId, path: &VecDeque<ProvinceId>, speed: i64) -> i64 {
+    let starts = core::iter::once(&from).chain(path);
+    let legs = starts.zip(path).filter_map(|(&at, &next)| {
+        let lane = map.lanes(at).iter().find(|lane| lane.to == next)?;
+        lane.cost
+    });
+    legs.map(|cost| steps(cost, speed)).sum()
 }
 
 /// 처음부터 끝까지 가는 데 드는 틱.

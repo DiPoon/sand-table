@@ -77,19 +77,42 @@ export function onwardFrom({ from, path }: Crossing, gather: number): { from: nu
 export function gathersIn(
   store: Store, { gather, waters }: { gather: number; waters: number }, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
 ): number | null | undefined {
+  const come = arrivals(store, gather, troops, ms, later);
+  const sail = come && arrivals(store, waters, ships, ms, later);
+  if (!sail) return undefined;
+  if (sail.length && sail.every((t) => t === null)) return null;
+  return Math.max(0, ...[...come, ...sail].flatMap((t) => t ?? []));
+}
+
+/** How long each of these takes to `to`, null for one with no way there. Those that retreat are left behind. Undefined while nobody here can tell. */
+function arrivals(store: Store, to: number, ids: readonly number[], ms: number, later?: (left: "old" | "missing") => void): (number | null)[] | undefined {
   const st = store.static!;
-  let ticks = 0;
-  for (const [ids, to] of [[troops, gather], [ships, waters]] as const) {
-    const all = ids.flatMap((id) => store.division(id) ?? []).filter((d) => d.province !== to && !d.retreating);
-    const units = [...new Map(all.map(({ type, province: from }) => [`${type} ${from}`, { type, from }])).values()];
-    const { paths, left } = store.designator.routes(store.provinces, store.factionId, units, to, ms);
-    if (left) later?.(left);
-    if (paths.includes(undefined)) return undefined;
-    const fit = ids.filter((id) => !store.division(id)?.retreating).length; // those that retreat are left behind
-    if (ids === ships && all.length && all.length === fit && paths.every((path) => !path)) return null;
-    for (const [i, path] of paths.entries()) if (path) ticks = Math.max(ticks, st.ticks(units[i].type, units[i].from, path));
-  }
-  return ticks;
+  const all = ids.flatMap((id) => store.division(id) ?? []).filter((d) => !d.retreating);
+  const key = (d: { type: number; province: number }) => `${d.type} ${d.province}`;
+  const units = [...new Map(all.filter((d) => d.province !== to).map((d) => [key(d), { type: d.type, from: d.province }]))];
+  const { paths, left } = store.designator.routes(store.provinces, store.factionId, units.map(([, unit]) => unit), to, ms);
+  if (left) later?.(left);
+  if (paths.includes(undefined)) return undefined;
+  const ticks = new Map(units.map(([k, { type, from }], i) => [k, paths[i] ? st.ticks(type, from, paths[i]!) : null]));
+  return all.map((d) => (d.province === to ? 0 : ticks.get(key(d))!));
+}
+
+/**
+ * Of a convoy that gathers at sea: how many of those that are on the water already are there before any warship that can guard
+ * them, and how long until the first of these is. Those on land wait for the warships ashore. Null if nobody waits like that,
+ * or nobody here can tell yet.
+ */
+export function waitBare(
+  store: Store, gather: number, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
+): { divisions: number; ticks: number } | null {
+  const st = store.static!;
+  if (!st.isSea(gather)) return null;
+  const come = arrivals(store, gather, troops.filter((id) => st.isSea(store.division(id)?.province ?? -1)), ms, later);
+  const guards = arrivals(store, gather, ships.filter((id) => !store.isWeary(store.division(id)!)), ms, later)?.flatMap((t) => t ?? []);
+  if (!come || !guards?.length) return null;
+  const ticks = Math.min(...guards);
+  const divisions = come.filter((t) => t !== null && t < ticks).length;
+  return divisions ? { divisions, ticks } : null;
 }
 
 /**

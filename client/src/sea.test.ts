@@ -7,7 +7,7 @@ import { designatorOf, mapOf } from "./testkit";
 import {
   type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, RemoveReason, SnapshotSchema, WelcomeSchema, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { comeAlone, dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "./crossing";
+import { comeAlone, dangers, elsewhere, gathersIn, onwardFrom, together, waitBare, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, remedyText, shortIn, shutHint, urgent } from "./lack";
@@ -301,6 +301,23 @@ describe("the ways of divisions that warships go with", () => {
     expect(sent(4, 5, 6)).toEqual({ gather: 1, waters: 2, apart: 0, back: 0, alone: [] });
   });
 
+  it("tell of those that lie at sea until the first warship is with them, and not of those on land", async () => {
+    start([ours(1, 3), ours(2, 4), ours(3, 1), ship(8, 4), ship(9, 2), ship(10, 3)]);
+    Object.assign(store, { designator: await designatorOf(map) });
+    const st = store.static!;
+    const far = st.ticks(SHIP, 4, [3, 2]);
+    // The first is a sea away from the shore they gather off, and there before a warship that comes over two.
+    expect(st.ticks(INFANTRY, 3, [2])).toBeLessThan(far);
+    expect(waitBare(store, 2, [1, 3], [8])).toEqual({ divisions: 1, ticks: far });
+    expect(waitBare(store, 2, [3], [8])).toBeNull();
+    expect(waitBare(store, 2, [1, 3], [8, 9])).toBeNull(); // one is there
+    expect(waitBare(store, 3, [1, 2], [10])).toBeNull();
+    // A weary one guards nobody.
+    store.division(9)!.org = 0;
+    expect(waitBare(store, 2, [1], [8, 9])).toEqual({ divisions: 1, ticks: far });
+    expect(waitBare(store, 1, [1], [8])).toBeNull(); // they gather on land
+  });
+
   it("tell how long it takes until the last of them is there, warship or division", async () => {
     start([ours(1, 1), ours(2, 0), ship(8, 4), ship(9, 2)]);
     const before = store.designator;
@@ -355,6 +372,9 @@ describe("what those at sea are doing", () => {
     store.provinces[1].inBattle = false;
     store.escorts = [{ ...convoy, sailing: true }];
     expect(all()[0]).toEqual({ what: "holding", direct: false });
+    // They gather at sea: on any shore it waits for the warships to come near.
+    store.escorts = [{ ...convoy, gather: 2 }];
+    expect(all().map((d) => d.what)).toEqual(["waiting", "waiting", "moving"]);
   });
 
   it("of an escort whose divisions were driven back: it waits with them until they are sent again", () => {

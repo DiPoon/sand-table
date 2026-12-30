@@ -10,7 +10,7 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "../crossing";
+import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, together, waitBare, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
@@ -2128,6 +2128,7 @@ export class Game {
       : lands < 0 ? S.boardingPreview(name(boards), ticks)
       : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
     const coming = convoy ? comeAlone(store, convoy.gather, ways[0].divisions, WAYS_MS, later) : [];
+    const wait = convoy && waitBare(store, convoy.gather, ways[0].divisions, guards, WAYS_MS, later);
     const shown = [...ways, ...coming];
     const { unseen, ships, lost } = dangers(store, shown);
     const ashore = ways.filter((w) => w.lands >= 0);
@@ -2138,6 +2139,7 @@ export class Game {
     const unfed = count(ashore.filter((w) => bare.has(w.lands)));
     const text = [
       (count(ways) < ids.length ? S.ofThem(count(ways)) : "") + way,
+      wait ? S.escortWait(wait.divisions, wait.ticks) : "",
       lands >= 0 && lands !== dest ? S.onwards(name(dest), convoy ? (gathers ?? 0) + st.ticks(type, sail.from, sail.path) : ticks) : "",
       S.landElsewhere(elsewhere(ways).map(([p, n]) => [name(p), n])),
       unfed ? S.noPortThere(unfed < count(ashore) ? unfed : 0) : "",

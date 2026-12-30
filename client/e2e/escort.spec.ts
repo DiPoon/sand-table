@@ -158,7 +158,42 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await expect(hint).toContainText("사단 1개는 모이는 바다까지 군함 없이 배로 감");
     await expect(hint).toContainText("사단 1개는 모이는 바다로 되돌아옴");
     await shot(page, "comes-back");
+
+    // With a fleet that is days away the one at sea waits, and the preview says so. The others wait on land.
+    const far = await page.evaluate((from) => {
+      const { store, geometry } = window.sandtable;
+      const { sites } = geometry!;
+      const off = (id: number) => { const p = sites[store.division(id)!.province]; return Math.hypot(p.x - sites[from].x, p.y - sites[from].y); };
+      return [...store.fleets].sort((a, b) => off(b.ships[0]) - off(a.ships[0]))[0].number;
+    }, home);
+    await card(page, corps.name).click();
+    await card(page, `${far}함대`).click({ modifiers: ["Control"] });
+    await page.mouse.move(at.x, at.y + 60);
+    await page.mouse.move(at.x, at.y);
+    await expect(hint).toContainText(/가장 빠른 군함이 모이는 바다에 닿기까지 \d+일.* · 그동안 사단 1개가 군함 없이 바다에서 기다림/);
+    await shot(page, "far");
+    const here = () => page.evaluate((army) => {
+      const { store } = window.sandtable;
+      return store.divisions.filter((d) => d.army === army).map((d) => [d.id, store.afloat(d), d.path.length]);
+    }, corps.id);
+    const before = await here();
     await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect.poll(async () => (await escorts(page))[0]?.troops.length).toBe(before.length);
+    const now = await page.evaluate(() => window.sandtable.store.tick);
+    await resume(page);
+    await page.waitForFunction((t) => window.sandtable.store.tick >= t, now + 48);
+    await pause(page);
+    expect((await escorts(page))[0].sailing).toBe(false);
+    expect((await here()).filter(([id, afloat]) => afloat && id !== first)).toEqual([]);
+    await expect(card(page, corps.name)).toContainText("모이는 중");
+    await shot(page, "far-waits");
+
+    await both();
+    await page.mouse.move(at.x, at.y + 60);
+    await page.mouse.move(at.x, at.y);
+    await expect(hint).toContainText("군함과 함께 떠남");
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect.poll(async () => (await escorts(page))[0]?.ships).toEqual(ships);
     await expect.poll(async () => (await escorts(page))[0]?.troops.includes(first)).toBe(true);
     const [{ gather, troops }] = await escorts(page);
     expect(troops.length).toBeGreaterThan(1);

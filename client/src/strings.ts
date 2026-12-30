@@ -709,6 +709,8 @@ export const S = {
   escortApart: (n: number) => `거기로 걸어갈 수 없는 사단 ${n}개는 군함 없이 따로 떠남`,
   /** How many come to a gathering at sea on their own, and how many of those at sea turn round for it. */
   escortBare: (n: number) => `사단 ${n}개는 모이는 바다까지 군함 없이 배로 감 · 적 군함을 만나면 잃을 수 있음`,
+  /** How many lie at sea until the first warship is with them. */
+  escortWait: (n: number, ticks: number) => `가장 빠른 군함이 모이는 바다에 닿기까지 ${span(ticks)} · 그동안 사단 ${n}개가 군함 없이 바다에서 기다림`,
   escortBack: (n: number) => `사단 ${n}개는 모이는 바다로 되돌아옴`,
   escortWorn: "고른 군함이 모두 지쳐 지키지 못함 · 내 항구 앞바다에서 쉬게 하거나, 사단만 골라 건너세요",
   escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",
