@@ -231,7 +231,7 @@ describe("what is news", () => {
     ticks(1, [], 1000);
     expect(ticks(STOPPED_FOR - 1, [7], 1000)).toEqual([]);
     store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on = true; // so that its stock is of no use to it
-    expect(watch.observe(store)).toEqual([{ kind: "stopped", province: 7, advice: "noHub" }]);
+    expect(watch.observe(store)).toEqual([{ kind: "stopped", province: 7, advice: "onlyHub" }]);
     expect([...ticks(100, [7], 1000), ...ticks(5, [], 1000), ...ticks(50, [7], 1000)]).toEqual([]);
     ticks(OVER_FOR, [], 1000);
     expect(ticks(50, [7], 1000)).toEqual([7]);

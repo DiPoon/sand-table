@@ -111,7 +111,7 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * - rally: the player has the province filled up
  * - queue: the nation has as much on its way as it may at a time
  * - cut: no other hub can be reached: the way to one was lost, or can be won
- * - noHub: there is no other hub in this land, and no land next to it to win one in
+ * - noHub, onlyHub: there is no hub in this land, or none but the one that stands here, and no land next to it to win one in
  * - carry, widen, unpaid, walled: there is a hub with room, but the ways there have all they can
  *   carry. The list does not widen railways, looks for one to widen, has no products for the one it
  *   found, or found no way that could carry more
@@ -120,7 +120,7 @@ export const lackWord = (store: Store, d: Division): string => (abroad(store, d)
  * - noCorps: divisions are raised, but for no corps that stands in this land. Of a hub that reaches no other one too, if no way out can be won by land
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "noHub" | "rally" | "queue" | "saving" | "soon" | "noCorps";
+export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "noHub" | "onlyHub" | "rally" | "queue" | "saving" | "soon" | "noCorps";
 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
@@ -285,7 +285,7 @@ export function adviceFor(store: Store, province: number, survey = new Survey(st
     const hub = store.provinces[province].hub > 0;
     if (hub && withoutCorps(true)) return "noCorps";
     // Another hub of this land, behind a battle, or one that might be won from here.
-    return survey.ofLand("borders", province) || survey.ofLand(hub ? "hubs" : "hub", province) ? "cut" : "noHub";
+    return survey.ofLand("borders", province) || survey.ofLand(hub ? "hubs" : "hub", province) ? "cut" : hub ? "onlyHub" : "noHub";
   }
   // The staff knows what holds it up: it looked for a way out.
   if (supply.pent.includes(province)) {
