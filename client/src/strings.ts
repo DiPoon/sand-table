@@ -716,8 +716,8 @@ export const S = {
   /** How many lie at sea until the first warship is with them. */
   escortWait: (n: number, ticks: number) => `가장 빠른 군함이 모이는 바다에 닿기까지 ${span(ticks)} · 그동안 사단 ${n}개가 군함 없이 바다에서 기다림`,
   /** How many of those at sea land meanwhile, and how many are as good as there once they have. */
-  escortRest: (n: number) => `바다의 사단 ${n}개는 가까운 내 해안에 내려 군함을 기다림`,
-  escortOnward: (n: number) => `바다의 사단 ${n}개는 군함을 기다리지 않고 가까운 내 해안에 내려 걸어감`,
+  escortRest: (n: number) => `바다의 사단 ${n}개는 가까운 내 해안에 내려 나머지가 모이기를 기다림`,
+  escortOnward: (n: number) => `바다의 사단 ${n}개는 나머지를 기다리지 않고 가까운 내 해안에 내려 걸어감`,
   escortBack: (n: number) => `사단 ${n}개는 모이는 바다로 되돌아옴`,
   escortWorn: "고른 군함이 모두 지쳐 지키지 못함 · 내 항구 앞바다에서 쉬게 하거나, 사단만 골라 건너세요",
   escortNoWay: "군함이나 사단이 거기로 갈 바닷길이 없습니다",

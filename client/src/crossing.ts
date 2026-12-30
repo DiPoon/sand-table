@@ -122,9 +122,9 @@ function nearestShore(store: Store, from: number, fits: (province: number) => bo
 }
 
 /**
- * What those of a convoy that gathers at sea do that are on the water when its warships are far, as the staff has it: they
+ * What those of a convoy that gathers at sea do that are on the water when the last of it is far, as the staff has it: they
  * land on the nearest shore of the player's that supply gets to, or else on the nearest, if they are longer on it than it takes there and back out. `ashore` wait there,
- * and `onward` walk on from it to `dest`, by these ways, if they are there no later than with the warships, and leave the convoy. The others wait at sea.
+ * and `onward` walk on from it to `dest`, by these ways, if they are there no later than with the others, and leave the convoy. The others wait at sea.
  */
 export function restAshore(
   store: Store, gather: number, dest: number, troops: readonly number[], ships: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void,
@@ -133,7 +133,8 @@ export function restAshore(
   const out = { ashore: [] as number[], onward: [] as Way[] };
   const afloat = troops.filter((id) => st.isSea(store.division(id)?.province ?? -1));
   if (!st.isSea(gather) || !afloat.length) return out;
-  const due = Math.max(0, ...(arrivals(store, gather, ships, ms, later) ?? []).flatMap((t) => t ?? []));
+  // Until the last of them all is there, be it a warship or a division that walks from afar.
+  const due = gathersIn(store, { gather, waters: gather }, troops, ships, ms, later) ?? 0;
   const land = walkable(store);
   const fed = new Set([...land].filter(([p]) => isSource(store.provinces[p])).map(([, l]) => l));
   const route = (type: number, from: number, to: number) => (from === to ? [] : store.designator.routes(store.provinces, store.factionId, [{ type, from }], to, ms).paths[0]);

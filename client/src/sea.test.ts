@@ -319,6 +319,16 @@ describe("the ways of divisions that warships go with", () => {
     const routes: typeof designator.routes = (...of) => (of[2][0].from === 1 && of[3] === 0 ? { paths: [around], left: "" } : designator.routes(...of));
     Object.assign(store, { designator: { routes } });
     expect(restAshore(store, 2, 0, [1, 2, 3], [9])).toEqual({ ashore: [1, 2], onward: [] });
+    // The warship is near, but one of them walks from afar: those at sea wait ashore for it too.
+    store.division(3)!.province = 0;
+    const slowly: typeof routes = (...of) => {
+      const { paths, left } = designator.routes(...of);
+      return { paths: of[2].map(({ from }, i) => (from === 0 ? [...around, 1, 2] : paths[i])), left };
+    };
+    Object.assign(store, { designator: { routes: slowly } });
+    expect(restAshore(store, 2, 5, [1, 2, 3], [8])).toEqual({ ashore: [1, 2], onward: [] });
+    expect(restAshore(store, 2, 5, [1, 2], [8])).toEqual({ ashore: [], onward: [] });
+    store.division(3)!.province = 1;
     Object.assign(store, { designator });
     // Of two shores the nearer one, unless supply gets only to the other: there it walks on to the other place.
     for (const id of [5, 6]) Object.assign(store.provinces[id], { controller: 1, own: { stock: 0, factoryWork: 0, hubWork: 0 } });

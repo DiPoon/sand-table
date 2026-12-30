@@ -160,7 +160,11 @@ impl Desk {
         let (together, apart): (Vec<_>, Vec<_>) = troops.iter().partition(|&id| {
             boards.contains_key(id) && self.comes_to(map, pathfinder, *id, gather)
         });
-        let due = self.ships_come(map, pathfinder, &ships, waters);
+        // 아직 아무도 나서지 않았으므로, 하던 이동은 보지 않고 있는 데서부터 센다.
+        let come = together.iter().filter_map(|&id| self.find_division(id));
+        let come = come.map(|i| self.comes_in(map, pathfinder, i, &VecDeque::new(), gather));
+        let come = come.max().unwrap_or(0);
+        let due = come.max(self.ships_come(map, pathfinder, &ships, waters));
         let mut resting = BTreeMap::new();
         for &id in &together {
             let rest = self.rest_ashore(map, pathfinder, id, gather, to, due);
@@ -294,7 +298,7 @@ impl Desk {
     }
 
     /// 뭍의 사단을 모이는 바다로 부른다. 군함보다 먼저 닿으면 거기서 군함 없이 맞고 조직력도 돌아오지 않는다. 그래서 배를 탈 해안까지만
-    /// 가서 기다리다가, 군함이 모두 닿기까지(`due`)보다 뱃길이 짧지 않을 때 배를 탄다. 갈 길이 없거나 할 일이 없으면 거짓이다.
+    /// 가서 기다리다가, 모두 모이기까지(`due`)보다 뱃길이 짧지 않을 때 배를 탄다. 갈 길이 없거나 할 일이 없으면 거짓이다.
     fn come_aboard(
         &mut self,
         map: &Map,
@@ -315,8 +319,9 @@ impl Desk {
         };
         let walk = path.iter().take_while(|&&p| !map.is_sea(p)).count();
         let sail = sea_ticks(map, d.location, &path, map.rules.transport_speed);
-        // 걸어가는 동안 군함이 늦어질 수 있으므로, 배를 탈지는 해안에 닿은 다음에 정한다.
-        if walk > 0 || sail < due {
+        // `due`에는 이 사단이 오는 시간도 들어 있다. 그래서 아직 걸을 데가 있으면 늘 해안까지만 간다: 그동안 다른 군함이나 사단이 늦어질 수
+        // 있으므로, 배를 탈지는 해안에 닿은 다음에 정한다.
+        if sail < due {
             path.truncate(walk);
         }
         if path == d.path {
@@ -326,7 +331,7 @@ impl Desk {
         true
     }
 
-    /// 바다에 떠 있는 사단이 모이는 바다에서 군함을 기다리는 대신 내릴 가까운 우리 해안. 바다에서는 조직력이 돌아오지 않고 적의 군함에
+    /// 바다에 떠 있는 사단이 모이는 바다에서 나머지를 기다리는 대신 내릴 가까운 우리 해안. 바다에서는 조직력이 돌아오지 않고 적의 군함에
     /// 맞으므로, 내렸다가 다시 모이는 바다로 오는 시간보다 뭍에서 쉬는 시간이 더 길면 내린다. 조직력이 돌아오게 보급이 닿는 해안을 먼저 본다. 그렇지 않거나 내릴 데가 없으면 `None`이다.
     fn rest_ashore(
         &self,
@@ -367,11 +372,51 @@ impl Desk {
         };
         let mut way = pathfinder.find_direct(map, unit, ours, d.location, shore)?;
         way.extend(walk);
-        // 만을 멀리 돌아야 하면 군함을 기다려 함께 건너는 것이 먼저 닿는다.
+        // 만을 멀리 돌아야 하면 나머지를 기다려 함께 건너는 것이 먼저 닿는다.
         if way_ticks(map, unit.speed, d.location, &way) > together {
             return Some(Rest::At(shore));
         }
         Some(Rest::GoesOn(way))
+    }
+
+    /// 이 사단이 가던 길(`path`)을 마저 가고, 그 끝에서 모이는 곳까지 가는 데 드는 틱. 해안에서 기다리거나 내리러 가는 사단은 거기서 다시
+    /// 나오는 데까지 센다. 갈 길이 없으면 0이다: 기다릴 사단이 아니다.
+    fn comes_in(
+        &self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        i: usize,
+        path: &VecDeque<ProvinceId>,
+        gather: ProvinceId,
+    ) -> i64 {
+        let d = &self.divisions[i];
+        let unit = map.unit_type(d.unit_type);
+        let (sail, walk) = (map.rules.transport_speed, unit.speed);
+        // 첫 칸에서 이미 간 만큼을 뺀다.
+        let gone = match path.front() {
+            Some(&next) if map.step_cost(d.location, next).is_some() => d.progress / (walk * 1000),
+            Some(_) => d.progress / (sail * 1000),
+            None => 0,
+        };
+        let left = way_ticks(map, walk, d.location, path) - gone;
+        let end = path.back().copied().unwrap_or(d.location);
+        if end == gather {
+            return left;
+        }
+        let rest = pathfinder.find_direct(map, unit, |p| self.ours(p), end, gather);
+        rest.map_or(0, |rest| left + way_ticks(map, walk, end, &rest))
+    }
+
+    /// 군함과 사단이 모두 모이기까지 남은 틱. 물러나는 사단은 두고 가므로 세지 않는다.
+    fn all_come(&self, map: &Map, pathfinder: &mut Pathfinder, escort: &Escort) -> i64 {
+        let troops = escort.troops.iter();
+        let troops = troops.filter_map(|&id| self.commandable(id).ok());
+        let come = troops.map(|i| {
+            let path = &self.divisions[i].path;
+            self.comes_in(map, pathfinder, i, path, escort.gather)
+        });
+        let come = come.max().unwrap_or(0);
+        come.max(self.ships_due(map, &escort.ships, escort.waters))
     }
 
     /// 이 군함들이 `waters`로 가면 모두 닿기까지의 틱. 갈 수 없는 군함은 세지 않는다.
@@ -600,11 +645,11 @@ impl Desk {
             return self.give_up(map, pathfinder, escort, why);
         }
         if !escort.sailing {
-            let due = self.ships_due(map, &escort.ships, escort.waters);
+            let due = self.all_come(map, pathfinder, escort);
             for id in coming {
                 *sent |= self.come_aboard(map, pathfinder, id, gather, due);
             }
-            // 군함이 늦어졌거나 내리려던 해안을 빼앗겼으면 바다의 사단이 어디서 기다릴지 다시 정한다. 우리 해안으로 가는 사단은 그대로 간다.
+            // 군함이나 다른 사단이 늦어졌거나 내리려던 해안을 빼앗겼으면 바다의 사단이 어디서 기다릴지 다시 정한다. 우리 해안으로 가는 사단은 그대로 간다.
             let mut goes_on = Vec::new();
             for &id in &escort.troops {
                 let Ok(i) = self.commandable(id) else {
@@ -854,7 +899,7 @@ fn ticks(cost: i64, d: &Division, speed: i64) -> i64 {
     steps(cost - d.progress, speed)
 }
 
-/// 군함이 멀 때 바다의 사단이 하는 일.
+/// 나머지가 모이려면 멀었을 때 바다의 사단이 하는 일.
 enum Rest {
     /// 이 해안에 내려 기다린다.
     At(ProvinceId),
