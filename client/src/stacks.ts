@@ -89,14 +89,38 @@ export function stackSize(count: number, textWidth: number, font: number): { w: 
   return { w: Math.round(Math.max(h * 1.25, textWidth + font * 0.8)), h };
 }
 
+/** How far past its longest way, in pixels, a box may be pushed before it is compared with all the others again. */
+const STRAY = 20;
+
+/** For each box the indices of those of the others that it can touch while neither goes further than `way` in all. */
+function near(boxes: readonly Box[], others: readonly Box[], way: number): number[][] {
+  return boxes.map((a) => {
+    const out: number[] = [];
+    for (let k = 0; k < others.length; k++) {
+      const b = others[k];
+      if (b !== a && Math.abs(a.x - b.x) < (a.w + b.w) / 2 + way && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + way) out.push(k);
+    }
+    return out;
+  });
+}
+
 /**
  * Moves boxes off each other and off the `fixed` ones, each way out the shortest, a few times over:
  * where there is no room for all, some still touch. None goes further than `most` from where it was.
  * One caught between others looks around itself for the nearest place that is free. `slid` says how far each was moved in the last frame: it stays there, so that
  * markers do not hop about with every tick, until it has room where it belongs.
+ *
+ * Only what stands close is compared: over a whole continent there are hundreds of boxes, and this runs on every frame.
+ * That gives the same places as comparing all, which an endless `stray` does.
  */
-export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid: readonly (Point | undefined)[] = [], gap = 2) {
+export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid: readonly (Point | undefined)[] = [], gap = 2, stray = STRAY) {
   const home = boxes.map(({ x, y }) => ({ x, y }));
+  // While no box is further than `far` from where it belongs, it touches none but these.
+  const far = slid.reduce((most, s) => (s ? Math.max(most, Math.abs(s.x), Math.abs(s.y)) : most), most) + stray;
+  const around = near(boxes, boxes, 2 * far + gap);
+  const after = around.map((list, i) => list.filter((k) => k > i));
+  const names = near(boxes, fixed, far + gap);
+  const strayed = (i: number) => Math.abs(boxes[i].x - home[i].x) > far || Math.abs(boxes[i].y - home[i].y) > far;
   boxes.forEach((box, i) => {
     box.x += slid[i]?.x ?? 0;
     box.y += slid[i]?.y ?? 0;
@@ -104,8 +128,7 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
   boxes.forEach((box, i) => {
     if (!slid[i]) return;
     const back = { ...box, ...home[i], w: box.w + 2 * gap, h: box.h + 2 * gap };
-    const taken = (b: Box) => b !== box && overlap(back, b);
-    if (!fixed.some(taken) && !boxes.some(taken)) [box.x, box.y] = [home[i].x, home[i].y];
+    if (!names[i].some((k) => overlap(back, fixed[k])) && !around[i].some((k) => overlap(back, boxes[k]))) [box.x, box.y] = [home[i].x, home[i].y];
   });
   /** With a share of 1 `a` goes all the way, and `b` is not touched: it may be one of the fixed ones. */
   const push = (a: Box, b: Box, share: number) => {
@@ -126,9 +149,30 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
   };
   for (let round = 0; round < 12; round++) {
     let moved = false;
-    for (let i = 0; i < boxes.length; i++) for (let k = i + 1; k < boxes.length; k++) moved = push(boxes[i], boxes[k], 0.5) || moved;
+    // In a crowd a box can be pushed out of its surroundings, until it is brought back below. From there on all count.
+    let all = false;
+    for (let i = 0; i < boxes.length; i++) {
+      let n = 0;
+      let k: number = all ? i + 1 : after[i][0] ?? boxes.length;
+      while (k < boxes.length) {
+        if (push(boxes[i], boxes[k], 0.5)) {
+          moved = true;
+          all ||= strayed(i) || strayed(k);
+        }
+        k = all ? k + 1 : after[i][++n] ?? boxes.length;
+      }
+    }
     boxes.forEach((box, i) => {
-      for (const f of fixed) if (push(box, f, 1)) moved = true;
+      let out = strayed(i);
+      let n = 0;
+      let k: number = out ? 0 : names[i][0] ?? fixed.length;
+      while (k < fixed.length) {
+        if (push(box, fixed[k], 1)) {
+          moved = true;
+          out ||= strayed(i);
+        }
+        k = out ? k + 1 : names[i][++n] ?? fixed.length;
+      }
       box.x = Math.max(home[i].x - most, Math.min(home[i].x + most, box.x));
       box.y = Math.max(home[i].y - most, Math.min(home[i].y + most, box.y));
     });
@@ -141,9 +185,9 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
     // Only what one of the places could touch: most of the map is out of reach.
     const reach = (b: Box) =>
       Math.abs(b.x - home[i].x) < most + 1 + (b.w + box.w) / 2 && Math.abs(b.y - home[i].y) < most + 1 + (b.h + box.h) / 2;
-    const names = fixed.filter(reach);
-    const others = boxes.filter((b) => b !== box && reach(b));
-    const off = clear(box, names);
+    const still = names[i].map((k) => fixed[k]).filter(reach);
+    const others = around[i].map((k) => boxes[k]).filter(reach);
+    const off = clear(box, still);
     if (off && clear(box, others)) return;
     let best: Point | null = null;
     for (let r = 3; r <= most; r += 3) {
@@ -151,7 +195,7 @@ export function separate(boxes: Box[], fixed: readonly Box[], most: number, slid
       let alone: Box | undefined;
       for (let k = 0; k < 16 && !alone; k++) {
         const place = { x: home[i].x + r * Math.cos(k * Math.PI / 8), y: home[i].y + r * Math.sin(k * Math.PI / 8), w: box.w, h: box.h };
-        if (!clear(place, names)) continue;
+        if (!clear(place, still)) continue;
         if (clear(place, others)) alone = place;
         else free.push(place);
       }
