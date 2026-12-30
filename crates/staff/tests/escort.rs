@@ -1329,8 +1329,11 @@ fn who_is_not_called_to_sea_can_be_called_again() {
 /// 다 모인 군단이 바다에서 기다리는 동안에도, 그 뒤에 나온 사단은 부르지 않은 것으로 알린다. 모두 떠나거나 내리면 그친다.
 #[test]
 fn who_comes_while_the_corps_lies_at_sea_is_told_of() {
-    let lies = |g: &mut Game, army| {
+    let lies = |g: &mut Game, army: sim::ArmyId| {
+        let told = proto::staff::plan_message(&mut g.staff); // 화면이 받는 것도 같다
+        let told = told.armies.iter().find(|a| a.id == army.0).unwrap().lies_at;
         let army = g.staff.armies().find(|a| a.id == army).unwrap();
+        assert_eq!(told, army.lies_at.map(|p| p.0));
         army.lies_at.map(|p| p.index())
     };
     let (mut g, army) = corps_at_sea();

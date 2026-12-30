@@ -17,8 +17,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use sim::{Army, ArmyId, DivisionId, FactionId, Job, ProvinceId, UnitTypeId};
-use staff::{Fleet, Map, Mission, Order, Staff, Task};
+use sim::{ArmyId, DivisionId, FactionId, Job, ProvinceId, UnitTypeId};
+use staff::{Army, Fleet, Map, Mission, Order, Staff, Task};
 use view::{DivisionView, View};
 
 use crate::ground::{Ground, full_power, power};
@@ -295,6 +295,7 @@ fn needed(sighted: &[Sighting], at: ProvinceId, count: usize) -> usize {
 }
 
 /// `free`에서 이 바다에 세울 군함을 가까운 것부터 꺼낸다. 모두 `count`척이 서게 하고, `there`는 이미 거기를 맡고 있는 배다.
+/// 맡았어도 거기 있거나 거기로 가고 있지 않으면, 적과 견줄 때는 세지 않는다.
 ///
 /// 적 군함이 서 있는 바다에는 그보다 많고 힘에서도 밀리지 않을 때만 간다. 하나씩 보내면 하나씩 잃고, 다친 배는 수를 채워도 진다. 가는 길에
 /// 이기지 못할 적이 있는 배도 보내지 않는다. 적은 하루 안에 본 것까지 센다(`sighted`). 이미 거기 선 배는 남는다: 떠나면 호위하던 사단이 맞는다.
@@ -314,7 +315,10 @@ fn pick<'a>(
         .collect();
     near.sort_unstable_by_key(|(hops, d)| (*hops, d.id));
     let (hostile, foes) = foes_at(sighted, at);
-    let mut might: i64 = there.iter().map(|d| power(ground.map, d)).sum();
+    // 자리의 함대에 속해도 멀리 나가 있는 배는 이 싸움에 힘이 되지 못한다.
+    let here = there.iter().filter(|d| bound_for(d) == at);
+    let here: Vec<_> = here.map(|d| power(ground.map, d)).collect();
+    let mut might: i64 = here.iter().sum();
     let mut left = near.into_iter();
     let mut near = Vec::new();
     while there.len() + near.len() < count || might < foes {
@@ -323,7 +327,7 @@ fn pick<'a>(
         might += power(ground.map, d);
         near.push((hops, d));
     }
-    let few = there.len() + near.len() < count || might < foes;
+    let few = here.len() + near.len() < count || might < foes;
     if hostile > 0 && few {
         near.retain(|&(hops, _)| hops == 0);
     }
@@ -445,16 +449,16 @@ impl Navy {
         self.sighted.sort_unstable_by_key(|s| s.at);
     }
 
-    /// 고치러 가는 배의 남은 길에 적 군함이 보이면 그 자리에 세운다. 따지는 여섯 틱 사이에 두 칸을 지나기도 해서, 그때까지 두면 적에게
+    /// 고치러 가는 배 바로 앞에 적 군함이 있으면 그 자리에 세운다. 따지는 여섯 틱 사이에 네 칸까지 지나기도 해서, 그때까지 두면 적에게
     /// 들어간다. 다음 갈 곳은 따질 때 정한다([`refuge`]).
+    ///
+    /// 앞의 두 칸만 본다. 더 먼 적은 다음 틱에 다시 본다. 먼 길을 스쳐 가는 적에게까지 서면, 설 때마다 건너던 것을 잃어 떠나지 못한다.
     pub fn halt(&self, view: &View, us: FactionId, staff: &mut Staff) {
         let ours = view.divisions.iter().filter(|d| d.faction == us);
         for d in ours.filter(|d| !d.retreating && self.mending.contains(&d.id)) {
             let path = d.own.iter().flat_map(|own| &own.path);
-            if path
-                .copied()
-                .any(|p| self.sighted.iter().any(|s| s.at == p))
-            {
+            let mut ahead = path.copied().take(tuning::HALT_AHEAD);
+            if ahead.any(|p| self.sighted.iter().any(|s| s.at == p)) {
                 send(staff, d, d.province);
             }
         }

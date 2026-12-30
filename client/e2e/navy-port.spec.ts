@@ -74,11 +74,14 @@ test("an island without a hub is given its first port by ship", async ({ page })
   await shot(page, "no-port");
   await page.locator(".panel .build-hub").click();
   const job = page.locator(".panel .joblist .job-status");
+  // The ships need few ticks, and at the last speed more than those can go by before the pause.
+  await page.locator(".speed", { hasText: "2" }).click();
   const comes = await run(page, 30, `s.provinces[${island.dublin}].own.hubWork > 0`);
   expect(comes.ok).toBe(true);
   await expect(job).toHaveText(/배로 오는 중/);
   await expect(page.locator(".panel .status-line", { hasText: "보급이 올 항구를 짓는 중" })).toBeVisible();
   await shot(page, "first-port");
+  await page.locator(".speed", { hasText: "5" }).click();
   const port = await run(page, 150, `s.isPort(${island.dublin})`);
   expect(port.ok).toBe(true);
   // From then on ships bring what is used there like anywhere else: here to raise a division.

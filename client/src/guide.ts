@@ -3,9 +3,9 @@
 // operation. Which of them comes next is read off the match itself, never counted: it goes on when
 // the player has done it, by whatever button or key, and back when the player took it back.
 
-import { MissionKind } from "./gen/sandtable/v1/staff_pb";
+import { MissionKind, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { independent, type Tool } from "./ops";
-import type { Army, StaticInfo } from "./store";
+import type { Army, Production, StaticInfo } from "./store";
 
 /** "off" once the player has been through it, or skipped it. For the browser, not for a match. */
 const KEY = "sandtable.guide";
@@ -155,4 +155,12 @@ export class Guide {
       // Full: this page still knows.
     }
   }
+}
+
+/** How full the hubs are to be, in percent, before the list builds factories or raises divisions, and which of these wait for that. `piles`: neither is on. */
+export function savesUpTo({ lines, stock }: Pick<Production["list"], "lines" | "stock">): { goal: number; factories: boolean; divisions: boolean; piles: boolean } {
+  const on = lines.filter((l) => l.on).map((l) => l.kind);
+  const at = on.indexOf(ProductionKind.STOCK);
+  const waits = (kind: ProductionKind) => at >= 0 && on.indexOf(kind) > at;
+  return { goal: stock / 10, factories: waits(ProductionKind.FACTORIES), divisions: waits(ProductionKind.RAISE), piles: ![ProductionKind.FACTORIES, ProductionKind.RAISE].some((kind) => on.includes(kind)) };
 }
