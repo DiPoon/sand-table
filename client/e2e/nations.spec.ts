@@ -8,8 +8,9 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { applied, clickCell, focus, join, pause, pointAt, redrawn, resume } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8107", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: process.env.SANDTABLE_URL ?? url(8107), viewport: { width: 1280, height: 760 } });
 
 type Cells = Record<string, number>;
 

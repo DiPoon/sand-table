@@ -4,15 +4,21 @@
 
 import { RejectReason, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import { Ending, MissionKind, Wait } from "./gen/sandtable/v1/staff_pb";
-import { type Advice, adviceFor, cutOff, walkable } from "./lack";
+import { type Advice, adviceFor, cutOff, Survey } from "./lack";
+import { standings } from "./outcome";
 import { MAX_WAYPOINTS } from "./ops";
+import { gatheredBy, gathersAt, leftOut } from "./roster";
 import type { Army, Division, Store } from "./store";
 import { S } from "./strings";
 
 export type Happening =
   | { kind: "lost"; name: string; province: number; ship: boolean }
-  | { kind: "taken"; factory: boolean; hub: boolean; province: number }
-  | { kind: "raised"; name: string; province: number; ship: boolean }
+  // `big`: how much it weighs, for the few whose loss is told apart from the rest.
+  | { kind: "taken"; factory: boolean; hub: boolean; province: number; big?: number }
+  // `waits`: its corps gathers at sea and does not call it.
+  | { kind: "raised"; name: string; province: number; ship: boolean; waits?: boolean }
+  // Such as were there when the player came in: `count` of one corps, the first of them at `province`.
+  | { kind: "waiting"; count: number; province: number }
   | { kind: "built"; facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL; level: number; province: number }
   | { kind: "empty" }
   | { kind: "stopped"; province: number; advice: Advice };
@@ -38,6 +44,13 @@ const WORSE = 1.75;
 const PER_TICK = 1 / 72;
 /** For so many ticks it has to be so: a battle or a send that is late passes. */
 export const STOPPED_FOR = 6;
+/** A hub of this level is that of a capital. */
+const CAPITAL = 3;
+/** One city with this share of the factory levels the nation started with is a great loss. Of these a nation of Europe has two to six. */
+const GREAT = 0.1;
+/** Fought over, a city is lost again and again: that is a great loss once in so many ticks. */
+export const LOST_AGAIN = 240;
+
 export function runDry(store: Store): boolean {
   const { stock, storage } = store.stockpile();
   return storage > 0 && stock <= storage * DRY;
@@ -56,6 +69,10 @@ const recruit = (province: number, type: number, army: number) => `${province}:$
 
 export class Watch {
   private seen: Seen | null = null;
+  /** When the great losses were last told, by province. */
+  private readonly great = new Map<number, number>();
+  /** The corps that gather at sea of whose new divisions was told that they wait. */
+  private waiting = new Set<number>();
   private dry = true;
   /** For how many views on end the factory of a province stands still for want of room. */
   private stopped = new Map<number, number>();
@@ -68,9 +85,29 @@ export class Watch {
   private heavy = 0;
   private calm = 0;
 
-  /** Starts over from a view that is not the next one: what it shows is no news. */
+  /** Starts over from a view that is not the next one: what it shows is no news. What was told in this match stays told. */
   reset() {
     this.seen = null;
+  }
+
+  /** Another match. */
+  startOver() {
+    this.reset();
+    this.great.clear();
+    this.waiting.clear();
+  }
+
+  /** Those that wait for their corps when the player comes in, of the corps of which it was not told yet. */
+  private waitingAlready(store: Store): Happening[] {
+    const waiting = new Map<number, Division[]>();
+    for (const d of store.divisions) {
+      const by = leftOut(store, d) ? gatheredBy(store, d)!.army.id : undefined;
+      if (by !== undefined && !this.waiting.has(by)) waiting.set(by, [...(waiting.get(by) ?? []), d]);
+    }
+    return [...waiting].map(([army, divisions]) => {
+      this.waiting.add(army);
+      return { kind: "waiting", count: divisions.length, province: divisions[0].province };
+    });
   }
 
   observe(store: Store): Happening[] {
@@ -86,10 +123,11 @@ export class Watch {
         raised: auto.filter((w) => w.kind === WorkKind.RAISE).map((w) => recruit(w.province, w.unitType, w.army)),
       },
     };
-    const full = this.watchRoom(store, !last);
+    const survey = new Survey(store);
+    const full = this.watchRoom(store, !last, survey);
     if (!last) {
       this.dry = stock < storage * REFILLED;
-      return [];
+      return this.waitingAlready(store);
     }
     const news: Happening[] = [];
     // Each work of the list that is gone accounts for one new division.
@@ -109,13 +147,25 @@ export class Watch {
     for (const [id, d] of last.divisions) {
       if (!this.seen.divisions.has(id)) news.push({ kind: "lost", ...d });
     }
+    const whose = (d: Division) => (leftOut(store, d) ? gatheredBy(store, d) : undefined);
+    for (const id of this.waiting) {
+      const army = store.army(id);
+      if (!army || gathersAt(army) === undefined) this.waiting.delete(id);
+    }
     for (const d of store.divisions) {
-      if (d.own && !last.divisions.has(d.id) && !ordered(d)) news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d) });
+      if (!d.own || last.divisions.has(d.id)) continue;
+      const [byList, by] = [ordered(d), whose(d)];
+      const waits = by !== undefined && !!store.static?.isSea(by.at);
+      // What the list raises is no news, but that it has to be fetched is, once for as long as they gather.
+      if (byList && (!waits || this.waiting.has(by.army.id))) continue;
+      if (waits) this.waiting.add(by.army.id);
+      news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d), ...(waits && { waits }) });
     }
     this.seen.facilities.forEach((now, province) => {
       const before = last.facilities[province];
       if (before?.own && !now.own && (before.factory || before.hub)) {
-        news.push({ kind: "taken", factory: before.factory > 0, hub: before.hub > 0, province });
+        const big = this.weigh(store, province, before);
+        news.push({ kind: "taken", factory: before.factory > 0, hub: before.hub > 0, province, ...(big && { big }) });
       }
       // A captured facility is no new one.
       if (!now.own || !before?.own) return;
@@ -134,9 +184,19 @@ export class Watch {
       // A list that spends all there is does what it was asked to.
       if (!auto.length) news.push({ kind: "empty" });
     } else if (stock >= storage * REFILLED) this.dry = false;
-    const land = full.length ? walkable(store) : undefined;
-    news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province, land) })));
+    news.push(...full.map((province): Happening => ({ kind: "stopped", province, advice: adviceFor(store, province, survey) })));
     return news;
+  }
+
+  /** How great a loss this place is, or 0 for one as any other, or that was told not long ago. */
+  private weigh(store: Store, province: number, { factory, hub }: { factory: number; hub: number }): number {
+    const start = store.static?.faction(store.factionId)?.start.factoryLevels ?? 0;
+    const capital = hub >= CAPITAL;
+    if (!capital && !(start > 0 && factory >= start * GREAT)) return 0;
+    const told = this.great.get(province);
+    if (told !== undefined && store.tick >= told && store.tick < told + LOST_AGAIN) return 0;
+    this.great.set(province, store.tick);
+    return factory + (capital ? 1000 : 0);
   }
 
   /**
@@ -145,12 +205,12 @@ export class Watch {
    * way out is told at any loss, once: the player has to win the way back. What the first view
    * shows is no news.
    */
-  private watchRoom(store: Store, first: boolean): number[] {
+  private watchRoom(store: Store, first: boolean, survey: Survey): number[] {
     const full = store.stopped();
     this.stopped = new Map(full.map((p) => [p, (this.stopped.get(p) ?? 0) + 1]));
     const { wasted, potential } = store.books;
     const share = potential > 0 ? wasted / potential : 0;
-    const cut = cutOff(store, full);
+    const cut = cutOff(store, full, survey);
     for (const [p, ran] of this.cutOff) {
       if (this.stopped.has(p)) this.cutOff.set(p, 0);
       else if (ran + 1 < OVER_FOR) this.cutOff.set(p, ran + 1);
@@ -181,8 +241,53 @@ export class Watch {
   }
 }
 
-/** One line for everything that came together, and where it leads: the first place. */
-export function bundle(news: readonly Happening[], nameOf: (province: number) => string): { text: string; province?: number } {
+/** The great losses among it in a line of their own, which leads to the greatest; and all the rest. */
+export function greatLosses(news: readonly Happening[], nameOf: (province: number) => string): { text: string; province: number; rest: Happening[] } | null {
+  const big = news.flatMap((n) => (n.kind === "taken" && n.big ? [{ ...n, big: n.big }] : [])).sort((a, b) => b.big - a.big);
+  if (!big.length) return null;
+  return { text: S.notice.takenBig(facilities(big[0]), nameOf(big[0].province), big.length - 1), province: big[0].province, rest: news.filter((n) => n.kind !== "taken" || !n.big) };
+}
+
+const facilities = ({ factory, hub }: { factory: boolean; hub: boolean }) =>
+  factory && hub ? S.notice.both(S.factory, S.supplyHub) : factory ? S.factory : S.supplyHub;
+
+/** The nation is on its way to surrender for want of factories. */
+export interface Brink {
+  /** What it has left, in permille, and how many more levels it can lose, the last one included. */
+  share: number;
+  left: number;
+  /** 1 to 3: which of the three notices it is. */
+  step: 1 | 2 | 3;
+}
+
+/**
+ * Tells three times that the nation loses its factories: halfway from what it started with to where it surrenders, close to
+ * that, and when a single level more is the end. Again only once it was back above the line before that, as in the next match:
+ * it starts with all of its factories.
+ */
+export class BrinkWatch {
+  /** Which of them was told last, 0 for none, or undefined before the first view: what that shows is no news. */
+  private told: 0 | 1 | 2 | 3 | undefined;
+
+  observe(store: Pick<Store, "static" | "provinces" | "status" | "factionId">): Brink | null {
+    const limit = store.static?.surrenderBelow ?? 0;
+    const mine = standings(store).find((s) => s.id === store.factionId);
+    if (!mine || mine.fallen) return null;
+    const { share, left } = mine;
+    const [half, close] = [(1000 + limit) / 2, 1.5 * limit];
+    const now = left === 1 ? 3 : share < close ? 2 : share < half ? 1 : 0;
+    if (this.told === undefined) this.told = now;
+    if (this.told === 3 && left > 1 && share >= close) this.told = 2;
+    if (this.told === 2 && left > 1 && share >= half) this.told = 1;
+    if (this.told === 1 && share >= 1000) this.told = 0;
+    if (now === 0 || now <= this.told) return null;
+    this.told = now;
+    return { share, left, step: now };
+  }
+}
+
+/** One line for everything that came together, and where it leads: the first place. `short` is for the map, where the list says more. */
+export function bundle(news: readonly Happening[], nameOf: (province: number) => string): { text: string; short?: string; province?: number } {
   const gone = news.filter((n) => n.kind === "lost");
   const [lost, sunk] = [gone.filter((n) => !n.ship), gone.filter((n) => n.ship)];
   const taken = news.filter((n) => n.kind === "taken");
@@ -192,14 +297,23 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
   const rails = built.filter((b) => b.facility === WorkKind.RAIL);
   const sites = built.filter((b) => b.facility !== WorkKind.RAIL);
   const parts: string[] = [];
+  const shorter = new Map<string, string>();
+  const long = (text: string, short: string) => {
+    parts.push(text);
+    shorter.set(text, short);
+  };
   if (lost.length) parts.push(lost.length === 1 ? S.notice.lost(lost[0].name) : S.notice.lostMany(lost.length));
   if (sunk.length) parts.push(sunk.length === 1 ? S.notice.lostShip(sunk[0].name) : S.notice.lostShips(sunk.length));
   if (taken.length === 1) {
-    const [{ factory, hub, province }] = taken;
-    const what = factory && hub ? S.notice.both(S.factory, S.supplyHub) : factory ? S.factory : S.supplyHub;
-    parts.push(S.notice.taken(what, nameOf(province)));
+    parts.push(S.notice.taken(facilities(taken[0]), nameOf(taken[0].province)));
   } else if (taken.length) parts.push(S.notice.takenMany(taken.length));
   if (raised.length) parts.push(raised.length === 1 ? S.notice.raised(raised[0].name) : S.notice.raisedMany(raised.length));
+  const waiting = raised.filter((n) => n.waits).length;
+  const some = waiting < raised.length ? waiting : 0;
+  if (waiting) long(S.notice.raisedWait(some), S.notice.raisedWaitShort(some));
+  const already = news.filter((n) => n.kind === "waiting");
+  const all = already.reduce((n, { count }) => n + count, 0);
+  if (all) long(S.notice.waiting(all), S.notice.waitingShort(all));
   if (ships.length) parts.push(ships.length === 1 ? S.notice.ship(ships[0].name) : S.notice.ships(ships.length));
   if (sites.length === 1) {
     const [{ facility, province, level }] = sites;
@@ -215,7 +329,8 @@ export function bundle(news: readonly Happening[], nameOf: (province: number) =>
     const helps = (advice: Advice) => stopped.filter((n) => n.advice === advice).length;
     parts.push(S.advice[stopped.map((n) => n.advice).reduce((a, b) => (helps(b) > helps(a) ? b : a))]);
   }
-  return { text: parts.join(" · "), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0])?.province };
+  const short = shorter.size ? parts.map((p) => shorter.get(p) ?? p).join(" · ") : undefined;
+  return { text: parts.join(" · "), ...(short && { short }), province: (gone[0] ?? taken[0] ?? made[0] ?? sites[0] ?? rails[0] ?? stopped[0] ?? already[0])?.province };
 }
 
 /** What became of the operations of a corps or a field army without the player's doing. */

@@ -58,13 +58,15 @@ describe("the page's end of the thread", () => {
     const worker = new FakeWorker();
     const { calls, line } = recorder();
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const thread = new StaffThread(() => {}, async () => line, () => worker as unknown as Worker);
+    const told: Told[] = [];
+    const thread = new StaffThread((t) => told.push(t), async () => line, () => worker as unknown as Worker);
     thread.start(begin);
     thread.order(1, bytes(), false, { generation: 1, match: "m1" });
     worker.onerror!({ message: "no such file" });
     thread.send(bytes(), 2, { generation: 1, match: "m1" }); // while the line in the page loads
     await vi.waitFor(() => expect(calls).toEqual(["start ws://x/ws", "order 1", "send 2"]));
     expect(worker.terminated).toBe(true);
+    expect(told, "the page hears that the staff runs in its thread").toEqual([{ kind: "staff", what: "inpage" }]);
     thread.reconnect(1);
     expect(calls.at(-1)).toBe("reconnect");
   });
@@ -72,10 +74,11 @@ describe("the page's end of the thread", () => {
   it("goes to the page at once where there are no workers, and says so if even that fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { calls, line } = recorder();
-    const thread = new StaffThread(() => {}, async () => line, () => { throw new TypeError("no module workers"); });
+    const told: Told[] = [];
+    const thread = new StaffThread((t) => told.push(t), async () => line, () => { throw new TypeError("no module workers"); });
     thread.start(begin);
     await vi.waitFor(() => expect(calls).toEqual(["start ws://x/ws"]));
-    const told: Told[] = [];
+    expect(told.splice(0)).toEqual([{ kind: "staff", what: "inpage" }]);
     new StaffThread((t) => told.push(t), () => Promise.reject(new Error("offline")), () => { throw new Error("no workers"); });
     await vi.waitFor(() => expect(told).toEqual([{ kind: "staff", what: "unstarted" }]));
   });

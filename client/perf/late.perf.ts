@@ -6,7 +6,7 @@
 //   PERF_NATION  the nation that has grown, iberia at first
 //   PERF_ORDERS  "stand": every corps holds the border. "attack": every corps conquers the nation next to it
 //   PERF_SCENES  which scenes, all at first: see SCENES
-//   PERF_PORT    where its server listens, 8070 at first
+//   PERF_PORT    where its server listens, 8070 at first, or with E2E_PORT_BASE the last port of that run (e2e/ports.ts)
 //   PERF_WEB     the built client, client/dist at first
 //   PERF_WARM    ticks before the first scene, 150 at first
 //   PERF_OUT     where the numbers go as JSON, one file for each match
@@ -21,6 +21,7 @@ import { resolve } from "node:path";
 import { type Page, test } from "@playwright/test";
 import { TaskKind } from "../src/gen/sandtable/v1/staff_pb";
 import type { Game } from "../src/ui/game";
+import { address, port as moved } from "../e2e/ports";
 import type { Taken } from "../src/counter";
 import type { Perf } from "../src/ui/perf";
 
@@ -32,7 +33,7 @@ declare global {
 }
 
 const env = (name: string, standard: string) => process.env[name] || standard;
-const port = Number(env("PERF_PORT", "8070"));
+const port = Number(env("PERF_PORT", process.env.E2E_PORT_BASE ? `${moved(8199)}` : "8070"));
 const root = resolve(import.meta.dirname, "../..");
 const out = resolve(env("PERF_OUT", "test-results/perf"));
 const trace = process.env.PERF_TRACE;
@@ -273,7 +274,7 @@ for (const size of sizes) {
       const says: string[] = [];
       page.on("console", (m) => m.type() === "warning" && says.push(m.text()));
       try {
-        await page.goto(`http://127.0.0.1:${port}/?perf=1`);
+        await page.goto(`${address(port)}/?perf=1`);
         await page.getByLabel("이름").fill("perf");
         await page.locator(`.faction[data-key="${NATION}"]`).click();
         await page.getByRole("button", { name: "참가하기" }).click();

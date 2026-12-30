@@ -8,8 +8,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema, WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
 import { ProductionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { applied, clickCell, goesOn, join, pause, redrawn, resume } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8109", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: process.env.SANDTABLE_URL ?? url(8109), viewport: { width: 1280, height: 800 } });
 
 /** The line numbers what the staff gives from here (line.ts); what the player sends is numbered from 1. */
 const LINE_SEQ = 2 ** 31;
@@ -192,7 +193,7 @@ test("Italy lives off the production list", async ({ page }) => {
 });
 
 test.describe("900 ticks of Italy", () => {
-  test.use({ baseURL: process.env.SANDTABLE_URL ?? "http://127.0.0.1:8110" });
+  test.use({ baseURL: process.env.SANDTABLE_URL ?? url(8110) });
 
   test("10: with nothing ordered by hand but the fronts", async ({ page }) => {
     test.setTimeout(180_000);

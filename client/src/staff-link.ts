@@ -31,7 +31,8 @@ export type Asked =
 /**
  * The connection and the staff in a thread of their own (staff-worker.ts): a view is answered and
  * its marches sent there, so that neither waits for the page to draw. If the thread does not start
- * at all, they run in the page instead, as they did before (`fallback`).
+ * at all, they run in the page instead, as they did before (`fallback`), and the page is told: late in
+ * a match it stands still for as long as the staff thinks.
  */
 export class StaffThread implements LinePort {
   private worker: Worker | null = null;
@@ -73,6 +74,7 @@ export class StaffThread implements LinePort {
     this.fallback(this.tell).then(
       (line) => {
         this.here = line;
+        this.tell({ kind: "staff", what: "inpage" });
         for (const asked of this.asked.splice(0)) pass(line, asked);
       },
       (e: unknown) => {

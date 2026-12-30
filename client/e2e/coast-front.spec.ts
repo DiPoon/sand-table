@@ -3,9 +3,10 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { applied, clickCell, focus, join, pause, pointAt, redrawn, run, settled } from "./army-match";
+import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
-test.use({ baseURL: "http://127.0.0.1:8156", viewport: { width: 1280, height: 800 } });
+test.use({ baseURL: url(8156), viewport: { width: 1280, height: 800 } });
 
 const shot = async (page: Page, name: string) => {
   await redrawn(page);

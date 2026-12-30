@@ -13,8 +13,8 @@ import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/s
 import { lackText, landsWithoutPort, portHint, shortIn, shutHint, urgent } from "./lack";
 import { byDanger, danger, EnemyShips, huntable, supplied } from "./enemy-ships";
 import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organization, Prey, Sorties, vacantFleets, watched, watchFacts, watchOf, wholeFleets, wouldWatch } from "./fleets";
-import { countOf, doing, portOf, sections } from "./roster";
-import { type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
+import { countOf, doing, leftOut, portOf, sections } from "./roster";
+import { Repeats, type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { RAIL_DAY, Store, type Work } from "./store";
 import { S } from "./strings";
 import { jobStatus } from "./ui/works";
@@ -69,6 +69,25 @@ function start(divisions: Troop[], hub = 1) {
 function next(delta: MessageInitShape<typeof Delta>) {
   store.delta(create(DeltaSchema, { tick: BigInt(++tick), ...delta }));
 }
+
+describe("a corps that lies at sea", () => {
+  const troop = (id: number, province: number) => ours(id, province, { army: 1 });
+  const plan = (liesAt?: number, ...uncalled: number[]) => create(StaffPlanSchema, { armies: [{ id: 1, gathered: true, liesAt }], divisions: [1, 2, 3].map((id) => ({ id, uncalled: uncalled.includes(id) })) });
+  const apart = () => store.divisions.filter((d) => leftOut(store, d)).map((d) => d.id);
+
+  it("leaves nobody behind any more once it has landed, though no division disappeared", () => {
+    start([troop(1, 2), troop(2, 2), troop(3, 0)]);
+    store.delta(create(DeltaSchema, { tick: BigInt(++tick), armies: [{ id: 1 }] }), plan(2, 3));
+    expect(apart()).toEqual([3]);
+    store.delta(create(DeltaSchema, { tick: BigInt(++tick), divisions: [troop(1, 1), troop(2, 1)] }), plan());
+    expect(apart()).toEqual([]);
+    // An order between two views, as in a match that is paused.
+    store.planned(plan(3, 1));
+    expect(apart()).toEqual([1]);
+    store.planned(plan(3));
+    expect(apart()).toEqual([]);
+  });
+});
 
 describe("a map with a sea", () => {
   beforeEach(() => start([]));
@@ -1927,5 +1946,36 @@ describe("news of the warships of the player's", () => {
     expect(after({ divisions: [ship(1, 3, { retreating: true, org: 0 })] }).filter((e) => e.kind === "beaten")).toEqual([]);
     begin([ship(1, 3), enemy(2, 4)]);
     expect(after({ divisions: [enemy(2, 4, { retreating: true })] })).toEqual([]); // others beat it
+  });
+});
+
+describe("the same warships beaten again and again", () => {
+  it("are one story with the times counted, that comes up again after some days", () => {
+    const repeats = new Repeats();
+    const tell = (tick: number, ships = [1], what = "routed") => repeats.tell(what, ships, tick);
+    const { story } = tell(0);
+    expect(story).toBeLessThan(0);
+    expect(tell(10)).toEqual({ story, times: 2, again: false });
+    expect(tell(71, [1, 2])).toEqual({ story, times: 3, again: false });
+    expect(tell(72, [2])).toEqual({ story, times: 4, again: true });
+    expect(tell(80, [2])).toMatchObject({ times: 5, again: false });
+    // Others, something else, and after a long time are another story.
+    for (const other of [tell(81, [3]), tell(81, [2], "attacked"), tell(400, [2])]) {
+      expect(other).toMatchObject({ times: 1, again: true });
+      expect(other.story).not.toBe(story);
+    }
+  });
+
+  it("are told of as what can repeat itself, with who it is", () => {
+    const foe = { nation: "A", count: 1, others: false };
+    const routed: SeaEvent = { kind: "routed", ships: [7], name: "S7", province: 3, foe, how: "out", to: 4, watched: "all", port: false };
+    expect(seaNotices([routed], String, String)).toMatchObject([{ repeats: "routed", divisions: [7] }]);
+  });
+
+  it("supplies lost are short over the map, and the list says what can be done", () => {
+    const sunk: SeaEvent = { kind: "sunk", story: 1, again: true, amount: 125, days: 7, province: 3, seas: 5, ports: [5], seen: 0, advice: "all" };
+    const [{ text, short }] = seaNotices([sunk], (p) => `P${p}`, String);
+    expect(short).toBe('바다에서 잃은 보급 7일째, 모두 125 · P3 외 4곳 · 할 일은 "지난 알림"에');
+    expect(text).toContain("바닷길 막기");
   });
 });

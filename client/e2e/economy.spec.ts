@@ -11,6 +11,7 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { Lack } from "../src/gen/sandtable/v1/staff_pb";
 import { listOff, run } from "./army-match";
+import { url } from "./ports";
 
 async function joinAs(page: Page, name: string, faction: string) {
   await page.goto("/");
@@ -212,7 +213,7 @@ async function shortBy(page: Page, other: Page, why: Lack): Promise<string> {
 test.use({ viewport: { width: 1280, height: 760 } });
 
 test.describe("stocks and railways", () => {
-  test.use({ baseURL: "http://127.0.0.1:8095" });
+  test.use({ baseURL: url(8095) });
 
   test("products gather and show on the map; an attack outruns the railways", async ({ context }) => {
     const { a, b } = await start(context);
@@ -317,7 +318,7 @@ test.describe("stocks and railways", () => {
 });
 
 test.describe("battles and products", () => {
-  test.use({ baseURL: "http://127.0.0.1:8096" });
+  test.use({ baseURL: url(8096) });
 
   test("a cut railway and its detour, a hub in a battle, taken, an encirclement", async ({ context }) => {
     const { a, b } = await start(context);

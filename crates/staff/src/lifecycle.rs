@@ -97,19 +97,21 @@ impl Desk {
 
     /// 군단부터 집결을 끝낸 다음 야전군의 가용 부대를 센다. 막 복귀한 군단도 포함한다.
     ///
-    /// 다 모인 조직은 쌓아 둔 다음 집결지로 간다. 없으면 집결이 끝나고 하던 작전을 잇는다.
-    pub(crate) fn arrivals(&mut self) {
+    /// 다 모인 조직은 쌓아 둔 다음 집결지로 간다. 없으면 집결이 끝나고 하던 작전을 잇는다. 바다의 집결이 부르는 사단이 이제 하나도
+    /// 없어도 끝난다([`Desk::end_left_rally`]).
+    pub(crate) fn arrivals(&mut self, map: &Map) {
         // 야전군은 군단 뒤에 늘어서 있다.
         for i in 0..self.armies.len() {
+            if self.end_left_rally(i) {
+                continue;
+            }
             let Some(goal) = self.armies[i].destination else {
                 continue;
             };
             if self.gathering.contains(&self.armies[i].id) {
                 continue;
             }
-            let follows = |armies: &[Army], d: &Division| {
-                d.corps.and_then(|corps| army::effective(armies, corps)) == Some(i)
-            };
+            let follows = |armies: &[Army], d: &Division| army::followed(armies, d) == Some(i);
             let mut any = false;
             let done = self
                 .divisions
@@ -125,11 +127,17 @@ impl Desk {
             }
             let army = &mut self.armies[i];
             if army.waypoints.is_empty() {
-                army.finish_rally();
+                match map.is_sea(goal) {
+                    true => army.finish_rally_at(goal),
+                    false => army.finish_rally(),
+                }
                 continue;
             }
             let next = army.waypoints.remove(0);
             army.destination = Some(next);
+            if map.is_sea(next) {
+                army.uncalled.get_or_insert_default();
+            }
             army.redeploy = true;
             // 후퇴하는 중이라 세지 않은 사단은 회복한 다음에 새 집결지로 따라간다.
             for d in &mut self.divisions {
@@ -140,43 +148,77 @@ impl Desk {
         }
     }
 
-    /// 이 사단이 따르는 조직. 군단이 야전군을 따르면 그 야전군이다.
+    /// 이 사단의 군단이 따르는 조직. 군단이 야전군을 따르면 그 야전군이다. 바다의 집결이 이 사단을 부르지 않아도 그 조직이다.
     pub(crate) fn owner(&self, d: &Division) -> Option<usize> {
         let corps = d.corps?;
         army::effective(&self.armies, corps)
     }
 
-    /// 이 사단들이 직접 명령을 받았다. 그 조직에 바다로 모일 사단이 남았는지 본다([`Desk::end_left_rally`]).
-    pub(crate) fn leave_gathering(&mut self, map: &Map, sent: &[DivisionId]) {
+    /// 이 사단을 모으거나, 모은 다음 바다에서 기다리는([`Army::lies_at`]) 조직. 따로 하는 일이 있으면 그 일을 맡긴 조직이다.
+    fn gatherer(&self, d: &Division) -> Option<usize> {
+        let lies = |id| army::find(&self.armies, id).filter(|&i| self.armies[i].lies_at.is_some());
+        self.owner(d).or_else(|| {
+            let corps = army::find(&self.armies, d.corps?)?;
+            lies(d.corps?).or_else(|| lies(self.armies[corps].parent?))
+        })
+    }
+
+    /// 바다에 모이거나 모여서 기다리는 조직이 이 사단을 부르지 않는가. 화면이 따로 기다리는 사단으로 보인다.
+    pub(crate) fn leaves_out(&self, d: &Division) -> bool {
+        let gatherer = self.gatherer(d);
+        gatherer.is_some_and(|i| self.armies[i].leaves_out(d.id))
+    }
+
+    /// 이 사단이 따르는 조직이 바다에 모이는 중이면, 그 집결은 이제 이 사단을 부르지 않는다. 모여서 기다리는 중이어도 적어 둔다.
+    pub(crate) fn leave_out(&mut self, d: &Division) {
+        if let Some(owner) = self.gatherer(d) {
+            self.armies[owner].leave_out(d.id);
+        }
+    }
+
+    /// 이 사단들이 직접 명령을 받았다. 바다의 집결은 이제 그 사단들을 부르지 않는다: 건너편에 내린 다음 빈 바다로 돌아가지 않는다. 남은
+    /// 사단이 없으면 그 집결은 여기서 끝난다.
+    pub(crate) fn leave_gathering(&mut self, sent: &[DivisionId]) {
         for &id in sent {
             let index = self.find_division(id);
-            if let Some(owner) = index.and_then(|i| self.owner(&self.divisions[i])) {
-                self.end_left_rally(map, owner);
+            if let Some(owner) = index.and_then(|i| self.gatherer(&self.divisions[i])) {
+                self.armies[owner].leave_out(id);
+                self.end_left_rally(owner);
             }
         }
     }
 
-    /// 바다에 모이던 조직의 사단이 이제 모두 직접 명령으로 떠났으면 그 집결을 끝낸다. 남겨 두면 건너편에 내린 사단과 그 뒤에 새로
-    /// 나온 사단이 빈 바다로 불려 간다. 물러나는 사단은 직접 명령이 거둬졌으므로 떠난 것이 아니고, 사단이 하나도 없는 조직은 새로 올
-    /// 사단을 기다린다.
-    ///
-    /// 사단이 직접 명령을 받거나, 조직에서 빠지거나, 없어졌을 때만 부른다. 틱마다 보면, 저마다 가고 있는 사단들에게 새로 건 집결이
-    /// 걸자마자 끝난다.
-    pub(crate) fn end_left_rally(&mut self, map: &Map, owner: usize) {
-        let at_sea = self.armies[owner]
-            .destination
-            .is_some_and(|p| map.is_sea(p));
+    /// 이 사단을 다시 부른다. 플레이어가 군단에 넣었거나 직접 명령을 거뒀다.
+    pub(crate) fn call_back(&mut self, id: DivisionId) {
+        for army in &mut self.armies {
+            if let Some(uncalled) = &mut army.uncalled {
+                uncalled.retain(|&other| other != id);
+            }
+        }
+    }
+
+    /// 바다의 집결에 부르는 사단이 하나도 남지 않았으면 끝낸다: 모두 직접 명령으로 떠났거나 그 뒤에 새로 나온 사단이다. 끝냈으면
+    /// 참이다. 사단이 아예 없는 조직의 집결은 그대로 둔다. 다 모여 기다리던 바다에 부른 사단이 남지 않았으면 그 기다림을 끝낸다.
+    pub(crate) fn end_left_rally(&mut self, owner: usize) -> bool {
+        if let Some(sea) = self.armies[owner].lies_at {
+            let army = &self.armies[owner];
+            let lies = |d: &Division| d.location == sea && d.path.is_empty() && !d.retreating;
+            let mut troops = self.divisions.iter().filter(|d| d.is_alive() && lies(d));
+            if !troops.any(|d| self.gatherer(d) == Some(owner) && !army.leaves_out(d.id)) {
+                self.armies[owner].stop_gathering();
+            }
+            return false;
+        }
         let troops = self.divisions.iter().filter(|d| d.is_alive());
-        let mut troops = troops
-            .filter(|d| self.owner(d) == Some(owner))
-            .map(|d| d.assignment == Assignment::Manual)
-            .peekable();
-        let left = troops.peek().is_some() && troops.all(|sent| sent);
-        if at_sea && left {
+        let mut troops = troops.filter(|d| self.owner(d) == Some(owner)).peekable();
+        let army = &self.armies[owner];
+        let left = troops.peek().is_some() && troops.all(|d| army.leaves_out(d.id));
+        if left {
             let army = &mut self.armies[owner];
             army.finish_rally();
             army.gathered = false; // 모인 것이 아니라 떠났다
         }
+        left
     }
 
     /// 종료 조건과, 맡은 자리와 남은 길이 아직 유효한지 확인한다. 맡은 자리를 잃은 사단은 멈추고,
@@ -187,9 +229,7 @@ impl Desk {
             if d.off_duty() {
                 continue;
             }
-            let owner = d
-                .corps
-                .and_then(|corps| army::effective(&self.armies, corps));
+            let owner = army::followed(&self.armies, d);
             if owner.is_some_and(|owner| self.permits(&self.armies[owner], d)) {
                 continue;
             }

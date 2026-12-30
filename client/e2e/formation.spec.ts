@@ -5,8 +5,9 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { advance, clickCell, join, pause, settled } from "./army-match";
+import { url } from "./ports";
 
-test.use({ baseURL: "http://127.0.0.1:8099", viewport: { width: 1280, height: 760 } });
+test.use({ baseURL: url(8099), viewport: { width: 1280, height: 760 } });
 
 const card = (page: Page, number: number) =>
   page.locator(".army:not(.field-army)", { has: page.locator(".army-number", { hasText: new RegExp(`^${number}$`) }) });

@@ -58,12 +58,15 @@ client-dev: client/node_modules
 
 # The client's store against a real server: the view made of 200 ticks of deltas
 # must be the one a new connection gets. Run `make build` first; this starts the
-# server itself, on 8093. With that port taken our server ends at once, and the
+# server itself, on 8093, or on the third port from E2E_PORT_BASE on. With that port taken our server ends at once, and the
 # test would play on the other one: kill -0 fails once our server is gone.
 client-sync: client/node_modules
-	{ bin/sandtable-server --addr 127.0.0.1:8093 --in-memory --seed 42 & trap "kill $$!" EXIT; \
+	@case "$${E2E_PORT_BASE:-8091}" in [1-9][0-9][0-9][0-9] | [1-6][0-9][0-9][0-9][0-9]) ;; \
+		*) echo "E2E_PORT_BASE is no port to start from: $$E2E_PORT_BASE" >&2; exit 2 ;; esac
+	port=$$(($${E2E_PORT_BASE:-8091} + 2)); \
+	{ bin/sandtable-server --addr 127.0.0.1:$$port --in-memory --seed 42 & trap "kill $$!" EXIT; \
 		sleep 1; kill -0 $$! && cd client && \
-		SANDTABLE_WS=ws://127.0.0.1:8093/ws npx vitest run src/sync.integration.test.ts && kill -0 $$!; }
+		SANDTABLE_WS=ws://127.0.0.1:$$port/ws npx vitest run src/sync.integration.test.ts && kill -0 $$!; }
 
 # Where the time goes early, halfway and late in a match (docs/late-game.md): the server's part of a
 # tick, then the page and the staff in a browser. Run `make build` first, on a machine that does

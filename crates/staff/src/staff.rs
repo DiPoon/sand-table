@@ -560,7 +560,7 @@ impl Staff {
         };
         let decisions = decided.divisions.iter().zip(&self.desk.divisions);
         let moved = decisions.filter(|(new, old)| new.path != old.path);
-        let owners = moved.filter_map(|(new, _)| army::effective(&decided.armies, new.corps?));
+        let owners = moved.filter_map(|(new, _)| army::followed(&decided.armies, new));
         decided.put_off = owners.map(|i| decided.armies[i].id).collect();
         decided.divisions.clone_from(&self.desk.divisions);
     }
@@ -574,6 +574,13 @@ impl Staff {
     /// 빈자리는 뺀다.
     pub fn armies(&mut self) -> impl Iterator<Item = &Army> {
         self.latest().armies.iter().filter(|a| !a.dissolved)
+    }
+
+    /// 바다에 모이거나 거기서 기다리는 군단이 부르지 않는 사단. 번호 순이다.
+    pub fn uncalled(&mut self) -> Vec<DivisionId> {
+        let desk = self.latest();
+        let left = desk.divisions.iter().filter(|d| desk.leaves_out(d));
+        left.map(|d| d.id).collect()
     }
 
     /// 화면이 그릴 사단마다의 일: 걷게 하려는 길, 쌓아 둔 목적지, 맡은 자리. 번호 순이다.
