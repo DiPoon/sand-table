@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { MissionKind, Wait, Ending } from "./gen/sandtable/v1/staff_pb";
-import { Guide, type Scene, teaches } from "./guide";
-import type { Army, Mission, StaticInfo } from "./store";
+import { MissionKind, ProductionKind as Line, Wait, Ending } from "./gen/sandtable/v1/staff_pb";
+import { Guide, savesUpTo, type Scene, teaches } from "./guide";
+import { type Army, LINES, type Mission, type StaticInfo } from "./store";
 import { S } from "./strings";
 
 const mission = (kind: MissionKind): Mission => ({ kind, targets: [1], territory: [], borders: [], nations: [2], everyone: false, ports: [], coast: [], shore: false });
@@ -254,5 +254,22 @@ describe("being led", () => {
     expect(sent(guide, scene([corps(1), corps(2)]))).toEqual([0, 2]);
     guide.follow(false);
     expect(guide.on).toBe(false);
+  });
+});
+
+describe("what the products go to", () => {
+  const list = (lines: readonly Line[], off: Line[] = []) => ({ lines: lines.map((kind) => ({ kind, on: !off.includes(kind) })), stock: 500 });
+
+  it("waits for the hubs as the list starts, and says how full", () => {
+    expect(savesUpTo(list(LINES))).toBe(50);
+    expect(savesUpTo({ ...list(LINES), stock: 200 })).toBe(20);
+  });
+
+  it("does not wait once divisions or factories stand above, or the hubs are not to be filled", () => {
+    const raised = [Line.RAISE, ...LINES.filter((kind) => kind !== Line.RAISE)];
+    expect(savesUpTo(list(raised))).toBe(0);
+    expect(savesUpTo(list([Line.FACTORIES, ...LINES.filter((kind) => kind !== Line.FACTORIES)]))).toBe(0);
+    expect(savesUpTo(list(raised, [Line.RAISE]))).toBe(50);
+    expect(savesUpTo(list(LINES, [Line.STOCK]))).toBe(0);
   });
 });
