@@ -9,7 +9,7 @@ import { standings } from "./outcome";
 import { MAX_WAYPOINTS } from "./ops";
 import { RAIL_DAY } from "./store";
 import { gatheredBy, gathersAt, leftOut } from "./roster";
-import type { Army, Division, Store } from "./store";
+import type { Army, Division, Rail, Store } from "./store";
 import { S } from "./strings";
 
 export type Happening =
@@ -63,11 +63,31 @@ const OUT_OF_REACH: ReadonlySet<ProductionProgress> = new Set([ProductionProgres
 
 interface Seen {
   divisions: Map<number, { name: string; province: number; ship: boolean }>;
-  facilities: { own: boolean; factory: number; hub: number }[];
-  rails: Map<string, number>;
+  /** Of each province three numbers in a row: whether it is the player's, and the levels of its factory and its hub. */
+  facilities: Int16Array;
+  /** Those the player sees the work on, in the order of the store, and the level of each. */
+  rails: { of: Rail[]; levels: Int16Array };
   /** What the production list was building and raising: that it is done is no news. */
   auto: { sites: Set<string>; raised: string[] };
 }
+
+/** Late in a match there are thousands of each, and at every tick they are held against those of the last. */
+function facilitiesOf(store: Store): Int16Array {
+  const all = new Int16Array(3 * store.provinces.length);
+  store.provinces.forEach((p, i) => {
+    all[3 * i] = Number(!!p.own);
+    all[3 * i + 1] = p.factory;
+    all[3 * i + 2] = p.hub;
+  });
+  return all;
+}
+
+const railsOf = (store: Store): Seen["rails"] => {
+  const of = store.rails.filter((r) => r.work !== undefined);
+  const levels = new Int16Array(of.length);
+  of.forEach((r, i) => (levels[i] = r.level));
+  return { of, levels };
+};
 
 const site = (kind: WorkKind, a: number, b: number) => `${kind}:${a}:${b}`;
 const recruit = (province: number, type: number, army: number) => `${province}:${type}:${army}`;
@@ -125,8 +145,8 @@ export class Watch {
     const { stock, storage } = store.stockpile();
     this.seen = {
       divisions: new Map(store.divisions.filter((d) => d.own).map((d) => [d.id, { name: d.name, province: d.province, ship: store.isShip(d) }])),
-      facilities: store.provinces.map((p) => ({ own: !!p.own, factory: p.factory, hub: p.hub })),
-      rails: new Map(store.rails.filter((r) => r.work !== undefined).map((r) => [`${r.a}-${r.b}`, r.level])),
+      facilities: facilitiesOf(store),
+      rails: railsOf(store),
       auto: {
         sites: new Set(auto.filter((w) => w.kind !== WorkKind.RAISE).map((w) => site(w.kind, w.province, w.other))),
         raised: auto.filter((w) => w.kind === WorkKind.RAISE).map((w) => recruit(w.province, w.unitType, w.army)),
@@ -170,24 +190,28 @@ export class Watch {
       if (waits) this.waiting.add(by.army.id);
       news.push({ kind: "raised", name: d.name, province: d.province, ship: store.isShip(d), ...(waits && { waits }) });
     }
-    this.seen.facilities.forEach((now, province) => {
-      const before = last.facilities[province];
-      if (before?.own && !now.own && (before.factory || before.hub)) {
+    const { facilities, rails } = this.seen;
+    for (let i = 0; i < facilities.length; i += 3) {
+      if (!last.facilities[i]) continue; // a captured facility is no new one
+      const province = i / 3;
+      const before = { factory: last.facilities[i + 1], hub: last.facilities[i + 2] };
+      if (!facilities[i]) {
+        if (!before.factory && !before.hub) continue;
         const big = this.weigh(store, province, before);
         news.push({ kind: "taken", factory: before.factory > 0, hub: before.hub > 0, province, ...(big && { big }) });
+        continue;
       }
-      // A captured facility is no new one.
-      if (!now.own || !before?.own) return;
-      if (now.factory > before.factory) built(WorkKind.FACTORY, now.factory, province);
-      if (now.hub > before.hub) built(WorkKind.HUB, now.hub, province);
-    });
-    for (const r of store.rails) {
-      const before = last.rails.get(`${r.a}-${r.b}`);
-      // A first level shows as 0 while it is under construction.
-      if (r.work !== undefined && before !== undefined && r.level > before) {
-        built(WorkKind.RAIL, r.level, r.a, r.b);
-      }
+      if (facilities[i + 1] > before.factory) built(WorkKind.FACTORY, facilities[i + 1], province);
+      if (facilities[i + 2] > before.hub) built(WorkKind.HUB, facilities[i + 2], province);
     }
+    // Both are in the same order: the one before is found on the way.
+    let at = 0;
+    rails.of.forEach((r, i) => {
+      const { of, levels } = last.rails;
+      while (at < of.length && (of[at].a < r.a || (of[at].a === r.a && of[at].b < r.b))) at++;
+      // A first level shows as 0 while it is under construction.
+      if (of[at]?.a === r.a && of[at].b === r.b && rails.levels[i] > levels[at]) built(WorkKind.RAIL, r.level, r.a, r.b);
+    });
     news.push(...this.watchReceivers(store));
     if (!this.dry && runDry(store)) {
       this.dry = true;
@@ -375,6 +399,7 @@ export type ArmyEventKind =
   | "resumed" | "rejoined" | "gathered" | "stayed"
   | "moored" // all are at the sea where they were to gather, and what they have to go on with is on land
   | "apart" // some are at sea or over it, and wait to be fetched
+  | "adrift" // the same of all of them, none is left that the others wait for
   | "cutOff" | "repelled" | "nobody" // they do not get there: no way, worn out, or none left to send
   | "secured" // an occupation holds all it was to take, and goes on holding it
   | "breach" | "sweep"; // it failed, or lost what it was about
@@ -462,7 +487,7 @@ export class ArmyWatch {
       const hindrance = place && (a.destination !== undefined || a.wait === Wait.APART) ? HINDRANCES[a.wait] : undefined;
       if (hindrance && !stuck.includes(hindrance)) {
         stuck.push(hindrance);
-        tell(hindrance);
+        tell(hindrance === "apart" && atSea(a) ? "adrift" : hindrance);
       }
       const now: ArmySeen = { founded: a.founded, failed, lost: a.sweepLost, gathered: a.gathered, goal: a.destination, ended, stuck, open: last?.open ?? "", secured: last?.secured ?? "" };
       const occupation = underWay(a);
@@ -509,7 +534,7 @@ export function armyNotices(events: readonly ArmyEvent[]): ArmyNotice[] {
     const [{ kind, more }] = group;
     const fields = group.filter((e) => e.field).length;
     const who = group.length === 1 ? group[0].name : S.organizations(group.length - fields, fields);
-    const urgent = ["breach", "sweep", "apart", "cutOff", "repelled", "nobody"].includes(kind);
+    const urgent = ["breach", "sweep", "apart", "adrift", "cutOff", "repelled", "nobody"].includes(kind);
     return { text: S.armyNews[kind](who, more), urgent, armies: group.map((e) => ({ id: e.army, founded: e.founded })) };
   });
 }

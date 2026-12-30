@@ -19,6 +19,7 @@ bin/sandtable-server --scenario generated --state-dir var/generated-v17   # 생�
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
+bin/sandtable-server --scenario north-africa --in-memory   # 전역 하나짜리 판. 튀니지와 리비아에서 프랑스와 이탈리아가 싸운다
 bin/sandtable-server --no-opponents            # 빈 진영을 상대에게 맡기지 않는 것으로 시작한다(대기실에서 바꿀 수 있다)
 bin/sandtable-server --in-memory              # 명령 로그와 스냅샷을 남기지 않는 판 (테스트용)
 bin/sandtable-server --seed 42                # 새 판의 시드를 정한다. 주지 않으면 새 판마다 다르게 고르고 서버의 로그에 찍는다. 저장된 판은 제 시드를 지킨다
@@ -27,6 +28,7 @@ bin/sandtable-cli --faction azure             # 터미널 클라이언트. crims
 bin/sandtable-replay --dir var/default        # 명령 로그를 틱 0부터 재생해 해시와 스냅샷 검증
 bin/sandtable-mapgen                          # data/maps, data/scenarios에 generated.yaml을 만든다 (기본 맵: 시드 1)
 bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 다시 만든다 (data/geo/europe/을 읽는다)
+bin/sandtable-mapgen --name north-africa --geo north-africa --seed 7   # 북아프리카의 지도를 다시 만든다 (유럽의 자료를 잘라 쓴다)
 ```
 
 실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. `--match`의 경기 이름은 영문자, 숫자, `-`, `_`만 받는다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
@@ -65,6 +67,8 @@ bin/sandtable-mapgen --name europe --geo europe   # 실제 유럽의 지도를 �
 **점대칭 지도**  맵을 가운데에서 반 바퀴 돌리면 자기 자신과 겹친다. 경계, 거리, 지형, 강, 영토, 시설, 철도, 사단과 군단이 모두 짝을 이룬다(`crates/mapgen/tests/symmetry.rs`). 짝인 두 칸은 붙은 번호를 받는다. 시뮬레이션은 같은 값이면 번호가 작은 쪽을 고르는데, 그렇게 고른 것도 짝을 이루게 하려는 것이다.
 
 **실제 땅의 지도**  `europe`은 공개된 지리 자료에서 뽑은 작은 자료(`data/geo/europe/`)로 만든다. 자료의 출처와 다시 뽑는 법은 [data/geo/README.md](../data/geo/README.md)에 있다. 사람이 없는 나라의 방침은 판마다 새로 정한다([opponents.md §1](opponents.md#자유인-나라)).
+
+`north-africa`는 같은 자료에서 튀니지, 알제리 동부, 리비아 서부만 잘라 만든 **전역 하나짜리 판**이다. 프랑스와 이탈리아가 12~13칸의 전선 하나를 사이에 두고 땅 사단 32개씩으로 시작한다. 두 나라 모두 판 안에 공장과 허브와 항구가 있고, 판 밖에서 오는 것은 없다. 비는 쪽은 처음부터 치는 상대가 맡는다. 유럽처럼 생산 시설의 8할을 넘게 잃으면 항복한다.
 
 - **축척**: 실제 60km를 지도의 40km로 줄였다. 그래서 이웃한 칸의 간격이 다른 지도와 같고, 사단이 한 칸을 걷는 시간도 같다. 육지 한 칸은 실제로 4,900km² 안팎이다.
 - **해안**: 육지 칸의 자리는 땅에, 물 칸의 자리는 물에 놓고, 둘 사이의 변을 실제 해안에 맞춰 휜다.

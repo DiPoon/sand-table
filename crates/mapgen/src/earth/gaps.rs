@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use sim::world::MapGeometry;
 
 use crate::cells::Cells;
-use crate::earth::files::{Geography, Grid};
+use crate::earth::files::{Geography, Grid, LAKE, SEA};
 use crate::earth::place::{Narrow, Strait, bodies};
 use crate::earth::terrain::{HALF, Lens};
 use crate::geometry::{Point, SUBUNITS};
@@ -17,9 +17,6 @@ use crate::geometry::{Point, SUBUNITS};
 const WEDGE_GAP: i64 = 4;
 /// 이만큼(픽셀)보다 큰 땅덩어리의 좁은 목은 끊어지지 않게 한다. 20,000km²이다.
 const BROAD: usize = 200;
-/// 바다와 호수의 번호(`region.pgm`).
-const SEA: u16 = 0;
-const LAKE: u16 = 1;
 
 /// 지금까지 놓은 자리와 그것으로 나눈 칸.
 pub(crate) struct Layout<'a> {
