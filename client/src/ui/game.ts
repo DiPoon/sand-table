@@ -10,7 +10,7 @@ import {
   WorkKind,
 } from "../gen/sandtable/v1/sandtable_pb";
 import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
-import { type Crossing, dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "../crossing";
+import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
 import { attachInput, type InputHandlers, letterOf } from "../input";
@@ -2127,7 +2127,9 @@ export class Game {
     const way = convoy && lands >= 0 ? S.escortPreview(name(convoy.gather), name(lands), gathers, landed)
       : lands < 0 ? S.boardingPreview(name(boards), ticks)
       : boards < 0 ? S.landingPreview(name(lands), landed) : S.crossingPreview(name(boards), name(lands), landed);
-    const { unseen, ships, lost } = dangers(store, ways);
+    const coming = convoy ? comeAlone(store, convoy.gather, ways[0].divisions, WAYS_MS, later) : [];
+    const shown = [...ways, ...coming];
+    const { unseen, ships, lost } = dangers(store, shown);
     const ashore = ways.filter((w) => w.lands >= 0);
     // Those that land at one place go on by one way.
     const bare = new Map(ashore.map((w) => [w.lands, w]));
@@ -2144,11 +2146,13 @@ export class Game {
       unseen ? S.unseenSeas(unseen) : "",
       spent ? S.someSpent(spent) : "",
       convoy ? (convoy.apart ? S.escortApart(convoy.apart) : "") : mixed ? S.shipsStayBehind : "",
+      coming.length ? S.escortBare(count(coming)) : "",
+      convoy?.back ? S.escortBack(convoy.back) : "",
       rest.walk ? S.restWalk(rest.walk, rest.ticks) : "",
       rest.stay ? S.restStay(rest.stay) : "",
       !mixed && !this.holding && !st.isSea(dest) && store.fleets.length && (unseen || ships || lost.length) ? S.escortHint : "",
     ].filter(Boolean).join(" · ");
-    return { text, crossing: ways, lost };
+    return { text, crossing: shown, lost };
   }
 
   /** That a click of the fleet there goes after an enemy, and which, or null. */

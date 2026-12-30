@@ -7,7 +7,7 @@ import { designatorOf, mapOf } from "./testkit";
 import {
   type DeltaSchema as Delta, DeltaSchema, DivisionViewSchema, FactionViewSchema, Halt, RemoveReason, SnapshotSchema, WelcomeSchema, WorkKind,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "./crossing";
+import { comeAlone, dangers, elsewhere, gathersIn, onwardFrom, together, type Way, waysOver } from "./crossing";
 import { shoreOf, placeName } from "./names";
 import { BrokenEscort_Reason, Lack, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { lackText, landsWithoutPort, portHint, remedyText, shortIn, shutHint, urgent } from "./lack";
@@ -267,18 +267,38 @@ describe("the ways of divisions that warships go with", () => {
     start([]);
     // 0 and 1 are the player's and lie side by side, 5 and 6 are the enemy's.
     const near = together(store, [way(0, 0, 1), way(1, 1, 2, 3), way(6, 5, 4)]);
-    expect(near).toEqual({ gather: 1, waters: 2, ways: [way(1, 1, 2, 3, 1), way(6, 5, 4)].map((w, i) => (i ? w : { ...w, divisions: [1, 2, 3] })), apart: 1 });
+    expect(near).toEqual({ gather: 1, waters: 2, ways: [way(1, 1, 2, 3, 1), way(6, 5, 4)].map((w, i) => (i ? w : { ...w, divisions: [1, 2, 3] })), apart: 1, back: 0 });
     // By the water off the shore as well, as the staff counts them.
     const off = (w: Way, sea: number): Way => ({ ...w, path: [sea, 5] });
     expect(together(store, [off(way(1, 1, 1, 2), 2), off(way(1, 1, 3, 4), 3), way(0, 0, 5, 6, 7)]).gather).toBe(0);
-    // As many take it at either: where the first of them does. Those on the water gather there.
+    // As many take it at either: where the first of them does.
     expect(together(store, [way(0, 0, 2), way(1, 1, 1)]).gather).toBe(1);
-    expect(together(store, [way(3, -1, 1, 2), way(4, -1, 3), way(1, 1, 5)])).toMatchObject({ gather: 3, apart: 1 });
     // The walk to where they gather is not part of the way from there.
     expect(onwardFrom({ from: 0, path: [1, 2, 5], boards: 1, lands: 5 }, 1)).toEqual({ from: 1, path: [2, 5] });
     expect(onwardFrom(way(1, 1, 1), 1)).toEqual({ from: 1, path: [2, 5] });
     expect(S.escortPreview("A", "B", 15, 18)).toBe("A에 모두 모이면(15시간) 군함과 함께 떠남 · B에 내림(18시간 더)");
     expect(S.escortPreview("A", "B", undefined, 18)).toBe("A에 모두 모이면 군함과 함께 떠남 · B에 내림(18시간)");
+  });
+
+  it("begin at sea once one of them is there, and tell who comes there alone and who turns back", async () => {
+    start([ours(1, 3), ours(2, 3), ours(3, 4), ours(4, 1), ours(5, 0), ours(6, 1)]);
+    Object.assign(store, { designator: await designatorOf(map) });
+    const from = (id: number) => store.division(id)!.province;
+    const sent = (...ids: number[]) => {
+      const { gather, waters, ways, apart, back } = together(store, waysOver(store, ids, 5, from)!);
+      const alone = comeAlone(store, gather, ways[0].divisions).flatMap((w) => w.divisions);
+      return { gather, waters, apart, back, alone: alone.sort() };
+    };
+    // Most are at sea: those on land come there, over a sea with no warship. The one ahead of them turns round.
+    expect(sent(1, 2, 4)).toEqual({ gather: 3, waters: 3, apart: 0, back: 0, alone: [4] });
+    expect(sent(1, 2, 3, 5)).toEqual({ gather: 3, waters: 3, apart: 0, back: 1, alone: [3, 5] });
+    // Most are on land: in the waters off their shore, where they are beside the warships at once.
+    expect(sent(1, 4, 6)).toEqual({ gather: 2, waters: 2, apart: 0, back: 1, alone: [1] });
+    // One that is on its way over that sea anyway does not turn round.
+    expect(sent(3, 1)).toEqual({ gather: 3, waters: 3, apart: 0, back: 1, alone: [3] });
+    expect(together(store, waysOver(store, [2, 3], 5, from)!.map((w) => (w.from === 4 ? { ...w, divisions: [3, 9] } : w)))).toMatchObject({ gather: 4, back: 0 });
+    // Nobody is at sea: on land as before, and nobody comes over the water.
+    expect(sent(4, 5, 6)).toEqual({ gather: 1, waters: 2, apart: 0, back: 0, alone: [] });
   });
 
   it("tell how long it takes until the last of them is there, warship or division", async () => {

@@ -1497,3 +1497,80 @@ fn a_way_that_is_not_there_does_not_end_the_crossing() {
     assert_eq!(g.staff.escorts(), before);
     g.until("they landed", |g| g.at(1) == BEACH && g.at(2) == BEACH);
 }
+
+/// 몇이 이미 바다에 있으면 뭍에 남은 사단도 모이는 바다로 먼저 와서 함께 건넌다. 뭍에 더 많으면 그 해안의 앞바다에서 모인다.
+#[test]
+fn those_on_land_come_to_the_sea_where_the_others_are() {
+    // (사단이 선 곳, 모이는 바다)
+    let ways: [(&[usize], usize); 4] = [
+        (&[6, 6, PIER], 6),
+        (&[6, 6, 0], 6),
+        (&[6, PIER, PIER], FIRST),
+        (&[6, PIER, 0], FIRST), // 먼 데서 걸어올 사단도 같은 부두에서 탄다
+    ];
+    for (troops, gather) in ways {
+        let mut g = Game::new(troops, &[4]);
+        g.escort(&[4], &[1, 2, 3], BEACH).unwrap();
+        let escort = g.only();
+        assert_eq!((escort.gather, escort.waters), (p(gather), p(gather)));
+        assert_eq!(escort.troops.len(), 3);
+        g.until("they set out", |g| g.only().sailing);
+        let all = |g: &Game| [1, 2, 3, 4].map(|id| g.at(id));
+        assert_eq!(all(&g), [gather; 4], "{troops:?}");
+        g.until("all are ashore", |g| {
+            for id in [1, 2, 3] {
+                let covered = !is_at_sea(g.at(id)) || g.at(4) == g.at(id);
+                assert!(covered, "{troops:?}: {id} at {}", g.at(id));
+            }
+            [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
+        });
+    }
+}
+
+/// 건너편에 내려 목적지까지 걸어갈 수 있는 사단은 바다로 도로 부르지 않는다. 목적지가 또 바다 건너면 나온다.
+#[test]
+fn who_has_landed_comes_back_to_the_sea_only_for_another_shore() {
+    let mut g = Game::new(&[6, PIER, BEACH], &[6]);
+    g.state.provinces[10].controller = Some(side(0));
+    g.step();
+    g.escort(&[4], &[1, 2, 3], 10).unwrap();
+    assert_eq!(g.only().troops, [DivisionId(1), DivisionId(2)]);
+    g.until("it walks there", |g| g.at(3) == 10);
+
+    let mut g = Game::new(&[6, 6, BEACH], &[6]);
+    g.escort(&[4], &[1, 2, 3], PIER).unwrap();
+    assert_eq!(g.only().troops.len(), 3);
+    g.until("they set out", |g| g.only().sailing);
+    assert_eq!([1, 2, 3].map(|id| g.at(id)), [6; 3]);
+}
+
+/// 뭍에서 모이는 바다로 오던 중에 호위가 끝나면, 아직 뭍이면 그 자리에 서고 바다면 가던 해안에 내린다. `X`도 같다.
+#[test]
+fn who_comes_from_land_stops_there_when_the_escort_ends() {
+    let ends: [fn(&mut Game); 2] = [
+        |g| g.move_to(4, 5),
+        |g| {
+            for id in [1, 2, 3] {
+                g.recall(id);
+            }
+        },
+    ];
+    for end in ends {
+        for restarts in [false, true] {
+            let mut g = Game::new(&[6, PIER, 0], &[6]);
+            g.escort(&[4], &[1, 2, 3], BEACH).unwrap();
+            g.until("one is under way", |g| is_at_sea(g.at(2)));
+            assert!(!is_at_sea(g.at(3)));
+            if restarts {
+                g.restart();
+            }
+            end(&mut g);
+            g.until("two land", |g| [1, 2].iter().all(|&id| g.at(id) == BEACH));
+            for _ in 0..30 {
+                g.step();
+            }
+            assert!(g.at(3) <= PIER && g.own(3).path.is_empty(), "{}", g.at(3));
+            assert_eq!(g.staff.escorts(), []);
+        }
+    }
+}

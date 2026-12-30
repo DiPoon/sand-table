@@ -27,8 +27,10 @@ export interface Rest {
 /**
  * The same ways when warships go with them: all gather where most of them take the ship and go over by the way from there.
  * Those that cannot walk there over the player's land go on their own, `apart`. `waters`: the sea off it, where the warships wait.
+ * If some are at sea already they all gather there, or in the waters where most of the others take the ship. `back`: how many
+ * are at sea and turn round for that.
  */
-export function together(store: Store, ways: readonly Way[]): { gather: number; waters: number; ways: Way[]; apart: number } {
+export function together(store: Store, ways: readonly Way[]): { gather: number; waters: number; ways: Way[]; apart: number; back: number } {
   const st = store.static!;
   const board = (w: Way) => (w.boards < 0 ? w.from : w.boards);
   // The staff counts them by the water they go out to as well: that is where the warships stand.
@@ -39,15 +41,27 @@ export function together(store: Store, ways: readonly Way[]): { gather: number; 
     const of = groups.get(key) ?? { at: board(w), count: 0, first: Infinity };
     groups.set(key, { at: of.at, count: of.count + w.divisions.length, first: Math.min(of.first, ...w.divisions) });
   }
-  const [{ at: gather }] = [...groups.values()].sort((a, b) => b.count - a.count || a.first - b.first);
+  const [{ at }] = [...groups.values()].sort((a, b) => b.count - a.count || a.first - b.first);
+  const lead = ways.find((w) => board(w) === at)!;
+  const gather = ways.some((w) => st.isSea(w.from)) ? waters(lead) : at;
   const land = walkable(store);
-  const comes = (w: Way) => board(w) === gather || (st.isSea(gather) ? st.isSea(w.from) : land.get(w.from) !== undefined && land.get(w.from) === land.get(gather));
-  const lead = ways.find((w) => board(w) === gather)!;
+  const comes = (w: Way) => st.isSea(gather) || board(w) === gather || (land.get(w.from) !== undefined && land.get(w.from) === land.get(gather));
   const alone = ways.filter((w) => !comes(w));
-  return {
-    gather, waters: waters(lead), ways: [{ ...lead, divisions: ways.filter(comes).flatMap((w) => w.divisions) }, ...alone],
-    apart: alone.reduce((n, w) => n + w.divisions.length, 0),
-  };
+  const back = ways.filter((w) => st.isSea(w.from) && w.from !== gather && !w.path.includes(gather));
+  return { gather, waters: waters(lead), ways: [{ ...lead, divisions: ways.filter(comes).flatMap((w) => w.divisions) }, ...alone], apart: count(alone), back: count(back) };
+}
+
+const count = (ways: readonly Way[]) => ways.reduce((n, w) => n + w.divisions.length, 0);
+
+/**
+ * The ways of those that come to a convoy that gathers at sea over other waters, where no warship is with them. `later` as for
+ * {@link waysOver}: the ways that nobody here can tell yet are left out.
+ */
+export function comeAlone(store: Store, gather: number, troops: readonly number[], ms = Infinity, later?: (left: "old" | "missing") => void): Way[] {
+  const st = store.static!;
+  if (!st.isSea(gather)) return [];
+  const ways = waysOver(store, troops, gather, (id) => store.division(id)?.province ?? -1, ms, later) ?? [];
+  return ways.filter((w) => [w.from, ...w.path].some((p) => p !== gather && st.isSea(p)));
 }
 
 /** The part of this way that begins at `gather`, for those that walk there first. */

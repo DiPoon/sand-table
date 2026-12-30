@@ -99,8 +99,9 @@ impl Fleets {
 }
 
 impl Desk {
-    /// 군함과 사단을 함께 고른 우클릭. 바다를 건너야 하는 사단 가운데 가장 많은 수가 배를 타는 해안에 모두 모은다. 거기로 걸어갈 수
-    /// 없는 사단과 걸어서 갈 수 있는 사단은 따로 우클릭한 것처럼 바로 간다. 아무도 가지 못하면 첫 까닭으로 거부한다.
+    /// 군함과 사단을 함께 고른 우클릭. 바다를 건너야 하는 사단 가운데 가장 많은 수가 배를 타는 해안에 모두 모은다. 하나라도 이미 바다에
+    /// 있으면 바다에서 모은다: 가장 많은 수가 있는 바다나, 가장 많은 수가 배를 타는 해안의 앞바다다. 거기까지 올 수 없는 사단과 목적지까지
+    /// 걸어갈 수 있는 사단은 따로 우클릭한 것처럼 바로 간다. 아무도 가지 못하면 첫 까닭으로 거부한다.
     pub(crate) fn escort(
         &mut self,
         map: &Map,
@@ -131,6 +132,9 @@ impl Desk {
         let Some(&(gather, waters)) = boards.values().rev().max_by_key(|at| count(at)) else {
             return self.each_goes(map, pathfinder, &troops, to);
         };
+        // 바다의 사단은 뭍에서 모일 수 없다. 뭍의 사단은 앞바다로 나올 수 있다.
+        let afloat = boards.values().any(|&(at, _)| map.is_sea(at));
+        let gather = if afloat { waters } else { gather };
         let reaches = |desk: &Self, pathfinder: &mut Pathfinder, ship: DivisionId| {
             let i = desk.commandable(ship).ok()?;
             let d = &desk.divisions[i];
@@ -149,7 +153,7 @@ impl Desk {
             return Err(Refusal::NoPath);
         }
         let (together, apart): (Vec<_>, Vec<_>) = troops.iter().partition(|&id| {
-            boards.contains_key(id) && self.walks_to(map, pathfinder, *id, gather)
+            boards.contains_key(id) && self.comes_to(map, pathfinder, *id, gather)
         });
         let left = self.each_goes(map, pathfinder, &apart, to);
         if together.is_empty() {
@@ -228,8 +232,8 @@ impl Desk {
         Some((gather, path[sea]))
     }
 
-    /// 배를 타는 곳까지 우리 땅으로만, 바다에서 모이면 바다로만 갈 수 있는가.
-    fn walks_to(
+    /// 모이는 곳까지 올 수 있는가. 뭍에서 모이면 우리 땅으로만 걸어서, 바다에서 모이면 어디서든 배를 타고 온다.
+    fn comes_to(
         &self,
         map: &Map,
         pathfinder: &mut Pathfinder,
@@ -250,7 +254,7 @@ impl Desk {
         }
         if map.is_sea(gather) {
             let way = pathfinder.find_direct(map, unit, |p| self.ours(p), from, gather);
-            return map.is_sea(from) && way.is_some();
+            return way.is_some();
         }
         let way = pathfinder.find_within(map, from, gather, |p| self.ours(p));
         way.is_some()

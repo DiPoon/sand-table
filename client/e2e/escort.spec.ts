@@ -131,14 +131,39 @@ test("a corps crosses the sea with a fleet beside it", async ({ page }) => {
     await shot(page, "landed");
   });
 
-  await test.step("X tells of all that go on to land in one notice, and that a corps by itself has nothing to take back", async () => {
+  await test.step("one that went ahead is waited for at sea; X tells of all that go on to land in one notice, and that a corps by itself has nothing to take back", async () => {
     const both = async () => {
       await card(page, corps.name).click();
       await card(page, `${fleet}함대`).click({ modifiers: ["Control"] });
     };
+    // One goes ahead alone. Sent after it with the fleet, the others and it gather in the waters where they take the ship.
+    const { home, first } = await page.evaluate((army) => {
+      const { store, session } = window.sandtable;
+      const home = store.static!.provinces.find((p) => p.name === "브라이턴")!.id;
+      const first = store.divisions.find((d) => d.army === army)!.id;
+      session.order({ case: "moveDivision", value: { divisionId: first, destination: home } });
+      return { home, first };
+    }, corps.id);
+    await page.waitForFunction((id) => {
+      const { store } = window.sandtable;
+      const d = store.division(id)!;
+      return store.afloat(d) && d.path.length === 1; // past the waters off the shore it left
+    }, first, { timeout: 60_000 });
+    await pause(page);
     await both();
-    const at = await look(page, await page.evaluate(() => window.sandtable.store.static!.provinces.find((p) => p.name === "브라이턴")!.id));
+    const at = await look(page, home);
+    await page.mouse.move(at.x, at.y);
+    const hint = page.locator(".hint");
+    await expect(hint).toHaveText(/에 모두 모이면\(.*\) 군함과 함께 떠남 · 브라이턴에 내림/);
+    await expect(hint).toContainText("사단 1개는 모이는 바다까지 군함 없이 배로 감");
+    await expect(hint).toContainText("사단 1개는 모이는 바다로 되돌아옴");
+    await shot(page, "comes-back");
     await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect.poll(async () => (await escorts(page))[0]?.troops.includes(first)).toBe(true);
+    const [{ gather, troops }] = await escorts(page);
+    expect(troops.length).toBeGreaterThan(1);
+    expect(await page.evaluate((p) => window.sandtable.store.static!.isSea(p), gather)).toBe(true);
+    await resume(page);
     const afloat = () => {
       const { store } = window.sandtable;
       return store.escorts[0]?.sailing && store.escorts[0].troops.filter((id) => store.afloat(store.division(id)!)).length > 1;
