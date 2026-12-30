@@ -82,12 +82,7 @@ fn provinces(
                 f.id, f.terrain
             ))
         })?;
-        let Some([x, y]) = f.pos else {
-            return Err(LoadError::invalid(format!(
-                "province {:?}: pos must be [x, y]",
-                f.id
-            )));
-        };
+        let [x, y] = f.pos;
         let passable = world.terrains[terrain].passable;
         let economy = &world.rules.economy;
         let hub = level(f, "hub", f.hub, economy.hub_storage.len())?;
