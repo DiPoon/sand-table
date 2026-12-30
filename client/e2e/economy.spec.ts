@@ -354,8 +354,9 @@ test.describe("battles and products", () => {
       await expect(a.locator(".panel")).toContainText("교전 중 · 들어오기는 하지만 나가지 못함");
       expect(await stoppedHubs(a)).toEqual(["b07"]);
       await shot(a, "4-hub-in-battle");
-      await a.locator(".speed", { hasText: "5" }).click();
-      // The defenders leave: the province and what is in it fall to the attackers.
+      // The defenders leave: the province and what is in it fall to the attackers. Worn as they are, they use it up in the next tick:
+      // the ticks are slow enough here for the pause to come before that one.
+      await a.locator(".speed", { hasText: "2" }).click();
       await send(a, ["2nd Infantry", "3rd Infantry"], "c07");
       await send(a, ["2nd Armored"], "c06");
       await send(a, ["1st Armored"], "a05");
@@ -366,6 +367,7 @@ test.describe("battles and products", () => {
       await openProvince(b, "b07");
       await expect(row(b, "재고")).toContainText("/ 2,000");
       await shot(b, "4-captured-hub");
+      await a.locator(".speed", { hasText: "5" }).click();
     });
 
     await test.step("a division cut off recovers nothing and loses nothing", async () => {
