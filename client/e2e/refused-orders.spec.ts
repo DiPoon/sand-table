@@ -84,30 +84,19 @@ test("a refused order leaves nothing behind", async ({ page }) => {
     expect((await told(page)).filter((t) => t.includes("새 군단은"))).toEqual([]);
   });
 
-  await test.step("nor that a port is closed, or that warships stay behind", async () => {
+  await test.step("nor that a port is closed", async () => {
     const port = await page.evaluate(() => {
-      // One that closes others with it: that is what is told.
+      // With a hub there it is a port that shares its sea with another one: that one being closed as well is what is told.
       const { store } = window.sandtable;
-      const off = (p: number) => store.static!.lanes[p].filter((q) => store.static!.isSea(q));
-      const ports = store.provinces.flatMap((p, i) => (p.own && store.isPort(i) && off(i).length ? [i] : []));
-      return ports.find((p) => ports.some((q) => q !== p && off(q).every((sea) => off(p).includes(sea))))!;
+      const at = store.static!.provinces.findIndex((p) => p.name === "도버");
+      store.provinces[at].hub = 1;
+      return at;
     });
     await forget(page);
     await page.evaluate((port) => (window.sandtable as unknown as { closePort(port: number, on: boolean): void }).closePort(port, true), port);
     const ask = page.locator("dialog.confirm[open]");
-    if (await ask.isVisible()) await ask.locator("button.primary").click();
+    if (await ask.isVisible()) await ask.locator("button.danger").click();
     await expect.poll(async () => (await told(page)).join()).toMatch(/^명령 거부/);
-    const land = await page.evaluate((ships) => {
-      const g = window.sandtable as unknown as { pick(ids: number[]): void; store: typeof window.sandtable.store };
-      const { store } = g;
-      const d = store.divisions.find((d) => d.own && !store.isShip(d))!;
-      g.pick([...ships, d.id]);
-      return store.static!.neighbours[d.province].find((p) => store.provinces[p].own && store.static!.passable(p))!;
-    }, await page.evaluate((n) => [...window.sandtable.store.fleets.find((f) => f.number === n)!.ships], number));
-    await forget(page);
-    await send(page, land);
-    await expect.poll(async () => (await told(page)).join()).toMatch(/^명령 거부/);
-    expect(await told(page)).toHaveLength(1);
   });
 
   await test.step("a fleet that was refused other warships there takes orders once the match runs", async () => {
@@ -201,20 +190,28 @@ test("a refused order leaves nothing behind", async ({ page }) => {
     await expect.poll(() => watching(8)).toBe(true);
   });
 
-  await test.step("what is called off, or begins behind a front, is told once it is so", async () => {
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Shift+Digit8");
+  await test.step("what is called off or stays behind is told once it is so", async () => {
+    // One warship of a fleet that keeps the sea lanes: the others keep them no more.
+    await page.evaluate(() => {
+      const g = window.sandtable as unknown as { pick(ids: number[]): void; store: typeof window.sandtable.store };
+      g.pick([g.store.fleets.find((f) => f.number === 8)!.ships[0]]);
+    });
     for (const accepted of [false, true]) {
-      if (!accepted) await answer(page, "recallFleet", false);
+      if (!accepted) await answer(page, "recallDivision", false);
       await forget(page);
       await page.keyboard.press("x");
-      await expect.poll(async () => (await told(page)).join()).toMatch(accepted ? /^8함대의 배가 지키던 자리로 돌아가/ : /^명령 거부[^·]*$/);
+      await expect.poll(async () => (await told(page)).join()).toMatch(accepted ? /^한 척을 거두어 8함대가/ : /^명령 거부/);
     }
-    type Inner = { store: typeof window.sandtable.store; army: number; selectArmy(id: number): void; queue(task: unknown): void; listedArmies(): number[]; cancelListedOrders(): void };
+    type Inner = { listedArmies(): number[]; cancelListedOrders(): void };
     const [first, name] = await page.evaluate(() => {
-      const [corps] = window.sandtable.store.corps();
+      const { store, session } = window.sandtable;
+      const [corps] = store.corps();
+      const { province } = store.divisions.find((d) => d.own && d.army === corps.id)!;
+      const destination = store.static!.neighbours[province].find((p) => store.provinces[p].own && store.static!.passable(p))!;
+      session.order({ case: "moveArmy", value: { armyId: corps.id, destination } });
       return [corps.id, corps.name] as const;
     });
+    await expect.poll(() => page.evaluate((id) => window.sandtable.store.army(id)!.destination !== undefined, first)).toBe(true);
     for (const accepted of [false, true]) {
       if (!accepted) await answer(page, "cancelOrders", false);
       await forget(page);
@@ -228,6 +225,22 @@ test("a refused order leaves nothing behind", async ({ page }) => {
       await expect.poll(async () => (await told(page)).join()).toMatch(accepted ? new RegExp(name) : /^명령 거부/);
       expect(await told(page)).toHaveLength(1);
     }
+    // Warships do not go ashore with a division.
+    const land = await page.evaluate((ships) => {
+      const g = window.sandtable as unknown as { pick(ids: number[]): void; store: typeof window.sandtable.store };
+      const { store } = g;
+      const d = store.divisions.find((d) => d.own && !store.isShip(d))!;
+      g.pick([...ships, d.id]);
+      return store.static!.neighbours[d.province].find((p) => store.provinces[p].own && store.static!.passable(p))!;
+    }, await page.evaluate((n) => [...window.sandtable.store.fleets.find((f) => f.number === n)!.ships], 8));
+    await forget(page);
+    await answer(page, "moveDivision", false);
+    await send(page, land);
+    await expect.poll(async () => (await told(page)).join()).toMatch(/^명령 거부/);
+    expect(await told(page)).toHaveLength(1);
+    await forget(page);
+    await send(page, land);
+    await expect.poll(async () => (await told(page)).join()).toBe("군함은 남고 사단만 갑니다");
   });
 
   await test.step("with nothing selected a right click on the enemy at sea does nothing", async () => {
