@@ -748,8 +748,13 @@ impl Shipping<'_, '_> {
                             inland = Some(land);
                         }
                         _ => {
-                            if self.gather_at(from, whole, here) {
+                            let gathers = self.gather_at(from, whole, here);
+                            if gathers {
                                 gathering = Some(from);
+                            }
+                            // 항구에서 만드는 것만 쌓이는 동안에도 모으는 중이다.
+                            if gathers || here > 0 {
+                                self.gathering.insert((from, to));
                             }
                             continue;
                         }
@@ -768,11 +773,16 @@ impl Shipping<'_, '_> {
             if most < LOT {
                 continue;
             }
+            let in_bursts = raided && inland.is_none();
             let amount = match inland {
                 Some(land) => self.relay(land, sea, most),
                 None => self.send(sea, most),
             };
             missing -= amount;
+            // 이것이 한꺼번에 떠나고 나면, 다음에 따질 때까지 다시 쌓이기를 기다린다.
+            if in_bursts && missing >= LOT {
+                self.gathering.insert((from, to));
+            }
             *self.crossed.entry(pool).or_default() += amount;
             sent += usize::from(amount > 0);
         }

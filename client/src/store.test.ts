@@ -148,6 +148,16 @@ describe("Store", () => {
     expect(store.traffic(1)).toEqual({ coming: [{ other: 0, moved: 25, left: 2, lost: 0 }], going: [] }); // what passes through is not its own
   });
 
+  it("tells at both ports what gathers to leave in one load, while nothing is on the way", () => {
+    const gathers = (other: number) => ({ other, moved: 0, left: 0, lost: 0, gathers: true });
+    store.planned(create(StaffPlanSchema, { supply: { gathering: [{ from: 0, to: 1 }, { from: 0, to: 3 }] } }));
+    expect(store.traffic(0).going).toEqual([{ other: 1, moved: 25, left: 2, lost: 0 }, gathers(3)]); // one ship is under way
+    expect(store.traffic(3).coming).toEqual([gathers(0)]);
+    expect([store.traffic(1).going, store.traffic(3).going]).toEqual([[], []]);
+    store.planned(create(StaffPlanSchema, {}));
+    expect(store.traffic(3).coming).toEqual([]);
+  });
+
   it("finds the factories that stand still for want of room", () => {
     expect(store.stopped()).toEqual([]);
     store.provinces[0].own!.stock = 6000;

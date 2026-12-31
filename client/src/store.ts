@@ -440,6 +440,7 @@ export interface Traffic {
   moved: number; // in the last tick
   left: number; // still to go
   lost: number; // sunk in the last tick
+  gathers?: true; // nothing is on the way: it gathers at the port to leave in one load
 }
 
 /** A facility being built or torn down, or a division being raised. */
@@ -958,8 +959,8 @@ export class Store {
   /** What the player's faction builds and raises, by ID. */
   works: Work[] = [];
   /** What the player told the automatic supply: provinces where products pile up first, and corps supplied first. */
-  supply: { rally: number[]; favored: number[]; queued: number[]; pent: number[]; saving: number[]; walled: number[]; unpaid: number[]; shut: number[]; forbidden: number[]; severed: number[] }
-    = { rally: [], favored: [], queued: [], pent: [], saving: [], walled: [], unpaid: [], shut: [], forbidden: [], severed: [] };
+  supply: { rally: number[]; favored: number[]; queued: number[]; pent: number[]; saving: number[]; walled: number[]; unpaid: number[]; shut: number[]; forbidden: number[]; severed: number[]; gathering: { from: number; to: number }[] }
+    = { rally: [], favored: [], queued: [], pent: [], saving: [], walled: [], unpaid: [], shut: [], forbidden: [], severed: [], gathering: [] };
   /** What the products left over go to, and what that has ordered. */
   production: Production = productionFrom(undefined);
   /** Divisions removed by the last delta, with whether the viewer saw them die. */
@@ -1094,6 +1095,7 @@ export class Store {
     this.supply = {
       rally: all(at?.rally), favored: all(at?.favored), queued: all(at?.queued), pent: all(at?.pent), saving: all(at?.saving), walled: all(at?.walled), unpaid: all(at?.unpaid), shut: all(at?.shut),
       forbidden: all(at?.forbidden), severed: all(at?.severed),
+      gathering: (at?.gathering ?? []).map(({ from, to }) => ({ from, to })),
     };
     const lacks = (list: readonly Lacking[] | undefined) => new Map(list?.map(({ id, why }) => [id, why]));
     const [divisions, works] = [lacks(this.plan?.supply?.divisions), lacks(this.plan?.supply?.works)];
@@ -1337,17 +1339,22 @@ export class Store {
 
   /** What comes to a province and what leaves it, by the province at the other end, what moves most first. */
   traffic(province: number): { coming: Traffic[]; going: Traffic[] } {
-    const sum = (end: (path: number[]) => number, other: (path: number[]) => number) => {
+    const sum = (end: (path: number[]) => number, other: (path: number[]) => number, gathers: number[]) => {
       const by = new Map<number, Traffic>();
       for (const { path, moved, left, lost } of this.sends) {
         if (end(path) !== province) continue;
         const at = by.get(other(path)) ?? { other: other(path), moved: 0, left: 0, lost: 0 };
         by.set(at.other, { other: at.other, moved: at.moved + moved, left: at.left + left, lost: at.lost + lost });
       }
+      for (const other of gathers) if (!by.has(other)) by.set(other, { other, moved: 0, left: 0, lost: 0, gathers: true });
       return [...by.values()].sort((x, y) => y.moved - x.moved || y.left - x.left || x.other - y.other);
     };
     const [from, to] = [(path: number[]) => path[0], (path: number[]) => path[path.length - 1]];
-    return { coming: sum(to, from), going: sum(from, to) };
+    const { gathering } = this.supply;
+    return {
+      coming: sum(to, from, gathering.filter((g) => g.to === province).map((g) => g.from)),
+      going: sum(from, to, gathering.filter((g) => g.from === province).map((g) => g.to)),
+    };
   }
 
   /** What the player's hubs hold and could hold, in products. */

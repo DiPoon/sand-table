@@ -769,6 +769,11 @@ impl Staff {
         &self.production.supply.severed
     }
 
+    /// 적 군함에게 맞는 바다로 한꺼번에 보내려고 모으고 있는 항구와, 거기서 받을 항구. 번호 순이다.
+    pub fn gathering_ports(&self) -> &[(ProvinceId, ProvinceId)] {
+        &self.production.supply.gathering
+    }
+
     /// 받을 수 있는 만큼 받지 못하는 일과 그 까닭. 번호 순이다.
     pub fn lacking_works(&self) -> &[(WorkId, Lack)] {
         &self.production.supply.works

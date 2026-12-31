@@ -115,6 +115,8 @@ pub(crate) struct Supply {
     pub shut: Vec<ProvinceId>,
     /// 바다로 보급을 받아야 하는데 플레이어가 막은 바다 때문에 올 길이 없는 항구. 번호 순.
     pub severed: Vec<ProvinceId>,
+    /// 적 군함에게 맞는 바다라 한꺼번에 보내려고 모으고 있는 항구와, 거기서 받을 항구. 번호 순.
+    pub gathering: Vec<(ProvinceId, ProvinceId)>,
     /// 바다 건너로 보내려고 본 길 위에 적 군함이 보이는 바다. 막혀서 보내지 않은 길의 것도 든다.
     pub barred: BTreeSet<ProvinceId>,
     /// 다 받지 못하는 자기 사단과 그 까닭. 번호 순.
@@ -216,6 +218,8 @@ pub(super) struct Shipping<'a, 'n> {
     pub(super) shut: BTreeSet<ProvinceId>,
     /// 막은 바다 때문에 올 길이 없는 항구들([`Supply::severed`]).
     pub(super) severed: BTreeSet<ProvinceId>,
+    /// 모았다가 한꺼번에 보내는 항구와 받을 항구([`Supply::gathering`]).
+    pub(super) gathering: BTreeSet<(ProvinceId, ProvinceId)>,
     /// 보내려고 본 길 위의 적 군함([`Supply::barred`]).
     pub(super) barred: BTreeSet<ProvinceId>,
     /// 이번에 시험해 볼 바닷길.
@@ -550,6 +554,7 @@ impl Production {
             crossed: BTreeMap::new(),
             shut: BTreeSet::new(),
             severed: BTreeSet::new(),
+            gathering: BTreeSet::new(),
             barred: BTreeSet::new(),
             trials: Vec::new(),
             cut_short: Cell::new(false),
@@ -659,6 +664,7 @@ impl Production {
         self.supply.pent = s.pent();
         self.supply.shut = core::mem::take(&mut s.shut).into_iter().collect();
         self.supply.severed = core::mem::take(&mut s.severed).into_iter().collect();
+        self.supply.gathering = core::mem::take(&mut s.gathering).into_iter().collect();
         self.supply.barred = core::mem::take(&mut s.barred);
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();

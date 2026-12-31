@@ -1273,6 +1273,58 @@ fn a_trial_from_a_dry_port_waits_for_a_full_load() {
     }
 }
 
+/// 철도가 가늘어, 군함이 있는 바다로 갈 것을 본토의 항구 20에 모았다가 보내는 판. 재고는 안쪽의 허브 23에 있고, 섬 4의 사단은 조금
+/// 비어 있다. 하루가 지날 때마다 닿은 양을 돌려주고, 틱마다 `each`를 부른다.
+fn gathering_days(warships: usize, mut each: impl FnMut(&Match)) -> Vec<i64> {
+    let mut world = archipelago(&[(4, warships)]);
+    (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
+    flood(&mut world, 2, &[20]);
+    flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+    (world.provinces[20].hub, world.provinces[23].hub) = (2, 3);
+    (20..23).for_each(|at| add_rail(&mut world, at, at + 1, 1));
+    add_division(&mut world, 0, 20, None);
+    let mut game = Match::new(world);
+    game.state.provinces[HOME].stock = 0;
+    let mut one = |game: &mut Match| {
+        let arrived = day(game, |g| {
+            for d in &mut g.state.divisions {
+                match d.location {
+                    at if at == p(4) => d.strength = 9700,
+                    at if at == p(20) => d.strength -= 20,
+                    _ => {}
+                }
+            }
+            g.state.provinces[23].stock = 5000 * PRODUCT;
+            g.state.provinces[4].stock = 0;
+            each(g);
+        });
+        arrived.0
+    };
+    (0..5).map(|_| one(&mut game)).collect()
+}
+
+/// 항구의 사단이 쓸 것으로 오고 있는 것을 배의 몫이 모인 것으로 세지 않는다. 세면 그만큼 덜 모아, 배가 늦게 떠난다.
+#[test]
+fn what_the_troops_at_the_port_will_use_is_not_gathered_for_the_ship() {
+    let days = gathering_days(1, |_| {});
+    assert!(days[1..].iter().all(|&day| day >= 150), "{days:?}");
+}
+
+/// 모았다가 보내는 동안에는 배가 없는 틱에도, 어느 항구에 어디로 갈 것을 모으는지 말한다. 군함이 없으면 모으지 않는다.
+#[test]
+fn a_port_tells_what_it_gathers_for() {
+    let mut idle = 0;
+    gathering_days(1, |game| {
+        let sails = !game.voyages().is_empty();
+        if game.state.tick > 24 && !sails {
+            assert_eq!(game.staff.gathering_ports(), [(p(20), p(4))]);
+            idle += 1;
+        }
+    });
+    assert!(idle > 48, "{idle}");
+    gathering_days(0, |game| assert_eq!(game.staff.gathering_ports(), []));
+}
+
 /// 시험할 만큼이 항구에 없고 안쪽의 철도가 가늘어도, 항구로 모은 다음에 시험한다. 그러지 않으면 군함이 떠난 뒤에도 바닷길이
 /// 끝내 열리지 않는다. 항구에 조금 남아 있어도 같다.
 #[test]

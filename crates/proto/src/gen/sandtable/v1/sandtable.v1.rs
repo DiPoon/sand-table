@@ -2081,6 +2081,19 @@ pub struct SupplyPlan {
     /// Own ports that need supplies over the sea and get none: no way there goes around those seas.
     #[prost(uint32, repeated, tag="12")]
     pub severed: ::prost::alloc::vec::Vec<u32>,
+    /// Own ports where products gather to leave in one load, because a warship of an enemy on the way sinks what
+    /// goes in small lots.
+    #[prost(message, repeated, tag="13")]
+    pub gathering: ::prost::alloc::vec::Vec<Gathering>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Gathering {
+    /// the port where they gather
+    #[prost(uint32, tag="1")]
+    pub from: u32,
+    /// the port they are for
+    #[prost(uint32, tag="2")]
+    pub to: u32,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Lacking {
