@@ -16,6 +16,8 @@ export interface Request {
   begins?: boolean;
   /** A StaffOrder of the player. */
   order?: Uint8Array;
+  /** StaffOrders that the player gave at one go: each is taken or refused in turn, and the staff thinks once about all. */
+  orders?: Uint8Array[];
   /** The page is going: the marches that the staff holds back go now. Alone in its request. */
   leaving?: boolean;
 }
@@ -29,6 +31,8 @@ export interface Answer {
   keep?: { plans: Uint8Array; decided: boolean };
   /** Why an order was refused: a RejectReason. */
   refusal?: number;
+  /** The same for each of `orders`, 0 for those taken. */
+  refusals?: number[];
   /** Why the plans the server kept were of no use. The plan starts empty. */
   forgotten?: string;
   /** On joining again: how many divisions sent somewhere go only as far as the server has their way. */
@@ -71,6 +75,10 @@ export function answer(staff: Staff, request: Request): Answer {
   if (request.order) {
     out.refusal = staff.order(request.order);
     changed = !out.refusal;
+  }
+  if (request.orders) {
+    out.refusals = request.orders.map((order) => staff.order(order));
+    changed = out.refusals.includes(0);
   }
   const commands = staff.commands();
   if (commands.length) out.commands = commands;
