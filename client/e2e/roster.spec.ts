@@ -65,33 +65,6 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await expect(row(page, at).locator(".minibars")).toHaveAttribute("title", /^병력 .* \/ .* · 조직력 .* \/ /);
   });
 
-  await test.step("a row that is not laid out is as high as one that is, with any font", async () => {
-    // A copy that is kept from being laid out is as high as the browser takes a row to be that it has not seen.
-    const heights = () => page.locator(".roster-list li[data-division]").first().evaluate((li) => {
-      const copy = li.cloneNode(true) as HTMLElement;
-      copy.style.contentVisibility = "hidden";
-      li.parentElement!.append(copy);
-      const unseen = copy.offsetHeight;
-      copy.remove();
-      return { left: getComputedStyle(li).contentVisibility, unseen, seen: (li as HTMLElement).offsetHeight };
-    });
-    /** Lists the corps anew. */
-    const height = async () => {
-      await page.evaluate(() => window.sandtable.selectArmy(0));
-      await expect(page.locator(".roster")).toBeHidden();
-      await card(page, first).click();
-      await expect.poll(async () => { const h = await heights(); return h.unseen - h.seen; }).toBe(0);
-      const { left, seen } = await heights();
-      expect(left).toBe("auto"); // the browser leaves out those far from sight
-      return seen;
-    };
-    const usual = await height();
-    const style = await page.addStyleTag({ content: ".roster-list .name { line-height: 40px; }" });
-    expect(await height()).toBeGreaterThan(usual);
-    await style.evaluate((s) => (s as HTMLElement).remove());
-    expect(await height()).toBe(usual);
-  });
-
   await test.step("picked by type and with Ctrl, they go to a corps by the number keys and leave the list", async () => {
     for (const corps of [...others, third, second]) {
       await card(page, corps).click();
@@ -110,6 +83,68 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
   });
 
   const view = () => page.evaluate(() => [window.sandtable.cam.x, window.sandtable.cam.y, window.sandtable.cam.scale]);
+
+  await test.step("only the rows near those in sight are laid out; the others are as high, with any font", async () => {
+    const list = page.locator(".roster-list");
+    /** How the first and the last row are laid out, and how high the list is, with that of its rows laid out. */
+    const laid = () => list.evaluate((l) => {
+      const rows = [...l.querySelectorAll<HTMLElement>("li[data-division]")];
+      const how = (li: HTMLElement) => getComputedStyle(li).contentVisibility;
+      return { first: how(rows[0]), last: how(rows.at(-1)!), high: [...new Set(rows.map((r) => r.offsetHeight))] };
+    });
+    /** Lists the corps anew. */
+    const height = async () => {
+      await page.evaluate(() => window.sandtable.selectArmy(0));
+      await expect(page.locator(".roster")).toBeHidden();
+      await card(page, first).click();
+      const ends = { first: "visible", last: "hidden" };
+      await expect.poll(laid).toMatchObject(ends); // from the first frame that shows the list
+      const { high } = await laid();
+      expect(high).toHaveLength(1);
+      await list.evaluate((l) => (l.scrollTop = l.scrollHeight));
+      await expect.poll(laid).toEqual({ first: "hidden", last: "visible", high });
+      await list.evaluate((l) => (l.scrollTop = 0));
+      await expect.poll(laid).toEqual({ ...ends, high });
+      return high[0];
+    };
+    const usual = await height();
+    const style = await page.addStyleTag({ content: ".roster-list .name { line-height: 40px; }" });
+    expect(await height()).toBeGreaterThan(usual);
+    await style.evaluate((s) => (s as HTMLElement).remove());
+    expect(await height()).toBe(usual);
+  });
+
+  await test.step("no row in sight is empty: not one that the keyboard went to, nor after changes while the list was off the screen", async () => {
+    /** The rows in sight that are not laid out. */
+    const empty = () => page.locator(".roster-list").evaluate((l) => {
+      const { top, bottom } = l.getBoundingClientRect();
+      const inSight = [...l.querySelectorAll("li[data-division]")].filter((li) => li.getBoundingClientRect().bottom > top && li.getBoundingClientRect().top < bottom);
+      return inSight.length ? inSight.filter((li) => getComputedStyle(li).contentVisibility !== "visible").length : -1;
+    });
+    const ids = await listed(page);
+    await row(page, ids.at(-1)!).focus();
+    await redrawn(page);
+    expect(await scrolled(page)).toBeGreaterThan(0);
+    expect(await empty()).toBe(0);
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ ...wide, height: wide.height + 200 });
+    await redrawn(page);
+    expect(await empty()).toBe(0);
+    await page.setViewportSize(wide);
+    await page.locator(".roster-list").evaluate((l) => (l.scrollTop = 0));
+    await expect.poll(empty).toBe(0);
+
+    const style = await page.addStyleTag({ content: ".panel.listing { display: none; }" });
+    const move = (to: number) => page.evaluate(([id, to]) => window.sandtable.session.command({ case: "assignDivisions", value: { divisionIds: [id], armyId: to, newCorps: false } }), [ids[0], to]);
+    await move(third);
+    await expect.poll(() => listed(page)).toEqual(ids.slice(1));
+    await ticks(page, 3);
+    await style.evaluate((s) => (s as HTMLElement).remove());
+    await expect.poll(empty).toBe(0);
+    await move(first);
+    await expect.poll(() => listed(page)).toEqual(ids);
+    expect(await empty()).toBe(0);
+  });
 
   await test.step("after a move the same spot, clicked again at once, picks the row that came up; the map stays", async () => {
     // Also where it stays in the list, in the section of the corps it went to.

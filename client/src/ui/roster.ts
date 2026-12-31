@@ -23,8 +23,8 @@ export interface RosterActions {
   find(id: number): void;
 }
 
-/** Rows this far out of sight are kept up to date as well, so that none comes into sight with what it said before. */
-const AHEAD = "300px";
+/** Rows this far out of sight (in pixels) are laid out and kept up to date as well, so that none comes into sight empty. */
+const AHEAD = 600;
 
 /** Leaves a text alone that says the same already. */
 function write(e: HTMLElement, text: string) {
@@ -42,8 +42,8 @@ export class Roster {
   private readonly press: Press;
   private readonly rows = new Map<number, HTMLElement>();
   /** The divisions whose rows are in sight, or nearly. */
-  private readonly near = new Set<number>();
-  private readonly sight: IntersectionObserver;
+  private near: ReadonlySet<number> = new Set();
+  private items: HTMLElement[] = []; // of the list, from its top
   private height = 0; // of a row that was laid out
   private store: Store | null = null; // of the last view drawn
   /** Those whose rows are marked. */
@@ -77,7 +77,8 @@ export class Roster {
     this.list.setAttribute("aria-label", S.roster.title);
     this.list.setAttribute("aria-multiselectable", "true");
     this.press = new Press(this.root);
-    this.sight = new IntersectionObserver((seen) => this.scrolled(seen), { root: this.list, rootMargin: AHEAD });
+    this.list.addEventListener("scroll", () => this.look());
+    new ResizeObserver(() => this.look()).observe(this.list);
     this.list.addEventListener("pointerdown", (e) => this.down(e));
     this.list.addEventListener("click", (e) => {
       const id = this.idAt(e);
@@ -100,22 +101,43 @@ export class Roster {
     });
   }
 
-  /** Rows that come into sight say what is so now, and how high a row is with the font of this browser. */
-  private scrolled(seen: IntersectionObserverEntry[]) {
-    const height = seen.find((e) => e.isIntersecting)?.boundingClientRect.height;
-    if (height && height !== this.height) {
-      this.height = height;
-      this.list.style.setProperty("--row", `${height}px`);
+  /**
+   * Finds the rows in sight, or nearly: only those are laid out, and say what is so now. A corps can
+   * have thousands. An observer of each, or leaving it to the browser which to lay out, takes
+   * milliseconds of every frame, also while nothing scrolls.
+   */
+  private look(again = true) {
+    const { scrollTop, clientHeight } = this.list;
+    if (!clientHeight) return; // not on the screen
+    const from = this.at(scrollTop - AHEAD);
+    const to = this.at(scrollTop + clientHeight + AHEAD);
+    const near = new Set(this.items.slice(from, to + 1).flatMap((li) => (li.dataset.division ? Number(li.dataset.division) : [])));
+    for (const id of this.near) if (!near.has(id)) this.rows.get(id)?.classList.remove("near");
+    const came = [...near].filter((id) => !this.near.has(id));
+    this.near = near;
+    for (const id of came) {
+      this.rows.get(id)!.classList.add("near");
+      const d = this.store?.division(id);
+      if (d?.own) this.drawRow(this.store!, d);
     }
-    for (const { target, isIntersecting } of seen) {
-      const id = Number((target as HTMLElement).dataset.division);
-      if (!isIntersecting) this.near.delete(id);
-      else if (this.rows.get(id) === target) {
-        this.near.add(id);
-        const d = this.store?.division(id);
-        if (d?.own) this.drawRow(this.store!, d);
-      }
+    // The others are taken to be as high as these are, with the font of this browser.
+    const [first] = near;
+    const height = first === undefined ? 0 : this.rows.get(first)!.offsetHeight;
+    if (!height || height === this.height) return;
+    this.height = height;
+    this.list.style.setProperty("--row", `${height}px`);
+    if (again) this.look(false); // that moved the rows
+  }
+
+  /** The last item that begins at or above this height of the list, or else the first. */
+  private at(y: number): number {
+    let [low, high] = [0, this.items.length - 1];
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (this.items[middle].offsetTop - this.list.offsetTop <= y) low = middle;
+      else high = middle - 1;
     }
+    return low;
   }
 
   private idAt(e: Event): number | undefined {
@@ -221,6 +243,7 @@ export class Roster {
       const { scrollTop } = this.list;
       this.lay(items);
       this.list.scrollTop = same ? scrollTop : 0;
+      this.look();
     }
     for (const id of this.near) this.drawRow(store, store.division(id)!);
     this.mark(selected);
@@ -231,16 +254,16 @@ export class Roster {
    * division is raised every other tick, and the browser would lay out every row for it.
    */
   private lay(items: HTMLElement[]) {
+    this.items = items;
     const kept = new Set(items);
     for (const item of [...this.list.children] as HTMLElement[]) {
       if (kept.has(item)) continue;
       item.remove();
       const id = Number(item.dataset.division);
       if (this.rows.get(id) !== item) continue; // the name of a corps
-      this.sight.unobserve(item);
       this.rows.delete(id);
-      this.near.delete(id);
     }
+    this.near = new Set([...this.near].filter((id) => this.rows.has(id))); // look() finds none while the list is off the screen
     let at = this.list.firstElementChild;
     for (const item of items) {
       if (item === at) at = at.nextElementSibling;
@@ -309,7 +332,6 @@ export class Roster {
     li.setAttribute("aria-selected", String(this.marked.has(d.id)));
     this.rows.set(d.id, li);
     this.drawRow(store, d);
-    this.sight.observe(li);
     return li;
   }
 
