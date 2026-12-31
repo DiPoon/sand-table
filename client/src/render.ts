@@ -169,7 +169,6 @@ interface PlacedStack extends Box {
   selected: boolean;
   /** The colour of the corps in hand, if any of its divisions is here. */
   mark: string | null;
-  fighting: boolean;
 }
 
 /** A name on the map as last drawn, with the crossed swords of a battle beside it, or those alone. */
@@ -1303,7 +1302,6 @@ export class Renderer {
         ...cam.toScreen(stack.at), ...size, size: font, stack, text,
         selected: chosen > 0,
         mark: marked ? armyColor(store, marked.army) : null,
-        fighting: stack.members.some((d) => this.stateOf(store, d) === "fighting"),
       };
     });
     // Off the great factories too: they are what a march is for. In a corner of the screen there is
@@ -1358,7 +1356,7 @@ export class Renderer {
       if (m.mark) this.drawArmyMark(m.x - m.w / 2, m.y - m.h / 2, m.w, m.h, m.mark);
       const key = `stack ${m.stack.faction} ${m.stack.apart} ${m.w} ${m.h} ${m.text} ${m.selected}`;
       this.stamps.put(key, m.x, m.y, m.w + 16, m.h + 16, (to) => paintStack(to, m));
-      if (m.fighting) this.drawState("fighting", m.x + m.w / 2 - 1, m.y - m.h / 2 + 1, 6);
+      if (m.stack.members.some((d) => this.stateOf(store, d) === "fighting")) this.drawState("fighting", m.x + m.w / 2 - 1, m.y - m.h / 2 + 1, 6);
     }
   }
 
