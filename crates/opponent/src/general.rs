@@ -370,8 +370,11 @@ impl General {
             // 우리 다음 번호부터 한 바퀴 돈다: 값이 같을 때 번호가 작은 나라가 늘 뽑히지 않는다.
             FactionId::from_index((self.us.index() + step) % nations)
         });
+        let shunned = |n: FactionId| self.shunned.iter().any(|&(shunned, _)| shunned == n);
+        // 꺾인 나라 말고는 맞닿은 나라가 없으면 눈을 돌릴 데가 없다. 쉬고 나서 그 나라를 다시 본다.
+        let elsewhere = others.clone().any(|n| !shunned(n) && ground.borders(n));
         others
-            .filter(|&n| !self.shunned.iter().any(|&(shunned, _)| shunned == n))
+            .filter(|&n| !elsewhere || !shunned(n))
             .filter(|&n| !self.unsafe_to_strike(n))
             .filter_map(|nation| offensive::against(ground, corps, nation))
             .reduce(|a, b| if b.worth > a.worth { b } else { a })
