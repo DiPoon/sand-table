@@ -32,7 +32,7 @@ use view::View;
 
 use super::supply::{Lack, Shipping, Supply};
 use crate::map::Map;
-use crate::supply::{DAY, LOT, Pool, Way, lands};
+use crate::supply::{DAY, LOT, Pool, Way, sails};
 
 /// 바닷길의 폭 가운데 이만큼(몇 분의 1)을 넘게 가라앉힐 적 군함이 길에 보이면 보내지 않는다. 성한 군함 하나가 꼭 이만큼이다.
 const TOO_MANY: i64 = 4;
@@ -78,13 +78,6 @@ fn is_too_much(map: &Map, sunk: i64) -> bool {
 /// 지난 틱에 지나간 것을 거의 다(4분의 3 넘게) 잃었는가. 조금씩 지나가 군함 하나에게도 그런 것이면 더 보낼 까닭이 없다.
 fn is_wasted(send: &Send) -> bool {
     send.lost * 4 > send.moved * 3
-}
-
-/// 보내기가 배에 실리는 항구와 내리는 항구. 바다를 지나지 않으면 `None`이다.
-fn ports(map: &Map, path: &[ProvinceId]) -> Option<(ProvinceId, ProvinceId)> {
-    let first = path.iter().position(|&p| map.is_sea(p))?;
-    let last = path.iter().rposition(|&p| map.is_sea(p))?;
-    Some((*path.get(first.checked_sub(1)?)?, *path.get(last + 1)?))
 }
 
 /// 보이는 바다 칸마다, 거기 선 적 군함들이 한 틱에 가라앉힐 보급의 양. 치지 못하는 칸은 없다.
@@ -363,7 +356,8 @@ pub(super) struct Trial {
     /// 시험할 차례가 된 틱.
     since: u64,
     path: Vec<ProvinceId>,
-    most: i64,
+    /// 항구에 시험할 만큼이 없을 때 거기 모을 양.
+    gather: i64,
     pool: Pool,
 }
 
@@ -417,7 +411,8 @@ impl Shipping<'_, '_> {
         let going = going.map(|s| &s.path);
         for path in going.chain(supply.asked.iter().map(|a| &a.path)) {
             // 첫 항구를 짓는 데로 가는 것은 그 땅의 다른 곳에 쓰이지 않는다.
-            if let Some((_, to)) = ports(self.map, path)
+            if sails(self.map, path)
+                && let Some(&to) = path.last()
                 && self.view.provinces[to.index()].hub > 0
                 && let Some(pool) = self.net.shore(to)
             {
@@ -511,7 +506,7 @@ impl Shipping<'_, '_> {
             });
             let mut open = ways.map(|way| way.is_some_and(|way| !supply.is_closed(self.map, &way)));
             // 조금씩 잃어도 내리고 있는 배가 있으면 그것이 다 내릴 때까지는 열린 것이다.
-            let to_here = |s: &&Send| s.path.last() == Some(&at) && lands(self.map, &s.path);
+            let to_here = |s: &&Send| s.path.last() == Some(&at) && sails(self.map, &s.path);
             let mut ships = self.view.sends.iter().filter(to_here);
             let landing = ships.any(|s| s.left > 0 && s.moved > s.lost);
             if let Some(first) = open.next() {
@@ -618,23 +613,19 @@ impl Shipping<'_, '_> {
                 self.passed.push(to);
                 return Some(Lack::Waiting);
             }
-            let mut path = if self.net.free[from.index()] >= LOT {
-                vec![from]
+            let sea = [vec![from], way].concat();
+            if sea.len() > self.map.economy.max_route {
+                continue;
+            }
+            let sent = if self.net.free[from.index()] >= LOT {
+                self.send(sea, missing)
             } else {
                 match self.net.nearest_spare(from, false) {
-                    Way::Found(path) => path,
-                    Way::Narrow => {
-                        why = Some(Lack::Narrow);
-                        continue;
-                    }
+                    Way::Found(land) => self.relay(land, sea, missing),
+                    Way::Narrow => 0,
                     Way::Empty => continue,
                 }
             };
-            path.extend(way);
-            if path.len() > self.map.economy.max_route {
-                continue;
-            }
-            let sent = self.send(path, missing);
             if sent > 0 {
                 self.net.bound[to.index()] -= sent; // 칸의 재고가 되지 않는다
                 return Some(Lack::Coming);
@@ -703,46 +694,57 @@ impl Shipping<'_, '_> {
                 break;
             }
             let mut most = missing.min(self.space(to));
-            let mut path = if trial.is_some() || supply.is_raided(self.map, &way) {
-                // 모자란 것이 그보다 적어도 이만큼 보낸다. 지금 쌓여 있는 것만 싣는다: 앞으로 만들 것은 조금씩 따라가다
-                // 가라앉는다.
-                most = most.max(self.bulk()).min(self.space(to));
-                let Some(path) = self.load(from, most, &mut gathering) else {
-                    continue;
-                };
-                most = most.min(self.net.in_hand(path[0]));
-                path
-            } else if self.net.free[from.index()] >= LOT {
-                vec![from]
-            } else {
-                // 항구에 남은 것이 없으면 그 땅의 안쪽에서 바로 싣고 온다.
-                match self.net.nearest_spare(from, false) {
-                    Way::Found(path) => path,
-                    Way::Narrow | Way::Empty => continue,
-                }
-            };
-            path.extend(way);
-            if self.is_thin(&path, most) && (trial.is_some() || supply.is_raided(self.map, &path)) {
+            let sea = [vec![from], way].concat();
+            if sea.len() > self.map.economy.max_route {
                 continue;
             }
-            if path.len() > self.map.economy.max_route || most < LOT {
-                continue;
-            }
+            // 모자란 것이 그보다 적어도 이만큼 보낸다.
+            let whole = most.max(self.bulk()).min(self.space(to));
             if let Some(since) = trial {
                 // 시험은 모든 땅을 본 다음에 하나만 고른다([`Shipping::probe`]).
-                let turn = Trial {
-                    since,
-                    path,
-                    most: self.bulk(),
-                    pool,
-                };
-                if self.trial.as_ref().is_none_or(|t| since < t.since) {
-                    self.trial = Some(turn);
+                if !self.is_thin(&sea, whole) {
+                    self.trials.push(Trial {
+                        since,
+                        path: sea,
+                        gather: whole,
+                        pool,
+                    });
                 }
                 continue;
             }
-            let amount = self.send(path, most);
+            let mut inland = None;
+            let raided = supply.is_raided(self.map, &sea);
+            if raided {
+                // 지금 쌓여 있는 것만 싣는다: 앞으로 만들 것은 조금씩 따라가다 가라앉는다.
+                most = whole;
+                if self.is_loaded(from) {
+                    most = most.min(self.net.in_hand(from));
+                } else {
+                    self.gather_at(from, whole, &mut gathering);
+                    continue;
+                }
+                if self.is_thin(&sea, most) {
+                    continue;
+                }
+            } else if self.net.free[from.index()] < LOT {
+                // 항구에 남은 것이 없으면 그 땅의 안쪽에서 항구로 가져오면서 싣는다.
+                match self.net.nearest_spare(from, false) {
+                    Way::Found(path) => inland = Some(path),
+                    Way::Narrow | Way::Empty => continue,
+                }
+            }
+            if most < LOT {
+                continue;
+            }
+            let amount = match inland {
+                Some(land) => self.relay(land, sea, most),
+                None => self.send(sea, most),
+            };
             missing -= amount;
+            if raided && missing >= LOT {
+                // 이것이 떠나는 동안 다음에 나갈 것을 모은다.
+                self.gather_at(from, missing.min(self.space(to)), &mut gathering);
+            }
             *self.crossed.entry(pool).or_default() += amount;
             sent += usize::from(amount > 0);
         }
@@ -754,33 +756,32 @@ impl Shipping<'_, '_> {
         (sent > 0 || gathering.is_some()).then_some(Passage::Coming)
     }
 
-    /// 적 군함에게 맞는 바다로 나갈 것을 싣는 길. 한꺼번에 나갈 만큼이 항구나 안쪽 한 곳에 쌓여 있어야 한다. 없으면 안쪽에서
-    /// 항구로 `most`까지 모으고, 이번에는 보내지 않는다. 땅 하나를 위해서는 항구 하나(`gathering`)에만 모은다.
-    fn load(
-        &mut self,
-        port: ProvinceId,
-        most: i64,
-        gathering: &mut Option<ProvinceId>,
-    ) -> Option<Vec<ProvinceId>> {
-        if self.net.in_hand(port) >= self.bulk() {
-            return Some(vec![port]);
-        }
+    /// 적 군함에게 맞는 바다로 한꺼번에 나갈 만큼이 항구에 쌓였는가.
+    fn is_loaded(&self, port: ProvinceId) -> bool {
+        self.net.in_hand(port) >= self.bulk()
+    }
+
+    /// 적 군함에게 맞는 바다로 나갈 것을 안쪽에서 항구로 `most`까지 모은다. 땅 하나를 위해서는 항구 하나(`gathering`)에만 모은다.
+    fn gather_at(&mut self, port: ProvinceId, most: i64, gathering: &mut Option<ProvinceId>) {
         if gathering.is_some_and(|at| at != port) {
-            return None;
+            return;
         }
-        // 항구에 있는 것은 모으는 몫으로 두고, 다른 곳에서 찾는다.
-        let here = self.net.take(port, i64::MAX) + self.net.bound[port.index()];
-        let Way::Found(path) = self.net.nearest_spare(port, false) else {
-            return None;
-        };
-        if self.net.in_hand(path[0]) >= self.bulk() && self.pace(&path) >= self.bulk() {
-            return Some(path);
-        }
-        let short = (most - here).max(LOT).min(self.space(port)); // 조금만 모자라도 가장 작은 보내기로 채운다
-        if here >= self.bulk() || (short >= LOT && self.may_send() && self.send(path, short) > 0) {
+        // 항구에 있거나 오고 있는 것 가운데 아무도 쓰지 않을 것은 모으는 몫으로 두고, 모자란 것을 다른 곳에서 찾는다. 항구의
+        // 사단과 일이 쓸 것까지 세면, 그것을 다 써 버린 뒤에도 모은 줄 알고 영영 떠나지 못한다.
+        let here = self.net.take(port, i64::MAX) + self.net.claim(port, i64::MAX);
+        if here >= self.bulk() {
             *gathering = Some(port);
         }
-        None
+        let short = (most - here).max(LOT).min(self.space(port)); // 조금만 모자라도 가장 작은 보내기로 채운다
+        if here >= most || short < LOT || !self.may_send() {
+            return;
+        }
+        let Way::Found(path) = self.net.nearest_spare(port, false) else {
+            return;
+        };
+        if self.send(path, short) > 0 {
+            *gathering = Some(port);
+        }
     }
 
     /// 이 길로 나가는 것이 적 군함 하나에게도 다 가라앉을 만큼 적은가.
@@ -810,16 +811,22 @@ impl Shipping<'_, '_> {
     }
 
     /// 쉬고 난 곳 가운데 가장 오래 기다린 하나로 조금 보내 본다. 가까운 곳부터 고르면 그곳만 되풀이해 시험하고, 먼 곳이 열린 것은
-    /// 끝내 모른다.
+    /// 끝내 모른다. 시험할 만큼이 쌓인 항구가 없으면, 다른 땅이 가져가고 남은 것으로 한 곳에 모은다.
     fn probe(&mut self) {
-        if let Some(Trial {
-            path, most, pool, ..
-        }) = self.trial.take()
-            && self.may_send()
-            // 그사이 다른 땅이 가져갔을 수 있다.
-            && self.net.in_hand(path[0]) >= most
-        {
-            *self.crossed.entry(pool).or_default() += self.send(path, most);
+        let mut trials = core::mem::take(&mut self.trials);
+        trials.sort_by_key(|t| t.since); // 같으면 본 차례로 남는다
+        let bulk = self.bulk();
+        for Trial { path, pool, .. } in &trials {
+            if self.may_send() && self.is_loaded(path[0]) {
+                *self.crossed.entry(*pool).or_default() += self.send(path.clone(), bulk);
+                return;
+            }
+        }
+        let mut gathering = None;
+        for Trial { path, gather, .. } in trials {
+            if gathering.is_none() {
+                self.gather_at(path[0], gather, &mut gathering);
+            }
         }
     }
 }
