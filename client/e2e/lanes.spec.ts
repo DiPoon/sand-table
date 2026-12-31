@@ -106,6 +106,17 @@ test("the player closes seas to supplies and opens them again", async ({ page })
     await expect.poll(() => closed(page)).toEqual([]);
     await expect(lanes).toHaveText("뱃길 막기");
     await shot(page, "port");
+    // What waits there for a full load past a warship is told at both ports. The staff reports it; here it is put in.
+    const other = await page.evaluate((port) => {
+      const { store } = window.sandtable;
+      const other = store.provinces.findIndex((p, i) => i !== port && !!p.own && p.hub > 0 && store.static!.isHarbor(i) && !store.traffic(port).going.some((t) => t.other === i));
+      store.supply = { ...store.supply, gathering: [{ from: port, to: other }] };
+      window.sandtable["updatePanel"]();
+      return store.static!.provinces[other].name;
+    }, port);
+    const gathers = page.locator(".panel .traffic.going li", { hasText: "한꺼번에 보내려고 모으는 중" });
+    await expect(gathers).toContainText(`→ ${other}`);
+    await shot(page, "gathering");
     await lanes.click();
     await expect.poll(async () => (await closed(page)).sort()).toEqual([...off].sort());
     await expect(page.locator(".confirm")).toBeHidden(); // no other port lies behind these seas

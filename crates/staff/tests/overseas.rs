@@ -3,6 +3,8 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use sim::testkit::{add_army, add_division, add_rail, flood, grid, infantry, warship};
 use sim::{
     Command, DivisionId, Engine, FactionId, Order as Basic, PRODUCT, ProvinceId, State, UnitTypeId,
@@ -368,6 +370,64 @@ fn what_is_meant_for_the_ship_is_not_shared_out_at_home() {
             game.cancelled
         );
     }
+}
+
+/// 안쪽에서 항구까지와 항구에서 섬까지는 늘 짝으로 건다. 걸 수 있는 수가 하나만 남았으면 하나만 걸지 않고 기다린다.
+#[test]
+fn a_ship_and_what_feeds_it_are_ordered_together_or_not_at_all() {
+    for (most, legs) in [(1, vec![]), (2, vec![(0, HOME), (HOME, PORT)])] {
+        let mut world = island();
+        world.rules.economy.max_sends = most;
+        (world.provinces[0].factory, world.provinces[0].hub) = (0, 3);
+        let mut game = Match::new(world);
+        game.hurt(1, 1000);
+        game.state.provinces[HOME].stock = 0;
+        game.state.provinces[0].stock = 5000 * PRODUCT;
+        game.look();
+        game.step();
+        let sends = game.state.sends[0].list.iter();
+        let sends: Vec<_> = sends.map(|s| (s.from().index(), s.to().index())).collect();
+        assert_eq!(sends, legs, "{most}");
+    }
+}
+
+/// 항구에 닿는 대로 배에 실려 나가는 것은 항구의 자리를 차지하지 않는다. 창고의 세 배가 지나가는 동안에도 옆 칸의 공장에 쌓인 것을
+/// 거기로 거둔다.
+#[test]
+fn what_goes_on_by_ship_takes_no_room_at_the_port() {
+    let mut world = archipelago(&[(4, 0)]);
+    (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
+    flood(&mut world, 2, &[20]);
+    flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+    (world.provinces[20].hub, world.provinces[21].hub) = (1, 3);
+    world.provinces[4].hub = 3;
+    world.provinces[19].factory = 5;
+    world.rules.economy.hub_storage[0] = 600 * PRODUCT;
+    add_rail(&mut world, 20, 21, 3);
+    let mut game = Match::new(world);
+    game.state.provinces[HOME].stock = 0;
+    let mut gathered = BTreeSet::new();
+    let mut passing = 0;
+    for tick in 0..20 {
+        game.state.divisions[0].strength = 1000;
+        game.state.provinces[21].stock = 5000 * PRODUCT;
+        game.state.provinces[4].stock = 0;
+        if tick % 6 == 0 {
+            game.state.provinces[19].stock = 400 * PRODUCT;
+        }
+        game.step();
+        for send in &game.state.sends[0].list {
+            match send.from() {
+                at if at == p(19) => drop(gathered.insert(send.id)),
+                at if at == p(21) => passing = passing.max(send.left / PRODUCT),
+                _ => {}
+            }
+        }
+        // 첫 것은 짝과 함께, 다음 것은 짝이 걸려 있는 동안 건다.
+        assert!(tick != 1 || gathered.len() == 1, "{gathered:?}");
+    }
+    assert!(passing > 1500, "{passing}");
+    assert_eq!(gathered.len(), 2, "{gathered:?}");
 }
 
 /// 바닷길에 하루에 지나갈 만큼만 걸고, 이미 바다에 있는 것을 세어 필요한 만큼만 보낸다.
@@ -1270,6 +1330,123 @@ fn a_trial_from_a_dry_port_waits_for_a_full_load() {
     for _ in 0..4 {
         let (arrived, lost) = day(&mut game, trickle);
         assert!(arrived * 2 > lost, "{arrived} {lost}");
+    }
+}
+
+/// 철도가 가늘어, 군함이 있는 바다로 갈 것을 본토의 항구 20에 모았다가 보내는 판. 재고는 안쪽의 허브 23에 있고, 섬 4의 사단은 조금
+/// 비어 있다. 하루가 지날 때마다 닿은 양을 돌려주고, 틱마다 `each`를 부른다.
+fn gathering_days(warships: usize, mut each: impl FnMut(&Match)) -> Vec<i64> {
+    let mut world = archipelago(&[(4, warships)]);
+    (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
+    flood(&mut world, 2, &[20]);
+    flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+    (world.provinces[20].hub, world.provinces[23].hub) = (2, 3);
+    (20..23).for_each(|at| add_rail(&mut world, at, at + 1, 1));
+    add_division(&mut world, 0, 20, None);
+    let mut game = Match::new(world);
+    game.state.provinces[HOME].stock = 0;
+    let mut one = |game: &mut Match| {
+        let arrived = day(game, |g| {
+            for d in &mut g.state.divisions {
+                match d.location {
+                    at if at == p(4) => d.strength = 9700,
+                    at if at == p(20) => d.strength -= 20,
+                    _ => {}
+                }
+            }
+            g.state.provinces[23].stock = 5000 * PRODUCT;
+            g.state.provinces[4].stock = 0;
+            each(g);
+        });
+        arrived.0
+    };
+    (0..5).map(|_| one(&mut game)).collect()
+}
+
+/// 항구의 사단이 쓸 것으로 오고 있는 것을 배의 몫이 모인 것으로 세지 않는다. 세면 그만큼 덜 모아, 배가 늦게 떠난다.
+#[test]
+fn what_the_troops_at_the_port_will_use_is_not_gathered_for_the_ship() {
+    let days = gathering_days(1, |_| {});
+    assert!(days[1..].iter().all(|&day| day >= 150), "{days:?}");
+}
+
+/// 모았다가 보내는 동안에는 배가 없는 틱에도, 어느 항구에 어디로 갈 것을 모으는지 말한다. 군함이 없으면 모으지 않는다.
+#[test]
+fn a_port_tells_what_it_gathers_for() {
+    let mut idle = 0;
+    gathering_days(1, |game| {
+        let sails = !game.voyages().is_empty();
+        if game.state.tick > 24 && !sails {
+            assert_eq!(game.staff.gathering_ports(), [(p(20), p(4))]);
+            idle += 1;
+        }
+    });
+    assert!(idle > 48, "{idle}");
+    gathering_days(0, |game| assert_eq!(game.staff.gathering_ports(), []));
+}
+
+/// 모으는 중이라고 말한 두 항구 사이로는 하루 안에 배가 떠난다. 두 땅에 항구가 둘씩이어도, 다른 항구가 가져갈 것을 온다고
+/// 말하지 않는다.
+#[test]
+fn a_ship_leaves_within_a_day_between_the_ports_that_are_told() {
+    // 앞의 항구로 가는 철도, 섬의 두 허브, 레벨 1 허브의 창고, 섬의 사단에 남은 병력, 섬이 적과 맞닿는가.
+    let scenes = [
+        (1, [2, 2], 2000, 9700, false),
+        (2, [2, 2], 2000, 9000, false), // 앞의 항구에서는 모으지 않고 바로 싣는다
+        (1, [1, 1], 300, 9700, false),  // 첫 짝의 섬 쪽 항구가 곧 찬다
+        (1, [1, 1], 300, 9700, true),   // 전선을 채우느라 한 번 더 모은다
+        (1, [1, 3], 60, 9700, false),   // 첫 짝의 섬 쪽 항구에는 한꺼번에 받을 자리가 없다
+    ];
+    for (rail, hubs, storage, strength, front) in scenes {
+        let mut world = archipelago(&[(4, 1)]);
+        world.rules.economy.hub_storage[0] = storage * PRODUCT;
+        (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
+        flood(&mut world, 2, &[20, 24]);
+        flood(&mut world, 3, &[5]);
+        flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+        for (at, hub) in [(4, hubs[0]), (5, hubs[1]), (20, 2), (22, 3), (24, 1)] {
+            world.provinces[at].hub = hub;
+        }
+        world.provinces[24].factory = 1;
+        (20..22).for_each(|at| add_rail(&mut world, at, at + 1, rail));
+        (22..24).for_each(|at| add_rail(&mut world, at, at + 1, 1));
+        add_rail(&mut world, 4, 5, 1);
+        add_division(&mut world, 0, 5, None);
+        if front {
+            world.initial_control[6] = Some(side(1));
+        }
+        let mut game = Match::new(world);
+        game.state.provinces[HOME].stock = 0;
+        let (mut told, mut left) = (Vec::new(), Vec::new());
+        let mut seen = BTreeSet::new();
+        for _ in 0..6 * 24 {
+            for division in &mut game.state.divisions {
+                if [p(4), p(5)].contains(&division.location) {
+                    division.strength = strength;
+                }
+            }
+            game.state.provinces[22].stock = 5000 * PRODUCT;
+            (game.state.provinces[4].stock, game.state.provinces[5].stock) = (0, 0);
+            game.step();
+            let tick = game.state.tick;
+            let pairs = game.staff.gathering_ports();
+            assert!(pairs.len() <= 1, "{hubs:?} {storage}: {tick} {pairs:?}");
+            told.extend(pairs.iter().map(|&pair| (tick, pair)));
+            for send in &game.state.sends[0].list {
+                let sails = send.path.contains(&p(2)) || send.path.contains(&p(3));
+                if sails && seen.insert(send.id) {
+                    left.push((tick, (send.from(), send.to())));
+                }
+            }
+        }
+        for (tick, pair) in told.iter().filter(|(tick, _)| *tick <= 5 * 24) {
+            let mut ships = left.iter().filter(|(_, ship)| ship == pair);
+            let soon = ships.any(|(at, _)| (tick + 1..=tick + 24).contains(at));
+            assert!(soon, "{rail} {hubs:?} {storage}: {tick} {pair:?}");
+        }
+        if rail == 1 {
+            assert!(told.len() > 100, "{hubs:?} {storage}: {}", told.len());
+        }
     }
 }
 

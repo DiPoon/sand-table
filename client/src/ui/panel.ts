@@ -487,9 +487,14 @@ export class InfoPanel {
     if (!list.length) return;
     el("h3", "", this.root, title);
     const ul = el("ul", `traffic ${cls}`, this.root);
-    for (const { other, moved, left, lost } of list.slice(0, MOST_TRAFFIC)) {
+    for (const { other, moved, left, lost, gathers } of list.slice(0, MOST_TRAFFIC)) {
       const li = el("li", "", ul);
       el("span", "", li, name(this.provName(store, other)));
+      if (gathers) {
+        el("span", "job-status", li, S.trafficGathers);
+        li.title = S.trafficGathersHint;
+        continue;
+      }
       const rest = whole(Math.ceil(left));
       el("span", "job-status", li, moved > 0 ? S.trafficMoved(whole(moved), rest) : S.trafficWaits(rest));
       if (lost > 0) el("span", "job-status shortage", li, S.trafficLost(whole(Math.ceil(lost))));

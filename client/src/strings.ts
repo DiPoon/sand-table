@@ -792,6 +792,8 @@ export const S = {
   to: (name: string) => `→ ${name}`,
   trafficMoved: (n: string, left: string) => `+${n}/시간 · 남은 ${left}`,
   trafficWaits: (left: string) => `기다림 · 남은 ${left}`,
+  trafficGathers: "한꺼번에 보내려고 모으는 중",
+  trafficGathersHint: "가는 길에서 적 군함이 보급을 가라앉히므로, 조금씩 보내면 모두 잃음 · 항구에 모아 한꺼번에 보냄 · 지나는 바다에 내 군함을 함께 세우면 모으지 않고 바로 보냄",
   trafficMore: (n: number) => `외 ${n}곳`,
   roadTo: (name: string) => `길 → ${name}`,
   laneTo: (name: string) => `뱃길 → ${name}`,

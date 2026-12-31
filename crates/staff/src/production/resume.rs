@@ -165,6 +165,7 @@ impl Production {
         (mine.queued, mine.pent, mine.saving) = (theirs.queued, theirs.pent, theirs.saving);
         (mine.walled, mine.unpaid) = (theirs.walled, theirs.unpaid);
         (mine.shut, mine.severed) = (theirs.shut, theirs.severed);
+        mine.gathering = theirs.gathering;
         (mine.divisions, mine.works) = (theirs.divisions, theirs.works);
     }
 

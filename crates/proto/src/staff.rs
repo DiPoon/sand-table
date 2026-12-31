@@ -813,6 +813,7 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
     };
     let divisions = staff.lacking_divisions().iter();
     let works = staff.lacking_works().iter();
+    let gathering = staff.gathering_ports().iter();
     pb::SupplyPlan {
         rally: ids(staff.rally()),
         favored: staff.favored().iter().map(|a| a.0).collect(),
@@ -826,6 +827,12 @@ fn supply_plan(staff: &Staff) -> pb::SupplyPlan {
         shut: ids(staff.shut_ports()),
         forbidden: ids(staff.forbidden_waters()),
         severed: ids(staff.severed_ports()),
+        gathering: gathering
+            .map(|&(from, to)| pb::Gathering {
+                from: from.0,
+                to: to.0,
+            })
+            .collect(),
     }
 }
 

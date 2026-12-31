@@ -692,6 +692,8 @@ impl Shipping<'_, '_> {
         }
         pairs.sort_unstable();
         let (mut sent, mut open, mut gathering) = (0, false, None);
+        // 모인 것이 다음에 떠날 두 항구. 땅마다 하나만 알린다: 배는 늘 앞의 짝이 가져간다.
+        let mut next = None;
         for &(_, from, to) in &pairs {
             if missing < LOT || sent == MOST_VOYAGES {
                 break;
@@ -750,6 +752,10 @@ impl Shipping<'_, '_> {
                         _ => {
                             if self.gather_at(from, whole, here) {
                                 gathering = Some(from);
+                                // 다른 배가 이미 떠났으면 이 배는 떠나지 않을 수도 있다.
+                                if sent == 0 && next.is_none() && !self.is_thin(&sea, whole) {
+                                    next = Some((from, to));
+                                }
                             }
                             continue;
                         }
@@ -768,13 +774,22 @@ impl Shipping<'_, '_> {
             if most < LOT {
                 continue;
             }
+            let in_bursts = raided && inland.is_none();
             let amount = match inland {
                 Some(land) => self.relay(land, sea, most),
                 None => self.send(sea, most),
             };
             missing -= amount;
+            // 이것이 한꺼번에 떠나고 나면, 같은 두 항구 사이의 다음 배가 다시 쌓이기를 기다린다.
+            if sent == 0 && amount > 0 {
+                next = (in_bursts && missing >= LOT).then_some((from, to));
+            }
             *self.crossed.entry(pool).or_default() += amount;
             sent += usize::from(amount > 0);
+        }
+        if let Some(next) = next {
+            // 전선을 채우려고 한 번 더 볼 때에도 먼저 적은 것을 남긴다.
+            self.gathering.entry(pool).or_insert(next);
         }
         if !open && !pairs.is_empty() {
             self.shut.extend(pairs.iter().map(|pair| pair.2));
