@@ -1919,6 +1919,8 @@ pub mod broken_escort {
         NoWay = 3,
         /// the others go without these, that did not get to the shore
         LeftBehind = 4,
+        /// the shore where these were to board, or the way there, was taken. Those that are still in an escort go round
+        ShoreLost = 5,
     }
     impl Reason {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -1932,6 +1934,7 @@ pub mod broken_escort {
                 Self::SentAway => "REASON_SENT_AWAY",
                 Self::NoWay => "REASON_NO_WAY",
                 Self::LeftBehind => "REASON_LEFT_BEHIND",
+                Self::ShoreLost => "REASON_SHORE_LOST",
             }
         }
         /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1942,6 +1945,7 @@ pub mod broken_escort {
                 "REASON_SENT_AWAY" => Some(Self::SentAway),
                 "REASON_NO_WAY" => Some(Self::NoWay),
                 "REASON_LEFT_BEHIND" => Some(Self::LeftBehind),
+                "REASON_SHORE_LOST" => Some(Self::ShoreLost),
                 _ => None,
             }
         }
