@@ -234,6 +234,8 @@ export class Line implements LinePort {
   private numbered = 0;
   /** Those that the server has answered since the staff last got a message. */
   private heard: number[] = [];
+  /** What the staff ordered that does not come, since it last got a message: it would take the player's own for it later. */
+  private dropped: Uint8Array[] = [];
   /** The tick of the last view handed to the staff, -1 before a snapshot. */
   private fed = -1;
   /** The server keeps no plans of this match yet, so the next snapshot begins them: the first time in it, not a return to it. */
@@ -504,9 +506,12 @@ export class Line implements LinePort {
     return ws !== this.ws || key !== this.key;
   }
 
-  /** Tells the staff that something it ordered does not come: it would take the player's own for it later. */
+  /**
+   * Something the staff ordered does not come. It hears of that with the next message, as nothing it does hangs on that before
+   * the next view, and each request has it write its whole plan: with thousands refused at once the views would wait for those.
+   */
   private drop(cmd: Command["cmd"]) {
-    this.inform(dropped(cmd));
+    this.dropped.push(dropped(cmd));
   }
 
   /** Sends one command with the line's next number. Returns the number, or 0 if not sent. */
@@ -721,6 +726,7 @@ export class Line implements LinePort {
       this.numbers.clear();
       this.numbered = 0;
       this.works.clear();
+      this.dropped = [];
       this.byHand.clear();
       // What the server took and has yet to apply: the next view does not show it either. It has no number any more.
       msg.value.pendingCommands.forEach(({ cmd }, i) => {
@@ -752,7 +758,8 @@ export class Line implements LinePort {
     if (begins) this.begins = false;
     // An empty request keeps the turn: the page is told in the order things came.
     const heard = this.heard.length ? this.heard.splice(0) : undefined;
-    this.staff.ask(this.whole ? {} : { message: bytes, begins, heard }, (answer) => {
+    const refused = this.dropped.length ? this.dropped.splice(0) : undefined;
+    this.staff.ask(this.whole ? {} : { message: bytes, begins, heard, dropped: refused }, (answer) => {
       if (ws !== this.ws) return;
       if (this.past(ws, key)) {
         // The next match is open already. The page is still to be told how this one went.

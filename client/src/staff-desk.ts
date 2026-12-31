@@ -10,6 +10,8 @@ import type { StaffPort } from "./staff-link";
 export interface Request {
   /** The marches and changes of corps of the staff that the server answered before the message, by number (Staff.hear). */
   heard?: number[];
+  /** Works and sends of the staff that do not come, known before the message: a StaffOrder (DroppedCommand) each. */
+  dropped?: Uint8Array[];
   /** A ServerMessage, as it came. */
   message?: Uint8Array;
   /** With a Snapshot: the server keeps no plans of this match yet. They begin with the production list switched on. */
@@ -66,6 +68,7 @@ export function answer(staff: Staff, request: Request): Answer {
   }
   let changed = false;
   for (const number of request.heard ?? []) staff.hear(number);
+  for (const order of request.dropped ?? []) staff.order(order);
   if (request.message) {
     changed = staff.receive(request.message);
     if (request.begins) switchOn(staff);

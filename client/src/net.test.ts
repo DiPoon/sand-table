@@ -439,6 +439,11 @@ describe("Session with the staff", () => {
     staff.answer();
     staff.answer({ plan });
   }
+  /** The works and sends that the staff was told do not come. */
+  const dropped = () => staff.asked.flatMap((r) => (r.dropped ?? []).flatMap((bytes) => {
+    const { order } = fromBinary(StaffOrderSchema, bytes);
+    return order.case === "droppedCommand" ? [order.value.command?.cmd.case] : [];
+  }));
   const begun = () => staff.asked.map((r) => !!r.begins);
   const sent = (ws: FakeSocket) => ws.sent.flatMap((m) => (m.msg.case === "command" ? [m.msg.value] : []));
   const delta = (ws: FakeSocket, tick: bigint) => ws.deliver({ msg: { case: "delta", value: { tick } } });
@@ -571,39 +576,64 @@ describe("Session with the staff", () => {
     staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8), rail(1, 2, 1)] });
     const levels = () => sent(ws).map(({ cmd }) => (cmd.case === "build" || cmd.case === "buildRail") && cmd.value.level);
     expect(levels()).toEqual([3, 3, 1]);
-    // It is told, so that it does not take the player's work for its own.
-    const dropped = () => staff.asked.flatMap((r) => {
-      const order = r.order && fromBinary(StaffOrderSchema, r.order).order;
-      return order?.case === "droppedCommand" ? [order.value.command?.cmd.case] : [];
-    });
-    expect(dropped()).toEqual(["build", "buildRail"]);
-    staff.answer({});
-    staff.answer({});
     // However long the server takes: until a view has it.
     for (const tick of [7n, 8n, 9n]) {
       delta(ws, tick);
+      // It is told with the next view, so that it does not take the player's work for its own.
+      if (tick === 7n) expect(dropped()).toEqual(["build", "buildRail"]);
       staff.answer({ plan: {}, commands: [build(1, 7)] });
-      staff.answer({});
     }
     expect(levels()).toEqual([3, 3, 1]);
     const [{ clientSeq }] = sent(ws);
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 11n } } });
     delta(ws, 10n);
     staff.answer({ plan: {}, commands: [build(1, 7)] });
-    staff.answer({});
     delta(ws, 11n);
     staff.answer({ plan: {}, commands: [build(2, 7)] });
     expect(levels()).toEqual([3, 3, 1, 2]);
     // What the server refuses is told as well.
     const told = dropped().length;
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws).at(-1)!.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.INVALID_SITE } } });
+    delta(ws, 12n);
     expect(dropped()).toHaveLength(told + 1);
     // So is a send, which it would wait for: in the lobby the server takes none.
-    staff.answer({});
-    delta(ws, 12n);
     staff.answer({ plan: {}, commands: [{ cmd: { case: "send", value: { path: [1, 2], amount: 5n } } }] });
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws).at(-1)!.clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.MATCH_NOT_STARTED } } });
+    delta(ws, 13n);
     expect(dropped().at(-1)).toBe("send");
+  });
+
+  it("tells the staff of all that was refused at once, with the next view: it writes its whole plan for each request", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    const send = (amount: bigint) => ({ cmd: { case: "send" as const, value: { path: [1, 2], amount } } });
+    delta(ws, 6n);
+    staff.answer({ plan: {}, commands: [send(1n), send(2n), send(3n)] });
+    const asked = staff.asked.length;
+    const [first, ...rest] = sent(ws).map(({ clientSeq }) => ({ msg: { case: "commandResult" as const, value: { clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.SENDS_FULL } } }));
+    ws.deliver(first);
+    rest.forEach((r) => ws.deliver(r));
+    expect(staff.asked).toHaveLength(asked);
+    delta(ws, 7n);
+    expect(staff.asked).toHaveLength(asked + 1);
+    expect(dropped()).toEqual(["send", "send", "send"]);
+    staff.answer({});
+    delta(ws, 8n);
+    expect(dropped()).toHaveLength(3); // once each
+  });
+
+  it("does not tell a staff that starts over what the one before it ordered in vain", () => {
+    let ws = connect();
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    staff.answer({ plan: {}, commands: [{ cmd: { case: "send", value: { path: [1, 2], amount: 5n } } }] });
+    ws.deliver({ msg: { case: "commandResult", value: { clientSeq: sent(ws)[0].clientSeq, status: CommandStatus.REJECTED, reason: RejectReason.SENDS_FULL } } });
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    ws = FakeSocket.all.at(-1)!;
+    enter(ws, RUNNING);
+    delta(ws, 6n);
+    expect(dropped()).toEqual([]);
   });
 
   it("sends no products on their way before the match starts, and tells the staff so", () => {
@@ -613,17 +643,15 @@ describe("Session with the staff", () => {
     ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }] } } });
     staff.answer();
     const send = { cmd: { case: "send" as const, value: { path: [1, 2], amount: 5n } } };
-    const dropped = () => staff.asked.filter((r) => r.order && fromBinary(StaffOrderSchema, r.order).order.case === "droppedCommand").length;
     staff.answer({ plan: {}, commands: [send] });
     expect(sent(ws)).toEqual([]);
-    expect(dropped()).toBe(1);
-    staff.answer({});
     ws.deliver({ msg: { case: "matchStatus", value: { ...RUNNING } } });
+    expect(dropped()).toEqual(["send"]);
     staff.answer({});
     delta(ws, 6n);
     staff.answer({ plan: {}, commands: [send] });
     expect(sent(ws).map((c) => c.cmd.case)).toEqual(["send"]);
-    expect(dropped()).toBe(1);
+    expect(dropped()).toHaveLength(1);
   });
 
   it("leaves to the player what the player built before it joined again, too, until a view has it", () => {
@@ -636,7 +664,6 @@ describe("Session with the staff", () => {
     staff.answer({ plan: {}, commands: [build(1, 7), build(1, 8)] });
     const sites = () => sent(ws).map(({ cmd }) => cmd.case === "build" && cmd.value.provinces[0]);
     expect(sites()).toEqual([8]);
-    staff.answer({}); // it was told that the other does not come
     delta(ws, 6n);
     staff.answer({ plan: {}, commands: [build(4, 7)] });
     expect(sites()).toEqual([8, 7]);
@@ -674,7 +701,6 @@ describe("Session with the staff", () => {
     delta(ws, 7n);
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq, status: CommandStatus.ACCEPTED, applyTick: 8n } } });
     delta(ws, 8n);
-    staff.answer({}); // it was told that the first does not come
     staff.answer({ plan: {}, commands: [build(1, 9)] });
     expect(sites()).toEqual([8, 7, 9]); // the player's alone
     staff.answer({ plan: {}, commands: [build(3, 9)] });
@@ -694,8 +720,8 @@ describe("Session with the staff", () => {
     staff.answer({ plan: {} }); // that of tick 7
     ws.deliver({ msg: { case: "commandResult", value: { clientSeq: refused, status: CommandStatus.REJECTED, reason: RejectReason.NO_HUB } } });
     expect(results, "nothing the player asked for").toEqual([]);
-    const last = staff.asked.at(-1)!;
-    expect(fromBinary(StaffOrderSchema, last.order!).order.case).toBe("droppedCommand");
+    delta(ws, 9n);
+    expect(dropped()).toEqual(["raise"]);
   });
 
   describe("a corps that the server does not dissolve", () => {
