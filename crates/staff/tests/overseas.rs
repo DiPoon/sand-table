@@ -1385,6 +1385,70 @@ fn a_port_tells_what_it_gathers_for() {
     gathering_days(0, |game| assert_eq!(game.staff.gathering_ports(), []));
 }
 
+/// 모으는 중이라고 말한 두 항구 사이로는 하루 안에 배가 떠난다. 두 땅에 항구가 둘씩이어도, 다른 항구가 가져갈 것을 온다고
+/// 말하지 않는다.
+#[test]
+fn a_ship_leaves_within_a_day_between_the_ports_that_are_told() {
+    // 앞의 항구로 가는 철도, 섬의 두 허브, 레벨 1 허브의 창고, 섬의 사단에 남은 병력.
+    let scenes = [
+        (1, [2, 2], 2000, 9700),
+        (2, [2, 2], 2000, 9000), // 앞의 항구에서는 모으지 않고 바로 싣는다
+        (1, [1, 1], 300, 9700),  // 첫 짝의 섬 쪽 항구가 곧 찬다
+        (1, [1, 3], 60, 9700),   // 첫 짝의 섬 쪽 항구에는 한꺼번에 받을 자리가 없다
+    ];
+    for (rail, hubs, storage, strength) in scenes {
+        let mut world = archipelago(&[(4, 1)]);
+        world.rules.economy.hub_storage[0] = storage * PRODUCT;
+        (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
+        flood(&mut world, 2, &[20, 24]);
+        flood(&mut world, 3, &[5]);
+        flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+        for (at, hub) in [(4, hubs[0]), (5, hubs[1]), (20, 2), (22, 3), (24, 1)] {
+            world.provinces[at].hub = hub;
+        }
+        world.provinces[24].factory = 1;
+        (20..22).for_each(|at| add_rail(&mut world, at, at + 1, rail));
+        (22..24).for_each(|at| add_rail(&mut world, at, at + 1, 1));
+        add_rail(&mut world, 4, 5, 1);
+        add_division(&mut world, 0, 5, None);
+        let mut game = Match::new(world);
+        game.state.provinces[HOME].stock = 0;
+        let (mut told, mut left) = (Vec::new(), Vec::new());
+        let mut seen = BTreeSet::new();
+        for _ in 0..6 * 24 {
+            for division in &mut game.state.divisions {
+                if [p(4), p(5)].contains(&division.location) {
+                    division.strength = strength;
+                }
+            }
+            game.state.provinces[22].stock = 5000 * PRODUCT;
+            (game.state.provinces[4].stock, game.state.provinces[5].stock) = (0, 0);
+            game.step();
+            let tick = game.state.tick;
+            told.extend(
+                game.staff
+                    .gathering_ports()
+                    .iter()
+                    .map(|&pair| (tick, pair)),
+            );
+            for send in &game.state.sends[0].list {
+                let sails = send.path.contains(&p(2)) || send.path.contains(&p(3));
+                if sails && seen.insert(send.id) {
+                    left.push((tick, (send.from(), send.to())));
+                }
+            }
+        }
+        for (tick, pair) in told.iter().filter(|(tick, _)| *tick <= 5 * 24) {
+            let mut ships = left.iter().filter(|(_, ship)| ship == pair);
+            let soon = ships.any(|(at, _)| (tick + 1..=tick + 24).contains(at));
+            assert!(soon, "{rail} {hubs:?} {storage}: {tick} {pair:?}");
+        }
+        if rail == 1 {
+            assert!(told.len() > 100, "{hubs:?} {storage}: {}", told.len());
+        }
+    }
+}
+
 /// 시험할 만큼이 항구에 없고 안쪽의 철도가 가늘어도, 항구로 모은 다음에 시험한다. 그러지 않으면 군함이 떠난 뒤에도 바닷길이
 /// 끝내 열리지 않는다. 항구에 조금 남아 있어도 같다.
 #[test]
