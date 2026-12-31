@@ -6,7 +6,8 @@
 //!   차지하면 이어서 칠한다. 화면에는 한 도시로 뻗는 쐐기로 보인다.
 //! - **본토 섬멸**: 그 나라와의 국경에 보이는 적보다 크게 앞서면 땅 전체를 한꺼번에 친다.
 //!
-//! 빼앗긴 제 땅을 되찾는 것도 공세 하나다. 빼앗긴 칸을 칠한다.
+//! 빼앗긴 제 땅을 되찾는 것도 공세 하나다. 빼앗긴 칸을 칠한다. 끊긴 제 사단을 구하는 것은 따로 벌이는 작은
+//! 공세이고, 그 계획은 `relief.rs`가 세운다.
 
 use alloc::vec::Vec;
 
@@ -25,6 +26,8 @@ pub enum Goal {
     Nation(FactionId),
     /// 빼앗긴 제 땅을 되찾는다.
     Home,
+    /// 보급이 끊긴 제 사단에게 길을 연다. 다른 공세와 함께 벌일 수 있다.
+    Relief,
 }
 
 /// 벌이고 있는 공세.
@@ -79,20 +82,20 @@ pub enum Course {
 }
 
 /// 치는 데 쓸 군단들.
-struct Force {
-    corps: Vec<ArmyId>,
+pub(crate) struct Force {
+    pub corps: Vec<ArmyId>,
     /// 군단의 힘을 더한 것.
-    power: i64,
+    pub power: i64,
     /// 그 땅의 군단이 하나뿐이라 절반은 국경에 남는가.
-    lone: bool,
-    walk: u32,
+    pub lone: bool,
+    pub walk: u32,
     /// 사단의 수.
     divisions: usize,
 }
 
 impl Force {
     /// 치는 데 쓰는 힘.
-    fn striking(&self) -> i64 {
+    pub fn striking(&self) -> i64 {
         striking(self.power, self.lone)
     }
 }
@@ -102,14 +105,14 @@ fn striking(power: i64, lone: bool) -> i64 {
 }
 
 /// 보이는 적의 힘의 몇 ‰인가. 적이 보이지 않으면 아주 크다.
-fn ratio(power: i64, foes: i64) -> i64 {
+pub(crate) fn ratio(power: i64, foes: i64) -> i64 {
     power * 1000 / foes.max(1)
 }
 
 /// `foes`가 지키는 `area`를 칠 군단을 고른다. 가까운 군단부터, 넉넉해질 때까지 부른다. 그 땅에 있는 군의
 /// `share` ‰까지만 쓴다. 군단은 나누지 않으므로 첫 군단만은 그것을 넘어도 되지만, 그래도 [`tuning::KEEP`]은
 /// 남아야 한다. 모자라면 `None`이다.
-fn muster(
+pub(crate) fn muster(
     ground: &Ground,
     corps: &[Corps],
     piece: usize,
@@ -185,7 +188,12 @@ fn muster(
 }
 
 /// 군단이 하나뿐인 땅에서는 그 군단이 치면서 국경도 지킨다: 국경을 함께 칠하면 지역 점령이 절반을 남긴다.
-fn with_border(ground: &Ground, corps: &[Corps], piece: usize, area: &[ProvinceId]) -> Task {
+pub(crate) fn with_border(
+    ground: &Ground,
+    corps: &[Corps],
+    piece: usize,
+    area: &[ProvinceId],
+) -> Task {
     let mut cells = area.to_vec();
     if corps.iter().filter(|c| c.piece == Some(piece)).count() == 1 {
         cells.extend(&ground.pieces[piece].border);
@@ -319,7 +327,7 @@ pub(crate) fn recover(
 }
 
 /// 가장 값진 것. 같으면 앞의 땅의 것이다(제 땅끼리라 다른 나라와 견주는 것이 아니다).
-fn best(plans: impl Iterator<Item = Plan>) -> Option<Plan> {
+pub(crate) fn best(plans: impl Iterator<Item = Plan>) -> Option<Plan> {
     plans.reduce(|a, b| if b.worth > a.worth { b } else { a })
 }
 
@@ -372,6 +380,8 @@ impl Offensive {
         match self.goal {
             Goal::Nation(_) if !self.lone => Duty::Strike,
             Goal::Nation(_) | Goal::Home => Duty::Both,
+            // 며칠이면 끝난다. 그 때문에 군단장을 바꾸지 않는다.
+            Goal::Relief => Duty::Guard,
         }
     }
 
@@ -393,11 +403,11 @@ impl Offensive {
         self.corps.retain(on);
         let left = |&p: &ProvinceId| match self.goal {
             Goal::Nation(nation) => ground.owner(p) == Some(nation),
-            Goal::Home => ground.hostile(p),
+            Goal::Home | Goal::Relief => ground.hostile(p),
         };
         let left = self.area.iter().copied().filter(|p| left(p)).count();
         let done = (self.area.len() - left) * 1000 >= self.area.len() * tuning::DONE;
-        if self.corps.is_empty() || left == 0 || (done && self.goal != Goal::Home) {
+        if self.corps.is_empty() || left == 0 || (done && matches!(self.goal, Goal::Nation(_))) {
             return Course::Done;
         }
         let ours = ground.troops().filter(|d| !d.retreating).filter(|d| {

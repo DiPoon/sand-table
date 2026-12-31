@@ -1577,3 +1577,219 @@ fn the_first_division_is_raised_where_the_stock_is_largest() {
         assert_eq!(raised, [cell(at)], "{stocks:?}");
     }
 }
+
+/// 1번의 땅에서 동쪽으로 두 칸 떨어진 2번의 땅 한 칸에 1번의 사단이 끊겨 있는 판. 1번은 지키는 나라이고 0번의
+/// 땅도 가져 국경이 동쪽에만 있다.
+///
+/// 군단은 세워 둔 채 시작한다. `ours`는 이어진 땅의 사단, `trapped`는 끊긴 사단의 (수, 조직력), `between`은 사이의 칸마다
+/// 선 2번의 사단이다.
+fn with_a_pocket(ours: usize, trapped: (usize, i32), between: usize) -> Match {
+    let mut world = strips([0, ours, 0]);
+    let east = add_army(&mut world, 1, "끊긴 군단");
+    for _ in 0..trapped.0 {
+        add_division(&mut world, 1, POCKET, Some(east));
+    }
+    for at in WAY {
+        for _ in 0..between {
+            add_division(&mut world, 2, at, None);
+        }
+    }
+    for (index, p) in world.provinces.iter_mut().enumerate() {
+        if index % 15 >= 10 {
+            (p.hub, p.factory) = (0, 0);
+        }
+        if index % 15 < 5 {
+            world.initial_control[index] = Some(nation(1));
+        }
+    }
+    // 2번이 지지 않게 구석에 공장 하나를 남긴다.
+    (world.provinces[89].hub, world.provinces[89].factory) = (1, 3);
+    world.initial_control[POCKET] = Some(nation(1));
+    let mut game = Match::new(world, &[None, DEFEND, None]);
+    for d in &mut game.state.divisions {
+        if d.location == cell(POCKET) {
+            d.org = trapped.1;
+        }
+    }
+    game
+}
+
+/// [`with_a_pocket`]의 끊긴 칸과, 이어진 땅에서 거기로 가는 가장 짧은 길. 셋째 가로줄이다.
+const POCKET: usize = 2 * 15 + 12;
+const WAY: [usize; 2] = [2 * 15 + 10, 2 * 15 + 11];
+
+fn relief(game: &Match) -> Option<&Offensive> {
+    game.opponent(1).general().relief()
+}
+
+/// `ticks`틱 안에 1번의 땅이 하나로 이어지는가.
+fn joins_within(game: &mut Match, ticks: u64) -> bool {
+    for _ in 0..ticks {
+        if game.pieces(1).len() == 1 {
+            return true;
+        }
+        game.tick();
+    }
+    false
+}
+
+/// 끊긴 사단이 지쳐 스스로 나오지 못하면 밖에서 그 길만 열고, 이으면 거둔다. 적이 선 칸은 돌아간다.
+#[test]
+fn a_weary_pocket_is_opened_from_outside() {
+    let around = vec![15 + 10, 15 + 11, 15 + 12];
+    for (between, way) in [(0, WAY.to_vec()), (1, around)] {
+        let mut game = with_a_pocket(24, (2, 100), between);
+        game.run(2 * tuning::JUDGE_EVERY);
+        let going = relief(&game).expect("구하러 나선다").clone();
+        let area: Vec<_> = going.area.iter().map(|p| p.index()).collect();
+        assert_eq!(area, way);
+        let pocket = game.state.divisions.iter();
+        let mut pocket = pocket.filter(|d| d.location == cell(POCKET));
+        assert!(pocket.all(|d| going.corps.iter().all(|c| d.army != Some(c.0))));
+        assert!(joins_within(&mut game, 150));
+        game.run(2 * tuning::JUDGE_EVERY);
+        assert_eq!(relief(&game), None);
+        // 지키는 나라는 그 길 말고 다른 남의 땅을 얻지 않는다.
+        assert_eq!(game.land(1).len(), 60 + 1 + way.len());
+    }
+}
+
+/// 길에 선 적이 강하거나, 사이가 너무 멀거나, 끊긴 땅에 허브가 있으면 나서지 않는다. 그 하나씩을 되돌리면 나선다.
+#[test]
+fn a_pocket_is_left_when_it_cannot_or_need_not_be_opened() {
+    let starts = |game: &mut Match| {
+        (0..60).any(|_| {
+            game.tick();
+            relief(game).is_some()
+        })
+    };
+    assert!(starts(&mut with_a_pocket(8, (2, 100), 1)));
+    assert!(!starts(&mut with_a_pocket(8, (2, 100), 6)), "강한 적");
+
+    let mut far = with_a_pocket(8, (2, 100), 0);
+    let (near, away) = (cell(POCKET), cell(POCKET + 2));
+    far.give(&[POCKET], 2);
+    far.give(&[POCKET + 2], 1);
+    for d in far
+        .state
+        .divisions
+        .iter_mut()
+        .filter(|d| d.location == near)
+    {
+        d.location = away;
+    }
+    assert!(!starts(&mut far), "네 칸 떨어진 곳");
+
+    let mut fed = with_a_pocket(8, (2, 100), 0);
+    fed.state.provinces[POCKET].hub = 1;
+    assert!(!starts(&mut fed), "허브가 있는 곳");
+    fed.state.provinces[POCKET].hub = 0;
+    assert!(starts(&mut fed));
+
+    let mut dry = with_a_pocket(8, (2, 100), 0);
+    for p in &mut dry.state.provinces {
+        if p.controller == Some(nation(1)) {
+            (p.hub, p.factory) = (0, 0);
+        }
+    }
+    assert!(!starts(&mut dry), "이어 봐야 보급이 없다");
+}
+
+/// 갇힌 사단이 없어지면 거둔다. 길에 강한 적이 들어서도 거두고, 그때는 한동안 다시 나서지 않는다.
+#[test]
+fn a_relief_is_called_off_when_it_is_pointless_or_beaten() {
+    let begun = || {
+        let mut game = with_a_pocket(8, (2, 100), 0);
+        for _ in 0..2 * tuning::JUDGE_EVERY {
+            if relief(&game).is_some() {
+                return game;
+            }
+            game.tick();
+        }
+        panic!("구하러 나서지 않는다")
+    };
+    let mut lost = begun();
+    let pocket = cell(POCKET);
+    lost.state.divisions.retain(|d| d.location != pocket);
+    lost.run(tuning::JUDGE_EVERY);
+    assert_eq!(relief(&lost), None);
+
+    let mut beaten = begun();
+    let known: Vec<_> = beaten.state.divisions.iter().map(|d| d.id).collect();
+    // 우리 국경에서 보이는, 길의 첫 칸이다.
+    seize_cells(&mut beaten, &WAY[..1], 2, 20);
+    beaten.run(tuning::JUDGE_EVERY);
+    assert_eq!(relief(&beaten), None);
+    // 적이 다시 비켜도 쉬는 동안은 기다린다.
+    beaten.state.divisions.retain(|d| known.contains(&d.id));
+    let since = beaten.state.tick;
+    while relief(&beaten).is_none() {
+        beaten.give(&WAY, 2);
+        beaten.tick();
+        assert!(beaten.state.tick < since + 2 * tuning::REST);
+    }
+    assert!(beaten.state.tick >= since + tuning::REST - tuning::JUDGE_EVERY);
+}
+
+/// 밖에서 열 힘이 없으면 안의 성한 군단이 모두 뚫고 나온다. 지친 군단은 나서지 않는다.
+#[test]
+fn a_fresh_pocket_breaks_out_when_nobody_can_come() {
+    for (org, goes) in [(1000, true), (500, false)] {
+        let mut game = with_a_pocket(1, (6, org), 1);
+        let mut inside = game.state.divisions.iter();
+        let corps = inside.find(|d| d.location == cell(POCKET)).unwrap().army;
+        game.run(2 * tuning::JUDGE_EVERY);
+        assert_eq!(relief(&game).is_some(), goes, "조직력 {org}");
+        if goes {
+            let going = relief(&game).unwrap();
+            assert_eq!(
+                going.corps.iter().map(|c| Some(c.0)).collect::<Vec<_>>(),
+                [corps]
+            );
+            assert!(joins_within(&mut game, 150));
+        }
+    }
+}
+
+/// 남의 나라를 치는 동안에도 다른 군단으로 구하러 간다. 어느 쪽을 먼저 벌였든 한 군단을 함께 쓰지 않는다: 나머지가
+/// 지쳤으면 나중 것은 벌이지 않는다.
+#[test]
+fn a_pocket_is_opened_while_another_offensive_goes_on() {
+    for (relief_first, others_are_worn) in
+        [(true, false), (true, true), (false, false), (false, true)]
+    {
+        let mut game = with_a_pocket(24, (2, 100), 0);
+        game.opponents[1] = Some(Opponent::of(&game.world, nation(1), Policy::Attack));
+        let mut together = 0;
+        // 국경을 세운 다음 치러 나설 때를 지나도록 본다.
+        for _ in 0..2 * tuning::SETTLE {
+            let general = game.opponent(1).general();
+            let struck = general.offensive().is_some();
+            let all = general.relief().into_iter().chain(general.offensive());
+            let out: Vec<_> = all.flat_map(|o| o.corps.clone()).collect();
+            // 허브가 있는 동안은 끊긴 땅이 아니다.
+            game.state.provinces[POCKET].hub = u8::from(!relief_first && !struck);
+            for d in &mut game.state.divisions {
+                if out.iter().any(|c| d.army == Some(c.0)) {
+                    // 먼저 끝나지 않게 붙들어 둔다.
+                    d.progress = 0;
+                } else if others_are_worn && !out.is_empty() {
+                    d.strength = 6000;
+                }
+            }
+            game.tick();
+            let (Some(relief), Some(offensive)) = (relief(&game), game.offensive(1)) else {
+                continue;
+            };
+            together += 1;
+            for (id, _) in &relief.corps {
+                assert!(offensive.corps.iter().all(|c| c.0 != *id), "{id:?}");
+            }
+        }
+        assert_eq!(
+            together > 0,
+            !others_are_worn,
+            "구하기가 먼저 {relief_first}"
+        );
+    }
+}
