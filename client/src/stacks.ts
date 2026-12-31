@@ -65,17 +65,19 @@ export class Places {
 export function stacks<M extends Member>(
   divisions: readonly M[], place: Int32Array, sites: readonly Point[], apart: (d: M) => boolean = () => false,
 ): Stack<M>[] {
-  const by = new Map<string, Stack<M>>();
+  const by = new Map<number, Stack<M>[]>(); // of each place: there are few, and a text for each division takes longer
   for (const d of divisions) {
     const own = apart(d);
-    const key = `${place[d.province]} ${d.faction}${own ? " apart" : ""}`;
-    let s = by.get(key);
-    if (!s) by.set(key, (s = { key, faction: d.faction, members: [], apart: own, at: { x: 0, y: 0 } }));
+    const at = place[d.province];
+    let here = by.get(at);
+    if (!here) by.set(at, (here = []));
+    let s = here.find((s) => s.faction === d.faction && s.apart === own);
+    if (!s) here.push((s = { key: `${at} ${d.faction}${own ? " apart" : ""}`, faction: d.faction, members: [], apart: own, at: { x: 0, y: 0 } }));
     s.members.push(d);
     s.at.x += sites[d.province].x;
     s.at.y += sites[d.province].y;
   }
-  const out = [...by].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, s]) => s);
+  const out = [...by.values()].flat().sort((a, b) => (a.key < b.key ? -1 : 1));
   for (const s of out) s.at = { x: s.at.x / s.members.length, y: s.at.y / s.members.length };
   return out;
 }
@@ -94,13 +96,25 @@ const STRAY = 20;
 
 /** For each box the indices of those of the others that it can touch while neither goes further than `way` in all. */
 function near(boxes: readonly Box[], others: readonly Box[], way: number): number[][] {
+  // From left to right, so that each is compared with those of about its column only: seen from near, there are a
+  // thousand over the whole land, and most are far from each other.
+  const across = others.map((_, k) => k).sort((a, b) => others[a].x - others[b].x);
+  const widest = others.reduce((most, b) => Math.max(most, b.w), 0);
   return boxes.map((a) => {
     const out: number[] = [];
-    for (let k = 0; k < others.length; k++) {
-      const b = others[k];
-      if (b !== a && Math.abs(a.x - b.x) < (a.w + b.w) / 2 + way && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + way) out.push(k);
+    const reach = (a.w + widest) / 2 + way + 1; // one more, for what rounding takes
+    let [low, high] = [0, across.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (others[across[middle]].x <= a.x - reach) low = middle + 1;
+      else high = middle;
     }
-    return out;
+    for (; low < across.length; low++) {
+      const b = others[across[low]];
+      if (b.x >= a.x + reach) break;
+      if (b !== a && Math.abs(a.x - b.x) < (a.w + b.w) / 2 + way && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + way) out.push(across[low]);
+    }
+    return out.sort((a, b) => a - b);
   });
 }
 

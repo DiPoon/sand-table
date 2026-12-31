@@ -107,8 +107,12 @@ it("a crowd is drawn corps by corps, in the same order wherever its divisions st
 describe("what is drawn of the ways", () => {
   // A row of provinces, 100 apart, and a renderer without a screen that counts what it draws.
   const LONG = 30;
-  interface Scene { count: number; selected?: number; queued?: boolean; width?: number; army?: number; at?: (id: number) => number; walks?: (id: number) => boolean; left?: boolean; posts?: boolean }
-  const draw = ({ count, selected = 0, queued = false, width = 100 * LONG, army = 7, at = (id) => id % (LONG - 2), walks = () => true, left = false, posts = false }: Scene) => {
+  interface Scene { count: number; selected?: number; queued?: boolean; width?: number; army?: number; at?: (id: number) => number; walks?: (id: number) => boolean; left?: boolean; posts?: boolean;
+    /** Other provinces, and the way that a division takes over them. */
+    land?: { x: number; y: number }[]; way?: (id: number) => number[];
+    /** How far down the land is on the screen in each drawing. Only the last one counts. */
+    downs?: number[] }
+  const draw = ({ count, selected = 0, queued = false, width = 100 * LONG, army = 7, at = (id) => id % (LONG - 2), walks = () => true, left = false, posts = false, land, way, downs = [0] }: Scene) => {
     // A path knows its circles, and its corners from one closing to the next.
     vi.stubGlobal("Path2D", class {
       arcs: number[] = [];
@@ -120,7 +124,7 @@ describe("what is drawn of the ways", () => {
       addPath() {}
       closePath() { this.shapes.push(this.open); }
     });
-    const filled: { arcs: number[]; shapes: number[][][] }[] = [];
+    let filled: { arcs: number[]; shapes: number[][][] }[] = [];
     const calls = { stroke: 0, fill: 0 };
     const queues: string[] = []; // the colour of each broken line to what is queued
     let dash = "";
@@ -134,23 +138,26 @@ describe("what is drawn of the ways", () => {
       if (name in calls) calls[name as keyof typeof calls]++;
       if (name === "stroke") lines.push(`${String(pen.strokeStyle)} ${String(pen.lineWidth)}`);
     };
-    const sites = Array.from({ length: LONG }, (_, i) => ({ x: 100 * i, y: 50 }));
+    const sites = land ?? Array.from({ length: LONG }, (_, i) => ({ x: 100 * i, y: 50 }));
     const routes = new Routes(sites);
     const renderer = Object.assign(Object.create(Renderer.prototype), {
       ctx: new Proxy({}, { get: (_, name) => counted(name), set: (_, name, value) => ((pen[name] = value), true) }),
-      geo: { sites, spacing: Array(LONG).fill(100) },
+      geo: { sites, spacing: Array(sites.length).fill(100) },
       st: {}, width, height: 100, crowds: { held: false, others: false, posts },
     });
     const placed = Array.from({ length: count }, (_, id) => {
       const province = at(id);
       const step = left ? -1 : 1;
-      const path = walks(id) ? [province + step, province + 2 * step] : [];
+      const path = way ? way(id) : walks(id) ? [province + step, province + 2 * step] : [];
       const d = { id, own: true, faction: 1, army: 7, province, path, waypoints: queued ? [LONG - 1] : [], post: queued ? -1 : LONG - 1, halt: 0, retreating: false };
-      return { d, x: 100 * province, y: 50, w: 0, h: 0, route: routes.of(d) };
+      return { d, ...sites[province], w: 0, h: 0, route: routes.of(d) };
     });
     const hl = { army, picked: new Set(), pending: [], selected: new Set(placed.slice(0, selected).map((p) => p.d.id)) };
-    const cam = { scale: 1, toScreen: (p: { x: number; y: number }) => p };
-    renderer.drawWays({ army: () => ({ place: 1 }), attacks: () => false }, cam, hl, placed, new Set([7]));
+    for (const down of downs) {
+      filled = [];
+      const cam = { scale: 1, toScreen: (p: { x: number; y: number }) => ({ x: p.x, y: p.y + down }) };
+      renderer.drawWays({ army: () => ({ place: 1 }), attacks: () => false }, cam, hl, placed.map((p) => ({ ...p, y: p.y + down })), new Set([7]));
+    }
     vi.unstubAllGlobals();
     const { held, others } = (renderer as unknown as { crowds: { held: boolean; others: boolean } }).crowds;
     return { calls, lines, queues, filled, crowds: { held, others } };
@@ -214,6 +221,24 @@ describe("what is drawn of the ways", () => {
       expect(wings).toHaveLength(2);
       for (const wing of wings) expect(wing).toBeGreaterThan(tip);
     }
+  });
+
+  it("has every way of a crowd, though thousands share a few", () => {
+    const ends = draw({ count: 300, at: (id) => [3, 10, 20][id % 3] }).filled.flatMap((f) => f.arcs);
+    expect(ends.sort((a, b) => a - b)).toEqual([500, 1200, 2200]);
+    // From one province to several others.
+    const forks = draw({ count: 300, at: () => 10, way: (id) => [[11, 12], [11, 13], [9]][id % 3] }).filled.flatMap((f) => f.arcs);
+    expect(forks.sort((a, b) => a - b)).toEqual([900, 1200, 1300]);
+  });
+
+  it("sees anew in each drawing which ways are on the screen", () => {
+    // Around the corner of the screen, up and then to the right. Once the land is further down, the end is in sight.
+    const land = [{ x: -200, y: 50 }, { x: -200, y: -100 }, { x: 50, y: -100 }];
+    const seen = (downs: number[]) => draw({ count: 100, land, way: () => [1, 2], at: () => 0, width: 100, downs }).filled.flatMap((f) => f.arcs);
+    expect(seen([0])).toEqual([]);
+    expect(seen([150])).toEqual([50]);
+    expect(seen([0, 150])).toEqual([50]);
+    expect(seen([150, 0])).toEqual([]);
   });
 
   it("joins what is queued by how many are in hand, and by how many are not", () => {
