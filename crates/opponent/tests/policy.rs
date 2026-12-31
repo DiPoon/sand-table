@@ -1999,6 +1999,48 @@ fn closing_in_goes_on_beside_another_offensive() {
     }
 }
 
+/// 끊긴 제 사단을 구할 때도 끊긴 적을 치는 군단은 부르지 않는다: 그 군단 말고는 다 지쳤으면 구하러 나서지 않는다.
+#[test]
+fn a_relief_leaves_the_corps_that_closes_in() {
+    for others_are_worn in [false, true] {
+        let mut world = with_a_ring(32, 2, 0).world;
+        let cut_off = add_army(&mut world, 1, "끊긴 군단");
+        for _ in 0..2 {
+            add_division(&mut world, 1, POCKET, Some(cut_off));
+        }
+        world.initial_control[POCKET] = Some(nation(1));
+        world.provinces[POCKET].factory = 0;
+        let mut game = Match::new(world, &[None, ATTACK, None]);
+        game.run(3 * tuning::JUDGE_EVERY);
+        let mut ours = game.state.divisions.iter();
+        let fresh = ours.find(|d| d.faction == nation(1)).unwrap().army;
+        assert!(fresh.is_some());
+        let mut together = 0;
+        for _ in 0..2 * tuning::SETTLE {
+            // 끊긴 적을 치러 나선 다음에 제 사단이 끊긴다. 허브가 있는 동안은 끊긴 땅이 아니다.
+            game.state.provinces[POCKET].hub = u8::from(pocket(&game).is_none());
+            for d in &mut game.state.divisions {
+                // 먼저 끝나지 않게 붙들어 둔다.
+                d.progress = 0;
+                if d.location == cell(POCKET) {
+                    d.org = 100;
+                } else if others_are_worn && d.faction == nation(1) && d.army != fresh {
+                    d.strength = 6000;
+                }
+            }
+            game.tick();
+            let (Some(ring), Some(relief)) = (pocket(&game), relief(&game)) else {
+                continue;
+            };
+            together += 1;
+            for (id, _) in &ring.corps {
+                assert!(relief.corps.iter().all(|c| c.0 != *id), "{id:?}");
+            }
+        }
+        assert_eq!(together > 0, !others_are_worn, "{together}");
+    }
+}
+
 /// 빼앗긴 제 땅에 갇힌 적은 한 공세만 맡는다: 되찾으러 간 곳에 또 가지 않고, 끊긴 적을 치러 간 곳을 되찾으러 또
 /// 나서지 않는다.
 #[test]
@@ -2067,6 +2109,23 @@ fn a_standoff_on_the_only_front_is_broken_with_everything() {
         }
         assert_eq!(struck, goes, "적이 칸마다 {beyond}, 다른 이웃 {other}");
     }
+}
+
+/// 오래 서 있다가 다 부를 때도 힘의 비가 되면 거기서 그만 부른다: 군단 넷 가운데 셋으로 되면 하나는 남는다.
+#[test]
+fn a_standoff_is_broken_with_no_more_than_it_takes() {
+    let mut world = with_a_ring(32, 0, 3).world;
+    world.initial_control[RINGED] = Some(nation(1));
+    let mut game = Match::new(world, &[None, ATTACK, None]);
+    game.run(tuning::STANDOFF - 1);
+    assert_eq!(game.offensive(1), None);
+    game.until_offensive(1, 3 * tuning::JUDGE_EVERY);
+    let sent = &game.offensive(1).unwrap().corps;
+    let ours = |d: &&sim::Division| d.faction == nation(1);
+    let all: BTreeSet<_> = (game.state.divisions.iter().filter(ours))
+        .filter_map(|d| d.army)
+        .collect();
+    assert_eq!((sent.len(), all.len()), (3, 4));
 }
 
 /// 서 있던 동안은 우리 땅이 바뀌거나 공세가 끝난 때부터 다시 세고, 지키다가 깨어난 나라는 깨어난 때부터 센다.
