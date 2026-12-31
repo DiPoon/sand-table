@@ -103,7 +103,8 @@ export class PlanReader {
         left += end - from;
         continue;
       }
-      // Its number is what it starts with. Should it not be, it is only read anew each time.
+      // Its number is what it starts with. Those of which it is not all count as number 0, so that each is compared with
+      // the last of them: read anew more often, never wrong, as the same bytes are the same division.
       reader.at = at;
       const id = at < end && reader.varint() === PLAN_ID * 8 ? reader.varint() : 0;
       reader.at = end;
