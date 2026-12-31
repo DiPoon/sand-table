@@ -12,6 +12,7 @@ use crate::lanes::Lanes;
 use crate::navy::{Landing, Navy};
 use crate::offensive::{self, Course, Goal, Offensive, Plan};
 use crate::organize::{self, Corps};
+use crate::relief;
 use crate::tuning;
 use crate::{Policy, Start};
 
@@ -40,6 +41,8 @@ pub struct General {
     judged: Option<u64>,
     /// 벌이고 있는 공세. 한 번에 하나다.
     offensive: Option<Offensive>,
+    /// 보급이 끊긴 제 사단을 구하는 공세. 위의 것과 다른 군단으로, 함께 벌인다.
+    relief: Option<Offensive>,
     /// 치고 있는 나라와, 마지막으로 치던 틱. 그 나라가 지거나, 꺾이거나, 다시 치지 못한 지 오래될 때까지
     /// 다른 나라를 고르지 않는다.
     target: Option<(FactionId, u64)>,
@@ -47,6 +50,8 @@ pub struct General {
     rest: u64,
     /// 이때까지는 제 땅을 되찾으러 나서지 않는다.
     home_rest: u64,
+    /// 이때까지는 끊긴 사단을 구하러 나서지 않는다.
+    relief_rest: u64,
     /// 꺾인 나라와, 다시 고를 수 있는 틱.
     shunned: Vec<(FactionId, u64)>,
     /// 얼마 전에 빼앗긴 제 땅.
@@ -75,9 +80,11 @@ impl General {
             control: Vec::new(),
             judged: None,
             offensive: None,
+            relief: None,
             target: None,
             rest: 0,
             home_rest: 0,
+            relief_rest: 0,
             shunned: Vec::new(),
             losses: Vec::new(),
             list_due: 0,
@@ -94,6 +101,11 @@ impl General {
     /// 벌이고 있는 공세.
     pub fn offensive(&self) -> Option<&Offensive> {
         self.offensive.as_ref()
+    }
+
+    /// 보급이 끊긴 제 사단을 구하는 공세.
+    pub fn relief(&self) -> Option<&Offensive> {
+        self.relief.as_ref()
     }
 
     /// 벌이고 있는 상륙.
@@ -150,6 +162,11 @@ impl General {
                 organize::press(staff, Order::SetProduction(list));
             }
         }
+        self.rescue(ground, &corps, staff, &before);
+        // 구하러 나간 군단은 다른 공세에 부르지 않는다.
+        for c in corps.iter_mut() {
+            c.moving |= self.relieves(c.id);
+        }
         self.campaign(ground, &corps, staff, &before);
         let mut navy = core::mem::take(&mut self.navy);
         let attacks = |id| self.attacks(id);
@@ -163,7 +180,16 @@ impl General {
 
     /// 땅에서 치러 나간 군단인가.
     fn attacks(&self, id: ArmyId) -> bool {
+        self.strikes(id) || self.relieves(id)
+    }
+
+    fn strikes(&self, id: ArmyId) -> bool {
         self.offensive.as_ref().is_some_and(|o| o.uses(id))
+    }
+
+    /// 끊긴 사단을 구하러 나간 군단인가.
+    fn relieves(&self, id: ArmyId) -> bool {
+        self.relief.as_ref().is_some_and(|o| o.uses(id))
     }
 
     /// 군단이 지금 맡은 일. 군단장을 고르는 데 쓴다.
@@ -216,6 +242,39 @@ impl General {
         by_others >= limit || (by_target >= limit && by_target > won)
     }
 
+    /// 끊긴 제 사단을 구하러 나서거나, 잇거나, 거둔다. 하던 공세의 군단은 부르지 않는다.
+    fn rescue(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        before: &[Option<FactionId>],
+    ) {
+        let tick = ground.view.tick;
+        if let Some(mut relief) = self.relief.take() {
+            let was_ours = |p: ProvinceId| before.get(p.index()) == Some(&Some(self.us));
+            let course = relief.course(ground, staff, |p| ground.ours(p) && !was_ours(p));
+            if course == Course::Going && relief::is_needed(ground, &relief.area) {
+                self.relief = Some(relief);
+                return;
+            }
+            relief.call_off(staff, |_| true);
+            if course == Course::Beaten {
+                self.relief_rest = tick + tuning::REST;
+            }
+        }
+        if tick < self.relief_rest {
+            return;
+        }
+        let mut free = corps.to_vec();
+        for c in &mut free {
+            c.moving |= self.strikes(c.id);
+        }
+        if let Some(plan) = relief::plan(ground, &free) {
+            self.relief = Offensive::launch(plan, None, tick, staff);
+        }
+    }
+
     /// 공세를 거두거나, 잇거나, 새로 벌인다.
     fn campaign(
         &mut self,
@@ -238,7 +297,7 @@ impl General {
                         self.shunned.push((nation, tick + tuning::SHUN));
                         self.target = None;
                     }
-                    Goal::Home => self.home_rest = tick + tuning::REST,
+                    Goal::Home | Goal::Relief => self.home_rest = tick + tuning::REST,
                 }
             } else if self.invaded(&offensive, won) {
                 offensive.call_off(staff, |_| true);
