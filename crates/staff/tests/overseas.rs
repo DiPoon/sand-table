@@ -3,6 +3,8 @@
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use sim::testkit::{add_army, add_division, add_rail, flood, grid, infantry, warship};
 use sim::{
     Command, DivisionId, Engine, FactionId, Order as Basic, PRODUCT, ProvinceId, State, UnitTypeId,
@@ -368,6 +370,64 @@ fn what_is_meant_for_the_ship_is_not_shared_out_at_home() {
             game.cancelled
         );
     }
+}
+
+/// 안쪽에서 항구까지와 항구에서 섬까지는 늘 짝으로 건다. 걸 수 있는 수가 하나만 남았으면 하나만 걸지 않고 기다린다.
+#[test]
+fn a_ship_and_what_feeds_it_are_ordered_together_or_not_at_all() {
+    for (most, legs) in [(1, vec![]), (2, vec![(0, HOME), (HOME, PORT)])] {
+        let mut world = island();
+        world.rules.economy.max_sends = most;
+        (world.provinces[0].factory, world.provinces[0].hub) = (0, 3);
+        let mut game = Match::new(world);
+        game.hurt(1, 1000);
+        game.state.provinces[HOME].stock = 0;
+        game.state.provinces[0].stock = 5000 * PRODUCT;
+        game.look();
+        game.step();
+        let sends = game.state.sends[0].list.iter();
+        let sends: Vec<_> = sends.map(|s| (s.from().index(), s.to().index())).collect();
+        assert_eq!(sends, legs, "{most}");
+    }
+}
+
+/// 항구에 닿는 대로 배에 실려 나가는 것은 항구의 자리를 차지하지 않는다. 창고의 세 배가 지나가는 동안에도 옆 칸의 공장에 쌓인 것을
+/// 거기로 거둔다.
+#[test]
+fn what_goes_on_by_ship_takes_no_room_at_the_port() {
+    let mut world = archipelago(&[(4, 0)]);
+    (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
+    flood(&mut world, 2, &[20]);
+    flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+    (world.provinces[20].hub, world.provinces[21].hub) = (1, 3);
+    world.provinces[4].hub = 3;
+    world.provinces[19].factory = 5;
+    world.rules.economy.hub_storage[0] = 600 * PRODUCT;
+    add_rail(&mut world, 20, 21, 3);
+    let mut game = Match::new(world);
+    game.state.provinces[HOME].stock = 0;
+    let mut gathered = BTreeSet::new();
+    let mut passing = 0;
+    for tick in 0..20 {
+        game.state.divisions[0].strength = 1000;
+        game.state.provinces[21].stock = 5000 * PRODUCT;
+        game.state.provinces[4].stock = 0;
+        if tick % 6 == 0 {
+            game.state.provinces[19].stock = 400 * PRODUCT;
+        }
+        game.step();
+        for send in &game.state.sends[0].list {
+            match send.from() {
+                at if at == p(19) => drop(gathered.insert(send.id)),
+                at if at == p(21) => passing = passing.max(send.left / PRODUCT),
+                _ => {}
+            }
+        }
+        // 첫 것은 짝과 함께, 다음 것은 짝이 걸려 있는 동안 건다.
+        assert!(tick != 1 || gathered.len() == 1, "{gathered:?}");
+    }
+    assert!(passing > 1500, "{passing}");
+    assert_eq!(gathered.len(), 2, "{gathered:?}");
 }
 
 /// 바닷길에 하루에 지나갈 만큼만 걸고, 이미 바다에 있는 것을 세어 필요한 만큼만 보낸다.
