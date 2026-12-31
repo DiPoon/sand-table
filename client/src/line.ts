@@ -58,6 +58,9 @@ export interface Seen {
   match: string;
 }
 
+/** A StaffOrder of the player, and the page's number for it. */
+export type Numbered = [seq: number, order: Uint8Array];
+
 /** What the page asks of a line. */
 export interface LinePort {
   start(begin: Begin): void;
@@ -66,6 +69,8 @@ export interface LinePort {
    * `seen` is what the player saw. For another connection or another match it is not taken: much may have changed.
    */
   order(seq: number, order: Uint8Array, posts: boolean, seen: Seen): void;
+  /** StaffOrders that the player gave at one go, such as a move of each division picked. None of them `posts`. */
+  orders(orders: Numbered[], seen: Seen): void;
   /**
    * A ClientMessage of the player to send as it is, numbered by the page like an order. If it cannot go, or the connection
    * or the match that the player saw is gone, the page is told.
@@ -106,10 +111,10 @@ export type Told =
       refused: Record<string, number>;
     }
   /**
-   * What became of an order of the player: refused (`refusal`, 0 when the staff failed on it) or
-   * taken, and the plan. A change of corps that was taken (`posts`) went to the server by the same number.
+   * What became of an order of the player, or of those given at one go: refused (`refusal`, 0 when the staff failed on it)
+   * or taken, and the plan. A change of corps that was taken (`posts`) went to the server by the same number.
    */
-  | { kind: "ordered"; seq: number; refusal?: number; posts: boolean; plan?: Uint8Array }
+  | { kind: "ordered"; orders: { seq: number; refusal?: number }[]; posts: boolean; plan?: Uint8Array }
   /**
    * An order of the player that came when no match was joined, or a command or the like that came when
    * the socket was not open, or either for the view of a connection or a match gone: nothing of it went out.
@@ -343,7 +348,18 @@ export class Line implements LinePort {
       if (unsent || this.unheard.has(seq)) this.excused.add(serial);
       // The plan has it, but the server never will: the view of the next connection puts that right.
       if (unsent) return this.tell({ kind: "unsent", seq });
-      this.tell({ kind: "ordered", seq, refusal: refused ? (answer.refusal ?? 0) : undefined, posts, plan });
+      this.tell({ kind: "ordered", orders: [{ seq, refusal: refused ? (answer.refusal ?? 0) : undefined }], posts, plan });
+    });
+  }
+
+  orders(orders: Numbered[], seen: Seen) {
+    if (this.state !== "open" || !this.current(seen)) return orders.forEach(([seq]) => this.tell({ kind: "unsent", seq }));
+    // One decision: the plans to keep that come of it have all of them, or none.
+    this.decide({ orders: orders.map(([, bytes]) => bytes) }, (answer, past) => {
+      if (past) return;
+      const { plan } = this.take(answer);
+      const became = orders.map(([seq], i) => ({ seq, refusal: answer.error ? 0 : answer.refusals?.[i] || undefined }));
+      this.tell({ kind: "ordered", orders: became, posts: false, plan });
     });
   }
 
