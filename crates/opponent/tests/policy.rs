@@ -2004,7 +2004,7 @@ fn closing_in_goes_on_beside_another_offensive() {
 #[test]
 fn a_ring_on_lost_land_is_one_offensive() {
     for hub in [0, 1] {
-        let mut world = with_a_ring(24, 0, 4).world;
+        let mut world = with_a_ring(24, 0, 2).world;
         world.initial_control[RINGED] = Some(nation(1));
         let mut game = Match::new(world, &[None, ATTACK, None]);
         game.run(tuning::SETTLE + tuning::JUDGE_EVERY);
@@ -2017,12 +2017,14 @@ fn a_ring_on_lost_land_is_one_offensive() {
                 d.progress = 0;
             }
             game.tick();
-            if game.offensive(1).is_some() {
+            let home = |o: &Offensive| o.goal == Goal::Home;
+            let retakes = game.offensive(1).is_some_and(home);
+            if retakes {
                 game.state.provinces[RINGED].hub = 0;
             }
-            assert!(pocket(&game).is_none() || game.offensive(1).is_none());
+            assert!(pocket(&game).is_none() || !retakes);
             closed |= pocket(&game).is_some();
-            struck |= game.offensive(1).is_some();
+            struck |= retakes;
         }
         assert_eq!((closed, struck), (hub == 0, hub == 1));
     }
@@ -2067,7 +2069,7 @@ fn a_standoff_on_the_only_front_is_broken_with_everything() {
     }
 }
 
-/// 지키다가 깨어난 나라는 그때부터 센다: 서 있던 동안이 길어도 바로 다 쓰지 않는다. 땅이 바뀌어도 다시 센다.
+/// 서 있던 동안은 우리 땅이 바뀌거나 공세가 끝난 때부터 다시 세고, 지키다가 깨어난 나라는 깨어난 때부터 센다.
 #[test]
 fn a_standoff_is_counted_from_the_last_move() {
     let start = |policy| {
@@ -2075,22 +2077,40 @@ fn a_standoff_is_counted_from_the_last_move() {
         world.initial_control[RINGED] = Some(nation(1));
         Match::new(world, &[None, Some(policy), None])
     };
-    let mut woken = start(Policy::AttackFrom(200));
-    let mut moved = start(Policy::Attack);
-    for _ in 0..200 {
-        woken.tick();
-        if moved.state.tick % 60 == 30 {
-            // 우리 땅 안에 빈 칸 하나가 남의 것이 되었다가 돌아온다.
-            moved.give(&[RINGED], 2);
+    // 다음 공세까지 기다린 틱. 그동안 아무도 싸우거나 지치지 않는다.
+    let waits = |game: &mut Match| {
+        let since = game.state.tick;
+        while game.offensive(1).is_none() {
+            hold(game);
+            assert!(game.state.tick < since + 2 * tuning::STANDOFF);
         }
-        moved.tick();
-        assert!(moved.offensive(1).is_none_or(|o| o.goal == Goal::Home));
+        game.state.tick - since
+    };
+    let whole = tuning::STANDOFF - tuning::JUDGE_EVERY..tuning::STANDOFF + 3 * tuning::JUDGE_EVERY;
+
+    let mut woken = start(Policy::AttackFrom(200));
+    woken.run(200);
+    assert!(whole.contains(&waits(&mut woken)), "깨어난 다음");
+
+    let mut gained = start(Policy::Attack);
+    gained.run(90);
+    // 적의 뒤에 있는 칸 하나가 우리 것이 된다.
+    gained.give(&[14], 1);
+    assert!(whole.contains(&waits(&mut gained)), "땅이 바뀐 다음");
+
+    // 한 칸도 얻지 못한 공세가 꺾인다.
+    while gained.offensive(1).is_some() {
+        hold(&mut gained);
     }
-    for _ in 1..tuning::STANDOFF - tuning::JUDGE_EVERY {
-        woken.tick();
-        assert_eq!(woken.offensive(1), None, "틱 {}", woken.state.tick);
+    assert!(whole.contains(&waits(&mut gained)), "꺾인 다음");
+}
+
+/// 한 틱을 돌리되, 아무도 걷거나 지치지 않는다.
+fn hold(game: &mut Match) {
+    for d in &mut game.state.divisions {
+        (d.progress, d.strength, d.org) = (0, 10_000, 1000);
     }
-    woken.until_offensive(1, 3 * tuning::JUDGE_EVERY);
+    game.tick();
 }
 
 /// 국경 너머 칸마다의 적, 다른 이웃이 있는가, 닷새 뒤에 나서는가.
