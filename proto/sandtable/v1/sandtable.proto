@@ -568,8 +568,8 @@ message RemovedDivision {
 
 message Delta {
   uint64 tick = 1;
-  repeated ProvinceView provinces = 2; // changed records
-  repeated DivisionView divisions = 3; // new or changed records
+  repeated ProvinceView provinces = 2; // changed records, but for those of stocked
+  repeated DivisionView divisions = 3; // new or changed records, but for those of walked
   repeated RemovedDivision removed = 4;
   repeated ArmyView armies = 5; // new or changed records
   FactionView faction = 6; // only when it changed; missing means unchanged
@@ -578,6 +578,12 @@ message Delta {
   repeated SendView sends = 9; // new or changed; the path only for new ones
   repeated uint32 finished_sends = 10; // moved to the end, or cancelled
   repeated uint32 dissolved_armies = 11;
+  // Most of what changes with every tick, in rows of numbers: records take longer to decode. Two rows of a pair are
+  // equally long, by ascending ID. A value that does not fit comes with the whole record.
+  repeated uint32 walked = 12; // own divisions of which only the progress changed
+  repeated uint32 progress = 13; // of each of walked
+  repeated uint32 stocked = 14; // own provinces of which only the stock changed
+  repeated uint32 stock = 15; // of each of stocked, thousandths of a product
 }
 
 enum CommandStatus {

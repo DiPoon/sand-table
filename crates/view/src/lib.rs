@@ -28,7 +28,7 @@ pub mod sight;
 mod delta;
 mod view;
 
-pub use delta::{Delta, ProvinceUpdate, RemoveReason, Removed, SendUpdate};
+pub use delta::{Delta, ProvinceUpdate, RemoveReason, Removed, SendUpdate, Stocked, Walked};
 pub use view::{
     ArmyView, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceView, RailView, View,
 };
