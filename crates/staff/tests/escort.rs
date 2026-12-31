@@ -2156,6 +2156,27 @@ fn who_got_in_before_the_order_came_is_not_called_out() {
     assert!(inside > 0);
 }
 
+/// 직접 우클릭한 사단은 적의 칸을 지나 그 너머의 우리 땅으로 간다. 이기지 않고도 나올 수 있다(rules.md §1). 호위에 들어 있던 사단도 같다.
+#[test]
+fn who_is_sent_by_hand_goes_through_the_fight() {
+    for was_with_them in [false, true] {
+        let mut g = Game::new(&[0, PIER], &[LAST]);
+        let troops: &[u32] = if was_with_them { &[1, 2] } else { &[2] };
+        g.escort(&[3], troops, BEACH).unwrap();
+        g.step();
+        g.foe_at(1);
+        g.move_to(1, PIER);
+        let mut fought = false;
+        g.until("it is through", |g| {
+            assert_eq!(g.broken(), []);
+            fought |= g.at(1) == 1 && g.own(1).entry.is_some();
+            g.at(1) == PIER
+        });
+        assert!(fought);
+        assert_eq!(g.state.provinces[1].controller, Some(side(1)));
+    }
+}
+
 /// 도중의 칸에서 싸우는 사단에게 플레이어가 함께 건너라고 하면 불려 나와 모인다.
 #[test]
 fn who_is_told_to_cross_from_a_fight_on_the_way_comes_out() {
