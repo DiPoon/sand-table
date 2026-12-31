@@ -875,7 +875,7 @@ describe("news of the sea", () => {
     const text = (news: SeaEvent[]) => seaNotices(news, (p) => `P${p}`, String)[0].text;
     const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND, SHORE_LOST } = BrokenEscort_Reason;
     const news = told(WORN, 1, 2);
-    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, places: 1, gathered: false }]);
+    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, leaving: null, places: 1, gathered: false }]);
     expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
     // Before they set out nobody goes over: it is a shore of the player's, and there is nothing to turn back from.
     store.planned(create(StaffPlanSchema, { escorts: [{ ships: [8], troops: [1, 2], gather: 3, waters: 3, to: 5, sailing: false }] }));
@@ -891,6 +891,16 @@ describe("news of the sea", () => {
     expect(text(told(SENT_AWAY, 1, 2, 3))).toContain("사단 3개는 P0 외 1곳에서 멈췄습니다");
     begin([ours(1, 3), ours(2, 5), ship(8, 3)]); // driven off to stand at sea, and in a fight ashore
     expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
+    // It was on its way out of the fight, and has not come out yet.
+    const leaves = (to: number) => {
+      begin([ours(1, 1), ours(2, 5, { path: [to] }), ship(8, 3)]);
+      return text(told(WORN, 1, 2));
+    };
+    expect(leaves(4)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(leaves(6)).toContain("P6(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 그래도 건너려면");
+    // One comes out, and one has no way out: it fights on.
+    begin([ours(1, 5), ours(2, 5, { path: [4] }), ship(8, 3)]);
+    expect(text(told(SENT_AWAY, 1, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 돌아오려면 내 해안을 우클릭하세요");
     // Another shore is left to it: it stays with the convoy.
     begin([ours(1, 3), ours(2, 1), ship(8, 3)]);
     next({});

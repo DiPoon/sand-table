@@ -93,10 +93,10 @@ impl Fleets {
             })
     }
 
-    /// 아직 떠나지 않은 호위의 사단.
-    pub(crate) fn gathering(&self) -> Vec<DivisionId> {
-        let waiting = self.escorts.iter().filter(|escort| !escort.sailing);
-        waiting.flat_map(|escort| &escort.troops).copied().collect()
+    /// 호위에 든 사단.
+    pub(crate) fn escorted(&self) -> Vec<DivisionId> {
+        let troops = self.escorts.iter().flat_map(|escort| &escort.troops);
+        troops.copied().collect()
     }
 
     /// 다른 명령을 받은 군함과 사단을 호위에서 뺀다. 군함이 남지 않은 호위는 다음 뷰에서 [`Desk::accompany`]가 거둔다.
@@ -786,7 +786,7 @@ impl Desk {
         let Some(mut way) = way else {
             return false;
         };
-        // 배를 언제 탈지는 해안에 닿은 다음에 정한다([`Desk::come_aboard`]).
+        // 해안에서 기다린다. 배를 언제 탈지는 거기 닿은 다음에 정한다([`Desk::come_aboard`]).
         let walk = way.iter().take_while(|&&p| !map.is_sea(p)).count();
         way.truncate(walk);
         self.set_out(map, i, way);

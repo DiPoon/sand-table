@@ -496,8 +496,8 @@ export const S = {
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 하루를 기다려도 칠 적이 바다에 나오지 않아 쫓기를 마쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
     another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
-    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; places: number; gathered: boolean }) => {
-      const { count, landing, adrift, fighting, places, gathered } = of;
+    unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; leaving: { count: number; at: string; sea: boolean } | null; places: number; gathered: boolean }) => {
+      const { count, landing, adrift, fighting, leaving, places, gathered } = of;
       if (why === BrokenEscort_Reason.LEFT_BEHIND) return `사단 ${count}개가 배를 타지 못해 군함과 함께 가지 못합니다 · ${at} · 건너려면 다시 우클릭하세요`;
       if (why === BrokenEscort_Reason.SHORE_LOST) {
         const halted = count - fighting;
@@ -510,14 +510,16 @@ export const S = {
       }
       const cause = why === BrokenEscort_Reason.SENT_AWAY ? "함께 건너던 군함에 다른 명령을 내려"
         : why === BrokenEscort_Reason.NO_WAY ? "군함과 함께 갈 바닷길이 없어져" : "함께 건너던 군함이 지거나 지쳐";
-      const stopped = count - landing - adrift - fighting;
+      const out = leaving?.count ?? 0;
+      const stopped = count - landing - adrift - fighting - out;
       return [
         `${cause} 호위가 끊겼습니다`,
         landing ? `바다의 사단 ${landing}개는 ${gathered ? "가까운 내" : "가던"} 해안에 내린 다음 멈춥니다` : "",
         adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
         fighting ? `적의 칸에서 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
-        stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",
-        (gathered ? 0 : landing) + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
+        leaving ? `적의 칸에서 싸우던 사단 ${out}개는 ${leaving.at}(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요` : "",
+        stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting + out ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",
+        (gathered ? 0 : landing) + adrift || leaving?.sea ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
       ].filter(Boolean).join(" · ");
     },
     rerouted: (count: number) => `배를 탈 해안이나 거기로 갈 길을 빼앗겨 사단 ${count}개가 다른 길로 돌아갑니다 · 군함과 함께 건너는 것은 그대로입니다`,

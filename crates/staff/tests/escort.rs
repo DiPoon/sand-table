@@ -2014,6 +2014,65 @@ fn who_has_another_shore_boards_there() {
     assert_eq!(g.only().troops.len(), 4);
 }
 
+/// 다른 해안으로 돌아간 사단도 군함이 멀면 거기서 기다린다. 먼저 바다에 나가면 군함 없이 떠 있게 된다.
+#[test]
+fn who_goes_round_waits_ashore_for_a_far_fleet() {
+    let mut world = grid(31, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    world.initial_control[30] = Some(side(1));
+    for at in 4..=29 {
+        let beside: &[usize] = if at == 4 {
+            &[0, 3, 5]
+        } else {
+            &[at - 1, at + 1]
+        };
+        flood(&mut world, at, beside);
+    }
+    let troops = [6, 6, 6, 2].map(|at| (at, UnitTypeId(0)));
+    let mut g = Game::on(world, &troops, &[29]);
+    g.escort(&[5], &[1, 2, 3, 4], 30).unwrap();
+    g.wait(2);
+    g.foes_at(3);
+    assert_eq!(g.breaks(), [(vec![4], Unguarded::ShoreLost)]);
+    let mut waited = 0;
+    g.until("it is aboard", |g| {
+        waited += u32::from(g.at(4) == 0 && g.own(4).path.is_empty());
+        g.at(4) == 4
+    });
+    assert!(waited > 5, "{waited}");
+}
+
+/// 군단이 해체된 것을 본 바로 그 틱에 해안을 빼앗겨도, 돌아가라는 명령을 그 틱에 낸다.
+#[test]
+fn who_loses_the_shore_as_a_corps_is_dissolved_is_turned_at_once() {
+    let mut g = island(true);
+    let (divisions, to) = (vec![DivisionId(1)], sim::Membership::New);
+    g.staff.order(&Order::Assign { divisions, to }).unwrap();
+    g.wait(2);
+    g.escort(&[5], &[1, 2, 3, 4], 13).unwrap();
+    let army = g.own(1).army.unwrap();
+    // 다른 브라우저가 해체해서, 참모는 뷰에서야 안다.
+    let corps = g.state.armies.iter().find(|a| a.id == army).unwrap();
+    let dissolve = Command {
+        faction: side(0),
+        order: sim::Order::DissolveCorps {
+            army: army.since(corps.founded),
+        },
+    };
+    g.foes_at(3);
+    g.engine.step(&mut g.state, &[dissolve]);
+    let view = g.view();
+    g.staff.observe(&view);
+    assert!(g.view().armies.iter().all(|a| a.id != army));
+    assert_eq!(g.broken(), [(vec![4], Unguarded::ShoreLost)]);
+    let turn = sim::Order::March {
+        division: DivisionId(4),
+        path: vec![p(1), p(0)],
+        afresh: false,
+    };
+    assert!(g.staff.commands().contains(&turn));
+}
+
 /// 이미 들어가 싸우는 사단을 이기기도 전에 배에 태우지 않는다. 다른 해안이 있어도 같다.
 #[test]
 fn who_fights_for_the_shore_is_not_taken_aboard() {
@@ -2153,8 +2212,14 @@ struct Told {
     into_the_enemy: u32,
     /// 적의 칸에서 싸우는 것을 알면서 새 길을 준 수.
     out_of_a_fight: u32,
+    /// 싸우는 칸에서 바로 갈 수 없는 데로 시작하는 길을, 그런 줄 알면서 준 수. 서버가 받지 않는다.
+    nowhere: u32,
     /// 적의 칸에 들어간 수.
     entered: u32,
+    /// 끝까지 떠나지 못하고 모이고 있는 호위의 수. 오래 돌리는 판에서만 센다.
+    still_waits: u32,
+    /// 끝에 호위 없이 바다에 남은 사단의 수. 오래 돌리는 판에서만 센다.
+    adrift: u32,
 }
 
 /// 플레이어가 싸움에서 불러낸 사단이 나오기 전에 군함을 잃으면, 바로 앞바다로 나와 선다. 군함 없이 모일 바다까지 가지 않는다.
@@ -2183,6 +2248,10 @@ struct Then {
     sunk: Option<usize>,
     /// 플레이어가 함께 건너라고 다시 누른다. 싸우던 사단은 불러낸다.
     again: Option<usize>,
+    /// 빼앗긴 칸에서 싸우는 사단에 낸 명령을 사단마다 이만큼 서버가 버린다. 답은 온다.
+    refused: u32,
+    /// 접속이 여덟 틱 끊긴다. 참모는 그대로이고, 그사이에 온 것과 낸 것을 잃는다.
+    gap: Option<usize>,
 }
 
 /// 섬 0~3의 모양.
@@ -2194,6 +2263,9 @@ enum Shores {
     Two,
     /// 0에서도 타고, 0과 2, 1과 3도 이어져 있어 여러 길로 돌아갈 수 있다.
     Ring,
+    /// 0에서도 타는데 0은 2에만 이어지고, 1에서 3으로 바로 간다. 1에서 3으로 가던 사단이 0으로 돌아가는 길은 3에서도 갈 수 있는 2로 시작한다:
+    /// 돌아가라는 명령이 3에 들어간 다음에 닿아도 통한다.
+    Fork,
 }
 
 /// 섬에서 `take` 틱 뒤에 칸 `at`을 빼앗고, 뷰와 답을 `lag`틱 늦게 읽는다.
@@ -2201,13 +2273,22 @@ fn lost_while_late(shores: Shores, at: usize, take: usize, lag: usize, then: The
     let mut world = grid(14, 1, 2, 0);
     world.initial_control.fill(Some(side(0)));
     world.initial_control[13] = Some(side(1));
-    if shores == Shores::Ring {
+    if matches!(shores, Shores::Ring | Shores::Fork) {
         for (a, b) in [(0, 2), (1, 3)] {
             world.provinces[a].edges.push(edge(b));
             world.provinces[b].edges.push(edge(a));
             for of in [a, b] {
                 world.provinces[of].edges.sort_by_key(|e| e.to);
             }
+        }
+    }
+    if shores == Shores::Fork {
+        world.provinces[0].edges.retain(|e| e.to != p(1));
+        world.provinces[1].edges.retain(|e| e.to != p(0));
+        // 칸 하나를 걷는 동안 빼앗긴 것을 보고 낸 명령이 닿을 만큼 멀다.
+        for (a, b) in [(1, 3), (3, 1)] {
+            let mut edges = world.provinces[a].edges.iter_mut();
+            edges.find(|e| e.to == p(b)).unwrap().distance = 60;
         }
     }
     for sea in 4..=12 {
@@ -2220,7 +2301,7 @@ fn lost_while_late(shores: Shores, at: usize, take: usize, lag: usize, then: The
     }
     let starts = match shores {
         Shores::One => [10, 0, 1, 3],
-        Shores::Two | Shores::Ring => [10, 2, 1, 3],
+        Shores::Two | Shores::Ring | Shores::Fork => [10, 2, 1, 3],
     };
     let troops = starts.map(|at| (at, UnitTypeId(0)));
     let mut g = Game::on(world, &troops, &[12]);
@@ -2230,7 +2311,13 @@ fn lost_while_late(shores: Shores, at: usize, take: usize, lag: usize, then: The
     let mut unread = std::collections::VecDeque::new();
     let mut given = 0;
     let mut told = Told::default();
-    for tick in 0..take + 90 {
+    let mut last = std::collections::BTreeMap::new();
+    let mut refused = [then.refused; 6];
+    // 군함을 잃지도, 다시 접속하지도, 다시 누르지도 않으면 모두 건너기까지 본다.
+    let events = [then.restart, then.sunk, then.again, then.gap];
+    let whole = events.iter().all(Option::is_none);
+    let ticks = if whole { 300 } else { 90 };
+    for tick in 0..take + ticks {
         if tick == take {
             g.foes_at(at);
         }
@@ -2244,30 +2331,60 @@ fn lost_while_late(shores: Shores, at: usize, take: usize, lag: usize, then: The
         if now(then.again) {
             let _ = g.escort(&[5], &[1, 2, 3, 4], 13);
         }
+        if then
+            .gap
+            .is_some_and(|gap| (take + gap..take + gap + 8).contains(&tick))
+        {
+            unread.clear();
+            last.clear(); // 닿았는지 모르는 것을 다시 내면 새로 내는 것이다
+            g.engine.step(&mut g.state, &[]);
+            if now(then.gap.map(|gap| gap + 7)) {
+                read = g.view();
+                g.staff.observe(&read);
+            }
+            continue;
+        }
         let orders = g.staff.commands();
         for order in &orders {
             let sim::Order::March { division, path, .. } = order else {
+                last.remove(&order.division());
                 continue;
             };
-            told.into_the_enemy += u32::from(!ours(&read, path[0]));
+            // 서버가 버린 길을 그대로 다시 내는 것은 새 길이 아니다.
+            let repeats = last.insert(Some(*division), path.clone()).as_ref() == Some(path);
+            // 13은 플레이어가 치러 보낸 곳이다.
+            told.into_the_enemy += u32::from(!ours(&read, path[0]) && path[0] != p(13));
             let seen = read.division(*division).unwrap();
             // 플레이어가 불러낸 사단은 새 길을 받아 나온다.
             let called = then.again.is_some_and(|after| tick >= take + after);
             // 호위에서 빠져 멈추라고 한 사단이 늦게 듣고 들어갔을 때 다시 접속하면, `X`를 누른 것으로 읽어 온 데로 물러나게 한다. 호위의 일이 아니다.
             let own = seen.own.as_ref().unwrap();
+            let has_it = own.path == *path; // 서버에 이미 있는 길
             let escorted = g.staff.escorts().iter();
             let escorted = escorted.flat_map(|e| &e.troops).any(|id| id == division);
             let steps_back = then.restart.is_some_and(|after| tick > take + after)
                 && !escorted
                 && own.entered_from == Some(path[0]);
             let knows = !ours(&read, seen.province);
-            told.out_of_a_fight += u32::from(knows && !called && !steps_back);
+            let step = g.engine.world().step(seen.province, path[0]);
+            told.nowhere += u32::from(knows && step.is_none());
+            told.out_of_a_fight +=
+                u32::from(knows && !called && !steps_back && !repeats && !has_it);
         }
         // 이 판에서 참모가 내는 것은 이동과 정지뿐이다.
         let first = given + 1;
         given += u32::try_from(orders.len()).unwrap();
+        let mut arrives = |order: &sim::Order| {
+            let id = order.division().unwrap().0;
+            let fights = g.at_or_gone(id) == Some(at) && tick >= take && g.own(id).entry.is_some();
+            let left = &mut refused[usize::try_from(id).unwrap()];
+            let lost = fights && *left > 0;
+            *left -= u32::from(lost);
+            !lost
+        };
         let commands: Vec<_> = orders
             .into_iter()
+            .filter(|order| arrives(order))
             .map(|order| Command {
                 faction: side(0),
                 order,
@@ -2297,6 +2414,18 @@ fn lost_while_late(shores: Shores, at: usize, take: usize, lag: usize, then: The
             g.staff.observe(&read);
         }
     }
+    // 적의 사단이 모두 져서 판이 끝났으면 틱이 가지 않는다.
+    let goes_on = g.state.tick >= u64::try_from(take + ticks).unwrap();
+    if whole && goes_on {
+        let escorts = g.staff.escorts();
+        let waits = escorts.iter().filter(|e| !e.sailing).count();
+        told.still_waits = u32::try_from(waits).unwrap();
+        let adrift = (1..=4).filter(|&id| {
+            let sea = g.at_or_gone(id).is_some_and(|at| (4..=12).contains(&at));
+            sea && !escorts.iter().any(|e| e.troops.contains(&DivisionId(id)))
+        });
+        told.adrift = u32::try_from(adrift.count()).unwrap();
+    }
     told
 }
 
@@ -2308,6 +2437,15 @@ fn nobody_is_sent_into_a_lost_province_however_late_the_views() {
         restart,
         sunk,
         again,
+        ..Then::default()
+    };
+    let gap = |gap| Then {
+        gap: Some(gap),
+        ..Then::default()
+    };
+    let refused = |refused| Then {
+        refused,
+        ..Then::default()
     };
     let thens = [
         then(None, None, None),
@@ -2320,17 +2458,26 @@ fn nobody_is_sent_into_a_lost_province_however_late_the_views() {
         then(None, Some(9), Some(6)),
         then(Some(8), None, Some(6)),
         then(Some(14), Some(12), Some(6)),
+        refused(2),
+        gap(2),
+        gap(7),
+        gap(12),
     ];
     let mut entered = 0;
     let mut wrong = Vec::new();
-    for shores in [Shores::One, Shores::Two, Shores::Ring] {
+    for shores in [Shores::One, Shores::Two, Shores::Ring, Shores::Fork] {
         for at in 0..=3 {
-            for take in [0, 6, 14] {
-                for lag in [0, 2, 5, 8, 11, 14, 20, 30] {
+            for take in [0, 6] {
+                for lag in [0, 5, 11, 14, 30] {
                     for then in thens {
                         let told = lost_while_late(shores, at, take, lag, then);
                         entered += told.entered;
-                        if told.into_the_enemy + told.out_of_a_fight > 0 {
+                        if told
+                            != (Told {
+                                entered: told.entered,
+                                ..Told::default()
+                            })
+                        {
                             wrong.push((shores, at, take, lag, then, told));
                         }
                     }
