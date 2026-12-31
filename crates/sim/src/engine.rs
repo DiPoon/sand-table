@@ -364,6 +364,9 @@ impl Engine {
     }
 
     /// 칸 목록으로 받은 이동. 길을 찾지 않고, 칸마다 바로 앞 칸에서 걸어서나 배로 갈 수 있는 이웃인지만 본다.
+    ///
+    /// 명령이 오는 동안 사단이 길의 첫 칸에 들어섰으면 그 한 칸을 떼고 받는다. 그 칸이 길의 전부면 더 갈 곳이 없으므로 떼지
+    /// 않고, 제자리는 이웃이 아니라 거부된다.
     fn check_march(
         &self,
         state: &State,
@@ -385,6 +388,10 @@ impl Engine {
             ..
         } = state.divisions[index];
         let ship = self.world.unit_type(unit_type).naval;
+        let path = match path {
+            [first, rest @ ..] if *first == here && !rest.is_empty() => rest,
+            _ => path,
+        };
         for &next in path {
             // 군함은 바다를 떠나지 않는다.
             if self.world.step(here, next).is_none() || (ship && !self.world.is_sea(next)) {
