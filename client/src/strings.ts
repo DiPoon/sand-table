@@ -466,11 +466,11 @@ export const S = {
     sunk: (amount: string, at: string, seas: number, days: number, ports: string[], seen: number, advice: "all" | "ways" | "port" | "") => [
       `바다에서 잃은 보급 ${days > 1 ? `${days}일째, 모두 ` : ""}${amount}`,
       `${at}${seas > 1 ? ` 외 ${seas - 1}곳` : ""}`,
-      ports.length ? `${ports[0]}${ports.length > 1 ? ` 외 ${ports.length - 1}곳` : ""}(으)로 가던 것` : "",
+      ports.length ? `${toward(`${ports[0]}${ports.length > 1 ? ` 외 ${ports.length - 1}곳` : ""}`)} 가던 것` : "",
       seen ? `보이는 적 군함 ${seen}척(함대로 우클릭하면 쫓아감)` : "적이 보이지 않음",
       advice === "all" || advice === "ways" ? `지키려면 함대에 ${S.lanes.start}(${S.lanes.key})` : "",
       advice === "all" || advice === "ways" ? `그 바다만 피하려면 경제 지도의 "${S.work.tool.waters}"로 칠하기` : "",
-      (advice === "all" || advice === "port") && ports.length ? `${ports[0]}(으)로 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
+      (advice === "all" || advice === "port") && ports.length ? `${toward(ports[0])} 아예 보내지 않으려면 그 항구를 눌러 "${S.waters.closePort}"` : "",
     ].filter(Boolean).join(" · "),
     /** What stands over the map of it: the rest is in the list. */
     sunkShort: (amount: string, at: string, seas: number, days: number, more: boolean) =>
@@ -502,7 +502,7 @@ export const S = {
     gaveUp: (name: string, n: number, at: string, home: "all" | "some" | "none") =>
       `${name}${n > 1 ? ` 외 ${n - 1}척` : ""} · ${at}에서 하루를 기다려도 칠 적이 바다에 나오지 않아 쫓기를 마쳤습니다 · ${{ all: "지키던 자리로 돌아갑니다", some: "바닷길을 지키던 함대만 제자리로 돌아갑니다", none: "거기 서 있습니다" }[home]}`,
     /** A port won on land whose other ports the player closed. */
-    another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${at}(으)로 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
+    another: (at: string, closed: string[]) => `${at}에 항구를 얻음 · 뱃길을 막은 ${some(closed)} 대신 이제 ${toward(at)} 보급이 갈 수 있습니다 · 보내지 않으려면 그 항구의 "${S.waters.closePort}"`,
     unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; leaving: { count: number; at: string; sea: boolean } | null; places: number; gathered: boolean }) => {
       const { count, landing, adrift, fighting, leaving, places, gathered } = of;
       if (why === BrokenEscort_Reason.LEFT_BEHIND) return `사단 ${count}개가 배를 타지 못해 군함과 함께 가지 못합니다 · ${at} · 건너려면 다시 우클릭하세요`;
@@ -549,7 +549,7 @@ export const S = {
       ].filter(Boolean).join(" · ");
     },
     /** `whole`: the button of the port is all it takes to open the way. */
-    severed: (at: string, whole: boolean) => `${at}(으)로 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
+    severed: (at: string, whole: boolean) => `${toward(at)} 갈 뱃길이 막은 바다뿐이라 보급을 보내지 않습니다 · ${whole ? `그 항구의 "${S.waters.openPort}"를 누르면` : `경제 지도의 "${S.work.tool.waters}"에서 지우개(E)로 풀면`} 다시 보냅니다`,
     bare: (ports: { name: string; divisions: number }[]) => {
       const some = (of: { name: string }[]) => (of.length > 2 ? `${of[0].name}, ${of[1].name} 외 ${of.length - 2}곳` : both(of.map((p) => p.name)));
       const empty = ports.filter((p) => !p.divisions);
@@ -680,7 +680,7 @@ export const S = {
     /** Before it is told to: what it would keep from there. */
     aim: (lane: { port: string; all: number; within: number; others: number } | null) =>
       `여기서 지키면 밝은 바다까지 나섭니다 · ${!lane ? "지금 바다로 가는 보급은 없습니다"
-        : `${lane.port}(으)로 가는 뱃길 ${lane.all}칸 가운데 ${lane.within}칸${lane.others ? ` 외 뱃길 ${lane.others}곳` : ""}`}`,
+        : `${toward(lane.port)} 가는 뱃길 ${lane.all}칸 가운데 ${lane.within}칸${lane.others ? ` 외 뱃길 ${lane.others}곳` : ""}`}`,
     dropped: (fleet: string) => `한 척을 거두어 ${fleet}가 바닷길 지키기를 그만둡니다 · 다시 걸려면 함대를 통째로 고르고 V`,
   },
   fleetsSelected: (n: number) => `함대 ${n}`,
@@ -1395,22 +1395,22 @@ export const S = {
     openPort: "뱃길 다시 열기",
     portHint: "이 항구로 오가는 보급을 배로 보내지 않습니다. 바로 앞의 바다를 모두 막는 것과 같습니다 · 사단과 군함은 그대로 지납니다",
     portAsk: (at: string) => `${at}의 뱃길을 막을까요?`,
-    portText: (ports: string[]) => `그 앞바다를 지나는 ${some(ports)}(으)로 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,
+    portText: (ports: string[]) => `그 앞바다를 지나는 ${toward(some(ports))} 가는 뱃길도 없어집니다. 거기에도 보급이 가지 않습니다.`,
     /** Other ports of the same land take what the closed one does not. */
-    portInstead: (ports: string[], shut: string[], fighting: string[]) => `이 땅으로 가는 보급은 이제 ${some(ports)}(으)로 갑니다.${shut.length ? ` 지금은 ${shut.length < ports.length ? some(shut) : "거기"}도 바닷길이 끊겨 있습니다.` : ""}${fighting.length ? ` 지금은 ${fighting.length < ports.length ? some(fighting) : "거기"}에서 싸우고 있어, 끝날 때까지 받지 못합니다.` : ""} 이 땅으로 아예 보내지 않으려면 함께 막으세요.`,
-    portTextAll: (ports: string[]) => `이 땅의 항구를 모두 막으면 ${some(ports)}(으)로 가는 뱃길도 없어집니다.`,
+    portInstead: (ports: string[], shut: string[], fighting: string[]) => `이 땅으로 가는 보급은 이제 ${toward(some(ports))} 갑니다.${shut.length ? ` 지금은 ${shut.length < ports.length ? some(shut) : "거기"}도 바닷길이 끊겨 있습니다.` : ""}${fighting.length ? ` 지금은 ${fighting.length < ports.length ? some(fighting) : "거기"}에서 싸우고 있어, 끝날 때까지 받지 못합니다.` : ""} 이 땅으로 아예 보내지 않으려면 함께 막으세요.`,
+    portTextAll: (ports: string[]) => `이 땅의 항구를 모두 막으면 ${toward(some(ports))} 가는 뱃길도 없어집니다.`,
     portOpenAsk: (at: string) => `${at}의 뱃길을 다시 열까요?`,
     portOpenText: (ports: string[]) => `같은 땅의 ${some(ports)}도 막아 두었습니다.`,
     names: some,
     portsOpened: (at: string, ports: string[]) => `${at}의 뱃길을 열어, 앞바다를 함께 쓰는 ${some(ports)}의 뱃길도 열렸습니다`,
     portsClosed: (at: string, ports: string[]) => `${at}의 뱃길을 막아, 앞바다를 함께 쓰는 ${some(ports)}의 뱃길도 막혔습니다`,
     /** In the panel of a port that is closed. */
-    portClosed: (instead: string[], held: "shut" | "fighting" | null) => (instead.length ? `뱃길을 막아 둠 · 이 땅으로 가는 보급은 ${some(instead)}(으)로 감${held ? { shut: " · 지금은 거기도 바닷길이 끊김", fighting: " · 지금은 거기서 싸우고 있어 받지 못함" }[held] : ""}` : "뱃길을 막아 둠 · 배로 오가는 보급 없음"),
+    portClosed: (instead: string[], held: "shut" | "fighting" | null) => (instead.length ? `뱃길을 막아 둠 · 이 땅으로 가는 보급은 ${toward(some(instead))} 감${held ? { shut: " · 지금은 거기도 바닷길이 끊김", fighting: " · 지금은 거기서 싸우고 있어 받지 못함" }[held] : ""}` : "뱃길을 막아 둠 · 배로 오가는 보급 없음"),
     portYes: "막기",
     portOne: "이 항구만",
     portAll: "이 땅의 항구 모두",
     portNo: "그만두기",
-    around: (ports: string[]) => `${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 보급은 다른 뱃길로 돌아갑니다`,
+    around: (ports: string[]) => `${toward(some(ports))} 가는 보급은 다른 뱃길로 돌아갑니다`,
     note: "보급이 그 바다를 피해 감",
     label: "막은 바다",
     cells: (n: number) => `${n}칸`,
@@ -1420,7 +1420,7 @@ export const S = {
     brushHint: "칠한 바다를 막습니다 · E로 지우개와 바꾸기",
     eraseHint: "막은 바다를 풉니다 · Shift를 누른 동안만 쓰거나 E로 바꾸기",
     painted: (n: number) => (n ? `막은 바다 ${n}칸 · 보급만 피해 갑니다` : "막은 바다가 없습니다"),
-    cut: (ports: string[]) => `이대로면 ${ports.slice(0, 3).join(", ")}${ports.length > 3 ? ` 외 ${ports.length - 3}곳` : ""}(으)로 가는 뱃길이 없어집니다`,
+    cut: (ports: string[]) => `이대로면 ${toward(some(ports))} 가는 뱃길이 없어집니다`,
     nothing: "풀 바다가 없습니다. 먼저 칠하세요.",
     row: "내 보급",
     closed: "막은 바다 · 피해 감",
