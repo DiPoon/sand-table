@@ -19,7 +19,8 @@ import {
   MatchPhase,
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { StaffOrderSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { StaffOrderSchema, type StaffPlan } from "./gen/sandtable/v1/staff_pb";
+import { PlanReader } from "./plan-reader";
 import { type Decided, Line, type LinePort, type Seen, type StaffNews, type Told } from "./line";
 import { reshapes } from "./ops";
 import { staffLoader } from "./staff";
@@ -217,6 +218,7 @@ export class Session {
   private closed = () => {};
   private fatalError: ServerError | null = null;
   private seq = 0;
+  private readonly plans = new PlanReader();
   /** Whether the socket is open: commands can go, though the match may not be joined yet. */
   private wired = false;
   private staffBroken = false;
@@ -386,7 +388,7 @@ export class Session {
         // What is not a view is passed on still: a refusal to tell, the last error before the end.
         if (t.view && t.generation < this.skipBelow) break;
         this.generation = t.generation;
-        const [message, plan] = timed("decode", () => [decodeServer(t.message), t.plan && fromBinary(StaffPlanSchema, t.plan)] as const);
+        const [message, plan] = timed("decode", () => [decodeServer(t.message), t.plan && this.plans.read(t.plan)] as const);
         timed("store", () => this.handle(message, plan));
         if (message.msg.case === "delta") metered()?.viewed(this.store.tick, t.at, t.answered ?? 0, t.posted);
         else metered()?.aside(message.msg.case !== "commandResult");
@@ -405,7 +407,7 @@ export class Session {
           if (refusal !== undefined) this.given(seq, CommandStatus.REJECTED, refusal);
           else if (!t.posts) this.given(seq, CommandStatus.ACCEPTED);
         }
-        if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
+        if (t.plan) this.store.planned(this.plans.read(t.plan));
         metered()?.aside(false);
         break;
       case "staff":
