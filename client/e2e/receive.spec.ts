@@ -82,6 +82,16 @@ const dragTo = async (page: Page, what: string, corps: number) => {
   await page.mouse.up();
   return ids;
 };
+/** Drags the button for all that are in the province to a corps. Says which divisions the panel showed as it was pressed, and which went along. */
+const dragAll = async (page: Page, corps: number) => {
+  await page.evaluate(() => window.addEventListener("pointerdown", () => {
+    const own = window.sandtable.store.divisions.filter((d) => d.own);
+    const rows = [...document.querySelectorAll<HTMLElement>(".panel .divlist li.own")];
+    (window as unknown as { shown: (number | undefined)[] }).shown = rows.map((li) => own.find((d) => d.name === li.title)?.id);
+  }, { capture: true, once: true }));
+  const dragged = await dragTo(page, ".pick-here", corps);
+  return { dragged, shown: await page.evaluate(() => (window as unknown as { shown: number[] }).shown.sort((a, b) => a - b)) };
+};
 const row = async (page: Page, id: number) => `.panel .divlist li.own[title="${await page.evaluate((id) => window.sandtable.store.division(id)!.name, id)}"]`;
 /** The corps that these divisions are in, or were just put in. */
 const corpsOf = (page: Page, ids: number[]) => page.evaluate((ids) => {
@@ -355,13 +365,11 @@ test("with a corps picked, a row and the button drag the divisions of others", a
     // One of them is of the picked corps by now, the others are not.
     expect(new Set(await corpsOf(page, ids)).size).toBeGreaterThan(1);
     const to = corps.find((c) => c !== picked)!;
-    // All that are there go along. While the match runs one may come or go meanwhile: that one may be with them or not.
-    const here = () => page.evaluate((id) => window.sandtable.store.divisionsIn(id).filter((d) => d.own).map((d) => d.id), province);
-    const before = await here();
-    const dragged = await dragTo(page, ".pick-here", to);
-    const after = await here();
-    expect(dragged).toEqual(expect.arrayContaining(before.filter((id) => after.includes(id))));
-    expect([...before, ...after]).toEqual(expect.arrayContaining(dragged));
+    // All that the panel shows go along. While the match runs it is written a few times a second only: one that has just come may
+    // not be in it yet, and one that has just gone may still be.
+    const { dragged, shown } = await dragAll(page, to);
+    expect(shown.length).toBeGreaterThan(1);
+    expect(dragged).toEqual(shown);
     await expect.poll(() => corpsOf(page, dragged)).toEqual(dragged.map(() => to));
   });
 });
