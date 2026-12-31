@@ -190,7 +190,8 @@ jobs:
       - run: npm run e2e -- $(cat ../files.txt) --add-reporter=json
         working-directory: client
         # Playwright gives up by itself before this (globalTimeout in
-        # client/playwright.config.ts), and says which check was running.
+        # client/playwright.config.ts), and leaves the screen of the check that
+        # was running.
         timeout-minutes: 15
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/shard-${{ matrix.shard }}.json
