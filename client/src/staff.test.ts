@@ -40,6 +40,7 @@ describe("the staff in WebAssembly", () => {
     let staff: Staff | undefined;
     let marches = 0;
     const seen = new Map<string, number>();
+    const plans: [given: Uint8Array, recorded: Uint8Array][] = [];
     for (const [n, call] of calls().entries()) {
       const where = `call ${n}, ${call.kind}`;
       seen.set(call.kind, (seen.get(call.kind) ?? 0) + 1);
@@ -64,6 +65,7 @@ describe("the staff in WebAssembly", () => {
         default: {
           const given = staff[call.kind]();
           expect(Buffer.compare(given, call.bytes), where).toBe(0);
+          if (call.kind === "plan") plans.push([given, call.bytes]);
           if (call.kind === "commands") {
             const { commands } = fromBinary(StaffCommandsSchema, given);
             marches += commands.filter((c) => c.cmd.case === "marchDivision").length;
@@ -73,6 +75,9 @@ describe("the staff in WebAssembly", () => {
     }
     expect([...seen.keys()].sort()).toEqual([...kinds].sort());
     expect(marches).toBeGreaterThan(10);
+    // Each is a copy that no later call writes over: the page compares a plan with the one before (plan-reader.ts).
+    expect(plans.length).toBeGreaterThan(10);
+    expect(plans.filter(([given, recorded]) => Buffer.compare(given, recorded))).toEqual([]);
   });
 
   it("says why it cannot read something, and goes on", async () => {

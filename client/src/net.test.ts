@@ -1900,6 +1900,26 @@ describe("a page behind when the next match opens on the same connection", () =>
   });
 });
 
+describe("orders answered at one go", () => {
+  it("tells the page what became of each of them, not of the first alone", () => {
+    let page: (t: Told) => void = () => {};
+    const results: [number, CommandStatus, RejectReason][] = [];
+    const session = new Session(new Store(), join, {
+      url: "ws://x/ws", storage: new MemoryStorage(),
+      line: (tell) => {
+        page = tell;
+        return new Line(new FakeStaff(), tell, (u) => new FakeSocket(u) as unknown as WebSocket);
+      },
+    }, { commandResult: (r) => results.push([r.clientSeq, r.status, r.reason]) });
+    page({ kind: "ordered", orders: [{ seq: 7 }, { seq: 8, refusal: RejectReason.NO_PATH }, { seq: 9 }, { seq: 10, refusal: 0 }], posts: false });
+    expect(results).toEqual([
+      [7, CommandStatus.ACCEPTED, 0], [8, CommandStatus.REJECTED, RejectReason.NO_PATH],
+      [9, CommandStatus.ACCEPTED, 0], [10, CommandStatus.REJECTED, 0],
+    ]);
+    void session.stop();
+  });
+});
+
 describe("leaving a match", () => {
   it("is done when the connection is closed, not when it is asked to, or after a while if that is not heard", async () => {
     vi.useFakeTimers();
