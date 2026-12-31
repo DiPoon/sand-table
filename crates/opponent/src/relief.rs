@@ -9,7 +9,7 @@ use sim::ProvinceId;
 use staff::Task;
 
 use crate::ground::{Ground, full_power, power};
-use crate::offensive::{self, Goal, Plan};
+use crate::offensive::{self, Budget, Goal, Plan};
 use crate::organize::Corps;
 use crate::tuning;
 
@@ -21,10 +21,7 @@ fn is_cut(ground: &Ground, piece: usize) -> bool {
 
 fn has_source(ground: &Ground, piece: usize) -> bool {
     let mut cells = ground.pieces[piece].cells.iter();
-    cells.any(|p| {
-        let p = &ground.view.provinces[p.index()];
-        sim::is_source(p.hub, p.factory)
-    })
+    cells.any(|&p| ground.is_source(p))
 }
 
 /// 그 땅에 선 우리 사단의 수.
@@ -41,6 +38,12 @@ pub(crate) fn is_needed(ground: &Ground, area: &[ProvinceId]) -> bool {
     pieces.sort_unstable();
     pieces.dedup();
     pieces.into_iter().any(|piece| is_cut(ground, piece))
+}
+
+/// `area`가 아직 보급이 닿는 우리 땅에 닿아 있는가. 아니면 길목을 잃은 것이다.
+pub(crate) fn has_way(ground: &Ground, area: &[ProvinceId]) -> bool {
+    let mut around = area.iter().flat_map(|&p| ground.neighbors(p));
+    around.any(|p| ground.piece_of[p.index()].is_some_and(|piece| has_source(ground, piece)))
 }
 
 /// 끊긴 땅 하나를 풀 계획. 할 만한 것 가운데 사단이 많이 갇히고 크게 앞서는 것을 고른다. 없으면 `None`이다.
@@ -95,8 +98,7 @@ fn open(
 ) -> Option<Plan> {
     let foes = ground.foes_at(&area);
     let enough = |force: i64| offensive::ratio(force, foes) >= tuning::HOME_RATIO;
-    let budget = (tuning::HOME_SHARE, tuning::ENOUGH_RATIO);
-    let outside = offensive::muster(ground, corps, from, &area, budget);
+    let outside = offensive::muster(ground, corps, from, &area, Budget::home());
     let plan = match outside.filter(|force| enough(force.striking())) {
         Some(force) => Plan {
             goal: Goal::Relief,

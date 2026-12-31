@@ -109,6 +109,12 @@ impl<'a> Ground<'a> {
         i64::from(self.view.provinces[p.index()].factory)
     }
 
+    /// 이 칸에서 보급이 나오는가: 허브나 생산 시설이 있다. 누구의 것이든 보인다.
+    pub fn is_source(&self, p: ProvinceId) -> bool {
+        let p = &self.view.provinces[p.index()];
+        sim::is_source(p.hub, p.factory)
+    }
+
     /// 걸어 들어갈 수 있는 이웃.
     pub fn neighbors(&self, p: ProvinceId) -> impl Iterator<Item = ProvinceId> + '_ {
         let roads = self.map.provinces[p.index()].roads.iter();
