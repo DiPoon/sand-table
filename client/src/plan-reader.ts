@@ -3,7 +3,11 @@
 // One with the same bytes as in the plan before is not read again, but taken from there.
 //
 // The library reads all the rest: here only the divisions and their numbers are found among the bytes. Nothing that
-// comes from here may be changed by who gets it: the next plan may have the same objects.
+// comes from here may be changed by who gets it: the next plan may have the same objects. Nor may the bytes that are
+// given to it be written over later: the next plan is compared with them (`Staff.plan` gives a copy each time).
+//
+// The library reads a field of the type `bytes` as a view into what it reads from. The plan has none. With one outside
+// of the divisions, `rest` could not be used for the next plan again.
 
 import { fromBinary } from "@bufbuild/protobuf";
 import { type DivisionPlan, DivisionPlanSchema, type StaffPlan, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";

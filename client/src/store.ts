@@ -745,7 +745,7 @@ function divisionFrom(d: DivisionView): Division {
 }
 
 /** Lays the plan for a division over what the server reported. */
-function follow(d: Division, plan: DivisionPlan | undefined) {
+function follow(d: Division, plan: Readonly<DivisionPlan> | undefined) {
   const { walk } = d;
   if (!plan) {
     Object.assign(d, walk, { waypoints: [], post: -1, landing: false, uncalled: false });
