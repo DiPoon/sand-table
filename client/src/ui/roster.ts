@@ -46,6 +46,7 @@ export class Roster {
   private items: HTMLElement[] = []; // of the list, from its top
   private height = 0; // of a row that was laid out
   private unseen = false; // look() found the list off the screen
+  private readonly keys: string[] = []; // that scroll the list, since the last frame
   private store: Store | null = null; // of the last view drawn
   /** Those whose rows are marked. */
   private marked: ReadonlySet<number> = new Set();
@@ -138,15 +139,23 @@ export class Roster {
    */
   private jump(e: KeyboardEvent) {
     if (e.shiftKey || e.altKey || e.metaKey) return; // the browser does not scroll by these
-    const { scrollTop, scrollHeight, clientHeight } = this.list;
-    const page = Math.max(clientHeight * 0.875, clientHeight - 40); // as far as the browser goes
-    let to: number;
-    if (e.key === "Home") to = 0;
-    else if (e.key === "End") to = scrollHeight;
-    else if (e.key === "PageUp" && e.repeat) to = scrollTop - page;
-    else if (e.key === "PageDown" && e.repeat) to = scrollTop + page;
-    else return;
+    if (e.key !== "Home" && e.key !== "End" && !(e.repeat && /^Page(Up|Down)$/.test(e.key))) return;
     e.preventDefault();
+    // Once for each frame: a key held down comes more often than a list of thousands can be laid out.
+    if (this.keys.push(e.key) === 1) requestAnimationFrame(() => this.follow());
+  }
+
+  /** Goes where the keys since the last frame lead. */
+  private follow() {
+    const { scrollHeight, clientHeight } = this.list;
+    const page = clientHeight * 0.875; // as far as the browser goes
+    const end = scrollHeight - clientHeight;
+    let to = this.list.scrollTop;
+    for (const key of this.keys.splice(0)) {
+      if (key === "Home") to = 0;
+      else if (key === "End") to = end;
+      else to = Math.max(0, Math.min(end, to + (key === "PageUp" ? -page : page)));
+    }
     this.list.scrollTop = to;
     this.look();
   }

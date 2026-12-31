@@ -193,6 +193,15 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await reader.close();
     expect(written.length).toBeGreaterThan(20);
     expect(written.filter((w) => !w)).toHaveLength(0);
+    // However many keys come before the browser draws, the list is laid out once for them.
+    const moved = await list.evaluate(async (l) => {
+      l.scrollTop = 0;
+      for (let n = 0; n < 5; n++) l.firstElementChild!.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", repeat: true, bubbles: true, cancelable: true }));
+      const before = l.scrollTop;
+      await new Promise((drawn) => requestAnimationFrame(drawn));
+      return [before, Math.round(l.scrollTop / (l.clientHeight * 0.875))];
+    });
+    expect(moved).toEqual([0, 5]);
     await style.evaluate((s) => (s as HTMLElement).remove());
     await list.evaluate((l) => (l.scrollTop = 0));
   });
