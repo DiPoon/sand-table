@@ -370,7 +370,7 @@ fn troops(
 }
 
 /// 사단 하나의 잃은 병력을 다 채우는 데 드는 양. 조직력에는 들지 않는다.
-fn missing(map: &Map, d: &DivisionView) -> i64 {
+pub(super) fn missing(map: &Map, d: &DivisionView) -> i64 {
     let unit = map.unit_type(d.unit_type);
     let strength = i64::from(unit.max_strength) - i64::from(d.strength);
     strength * map.economy.repair_cost
@@ -409,7 +409,7 @@ pub(super) fn has_room(map: &Map, view: &View, net: &Net<'_>, at: ProvinceId) ->
 }
 
 /// 이 레벨의 공장이 반나절 동안 만들 양.
-fn soon(map: &Map, factory: u8) -> i64 {
+pub(super) fn soon(map: &Map, factory: u8) -> i64 {
     Map::at_level(&map.economy.factory_output, factory) * DAY / 2
 }
 
@@ -1117,7 +1117,7 @@ impl Shipping<'_, '_> {
         amount
     }
 
-    fn stock(&self, at: ProvinceId) -> i64 {
+    pub(super) fn stock(&self, at: ProvinceId) -> i64 {
         self.view.provinces[at.index()].own.map_or(0, |o| o.stock)
     }
 

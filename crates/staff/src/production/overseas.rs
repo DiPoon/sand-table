@@ -30,7 +30,7 @@ use core::cmp::Reverse;
 use sim::{FactionId, Job, ProvinceId, Send, WorkId};
 use view::View;
 
-use super::supply::{Lack, Shipping, Supply};
+use super::supply::{Lack, Shipping, Supply, missing, soon};
 use crate::map::Map;
 use crate::supply::{DAY, LOT, Pool, Way, sails};
 
@@ -552,7 +552,7 @@ impl Shipping<'_, '_> {
         let harbours = self.harbours();
         for quay in core::mem::take(&mut self.quays) {
             let going = self.view.sends.iter().filter(|s| !stale(s));
-            let going = going.map(|s| (&s.path, s.left));
+            let going = going.map(|s| (&s.path, s.left.min(self.fed(s, stale))));
             let going = going.chain(supply.asked.iter().map(|a| (&a.path, a.amount)));
             let going = going.chain(self.sends.iter().map(|(path, amount)| (path, *amount)));
             let bound = going.filter(|(path, _)| path.last() == Some(&quay.at));
@@ -570,6 +570,24 @@ impl Shipping<'_, '_> {
                 *lack = passage;
             }
         }
+    }
+
+    /// 이 배가 실을 수 있다고 볼 양: 떠나는 항구에 있거나 이 배보다 먼저 걸려 거기로 오는 것에서, 남이 먼저 가져갈 것을 뺀다.
+    ///
+    /// 서버는 항구에 닿은 것을 거기 선 사단에게 먼저 주고, 나머지를 번호 순으로 싣는다. 짝으로 건 것이라도 앞선 배가 실어 가고
+    /// 나면 이 배는 빈 항구에 서 있는다. 그런 배까지 오고 있는 것으로 세면 모자란 것을 다시 걸지 못한다.
+    fn fed(&self, ship: &Send, stale: &impl Fn(&Send) -> bool) -> i64 {
+        let from = ship.from();
+        let ahead = self.view.sends.iter();
+        let ahead = ahead.filter(|s| s.id < ship.id && !stale(s));
+        let into = ahead.clone().filter(|s| s.to() == from).map(|s| s.left);
+        let out = ahead.filter(|s| s.from() == from).map(|s| s.left);
+        let troops = self.view.divisions.iter();
+        let troops = troops.filter(|d| d.province == from && d.own.is_some());
+        let eaten = troops.map(|d| missing(self.map, d));
+        let factory = self.view.provinces[from.index()].factory;
+        let comes = self.stock(from) + soon(self.map, factory) + into.sum::<i64>();
+        (comes - eaten.sum::<i64>() - out.sum::<i64>()).max(0)
     }
 
     /// 해안 하나로 보낸다. 공사가 어떻게 되고 있는지를 돌려준다. 바다로 이어진 항구가 없으면 할 말이 없다.
@@ -715,13 +733,27 @@ impl Shipping<'_, '_> {
             let mut inland = None;
             let raided = supply.is_raided(self.map, &sea);
             if raided {
-                // 지금 쌓여 있는 것만 싣는다: 앞으로 만들 것은 조금씩 따라가다 가라앉는다.
                 most = whole;
                 if self.is_loaded(from) {
+                    // 지금 쌓여 있는 것만 싣는다: 앞으로 만들 것은 조금씩 따라가다 가라앉는다.
                     most = most.min(self.net.in_hand(from));
+                } else if gathering.is_some_and(|at| at != from) {
+                    continue; // 땅 하나를 위해서는 항구 하나에만 모은다
                 } else {
-                    self.gather_at(from, whole, &mut gathering);
-                    continue;
+                    let here = self.gathered(from);
+                    match self.net.nearest_spare(from, false) {
+                        // 한 틱에 넉넉히 들어올 길이면 모으지 않는다: 닿는 대로 실어도 한꺼번에 나간다.
+                        Way::Found(land) if self.is_steady(&land) => {
+                            most = most.min(self.net.in_hand(land[0]));
+                            inland = Some(land);
+                        }
+                        _ => {
+                            if self.gather_at(from, whole, here) {
+                                gathering = Some(from);
+                            }
+                            continue;
+                        }
+                    }
                 }
                 if self.is_thin(&sea, most) {
                     continue;
@@ -741,10 +773,6 @@ impl Shipping<'_, '_> {
                 None => self.send(sea, most),
             };
             missing -= amount;
-            if raided && missing >= LOT {
-                // 이것이 떠나는 동안 다음에 나갈 것을 모은다.
-                self.gather_at(from, missing.min(self.space(to)), &mut gathering);
-            }
             *self.crossed.entry(pool).or_default() += amount;
             sent += usize::from(amount > 0);
         }
@@ -761,27 +789,29 @@ impl Shipping<'_, '_> {
         self.net.in_hand(port) >= self.bulk()
     }
 
-    /// 적 군함에게 맞는 바다로 나갈 것을 안쪽에서 항구로 `most`까지 모은다. 땅 하나를 위해서는 항구 하나(`gathering`)에만 모은다.
-    fn gather_at(&mut self, port: ProvinceId, most: i64, gathering: &mut Option<ProvinceId>) {
-        if gathering.is_some_and(|at| at != port) {
-            return;
-        }
-        // 항구에 있거나 오고 있는 것 가운데 아무도 쓰지 않을 것은 모으는 몫으로 두고, 모자란 것을 다른 곳에서 찾는다. 항구의
-        // 사단과 일이 쓸 것까지 세면, 그것을 다 써 버린 뒤에도 모은 줄 알고 영영 떠나지 못한다.
-        let here = self.net.take(port, i64::MAX) + self.net.claim(port, i64::MAX);
-        if here >= self.bulk() {
-            *gathering = Some(port);
-        }
+    /// 항구에 있거나 오고 있는 것 가운데 아무도 쓰지 않을 것을, 모으는 몫으로 떼어 둔다. 항구의 사단과 일이 쓸 것까지 세면, 그것을
+    /// 다 써 버린 뒤에도 모은 줄 알고 영영 떠나지 못한다.
+    fn gathered(&mut self, port: ProvinceId) -> i64 {
+        self.net.take(port, i64::MAX) + self.net.claim(port, i64::MAX)
+    }
+
+    /// 이 길로 항구에 닿는 대로 실어도, 적 군함에게 맞는 바다로 한꺼번에 나갈 만큼씩 되는가.
+    fn is_steady(&self, land: &[ProvinceId]) -> bool {
+        self.net.in_hand(land[0]) >= self.bulk() && !self.is_thin(land, i64::MAX)
+    }
+
+    /// 적 군함에게 맞는 바다로 나갈 것을 안쪽에서 항구로 `most`까지 모은다. `here`는 이미 모인 몫이다([`Self::gathered`]).
+    /// 떠날 만큼 모였거나 모으러 보냈으면 참이다.
+    fn gather_at(&mut self, port: ProvinceId, most: i64, here: i64) -> bool {
         let short = (most - here).max(LOT).min(self.space(port)); // 조금만 모자라도 가장 작은 보내기로 채운다
-        if here >= most || short < LOT || !self.may_send() {
-            return;
-        }
-        let Way::Found(path) = self.net.nearest_spare(port, false) else {
-            return;
-        };
-        if self.send(path, short) > 0 {
-            *gathering = Some(port);
-        }
+        let sent = here < most
+            && short >= LOT
+            && self.may_send()
+            && match self.net.nearest_spare(port, false) {
+                Way::Found(path) => self.send(path, short) > 0,
+                Way::Narrow | Way::Empty => false,
+            };
+        sent || here >= self.bulk()
     }
 
     /// 이 길로 나가는 것이 적 군함 하나에게도 다 가라앉을 만큼 적은가.
@@ -822,10 +852,10 @@ impl Shipping<'_, '_> {
                 return;
             }
         }
-        let mut gathering = None;
         for Trial { path, gather, .. } in trials {
-            if gathering.is_none() {
-                self.gather_at(path[0], gather, &mut gathering);
+            let here = self.gathered(path[0]);
+            if self.gather_at(path[0], gather, here) {
+                return;
             }
         }
     }
