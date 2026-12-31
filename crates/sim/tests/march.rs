@@ -146,7 +146,7 @@ fn only_neighbours_and_the_length_are_checked() {
     }
 }
 
-/// 명령이 오는 동안 사단이 길의 첫 칸에 들어섰으면, 그 한 칸을 떼고 나머지를 걷는다. 더 뒤의 칸에 가 있으면 받지 않는다.
+/// 명령이 오는 동안 사단이 길의 첫 칸에 들어섰으면, 그 한 칸을 떼고 나머지를 걷는다.
 #[test]
 fn the_cell_it_has_already_come_to_is_dropped() {
     let mut game = Game::new(board());
@@ -154,17 +154,27 @@ fn the_cell_it_has_already_come_to_is_dropped() {
     let late = [at(0, 0), at(1, 0), at(1, 1)];
     assert_eq!(game.give(&[(0, march(1, &late))]), [None]);
     assert_eq!(game.division(1).path, &late[1..]);
-    // 떼고 난 길도 같은 규칙으로 본다: 첫 칸이 이웃이 아니거나, 선 칸이 또 나온다.
+    // 떼는 것은 그 한 칸뿐이다. 나머지는 여느 길처럼 본다.
     for path in [
         &[at(0, 0), at(2, 0)][..],
         &[at(0, 0), at(0, 0), at(1, 0)],
-        &[at(1, 1), at(0, 0), at(1, 0)], // 선 칸이 길의 가운데다
+        &[at(2, 0), at(1, 0), at(0, 0), at(0, 1)], // 선 칸이 가운데이고, 첫 칸은 이웃이 아니다
+        &[at(1, 1), at(1, 0)], // 첫 칸을 거치지 않았다. 떼면 이웃인 다음 칸으로 바로 가게 된다
         &[at(0, 0)],
     ] {
         let refused = game.give(&[(0, march(1, path))]);
         assert_eq!(refused, [Some(RejectReason::InvalidRoute)], "{path:?}");
         assert_eq!(game.division(1).path, &late[1..], "{path:?}");
     }
+}
+
+/// 선 칸이 길의 더 뒤에 있으면 아무것도 떼지 않는다. 첫 칸이 이웃이면 받은 길대로 걸어, 선 칸을 다시 지난다.
+#[test]
+fn a_way_that_comes_back_to_the_cell_is_walked_as_given() {
+    let mut game = Game::new(board());
+    let path = [at(1, 0), at(0, 0), at(0, 1)];
+    assert_eq!(game.give(&[(0, march(1, &path))]), [None]);
+    assert_eq!(game.division(1).path, path);
 }
 
 /// 떼고 받은 길로도 걷던 걸음을 잇는다. 늦게 닿은 같은 명령이 걸음을 되돌리지 않는다.
