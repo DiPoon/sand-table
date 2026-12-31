@@ -74,6 +74,8 @@ struct Followed {
     diverged: Vec<(usize, Vec<ProvinceId>)>,
     /// 뭍에 두려던 사단이 배를 탔다. 떠나온 칸과 함께 적는다.
     adrift: Vec<(usize, ProvinceId)>,
+    /// 이 뷰에 서버에 있는 길을 그대로 따르기로 한 사단.
+    kept: Vec<DivisionId>,
 }
 
 /// 조직력이 최대 조직력의 몇 ‰인가(버림).
@@ -153,6 +155,8 @@ impl Desk {
     ///
     /// `joining`은 편입을 냈고 그것이 닿기 전의 뷰를 보고 있는 사단이다. `held`는 이동을 내지 않은 사단마다 서버에 있을
     /// 길이다. 틱을 건너뛰었을 때만 있다.
+    ///
+    /// 서버에 있는 길을 그대로 따르기로 한 사단들을 돌려준다. 그 길은 다시 내지 않아도 된다.
     pub(crate) fn observe(
         &mut self,
         map: &Map,
@@ -160,7 +164,7 @@ impl Desk {
         view: &View,
         joining: &[DivisionId],
         held: &BTreeMap<DivisionId, Vec<ProvinceId>>,
-    ) {
+    ) -> Vec<DivisionId> {
         let first = self.tick.is_none();
         let missed = self
             .tick
@@ -182,6 +186,7 @@ impl Desk {
             strayed,
             diverged,
             adrift,
+            kept,
         } = self.follow_divisions(map, view, missed, &gone, joining, held);
         let before = core::mem::replace(&mut self.control, control);
         self.redirect(map, pathfinder, strayed);
@@ -206,6 +211,7 @@ impl Desk {
         } else {
             self.keep_fleets(map);
         }
+        kept
     }
 
     /// 뷰의 공장과 허브 레벨을 옮겨 적는다. 짓거나 부서질 때만 바뀌므로 대개 그대로다. 달라졌으면 참이다.
@@ -336,7 +342,7 @@ impl Desk {
         held: &BTreeMap<DivisionId, Vec<ProvinceId>>,
     ) -> Followed {
         let (mut broken, mut strayed, mut diverged) = (Vec::new(), Vec::new(), Vec::new());
-        let mut adrift = Vec::new();
+        let (mut adrift, mut kept) = (Vec::new(), Vec::new());
         let escorted = self.fleets.escorted();
         for i in 0..self.divisions.len() {
             let seen = view.division(self.divisions[i].id);
@@ -362,7 +368,10 @@ impl Desk {
             let was_retreating = d.retreating;
             let left = d.location;
             let goal = d.path.back().copied();
-            let goal = goal.or(d.entered_from.map(|_| left));
+            // 그 칸을 치라는 명령이 늦게 닿아 그사이에 밀려난 사단은 돌아가 친다. 호위에서 빠져 싸움만 잇던 사단은 아니다: 앞에 낸 길로 나온 것이고,
+            // 그 칸을 다시 치라고 한 적이 없다.
+            let fights = d.entered_from.is_some() && !d.landing;
+            let goal = goal.or(fights.then_some(left));
             let moved = seen.province != left;
             // 이동을 내지 않은 사단은 서버에 남은 길이 바라는 길과 다른 것이 당연하다. 옛 길을 제대로 걸었는지를 본다.
             let walked = |way: &Vec<ProvinceId>| has_walked(way, left, seen.province, &own.path);
@@ -400,6 +409,10 @@ impl Desk {
                     });
                     if missed || !comes_out {
                         diverged.push((i, own.path.clone()));
+                        // 서버가 이미 가진 길이라 다시 내지 않는다: 뷰가 늦으면 그 길을 다 걸은 사단을 도로 불러들인다.
+                        if !own.path.is_empty() {
+                            kept.push(d.id);
+                        }
                     }
                     continue;
                 } else if !breaks && missed && on_course != Some(true) {
@@ -433,6 +446,7 @@ impl Desk {
             strayed,
             diverged,
             adrift,
+            kept,
         }
     }
 

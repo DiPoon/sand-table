@@ -914,6 +914,7 @@ describe("news of the sea", () => {
     // One is in the fight for the shore already: the place told is where the others stopped.
     begin([ours(2, 5), ours(3, 1), ship(8, 3)]);
     expect(text(told(SHORE_LOST, 2, 3))).toContain("사단 2개가 군함과 함께 건너지 못합니다 · 1개는 P1에서 멈췄습니다 · 1개는 이미 적의 칸에 들어가 싸웁니다 · 건너려면");
+    expect(text(told(SHORE_LOST, 2))).toBe("사단 1개는 이미 적의 칸에 들어가 싸우고 있어 군함과 함께 건너지 않습니다 · 그 칸을 차지할 때까지 칩니다 · 더 건너려면 그 뒤에 다시 우클릭하세요");
     next({});
     store.planned(create(StaffPlanSchema, {}));
     expect(watch.observe(store)).toEqual([]);

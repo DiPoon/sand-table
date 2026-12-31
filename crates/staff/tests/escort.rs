@@ -2205,6 +2205,77 @@ fn who_wins_on_the_way_does_not_storm_the_next_province() {
     assert_eq!((g.at(1), g.at(2)), (1, 0));
 }
 
+/// 호위에서 빠져 빼앗긴 해안에서 싸움만 잇던 사단이, 늦게 닿은 앞의 명령으로 앞바다에 나왔다. 도로 치러 들어가지 않고 거기 선다. 플레이어가 그
+/// 칸을 치라고 했으면 돌아가 친다.
+#[test]
+fn who_was_let_go_and_comes_out_to_sea_is_not_sent_back_in() {
+    for by_hand in [false, true] {
+        let mut g = island(false);
+        g.foes_at(3);
+        g.fights_at(4, 2, 3);
+        assert_eq!(g.breaks(), [(vec![4], Unguarded::ShoreLost)]);
+        if by_hand {
+            g.move_to(4, 3);
+        }
+        g.own_mut(4).location = p(4);
+        g.own_mut(4).entry = None;
+        let went_in = (0..40).any(|_| {
+            g.step();
+            g.at(4) == 3
+        });
+        assert_eq!(went_in, by_hand);
+        assert!(by_hand || g.at(4) == 4);
+    }
+}
+
+/// 호위에서 빠져 싸움만 잇는 사단은 내리러 가는 것이 아니다. 플레이어가 그다음에 갈 곳을 이어 주면, 이긴 뒤에 그리로 간다.
+#[test]
+fn who_fights_on_without_the_fleet_takes_what_is_queued() {
+    let mut g = Game::new(&[1, 1], &[LAST]);
+    g.escort(&[3], &[1, 2], BEACH).unwrap();
+    g.step();
+    g.foes_at(PIER);
+    g.tire_foes();
+    g.fights_at(1, 1, PIER);
+    assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::ShoreLost)]);
+    assert!(!g.staff.divisions()[0].landing());
+    let queued = Order::MoveNext {
+        division: DivisionId(1),
+        destination: p(0),
+    };
+    g.staff.order(&queued).unwrap();
+    let plan = &g.staff.divisions()[0];
+    assert_eq!((plan.path.len(), &plan.waypoints), (0, &vec![p(0)]));
+    g.until("it has won", |g| {
+        g.state.provinces[PIER].controller == Some(side(0))
+    });
+    // 적이 다 져서 판은 여기서 끝난다. 나선 길까지만 본다.
+    assert_eq!(g.staff.divisions()[0].path, [p(1), p(0)]);
+}
+
+/// 그 사단의 군단을 다른 데 모으라고 해도, 싸움을 두고 나오지 않는다.
+#[test]
+fn who_fights_on_without_the_fleet_is_not_called_away_by_a_rally() {
+    let mut g = Game::new(&[1, 1], &[LAST]);
+    let divisions = vec![DivisionId(1)];
+    let to = sim::Membership::New;
+    g.staff.order(&Order::Assign { divisions, to }).unwrap();
+    g.wait(2);
+    let army = g.own(1).army.unwrap();
+    g.escort(&[3], &[1, 2], BEACH).unwrap();
+    g.step();
+    g.foes_at(PIER);
+    g.fights_at(1, 1, PIER);
+    assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::ShoreLost)]);
+    let destination = p(0);
+    g.staff
+        .order(&Order::MoveArmy { army, destination })
+        .unwrap();
+    g.fights_on(1);
+    g.step();
+    g.fights_on(1);
+}
+
 /// 늦은 뷰를 읽는 참모가 한 판에서 낸 것.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Told {
@@ -2824,4 +2895,100 @@ fn who_comes_from_land_stops_there_when_the_escort_ends() {
             assert_eq!(g.staff.escorts(), []);
         }
     }
+}
+
+/// 세로 3줄의 섬. 가로 14: 0~3열이 우리 섬, 4~8열이 바다, 9~12열이 건너편의 우리 땅, 13열이 적. 칸 번호는 `행 × 14 + 열`이다.
+/// 사단 1~4가 `troops`에, 군함 5가 22에 있고 23으로 함께 건넌다. `take`틱 뒤에 칸 `at`을 빼앗고 적의 사단 하나를 거기 둔다.
+/// 뷰와 답은 `lag`틱 늦다. 돌려주는 것은 (빼앗긴 칸에 두 번째로 들어간 사단의 수, 끝에 호위 밖에서 바다에 선 사단의 수,
+/// 셋째 사단이 끝에 선 칸)이다.
+fn wide_island(troops: [usize; 4], at: usize, take: usize, lag: usize) -> (u32, usize, usize) {
+    const W: usize = 14;
+    let sea = |at: usize| (4..=8).contains(&(at % W));
+    let mut world = grid(W, 3, 2, 0);
+    for at in 0..3 * W {
+        world.initial_control[at] = Some(side(usize::from(at % W == 13)));
+    }
+    for at in (0..3 * W).filter(|&at| sea(at)) {
+        let beside = |&n: &usize| (n / W).abs_diff(at / W) + (n % W).abs_diff(at % W) == 1;
+        let beside: Vec<usize> = (0..3 * W).filter(beside).collect();
+        flood(&mut world, at, &beside);
+        world.initial_control[at] = None;
+    }
+    world.provinces[0].factory = 1;
+    world.provinces[3 * W - 1].factory = 1;
+    let mut g = Game::on(world, &troops.map(|at| (at, UnitTypeId(0))), &[22]);
+    g.staff.expect_answers();
+    g.escort(&[5], &[1, 2, 3, 4], 23).unwrap();
+    let mut unread = std::collections::VecDeque::new();
+    let (mut given, mut again) = (0, 0);
+    let mut stormed = [false; 5];
+    for tick in 0..take + 260 {
+        if tick == take {
+            g.foe_at(at);
+        }
+        let orders = g.staff.commands();
+        let first = given + 1;
+        given += u32::try_from(orders.len()).unwrap();
+        let faction = side(0);
+        let commands: Vec<_> = orders
+            .into_iter()
+            .map(|order| Command { faction, order })
+            .collect();
+        let before: Vec<_> = (0..=4).map(|id| g.at_or_gone(id)).collect();
+        g.engine.step(&mut g.state, &commands);
+        let lost = g.state.provinces[at].controller == Some(side(1));
+        for id in 1..=4u32 {
+            let i = id as usize;
+            if tick >= take && lost && g.at_or_gone(id) == Some(at) && before[i] != Some(at) {
+                again += u32::from(stormed[i]);
+                stormed[i] = true;
+            }
+        }
+        unread.push_back((first..=given, g.view()));
+        while unread.len() > lag {
+            let (answered, read) = unread.pop_front().unwrap();
+            for number in answered {
+                g.staff.hear(number);
+            }
+            g.staff.observe(&read);
+        }
+    }
+    let escorted = |id| {
+        let mut all = g.staff.escorts().iter();
+        all.any(|e| e.troops.contains(&DivisionId(id)))
+    };
+    let alone = |&id: &u32| g.at_or_gone(id).is_some_and(sea) && !escorted(id);
+    let adrift = (1..=4).filter(alone).count();
+    (again, adrift, g.at(3))
+}
+
+/// 한 칸 물러났다가 옆으로 가는 길이면, 물러난 것을 본 참모가 남은 길을 한 번 더 낸다. 사단을 빼내는 것은 그 앞에 낸 길이다.
+#[test]
+fn nobody_storms_a_lost_shore_again_after_going_round_it() {
+    let mut wrong = Vec::new();
+    for lag in [0, 5, 11, 12, 14, 16, 20, 30] {
+        for take in (1..30).step_by(3) {
+            let (again, _, third) = wide_island([20, 20, 1, 14], 3, take, lag);
+            // 함께 건너거나, 처음 나온 칸에 선다. 앞에 낸 길을 마저 걷지 않는다.
+            if again > 0 || ![2, 23].contains(&third) {
+                wrong.push((lag, take, again, third));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "(lag, take, again, third): {wrong:?}");
+}
+
+/// 돌아가라는 명령과 옛 길이 엇갈려도 바다에 혼자 남지 않는다.
+#[test]
+fn nobody_is_left_at_sea_after_going_round() {
+    let mut wrong = Vec::new();
+    for lag in [0, 5, 11, 14, 20, 30] {
+        for take in [1, 4, 7] {
+            let (_, adrift, _) = wide_island([20, 0, 15, 29], 1, take, lag);
+            if adrift > 0 {
+                wrong.push((lag, take, adrift));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "(lag, take, adrift): {wrong:?}");
 }

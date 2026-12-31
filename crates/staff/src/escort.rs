@@ -758,9 +758,13 @@ impl Desk {
 
     /// 호위에서 빠지는 뭍의 사단을 멈춘다. 이미 적의 칸에 들어가 싸우고 있으면 그 싸움을 잇는다. [`Desk::recall`]은 플레이어의 `X`와 같아서
     /// 싸우던 칸에서 스스로 걸어 나오게 한다: 이기던 싸움을 버린다.
+    ///
+    /// 뷰가 늦으면 앞에 낸 길 가운데 하나가 이미 닿아 서버의 사단은 그 칸을 나왔을 수 있다. 어느 길이 그랬는지는 다 알 수 없으므로, 나온 것을 보면
+    /// 도로 들여보내지 않고 거기 서게 표시한다.
     fn stand_or_fight_on(&mut self, map: &Map, id: DivisionId) {
         if let Ok(i) = self.commandable(id) {
             self.set_out(map, i, VecDeque::new());
+            self.divisions[i].landing = self.divisions[i].entered_from.is_some();
         }
     }
 
