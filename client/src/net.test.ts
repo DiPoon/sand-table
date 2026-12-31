@@ -1637,6 +1637,26 @@ describe("the line, as the page is told of it late", () => {
     expect([staff.waits, unsent()]).toEqual([1, [7]]);
   });
 
+  it("has the staff take the orders of one click at one go, and tells what became of each with the one plan", () => {
+    const ws = FakeSocket.all[0];
+    enter(ws);
+    line.orders([[7, order], [8, order], [9, order]], at(1));
+    expect([staff.waits, staff.asked.at(-1)]).toEqual([1, { orders: [order, order, order] }]);
+    staff.answer({ refusals: [0, RejectReason.NO_PATH, 0], plan: {}, commands: [march(1)], keep: { plans: new Uint8Array([3]), decided: false } });
+    const ordered = () => told.flatMap((t) => (t.kind === "ordered" ? [t] : []));
+    expect(ordered()).toMatchObject([{ orders: [{ seq: 7 }, { seq: 8, refusal: RejectReason.NO_PATH }, { seq: 9 }], posts: false, plan: expect.any(Uint8Array) }]);
+    expect(ordered()[0].orders.map((o) => o.refusal)).toEqual([undefined, RejectReason.NO_PATH, undefined]);
+    expect(sent(ws)).toHaveLength(1);
+    // They are one decision, kept at once.
+    expect(ws.sent.flatMap((m) => (m.msg.case === "keepPlans" ? [m.msg.value.serial] : []))).toEqual([1]);
+    line.orders([[10, order], [11, order]], at(1));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    staff.answer({ error: "it stopped" });
+    expect(ordered().at(-1)!.orders, "the staff failed on them all").toEqual([{ seq: 10, refusal: 0 }, { seq: 11, refusal: 0 }]);
+    line.orders([[12, order], [13, order]], at(1)); // its connection is gone
+    expect([staff.waits, unsent()]).toEqual([0, [12, 13]]);
+  });
+
   it("has one socket at a time when asked to join again while it waits to retry, and none for a connection gone", () => {
     enter(FakeSocket.all[0]);
     FakeSocket.all[0].drop();

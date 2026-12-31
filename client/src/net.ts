@@ -401,8 +401,10 @@ export class Session {
         break;
       case "ordered":
         // A change of corps is done when the server has applied it. The rest is done with the plan.
-        if (t.refusal !== undefined) this.given(t.seq, CommandStatus.REJECTED, t.refusal);
-        else if (!t.posts) this.given(t.seq, CommandStatus.ACCEPTED);
+        for (const { seq, refusal } of t.orders) {
+          if (refusal !== undefined) this.given(seq, CommandStatus.REJECTED, refusal);
+          else if (!t.posts) this.given(seq, CommandStatus.ACCEPTED);
+        }
         if (t.plan) this.store.planned(fromBinary(StaffPlanSchema, t.plan));
         metered()?.aside(false);
         break;
