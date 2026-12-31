@@ -203,6 +203,12 @@ impl Desk {
                 self.send_division(map, pathfinder, id, gather)?;
             }
         }
+        let fights = |id: &DivisionId| {
+            let at = self.find_division(*id);
+            at.is_some_and(|i| self.divisions[i].entered_from.is_some())
+        };
+        let called_out: Vec<_> = together.iter().copied().filter(fights).collect();
+        self.fleets.called_out.extend(called_out);
         let escort = Escort {
             ships: in_order(ships),
             troops: together,
@@ -480,6 +486,12 @@ impl Desk {
     /// 참이다.
     pub(crate) fn accompany(&mut self, map: &Map, pathfinder: &mut Pathfinder) -> bool {
         self.fleets.broken.clear();
+        let mut called_out = core::mem::take(&mut self.fleets.called_out);
+        called_out.retain(|&id| {
+            let at = self.find_division(id);
+            at.is_some_and(|i| self.divisions[i].entered_from.is_some())
+        });
+        self.fleets.called_out = called_out;
         self.fleets.landed.clear();
         if self.fleets.escorts.is_empty() {
             return false;
@@ -533,16 +545,17 @@ impl Desk {
         let mut cut_off = Vec::new();
         if !escort.sailing {
             for &id in &escort.troops {
-                if !self.is_cut_off(map, id) {
-                    continue;
+                match self.road_to_board(map, id) {
+                    Road::Open => continue,
+                    Road::Lost if self.comes_another_way(map, pathfinder, id, gather) => {
+                        turned.push(id);
+                    }
+                    Road::Lost | Road::Fight => {
+                        self.stand_or_fight_on(map, id);
+                        cut_off.push(id);
+                    }
                 }
                 *sent = true;
-                if self.comes_another_way(map, pathfinder, id, gather) {
-                    turned.push(id);
-                } else {
-                    self.stand_or_fight_on(map, id);
-                    cut_off.push(id);
-                }
             }
         }
         let mut coming = Vec::new();
@@ -727,19 +740,23 @@ impl Desk {
         true
     }
 
-    /// 떠나기 전에, 배를 탈 때까지 걸어갈 칸을 빼앗겼거나 이미 적의 칸에 들어가 싸우고 있는가. 그대로 두면 해안을 치러 들어간다.
-    fn is_cut_off(&self, map: &Map, id: DivisionId) -> bool {
+    /// 떠나기 전의 사단이 배를 탈 곳까지 갈 수 있는가. 그대로 두면 빼앗긴 칸을 치러 들어간다.
+    fn road_to_board(&self, map: &Map, id: DivisionId) -> Road {
         let Ok(i) = self.commandable(id) else {
-            return false; // 물러나는 사단은 두고 간다
+            return Road::Open; // 물러나는 사단은 두고 간다
         };
         let d = &self.divisions[i];
         if map.is_sea(d.location) {
-            return false;
+            return Road::Open;
         }
-        // 적의 칸에서 우리 땅이나 바다로 나가는 중이면 이을 수 있다.
-        let stuck = d.path.is_empty() && !self.ours(d.location);
         let mut walk = d.path.iter().take_while(|&&p| !map.is_sea(p));
-        stuck || walk.any(|&p| !self.ours(p))
+        let lost = walk.any(|&p| !self.ours(p));
+        if self.ours(d.location) {
+            return if lost { Road::Lost } else { Road::Open };
+        }
+        // 빼앗긴 줄 모르고 들어간 사단에게는 그 너머로 가던 길이 남아 있을 수 있다. 우클릭으로 불려 나오는 사단만 길을 잇는다.
+        let leaves = self.fleets.called_out.contains(&id) && !d.path.is_empty() && !lost;
+        if leaves { Road::Open } else { Road::Fight }
     }
 
     /// 호위에서 빠지는 뭍의 사단을 멈춘다. 이미 적의 칸에 들어가 싸우고 있으면 그 싸움을 잇는다. [`Desk::recall`]은 플레이어의 `X`와 같아서
@@ -750,8 +767,8 @@ impl Desk {
         }
     }
 
-    /// 길을 빼앗긴 사단을 우리 땅으로만 돌아서 모이는 곳으로 보낸다. 바다에서 모이면 다른 해안에서 타도 된다. 그런 길이 없으면 거짓이다. 적의
-    /// 칸에서 싸우다가 거기서 바로 배를 타는 것은 길로 치지 않는다.
+    /// 우리 땅에서 길을 빼앗긴 사단을 우리 땅으로만 돌아서 모이는 곳으로 보낸다. 바다에서 모이면 다른 해안에서 타도 된다. 그런 길이 없으면
+    /// 거짓이다.
     fn comes_another_way(
         &mut self,
         map: &Map,
@@ -774,9 +791,6 @@ impl Desk {
         };
         // 배를 언제 탈지는 해안에 닿은 다음에 정한다([`Desk::come_aboard`]).
         let walk = way.iter().take_while(|&&p| !map.is_sea(p)).count();
-        if walk == 0 && !self.ours(d.location) {
-            return false;
-        }
         way.truncate(walk);
         self.set_out(map, i, way);
         true
@@ -995,6 +1009,16 @@ pub(crate) struct Ahead {
 /// `cost`인 구간을 이만큼의 빠르기로 마저 가는 데 드는 틱.
 fn ticks(cost: i64, d: &Division, speed: i64) -> i64 {
     steps(cost - d.progress, speed)
+}
+
+/// 떠나기 전의 사단이 배를 탈 곳까지 가는 길.
+enum Road {
+    /// 그대로 간다.
+    Open,
+    /// 우리 땅에 서 있는데 앞의 칸을 빼앗겼다.
+    Lost,
+    /// 적의 칸에 들어가 싸우고 있다. 거기서 불러내지 않는다: 어떤 길도 주지 않고 싸움을 잇게 한다.
+    Fight,
 }
 
 /// 나머지가 모이려면 멀었을 때 바다의 사단이 하는 일.

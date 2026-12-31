@@ -2102,6 +2102,76 @@ fn who_is_in_the_fight_already_wins_the_shore_back() {
     }
 }
 
+/// 바다에 닿지 않는 도중의 칸에 들어가 싸워도 같다. 거기서 우리 해안으로 나갈 수 있고 가던 길이 남아 있어도, 이기기 전에는 지나가지 않는다.
+#[test]
+fn who_fights_on_the_way_to_the_shore_is_not_called_out() {
+    for road_is_left in [false, true] {
+        for restarts in [false, true] {
+            let mut g = Game::new(&[0, PIER], &[LAST]);
+            g.escort(&[3], &[1, 2], BEACH).unwrap();
+            g.step();
+            g.foes_at(1);
+            g.tire_foes();
+            g.fights_at(1, 0, 1);
+            if road_is_left {
+                g.own_mut(1).path = [p(PIER)].into();
+            }
+            if restarts {
+                g.restart();
+            }
+            assert_eq!(g.breaks(), [(vec![1], Unguarded::ShoreLost)]);
+            assert_eq!(g.only().troops, [DivisionId(2)]);
+            g.until("the way is ours again", |g| {
+                g.fights_on(1);
+                assert_eq!(g.at(1), 1);
+                g.state.provinces[1].controller == Some(side(0))
+            });
+        }
+    }
+}
+
+/// 멈추라는 명령이 닿기 전에 들어간 사단도 불러내지 않는다.
+#[test]
+fn who_got_in_before_the_order_came_is_not_called_out() {
+    let mut inside = 0;
+    for before in 0..12 {
+        let mut g = island(true);
+        g.wait(before);
+        if g.at(4) != 2 {
+            break;
+        }
+        g.foes_at(3);
+        g.tire_foes();
+        g.late(6);
+        if g.at(4) != 3 {
+            continue;
+        }
+        inside += 1;
+        g.until("the shore is ours again", |g| {
+            assert!(g.own(4).entry.is_none() || g.own(4).path.is_empty());
+            assert_eq!(g.at(4), 3);
+            g.state.provinces[3].controller == Some(side(0))
+        });
+    }
+    assert!(inside > 0);
+}
+
+/// 도중의 칸에서 싸우는 사단에게 플레이어가 함께 건너라고 하면 불려 나와 모인다.
+#[test]
+fn who_is_told_to_cross_from_a_fight_on_the_way_comes_out() {
+    let mut g = Game::new(&[0, PIER, PIER], &[LAST]);
+    g.step();
+    g.foe_at(1);
+    g.fights_at(1, 0, 1);
+    g.step();
+    g.escort(&[4], &[1, 2, 3], BEACH).unwrap();
+    assert_eq!((g.only().gather, g.only().troops.len()), (p(PIER), 3));
+    g.until("all are over", |g| {
+        assert_eq!(g.broken(), []);
+        [1, 2, 3].iter().all(|&id| g.at(id) == BEACH)
+    });
+}
+
 /// 플레이어가 적의 해안에서 싸우는 사단을 군함과 함께 건너게 하면, 거기서 기다리지 않고 앞바다로 나와 모인다.
 #[test]
 fn who_is_told_to_cross_from_a_fight_gathers_at_sea() {
