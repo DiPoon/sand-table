@@ -1,7 +1,7 @@
 // The page's end of the thread of the staff, which holds the connection to the server as well
 // (line.ts, docs/operations.md section 8).
 
-import type { Begin, LinePort, Seen, Told } from "./line";
+import type { Begin, LinePort, Numbered, Seen, Told } from "./line";
 import type { Answer, Request } from "./staff-desk";
 
 /** Answers requests one by one, in the order they were made. */
@@ -23,6 +23,7 @@ export const NO_STAFF: StaffPort = {
 export type Asked =
   | { start: Begin }
   | { order: [seq: number, order: Uint8Array, posts: boolean, seen: Seen] }
+  | { orders: [orders: Numbered[], seen: Seen] }
   | { send: [message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen] }
   | { reconnect: number }
   | { leave: true }
@@ -41,6 +42,8 @@ export class StaffThread implements LinePort {
   private asked: Asked[] = [];
   private here: LinePort | null = null;
   private falling = false;
+  /** The orders of the click or key that is being handled, and what the player saw. */
+  private batch: { orders: Numbered[]; seen: Seen } | null = null;
 
   constructor(
     private readonly tell: (told: Told) => void,
@@ -89,8 +92,29 @@ export class StaffThread implements LinePort {
     this.post({ start: begin });
   }
 
+  /**
+   * A click with many divisions picked gives an order for each. They go together once it is handled, and the staff thinks once
+   * about all of them: late in a match a thought takes as long as a tick, and the views would wait for one after the other.
+   * A change of corps goes alone, as its command has the number of the order.
+   */
   order(seq: number, order: Uint8Array, posts: boolean, seen: Seen) {
-    this.post({ order: [seq, order, posts, seen] }, [order.buffer as ArrayBuffer]);
+    if (posts) return this.post({ order: [seq, order, posts, seen] }, [order.buffer as ArrayBuffer]);
+    // Nothing that the line tells gets to the page while it handles a click: they all saw the same.
+    if (this.batch) return void this.batch.orders.push([seq, order]);
+    this.batch = { orders: [[seq, order]], seen };
+    queueMicrotask(() => this.flush());
+  }
+
+  orders(orders: Numbered[], seen: Seen) {
+    for (const [seq, order] of orders) this.order(seq, order, false, seen);
+  }
+
+  /** Hands over the orders that were gathered. */
+  private flush() {
+    const { batch } = this;
+    if (!batch) return;
+    this.batch = null;
+    this.post({ orders: [batch.orders, batch.seen] }, batch.orders.map(([, order]) => order.buffer as ArrayBuffer));
   }
 
   send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen) {
@@ -110,6 +134,7 @@ export class StaffThread implements LinePort {
   }
 
   private post(asked: Asked, transfer: ArrayBuffer[] = []) {
+    this.flush(); // in the order the player gave them
     if (this.here) return pass(this.here, asked);
     if (this.heard) return this.worker?.postMessage(asked, transfer);
     this.asked.push(asked); // kept until the thread is heard from, in case it never is
@@ -121,6 +146,7 @@ export class StaffThread implements LinePort {
 export function pass(line: LinePort, asked: Asked) {
   if ("start" in asked) line.start(asked.start);
   else if ("order" in asked) line.order(...asked.order);
+  else if ("orders" in asked) line.orders(...asked.orders);
   else if ("send" in asked) line.send(...asked.send);
   else if ("reconnect" in asked) line.reconnect(asked.reconnect);
   else if ("leave" in asked) line.leave();
