@@ -20,7 +20,8 @@
 //!
 //! 해시는 글의 SHA-256 앞 8바이트를 16진수로 쓴 것이다. 글의 형식은 아래 `view_text`와
 //! `delta_text`가 정한다. 끝에는 철도의 줄(`t`)과 자기 진영의 보내기의 줄(`s`)과
-//! 장부의 줄(`f`)이 있다(델타에서는 바뀐 것만. 끝난 보내기는 `e`).
+//! 장부의 줄(`f`)이 있다(델타에서는 바뀐 것만. 끝난 보내기는 `e`, 재고만 바뀐 칸은 `k`, 진행도만
+//! 바뀐 사단은 `w`).
 
 // 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
 #![allow(clippy::unwrap_used)]
@@ -180,11 +181,17 @@ fn delta_text(delta: &Delta) -> String {
     for update in &delta.provinces {
         province_line(&mut text, update.id.index(), &update.view);
     }
+    for new in &delta.stocked {
+        writeln!(text, "k {} {}", new.id.0, new.stock).unwrap();
+    }
     for r in &delta.rails {
         rail_line(&mut text, r);
     }
     for d in &delta.divisions {
         division_line(&mut text, d);
+    }
+    for new in &delta.walked {
+        writeln!(text, "w {} {}", new.division.0, new.progress).unwrap();
     }
     for r in &delta.removed {
         let reason = match r.reason {

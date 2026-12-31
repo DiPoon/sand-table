@@ -15,7 +15,7 @@ use sim::{
 };
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
-    ProvinceView, RailView, RemoveReason, Removed, SendUpdate, View,
+    ProvinceView, RailView, RemoveReason, Removed, SendUpdate, Stocked, View, Walked,
 };
 
 use crate::pb;
@@ -724,8 +724,10 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
     let Delta {
         tick,
         provinces,
+        stocked,
         rails,
         divisions,
+        walked,
         removed,
         armies,
         dissolved,
@@ -748,6 +750,10 @@ pub fn delta_message(delta: &Delta) -> pb::Delta {
             .map(|ProvinceUpdate { id, view }| province_view_message(*id, view))
             .collect(),
         divisions: divisions.iter().map(division_view_message).collect(),
+        walked: walked.iter().map(|w| w.division.0).collect(),
+        progress: walked.iter().map(|w| w.progress).collect(),
+        stocked: stocked.iter().map(|s| s.id.0).collect(),
+        stock: stocked.iter().map(|s| s.stock).collect(),
         removed: removed
             .iter()
             .map(|Removed { division, reason }| pb::RemovedDivision {
@@ -1254,8 +1260,32 @@ pub fn delta_from_message(message: &pb::Delta) -> Result<Delta, WireError> {
         sends,
         finished_sends,
         dissolved_armies,
+        walked,
+        progress,
+        stocked,
+        stock,
     } = message;
+    // 짝인 두 줄은 길이가 같다. `zip`은 긴 쪽의 나머지를 말없이 버리므로 먼저 본다.
+    if walked.len() != progress.len() || stocked.len() != stock.len() {
+        return Err(WireError("rows of different lengths"));
+    }
     Ok(Delta {
+        walked: walked
+            .iter()
+            .zip(progress)
+            .map(|(&id, &progress)| Walked {
+                division: DivisionId(id),
+                progress,
+            })
+            .collect(),
+        stocked: stocked
+            .iter()
+            .zip(stock)
+            .map(|(&id, &stock)| Stocked {
+                id: ProvinceId(id),
+                stock,
+            })
+            .collect(),
         dissolved: dissolved_armies.iter().copied().map(ArmyId).collect(),
         sends: sends.iter().map(send_update_from_message).collect(),
         finished_sends: finished_sends.iter().copied().map(SendId).collect(),

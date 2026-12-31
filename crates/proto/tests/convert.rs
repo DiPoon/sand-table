@@ -22,7 +22,7 @@ use sim::{
 use staff::{Refusal, Task};
 use view::{
     ArmyView, Delta, DivisionView, FactionView, OwnDetails, OwnProvince, ProvinceUpdate,
-    ProvinceView, RailView, RemoveReason, Removed, SendUpdate, View,
+    ProvinceView, RailView, RemoveReason, Removed, SendUpdate, Stocked, View, Walked,
 };
 
 fn division(id: u32, own: bool) -> DivisionView {
@@ -208,6 +208,26 @@ fn a_delta_survives_the_wire() {
             id: ProvinceId(15),
             view: province(1),
         }],
+        stocked: vec![
+            Stocked {
+                id: ProvinceId(0),
+                stock: u32::MAX,
+            },
+            Stocked {
+                id: ProvinceId(24),
+                stock: 0,
+            },
+        ],
+        walked: vec![
+            Walked {
+                division: DivisionId(25),
+                progress: 26,
+            },
+            Walked {
+                division: DivisionId(27),
+                progress: u32::MAX,
+            },
+        ],
         dissolved: vec![ArmyId(21), ArmyId(22)],
         divisions: vec![division(16, true), division(17, false)],
         removed: vec![
@@ -260,6 +280,25 @@ fn a_delta_survives_the_wire() {
     let message = delta_message(&empty);
     assert!(message.faction.is_some());
     assert_eq!(delta_from_message(&message).unwrap(), empty);
+}
+
+/// 짝인 두 줄의 길이가 다르면 어느 숫자가 누구의 것인지 알 수 없다. 어느 쪽이 길든 거부한다.
+#[test]
+fn rows_of_different_lengths_are_refused() {
+    let rows = |walked: &[u32], progress: &[u32], stocked: &[u32], stock: &[u32]| {
+        delta_from_message(&pb::Delta {
+            walked: walked.to_vec(),
+            progress: progress.to_vec(),
+            stocked: stocked.to_vec(),
+            stock: stock.to_vec(),
+            ..Default::default()
+        })
+    };
+    assert!(rows(&[1, 2], &[3, 4], &[5], &[6]).is_ok());
+    assert!(rows(&[1, 2], &[3], &[], &[]).is_err());
+    assert!(rows(&[1], &[3, 4], &[], &[]).is_err());
+    assert!(rows(&[], &[], &[5, 6], &[7]).is_err());
+    assert!(rows(&[], &[], &[5], &[7, 8]).is_err());
 }
 
 #[test]

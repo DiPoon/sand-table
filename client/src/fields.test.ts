@@ -161,13 +161,15 @@ describe("the store takes every field of", () => {
   });
 
   it("a delta, with its provinces, divisions and removals", () => {
-    const { tick: first, finishedSends, dissolvedArmies } = filled(DeltaSchema) as unknown as Delta;
-    // What ends has to be on the way before.
+    const { tick: first, finishedSends, dissolvedArmies, walked, stocked } = filled(DeltaSchema) as unknown as Delta;
+    // What ends has to be on the way before, and what walks or fills has to be the player's.
     const sends = finishedSends.flatMap((id) => [{ id }, { id: id + 1 }]);
     const armies = dissolvedArmies.flatMap((id) => [{ id }, { id: id + 1 }]);
+    const divisions = walked.flatMap((id) => [{ id, own: true }, { id: id + 1, own: true }]);
+    const provinces = stocked.flatMap((id) => [{ id, own: {} }, { id: id + 1, own: {} }]);
     const take = (m: Delta) => {
       const store = new Store();
-      store.snapshot(create(SnapshotSchema, { tick: first - 1n, sends, armies }));
+      store.snapshot(create(SnapshotSchema, { tick: first - 1n, sends, armies, divisions, provinces }));
       store.delta(m);
       return store;
     };

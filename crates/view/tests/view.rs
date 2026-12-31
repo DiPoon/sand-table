@@ -10,7 +10,10 @@ use sim::{
     Build, Command, CommanderId, Death, DivisionId, Engine, FactionId, Halt, Membership, Order,
     ProvinceId, State, UnitTypeId, World,
 };
-use view::{Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, View, sight};
+use view::{
+    Delta, DivisionView, FactionView, OwnDetails, ProvinceView, RemoveReason, Stocked, View,
+    Walked, sight,
+};
 
 fn sample() -> World {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -41,6 +44,7 @@ fn snapshot_plus_deltas_equals_the_view() {
         let mut last = client.clone();
         let (mut saw_destroyed, mut saw_out_of_sight) = (false, false);
         let (mut kept, mut finished) = (0, 0);
+        let (mut walked, mut stocked) = (0, 0);
         for _ in 0..1500 {
             let mut commands = script.commands(engine.world(), &state, 30);
             commands.extend(script.sends(engine.world(), &state, 2));
@@ -57,6 +61,14 @@ fn snapshot_plus_deltas_equals_the_view() {
                 // 길은 처음 한 번만 보낸다.
                 kept += delta.sends.iter().filter(|s| s.path.is_none()).count();
                 finished += delta.finished_sends.len();
+                walked += delta.walked.len();
+                stocked += delta.stocked.len();
+                // 숫자만 실리는 것은 자기 사단과 자기 칸뿐이다.
+                let of = |id| state.division(id).unwrap().faction;
+                assert!(delta.walked.iter().all(|w| of(w.division) == faction));
+                let owner = |id| state.controller(id);
+                assert!(delta.stocked.iter().all(|s| owner(s.id) == Some(faction)));
+                assert!(delta.fits(&client[i]));
                 client[i].apply(&delta);
                 assert_eq!(
                     client[i],
@@ -74,7 +86,197 @@ fn snapshot_plus_deltas_equals_the_view() {
              out of sight {saw_out_of_sight})"
         );
         assert!(kept > 100 && finished > 100, "{name}: {kept} {finished}");
+        assert!(
+            walked > 1000 && stocked > 1000,
+            "{name}: {walked} {stocked}"
+        );
     }
+}
+
+/// 칸 넷을 두 진영이 반씩 가진 판의 뷰. 사단 1은 진영 1(보는 쪽)의 것으로 칸 0에서 걷고, 사단 2는
+/// 진영 2의 것으로 칸 2에 보인다.
+fn walking() -> View {
+    let mut world = grid(4, 1, 2, 0);
+    sim::testkit::add_division(&mut world, 0, 0, None);
+    sim::testkit::add_division(&mut world, 1, 2, None);
+    let faction = factions(&world)[0];
+    let mut engine = Engine::new(world);
+    let state = engine.initial_state(1);
+    let mut view = View::build(engine.world(), &state, faction);
+    let mut enemy = division(2, 2, 2, false);
+    enemy.strength = 9_000;
+    view.divisions = vec![division(1, 1, 0, true), enemy];
+    let own = view.divisions[0].own.as_mut().unwrap();
+    (own.path, own.progress) = (vec![ProvinceId(1)], 4_000);
+    view.provinces[0].own.as_mut().unwrap().stock = 5_000;
+    view
+}
+
+/// `before`의 다음 틱에 `change`만 달라졌을 때의 델타. 얹으면 뒤의 뷰가 되는지도 본다.
+fn after(before: &View, change: impl Fn(&mut View)) -> Delta {
+    let mut after = before.clone();
+    after.tick += 1;
+    change(&mut after);
+    let delta = Delta::between(before, &after, &[]);
+    let mut client = before.clone();
+    assert!(delta.fits(&client));
+    client.apply(&delta);
+    assert_eq!(client, after);
+    delta
+}
+
+/// 진행도만 바뀐 자기 사단과 재고만 바뀐 자기 칸은 숫자로 싣는다. `u32`에 들지 않는 값은 레코드로 싣는다.
+#[test]
+fn only_progress_and_only_stock_go_as_numbers() {
+    let before = walking();
+    let most = i64::from(u32::MAX);
+    for (value, fits) in [(0, true), (8_000, true), (most, true), (most + 1, false)] {
+        let number = u32::try_from(value).ok();
+        assert_eq!(number.is_some(), fits);
+
+        let delta = after(&before, |v| {
+            v.divisions[0].own.as_mut().unwrap().progress = value;
+        });
+        assert_eq!(delta.walked.first().map(|w| w.progress), number);
+        assert_eq!(delta.divisions.len(), usize::from(!fits));
+        assert!(delta.stocked.is_empty() && delta.provinces.is_empty());
+
+        let delta = after(&before, |v| {
+            v.provinces[0].own.as_mut().unwrap().stock = value;
+        });
+        assert_eq!(delta.stocked.first().map(|s| s.stock), number);
+        assert_eq!(delta.provinces.len(), usize::from(!fits));
+        assert!(delta.walked.is_empty() && delta.divisions.is_empty());
+    }
+    let same = after(&before, |_| {});
+    assert!(same.walked.is_empty() && same.stocked.is_empty());
+    assert!(same.divisions.is_empty() && same.provinces.is_empty());
+}
+
+/// 진행도나 재고와 함께 다른 것이 하나라도 바뀌었으면 레코드를 통째로 싣는다.
+#[test]
+fn anything_else_that_changed_brings_the_whole_record() {
+    let before = walking();
+    let of_division: [fn(&mut DivisionView); 6] = [
+        |d| d.name.push('x'),
+        |d| d.unit_type.0 += 1,
+        |d| d.province.0 += 1,
+        |d| d.strength -= 1,
+        |d| d.org -= 1,
+        |d| d.retreating = true,
+    ];
+    let of_own: [fn(&mut OwnDetails); 6] = [
+        |own| own.path.push(ProvinceId(2)),
+        |own| own.received += 1,
+        |own| own.army = Some(sim::ArmyId(9)),
+        |own| own.halt = Some(Halt::Opposed),
+        |own| own.entered_from = Some(ProvinceId(3)),
+        |own| own.raided = true,
+    ];
+    let whole = |number: usize, change: &dyn Fn(&mut DivisionView)| {
+        let delta = after(&before, |v| {
+            v.divisions[0].own.as_mut().unwrap().progress += 1;
+            change(&mut v.divisions[0]);
+        });
+        assert!(delta.walked.is_empty(), "change {number}");
+        assert_eq!(delta.divisions.len(), 1, "change {number}");
+    };
+    for (i, change) in of_division.iter().enumerate() {
+        whole(i, change);
+    }
+    for (i, change) in of_own.iter().enumerate() {
+        whole(10 + i, &|d| change(d.own.as_mut().unwrap()));
+    }
+
+    let of_province: [fn(&mut ProvinceView); 7] = [
+        |p| p.visible = !p.visible,
+        |p| p.in_battle = true,
+        |p| p.factory += 1,
+        |p| p.hub += 1,
+        |p| p.controller = None,
+        |p| p.own.as_mut().unwrap().factory_work += 1,
+        |p| p.own.as_mut().unwrap().hub_work += 1,
+    ];
+    for (i, change) in of_province.iter().enumerate() {
+        let delta = after(&before, |v| {
+            v.provinces[0].own.as_mut().unwrap().stock += 1;
+            change(&mut v.provinces[0]);
+        });
+        assert!(delta.stocked.is_empty(), "change {i}");
+        assert_eq!(delta.provinces.len(), 1, "change {i}");
+    }
+}
+
+/// 새로 보이거나 다시 보인 사단, 막 빼앗은 칸은 앞의 값이 없으므로 레코드로 싣는다. 잃은 칸도 그렇다.
+#[test]
+fn what_was_not_ours_before_comes_whole() {
+    let whole = walking();
+    let mut without = whole.clone();
+    without.divisions.remove(0);
+    without.provinces[0].own = None;
+    for (before, after, divisions) in [(&without, &whole, 1), (&whole, &without, 0)] {
+        let delta = Delta::between(before, after, &[]);
+        assert!(delta.walked.is_empty() && delta.stocked.is_empty());
+        assert_eq!(
+            (delta.divisions.len(), delta.provinces.len()),
+            (divisions, 1)
+        );
+        let mut client = before.clone();
+        client.apply(&delta);
+        assert_eq!(client, *after);
+    }
+}
+
+/// 남의 사단이 걷고 남의 재고가 바뀐 것은, 시야 안이어도 델타의 어디에도 없다.
+#[test]
+fn walking_and_stocks_of_others_are_not_sent() {
+    let mut world = grid(4, 1, 2, 0);
+    for (faction, at) in [(0, 1), (1, 2)] {
+        sim::testkit::add_division(&mut world, faction, at, None);
+    }
+    let ids = factions(&world);
+    let mut engine = Engine::new(world);
+    let mut state = engine.initial_state(1);
+    state.divisions[1].path = [ProvinceId(3)].into();
+    let views = |state: &State| [0, 1].map(|i| View::build(engine.world(), state, ids[i]));
+    let before = views(&state);
+    state.divisions[1].progress += 4_000;
+    state.provinces[2].stock += 1_000;
+    let after = views(&state);
+    let [ours, theirs] = [0, 1].map(|i| Delta::between(&before[i], &after[i], &[]));
+    assert_eq!(theirs.walked.len(), 1);
+    assert_eq!(theirs.stocked.len(), 1);
+    // 사단도 칸도 보이는데, 바뀐 것이 없다고 듣는다.
+    assert!(before[0].division(DivisionId(2)).is_some() && before[0].provinces[2].visible);
+    assert_eq!(before[0], after[0]);
+    assert!(ours.walked.is_empty() && ours.stocked.is_empty());
+    assert!(ours.divisions.is_empty() && ours.provinces.is_empty());
+}
+
+/// 와이어에서 받은 델타가 모르는 것이나 남의 것의 숫자를 실었으면 얹기 전에 걸러진다.
+#[test]
+fn numbers_of_what_is_not_ours_do_not_fit() {
+    let view = walking();
+    let nothing = Delta::between(&view, &view, &[]);
+    let walked = |id| Delta {
+        walked: vec![Walked {
+            division: DivisionId(id),
+            progress: 1,
+        }],
+        ..nothing.clone()
+    };
+    let stocked = |id| Delta {
+        stocked: vec![Stocked {
+            id: ProvinceId(id),
+            stock: 1,
+        }],
+        ..nothing.clone()
+    };
+    assert!(nothing.fits(&view) && walked(1).fits(&view) && stocked(0).fits(&view));
+    assert!(!walked(2).fits(&view), "남의 사단");
+    assert!(!walked(3).fits(&view), "없는 사단");
+    assert!(!stocked(2).fits(&view), "남의 칸");
+    assert!(!stocked(4).fits(&view), "지도 밖의 칸");
 }
 
 /// 시설의 레벨은 모두에게 보이고, 재고와 보내기와 장부는 자기 것만 보인다(economy.md §10). 시야 안이어도
@@ -733,6 +935,7 @@ fn construction_is_private_until_it_is_done() {
     let delta = Delta::between(&quiet, &theirs, &[]);
     assert!(delta.provinces.is_empty() && delta.rails.is_empty() && delta.armies.is_empty());
     assert!(delta.divisions.is_empty() && delta.faction.is_none());
+    assert!(delta.walked.is_empty() && delta.stocked.is_empty());
 
     // 칸 1을 빼앗긴다.
     state.provinces[1].controller = Some(ids[1]);
