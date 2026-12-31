@@ -189,7 +189,9 @@ jobs:
         run: node client/e2e/split.ts all.json ${{ matrix.shard }}/${{ strategy.job-total }} > files.txt
       - run: npm run e2e -- $(cat ../files.txt) --add-reporter=json
         working-directory: client
-        timeout-minutes: 15 # less than the job's: a job that runs out of time is cancelled, and skips the upload
+        # Playwright gives up by itself before this (globalTimeout in
+        # client/playwright.config.ts), and says which check was running.
+        timeout-minutes: 15
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/shard-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v7
@@ -199,7 +201,7 @@ jobs:
           retention-days: 7
           overwrite: true # by a run of the failed jobs again
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled() # a job that runs out of time is cancelled
         with:
           name: e2e-results-${{ matrix.shard }}
           path: client/test-results
