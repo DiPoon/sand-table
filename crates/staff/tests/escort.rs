@@ -2059,8 +2059,6 @@ fn who_fights_where_they_were_to_gather_is_not_gathered() {
 /// 잃어 호위를 거두든, 군단에 들었든, 도중에 다시 접속하든 같다.
 #[test]
 fn who_is_in_the_fight_already_wins_the_shore_back() {
-    let lost = (vec![1, 2], Unguarded::ShoreLost);
-    let away = (vec![1, 2], Unguarded::SentAway);
     for (fleet_leaves, corps, restarts) in [
         (false, false, 0),
         (false, true, 0),
@@ -2088,8 +2086,11 @@ fn who_is_in_the_fight_already_wins_the_shore_back() {
         if fleet_leaves {
             g.move_to(3, 7);
         }
-        let why = if fleet_leaves { &away } else { &lost };
-        assert_eq!(g.breaks(), [why.clone()]);
+        let why = match fleet_leaves {
+            true => Unguarded::SentAway,
+            false => Unguarded::ShoreLost,
+        };
+        assert_eq!(g.breaks(), [(vec![1, 2], why)]);
         if restarts == 2 {
             g.restart();
         }
