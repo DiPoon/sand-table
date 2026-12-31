@@ -119,6 +119,94 @@ export class Sheet {
   }
 }
 
+/** The parts of a sheet that are to be painted again, in squares of BLOCK device pixels. */
+export class Blocks {
+  /** The marked ones, `cols` in a row. */
+  private marked = new Uint8Array(0);
+  cols = 0;
+  private rows = 0;
+
+  constructor(private readonly sheet: Sheet) {}
+
+  /** How many there are. */
+  get of(): number {
+    return this.marked.length;
+  }
+
+  /** How many are marked. */
+  get count(): number {
+    return this.marked.reduce((n, d) => n + d, 0);
+  }
+
+  /** Marks all of the sheet, after it was placed. */
+  all() {
+    const { width, height } = this.sheet.canvas;
+    this.cols = Math.ceil(width / BLOCK);
+    this.rows = Math.ceil(height / BLOCK);
+    this.marked = new Uint8Array(this.cols * this.rows).fill(1);
+  }
+
+  /** Once they are painted. */
+  clear() {
+    this.marked.fill(0);
+  }
+
+  /** Marks those under a rectangle of the sheet, in device pixels. */
+  mark(x0: number, y0: number, x1: number, y1: number) {
+    const c0 = Math.max(0, Math.floor(x0 / BLOCK)), c1 = Math.min(this.cols - 1, Math.floor(x1 / BLOCK));
+    const r0 = Math.max(0, Math.floor(y0 / BLOCK)), r1 = Math.min(this.rows - 1, Math.floor(y1 / BLOCK));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) this.marked[r * this.cols + c] = 1;
+  }
+
+  /** Marks those under a rectangle on the map, with `pad` pixels around it. */
+  markMap(x0: number, y0: number, x1: number, y1: number, pad: number) {
+    const { cam, dpr } = this.sheet;
+    const k = cam.scale * dpr;
+    this.mark((x0 - cam.x) * k - pad * dpr, (y0 - cam.y) * k - pad * dpr, (x1 - cam.x) * k + pad * dpr, (y1 - cam.y) * k + pad * dpr);
+  }
+
+  /** Whether a rectangle on the map, with `pad` pixels around it, touches a marked one. */
+  touched(x0: number, y0: number, x1: number, y1: number, pad: number): boolean {
+    const { cam, dpr } = this.sheet;
+    const k = cam.scale * dpr;
+    const c0 = Math.max(0, Math.floor(((x0 - cam.x) * k - pad * dpr) / BLOCK)), c1 = Math.min(this.cols - 1, Math.floor(((x1 - cam.x) * k + pad * dpr) / BLOCK));
+    const r0 = Math.max(0, Math.floor(((y0 - cam.y) * k - pad * dpr) / BLOCK)), r1 = Math.min(this.rows - 1, Math.floor(((y1 - cam.y) * k + pad * dpr) / BLOCK));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (this.marked[r * this.cols + c]) return true;
+    return false;
+  }
+
+  /** Lets what is painted next reach the marked ones only. With all of them marked there is nothing to hold back. */
+  clip() {
+    if (this.count === this.of) return;
+    const { ctx: c } = this.sheet;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.beginPath();
+    for (const [x, y, w, h] of this.areas()) c.rect(x, y, w, h);
+    c.clip();
+  }
+
+  /** The marked ones as rectangles: runs in a row, and equal runs in the rows below joined. */
+  private areas(): [number, number, number, number][] {
+    const out: [number, number, number, number][] = [];
+    let open = new Map<number, [number, number, number, number]>();
+    for (let r = 0; r < this.rows; r++) {
+      const next = new Map<number, [number, number, number, number]>();
+      for (let c = 0; c < this.cols; c++) {
+        if (!this.marked[r * this.cols + c]) continue;
+        const from = c;
+        while (c < this.cols && this.marked[r * this.cols + c]) c++;
+        const key = from * this.cols + c;
+        const above = open.get(key);
+        if (above) above[3] += BLOCK;
+        else out.push([from * BLOCK, r * BLOCK, (c - from) * BLOCK, BLOCK]);
+        next.set(key, above ?? out.at(-1)!);
+      }
+      open = next;
+    }
+    return out;
+  }
+}
+
 /** The shape of a map in flat arrays, for loops over thousands of cells. */
 class Shape {
   /** x and y of every corner, cell by cell; cell i has those from `from[i]` to `from[i + 1]`. */
@@ -187,10 +275,7 @@ export class Ground {
   private looks: Look[] = [];
   private rails = new Map<number, { rail: Rail; look: number }>();
   private mode: MapMode = "political";
-  /** The blocks to paint, `cols` in a row. */
-  private dirty = new Uint8Array(0);
-  private cols = 0;
-  private rows = 0;
+  private readonly dirty = new Blocks(this.sheet);
   /** Set when nothing on the sheet can be kept. */
   private stale = true;
   /** What the last painting of everything took, in milliseconds, and when the sheet was last brought up to date. */
@@ -235,7 +320,7 @@ export class Ground {
     const { sheet } = this;
     const now = performance.now();
     const known = !this.stale && mode === this.mode && dpr === sheet.dpr;
-    this.painted = { blocks: 0, of: this.cols * this.rows };
+    this.painted = { blocks: 0, of: this.dirty.of };
     const stretch = cam.scale / sheet.cam.scale;
     this.stretching = hurry && known && stretch !== 1 && Math.max(stretch, 1 / stretch) < STRETCHED_BY && this.cost > SLOW
       && now - this.fresh < STRETCHED_FOR && sheet.covers(cam, width, height, this.shape!.geo.bounds);
@@ -249,9 +334,7 @@ export class Ground {
     if (all) {
       this.mode = mode;
       sheet.place(cam, width, height, dpr);
-      this.cols = Math.ceil(sheet.canvas.width / BLOCK);
-      this.rows = Math.ceil(sheet.canvas.height / BLOCK);
-      this.dirty = new Uint8Array(this.cols * this.rows).fill(1);
+      this.dirty.all();
       this.stale = false;
     }
     this.compare(store, all);
@@ -290,34 +373,11 @@ export class Ground {
     const k = sheet.cam.scale * sheet.dpr;
     sheet.cam.x += dx / k;
     sheet.cam.y += dy / k;
-    if (dx > 0) this.soil(w - dx, 0, w, h);
-    if (dx < 0) this.soil(0, 0, -dx, h);
-    if (dy > 0) this.soil(0, h - dy, w, h);
-    if (dy < 0) this.soil(0, 0, w, -dy);
+    if (dx > 0) this.dirty.mark(w - dx, 0, w, h);
+    if (dx < 0) this.dirty.mark(0, 0, -dx, h);
+    if (dy > 0) this.dirty.mark(0, h - dy, w, h);
+    if (dy < 0) this.dirty.mark(0, 0, w, -dy);
     return true;
-  }
-
-  /** Marks the blocks under a rectangle of the sheet, in device pixels. */
-  private soil(x0: number, y0: number, x1: number, y1: number) {
-    const c0 = Math.max(0, Math.floor(x0 / BLOCK)), c1 = Math.min(this.cols - 1, Math.floor(x1 / BLOCK));
-    const r0 = Math.max(0, Math.floor(y0 / BLOCK)), r1 = Math.min(this.rows - 1, Math.floor(y1 / BLOCK));
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) this.dirty[r * this.cols + c] = 1;
-  }
-
-  /** Whether a rectangle on the map, with `pad` pixels around it, touches a block to paint. */
-  private touched(x0: number, y0: number, x1: number, y1: number, pad: number): boolean {
-    const { cam, dpr } = this.sheet;
-    const k = cam.scale * dpr;
-    const c0 = Math.max(0, Math.floor(((x0 - cam.x) * k - pad * dpr) / BLOCK)), c1 = Math.min(this.cols - 1, Math.floor(((x1 - cam.x) * k + pad * dpr) / BLOCK));
-    const r0 = Math.max(0, Math.floor(((y0 - cam.y) * k - pad * dpr) / BLOCK)), r1 = Math.min(this.rows - 1, Math.floor(((y1 - cam.y) * k + pad * dpr) / BLOCK));
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (this.dirty[r * this.cols + c]) return true;
-    return false;
-  }
-
-  private soilMap(x0: number, y0: number, x1: number, y1: number) {
-    const { cam, dpr } = this.sheet;
-    const k = cam.scale * dpr, pad = REACHES * dpr;
-    this.soil((x0 - cam.x) * k - pad, (y0 - cam.y) * k - pad, (x1 - cam.x) * k + pad, (y1 - cam.y) * k + pad);
   }
 
   /** Finds the cells and railways that look different from how they were painted. */
@@ -332,13 +392,13 @@ export class Ground {
       const old = this.looks[i];
       if (!all && old && old.color === color && old.fog === fog && old.holder === holder) continue;
       this.looks[i] = { color, fog, holder };
-      if (!all) this.soilMap(box[4 * i], box[4 * i + 1], box[4 * i + 2], box[4 * i + 3]);
+      if (!all) this.dirty.markMap(box[4 * i], box[4 * i + 1], box[4 * i + 2], box[4 * i + 3], REACHES);
     }
     const { sites } = geo;
     const seen = new Map<number, { rail: Rail; look: number }>();
     const strip = ({ a, b }: Rail) => {
       const [s, t] = [sites[a], sites[b]];
-      this.soilMap(Math.min(s.x, t.x), Math.min(s.y, t.y), Math.max(s.x, t.x), Math.max(s.y, t.y));
+      this.dirty.markMap(Math.min(s.x, t.x), Math.min(s.y, t.y), Math.max(s.x, t.x), Math.max(s.y, t.y), REACHES);
     };
     for (const rail of store.rails) {
       const look = railLook(store, rail, economy);
@@ -351,45 +411,18 @@ export class Ground {
     this.rails = seen;
   }
 
-  /** The marked blocks as rectangles: runs in a row, and equal runs in the rows below joined. */
-  private areas(): [number, number, number, number][] {
-    const out: [number, number, number, number][] = [];
-    let open = new Map<number, [number, number, number, number]>();
-    for (let r = 0; r < this.rows; r++) {
-      const next = new Map<number, [number, number, number, number]>();
-      for (let c = 0; c < this.cols; c++) {
-        if (!this.dirty[r * this.cols + c]) continue;
-        const from = c;
-        while (c < this.cols && this.dirty[r * this.cols + c]) c++;
-        const key = from * this.cols + c;
-        const above = open.get(key);
-        if (above) above[3] += BLOCK;
-        else out.push([from * BLOCK, r * BLOCK, (c - from) * BLOCK, BLOCK]);
-        next.set(key, above ?? out.at(-1)!);
-      }
-      open = next;
-    }
-    return out;
-  }
-
   /** Paints the marked blocks. The same blocks come out the same whatever else is painted with them. */
   private paint() {
-    const areas = this.areas();
-    this.painted.blocks = this.dirty.reduce((n, d) => n + d, 0);
-    this.painted.of = this.dirty.length;
-    if (!areas.length) return;
+    this.painted = { blocks: this.dirty.count, of: this.dirty.of };
+    if (!this.painted.blocks) return;
     const { sheet, mode, looks, palette } = this;
     const { points, from, box, ends, p, q, side, river, geo, st } = this.shape!;
     const { cam, dpr, ctx: c } = sheet;
     const { x: ox, y: oy, scale } = cam;
     const economy = mode === "economy";
     c.save();
+    this.dirty.clip();
     c.setTransform(1, 0, 0, 1, 0, 0);
-    if (this.painted.blocks < this.dirty.length) {
-      c.beginPath();
-      for (const [x, y, w, h] of areas) c.rect(x, y, w, h);
-      c.clip();
-    }
     c.fillStyle = BACKGROUND;
     c.fillRect(0, 0, sheet.canvas.width, sheet.canvas.height);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -417,7 +450,7 @@ export class Ground {
       // Not closed: a fill closes it, and closePath takes longer the more cells there are on the path.
     };
     for (let i = 0; i < geo.cells.length; i++) {
-      if (from[i + 1] === from[i] || !this.touched(box[4 * i], box[4 * i + 1], box[4 * i + 2], box[4 * i + 3], 1)) continue;
+      if (from[i + 1] === from[i] || !this.dirty.touched(box[4 * i], box[4 * i + 1], box[4 * i + 2], box[4 * i + 3], 1)) continue;
       const { color, fog } = looks[i];
       const { terrain } = st.provinces[i];
       trace(group(fills, fog ? palette.fogged(color, mode) : color), i);
@@ -445,7 +478,7 @@ export class Ground {
     for (let i = 0; i < p.length; i++) {
       if (side[i] === Side.Hidden) continue;
       const ax = ends[4 * i], ay = ends[4 * i + 1], bx = ends[4 * i + 2], by = ends[4 * i + 3];
-      if (!this.touched(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), REACHES)) continue;
+      if (!this.dirty.touched(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), REACHES)) continue;
       const line = (to: Path2D) => {
         to.moveTo((ax - ox) * scale, (ay - oy) * scale);
         to.lineTo((bx - ox) * scale, (by - oy) * scale);
@@ -475,7 +508,7 @@ export class Ground {
     stroke(front, INK, FRONT_WIDTH);
     this.paintRails(net);
     c.restore();
-    this.dirty.fill(0);
+    this.dirty.clear();
   }
 
   /** Railways join the centres of the provinces they connect. The player's own on the economy map are drawn over the ground. */
@@ -489,7 +522,7 @@ export class Ground {
     const all = new Path2D();
     for (const { rail } of this.rails.values()) {
       const [from, to] = [sites[rail.a], sites[rail.b]];
-      if (!this.touched(Math.min(from.x, to.x), Math.min(from.y, to.y), Math.max(from.x, to.x), Math.max(from.y, to.y), REACHES)) continue;
+      if (!this.dirty.touched(Math.min(from.x, to.x), Math.min(from.y, to.y), Math.max(from.x, to.x), Math.max(from.y, to.y), REACHES)) continue;
       const a = cam.toScreen(from);
       const z = cam.toScreen(to);
       let path = paths.get(rail.level);
@@ -527,15 +560,15 @@ export class Ground {
   wrong(store: Store): number {
     const { canvas: { width, height }, ctx } = this.sheet;
     const was = ctx.getImageData(0, 0, width, height).data;
-    this.dirty.fill(1);
+    this.dirty.all();
     this.compare(store, true);
     this.paint();
     const is = ctx.getImageData(0, 0, width, height).data;
-    const blocks = new Uint32Array(this.dirty.length);
+    const blocks = new Uint32Array(this.dirty.of);
     for (let i = 0; i < is.length; i += 4) {
       if (Math.max(Math.abs(was[i] - is[i]), Math.abs(was[i + 1] - is[i + 1]), Math.abs(was[i + 2] - is[i + 2])) <= 24) continue;
       const at = i / 4;
-      blocks[Math.floor(at / width / BLOCK) * this.cols + Math.floor((at % width) / BLOCK)]++;
+      blocks[Math.floor(at / width / BLOCK) * this.dirty.cols + Math.floor((at % width) / BLOCK)]++;
     }
     return Math.max(...blocks);
   }
