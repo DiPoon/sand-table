@@ -58,6 +58,22 @@ describe("the routes of divisions", () => {
     expect(routes.of({ province: 0, path: [] })).toBeUndefined();
   });
 
+  it("are one for all that go the same way from the same province", () => {
+    const routes = new Routes(sites);
+    const route = routes.of({ province: 0, path: [1, 2, 10] })!;
+    expect(routes.of({ province: 0, path: [1, 2, 10] })).toBe(route);
+    // By another way to the same place, only a part of it, or the same steps from another province.
+    for (const [province, path] of [[0, [1, 9, 10]], [0, [1, 2]], [0, [1, 2, 10, 11]], [8, [1, 2, 10]]] as const) {
+      expect(routes.of({ province, path })).toMatchObject(movementRoute(sites, province, path));
+    }
+    // Of a match that goes on for hours not all are kept, and what comes after is right all the same.
+    for (let n = 0; n < 10_000; n++) {
+      const path = [n % 64, (n >> 6) % 64, n % 7];
+      expect(routes.of({ province: 5, path })!.points).toEqual(movementRoute(sites, 5, path).points);
+    }
+    expect(routes.of({ province: 0, path: [1, 2, 10] })).not.toBe(route);
+  });
+
   it("show where any of their lines crosses the screen", () => {
     let seed = 5;
     const roll = (below: number) => Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * below);
@@ -73,6 +89,11 @@ describe("the routes of divisions", () => {
       const any = line.slice(1).some((to, i) => crosses(line[i], to, 100, 80, 6));
       expect(shows(from, route, toScreen, 100, 80, 6), `${n}`).toBe(any);
       seen[Number(any)]++;
+      // The same for each of several that share it, whichever is asked for first.
+      const beyond = new Map<typeof route, boolean>();
+      for (const at of [from, { x: from.x + 400, y: from.y }, { x: from.x, y: from.y + 400 }, from]) {
+        expect(shows(at, route, toScreen, 100, 80, 6, beyond), `${n}`).toBe(shows(at, route, toScreen, 100, 80, 6));
+      }
     }
     expect(Math.min(...seen)).toBeGreaterThan(500);
   });
