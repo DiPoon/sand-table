@@ -1167,8 +1167,9 @@ export class Renderer {
     const inHand = placed.filter((p) => this.isHeld(hl, members, p.d));
     const rest = placed.filter((p) => p.d.own && !this.isHeld(hl, members, p.d));
     // Only what crosses the screen counts: who comes closer sees each way again, though the corps walks all over the land.
-    const held = inHand.filter((p) => this.wayShows(cam, p));
-    const others = rest.filter((p) => this.wayShows(cam, p));
+    const beyond = new Map<Route, boolean>();
+    const held = inHand.filter((p) => this.wayShows(cam, p, beyond));
+    const others = rest.filter((p) => this.wayShows(cam, p, beyond));
     // The lines to their posts are not among the ways: many of them do not keep a few ways from being drawn in full.
     const posted = hl.army ? inHand.filter((p) => members.has(p.d.army) && this.postShows(cam, p)) : [];
     this.crowds = {
@@ -1216,9 +1217,9 @@ export class Renderer {
   }
 
   /** Whether any of the way that a division walks is on the screen. */
-  private wayShows(cam: Camera, p: PlacedCounter): boolean {
+  private wayShows(cam: Camera, p: PlacedCounter, beyond: Map<Route, boolean>): boolean {
     const from = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
-    return !!p.route && shows(from, p.route, (point) => cam.toScreen(point), this.width, this.height, PATH_PAD);
+    return !!p.route && shows(from, p.route, (point) => cam.toScreen(point), this.width, this.height, PATH_PAD, beyond);
   }
 
   /** Whether any of the line from a division to its post is on the screen. It has none where it stands at it. */
@@ -1235,7 +1236,9 @@ export class Renderer {
   private drawRoadsOf(cam: Camera, placed: readonly PlacedCounter[], color: string, wide: number) {
     const { sites } = this.geo!;
     const segments = this.st!.geometry ? this.segments : undefined;
-    const { steps, arrivals } = roads(placed.map((p) => p.d), sites.length);
+    // Once for each way: those that share one share the route.
+    const ways = new Map(placed.map((p) => [p.route, p.d]));
+    const { steps, arrivals } = roads(ways.values(), sites.length);
     const lines = new Path2D();
     for (const [from, to] of steps) {
       const a = cam.toScreen(sites[from]);
