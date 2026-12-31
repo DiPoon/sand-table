@@ -1160,6 +1160,7 @@ test("with Ctrl still down from a click, the keys of the map do not become the b
     await page.keyboard.press("1");
     const row = page.locator(".roster-list li[data-division]").first();
     const id = Number(await row.getAttribute("data-division"));
+    await row.scrollIntoViewIfNeeded(); // the list of a corps keeps the place that a test before this scrolled it to
     const from = (await row.boundingBox())!;
     const card = page.locator(".army[data-army]:not(.field-army)").nth(2);
     await page.mouse.move(from.x + 30, from.y + from.height / 2);

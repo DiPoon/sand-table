@@ -220,6 +220,7 @@ export class InfoPanel {
     if (troops.length || this.listing) this.assignment(store, troops);
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating) && !fleets.some((f) => f.watch);
     this.cancel.title = troops.length || !ships.length ? S.cancelOrdersHint : S.cancelShipsHint;
+    this.roster.uncovered();
   }
 
   private row(table: HTMLElement, label: string, value: string | HTMLElement) {
