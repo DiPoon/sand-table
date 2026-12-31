@@ -242,7 +242,8 @@ pub struct DemolishRail {
 }
 /// Move products from the first province of the path to the last, as much a tick as the narrowest
 /// segment lets through. The sender finds the way: the server only checks that the provinces are
-/// neighbours, the length and the amount. While a province on the way is lost or fought over
+/// neighbours, the length and the amount, and that a way over the sea has land at its two ends and
+/// nowhere else, since a ship goes from port to port. What lies inland is sent to the port first. While a province on the way is lost or fought over
 /// nothing moves, and what has not left stays where it is.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Send {
