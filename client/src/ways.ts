@@ -1,7 +1,7 @@
 // The ways of many divisions at once. A corps may have thousands of them, most on the same roads: drawn one by one,
 // over and over each other, a frame takes a second.
 
-import type { Point } from "./geometry";
+import { type Border, movementRoute, type Point, type Rect } from "./geometry";
 import { edgeKey } from "./store";
 
 /** Up to this many divisions each have their way drawn in full: a broad line, its end, and the post beyond. */
@@ -25,6 +25,63 @@ export function crosses(a: Point, z: Point, width: number, height: number, pad: 
     to = Math.min(to, Math.max(near / step, far / step));
   }
   return from <= to;
+}
+
+/** Where a way runs on the map, whatever part of that the screen shows. */
+export interface Route extends ReturnType<typeof movementRoute> {
+  /** Around all of it, with the province it starts from. */
+  box: Rect;
+}
+
+/**
+ * The routes of the divisions, each kept until the division comes to the next province or has another way. A corps may
+ * have thousands on the march, with a hundred provinces ahead of each, and they are drawn many times a second.
+ *
+ * They are known by the array of the way: a way that did not change is the same array from plan to plan
+ * (plan-reader.ts), and nobody changes one, which is why it is readonly in the store.
+ */
+export class Routes {
+  private readonly known = new WeakMap<readonly number[], { from: number; route: Route }>();
+
+  constructor(
+    private readonly sites: readonly Point[],
+    private readonly segments?: ReadonlyMap<number, readonly Border[]>,
+  ) {}
+
+  /** None for a division that goes nowhere. */
+  of({ province, path }: { province: number; path: readonly number[] }): Route | undefined {
+    if (!path.length) return undefined;
+    const known = this.known.get(path);
+    if (known?.from === province) return known.route;
+    const way = movementRoute(this.sites, province, path, this.segments);
+    const { x, y } = this.sites[province];
+    const box = { x0: x, y0: y, x1: x, y1: y };
+    for (const point of way.points) {
+      box.x0 = Math.min(box.x0, point.x);
+      box.y0 = Math.min(box.y0, point.y);
+      box.x1 = Math.max(box.x1, point.x);
+      box.y1 = Math.max(box.y1, point.y);
+    }
+    const route = { ...way, box };
+    this.known.set(path, { from: province, route });
+    return route;
+  }
+}
+
+/** Whether any of a route comes within `pad` of the screen, from where its division is drawn. */
+export function shows(from: Point, route: Route, toScreen: (p: Point) => Point, width: number, height: number, pad: number): boolean {
+  if (from.x >= -pad && from.y >= -pad && from.x <= width + pad && from.y <= height + pad) return true;
+  // Most ways of a corps are far off when the map is seen from near: all of it beyond one side.
+  const { x0, y0, x1, y1 } = route.box;
+  const [a, z] = [toScreen({ x: x0, y: y0 }), toScreen({ x: x1, y: y1 })];
+  if ((from.x < -pad && z.x < -pad) || (from.y < -pad && z.y < -pad)) return false;
+  if ((from.x > width + pad && a.x > width + pad) || (from.y > height + pad && a.y > height + pad)) return false;
+  return route.points.some((point) => {
+    const to = toScreen(point);
+    const on = crosses(from, to, width, height, pad);
+    from = to;
+    return on;
+  });
 }
 
 export interface Roads {

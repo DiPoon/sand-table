@@ -39,7 +39,7 @@ import { Stamps } from "./stamps";
 import { type Army, type Mission, type Division, edgeKey, isFullWay, type ProvinceState, type Segment, type Send, type StaticInfo, type Store, tearsDown } from "./store";
 import { S } from "./strings";
 import { whole } from "./ui/dom";
-import { byCorps, crosses, IN_FULL, isCrowd, roads } from "./ways";
+import { byCorps, crosses, IN_FULL, isCrowd, roads, type Route, Routes, shows } from "./ways";
 
 export { factionColor, type MapMode } from "./palette";
 
@@ -147,7 +147,7 @@ interface PlacedCounter {
   y: number;
   w: number;
   h: number;
-  route?: ReturnType<typeof movementRoute>;
+  route?: Route;
 }
 
 /** The counters of one frame, with where each goes. Worked out before anything is drawn, so that ways go under counters and names around them. */
@@ -227,6 +227,7 @@ export class Renderer {
   /** From the site of each province to its furthest corner, on the map. */
   private extents: number[] = [];
   private readonly segments = new Map<number, Border[]>();
+  private routes = new Routes([]);
   /** Which ways the last frame drew as those of a crowd. */
   private crowds = { held: false, others: false, posts: false };
   /** The provinces whose ports the last picture shows. */
@@ -281,6 +282,7 @@ export class Renderer {
       if (segments) segments.push(b);
       else this.segments.set(key, [b]);
     }
+    this.routes = new Routes(geo.sites, st.geometry ? this.segments : undefined);
     this.waterLabels = waterLabelCells(st.provinces, (t) => st.terrains[t]?.passable !== false, geo.borders);
   }
 
@@ -1105,7 +1107,7 @@ export class Renderer {
         for (const d of shown) {
           let ox = 0;
           let oy = 0;
-          const route = d.own && d.path.length ? movementRoute(geo.sites, prov, d.path, segments) : undefined;
+          const route = d.own ? this.routes.of(d) : undefined;
           const r = progressRatio(st, d);
           if (r > 0) {
             const t = cam.toScreen(towards(site, geo.sites[d.path[0]], r, route?.crossing));
@@ -1194,7 +1196,9 @@ export class Renderer {
     const queued = new Set<string>(); // those of a crowd that stand together and go on together have one line
     for (const p of placed) {
       if (!p.d.own) continue;
-      const stops = stopsOf(store, p.d, moves.get(p.d.id));
+      const more = moves.get(p.d.id);
+      if (p.route && !more && !p.d.waypoints.length) continue; // nothing after its path
+      const stops = stopsOf(store, p.d, more);
       const selected = hl.selected.has(p.d.id);
       const key = stops.join(",");
       const known = !!p.route && stops[0] === p.d.path.at(-1);
@@ -1213,13 +1217,8 @@ export class Renderer {
 
   /** Whether any of the way that a division walks is on the screen. */
   private wayShows(cam: Camera, p: PlacedCounter): boolean {
-    let from = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
-    return (p.route?.points ?? []).some((point) => {
-      const to = cam.toScreen(point);
-      const shows = crosses(from, to, this.width, this.height, PATH_PAD);
-      from = to;
-      return shows;
-    });
+    const from = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
+    return !!p.route && shows(from, p.route, (point) => cam.toScreen(point), this.width, this.height, PATH_PAD);
   }
 
   /** Whether any of the line from a division to its post is on the screen. It has none where it stands at it. */
@@ -1329,7 +1328,6 @@ export class Renderer {
     const geo = this.geo!;
     const c = this.ctx;
     const members = this.inHand(hl);
-    const segments = this.st!.geometry ? this.segments : undefined;
     // Ways start where a counter would be. In full only for what the player has in hand: of the
     // others a thin line shows that they walk, and where to.
     const inHand: PlacedCounter[] = [];
@@ -1337,7 +1335,7 @@ export class Renderer {
     for (const d of store.divisions) {
       if (!d.own || d.province < 0 || d.province >= geo.sites.length) continue;
       const site = geo.sites[d.province];
-      const route = d.path.length ? movementRoute(geo.sites, d.province, d.path, segments) : undefined;
+      const route = this.routes.of(d);
       const at = cam.toScreen(route ? towards(site, geo.sites[d.path[0]], progressRatio(this.st!, d), route.crossing) : site);
       if (this.isHeld(hl, members, d)) inHand.push({ d, x: at.x, y: at.y, w: 0, h: 0, route });
       else if (route) {
