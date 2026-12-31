@@ -27,7 +27,8 @@ export interface Rest {
 /**
  * The same ways when warships go with them: all gather where most of them take the ship and go over by the way from there.
  * Those that cannot walk there over the player's land go on their own, `apart`. `waters`: the sea off it, where the warships wait.
- * If some are at sea already they all gather there, or in the waters where most of the others take the ship. `back`: those
+ * If some are at sea already they all gather there, or in the waters where most of the others take the ship. So they do if most
+ * would take it from a province that they fight for: there is no waiting in there. `back`: those
  * that are at sea and turn round for that.
  */
 export function together(store: Store, ways: readonly Way[]): { gather: number; waters: number; ways: Way[]; apart: number; back: number[] } {
@@ -43,7 +44,7 @@ export function together(store: Store, ways: readonly Way[]): { gather: number; 
   }
   const [{ at }] = [...groups.values()].sort((a, b) => b.count - a.count || a.first - b.first);
   const lead = ways.find((w) => board(w) === at)!;
-  const gather = ways.some((w) => st.isSea(w.from)) ? waters(lead) : at;
+  const gather = ways.some((w) => st.isSea(w.from)) || !store.provinces[at].own ? waters(lead) : at;
   const land = walkable(store);
   const comes = (w: Way) => st.isSea(gather) || board(w) === gather || (land.get(w.from) !== undefined && land.get(w.from) === land.get(gather));
   const alone = ways.filter((w) => !comes(w));

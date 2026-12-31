@@ -1143,7 +1143,7 @@ export enum BrokenEscort_Reason {
   LEFT_BEHIND = 4,
 
   /**
-   * the shore where these were to board, or the way there, was taken
+   * the shore where these were to board, or the way there, was taken. Those that are still in an escort go round
    *
    * @generated from enum value: REASON_SHORE_LOST = 5;
    */

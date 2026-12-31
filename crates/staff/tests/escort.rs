@@ -1933,6 +1933,49 @@ fn nobody_storms_the_shore_where_they_were_to_gather() {
     }
 }
 
+/// 함께 갈 사단이 모두 멈추면 군함도 선다. 지키던 함대는 제자리로 돌아간다. 함대의 `X`와 같다.
+#[test]
+fn the_fleet_does_not_go_on_to_where_nobody_gathers() {
+    for watching in [false, true] {
+        for by_hand in [false, true] {
+            let mut g = Game::new(&[0, 0], &[LAST]);
+            if watching {
+                let watch = Order::WatchFleet { fleet: 1, on: true };
+                g.staff.order(&watch).unwrap();
+            }
+            g.escort(&[3], &[1, 2], BEACH).unwrap();
+            g.until("the fleet is under way", |g| g.at(3) == 7);
+            if by_hand {
+                let recall = Order::RecallFleet { fleet: 1 };
+                g.staff.order(&recall).unwrap();
+            } else {
+                g.foes_at(PIER);
+            }
+            g.breaks();
+            g.wait(60);
+            let stands = if watching { LAST } else { 7 };
+            assert_eq!((g.at(3), g.own(3).path.len()), (stands, 0));
+            assert!([1, 2].iter().all(|&id| g.at(id) < PIER));
+        }
+    }
+}
+
+/// 돌아가라는 명령이 늦게 닿아도 빼앗긴 해안으로 들어가지 않고, 한 번만 알린다.
+#[test]
+fn who_goes_round_does_so_though_the_order_is_late() {
+    let mut g = island(true);
+    g.foes_at(3);
+    g.step();
+    let mut told = g.broken().len();
+    g.late(3);
+    g.until("it is at the other shore", |g| {
+        told += g.broken().len();
+        assert_ne!(g.at(4), 3);
+        g.at(4) == 0
+    });
+    assert_eq!(told, 1);
+}
+
 /// 바다에서 모이면 걸어오던 사단만 멈추고, 나머지는 그 사단을 기다리지 않고 건넌다.
 #[test]
 fn who_has_no_other_shore_stops_and_the_others_cross() {
@@ -1952,9 +1995,9 @@ fn who_has_no_other_shore_stops_and_the_others_cross() {
 fn who_has_another_shore_boards_there() {
     let mut g = island(true);
     g.foes_at(3);
-    let mut boarded = None;
+    let (mut boarded, mut told) = (None, Vec::new());
     g.until("they set out together", |g| {
-        assert_eq!(g.broken(), []);
+        told.extend(g.broken());
         assert_ne!(g.at(4), 3);
         if g.at(4) < 3 {
             boarded = Some(g.at(4));
@@ -1962,6 +2005,7 @@ fn who_has_another_shore_boards_there() {
         g.staff.escorts().iter().any(|e| e.sailing)
     });
     assert_eq!(boarded, Some(0));
+    assert_eq!(told, [(vec![4], Unguarded::ShoreLost)]); // 돌아간다고 한 번 알린다
     assert_eq!(g.only().troops.len(), 4);
 }
 

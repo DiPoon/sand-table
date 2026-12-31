@@ -280,7 +280,7 @@ message BrokenEscort {
     REASON_SENT_AWAY = 2; // the player ordered them elsewhere
     REASON_NO_WAY = 3; // there is no way over the sea for them together any more
     REASON_LEFT_BEHIND = 4; // the others go without these, that did not get to the shore
-    REASON_SHORE_LOST = 5; // the shore where these were to board, or the way there, was taken
+    REASON_SHORE_LOST = 5; // the shore where these were to board, or the way there, was taken. Those that are still in an escort go round
   }
   repeated uint32 troops = 1; // division IDs, one at least
   Reason reason = 2;

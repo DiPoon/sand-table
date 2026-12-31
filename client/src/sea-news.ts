@@ -61,6 +61,8 @@ export type SeaEvent =
   | ({ kind: "idle"; troops: number[]; province: number; left: boolean } & Goes)
   // All the divisions that these warships went with are ashore, the last of them at `province`. `home`: the fleets that go
   // back to the sea they keep, or are there; `stay`: those that stand off the shore.
+  /** Those of a convoy that go round to another shore, since the one where they were to board was taken. */
+  | { kind: "rerouted"; troops: number[]; province: number }
   | { kind: "crossed"; ships: number[]; province: number; home: { fleet: number; sea: number; then: Then }[]; stay: number[]; loose: boolean }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
@@ -586,6 +588,8 @@ export class SeaWatch {
       const left = troops.filter((id) => store.division(id));
       if (!left.length) return [];
       const of = (id: number) => store.division(id)!;
+      // Those that are still with the convoy found another way to it.
+      if (reason === BrokenEscort_Reason.SHORE_LOST && store.escorts.some((e) => e.troops.includes(left[0]))) return [{ kind: "rerouted", troops: left, province: of(left[0]).province }];
       const afloat = left.filter((id) => store.afloat(of(id)));
       const landing = afloat.filter((id) => of(id).path.length).length;
       const ashore = left.filter((id) => !afloat.includes(id));
@@ -968,6 +972,7 @@ export function seaNotices(
   const beaten = new Set(events.flatMap((e) => (e.kind === "gaveIn" || e.kind === "dropped" || e.kind === "routed" ? e.ships : [])));
   for (const e of events) {
     if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, nameOf(e.province), { ...e, count: e.troops.length }), urgent: true, province: e.province, divisions: e.troops });
+    if (e.kind === "rerouted") out.push({ text: S.seaNews.rerouted(e.troops.length), urgent: false, province: e.province, divisions: e.troops });
     if (e.kind === "crossed") {
       const home = e.home.map((h) => ({ ...h, sea: nameOf(h.sea) }));
       out.push({ text: S.seaNews.crossed(nameOf(e.province), home, e.stay, e.loose), urgent: false, province: e.province, divisions: e.ships });

@@ -272,6 +272,8 @@ describe("the ways of divisions that warships go with", () => {
     // By the water off the shore as well, as the staff counts them.
     const off = (w: Way, sea: number): Way => ({ ...w, path: [sea, 5] });
     expect(together(store, [off(way(1, 1, 1, 2), 2), off(way(1, 1, 3, 4), 3), way(0, 0, 5, 6, 7)]).gather).toBe(0);
+    // From a province that they fight for: there they cannot wait, so all gather in the waters off it.
+    expect(together(store, [way(0, 0, 1), way(6, 6, 2, 3)])).toMatchObject({ gather: 2, waters: 2, apart: 0, back: [] });
     // As many take it at either: where the first of them does.
     expect(together(store, [way(0, 0, 2), way(1, 1, 1)]).gather).toBe(1);
     // The walk to where they gather is not part of the way from there.
@@ -889,6 +891,15 @@ describe("news of the sea", () => {
     expect(text(told(SENT_AWAY, 1, 2, 3))).toContain("사단 3개는 P0 외 1곳에서 멈췄습니다");
     begin([ours(1, 3), ours(2, 5), ship(8, 3)]); // driven off to stand at sea, and in a fight ashore
     expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
+    // Another shore is left to it: it stays with the convoy.
+    begin([ours(1, 3), ours(2, 1), ship(8, 3)]);
+    next({});
+    const escorts = [{ ships: [8], troops: [1, 2], gather: 3, waters: 3, to: 5, sailing: false }];
+    store.planned(create(StaffPlanSchema, { escorts, brokenEscorts: [{ troops: [2], reason: SHORE_LOST }] }));
+    const rerouted = watch.observe(store).filter((e) => e.kind === "rerouted" || e.kind === "unguarded");
+    expect(rerouted).toEqual([{ kind: "rerouted", troops: [2], province: 1 }]);
+    expect(text(rerouted)).toBe("배를 탈 해안이나 거기로 갈 길을 빼앗겨 사단 1개가 다른 길로 돌아갑니다 · 군함과 함께 건너는 것은 그대로입니다");
+    store.planned(create(StaffPlanSchema, {}));
     // One is in the fight for the shore already: the place told is where the others stopped.
     begin([ours(2, 5), ours(3, 1), ship(8, 3)]);
     expect(text(told(SHORE_LOST, 2, 3))).toContain("사단 2개가 군함과 함께 건너지 못합니다 · 1개는 P1에서 멈췄습니다 · 1개는 이미 적의 칸에 들어가 싸웁니다 · 건너려면");

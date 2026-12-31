@@ -520,6 +520,7 @@ export const S = {
         (gathered ? 0 : landing) + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
       ].filter(Boolean).join(" · ");
     },
+    rerouted: (count: number) => `배를 탈 해안이나 거기로 갈 길을 빼앗겨 사단 ${count}개가 다른 길로 돌아갑니다 · 군함과 함께 건너는 것은 그대로입니다`,
     idle: (count: number, at: string, left: boolean) =>
       `사단 ${count}개가 ${at}에${left ? " 남아" : "서"} 명령을 기다립니다 · 바다에서는 조직력이 돌아오지 않습니다 · 내 해안을 우클릭하면 내려서 회복하고, 군함과 함께 골라 건너편을 우클릭하면 함께 건넙니다`,
     crossed: (at: string, home: { fleet: number; sea: string; then: "back" | "keep" | "out" | "wait" }[], stay: number[], loose: boolean) => {

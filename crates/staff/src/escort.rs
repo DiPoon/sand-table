@@ -40,7 +40,7 @@ pub struct Escort {
     pub sailing: bool,
 }
 
-/// 이번 뷰에 거둔 호위나, 두고 가기로 한 사단. 화면이 한 번 알리는 데만 쓰므로 맡겨 두는 계획에는 넣지 않는다.
+/// 이번 뷰에 거둔 호위나, 두고 가기로 한 사단. [`Unguarded::ShoreLost`]인데 사단이 아직 호위에 들어 있으면 다른 길로 돌아가는 것이다. 화면이 한 번 알리는 데만 쓰므로 맡겨 두는 계획에는 넣지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Broken {
     /// 더는 지켜지지 않는 사단. 번호 순이다.
@@ -69,8 +69,7 @@ pub enum Unguarded {
     NoWay,
     /// 떠나기 전에 무너졌거나 길이 끊겨, 이 사단만 두고 간다.
     LeftBehind,
-    /// 떠나기 전에 배를 탈 해안이나 거기까지의 길을 빼앗겼다. 뭍에서 모이던 호위면 모두, 바다에서 모이던 호위면 다른 우리 해안으로도 갈 수
-    /// 없는 사단만이다.
+    /// 떠나기 전에 배를 탈 해안이나 거기까지의 길을 빼앗겼다. 우리 땅으로 돌아갈 길이 있으면 호위에 남아 그리로 가고, 없으면 빠진다.
     ShoreLost,
 }
 
@@ -490,8 +489,15 @@ impl Desk {
         let mut escorts = Vec::new();
         for escort in &before {
             let mut escort = escort.clone();
-            let goes_on = self.go_along(map, pathfinder, &mut escort, &mut sent);
+            let mut turned = Vec::new();
+            let goes_on = self.go_along(map, pathfinder, &mut escort, &mut sent, &mut turned);
             if goes_on {
+                if !turned.is_empty() {
+                    self.fleets.broken.push(Broken {
+                        troops: turned,
+                        why: Unguarded::ShoreLost,
+                    });
+                }
                 escorts.push(escort);
             }
         }
@@ -503,13 +509,14 @@ impl Desk {
         sent || changed || kept
     }
 
-    /// 호위 하나를 잇는다. 끝났거나 거뒀으면 거짓이다.
+    /// 호위 하나를 잇는다. 끝났거나 거뒀으면 거짓이다. 길을 빼앗겨 돌아가게 한 사단은 `turned`에 적는다.
     fn go_along(
         &mut self,
         map: &Map,
         pathfinder: &mut Pathfinder,
         escort: &mut Escort,
         sent: &mut bool,
+        turned: &mut Vec<DivisionId>,
     ) -> bool {
         if escort.ships.is_empty() {
             return self.give_up(map, pathfinder, escort, Unguarded::SentAway);
@@ -530,7 +537,9 @@ impl Desk {
                     continue;
                 }
                 *sent = true;
-                if !self.comes_another_way(map, pathfinder, id, gather) {
+                if self.comes_another_way(map, pathfinder, id, gather) {
+                    turned.push(id);
+                } else {
                     self.stand_or_fight_on(map, id);
                     cut_off.push(id);
                 }
@@ -577,6 +586,14 @@ impl Desk {
             if !troops.is_empty() {
                 self.fleets.broken.push(Broken { troops, why });
             }
+        }
+        if escort.troops.is_empty() && !escort.sailing {
+            // 떠나기도 전에 함께 갈 사단이 없어졌다. 군함도 함대의 `X`처럼 멈추거나, 지키던 자리로 돌아간다.
+            for &ship in &escort.ships {
+                let _ = self.recall(map, ship); // 물러나는 군함은 거둘 명령이 없다
+            }
+            *sent = true;
+            return false;
         }
         if escort.troops.is_empty() {
             // 모두 내렸다. 지키던 함대는 이제 지키기가 제자리로 부르고, 나머지는 여기 앞바다에 선다.

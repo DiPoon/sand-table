@@ -1904,7 +1904,7 @@ pub mod broken_escort {
         NoWay = 3,
         /// the others go without these, that did not get to the shore
         LeftBehind = 4,
-        /// the shore where these were to board, or the way there, was taken
+        /// the shore where these were to board, or the way there, was taken. Those that are still in an escort go round
         ShoreLost = 5,
     }
     impl Reason {
