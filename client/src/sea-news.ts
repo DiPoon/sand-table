@@ -591,7 +591,7 @@ export class SeaWatch {
       const ashore = left.filter((id) => !afloat.includes(id));
       const stopped = ashore.filter((id) => !store.attacks(of(id)));
       const places = new Set(stopped.map((id) => of(id).province)).size;
-      return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting: ashore.length - stopped.length, places, gathered: left.some((id) => gathering.has(id)) }];
+      return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? stopped[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting: ashore.length - stopped.length, places, gathered: left.some((id) => gathering.has(id)) }];
     });
   }
 

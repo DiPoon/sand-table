@@ -724,6 +724,7 @@ fn broken_message(broken: &Broken) -> pb::BrokenEscort {
         Unguarded::SentAway => Reason::SentAway,
         Unguarded::NoWay => Reason::NoWay,
         Unguarded::LeftBehind => Reason::LeftBehind,
+        Unguarded::ShoreLost => Reason::ShoreLost,
     };
     pb::BrokenEscort {
         troops: troops.iter().map(|id| id.0).collect(),

@@ -5,7 +5,8 @@
 //! 머물다가, 그 사단과 같은 틱에 다음 바다에 닿도록 나선다. 군함이 함께 있는 바다에서는 사단이 맞지 않는다(rules.md §11).
 //!
 //! 걸어 둔 명령이라 계획대로일 때만 저절로 잇는다. 나설 군함이 없어지면 사단의 명령을 거둔다: 땅에 있으면 멈추고, 바다에 있으면
-//! 가던 해안에 내린 다음 멈춘다. 떠나기 전에 바다에서 모이던 중이면 가장 가까운 우리 해안에 내린다. 왜 거뒀는지는 [`Broken`]으로 화면에 알린다.
+//! 가던 해안에 내린 다음 멈춘다. 떠나기 전에 바다에서 모이던 중이면 가장 가까운 우리 해안에 내린다. 배를 탈 해안을 빼앗기면 걸어오던
+//! 사단은 거기로 싸우러 들어가지 않는다. 왜 거뒀는지는 [`Broken`]으로 화면에 알린다.
 
 use alloc::collections::{BTreeMap, BinaryHeap, VecDeque};
 use alloc::vec;
@@ -68,6 +69,9 @@ pub enum Unguarded {
     NoWay,
     /// 떠나기 전에 무너졌거나 길이 끊겨, 이 사단만 두고 간다.
     LeftBehind,
+    /// 떠나기 전에 배를 탈 해안이나 거기까지의 길을 빼앗겼다. 뭍에서 모이던 호위면 모두, 바다에서 모이던 호위면 다른 우리 해안으로도 갈 수
+    /// 없는 사단만이다.
+    ShoreLost,
 }
 
 impl Fleets {
@@ -138,7 +142,8 @@ impl Desk {
             return self.each_goes(map, pathfinder, &troops, to);
         };
         // 바다의 사단은 뭍에서 모일 수 없다. 뭍의 사단은 앞바다로 나올 수 있다.
-        let afloat = boards.values().any(|&(at, _)| map.is_sea(at));
+        // 적의 칸에 들어가 싸우는 사단이 바로 배를 타면, 그 칸에 모여 기다릴 수 없으므로 역시 앞바다에서 모은다.
+        let afloat = boards.values().any(|&(at, _)| map.is_sea(at)) || !self.ours(gather);
         let gather = if afloat { waters } else { gather };
         let reaches = |desk: &Self, pathfinder: &mut Pathfinder, ship: DivisionId| {
             let i = desk.commandable(ship).ok()?;
@@ -321,7 +326,9 @@ impl Desk {
         let sail = sea_ticks(map, d.location, &path, map.rules.transport_speed);
         // `due`에는 이 사단이 오는 시간도 들어 있다. 그래서 아직 걸을 데가 있으면 늘 해안까지만 간다: 그동안 다른 군함이나 사단이 늦어질 수
         // 있으므로, 배를 탈지는 해안에 닿은 다음에 정한다.
-        if sail < due {
+        // 적의 칸에서는 서서 기다릴 수 없다. 거기서 바로 타라는 것은 플레이어가 방금 누른 우클릭뿐이다.
+        let waits = walk > 0 || self.ours(d.location);
+        if sail < due && waits {
             path.truncate(walk);
         }
         if path == d.path {
@@ -514,11 +521,27 @@ impl Desk {
         // 무너졌거나 모이는 곳까지 갈 길이 끊겨 멈춘 사단을 두고 간다.
         // 바다에서 모이면, 뭍에 선 사단은 군함이 가까워지기를 기다리는 것이다. 거기로 나갈 길이 있는 동안만 그렇다.
         let gather = escort.gather;
+        // 배를 탈 해안을 빼앗겼으면 치러 들어가지 않는다. 바다에서 모이면 만날 곳은 그대로라 다른 우리 해안으로 돌린다. 뭍에서 모이면 모일
+        // 곳이 없어진 것이라 모두 멈추고, 그러면 호위도 끝난다.
+        let mut cut_off = Vec::new();
+        if !escort.sailing {
+            for &id in &escort.troops {
+                if !self.is_cut_off(map, id) {
+                    continue;
+                }
+                *sent = true;
+                if !self.comes_another_way(map, pathfinder, id, gather) {
+                    let _ = self.recall(map, id); // 거둘 명령이 없으면 그대로 둔다
+                    cut_off.push(id);
+                }
+            }
+        }
         let mut coming = Vec::new();
         if !escort.sailing {
             coming.extend(escort.troops.iter().copied().filter(|&id| {
                 let at = self.find_division(id);
                 at.is_some_and(|i| self.divisions[i].path.is_empty())
+                    && !cut_off.contains(&id)
                     && self.comes_from_land(map, id, gather)
                     && self.comes_to(map, pathfinder, id, gather)
             }));
@@ -531,7 +554,8 @@ impl Desk {
                     return boards || d.retreating || at_sea(map, d).is_some();
                 }
                 let comes = d.location == escort.gather || coming.contains(id);
-                !d.retreating && (comes || !d.path.is_empty())
+                let comes = comes || !d.path.is_empty();
+                !d.retreating && comes && !cut_off.contains(id)
             })
         };
         let (stay, gone): (Vec<_>, Vec<_>) = escort.troops.iter().partition(|id| stays(id));
@@ -544,11 +568,15 @@ impl Desk {
         let (ashore, left): (Vec<_>, Vec<_>) = gone
             .into_iter()
             .partition(|id| escort.sailing && landed(id));
-        if !left.is_empty() {
-            self.fleets.broken.push(Broken {
-                troops: left,
-                why: Unguarded::LeftBehind,
-            });
+        let (cut_off, left): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|id| cut_off.contains(id));
+        for (troops, why) in [
+            (left, Unguarded::LeftBehind),
+            (cut_off, Unguarded::ShoreLost),
+        ] {
+            if !troops.is_empty() {
+                self.fleets.broken.push(Broken { troops, why });
+            }
         }
         if escort.troops.is_empty() {
             // 모두 내렸다. 지키던 함대는 이제 지키기가 제자리로 부르고, 나머지는 여기 앞바다에 선다.
@@ -679,6 +707,53 @@ impl Desk {
                 return false;
             }
         }
+        true
+    }
+
+    /// 떠나기 전에, 배를 탈 때까지 걸어갈 칸을 빼앗겼거나 이미 적의 칸에 들어가 싸우고 있는가. 그대로 두면 해안을 치러 들어간다.
+    fn is_cut_off(&self, map: &Map, id: DivisionId) -> bool {
+        let Ok(i) = self.commandable(id) else {
+            return false; // 물러나는 사단은 두고 간다
+        };
+        let d = &self.divisions[i];
+        if map.is_sea(d.location) {
+            return false;
+        }
+        // 적의 칸에서 우리 땅이나 바다로 나가는 중이면 이을 수 있다.
+        let stuck = d.path.is_empty() && !self.ours(d.location);
+        let mut walk = d.path.iter().take_while(|&&p| !map.is_sea(p));
+        stuck || walk.any(|&p| !self.ours(p))
+    }
+
+    /// 길을 빼앗긴 사단을 우리 땅으로만 돌아서 모이는 곳으로 보낸다. 바다에서 모이면 다른 해안에서 타도 된다. 그런 길이 없으면 거짓이다. 적의
+    /// 칸에서 싸우다가 거기서 바로 배를 타는 것은 길로 치지 않는다.
+    fn comes_another_way(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        id: DivisionId,
+        gather: ProvinceId,
+    ) -> bool {
+        let Ok(i) = self.commandable(id) else {
+            return false;
+        };
+        let d = &self.divisions[i];
+        let unit = map.unit_type(d.unit_type);
+        let ours = |p| self.ours(p);
+        let way = match map.is_sea(gather) {
+            true => pathfinder.find_direct(map, unit, ours, d.location, gather),
+            false => pathfinder.find_within(map, d.location, gather, ours),
+        };
+        let Some(mut way) = way else {
+            return false;
+        };
+        // 배를 언제 탈지는 해안에 닿은 다음에 정한다([`Desk::come_aboard`]).
+        let walk = way.iter().take_while(|&&p| !map.is_sea(p)).count();
+        if walk == 0 && !self.ours(d.location) {
+            return false;
+        }
+        way.truncate(walk);
+        self.set_out(map, i, way);
         true
     }
 

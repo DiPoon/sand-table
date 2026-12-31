@@ -499,6 +499,15 @@ export const S = {
     unguarded: (why: BrokenEscort_Reason, at: string, of: { count: number; landing: number; adrift: number; fighting: number; places: number; gathered: boolean }) => {
       const { count, landing, adrift, fighting, places, gathered } = of;
       if (why === BrokenEscort_Reason.LEFT_BEHIND) return `사단 ${count}개가 배를 타지 못해 군함과 함께 가지 못합니다 · ${at} · 건너려면 다시 우클릭하세요`;
+      if (why === BrokenEscort_Reason.SHORE_LOST) {
+        const halted = count - fighting;
+        return [
+          `배를 탈 해안이나 거기로 갈 길을 빼앗겨 사단 ${count}개가 군함과 함께 건너지 못합니다`,
+          halted ? `${halted}개는 ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 멈췄습니다` : "",
+          fighting ? `${fighting}개는 이미 적의 칸에 들어가 싸웁니다` : "",
+          "건너려면 해안을 되찾거나 다른 내 해안이 있을 때 다시 우클릭하세요",
+        ].filter(Boolean).join(" · ");
+      }
       const cause = why === BrokenEscort_Reason.SENT_AWAY ? "함께 건너던 군함에 다른 명령을 내려"
         : why === BrokenEscort_Reason.NO_WAY ? "군함과 함께 갈 바닷길이 없어져" : "함께 건너던 군함이 지거나 지쳐";
       const stopped = count - landing - adrift - fighting;

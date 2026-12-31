@@ -1847,6 +1847,157 @@ fn nobody_waits_for_who_cannot_come_any_more() {
     }
 }
 
+impl Game {
+    /// 적의 사단을 모두 `at`에 두고 그 칸도 적의 것으로 한다.
+    fn foes_at(&mut self, at: usize) {
+        let foes = self.state.divisions.iter_mut();
+        for d in foes.filter(|d| d.faction == side(1)) {
+            d.location = p(at);
+        }
+        self.state.provinces[at].controller = Some(side(1));
+    }
+
+    /// 칸 `at`에 들어가 싸우는 중으로 한다.
+    fn fights_at(&mut self, id: u32, from: usize, at: usize) {
+        let tick = self.state.tick;
+        let d = self.own_mut(id);
+        (d.location, d.progress) = (p(at), 0);
+        d.path.clear();
+        d.entry = Some(sim::Entry {
+            from: p(from),
+            tick,
+        });
+    }
+}
+
+/// 섬 0~3에서 넷째가 2에서 걸어오고, 나머지는 바다 10에서 모인다. 군함은 12에서 온다. 배를 탈 해안은 3이다. `two`면 0에서도 탈 수 있다. 13은 적의 땅이다.
+fn island(two: bool) -> Game {
+    let mut world = grid(14, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    world.initial_control[13] = Some(side(1));
+    for at in 4..=12 {
+        let beside: &[usize] = if two && at == 4 {
+            &[0, 3, 5]
+        } else {
+            &[at - 1, at + 1]
+        };
+        flood(&mut world, at, beside);
+    }
+    let troops = [10, 10, 10, 2].map(|at| (at, UnitTypeId(0)));
+    let mut g = Game::on(world, &troops, &[12]);
+    g.escort(&[5], &[1, 2, 3, 4], 13).unwrap();
+    assert_eq!((g.only().gather, g.only().troops.len()), (p(10), 4));
+    g.wait(2);
+    assert_eq!((g.at(4), &g.own(4).path), (2, &[p(3)].into()));
+    g
+}
+
+/// 뭍에서 모이다가 그 해안을 빼앗기면 치러 들어가지 않는다. 호위를 거두고 까닭을 알린다. 직접 우클릭한 사단은 들어가 싸운다.
+#[test]
+fn nobody_storms_the_shore_where_they_were_to_gather() {
+    for restarts in [false, true] {
+        let mut g = Game::new(&[0, 0], &[LAST]);
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        g.until("they are near", |g| g.at(1) == 1);
+        g.foes_at(PIER);
+        if restarts {
+            g.restart();
+        }
+        assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::ShoreLost)]);
+        assert_eq!(g.staff.escorts(), []);
+        for _ in 0..60 {
+            g.step();
+            assert!([1, 2].iter().all(|&id| g.at(id) < PIER));
+        }
+        g.move_to(1, PIER);
+        g.until("it fights", |g| g.at(1) == PIER);
+    }
+}
+
+/// 바다에서 모이면 걸어오던 사단만 멈추고, 나머지는 그 사단을 기다리지 않고 건넌다.
+#[test]
+fn who_has_no_other_shore_stops_and_the_others_cross() {
+    let mut g = island(false);
+    g.foes_at(3);
+    assert_eq!(g.breaks(), [(vec![4], Unguarded::ShoreLost)]);
+    assert_eq!(g.only().troops, [1, 2, 3].map(DivisionId));
+    g.until("the others set out", |g| g.only().sailing);
+    for _ in 0..60 {
+        g.step();
+        assert_eq!((g.at(4), g.own(4).path.len()), (2, 0));
+    }
+}
+
+/// 다른 우리 해안에서도 탈 수 있으면 그리로 돌아가 함께 건넌다.
+#[test]
+fn who_has_another_shore_boards_there() {
+    let mut g = island(true);
+    g.foes_at(3);
+    let mut boarded = None;
+    g.until("they set out together", |g| {
+        assert_eq!(g.broken(), []);
+        assert_ne!(g.at(4), 3);
+        if g.at(4) < 3 {
+            boarded = Some(g.at(4));
+        }
+        g.staff.escorts().iter().any(|e| e.sailing)
+    });
+    assert_eq!(boarded, Some(0));
+    assert_eq!(g.only().troops.len(), 4);
+}
+
+/// 이미 들어가 싸우는 사단을 이기기도 전에 배에 태우지 않는다. 다른 해안이 있어도 같다.
+#[test]
+fn who_fights_for_the_shore_is_not_taken_aboard() {
+    for (two, restarts) in [(false, false), (false, true), (true, false)] {
+        let mut g = island(two);
+        g.foes_at(3);
+        g.fights_at(4, 2, 3);
+        if restarts {
+            g.restart();
+        }
+        assert_eq!(g.breaks(), [(vec![4], Unguarded::ShoreLost)]);
+        let mut beaten = false;
+        g.until("the others set out", |g| {
+            beaten |= g.at(4) == 2;
+            assert!(g.at(4) <= 3);
+            g.only().sailing
+        });
+        g.until("it is beaten", |g| beaten || g.at(4) == 2);
+        assert_eq!(g.only().troops, [1, 2, 3].map(DivisionId));
+    }
+}
+
+/// 뭍에서 모이던 해안에 이미 들어가 싸우고 있어도 거기 모인 것으로 치지 않는다.
+#[test]
+fn who_fights_where_they_were_to_gather_is_not_gathered() {
+    let mut g = Game::new(&[0, 0], &[FIRST]);
+    g.escort(&[3], &[1, 2], BEACH).unwrap();
+    g.until("they are near", |g| g.at(1) == 1);
+    g.foes_at(PIER);
+    g.fights_at(1, 1, PIER);
+    assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::ShoreLost)]);
+    assert_eq!(g.staff.escorts(), []);
+    g.until("it is beaten", |g| g.at(1) == 1);
+    assert_eq!(g.at(2), 1);
+}
+
+/// 플레이어가 적의 해안에서 싸우는 사단을 군함과 함께 건너게 하면, 거기서 기다리지 않고 앞바다로 나와 모인다.
+#[test]
+fn who_is_told_to_cross_from_a_fight_gathers_at_sea() {
+    let mut g = Game::new(&[1], &[LAST]);
+    g.step();
+    g.foe_at(PIER);
+    g.fights_at(1, 1, PIER);
+    g.step();
+    g.escort(&[2], &[1], BEACH).unwrap();
+    assert_eq!((g.only().gather, g.only().waters), (p(FIRST), p(FIRST)));
+    g.until("it is over", |g| {
+        assert_eq!(g.broken(), []);
+        g.at(1) == BEACH
+    });
+}
+
 /// 만. 뭍 0~7이 이어져 있고 바다는 8~29다. 8은 0에, 10은 7에 닿아서, 8에서 7로는 배로 가는 것이 가장 빠르다. 군함은 `ship`에 있고 30은 적의 땅이다.
 fn bay_with(troops: &[usize], ship: usize) -> Game {
     let mut world = grid(31, 1, 2, 0);

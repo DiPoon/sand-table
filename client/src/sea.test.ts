@@ -871,7 +871,7 @@ describe("news of the sea", () => {
       return watch.observe(store).filter((e) => e.kind === "unguarded");
     };
     const text = (news: SeaEvent[]) => seaNotices(news, (p) => `P${p}`, String)[0].text;
-    const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND } = BrokenEscort_Reason;
+    const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND, SHORE_LOST } = BrokenEscort_Reason;
     const news = told(WORN, 1, 2);
     expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, places: 1, gathered: false }]);
     expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
@@ -883,11 +883,15 @@ describe("news of the sea", () => {
     expect(text(told(WORN, 2))).toContain("그래도 건너려면 사단만 골라 다시 우클릭하세요"); // with those warships it would end the same way
     expect(text(told(NO_WAY, 2))).toContain("바닷길이 없어져");
     expect(text(told(LEFT_BEHIND, 2))).toContain("사단 1개가 배를 타지 못해 군함과 함께 가지 못합니다 · P1");
+    expect(text(told(SHORE_LOST, 2))).toBe("배를 탈 해안이나 거기로 갈 길을 빼앗겨 사단 1개가 군함과 함께 건너지 못합니다 · 1개는 P1에서 멈췄습니다 · 건너려면 해안을 되찾거나 다른 내 해안이 있을 때 다시 우클릭하세요");
     expect(told(WORN, 99)).toEqual([]); // it is no more
     begin([ours(1, 0), ours(2, 1), ours(3, 1), ship(8, 3)]);
     expect(text(told(SENT_AWAY, 1, 2, 3))).toContain("사단 3개는 P0 외 1곳에서 멈췄습니다");
     begin([ours(1, 3), ours(2, 5), ship(8, 3)]); // driven off to stand at sea, and in a fight ashore
     expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 내리려고 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
+    // One is in the fight for the shore already: the place told is where the others stopped.
+    begin([ours(2, 5), ours(3, 1), ship(8, 3)]);
+    expect(text(told(SHORE_LOST, 2, 3))).toContain("사단 2개가 군함과 함께 건너지 못합니다 · 1개는 P1에서 멈췄습니다 · 1개는 이미 적의 칸에 들어가 싸웁니다 · 건너려면");
     next({});
     store.planned(create(StaffPlanSchema, {}));
     expect(watch.observe(store)).toEqual([]);
