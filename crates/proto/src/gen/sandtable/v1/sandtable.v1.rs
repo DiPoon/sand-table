@@ -117,7 +117,8 @@ pub mod command {
 pub struct MarchDivision {
     #[prost(uint32, tag="1")]
     pub division_id: u32,
-    /// the first one borders the province the division is in; at most 128
+    /// The first one borders the province the division is in; at most 128. If the division has come to
+    /// the first one while the order was on its way, the server goes on from there.
     #[prost(uint32, repeated, tag="2")]
     pub path: ::prost::alloc::vec::Vec<u32>,
     /// start the first step over, even if the division is on that step already
@@ -242,8 +243,10 @@ pub struct DemolishRail {
 }
 /// Move products from the first province of the path to the last, as much a tick as the narrowest
 /// segment lets through. The sender finds the way: the server only checks that the provinces are
-/// neighbours, the length and the amount. While a province on the way is lost or fought over
-/// nothing moves, and what has not left stays where it is.
+/// neighbours, the length and the amount, and that a way over the sea has land at its two ends and
+/// nowhere else, since a ship goes from port to port. What lies inland is sent to the port first.
+/// While a province on the way is lost or fought over nothing moves, and what has not left stays
+/// where it is.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Send {
     /// with both ends, none of them twice

@@ -37,9 +37,9 @@ pub(crate) fn least(map: &Map) -> i64 {
     (map.economy.capacity(0) * DAY / 4).max(LOT)
 }
 
-/// 이 길의 끝이 배에서 내리는 곳인가.
-pub(crate) fn lands(map: &Map, path: &[ProvinceId]) -> bool {
-    path.iter().rev().nth(1).is_some_and(|&p| map.is_sea(p))
+/// 배로 가는 길인가. 배는 항구에서 떠나 항구에 내리므로 첫 칸 다음이 바다다(rules.md §11.4).
+pub(crate) fn sails(map: &Map, path: &[ProvinceId]) -> bool {
+    path.get(1).is_some_and(|&p| map.is_sea(p))
 }
 
 /// 이어진 땅 하나의 번호. 바다 건너 땅의 재고로는 본토에서 아무것도 하지 못한다.
@@ -225,14 +225,19 @@ impl<'a> Net<'a> {
             .iter()
             .map(|p| Map::at_level(&economy.factory_output, p.factory) * DAY)
             .collect();
-        for send in sends {
+        // 배로 떠나는 것은 땅의 것을 다 본 다음에 센다: 항구로 오고 있는 것까지 실어 간다([`Net::relay`]).
+        let (sailing, by_land): (Vec<_>, Vec<_>) = sends.partition(|s| sails(map, &s.path));
+        let mut arriving = vec![0; size];
+        for send in by_land.into_iter().chain(sailing) {
             let from = send.from().index();
-            let amount = send.left.min(net.free[from] + making[from]);
+            let sails = sails(map, &send.path);
+            let relayed = if sails { arriving[from] } else { 0 };
+            let amount = send.left.min(net.free[from] + making[from] + relayed);
             let way = &send.path[..send.path.len() - 1];
             let runs = way.iter().all(|&p| net.open[p.index()] || map.is_sea(p));
-            // 바다에서 항구가 아닌 해안에 내리는 것은 거기 짓는 첫 항구에 바로 들어간다. 칸의 재고가 되지 않고, 싸우는 동안에는
+            // 배로 와서 아직 항구가 아닌 해안에 내리는 것은 거기 짓는 항구에 바로 들어간다. 칸의 재고가 되지 않고, 싸우는 동안에는
             // 공사가 멈춰 내리지도 못한다.
-            let founds = view.provinces[send.to().index()].hub == 0 && lands(map, &send.path);
+            let founds = view.provinces[send.to().index()].hub == 0 && sails;
             let ends = if founds { &net.open } else { &net.enterable };
             if amount <= 0 || !runs || !ends[send.to().index()] {
                 continue;
@@ -248,6 +253,15 @@ impl<'a> Net<'a> {
                 continue;
             }
             net.carry(&send.path, amount);
+            if !sails && to.hub > 0 {
+                arriving[send.to().index()] += amount;
+            }
+            // 항구에 닿는 대로 실려 나가는 것은 항구에 남지 않는다.
+            let relayed = amount.min(relayed);
+            arriving[from] -= relayed;
+            net.coming[from] -= relayed;
+            net.bound[from] -= relayed;
+            let amount = amount - relayed;
             // 앞으로 만들 것부터 내보내는 것으로 센다. 그래야 쌓인 것이 남는 것으로 보인다.
             let made = amount.min(making[from]);
             making[from] -= made;
@@ -441,6 +455,19 @@ impl<'a> Net<'a> {
     pub(crate) fn dispatch(&mut self, path: &[ProvinceId], most: i64) -> i64 {
         let most = most.min(self.free[path[0].index()].max(0));
         self.dispatch_with(path, most, 0, self.left())
+    }
+
+    /// 안쪽에서 항구까지(`land`)와 거기서 배로 가는 길(`sea`)에 같은 양을 `most`까지 함께 건다. 항구에 닿는 대로 실려
+    /// 나가므로 항구의 재고로도 자리로도 세지 않는다.
+    pub(crate) fn relay(&mut self, land: &[ProvinceId], sea: &[ProvinceId], most: i64) -> i64 {
+        let left = self.left();
+        let most = most.min(self.room_along(sea, left));
+        let most = most.min(self.free[land[0].index()].max(0));
+        let amount = self.dispatch_with(land, most, 0, left);
+        self.bound[sea[0].index()] -= amount;
+        self.carry(sea, amount);
+        self.bound[sea[sea.len() - 1].index()] += amount;
+        amount
     }
 
     /// 떠나는 칸의 재고 `stock`에, 나르는 동안 거기서 만들 것 `soon`을 더해 보낼 것으로 정한다.

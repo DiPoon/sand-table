@@ -2,7 +2,7 @@
 
 서버 권위형 그랜드 스트래티지 시뮬레이션. 판은 서버만 시뮬레이션한다. 서버는 사단의 이동 같은 기본 명령만 받아 집행하고 판단하지 않는다. 플레이어의 작전을 사단마다의 이동으로 바꾸는 것은 브라우저에서 도는 [참모](operations.md)다.
 
-> v17의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 가진 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
+> v18의 [조작 안내](#조작)와 [작전 규칙](operations.md#5-작전)에서 야전군 편성과 명령 방법을 확인할 수 있다. 공격하는 사단은 목표 칸에 들어가 싸운다([rules.md §1~§4](rules.md#1-이동)). 잃은 병력은 사단이 선 칸에 쌓인 생산품으로 채우고, 생산품은 참모가 보낸다([economy.md](economy.md)). 제한 시간이 다 되면 가진 생산 시설의 생산량이 많은 쪽이 이긴다([rules.md §10](rules.md#10-승패)). v7의 지도와 작전 개편의 결정 사항은 [PR #36 작업 기록](pr-36.md)에 있다.
 
 ## 실행
 
@@ -15,7 +15,7 @@ make perf          # 처음과 후반의 시간을 서버와 브라우저에서 
 make build         # 웹 클라이언트(client/dist) + bin/ 에 실행 파일 4개. npm과 rustup이 필요하다
 
 bin/sandtable-server                          # http://127.0.0.1:8080, 상태는 var/default/
-bin/sandtable-server --scenario generated --state-dir var/generated-v17   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
+bin/sandtable-server --scenario generated --state-dir var/generated-v18   # 생성된 큰 맵으로. 샘플 맵의 방과 상태 디렉토리를 나눈다
 bin/sandtable-server --scenario duel --in-memory       # 두 진영의 조건이 똑같은 대칭 지도의 대전. 10분(배속 2) 제한
 bin/sandtable-server --scenario lifeline --in-memory   # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 작은 맵
 bin/sandtable-server --scenario europe --in-memory     # 실제 유럽의 지도. 나라 열 가운데 하나를 고른다
@@ -33,7 +33,7 @@ bin/sandtable-mapgen --name north-africa --geo north-africa --seed 7   # 북아�
 
 실행 파일 넷은 모두 러스트다(서버는 `crates/server`, `sandtable-cli`와 `sandtable-replay`는 `crates/tools`, `sandtable-mapgen`은 `crates/mapgen`). 옵션은 줄표가 둘이다(`--addr`). `--help`가 옵션을 모두 보여 준다. `--match`의 경기 이름은 영문자, 숫자, `-`, `_`만 받는다. 처음 서버는 Go였고(R5에서 지웠다, [rust-plan.md](rust-plan.md#계획과-달라진-점)), 옵션의 이름은 그때와 같다. 그때와 다른 것: Go 서버의 `-state-dir=`(빈 값으로 영속성을 끄던 것)는 `--in-memory`가 대신하고, 경로의 기본값은 `server/`가 아니라 레포의 루트에서 띄우는 것을 기준으로 한다(`--data data`, `--web client/dist`, `--state-dir var`).
 
-**v17로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션과 상태 인코딩은 버전 17, 프로토콜은 버전 18이다. v16까지의 스냅샷과 명령 로그는 v17에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v17`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v17/default`를 쓴다.
+**v18로 전환할 때**  `make build`로 서버와 웹 클라이언트를 함께 빌드하고 브라우저를 새로 고친다. 시뮬레이션은 버전 18, 상태 인코딩은 버전 17, 프로토콜은 버전 19다. v17까지의 스냅샷과 명령 로그는 v18에서 복구하거나 재생할 수 없다. 서버는 이전 버전 방의 복구를 거부하고 원본을 보존한다. 새 판은 `bin/sandtable-server --state-dir var/v17`처럼 별도 경로에 시작한다. 이 경우 리플레이에는 `--dir var/v17/default`를 쓴다.
 
 ### 역사의 기록
 
@@ -77,7 +77,7 @@ bin/sandtable-mapgen --name north-africa --geo north-africa --seed 7   # 북아�
 - **지형**: 10km 칸 안의 높낮이로 산과 언덕을, 나무의 몫으로 숲을 정한다. 습지는 자료에서 가릴 수 없어 표에 적는다. 사막은 지형에 없어 평지다.
 - **사람이 정한 것**: 나라의 묶음, 시설, 군단, 처음 함대, 해협, 습지는 `setup.yaml`에 있다. 고치면 지도를 다시 만든다.
 
-진행 중인 방은 지도 데이터가 달라지면 복구할 수 없다. 기존 지도와 방의 기록을 보관하고 새 지도에는 별도 `--state-dir`를 지정한다. 방의 상태는 그 아래 방 이름의 디렉토리에 있다. 기본 경로는 `var/default`이며 위 생성 맵 예시에서는 `var/generated-v17/default`다.
+진행 중인 방은 지도 데이터가 달라지면 복구할 수 없다. 기존 지도와 방의 기록을 보관하고 새 지도에는 별도 `--state-dir`를 지정한다. 방의 상태는 그 아래 방 이름의 디렉토리에 있다. 기본 경로는 `var/default`이며 위 생성 맵 예시에서는 `var/generated-v18/default`다.
 
 ### 조작
 

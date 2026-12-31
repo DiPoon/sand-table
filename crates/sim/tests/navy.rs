@@ -1237,21 +1237,22 @@ fn what_comes_by_land_to_the_first_port_is_stock() {
     assert_eq!((hub(&g, 4), g.moved(), g.stock(4)), ((0, 0), vec![10], 10));
 }
 
-/// 옆 항구에 내려 땅으로 온 것은 바다를 건넜어도 재고가 되므로, 배가 공사에 내릴 몫을 줄이지 않는다.
+/// 땅으로 온 것과 배로 온 것이 한 틱에 함께 닿아도 서로의 자리를 줄이지 않는다: 하나는 재고가 되고 하나는 공사에 들어간다.
 #[test]
 fn what_comes_by_land_leaves_the_first_port_its_share() {
-    // 항구 0 ~~ 짓는 해안 3 - 항구 4. 1과 2가 바다이고 3과 4가 모두 2에 닿는다.
+    // 항구 0 ~~ 짓는 해안 3 - 항구 4. 1과 2가 바다다.
     let mut world = grid(5, 1, 2, 0);
     world.initial_control.fill(Some(side(0)));
     flood(&mut world, 1, &[0, 2]);
-    flood(&mut world, 2, &[1, 3, 4]);
+    flood(&mut world, 2, &[1, 3]);
     for (at, province) in world.provinces.iter_mut().enumerate() {
         province.hub = u8::from(at == 0 || at == 4);
     }
     idle_factories(&mut world, &[0]);
+    world.rules.economy.cell_storage = 30 * PRODUCT; // 한 틱에 배로 오는 것만으로 찬다
     world.rules.economy.hub_build.cost.fill(1000 * PRODUCT);
     world.rules.economy.hub_build.pace = 30 * PRODUCT;
-    let by_land = send(&[0, 1, 2, 4, 3], 10);
+    let by_land = send(&[4, 3], 10);
     let by_ship = send(&[0, 1, 2, 3], 500);
     for (sends, moved) in [
         ([by_land.clone(), by_ship.clone()], [10, 30]),
@@ -1259,37 +1260,44 @@ fn what_comes_by_land_leaves_the_first_port_its_share() {
     ] {
         let mut g = Game::new(world.clone());
         g.set_stock(0, 1000);
+        g.set_stock(4, 100);
         g.order([vec![build_hub(3, 1)], sends.to_vec()].concat());
         assert_eq!((hub(&g, 3), g.stock(3)), ((0, 30), 10));
         assert_eq!(g.moved(), moved);
     }
 }
 
-/// 항구를 짓는 해안에 닿기 전에 지나는 다른 해안은 여느 때처럼 항구여야 한다.
+/// 배는 항구에서 떠나 항구에 내린다. 바다를 지나는 보내기에 땅이 끼어 있으면, 지나는 해안이 모두 내 항구여도 받지 않는다.
 #[test]
-fn the_way_to_the_first_port_lands_nowhere_else_without_a_port() {
-    // 항구 0 ~~ 해안 3 - 항구 4 ~~ 짓는 해안 7. 1, 2와 5, 6이 바다다.
-    let mut world = grid(8, 1, 2, 0);
+fn a_ship_goes_from_port_to_port_only() {
+    // 땅 0 - 항구 1 ~~ 항구 4 - 땅 5 - 항구 6 ~~ 항구 8 - 땅 9. 2, 3과 7이 바다다.
+    let mut world = grid(10, 1, 2, 0);
     world.initial_control.fill(Some(side(0)));
-    for sea in [1, 2, 5, 6] {
+    for sea in [2, 3, 7] {
         flood(&mut world, sea, &[sea - 1, sea + 1]);
     }
-    for (at, province) in world.provinces.iter_mut().enumerate() {
-        province.hub = u8::from(at == 0 || at == 4);
+    for at in [0, 1, 4, 5, 6, 8, 9] {
+        world.provinces[at].hub = 1;
     }
-    idle_factories(&mut world, &[0]);
     let mut g = Game::new(world);
-    let harbors = [0, 3, 4, 7].map(|at| g.engine.world().is_harbor(p(at)));
-    assert_eq!(harbors, [true; 4]);
-    g.set_stock(0, 300);
-    g.order(vec![build_hub(7, 1), send(&[0, 1, 2, 3, 4, 5, 6, 7], 200)]);
-    g.wait(3);
-    assert_eq!((hub(&g, 7), g.stock(0)), ((0, 0), 300));
-    // 그 해안도 항구면 간다.
-    g.state.provinces[3].hub = 1;
-    g.step();
-    assert!(g.stock(0) < 300);
-    assert_eq!(g.stock(7), 0);
+    for path in [
+        &[1, 2, 3, 4][..],
+        &[4, 3, 2, 1],
+        &[6, 7, 8],
+        &[0, 1],
+        &[4, 5, 6],
+    ] {
+        assert_eq!(give(&mut g, send(path, 10)), [], "{path:?}");
+    }
+    for path in [
+        &[0, 1, 2, 3, 4][..],      // 내륙에서 싣는다
+        &[1, 2, 3, 4, 5],          // 내륙까지 나른다
+        &[0, 1, 2, 3, 4, 5],       // 둘 다
+        &[1, 2, 3, 4, 5, 6, 7, 8], // 두 번 탄다
+    ] {
+        let refused = give(&mut g, send(path, 10));
+        assert_eq!(refused, [RejectReason::InvalidRoute], "{path:?}");
+    }
 }
 
 /// 두 보내기가 같은 공사로 와도 마지막 몫까지만 내리고, 다 지어진 틱에 남는 것은 떠나지 않는다.
@@ -1348,8 +1356,17 @@ fn nothing_lands_for_a_first_port_fought_over() {
 #[test]
 fn a_send_must_go_from_shore_to_shore() {
     let mut g = two_ports(&[]);
-    for path in [&[1, 2][..], &[2, 3, 4], &[1, 4], &[1, 3, 4]] {
-        assert_eq!(give(&mut g, send(path, 10)), [RejectReason::InvalidRoute]);
+    // 0과 5는 땅이다. 땅을 지나 바다에서 끝나거나 바다에서 떠나 땅을 지나는 것도 같다.
+    for path in [
+        &[1, 2][..],
+        &[2, 3, 4],
+        &[1, 4],
+        &[1, 3, 4],
+        &[0, 1, 2],
+        &[2, 1, 0],
+    ] {
+        let refused = give(&mut g, send(path, 10));
+        assert_eq!(refused, [RejectReason::InvalidRoute], "{path:?}");
     }
 }
 

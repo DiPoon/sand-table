@@ -18,7 +18,7 @@ use super::choose::job;
 use super::overseas::{Quay, Trial, Water};
 use super::{Cause, Held, JUDGE_EVERY, LATE, Line, Production, Stage};
 use crate::map::Map;
-use crate::supply::{DAY, Homes, LEFT_FOR_URGENT, LOT, Net, Pool, Way, least};
+use crate::supply::{DAY, Homes, LEFT_FOR_URGENT, LOT, Net, Pool, Way, least, sails};
 
 /// 전선의 칸에 쌓아 두는 비축(저장량 대비 ‰).
 const KEEP: i64 = 600;
@@ -219,7 +219,7 @@ pub(super) struct Shipping<'a, 'n> {
     /// 보내려고 본 길 위의 적 군함([`Supply::barred`]).
     pub(super) barred: BTreeSet<ProvinceId>,
     /// 이번에 시험해 볼 바닷길.
-    pub(super) trial: Option<Trial>,
+    pub(super) trials: Vec<Trial>,
     /// 걸 것이 남았는데 이번에 걸 수 있는 수가 먼저 떨어졌는가.
     cut_short: Cell<bool>,
     narrow: Vec<(ProvinceId, Option<Line>)>,
@@ -370,7 +370,7 @@ fn troops(
 }
 
 /// 사단 하나의 잃은 병력을 다 채우는 데 드는 양. 조직력에는 들지 않는다.
-fn missing(map: &Map, d: &DivisionView) -> i64 {
+pub(super) fn missing(map: &Map, d: &DivisionView) -> i64 {
     let unit = map.unit_type(d.unit_type);
     let strength = i64::from(unit.max_strength) - i64::from(d.strength);
     strength * map.economy.repair_cost
@@ -409,7 +409,7 @@ pub(super) fn has_room(map: &Map, view: &View, net: &Net<'_>, at: ProvinceId) ->
 }
 
 /// 이 레벨의 공장이 반나절 동안 만들 양.
-fn soon(map: &Map, factory: u8) -> i64 {
+pub(super) fn soon(map: &Map, factory: u8) -> i64 {
     Map::at_level(&map.economy.factory_output, factory) * DAY / 2
 }
 
@@ -463,7 +463,10 @@ impl Production {
             let unwanted =
                 province(to).hub == 0 && !sites.contains(&to) && !troops.contains_key(&to);
             let stock = province(from).own.map_or(0, |own| own.stock);
-            let dry = send.moved == 0 && stock == 0 && province(from).factory == 0;
+            // 항구로 오고 있는 것을 기다리는 배는 마른 것이 아니다.
+            let mut others = view.sends.iter();
+            let fed = sails(map, &send.path) && others.any(|s| s.left > 0 && s.to() == from);
+            let dry = send.moved == 0 && stock == 0 && province(from).factory == 0 && !fed;
             // 받는 칸이 다른 데서 온 것으로 이미 찼다. 기다리게 두면 움직이지 않으면서 걸 수 있는 수를 차지한다.
             let hub = province(to).hub;
             let full = province(to)
@@ -548,7 +551,7 @@ impl Production {
             shut: BTreeSet::new(),
             severed: BTreeSet::new(),
             barred: BTreeSet::new(),
-            trial: None,
+            trials: Vec::new(),
             cut_short: Cell::new(false),
             narrow: Vec::new(),
             short: BTreeMap::new(),
@@ -1088,6 +1091,24 @@ impl Shipping<'_, '_> {
         self.turns -= 1;
     }
 
+    /// 안쪽의 것을 항구로 보내면서, 거기서 떠날 배도 같은 양으로 함께 건다. 배는 항구에 닿는 대로 싣는다.
+    ///
+    /// 배의 몫이 걸린 명령으로 보이므로, 항구에 닿은 것을 그 땅의 다른 곳이 도로 가져가지 않는다. 항구에 다른 곳의 몫이 쌓여
+    /// 있으면 배가 그것부터 싣고 뒤따라 들어오는 것이 메운다. 길마다 열 틱 치까지만 걸므로 그 사이에 비는 것도 거기까지다.
+    pub(super) fn relay(&mut self, land: Vec<ProvinceId>, sea: Vec<ProvinceId>, most: i64) -> i64 {
+        // 명령이 둘이다.
+        if self.slots < 2 || self.turns < 2 {
+            self.cut_short.set(true);
+            return 0;
+        }
+        let amount = self.net.relay(&land, &sea, most);
+        if amount > 0 {
+            self.book(land, amount);
+            self.book(sea, amount);
+        }
+        amount
+    }
+
     pub(super) fn send(&mut self, path: Vec<ProvinceId>, most: i64) -> i64 {
         let amount = self.net.dispatch(&path, most);
         if amount > 0 {
@@ -1096,7 +1117,7 @@ impl Shipping<'_, '_> {
         amount
     }
 
-    fn stock(&self, at: ProvinceId) -> i64 {
+    pub(super) fn stock(&self, at: ProvinceId) -> i64 {
         self.view.provinces[at.index()].own.map_or(0, |o| o.stock)
     }
 
