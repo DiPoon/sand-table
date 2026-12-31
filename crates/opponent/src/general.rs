@@ -10,8 +10,9 @@ use crate::commanders::Duty;
 use crate::ground::Ground;
 use crate::lanes::Lanes;
 use crate::navy::{Landing, Navy};
-use crate::offensive::{self, Course, Goal, Offensive, Plan};
+use crate::offensive::{self, Budget, Course, Goal, Offensive, Plan};
 use crate::organize::{self, Corps};
+use crate::pocket;
 use crate::relief;
 use crate::tuning;
 use crate::{Policy, Start};
@@ -43,6 +44,8 @@ pub struct General {
     offensive: Option<Offensive>,
     /// 보급이 끊긴 제 사단을 구하는 공세. 위의 것과 다른 군단으로, 함께 벌인다.
     relief: Option<Offensive>,
+    /// 보급이 끊긴 적을 치는 공세. 이것도 다른 군단으로 함께 벌인다.
+    pocket: Option<Offensive>,
     /// 치고 있는 나라와, 마지막으로 치던 틱. 그 나라가 지거나, 꺾이거나, 다시 치지 못한 지 오래될 때까지
     /// 다른 나라를 고르지 않는다.
     target: Option<(FactionId, u64)>,
@@ -52,8 +55,12 @@ pub struct General {
     home_rest: u64,
     /// 이때까지는 끊긴 사단을 구하러 나서지 않는다.
     relief_rest: u64,
+    /// 이때까지는 끊긴 적을 치러 나서지 않는다.
+    pocket_rest: u64,
     /// 꺾인 나라와, 다시 고를 수 있는 틱.
     shunned: Vec<(FactionId, u64)>,
+    /// 마지막으로 공세를 벌이고 있었거나 우리 땅이 바뀐 틱. 지키는 동안은 세지 않는다.
+    moved: u64,
     /// 얼마 전에 빼앗긴 제 땅.
     losses: Vec<Loss>,
     /// 자동 생산 목록을 다시 정할 틱.
@@ -81,11 +88,14 @@ impl General {
             judged: None,
             offensive: None,
             relief: None,
+            pocket: None,
             target: None,
             rest: 0,
             home_rest: 0,
             relief_rest: 0,
+            pocket_rest: 0,
             shunned: Vec::new(),
+            moved: 0,
             losses: Vec::new(),
             list_due: 0,
             navy: Navy::new(),
@@ -106,6 +116,11 @@ impl General {
     /// 보급이 끊긴 제 사단을 구하는 공세.
     pub fn relief(&self) -> Option<&Offensive> {
         self.relief.as_ref()
+    }
+
+    /// 보급이 끊긴 적을 치는 공세.
+    pub fn pocket(&self) -> Option<&Offensive> {
+        self.pocket.as_ref()
     }
 
     /// 벌이고 있는 상륙.
@@ -141,11 +156,18 @@ impl General {
         let tick = ground.view.tick;
         if self.judged.is_none() {
             self.rest = tick + tuning::SETTLE;
+            self.pocket_rest = self.rest;
         }
         self.judged = Some(tick);
         let control: Vec<_> = ground.view.provinces.iter().map(|p| p.controller).collect();
         let before = core::mem::replace(&mut self.control, control);
         self.note_losses(ground, &before);
+        let ours = |owner: &Option<FactionId>| *owner == Some(self.us);
+        let changed = |(was, is): (_, _)| ours(was) != ours(is);
+        let waits = !self.policy.strikes(tick);
+        if waits || self.offensive.is_some() || before.iter().zip(&self.control).any(changed) {
+            self.moved = tick;
+        }
 
         let mut corps = organize::corps(ground);
         let busy = |id| self.attacks(id) || self.navy.uses(id);
@@ -163,9 +185,10 @@ impl General {
             }
         }
         self.rescue(ground, &corps, staff, &before);
-        // 구하러 나간 군단은 다른 공세에 부르지 않는다.
+        self.close_in(ground, &corps, staff, &before);
+        // 구하러 가거나 끊긴 적을 치러 나간 군단은 다른 공세에 부르지 않는다.
         for c in corps.iter_mut() {
-            c.moving |= self.relieves(c.id);
+            c.moving |= self.relieves(c.id) || self.closes_in(c.id);
         }
         self.campaign(ground, &corps, staff, &before);
         let mut navy = core::mem::take(&mut self.navy);
@@ -180,7 +203,7 @@ impl General {
 
     /// 땅에서 치러 나간 군단인가.
     fn attacks(&self, id: ArmyId) -> bool {
-        self.strikes(id) || self.relieves(id)
+        self.strikes(id) || self.relieves(id) || self.closes_in(id)
     }
 
     fn strikes(&self, id: ArmyId) -> bool {
@@ -190,6 +213,11 @@ impl General {
     /// 끊긴 사단을 구하러 나간 군단인가.
     fn relieves(&self, id: ArmyId) -> bool {
         self.relief.as_ref().is_some_and(|o| o.uses(id))
+    }
+
+    /// 끊긴 적을 치러 나간 군단인가.
+    fn closes_in(&self, id: ArmyId) -> bool {
+        self.pocket.as_ref().is_some_and(|o| o.uses(id))
     }
 
     /// 군단이 지금 맡은 일. 군단장을 고르는 데 쓴다.
@@ -259,7 +287,8 @@ impl General {
                 return;
             }
             relief.call_off(staff, |_| true);
-            if course == Course::Beaten {
+            // 길목을 잃은 것은 힘에서 밀린 것이 아니다. 바로 다른 길을 찾는다.
+            if course == Course::Beaten && relief::has_way(ground, &relief.area) {
                 self.relief_rest = tick + tuning::REST;
             }
         }
@@ -268,11 +297,54 @@ impl General {
         }
         let mut free = corps.to_vec();
         for c in &mut free {
-            c.moving |= self.strikes(c.id);
+            c.moving |= self.strikes(c.id) || self.closes_in(c.id);
         }
         if let Some(plan) = relief::plan(ground, &free) {
             self.relief = Offensive::launch(plan, None, tick, staff);
         }
+    }
+
+    /// 우리 땅에 닿은 끊긴 적을 치러 나서거나, 잇거나, 거둔다. 다른 공세의 군단은 부르지 않는다. 다른 데서 제 땅을
+    /// 빼앗기고 있으면 그리로 군이 있어야 하므로 나서지 않고, 하던 것도 거둔다.
+    fn close_in(
+        &mut self,
+        ground: &Ground,
+        corps: &[Corps],
+        staff: &mut Staff,
+        before: &[Option<FactionId>],
+    ) {
+        let tick = ground.view.tick;
+        if let Some(mut pocket) = self.pocket.take() {
+            let was_ours = |p: ProvinceId| before.get(p.index()) == Some(&Some(self.us));
+            let course = pocket.course(ground, staff, |p| ground.ours(p) && !was_ours(p));
+            let pressed = self.lost_beyond(&pocket.area) >= tuning::ALARM_LOSSES;
+            if course == Course::Going && !pressed && pocket::is_cut(ground, &pocket.area) {
+                self.pocket = Some(pocket);
+                return;
+            }
+            pocket.call_off(staff, |_| true);
+            if course == Course::Beaten || pressed {
+                self.pocket_rest = tick + tuning::REST;
+            }
+        }
+        if !self.policy.strikes(tick) || tick < self.pocket_rest {
+            return;
+        }
+        let mut free = corps.to_vec();
+        for c in &mut free {
+            c.moving |= self.strikes(c.id) || self.relieves(c.id);
+        }
+        let others = || self.offensive.iter().chain(&self.relief);
+        let plan = pocket::plan(ground, &free, |p| others().any(|o| o.area.contains(&p)));
+        if let Some(plan) = plan.filter(|plan| self.lost_beyond(&plan.area) < tuning::CALM) {
+            self.pocket = Offensive::launch(plan, None, tick, staff);
+        }
+    }
+
+    /// 얼마 전에 `area` 밖에서 빼앗긴 제 땅의 수.
+    fn lost_beyond(&self, area: &[ProvinceId]) -> usize {
+        let beyond = self.losses.iter().filter(|l| !area.contains(&l.at));
+        beyond.count()
     }
 
     /// 공세를 거두거나, 잇거나, 새로 벌인다.
@@ -297,7 +369,7 @@ impl General {
                         self.shunned.push((nation, tick + tuning::SHUN));
                         self.target = None;
                     }
-                    Goal::Home | Goal::Relief => self.home_rest = tick + tuning::REST,
+                    _ => self.home_rest = tick + tuning::REST,
                 }
             } else if self.invaded(&offensive, won) {
                 offensive.call_off(staff, |_| true);
@@ -340,7 +412,19 @@ impl General {
     }
 
     fn recover(&self, ground: &Ground, corps: &[Corps]) -> Option<Plan> {
-        offensive::recover(ground, corps, |p| self.home[p.index()])
+        // 끊긴 적을 치러 나간 곳은 거기 맡긴다.
+        let clearing = |p: &ProvinceId| self.pocket.iter().any(|o| o.area.contains(p));
+        offensive::recover(ground, corps, |p| self.home[p.index()] && !clearing(&p))
+    }
+
+    /// 맞닿은 나라가 `beside`개일 때 남의 나라를 치는 데 쓰는 군. 하나뿐인 전선에서 남겨 둔 군은 치는 앞에 선
+    /// 같은 적을 볼 뿐이다. 서로 오래 서 있었으면 다 쓴다.
+    fn budget(&self, tick: u64, beside: usize) -> Budget {
+        if beside == 1 && tick >= self.moved + tuning::STANDOFF {
+            Budget::standoff()
+        } else {
+            Budget::abroad()
+        }
     }
 
     /// 다음 공세. 빼앗긴 제 땅이 먼저다.
@@ -354,26 +438,31 @@ impl General {
         if !self.policy.strikes(tick) || tick < self.rest {
             return None;
         }
+        let nations = ground.map.factions;
+        let others = (1..nations).map(|step| {
+            // 우리 다음 번호부터 한 바퀴 돈다: 값이 같을 때 번호가 작은 나라가 늘 뽑히지 않는다.
+            FactionId::from_index((self.us.index() + step) % nations)
+        });
+        let beside: Vec<_> = others.filter(|&n| ground.borders(n)).collect();
+        let budget = self.budget(tick, beside.len());
         if let Some((target, last)) = self.target {
             if self.unsafe_to_strike(target) {
                 return None;
             }
-            if let Some(plan) = offensive::against(ground, corps, target) {
+            if let Some(plan) = offensive::against(ground, corps, target, budget) {
                 return Some(plan);
             }
             if tick < last + tuning::PATIENCE && ground.borders(target) {
                 return None;
             }
         }
-        let nations = ground.map.factions;
-        let others = (1..nations).map(|step| {
-            // 우리 다음 번호부터 한 바퀴 돈다: 값이 같을 때 번호가 작은 나라가 늘 뽑히지 않는다.
-            FactionId::from_index((self.us.index() + step) % nations)
-        });
-        others
-            .filter(|&n| !self.shunned.iter().any(|&(shunned, _)| shunned == n))
+        let shunned = |n: FactionId| self.shunned.iter().any(|&(shunned, _)| shunned == n);
+        // 꺾인 나라 말고는 맞닿은 나라가 없으면 눈을 돌릴 데가 없다. 쉬고 나서 그 나라를 다시 본다.
+        let elsewhere = beside.iter().any(|&n| !shunned(n));
+        let open = beside.into_iter();
+        open.filter(|&n| !elsewhere || !shunned(n))
             .filter(|&n| !self.unsafe_to_strike(n))
-            .filter_map(|nation| offensive::against(ground, corps, nation))
+            .filter_map(|nation| offensive::against(ground, corps, nation, budget))
             .reduce(|a, b| if b.worth > a.worth { b } else { a })
     }
 }
