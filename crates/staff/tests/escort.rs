@@ -2429,10 +2429,10 @@ fn lost_while_late(shores: Shores, at: usize, take: usize, lag: usize, then: The
     told
 }
 
-/// 뷰가 아무리 늦어도, 언제 다시 접속해도, 빼앗긴 것을 아는 칸으로 들여보내지 않고 싸우는 것을 아는 사단에게 새 길을 주지 않는다. 이미 그 칸을
-/// 나온 사단을 도로 들여보내지도 않는다.
-#[test]
-fn nobody_is_sent_into_a_lost_province_however_late_the_views() {
+/// `places`의 섬과 칸마다, 빼앗는 때(`takes`)와 늦음(`lags`)과 그 뒤의 일을 섞어 훑는다. 뷰가 아무리 늦어도, 언제 다시 접속해도, 빼앗긴 것을 아는
+/// 칸으로 들여보내지 않고 싸우는 것을 아는 사단에게 새 길을 주지 않는다. 이미 그 칸을 나온 사단을 도로 들여보내지도 않고, 떠나지 못하는 호위와
+/// 바다에 남는 사단도 없다.
+fn sweep(places: &[(Shores, usize)], takes: &[usize], lags: &[usize]) {
     let then = |restart, sunk, again| Then {
         restart,
         sunk,
@@ -2465,21 +2465,18 @@ fn nobody_is_sent_into_a_lost_province_however_late_the_views() {
     ];
     let mut entered = 0;
     let mut wrong = Vec::new();
-    for shores in [Shores::One, Shores::Two, Shores::Ring, Shores::Fork] {
-        for at in 0..=3 {
-            for take in [0, 6] {
-                for lag in [0, 5, 11, 14, 30] {
-                    for then in thens {
-                        let told = lost_while_late(shores, at, take, lag, then);
-                        entered += told.entered;
-                        if told
-                            != (Told {
-                                entered: told.entered,
-                                ..Told::default()
-                            })
-                        {
-                            wrong.push((shores, at, take, lag, then, told));
-                        }
+    for &(shores, at) in places {
+        for &take in takes {
+            for &lag in lags {
+                for then in thens {
+                    let told = lost_while_late(shores, at, take, lag, then);
+                    entered += told.entered;
+                    let fine = Told {
+                        entered: told.entered,
+                        ..Told::default()
+                    };
+                    if told != fine {
+                        wrong.push((shores, at, take, lag, then, told));
                     }
                 }
             }
@@ -2494,6 +2491,30 @@ fn nobody_is_sent_into_a_lost_province_however_late_the_views() {
         wrong.len()
     );
     assert!(entered > 0);
+}
+
+/// 전에 틀렸던 모양만 짧게 훑는다. 싸우는 사단의 길을 거두면 `One`에서, 돌아가라고 이미 낸 길을 거두면 `Fork`에서 도로 들여보낸다.
+#[test]
+fn nobody_is_sent_into_a_lost_province_however_late_the_views() {
+    let places = [
+        (Shores::One, 1),
+        (Shores::One, 2),
+        (Shores::Two, 0),
+        (Shores::Fork, 3),
+    ];
+    sweep(&places, &[0], &[0, 11, 14]);
+}
+
+/// 같은 것을 모든 모양과 칸에서, 늦음을 한 틱씩 훑는다. 15분쯤 걸린다. 호위가 길을 주고 거두는 규칙을 고쳤을 때 돌린다:
+/// `cargo test -p staff --test escort -- --ignored`.
+#[test]
+#[ignore = "takes a quarter of an hour"]
+fn nobody_is_sent_into_a_lost_province_at_any_lag() {
+    let shores = [Shores::One, Shores::Two, Shores::Ring, Shores::Fork];
+    let places = shores.map(|shores| [0, 1, 2, 3].map(|at| (shores, at)));
+    let takes: Vec<_> = (0..24).step_by(3).collect();
+    let lags: Vec<_> = (0..=30).collect();
+    sweep(&places.concat(), &takes, &lags);
 }
 
 /// 직접 우클릭한 사단은 적의 칸을 지나 그 너머의 우리 땅으로 간다. 이기지 않고도 나올 수 있다(rules.md §1). 호위에 들어 있던 사단도 같다.
