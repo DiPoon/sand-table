@@ -1040,6 +1040,34 @@ fn the_edge_left_for_a_port_is_filled_again() {
     }
 }
 
+/// 앞바다에 적이 있는 동안 국경의 두 칸이 비면, 그 사이에 겹쳐 선 둘 가운데 하나만 간다. 다른 칸은 해안의 사단이 메운다.
+#[test]
+fn two_holes_in_the_border_do_not_empty_the_cell_between() {
+    let mut g = Game::new(mixed(), &[8; 14], &[2]);
+    assert_eq!(g.operate(Task::Front(p(6))), []);
+    g.wait(200);
+    put(&mut g, 22);
+    g.wait(100);
+    // 7과 9는 비우고, 8에는 둘, 나머지 국경에는 하나씩 남긴다.
+    let mut stood = [0; 12];
+    g.state.divisions.retain(|d| {
+        let at = d.location.index();
+        if d.faction != FactionId::from_index(0) || at >= 12 {
+            return true;
+        }
+        stood[at] += 1;
+        let most = [0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 1, 1];
+        stood[at] <= most[at]
+    });
+    let border: Vec<_> = (6..12).map(|at| g.count(at)).collect();
+    assert_eq!(border, [1, 0, 2, 0, 1, 1]);
+    for _ in 0..60 {
+        g.wait(1);
+        assert!(g.count(8) > 0, "{:?}", g.stands());
+    }
+    assert!((6..12).all(|at| g.count(at) == 1), "{:?}", g.stands());
+}
+
 /// 적의 사단 가운데 `foes`(순번)를 이 칸에 놓는다.
 fn sail(g: &mut Game, foes: core::ops::Range<usize>, to: usize) {
     let ours = g.ours;
