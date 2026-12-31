@@ -233,6 +233,58 @@ fn a_landing_can_be_called_off() {
     assert_eq!((g.d(1).location, g.d(1).entry), (p(3), None));
 }
 
+/// 적의 칸 1에 들어가 싸우고 있는 판. 칸 1은 떠나온 땅 0, 바다 2, 다른 아군 땅 3, 빈 적지 4와 닿아 있다. 사단 1이 0에서 들어가고
+/// 사단 2가 지킨다.
+fn inside_the_enemys() -> Game {
+    let mut world = world("01001", &[(0, 1), (1, 3), (1, 4)]);
+    flood(&mut world, 2, &[1]);
+    idle_factories(&mut world, &[0, 4]);
+    add_division(&mut world, 0, 0, None);
+    add_division(&mut world, 1, 1, None);
+    let mut g = Game::new(world);
+    g.order(vec![g.march(1, &[1])]);
+    g.until("inside", |g| g.d(1).location == p(1));
+    assert_eq!(g.d(1).entry.map(|e| e.from), Some(p(0)));
+    g
+}
+
+/// 적의 칸에서 싸우는 사단은 이기지 않고도 이웃한 바다나, 들어온 칸이 아닌 아군 땅으로 나온다(rules.md §1). 떠날 때까지 맞을 뿐이고,
+/// 그 칸은 적의 것으로 남는다.
+#[test]
+fn an_attacker_leaves_a_fight_by_the_sea_or_any_land_of_its_own() {
+    for beyond in [2, 3] {
+        let mut g = inside_the_enemys();
+        let arrived = g.d(1).strength;
+        g.order(vec![g.march(1, &[beyond])]);
+        while g.d(1).location == p(1) {
+            assert!(!g.d(1).retreating, "to {beyond}: 물러난 것이 아니다");
+            assert!(g.state.is_embattled(p(1)), "to {beyond}");
+            g.step();
+        }
+        let d = g.d(1);
+        assert_eq!((d.location, d.entry), (p(beyond), None));
+        assert!(d.strength < arrived && d.org > 0, "to {beyond}: {d:?}");
+        assert_eq!(g.state.controller(p(1)), Some(side(1)), "to {beyond}");
+        assert_eq!(g.d(2).location, p(1));
+    }
+}
+
+/// 너머가 적지면 비어 있어도 나서지 못한다. 남아 싸우다가, 지면 떠나온 칸으로 물러난다.
+#[test]
+fn an_attacker_goes_no_deeper_before_it_has_won() {
+    let mut g = inside_the_enemys();
+    // 버티지 못하게 해, 이기는 일이 없게 한다.
+    g.set_org(1, 300);
+    g.order(vec![g.march(1, &[4])]);
+    while !g.d(1).retreating {
+        assert_eq!((g.d(1).location, g.d(1).progress), (p(1), 0));
+        g.step();
+    }
+    g.until("back", |g| g.d(1).location == p(0));
+    assert_eq!(g.state.controller(p(1)), Some(side(1)));
+    assert_eq!(g.state.controller(p(4)), Some(side(1)));
+}
+
 /// 상륙당한 사단은 적이 떠나온 바다로도 배를 타고 나갈 수 있다. 육지에서는 둘이 자리를 맞바꾸지 못한다.
 #[test]
 fn a_defender_may_leave_by_the_sea_the_landing_came_from() {
