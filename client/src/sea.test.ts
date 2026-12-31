@@ -16,7 +16,7 @@ import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organiza
 import { countOf, doing, leftOut, portOf, sections } from "./roster";
 import { Repeats, type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { type Division, RAIL_DAY, Store, type Work } from "./store";
-import { S } from "./strings";
+import { S, toward } from "./strings";
 import { jobStatus } from "./ui/works";
 
 const [INFANTRY, SHIP] = [0, 1];
@@ -898,6 +898,7 @@ describe("news of the sea", () => {
     };
     expect(leaves(4)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
     expect(leaves(6)).toContain("P6(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 그래도 건너려면");
+    expect(["앞바다", "서울", "부산", "한강", "Brest", "P4", ""].map(toward)).toEqual(["앞바다로", "서울로", "부산으로", "한강으로", "Brest(으)로", "P4(으)로", "(으)로"]);
     // One comes out, and one has no way out: it fights on.
     begin([ours(1, 5), ours(2, 5, { path: [4] }), ship(8, 3)]);
     expect(text(told(SENT_AWAY, 1, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 돌아오려면 내 해안을 우클릭하세요");

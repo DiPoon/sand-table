@@ -38,6 +38,13 @@ function both([first, second]: string[]): string {
   return `${first}${end % 28 ? "과" : "와"} ${second}`;
 }
 
+/** A place that something goes to: "로" after a vowel or ㄹ, "으로" after any other consonant. */
+export function toward(place: string): string {
+  const end = place.charCodeAt(place.length - 1) - 0xac00;
+  if (!(end >= 0 && end < 11172)) return `${place}(으)로`; // how it is read is not known
+  return `${place}${end % 28 === 0 || end % 28 === 8 ? "로" : "으로"}`;
+}
+
 /** The warships of others in a fight, as far as they are in sight. */
 const warshipsOf = ({ nation, count, others }: Enemies) => (count ? `${nation}${others ? " 등의" : ""} 군함${others ? "" : ` ${count}척`}` : "적 군함");
 /** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
@@ -517,7 +524,7 @@ export const S = {
         landing ? `바다의 사단 ${landing}개는 ${gathered ? "가까운 내" : "가던"} 해안에 내린 다음 멈춥니다` : "",
         adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
         fighting ? `적의 칸에서 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
-        leaving ? `적의 칸에서 싸우던 사단 ${out}개는 ${leaving.at}(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요` : "",
+        leaving ? `적의 칸에서 싸우던 사단 ${out}개는 ${toward(leaving.at)} 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요` : "",
         stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting + out ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",
         (gathered ? 0 : landing) + adrift || leaving?.sea ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
       ].filter(Boolean).join(" · ");
