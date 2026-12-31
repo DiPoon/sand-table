@@ -2905,8 +2905,8 @@ fn wide_island(troops: [usize; 4], at: usize, take: usize, lag: usize) -> (u32, 
     const W: usize = 14;
     let sea = |at: usize| (4..=8).contains(&(at % W));
     let mut world = grid(W, 3, 2, 0);
-    for at in 0..3 * W {
-        world.initial_control[at] = Some(side(usize::from(at % W == 13)));
+    for (at, owner) in world.initial_control.iter_mut().enumerate() {
+        *owner = Some(side(usize::from(at % W == 13)));
     }
     for at in (0..3 * W).filter(|&at| sea(at)) {
         let beside = |&n: &usize| (n / W).abs_diff(at / W) + (n % W).abs_diff(at % W) == 1;
@@ -2937,8 +2937,7 @@ fn wide_island(troops: [usize; 4], at: usize, take: usize, lag: usize) -> (u32, 
         let before: Vec<_> = (0..=4).map(|id| g.at_or_gone(id)).collect();
         g.engine.step(&mut g.state, &commands);
         let lost = g.state.provinces[at].controller == Some(side(1));
-        for id in 1..=4u32 {
-            let i = id as usize;
+        for (id, i) in (1..=4u32).zip(1..) {
             if tick >= take && lost && g.at_or_gone(id) == Some(at) && before[i] != Some(at) {
                 again += u32::from(stormed[i]);
                 stormed[i] = true;
