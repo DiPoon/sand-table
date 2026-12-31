@@ -353,7 +353,7 @@ test("warships go in fleets", async ({ page }) => {
     const lanes = page.locator(".panel .port-lanes");
     const ask = page.locator(".confirm");
     await lanes.click();
-    await expect(ask).toContainText("이 땅으로 가는 보급은 이제 텔아비브(으)로 갑니다");
+    await expect(ask).toContainText("이 땅으로 가는 보급은 이제 텔아비브로 갑니다");
     await shot(page, "close-land");
     await ask.getByRole("button", { name: "그만두기" }).click();
     expect(await closed()).toEqual([false, false]);
@@ -361,7 +361,7 @@ test("warships go in fleets", async ({ page }) => {
     await ask.getByRole("button", { name: "이 항구만" }).click();
     await expect.poll(closed).toEqual([true, false]);
     const note = page.locator(".panel .port-shut");
-    await expect(note).toHaveText("뱃길을 막아 둠 · 이 땅으로 가는 보급은 텔아비브(으)로 감");
+    await expect(note).toHaveText("뱃길을 막아 둠 · 이 땅으로 가는 보급은 텔아비브로 감");
     // The whole of its name is in one line.
     expect(await page.locator(".panel .rally").evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(36);
     await shot(page, "closed-port");

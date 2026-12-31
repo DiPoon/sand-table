@@ -191,7 +191,7 @@ impl Desk {
     ) -> Result<(), Refusal> {
         let d = &self.divisions[index];
         // 거둬진 길에 잇는 것이 아니다. 새 명령이다.
-        if d.assignment != Assignment::Manual || d.landing {
+        if d.assignment != Assignment::Manual || d.landing() {
             return self.send_division(map, pathfinder, d.id, to);
         }
         let last = d.waypoints.last().or(d.path.back()).copied();
@@ -199,7 +199,9 @@ impl Desk {
         let naval = map.unit_type(d.unit_type).naval;
         check_waypoint(map, naval, last, to, d.waypoints.len())?;
         if last != to {
-            self.divisions[index].waypoints.push(to);
+            let d = &mut self.divisions[index];
+            d.waypoints.push(to);
+            d.landing = false; // 그 칸에서 멈추지 않고 이어 간다
         }
         Ok(())
     }
@@ -714,7 +716,7 @@ impl Desk {
             // 계속 치라는 명령에도 하던 공격이 끊긴다.
             let rallied = target.is_some() && new.map(|a| a.id) == target;
             // 앞의 명령이 거둬져 내리러 가던 사단은 바다에서 바로 새 집결을 따른다.
-            if rallied && d.landing {
+            if rallied && d.landing() {
                 d.join_gathering();
             }
             // 후퇴 중인 사단에 남은 것은 집결에 복귀할 때의 회복 대기뿐이다.

@@ -16,7 +16,7 @@ import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organiza
 import { countOf, doing, leftOut, portOf, sections } from "./roster";
 import { Repeats, type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { type Division, RAIL_DAY, Store, type Work } from "./store";
-import { S } from "./strings";
+import { S, toward } from "./strings";
 import { jobStatus } from "./ui/works";
 
 const [INFANTRY, SHIP] = [0, 1];
@@ -272,6 +272,8 @@ describe("the ways of divisions that warships go with", () => {
     // By the water off the shore as well, as the staff counts them.
     const off = (w: Way, sea: number): Way => ({ ...w, path: [sea, 5] });
     expect(together(store, [off(way(1, 1, 1, 2), 2), off(way(1, 1, 3, 4), 3), way(0, 0, 5, 6, 7)]).gather).toBe(0);
+    // From a province that they fight for: there they cannot wait, so all gather in the waters off it.
+    expect(together(store, [way(0, 0, 1), way(6, 6, 2, 3)])).toMatchObject({ gather: 2, waters: 2, apart: 0, back: [] });
     // As many take it at either: where the first of them does.
     expect(together(store, [way(0, 0, 2), way(1, 1, 1)]).gather).toBe(1);
     // The walk to where they gather is not part of the way from there.
@@ -871,9 +873,9 @@ describe("news of the sea", () => {
       return watch.observe(store).filter((e) => e.kind === "unguarded");
     };
     const text = (news: SeaEvent[]) => seaNotices(news, (p) => `P${p}`, String)[0].text;
-    const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND } = BrokenEscort_Reason;
+    const { WORN, SENT_AWAY, NO_WAY, LEFT_BEHIND, SHORE_LOST } = BrokenEscort_Reason;
     const news = told(WORN, 1, 2);
-    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, places: 1, gathered: false }]);
+    expect(news).toEqual([{ kind: "unguarded", why: WORN, troops: [1, 2], province: 3, landing: 1, adrift: 0, fighting: 0, leaving: null, places: 1, gathered: false }]);
     expect(text(news)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 바다의 사단 1개는 가던 해안에 내린 다음 멈춥니다 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
     // Before they set out nobody goes over: it is a shore of the player's, and there is nothing to turn back from.
     store.planned(create(StaffPlanSchema, { escorts: [{ ships: [8], troops: [1, 2], gather: 3, waters: 3, to: 5, sailing: false }] }));
@@ -883,11 +885,36 @@ describe("news of the sea", () => {
     expect(text(told(WORN, 2))).toContain("그래도 건너려면 사단만 골라 다시 우클릭하세요"); // with those warships it would end the same way
     expect(text(told(NO_WAY, 2))).toContain("바닷길이 없어져");
     expect(text(told(LEFT_BEHIND, 2))).toContain("사단 1개가 배를 타지 못해 군함과 함께 가지 못합니다 · P1");
+    expect(text(told(SHORE_LOST, 2))).toBe("배를 탈 해안이나 거기로 갈 길을 빼앗겨 사단 1개가 군함과 함께 건너지 못합니다 · 1개는 P1에서 멈췄습니다 · 건너려면 해안을 되찾거나 다른 내 해안이 있을 때 다시 우클릭하세요");
     expect(told(WORN, 99)).toEqual([]); // it is no more
     begin([ours(1, 0), ours(2, 1), ours(3, 1), ship(8, 3)]);
     expect(text(told(SENT_AWAY, 1, 2, 3))).toContain("사단 3개는 P0 외 1곳에서 멈췄습니다");
     begin([ours(1, 3), ours(2, 5), ship(8, 3)]); // driven off to stand at sea, and in a fight ashore
-    expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 내리려고 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
+    // It was on its way out of the fight, and has not come out yet.
+    const leaves = (to: number) => {
+      begin([ours(1, 1), ours(2, 5, { path: [to] }), ship(8, 3)]);
+      return text(told(WORN, 1, 2));
+    };
+    expect(leaves(4)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(leaves(6)).toContain("P6(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 그래도 건너려면");
+    expect(["앞바다", "서울", "부산", "한강", "Brest", "P4", ""].map(toward)).toEqual(["앞바다로", "서울로", "부산으로", "한강으로", "Brest(으)로", "P4(으)로", "(으)로"]);
+    // One comes out, and one has no way out: it fights on.
+    begin([ours(1, 5), ours(2, 5, { path: [4] }), ship(8, 3)]);
+    expect(text(told(SENT_AWAY, 1, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 돌아오려면 내 해안을 우클릭하세요");
+    // Another shore is left to it: it stays with the convoy.
+    begin([ours(1, 3), ours(2, 1), ship(8, 3)]);
+    next({});
+    const escorts = [{ ships: [8], troops: [1, 2], gather: 3, waters: 3, to: 5, sailing: false }];
+    store.planned(create(StaffPlanSchema, { escorts, brokenEscorts: [{ troops: [2], reason: SHORE_LOST }] }));
+    const rerouted = watch.observe(store).filter((e) => e.kind === "rerouted" || e.kind === "unguarded");
+    expect(rerouted).toEqual([{ kind: "rerouted", troops: [2], province: 1 }]);
+    expect(text(rerouted)).toBe("배를 탈 해안이나 거기로 갈 길을 빼앗겨 사단 1개가 다른 길로 돌아갑니다 · 군함과 함께 건너는 것은 그대로입니다");
+    store.planned(create(StaffPlanSchema, {}));
+    // One is in the fight for the shore already: the place told is where the others stopped.
+    begin([ours(2, 5), ours(3, 1), ship(8, 3)]);
+    expect(text(told(SHORE_LOST, 2, 3))).toContain("사단 2개가 군함과 함께 건너지 못합니다 · 1개는 P1에서 멈췄습니다 · 1개는 이미 적의 칸에 들어가 싸웁니다 · 건너려면");
+    expect(text(told(SHORE_LOST, 2))).toBe("사단 1개는 이미 적의 칸에 들어가 싸우고 있어 군함과 함께 건너지 않습니다 · 그 칸을 차지할 때까지 칩니다 · 더 건너려면 그 뒤에 다시 우클릭하세요");
     next({});
     store.planned(create(StaffPlanSchema, {}));
     expect(watch.observe(store)).toEqual([]);
@@ -1145,7 +1172,7 @@ describe("news of the sea", () => {
     expect(lines[3].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3", false));
     expect(lines[4].text).toBe("8함 외 1척 · P2에 다 왔습니다");
     expect(lines[5]).toMatchObject({ story: 1, again: true });
-    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳(으)로 가던 것 · 보이는 적 군함 2척(함대로 우클릭하면 쫓아감) · 지키려면 함대에 바닷길 지키기(V) · 그 바다만 피하려면 경제 지도의 \"바닷길 막기\"로 칠하기 · P5(으)로 아예 보내지 않으려면 그 항구를 눌러 \"뱃길 막기\"");
+    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳으로 가던 것 · 보이는 적 군함 2척(함대로 우클릭하면 쫓아감) · 지키려면 함대에 바닷길 지키기(V) · 그 바다만 피하려면 경제 지도의 \"바닷길 막기\"로 칠하기 · P5(으)로 아예 보내지 않으려면 그 항구를 눌러 \"뱃길 막기\"");
     expect(lines[6].text).toBe("A 군함 2척이 P1 가까운 바다에 보입니다");
   });
 });

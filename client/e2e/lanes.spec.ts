@@ -78,7 +78,7 @@ test("the player closes seas to supplies and opens them again", async ({ page })
       await point(page, sea);
       await expect(hint).toContainText(`막은 바다 ${i + 1}칸`);
       if (i === off.length - 1) {
-        await expect(hint).toContainText(`이대로면 ${name}(으)로 가는 뱃길이 없어집니다`);
+        await expect(hint).toContainText(`이대로면 ${name}로 가는 뱃길이 없어집니다`);
         await expect(hint).toHaveClass(/costly/);
         await shot(page, "cut");
       }
@@ -92,7 +92,7 @@ test("the player closes seas to supplies and opens them again", async ({ page })
   await test.step("nothing is sent there, and the page says why", async () => {
     const cut = await run(page, 60, `s.supply.severed.includes(${port}) && !s.sends.some((x) => x.path.some((p) => [${off}].includes(p)))`);
     expect(cut.ok).toBe(true);
-    await expect(page.locator(".toast", { hasText: `${name}(으)로 갈 뱃길이 막은 바다뿐이라` })).toBeVisible();
+    await expect(page.locator(".toast", { hasText: `${name}로 갈 뱃길이 막은 바다뿐이라` })).toBeVisible();
     await tool.click();
     await look(page, port);
     const s = (await page.evaluate((id) => window.sandtable.screenOf(id), port))!;

@@ -127,9 +127,9 @@ impl Division {
         self.path = path;
     }
 
-    /// 명령이 거둬져, 내린 데서 멈추러 가는 중인가.
+    /// 명령이 거둬져, 내린 데서 멈추러 가는 중인가. 갈 길 없이 그 칸에서 싸우고 있으면 아니다.
     pub fn landing(&self) -> bool {
-        self.landing
+        self.landing && !(self.path.is_empty() && self.entered_from.is_some())
     }
 
     /// 배를 타고 가던 길을 직접 받은 명령처럼 내릴 때까지 간다. 내리면 군단의 배치를 받는다. 바다를 거쳐 가라고 쌓아 둔
