@@ -30,19 +30,38 @@ export function span(ticks: number): string {
 /** Where they get off, to go before what they do there. */
 const ashore = (shores: string[]) => (shores.length ? `${shores[0]}${shores.length > 1 ? ` 외 ${shores.length - 1}곳` : ""}에 ` : "");
 
+/** The final consonant of each digit as it is read: 영, 일, 이, 삼, 사, 오, 육, 칠, 팔, 구. What ends in 0 (십, 백, 천, 만) has one that is not ㄹ too. */
+const DIGIT_FINALS = [21, 8, 0, 16, 0, 0, 1, 8, 8, 0];
+const RIEUL = 8;
+
+/**
+ * The final consonant that a name is read with, by its place in Unicode: 0 is none. What stands in brackets at the end is
+ * passed over. Null when how it ends is not known, as with Latin letters.
+ */
+function finalOf(name: string): number | null {
+  const last = name.replace(/(?<=.)\s*\([^()]*\)$/, "").slice(-1);
+  if (/[0-9]/.test(last)) return DIGIT_FINALS[Number(last)];
+  return /[가-힣]/.test(last) ? (last.charCodeAt(0) - 0xac00) % 28 : null;
+}
+
 /** One name, or two with the word between them that the end of the first asks for. */
 function both([first, second]: string[]): string {
   if (!second) return first;
-  const end = first.charCodeAt(first.length - 1) - 0xac00;
-  if (end < 0 || end >= 11172) return `${first}, ${second}`; // no Hangul
-  return `${first}${end % 28 ? "과" : "와"} ${second}`;
+  const final = finalOf(first);
+  return final === null ? `${first}, ${second}` : `${first}${final ? "과" : "와"} ${second}`;
 }
 
 /** A place that something goes to: "로" after a vowel or ㄹ, "으로" after any other consonant. */
 export function toward(place: string): string {
-  const end = place.charCodeAt(place.length - 1) - 0xac00;
-  if (!(end >= 0 && end < 11172)) return `${place}(으)로`; // how it is read is not known
-  return `${place}${end % 28 === 0 || end % 28 === 8 ? "로" : "으로"}`;
+  const final = finalOf(place);
+  if (final === null) return `${place}(으)로`;
+  return `${place}${final && final !== RIEUL ? "으로" : "로"}`;
+}
+
+/** What does something: "이" after a consonant, "가" after a vowel. */
+export function subject(name: string): string {
+  const final = finalOf(name);
+  return `${name}${final === null ? "이(가)" : final ? "이" : "가"}`;
 }
 
 /** The warships of others in a fight, as far as they are in sight. */
@@ -563,9 +582,9 @@ export const S = {
       `${nation} ${ships ? `군함 ${n}척을` : `사단 ${n}개를`} ${at}에서 물리쳤습니다${sunk ? ` · ${sunk}${ships ? "척은" : "개는"} 가라앉음` : ""}`,
     turned: (nation: string, n: number, at: string) => `${nation} 사단 ${n}개가 우리 땅에 내리지 못했습니다 · ${at}에서 내 군함과 마주친 뒤 제 땅에 내렸습니다`,
     struck: (who: string, at: string, guard: boolean) =>
-      `${who}이(가) ${at}에서 적 군함에 맞고 있습니다${guard ? " · 사단과 함대(Ctrl+카드)를 함께 골라 가던 땅을 우클릭하면 군함이 지키며 건넙니다" : ""}`,
-    driven: (who: string) => `${who}이(가) 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
-    unfit: (who: string, at: string) => `${who}이(가) 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
+      `${subject(who)} ${at}에서 적 군함에 맞고 있습니다${guard ? " · 사단과 함대(Ctrl+카드)를 함께 골라 가던 땅을 우클릭하면 군함이 지키며 건넙니다" : ""}`,
+    driven: (who: string) => `${subject(who)} 바다로 물러나 명령을 기다립니다. 항구가 아닌 곳에서 밀려났으면 병력도 많이 잃습니다. 내 해안으로 보내야 조직력이 돌아옵니다`,
+    unfit: (who: string, at: string) => `${subject(who)} 조직력이 모자라 ${at}에 내리지 못합니다. 내 해안으로 돌려보내세요`,
     landed: (nation: string, n: number, at: string, places: number, taken: boolean) => `${nation} 사단 ${n}개가 ${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에 ${taken ? "상륙했습니다" : "상륙하고 있습니다"}`,
     left: (nation: string, n: number, at: string, foes: number): string => (foes
       ? `${at}${n > 1 ? ` 외 ${n - 1}칸` : ""} · ${nation} 사단 ${foes}개가 쥐고 있고, 전선의 사단이 둘러서 있습니다`
@@ -937,7 +956,7 @@ export const S = {
   stops: (n: number, max: number) => `이어 갈 곳 ${n} / ${max}`,
   stopsFull: (max: number) => `이어 갈 곳은 ${max}개까지 쌓을 수 있습니다`,
   queueDropped: (names: string[]) =>
-    `${names[0]}${names.length > 1 ? ` 외 ${names.length - 1}개 사단이` : "이(가)"} 후퇴해 이어 갈 곳을 지웠습니다`,
+    `${subject(names.length > 1 ? `${names[0]} 외 ${names.length - 1}개 사단` : names[0])} 후퇴해 이어 갈 곳을 지웠습니다`,
 
   // The divisions of a corps
   roster: {
@@ -1010,7 +1029,7 @@ export const S = {
     cancelBuild: "그만 짓습니다. 지금까지 쓴 것은 시설에 남고, 다시 지으면 이어집니다",
     cancelRaise: "그만 만듭니다. 지금까지 쓴 것은 사라집니다",
     cancelRaiseAsk: "그만 만드시겠습니까?",
-    cancelRaiseText: (what: string, spent: string) => `${what}에 쓴 생산품 ${spent}이(가) 사라집니다. 돌려받지 못합니다.`,
+    cancelRaiseText: (what: string, spent: string) => `${what}에 쓴 생산품 ${subject(spent)} 사라집니다. 돌려받지 못합니다.`,
     cancelRaiseYes: "그만 만듭니다",
     cancelRaiseNo: "계속 만듭니다",
     paused: "멈춤",

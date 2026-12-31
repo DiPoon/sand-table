@@ -16,7 +16,7 @@ import { calledOff, convoyText, FLEET, FleetWatch, isFleet, laneWithin, organiza
 import { countOf, doing, leftOut, portOf, sections } from "./roster";
 import { Repeats, type SeaEvent, seaNotices, SeaWatch } from "./sea-news";
 import { type Division, RAIL_DAY, Store, type Work } from "./store";
-import { S, toward } from "./strings";
+import { S, subject, toward } from "./strings";
 import { jobStatus } from "./ui/works";
 
 const [INFANTRY, SHIP] = [0, 1];
@@ -896,12 +896,11 @@ describe("news of the sea", () => {
       begin([ours(1, 1), ours(2, 5, { path: [to] }), ship(8, 3)]);
       return text(told(WORN, 1, 2));
     };
-    expect(leaves(4)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
-    expect(leaves(6)).toContain("P6(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 그래도 건너려면");
-    expect(["앞바다", "서울", "부산", "한강", "Brest", "P4", ""].map(toward)).toEqual(["앞바다로", "서울로", "부산으로", "한강으로", "Brest(으)로", "P4(으)로", "(으)로"]);
+    expect(leaves(4)).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 P4로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(leaves(6)).toContain("P6으로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 사단 1개는 멈췄습니다 · 그래도 건너려면");
     // One comes out, and one has no way out: it fights on.
     begin([ours(1, 5), ours(2, 5, { path: [4] }), ship(8, 3)]);
-    expect(text(told(SENT_AWAY, 1, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 적의 칸에서 싸우던 사단 1개는 P4(으)로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(text(told(SENT_AWAY, 1, 2))).toBe("함께 건너던 군함에 다른 명령을 내려 호위가 끊겼습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 적의 칸에서 싸우던 사단 1개는 P4로 나와 멈춥니다 · 이어 치려면 그 칸을 다시 우클릭하세요 · 돌아오려면 내 해안을 우클릭하세요");
     // Another shore is left to it: it stays with the convoy.
     begin([ours(1, 3), ours(2, 1), ship(8, 3)]);
     next({});
@@ -1172,7 +1171,7 @@ describe("news of the sea", () => {
     expect(lines[3].text).toBe(S.seaNews.struck(S.seaNews.several("1사단", 2), "P3", false));
     expect(lines[4].text).toBe("8함 외 1척 · P2에 다 왔습니다");
     expect(lines[5]).toMatchObject({ story: 1, again: true });
-    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳으로 가던 것 · 보이는 적 군함 2척(함대로 우클릭하면 쫓아감) · 지키려면 함대에 바닷길 지키기(V) · 그 바다만 피하려면 경제 지도의 \"바닷길 막기\"로 칠하기 · P5(으)로 아예 보내지 않으려면 그 항구를 눌러 \"뱃길 막기\"");
+    expect(lines[5].text).toBe("바다에서 잃은 보급 2일째, 모두 9 · P3 · P5 외 1곳으로 가던 것 · 보이는 적 군함 2척(함대로 우클릭하면 쫓아감) · 지키려면 함대에 바닷길 지키기(V) · 그 바다만 피하려면 경제 지도의 \"바닷길 막기\"로 칠하기 · P5로 아예 보내지 않으려면 그 항구를 눌러 \"뱃길 막기\"");
     expect(lines[6].text).toBe("A 군함 2척이 P1 가까운 바다에 보입니다");
   });
 });
@@ -1790,7 +1789,7 @@ describe("news of the warships of the player's", () => {
     expect(told([1], [2])).toEqual(["P1에 사단 2개가 있습니다", 1]);
     expect(told([1], [0])).toEqual(["P1에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 1]);
     expect(told([1, 5], [1, 1])).toEqual(["항구마다 사단이 있습니다", 1]);
-    expect(told([1, 5, 6], [2, 0, 0])).toEqual(["P5, P6에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 5]);
+    expect(told([1, 5, 6], [2, 0, 0])).toEqual(["P5와 P6에는 사단도 없습니다 · 군단에 전선(F)을 맡기세요", 5]);
   });
 
   it("names both of two such ports, and does not say it twice when neither has any", () => {
@@ -2161,5 +2160,22 @@ describe("the same warships beaten again and again", () => {
     const [{ text, short }] = seaNotices([sunk], (p) => `P${p}`, String);
     expect(short).toBe('바다에서 잃은 보급 7일째, 모두 125 · P3 외 4곳 · 할 일은 "지난 알림"에');
     expect(text).toContain("바닷길 막기");
+  });
+});
+
+describe("the particle after a name", () => {
+  it("goes by how the name is read to its end", () => {
+    const names = ["앞바다", "서울", "부산", "눔토 북서 2", "섬 1", "섬 3", "사단 10", "브레스트(피니스테르)", "부산 (항구)", "1사단"];
+    expect(names.map(toward)).toEqual(["앞바다로", "서울로", "부산으로", "눔토 북서 2로", "섬 1로", "섬 3으로", "사단 10으로", "브레스트(피니스테르)로", "부산 (항구)으로", "1사단으로"]);
+    expect(names.map(subject)).toEqual(["앞바다가", "서울이", "부산이", "눔토 북서 2가", "섬 1이", "섬 3이", "사단 10이", "브레스트(피니스테르)가", "부산 (항구)이", "1사단이"]);
+  });
+
+  it("is left open where that is not known", () => {
+    expect(["Brest", "", "(Brest)"].map(toward)).toEqual(["Brest(으)로", "(으)로", "(Brest)(으)로"]);
+    expect(subject("Brest")).toBe("Brest이(가)");
+  });
+
+  it("agrees with the count of divisions", () => {
+    expect(S.seaNews.driven(S.seaNews.several("1사단", 2))).toContain(`${S.seaNews.several("1사단", 2)}이 바다로`);
   });
 });
