@@ -336,9 +336,11 @@ impl Deployment<'_> {
         let must = |p: ProvinceId| stretch.border.contains(&p) || stretch.due.contains(&p);
         let holds = |post: Option<ProvinceId>| post.filter(|&p| stretch.has(p));
         let mut posts: Vec<_> = troops.iter().map(|&(i, post)| (i, holds(post))).collect();
-        let count = |posts: &[(usize, Option<ProvinceId>)], p: ProvinceId| {
-            posts.iter().filter(|post| post.1 == Some(p)).count()
-        };
+        // 칸마다 거기 설 사단의 수. 짝마다 사단을 모두 세면 수백과 수백과 수백을 곱한 만큼이 든다.
+        let mut count = vec![0; self.map.provinces.len()];
+        for p in posts.iter().filter_map(|post| post.1) {
+            count[p.index()] += 1;
+        }
         // 자리가 없는 사단은 모자란 칸으로, 메울 칸이 남으면 여유 있는 사단이 간다.
         let empty = |s: &&Seat| must(s.0) && s.1 > 0 && !shores.contains(&s.0);
         let holes = seats.iter().filter(empty).map(|s| (s.0, 1));
@@ -359,8 +361,13 @@ impl Deployment<'_> {
             let mut done = vec![false; posts.len()];
             for (_, _, rank, slot) in pairs {
                 let (to, want) = seats[rank];
-                let leaves = |p| !must(p) || count(&posts, p) > 1;
-                if !done[slot] && count(&posts, to) < want && posts[slot].1.is_none_or(leaves) {
+                let from = posts[slot].1;
+                let leaves = |p: ProvinceId| !must(p) || count[p.index()] > 1;
+                if !done[slot] && count[to.index()] < want && from.is_none_or(leaves) {
+                    if let Some(from) = from {
+                        count[from.index()] -= 1;
+                    }
+                    count[to.index()] += 1;
                     posts[slot].1 = Some(to);
                     done[slot] = true;
                 }
