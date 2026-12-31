@@ -100,6 +100,9 @@ const origins = (external ? [new URL(external).origin] : SERVERS.map(([, usual])
 export default defineConfig({
   testDir: "e2e",
   timeout: 180_000,
+  // A shard on CI takes up to 9 minutes. One that is stuck ends by itself, before the limits in ci.yml: only then does the check
+  // that it was in leave a folder in the results, with its screen.
+  globalTimeout: process.env.CI ? 12 * 60_000 : 0,
   workers: 1,
   forbidOnly: !!process.env.CI, // a test.only left in would skip all the others
   reporter: "list",

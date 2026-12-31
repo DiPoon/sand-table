@@ -25,9 +25,14 @@ const plan = (page: Page) => page.evaluate(() => {
     rally: [...store.supply.rally],
   };
 });
-/** Where every division goes. */
+/**
+ * Where every division goes: its next three steps and the end of its way. Not what lies between: a march that turns off further on
+ * is not at the server yet, and the staff that comes back looks for the rest of that way anew, on the ground of now.
+ */
 const ways = (page: Page) => page.evaluate(() =>
-  window.sandtable.store.divisions.filter((d) => d.own).map((d) => ({ id: d.id, path: [...d.path], waypoints: [...d.waypoints], post: d.post })));
+  window.sandtable.store.divisions.filter((d) => d.own).map((d) => ({
+    id: d.id, steps: d.path.slice(0, 3), end: d.path.at(-1), waypoints: [...d.waypoints], post: d.post,
+  })));
 const favored = (page: Page, corps: number) => page.evaluate((id) => window.sandtable.store.supply.favored.includes(id), corps);
 const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
 /** The tick of the match, asked of the server itself. */
@@ -149,7 +154,7 @@ test("the plan is the same after a reload and in another browser, and what never
       await pause(home);
       const [decided, going, stands] = [await plan(home), await ways(home), await tick(home)];
       expect(decided.armies.find((a) => a.id === second)!.commander).toBe(cautious);
-      expect(going.filter((d) => d.path.length).length, "some are on their way").toBeGreaterThan(3);
+      expect(going.filter((d) => d.steps.length).length, "some are on their way").toBeGreaterThan(3);
       expect(decided.armies.find((a) => a.id === second)).toMatchObject({ running: true, orders: [expect.anything(), expect.anything()] });
       expect(decided.armies.some((a) => a.field), "a field army").toBe(true);
       expect([decided.receivers, decided.rally.length, decided.lines.stock]).toEqual([[third], 1, 700]);
