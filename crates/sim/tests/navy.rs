@@ -1356,8 +1356,17 @@ fn nothing_lands_for_a_first_port_fought_over() {
 #[test]
 fn a_send_must_go_from_shore_to_shore() {
     let mut g = two_ports(&[]);
-    for path in [&[1, 2][..], &[2, 3, 4], &[1, 4], &[1, 3, 4]] {
-        assert_eq!(give(&mut g, send(path, 10)), [RejectReason::InvalidRoute]);
+    // 0과 5는 땅이다. 땅을 지나 바다에서 끝나거나 바다에서 떠나 땅을 지나는 것도 같다.
+    for path in [
+        &[1, 2][..],
+        &[2, 3, 4],
+        &[1, 4],
+        &[1, 3, 4],
+        &[0, 1, 2],
+        &[2, 1, 0],
+    ] {
+        let refused = give(&mut g, send(path, 10));
+        assert_eq!(refused, [RejectReason::InvalidRoute], "{path:?}");
     }
 }
 
