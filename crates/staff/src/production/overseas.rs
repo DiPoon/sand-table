@@ -787,7 +787,10 @@ impl Shipping<'_, '_> {
             *self.crossed.entry(pool).or_default() += amount;
             sent += usize::from(amount > 0);
         }
-        self.gathering.extend(next);
+        if let Some(next) = next {
+            // 전선을 채우려고 한 번 더 볼 때에도 먼저 적은 것을 남긴다.
+            self.gathering.entry(pool).or_insert(next);
+        }
         if !open && !pairs.is_empty() {
             self.shut.extend(pairs.iter().map(|pair| pair.2));
             return Some(Passage::Resting);

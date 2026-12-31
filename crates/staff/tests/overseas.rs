@@ -1389,14 +1389,15 @@ fn a_port_tells_what_it_gathers_for() {
 /// 말하지 않는다.
 #[test]
 fn a_ship_leaves_within_a_day_between_the_ports_that_are_told() {
-    // 앞의 항구로 가는 철도, 섬의 두 허브, 레벨 1 허브의 창고, 섬의 사단에 남은 병력.
+    // 앞의 항구로 가는 철도, 섬의 두 허브, 레벨 1 허브의 창고, 섬의 사단에 남은 병력, 섬이 적과 맞닿는가.
     let scenes = [
-        (1, [2, 2], 2000, 9700),
-        (2, [2, 2], 2000, 9000), // 앞의 항구에서는 모으지 않고 바로 싣는다
-        (1, [1, 1], 300, 9700),  // 첫 짝의 섬 쪽 항구가 곧 찬다
-        (1, [1, 3], 60, 9700),   // 첫 짝의 섬 쪽 항구에는 한꺼번에 받을 자리가 없다
+        (1, [2, 2], 2000, 9700, false),
+        (2, [2, 2], 2000, 9000, false), // 앞의 항구에서는 모으지 않고 바로 싣는다
+        (1, [1, 1], 300, 9700, false),  // 첫 짝의 섬 쪽 항구가 곧 찬다
+        (1, [1, 1], 300, 9700, true),   // 전선을 채우느라 한 번 더 모은다
+        (1, [1, 3], 60, 9700, false),   // 첫 짝의 섬 쪽 항구에는 한꺼번에 받을 자리가 없다
     ];
-    for (rail, hubs, storage, strength) in scenes {
+    for (rail, hubs, storage, strength, front) in scenes {
         let mut world = archipelago(&[(4, 1)]);
         world.rules.economy.hub_storage[0] = storage * PRODUCT;
         (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
@@ -1411,6 +1412,9 @@ fn a_ship_leaves_within_a_day_between_the_ports_that_are_told() {
         (22..24).for_each(|at| add_rail(&mut world, at, at + 1, 1));
         add_rail(&mut world, 4, 5, 1);
         add_division(&mut world, 0, 5, None);
+        if front {
+            world.initial_control[6] = Some(side(1));
+        }
         let mut game = Match::new(world);
         game.state.provinces[HOME].stock = 0;
         let (mut told, mut left) = (Vec::new(), Vec::new());
@@ -1425,12 +1429,9 @@ fn a_ship_leaves_within_a_day_between_the_ports_that_are_told() {
             (game.state.provinces[4].stock, game.state.provinces[5].stock) = (0, 0);
             game.step();
             let tick = game.state.tick;
-            told.extend(
-                game.staff
-                    .gathering_ports()
-                    .iter()
-                    .map(|&pair| (tick, pair)),
-            );
+            let pairs = game.staff.gathering_ports();
+            assert!(pairs.len() <= 1, "{hubs:?} {storage}: {tick} {pairs:?}");
+            told.extend(pairs.iter().map(|&pair| (tick, pair)));
             for send in &game.state.sends[0].list {
                 let sails = send.path.contains(&p(2)) || send.path.contains(&p(3));
                 if sails && seen.insert(send.id) {

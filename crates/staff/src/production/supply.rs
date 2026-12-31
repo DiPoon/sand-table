@@ -218,8 +218,8 @@ pub(super) struct Shipping<'a, 'n> {
     pub(super) shut: BTreeSet<ProvinceId>,
     /// 막은 바다 때문에 올 길이 없는 항구들([`Supply::severed`]).
     pub(super) severed: BTreeSet<ProvinceId>,
-    /// 모았다가 한꺼번에 보내는 항구와 받을 항구([`Supply::gathering`]).
-    pub(super) gathering: BTreeSet<(ProvinceId, ProvinceId)>,
+    /// 받을 땅마다, 모았다가 한꺼번에 보내는 항구와 받을 항구([`Supply::gathering`]).
+    pub(super) gathering: BTreeMap<Pool, (ProvinceId, ProvinceId)>,
     /// 보내려고 본 길 위의 적 군함([`Supply::barred`]).
     pub(super) barred: BTreeSet<ProvinceId>,
     /// 이번에 시험해 볼 바닷길.
@@ -554,7 +554,7 @@ impl Production {
             crossed: BTreeMap::new(),
             shut: BTreeSet::new(),
             severed: BTreeSet::new(),
-            gathering: BTreeSet::new(),
+            gathering: BTreeMap::new(),
             barred: BTreeSet::new(),
             trials: Vec::new(),
             cut_short: Cell::new(false),
@@ -664,7 +664,7 @@ impl Production {
         self.supply.pent = s.pent();
         self.supply.shut = core::mem::take(&mut s.shut).into_iter().collect();
         self.supply.severed = core::mem::take(&mut s.severed).into_iter().collect();
-        self.supply.gathering = core::mem::take(&mut s.gathering).into_iter().collect();
+        self.supply.gathering = core::mem::take(&mut s.gathering).into_values().collect();
         self.supply.barred = core::mem::take(&mut s.barred);
         self.supply.queued = core::mem::take(&mut s.queued);
         self.supply.queued.sort_unstable();
