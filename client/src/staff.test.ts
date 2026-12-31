@@ -138,6 +138,23 @@ describe("the staff in the thread of the line", () => {
     expect(marches(await ask({ message: next() })), "on the way again").toBe(0);
   });
 
+  it("hears of what does not come before the view that comes with it, and writes one plan for all", () => {
+    const calls: string[] = [];
+    const nothing = new Uint8Array();
+    const staff = {
+      hear: (n: number) => void calls.push(`hear ${n}`),
+      order: ([n]: Uint8Array) => (calls.push(`order ${n}`), 0),
+      receive: () => (calls.push("receive"), true),
+      forgotten: () => "",
+      short: () => 0,
+      commands: () => (calls.push("commands"), nothing),
+      plan: () => (calls.push("plan"), nothing),
+      keep: () => void calls.push("keep"),
+    } as unknown as Staff;
+    answer(staff, { message: nothing, heard: [4], dropped: [new Uint8Array([1]), new Uint8Array([2])] });
+    expect(calls).toEqual(["hear 4", "order 1", "order 2", "receive", "commands", "plan", "keep"]);
+  });
+
   it("answers every request with the error once it failed, or never loaded", async () => {
     const desk = new StaffDesk(() => Staff.load(wasm));
     const got: Answer[] = [];
