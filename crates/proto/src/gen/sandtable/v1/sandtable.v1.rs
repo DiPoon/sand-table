@@ -117,7 +117,8 @@ pub mod command {
 pub struct MarchDivision {
     #[prost(uint32, tag="1")]
     pub division_id: u32,
-    /// the first one borders the province the division is in; at most 128
+    /// The first one borders the province the division is in; at most 128. If the division has come to
+    /// the first one while the order was on its way, the server goes on from there.
     #[prost(uint32, repeated, tag="2")]
     pub path: ::prost::alloc::vec::Vec<u32>,
     /// start the first step over, even if the division is on that step already

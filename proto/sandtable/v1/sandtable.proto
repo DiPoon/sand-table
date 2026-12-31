@@ -73,7 +73,9 @@ message Command {
 // Until the next tick a later march or halt of the same division takes the place of this one.
 message MarchDivision {
   uint32 division_id = 1;
-  repeated uint32 path = 2; // the first one borders the province the division is in; at most 128
+  // The first one borders the province the division is in; at most 128. If the division has come to
+  // the first one while the order was on its way, the server goes on from there.
+  repeated uint32 path = 2;
   bool afresh = 3; // start the first step over, even if the division is on that step already
 }
 

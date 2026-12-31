@@ -146,6 +146,39 @@ fn only_neighbours_and_the_length_are_checked() {
     }
 }
 
+/// 명령이 오는 동안 사단이 길의 첫 칸에 들어섰으면, 그 한 칸을 떼고 나머지를 걷는다. 더 뒤의 칸에 가 있으면 받지 않는다.
+#[test]
+fn the_cell_it_has_already_come_to_is_dropped() {
+    let mut game = Game::new(board());
+    // 사단은 (0,0)에 있다.
+    let late = [at(0, 0), at(1, 0), at(1, 1)];
+    assert_eq!(game.give(&[(0, march(1, &late))]), [None]);
+    assert_eq!(game.division(1).path, &late[1..]);
+    // 떼고 난 길도 같은 규칙으로 본다: 첫 칸이 이웃이 아니거나, 선 칸이 또 나온다.
+    for path in [
+        &[at(0, 0), at(2, 0)][..],
+        &[at(0, 0), at(0, 0), at(1, 0)],
+        &[at(1, 1), at(0, 0), at(1, 0)], // 선 칸이 길의 가운데다
+        &[at(0, 0)],
+    ] {
+        let refused = game.give(&[(0, march(1, path))]);
+        assert_eq!(refused, [Some(RejectReason::InvalidRoute)], "{path:?}");
+        assert_eq!(game.division(1).path, &late[1..], "{path:?}");
+    }
+}
+
+/// 떼고 받은 길로도 걷던 걸음을 잇는다. 늦게 닿은 같은 명령이 걸음을 되돌리지 않는다.
+#[test]
+fn a_late_march_goes_on_with_the_step_under_way() {
+    let mut game = Game::new(board());
+    game.obey(&[march(1, &[at(1, 0)])]);
+    game.run(3);
+    let walked = game.division(1).progress;
+    assert!(walked > 0);
+    game.obey(&[march(1, &[at(0, 0), at(1, 0), at(2, 0)])]);
+    assert!(game.division(1).progress > walked);
+}
+
 /// 없는 사단과 남의 사단을 가르지 않는다. 길이 잘못됐어도 그것을 먼저 말하지 않는다.
 #[test]
 fn another_factions_division_is_refused_like_a_missing_one() {

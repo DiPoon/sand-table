@@ -301,7 +301,8 @@ export type MarchDivision = Message<"sandtable.v1.MarchDivision"> & {
   divisionId: number;
 
   /**
-   * the first one borders the province the division is in; at most 128
+   * The first one borders the province the division is in; at most 128. If the division has come to
+   * the first one while the order was on its way, the server goes on from there.
    *
    * @generated from field: repeated uint32 path = 2;
    */

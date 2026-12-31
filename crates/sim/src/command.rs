@@ -36,7 +36,8 @@ pub enum Order {
     March {
         /// 보낼 사단.
         division: DivisionId,
-        /// 차례로 지날 칸. 맨 앞은 지금 있는 칸의 이웃이고, [`MAX_PATH`]칸까지다.
+        /// 차례로 지날 칸. 맨 앞은 지금 있는 칸의 이웃이고, [`MAX_PATH`]칸까지다. 그 사이에 들어선 칸이 맨
+        /// 앞이면 그 칸은 떼고 받는다.
         path: Vec<ProvinceId>,
         /// 첫 걸음을 처음부터 걷는가. 거짓이면 첫 칸이 지금 향하던 칸과 같을 때 걸어온 만큼을 잇는다.
         afresh: bool,
