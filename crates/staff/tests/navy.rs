@@ -13,6 +13,7 @@ use sim::{
 use staff::{Assignment, Order, ProductionList, Refusal, Task, Wait};
 
 const A: ArmyId = ArmyId(1);
+const SLOW: UnitTypeId = UnitTypeId(0);
 const SHIP: UnitTypeId = UnitTypeId(1);
 
 fn p(id: usize) -> ProvinceId {
@@ -245,6 +246,40 @@ fn it_takes_the_quickest_mix_of_roads_and_lanes() {
     };
     assert_eq!(way(4), [7, 8, 9, 10, 11, 12, 5, 6]);
     assert_eq!(way(20), [1, 2, 3, 4, 5, 6]);
+}
+
+/// 한꺼번에 떠나는 군단에서도 길은 선 칸과 유닛 타입마다 제 것이다. 함께 선 사단들의 길을 한 번만 찾으므로
+/// (`Deployment::rally`), 느린 사단이 빠른 사단의 길을 받지 않는지 본다. 하나씩 보낸 길과 같다.
+#[test]
+fn a_corps_that_leaves_at_once_has_the_way_of_each() {
+    let rows = ["AAAAA~B", "~~~~~~~"];
+    let quick = UnitTypeId(2);
+    let mut world = chart(&rows);
+    world.unit_types[0].speed = 4;
+    world.unit_types.push(infantry());
+    world.unit_types[2].speed = 20;
+    for (at, unit) in [
+        (0, SLOW),
+        (0, quick),
+        (0, SLOW),
+        (0, quick),
+        (2, SLOW),
+        (2, quick),
+    ] {
+        add_division(&mut world, 0, at, Some(A));
+        world.initial_divisions.last_mut().unwrap().unit_type = unit;
+    }
+    let mut together = Game::of(world.clone());
+    assert_eq!(together.order(&[gather(6)]), []);
+    let by_sea = [7, 8, 9, 10, 11, 12, 5, 6];
+    let by_road = [1, 2, 3, 4, 5, 6];
+    assert_eq!([1, 3].map(|id| together.path(id)), [by_sea; 2]);
+    assert_eq!([2, 4].map(|id| together.path(id)), [by_road; 2]);
+    for id in 1..=6 {
+        let mut alone = Game::of(world.clone());
+        assert_eq!(alone.order(&[go(id, 6)]), []);
+        assert_eq!(together.path(id), alone.path(id), "division {id}");
+    }
 }
 
 /// 군함은 바다로만 다닌다. 땅을 찍으면 받지 않고, 군단에도 들지 않는다.

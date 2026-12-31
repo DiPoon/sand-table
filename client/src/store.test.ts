@@ -14,7 +14,7 @@ import {
 import { Lack, MissionKind, StaffPlanSchema, Wait } from "./gen/sandtable/v1/staff_pb";
 import { railLook } from "./ground";
 import { railShown } from "./rails";
-import { edgeKey, Store } from "./store";
+import { type Division, edgeKey, type ProvinceState, Store } from "./store";
 
 // Round-trips through the wire format so that zero values really are absent,
 // as they are when the server sends them.
@@ -58,6 +58,8 @@ const welcome = wire(WelcomeSchema, {
   status: { phase: 2, speed: 1, tick: 10n, hostFaction: 1 },
 });
 
+const plan = wire(StaffPlanSchema, { supply: { divisions: [{ id: 1, why: Lack.NARROW }], rally: [1] } });
+
 function snapshot(store: Store) {
   store.snapshot(
     wire(SnapshotSchema, {
@@ -82,7 +84,7 @@ function snapshot(store: Store) {
       ],
       faction: { potential: 9000n, made: 7250n, repaired: 5000n, wasted: 1000n },
     }),
-    wire(StaffPlanSchema, { supply: { divisions: [{ id: 1, why: Lack.NARROW }], rally: [1] } }),
+    plan,
   );
 }
 
@@ -424,6 +426,20 @@ describe("Store", () => {
     expect(store.provinces[0].own?.stock).toBe(1500.5); // not in the delta: unchanged
     expect(store.provinces[1]).toEqual({ controller: 2, visible: true, inBattle: true, factory: 0, hub: 0, own: undefined });
     expect(store.provinces[2]).toEqual({ controller: 0, visible: true, inBattle: false, factory: 0, hub: 0, own: undefined });
+  });
+
+  it("takes the progress of a walker and the stock of a province alone, and leaves the rest of them", () => {
+    const [walker, province] = structuredClone([store.division(1)!, store.provinces[0]]) as [Division, ProvinceState];
+    store.delta(wire(DeltaSchema, { tick: 11n, walked: [1], progress: [16_000], stocked: [0], stock: [1_250] }), plan);
+    expect(store.division(1)).toEqual({ ...walker, progress: 16_000, walk: { ...walker.walk, progress: 16_000 } });
+    expect(store.provinces[0]).toEqual({ ...province, own: { ...province.own, stock: 1.25 } });
+  });
+
+  it("passes over a walker or a stock of nobody it knows", () => {
+    const were = structuredClone([store.divisions, store.provinces]);
+    // Division 5 and province 2 are others', 4 and 99 nobody's.
+    store.delta(wire(DeltaSchema, { tick: 11n, walked: [4], progress: [7], stocked: [2, 99], stock: [8, 9] }), plan);
+    expect([store.divisions, store.provinces]).toEqual(were);
   });
 
   it("removes destroyed divisions", () => {

@@ -1020,6 +1020,14 @@ fn messages_out_of_order_are_errors() {
     };
     let (first, second) = (delta(), delta());
     assert!(matches!(session.receive(&second), Err(Error::Order(_))));
+    // So is one with the progress of a division the view does not have.
+    let mut strange = pb::ServerMessage::decode(&first[..]).unwrap();
+    if let Some(pb::server_message::Msg::Delta(delta)) = &mut strange.msg {
+        delta.walked.push(9_999);
+        delta.progress.push(1);
+    }
+    let strange = strange.encode_to_vec();
+    assert!(matches!(session.receive(&strange), Err(Error::Order(_))));
     assert!(session.receive(&first).unwrap());
     assert!(session.receive(&second).unwrap());
 }

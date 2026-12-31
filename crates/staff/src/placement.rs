@@ -475,6 +475,8 @@ impl Deployment<'_> {
         divisions: &mut [Division],
     ) -> Option<Wait> {
         let (control, faction) = (self.control, Some(self.faction));
+        // 길은 선 칸과 유닛 타입으로 정해진다. 큰 군단은 칸마다 수십 개씩 서 있으므로 한 번씩만 찾는다.
+        let mut ways = BTreeMap::new();
         let mut ordered = 0;
         for &i in troops {
             let d = &divisions[i];
@@ -500,17 +502,18 @@ impl Deployment<'_> {
             }
             let path = if d.location == to {
                 Default::default()
-            } else if let Some(path) = self.pathfinder.find_direct(
-                self.map,
-                self.map.unit_type(d.unit_type),
-                |p| control[p.index()] == faction,
-                d.location,
-                to,
-            ) {
-                path
             } else {
-                d.stop();
-                continue;
+                let way = ways.entry((d.location, d.unit_type)).or_insert_with(|| {
+                    let unit = self.map.unit_type(d.unit_type);
+                    let ours = |p: ProvinceId| control[p.index()] == faction;
+                    self.pathfinder
+                        .find_direct(self.map, unit, ours, d.location, to)
+                });
+                let Some(path) = way else {
+                    d.stop();
+                    continue;
+                };
+                path.clone()
             };
             d.assignment = assignment;
             d.post = Some(to);

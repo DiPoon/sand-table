@@ -244,10 +244,10 @@ impl Client {
                 delta.tick, view.tick
             );
         }
-        // 프로빈스 번호가 지도 밖인 델타는 적용하지 않는다(적용하면 멈춘다).
+        // 뷰에 없는 것을 가리키는 델타는 적용하지 않는다(적용하면 멈추거나 뷰가 틀어진다).
         if !delta.fits(view) {
             anyhow::bail!(
-                "the delta for tick {} names a province outside the map",
+                "the delta for tick {} names something the view does not have",
                 delta.tick
             );
         }

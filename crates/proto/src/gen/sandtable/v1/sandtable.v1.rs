@@ -869,10 +869,10 @@ pub struct RemovedDivision {
 pub struct Delta {
     #[prost(uint64, tag="1")]
     pub tick: u64,
-    /// changed records
+    /// changed records, but for those of stocked
     #[prost(message, repeated, tag="2")]
     pub provinces: ::prost::alloc::vec::Vec<ProvinceView>,
-    /// new or changed records
+    /// new or changed records, but for those of walked
     #[prost(message, repeated, tag="3")]
     pub divisions: ::prost::alloc::vec::Vec<DivisionView>,
     #[prost(message, repeated, tag="4")]
@@ -897,6 +897,21 @@ pub struct Delta {
     pub finished_sends: ::prost::alloc::vec::Vec<u32>,
     #[prost(uint32, repeated, tag="11")]
     pub dissolved_armies: ::prost::alloc::vec::Vec<u32>,
+    /// Most of what changes with every tick, in rows of numbers: records take longer to decode. Two rows of a pair are
+    /// equally long, by ascending ID. A value that does not fit comes with the whole record.
+    ///
+    /// own divisions of which only the progress changed
+    #[prost(uint32, repeated, tag="12")]
+    pub walked: ::prost::alloc::vec::Vec<u32>,
+    /// of each of walked
+    #[prost(uint32, repeated, tag="13")]
+    pub progress: ::prost::alloc::vec::Vec<u32>,
+    /// own provinces of which only the stock changed
+    #[prost(uint32, repeated, tag="14")]
+    pub stocked: ::prost::alloc::vec::Vec<u32>,
+    /// of each of stocked, thousandths of a product
+    #[prost(uint32, repeated, tag="15")]
+    pub stock: ::prost::alloc::vec::Vec<u32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommandResult {

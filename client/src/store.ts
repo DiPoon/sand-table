@@ -105,7 +105,7 @@ export interface EconomyRules {
 }
 
 /** The wire counts products in thousandths. */
-const products = (thousandths: bigint) => Number(thousandths) / 1000;
+const products = (thousandths: bigint | number) => Number(thousandths) / 1000;
 
 export interface Faction {
   id: number; // index + 1; 0 means none
@@ -1203,6 +1203,10 @@ export class Store {
     this.plans.reached(tick);
     this.building.reached(tick);
     for (const p of d.provinces) this.provinces[p.id] = provinceFrom(p);
+    d.stocked.forEach((id, i) => {
+      const own = this.provinces[id]?.own;
+      if (own) own.stock = products(d.stock[i]);
+    });
     for (const x of d.rails) {
       const rail = railFrom(x);
       const i = this.rails.findIndex((e) => e.a > rail.a || (e.a === rail.a && e.b >= rail.b));
@@ -1227,6 +1231,11 @@ export class Store {
       if (i >= 0) this.divisions[i] = nd;
       else this.divisions.splice(~i, 0, nd);
     }
+    // What is shown of it follows from this below, with the plan.
+    d.walked.forEach((id, i) => {
+      const walker = this.division(id);
+      if (walker) walker.walk.progress = d.progress[i];
+    });
     if (d.dissolvedArmies.length) {
       const gone = new Set(d.dissolvedArmies);
       this.corpsViews = this.corpsViews.filter((a) => !gone.has(a.id));

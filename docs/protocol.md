@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 18이다. 버전이 다르면 접속을 거부한다. 맡아 두는 계획(`KeepPlans`)은 256 KiB까지 받고, 다른 메시지는 64 KiB와 `5 × 그 방의 프로빈스 수 + 64`바이트 중 큰 값까지 받는다. 넘으면 `BAD_MESSAGE`로 끊는다. 뒤의 것은 지도 전체를 적은 건설 명령이 들어가던 크기다. 지금은 명령 하나에 칸을 400개까지만 적으므로([§4](#4-명령과-검증)) 명령은 이 상한에 닿지 않는다.
+- 현재 `protocol_version`은 19다. 버전이 다르면 접속을 거부한다. 맡아 두는 계획(`KeepPlans`)은 256 KiB까지 받고, 다른 메시지는 64 KiB와 `5 × 그 방의 프로빈스 수 + 64`바이트 중 큰 값까지 받는다. 넘으면 `BAD_MESSAGE`로 끊는다. 뒤의 것은 지도 전체를 적은 건설 명령이 들어가던 크기다. 지금은 명령 하나에 칸을 400개까지만 적으므로([§4](#4-명령과-검증)) 명령은 이 상한에 닿지 않는다.
 
 ## 2. 접속 흐름
 
@@ -67,7 +67,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 |---|---|---|
 | `Welcome` | `faction_id`, `session_token`, `static`, `status`, `pending_commands`, `match_key`, `kept_plans`(없을 수 있다) | 접속 승인, 그리고 새 판이 열렸을 때. `static`은 지도, 바닷길 `lanes`(두 칸과 거리), 바다의 상수 `naval`(건너는 빠르기, 바닷길의 한도, 군함이 가라앉히는 양, 해안에서 쫓겨날 때의 손실), 지형, 유닛 타입, 진영, 군단장(성향과 공격, 방어), 참모가 쓰는 예약 한도 `max_queued`, 시나리오의 제한 시간 `time_limit`(틱, 0은 없음. 이 판의 것은 `MatchStatus`에 있다), 항복의 기준 `surrender_below`(‰, 0은 없음), 시작할 때 칸마다의 주인과 진영마다의 칸·생산 시설 레벨의 합·사단의 수(`start_…`. 지금의 것이 아니다), 시설의 레벨마다의 값 `economy`, 참모가 쓰는 규칙의 상수 `operations`(나아갈 최소 조직력, 시야, 성향마다의 출발 문턱)와 데이터 해시를 담는다. `match_key`는 새 판이 열리면 바뀐다. 틱이 되감겨도 이 값이 같으면 복구한 같은 판이다. |
 | `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]`, `whole` | `Welcome` 직후 1회, 대기실에서 제한 시간이 바뀌었을 때, 그리고 상대만 남았을 때. `whole`이 참이면 안개 없는 전체 지도이고([state.md §6](state.md#6-뷰-플레이어에게-보이는-상태)), 다음 `Snapshot`까지의 `Delta`도 그렇다. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다 지금 가진 생산 시설의 생산량 합(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
-| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `dissolved_armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
+| `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `dissolved_armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]`, 그리고 숫자의 줄 `walked[]`·`progress[]`와 `stocked[]`·`stock[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
 | `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `unattended` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `unattended`는 사람이 모두 나갔거나 조용해서 서버가 멈춘 판인가(껐다 켠 판도 그렇다. 재개하면 풀린다), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수, 호스트가 끝냈는가(`stopped`). 호스트가 끝낸 판에서도 `time_limit`은 대기실에서 고른 값이다 |
 | `Alive` | | 1초마다. 줄은 5초 동안 아무것도 오지 않으면 다시 접속한다 |
@@ -205,12 +205,16 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - `entered_from`은 선택 필드라서 프로빈스 0과 없음이 구분된다. 다른 진영의 사단에는 싣지 않으므로, 화면은 들어온 적이 어디서 왔는지 표시하지 못한다.
 - `Welcome.static.geometry`가 있으면 `vertices`는 1/1024 km 단위의 정수 좌표, 각 `polygon`은 꼭짓점 번호의 순환 목록이다. 생성 지도의 표시와 클릭은 이 형상을 사용한다. 실제 인접은 `edges`를 따른다.
 - `Snapshot` = 뷰 전체. `Delta` = 직전 틱 뷰와의 차이.
-- `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다 (필드 단위 델타는 나중에). 소속 사단이 모두 소멸해도 군단은 남는다. 해체한 군단은 `Delta.dissolved_armies[]`에 번호로 온다. 같은 틱에 그 번호로 새 군단이 생겼으면 여기에는 없고 `Delta.armies[]`에 새 레코드가 온다.
+- `Delta.provinces[]`, `Delta.divisions[]`, `Delta.armies[]`에는 새로 보이거나 값이 바뀐 레코드가 통째로 들어간다. 바로 아래의 둘만 숫자로 온다. 소속 사단이 모두 소멸해도 군단은 남는다. 해체한 군단은 `Delta.dissolved_armies[]`에 번호로 온다. 같은 틱에 그 번호로 새 군단이 생겼으면 여기에는 없고 `Delta.armies[]`에 새 레코드가 온다.
+- **진행도만 바뀐 자기 사단과 재고만 바뀐 자기 칸은 레코드 대신 숫자의 줄로 온다.** 틱마다 바뀌는 것의 대부분이 이 둘이고, 받는 쪽이 푸는 시간은 레코드의 수에 들기 때문이다.
+  - `walked[i]`번 사단의 새 진행도가 `progress[i]`, `stocked[i]`번 칸의 새 재고가 `stock[i]`다. 짝인 두 줄은 길이가 같고 번호 순이다. 길이가 다르거나, 자기 것으로 보이던 적이 없는 번호가 있으면 틀린 메시지다.
+  - 다른 값이 하나라도 함께 바뀌었으면 레코드로 온다. 다음 칸으로 넘어간 사단은 칸과 길이 바뀌므로 레코드다. 숫자가 `uint32`를 넘어도 레코드다.
+  - 한 사단이나 한 칸이 줄과 레코드에 함께 실리지 않는다. 줄에 있는 것은 앞의 틱에도 있던 것이라, `removed[]`에도 없다.
 - `Delta.faction`은 자기 진영의 장부가 바뀐 틱에만 있고, 있으면 통째로 바꾼다. 없으면 "그대로"다. 모두 0이 된 것은 빈 메시지로 온다.
 - 생산품의 양은 모두 1,000분의 1 단위다.
 - `Delta.sends[]`에는 새로 걸렸거나 값이 바뀐 보내기가 들어간다. 길은 처음 보일 때만 싣고, 그 뒤로는 비어 있다(길은 바뀌지 않는다). 다 옮겼거나 거둔 것은 `Delta.finished_sends[]`에 번호로 온다.
 - `Delta.rails[]`에는 새로 놓였거나 값이 바뀐 철도가 통째로 들어간다. 완공된 철도는 철거해야만 사라진다. 짓다 만 철도는 레벨 0으로 양 끝을 통제하는 진영에게만 보인다. 철거돼 없어졌거나 더 볼 수 없게 되면 `work` 없이 레벨 0으로 한 번 더 와서 지우라는 뜻이 된다.
-- `Delta`의 프로빈스 레코드에는 재고가 들어 있어, 재고가 움직이는 동안에는 그 칸이 틱마다 온다.
+- 재고가 움직이는 동안에는 그 칸이 틱마다 온다(대개 `stocked[]`에).
 - `Delta.removed[]`는 뷰에서 사라진 사단이다: `{id, reason}`.
   - `DESTROYED` : 소멸했고, 그 순간을 볼 수 있었음 (자기 사단은 항상). 마지막으로 본 위치가 아니라 소멸한 프로빈스가 시야 안인지로 판단한다. 같은 틱에 시야 밖으로 이동한 뒤 소멸할 수 있기 때문이다
   - `OUT_OF_SIGHT` : 시야에서 벗어남 (그 뒤의 생사는 알 수 없음)
