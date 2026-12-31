@@ -225,6 +225,7 @@ fn main() {
                             let goal = match o.goal {
                                 Goal::Home => "home",
                                 Goal::Relief => "relief",
+                                Goal::Pocket => "pocket",
                                 Goal::Nation(n) => name(n),
                             };
                             let sent = o.corps.len();

@@ -6,8 +6,8 @@
 //!   차지하면 이어서 칠한다. 화면에는 한 도시로 뻗는 쐐기로 보인다.
 //! - **본토 섬멸**: 그 나라와의 국경에 보이는 적보다 크게 앞서면 땅 전체를 한꺼번에 친다.
 //!
-//! 빼앗긴 제 땅을 되찾는 것도 공세 하나다. 빼앗긴 칸을 칠한다. 끊긴 제 사단을 구하는 것은 따로 벌이는 작은
-//! 공세이고, 그 계획은 `relief.rs`가 세운다.
+//! 빼앗긴 제 땅을 되찾는 것도 공세 하나다. 빼앗긴 칸을 칠한다. 끊긴 제 사단을 구하는 것과 끊긴 적을
+//! 치는 것은 따로 벌이는 작은 공세이고, 그 계획은 `relief.rs`와 `pocket.rs`가 세운다.
 
 use alloc::vec::Vec;
 
@@ -28,6 +28,8 @@ pub enum Goal {
     Home,
     /// 보급이 끊긴 제 사단에게 길을 연다. 다른 공세와 함께 벌일 수 있다.
     Relief,
+    /// 보급이 끊긴 적의 땅을 친다. 이것도 다른 공세와 함께 벌일 수 있다.
+    Pocket,
 }
 
 /// 벌이고 있는 공세.
@@ -81,6 +83,36 @@ pub enum Course {
     Beaten,
 }
 
+/// 군단을 얼마나 부르는가. 모두 ‰이다.
+#[derive(Clone, Copy)]
+pub(crate) struct Budget {
+    /// 그 땅에 있는 군의 이만큼까지만 쓴다.
+    pub share: usize,
+    /// 보이는 적의 이만큼이 모이면 그만 부른다.
+    pub enough: i64,
+    /// 남는 군은 다른 국경에 보이는 적의 이만큼은 되어야 한다. 0이면 따지지 않는다.
+    pub guard: i64,
+}
+
+impl Budget {
+    /// 남의 나라를 칠 때. 넉넉한 만큼만 부른다.
+    fn abroad() -> Self {
+        Self {
+            share: tuning::SHARE,
+            enough: tuning::ENOUGH_RATIO,
+            guard: tuning::GUARD_RATIO,
+        }
+    }
+
+    /// 빼앗긴 제 땅을 되찾거나 끊긴 제 사단을 구할 때.
+    pub fn home() -> Self {
+        Self {
+            share: tuning::HOME_SHARE,
+            ..Self::abroad()
+        }
+    }
+}
+
 /// 치는 데 쓸 군단들.
 pub(crate) struct Force {
     pub corps: Vec<ArmyId>,
@@ -109,15 +141,15 @@ pub(crate) fn ratio(power: i64, foes: i64) -> i64 {
     power * 1000 / foes.max(1)
 }
 
-/// `foes`가 지키는 `area`를 칠 군단을 고른다. 가까운 군단부터, 넉넉해질 때까지 부른다. 그 땅에 있는 군의
-/// `share` ‰까지만 쓴다. 군단은 나누지 않으므로 첫 군단만은 그것을 넘어도 되지만, 그래도 [`tuning::KEEP`]은
+/// `foes`가 지키는 `area`를 칠 군단을 고른다. 가까운 군단부터, 넉넉해질 때까지 부른다. 얼마까지
+/// 쓰는지는 `budget`이 정한다. 군단은 나누지 않으므로 첫 군단만은 그것을 넘어도 되지만, 그래도 [`tuning::KEEP`]은
 /// 남아야 한다. 모자라면 `None`이다.
 pub(crate) fn muster(
     ground: &Ground,
     corps: &[Corps],
     piece: usize,
     area: &[ProvinceId],
-    (share, enough): (usize, i64),
+    budget: Budget,
 ) -> Option<Force> {
     let foes = ground.foes_at(area);
     let here = |p: ProvinceId| ground.piece_of[p.index()] == Some(piece);
@@ -164,11 +196,11 @@ pub(crate) fn muster(
     };
     let mut guard = 0;
     for &(walk, id, count, now, full) in &near {
-        let within = (force.divisions + count) * 1000 <= total * share;
+        let within = (force.divisions + count) * 1000 <= total * budget.share;
         let kept = (total - count) * 1000 >= total * tuning::KEEP;
         let room = lone || within || (force.corps.is_empty() && kept);
         let rested = now * 1000 >= full * tuning::READY;
-        if rested && room && ratio(force.power, foes) < enough {
+        if rested && room && ratio(force.power, foes) < budget.enough {
             force.corps.push(id);
             force.power += now;
             force.walk = force.walk.max(walk);
@@ -183,7 +215,7 @@ pub(crate) fn muster(
     }
     // 남은 군이 다른 국경에 보이는 적을 견뎌야 한다.
     let others = ground.foes_at(&ground.pieces[piece].border) - foes;
-    let safe = guard * 1000 >= others * tuning::GUARD_RATIO;
+    let safe = guard * 1000 >= others * budget.guard;
     (!force.corps.is_empty() && safe).then_some(force)
 }
 
@@ -242,7 +274,10 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
         let mut land: Vec<_> = land.into_iter().map(|(p, _)| p).collect();
         land.sort_unstable();
         // 보낼 수 있는 것을 다 보냈을 때 얼마나 앞서는가.
-        let budget = (tuning::SHARE, i64::MAX);
+        let budget = Budget {
+            enough: i64::MAX,
+            ..Budget::abroad()
+        };
         let contact = gates.iter().copied();
         let contact: Vec<_> = contact.filter(|p| land.binary_search(p).is_ok()).collect();
         let contact = ground.foes_at(&contact);
@@ -262,8 +297,7 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
                 let mut area: Vec<_> = beside.filter(|&p| theirs(p)).collect();
                 area.sort_unstable();
                 area.dedup();
-                let budget = (tuning::SHARE, tuning::ENOUGH_RATIO);
-                let force = muster(ground, corps, piece, &area, budget)?;
+                let force = muster(ground, corps, piece, &area, Budget::abroad())?;
                 let task = with_border(ground, corps, piece, &area);
                 (area, task, force)
             }
@@ -308,8 +342,7 @@ pub(crate) fn recover(
         groups
     });
     let plans = groups.filter_map(|(piece, area)| {
-        let budget = (tuning::HOME_SHARE, tuning::ENOUGH_RATIO);
-        let force = muster(ground, corps, piece, &area, budget)?;
+        let force = muster(ground, corps, piece, &area, Budget::home())?;
         let ahead = ratio(force.striking(), ground.foes_at(&area));
         let factories: i64 = area.iter().map(|&p| ground.factory(p)).sum();
         (ahead >= tuning::HOME_RATIO).then(|| Plan {
@@ -375,13 +408,11 @@ impl Offensive {
         self.corps.iter().any(|&(corps, _)| corps == id)
     }
 
-    /// 맡은 군단이 하는 일.
+    /// 맡은 군단이 하는 일. 따로 벌이는 작은 공세(구하기, 끊긴 적 치기)는 며칠이면 끝나므로 묻지 않는다.
     pub(crate) fn duty(&self) -> Duty {
         match self.goal {
             Goal::Nation(_) if !self.lone => Duty::Strike,
-            Goal::Nation(_) | Goal::Home => Duty::Both,
-            // 며칠이면 끝난다. 그 때문에 군단장을 바꾸지 않는다.
-            Goal::Relief => Duty::Guard,
+            _ => Duty::Both,
         }
     }
 
@@ -403,7 +434,7 @@ impl Offensive {
         self.corps.retain(on);
         let left = |&p: &ProvinceId| match self.goal {
             Goal::Nation(nation) => ground.owner(p) == Some(nation),
-            Goal::Home | Goal::Relief => ground.hostile(p),
+            _ => ground.hostile(p),
         };
         let left = self.area.iter().copied().filter(|p| left(p)).count();
         let done = (self.area.len() - left) * 1000 >= self.area.len() * tuning::DONE;
