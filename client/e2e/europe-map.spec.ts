@@ -21,6 +21,7 @@ interface Inside {
   boxes: { x: number; y: number; w: number; h: number; hit: { division?: number; stack?: number[]; overflow?: number; own?: boolean } }[];
   names: PlacedName[];
   ground: { painted: { blocks: number; of: number }; wrong(store: unknown): number };
+  rails: { canvas: HTMLCanvasElement; paintings: { whole: number; part: number }; paintedAt: number; forget(): void };
   orders: { canvas: HTMLCanvasElement };
   ordersOf: number[];
   stamps: { put(key: string, x: number, y: number, ...rest: unknown[]): void };
@@ -578,6 +579,71 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
       } else expect(r.part, r.name).toBe(0);
       expect(r.wrong, r.name).toBeLessThan(ROUGH);
       if (!r.name.startsWith("what")) expect(r.shows, r.name).toBe(true);
+    }
+    await page.locator('.mapmodes button[data-mode="political"]').click();
+  });
+
+  await test.step("a railway of the player's that changes is painted alone, the others as they were", async () => {
+    await page.locator('.mapmodes button[data-mode="economy"]').click();
+    const home = await largestFactory(page, await page.evaluate(() => window.sandtable.store.factionId));
+    await look(page, home, 60);
+    const results = await page.evaluate((home) => {
+      const s = window.sandtable.store;
+      const { rails } = window.frame();
+      const { canvas } = rails;
+      const pixels = () => canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      /** The most pixels that differ in a block of 48 x 48. */
+      const worst = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+        const blocks = new Map<number, number>();
+        for (let i = 0; i < a.length; i += 4) {
+          if (Math.max(...[0, 1, 2, 3].map((k) => Math.abs(a[i + k] - b[i + k]))) <= 24) continue;
+          const at = Math.floor(i / 4 / canvas.width / 48) * 1000 + Math.floor(((i / 4) % canvas.width) / 48);
+          blocks.set(at, (blocks.get(at) ?? 0) + 1);
+        }
+        return Math.max(0, ...blocks.values());
+      };
+      const was = { rails: s.rails, status: s.status };
+      s.status = { ...s.status!, paused: false };
+      type Rail = (typeof s.rails)[number];
+      const ours = s.rails.filter((r) => r.level > 0 && r.flow !== undefined && (r.a === home || r.b === home));
+      const [one, beside] = ours;
+      const use = (r: Rail, state: "open" | "full", way: 1 | -1): Rail => ({ ...r, day: { state, way } });
+      /** All railways, with others in the place of these two. */
+      const all = (first: Rail | null, second: Rail) => was.rails.flatMap((r) => (r === one ? (first ? [first] : []) : r === beside ? [second] : [r]));
+      const plain = use(one, "open", 1);
+      const changes: Record<string, [Rail | null, Rail | null]> = {
+        wider: [plain, { ...plain, level: one.level + 1 }],
+        cut: [plain, { ...plain, flow: undefined }],
+        gone: [plain, null],
+        new: [null, plain],
+      };
+      const out = Object.entries(changes).map(([name, [before, after]]) => {
+        s.rails = all(before, use(beside, "open", 1));
+        rails.forget();
+        window.frame();
+        rails.paintedAt = Infinity; // however slow the machine is, the uses are not due
+        const first = pixels();
+        const count = { ...rails.paintings };
+        // The one beside it is used otherwise from now on too. That waits: its strip runs through what is painted.
+        s.rails = all(after, use(beside, "full", -1));
+        window.frame();
+        const kept = pixels();
+        const painted = { whole: rails.paintings.whole - count.whole, part: rails.paintings.part - count.part };
+        s.rails = all(after, use(beside, "open", 1));
+        rails.forget();
+        window.frame();
+        return { name, painted, shows: worst(first, kept), wrong: worst(kept, pixels()) };
+      });
+      Object.assign(s, was);
+      rails.forget();
+      window.frame();
+      return { ways: ours.length, out };
+    }, home);
+    expect(results.ways).toBeGreaterThan(1);
+    for (const r of results.out) {
+      expect(r.painted, r.name).toEqual({ whole: 0, part: 1 });
+      expect(r.shows, r.name).toBeGreaterThan(ROUGH);
+      expect(r.wrong, r.name).toBeLessThan(ROUGH);
     }
     await page.locator('.mapmodes button[data-mode="political"]').click();
   });
