@@ -222,7 +222,7 @@ impl Staff {
     pub fn observe(&mut self, view: &View) {
         // 해체된 군단에 정해 둔 것은 잊는다. 일을 따라가며 그 군단의 것으로 다시 적는 것(취소한 창설)까지, 다 따라간 뒤에도 한 번
         // 더 지운다.
-        let mut gone = Vec::new();
+        let (mut gone, mut kept) = (Vec::new(), Vec::new());
         if self.desk.tick != Some(view.tick) {
             let held = self.held_ways(view);
             gone = self.desk.dissolved(view);
@@ -236,7 +236,8 @@ impl Staff {
             }
             let joining: Vec<_> = self.joining.values().flatten().copied().collect();
             let pathfinder = &mut self.pathfinder;
-            self.desk
+            kept = self
+                .desk
                 .observe(&self.map, pathfinder, view, &joining, &held);
             for army in waiting {
                 self.desk.leave(army);
@@ -267,6 +268,9 @@ impl Staff {
             self.decided = None;
         }
         self.recall(view);
+        for id in kept {
+            self.sent.remove(&id); // 앞에 낸 것 대신 뷰의 길이 서버의 길이다
+        }
         self.note_marching(view);
     }
 

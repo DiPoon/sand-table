@@ -5,7 +5,8 @@
 //! 머물다가, 그 사단과 같은 틱에 다음 바다에 닿도록 나선다. 군함이 함께 있는 바다에서는 사단이 맞지 않는다(rules.md §11).
 //!
 //! 걸어 둔 명령이라 계획대로일 때만 저절로 잇는다. 나설 군함이 없어지면 사단의 명령을 거둔다: 땅에 있으면 멈추고, 바다에 있으면
-//! 가던 해안에 내린 다음 멈춘다. 떠나기 전에 바다에서 모이던 중이면 가장 가까운 우리 해안에 내린다. 왜 거뒀는지는 [`Broken`]으로 화면에 알린다.
+//! 가던 해안에 내린 다음 멈춘다. 떠나기 전에 바다에서 모이던 중이면 가장 가까운 우리 해안에 내린다. 배를 탈 해안을 빼앗기면 걸어오던
+//! 사단은 거기로 싸우러 들어가지 않는다. 왜 거뒀는지는 [`Broken`]으로 화면에 알린다.
 
 use alloc::collections::{BTreeMap, BinaryHeap, VecDeque};
 use alloc::vec;
@@ -39,7 +40,7 @@ pub struct Escort {
     pub sailing: bool,
 }
 
-/// 이번 뷰에 거둔 호위나, 두고 가기로 한 사단. 화면이 한 번 알리는 데만 쓰므로 맡겨 두는 계획에는 넣지 않는다.
+/// 이번 뷰에 거둔 호위나, 두고 가기로 한 사단. [`Unguarded::ShoreLost`]인데 사단이 아직 호위에 들어 있으면 다른 길로 돌아가는 것이다. 화면이 한 번 알리는 데만 쓰므로 맡겨 두는 계획에는 넣지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Broken {
     /// 더는 지켜지지 않는 사단. 번호 순이다.
@@ -68,6 +69,8 @@ pub enum Unguarded {
     NoWay,
     /// 떠나기 전에 무너졌거나 길이 끊겨, 이 사단만 두고 간다.
     LeftBehind,
+    /// 떠나기 전에 배를 탈 해안이나 거기까지의 길을 빼앗겼다. 우리 땅으로 돌아갈 길이 있으면 호위에 남아 그리로 가고, 없으면 빠진다.
+    ShoreLost,
 }
 
 impl Fleets {
@@ -88,6 +91,12 @@ impl Fleets {
                 let here = at_sea || d.location == escort.gather;
                 !escort.sailing && here && escort.troops.binary_search(&d.id).is_ok()
             })
+    }
+
+    /// 호위에 든 사단.
+    pub(crate) fn escorted(&self) -> Vec<DivisionId> {
+        let troops = self.escorts.iter().flat_map(|escort| &escort.troops);
+        troops.copied().collect()
     }
 
     /// 다른 명령을 받은 군함과 사단을 호위에서 뺀다. 군함이 남지 않은 호위는 다음 뷰에서 [`Desk::accompany`]가 거둔다.
@@ -138,7 +147,8 @@ impl Desk {
             return self.each_goes(map, pathfinder, &troops, to);
         };
         // 바다의 사단은 뭍에서 모일 수 없다. 뭍의 사단은 앞바다로 나올 수 있다.
-        let afloat = boards.values().any(|&(at, _)| map.is_sea(at));
+        // 적의 칸에 들어가 싸우는 사단이 바로 배를 타면, 그 칸에 모여 기다릴 수 없으므로 역시 앞바다에서 모은다.
+        let afloat = boards.values().any(|&(at, _)| map.is_sea(at)) || !self.ours(gather);
         let gather = if afloat { waters } else { gather };
         let reaches = |desk: &Self, pathfinder: &mut Pathfinder, ship: DivisionId| {
             let i = desk.commandable(ship).ok()?;
@@ -321,7 +331,9 @@ impl Desk {
         let sail = sea_ticks(map, d.location, &path, map.rules.transport_speed);
         // `due`에는 이 사단이 오는 시간도 들어 있다. 그래서 아직 걸을 데가 있으면 늘 해안까지만 간다: 그동안 다른 군함이나 사단이 늦어질 수
         // 있으므로, 배를 탈지는 해안에 닿은 다음에 정한다.
-        if sail < due {
+        // 적의 칸에서는 서서 기다릴 수 없다. 거기서 바로 타라는 것은 플레이어가 방금 누른 우클릭뿐이다.
+        let waits = walk > 0 || self.ours(d.location);
+        if sail < due && waits {
             path.truncate(walk);
         }
         if path == d.path {
@@ -483,8 +495,15 @@ impl Desk {
         let mut escorts = Vec::new();
         for escort in &before {
             let mut escort = escort.clone();
-            let goes_on = self.go_along(map, pathfinder, &mut escort, &mut sent);
+            let mut turned = Vec::new();
+            let goes_on = self.go_along(map, pathfinder, &mut escort, &mut sent, &mut turned);
             if goes_on {
+                if !turned.is_empty() {
+                    self.fleets.broken.push(Broken {
+                        troops: turned,
+                        why: Unguarded::ShoreLost,
+                    });
+                }
                 escorts.push(escort);
             }
         }
@@ -496,13 +515,14 @@ impl Desk {
         sent || changed || kept
     }
 
-    /// 호위 하나를 잇는다. 끝났거나 거뒀으면 거짓이다.
+    /// 호위 하나를 잇는다. 끝났거나 거뒀으면 거짓이다. 길을 빼앗겨 돌아가게 한 사단은 `turned`에 적는다.
     fn go_along(
         &mut self,
         map: &Map,
         pathfinder: &mut Pathfinder,
         escort: &mut Escort,
         sent: &mut bool,
+        turned: &mut Vec<DivisionId>,
     ) -> bool {
         if escort.ships.is_empty() {
             return self.give_up(map, pathfinder, escort, Unguarded::SentAway);
@@ -514,11 +534,30 @@ impl Desk {
         // 무너졌거나 모이는 곳까지 갈 길이 끊겨 멈춘 사단을 두고 간다.
         // 바다에서 모이면, 뭍에 선 사단은 군함이 가까워지기를 기다리는 것이다. 거기로 나갈 길이 있는 동안만 그렇다.
         let gather = escort.gather;
+        // 배를 탈 해안을 빼앗겼으면 치러 들어가지 않는다. 바다에서 모이면 만날 곳은 그대로라 다른 우리 해안으로 돌린다. 뭍에서 모이면 모일
+        // 곳이 없어진 것이라 모두 멈추고, 그러면 호위도 끝난다.
+        let mut cut_off = Vec::new();
+        if !escort.sailing {
+            for &id in &escort.troops {
+                match self.road_to_board(map, id) {
+                    Road::Open => continue,
+                    Road::Lost if self.comes_another_way(map, pathfinder, id, gather) => {
+                        turned.push(id);
+                    }
+                    Road::Lost | Road::Fight => {
+                        self.stand_or_fight_on(map, id);
+                        cut_off.push(id);
+                    }
+                }
+                *sent = true;
+            }
+        }
         let mut coming = Vec::new();
         if !escort.sailing {
             coming.extend(escort.troops.iter().copied().filter(|&id| {
                 let at = self.find_division(id);
                 at.is_some_and(|i| self.divisions[i].path.is_empty())
+                    && !cut_off.contains(&id)
                     && self.comes_from_land(map, id, gather)
                     && self.comes_to(map, pathfinder, id, gather)
             }));
@@ -531,7 +570,8 @@ impl Desk {
                     return boards || d.retreating || at_sea(map, d).is_some();
                 }
                 let comes = d.location == escort.gather || coming.contains(id);
-                !d.retreating && (comes || !d.path.is_empty())
+                let comes = comes || !d.path.is_empty();
+                !d.retreating && comes && !cut_off.contains(id)
             })
         };
         let (stay, gone): (Vec<_>, Vec<_>) = escort.troops.iter().partition(|id| stays(id));
@@ -544,11 +584,23 @@ impl Desk {
         let (ashore, left): (Vec<_>, Vec<_>) = gone
             .into_iter()
             .partition(|id| escort.sailing && landed(id));
-        if !left.is_empty() {
-            self.fleets.broken.push(Broken {
-                troops: left,
-                why: Unguarded::LeftBehind,
-            });
+        let (cut_off, left): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|id| cut_off.contains(id));
+        for (troops, why) in [
+            (left, Unguarded::LeftBehind),
+            (cut_off, Unguarded::ShoreLost),
+        ] {
+            if !troops.is_empty() {
+                self.fleets.broken.push(Broken { troops, why });
+            }
+        }
+        if escort.troops.is_empty() && !escort.sailing {
+            // 떠나기도 전에 함께 갈 사단이 없어졌다. 군함도 함대의 `X`처럼 멈추거나, 지키던 자리로 돌아간다.
+            for &ship in &escort.ships {
+                let _ = self.recall(map, ship); // 물러나는 군함은 거둘 명령이 없다
+            }
+            *sent = true;
+            return false;
         }
         if escort.troops.is_empty() {
             // 모두 내렸다. 지키던 함대는 이제 지키기가 제자리로 부르고, 나머지는 여기 앞바다에 선다.
@@ -679,6 +731,69 @@ impl Desk {
                 return false;
             }
         }
+        true
+    }
+
+    /// 떠나기 전의 사단이 배를 탈 곳까지 갈 수 있는가. 그대로 두면 빼앗긴 칸을 치러 들어간다.
+    fn road_to_board(&self, map: &Map, id: DivisionId) -> Road {
+        let Ok(i) = self.commandable(id) else {
+            return Road::Open; // 물러나는 사단은 두고 간다
+        };
+        let d = &self.divisions[i];
+        if map.is_sea(d.location) {
+            return Road::Open;
+        }
+        if !self.ours(d.location) {
+            // 우리 땅이나 바다로 가던 길이 남았으면 서버의 사단은 이기지 않고도 그리로 나간다(rules.md §1). 그 길을 거두지 않는다: 뷰가 늦으면
+            // 이미 나온 사단을 도로 들여보내게 된다.
+            let leaves = d
+                .next_province()
+                .is_some_and(|p| self.ours(p) || map.is_sea(p));
+            return if leaves { Road::Open } else { Road::Fight };
+        }
+        let mut walk = d.path.iter().take_while(|&&p| !map.is_sea(p));
+        let lost = walk.any(|&p| !self.ours(p));
+        if lost { Road::Lost } else { Road::Open }
+    }
+
+    /// 호위에서 빠지는 뭍의 사단을 멈춘다. 이미 적의 칸에 들어가 싸우고 있으면 그 싸움을 잇는다. [`Desk::recall`]은 플레이어의 `X`와 같아서
+    /// 싸우던 칸에서 스스로 걸어 나오게 한다: 이기던 싸움을 버린다.
+    ///
+    /// 뷰가 늦으면 앞에 낸 길 가운데 하나가 이미 닿아 서버의 사단은 그 칸을 나왔을 수 있다. 어느 길이 그랬는지는 다 알 수 없으므로, 나온 것을 보면
+    /// 도로 들여보내지 않고 거기 서게 표시한다.
+    fn stand_or_fight_on(&mut self, map: &Map, id: DivisionId) {
+        if let Ok(i) = self.commandable(id) {
+            self.set_out(map, i, VecDeque::new());
+            self.divisions[i].landing = self.divisions[i].entered_from.is_some();
+        }
+    }
+
+    /// 우리 땅에서 길을 빼앗긴 사단을 우리 땅으로만 돌아서 모이는 곳으로 보낸다. 바다에서 모이면 다른 해안에서 타도 된다. 그런 길이 없으면
+    /// 거짓이다.
+    fn comes_another_way(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        id: DivisionId,
+        gather: ProvinceId,
+    ) -> bool {
+        let Ok(i) = self.commandable(id) else {
+            return false;
+        };
+        let d = &self.divisions[i];
+        let unit = map.unit_type(d.unit_type);
+        let ours = |p| self.ours(p);
+        let way = match map.is_sea(gather) {
+            true => pathfinder.find_direct(map, unit, ours, d.location, gather),
+            false => pathfinder.find_within(map, d.location, gather, ours),
+        };
+        let Some(mut way) = way else {
+            return false;
+        };
+        // 해안에서 기다린다. 배를 언제 탈지는 거기 닿은 다음에 정한다([`Desk::come_aboard`]).
+        let walk = way.iter().take_while(|&&p| !map.is_sea(p)).count();
+        way.truncate(walk);
+        self.set_out(map, i, way);
         true
     }
 
@@ -845,8 +960,17 @@ impl Desk {
         fed
     }
 
-    /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 해안에 내려 싸우고 있으면 바다로 돌아 나오지 않고 그
-    /// 칸까지는 차지한다. 바다에는 군함을 이긴 적이 있다.
+    /// 군함을 잃었다. 적의 칸에서 싸우다 나오던 사단은 다음 칸에 서고, 거기서부터 뭍이 이어지면 해안까지만 간다. 나오는 걸음은 거두지 않는다:
+    /// 뷰가 늦을 때 이미 나온 사단을 도로 들여보내게 된다.
+    fn come_out_alone(&mut self, map: &Map, i: usize) {
+        let path = &mut self.divisions[i].path;
+        let walk = path.iter().take_while(|&&p| !map.is_sea(p)).count();
+        path.truncate(walk.max(1));
+    }
+
+    /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 칸에 들어가 싸우고 있으면 스스로 물러나게 하지 않는다: 갈 길이
+    /// 없으면 그 칸을 차지할 때까지 싸우고, 나오던 길이 있으면 나와서 선다. 플레이어가 그 싸움을 거두라고 한 것이 아니고,
+    /// 배에서 내렸으면 바다에는 군함을 이긴 적이 있다.
     fn give_up(
         &mut self,
         map: &Map,
@@ -858,14 +982,14 @@ impl Desk {
             let Some(i) = self.find_division(id) else {
                 continue;
             };
-            let d = &self.divisions[i];
-            let at = d.location;
             // 물러나는 사단은 거둘 명령이 없다.
-            let _ = if !map.is_sea(at) && at_sea(map, d).is_some() {
-                self.send_division(map, pathfinder, id, at)
-            } else {
-                self.call_ashore(map, pathfinder, id, escort)
-            };
+            if self.divisions[i].entered_from.is_none() {
+                let _ = self.call_ashore(map, pathfinder, id, escort);
+            } else if matches!(self.road_to_board(map, id), Road::Fight) {
+                self.stand_or_fight_on(map, id);
+            } else if self.commandable(id).is_ok() {
+                self.come_out_alone(map, i);
+            }
         }
         self.fleets.broken.push(Broken {
             troops: escort.troops.clone(),
@@ -897,6 +1021,16 @@ pub(crate) struct Ahead {
 /// `cost`인 구간을 이만큼의 빠르기로 마저 가는 데 드는 틱.
 fn ticks(cost: i64, d: &Division, speed: i64) -> i64 {
     steps(cost - d.progress, speed)
+}
+
+/// 떠나기 전의 사단이 배를 탈 곳까지 가는 길.
+enum Road {
+    /// 그대로 간다.
+    Open,
+    /// 우리 땅에 서 있는데 앞의 칸을 빼앗겼다.
+    Lost,
+    /// 적의 칸에 들어가 싸우는데 거기서 나갈 길을 받아 두지 않았다. 새 길을 주어 불러내지 않고 싸움을 잇게 한다.
+    Fight,
 }
 
 /// 나머지가 모이려면 멀었을 때 바다의 사단이 하는 일.

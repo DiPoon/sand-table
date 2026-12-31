@@ -56,11 +56,13 @@ export type SeaEvent =
   | { kind: "attacked"; ships: number[]; names: string[]; province: number; foe: Enemies; watched: Watched; port: boolean }
   | { kind: "routed"; ships: number[]; name: string; province: number; foe: Enemies; how: Fought; to: number; watched: Watched; port: boolean }
   // No warships go with divisions any more. How many of them still land, stand on the water, and fight for a shore; the others stop, at so many `places`.
-  | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number; places: number; gathered: boolean }
+  | { kind: "unguarded"; why: BrokenEscort_Reason; troops: number[]; province: number; landing: number; adrift: number; fighting: number; leaving: { count: number; to: number; sea: boolean } | null; places: number; gathered: boolean }
   // Divisions that stand at sea with no order for a day. `left`: others that stood there with them have gone.
   | ({ kind: "idle"; troops: number[]; province: number; left: boolean } & Goes)
   // All the divisions that these warships went with are ashore, the last of them at `province`. `home`: the fleets that go
   // back to the sea they keep, or are there; `stay`: those that stand off the shore.
+  /** Those of a convoy that go round to another shore, since the one where they were to board was taken. */
+  | { kind: "rerouted"; troops: number[]; province: number }
   | { kind: "crossed"; ships: number[]; province: number; home: { fleet: number; sea: number; then: Then }[]; stay: number[]; loose: boolean }
   // `quay`: it is no port yet, but the first of its land that is being built.
   // `severed`: no way there goes around the seas that the player closed to supplies.
@@ -586,12 +588,18 @@ export class SeaWatch {
       const left = troops.filter((id) => store.division(id));
       if (!left.length) return [];
       const of = (id: number) => store.division(id)!;
+      // Those that are still with the convoy found another way to it.
+      if (reason === BrokenEscort_Reason.SHORE_LOST && store.escorts.some((e) => e.troops.includes(left[0]))) return [{ kind: "rerouted", troops: left, province: of(left[0]).province }];
       const afloat = left.filter((id) => store.afloat(of(id)));
       const landing = afloat.filter((id) => of(id).path.length).length;
       const ashore = left.filter((id) => !afloat.includes(id));
       const stopped = ashore.filter((id) => !store.attacks(of(id)));
+      // A division that was on its way out of a fight comes out all the same, as far as the end of its way.
+      const out = ashore.filter((id) => store.attacks(of(id)) && of(id).path.length);
+      const to = out.length ? of(out[0]).path.at(-1)! : 0;
+      const leaving = out.length ? { count: out.length, to, sea: out.some((id) => !!store.static?.isSea(of(id).path.at(-1)!)) } : null;
       const places = new Set(stopped.map((id) => of(id).province)).size;
-      return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting: ashore.length - stopped.length, places, gathered: left.some((id) => gathering.has(id)) }];
+      return [{ kind: "unguarded", why: reason, troops: left, province: of(afloat[0] ?? stopped[0] ?? left[0]).province, landing, adrift: afloat.length - landing, fighting: ashore.length - stopped.length - out.length, leaving, places, gathered: left.some((id) => gathering.has(id)) }];
     });
   }
 
@@ -967,7 +975,8 @@ export function seaNotices(
   // That they go on though they are worn, or are hit, is no news of those that were beaten since.
   const beaten = new Set(events.flatMap((e) => (e.kind === "gaveIn" || e.kind === "dropped" || e.kind === "routed" ? e.ships : [])));
   for (const e of events) {
-    if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, nameOf(e.province), { ...e, count: e.troops.length }), urgent: true, province: e.province, divisions: e.troops });
+    if (e.kind === "unguarded") out.push({ text: S.seaNews.unguarded(e.why, nameOf(e.province), { ...e, count: e.troops.length, leaving: e.leaving && { ...e.leaving, at: nameOf(e.leaving.to) } }), urgent: true, province: e.province, divisions: e.troops });
+    if (e.kind === "rerouted") out.push({ text: S.seaNews.rerouted(e.troops.length), urgent: false, province: e.province, divisions: e.troops });
     if (e.kind === "crossed") {
       const home = e.home.map((h) => ({ ...h, sea: nameOf(h.sea) }));
       out.push({ text: S.seaNews.crossed(nameOf(e.province), home, e.stay, e.loose), urgent: false, province: e.province, divisions: e.ships });
