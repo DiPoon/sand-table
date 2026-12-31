@@ -96,11 +96,20 @@ pub(crate) struct Budget {
 
 impl Budget {
     /// 남의 나라를 칠 때. 넉넉한 만큼만 부른다.
-    fn abroad() -> Self {
+    pub fn abroad() -> Self {
         Self {
             share: tuning::SHARE,
             enough: tuning::ENOUGH_RATIO,
             guard: tuning::GUARD_RATIO,
+        }
+    }
+
+    /// 하나뿐인 전선에서 서로 오래 서 있었을 때. 이길 만한 만큼을 다 부른다.
+    pub fn standoff() -> Self {
+        Self {
+            share: 1000,
+            enough: tuning::START_RATIO,
+            guard: 0,
         }
     }
 
@@ -247,8 +256,13 @@ fn entries(ground: &Ground, piece: usize, wanted: impl Fn(ProvinceId) -> bool) -
     cells
 }
 
-/// `nation`을 칠 계획. 힘이 모자라거나 맞닿지 않았으면 `None`이다.
-pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Option<Plan> {
+/// `nation`을 `budget`만큼으로 칠 계획. 힘이 모자라거나 맞닿지 않았으면 `None`이다.
+pub(crate) fn against(
+    ground: &Ground,
+    corps: &[Corps],
+    nation: FactionId,
+    budget: Budget,
+) -> Option<Plan> {
     let theirs = |p: ProvinceId| ground.open(p) && ground.owner(p) == Some(nation);
     let plans = (0..ground.pieces.len()).filter_map(|piece| {
         let gates = entries(ground, piece, theirs);
@@ -274,14 +288,14 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
         let mut land: Vec<_> = land.into_iter().map(|(p, _)| p).collect();
         land.sort_unstable();
         // 보낼 수 있는 것을 다 보냈을 때 얼마나 앞서는가.
-        let budget = Budget {
+        let most = Budget {
             enough: i64::MAX,
-            ..Budget::abroad()
+            ..budget
         };
         let contact = gates.iter().copied();
         let contact: Vec<_> = contact.filter(|p| land.binary_search(p).is_ok()).collect();
         let contact = ground.foes_at(&contact);
-        let (area, task, force) = match muster(ground, corps, piece, &land, budget) {
+        let (area, task, force) = match muster(ground, corps, piece, &land, most) {
             // 크게 앞서면 땅 전체를 한꺼번에 친다. 군단이 하나뿐이면 국경이 비므로 그러지 않는다.
             Some(force)
                 if ratio(force.striking(), contact) >= tuning::OVERWHELM_RATIO
@@ -297,7 +311,7 @@ pub(crate) fn against(ground: &Ground, corps: &[Corps], nation: FactionId) -> Op
                 let mut area: Vec<_> = beside.filter(|&p| theirs(p)).collect();
                 area.sort_unstable();
                 area.dedup();
-                let force = muster(ground, corps, piece, &area, Budget::abroad())?;
+                let force = muster(ground, corps, piece, &area, budget)?;
                 let task = with_border(ground, corps, piece, &area);
                 (area, task, force)
             }

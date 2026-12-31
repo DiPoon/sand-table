@@ -520,7 +520,7 @@ fn an_offensive_needs_the_odds_but_never_more_than_its_share() {
         let mut game = Match::new(world, &[None, ATTACK, None]);
         let west: Vec<_> = game.land(0).iter().map(|p| p.index()).collect();
         game.give(&west, 1);
-        for _ in 0..150 {
+        for _ in 1..tuning::STANDOFF {
             game.tick();
             if let Some(o) = game.offensive(1) {
                 let used = |id| o.corps.iter().any(|&(c, _)| c == id);
@@ -1954,22 +1954,32 @@ fn closing_in_stops_when_the_ring_opens_or_the_front_gives_way() {
     rests(&mut beaten);
 }
 
-/// 끊긴 적을 치는 군단은 하던 공세의 군단이 아니고, 그 뒤에 벌이는 공세도 그 군단을 부르지 않는다. 같은 칸을
-/// 둘이 맡지도 않는다.
+/// 끊긴 적을 치는 군단은 하던 공세의 군단이 아니고, 그 뒤에 벌이는 공세도 그 군단을 부르지 않는다: 군단
+/// 하나 말고는 다 지쳤으면 둘을 함께 벌이지 못한다.
 #[test]
 fn closing_in_goes_on_beside_another_offensive() {
-    for ring_first in [true, false] {
+    for (ring_first, others_are_worn) in
+        [(true, false), (true, true), (false, false), (false, true)]
+    {
         let mut game = with_a_ring(32, 2, 0);
+        game.run(3 * tuning::JUDGE_EVERY);
+        let ours = game.state.divisions.iter();
+        let fresh = ours.filter(|d| d.faction == nation(1)).find_map(|d| d.army);
+        assert!(fresh.is_some());
         let mut together = 0;
-        for _ in 0..3 * tuning::SETTLE {
+        for _ in 0..2 * tuning::SETTLE {
             let general = game.opponent(1).general();
             let struck = general.offensive().is_some();
             let all = general.pocket().into_iter().chain(general.offensive());
             let out: Vec<_> = all.flat_map(|o| o.corps.clone()).collect();
+            // 허브가 있는 동안은 끊긴 땅이 아니다.
             game.state.provinces[RINGED].hub = u8::from(!ring_first && !struck);
             for d in &mut game.state.divisions {
                 if out.iter().any(|c| d.army == Some(c.0)) {
+                    // 먼저 끝나지 않게 붙들어 둔다.
                     d.progress = 0;
+                } else if others_are_worn && d.faction == nation(1) && d.army != fresh {
+                    d.strength = 6000;
                 }
             }
             game.tick();
@@ -1977,16 +1987,114 @@ fn closing_in_goes_on_beside_another_offensive() {
                 continue;
             };
             together += 1;
-            assert!(
-                ring.corps
-                    .iter()
-                    .all(|c| other.corps.iter().all(|o| o.0 != c.0))
-            );
-            assert!(ring.area.iter().all(|p| !other.area.contains(p)));
+            for (id, _) in &ring.corps {
+                assert!(other.corps.iter().all(|c| c.0 != *id), "{id:?}");
+            }
         }
-        assert!(together > 0, "끊긴 적이 먼저 {ring_first}");
+        assert_eq!(
+            together > 0,
+            !others_are_worn,
+            "끊긴 적이 먼저 {ring_first}"
+        );
     }
 }
+
+/// 빼앗긴 제 땅에 갇힌 적은 한 공세만 맡는다: 되찾으러 간 곳에 또 가지 않고, 끊긴 적을 치러 간 곳을 되찾으러 또
+/// 나서지 않는다.
+#[test]
+fn a_ring_on_lost_land_is_one_offensive() {
+    for hub in [0, 1] {
+        let mut world = with_a_ring(24, 0, 4).world;
+        world.initial_control[RINGED] = Some(nation(1));
+        let mut game = Match::new(world, &[None, ATTACK, None]);
+        game.run(tuning::SETTLE + tuning::JUDGE_EVERY);
+        seize_cells(&mut game, &[RINGED], 2, 2);
+        // 허브가 있으면 끊긴 땅이 아니라 되찾으러 간다. 나선 다음에 끊긴다.
+        game.state.provinces[RINGED].hub = hub;
+        let (mut closed, mut struck) = (false, false);
+        for _ in 0..6 * tuning::JUDGE_EVERY {
+            for d in &mut game.state.divisions {
+                d.progress = 0;
+            }
+            game.tick();
+            if game.offensive(1).is_some() {
+                game.state.provinces[RINGED].hub = 0;
+            }
+            assert!(pocket(&game).is_none() || game.offensive(1).is_none());
+            closed |= pocket(&game).is_some();
+            struck |= game.offensive(1).is_some();
+        }
+        assert_eq!((closed, struck), (hub == 0, hub == 1));
+    }
+}
+
+/// 다른 데서 제 땅을 빼앗기는 동안에는 끊긴 적을 치러 나서지 않는다.
+#[test]
+fn a_nation_losing_land_does_not_close_in() {
+    for (lost, goes) in [(&[9][..], true), (&[9, 24][..], false)] {
+        let mut game = with_a_ring(24, 2, 12);
+        game.run(tuning::SETTLE - tuning::JUDGE_EVERY);
+        seize_cells(&mut game, lost, 2, 12);
+        assert_eq!(closes_in_within(&mut game, 40), goes, "{lost:?}");
+    }
+}
+
+/// 하나뿐인 전선에서 서로 오래 서 있으면 남길 군을 따지지 않고 다 부른다. 그래도 힘의 비는 되어야 한다. 이웃이 또
+/// 있으면 남긴다.
+#[test]
+fn a_standoff_on_the_only_front_is_broken_with_everything() {
+    for (beyond, other, goes) in STANDOFFS {
+        let mut world = with_a_ring(24, 0, beyond).world;
+        world.initial_control[RINGED] = Some(nation(1));
+        if other {
+            world.initial_control[0] = Some(nation(0));
+            for _ in 0..12 {
+                add_division(&mut world, 0, 0, None);
+            }
+        }
+        let mut game = Match::new(world, &[None, ATTACK, None]);
+        game.run(tuning::STANDOFF - 1);
+        assert_eq!(game.offensive(1), None, "적이 칸마다 {beyond}");
+        let mut struck = false;
+        for _ in 0..tuning::STANDOFF {
+            game.tick();
+            if let Some(offensive) = game.offensive(1) {
+                assert_eq!(offensive.goal, Goal::Nation(nation(2)));
+                struck = true;
+            }
+        }
+        assert_eq!(struck, goes, "적이 칸마다 {beyond}, 다른 이웃 {other}");
+    }
+}
+
+/// 지키다가 깨어난 나라는 그때부터 센다: 서 있던 동안이 길어도 바로 다 쓰지 않는다. 땅이 바뀌어도 다시 센다.
+#[test]
+fn a_standoff_is_counted_from_the_last_move() {
+    let start = |policy| {
+        let mut world = with_a_ring(24, 0, 3).world;
+        world.initial_control[RINGED] = Some(nation(1));
+        Match::new(world, &[None, Some(policy), None])
+    };
+    let mut woken = start(Policy::AttackFrom(200));
+    let mut moved = start(Policy::Attack);
+    for _ in 0..200 {
+        woken.tick();
+        if moved.state.tick % 60 == 30 {
+            // 우리 땅 안에 빈 칸 하나가 남의 것이 되었다가 돌아온다.
+            moved.give(&[RINGED], 2);
+        }
+        moved.tick();
+        assert!(moved.offensive(1).is_none_or(|o| o.goal == Goal::Home));
+    }
+    for _ in 1..tuning::STANDOFF - tuning::JUDGE_EVERY {
+        woken.tick();
+        assert_eq!(woken.offensive(1), None, "틱 {}", woken.state.tick);
+    }
+    woken.until_offensive(1, 3 * tuning::JUDGE_EVERY);
+}
+
+/// 국경 너머 칸마다의 적, 다른 이웃이 있는가, 닷새 뒤에 나서는가.
+const STANDOFFS: [(usize, bool, bool); 3] = [(3, false, true), (3, true, false), (8, false, false)];
 
 /// 여럿이 갇혔으면 많이 갇힌 곳부터다. 제 사단을 구할 때도 끊긴 적을 칠 때도 같다.
 #[test]

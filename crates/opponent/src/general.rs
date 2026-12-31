@@ -10,7 +10,7 @@ use crate::commanders::Duty;
 use crate::ground::Ground;
 use crate::lanes::Lanes;
 use crate::navy::{Landing, Navy};
-use crate::offensive::{self, Course, Goal, Offensive, Plan};
+use crate::offensive::{self, Budget, Course, Goal, Offensive, Plan};
 use crate::organize::{self, Corps};
 use crate::pocket;
 use crate::relief;
@@ -59,6 +59,8 @@ pub struct General {
     pocket_rest: u64,
     /// 꺾인 나라와, 다시 고를 수 있는 틱.
     shunned: Vec<(FactionId, u64)>,
+    /// 마지막으로 공세를 벌이고 있었거나 우리 땅이 바뀐 틱. 지키는 동안은 세지 않는다.
+    moved: u64,
     /// 얼마 전에 빼앗긴 제 땅.
     losses: Vec<Loss>,
     /// 자동 생산 목록을 다시 정할 틱.
@@ -93,6 +95,7 @@ impl General {
             relief_rest: 0,
             pocket_rest: 0,
             shunned: Vec::new(),
+            moved: 0,
             losses: Vec::new(),
             list_due: 0,
             navy: Navy::new(),
@@ -159,6 +162,12 @@ impl General {
         let control: Vec<_> = ground.view.provinces.iter().map(|p| p.controller).collect();
         let before = core::mem::replace(&mut self.control, control);
         self.note_losses(ground, &before);
+        let ours = |owner: &Option<FactionId>| *owner == Some(self.us);
+        let changed = |(was, is): (_, _)| ours(was) != ours(is);
+        let waits = !self.policy.strikes(tick);
+        if waits || self.offensive.is_some() || before.iter().zip(&self.control).any(changed) {
+            self.moved = tick;
+        }
 
         let mut corps = organize::corps(ground);
         let busy = |id| self.attacks(id) || self.navy.uses(id);
@@ -408,6 +417,16 @@ impl General {
         offensive::recover(ground, corps, |p| self.home[p.index()] && !clearing(&p))
     }
 
+    /// 맞닿은 나라가 `beside`개일 때 남의 나라를 치는 데 쓰는 군. 하나뿐인 전선에서 남겨 둔 군은 치는 앞에 선
+    /// 같은 적을 볼 뿐이다. 서로 오래 서 있었으면 다 쓴다.
+    fn budget(&self, tick: u64, beside: usize) -> Budget {
+        if beside == 1 && tick >= self.moved + tuning::STANDOFF {
+            Budget::standoff()
+        } else {
+            Budget::abroad()
+        }
+    }
+
     /// 다음 공세. 빼앗긴 제 땅이 먼저다.
     fn choose(&self, ground: &Ground, corps: &[Corps]) -> Option<Plan> {
         let tick = ground.view.tick;
@@ -419,29 +438,31 @@ impl General {
         if !self.policy.strikes(tick) || tick < self.rest {
             return None;
         }
+        let nations = ground.map.factions;
+        let others = (1..nations).map(|step| {
+            // 우리 다음 번호부터 한 바퀴 돈다: 값이 같을 때 번호가 작은 나라가 늘 뽑히지 않는다.
+            FactionId::from_index((self.us.index() + step) % nations)
+        });
+        let beside: Vec<_> = others.filter(|&n| ground.borders(n)).collect();
+        let budget = self.budget(tick, beside.len());
         if let Some((target, last)) = self.target {
             if self.unsafe_to_strike(target) {
                 return None;
             }
-            if let Some(plan) = offensive::against(ground, corps, target) {
+            if let Some(plan) = offensive::against(ground, corps, target, budget) {
                 return Some(plan);
             }
             if tick < last + tuning::PATIENCE && ground.borders(target) {
                 return None;
             }
         }
-        let nations = ground.map.factions;
-        let others = (1..nations).map(|step| {
-            // 우리 다음 번호부터 한 바퀴 돈다: 값이 같을 때 번호가 작은 나라가 늘 뽑히지 않는다.
-            FactionId::from_index((self.us.index() + step) % nations)
-        });
         let shunned = |n: FactionId| self.shunned.iter().any(|&(shunned, _)| shunned == n);
         // 꺾인 나라 말고는 맞닿은 나라가 없으면 눈을 돌릴 데가 없다. 쉬고 나서 그 나라를 다시 본다.
-        let elsewhere = others.clone().any(|n| !shunned(n) && ground.borders(n));
-        others
-            .filter(|&n| !elsewhere || !shunned(n))
+        let elsewhere = beside.iter().any(|&n| !shunned(n));
+        let open = beside.into_iter();
+        open.filter(|&n| !elsewhere || !shunned(n))
             .filter(|&n| !self.unsafe_to_strike(n))
-            .filter_map(|nation| offensive::against(ground, corps, nation))
+            .filter_map(|nation| offensive::against(ground, corps, nation, budget))
             .reduce(|a, b| if b.worth > a.worth { b } else { a })
     }
 }
