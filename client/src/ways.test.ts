@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { Renderer } from "./render";
-import { byCorps, crosses, IN_FULL, isCrowd, roads } from "./ways";
+import { type Border, movementRoute } from "./geometry";
+import { edgeKey } from "./store";
+import { byCorps, crosses, IN_FULL, isCrowd, roads, Routes, shows } from "./ways";
 
 describe("the ways of a crowd", () => {
   it("are of a crowd from many on, and until few are left", () => {
@@ -35,6 +37,45 @@ it("a line is on the screen where any of it is", () => {
   expect([seen(-5, 20, -50, 20), seen(-15, 20, -50, 20), seen(20, 65, 90, 65)]).toEqual([true, false, false]);
   // Beyond the left at one end and above at the other: past the corner, not over the screen.
   expect([seen(-60, 20, 20, -60), seen(-60, 40, 60, -30)]).toEqual([false, true]);
+});
+
+describe("the routes of divisions", () => {
+  const sites = Array.from({ length: 64 }, (_, i) => ({ x: (i % 8) * 10, y: Math.floor(i / 8) * 10 }));
+
+  it("are kept while the way is the same array, and laid anew from another province or for another array", () => {
+    const border: Border = { p: 1, q: 2, a: { x: 14, y: 3 }, b: { x: 16, y: 5 } } as Border;
+    const segments = new Map([[edgeKey(1, 2, 64), [border]]]);
+    const routes = new Routes(sites, segments);
+    const path = [1, 2, 10];
+    const first = routes.of({ province: 0, path })!;
+    expect(first).toMatchObject(movementRoute(sites, 0, path, segments));
+    expect(first.points).toHaveLength(4); // through the opening of the border too
+    expect(routes.of({ province: 0, path })).toBe(first);
+    const second = [2, 10];
+    expect(routes.of({ province: 1, path: second })).toMatchObject(movementRoute(sites, 1, second, segments));
+    // As when the plan is there before the server says that it arrived: the first step is another one.
+    expect(routes.of({ province: 9, path })).toMatchObject({ ...movementRoute(sites, 9, path, segments), box: { x0: 10, y0: 0, x1: 20, y1: 10 } });
+    expect(routes.of({ province: 0, path: [] })).toBeUndefined();
+  });
+
+  it("show where any of their lines crosses the screen", () => {
+    let seed = 5;
+    const roll = (below: number) => Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * below);
+    const routes = new Routes(sites);
+    const seen = [0, 0];
+    for (let n = 0; n < 4000; n++) {
+      const path = Array.from({ length: 1 + roll(4) }, () => roll(64));
+      const route = routes.of({ province: roll(64), path })!;
+      const [scale, left, top] = [1 + roll(8), roll(500), roll(500)];
+      const toScreen = ({ x, y }: { x: number; y: number }) => ({ x: x * scale - left, y: y * scale - top });
+      const from = { x: roll(700) - 300, y: roll(700) - 300 }; // the counter may be beside its province
+      const line = [from, ...route.points.map(toScreen)];
+      const any = line.slice(1).some((to, i) => crosses(line[i], to, 100, 80, 6));
+      expect(shows(from, route, toScreen, 100, 80, 6), `${n}`).toBe(any);
+      seen[Number(any)]++;
+    }
+    expect(Math.min(...seen)).toBeGreaterThan(500);
+  });
 });
 
 it("a crowd is drawn corps by corps, in the same order wherever its divisions stand", () => {
@@ -72,9 +113,11 @@ describe("what is drawn of the ways", () => {
       if (name in calls) calls[name as keyof typeof calls]++;
       if (name === "stroke") lines.push(`${String(pen.strokeStyle)} ${String(pen.lineWidth)}`);
     };
+    const sites = Array.from({ length: LONG }, (_, i) => ({ x: 100 * i, y: 50 }));
+    const routes = new Routes(sites);
     const renderer = Object.assign(Object.create(Renderer.prototype), {
       ctx: new Proxy({}, { get: (_, name) => counted(name), set: (_, name, value) => ((pen[name] = value), true) }),
-      geo: { sites: Array.from({ length: LONG }, (_, i) => ({ x: 100 * i, y: 50 })), spacing: Array(LONG).fill(100) },
+      geo: { sites, spacing: Array(LONG).fill(100) },
       st: {}, width, height: 100, crowds: { held: false, others: false, posts },
     });
     const placed = Array.from({ length: count }, (_, id) => {
@@ -82,7 +125,7 @@ describe("what is drawn of the ways", () => {
       const step = left ? -1 : 1;
       const path = walks(id) ? [province + step, province + 2 * step] : [];
       const d = { id, own: true, faction: 1, army: 7, province, path, waypoints: queued ? [LONG - 1] : [], post: queued ? -1 : LONG - 1, halt: 0, retreating: false };
-      return { d, x: 100 * province, y: 50, w: 0, h: 0, route: { points: path.map((p) => ({ x: 100 * p, y: 50 })) } };
+      return { d, x: 100 * province, y: 50, w: 0, h: 0, route: routes.of(d) };
     });
     const hl = { army, picked: new Set(), pending: [], selected: new Set(placed.slice(0, selected).map((p) => p.d.id)) };
     const cam = { scale: 1, toScreen: (p: { x: number; y: number }) => p };
