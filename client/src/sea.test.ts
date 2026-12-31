@@ -888,7 +888,7 @@ describe("news of the sea", () => {
     begin([ours(1, 0), ours(2, 1), ours(3, 1), ship(8, 3)]);
     expect(text(told(SENT_AWAY, 1, 2, 3))).toContain("사단 3개는 P0 외 1곳에서 멈췄습니다");
     begin([ours(1, 3), ours(2, 5), ship(8, 3)]); // driven off to stand at sea, and in a fight ashore
-    expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 내리려고 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
+    expect(text(told(WORN, 1, 2))).toBe("함께 건너던 군함이 지거나 지쳐 호위가 끊겼습니다 · 사단 1개는 바다에 멈췄습니다 · 적의 칸에서 싸우던 사단 1개는 그 칸까지 칩니다 · 돌아오려면 내 해안을 우클릭하세요");
     // One is in the fight for the shore already: the place told is where the others stopped.
     begin([ours(2, 5), ours(3, 1), ship(8, 3)]);
     expect(text(told(SHORE_LOST, 2, 3))).toContain("사단 2개가 군함과 함께 건너지 못합니다 · 1개는 P1에서 멈췄습니다 · 1개는 이미 적의 칸에 들어가 싸웁니다 · 건너려면");

@@ -515,7 +515,7 @@ export const S = {
         `${cause} 호위가 끊겼습니다`,
         landing ? `바다의 사단 ${landing}개는 ${gathered ? "가까운 내" : "가던"} 해안에 내린 다음 멈춥니다` : "",
         adrift ? `사단 ${adrift}개는 바다에 멈췄습니다` : "",
-        fighting ? `내리려고 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
+        fighting ? `적의 칸에서 싸우던 사단 ${fighting}개는 그 칸까지 칩니다` : "",
         stopped ? `사단 ${stopped}개는 ${landing + adrift + fighting ? "" : `${at}${places > 1 ? ` 외 ${places - 1}곳` : ""}에서 `}멈췄습니다` : "",
         (gathered ? 0 : landing) + adrift ? "돌아오려면 내 해안을 우클릭하세요" : stopped ? (why === BrokenEscort_Reason.WORN ? "그래도 건너려면 사단만 골라 다시 우클릭하세요" : "그래도 건너려면 다시 우클릭하세요") : "",
       ].filter(Boolean).join(" · ");

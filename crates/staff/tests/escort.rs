@@ -7,7 +7,7 @@ mod common;
 
 use sim::testkit::{add_division, edge, flood, grid, infantry, warship, without_products};
 use sim::{Command, DivisionId, Engine, FactionId, ProvinceId, State, UnitTypeId, World};
-use staff::{Broken, Escort, Landed, Map, Order, Plans, Refusal, Staff, Unguarded};
+use staff::{Assignment, Broken, Escort, Landed, Map, Order, Plans, Refusal, Staff, Unguarded};
 use view::View;
 
 const SHIP: UnitTypeId = UnitTypeId(1);
@@ -105,7 +105,7 @@ impl Game {
         common::check_kept(&mut self.staff, &self.map, side(0));
     }
 
-    fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
+    fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         for _ in 0..400 {
             if done(self) {
                 return;
@@ -1857,6 +1857,25 @@ impl Game {
         self.state.provinces[at].controller = Some(side(1));
     }
 
+    /// 적의 사단을 모두 지치게 한다. 곧 진다.
+    fn tire_foes(&mut self) {
+        let foes = self.state.divisions.iter_mut();
+        for d in foes.filter(|d| d.faction == side(1)) {
+            d.org = 100;
+        }
+    }
+
+    /// 싸우는 칸에서 참모가 이 사단을 불러내지 않는다: 져서 물러나는 것 말고는 나올 길을 주지 않는다.
+    fn fights_on(&mut self, id: u32) {
+        let mut all = self.staff.divisions().iter();
+        let d = all.find(|d| d.id == DivisionId(id)).unwrap();
+        if d.entered_from.is_some() && !d.retreating {
+            assert_eq!((d.assignment, d.path.len()), (Assignment::Manual, 0));
+        }
+        let d = self.own(id);
+        assert!(d.entry.is_none() || d.retreating || d.path.is_empty());
+    }
+
     /// 칸 `at`에 들어가 싸우는 중으로 한다.
     fn fights_at(&mut self, id: u32, from: usize, at: usize) {
         let tick = self.state.tick;
@@ -1953,6 +1972,7 @@ fn who_fights_for_the_shore_is_not_taken_aboard() {
         let mut g = island(two);
         g.foes_at(3);
         g.fights_at(4, 2, 3);
+        g.own_mut(4).org = 600; // 둘을 이기지 못한다
         if restarts {
             g.restart();
         }
@@ -1960,10 +1980,15 @@ fn who_fights_for_the_shore_is_not_taken_aboard() {
         let mut beaten = false;
         g.until("the others set out", |g| {
             beaten |= g.at(4) == 2;
+            g.fights_on(4);
             assert!(g.at(4) <= 3);
             g.only().sailing
         });
-        g.until("it is beaten", |g| beaten || g.at(4) == 2);
+        g.until("it is beaten", |g| {
+            g.fights_on(4);
+            beaten || g.at(4) == 2
+        });
+        assert_eq!(g.own(4).org / 100, 0); // 걸어 나온 것이 아니라 싸우다 무너졌다
         assert_eq!(g.only().troops, [1, 2, 3].map(DivisionId));
     }
 }
@@ -1978,8 +2003,58 @@ fn who_fights_where_they_were_to_gather_is_not_gathered() {
     g.fights_at(1, 1, PIER);
     assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::ShoreLost)]);
     assert_eq!(g.staff.escorts(), []);
-    g.until("it is beaten", |g| g.at(1) == 1);
+    g.until("it is beaten", |g| {
+        g.fights_on(1);
+        g.at(1) == 1
+    });
+    assert_eq!(g.own(1).org / 100, 0); // 걸어 나온 것이 아니라 싸우다 무너졌다
     assert_eq!(g.at(2), 1);
+}
+
+/// 해안을 빼앗긴 것을 보기 전에 들어가 싸우고 있었으면 그 싸움을 끝까지 한다. 이기면 해안을 되찾는다. 어디서 모이든, 군함까지 함께
+/// 잃어 호위를 거두든, 군단에 들었든, 도중에 다시 접속하든 같다.
+#[test]
+fn who_is_in_the_fight_already_wins_the_shore_back() {
+    let lost = (vec![1, 2], Unguarded::ShoreLost);
+    let away = (vec![1, 2], Unguarded::SentAway);
+    for (fleet_leaves, corps, restarts) in [
+        (false, false, 0),
+        (false, true, 0),
+        (false, false, 1),
+        (false, false, 2),
+        (true, false, 0),
+        (true, true, 0),
+    ] {
+        let mut g = Game::new(&[0, 0], &[FIRST]);
+        if corps {
+            let divisions = [1, 2].map(DivisionId).to_vec();
+            let to = sim::Membership::New;
+            g.staff.order(&Order::Assign { divisions, to }).unwrap();
+            g.step();
+            g.step();
+        }
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        g.until("they are near", |g| g.at(1) == 1);
+        g.foes_at(PIER);
+        g.tire_foes();
+        g.fights_at(1, 1, PIER);
+        if restarts == 1 {
+            g.restart();
+        }
+        if fleet_leaves {
+            g.move_to(3, 7);
+        }
+        let why = if fleet_leaves { &away } else { &lost };
+        assert_eq!(g.breaks(), [why.clone()]);
+        if restarts == 2 {
+            g.restart();
+        }
+        g.until("the shore is ours again", |g| {
+            g.fights_on(1);
+            assert_eq!(g.at(1), PIER);
+            g.state.provinces[PIER].controller == Some(side(0))
+        });
+    }
 }
 
 /// 플레이어가 적의 해안에서 싸우는 사단을 군함과 함께 건너게 하면, 거기서 기다리지 않고 앞바다로 나와 모인다.

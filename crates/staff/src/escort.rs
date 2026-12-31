@@ -531,7 +531,7 @@ impl Desk {
                 }
                 *sent = true;
                 if !self.comes_another_way(map, pathfinder, id, gather) {
-                    let _ = self.recall(map, id); // 거둘 명령이 없으면 그대로 둔다
+                    self.stand_or_fight_on(map, id);
                     cut_off.push(id);
                 }
             }
@@ -723,6 +723,14 @@ impl Desk {
         let stuck = d.path.is_empty() && !self.ours(d.location);
         let mut walk = d.path.iter().take_while(|&&p| !map.is_sea(p));
         stuck || walk.any(|&p| !self.ours(p))
+    }
+
+    /// 호위에서 빠지는 뭍의 사단을 멈춘다. 이미 적의 칸에 들어가 싸우고 있으면 그 싸움을 잇는다. [`Desk::recall`]은 플레이어의 `X`와 같아서
+    /// 싸우던 칸에서 스스로 걸어 나오게 한다: 이기던 싸움을 버린다.
+    fn stand_or_fight_on(&mut self, map: &Map, id: DivisionId) {
+        if let Ok(i) = self.commandable(id) {
+            self.set_out(map, i, VecDeque::new());
+        }
     }
 
     /// 길을 빼앗긴 사단을 우리 땅으로만 돌아서 모이는 곳으로 보낸다. 바다에서 모이면 다른 해안에서 타도 된다. 그런 길이 없으면 거짓이다. 적의
@@ -920,8 +928,8 @@ impl Desk {
         fed
     }
 
-    /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 해안에 내려 싸우고 있으면 바다로 돌아 나오지 않고 그
-    /// 칸까지는 차지한다. 바다에는 군함을 이긴 적이 있다.
+    /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 칸에 들어가 싸우고 있으면 돌아 나오지 않고 그 칸까지는
+    /// 차지한다. 플레이어가 그 싸움을 거두라고 한 것이 아니고, 배에서 내렸으면 바다에는 군함을 이긴 적이 있다.
     fn give_up(
         &mut self,
         map: &Map,
@@ -933,14 +941,12 @@ impl Desk {
             let Some(i) = self.find_division(id) else {
                 continue;
             };
-            let d = &self.divisions[i];
-            let at = d.location;
-            // 물러나는 사단은 거둘 명령이 없다.
-            let _ = if !map.is_sea(at) && at_sea(map, d).is_some() {
-                self.send_division(map, pathfinder, id, at)
+            if self.divisions[i].entered_from.is_some() {
+                self.stand_or_fight_on(map, id);
             } else {
-                self.call_ashore(map, pathfinder, id, escort)
-            };
+                // 물러나는 사단은 거둘 명령이 없다.
+                let _ = self.call_ashore(map, pathfinder, id, escort);
+            }
         }
         self.fleets.broken.push(Broken {
             troops: escort.troops.clone(),
