@@ -84,6 +84,128 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
 
   const view = () => page.evaluate(() => [window.sandtable.cam.x, window.sandtable.cam.y, window.sandtable.cam.scale]);
 
+  await test.step("only the rows near those in sight are laid out; the others are as high, with any font", async () => {
+    const list = page.locator(".roster-list");
+    /** How the first and the last row are laid out, and how high the list is, with that of its rows laid out. */
+    const laid = () => list.evaluate((l) => {
+      const rows = [...l.querySelectorAll<HTMLElement>("li[data-division]")];
+      const how = (li: HTMLElement) => getComputedStyle(li).contentVisibility;
+      return { first: how(rows[0]), last: how(rows.at(-1)!), high: [...new Set(rows.map((r) => r.offsetHeight))] };
+    });
+    /** Lists the corps anew. */
+    const height = async () => {
+      await page.evaluate(() => window.sandtable.selectArmy(0));
+      await expect(page.locator(".roster")).toBeHidden();
+      await card(page, first).click();
+      const ends = { first: "visible", last: "hidden" };
+      await expect.poll(laid).toMatchObject(ends); // from the first frame that shows the list
+      const { high } = await laid();
+      expect(high).toHaveLength(1);
+      await list.evaluate((l) => (l.scrollTop = l.scrollHeight));
+      await expect.poll(laid).toEqual({ first: "hidden", last: "visible", high });
+      await list.evaluate((l) => (l.scrollTop = 0));
+      await expect.poll(laid).toEqual({ ...ends, high });
+      return high[0];
+    };
+    const usual = await height();
+    const style = await page.addStyleTag({ content: ".roster-list .name { line-height: 40px; }" });
+    expect(await height()).toBeGreaterThan(usual);
+    await style.evaluate((s) => (s as HTMLElement).remove());
+    expect(await height()).toBe(usual);
+  });
+
+  await test.step("no row in sight is empty: not one that the keyboard went to, nor after changes while the list was off the screen", async () => {
+    /** The rows in sight that are not laid out. */
+    const empty = () => page.locator(".roster-list").evaluate((l) => {
+      const { top, bottom } = l.getBoundingClientRect();
+      const inSight = [...l.querySelectorAll("li[data-division]")].filter((li) => li.getBoundingClientRect().bottom > top && li.getBoundingClientRect().top < bottom);
+      return inSight.length ? inSight.filter((li) => getComputedStyle(li).contentVisibility !== "visible").length : -1;
+    });
+    const ids = await listed(page);
+    await row(page, ids.at(-1)!).focus();
+    await redrawn(page);
+    expect(await scrolled(page)).toBeGreaterThan(0);
+    expect(await empty()).toBe(0);
+    // Put away and listed again before the browser draws: to it the list was never off the screen, nor scrolled.
+    await page.locator(".roster-list").evaluate((l) => (l.scrollTop = 0));
+    await expect.poll(empty).toBe(0);
+    await page.evaluate((id) => (window.sandtable.selectArmy(0), window.sandtable.selectArmy(id)), first);
+    await redrawn(page);
+    expect(await empty()).toBe(0);
+    await row(page, ids.at(-1)!).focus();
+    await redrawn(page);
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ ...wide, height: wide.height + 200 });
+    await redrawn(page);
+    expect(await empty()).toBe(0);
+    await page.setViewportSize(wide);
+    await page.locator(".roster-list").evaluate((l) => (l.scrollTop = 0));
+    await expect.poll(empty).toBe(0);
+
+    const style = await page.addStyleTag({ content: ".panel.listing { display: none; }" });
+    const move = (to: number) => page.evaluate(([id, to]) => window.sandtable.session.command({ case: "assignDivisions", value: { divisionIds: [id], armyId: to, newCorps: false } }), [ids[0], to]);
+    await move(third);
+    await expect.poll(() => listed(page)).toEqual(ids.slice(1));
+    await ticks(page, 3);
+    await style.evaluate((s) => (s as HTMLElement).remove());
+    await expect.poll(empty).toBe(0);
+    await move(first);
+    await expect.poll(() => listed(page)).toEqual(ids);
+    expect(await empty()).toBe(0);
+  });
+
+  await test.step("no frame shows only empty rows while the keyboard scrolls", async () => {
+    // Rows so far apart that it is a long way, as in a corps of hundreds.
+    const style = await page.addStyleTag({ content: ".roster-list li[data-division] { margin-bottom: 300px; }" });
+    const list = page.locator(".roster-list");
+    const { x, y, width, height } = (await list.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const reader = await page.context().newPage(); // reads the pictures, so that the game does not wait for it
+    await page.bringToFront();
+    const frames: string[] = [];
+    cdp.on("Page.screencastFrame", ({ data, sessionId }) => {
+      frames.push(data);
+      void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {}); // the last one may come after the end
+    });
+    const at = () => list.evaluate((l) => Math.round((100 * l.scrollTop) / (l.scrollHeight - l.clientHeight)));
+    const ids = await listed(page);
+    await row(page, ids[0]).focus();
+    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 80 });
+    for (const [key, times, there] of [["End", 1, 100], ["Home", 1, 0], ["PageDown", 80, 100], ["PageUp", 80, 0]] as const) {
+      for (let n = 0; n < times; n++) {
+        await page.keyboard.down(key); // again and again, as while it is held
+        await page.waitForTimeout(20);
+      }
+      await page.keyboard.up(key);
+      await expect.poll(at, key).toBe(there);
+      await redrawn(page);
+    }
+    await cdp.send("Page.stopScreencast");
+    const box = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+    const written: boolean[] = [];
+    for (const data of frames) {
+      written.push(await reader.evaluate(async ({ data, x, y, width, height }) => {
+        const c = new OffscreenCanvas(width, height).getContext("2d")!;
+        c.drawImage(await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${data}`)).blob()), -x, -y);
+        return c.getImageData(0, 0, width - 20, height).data.some((v, i) => i % 4 === 0 && v > 130); // not the bar at the right
+      }, { data, ...box }));
+    }
+    await reader.close();
+    expect(written.length).toBeGreaterThan(20);
+    expect(written.filter((w) => !w)).toHaveLength(0);
+    // However many keys come before the browser draws, the list is laid out once for them.
+    const moved = await list.evaluate(async (l) => {
+      l.scrollTop = 0;
+      for (let n = 0; n < 5; n++) l.firstElementChild!.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", repeat: true, bubbles: true, cancelable: true }));
+      const before = l.scrollTop;
+      await new Promise((drawn) => requestAnimationFrame(drawn));
+      return [before, Math.round(l.scrollTop / (l.clientHeight * 0.875))];
+    });
+    expect(moved).toEqual([0, 5]);
+    await style.evaluate((s) => (s as HTMLElement).remove());
+    await list.evaluate((l) => (l.scrollTop = 0));
+  });
+
   await test.step("after a move the same spot, clicked again at once, picks the row that came up; the map stays", async () => {
     // Also where it stays in the list, in the section of the corps it went to.
     for (const together of [false, true]) {
