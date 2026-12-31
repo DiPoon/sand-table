@@ -581,8 +581,9 @@ export interface Division {
   retreating: boolean;
   // Own divisions only; empty or zero for others.
   own: boolean;
-  path: number[]; // where the staff has it walk, path[0] is the next one; the server may not know all of it yet
-  waypoints: number[]; // where a direct order takes it next, in turn
+  /** Not to be changed: the next plan may have the same array. */
+  path: readonly number[]; // where the staff has it walk, path[0] is the next one; the server may not know all of it yet
+  waypoints: readonly number[]; // where a direct order takes it next, in turn
   progress: number; // towards path[0]
   lack: Lack; // why it does not get all the products it needs
   received: number; // products in the last tick
@@ -594,7 +595,7 @@ export interface Division {
   halt: Halt; // why it has not set out on its path
   enteredFrom: number; // province it came from while it fights in a province it does not hold, -1 = none
   /** What the server reported of its walk. The plan is laid over it again whenever the plan changes. */
-  walk: { path: number[]; progress: number; halt: Halt };
+  walk: { path: readonly number[]; progress: number; halt: Halt };
 }
 
 /** The staff tracks these missions, including the ones still waiting their turn. */
@@ -718,7 +719,7 @@ function railFrom(r: RailView): Rail {
 // A record is always complete: proto3 leaves zero values off the wire, so a
 // missing field means zero, never "unchanged".
 function divisionFrom(d: DivisionView): Division {
-  const walk = { path: [...d.path], progress: Number(d.progress), halt: d.halt };
+  const walk = { path: d.path, progress: Number(d.progress), halt: d.halt };
   return {
     id: d.id,
     faction: d.faction,
@@ -751,8 +752,8 @@ function follow(d: Division, plan: DivisionPlan | undefined) {
     return;
   }
   // The server picks the way of a retreat. The staff hears of it like everybody else.
-  d.path = [...(d.retreating ? walk.path : plan.path)];
-  d.waypoints = [...plan.waypoints];
+  d.path = d.retreating ? walk.path : plan.path;
+  d.waypoints = plan.waypoints;
   d.post = plan.post ?? -1;
   d.landing = plan.landing;
   d.uncalled = plan.uncalled;
