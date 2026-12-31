@@ -93,6 +93,12 @@ impl Fleets {
             })
     }
 
+    /// 아직 떠나지 않은 호위의 사단.
+    pub(crate) fn gathering(&self) -> Vec<DivisionId> {
+        let waiting = self.escorts.iter().filter(|escort| !escort.sailing);
+        waiting.flat_map(|escort| &escort.troops).copied().collect()
+    }
+
     /// 다른 명령을 받은 군함과 사단을 호위에서 뺀다. 군함이 남지 않은 호위는 다음 뷰에서 [`Desk::accompany`]가 거둔다.
     pub(crate) fn leave_escort(&mut self, ids: &[DivisionId]) {
         for escort in &mut self.escorts {
@@ -203,12 +209,6 @@ impl Desk {
                 self.send_division(map, pathfinder, id, gather)?;
             }
         }
-        let fights = |id: &DivisionId| {
-            let at = self.find_division(*id);
-            at.is_some_and(|i| self.divisions[i].entered_from.is_some())
-        };
-        let called_out: Vec<_> = together.iter().copied().filter(fights).collect();
-        self.fleets.called_out.extend(called_out);
         let escort = Escort {
             ships: in_order(ships),
             troops: together,
@@ -486,12 +486,6 @@ impl Desk {
     /// 참이다.
     pub(crate) fn accompany(&mut self, map: &Map, pathfinder: &mut Pathfinder) -> bool {
         self.fleets.broken.clear();
-        let mut called_out = core::mem::take(&mut self.fleets.called_out);
-        called_out.retain(|&id| {
-            let at = self.find_division(id);
-            at.is_some_and(|i| self.divisions[i].entered_from.is_some())
-        });
-        self.fleets.called_out = called_out;
         self.fleets.landed.clear();
         if self.fleets.escorts.is_empty() {
             return false;
@@ -749,14 +743,17 @@ impl Desk {
         if map.is_sea(d.location) {
             return Road::Open;
         }
+        if !self.ours(d.location) {
+            // 우리 땅이나 바다로 가던 길이 남았으면 서버의 사단은 이기지 않고도 그리로 나간다(rules.md §1). 그 길을 거두지 않는다: 뷰가 늦으면
+            // 이미 나온 사단을 도로 들여보내게 된다.
+            let leaves = d
+                .next_province()
+                .is_some_and(|p| self.ours(p) || map.is_sea(p));
+            return if leaves { Road::Open } else { Road::Fight };
+        }
         let mut walk = d.path.iter().take_while(|&&p| !map.is_sea(p));
         let lost = walk.any(|&p| !self.ours(p));
-        if self.ours(d.location) {
-            return if lost { Road::Lost } else { Road::Open };
-        }
-        // 빼앗긴 줄 모르고 들어간 사단에게는 그 너머로 가던 길이 남아 있을 수 있다. 우클릭으로 불려 나오는 사단만 길을 잇는다.
-        let leaves = self.fleets.called_out.contains(&id) && !d.path.is_empty() && !lost;
-        if leaves { Road::Open } else { Road::Fight }
+        if lost { Road::Lost } else { Road::Open }
     }
 
     /// 호위에서 빠지는 뭍의 사단을 멈춘다. 이미 적의 칸에 들어가 싸우고 있으면 그 싸움을 잇는다. [`Desk::recall`]은 플레이어의 `X`와 같아서
@@ -959,8 +956,17 @@ impl Desk {
         fed
     }
 
-    /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 칸에 들어가 싸우고 있으면 돌아 나오지 않고 그 칸까지는
-    /// 차지한다. 플레이어가 그 싸움을 거두라고 한 것이 아니고, 배에서 내렸으면 바다에는 군함을 이긴 적이 있다.
+    /// 군함을 잃었다. 적의 칸에서 싸우다 나오던 사단은 다음 칸에 서고, 거기서부터 뭍이 이어지면 해안까지만 간다. 나오는 걸음은 거두지 않는다:
+    /// 뷰가 늦을 때 이미 나온 사단을 도로 들여보내게 된다.
+    fn come_out_alone(&mut self, map: &Map, i: usize) {
+        let path = &mut self.divisions[i].path;
+        let walk = path.iter().take_while(|&&p| !map.is_sea(p)).count();
+        path.truncate(walk.max(1));
+    }
+
+    /// 호위를 거두고 까닭을 적는다. 사단마다 `X`를 누른 것과 같다. 다만 적의 칸에 들어가 싸우고 있으면 스스로 물러나게 하지 않는다: 갈 길이
+    /// 없으면 그 칸을 차지할 때까지 싸우고, 나오던 길이 있으면 나와서 선다. 플레이어가 그 싸움을 거두라고 한 것이 아니고,
+    /// 배에서 내렸으면 바다에는 군함을 이긴 적이 있다.
     fn give_up(
         &mut self,
         map: &Map,
@@ -972,11 +978,13 @@ impl Desk {
             let Some(i) = self.find_division(id) else {
                 continue;
             };
-            if self.divisions[i].entered_from.is_some() {
-                self.stand_or_fight_on(map, id);
-            } else {
-                // 물러나는 사단은 거둘 명령이 없다.
+            // 물러나는 사단은 거둘 명령이 없다.
+            if self.divisions[i].entered_from.is_none() {
                 let _ = self.call_ashore(map, pathfinder, id, escort);
+            } else if matches!(self.road_to_board(map, id), Road::Fight) {
+                self.stand_or_fight_on(map, id);
+            } else if self.commandable(id).is_ok() {
+                self.come_out_alone(map, i);
             }
         }
         self.fleets.broken.push(Broken {
@@ -1017,7 +1025,7 @@ enum Road {
     Open,
     /// 우리 땅에 서 있는데 앞의 칸을 빼앗겼다.
     Lost,
-    /// 적의 칸에 들어가 싸우고 있다. 거기서 불러내지 않는다: 어떤 길도 주지 않고 싸움을 잇게 한다.
+    /// 적의 칸에 들어가 싸우는데 거기서 나갈 길을 받아 두지 않았다. 새 길을 주어 불러내지 않고 싸움을 잇게 한다.
     Fight,
 }
 

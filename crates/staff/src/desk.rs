@@ -337,6 +337,7 @@ impl Desk {
     ) -> Followed {
         let (mut broken, mut strayed, mut diverged) = (Vec::new(), Vec::new(), Vec::new());
         let mut adrift = Vec::new();
+        let gathering = self.fleets.gathering();
         for i in 0..self.divisions.len() {
             let seen = view.division(self.divisions[i].id);
             let Some((seen, own)) = seen.and_then(|seen| Some((seen, seen.own.as_ref()?))) else {
@@ -388,6 +389,10 @@ impl Desk {
                     d.path.clear();
                 } else if !breaks && boarded && !bound {
                     adrift.push((i, left));
+                    continue;
+                } else if !breaks && d.entered_from.is_some() && gathering.contains(&d.id) {
+                    // 함께 건너려고 모이다가, 돌아가거나 멈추라는 명령이 닿기 전에 빼앗긴 칸에 들어갔다. 싸우는 사단에 새 길을 주지 않고 서버에 남은 길을 따른다.
+                    diverged.push((i, own.path.clone()));
                     continue;
                 } else if !breaks && missed && on_course != Some(true) {
                     diverged.push((i, own.path.clone()));

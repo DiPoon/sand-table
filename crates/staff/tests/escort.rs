@@ -138,6 +138,11 @@ impl Game {
         all.find(|d| d.id == DivisionId(id)).unwrap()
     }
 
+    fn at_or_gone(&self, id: u32) -> Option<usize> {
+        let d = self.state.division(DivisionId(id))?;
+        Some(d.location.index())
+    }
+
     fn remove(&mut self, id: u32) {
         self.state.divisions.retain(|d| d.id != DivisionId(id));
     }
@@ -2102,58 +2107,246 @@ fn who_is_in_the_fight_already_wins_the_shore_back() {
     }
 }
 
-/// 바다에 닿지 않는 도중의 칸에 들어가 싸워도 같다. 거기서 우리 해안으로 나갈 수 있고 가던 길이 남아 있어도, 이기기 전에는 지나가지 않는다.
+/// 바다에 닿지 않는 도중의 칸에 들어갔고 그 너머의 우리 해안으로 가던 길이 남았으면, 그 길을 잇고 호위에도 남아 함께 건넌다.
 #[test]
-fn who_fights_on_the_way_to_the_shore_is_not_called_out() {
-    for road_is_left in [false, true] {
-        for restarts in [false, true] {
-            let mut g = Game::new(&[0, PIER], &[LAST]);
-            g.escort(&[3], &[1, 2], BEACH).unwrap();
-            g.step();
-            g.foes_at(1);
-            g.tire_foes();
-            g.fights_at(1, 0, 1);
-            if road_is_left {
-                g.own_mut(1).path = [p(PIER)].into();
-            }
-            if restarts {
-                g.restart();
-            }
-            assert_eq!(g.breaks(), [(vec![1], Unguarded::ShoreLost)]);
-            assert_eq!(g.only().troops, [DivisionId(2)]);
-            g.until("the way is ours again", |g| {
-                g.fights_on(1);
-                assert_eq!(g.at(1), 1);
-                g.state.provinces[1].controller == Some(side(0))
-            });
+fn who_fights_on_the_way_to_the_shore_keeps_the_way_it_has() {
+    for restarts in [false, true] {
+        let mut g = Game::new(&[0, PIER], &[LAST]);
+        g.escort(&[3], &[1, 2], BEACH).unwrap();
+        g.until("it walks on", |g| g.at(1) == 1);
+        g.foes_at(1);
+        let tick = g.state.tick;
+        g.own_mut(1).entry = Some(sim::Entry { from: p(0), tick });
+        if restarts {
+            g.restart();
         }
+        g.until("both are over", |g| {
+            assert_eq!(g.broken(), []);
+            [1, 2].iter().all(|&id| g.at(id) == BEACH)
+        });
     }
 }
 
-/// 멈추라는 명령이 닿기 전에 들어간 사단도 불러내지 않는다.
+/// 도중의 칸도 그다음 칸도 빼앗겼으면, 이긴 다음에 그다음 칸을 치러 가지 않는다.
 #[test]
-fn who_got_in_before_the_order_came_is_not_called_out() {
-    let mut inside = 0;
-    for before in 0..12 {
-        let mut g = island(true);
-        g.wait(before);
-        if g.at(4) != 2 {
-            break;
+fn who_wins_on_the_way_does_not_storm_the_next_province() {
+    let mut g = Game::new(&[0, 0], &[LAST]);
+    g.escort(&[3], &[1, 2], BEACH).unwrap();
+    g.step();
+    g.foes_at(1);
+    g.tire_foes();
+    g.state.provinces[PIER].controller = Some(side(1));
+    g.fights_at(1, 0, 1);
+    g.own_mut(1).path = [p(PIER)].into();
+    assert_eq!(g.breaks(), [(vec![1, 2], Unguarded::ShoreLost)]);
+    g.until("it has won", |g| {
+        g.state.provinces[1].controller == Some(side(0))
+    });
+    g.wait(60);
+    assert_eq!((g.at(1), g.at(2)), (1, 0));
+}
+
+/// 늦은 뷰를 읽는 참모가 한 판에서 낸 것.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Told {
+    /// 적의 것임을 알면서 그 칸으로 가라고 한 수.
+    into_the_enemy: u32,
+    /// 적의 칸에서 싸우는 것을 알면서 새 길을 준 수.
+    out_of_a_fight: u32,
+    /// 적의 칸에 들어간 수.
+    entered: u32,
+}
+
+/// 플레이어가 싸움에서 불러낸 사단이 나오기 전에 군함을 잃으면, 바로 앞바다로 나와 선다. 군함 없이 모일 바다까지 가지 않는다.
+#[test]
+fn who_was_told_to_cross_from_a_fight_comes_out_no_further_without_the_fleet() {
+    let mut g = island(false);
+    g.foes_at(3);
+    g.fights_at(4, 2, 3);
+    assert_eq!(g.breaks(), [(vec![4], Unguarded::ShoreLost)]);
+    g.escort(&[5], &[1, 2, 3, 4], 13).unwrap();
+    g.step();
+    assert_eq!((g.at(4), g.only().gather), (3, p(10)));
+    g.remove(5);
+    assert_eq!(g.breaks(), [(vec![1, 2, 3, 4], Unguarded::Worn)]);
+    g.until("it is out", |g| g.at(4) != 3);
+    g.wait(60);
+    assert_eq!((g.at(4), g.own(4).path.len()), (4, 0));
+}
+
+/// 해안을 빼앗기고 이만큼 뒤에 일어나는 일.
+#[derive(Debug, Default, Clone, Copy)]
+struct Then {
+    /// 다시 접속한다.
+    restart: Option<usize>,
+    /// 군함을 잃는다.
+    sunk: Option<usize>,
+    /// 플레이어가 함께 건너라고 다시 누른다. 싸우던 사단은 불러낸다.
+    again: Option<usize>,
+}
+
+/// 섬 0~3의 모양.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shores {
+    /// 3에서만 배를 탄다. 0에서 오는 사단은 1과 2를 지난다.
+    One,
+    /// 0에서도 탄다.
+    Two,
+    /// 0에서도 타고, 0과 2, 1과 3도 이어져 있어 여러 길로 돌아갈 수 있다.
+    Ring,
+}
+
+/// 섬에서 `take` 틱 뒤에 칸 `at`을 빼앗고, 뷰와 답을 `lag`틱 늦게 읽는다.
+fn lost_while_late(shores: Shores, at: usize, take: usize, lag: usize, then: Then) -> Told {
+    let mut world = grid(14, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    world.initial_control[13] = Some(side(1));
+    if shores == Shores::Ring {
+        for (a, b) in [(0, 2), (1, 3)] {
+            world.provinces[a].edges.push(edge(b));
+            world.provinces[b].edges.push(edge(a));
+            for of in [a, b] {
+                world.provinces[of].edges.sort_by_key(|e| e.to);
+            }
         }
-        g.foes_at(3);
-        g.tire_foes();
-        g.late(6);
-        if g.at(4) != 3 {
+    }
+    for sea in 4..=12 {
+        let beside: &[usize] = if sea == 4 && shores != Shores::One {
+            &[0, 3, 5]
+        } else {
+            &[sea - 1, sea + 1]
+        };
+        flood(&mut world, sea, beside);
+    }
+    let starts = match shores {
+        Shores::One => [10, 0, 1, 3],
+        Shores::Two | Shores::Ring => [10, 2, 1, 3],
+    };
+    let troops = starts.map(|at| (at, UnitTypeId(0)));
+    let mut g = Game::on(world, &troops, &[12]);
+    g.escort(&[5], &[1, 2, 3, 4], 13).unwrap();
+    g.staff.expect_answers();
+    let mut read = g.view();
+    let mut unread = std::collections::VecDeque::new();
+    let mut given = 0;
+    let mut told = Told::default();
+    for tick in 0..take + 90 {
+        if tick == take {
+            g.foes_at(at);
+        }
+        let ours = |view: &View, p: ProvinceId| {
+            (4..=12).contains(&p.index()) || view.provinces[p.index()].controller == Some(side(0))
+        };
+        let now = |after: Option<usize>| after.is_some_and(|after| tick == take + after);
+        if now(then.sunk) && g.at_or_gone(5).is_some() {
+            g.remove(5);
+        }
+        if now(then.again) {
+            let _ = g.escort(&[5], &[1, 2, 3, 4], 13);
+        }
+        let orders = g.staff.commands();
+        for order in &orders {
+            let sim::Order::March { division, path, .. } = order else {
+                continue;
+            };
+            told.into_the_enemy += u32::from(!ours(&read, path[0]));
+            let seen = read.division(*division).unwrap();
+            // 플레이어가 불러낸 사단은 새 길을 받아 나온다.
+            let called = then.again.is_some_and(|after| tick >= take + after);
+            // 호위에서 빠져 멈추라고 한 사단이 늦게 듣고 들어갔을 때 다시 접속하면, `X`를 누른 것으로 읽어 온 데로 물러나게 한다. 호위의 일이 아니다.
+            let own = seen.own.as_ref().unwrap();
+            let escorted = g.staff.escorts().iter();
+            let escorted = escorted.flat_map(|e| &e.troops).any(|id| id == division);
+            let steps_back = then.restart.is_some_and(|after| tick > take + after)
+                && !escorted
+                && own.entered_from == Some(path[0]);
+            let knows = !ours(&read, seen.province);
+            told.out_of_a_fight += u32::from(knows && !called && !steps_back);
+        }
+        // 이 판에서 참모가 내는 것은 이동과 정지뿐이다.
+        let first = given + 1;
+        given += u32::try_from(orders.len()).unwrap();
+        let commands: Vec<_> = orders
+            .into_iter()
+            .map(|order| Command {
+                faction: side(0),
+                order,
+            })
+            .collect();
+        let before: Vec<_> = (1..=4).map(|id| g.at_or_gone(id)).collect();
+        g.engine.step(&mut g.state, &commands);
+        for (id, before) in (1..=4).zip(before) {
+            let now = g.at_or_gone(id);
+            let fights = now != before && now == Some(at) && tick >= take;
+            told.entered += u32::from(fights && g.own(id).entry.is_some());
+        }
+        if now(then.restart) {
+            unread.clear();
+            g.restart();
+            g.staff.expect_answers();
+            (read, given) = (g.view(), 0);
             continue;
         }
-        inside += 1;
-        g.until("the shore is ours again", |g| {
-            assert!(g.own(4).entry.is_none() || g.own(4).path.is_empty());
-            assert_eq!(g.at(4), 3);
-            g.state.provinces[3].controller == Some(side(0))
-        });
+        unread.push_back((first..=given, g.view()));
+        while unread.len() > lag {
+            let answered;
+            (answered, read) = unread.pop_front().unwrap();
+            for number in answered {
+                g.staff.hear(number);
+            }
+            g.staff.observe(&read);
+        }
     }
-    assert!(inside > 0);
+    told
+}
+
+/// 뷰가 아무리 늦어도, 언제 다시 접속해도, 빼앗긴 것을 아는 칸으로 들여보내지 않고 싸우는 것을 아는 사단에게 새 길을 주지 않는다. 이미 그 칸을
+/// 나온 사단을 도로 들여보내지도 않는다.
+#[test]
+fn nobody_is_sent_into_a_lost_province_however_late_the_views() {
+    let then = |restart, sunk, again| Then {
+        restart,
+        sunk,
+        again,
+    };
+    let thens = [
+        then(None, None, None),
+        then(Some(1), None, None),
+        then(Some(4), None, None),
+        then(Some(9), None, None),
+        then(None, Some(3), None),
+        then(None, Some(9), None),
+        then(None, None, Some(6)),
+        then(None, Some(9), Some(6)),
+        then(Some(8), None, Some(6)),
+        then(Some(14), Some(12), Some(6)),
+    ];
+    let mut entered = 0;
+    let mut wrong = Vec::new();
+    for shores in [Shores::One, Shores::Two, Shores::Ring] {
+        for at in 0..=3 {
+            for take in [0, 6, 14] {
+                for lag in [0, 2, 5, 8, 11, 14, 20, 30] {
+                    for then in thens {
+                        let told = lost_while_late(shores, at, take, lag, then);
+                        entered += told.entered;
+                        if told.into_the_enemy + told.out_of_a_fight > 0 {
+                            wrong.push((shores, at, take, lag, then, told));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let sum = |of: fn(&Told) -> u32| wrong.iter().map(|w| of(&w.5)).sum::<u32>();
+    let (into, out) = (sum(|t| t.into_the_enemy), sum(|t| t.out_of_a_fight));
+    let few = &wrong[..wrong.len().min(6)];
+    assert!(
+        wrong.is_empty(),
+        "into {into}, out {out} in {} of the games, {entered} entered: {few:#?}",
+        wrong.len()
+    );
+    assert!(entered > 0);
 }
 
 /// 직접 우클릭한 사단은 적의 칸을 지나 그 너머의 우리 땅으로 간다. 이기지 않고도 나올 수 있다(rules.md §1). 호위에 들어 있던 사단도 같다.

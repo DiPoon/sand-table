@@ -49,9 +49,6 @@ pub(crate) struct Fleets {
     pub escorts: Vec<Escort>,
     /// 이번 뷰에 깨진 호위.
     pub broken: Vec<Broken>,
-    /// 적의 칸에서 싸우다가, 군함과 함께 건너라는 우클릭으로 불려 나오는 사단. 스스로 들어간 사단은 불러내지 않으므로 가려 둔다. 맡겨 두는
-    /// 계획에는 넣지 않는다: 나오기까지는 몇 틱이고, 그사이에 다시 접속하면 싸움을 잇는다.
-    pub called_out: Vec<DivisionId>,
     /// 이번 뷰에 모두 내려 끝난 호위.
     pub landed: Vec<Landed>,
     /// 지난 뷰에 보인, 쫓기는 적과 있던 칸.
@@ -66,7 +63,6 @@ impl Fleets {
     pub(crate) fn to_keep(&self) -> Self {
         Self {
             broken: Vec::new(),
-            called_out: Vec::new(),
             landed: Vec::new(),
             sighted: Vec::new(),
             ..self.clone()
@@ -180,7 +176,6 @@ impl Desk {
             chases: Vec::new(),
             escorts: Vec::new(),
             broken: Vec::new(),
-            called_out: Vec::new(),
             landed: Vec::new(),
             sighted: Vec::new(),
             newest: left.last().map(|&(id, _)| id),
