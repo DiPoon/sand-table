@@ -138,6 +138,21 @@ describe("the staff in the thread of the line", () => {
     expect(marches(await ask({ message: next() })), "on the way again").toBe(0);
   });
 
+  it("takes or refuses each of the orders given at one go in turn, and thinks once about all", () => {
+    const calls: string[] = [];
+    const nothing = new Uint8Array();
+    const staff = {
+      order: ([refusal]: Uint8Array) => (calls.push("order"), refusal),
+      commands: () => (calls.push("commands"), nothing),
+      plan: () => (calls.push("plan"), nothing),
+      keep: () => void calls.push("keep"),
+    } as unknown as Staff;
+    const orders = (...refusals: number[]) => answer(staff, { orders: refusals.map((r) => new Uint8Array([r])) });
+    expect(orders(0, 7, 0)).toMatchObject({ refusals: [0, 7, 0], plan: nothing });
+    expect(calls.splice(0)).toEqual(["order", "order", "order", "commands", "plan", "keep"]);
+    expect(orders(7, 7).plan, "nothing changed").toBeUndefined();
+  });
+
   it("hears of what does not come before the view that comes with it, and writes one plan for all", () => {
     const calls: string[] = [];
     const nothing = new Uint8Array();
