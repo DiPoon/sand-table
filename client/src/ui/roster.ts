@@ -44,6 +44,7 @@ export class Roster {
   /** The divisions whose rows are in sight, or nearly. */
   private readonly near = new Set<number>();
   private readonly sight: IntersectionObserver;
+  private height = 0; // of a row that was laid out
   private store: Store | null = null; // of the last view drawn
   /** Those whose rows are marked. */
   private marked: ReadonlySet<number> = new Set();
@@ -99,8 +100,13 @@ export class Roster {
     });
   }
 
-  /** Rows that come into sight say what is so now. */
+  /** Rows that come into sight say what is so now, and how high a row is with the font of this browser. */
   private scrolled(seen: IntersectionObserverEntry[]) {
+    const height = seen.find((e) => e.isIntersecting)?.boundingClientRect.height;
+    if (height && height !== this.height) {
+      this.height = height;
+      this.list.style.setProperty("--row", `${height}px`);
+    }
     for (const { target, isIntersecting } of seen) {
       const id = Number((target as HTMLElement).dataset.division);
       if (!isIntersecting) this.near.delete(id);

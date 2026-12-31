@@ -65,6 +65,33 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
     await expect(row(page, at).locator(".minibars")).toHaveAttribute("title", /^병력 .* \/ .* · 조직력 .* \/ /);
   });
 
+  await test.step("a row that is not laid out is as high as one that is, with any font", async () => {
+    // A copy that is kept from being laid out is as high as the browser takes a row to be that it has not seen.
+    const heights = () => page.locator(".roster-list li[data-division]").first().evaluate((li) => {
+      const copy = li.cloneNode(true) as HTMLElement;
+      copy.style.contentVisibility = "hidden";
+      li.parentElement!.append(copy);
+      const unseen = copy.offsetHeight;
+      copy.remove();
+      return { left: getComputedStyle(li).contentVisibility, unseen, seen: (li as HTMLElement).offsetHeight };
+    });
+    /** Lists the corps anew. */
+    const height = async () => {
+      await page.evaluate(() => window.sandtable.selectArmy(0));
+      await expect(page.locator(".roster")).toBeHidden();
+      await card(page, first).click();
+      await expect.poll(async () => { const h = await heights(); return h.unseen - h.seen; }).toBe(0);
+      const { left, seen } = await heights();
+      expect(left).toBe("auto"); // the browser leaves out those far from sight
+      return seen;
+    };
+    const usual = await height();
+    const style = await page.addStyleTag({ content: ".roster-list .name { line-height: 40px; }" });
+    expect(await height()).toBeGreaterThan(usual);
+    await style.evaluate((s) => (s as HTMLElement).remove());
+    expect(await height()).toBe(usual);
+  });
+
   await test.step("picked by type and with Ctrl, they go to a corps by the number keys and leave the list", async () => {
     for (const corps of [...others, third, second]) {
       await card(page, corps).click();

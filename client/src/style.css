@@ -1991,6 +1991,10 @@ canvas.drawing ~ .panel.listing {
   border-radius: 5px;
   background: var(--panel-2);
   cursor: pointer;
+  /* A corps can have thousands of divisions: the browser lays out only the rows near those in sight.
+     The others are as high as one that was (Roster.scrolled), without its padding. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(var(--row, 42px) - 8px);
 }
 .roster-list li[data-division]:hover,
 .roster-list li[data-division]:focus-visible {
