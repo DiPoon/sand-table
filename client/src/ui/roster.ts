@@ -45,6 +45,7 @@ export class Roster {
   private near: ReadonlySet<number> = new Set();
   private items: HTMLElement[] = []; // of the list, from its top
   private height = 0; // of a row that was laid out
+  private unseen = false; // look() found the list off the screen
   private store: Store | null = null; // of the last view drawn
   /** Those whose rows are marked. */
   private marked: ReadonlySet<number> = new Set();
@@ -98,6 +99,7 @@ export class Roster {
     this.list.addEventListener("keydown", (e) => {
       const id = this.idAt(e);
       if (id !== undefined && e.key === "Enter") this.choose(id, e.ctrlKey || e.metaKey, e.shiftKey);
+      this.jump(e);
     });
   }
 
@@ -108,7 +110,8 @@ export class Roster {
    */
   private look(again = true) {
     const { scrollTop, clientHeight } = this.list;
-    if (!clientHeight) return; // not on the screen
+    this.unseen = !clientHeight;
+    if (this.unseen) return;
     const from = this.at(scrollTop - AHEAD);
     const to = this.at(scrollTop + clientHeight + AHEAD);
     const near = new Set(this.items.slice(from, to + 1).flatMap((li) => (li.dataset.division ? Number(li.dataset.division) : [])));
@@ -127,6 +130,30 @@ export class Roster {
     this.height = height;
     this.list.style.setProperty("--row", `${height}px`);
     if (again) this.look(false); // that moved the rows
+  }
+
+  /**
+   * Home and End, and a page key held down, go there at once. The browser would glide there, up to thousands of
+   * pixels from one frame to the next: it shows the list further on before look() hears of it, and only empty rows.
+   */
+  private jump(e: KeyboardEvent) {
+    if (e.shiftKey || e.altKey || e.metaKey) return; // the browser does not scroll by these
+    const { scrollTop, scrollHeight, clientHeight } = this.list;
+    const page = Math.max(clientHeight * 0.875, clientHeight - 40); // as far as the browser goes
+    let to: number;
+    if (e.key === "Home") to = 0;
+    else if (e.key === "End") to = scrollHeight;
+    else if (e.key === "PageUp" && e.repeat) to = scrollTop - page;
+    else if (e.key === "PageDown" && e.repeat) to = scrollTop + page;
+    else return;
+    e.preventDefault();
+    this.list.scrollTop = to;
+    this.look();
+  }
+
+  /** The panel with the list is on the screen. If it was not when the rows were made, those in sight are still empty. */
+  uncovered() {
+    if (this.unseen) this.look();
   }
 
   /** The last item that begins at or above this height of the list, or else the first. */
