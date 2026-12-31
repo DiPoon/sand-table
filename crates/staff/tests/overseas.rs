@@ -303,9 +303,9 @@ fn land_without_a_port_gets_nothing_by_sea() {
     assert_eq!((game.strength(1), game.lack(1)), (5000, Some(Lack::Cut)));
 }
 
-/// 항구에 재고가 없어도 그 땅의 안쪽에 있으면 거기서부터 실어 보낸다.
+/// 항구에 재고가 없어도 그 땅의 안쪽에 있으면, 항구로 가져오면서 배에 싣는다. 배는 늘 항구에서 떠난다.
 #[test]
-fn it_loads_what_lies_inland() {
+fn what_lies_inland_goes_through_the_port() {
     let mut world = island();
     world.provinces[0].hub = 1;
     let mut game = Match::new(world);
@@ -313,10 +313,61 @@ fn it_loads_what_lies_inland() {
     game.state.provinces[0].stock = 2000 * PRODUCT;
     game.hurt(1, 5000);
     game.look();
-    game.until("it leaves the inland hub", 10, |g| {
-        g.voyages().contains(&(0, PORT))
-    });
+    game.until("a ship leaves", 10, |g| g.voyages() == [(HOME, PORT)]);
+    assert_eq!(game.lack(1), Some(Lack::Coming));
     game.until("the division gets some", 100, |g| g.strength(1) > 5000);
+    // 기다리는 배를 마른 것으로 보고 거두지 않는다.
+    assert_eq!(game.cancelled, 0);
+}
+
+/// 본토의 항구 둘레에서 사단들이 쉬지 않고 재고를 써도 배는 날마다 떠난다. 항구로 가져온 배의 몫을 그 사단들에게 도로
+/// 나누어 주거나, 그들이 쓸 것을 배의 몫으로 세면, 안쪽에 재고가 남아도는데도 섬은 비어 있게 된다.
+#[test]
+fn what_is_meant_for_the_ship_is_not_shared_out_at_home() {
+    // 항구까지의 철도, 사단이 선 칸들, 적 군함, 날마다 닿아야 하는 양.
+    for (rail, troops, warship, least) in [
+        (3, &[20, 21, 22][..], 0, 2500),
+        (3, &[20, 21, 22], 1, 1800),
+        (1, &[20], 0, 900),
+        (1, &[20], 1, 100), // 철도가 가늘어 항구에 모은 다음 떠난다
+    ] {
+        // 본토의 항구는 20 하나이고, 재고는 안쪽의 허브 23에만 있다.
+        let mut world = archipelago(&[(4, warship)]);
+        (world.provinces[0].factory, world.provinces[HOME].hub) = (0, 0);
+        flood(&mut world, 2, &[20]);
+        flood(&mut world, 15, &[]); // 섬과 본토는 땅으로 이어지지 않는다
+        (world.provinces[20].hub, world.provinces[23].hub) = (2, 3);
+        world.provinces[23].factory = 10;
+        (20..23).for_each(|at| add_rail(&mut world, at, at + 1, rail));
+        for &at in troops {
+            add_division(&mut world, 0, at, None);
+        }
+        let mut game = Match::new(world);
+        game.state.provinces[HOME].stock = 0;
+        let mut days = Vec::new();
+        for _ in 0..5 {
+            days.push(day(&mut game, |g| {
+                for d in g.state.divisions.iter_mut() {
+                    // 본토의 사단은 조금씩만 쓴다. 철도가 나르는 것을 다 쓰면 섬에 갈 것이 없는 것이 맞다.
+                    match d.location == p(4) {
+                        true => d.strength = 1000,
+                        false if d.faction == side(0) => d.strength -= 20,
+                        false => {}
+                    }
+                }
+                g.state.provinces[23].stock = 5000 * PRODUCT;
+                g.state.provinces[4].stock = 0;
+            }));
+        }
+        let least = days[1..].iter().all(|day| day.0 >= least);
+        assert!(least, "rail {rail}, {warship} warships: {days:?}");
+        // 배가 아직 싣지 못했어도 항구로 오는 것이 있으면 거두고 다시 걸지 않는다.
+        assert!(
+            warship > 0 || game.cancelled == 0,
+            "{} cancelled",
+            game.cancelled
+        );
+    }
 }
 
 /// 바닷길에 하루에 지나갈 만큼만 걸고, 이미 바다에 있는 것을 세어 필요한 만큼만 보낸다.
@@ -655,13 +706,17 @@ fn many_blockaded_ports_do_not_multiply_the_losses() {
                 .retain(|d| d.faction == side(0) || d.location != p(24));
         }
         game.step();
+        // 막힌 바다는 막힌 것으로 남는다. 시험할 것을 모으느라 열린 바다로 갈 재고를 쥐면, 재고가 없는 것으로 오락가락한다.
+        assert!(
+            tick < 200 || game.staff.shut_ports().contains(&p(4)),
+            "{tick}"
+        );
         let sunk = &game.state.factions[0].sunk;
         days[tick / 24] += sunk.iter().map(|loss| loss.amount).sum::<i64>() / PRODUCT;
     }
     assert!(days[1..].iter().all(|&day| day <= 200), "{days:?}");
     // 열린 곳은 차례가 와서 찾아낸다.
     assert!(!game.staff.shut_ports().contains(&p(25)), "{days:?}");
-    assert!(game.staff.shut_ports().contains(&p(4)));
 }
 
 /// 군함 하나는 견딘다. 보이지 않아도, 보여도 그렇다.
@@ -1417,7 +1472,8 @@ fn the_first_port_of_an_island_is_built_from_the_mainland() {
     game.until("the divisions are whole", 600, |g| {
         g.strength(1) == 10_000 && g.strength(2) == 10_000
     });
-    assert!(game.shipped < 80, "{} orders", game.shipped);
+    // 안쪽의 것은 항구까지와 배로, 둘씩 건다.
+    assert!(game.shipped < 100, "{} orders", game.shipped);
 }
 
 /// 거기 선 사단이 칸의 재고를 모두 쓰고 있어도, 자동 생산은 그 공사를 멈춰 두지 않는다. 멈춘 공사에는 배가 내리지 못한다.
@@ -1446,6 +1502,96 @@ fn a_hungry_division_does_not_hold_the_first_port_up() {
 }
 
 /// 다친 군함이 조금씩 가라앉혀도, 배가 내리는 동안에는 공사를 멈춰 두지 않는다.
+/// 첫 항구를 짓는 동안 같은 본토의 항구에서 다른 섬으로도 배가 떠나는 장면에서, 첫 항구가 서는 틱.
+///
+/// ```text
+/// 0 공장과 재고  1  2  3 항구  4 바다  5 바다  6 항구(섬)  7 섬  8 바다  9 첫 항구를 지을 섬  10 바다  11 적의 땅
+/// ```
+///
+/// 바다 4에서 5와 8로 갈라진다. 본토의 항구에 선 사단은 하나마다 틱에 26씩 잃는다.
+fn first_port_beside(rail: u8, others: usize, at_home: usize) -> Option<u64> {
+    let mut world = grid(12, 1, 2, 0);
+    world.unit_types = vec![infantry()];
+    world.initial_stock = 0;
+    for (index, province) in world.provinces.iter_mut().enumerate() {
+        (province.factory, province.hub) = (0, 0);
+        for edge in &mut province.edges {
+            edge.rail = None;
+        }
+        world.initial_control[index] = Some(side(usize::from(index == 11)));
+    }
+    flood(&mut world, 4, &[3]);
+    flood(&mut world, 5, &[4, 6]);
+    flood(&mut world, 8, &[4, 9]);
+    flood(&mut world, 10, &[]);
+    (world.provinces[0].factory, world.provinces[0].hub) = (5, 5);
+    (world.provinces[3].hub, world.provinces[6].hub) = (2, 2);
+    world.provinces[11].factory = 1;
+    (0..3).for_each(|at| add_rail(&mut world, at, at + 1, rail));
+    add_rail(&mut world, 6, 7, 3);
+    add_army(&mut world, 0, "A");
+    (0..others).for_each(|_| add_division(&mut world, 0, 7, None));
+    add_division(&mut world, 0, 9, None);
+    (0..at_home).for_each(|_| add_division(&mut world, 0, 3, None));
+    let mut game = Match::new(world);
+    game.state.provinces[HOME].stock = 0;
+    game.state.provinces[0].stock = 10_000 * PRODUCT;
+    for division in &mut game.state.divisions {
+        if division.location != p(3) {
+            division.strength = 3000;
+        }
+    }
+    let build = Basic::Build {
+        facility: sim::Build::Hub,
+        provinces: vec![p(9)],
+        level: 1,
+        by: None,
+    };
+    let build = Command {
+        faction: side(0),
+        order: build,
+    };
+    let result = game.engine.step(&mut game.state, &[build]);
+    assert_eq!(result.rejections, []);
+    game.look();
+    for _ in 0..240 {
+        if game.state.provinces[9].hub > 0 {
+            return Some(game.state.tick);
+        }
+        for division in &mut game.state.divisions {
+            if division.location == p(3) {
+                division.strength -= 26;
+            }
+        }
+        game.state.provinces[0].stock = 10_000 * PRODUCT; // 재고가 모자라서 늦는 것은 여기서 묻지 않는다
+        game.step();
+    }
+    None
+}
+
+/// 본토에서 가져온 첫 항구의 몫을 다른 섬으로 가는 배나 항구의 사단이 먼저 써도, 다시 걸어 제때 짓는다. 혼자면 76틱이다.
+#[test]
+fn a_first_port_is_not_starved_by_others_at_the_port_it_ships_from() {
+    // 항구까지의 철도, 다른 섬의 사단, 본토의 항구에 선 사단.
+    for (rail, others, at_home) in [
+        (1, 1, 0),
+        (2, 1, 0),
+        (2, 3, 0),
+        (3, 3, 0),
+        (2, 0, 3),
+        (3, 0, 3),
+        (2, 3, 1),
+        (3, 3, 1),
+        (3, 3, 3),
+    ] {
+        let built = first_port_beside(rail, others, at_home);
+        assert!(
+            built.is_some_and(|tick| tick <= 90),
+            "rail {rail}, {others} beside, {at_home} at home: {built:?}"
+        );
+    }
+}
+
 #[test]
 fn a_hub_that_ships_land_at_is_not_held_back() {
     let mut game = first_port(|world| {

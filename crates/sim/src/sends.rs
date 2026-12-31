@@ -154,7 +154,8 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
     let mut crossed = Vec::new();
     // 바다를 지나는 것은 맞고 남은 만큼만 닿는다. 모두 정해질 때까지 받는 칸에 넣지 않고 자리만 잡아 둔다.
     let mut afloat = Vec::new();
-    // 같은 칸으로 와도 재고가 될 것과 첫 항구의 공사에 바로 들어갈 것은 따로 센다: 하나가 다른 하나의 자리를 줄이지 않는다.
+    // 짓고 있는 항구로는 배로 온 것이 공사에 바로 들어가고, 땅으로 온 것은 재고가 된다. 같은 칸으로 와도 따로 센다: 하나가 다른
+    // 하나의 자리를 줄이지 않는다.
     let mut expected: BTreeMap<(ProvinceId, bool), i64> = BTreeMap::new();
     for (index, sends) in state.sends.iter_mut().enumerate() {
         let owner = Some(FactionId::from_index(index));
@@ -169,9 +170,9 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
                 let ours = provinces[p.index()].controller == owner;
                 (ours && (!embattled[p.index()] || p == send.to())) || world.is_sea(p)
             };
-            // 배는 자기 항구에서만 싣고 내린다. 누구의 칸인지는 `open`이 본다.
+            // 배는 내 항구에서 떠나 내 항구에 내린다. 누구의 칸인지는 `open`이 본다.
             let port = |p: ProvinceId| provinces[p.index()].hub > 0 && world.is_harbor(p);
-            // 다만 항구를 짓고 있는 해안에는 그 공사의 몫을 내린다. 싸우는 동안에는 공사가 멈추므로 내리지 않는다.
+            // 짓고 있는 항구에는 그 공사의 몫만 내린다. 싸우는 동안에는 공사가 멈추므로 내리지 않는다.
             let books = &state.factions[index];
             let quay = quay(world, provinces, books, &send.path).filter(|_| !embattled[to]);
             let bound = (send.to(), quay.is_some());
@@ -245,9 +246,9 @@ pub(crate) fn run(world: &World, state: &mut State, embattled: &[bool], roads: &
     }
 }
 
-/// 바다에서 바로 닿는 이 길의 끝이 항구를 짓고 있는 해안이면, 그 공사가 이번 틱에 더 받을 수 있는 양.
+/// 배로 가는 이 길의 끝이 짓고 있는 항구면, 그 공사가 이번 틱에 더 받을 수 있는 양.
 ///
-/// 허브가 하나도 없는 땅에도 첫 항구는 세울 수 있어야 한다. 내린 것은 칸의 재고가 되지 않고 바로 공사에 들어간다: 재고가 되면
+/// 내린 것은 칸의 재고가 되지 않고 바로 공사에 들어간다: 재고가 되면
 /// 거기 선 사단이 먼저 써서, 짓지 않고 보급만 받는 길이 된다.
 fn quay(
     world: &World,
@@ -326,7 +327,7 @@ fn raid(world: &World, state: &mut State, afloat: &[(usize, usize)]) {
 /// (256)까지다.
 pub const MAX_STEPS_A_TICK: usize = 256 * 128;
 
-/// 보내기 명령의 길과 양이 맞는가. 누구의 칸인지는 보지 않는다: 열리지 않은 길이면 기다린다.
+/// 보내기 명령의 길과 양이 맞는가. 누구의 칸인지도, 항구가 있는지도 보지 않는다: 열리지 않은 길이면 기다린다.
 pub(crate) fn check(world: &World, path: &[ProvinceId], amount: i64) -> Result<(), Reject> {
     let rules = &world.rules.economy;
     if !(2..=rules.max_route).contains(&path.len()) || !(1..=rules.max_send).contains(&amount) {
@@ -339,13 +340,17 @@ pub(crate) fn check(world: &World, path: &[ProvinceId], amount: i64) -> Result<(
         Some(step) => step.by_ship || world.passable(pair[0]),
         None => false,
     };
-    // 바다에는 쌓아 둘 곳이 없다.
+    // 배는 항구에서 떠나 항구에 내린다. 바다를 지나는 보내기는 양 끝만 땅이고 그 사이는 모두 바다다. 바다에는 쌓아 둘 곳이
+    // 없으므로 끝이 바다일 수도 없다.
+    let at_sea = path.iter().filter(|&&p| world.is_sea(p)).count();
+    let between = path.len() - 2;
     let ends_ashore = !world.is_sea(path[0]) && !world.is_sea(path[path.len() - 1]);
+    let whole = ends_ashore && (at_sea == 0 || at_sea == between);
     // 같은 칸을 두 번 지나면 한 구간의 용량을 두 번 쓰게 된다.
     let mut once = path.to_vec();
     once.sort_unstable();
     once.dedup();
-    if !ends_ashore || once.len() != path.len() || !path.windows(2).all(joined) {
+    if !whole || once.len() != path.len() || !path.windows(2).all(joined) {
         return Err(Reject::InvalidRoute);
     }
     Ok(())
