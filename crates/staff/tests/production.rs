@@ -1968,6 +1968,36 @@ fn what_was_raised_where_products_are_gathered_is_raised_elsewhere() {
     }
 }
 
+/// 먼저 모으는 허브에서 아직 들어간 것이 없어 보이는 창설도, 멈춘 것이 뷰에 보인 다음에야 거둔다. 멈추라는 명령이 가는 사이에 받은
+/// 것이 있으면 거두지 않고 멈춰 둔다: 만들던 사단을 거두면 들어간 것이 사라진다.
+#[test]
+fn what_arrives_while_the_order_to_stop_is_under_way_is_not_lost() {
+    // 목록은 여섯 틱마다 따진다. 모으기를 거는 때가 그 가운데 어디든 같다.
+    for wait in 0..6 {
+        let mut game = raising_near_the_front(false);
+        for _ in 0..wait {
+            game.state.provinces[2].stock = 0;
+            game.step(Vec::new());
+        }
+        let first = raises_at(&game, 2)[0].id;
+        assert_eq!(given(raises_at(&game, 2)[0]), 0, "{wait}");
+        let province = p(2);
+        game.order(Order::Rally { province, on: true });
+        game.state.provinces[2].stock = 0;
+        game.run(1);
+        let late = game.lose(); // 한 틱 늦게 닿는다
+        game.state.provinces[2].stock = game.world().rules.economy.storage(3);
+        game.step(Vec::new());
+        let got = given(raises_at(&game, 2)[0]);
+        assert!(got > 0, "{wait}");
+        game.step(late);
+        game.run(30);
+        let kept = raises_at(&game, 2);
+        assert!(kept.len() == 1 && kept[0].id == first, "{wait}: {kept:?}");
+        assert!(kept[0].paused() && given(kept[0]) >= got, "{wait}");
+    }
+}
+
 /// 군단까지 걸어갈 허브가 모두 먼저 모으는 곳이면 목록은 사단을 만들지 않고, 군단마다 그 까닭을 말한다. 아래의 줄은 기다리지 않는다.
 #[test]
 fn a_land_where_every_hub_gathers_raises_nothing_and_says_why() {
@@ -2016,6 +2046,32 @@ fn a_hub_that_gathers_does_not_make_the_others_look_empty() {
     for _ in 0..30 {
         (game.state.provinces[1].stock, game.state.provinces[2].stock) = (full / 5, full);
         game.step(Vec::new());
+        raised |= !raises_at(&game, 1).is_empty();
+    }
+    assert!(raised, "{:?}", game.progress(Line::Raise));
+}
+
+/// 허브가 없는 생산 시설의 칸은 그 평균에 처음부터 들지 않는다. 거기에 모으기를 걸었다고 해서 그 재고까지 빼면 평균이 낮아져, 빈
+/// 허브에서 만들기 시작한다.
+#[test]
+fn a_province_without_a_hub_that_gathers_does_not_lower_the_average() {
+    let mut game = raises_near_the_front();
+    let (province, on) = (p(0), true);
+    game.order(Order::Rally { province, on });
+    let mut list = game.staff.production().clone();
+    list.stock = 100;
+    game.give(&list);
+    let full = game.world().rules.economy.storage(3);
+    let storage = game.world().rules.economy.storage(0);
+    let mut raised = false;
+    for _ in 0..30 {
+        let provinces = &mut game.state.provinces;
+        assert_eq!(provinces[0].hub, 0);
+        provinces[0].stock = storage;
+        // 2번은 평균의 절반보다 조금 적다. 0번의 500까지 빼면 그 절반을 넘는다.
+        (provinces[1].stock, provinces[2].stock) = (full, 1_900 * PRODUCT);
+        game.step(Vec::new());
+        assert!(raises_at(&game, 2).is_empty());
         raised |= !raises_at(&game, 1).is_empty();
     }
     assert!(raised, "{:?}", game.progress(Line::Raise));

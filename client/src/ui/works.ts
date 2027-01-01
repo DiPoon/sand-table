@@ -104,7 +104,12 @@ export function heldWhileGathering(store: Store, job: Job): boolean {
 /** How a job is getting on, or what holds it up. */
 export function jobStatus(store: Store, job: Job): { text: string; urgent: boolean } {
   const first = job.works[0];
-  if (first.id === 0) return { text: S.work.leftOff, urgent: false };
+  if (first.id === 0) {
+    // The list would go on with a factory, but not where the player gathers products.
+    const list = store.production.list.lines.some((l) => l.kind === ProductionKind.FACTORIES && l.on);
+    const gathers = list && first.kind === WorkKind.FACTORY && store.supply.rally.includes(first.province);
+    return { text: gathers ? S.work.leftWhileGathering : S.work.leftOff, urgent: false };
+  }
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) {
     if (!store.production.held.has(first.id)) return { text: S.work.paused, urgent: false };

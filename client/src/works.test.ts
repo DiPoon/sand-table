@@ -190,6 +190,22 @@ describe("what was spent before", () => {
     building.sent(1, building.railway([0, 1])!.cmds[0]);
     expect(building.leftovers()).toHaveLength(1);
   });
+
+  it("says that the list does not go on with a factory where products are gathered", () => {
+    const store = makeStore();
+    store.provinces[0].own = own({ factoryWork: 90, hubWork: 40 });
+    const said = () => store.building.leftovers().map((w) => [w.kind, jobStatus(store, store.building.jobs([w])[0]).text]);
+    const on = (on: boolean) => {
+      const lines = store.production.list.lines.map((l) => (l.kind === Line.FACTORIES ? { ...l, on } : l));
+      store.production = { ...store.production, list: { ...store.production.list, lines } };
+    };
+    on(true);
+    expect(said()).toEqual([[WorkKind.FACTORY, S.work.leftOff], [WorkKind.HUB, S.work.leftOff]]);
+    store.supply = { ...store.supply, rally: [0] };
+    expect(said()).toEqual([[WorkKind.FACTORY, S.work.leftWhileGathering], [WorkKind.HUB, S.work.leftOff]]);
+    on(false); // nothing waits for the gathering to end
+    expect(said()).toEqual([[WorkKind.FACTORY, S.work.leftOff], [WorkKind.HUB, S.work.leftOff]]);
+  });
 });
 
 describe("railways", () => {

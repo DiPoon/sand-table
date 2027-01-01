@@ -1046,6 +1046,7 @@ export const S = {
     heldWhileGathering: "먼저 모으는 칸 · 모으기를 거두면 이어짐",
     byList: "자동",
     leftOff: "짓다 만 것 · 다시 지으면 이어집니다",
+    leftWhileGathering: "짓다 만 것 · 먼저 모으는 칸 · 모으기를 거두거나 직접 지으면 이어짐",
     notYet: "적용된 뒤에 바꿀 수 있습니다",
     halted: "교전으로 멈춤",
     starting: "차례를 기다림",
