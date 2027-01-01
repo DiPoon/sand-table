@@ -68,13 +68,48 @@ pub struct ErrorMessage {
     pub fatal: bool,
 }
 
-/// 접속해 있는 참가자 하나.
+/// 참가자 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerInfo {
     /// 잡은 진영.
     pub faction: FactionId,
     /// 이름.
     pub name: String,
+    /// 자리에 없으면 어떻게 없는가.
+    pub absence: Option<Absence>,
+    /// 첫 판 따라 하기를 읽고 있는가. 대기실에서는 읽으려고 하는가다.
+    pub reading: bool,
+}
+
+/// 참가자가 자리에 없는 모양. 스스로 나간 사람은 참가자가 아니다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Absence {
+    /// 연결은 닫히지 않았는데 한동안 소식이 없다. 컴퓨터가 멈췄거나, 느린 망에서 큰 것을 받고 있다.
+    Silent,
+    /// 연결이 끊겼고 기다려도 돌아오지 않았다. 자리는 비어 있어, 다른 사람이 앉을 수도 있다.
+    Gone,
+}
+
+/// 무엇을 한 사람. 그때의 이름을 적어 둔다: 그 뒤에 나가거나 그 자리에 다른 사람이 앉을 수 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    /// 그때 잡고 있던 진영.
+    pub faction: FactionId,
+    /// 이름.
+    pub name: String,
+}
+
+/// 판이 멈춰 있는 까닭.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pause {
+    /// 이 사람이 멈췄다.
+    Player(Person),
+    /// 지휘하는 사람이 모두 끊기거나 조용해서 서버가 멈췄다. 껐다 켠 판도 그렇다.
+    Unattended,
+    /// 판을 두고 있던 이 사람의 연결이 끊기거나 조용해져서 서버가 멈췄다. 남은 사람이 기다릴지 이어 갈지 정한다.
+    Lost(Person),
+    /// 여럿이 하는 판에 첫 판 따라 하기를 읽는 사람이 있어서 서버가 멈춘 채 시작했다. 누가 아직 읽는지는 참가자의 목록에 있다.
+    Reading,
 }
 
 /// 방의 상태(`MatchStatus`). 바뀔 때마다 모두에게 보낸다.
@@ -82,17 +117,20 @@ pub struct PlayerInfo {
 pub struct Status {
     /// 단계.
     pub phase: Phase,
-    /// 일시정지했는가.
-    pub paused: bool,
-    /// 사람이 누른 것이 아니라, 지휘하는 사람이 모두 끊기거나 조용해서 서버가 멈췄는가. 멈춰 있을 때만 참이다.
-    pub unattended: bool,
+    /// 멈춰 있으면 그 까닭. 흐르거나 시작하기 전이면 `None`이다.
+    pub paused: Option<Pause>,
+    /// 마지막으로 판을 다시 흐르게 한 사람. 그런 적이 없거나 지금 멈춰 있으면 `None`이다.
+    pub resumed_by: Option<Person>,
     /// 배속(1부터).
     pub speed: u32,
+    /// 이 배속을 고른 사람. 판을 여는 배속 그대로면 `None`이다. 호스트의 이름으로 대신하지 못한다: 배속을 바꾼 호스트가
+    /// 바로 나가면 다음 상태의 호스트는 다른 사람이다.
+    pub speed_by: Option<Person>,
     /// 지금 틱.
     pub tick: u64,
     /// 호스트의 진영. 아무도 없으면 `None`이다.
     pub host: Option<FactionId>,
-    /// 접속해 있는 참가자. 진영 번호 순. 상대는 들지 않는다.
+    /// 참가자. 진영 번호 순. 시작한 판에서는 연결이 끊긴 사람도 남아 있다. 상대는 들지 않는다.
     pub players: Vec<PlayerInfo>,
     /// 대기실에서: 시작할 때 비어 있는 진영을 상대가 맡는가.
     pub fill: bool,

@@ -8,7 +8,7 @@ import { kept } from "./ui/nations";
 
 const status = (output: number[], winner: number | null, fell: number[] = []): Status => ({
   phase: MatchPhase.ENDED,
-  paused: false, unattended: false,
+  paused: false, pauseCause: 0,
   speed: 1,
   tick: 10,
   hostFaction: 1,

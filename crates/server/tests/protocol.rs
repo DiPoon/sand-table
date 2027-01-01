@@ -799,7 +799,8 @@ async fn the_token_before_works_until_the_welcome_is_read() {
     back.pump("alive still", |p| p.alive >= 2).await;
 }
 
-/// 읽지 않는 접속은 ping에 답하지 않는다. 모두 그러면 판이 멈추고, 연결은 그대로다. 할 말이 없는 서버는 1초마다 살아 있다고 알린다.
+/// 읽지 않는 접속은 ping에 답하지 않는다. 컴퓨터가 멈춘 사람이 그렇다. 한 사람이 그래도, 모두 그래도 판이 10초 안에 멈추고,
+/// 연결은 그대로다. 할 말이 없는 서버는 1초마다 살아 있다고 알린다.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_match_pauses_when_no_answer_comes_and_the_server_says_it_is_alive() {
     use pb::client_message::Msg;
@@ -811,14 +812,28 @@ async fn a_match_pauses_when_no_answer_comes_and_the_server_says_it_is_alive() {
     a.pump("alive in the lobby", |p| p.alive >= 2).await;
     a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
         .await;
-    b.pump("120 ticks", |p| p.tick() >= 120).await; // 6초쯤이다. 그동안 a는 읽지 않는다
+    // 이제부터 a는 읽지 않는다.
+    let began = std::time::Instant::now();
+    let cause = |p: &Player| p.status.as_ref().map(pb::MatchStatus::pause_cause);
+    b.pump("a is lost", |p| cause(p) == Some(pb::PauseCause::Lost))
+        .await;
+    assert!(began.elapsed() < Duration::from_secs(10));
+    let status = b.status.clone().unwrap();
+    assert_eq!(status.turned_by.unwrap().faction_id, 1);
+    assert_eq!(status.players[0].absence(), pb::Absence::Silent);
+    b.send(client_message(Msg::SetPause(pb::SetPause {
+        paused: false,
+    })))
+    .await;
     let tick = async || server.match_info("m").await.1.unwrap().tick;
     tokio::time::sleep(Duration::from_millis(6500)).await;
     let stopped = tick().await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(tick().await, stopped, "모두 조용하면 멈춘다");
-    let unattended = |p: &Player| p.status.as_ref().is_some_and(|s| s.paused && s.unattended);
-    a.pump("the cause", unattended).await;
+    a.pump("the cause", |p| {
+        cause(p) == Some(pb::PauseCause::Unattended)
+    })
+    .await;
     a.send(client_message(Msg::SetPause(pb::SetPause {
         paused: false,
     })))

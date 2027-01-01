@@ -195,6 +195,7 @@ test.describe.serial("web client", () => {
     // The match is running but paused: everybody left after the last test.
     await joinAs(page, "carol", "azure");
     await expect(page.locator(".lobby")).toBeHidden();
+    await expect(page.locator(".players .absent"), "the match stops for the last one of them as well").toHaveText("끊김");
     await setPaused(page, true);
 
     // Left click selects an own division.
@@ -327,7 +328,7 @@ test.describe.serial("web client", () => {
       if (await start.isVisible()) await start.click();
       await expect(page.locator(".lobby")).toBeHidden();
       // Those before left the match, and the server stopped it: that banner is another one.
-      const stopped = page.locator(".unattended");
+      const stopped = page.locator(".banner.stopped");
       if (await stopped.isVisible()) await stopped.getByRole("button").click();
       await expect(stopped).toBeHidden();
       const { width, height } = page.viewportSize()!;

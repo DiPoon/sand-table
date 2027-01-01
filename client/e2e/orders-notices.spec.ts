@@ -3,7 +3,7 @@
 // the pointer and can be read again. Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { advance, applied, clickCell, focus, join, pause, planned, pointAt, redrawn, run } from "./army-match";
+import { advance, alone, applied, clickCell, focus, join, pause, planned, pointAt, redrawn, run } from "./army-match";
 import { url } from "./ports";
 
 test.use({ baseURL: process.env.SANDTABLE_URL ?? url(8140), viewport: { width: 1440, height: 860 } });
@@ -247,6 +247,7 @@ test("a click with a tool in hand, or where a notice has gone by itself, is the 
   const start = page.locator(".lobby button.primary");
   if (await start.isVisible()) await start.click();
   await expect(page.locator(".lobby")).toBeHidden();
+  await alone(page);
   await page.evaluate(() => window.sandtable.session.send({ case: "setPause", value: { paused: false } }));
   // The news of the match would come between: only those shown here are up.
   await page.evaluate(() => {
@@ -440,6 +441,7 @@ test("notices stay where they are under the pointer while the match runs", async
   const start = page.locator(".lobby button.primary");
   if (await start.isVisible()) await start.click();
   await expect(page.locator(".lobby")).toBeHidden();
+  await alone(page);
   const placed = (b: { x: number; y: number; width: number; height: number }) => ({ x: Math.round(b.x), y: Math.round(b.y), width: b.width, height: b.height });
   const box = async (text: string) => placed((await toast(page, text).boundingBox())!);
   const over = async (text: string) => {

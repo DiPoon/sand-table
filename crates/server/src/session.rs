@@ -175,7 +175,10 @@ async fn next_frame(
             let frame = timeout(READ_TIMEOUT - QUIET_AFTER, receiver.next()).await;
             // 너무 오래 조용했으면 끊는다.
             let frame = frame.map_err(|_| ReadError::Closed)?;
-            tell(false).await;
+            // 연결이 닫힌 것은 소식이 아니다. 소식이라고 하면 방은 그 사람이 돌아왔다가 나간 것으로 안다.
+            if matches!(&frame, Some(Ok(message)) if !matches!(message, Message::Close(_))) {
+                tell(false).await;
+            }
             frame
         }
     };
@@ -254,6 +257,9 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
             },
             Some(Msg::StartMatch(_)) => Event::Start { client },
             Some(Msg::SetPause(pb::SetPause { paused })) => Event::SetPause { client, paused },
+            Some(Msg::SetReading(pb::SetReading { reading })) => {
+                Event::SetReading { client, reading }
+            }
             Some(Msg::SetSpeed(pb::SetSpeed { speed })) => Event::SetSpeed { client, speed },
             Some(Msg::SetOpponents(pb::SetOpponents { fill })) => {
                 Event::SetOpponents { client, fill }
@@ -271,6 +277,11 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
                     kept: Kept { serial, plans },
                     slot: Some(slot.expect("닫지 않는 세마포어다")),
                 }
+            }
+            // 어느 판에서든 나가는 것은 나가는 것이라 `Said`에 담지 않는다. 남은 것은 연결을 닫는 일뿐이다.
+            Some(Msg::LeaveMatch(_)) => {
+                hosted.handle.send(Event::Quit { client }).await;
+                return;
             }
             // 두 번째 `Hello`는 무시한다(옛 Go 서버와 같다). `read_message`가 빈 메시지는 거른다.
             Some(Msg::Hello(_)) | None => continue,
@@ -446,5 +457,46 @@ mod tests {
         );
         drop(outbox); // 자리를 비운다
         timeout(Duration::from_secs(20), end).await.unwrap();
+    }
+
+    /// 조용하던 연결이 닫히면 나간 것뿐이다. 그 앞에 다시 소식이 왔다고 하지 않는다. 무엇이라도 말하면 소식이다.
+    #[tokio::test]
+    async fn the_end_of_a_silent_connection_is_no_news_of_it() {
+        /// 조용해진 다음에 하는 일.
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Then {
+            Speaks,
+            Closes,
+            IsCut,
+        }
+        let after = async |then: Then| {
+            let (inbox, mut events) = mpsc::channel(8);
+            let (mut socket, _) = tokio_tungstenite::connect_async(serve(inbox).await)
+                .await
+                .unwrap();
+            socket.send(hello()).await.unwrap();
+            let Some(Event::Join { outbox: _queue, .. }) = events.recv().await else {
+                panic!("the first event is the join");
+            };
+            // 읽지 않으므로 ping에 답하지 않는다.
+            assert!(matches!(
+                events.recv().await,
+                Some(Event::Quiet { quiet: true, .. })
+            ));
+            match then {
+                Then::Speaks => {
+                    let pong = tungstenite::Message::Pong(Bytes::new());
+                    socket.send(pong).await.unwrap();
+                }
+                Then::Closes => socket.close(None).await.unwrap(),
+                Then::IsCut => drop(socket),
+            }
+            events.recv().await
+        };
+        let (speaks, closes, cut) =
+            tokio::join!(after(Then::Speaks), after(Then::Closes), after(Then::IsCut));
+        assert!(matches!(speaks, Some(Event::Quiet { quiet: false, .. })));
+        assert!(matches!(closes, Some(Event::Leave { .. })), "{closes:?}");
+        assert!(matches!(cut, Some(Event::Leave { .. })), "{cut:?}");
     }
 }

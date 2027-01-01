@@ -1530,6 +1530,35 @@ export const S = {
   staffBroken: "작전 계산이 멈췄습니다. 군은 받은 길까지만 갑니다. 서버에 맡겨 둔 작전을 비웠으니, 새로고침하면 빈 계획으로 다시 지휘합니다.",
   staffUnstarted: "작전 계산을 시작하지 못했습니다. 군은 받은 길까지만 갑니다. 작전은 서버에 그대로 있으니, 새로고침하면 이어서 지휘합니다.",
   unattended: "자리를 비운 동안 판을 멈췄습니다.",
+  // What the other people in the match do (people.ts)
+  people: {
+    /** Two may have the same name, and a name alone does not say which nation is theirs. */
+    who: (name: string, nation: string) => (nation ? `${name}(${nation})` : name),
+    paused: (who: string) => `${subject(who)} 판을 멈췄습니다.`,
+    lost: (who: string) => `${who}의 연결이 끊겨 판을 멈췄습니다. 기다리거나, 재개를 눌러 이어 갈 수 있습니다.`,
+    /** The connection is open: the computer may have frozen, or the line is slow. */
+    silent: (who: string) => `${who}의 응답이 없어 판을 멈췄습니다. 기다리거나, 재개를 눌러 이어 갈 수 있습니다.`,
+    returned: (who: string) => `${subject(who)} 돌아왔습니다. 재개를 누르면 이어집니다.`,
+    /** `missing`: those who are still away. */
+    returnedAlone: (who: string, missing: string[]) => `${subject(who)} 돌아왔습니다. 아직 없는 사람: ${missing.join(", ")}. 기다리거나, 재개를 눌러 이어 갈 수 있습니다.`,
+    reading: (who: string[]) => `${subject(who.join(", "))} 첫 판 따라 하기를 읽고 있어 판을 멈춰 두었습니다.`,
+    /** They are through with it, skipped it, or are not there any more. */
+    allRead: "이제 첫 판 따라 하기를 읽는 사람이 없습니다. 재개를 누르면 시작합니다.",
+    wasLost: "내 연결이 끊긴 동안 판을 멈췄습니다.",
+    resumed: (who: string) => `${subject(who)} 판을 다시 흐르게 했습니다`,
+    speed: (who: string, speed: number) => `${subject(who)} 배속을 ${toward(String(speed))} 바꿨습니다`,
+    isLost: (who: string) => `${who}의 연결이 끊겼습니다`,
+    isSilent: (who: string) => `${who}의 응답이 없습니다`,
+    back: (who: string) => `${subject(who)} 돌아왔습니다`,
+    left: (who: string) => `${subject(who)} 나갔습니다`,
+    joined: (who: string) => `${subject(who)} 들어왔습니다`,
+    read: (who: string) => `${subject(who)} 첫 판 따라 하기를 끝냈습니다`,
+    reader: "따라 하기",
+    gone: "끊김",
+    quiet: "응답 없음",
+    goneHint: "연결이 끊겼습니다. 같은 나라로 다시 들어올 수 있습니다. 그동안 판을 이어 가면 그 나라는 지휘하는 사람 없이 남습니다.",
+    quietHint: "연결은 열려 있지만 몇 초째 아무 소식이 없습니다. 컴퓨터가 멈췄거나 회선이 느린 것일 수 있습니다. 그동안 판을 이어 가면 그 나라는 지휘하는 사람 없이 남습니다.",
+  },
   staffDown: "작전 계산 없이 판만 보고 있습니다. 군단과 사단에 명령하려면 새로고침하세요.",
   staffInPage: "작전 계산이 화면과 따로 돌지 못해 화면이 자주 멎을 수 있습니다. 새로고침하면 대개 풀립니다.",
   staffDownOrder: "작전 계산이 멈춰 군단과 사단에 명령할 수 없습니다. 새로고침하면 다시 지휘합니다.",

@@ -270,7 +270,7 @@ test("the plan stays in the browser and survives it, and the server gets marches
       .filter((d) => d.own && !d.retreating).map((d) => [d.id, of === "path" ? d.path : d.walk.path])), of);
     const given = await ways(b.page, "path");
     await b.page.close({ runBeforeUnload: true }); // as a player closes a tab: the page may save
-    await expect(a.locator(".player")).toHaveCount(1);
+    await expect(a.locator(".players .absent"), "the match waits for them").toHaveText("끊김");
     await resume(a);
     const held = () => a.evaluate(() => {
       const s = window.sandtable.store;

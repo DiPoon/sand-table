@@ -8,7 +8,10 @@ use proto::pb;
 use sim::{Defeat, DefeatCause, FactionId, RejectReason};
 
 use crate::film::Watched;
-use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
+use crate::message::{
+    Absence, ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo,
+    Status,
+};
 
 /// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 판의 정적 데이터를 붙인다.
 pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::ServerMessage {
@@ -75,8 +78,9 @@ fn status_message(status: &Status) -> pb::MatchStatus {
     let Status {
         phase,
         paused,
-        unattended,
+        resumed_by,
         speed,
+        speed_by,
         tick,
         host,
         players,
@@ -86,24 +90,27 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         opponents,
         time_limit,
     } = status;
+    let (cause, turned_by) = match paused {
+        None => (pb::PauseCause::Unspecified, resumed_by.as_ref()),
+        Some(Pause::Player(person)) => (pb::PauseCause::Player, Some(person)),
+        Some(Pause::Unattended) => (pb::PauseCause::Unattended, None),
+        Some(Pause::Reading) => (pb::PauseCause::Reading, None),
+        Some(Pause::Lost(person)) => (pb::PauseCause::Lost, Some(person)),
+    };
     pb::MatchStatus {
         phase: i32::from(match phase {
             Phase::Lobby => pb::MatchPhase::Lobby,
             Phase::Running => pb::MatchPhase::Running,
             Phase::Ended => pb::MatchPhase::Ended,
         }),
-        paused: *paused,
-        unattended: *unattended,
+        paused: paused.is_some(),
+        pause_cause: i32::from(cause),
+        turned_by: turned_by.map(person_message),
         speed: *speed,
+        speed_by: speed_by.as_ref().map(person_message),
         tick: *tick,
         host_faction: faction_number(*host),
-        players: players
-            .iter()
-            .map(|PlayerInfo { faction, name }| pb::Player {
-                faction_id: u32::from(faction.get()),
-                name: name.clone(),
-            })
-            .collect(),
+        players: players.iter().map(player_message).collect(),
         defeats: defeats
             .iter()
             .map(|&(faction, Defeat { cause, heir, left })| pb::Defeat {
@@ -121,6 +128,33 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         fill_with_opponents: *fill,
         opponents: opponents.iter().map(|f| u32::from(f.get())).collect(),
         time_limit: time_limit.unwrap_or(0),
+    }
+}
+
+fn player_message(player: &PlayerInfo) -> pb::Player {
+    let PlayerInfo {
+        faction,
+        name,
+        absence,
+        reading,
+    } = player;
+    pb::Player {
+        faction_id: u32::from(faction.get()),
+        name: name.clone(),
+        absence: i32::from(match absence {
+            None => pb::Absence::Unspecified,
+            Some(Absence::Silent) => pb::Absence::Silent,
+            Some(Absence::Gone) => pb::Absence::Gone,
+        }),
+        reading: *reading,
+    }
+}
+
+fn person_message(person: &Person) -> pb::Person {
+    let Person { faction, name } = person;
+    pb::Person {
+        faction_id: u32::from(faction.get()),
+        name: name.clone(),
     }
 }
 

@@ -243,7 +243,7 @@ test("the plan is the same after a reload and in another browser, and what never
       await home.waitForTimeout(500);
       expect(await serverTick(EUROPE)).toBe(stopped);
       relay.release();
-      const why = home.locator(".banner.unattended");
+      const why = home.locator(".banner.stopped");
       await expect(why).toContainText("자리를 비운 동안 판을 멈췄습니다", { timeout: 15_000 });
       await expect.poll(() => tick(home)).toBe(stopped);
       await why.getByRole("button", { name: "재개" }).click();
@@ -274,7 +274,7 @@ test("the plan is the same after a reload and in another browser, and what never
       expect(await gathering()).toEqual([undefined, true]);
       // The server waits a moment for the only player: the match was never stopped.
       await expect(home.locator(".pause")).toHaveAttribute("data-paused", "false");
-      await expect(home.locator(".banner.unattended")).toBeHidden();
+      await expect(home.locator(".banner.stopped")).toBeHidden();
       const back = await tick(home);
       await home.waitForFunction((t) => window.sandtable.store.tick >= t, back + 10);
       await pause(home);
@@ -291,6 +291,7 @@ test("an order to the last match does nothing in the next one, however late it c
   const open = async (browser: Browser, baseURL: string) => (await browser.newContext({ baseURL, viewport: { width: 1440, height: 860 } })).newPage();
   const host = await open(browser, address(DUEL));
   const guest = await open(browser, relay.url);
+  await guest.addInitScript(() => localStorage.setItem("sandtable.guide", "off")); // as the others have it, but at an address of its own
   try {
     await join(host, "alice", "fuzaldhas");
     await join(guest, "bob", "madrost");
@@ -309,6 +310,9 @@ test("an order to the last match does nothing in the next one, however late it c
       }).observe(document.body, { childList: true, subtree: true });
     });
     relay.delayUp(8000);
+    // Nothing comes of the guest for that long, and the match stops for them, once.
+    await expect(host.locator(".standstill")).toContainText("bob(Madrost Compact)의 응답이 없어 판을 멈췄습니다.", { timeout: 10_000 });
+    await resume(host);
     // Fast enough for the staff to give orders of its own meanwhile.
     await host.locator(".speed", { hasText: "5" }).click();
     await guest.waitForFunction((t) => window.sandtable.store.tick > t, (await tick(guest)) + 60);
@@ -318,6 +322,7 @@ test("an order to the last match does nothing in the next one, however late it c
     await host.locator(".surrender").click();
     await host.getByRole("button", { name: "항복합니다" }).click();
     await host.locator(".result .primary").click();
+    await expect(host.locator(".players .absent"), "the match does not begin paused for the guest").toHaveCount(0, { timeout: 10_000 });
     await begin(host);
     await guest.waitForFunction((was) => window.sandtable.store.matchKey !== was && window.sandtable.store.tick > 0, key);
     await expect(toast(guest, STALE).first()).toBeVisible({ timeout: 20_000 });

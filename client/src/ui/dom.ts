@@ -1,5 +1,9 @@
 // Small DOM helpers shared by the screens.
 
+import { Absence } from "../gen/sandtable/v1/sandtable_pb";
+import type { Player } from "../store";
+import { S } from "../strings";
+
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls?: string,
@@ -18,6 +22,16 @@ export function swatch(color: string, parent?: HTMLElement): HTMLSpanElement {
   const s = el("span", "swatch", parent);
   s.style.background = color;
   return s;
+}
+
+/** Says of a player in a list that they are not there, and how, or that they read the guide. */
+export function stateTag({ absence, reading }: Player, parent: HTMLElement) {
+  if (absence === Absence.UNSPECIFIED) {
+    if (reading) el("span", "tag reader", parent, S.people.reader);
+    return;
+  }
+  const gone = absence === Absence.GONE;
+  el("span", "tag absent", parent, gone ? S.people.gone : S.people.quiet).title = gone ? S.people.goneHint : S.people.quietHint;
 }
 
 /** A number of products as the screen shows it: whole, with separators. */

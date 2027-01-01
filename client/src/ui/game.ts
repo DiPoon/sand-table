@@ -13,6 +13,7 @@ import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, restAshore, together, waitBare, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
+import { peopleNews, peopleText, type Standstill, standstill } from "../people";
 import { attachInput, type InputHandlers, letterOf } from "../input";
 import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
@@ -24,7 +25,7 @@ import { type ArmyCommand, assignable, covers, frontSize, independent, type Move
 import { armyColor, type Highlight, type Hit, type MapMode, Renderer } from "../render";
 import { directlyLed, followers, isAtSea } from "../standing";
 import {
-  type Army, type Change, type Division, type Mission, type ProductionList, type StaticInfo, type Status, Store, type Task,
+  type Army, type Change, type Division, type Mission, type Person, type ProductionList, type StaticInfo, type Status, Store, type Task,
 } from "../store";
 import { clock, missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
@@ -176,7 +177,10 @@ export class Game {
   private readonly held: HTMLElement;
   private readonly banner: HTMLElement;
   /** That the server paused the match, as nobody was heard from. */
-  private readonly unattended: HTMLElement;
+  /** Why the match stands still, when it was not this player who paused it. */
+  private readonly stopped: HTMLElement;
+  /** Why the match stands still, when it is for another player. It takes no press: one who thinks while it stands gives orders all over the map. */
+  private readonly why: HTMLElement;
   /** Stays up while the match goes on without a staff, or with one that holds the page up: a reload helps both. */
   private readonly staffless: HTMLElement;
   private conn: ConnState = "connecting";
@@ -420,11 +424,14 @@ export class Game {
     this.banner = el("div", "banner", wrap, S.reconnecting);
     this.banner.setAttribute("role", "status");
     this.banner.hidden = true;
-    this.unattended = el("div", "banner unattended", wrap);
-    this.unattended.setAttribute("role", "status");
-    el("span", undefined, this.unattended, S.unattended);
-    el("button", "primary", this.unattended, S.resume).addEventListener("click", () => this.control({ case: "setPause", value: { paused: false } }));
-    this.unattended.hidden = true;
+    this.stopped = el("div", "banner stopped", wrap);
+    this.stopped.setAttribute("role", "status");
+    el("span", undefined, this.stopped, S.unattended);
+    el("button", "primary", this.stopped, S.resume).addEventListener("click", () => this.control({ case: "setPause", value: { paused: false } }));
+    this.stopped.hidden = true;
+    this.why = el("div", "standstill", wrap);
+    this.why.setAttribute("role", "status");
+    this.why.hidden = true;
     this.staffless = el("div", "banner staffless", wrap);
     this.staffless.setAttribute("role", "status");
     const staffTrouble = el("span", undefined, this.staffless);
@@ -552,6 +559,7 @@ export class Game {
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = this.store.surrendering ? -1 : 0;
         this.guide.rejoined();
+        this.toldReading = this.store.status?.players.some((p) => p.factionId === this.store.factionId && p.reading) ?? false;
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
         if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
@@ -602,6 +610,7 @@ export class Game {
     // Another match is open, or this one was brought back from before its end.
     if (this.replay && (this.store.matchKey !== this.replay.matchKey || this.store.status?.phase !== MatchPhase.ENDED)) this.replay.close();
     this.tellFallen();
+    this.tellPeople(c);
     this.tellAim();
     this.confirm.update();
     timed("chrome", () => this.updateChrome());
@@ -655,6 +664,44 @@ export class Game {
     const fell = status.defeats.filter((d) => d.factionId !== factionId && !told.some((t) => t.factionId === d.factionId));
     const name = (id: number) => st?.faction(id)?.name || st?.faction(id)?.key || "?";
     if (fell.length) this.announce(fallsText(fell, factionId, name), "info", 10_000);
+  }
+
+  /** The state of the room that the news of the others was last read from. */
+  private room: Status | null = null;
+  /** What is up of that news, by what it is about: what comes next about the same takes its place. */
+  private readonly peopleToasts = new Map<string, HTMLElement>();
+
+  /** A person with their nation. */
+  private who({ name, factionId }: Person): string {
+    const nation = this.store.static?.faction(factionId);
+    return S.people.who(name, nation?.name || nation?.key || "");
+  }
+
+  /** What the other people did to the match. One who joins again hears nothing of what was done meanwhile: the screen shows how it stands. */
+  private tellPeople(c: Change) {
+    const { status, factionId } = this.store;
+    const before = this.room;
+    this.room = status;
+    if (!before || !status || before === status || c === "welcome") return;
+    if (status.paused) this.toasts.dismiss(this.peopleToasts.get("resumed"));
+    for (const news of peopleNews(before, status, factionId)) {
+      const who = this.who(news.who);
+      const text = peopleText(news, who);
+      const about = news.kind === "speed" || news.kind === "resumed" ? news.kind : `faction ${news.who.factionId}`;
+      this.toasts.dismiss(this.peopleToasts.get(about));
+      this.peopleToasts.set(about, this.toasts.show(text));
+    }
+  }
+
+  private standstillText(why: Exclude<Standstill, { kind: "unattended" }>): string {
+    switch (why.kind) {
+      case "was lost": return S.people.wasLost;
+      case "reading": return S.people.reading(why.who.map((p) => this.who(p)));
+      case "read": return S.people.allRead;
+      case "paused": return S.people.paused(this.who(why.who));
+      case "others lost": return S.people.returnedAlone(this.who(why.who), why.missing.map((p) => this.who(p)));
+      case "lost": return S.people[({ gone: "lost", silent: "silent", back: "returned" } as const)[why.now]](this.who(why.who));
+    }
   }
 
   /** The host opened a new match: nothing the player had in hand belongs to it. */
@@ -1408,10 +1455,22 @@ export class Game {
   /** Someone who plays against the computer and reads what to do is waited for (guide.ts). */
   private waitFor(followed: Followed | null) {
     const { status } = this.store;
+    this.tellReading(followed);
     // Without a staff nobody is ready: the match is not to go on while the player cannot order anything.
     if (status?.phase !== MatchPhase.RUNNING || this.session.staffDown) return;
     const paused = this.guide.hold(followed, { computer: status.opponents.length > 0, paused: status.paused });
     this.pause(paused);
+  }
+
+  /** What the server was last told of it on this connection. */
+  private toldReading = false;
+
+  /** Has the others know that this one reads the guide: a match of several people begins paused then (docs/protocol.md §6). */
+  private tellReading(followed: Followed | null) {
+    const { status, static: st, joined, whole } = this.store;
+    if (!joined || whole || !st) return;
+    const reading = status?.phase === MatchPhase.LOBBY ? this.guide.on && teaches(st) : followed !== null && followed.step.kind !== "done";
+    if (reading !== this.toldReading && this.session.send({ case: "setReading", value: { reading } })) this.toldReading = reading;
   }
 
   /** What the guide wants of the match, if anything. */
@@ -2284,7 +2343,11 @@ export class Game {
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
-    this.unattended.hidden = this.lost || !this.store.status?.unattended;
+    const why = standstill(status, factionId);
+    this.stopped.hidden = this.lost || why?.kind !== "unattended";
+    const text = why && why.kind !== "unattended" ? this.standstillText(why) : "";
+    this.why.hidden = this.lost || !text;
+    if (this.why.textContent !== text) this.why.textContent = text;
   }
 
   setMode(mode: MapMode) {

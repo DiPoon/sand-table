@@ -12,6 +12,7 @@ import type {
   Command,
   DefeatCause,
   Delta,
+  PauseCause,
   DivisionView,
   FactionView,
   MatchStatus,
@@ -22,7 +23,7 @@ import type {
   Welcome,
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { Halt, type MatchPhase, RemoveReason, Stance, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { type Absence, Halt, type MatchPhase, RemoveReason, Stance, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import {
   type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan,
   type TaskKind, Wait, type BrokenEscort_Reason,
@@ -654,9 +655,17 @@ export interface Task {
   provinces: number[];
 }
 
-export interface Player {
+/** Somebody as they were when they did something. */
+export interface Person {
   factionId: number;
   name: string;
+}
+
+export interface Player extends Person {
+  /** How they are not there. */
+  absence: Absence;
+  /** The guide, or going to in the lobby. */
+  reading: boolean;
 }
 
 export interface Defeat {
@@ -671,9 +680,13 @@ export interface Defeat {
 export interface Status {
   phase: MatchPhase;
   paused: boolean;
-  /** Paused by the server: every player had left, or was not heard from. */
-  unattended: boolean;
+  /** Only while paused. */
+  pauseCause: PauseCause;
+  /** Who paused it, or who last let it go on, if anybody did. */
+  turnedBy?: Person;
   speed: number;
+  /** Who picked that speed; missing while it is the one the match opens with. */
+  speedBy?: Person;
   tick: number;
   hostFaction: number; // 0 = nobody connected
   players: Player[];
@@ -861,16 +874,20 @@ function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "comma
   };
 }
 
+const personFrom = (p?: Person): Person | undefined => p && { factionId: p.factionId, name: p.name };
+
 export function statusFrom(s: MatchStatus): Status {
   return {
     phase: s.phase,
     paused: s.paused,
-    unattended: s.unattended,
+    pauseCause: s.pauseCause,
+    turnedBy: personFrom(s.turnedBy),
     speed: s.speed,
+    speedBy: personFrom(s.speedBy),
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     timeLimit: Number(s.timeLimit),
-    players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
+    players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence, reading: p.reading })),
     fillWithOpponents: s.fillWithOpponents,
     opponents: [...s.opponents],
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
