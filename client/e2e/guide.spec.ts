@@ -307,7 +307,7 @@ test("the production list starts switched on, and what is switched off stays off
     await guide(page).getByRole("button", { name: "건너뛰기" }).click();
     await expect(guide(page)).toBeHidden();
     await expect(guide(other)).toBeVisible();
-    await expect(other.locator(".toast", { hasText: /^alice.*첫 판 따라 하기를 마쳤습니다/ })).toBeVisible();
+    await expect(other.locator(".toast", { hasText: /^alice.*첫 판 따라 하기를 끝냈습니다/ })).toBeVisible();
   });
 
   await test.step("every line is on, and works though nobody opened the list", async () => {

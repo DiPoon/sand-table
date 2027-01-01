@@ -21,6 +21,8 @@ export type Standstill =
   | { kind: "unattended" }
   /** The server stopped it, as this one was lost. `now` says how it is with them by now. */
   | { kind: "lost"; who: Person; now: "gone" | "silent" | "back" }
+  /** The same, and they are back, but these are away. */
+  | { kind: "others lost"; who: Person; missing: Person[] }
   /** The same, of this player. */
   | { kind: "was lost" }
   /** It began so for those who read the guide. `who`: the others who still do. */
@@ -77,6 +79,11 @@ export function standstill(status: Status | null, me: number): Standstill | null
   if (pauseCause !== PauseCause.LOST) return mine || alone ? null : { kind: "paused", who: turnedBy };
   if (mine) return { kind: "was lost" };
   const player = playerOf(status, turnedBy);
+  if (player && isThere(player)) {
+    const beaten = (p: Player) => status.defeats.some((d) => d.factionId === p.factionId);
+    const missing = status.players.filter((p) => !isThere(p) && !beaten(p)).map(({ factionId, name }) => ({ factionId, name }));
+    if (missing.length) return { kind: "others lost", who: turnedBy, missing };
+  }
   return { kind: "lost", who: turnedBy, now: !player || player.absence === Absence.GONE ? "gone" : isThere(player) ? "back" : "silent" };
 }
 

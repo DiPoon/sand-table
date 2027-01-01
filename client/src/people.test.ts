@@ -71,6 +71,18 @@ describe("the others come and go", () => {
     for (const [a, b] of [[here, lost([silent])], [lost([silent]), lost([gone])], [lost([gone]), lost([there(friend)])]]) expect(peopleNews(a, b, ME)).toEqual([]);
   });
 
+  it("does not send on a match in which another one is still away, as the one it stopped for is back", () => {
+    const third = { factionId: 3, name: "철수" };
+    const both = lost([gone, there(third, Absence.GONE)]);
+    expect(standstill(both, ME)).toEqual({ kind: "lost", who: friend, now: "gone" });
+    const one = lost([there(friend), there(third, Absence.GONE)]);
+    expect(standstill(one, ME)).toEqual({ kind: "others lost", who: friend, missing: [third] });
+    expect(standstill(one, FRIEND), "who is back knows why it stands").toEqual({ kind: "was lost" });
+    const defeats = [{ factionId: 3, cause: DefeatCause.SURRENDERED, heir: 0, left: 0 }];
+    expect(standstill({ ...one, defeats }, ME), "nobody waits for who is beaten").toMatchObject({ now: "back" });
+    expect(standstill(lost([there(friend), there(third)]), ME)).toMatchObject({ now: "back" });
+  });
+
   it("tells it of a match that does not stop for it, once", () => {
     expect(peopleNews(here, room([silent]), ME)).toEqual([{ kind: "lost", who: friend, silent: true }]);
     expect(peopleNews(here, room([gone]), ME)).toEqual([{ kind: "lost", who: friend, silent: false }]);
