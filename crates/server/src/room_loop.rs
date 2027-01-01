@@ -505,6 +505,12 @@ mod tests {
             dropped: oneshot::channel().0,
         };
         assert!(handle.send(join).await);
+        // 빈 나라를 상대가 맡아야 들어올 자리가 없다.
+        let fill = Event::SetOpponents {
+            client: HOST,
+            fill: true,
+        };
+        assert!(handle.send(fill).await);
         assert!(handle.send(Event::Start { client: HOST }).await);
         let ms = Duration::from_millis;
         tokio::time::sleep(ms(10)).await;

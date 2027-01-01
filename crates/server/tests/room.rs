@@ -628,7 +628,7 @@ fn after_a_restart_the_first_to_come_is_the_host() {
 #[test]
 fn a_seat_that_was_left_lets_a_newcomer_in() {
     let mut room = three_seats();
-    let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let mut a = join_as(&mut room, 1, "kim", "f1", "", 4096);
     let b = join_as(&mut room, 2, "lee", "f2", "", 4096);
     room.handle(Event::SetOpponents {
         client: a.id,
@@ -637,9 +637,21 @@ fn a_seat_that_was_left_lets_a_newcomer_in() {
     room.handle(Event::Start { client: a.id });
     room.settle();
     assert!(room.info().borrow().keeps_newcomers_out());
+    room.set_newcomer(true);
+    room.settle();
+    assert!(last_status(&a.drain().0).newcomer);
+    room.set_newcomer(true);
+    room.settle();
+    let again = a.drain().0;
+    assert!(
+        !again.iter().any(|m| matches!(m, Outgoing::Status(_))),
+        "달라진 것이 없으면 보내지 않는다"
+    );
+
     room.handle(Event::Quit { client: b.id });
     room.settle();
     assert!(!room.info().borrow().keeps_newcomers_out());
+    assert!(!last_status(&a.drain().0).newcomer, "자리가 나면 바로");
 }
 
 /// 새 판을 열면 들어올 수 있는 사람만 들이지 못하는 것으로 본다: 시작한 판에 빈자리가 없고, 상대의 나라가 있을 때다.

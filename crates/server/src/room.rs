@@ -964,9 +964,8 @@ impl Room {
     }
 
     /// 들어올 자리가 없어 접속 화면에서 기다리는 사람이 있는지 적는다. 얼마나 지나면 떠난 것인지는 루프가 정한다.
+    /// 들어올 자리가 있으면 [`Room::settle`]이 지운다.
     pub fn set_newcomer(&mut self, newcomer: bool) {
-        // 루프에 닿기 전에 새 판이 열렸을 수 있다.
-        let newcomer = newcomer && self.phase != Phase::Lobby;
         if self.newcomer != newcomer {
             self.newcomer = newcomer;
             self.status_dirty = true;
@@ -1065,6 +1064,8 @@ impl Room {
             }
             // 먼저 올린다. 시작을 전해 들은 사람이 곧바로 물어도 대기실이라고 답하지 않게.
             self.publish_info();
+            // 들어올 자리가 났으면 새 판을 기다리는 사람은 없다. 떠났는지 알게 될 때까지 두지 않는다.
+            self.newcomer &= self.info.borrow().keeps_newcomers_out();
             let status = self.status();
             for index in 0..self.players.len() {
                 if self.players[index].is_some() {
@@ -1499,7 +1500,6 @@ impl Room {
         self.speed = self.first_speed();
         self.speed_by = None;
         self.departed.fill_with(|| None);
-        self.newcomer = false; // 이제 들어올 수 있다
         for player in self.players.iter_mut().flatten() {
             player.reading = false; // 새 판에서 읽을지는 화면이 다시 말한다
         }
