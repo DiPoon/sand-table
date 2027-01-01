@@ -169,6 +169,7 @@ test.describe.serial("web client", () => {
     // The match is running but paused: everybody left after the last test.
     await joinAs(page, "carol", "azure");
     await expect(page.locator(".lobby")).toBeHidden();
+    await expect(page.locator(".players .absent"), "the match stops for the last one of them as well").toHaveText("끊김");
     await setPaused(page, true);
 
     // Left click selects an own division.

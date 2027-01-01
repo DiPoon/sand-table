@@ -13,7 +13,7 @@ import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, restAshore, together, waitBare, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
-import { peopleNews, peopleText, standstill } from "../people";
+import { peopleNews, peopleText, type Standstill, standstill } from "../people";
 import { attachInput, type InputHandlers, letterOf } from "../input";
 import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
@@ -179,7 +179,8 @@ export class Game {
   /** That the server paused the match, as nobody was heard from. */
   /** Why the match stands still, when it was not this player who paused it. */
   private readonly stopped: HTMLElement;
-  private readonly stoppedText: HTMLElement;
+  /** Why the match stands still, when it is for another player. It takes no press: one who thinks while it stands gives orders all over the map. */
+  private readonly why: HTMLElement;
   /** Stays up while the match goes on without a staff, or with one that holds the page up: a reload helps both. */
   private readonly staffless: HTMLElement;
   private conn: ConnState = "connecting";
@@ -425,9 +426,12 @@ export class Game {
     this.banner.hidden = true;
     this.stopped = el("div", "banner stopped", wrap);
     this.stopped.setAttribute("role", "status");
-    this.stoppedText = el("span", undefined, this.stopped);
+    el("span", undefined, this.stopped, S.unattended);
     el("button", "primary", this.stopped, S.resume).addEventListener("click", () => this.control({ case: "setPause", value: { paused: false } }));
     this.stopped.hidden = true;
+    this.why = el("div", "standstill", wrap);
+    this.why.setAttribute("role", "status");
+    this.why.hidden = true;
     this.staffless = el("div", "banner staffless", wrap);
     this.staffless.setAttribute("role", "status");
     const staffTrouble = el("span", undefined, this.staffless);
@@ -689,11 +693,8 @@ export class Game {
     }
   }
 
-  private standstill(): string | null {
-    const why = standstill(this.store.status, this.store.factionId);
-    if (!why) return null;
+  private standstillText(why: Exclude<Standstill, { kind: "unattended" }>): string {
     switch (why.kind) {
-      case "unattended": return S.unattended;
       case "was lost": return S.people.wasLost;
       case "reading": return S.people.reading(why.who.map((p) => this.who(p)));
       case "read": return S.people.allRead;
@@ -2341,9 +2342,11 @@ export class Game {
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
-    const why = this.standstill();
-    this.stopped.hidden = this.lost || !why;
-    if (why && this.stoppedText.textContent !== why) this.stoppedText.textContent = why;
+    const why = standstill(status, factionId);
+    this.stopped.hidden = this.lost || why?.kind !== "unattended";
+    const text = why && why.kind !== "unattended" ? this.standstillText(why) : "";
+    this.why.hidden = this.lost || !text;
+    if (this.why.textContent !== text) this.why.textContent = text;
   }
 
   setMode(mode: MapMode) {

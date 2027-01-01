@@ -49,6 +49,8 @@ describe("why a match stands still", () => {
     expect(standstill(pausedBy(friend), FRIEND)).toBeNull();
     expect(standstill(state({ turnedBy: friend }), ME)).toBeNull();
     expect(standstill(null, ME)).toBeNull();
+    const alone = { ...pausedBy({ factionId: FRIEND, name: "민수" }), players: [there({ factionId: ME, name: "민수2" })] };
+    expect(standstill(alone, ME), "who is alone did it, under another name").toBeNull();
     expect(standstill(state({ paused: true, pauseCause: PauseCause.UNATTENDED }), ME)).toEqual({ kind: "unattended" });
   });
 });

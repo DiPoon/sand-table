@@ -1198,6 +1198,12 @@ impl Room {
         // 새로고침한 사람이 다시 말할 때까지 다 읽은 것으로 보이지 않게, 읽던 것을 이어받는다.
         let before = self.departed[index].take();
         let reading = before.is_some_and(|d| d.reading && d.name == name);
+        // 끊긴 사람이 다른 나라를 골라 돌아왔으면, 앞 나라의 끊긴 사람으로 남지 않는다.
+        for departed in &mut self.departed {
+            if departed.as_ref().is_some_and(|d| d.name == name) {
+                *departed = None;
+            }
+        }
         self.players[index] = Some(Player {
             client,
             name,

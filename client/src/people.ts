@@ -72,7 +72,9 @@ export function standstill(status: Status | null, me: number): Standstill | null
   }
   if (!turnedBy) return null;
   const mine = isMe(turnedBy, status, me);
-  if (pauseCause !== PauseCause.LOST) return mine ? null : { kind: "paused", who: turnedBy };
+  // One who is alone did it, though under another name or for another nation.
+  const alone = status.players.every((p) => p.factionId === me);
+  if (pauseCause !== PauseCause.LOST) return mine || alone ? null : { kind: "paused", who: turnedBy };
   if (mine) return { kind: "was lost" };
   const player = playerOf(status, turnedBy);
   return { kind: "lost", who: turnedBy, now: !player || player.absence === Absence.GONE ? "gone" : isThere(player) ? "back" : "silent" };

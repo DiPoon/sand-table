@@ -1116,6 +1116,36 @@ input {
   border-color: var(--line);
 }
 
+/* It hangs from the bar above, in the strip over the buttons of the map and its panels, and a press goes through it. */
+.standstill {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100%;
+  padding: 1px 12px;
+  border-radius: 0 0 7px 7px;
+  background: rgba(21, 25, 30, 0.92);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  word-break: keep-all;
+  pointer-events: none;
+}
+
+/* Here it is above those buttons: no higher than the gap over them. */
+@media (max-width: 1100px) {
+  .standstill {
+    padding-block: 0;
+    font-size: 11px;
+    line-height: 12px;
+  }
+}
+
+.standstill[hidden],
 .banner[hidden],
 .lobby[hidden] {
   display: none;

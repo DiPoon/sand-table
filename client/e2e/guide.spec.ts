@@ -268,11 +268,19 @@ test("the production list starts switched on, and what is switched off stays off
   const works = () => page.evaluate(() => window.sandtable.store.works.length);
   const on = (n: number) => expect(page.locator(".claim.line .switch:enabled:checked")).toHaveCount(n);
 
-  await test.step("two players are led each on their own, and neither has the other wait", async () => {
+  await test.step("two players are led each on their own, and the match waits for both from the start", async () => {
     await enter(page, "alice", "fuzaldhas");
     await enter(other, "bob", "madrost");
     await start(page);
     for (const p of [page, other]) await step(p, "pick");
+    // It begins paused for the two who read, and each of them may let it go on.
+    for (const [p, friend] of [[page, "bob"], [other, "alice"]] as const) {
+      await paused(p, true);
+      await expect(p.locator(".standstill")).toContainText(new RegExp(`^${friend}\\(.*첫 판 따라 하기를 읽고 있어 판을 멈춰 두었습니다`));
+      await expect(text(p)).toContainText("판은 멈춰 있으니");
+    }
+    await shot(page, "two");
+    await page.keyboard.press("Space");
     await page.waitForFunction(() => window.sandtable.store.tick > 3);
     await paused(page, false);
     await expect(text(page)).toContainText("Space로 판을 멈출 수 있습니다");
@@ -299,6 +307,7 @@ test("the production list starts switched on, and what is switched off stays off
     await guide(page).getByRole("button", { name: "건너뛰기" }).click();
     await expect(guide(page)).toBeHidden();
     await expect(guide(other)).toBeVisible();
+    await expect(other.locator(".toast", { hasText: /^alice.*첫 판 따라 하기를 마쳤습니다/ })).toBeVisible();
   });
 
   await test.step("every line is on, and works though nobody opened the list", async () => {

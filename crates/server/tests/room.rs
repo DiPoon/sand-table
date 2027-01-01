@@ -2457,6 +2457,21 @@ fn a_match_of_several_begins_paused_for_those_who_read_the_guide() {
     assert!(room.is_running());
 }
 
+/// 끊긴 사람이 다른 나라를 골라 돌아오면, 앞 나라에 끊긴 사람으로 남지 않는다.
+#[test]
+fn who_comes_back_to_another_nation_is_not_lost_as_well() {
+    let (mut room, mut a, b) = two_play();
+    room.handle(Event::Quit { client: a.id });
+    room.handle(Event::Leave { client: b.id });
+    room.stop_awaiting(crimson());
+    a = join_as(&mut room, 3, "crimson", "azure", "", 4096);
+    let status = last_status(&a.drain().0);
+    assert_eq!(
+        (status.players.len(), absence(&status, azure())),
+        (1, Some(None))
+    );
+}
+
 /// 대기실에서 나간 사람은 끊긴 사람으로 남지 않는다. 새 판을 열면 앞 판에서 끊긴 사람도 빠진다.
 #[test]
 fn the_lobby_lists_only_who_is_there() {

@@ -10,7 +10,8 @@ test.skip(!!process.env.SANDTABLE_URL, "needs fresh matches on its own servers")
 test.setTimeout(120_000);
 
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/together-${name}.png` });
-const stopped = (page: Page) => page.locator(".banner.stopped");
+const stopped = (page: Page) => page.locator(".standstill");
+const goOn = (page: Page) => page.locator(".pause", { hasText: "재개" }).click();
 const toast = (page: Page, text: string | RegExp) => page.locator(".toast:not(.gone)", { hasText: text });
 const paused = (page: Page, yes: boolean) => expect(page.locator(".pause")).toHaveAttribute("data-paused", String(yes));
 const tick = (page: Page) => page.evaluate(() => window.sandtable.store.tick);
@@ -61,9 +62,27 @@ test("two friends see what the other one does to the match", async ({ browser })
     await expect(stopped(a)).toContainText(`${younghee}가 판을 멈췄습니다.`);
     await expect(stopped(b)).toBeHidden();
     await shot(a, "1-paused");
+    // One who thinks while it stands still gives orders all over the map, in a window of any size.
+    for (const [width, height] of [[1024, 700], [800, 600], [390, 800], [1280, 760]]) {
+      await a.setViewportSize({ width, height });
+      for (const mode of ["economy", "political"]) {
+        await a.locator(`.mapmodes [data-mode="${mode}"]`).click();
+        const over = await a.evaluate(() => {
+          const r = document.querySelector(".standstill")!.getBoundingClientRect();
+          const under = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)!;
+          const hit = [...document.querySelectorAll(".game button, .game input, .game select")].filter((b) => {
+            const q = b.getBoundingClientRect();
+            return q.width && q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top;
+          });
+          return { taken: !!under.closest(".standstill"), hit: hit.map((b) => b.textContent), out: r.left < 0 || r.right > innerWidth };
+        });
+        expect(over, `${width} ${mode}`).toEqual({ taken: false, hit: [], out: false });
+      }
+      await shot(a, `1-paused-${width}`);
+    }
     await a.waitForTimeout(6000); // longer than any notice is up
     await expect(stopped(a)).toBeVisible();
-    await stopped(a).getByRole("button", { name: "재개" }).click();
+    await goOn(a);
     await paused(b, false);
     await expect(stopped(a)).toBeHidden();
     await expect(toast(b, `${minsu}가 판을 다시 흐르게 했습니다`)).toBeVisible();
@@ -130,7 +149,7 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
   const [minsu, younghee] = ["민수(Fuzaldhas Pact)", "영희(Madrost Compact)"];
   const chip = a.locator(".players .player", { hasText: "영희" });
   const resume = async (page: Page) => {
-    await stopped(page).getByRole("button", { name: "재개" }).click();
+    await goOn(page);
     await Promise.all([a, b].map((p) => paused(p, false)));
   };
   /** Until it stands still for them, by a clock that does not jump. */
@@ -196,7 +215,7 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
     await resume(a);
     await lostIn(() => b.context().setOffline(true), younghee);
     await expect(chip.locator(".absent")).toHaveText("끊김", { timeout: 15_000 });
-    await stopped(a).getByRole("button", { name: "재개" }).click();
+    await goOn(a);
     await paused(a, false);
     await runs(a, 30);
     await paused(a, false);
@@ -222,6 +241,37 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
   await theirs.close();
 });
 
+test("a match begins paused for a friend who reads the guide", async ({ browser }) => {
+  const { a, b, close } = await friends(browser, url(8187));
+  await gather(a, b);
+  const nation = "영희(Madrost Compact)";
+  await expect(a.locator(".lobby .reader")).toHaveCount(0);
+  await b.locator(".lobby").getByLabel("첫 판 따라 하기").check();
+  await expect(a.locator(".lobby li", { hasText: "영희" }).locator(".reader")).toHaveText("따라 하기");
+  await start(a);
+  await paused(a, true);
+  await expect(stopped(a)).toContainText(`${nation}가 첫 판 따라 하기를 읽고 있어 판을 멈춰 두었습니다.`);
+  await expect(stopped(b), "the guide says it").toBeHidden();
+  await expect(a.locator(".players .player", { hasText: "영희" }).locator(".reader")).toBeVisible();
+  await shot(a, "9-reading");
+  await shot(b, "10-reader");
+
+  await b.reload();
+  await b.waitForFunction(() => window.sandtable?.store.joined);
+  await a.waitForTimeout(1000);
+  await expect(toast(a, "마쳤습니다"), "a reload does not end it").toHaveCount(0);
+  await expect(stopped(a)).toContainText("읽고 있어");
+
+  await b.locator(".guide").getByRole("button", { name: "건너뛰기" }).click();
+  await expect(toast(a, `${nation}가 첫 판 따라 하기를 마쳤습니다`)).toBeVisible();
+  for (const page of [a, b]) await expect(stopped(page)).toContainText("첫 판 따라 하기가 끝났습니다. 재개를 누르면 시작합니다.");
+  await shot(a, "11-read");
+  await paused(a, true);
+  await goOn(a);
+  await runs(b);
+  await close();
+});
+
 test("one who plays alone is told nothing of it", async ({ browser }) => {
   const page = await (await browser.newContext({ baseURL: url(8185), viewport: { width: 1280, height: 760 } })).newPage();
   // Everything that was ever up, as a notice may be gone before it is looked for.
@@ -229,7 +279,7 @@ test("one who plays alone is told nothing of it", async ({ browser }) => {
     const seen: string[] = [];
     Object.assign(window, { seen });
     new MutationObserver(() => {
-      for (const t of document.querySelectorAll(".toast, .banner.stopped:not([hidden])")) if (!seen.includes(t.textContent!)) seen.push(t.textContent!);
+      for (const t of document.querySelectorAll(".toast, .banner.stopped:not([hidden]), .standstill:not([hidden])")) if (!seen.includes(t.textContent!)) seen.push(t.textContent!);
     }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   });
   await join(page, "민수", "france");
@@ -247,6 +297,14 @@ test("one who plays alone is told nothing of it", async ({ browser }) => {
   await page.reload();
   await page.waitForFunction(() => window.sandtable?.store.joined);
   await runs(page);
+  // Under another name, they are still the one who paused it.
+  await page.keyboard.press("Space");
+  await paused(page, true);
+  await page.getByRole("button", { name: "나가기", exact: true }).click();
+  await join(page, "민수2", "france");
+  await paused(page, true);
+  await expect(stopped(page)).toBeHidden();
+  await expect(page.locator(".players .player:not(.opponents)")).toHaveCount(1);
   const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
   expect(seen.filter((text) => /민수|판을|배속|연결|따라 하기/.test(text))).toEqual([]);
   await page.context().close();
