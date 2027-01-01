@@ -25,16 +25,21 @@ export async function fetchMatch(id: string, signal?: AbortSignal): Promise<Matc
   return (await r.json()) as MatchInfo;
 }
 
-/** Why nobody can join now and what to do about it, or that it is over. `said`: what it was before, empty if nothing. */
-export function noRoom({ phase, host, factions }: MatchInfo, said: string): string {
+/** What there is to say of the free nations: none is, one is again, or only those of people who are lost. */
+export interface Room { kind: "" | "full" | "over" | "away"; text: string }
+
+/** `said`: what it was before. `name`: who is asking, as far as they have said. */
+export function noRoom({ phase, host, factions }: MatchInfo, said: Room, name: string): Room {
   if (factions.every((f) => f.taken)) {
     // A new match takes the nations from the computer, but not from people.
-    if (!factions.some((f) => f.opponent)) return S.noRoom.people;
-    return phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
+    const why = !factions.some((f) => f.opponent) ? S.noRoom.people : phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
+    return { kind: "full", text: why };
   }
-  if (factions.some((f) => !f.taken && !f.away)) return said && S.noRoom.over;
+  if (factions.some((f) => !f.taken && !f.away)) return said.kind ? { kind: "over", text: S.noRoom.over } : said;
   // Only the seat of somebody who is lost: it can be taken, but it is not for this to send anybody there.
-  return said === S.noRoom.over ? "" : said;
+  if (said.kind === "full") return said;
+  const away = factions.flatMap((f) => (!f.taken && f.away) || []);
+  return away.includes(name) ? { kind: "", text: "" } : { kind: "away", text: S.noRoom.away(away) }; // or it is theirs
 }
 
 /** The record of a real campaign, as `?history=` names it (main.ts). */
@@ -56,6 +61,7 @@ export class JoinScreen {
   private readonly message: HTMLElement;
   /** Why nobody can join now, and what to do about it. */
   private readonly full: HTMLElement;
+  private room: Room = { kind: "", text: "" };
   private info: MatchInfo | null = null;
   private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
   private choice = "";
@@ -218,10 +224,9 @@ export class JoinScreen {
     this.status.classList.remove("error");
     this.status.textContent = S.matchLine(info.id, S.phase[phase], info.tick);
     if (info.factions.find((f) => f.key === this.choice)?.taken) this.choice = "";
-    const why = noRoom(info, this.full.textContent ?? "");
-    this.full.hidden = !why;
-    this.full.classList.toggle("over", why === S.noRoom.over);
-    if (this.full.textContent !== why) this.full.textContent = why;
+    this.room = noRoom(info, this.room, this.name.value.trim());
+    this.full.hidden = !this.room.kind;
+    if (this.full.textContent !== this.room.text) this.full.textContent = this.room.text;
     this.button.disabled = info.factions.every((f) => f.taken);
     // Update the buttons in place: replacing them on every refresh would lose
     // a click that spans the refresh, and the keyboard focus.

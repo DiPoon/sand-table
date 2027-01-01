@@ -36,7 +36,7 @@ export class TopBar {
   private readonly surrender: HTMLButtonElement;
   private readonly renew: HTMLButtonElement;
   private readonly leave: HTMLButtonElement;
-  /** The widths that the place of `renew` was found for. */
+  /** What the place of `renew` was found for. */
   private placed = "";
   private readonly economy: HTMLElement;
   private readonly stockpile: HTMLElement;
@@ -57,6 +57,7 @@ export class TopBar {
     const remaining = el("span", "remaining", this.root);
     this.remainingLabel = el("span", "label", remaining);
     this.remaining = el("span", "value", remaining);
+    this.remaining.dataset.room = span(99 * 24 + 23);
     this.score = el("span", "score", this.root);
     this.economy = el("span", "economy", this.root);
     const item = (cls: string, label: string) => {
@@ -66,11 +67,13 @@ export class TopBar {
     };
     this.stockpile = item("stockpile", S.stockpile);
     this.made = item("made", S.made);
-    this.spent = item("spent", S.spent);
+    const spent = item("spent", S.spent);
+    this.spent = el("span", "", spent);
+    el("span", "unit", spent, S.anHour);
     this.standing = el("button", "standing", this.root);
     this.standing.type = "button";
     el("span", "label", this.standing, S.nations.chip);
-    el("span", "value", this.standing);
+    el("span", "value", this.standing).dataset.room = "100%";
     this.standing.addEventListener("click", () => actions.nations());
 
     const controls = el("div", "controls", this.root);
@@ -110,14 +113,15 @@ export class TopBar {
 
   /**
    * "New match" stands beside "surrender" and "leave", and moves neither of them, however the bar wraps: to their left if
-   * the line has room, and behind them if it has none. Call it whenever the bar may have another width or content.
+   * the line has room, and behind them if it has none. That is found again with another width of the window or other people
+   * only: the numbers have room of their own (style.css), and move nothing as they change.
    */
   place() {
     if (this.renew.hidden) return;
-    const items = [...this.root.children].filter((e) => e !== this.renew) as HTMLElement[];
-    const widths = [this.root.clientWidth, ...items.map((e) => e.offsetWidth)].join(" ");
-    if (widths === this.placed) return;
-    this.placed = widths;
+    const shown = [...this.root.children].map((e) => Number(!(e as HTMLElement).hidden)).join("");
+    const found = [this.root.clientWidth, this.players.offsetWidth, this.conn.offsetWidth, shown].join(" ");
+    if (found === this.placed) return;
+    this.placed = found;
     const at = () => [this.surrender, this.leave].map((e) => `${e.offsetLeft} ${e.offsetTop}`).join(" ");
     this.renew.classList.remove("last");
     const beside = at();
@@ -205,8 +209,8 @@ export class TopBar {
     // Where the output decides, it stands by the time that is left instead.
     this.made.parentElement!.hidden = store.scores.length > 0;
     this.showScore(store, hint);
-    this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
-    this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
+    this.spent.textContent = S.spentNow(whole(repaired + built + mustered));
+    this.spent.parentElement!.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
 
     this.showStanding(store);
 

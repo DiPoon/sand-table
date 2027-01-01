@@ -8,24 +8,30 @@ const match = (phase: string, ...seats: Partial<MatchInfo["factions"][number]>[]
   id: "m", phase, tick: 1, host: "민수", factions: seats.map((seat, i) => ({ key: `${i}`, name: "", taken: false, ...seat })),
 });
 
+const none = { kind: "", text: "" } as const;
+const full = { kind: "full", text: S.noRoom.begun("민수") } as const;
+const over = { kind: "over", text: S.noRoom.over } as const;
+
 describe("one who finds no nation left", () => {
   it("is sent to the host where a new match would make room, and only there", () => {
-    expect(noRoom(match("RUNNING", mine, led), "")).toBe(S.noRoom.begun("민수"));
-    expect(noRoom(match("ENDED", mine, led), "")).toBe(S.noRoom.ended("민수"));
-    for (const phase of ["LOBBY", "RUNNING", "ENDED"]) expect(noRoom(match(phase, mine, mine), ""), phase).toBe(S.noRoom.people);
+    expect(noRoom(match("RUNNING", mine, led), none, "영희")).toEqual(full);
+    expect(noRoom(match("ENDED", mine, led), none, "영희")).toEqual({ kind: "full", text: S.noRoom.ended("민수") });
+    for (const phase of ["LOBBY", "RUNNING", "ENDED"]) {
+      expect(noRoom(match(phase, mine, mine), none, "영희"), phase).toEqual({ kind: "full", text: S.noRoom.people });
+    }
   });
 
   it("hears when that is over, and nothing if there was room all along", () => {
-    expect(noRoom(match("LOBBY", mine, free), S.noRoom.begun("민수"))).toBe(S.noRoom.over);
-    expect(noRoom(match("LOBBY", mine, free), S.noRoom.over)).toBe(S.noRoom.over);
-    expect(noRoom(match("LOBBY", mine, free), "")).toBe("");
+    expect(noRoom(match("LOBBY", mine, free), full, "영희")).toEqual(over);
+    expect(noRoom(match("LOBBY", mine, free), over, "영희")).toEqual(over);
+    expect(noRoom(match("LOBBY", mine, free), none, "영희")).toEqual(none);
   });
 
-  it("is not sent to the seat of somebody who is lost", () => {
-    const begun = S.noRoom.begun("민수");
-    expect(noRoom(match("RUNNING", lost, led), begun)).toBe(begun);
-    expect(noRoom(match("RUNNING", lost, led), S.noRoom.over)).toBe("");
-    expect(noRoom(match("RUNNING", lost, led), ""), "it may be theirs").toBe("");
-    expect(noRoom(match("RUNNING", lost, free), begun)).toBe(S.noRoom.over);
+  it("is not sent to the seat of somebody who is lost, and hears that they may be back", () => {
+    const away = { kind: "away", text: S.noRoom.away(["민수"]) };
+    expect(noRoom(match("RUNNING", lost, led), full, "영희")).toEqual(full);
+    for (const said of [none, over]) expect(noRoom(match("RUNNING", lost, led), said, "영희")).toEqual(away);
+    expect(noRoom(match("RUNNING", lost, led), none, "민수"), "it is theirs").toEqual(none);
+    expect(noRoom(match("RUNNING", lost, free), full, "영희")).toEqual(over);
   });
 });

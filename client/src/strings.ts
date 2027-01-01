@@ -107,6 +107,8 @@ export const S = {
     begun: (host?: string) => `판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
     ended: (host?: string) => `판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 다시 하기를 눌러 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
     people: "나라마다 사람이 있어 지금은 들어갈 수 없습니다. 누가 나가면 이 화면에서 바로 들어갈 수 있습니다.",
+    /** Of those whose seats are the only free ones. */
+    away: (names: string[]) => `비어 있는 나라는 연결이 끊긴 ${names.join(", ")}의 자리입니다. 그 사람이 돌아올 수 있으니, 대신 이어서 둘 때에만 앉으세요.`,
     over: "이제 들어갈 수 있습니다. 나라를 고르세요.",
   },
 
@@ -794,6 +796,8 @@ export const S = {
   made: "생산",
   spent: "소비",
   perTick: (sign: string, n: string) => `${sign}${n}/시간`,
+  spentNow: (n: string) => `−${n}`,
+  anHour: "/시간",
   stockpileHint: (hubs: string, storage: string, elsewhere: string) =>
     `모든 칸에 쌓인 생산품 · 허브에 ${hubs} / ${storage}, 다른 칸에 ${elsewhere} · 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 그 칸의 것을 쓴다`,
   madeOf: (made: string, potential: string) => (potential === "0" ? `+${made}` : `+${made} / ${potential}`),

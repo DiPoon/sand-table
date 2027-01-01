@@ -311,7 +311,12 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await join(a, "민수", "france");
   await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
   await shot(a, "12-lobby");
+  await a.setViewportSize({ width: 1280, height: 400 }); // too low for the whole lobby: the button is not under the corps
+  await shot(a, "12-lobby-low");
+  const bottom = (css: string) => a.locator(css).evaluate((e) => e.getBoundingClientRect().bottom);
+  expect(await bottom(".lobby button.primary"), "nothing of it is under the corps").toBeLessThanOrEqual(await bottom(".lobby"));
   await start(a); // one click, and nothing asked
+  await a.setViewportSize({ width: 1280, height: 760 });
   await runs(a);
 
   await b.goto("/");
@@ -324,7 +329,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await shot(b, "13-late");
 
   await test.step("the button moves neither of those beside it, however wide the window is", async () => {
-    await a.locator(".pause", { hasText: "일시정지" }).click(); // as the numbers of the bar grow with the match
+    await a.locator(".pause", { hasText: "일시정지" }).click(); // the next step is for the numbers
     await paused(a, true);
     for (let width = 360; width <= 1480; width += 40) {
       await a.setViewportSize({ width, height: 760 });
@@ -340,6 +345,41 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
       });
       expect(shown, `${width}`).toBe(without);
       if ([400, 800, 1000, 1120].includes(width)) await shot(a, `14-bar-${width}`);
+    }
+    await a.setViewportSize({ width: 1280, height: 760 });
+    await goOn(a);
+  });
+
+  await test.step("no number of the bar moves anything as it changes, at any width", async () => {
+    await a.locator(".pause", { hasText: "일시정지" }).click();
+    await paused(a, true);
+    const widths = [...Array.from({ length: 16 }, (_, i) => 360 + 40 * i), ...Array.from({ length: 41 }, (_, i) => 1000 + 10 * i)];
+    for (const width of widths) {
+      await a.setViewportSize({ width, height: 760 });
+      const [low, high, high2, low2] = await a.evaluate(async () => {
+        const game = window.sandtable as unknown as { store: Record<string, unknown>; topbar: { update(...args: unknown[]): void } };
+        const { store, topbar } = game;
+        const { books } = store;
+        const show = async (made: number, potential: number, spent: number, stock: number, share: string) => {
+          store.books = { potential, made, repaired: spent, built: 0, mustered: 0, wasted: 0 };
+          store.stockpile = () => ({ stock, storage: 1_000_000 }); // over that of the class
+          topbar.update(store, "open", false, true);
+          document.querySelector(".standing .value")!.textContent = share; // until the next update
+          for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+          const items = [...document.querySelectorAll<HTMLElement>(".topbar, .topbar > *, .economy > *")].map((e) => e.getBoundingClientRect());
+          return { at: items.map(({ x, y, width, height }) => `${x} ${y} ${width} ${height}`).join(", "), text: document.querySelector(".economy")!.textContent };
+        };
+        const few = () => show(0, 0, 0, 0, "9%");
+        const many = () => show(1234, 5678, 9876, 987_654, "100%");
+        const seen = [await few(), await many(), await many(), await few()];
+        store.books = books;
+        delete store.stockpile;
+        topbar.update(store, "open", false, true);
+        return seen;
+      });
+      expect(low!.text).toMatch(/\+0.*−0/);
+      expect(high!.text).toMatch(/\d{3},\d{3}.*\+1,234 \/ 5,678.*−9,876/);
+      for (const other of [high, high2, low2]) expect(other!.at, `${width}`).toBe(low!.at);
     }
     await a.setViewportSize({ width: 1280, height: 760 });
     await goOn(a);

@@ -60,6 +60,7 @@ export class Lobby {
     this.fill.type = "checkbox";
     el("span", "", label, S.fillWithOpponents);
     this.fill.addEventListener("change", () => actions.fill(this.fill.checked));
+    this.fills = el("p", "lobby-fills", card, S.lobbyFills); // by the box it goes with, and above what a low window cuts off
     this.limit = el("fieldset", "lobby-limit", card);
     el("legend", "", this.limit, S.limit.title);
     this.choices = el("div", "limit-choices", this.limit);
@@ -75,7 +76,6 @@ export class Lobby {
     el("span", "", guide, S.guide.title);
     this.guide.addEventListener("change", () => actions.guide(this.guide.checked));
     this.hint = el("p", "lobby-hint", card);
-    this.fills = el("p", "lobby-fills", card, S.lobbyFills);
     const row = this.buttons = el("div", "lobby-buttons", card);
     this.watch = el("button", "watch", row, S.replay.open);
     this.watch.type = "button";

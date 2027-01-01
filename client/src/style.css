@@ -980,15 +980,51 @@ input {
   color: var(--muted);
 }
 
-/* The numbers change every tick: give them room, or the bar shifts and wraps under the pointer. */
+/*
+ * The numbers change every tick: each has room for the longest it gets to, and no more however long it is, or the bar shifts
+ * and wraps under the pointer. Digits are 1ch wide; the rest is what the signs between them take.
+ */
 .economy .value {
   display: inline-block;
-  min-width: 7.5ch;
+  white-space: nowrap;
+}
+.economy .stockpile .value {
+  width: 8ch; /* 999,999 */
+}
+.economy .made .value {
+  width: calc(8ch + 2.5em); /* +9,999 / 9,999 */
+}
+.economy .spent .value {
+  width: calc(5ch + 3.6em); /* −99,999/시간 */
+}
+/* Where every pixel counts, they come closer together instead. */
+@media (max-width: 1300px) {
+  .economy {
+    gap: 4px;
+  }
+  .economy .label {
+    margin-right: 2px;
+  }
+  .economy .stockpile .value {
+    width: calc(6ch + 0.35em);
+  }
+  .economy .spent .value {
+    width: calc(9ch + 14px - 2.85em); /* −9,999 */
+  }
+  .economy .unit {
+    display: none;
+  }
 }
 
-/* Up to a million. */
-.economy .stockpile .value {
-  min-width: 8ch;
+/* As wide as the longest text, which `data-room` is, whatever they say now. */
+[data-room] {
+  display: inline-grid;
+}
+[data-room]::after {
+  content: attr(data-room);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .controls {
@@ -1192,6 +1228,7 @@ input {
   position: absolute;
   inset: 0;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   background: rgba(12, 15, 19, 0.55);
 }
@@ -1422,6 +1459,8 @@ button.danger {
 
 .lobby-card {
   width: min(380px, calc(100% - 32px));
+  max-height: 100%;
+  overflow-y: auto;
   padding: 20px 22px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -3227,7 +3266,13 @@ canvas:not(.drawing) ~ .panel.listing:not([hidden]) ~ .legend {
   color: var(--muted);
   font-size: 12px;
 }
+/* They stay in view where the rest is too long for the window: many nations, a low window. */
 .lobby-buttons {
+  position: sticky;
+  bottom: -20px;
+  margin: 0 -22px -20px;
+  padding: 0 22px 20px;
+  background: var(--panel);
   display: flex;
   gap: 8px;
 }
