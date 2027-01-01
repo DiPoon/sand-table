@@ -70,9 +70,8 @@ test("the next match starts with nothing told", async ({ page }) => {
   await page.locator(".surrender").click();
   await page.getByRole("button", { name: "항복합니다" }).click();
   await page.locator(".result .primary").click();
-  await expect(page.locator(".toast", { hasText: "새 판이 열렸습니다" })).toHaveCount(1);
-  await expect(folded).toBeHidden(); // though those of the last match are still up
-  await expect(page.locator(".toast:not(.gone)")).toHaveCount(3);
+  await expect(page.locator(".toast:not(.gone)"), "none of the last match is up").toHaveText(["새 판이 열렸습니다"]);
+  await expect(folded).toBeHidden();
   await go(page);
   // As late in it as it was in the last one: that loss is not one of a moment ago.
   await page.waitForFunction((t) => window.sandtable.store.tick > t, lost);

@@ -306,6 +306,129 @@ test("a match begins paused for a friend who reads the guide", async ({ browser 
   await close();
 });
 
+test("a friend who comes late reads why they cannot join, and joins once the host opens a new match", async ({ browser }) => {
+  const { a, b, close } = await friends(browser, url(8188));
+  await join(a, "민수", "france");
+  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
+  await shot(a, "12-lobby");
+  await a.setViewportSize({ width: 1280, height: 400 }); // too low for the whole lobby: the button is not under the corps
+  await shot(a, "12-lobby-low");
+  const bottom = (css: string) => a.locator(css).evaluate((e) => e.getBoundingClientRect().bottom);
+  expect(await bottom(".lobby button.primary"), "nothing of it is under the corps").toBeLessThanOrEqual(await bottom(".lobby"));
+  await start(a); // one click, and nothing asked
+  await a.setViewportSize({ width: 1280, height: 760 });
+  await runs(a);
+
+  await b.goto("/");
+  const why = b.locator(".join-full");
+  await expect(why).toContainText("판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. 호스트(민수)에게 새 판을 열어 달라고 하세요.");
+  const enter = b.getByRole("button", { name: "참가하기" });
+  await expect(enter).toBeDisabled();
+  await b.getByLabel("이름").fill("영희");
+  await b.evaluate(() => Object.assign(window, { same: true }));
+  await shot(b, "13-late");
+
+  await test.step("the button changes nothing of the bar and the map, and lies on nothing", async () => {
+    await expect(a.locator(".topbar .renew"), "the bar is as it was without it").toHaveCount(0);
+    await a.locator(".pause", { hasText: "일시정지" }).click();
+    await paused(a, true);
+    for (const width of [390, 640, 700, 760, 761, 800, 1024, 1280, 1366, 1440, 1920]) {
+      await a.setViewportSize({ width, height: 760 });
+      const { shown, without, under } = await a.evaluate(async () => {
+        const renew = document.querySelector<HTMLElement>(".mapbar .renew")!;
+        const box = (e: Element) => e.getBoundingClientRect();
+        const all = () => [...document.querySelectorAll(".topbar, .topbar > *, canvas.map, .mapbar > :not(.renew)")].map((e) => JSON.stringify(box(e))).join();
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        const shown = all();
+        renew.style.display = "none";
+        const without = all();
+        renew.style.display = "";
+        const r = box(renew);
+        // With the panel of what is selected and a long legend, which the host may have open at any time.
+        const [panel, legend] = [".panel", ".legend"].map((css) => document.querySelector<HTMLElement>(css)!);
+        const was = [panel!.hidden, legend!.hidden, legend!.innerHTML] as const;
+        panel!.hidden = legend!.hidden = false;
+        legend!.innerHTML = "<span>전선을 지키는 곳</span>".repeat(12);
+        const under = [...document.querySelectorAll(".mapbar > :not(.renew), .panel, .legend, .topbar, .armybar")].filter((e) => {
+          const o = box(e);
+          return o.width > 0 && o.left < r.right && r.left < o.right && o.top < r.bottom && r.top < o.bottom;
+        });
+        [panel!.hidden, legend!.hidden, legend!.innerHTML] = was;
+        return { shown, without, under: under.map((e) => e.className) };
+      });
+      expect(shown, `${width}`).toBe(without);
+      expect(under, `${width}`).toEqual([]);
+      await shot(a, `14-map-${width}`);
+    }
+    await a.setViewportSize({ width: 1280, height: 760 });
+    await goOn(a);
+  });
+
+  await test.step("while the host is lost, nobody is sent to their seat", async () => {
+    await a.context().setOffline(true);
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("끊김 · 민수", { timeout: 20_000 });
+    await expect(why).toContainText("새 판을 열어 달라고 하세요.");
+    await shot(b, "13-host-lost");
+    await a.context().setOffline(false);
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("민수 사용 중", { timeout: 20_000 });
+    await goOn(a);
+    await runs(a);
+  });
+
+  await test.step("the host is asked once, and may think better of it", async () => {
+    const key = () => a.evaluate(() => window.sandtable.store.matchKey);
+    const was = await key();
+    await a.locator(".renew").click();
+    await expect(a.locator(".confirm p"), "nobody else is there").toHaveText("지금 판은 여기서 그만두고 이어서 할 수 없습니다.");
+    await shot(a, "14-ask");
+    await a.getByRole("button", { name: "이 판을 계속합니다" }).click();
+    await runs(a);
+    expect(await key()).toBe(was);
+    await a.evaluate(() => (window.sandtable as unknown as { announce(text: string, kind: string, ms: number): void }).announce("옛 소식", "info", 60_000));
+    await expect(toast(a, "옛 소식")).toBeVisible();
+    await a.locator(".renew").click();
+    await a.getByRole("button", { name: "새 판을 엽니다" }).click();
+    await expect(a.locator(".lobby")).toBeVisible();
+    await expect(toast(a, "옛 소식"), "news of the last match").toHaveCount(0);
+    expect(await key()).not.toBe(was);
+    expect(await a.evaluate(() => window.sandtable.store.status!.players.map((p) => p.name))).toEqual(["민수"]);
+    await expect(a.locator(".lobby-over"), "they know").toBeHidden();
+  });
+
+  await test.step("the page of the friend lets them in by itself", async () => {
+    await expect(why).toHaveText("이제 들어갈 수 있습니다. 나라를 고르세요.");
+    await shot(b, "15-open");
+    await b.locator('.faction[data-key="italy"]').click();
+    await enter.click();
+    await b.waitForFunction(() => window.sandtable?.store.joined);
+    expect(await b.evaluate(() => "same" in window), "never loaded again").toBe(true);
+    await expect(a.locator(".lobby-fills"), "no nation is left for the computer").toBeHidden();
+    await start(a);
+    await runs(b);
+    await expect(b.locator(".renew"), "for the host only").toBeHidden();
+  });
+
+  await test.step("the friend is told who opened the next one, and keeps their nation", async () => {
+    await a.locator(".renew").click();
+    await expect(a.locator(".confirm p")).toContainText("들어와 있는 사람은 모두 나라를 그대로 잡고 대기실로 돌아가며");
+    await a.getByRole("button", { name: "새 판을 엽니다" }).click();
+    await expect(b.locator(".lobby-over")).toHaveText("민수(프랑스)가 새 판을 열어 대기실로 돌아왔습니다.");
+    await expect(b.locator(".lobby li")).toHaveCount(2);
+    await shot(b, "16-next");
+  });
+
+  await test.step("who comes after the end of a match with the computer is sent to the host as well", async () => {
+    await b.getByRole("button", { name: "나가기", exact: true }).click();
+    await expect(a.locator(".lobby li .tag", { hasText: "상대" })).toHaveCount(1);
+    await start(a);
+    await a.locator(".surrender").click();
+    await a.getByRole("button", { name: "항복합니다" }).click();
+    await expect(why).toContainText("판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. 호스트(민수)에게 다시 하기를 눌러 달라고 하세요.");
+    await shot(b, "17-ended");
+  });
+  await close();
+});
+
 test("one who plays alone is told nothing of it", async ({ browser }) => {
   const page = await (await browser.newContext({ baseURL: url(8185), viewport: { width: 1280, height: 760 } })).newPage();
   // Everything that was ever up, as a notice may be gone before it is looked for.

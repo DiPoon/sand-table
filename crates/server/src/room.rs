@@ -180,7 +180,7 @@ pub enum Event {
         /// 이 틱을 마치면 판이 끝난다. 0이면 제한이 없다.
         ticks: u64,
     },
-    /// 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만.
+    /// 끝난 판이나 흐르던 판을 접고 같은 시나리오의 새 판을 연다. 호스트만, 대기실에서는 아니다.
     Rematch {
         /// 접속.
         client: ClientId,
@@ -217,6 +217,8 @@ pub struct Info {
     pub phase: Phase,
     /// 지금 틱.
     pub tick: u64,
+    /// 호스트의 이름. 접속한 사람이 없으면 `None`이다.
+    pub host: Option<String>,
     /// 진영 번호 순.
     pub factions: Vec<FactionSlot>,
 }
@@ -230,6 +232,8 @@ pub struct FactionSlot {
     pub name: String,
     /// 잡고 있는 참가자의 이름. 비어 있거나 상대가 맡았으면 `None`이다.
     pub player: Option<String>,
+    /// 비어 있지만 연결이 끊긴 사람의 자리이면, 그 사람의 이름. 누구나 앉을 수 있는 것은 같다.
+    pub away: Option<String>,
     /// 상대가 맡았는가.
     pub opponent: bool,
 }
@@ -455,6 +459,7 @@ impl Room {
         }
         let info = watch::Sender::new(Info {
             phase: Phase::Lobby,
+            host: None,
             tick: 0,
             factions: Vec::new(),
         });
@@ -786,7 +791,7 @@ impl Room {
                         fatal: true,
                     }),
                 );
-                self.drop_player(index);
+                self.drop_player(index, false);
             }
         }
         self.seats.fill_with(|| None);
@@ -821,7 +826,7 @@ impl Room {
                 fatal: true,
             });
         }
-        self.drop_player(index);
+        self.drop_player(index, false);
     }
 
     fn send_to_client(&mut self, client: ClientId, message: Outgoing) {
@@ -831,7 +836,8 @@ impl Room {
     }
 
     /// 참가자를 빼고 자리를 비운다. 송신 큐를 버리므로 세션은 남은 메시지를 다 보내고 닫는다.
-    fn drop_player(&mut self, index: usize) {
+    /// `quit`는 스스로 나갔는가이다.
+    fn drop_player(&mut self, index: usize, quit: bool) {
         if let Some(left) = self.players[index].take() {
             self.status_dirty = true;
             if self.phase == Phase::Running {
@@ -839,7 +845,7 @@ impl Room {
                     name: left.name.clone(),
                     // 조용하던 사람은 이미 없는 사람이다. 새로 기다리지 않는다.
                     awaited: !left.quiet,
-                    quit: false,
+                    quit,
                     reading: left.reading,
                 });
             }
@@ -1000,17 +1006,24 @@ impl Room {
             .world()
             .factions
             .iter()
-            .zip(self.players.iter().zip(&self.led))
-            .map(|(faction, (player, &opponent))| FactionSlot {
+            .zip(&self.players)
+            .zip(&self.departed)
+            .zip(&self.led)
+            .map(|(((faction, player), departed), &opponent)| FactionSlot {
                 key: faction.key.clone(),
                 name: faction.name.clone(),
                 player: player.as_ref().map(|p| p.name.clone()),
+                away: match departed {
+                    Some(gone) if !gone.quit => Some(gone.name.clone()),
+                    _ => None,
+                },
                 opponent,
             })
             .collect();
         let info = Info {
             phase: self.phase,
             tick: self.state.tick,
+            host: self.host().map(|p| p.name.clone()),
             factions,
         };
         // 받는 쪽이 없어도(HTTP 서버가 없는 테스트) 값은 남겨 둔다.
@@ -1035,7 +1048,7 @@ impl Room {
                     if let Some(player) = &self.players[index] {
                         tracing::info!(name = %player.name, "player left");
                     }
-                    self.drop_player(index);
+                    self.drop_player(index, false);
                 }
             }
             Event::Quit { client } => {
@@ -1043,10 +1056,7 @@ impl Room {
                     if let Some(player) = &self.players[index] {
                         tracing::info!(name = %player.name, "player quit");
                     }
-                    self.drop_player(index);
-                    if let Some(departed) = &mut self.departed[index] {
-                        departed.quit = true;
-                    }
+                    self.drop_player(index, true);
                 }
             }
             Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
@@ -1100,7 +1110,7 @@ impl Room {
                 }
             }
             Event::Rematch { client } => {
-                self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
+                self.rematch_wanted = self.as_host(client).is_some() && self.phase != Phase::Lobby;
             }
             Event::Stop { client } => {
                 self.stop_wanted =
@@ -1115,7 +1125,7 @@ impl Room {
             Event::Kick { client, error } => {
                 if let Some(index) = self.player_index(client) {
                     self.send(index, Outgoing::Error(error));
-                    self.drop_player(index);
+                    self.drop_player(index, false);
                 }
             }
         }
@@ -1183,7 +1193,7 @@ impl Room {
                     fatal: true,
                 });
             }
-            self.drop_player(index);
+            self.drop_player(index, false);
         }
         let order = order.unwrap_or_else(|| {
             self.joins += 1;
@@ -1202,7 +1212,8 @@ impl Room {
         // 끊긴 사람이 다른 나라를 골라 돌아왔으면, 앞 나라의 끊긴 사람으로 남지 않는다. 이름이 같은 사람이 둘일 수 있으므로
         // (한 브라우저의 두 창은 같은 이름으로 시작한다), 제 나라로 돌아온 사람은 다른 나라에 있던 사람이 아니고, 그 이름으로
         // 끊긴 사람이 여럿이면 누가 돌아왔는지 모르므로 모두 둔다.
-        if own.is_none() {
+        // 끝난 판에서는 나간 자리를 적어 두지 않아 제 나라로 돌아온 사람인지 모르므로 그대로 둔다.
+        if own.is_none() && self.phase == Phase::Running {
             let same_name = |d: &Option<Departed>| d.as_ref().is_some_and(|d| d.name == name);
             let mut gone = (0..self.departed.len()).filter(|&i| same_name(&self.departed[i]));
             if let (Some(only), None) = (gone.next(), gone.next()) {
@@ -1381,7 +1392,7 @@ impl Room {
         self.rematch_wanted
     }
 
-    /// 끝난 판을 남겨 두고, 같은 시나리오의 새 판을 대기실에서 연다. 참가자는 진영을 잡은 채로
+    /// 하던 판의 기록을 남겨 두고, 같은 시나리오의 새 판을 대기실에서 연다. 참가자는 진영을 잡은 채로
     /// 새 판의 `Welcome`과 스냅샷을 받는다. 시드는 하나 올린다. 같은 시드면 같은 명령에 같은
     /// 전투가 되풀이된다.
     ///

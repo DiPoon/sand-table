@@ -235,6 +235,63 @@ fn the_host_may_leave_the_empty_factions_empty() {
     assert_eq!(a.status().players.len(), 2);
 }
 
+/// 멈춘 판을, 틱을 기다리는 명령이 있고 상대가 앉은 채로 접어도, 새 판은 처음부터 여는 판과 같다: 흐르고, 앞 판의 명령이
+/// 없고, 상대가 새로 앉는다.
+#[test]
+fn nothing_of_a_match_given_up_halfway_is_left_in_the_next() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let mut a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    assert!(Seats::default().play(&mut room) > 0, "명령이 기다린다");
+    set_pause(&mut room, &a, true);
+    room.handle(Event::Rematch { client: a.id });
+    room.rematch().unwrap();
+    room.settle();
+    start(&mut room, &a);
+    assert!(room.is_running(), "{:?}", a.status());
+    assert_eq!(room.vacant_seats().len(), 1, "상대가 앉을 자리가 비었다");
+    room.tick().unwrap();
+
+    let seed = room.state().seed;
+    let fresh = RoomConfig {
+        seed,
+        ..config(world("sample"), None)
+    };
+    let mut fresh = Room::open(fresh).unwrap();
+    let b = Person::join(&mut fresh, 1, "azure");
+    start(&mut fresh, &b);
+    fresh.tick().unwrap();
+    assert_eq!(room.state().hash(), fresh.state().hash());
+}
+
+/// 상대가 맡은 나라에는 도중에 들어갈 수 없지만, 호스트가 새 판을 열면 들어갈 수 있다. 앞 판의 상대는 새 판에서 아무것도 하지
+/// 못한다.
+#[test]
+fn a_new_match_opens_the_seats_of_the_opponents() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    let mut seats = Seats::default();
+    seats.play(&mut room);
+    let taken = |room: &Room| {
+        let info = room.info().borrow().clone();
+        (info.host, info.factions[1].opponent)
+    };
+    assert_eq!(taken(&room), (Some("azure".into()), true));
+    room.handle(Event::Rematch { client: a.id });
+    assert!(room.rematch_wanted());
+    room.rematch().unwrap();
+    room.settle();
+    assert_eq!(taken(&room), (Some("azure".into()), false));
+    let before = room.state().hash();
+    seats.play(&mut room);
+    assert_eq!(room.state().hash(), before);
+    let mut b = Person::join(&mut room, 2, "crimson");
+    assert_eq!(b.errors(), []);
+    start(&mut room, &a);
+    assert_eq!(room.vacant_seats(), []);
+}
+
 /// 사람이 시작할 때 잡고 있던 나라는 나가도 상대가 이어받지 않는다.
 #[test]
 fn a_faction_a_person_started_with_stays_theirs() {

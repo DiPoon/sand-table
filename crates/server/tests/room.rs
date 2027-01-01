@@ -1049,8 +1049,6 @@ fn the_host_opens_a_new_match() {
         room.handle(Event::Rematch { client: client.id });
         room.rematch_wanted()
     };
-    // 아직 도는 판은 다시 시작하지 않는다. 호스트가 아니어도 안 된다.
-    assert!(!ask(&mut room, &a), "아직 끝나지 않았다");
     room.tick().unwrap();
     room.settle();
     assert!(!ask(&mut room, &b), "호스트가 아니다");
@@ -1061,6 +1059,7 @@ fn the_host_opens_a_new_match() {
     room.rematch().unwrap();
     room.settle();
     assert!(!room.rematch_wanted());
+    assert!(!ask(&mut room, &a), "대기실에서는 열 것이 없다");
     assert_eq!((room.state().tick, room.state().seed), (0, 2));
     let mut views = Vec::new();
     let mut second = String::new();
@@ -1128,6 +1127,34 @@ fn the_host_opens_a_new_match() {
     room.rematch().unwrap();
     assert!(kept.join("0002").join(LOG_FILE).exists());
     assert_eq!(room.state().seed, 3);
+}
+
+/// 호스트는 흐르던 판을 접고 새 판을 열 수 있다. 모두 나라를 그대로 잡고, 접은 판의 기록도 온전히 남는다.
+#[test]
+fn the_host_may_open_a_new_match_before_the_end() {
+    let home = tempfile::tempdir().unwrap();
+    let mut room = timed_room(Some(home.path().join("m")), None);
+    let mut a = run_ticks(&mut room, 3);
+    let mut b = join(&mut room, 2, "crimson", "", 256);
+    let played = room.state().hash();
+    room.handle(Event::Rematch { client: b.id });
+    assert!(!room.rematch_wanted(), "호스트가 아니다");
+    room.handle(Event::Rematch { client: a.id });
+    assert!(room.rematch_wanted());
+    room.rematch().unwrap();
+    room.settle();
+    for client in [&mut a, &mut b] {
+        let (messages, closed) = client.drain();
+        assert!(!closed);
+        let status = last_status(&messages);
+        assert_eq!((status.phase, status.players.len()), (Phase::Lobby, 2));
+    }
+    room.handle(Event::Start { client: a.id });
+    room.tick().unwrap();
+    room.shutdown().unwrap();
+    let kept = home.path().join("m.finished").join("0001");
+    let report = persist::verify_dir(world_of(None), &kept).unwrap();
+    assert_eq!((report.last_tick, report.final_hash), (3, played));
 }
 
 /// 계획을 맡긴다.
@@ -2532,6 +2559,62 @@ fn who_of_two_of_one_name_moved_is_not_guessed() {
     let mut c = join_as(&mut room, 3, "kim", "f3", "", 4096);
     room.settle();
     assert_eq!(last_status(&c.drain().0).players.len(), 3);
+}
+
+/// 판이 끝난 뒤에 남은 사람이 새로 고쳐도, 같은 이름의 끊긴 사람이 목록에서 빠지지 않는다.
+#[test]
+fn a_reload_after_the_end_keeps_the_other_of_that_name() {
+    let mut room = sample_room(None);
+    let mut a = join_as(&mut room, 1, "kim", "azure", "", 4096);
+    let b = join_as(&mut room, 2, "kim", "crimson", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    room.handle(Event::Leave { client: b.id });
+    send(&mut room, &mut a, Order::Surrender).unwrap();
+    room.tick().unwrap();
+    room.settle();
+    room.handle(Event::Leave { client: a.id });
+    let mut a = join_as(&mut room, 3, "kim", "azure", "", 4096);
+    let status = last_status(&a.drain().0);
+    assert_eq!((status.phase, status.players.len()), (Phase::Ended, 2));
+}
+
+/// 대기실에서 조용해진 사람이 있는 채로 시작한 판은 곧바로 멈추고, 그 사람 때문이라고 말한다.
+#[test]
+fn a_match_that_begins_with_a_silent_player_stands_still() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    let b = join(&mut room, 2, "crimson", "", 4096);
+    room.handle(Event::Quiet {
+        client: b.id,
+        quiet: true,
+    });
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert!(!room.is_running());
+    let status = last_status(&a.drain().0);
+    assert_eq!(absence(&status, crimson()), Some(Some(Absence::Silent)));
+    assert_eq!(status.paused, Some(Pause::Lost(person(2, "crimson"))));
+}
+
+/// 접속 전의 사람은 빈 자리가 연결이 끊긴 사람의 것인지 안다. 스스로 나간 사람의 자리는 그냥 빈 자리다.
+#[test]
+fn a_seat_says_whose_it_was_until_it_is_taken() {
+    let (mut room, a, b) = two_play();
+    let away = |room: &Room| {
+        let info = room.info().borrow().clone();
+        let seats = info.factions.into_iter();
+        seats.map(|seat| seat.away).collect::<Vec<_>>()
+    };
+    assert_eq!(away(&room), [None, None]);
+    room.handle(Event::Leave { client: b.id });
+    assert_eq!(away(&room), [None, Some("crimson".into())]);
+    let b = join(&mut room, 3, "crimson", "", 256);
+    room.settle();
+    assert_eq!(away(&room), [None, None]);
+    room.handle(Event::Quit { client: b.id });
+    assert_eq!(away(&room), [None, None]);
+    room.handle(Event::Leave { client: a.id });
+    assert_eq!(away(&room), [Some("azure".into()), None]);
 }
 
 /// 대기실에서 나간 사람은 끊긴 사람으로 남지 않는다. 새 판을 열면 앞 판에서 끊긴 사람도 빠진다.

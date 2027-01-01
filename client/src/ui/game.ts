@@ -122,6 +122,8 @@ export class Game {
   readonly selected = new Set<number>();
   readonly toasts: Toasts;
   private readonly log: NoticeLog;
+  /** For the host only: opens a new match. */
+  private readonly renew: HTMLButtonElement;
   private readonly enemyShips = new EnemyShips();
   private readonly enemyList: EnemyShipsList;
   private readonly canvas: HTMLCanvasElement;
@@ -406,6 +408,12 @@ export class Game {
       this.toasts.unfold();
     });
     this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), (ids) => this.chaseListed(ids), () => this.log.open(false));
+    this.renew = el("button", "renew", bar, S.renew);
+    this.renew.type = "button";
+    this.renew.title = S.renewHint;
+    this.renew.hidden = true;
+    this.renew.addEventListener("pointerdown", (e) => e.preventDefault());
+    this.renew.addEventListener("click", () => this.askRenew());
     this.toasts = new Toasts(wrap, () => this.armed, () => this.log.open(true));
     this.guideCard = new GuideCard(wrap, () => this.followAlong(false));
     this.nations = new Nations(wrap, () => this.showNations(false));
@@ -668,6 +676,10 @@ export class Game {
 
   /** The state of the room that the news of the others was last read from. */
   private room: Status | null = null;
+  /** Who opened the match whose lobby this is, if they ended one that ran: those who played it read it there. */
+  private opened = "";
+  /** Whether the connection has held since. */
+  private steady = false;
   /** What is up of that news, by what it is about: what comes next about the same takes its place. */
   private readonly peopleToasts = new Map<string, HTMLElement>();
 
@@ -682,7 +694,16 @@ export class Game {
     const { status, factionId } = this.store;
     const before = this.room;
     this.room = status;
-    if (!before || !status || before === status || c === "welcome") return;
+    const steady = this.steady;
+    if (c === "welcome") this.steady = true;
+    if (!before || !status || before === status) return;
+    if (c === "welcome") {
+      // On the connection that showed the last match running: only the host can have done that.
+      const host = status.players.find((p) => p.factionId === status.hostFaction);
+      const opened = steady && before.phase === MatchPhase.RUNNING && status.phase === MatchPhase.LOBBY;
+      this.opened = opened && host && !this.store.isHost ? S.people.opened(this.who(host)) : "";
+      return;
+    }
     if (status.paused) this.toasts.dismiss(this.peopleToasts.get("resumed"));
     for (const news of peopleNews(before, status, factionId)) {
       const who = this.who(news.who);
@@ -794,6 +815,17 @@ export class Game {
       yes: S.watch.yes,
       no: S.watch.no,
       then: () => this.control({ case: "endMatch", value: {} }),
+    });
+  }
+
+  /** The host gives the match up for a new one: a friend who came late finds no nation left in this one. */
+  private askRenew() {
+    this.confirm.ask({
+      title: S.renewAsk,
+      text: () => (this.store.isHost && this.store.status?.phase === MatchPhase.RUNNING ? [S.renewText, ...(this.store.status.players.length > 1 ? [S.renewOthers] : [])].join(" ") : null),
+      yes: S.renewYes,
+      no: S.renewNo,
+      then: () => this.control({ case: "rematch", value: {} }),
     });
   }
 
@@ -2321,6 +2353,7 @@ export class Game {
     this.conn = s;
     if (s === "closed") this.lost = true;
     if (s === "open") this.lost = false;
+    else this.steady = false;
     this.updateChrome();
   }
 
@@ -2338,9 +2371,11 @@ export class Game {
     }
     const mine = this.played.has(matchKey, factionId);
     this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
+    this.renew.hidden = !this.store.isHost || this.store.status?.phase !== MatchPhase.RUNNING;
+    this.renew.disabled = this.conn !== "open";
     this.updateWatching();
     this.result.update(this.store, mine);
-    this.lobby.update(this.store, mine, this.result.behind, this.guide.on);
+    this.lobby.update(this.store, mine, this.result.behind, this.guide.on, this.opened);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
     const why = standstill(status, factionId);

@@ -83,6 +83,9 @@ export const S = {
   join: "참가하기",
   takenByOpponent: "상대가 맡음",
   takenBy: (name: string) => `${name} 사용 중`,
+  /** Free to take, but it is the one of somebody whose connection is lost. */
+  seatOf: (name: string) => `끊김 · ${name}`,
+  seatOfHint: (name: string) => `${name}의 자리입니다. 연결이 끊겨 비어 있습니다`,
   free: "비어 있음",
   matchLine: (id: string, phase: string, tick: number) => `방 ${id} · ${phase} · ${clock(tick)}`,
   loadingMatch: "방 정보를 불러오는 중…",
@@ -99,6 +102,15 @@ export const S = {
   },
   nameRequired: "이름을 입력하세요.",
   factionRequired: "나라를 고르세요.",
+  // No nation is left to join with
+  noRoom: {
+    begun: (host?: string) => `판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
+    ended: (host?: string) => `판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 다시 하기를 눌러 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
+    people: "나라마다 사람이 있어 지금은 들어갈 수 없습니다. 누가 나가면 이 화면에서 바로 들어갈 수 있습니다.",
+    /** Of those whose seats are the only free ones. */
+    away: (names: string[]) => `비어 있는 나라는 연결이 끊긴 ${names.join(", ")}의 자리입니다. 그 사람이 돌아올 수 있으니, 대신 이어서 둘 때에만 앉으세요.`,
+    over: "이제 들어갈 수 있습니다. 나라를 고르세요.",
+  },
 
   phase: {
     [MatchPhase.UNSPECIFIED]: "알 수 없음",
@@ -110,6 +122,7 @@ export const S = {
   // Lobby
   lobbyHeading: "대기실",
   lobbyWaiting: "호스트가 판을 시작하기를 기다리는 중입니다.",
+  lobbyFills: "시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.",
   lobbyHostHint: "모두 모이면 시작하세요.",
   /** The program that leads a nation no person took (docs/opponents.md). */
   opponent: "상대",
@@ -188,6 +201,13 @@ export const S = {
     last: (name: string) => `${name}만 남음`,
     nobody: "남은 나라 없음",
   },
+  renew: "새 판",
+  renewHint: "이 판을 그만두고 대기실에서 새 판을 엽니다. 한 번 더 묻습니다",
+  renewAsk: "새 판을 여시겠습니까?",
+  renewText: "지금 판은 여기서 그만두고 이어서 할 수 없습니다.",
+  renewOthers: "들어와 있는 사람은 모두 나라를 그대로 잡고 대기실로 돌아가며, 늦게 온 사람도 들어올 수 있습니다.",
+  renewYes: "새 판을 엽니다",
+  renewNo: "이 판을 계속합니다",
   surrender: "항복",
   surrenderHint: "판을 포기합니다. 한 번 더 묻습니다",
   surrenderAsk: "항복하시겠습니까?",
@@ -1552,6 +1572,7 @@ export const S = {
     back: (who: string) => `${subject(who)} 돌아왔습니다`,
     left: (who: string) => `${subject(who)} 나갔습니다`,
     joined: (who: string) => `${subject(who)} 들어왔습니다`,
+    opened: (who: string) => `${subject(who)} 새 판을 열어 대기실로 돌아왔습니다.`,
     read: (who: string) => `${subject(who)} 첫 판 따라 하기를 끝냈습니다`,
     reader: "따라 하기",
     gone: "끊김",

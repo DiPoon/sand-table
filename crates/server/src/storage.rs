@@ -278,11 +278,11 @@ impl Storage {
         self.dir.join(LOG_FILE)
     }
 
-    /// 끝난 판의 디렉토리를 옆으로 옮기고, 같은 시나리오의 새 판을 시드 `seed`로 시작한다
-    /// (persistence.md §5). `state`는 끝난 상태다.
+    /// 하던 판의 디렉토리를 옆으로 옮기고, 같은 시나리오의 새 판을 시드 `seed`로 시작한다
+    /// (persistence.md §5). `state`는 그 판의 지금 상태다. 끝나지 않은 판이어도 된다.
     ///
-    /// 새 로그를 옆에 다 써 둔 다음에 끝난 판을 옮긴다. 그래서 어느 순간에 꺼져도, 다시 켜면
-    /// 끝난 판이거나 온전한 새 판이다([`Storage::open`]).
+    /// 새 로그를 옆에 다 써 둔 다음에 그 판을 옮긴다. 그래서 어느 순간에 꺼져도, 다시 켜면
+    /// 그 판이거나 온전한 새 판이다([`Storage::open`]).
     pub fn restart(self, state: &State, seed: u64) -> Result<Storage, PersistError> {
         let dir = self.dir.clone();
         let header = Header {
@@ -299,7 +299,7 @@ impl Storage {
         create_dir(&next)?;
         drop(CommandLog::create(&next.join(LOG_FILE), &header)?);
         let kept = set_aside(&dir)?;
-        tracing::info!(dir = %kept.display(), "the finished match was kept");
+        tracing::info!(dir = %kept.display(), "the last match was kept");
         rename(&next, &dir)?;
         let log = CommandLog::open(&dir.join(LOG_FILE))?.log;
         Ok(Storage::start(

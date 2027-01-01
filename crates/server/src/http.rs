@@ -117,6 +117,9 @@ pub struct MatchInfo {
     pub phase: String,
     /// 지금 틱.
     pub tick: u64,
+    /// 호스트의 이름. 접속한 사람이 없으면 JSON에 싣지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// 진영 번호 순.
     pub factions: Vec<FactionInfo>,
 }
@@ -133,6 +136,9 @@ pub struct FactionInfo {
     /// 잡고 있는 참가자의 이름. 비어 있으면 JSON에 싣지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<String>,
+    /// 비어 있지만 연결이 끊긴 사람의 자리이면 그 이름. 아니면 JSON에 싣지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
     /// 상대가 맡았는가. 아니면 JSON에 싣지 않는다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opponent: bool,
@@ -150,6 +156,7 @@ async fn match_info(
         id: query.id,
         phase: info.phase.name().into(),
         tick: info.tick,
+        host: info.host,
         factions: info
             .factions
             .into_iter()
@@ -158,6 +165,7 @@ async fn match_info(
                 name: slot.name,
                 taken: slot.player.is_some() || slot.opponent,
                 player: slot.player,
+                away: slot.away,
                 opponent: slot.opponent,
             })
             .collect(),
