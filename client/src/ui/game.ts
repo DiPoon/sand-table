@@ -699,6 +699,7 @@ export class Game {
       case "reading": return S.people.reading(why.who.map((p) => this.who(p)));
       case "read": return S.people.allRead;
       case "paused": return S.people.paused(this.who(why.who));
+      case "others lost": return S.people.returnedAlone(this.who(why.who), why.missing.map((p) => this.who(p)));
       case "lost": return S.people[({ gone: "lost", silent: "silent", back: "returned" } as const)[why.now]](this.who(why.who));
     }
   }

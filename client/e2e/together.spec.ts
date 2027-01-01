@@ -166,6 +166,15 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
     await paused(a, true); // that is up to them
   };
 
+  /** Sends a signal to all processes of their browser. */
+  const signals = async () => {
+    const cdp = await theirs.newBrowserCDPSession();
+    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
+    return (signal: NodeJS.Signals) => {
+      for (const { id } of processInfo) try { process.kill(id, signal); } catch { /* gone meanwhile */ }
+    };
+  };
+
   await test.step("a reload is nothing to tell", async () => {
     const seen = await a.evaluateHandle(() => {
       const seen: unknown[] = [];
@@ -185,8 +194,12 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
   await test.step("the connection of one goes: the match stops, and says for whom", async () => {
     await lostIn(() => b.context().setOffline(true), younghee);
     await expect(chip.locator(".absent")).toHaveText("끊김", { timeout: 15_000 });
-    await expect(stopped(a)).toContainText(`${younghee}의 연결이 끊겨 판을 멈췄습니다.`);
+    await expect(stopped(a)).toContainText(`${younghee}의 연결이 끊겨 판을 멈췄습니다. 기다리거나, 재개를 눌러 이어 갈 수 있습니다.`);
+    await expect(chip.locator(".absent")).toHaveAttribute("title", /지휘하는 사람 없이 남습니다/);
     await shot(a, "4-lost");
+    await a.setViewportSize({ width: 390, height: 760 });
+    await shot(a, "4-lost-390");
+    await a.setViewportSize({ width: 1280, height: 760 });
     await b.context().setOffline(false);
     await back();
     await shot(a, "5-back");
@@ -196,11 +209,7 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
   });
 
   await test.step("their whole computer freezes, and says nothing more: the same", async () => {
-    const cdp = await theirs.newBrowserCDPSession();
-    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
-    const all = (signal: NodeJS.Signals) => {
-      for (const { id } of processInfo) try { process.kill(id, signal); } catch { /* gone meanwhile */ }
-    };
+    const all = await signals();
     try {
       await lostIn(() => all("SIGSTOP"), `${younghee}의 응답이 없어 판을 멈췄습니다.`);
       await expect(chip.locator(".absent")).toHaveText("응답 없음");
@@ -237,6 +246,31 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
     await expect(toast(a, `${younghee}가 들어왔습니다`)).toBeVisible();
     await expect(toast(b, minsu), "who was there already is no news").toHaveCount(0);
   });
+
+  await test.step("their frozen browser is ended: they did not come back before they were gone", async () => {
+    const said = await a.evaluateHandle(() => {
+      const said: string[] = [];
+      const look = () => {
+        const text = document.querySelector<HTMLElement>(".standstill:not([hidden])")?.textContent ?? "";
+        if (text !== (said.at(-1) ?? "")) said.push(text);
+      };
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+      return said;
+    });
+    await runs(a);
+    const all = await signals();
+    await lostIn(() => all("SIGSTOP"), `${younghee}의 응답이 없어 판을 멈췄습니다.`);
+    all("SIGKILL");
+    await expect(chip.locator(".absent")).toHaveText("끊김", { timeout: 10_000 });
+    await expect(stopped(a)).toContainText(`${younghee}의 연결이 끊겨 판을 멈췄습니다.`);
+    await expect(toast(a, "돌아왔습니다")).toHaveCount(0);
+    const texts = await said.evaluate((list) => list.filter((text) => text));
+    expect(texts.filter((text) => text.includes("돌아왔")), texts.join(" / ")).toEqual([]);
+    // It stopped for them once, and not again as the connection went.
+    await goOn(a);
+    await runs(a, 40);
+    await paused(a, false);
+  });
   await close();
   await theirs.close();
 });
@@ -259,12 +293,12 @@ test("a match begins paused for a friend who reads the guide", async ({ browser 
   await b.reload();
   await b.waitForFunction(() => window.sandtable?.store.joined);
   await a.waitForTimeout(1000);
-  await expect(toast(a, "마쳤습니다"), "a reload does not end it").toHaveCount(0);
+  await expect(toast(a, "끝냈습니다"), "a reload does not end it").toHaveCount(0);
   await expect(stopped(a)).toContainText("읽고 있어");
 
   await b.locator(".guide").getByRole("button", { name: "건너뛰기" }).click();
-  await expect(toast(a, `${nation}가 첫 판 따라 하기를 마쳤습니다`)).toBeVisible();
-  for (const page of [a, b]) await expect(stopped(page)).toContainText("첫 판 따라 하기가 끝났습니다. 재개를 누르면 시작합니다.");
+  await expect(toast(a, `${nation}가 첫 판 따라 하기를 끝냈습니다`)).toBeVisible();
+  for (const page of [a, b]) await expect(stopped(page)).toContainText("이제 첫 판 따라 하기를 읽는 사람이 없습니다. 재개를 누르면 시작합니다.");
   await shot(a, "11-read");
   await paused(a, true);
   await goOn(a);

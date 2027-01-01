@@ -28,7 +28,10 @@ export function swatch(color: string, parent?: HTMLElement): HTMLSpanElement {
 export function stateTag({ absence, reading }: Player, parent: HTMLElement) {
   if (absence === Absence.UNSPECIFIED) {
     if (reading) el("span", "tag reader", parent, S.people.reader);
-  } else el("span", "tag absent", parent, absence === Absence.GONE ? S.people.gone : S.people.quiet);
+    return;
+  }
+  const gone = absence === Absence.GONE;
+  el("span", "tag absent", parent, gone ? S.people.gone : S.people.quiet).title = gone ? S.people.goneHint : S.people.quietHint;
 }
 
 /** A number of products as the screen shows it: whole, with separators. */
