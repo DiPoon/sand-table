@@ -5,7 +5,7 @@ import { type MatchInfo, noRoom } from "./ui/join";
 const [mine, free, led] = [{ taken: true, player: "민수" }, { taken: false }, { taken: true, opponent: true }];
 const lost = { taken: false, away: "민수" };
 const match = (phase: string, ...seats: Partial<MatchInfo["factions"][number]>[]): MatchInfo => ({
-  id: "m", phase, tick: 1, host: "민수", factions: seats.map((seat, i) => ({ key: `${i}`, name: "", taken: false, ...seat })),
+  id: "m", scenario: "s", time_limit: 0, fill: true, phase, tick: 1, host: "민수", factions: seats.map((seat, i) => ({ key: `${i}`, name: "", taken: false, ...seat })),
 });
 
 const none = { kind: "", text: "" } as const;

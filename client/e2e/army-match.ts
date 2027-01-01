@@ -11,12 +11,25 @@ declare global {
   }
 }
 
+/** Opens the address, and goes on to the name and the nations of a match of their own, if nobody has opened one. */
+export async function arrive(page: Page, address = "/") {
+  await page.goto(address);
+  // Who comes first is asked what to play. To a match that somebody opened there is only one way.
+  await expect(page.locator(".join-ways, .join-seats").filter({ visible: true })).toHaveCount(1);
+  const custom = page.getByRole("button", { name: "커스텀 플레이" });
+  if (await custom.isVisible()) await custom.click();
+  await expect(page.locator(".faction").first()).toBeVisible();
+}
+
+/** The button that leads to the lobby, or into the match of others: the one who opens a match waits there for friends. */
+export const seatButton = (page: Page) => page.getByRole("button", { name: /^(참가하기|친구 기다리기)$/ });
+
 /** Joins as one who knows the game (no guide, playwright.config.ts) and builds by hand: the production list is switched off. */
 export async function join(page: Page, name: string, faction: string) {
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill(name);
   await page.locator(`.faction[data-key="${faction}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => window.sandtable?.store.joined);
   await listOff(page);
 }

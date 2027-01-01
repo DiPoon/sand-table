@@ -1,16 +1,27 @@
-// Join screen: player name, faction choice from /api/match, and the phase of the room. The map
-// beside it (/api/map) shows where each nation is, and its row how large it starts.
+// The title, and the way into a match. Who opens the address first picks what to play: the
+// tutorial, or a match of their own, which starts at once with the computer in the other nations, or
+// waits in the lobby for friends. Who comes to a match that somebody
+// opened is told whose it is, and has only one way to go: a name, and a nation from /api/match. The
+// map beside it (/api/map) shows where each nation is, and its row how large it starts.
 
+import { Guide, teaches } from "../guide";
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { el, swatch } from "./dom";
 import { fetchMap, JoinMap } from "./join-map";
+import { LimitChoice } from "./limit";
 
 /** GET /api/match, see docs/protocol.md. */
 export interface MatchInfo {
   id: string;
+  /** The name of the scenario. */
+  scenario: string;
+  /** How long it is to last, in ticks, 0 for no limit. */
+  time_limit: number;
+  /** Whether the computer takes the nations that are free at the start. */
+  fill: boolean;
   phase: "LOBBY" | "RUNNING" | "ENDED" | string;
   tick: number;
   /** The name of the host, if anybody is connected. */
@@ -24,6 +35,15 @@ export async function fetchMatch(id: string, signal?: AbortSignal): Promise<Matc
   if (!r.ok) throw new Error(`GET /api/match: ${r.status}`);
   return (await r.json()) as MatchInfo;
 }
+
+/** Nobody has opened it: who comes now picks how to play. */
+export const unopened = ({ phase, host, factions }: MatchInfo) => phase === "LOBBY" && !host && factions.every((f) => !f.taken);
+
+/** What was picked for the match before joining, as in the lobby. `start`: it is to start as soon as the player is in, without a stop there. */
+export interface Opening { timeLimit: number; fill: boolean; start: boolean }
+
+/** What the card asks for. "": what to play. "guest": to join the match of others. */
+type Way = "" | "tutorial" | "custom" | "guest";
 
 /** What there is to say of the free nations: none is, one is again, or only those of people who are lost. */
 export interface Room { kind: "" | "full" | "over" | "away"; text: string }
@@ -54,10 +74,33 @@ type Size = (typeof SIZES)[number];
 
 export class JoinScreen {
   readonly root: HTMLElement;
+  private way: Way = "";
+  /** What the game is. One who has picked how to play has read it, and the room goes to the nations. */
+  private readonly about: HTMLElement;
   private readonly status: HTMLElement;
+  /** What to play, and how to get back to that. */
+  private readonly ways: HTMLElement;
+  private readonly tutorial: HTMLButtonElement;
+  private readonly tutorialHint: HTMLElement;
+  private readonly back: HTMLButtonElement;
+  /** The name, the nations and the button. */
+  private readonly seats: HTMLElement;
+  private readonly named: HTMLElement;
+  /** What is picked in the lobby, for one who does not stop there. */
+  private readonly options: HTMLElement;
+  private readonly fill: HTMLInputElement;
+  private readonly limit: LimitChoice;
+  /** As picked here, or null: as the room has it. */
+  private timeLimit: number | null = null;
+  private filling: boolean | null = null;
+  private readonly guide = new Guide(localStorage);
+  private readonly guiding: HTMLElement;
   private readonly list: HTMLElement;
   private readonly name: HTMLInputElement;
   private readonly button: HTMLButtonElement;
+  /** Opens the lobby for friends. */
+  private readonly wait: HTMLButtonElement;
+  private readonly waitHint: HTMLElement;
   private readonly message: HTMLElement;
   /** Why nobody can join now, and what to do about it. */
   private readonly full: HTMLElement;
@@ -79,7 +122,7 @@ export class JoinScreen {
   constructor(
     container: HTMLElement,
     private readonly matchId: string,
-    private readonly onJoin: (j: JoinInfo) => void,
+    private readonly onJoin: (j: JoinInfo, opening?: Opening) => void,
     message?: string,
     /** After leaving a match, kept when that connection is closed: asked before, the server may still count the player in. */
     left: Promise<void> | null = null,
@@ -93,13 +136,30 @@ export class JoinScreen {
     this.caption = el("p", "join-caption", this.atlas, S.starts.loading);
     const card = el("form", "join-card", page);
     el("h1", "", card, S.appTitle);
-    this.status = el("p", "join-status", card, S.loadingMatch);
+    this.about = el("p", "join-about", card, S.title.about);
+    const line = el("div", "join-line", card);
+    this.status = el("p", "join-status", line, S.loadingMatch);
+    this.back = el("button", "back", line, S.title.back);
+    this.back.type = "button";
+    this.back.addEventListener("click", () => this.take(""));
 
     this.full = el("p", "join-full", card);
     this.full.setAttribute("role", "status");
     this.full.hidden = true;
 
-    const label = el("label", "field", card);
+    this.ways = el("div", "join-ways", card);
+    const button = (way: Way, title: string, hint: string) => {
+      const button = el("button", "join-way", this.ways);
+      button.type = "button";
+      el("strong", "", button, title);
+      button.addEventListener("click", () => this.take(way));
+      return { button, hint: el("span", "", button, hint) };
+    };
+    ({ button: this.tutorial, hint: this.tutorialHint } = button("tutorial", S.title.tutorial, S.title.tutorialHint));
+    button("custom", S.title.custom, S.title.customHint);
+
+    this.seats = el("div", "join-seats", card);
+    const label = (this.named = el("label", "field", this.seats));
     el("span", "", label, S.playerName);
     this.name = el("input", "", label);
     this.name.name = "player";
@@ -108,30 +168,89 @@ export class JoinScreen {
     this.name.autocomplete = "username";
     this.name.value = localStorage.getItem(NAME_KEY) ?? "";
 
-    el("h2", "", card, S.chooseFaction);
-    this.list = el("div", "factions", card);
+    el("h2", "", this.seats, S.chooseFaction);
+    this.list = el("div", "factions", this.seats);
     this.list.setAttribute("role", "radiogroup");
     this.list.setAttribute("aria-label", S.chooseFaction);
 
-    this.message = el("p", "join-message", card);
-    this.message.setAttribute("role", "alert");
-    if (message) this.message.textContent = message;
+    this.options = el("div", "join-options", this.seats);
+    const box = (title: string, hint: string) => {
+      const label = el("label", "lobby-fill", this.options);
+      label.title = hint;
+      const input = el("input", "", label);
+      input.type = "checkbox";
+      el("span", "", label, title);
+      return { label, input };
+    };
+    this.fill = box(S.fillWithOpponents, S.fillWithOpponentsHint).input;
+    this.fill.addEventListener("change", () => (this.filling = this.fill.checked));
+    this.limit = new LimitChoice(this.options, (ticks) => {
+      this.timeLimit = ticks;
+      this.show();
+    });
+    const { label: guiding, input: follow } = box(S.guide.title, S.guide.offerHint);
+    this.guiding = guiding;
+    follow.checked = this.guide.on;
+    follow.addEventListener("change", () => this.guide.follow(follow.checked));
 
-    this.button = el("button", "primary", card, S.join);
-    this.button.type = "submit";
     const query = new URLSearchParams(location.search);
     query.set("history", RECORD);
     const record = el("a", "join-record", card, S.history.open);
     record.href = `?${query}`;
     record.title = S.history.openHint;
+
+    const foot = el("div", "join-foot", card);
+    this.message = el("p", "join-message", foot);
+    this.message.setAttribute("role", "alert");
+    if (message) this.message.textContent = message;
+
+    this.waitHint = el("p", "join-hint", foot, S.title.waitHint);
+    const row = el("div", "join-buttons", foot);
+    this.wait = el("button", "", row, S.title.wait);
+    this.wait.type = "button";
+    this.wait.addEventListener("click", () => this.submit(false));
+    this.button = el("button", "primary", row, S.join);
+    this.button.type = "submit";
     card.addEventListener("submit", (e) => {
       e.preventDefault();
-      this.submit();
+      this.submit(true);
     });
 
     if (left) void left.then(() => this.refresh());
     else this.refresh();
-    if (!this.name.value) this.name.focus();
+    this.show();
+  }
+
+  /** The player picks how to play, or goes back to that. */
+  private take(way: Way) {
+    this.way = way;
+    this.message.textContent = "";
+    this.render();
+    // The button that was pressed is gone.
+    if (way === "custom" && !this.name.value) this.name.focus();
+    else if (way) this.back.focus();
+    else this.ways.querySelector<HTMLElement>("button:enabled")!.focus();
+  }
+
+  /** What the card shows, by the way taken. Nothing is asked before the server has said whether somebody is there. */
+  private show() {
+    const { info, way } = this;
+    const custom = way === "custom";
+    this.ways.hidden = !info || !!way;
+    this.seats.hidden = this.button.hidden = !way;
+    this.about.hidden = custom || way === "tutorial";
+    this.back.hidden = !way || !info || !unopened(info);
+    this.status.classList.toggle("theirs", way === "guest");
+    this.named.hidden = way === "tutorial";
+    this.options.hidden = this.wait.hidden = this.waitHint.hidden = !custom;
+    this.button.textContent = way === "guest" ? S.join : S.start;
+    if (!info) return;
+    const led = teaches(info);
+    this.guiding.hidden = !led;
+    this.tutorial.disabled = !led;
+    this.tutorialHint.textContent = led ? S.title.tutorialHint : S.title.tutorialNot(S.maps[info.scenario] ?? info.scenario);
+    this.fill.checked = this.filling ?? info.fill;
+    this.limit.update(this.timeLimit ?? info.time_limit, [info.time_limit], true);
   }
 
   /**
@@ -196,7 +315,7 @@ export class JoinScreen {
     this.map?.show(shown);
     this.buttons.forEach(({ button }, i) => button.classList.toggle("over", i + 1 === this.over));
     const f = this.map?.st.faction(shown);
-    this.caption.textContent = f ? S.starts.size(f.name || f.key, f.start.provinces, f.start.factoryLevels, f.start.divisions) : this.map ? S.starts.pick : S.starts.loading;
+    this.caption.textContent = f ? S.starts.size(f.name || f.key, f.start.provinces, f.start.factoryLevels, f.start.divisions) : !this.map ? S.starts.loading : this.way ? S.starts.pick : S.starts.look;
   }
 
   private async refresh() {
@@ -208,6 +327,7 @@ export class JoinScreen {
     } catch (err) {
       if (this.abort.signal.aborted) return;
       this.info = null;
+      this.show();
       this.status.textContent = S.matchLoadFailed;
       this.status.classList.add("error");
       this.list.replaceChildren();
@@ -222,7 +342,14 @@ export class JoinScreen {
     const info = this.info!;
     const phase = MatchPhase[info.phase as keyof typeof MatchPhase] ?? MatchPhase.UNSPECIFIED;
     this.status.classList.remove("error");
-    this.status.textContent = S.matchLine(info.id, S.phase[phase], info.tick);
+    const map = S.maps[info.scenario] ?? info.scenario;
+    const free = unopened(info);
+    this.status.textContent = free ? S.title.map(map, info.factions.length) : S.title.match(info.host, map, phase, info.tick);
+    // For good: should that one leave again, this player is not sent back to the start with half of it filled in.
+    const comes = !free && this.way !== "guest";
+    if (comes) this.way = "guest";
+    this.show();
+    if (comes && !this.name.value) this.name.focus();
     if (info.factions.find((f) => f.key === this.choice)?.taken) this.choice = "";
     this.room = noRoom(info, this.room, this.name.value.trim());
     this.full.hidden = !this.room.kind;
@@ -272,9 +399,13 @@ export class JoinScreen {
     });
   }
 
-  private submit() {
+  /** `start`: not to wait for friends. Only for the one who opens the match. */
+  private submit(start: boolean) {
+    const { way, info } = this;
+    if (!way || !info) return;
     const name = this.name.value.trim();
-    if (!name) {
+    // Who starts at once is seen by nobody for now. The others want to know who it is.
+    if (!name && (way === "guest" || !start)) {
       this.message.textContent = S.nameRequired;
       this.name.focus();
       return;
@@ -283,8 +414,12 @@ export class JoinScreen {
       this.message.textContent = S.factionRequired;
       return;
     }
-    localStorage.setItem(NAME_KEY, name);
-    this.onJoin({ matchId: this.matchId, faction: this.choice, playerName: name });
+    if (name) localStorage.setItem(NAME_KEY, name);
+    const join = { matchId: this.matchId, faction: this.choice, playerName: name || S.title.nobody };
+    if (way === "guest") return this.onJoin(join);
+    if (way === "tutorial") this.guide.follow(true);
+    const fill = way === "tutorial" || (this.filling ?? info.fill);
+    this.onJoin(join, { timeLimit: this.timeLimit ?? info.time_limit, fill, start });
   }
 
   destroy() {

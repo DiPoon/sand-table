@@ -238,7 +238,6 @@ canvas.map {
   background: #f0c14b;
 }
 
-
 dd.rail-full {
   color: #ff8a55;
 }
@@ -654,18 +653,14 @@ input {
 
 .join {
   height: 100%;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(ellipse at top, #26303b, var(--bg));
+  background: var(--panel);
 }
 
+/* The map fills the window, and the card stands at its side. */
 .join-page {
   display: flex;
-  gap: 16px;
   align-items: stretch;
-  justify-content: center;
-  width: min(1180px, calc(100% - 32px));
-  max-height: calc(100% - 24px);
+  height: 100%;
 }
 .join-atlas {
   flex: 1 1 0;
@@ -673,9 +668,8 @@ input {
   display: flex;
   flex-direction: column-reverse;
   justify-content: flex-start;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  /* The sea of the map (join-map.ts), which goes on around it. */
+  background: #33475a;
   overflow: hidden;
 }
 .join-map {
@@ -687,6 +681,7 @@ input {
   margin: 0;
   padding: 8px 14px;
   color: var(--text);
+  background: var(--panel);
   border-top: 1px solid var(--line);
   font-variant-numeric: tabular-nums;
 }
@@ -728,17 +723,114 @@ input {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 24px;
+  padding: 28px 28px 0;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+  border-left: 1px solid var(--line);
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.4);
+}
+.join-card [hidden] {
+  display: none;
 }
 
 .join-card h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: 34px;
+  line-height: 1.1;
   letter-spacing: 0.04em;
+}
+.join-about {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
+.join-ways,
+.join-seats,
+.join-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.join-ways {
+  margin-top: 12px;
+}
+.join-way {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 18px;
+  text-align: left;
+  word-break: keep-all;
+}
+/* It says why it cannot be pressed. */
+.join-way:disabled {
+  opacity: 1;
+  background: none;
+}
+.join-way:disabled strong {
+  color: var(--muted);
+}
+.join-way strong {
+  font-size: 18px;
+}
+.join-way span {
+  color: var(--muted);
+}
+.join-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.join-line .back {
+  flex: none;
+}
+/* In view where the nations are too many for the window. */
+.join-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 -28px;
+  padding: 8px 28px 16px;
+  background: var(--panel);
+}
+.join-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.join-buttons {
+  display: flex;
+  gap: 8px;
+}
+.join-buttons button {
+  flex: 1;
+  padding-block: 8px;
+}
+.invite p {
+  margin: 0;
+  color: var(--muted);
+  word-break: keep-all;
+}
+.invite a {
+  color: var(--accent);
+}
+.invite[hidden] {
+  display: none;
+}
+.invite-row {
+  display: flex;
+  gap: 6px;
+}
+.invite-row input {
+  flex: 1;
+  min-width: 0;
+}
+.invite-row button {
+  flex: none;
 }
 
 .join-card h2 {
@@ -751,6 +843,11 @@ input {
 .join-status {
   margin: 0;
   color: var(--muted);
+}
+
+.join-status.theirs {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .join-status.error,
@@ -773,7 +870,9 @@ input {
 
 .join-message {
   margin: 0;
-  min-height: 1.2em;
+}
+.join-message:empty {
+  display: none;
 }
 
 .field {
@@ -786,6 +885,37 @@ input {
   font-size: 13px;
   color: var(--muted);
   font-weight: 600;
+}
+
+/* Ten nations and what is picked below them fit a window of 720. */
+@media (max-height: 800px) {
+  .join-card {
+    gap: 8px;
+    padding-top: 16px;
+  }
+  .join-seats,
+  .join-options {
+    gap: 8px;
+  }
+  .join-card h1 {
+    font-size: 24px;
+  }
+  .join-card h2 {
+    display: none;
+  }
+  .join-card .field {
+    flex-direction: row;
+    align-items: center;
+  }
+  .join-card .field input {
+    flex: 1;
+  }
+  .join-card .factions {
+    gap: 3px;
+  }
+  .join-card .faction {
+    padding-block: 3px;
+  }
 }
 
 .factions {

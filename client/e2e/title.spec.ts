@@ -1,0 +1,175 @@
+// The title: who opens the address first picks what to play, a friend who was sent it reads whose match it is, and one who has a
+// seat goes straight back to it (issue #339). On North Africa on 8191 for one who plays alone, on the symmetric map on 8190 for the tutorial, on Europe on 8192 for friends.
+// Screenshots go to test-results/screens.
+
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { join } from "./army-match";
+import { url } from "./ports";
+
+test.skip(!!process.env.SANDTABLE_URL, "needs fresh matches on its own servers");
+
+const ABOUT = "지도 위에서 군단과 사단을 지휘해 적을 포위하고 섬멸하는 실시간 전략 게임";
+const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/title-${name}.png` });
+const open = async (browser: Browser, baseURL: string) => (await browser.newContext({ baseURL, viewport: { width: 1280, height: 720 } })).newPage();
+const match = (page: Page) => page.evaluate(() => {
+  const { status, isHost } = window.sandtable.store;
+  return { phase: status!.phase, players: status!.players.map((p) => p.name), opponents: status!.opponents.length, limit: status!.timeLimit, isHost };
+});
+/** Notes in the page whether one of these was ever to be seen, from the first drawing on. */
+const watchFor = (page: Page, css: string) => page.addInitScript((css) => {
+  const seen = window as unknown as { seen: boolean };
+  seen.seen = false;
+  const look = () => {
+    seen.seen ||= [...document.querySelectorAll(css)].some((e) => e.checkVisibility());
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}, css);
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: boolean }).seen);
+
+test("one who plays alone is in the match with three presses, and a reload leads back to it", async ({ browser }) => {
+  const a = await open(browser, url(8191));
+  await watchFor(a, ".lobby");
+  await a.goto("/");
+  await expect(a.locator(".join-about")).toHaveText(ABOUT);
+  await expect(a.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳");
+  await expect(a.locator(".join-way strong")).toHaveText(["튜토리얼", "커스텀 플레이"]);
+  await expect(a.getByLabel("이름")).toBeHidden();
+  await expect(a.locator(".join-seats")).toBeHidden();
+  await expect(a.getByRole("link", { name: "1941년 독소전의 기록" })).toBeVisible();
+
+  await test.step("the way back is there", async () => {
+    await a.getByRole("button", { name: "커스텀 플레이" }).click();
+    await expect(a.getByLabel("이름")).toBeFocused();
+    await expect(a.getByRole("button", { name: "참가하기" }), "there is nothing to join").toBeHidden();
+    await a.getByRole("button", { name: "처음으로" }).click();
+    await expect(a.locator(".join-way").first()).toBeVisible();
+    await expect(a.locator(".join-seats")).toBeHidden();
+  });
+
+  await a.getByRole("button", { name: "커스텀 플레이" }).click();
+  await expect(a.getByLabel("첫 판 따라 하기")).not.toBeChecked();
+  await expect(a.getByLabel("빈 나라는")).toBeChecked();
+  await expect(a.locator(".limit-choices .active")).toHaveText("없음");
+  await a.locator('.faction[data-key="france"]').click();
+  await a.getByRole("button", { name: "시작", exact: true }).click();
+  await a.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.store.tick > 2);
+  expect(await match(a)).toEqual({ phase: 2, players: ["플레이어"], opponents: 1, limit: 0, isHost: true });
+  expect(await seen(a), "the lobby did not show").toBe(false);
+
+  await test.step("a friend who comes now reads whose match it is", async () => {
+    const b = await open(browser, url(8191));
+    await b.goto("/");
+    await expect(b.locator(".join-status")).toHaveText(/^플레이어가 연 판 · 북아프리카 · 진행 중\(\d+일차 \d\d시\)$/);
+    await expect(b.locator(".join-full")).toContainText("판이 이미 시작됐습니다");
+    await expect(b.locator(".join-ways")).toBeHidden();
+    await b.context().close();
+  });
+
+  await test.step("who has a seat does not see the title", async () => {
+    await watchFor(a, ".join");
+    await a.reload();
+    await a.waitForFunction(() => window.sandtable?.store.joined);
+    expect(await seen(a)).toBe(false);
+  });
+
+  await test.step("the match they left is there for whoever opens the address next", async () => {
+    await a.getByRole("button", { name: "나가기" }).click();
+    await expect(a.locator(".join-status")).toHaveText(/^하던 판이 있습니다 · 북아프리카 · /);
+    await expect(a.locator(".join-ways")).toBeHidden();
+    await expect(a.getByRole("button", { name: "참가하기" })).toBeEnabled();
+  });
+  await a.context().close();
+});
+
+test("the tutorial is a match with the guide on, also for one who has been through it", async ({ browser }) => {
+  const a = await open(browser, url(8190));
+  await a.addInitScript(() => localStorage.setItem("sandtable.guide", "off"));
+  await a.goto("/");
+  await a.getByRole("button", { name: "튜토리얼" }).click();
+  await expect(a.getByLabel("이름"), "no name is asked for").toBeHidden();
+  await expect(a.locator(".join-options")).toBeHidden();
+  await shot(a, "tutorial");
+  await a.locator('.faction[data-key="fuzaldhas"]').click();
+  await a.getByRole("button", { name: "시작", exact: true }).click();
+  await a.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.store.status!.phase === 2);
+  await expect(a.locator(".guide")).toBeVisible();
+  // The server was started with the computer off: in the tutorial it always plays.
+  expect(await match(a)).toMatchObject({ opponents: 1, limit: 1200 });
+  await a.context().close();
+});
+
+test("what is picked beside the nations is that of the match", async ({ browser }) => {
+  const a = await open(browser, url(8193));
+  await a.goto("/");
+  await a.getByRole("button", { name: "커스텀 플레이" }).click();
+  await a.getByLabel("이름").fill("민수");
+  await a.getByLabel("빈 나라는").uncheck();
+  await a.locator(".limit-choices button", { hasText: "20분" }).click();
+  await a.locator('.faction[data-key="fuzaldhas"]').click();
+  await a.getByRole("button", { name: "친구 기다리기" }).click();
+  await expect(a.locator(".lobby")).toBeVisible();
+  await expect(a.locator(".lobby").getByLabel("빈 나라는")).not.toBeChecked();
+  await expect(a.locator(".lobby .limit-choices .active")).toHaveText("20분");
+  expect(await match(a)).toMatchObject({ phase: 1, players: ["민수"], limit: 2400 });
+  await a.context().close();
+});
+
+test("friends meet in the lobby, also one who was about to play alone", async ({ browser }) => {
+  const home = url(8192);
+  const [a, b, c] = [await open(browser, home), await open(browser, home), await open(browser, home)];
+  const sizes = [[1366, 768], [1280, 720], [1024, 600], [800, 500]] as const;
+
+  await test.step("with ten nations the button is in view, whatever the window", async () => {
+    await c.goto("/");
+    await expect(c.getByRole("button", { name: "튜토리얼" }), "it is for two nations").toBeDisabled();
+    await expect(c.locator(".join-way").first()).toContainText("나라가 둘인 지도에서만 할 수 있습니다. 지금 지도는 유럽입니다.");
+    await c.getByRole("button", { name: "커스텀 플레이" }).click();
+    await expect(c.getByLabel("첫 판 따라 하기")).toBeHidden();
+    for (const [width, height] of sizes) {
+      await c.setViewportSize({ width, height });
+      await c.getByRole("button", { name: "시작", exact: true }).click({ trial: true, timeout: 5000 });
+      for (const name of ["시작", "친구 기다리기"]) await expect(c.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    await c.locator(".limit-choices button", { hasText: "10분" }).click();
+    await c.locator('.faction[data-key="italy"]').click();
+    await shot(c, "alone");
+  });
+  // C hears nothing of what happens from here on, as if it happened just before the last press.
+  const stale = await (await c.request.get("/api/match?id=default")).text();
+  await c.route("**/api/match*", (route) => route.fulfill({ contentType: "application/json", body: stale }));
+
+  await join(a, "민수", "germany");
+  await test.step("the host is told what to send", async () => {
+    await expect(a.locator(".invite")).toContainText("이 컴퓨터에서만 열립니다. 친구에게는 터널로 낸 주소를 보내세요.");
+    await expect(a.locator(".invite a")).toHaveAttribute("href", /play-with-friends\.md#2-/);
+    for (const [width, height] of sizes) {
+      await a.setViewportSize({ width, height });
+      await a.locator(".lobby button.primary").click({ trial: true, timeout: 5000 });
+      await shot(a, `lobby-${width}`);
+    }
+  });
+
+  await test.step("a friend has only one way to go", async () => {
+    await b.goto("/");
+    await expect(b.locator(".join-about")).toHaveText(ABOUT);
+    await expect(b.locator(".join-status")).toHaveText("민수가 연 판 · 유럽 · 기다리는 중");
+    await expect(b.locator(".join-ways")).toBeHidden();
+    await expect(b.getByRole("button", { name: "처음으로" })).toBeHidden();
+    await shot(b, "friend");
+    await b.getByLabel("이름").fill("영희");
+    await b.locator('.faction[data-key="france"]').click();
+    await b.getByRole("button", { name: "참가하기" }).click();
+    await expect(b.locator(".lobby")).toBeVisible();
+    await expect(b.locator(".invite"), "for the host only").toBeHidden();
+  });
+
+  await c.getByRole("button", { name: "시작", exact: true }).click();
+  await expect(c.locator(".lobby")).toBeVisible();
+  await expect(a.locator(".lobby-players li:not(.opponent)")).toHaveCount(3);
+  await c.waitForTimeout(500); // for what it would have asked for to come back refused
+  expect(await match(c)).toMatchObject({ phase: 1, limit: 0, isHost: false });
+  await expect(c.locator(".toast")).toHaveCount(0);
+
+  await Promise.all([a, b, c].map((page) => page.context().close()));
+});

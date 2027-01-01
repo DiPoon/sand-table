@@ -5,7 +5,7 @@
 
 import { MissionKind, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { independent, type Tool } from "./ops";
-import type { Army, Production, StaticInfo } from "./store";
+import type { Army, Production } from "./store";
 
 /** "off" once the player has been through it, or skipped it. For the browser, not for a match. */
 const KEY = "sandtable.guide";
@@ -51,7 +51,7 @@ const destroys = ({ queue: [first] }: Army) => first?.kind === MissionKind.MAINL
 const sentOut = (a: Army) => a.running && destroys(a);
 
 /** Only a match of two nations is followed along: there every corps goes for the other one. Among several that would be bad advice. */
-export const teaches = (st: Pick<StaticInfo, "factions">) => st.factions.length === 2;
+export const teaches = (st: { factions: readonly unknown[] }) => st.factions.length === 2;
 
 export class Guide {
   private following: boolean;

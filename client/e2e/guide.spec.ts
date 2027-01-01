@@ -6,7 +6,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
-import { applied, fitted, redrawn } from "./army-match";
+import { applied, arrive, fitted, redrawn, seatButton } from "./army-match";
 import { url } from "./ports";
 import { rejoin } from "./two-browsers";
 
@@ -23,10 +23,10 @@ async function shot(page: Page, name: string) {
 
 /** As `join` of army-match.ts, but nothing is switched off for the check. */
 async function enter(page: Page, name: string, faction: string) {
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill(name);
   await page.locator(`.faction[data-key="${faction}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => window.sandtable?.store.joined);
 }
 

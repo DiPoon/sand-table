@@ -3,7 +3,7 @@
 // Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { fitted, focus, join, pause, redrawn, run } from "./army-match";
+import { arrive, fitted, focus, join, pause, redrawn, run } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of North Africa on its own server");
@@ -28,7 +28,7 @@ const front = (page: Page) => page.evaluate(() => {
 
 test("the whole front is on one screen, a division there is picked and sent, and the opponent attacks", async ({ page }) => {
   test.setTimeout(240_000);
-  await page.goto("/");
+  await arrive(page);
   await expect(page.locator(".faction")).toHaveCount(2);
   await shot(page, "1-nations");
   await join(page, "alice", "france");

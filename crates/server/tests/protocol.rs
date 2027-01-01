@@ -370,6 +370,9 @@ async fn a_whole_match_over_the_wire() {
     // 아무도 들어오기 전: 빈 진영들.
     let mut want = MatchInfo {
         id: "m".into(),
+        scenario: "sample".into(),
+        time_limit: 0,
+        fill: false,
         phase: "LOBBY".into(),
         tick: 0,
         host: None,

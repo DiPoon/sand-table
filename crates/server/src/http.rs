@@ -113,6 +113,12 @@ struct MatchQuery {
 pub struct MatchInfo {
     /// 방의 이름.
     pub id: String,
+    /// 시나리오의 이름.
+    pub scenario: String,
+    /// 이 판의 제한 시간(틱). 없으면 0이다.
+    pub time_limit: u64,
+    /// 시작할 때 빈 진영을 상대가 맡는가.
+    pub fill: bool,
     /// `LOBBY`, `RUNNING`, `ENDED`.
     pub phase: String,
     /// 지금 틱.
@@ -154,6 +160,9 @@ async fn match_info(
     let info = hosted.handle.info();
     let body = MatchInfo {
         id: query.id,
+        scenario: info.scenario,
+        time_limit: info.time_limit.unwrap_or(0),
+        fill: info.fill,
         phase: info.phase.name().into(),
         tick: info.tick,
         host: info.host,

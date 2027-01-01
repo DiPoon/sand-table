@@ -276,13 +276,15 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 **`GET /api/match?id=<match>`** : 접속 전에 보여 줄 방 정보. JSON이고 캐시하지 않는다 (`Cache-Control: no-store`).
 
 ```json
-{"id":"default","phase":"LOBBY","tick":0,"host":"alice",
+{"id":"default","scenario":"sample","time_limit":0,"fill":true,"phase":"LOBBY","tick":0,"host":"alice",
  "factions":[{"key":"azure","name":"Azure League","taken":true,"player":"alice"},
              {"key":"crimson","name":"Crimson Pact","taken":false}]}
 ```
 
 | 필드 | 의미 |
 |---|---|
+| `scenario` | 시나리오의 이름. 화면이 지도의 이름을 여기서 찾는다 |
+| `time_limit`, `fill` | 이 판의 제한 시간(틱, 없으면 0)과, 시작할 때 빈 진영을 상대가 맡는가. 대기실에 들어가기 전에 둘을 고르는 화면이 지금 값을 보여 준다 |
 | `phase` | `LOBBY`, `RUNNING`, `ENDED` |
 | `tick` | 현재 틱 |
 | `host` | 호스트의 이름. 접속한 사람도, 돌아오기를 기다리는 사람도 없으면 싣지 않는다. 늦게 와서 들어갈 나라가 없는 사람에게 누구에게 새 판을 부탁할지 알려 준다 |

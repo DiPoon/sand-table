@@ -6,7 +6,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import type { PlacedName } from "../src/render";
-import { fitted, join, largestFactory, pause, redrawn, resume } from "./army-match";
+import { arrive, fitted, join, largestFactory, pause, redrawn, resume } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
@@ -116,7 +116,7 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     // stay the same ones when it comes, as one may be under a press.
     let asked = 0;
     await page.route("**/api/map*", (route) => (asked++ ? route.continue() : route.abort()));
-    await page.goto("/");
+    await arrive(page);
     const button = await page.locator('.faction[data-key="italy"]').elementHandle();
     const caption = page.locator(".join-caption");
     await expect(caption).toHaveText("지도를 불러오는 중…");

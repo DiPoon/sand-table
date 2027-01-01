@@ -10,16 +10,16 @@
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { Lack } from "../src/gen/sandtable/v1/staff_pb";
-import { listOff, run } from "./army-match";
+import { arrive, listOff, run, seatButton } from "./army-match";
 import { url } from "./ports";
 
 async function joinAs(page: Page, name: string, faction: string) {
-  await page.goto("/");
+  await arrive(page);
   const button = page.locator(`.faction[data-key="${faction}"]`);
   await expect(button).toBeEnabled();
   await page.getByLabel("이름").fill(name);
   await button.click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => window.sandtable?.store.joined);
   await listOff(page);
 }

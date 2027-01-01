@@ -33,6 +33,7 @@ import { CellsPanel, cellsAt, nationsList } from "./cells";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { GuideCard } from "./guide";
+import type { Opening } from "./join";
 import { Lobby } from "./lobby";
 import { EnemyShipsList } from "./enemy-ships";
 import { NoticeLog } from "./log";
@@ -305,7 +306,7 @@ export class Game {
   private settle: ReturnType<typeof setTimeout> | null = null;
   private cleanup: (() => void)[] = [];
 
-  constructor(container: HTMLElement, private readonly join: JoinInfo, exits: GameExits) {
+  constructor(container: HTMLElement, private readonly join: JoinInfo, exits: GameExits, private opening?: Opening) {
     this.root = el("div", "game", container);
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
@@ -617,6 +618,7 @@ export class Game {
     }
     // Another match is open, or this one was brought back from before its end.
     if (this.replay && (this.store.matchKey !== this.replay.matchKey || this.store.status?.phase !== MatchPhase.ENDED)) this.replay.close();
+    this.openAs(c);
     this.tellFallen();
     this.tellPeople(c);
     this.tellAim();
@@ -643,6 +645,30 @@ export class Game {
   /** What the player does next goes by what is picked, and a list drops those that have left it as it is written. */
   private catchUp() {
     if (this.panelsDue) this.showPanels();
+  }
+
+  /** Whether the server was asked for the match as it was picked on this connection. */
+  private openingAsked = false;
+
+  /**
+   * Has the match be as it was picked before joining, and starts it if that was wanted: then no lobby is seen. If
+   * somebody else is there by now, they meet in the lobby, and it is the host who picks.
+   */
+  private openAs(c: Change) {
+    const { opening, store: { status, joined } } = this;
+    if (c === "welcome") this.openingAsked = false;
+    if (!opening || !status || !joined) return;
+    if (status.phase !== MatchPhase.LOBBY || status.players.length > 1 || !this.store.isHost) {
+      this.opening = undefined;
+      return;
+    }
+    if (this.openingAsked || !this.session.ready) return;
+    this.openingAsked = true;
+    const { fill, timeLimit, start } = opening;
+    if (fill !== status.fillWithOpponents) this.control({ case: "setOpponents", value: { fill } });
+    if (timeLimit !== status.timeLimit) this.control({ case: "setTimeLimit", value: { ticks: BigInt(timeLimit) } });
+    if (start) this.control({ case: "startMatch", value: {} });
+    else this.opening = undefined; // from here on it is for the lobby
   }
 
   /** The match of the last snapshot. */
@@ -2382,7 +2408,7 @@ export class Game {
     this.renew.disabled = this.conn !== "open";
     this.updateWatching();
     this.result.update(this.store, mine);
-    this.lobby.update(this.store, mine, this.result.behind, this.guide.on, this.opened);
+    this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start, this.guide.on, this.opened);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
     const why = standstill(status, factionId);
@@ -2767,6 +2793,7 @@ export class Game {
   }
 
   private onServerError(e: ServerError) {
+    this.opening = undefined; // it may have been refused: the lobby shows what there is to do
     this.toasts.show(S.error[e.code] ?? e.message, "error");
   }
 

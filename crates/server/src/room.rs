@@ -213,6 +213,12 @@ pub enum Event {
 /// 접속하기 전에 보여 줄 방의 요약(`GET /api/match`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
+    /// 시나리오의 이름. 화면이 지도의 이름을 여기서 찾는다.
+    pub scenario: String,
+    /// 이 판의 제한 시간(틱). 없으면 `None`이다.
+    pub time_limit: Option<u64>,
+    /// 시작할 때 빈 진영을 상대가 맡는가.
+    pub fill: bool,
     /// 단계.
     pub phase: Phase,
     /// 지금 틱.
@@ -468,6 +474,9 @@ impl Room {
             storage.mark_log()?;
         }
         let info = watch::Sender::new(Info {
+            scenario: String::new(),
+            time_limit: None,
+            fill,
             phase: Phase::Lobby,
             host: None,
             tick: 0,
@@ -1071,6 +1080,9 @@ impl Room {
             })
             .collect();
         let info = Info {
+            scenario: self.engine.world().scenario.clone(),
+            time_limit: self.limit,
+            fill: self.fill,
             phase: self.phase,
             tick: self.state.tick,
             host: self.host().map(|host| host.name),

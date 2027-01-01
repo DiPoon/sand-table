@@ -8,6 +8,8 @@ import { factionColor } from "../render";
 import type { Store } from "../store";
 import { S } from "../strings";
 import { el, stateTag, swatch } from "./dom";
+import { invite } from "./invite";
+import { LimitChoice } from "./limit";
 
 export interface LobbyActions {
   start(): void;
@@ -23,10 +25,6 @@ export interface LobbyActions {
   guide(on: boolean): void;
 }
 
-/** Ticks of a minute at speed 2, which a match with a limit opens with. */
-const MINUTE = 120;
-const LIMITS = [10 * MINUTE, 20 * MINUTE, 30 * MINUTE, 0];
-
 export class Lobby {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
@@ -35,9 +33,8 @@ export class Lobby {
   private readonly guiding: HTMLElement;
   private readonly guide: HTMLInputElement;
   private readonly ended: HTMLElement;
-  private readonly limit: HTMLFieldSetElement;
-  private readonly choices: HTMLElement;
-  private readonly limitHint: HTMLElement;
+  private readonly limit: LimitChoice;
+  private readonly invite: HTMLElement;
   private readonly hint: HTMLElement;
   private readonly fills: HTMLElement;
   private readonly buttons: HTMLElement;
@@ -52,6 +49,7 @@ export class Lobby {
     const card = el("div", "lobby-card", this.root);
     el("h2", "", card, S.lobbyHeading);
     this.ended = el("p", "lobby-over", card);
+    this.invite = invite(card); // above the nations, which may be more than a low window has room for
     this.list = el("ul", "lobby-players", card);
     // Made once: a click on it may span an update.
     const label = (this.filling = el("label", "lobby-fill", card));
@@ -61,14 +59,7 @@ export class Lobby {
     el("span", "", label, S.fillWithOpponents);
     this.fill.addEventListener("change", () => actions.fill(this.fill.checked));
     this.fills = el("p", "lobby-fills", card, S.lobbyFills); // by the box it goes with, and above what a low window cuts off
-    this.limit = el("fieldset", "lobby-limit", card);
-    el("legend", "", this.limit, S.limit.title);
-    this.choices = el("div", "limit-choices", this.limit);
-    this.limitHint = el("p", "limit-hint", this.limit);
-    this.choices.addEventListener("click", (e) => {
-      const ticks = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset.ticks;
-      if (ticks !== undefined) actions.limit(Number(ticks));
-    });
+    this.limit = new LimitChoice(card, (ticks) => actions.limit(ticks));
     const guide = (this.guiding = el("label", "lobby-guide", card));
     guide.title = S.guide.offerHint;
     this.guide = el("input", "", guide);
@@ -130,38 +121,13 @@ export class Lobby {
     const host = store.isHost;
     this.fill.checked = status.fillWithOpponents;
     this.fill.disabled = !host;
-    this.showLimit(store, host);
+    this.invite.hidden = this.over || !host || status.players.length >= st.factions.length;
+    this.limit.root.hidden = this.over;
+    if (!this.over) this.limit.update(store.timeLimit, [st.timeLimit], host); // everybody sees how long it will be
     this.watch.hidden = !this.over;
     this.start.hidden = !host;
     this.buttons.hidden = !this.over && !host;
     this.start.textContent = this.over ? S.openNext : S.start;
     this.hint.textContent = this.over ? (host ? S.lobbyOverHost : S.lobbyOverWaiting) : host ? S.lobbyHostHint : S.lobbyWaiting;
-  }
-
-  /** Everybody sees how long it will be; the host picks. */
-  private showLimit(store: Store, host: boolean) {
-    this.limit.hidden = this.over;
-    if (this.over) return;
-    const { timeLimit } = store;
-    // That of the scenario, or one picked with another client, need not be among ours.
-    const limits = [...new Set([...LIMITS, store.static!.timeLimit, timeLimit])].sort((a, b) => (a || Infinity) - (b || Infinity));
-    const key = limits.join();
-    if (key !== this.choices.dataset.limits) {
-      this.choices.dataset.limits = key;
-      this.choices.replaceChildren();
-      for (const ticks of limits) {
-        const b = el("button", "", this.choices, ticks ? S.limit.minutes(Math.round((10 * ticks) / MINUTE) / 10) : S.limit.none);
-        b.type = "button";
-        b.dataset.ticks = String(ticks);
-      }
-    }
-    for (const b of this.choices.children as HTMLCollectionOf<HTMLButtonElement>) {
-      const chosen = Number(b.dataset.ticks) === timeLimit;
-      b.setAttribute("aria-pressed", String(chosen));
-      b.classList.toggle("active", chosen);
-      b.disabled = !host;
-      b.title = host ? "" : S.limit.hostOnly;
-    }
-    this.limitHint.textContent = timeLimit ? S.limit.timed : S.limit.endless;
   }
 }

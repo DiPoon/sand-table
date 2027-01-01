@@ -87,7 +87,38 @@ export const S = {
   seatOf: (name: string) => `끊김 · ${name}`,
   seatOfHint: (name: string) => `${name}의 자리입니다. 연결이 끊겨 비어 있습니다`,
   free: "비어 있음",
-  matchLine: (id: string, phase: string, tick: number) => `방 ${id} · ${phase} · ${clock(tick)}`,
+  // The title, which the join screen opens with
+  title: {
+    about: "지도 위에서 군단과 사단을 지휘해 적을 포위하고 섬멸하는 실시간 전략 게임",
+    tutorial: "튜토리얼",
+    tutorialHint: "컴퓨터를 상대로 한 판을 하면서, 무엇을 누를지 한 단계씩 따라 합니다.",
+    /** Only a match of two nations can be followed along (guide.ts). */
+    tutorialNot: (map: string) => `나라가 둘인 지도에서만 할 수 있습니다. 지금 지도는 ${map}입니다.`,
+    custom: "커스텀 플레이",
+    customHint: "혼자서도, 친구와도 합니다. 나라와 제한 시간을 고르고, 빈 나라는 컴퓨터가 맡습니다.",
+    wait: "친구 기다리기",
+    waitHint: "친구와 하려면 시작하기 전에 친구 기다리기를 누르세요.",
+    back: "처음으로",
+    /** The name of one who starts alone and has never given one. */
+    nobody: "플레이어",
+    /** A match nobody has come to yet. */
+    map: (map: string, nations: number) => `${map} · 나라 ${nations}곳`,
+    /** The match of others: who opened it, on what map, and how it stands. */
+    match: (host: string | undefined, map: string, phase: MatchPhase, tick: number) => {
+      const ended = phase === MatchPhase.ENDED;
+      if (!host) return phase === MatchPhase.LOBBY ? map : `${ended ? "끝난" : "하던"} 판이 있습니다 · ${map} · ${clock(tick)}`;
+      return `${subject(host)} 연 판 · ${map} · ${ended ? "끝남" : phase === MatchPhase.LOBBY ? "기다리는 중" : `진행 중(${clock(tick)})`}`;
+    },
+  },
+  /** The maps, by the name of their scenario. */
+  maps: {
+    "north-africa": "북아프리카",
+    duel: "대칭 지도",
+    europe: "유럽",
+    sample: "작은 지도",
+    generated: "만든 지도",
+    lifeline: "철도 지도",
+  } as Record<string, string>,
   loadingMatch: "방 정보를 불러오는 중…",
   matchLoadFailed: "방 정보를 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요.",
   starts: {
@@ -98,6 +129,7 @@ export const S = {
     size: (name: string, land: number, factories: number, divisions: number) =>
       `${name} · 땅 ${land.toLocaleString("ko-KR")}칸 · 생산 시설 ${factories} · 사단 ${divisions}`,
     pick: "지도나 목록에서 나라를 고르세요. 시작할 때의 모습입니다.",
+    look: "시작할 때의 모습입니다.",
     loading: "지도를 불러오는 중…",
   },
   nameRequired: "이름을 입력하세요.",
@@ -112,18 +144,19 @@ export const S = {
     over: "이제 들어갈 수 있습니다. 나라를 고르세요.",
   },
 
-  phase: {
-    [MatchPhase.UNSPECIFIED]: "알 수 없음",
-    [MatchPhase.LOBBY]: "대기실",
-    [MatchPhase.RUNNING]: "진행 중",
-    [MatchPhase.ENDED]: "끝남",
-  } as Record<MatchPhase, string>,
-
   // Lobby
   lobbyHeading: "대기실",
   lobbyWaiting: "호스트가 판을 시작하기를 기다리는 중입니다.",
   lobbyFills: "시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.",
   lobbyHostHint: "모두 모이면 시작하세요.",
+  /** What the host sends to a friend. */
+  invite: {
+    title: "친구에게 보낼 주소",
+    copy: "복사",
+    copied: "복사됨",
+    local: (host: string) => `지금 연 주소(${host})는 이 컴퓨터에서만 열립니다. 친구에게는 터널로 낸 주소를 보내세요. `,
+    how: "주소 내는 법",
+  },
   /** The program that leads a nation no person took (docs/opponents.md). */
   opponent: "상대",
   opponents: (n: number) => `상대 ${n}`,
