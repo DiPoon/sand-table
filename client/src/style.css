@@ -1451,8 +1451,12 @@ input {
 .slot.theirs {
   color: var(--text);
 }
-.army-actions [inert] {
+.led-by-several [inert] {
   opacity: 0.45;
+}
+.faction-people:not(:empty) {
+  margin-left: 8px;
+  color: var(--muted);
 }
 .works.of-another > :not(.holder, .works-others) {
   display: none;

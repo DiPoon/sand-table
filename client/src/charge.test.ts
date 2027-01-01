@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Charge, fleetName } from "./charge";
 import { ChargesSchema, MatchPhase, SnapshotSchema, StaticDataSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
-import { StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
+import { StaffPlanSchema, Wait } from "./gen/sandtable/v1/staff_pb";
 import { standing } from "./standing";
 import { type Status, Store } from "./store";
 import { asksFor, type MatchInfo, noRoom } from "./ui/join";
@@ -84,6 +84,13 @@ describe("the corps of a partner", () => {
     expect(theirs.unknown).toBe(true);
     expect(standing(store, theirs, store.armies)).toMatchObject({ short: "", waits: false });
     expect(store.armies.find((a) => a.id === 1)!.unknown).toBeFalsy();
+  });
+
+  it("is told of without what to press", () => {
+    const store = makeStore(1);
+    const told = [1, 2].map((id) => standing(store, { ...store.armies.find((a) => a.id === id)!, unknown: undefined, wait: Wait.START }, store.armies));
+    expect(told[0].text).toContain("V로");
+    expect(told[1]).toMatchObject({ text: S.standing.short[Wait.START], waits: true });
   });
 });
 

@@ -140,7 +140,7 @@ export class JoinScreen {
   private readonly full: HTMLElement;
   private room: Room = { kind: "", text: "" };
   private info: MatchInfo | null = null;
-  private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
+  private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; /** Those who can be asked. */ people: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
   private choice = "";
   /** The same if somebody leads it, and it was so when it was chosen: they are to be asked. Else "". */
   private asking = "";
@@ -432,11 +432,12 @@ export class JoinScreen {
     const keys = info.factions.map((f) => f.key).join("\n");
     if (keys !== this.buttons.map((b) => b.key).join("\n")) this.build(info);
     info.factions.forEach((f, i) => {
-      const { button, state } = this.buttons[i];
+      const { button, state, people } = this.buttons[i];
       const asks = asksFor(f, mine);
       button.disabled = f.taken && !asks;
       button.setAttribute("aria-checked", String(f.key === this.choice));
-      state.textContent = f.opponent ? S.takenByOpponent : asks ? (seatIn(f, mine) ? S.backTo : S.shared)(peopleIn(f)) : f.taken ? S.takenBy(peopleIn(f).join(" · ")) : f.key === this.own ? S.title.own : f.away ? S.seatOf(f.away) : S.free;
+      state.textContent = f.opponent ? S.takenByOpponent : asks ? (seatIn(f, mine) ? S.title.own : S.askToShare) : f.taken ? S.takenBy(peopleIn(f).join(" · ")) : f.key === this.own ? S.title.own : f.away ? S.seatOf(f.away) : S.free;
+      people.textContent = asks ? peopleIn(f).join(" · ") : "";
       state.title = asks ? S.sharedHint(peopleIn(f)[0]) : f.away && !f.taken && f.key !== this.own ? S.seatOfHint(f.away) : "";
     });
     if (comes && this.own) this.button.focus();
@@ -464,13 +465,14 @@ export class JoinScreen {
       button.setAttribute("role", "radio");
       button.dataset.key = f.key;
       swatch(factionColor(i + 1), button);
-      el("span", "faction-name", button, f.name || f.key);
+      const name = el("span", "faction-name", button, f.name || f.key);
+      const people = el("small", "faction-people", name);
       const sizes = Object.fromEntries(SIZES.map((what) => [what, el("span", "faction-size", button, "–")])) as Record<Size, HTMLElement>;
       const state = el("span", "faction-state", button);
       button.addEventListener("click", () => this.choose(f.key));
       button.addEventListener("focus", () => this.point(i + 1));
       button.addEventListener("blur", () => this.point(0));
-      return { key: f.key, button, state, sizes };
+      return { key: f.key, button, state, people, sizes };
     });
   }
 

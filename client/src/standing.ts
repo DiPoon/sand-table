@@ -101,7 +101,8 @@ function ofOthers(store: Store, army: Army, plans: readonly Army[]): Standing {
   const { wait, destination } = army;
   if (army.unknown) return { short: "", text: "", waits: false };
   const kind = destination === undefined ? army.queue[0]?.kind : undefined;
-  if (wait !== Wait.UNSPECIFIED) return { short: S.standing.short[wait], text: waitLabel(wait, kind), waits: true };
+  // At length it would say what to press, which is not for this player to do.
+  if (wait !== Wait.UNSPECIFIED) return { short: S.standing.short[wait], text: S.standing.short[wait], waits: true };
   if (destination !== undefined) return { short: S.standing.gathering, text: S.standing.gathering, waits: false };
   if (kind !== undefined) return { short: S.mission[kind], text: S.running, waits: false };
   const parent = plans.find((a) => a.id === army.parent);

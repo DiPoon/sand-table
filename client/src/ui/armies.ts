@@ -614,6 +614,7 @@ export class ArmyBar {
     const picked = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
     const commanded = picked.filter((a) => !store.holderOf(a));
     for (const e of this.ofOwn) e.inert = holder !== null;
+    this.actionsRow.classList.toggle("led-by-several", store.charge !== null);
     this.runs.inert = this.create.inert = !commanded.length;
     this.holder.update(store, army.field ? [] : picked.map((a) => store.holderOf(a)), (seat) => this.actions.give(picked, seat));
     this.attack.disabled = !commanded.some(startable);

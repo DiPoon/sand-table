@@ -93,11 +93,7 @@ export const S = {
   seatOf: (name: string) => `끊김 · ${name}`,
   seatOfHint: (name: string) => `${name}의 자리입니다. 연결이 끊겨 비어 있습니다`,
   free: "비어 있음",
-  /** Led by these, and another can ask to lead it with them. */
-  shared: (names: string[]) => `${names.join(" · ")} · 함께 맡기`,
   sharedHint: (name: string) => `${subject(name)} 맡은 나라입니다. 청해서 받아 주면 군단을 나눠 맡습니다`,
-  /** One whose seat is kept there: they get it back once they are let in. */
-  backTo: (names: string[]) => `${names.join(" · ")} · 내 자리로`,
   askToShare: "함께 맡기",
   asking: {
     wait: (name: string) => `${subject(name || "그 나라의 사람")} 받아 주기를 기다립니다`,

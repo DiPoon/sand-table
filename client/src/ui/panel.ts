@@ -231,6 +231,7 @@ export class InfoPanel {
     if (troops.length || this.listing) this.assignment(store, troops);
     // What somebody else leads is there to be looked at.
     const theirs = own.length > 0 && own.every((d) => !store.isMine(d));
+    this.controls.classList.toggle("led-by-several", theirs);
     this.corps.parentElement!.inert = this.fleet.parentElement!.inert = this.cancel.inert = theirs;
     this.holder.update(store, own.every((d) => !store.army(d.army)) ? own.map((d) => store.holderOf(d)) : [], (seat) => this.actions.giveUnits(own.map((d) => d.id), seat));
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating) && !fleets.some((f) => f.watch);

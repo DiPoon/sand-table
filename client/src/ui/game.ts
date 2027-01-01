@@ -2323,7 +2323,10 @@ export class Game {
   private showPreview() {
     const { hover } = this.hl;
     const army = this.hl.armies.find((a) => a.id === this.army);
-    let text = this.tool ? (this.erasing ? S.eraseHint : S.hintTool[this.tool])
+    const unit = this.store.charge && !this.army ? this.store.division([...this.selected][0]) : undefined;
+    const holder = (army && this.store.holderOf(army)) ?? (unit?.own ? this.store.holderOf(unit) : null);
+    let text = holder && this.picked.size < 2 ? (army ? S.charge.corps : S.charge.units)(holder.name)
+      : this.tool ? (this.erasing ? S.eraseHint : S.hintTool[this.tool])
       : this.picked.size > 1 ? S.hintArmies : this.army ? S.hintArmy
       : this.store.whole ? S.watch.pick
       : this.selected.size && !this.troops().length ? S.hintFleet
