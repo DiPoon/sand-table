@@ -83,8 +83,8 @@ impl Session {
         }
     }
 
-    /// 서버가 보낸 `ServerMessage` 하나. 새 뷰가 되었으면 참이고, 그러면 [`Session::commands`]를 부를
-    /// 때다. 참모가 쓰지 않는 메시지는 거짓이다.
+    /// 서버가 보낸 `ServerMessage` 하나. 새 뷰가 되었거나, 누가 무엇을 맡았는지나 함께 맡은 사람의 계획이 지금 바뀌었으면 참이다.
+    /// 그러면 [`Session::commands`]와 [`Session::plan`], [`Session::keep`]을 부를 때다. 참모가 쓰지 않는 메시지는 거짓이다.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<bool, Error> {
         use pb::server_message::Msg;
         match pb::ServerMessage::decode(bytes)?.msg {
@@ -121,13 +121,9 @@ impl Session {
                 game.see(view)?;
                 Ok(true)
             }
-            Some(Msg::Charges(charges)) => {
-                self.game()?.share(charges);
-                Ok(false)
-            }
+            Some(Msg::Charges(charges)) => Ok(self.game()?.share(charges)),
             Some(Msg::PartnerPlans(pb::PartnerPlans { seat, plans })) => {
-                self.game()?.hear_plans(seat, &plans);
-                Ok(false)
+                Ok(self.game()?.hear_plans(seat, &plans))
             }
             _ => Ok(false),
         }
@@ -235,8 +231,11 @@ impl Session {
 }
 
 impl Game {
-    /// 누가 무엇을 맡았는지가 바뀌었다.
-    fn share(&mut self, charges: pb::Charges) {
+    /// 누가 무엇을 맡았는지가 바뀌었다. 이 참모의 계획이 달라졌을 수 있으면 참이다.
+    ///
+    /// 그때는 다음 뷰를 기다리지 않고 계획을 내보이고 맡겨야 한다. 멈춘 판에는 다음 뷰가 오지 않고, 그 전에 끊기면 넘겨받은 군단이
+    /// 하던 일을 아는 곳이 없다.
+    fn share(&mut self, charges: pb::Charges) -> bool {
         let tick = charges.tick;
         let pending = charges.pending_commands.iter();
         let pending: Vec<_> = pending.filter_map(order_from_message).collect();
@@ -245,26 +244,32 @@ impl Game {
         let charge = self.charge_of(self.seat);
         let others = self.others();
         let (Some(staff), Some(view)) = (&mut self.staff, &self.view) else {
-            return; // 곧 올 스냅샷에서 이 표로 시작한다
+            return false; // 곧 올 스냅샷에서 이 표로 시작한다
         };
         if tick > view.tick {
             let others = others.into_iter().map(|share| (share.seat, share.charge));
             staff.assume(charge, &others.collect::<Vec<_>>());
-        } else {
-            staff.share(view, &pending, charge, others);
+            return false; // 곧 올 델타를 보며 따라간다
         }
+        staff.share(view, &pending, charge, others);
+        true
     }
 
     /// 같은 나라를 맡은 사람이 계획을 맡겼다. 읽을 수 없으면(버전이 다른 화면) 그 사람의 계획을 모르는 것이다.
-    fn hear_plans(&mut self, seat: u32, bytes: &[u8]) {
+    /// 읽었으면 참이다: 화면에 보이는 그 사람의 작전이 달라졌을 수 있다.
+    fn hear_plans(&mut self, seat: u32, bytes: &[u8]) -> bool {
         let Ok(plans) = Plans::read(&self.map, self.faction, bytes) else {
             self.partners.remove(&seat);
-            return;
+            return false;
         };
-        if let (Some(staff), Some(view)) = (&mut self.staff, &self.view) {
+        let started = if let (Some(staff), Some(view)) = (&mut self.staff, &self.view) {
             staff.hear_plans(seat, plans.clone(), view);
-        }
+            true
+        } else {
+            false
+        };
         self.partners.insert(seat, plans);
+        started
     }
 
     /// 이 자리의 사람이 맡은 것. 혼자 맡은 나라면 `None`이다.

@@ -9,12 +9,14 @@
 
 import type {
   ArmyView,
+  Charges,
   Command,
   DefeatCause,
   Delta,
   PauseCause,
   DivisionView,
   FactionView,
+  JoinRequests,
   MatchStatus,
   ProvinceView,
   RailView,
@@ -26,9 +28,10 @@ import type {
 import { type Absence, Halt, type MatchPhase, RemoveReason, Stance, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import {
   type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan,
-  type TaskKind, Wait, type BrokenEscort_Reason,
+  type TaskKind, Wait, type BrokenEscort_Reason, type Parting_What,
 } from "./gen/sandtable/v1/staff_pb";
 import { Designator, missionFrom } from "./area";
+import { Charge, EACH, type Partner } from "./charge";
 import { Plans } from "./ops";
 import { Works } from "./works";
 
@@ -647,6 +650,8 @@ export interface Army {
   /** The order that ended on its own last, and why; 0n and unspecified when none. */
   endedOrder: bigint;
   ending: Ending;
+  /** Somebody else leads it, and what it is to do has not been heard yet. */
+  unknown?: true;
 }
 
 /** The player's input. Front and destroy have one seed, occupation a set of cells. */
@@ -658,6 +663,8 @@ export interface Task {
 /** Somebody as they were when they did something. */
 export interface Person {
   factionId: number;
+  /** Their place among those who lead the nation, from 1. */
+  seat: number;
   name: string;
 }
 
@@ -689,6 +696,7 @@ export interface Status {
   speedBy?: Person;
   tick: number;
   hostFaction: number; // 0 = nobody connected
+  hostSeat: number;
   /** Somebody waits on the join screen, and could join a new match. */
   newcomer: boolean;
   players: Player[];
@@ -710,8 +718,8 @@ export interface MatchResult {
   stopped: boolean;
 }
 
-/** "plan" is a change of the plan alone, after an order of the player. */
-export type Change = "welcome" | "snapshot" | "delta" | "status" | "plan";
+/** "plan" is a change of the plan alone, after an order of the player. "charge": of who leads what in the nation, or of who asks to. */
+export type Change = "welcome" | "snapshot" | "delta" | "status" | "plan" | "charge";
 
 function provinceFrom(p: ProvinceView): ProvinceState {
   return {
@@ -876,7 +884,7 @@ function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "comma
   };
 }
 
-const personFrom = (p?: Person): Person | undefined => p && { factionId: p.factionId, name: p.name };
+const personFrom = (p?: Person): Person | undefined => p && { factionId: p.factionId, seat: p.seat, name: p.name };
 
 export function statusFrom(s: MatchStatus): Status {
   return {
@@ -888,9 +896,10 @@ export function statusFrom(s: MatchStatus): Status {
     speedBy: personFrom(s.speedBy),
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
+    hostSeat: s.hostSeat,
     timeLimit: Number(s.timeLimit),
     newcomer: s.newcomer,
-    players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence, reading: p.reading })),
+    players: s.players.map((p) => ({ factionId: p.factionId, seat: p.seat, name: p.name, absence: p.absence, reading: p.reading })),
     fillWithOpponents: s.fillWithOpponents,
     opponents: [...s.opponents],
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
@@ -922,6 +931,16 @@ export const isFullWay = (flow: number, capacity: number) => Math.abs(flow) > ca
 export class Store {
   static: StaticInfo | null = null;
   factionId = 0;
+  /** The place of the player among those who lead the nation. */
+  seat = 0;
+  /** Who leads what, where several lead the nation together. Null for one who leads it alone: all of it is theirs. */
+  charge: Charge | null = null;
+  /** The same as the next view will have it. Undefined when that changes nothing. */
+  private coming: Charge | null | undefined;
+  /** Those who ask to lead the nation together with the player, for who can let them in. */
+  requests: { request: number; name: string }[] = [];
+  /** Joined, but the snapshot is still to come: what is shown is the view of before. */
+  private arriving = false;
   token = "";
   /** Which match this is: another value means a new one, whatever its tick. */
   matchKey = "";
@@ -935,6 +954,10 @@ export class Store {
   armies: Army[] = [];
   /** The fleets, by their numbers. None is empty. */
   fleets: Fleet[] = [];
+  /** Those of the others who lead the nation, under numbers above the player's ({@link Charge.ofFleet}). */
+  othersFleets: Fleet[] = [];
+  /** What ended of the player's since something went from one to another, in the last day. */
+  partings: { number: number; what: Parting_What; divisions: number[]; army: number }[] = [];
   /** Warships on the heels of enemies, whether they are of a fleet or not. */
   chases: Chase[] = [];
   /** Warships that cross the sea with divisions. */
@@ -1062,7 +1085,81 @@ export class Store {
   }
 
   get isHost(): boolean {
-    return this.status !== null && this.factionId !== 0 && this.status.hostFaction === this.factionId;
+    return this.status !== null && this.factionId !== 0 && this.status.hostFaction === this.factionId && this.status.hostSeat === this.seat;
+  }
+
+  /** Whether this is the player, and not somebody who leads the nation with them. */
+  isMe({ factionId, seat }: Pick<Person, "factionId" | "seat">): boolean {
+    return factionId === this.factionId && seat === this.seat;
+  }
+
+  /** Who else leads this division, corps or field army of the nation, or null for one of the player's own. */
+  holderOf(what: Division | Army): Partner | null {
+    const { charge } = this;
+    if (!charge) return null;
+    const corps = "army" in what ? this.corpsViews.find((c) => c.id === what.army) : undefined;
+    const seat = "army" in what ? charge.ofDivision(what.id, corps) : charge.ofArmy(what);
+    return this.other(seat);
+  }
+
+  /** The same of who builds, raises and supplies. */
+  worksHolder(): Partner | null {
+    return this.charge && this.other(this.charge.works);
+  }
+
+  private other(seat: number): Partner | null {
+    const { charge } = this;
+    return charge && seat !== charge.me ? (charge.partner(seat) ?? { seat, name: "?", present: false }) : null;
+  }
+
+  /** Whether the player can order this division: it is the nation's, and nobody else leads it. */
+  isMine(d: Division): boolean {
+    return d.own && !this.holderOf(d);
+  }
+
+  /** All that the nation has, also where only {@link mine} is handed around. */
+  get nation(): Store {
+    return this;
+  }
+
+  /** The same without the divisions, the corps and the orders of those who lead the nation with the player: what is told is of the player's own. */
+  get mine(): Store {
+    if (!this.charge) return this;
+    const divisions = this.divisions.filter((d) => !d.own || this.isMine(d));
+    const mine = new Set(divisions.map((d) => d.id));
+    const some = (ids: readonly number[]) => ids.some((id) => mine.has(id));
+    const values = {
+      nation: this, divisions, armies: this.armies.filter((a) => !this.holderOf(a)),
+      chases: this.chases.filter((c) => some(c.ships)), escorts: this.escorts.filter((e) => some(e.ships) || some(e.troops)),
+    };
+    return Object.create(this, Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }])));
+  }
+
+  /** What the server says of who leads what. It may be ahead of the view: then it counts from the next one on. */
+  setCharges(c: Charges) {
+    const charge = c.seats.length > 1 ? new Charge(c, this.seat) : null;
+    if (this.arriving || Number(c.tick) > this.tick) {
+      this.coming = charge;
+      return;
+    }
+    this.charge = charge;
+    this.layPlan();
+    this.emit("charge");
+  }
+
+  /** Whether what is shown is the view that the last plan is about: not between a welcome and its snapshot. */
+  get settled(): boolean {
+    return !this.arriving;
+  }
+
+  setRequests(r: JoinRequests) {
+    this.requests = r.requests.map(({ request, name }) => ({ request, name }));
+    this.emit("charge");
+  }
+
+  private takeCharge() {
+    if (this.coming !== undefined) this.charge = this.coming;
+    this.coming = undefined;
   }
 
   welcome(w: Welcome) {
@@ -1074,6 +1171,10 @@ export class Store {
       this.designator.setMap(w.static);
     }
     this.factionId = w.factionId;
+    this.seat = w.seat;
+    this.coming = null;
+    this.arriving = true;
+    this.requests = [];
     this.token = w.sessionToken;
     this.matchKey = w.matchKey;
     this.status = w.status ? statusFrom(w.status) : null;
@@ -1093,16 +1194,21 @@ export class Store {
     const plans = new Map(this.plan?.armies.map((a) => [a.id, a]));
     this.armies = this.corpsViews.map((c) => {
       const plan = plans.get(c.id);
-      return plan ? armyFrom(plan, c) : unplanned(c);
+      if (plan) return armyFrom(plan, c);
+      const army = unplanned(c);
+      return this.holderOf(army) ? { ...army, unknown: true } : army;
     });
     for (const a of this.plan?.armies ?? []) if (a.field) this.armies.push(armyFrom(a, { commander: 0, founded: 0, place: 0 }));
     const ways = new Map(this.plan?.divisions.map((d) => [d.id, d]));
     for (const d of this.divisions) if (d.own) follow(d, ways.get(d.id));
-    this.fleets = (this.plan?.fleets ?? []).map(({ number, ships, watch }) => ({
+    const fleets = (this.plan?.fleets ?? []).map(({ number, ships, watch }) => ({
       number,
       ships: [...ships],
       watch: watch && { home: watch.home, reach: watch.reach, out: watch.out ?? -1, resting: [...watch.resting], outmatched: [...watch.outmatched], barred: watch.barred },
     }));
+    this.fleets = fleets.filter((f) => f.number <= EACH);
+    this.othersFleets = fleets.filter((f) => f.number > EACH);
+    this.partings = (this.plan?.partings ?? []).map(({ number, what, divisions, armyId }) => ({ number, what, divisions: [...divisions], army: armyId }));
     this.chases = (this.plan?.chases ?? []).map(({ ships, prey, at, wait }) => (
       { ships: [...ships], prey: [...prey], at, wait: wait ? { until: Number(wait.until), beaten: wait.beaten } : null }));
     this.escorts = (this.plan?.escorts ?? []).map(({ ships, troops, gather, waters, to, sailing }) => (
@@ -1202,6 +1308,8 @@ export class Store {
     this.losses = [];
     this.countLosses();
     this.plan = plan;
+    this.arriving = false;
+    this.takeCharge();
     this.layPlan();
     this.scores = s.scores.map(products);
     this.plans.joined();
@@ -1283,6 +1391,7 @@ export class Store {
     if (d.faction) this.takeFaction(d.faction);
     this.countLosses();
     this.plan = plan;
+    this.takeCharge();
     this.layPlan();
     if (d.scores.length) this.scores = d.scores.map(products);
     this.emit("delta");

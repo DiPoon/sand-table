@@ -1183,6 +1183,92 @@ fn a_nation_shared_over_the_wire_plays_as_one_person_would() {
     }
 }
 
+/// 넘겨받은 군단은 다음 틱을 기다리지 않고 받은 사람의 화면에 보이고, 그 자리에서 새로 고쳐도 하던 일이 남는다. 멈춘 판에는 다음
+/// 틱이 오지 않으므로, 브라우저의 줄처럼 `receive`가 참일 때만 계획을 내보이고 맡긴다.
+#[test]
+fn a_corps_handed_over_is_there_before_the_next_tick_and_after_a_reload() {
+    for paused in [false, true] {
+        let mut world = grid(12, 3, 2, 0);
+        let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+        for (index, at) in [0, 12, 1, 13].into_iter().enumerate() {
+            add_division(&mut world, 0, at, Some(corps[index / 2]));
+        }
+        add_division(&mut world, 1, 11, None);
+        let mut room = open(world.clone(), None);
+        let mut first = Player::join(&mut room, 1, "f1", &world);
+        let mut second = Player::enter(&mut room, 2, "f1", true, &world);
+        room.handle(Event::AnswerJoin {
+            client: first.id,
+            request: 1,
+            accept: true,
+        });
+        room.handle(Event::Start { client: first.id });
+        room.settle();
+        let react = |player: &mut Player, room: &mut Room| {
+            if player.catch_up() {
+                player.send(room);
+            }
+            room.settle();
+        };
+        for _ in 0..3 {
+            room.tick().unwrap();
+            room.settle();
+            react(&mut first, &mut room);
+            react(&mut second, &mut room);
+        }
+        let (army, order_id) = (corps[1], 1);
+        let task = Task::Front(p(0));
+        let queue = Order::Queue {
+            army,
+            order_id,
+            task,
+        };
+        first.order(&queue).unwrap();
+        first.order(&Order::Start { army }).unwrap();
+        first.send(&mut room);
+        for _ in 0..3 {
+            room.tick().unwrap();
+            room.settle();
+            react(&mut first, &mut room);
+            react(&mut second, &mut room);
+        }
+        if paused {
+            room.handle(Event::SetPause {
+                client: first.id,
+                paused: true,
+            });
+            room.settle();
+            react(&mut first, &mut room);
+            react(&mut second, &mut room);
+        }
+
+        let what = Handed {
+            corps: [(army, 0)].into(),
+            ..Handed::default()
+        };
+        let to = SeatId::new(2).unwrap();
+        let client = first.id;
+        room.handle(Event::HandOver { client, what, to });
+        room.settle();
+        assert!(first.catch_up(), "준 사람의 화면도 바로 달라진다");
+        first.send(&mut room);
+        assert!(second.catch_up(), "받은 사람의 화면에 바로 보인다");
+        second.send(&mut room);
+        let missions = |player: &mut Player| {
+            let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+            let armies = plan.armies.into_iter();
+            let handed = armies.filter(|a| a.id == army.0);
+            let missions = handed.flat_map(|a| a.queue).count();
+            (missions, plan.divisions.len())
+        };
+        assert_eq!(missions(&mut second), (1, 2), "paused: {paused}");
+
+        second.come_back(&mut room, 3, &world);
+        second.catch_up();
+        assert_eq!(missions(&mut second), (1, 2), "paused: {paused}");
+    }
+}
+
 fn reference() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference/staff-client/session.bin")
 }

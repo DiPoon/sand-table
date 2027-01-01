@@ -105,6 +105,10 @@ export interface JoinInfo {
   matchId: string;
   faction: string; // faction key
   playerName: string;
+  /** Ask whoever leads the nation already to lead it together. */
+  beside?: boolean;
+  /** Who is asked, by name, for the screen to say so. */
+  askedOf?: string;
 }
 
 /** What survives a page reload: who we joined as and the token that proves it. */
@@ -126,7 +130,7 @@ export function loadSession(storage: SessionStorageLike): SavedSession | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as Partial<SavedSession>;
     if (typeof s.matchId !== "string" || typeof s.faction !== "string" || typeof s.playerName !== "string") return null;
-    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "" };
+    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "", ...(s.beside === true && { beside: true }) };
   } catch {
     return null;
   }
@@ -449,7 +453,7 @@ export class Session {
       case "welcome":
         this.seen = null;
         s.welcome(m.msg.value);
-        saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
+        saveSession(this.opts.storage, { ...this.join, beside: undefined, askedOf: undefined, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
         this.seen = { generation: this.generation, match: s.matchKey };
@@ -468,6 +472,21 @@ export class Session {
       case "commandResult":
         if (plan) s.planned(plan); // of a corps that is not dissolved after all
         this.events.commandResult?.(m.msg.value);
+        break;
+      case "charges": {
+        const others = m.msg.value.seats.length > 1;
+        s.setCharges(m.msg.value);
+        if (plan && s.settled) s.planned(plan);
+        // Should the token be of no use when this tab comes back, as after a new start of the server, the other may have come first.
+        const saved = loadSession(this.opts.storage);
+        if (saved && others !== !!saved.beside) saveSession(this.opts.storage, { ...saved, beside: others });
+        break;
+      }
+      case "partnerPlans":
+        if (plan && s.settled) s.planned(plan);
+        break;
+      case "joinRequests":
+        s.setRequests(m.msg.value);
         break;
       case "error":
         if (m.msg.value.fatal) this.fatalError = m.msg.value; // the line stops next

@@ -34,8 +34,17 @@ export interface MatchInfo {
   /** The name of the host, if anybody is connected. */
   host?: string;
   /** `away`: whose seat it is that is free, as their connection is lost. */
-  factions: { key: string; name: string; taken: boolean; player?: string; away?: string; opponent?: boolean }[];
+  factions: { key: string; name: string; taken: boolean; player?: string; away?: string; opponent?: boolean;
+    /** Who leads it together with `player`, and who did and is away. `shares`: somebody new can ask to. */
+    partners?: string[]; missing?: string[]; shares?: boolean }[];
 }
+
+type Nation = MatchInfo["factions"][number];
+
+/** Whether one with these names can ask to lead a nation that somebody leads: as somebody new, or as one whose seat is there. */
+export const asksFor = (f: Nation, mine: string[]) => f.taken && !f.opponent && (!!f.shares || seatIn(f, mine));
+const seatIn = (f: Nation, mine: string[]) => !!f.missing?.some((name) => mine.includes(name));
+const peopleIn = (f: Nation) => [f.player ?? "?", ...(f.partners ?? [])];
 
 /** `waiting`: there is no seat for who asks, and they wait for one. The host is told. */
 export async function fetchMatch(id: string, signal?: AbortSignal, waiting = false): Promise<MatchInfo> {
@@ -65,6 +74,7 @@ export interface Room { kind: "" | "full" | "over" | "away"; text: string }
 
 /** `said`: what it was before. `mine`: the names of who is asking, as far as is known. */
 export function noRoom({ phase, host, factions }: MatchInfo, said: Room, mine: string[]): Room {
+  if (factions.some((f) => asksFor(f, mine)) && factions.every((f) => f.taken)) return { kind: "", text: "" };
   if (factions.every((f) => f.taken)) {
     // A new match takes the nations from the computer, but not from people.
     const why = !factions.some((f) => f.opponent) ? S.noRoom.people : phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
@@ -132,6 +142,8 @@ export class JoinScreen {
   private info: MatchInfo | null = null;
   private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
   private choice = "";
+  /** The same if somebody leads it, and it was so when it was chosen: they are to be asked. Else "". */
+  private asking = "";
   /** The nation that this browser played in the match that is there, or "". */
   private own = "";
   /** The nation under the pointer, on the map or in the list, by its ID. 0 = none. */
@@ -144,6 +156,8 @@ export class JoinScreen {
   private readonly caption: HTMLElement;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private abort = new AbortController();
+  /** The names of who is here, as far as is known. */
+  private mine: string[] = [];
 
   constructor(
     container: HTMLElement,
@@ -303,7 +317,7 @@ export class JoinScreen {
         over: (faction) => this.point(faction),
         pick: (faction) => {
           const f = this.info?.factions[faction - 1];
-          if (f && !f.taken) this.choose(f.key);
+          if (f && (!f.taken || asksFor(f, this.mine))) this.choose(f.key);
         },
       });
       this.size();
@@ -340,6 +354,7 @@ export class JoinScreen {
 
   private choose(key: string) {
     this.choice = key;
+    this.asking = this.info?.factions.find((f) => f.key === key)?.taken ? key : "";
     this.message.textContent = "";
     this.render();
   }
@@ -390,12 +405,12 @@ export class JoinScreen {
     const picked = this.way === "custom" || this.way === "tutorial";
     if (comes) this.way = "guest";
     this.show();
-    const mine = names(localStorage, this.name.value.trim());
+    const mine = (this.mine = names(localStorage, this.name.value.trim()));
     const host = info.phase !== "LOBBY" && info.host && mine.includes(info.host) ? undefined : info.host; // who is waited for, and is back
     this.status.textContent = free ? S.title.map(map, info.factions.length) : S.title.match(host, map, phase, info.tick);
     // What was picked here does not go without a word.
     const news = comes && picked && info.host ? [S.title.first(info.host)] : [];
-    const gone = info.factions.find((f) => f.key === this.choice && f.taken);
+    const gone = info.factions.find((f) => f.key === this.choice && f.taken && !(this.asking === f.key && asksFor(f, mine)));
     if (gone) {
       this.choice = "";
       if (gone.player) news.push(S.title.gone(gone.player));
@@ -406,8 +421,9 @@ export class JoinScreen {
     this.room = noRoom(info, this.room, mine);
     this.full.hidden = !this.room.kind;
     if (this.full.textContent !== this.room.text) this.full.textContent = this.room.text;
-    this.button.disabled = info.factions.every((f) => f.taken);
-    this.button.textContent = this.way !== "guest" ? S.start : phase === MatchPhase.RUNNING && this.own && this.choice === this.own ? S.title.goOn : S.join;
+    this.asking = info.factions.find((f) => f.key === this.choice && asksFor(f, mine))?.key ?? "";
+    this.button.disabled = info.factions.every((f) => f.taken && !asksFor(f, mine));
+    this.button.textContent = this.way !== "guest" ? S.start : this.asking ? S.askToShare : phase === MatchPhase.RUNNING && this.own && this.choice === this.own ? S.title.goOn : S.join;
     this.drop.hidden = this.way !== "guest" || !forsaken(info, mine);
     this.drop.textContent = phase === MatchPhase.ENDED ? S.title.back : S.title.drop;
     this.confirm.update();
@@ -417,10 +433,11 @@ export class JoinScreen {
     if (keys !== this.buttons.map((b) => b.key).join("\n")) this.build(info);
     info.factions.forEach((f, i) => {
       const { button, state } = this.buttons[i];
-      button.disabled = f.taken;
+      const asks = asksFor(f, mine);
+      button.disabled = f.taken && !asks;
       button.setAttribute("aria-checked", String(f.key === this.choice));
-      state.textContent = f.opponent ? S.takenByOpponent : f.taken ? S.takenBy(f.player || "?") : f.key === this.own ? S.title.own : f.away ? S.seatOf(f.away) : S.free;
-      state.title = f.away && !f.taken && f.key !== this.own ? S.seatOfHint(f.away) : "";
+      state.textContent = f.opponent ? S.takenByOpponent : asks ? (seatIn(f, mine) ? S.backTo : S.shared)(peopleIn(f)) : f.taken ? S.takenBy(peopleIn(f).join(" · ")) : f.key === this.own ? S.title.own : f.away ? S.seatOf(f.away) : S.free;
+      state.title = asks ? S.sharedHint(peopleIn(f)[0]) : f.away && !f.taken && f.key !== this.own ? S.seatOfHint(f.away) : "";
     });
     if (comes && this.own) this.button.focus();
     else if (comes && !this.name.value) this.name.focus();
@@ -512,7 +529,7 @@ export class JoinScreen {
     }
     if (name) localStorage.setItem(NAME_KEY, name);
     const join = { matchId: this.matchId, faction: this.choice, playerName: name || unnamed(localStorage, S.title.nobody) };
-    if (way === "guest") return this.onJoin(join);
+    if (way === "guest") return this.onJoin(this.asking ? { ...join, beside: true, askedOf: info.factions.find((f) => f.key === this.asking)?.player } : join);
     if (way === "tutorial") this.guide.follow(true);
     const fill = way === "tutorial" || (this.filling ?? info.fill);
     this.onJoin(join, { timeLimit: this.timeLimit ?? info.time_limit, fill, start });

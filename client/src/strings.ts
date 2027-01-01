@@ -64,6 +64,12 @@ export function subject(name: string): string {
   return `${name}${final === null ? "이(가)" : final ? "이" : "가"}`;
 }
 
+/** What something is done to: "을" after a consonant, "를" after a vowel. */
+export function object(name: string): string {
+  const final = finalOf(name);
+  return `${name}${final === null ? "을(를)" : final ? "을" : "를"}`;
+}
+
 /** The warships of others in a fight, as far as they are in sight. */
 const warshipsOf = ({ nation, count, others }: Enemies) => (count ? `${nation}${others ? " 등의" : ""} 군함${others ? "" : ` ${count}척`}` : "적 군함");
 /** What becomes of warships that were beaten: those `watched` go home, as their fleet has them do, and the player sends the others. */
@@ -87,6 +93,16 @@ export const S = {
   seatOf: (name: string) => `끊김 · ${name}`,
   seatOfHint: (name: string) => `${name}의 자리입니다. 연결이 끊겨 비어 있습니다`,
   free: "비어 있음",
+  /** Led by these, and another can ask to lead it with them. */
+  shared: (names: string[]) => `${names.join(" · ")} · 함께 맡기`,
+  sharedHint: (name: string) => `${subject(name)} 맡은 나라입니다. 청해서 받아 주면 군단을 나눠 맡습니다`,
+  /** One whose seat is kept there: they get it back once they are let in. */
+  backTo: (names: string[]) => `${names.join(" · ")} · 내 자리로`,
+  askToShare: "함께 맡기",
+  asking: {
+    wait: (name: string) => `${subject(name || "그 나라의 사람")} 받아 주기를 기다립니다`,
+    stop: "그만두기",
+  },
   // The title, which the join screen opens with
   title: {
     about: "지도 위에서 군단과 사단을 지휘해 적을 포위하고 섬멸하는 실시간 전략 게임",
@@ -1634,8 +1650,45 @@ export const S = {
     reader: "따라 하기",
     gone: "끊김",
     quiet: "응답 없음",
-    goneHint: "연결이 끊겼습니다. 같은 나라로 다시 들어올 수 있습니다. 그동안 판을 이어 가면 그 나라는 지휘하는 사람 없이 남습니다.",
-    quietHint: "연결은 열려 있지만 몇 초째 아무 소식이 없습니다. 그 사람의 컴퓨터가 멈췄거나 회선이 느린 것일 수 있습니다. 그동안 판을 이어 가면 그 나라는 지휘하는 사람 없이 남습니다.",
+    awayHint: (gone: boolean, shared: boolean) => [
+      gone ? "연결이 끊겼습니다. 같은 나라로 다시 들어올 수 있습니다." : "연결은 열려 있지만 몇 초째 아무 소식이 없습니다. 그 사람의 컴퓨터가 멈췄거나 회선이 느린 것일 수 있습니다.",
+      shared ? "그동안 판을 이어 가면 그 사람의 군단은 가던 곳까지만 갑니다. 같은 나라의 사람이 이어받을 수 있습니다." : "그동안 판을 이어 가면 그 나라는 지휘하는 사람 없이 남습니다.",
+    ].join(" "),
+  },
+  // A nation that several lead together (docs/party-plan.md)
+  charge: {
+    holder: "맡은 사람",
+    holderHint: "맡은 사람을 바꿉니다. 하던 작전은 그대로 이어집니다.",
+    holderFixed: "내가 맡은 것만 넘길 수 있습니다.",
+    seat: (name: string, me: boolean, present: boolean) => `${name}${me ? " (나)" : ""}${present ? "" : " · 끊김"}`,
+    mixed: "여럿이 나눠 맡음",
+    leads: (name: string) => `${subject(name)} 맡음`,
+    corps: (name: string) => `${subject(name)} 맡은 군단입니다`,
+    units: (name: string) => `${subject(name)} 맡은 부대입니다`,
+    works: (name: string) => `짓기와 생산, 보급은 ${subject(name)} 맡고 있습니다`,
+    production: "생산과 보급",
+    share: "맡을 군단",
+    shareHint: "군단마다 맡을 사람을 고르세요. 시작한 뒤에도 바꿀 수 있습니다.",
+    asks: (name: string, nation: string) => `${subject(name)} ${object(nation)} 함께 맡고 싶어 합니다`,
+    accept: "함께 맡기",
+    refuse: "거절",
+    /** `dealer`: who can give something, or "" if that is the player. */
+    nothing: (dealer: string) => (dealer ? `맡은 군단이 없습니다. ${subject(dealer)} 군단 카드에서 넘겨줄 수 있습니다` : "맡은 군단이 없습니다. 군단 카드의 맡은 사람에서 나를 고르면 맡습니다"),
+    idle: (name: string) => `${subject(name)} 맡은 군단이 없습니다. 군단 카드의 맡은 사람에서 넘겨줄 수 있습니다`,
+    away: (name: string) => `${subject(name)} 자리를 비웠습니다. 기다리거나 맡은 것을 이어받을 수 있습니다`,
+    takeOver: (name: string) => `${name}의 군단 이어받기`,
+    /** What went from one to another: a corps by its name, or how many. */
+    what: (corps: string[], divisions: number, works: boolean) =>
+      [corps.length === 1 ? corps[0] : corps.length && `군단 ${corps.length}개`, divisions && `무소속 부대 ${divisions}개`, works && "생산과 보급"].filter(Boolean).join(", "),
+    given: (by: string, what: string) => `${subject(by)} ${object(what)} 넘겼습니다`,
+    /** By one who deals it out, from somebody else. */
+    dealt: (by: string, from: string, what: string) => `${subject(by)} ${from}의 ${object(what)} 나에게 맡겼습니다`,
+    taken: (by: string, to: string, what: string) => (to ? `${subject(by)} 내 ${object(what)} ${to}에게 맡겼습니다` : `${subject(by)} 내 ${object(what)} 이어받았습니다`),
+    takenAway: (by: string, to: string, what: string) => (to ? `자리를 비운 동안 ${subject(by)} ${object(what)} ${to}에게 맡겼습니다` : `자리를 비운 동안 ${subject(by)} ${object(what)} 이어받았습니다`),
+    others: (from: string, to: string, what: string) => `${from}의 ${subject(what)} ${to}에게 넘어갔습니다`,
+    partedFleet: (ships: number) => `내 함대가 이미 아홉이라, 넘겨받은 군함 ${ships}척은 함대에 들지 않았습니다`,
+    partedEscort: (units: number) => `호위하던 군함과 사단을 맡은 사람이 달라져, 부대 ${units}개의 함께 건너기를 그만두었습니다`,
+    partedCorps: (name: string) => `${subject(name)} 야전군에서 빠져, 야전군의 작전을 멈췄습니다`,
   },
   staffDown: "작전 계산 없이 판만 보고 있습니다. 군단과 사단에 명령하려면 새로고침하세요.",
   staffInPage: "작전 계산이 화면과 따로 돌지 못해 화면이 자주 멎을 수 있습니다. 새로고침하면 대개 풀립니다.",

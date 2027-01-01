@@ -35,7 +35,7 @@ export class Staff {
     return new Staff(instance.exports as unknown as Exports);
   }
 
-  /** Takes a ServerMessage. True if there is a new view: then it is time for commands(). */
+  /** Takes a ServerMessage. True if there is a new view, or corps changed hands or a partner their plans: then it is time for commands(), plan() and keep(). */
   receive(message: Uint8Array): boolean {
     this.put(message);
     return this.check(this.wasm.receive()) === 1;

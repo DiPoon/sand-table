@@ -11,6 +11,12 @@ import { S } from "./strings";
 /** The corps a unit is listed under, 0 for a division in none, or what stands for the fleet of a warship. */
 export const groupOf = (store: Store, d: Division) => (store.isShip(d) ? fleetOf(store, d) : store.plans.corpsOf(d));
 
+/** The same, or null for one of somebody else who leads the nation that is in no corps or fleet: the player's own are listed without it. */
+export function listedIn(store: Store, d: Division): number | null {
+  const group = groupOf(store, d);
+  return (group === 0 || group === FLEET) && !store.isMine(d) ? null : group;
+}
+
 /** A corps and its divisions. Corps 0 stands for the divisions in none. */
 export interface Section {
   corps: number;
@@ -42,7 +48,10 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   const fleets = chosen.filter(isFleet).sort((a, b) => (a === FLEET ? 1 : b === FLEET ? -1 : a - b));
   for (const fleet of fleets) by.set(fleet, []);
   for (const a of armies) if (!a.field && (chosen.includes(a.id) || (a.parent && chosen.includes(a.parent)))) by.set(a.id, []);
-  for (const d of store.divisions) if (d.own) by.get(groupOf(store, d))?.push(d);
+  for (const d of store.divisions) {
+    const group = d.own ? listedIn(store, d) : null;
+    if (group !== null) by.get(group)?.push(d);
+  }
   const kind = (d: Division) => kindOrder(store, d.type);
   for (const list of by.values()) list.sort((a, b) => kind(a) - kind(b) || numberIn(a.name) - numberIn(b.name) || a.id - b.id);
   for (const other of [0, ...fleets]) if (!by.get(other)?.length) by.delete(other);
@@ -84,7 +93,8 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
   const next = d.path.at(0);
   // On its way out of a battle, which it also takes when the operations of its corps are stopped.
   const leaving = attacks && next !== undefined && store.provinces[next]?.controller === d.faction;
-  const direct = d.army !== 0 && !leaving && stopsOf(store, d).length > 0;
+  // Of a division that somebody else leads nobody here knows who sent it.
+  const direct = d.army !== 0 && !leaving && stopsOf(store, d).length > 0 && !store.holderOf(d);
   const worn = !!type && (d.org < type.maxOrg || d.strength < type.maxStrength);
   // Troops on the water do not fight, whoever is there with them: a province at sea is in battle for the warships.
   if (store.afloat(d) && !d.retreating && !(store.isShip(d) && store.provinces[d.province]?.inBattle)) return { what: atSea(store, d, worn), direct };

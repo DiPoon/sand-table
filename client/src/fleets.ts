@@ -13,14 +13,14 @@ export const MAX_FLEETS = 9;
 export const FLEET = Number.MIN_SAFE_INTEGER;
 
 /** Whether this stands for a fleet, or for the warships in none, rather than for a corps. */
-export const isFleet = (group: number) => group <= FLEET + MAX_FLEETS;
+export const isFleet = (group: number) => group < FLEET + 2 ** 20; // those who lead the nation too have theirs above nine
 
 /** The number of the fleet that this stands for, 0 for the warships in none. */
 export const fleetNumber = (group: number) => group - FLEET;
 
 /** What stands for the fleet a warship is in. */
 export function fleetOf(store: Store, ship: Division): number {
-  return FLEET + (store.fleets.find((f) => f.ships.includes(ship.id))?.number ?? 0);
+  return FLEET + ([...store.fleets, ...store.othersFleets].find((f) => f.ships.includes(ship.id))?.number ?? 0);
 }
 
 /** The numbers without a fleet, the lowest first. */

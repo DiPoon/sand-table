@@ -8,11 +8,12 @@ import { placeName } from "../names";
 import { type ArmyCommand, type Tool, borderCells, frontSize, independent, LED_IN_FULL, MAX_WAYPOINTS, restOfCoast, startable, stoppable, unmanned } from "../ops";
 import { armyColor } from "../render";
 import { FLEET, fleetNumber, isFleet, MAX_FLEETS, organization, type Sorties, watchFacts, watchOf } from "../fleets";
-import { type Doing, doing, groupOf } from "../roster";
+import { type Doing, doing, listedIn } from "../roster";
 import type { Army, Mission, StaticInfo, Store } from "../store";
 import { directlyLed, standApart, standing } from "../standing";
 import { missionName, S } from "../strings";
 import { el, Press } from "./dom";
+import { HolderList } from "./party";
 
 export interface ArmyActions {
   /** `add` is with Ctrl: pick this corps together with the others. */
@@ -37,6 +38,8 @@ export interface ArmyActions {
   send(cmd: ArmyCommand): void;
   /** Select these divisions of the organization. */
   pick(divisions: number[]): void;
+  /** Give corps to somebody else who leads the nation. */
+  give(corps: Army[], seat: number): void;
 }
 
 interface ArmyBarState {
@@ -157,6 +160,10 @@ export class ArmyBar {
   private readonly size: HTMLSelectElement;
   private readonly commander: HTMLSelectElement;
   private readonly commanderOf: HTMLElement;
+  private readonly holder: HolderList;
+  /** What cannot be used on a corps that somebody else leads. */
+  private readonly ofOwn: readonly HTMLElement[];
+  private readonly runs: HTMLElement;
   private readonly parent: HTMLSelectElement;
   private readonly create: HTMLButtonElement;
   private readonly disband: HTMLButtonElement;
@@ -262,7 +269,7 @@ export class ArmyBar {
     this.dissolve.title = S.dissolveHint;
     this.dissolve.onclick = () => actions.dissolve();
 
-    const run = el("div", "run", this.actionsRow);
+    const run = (this.runs = el("div", "run", this.actionsRow));
     this.attack = button(run, "attack", S.attack);
     this.attack.title = S.attackHint;
     this.stop = button(run, "stop", S.stop);
@@ -284,6 +291,8 @@ export class ArmyBar {
     this.create = button(formation, "create-field", S.createField);
     this.create.onclick = () => actions.group();
     this.disband = button(formation, "disband-field", S.disbandField);
+    this.holder = new HolderList(formation);
+    this.ofOwn = [...tools.children, ...formation.children].filter((e): e is HTMLElement => e !== this.slot && e !== this.holder.root && e !== this.create);
 
     this.orders = el("section", "orders", this.root);
     this.orders.setAttribute("aria-label", S.orders);
@@ -387,7 +396,7 @@ export class ArmyBar {
         this.boxes.set(c.id, b);
         b.onpointerdown = (e) => {
           // One on its way into a field army stays with the others.
-          if (!store.plans.creating(c.id)) this.press(e, c.id);
+          if (!store.plans.creating(c.id) && !store.holderOf(c)) this.press(e, c.id);
         };
         b.onpointermove = (e) => this.moveDrag(e, b);
         b.onpointerup = (e) => this.endDrag(e, true);
@@ -404,8 +413,8 @@ export class ArmyBar {
     const { plans, picked } = state;
     const troops = new Map<number, number>();
     for (const d of store.divisions) {
-      if (!d.own) continue;
-      const corps = groupOf(store, d);
+      const corps = d.own ? listedIn(store, d) : null;
+      if (corps === null) continue;
       troops.set(corps, (troops.get(corps) ?? 0) + 1);
     }
     for (const army of plans) {
@@ -421,12 +430,15 @@ export class ArmyBar {
       card.classList.toggle("waiting", army !== store.army(army.id));
       card.classList.toggle("asked", state.asked.includes(army.id));
       card.replaceChildren();
+      const holder = store.holderOf(army);
+      card.classList.toggle("theirs", holder !== null);
       const name = el("span", "army-name", card);
       if (!army.field) {
         const number = store.corpsNumber(army.id);
         el("kbd", "army-number", name, String(number)).title = S.corpsKey(number);
       }
       name.append(army.name);
+      if (holder) el("span", "army-holder", name, holder.name).title = S.charge.corps(holder.name);
       const { short, text, waits, cut, cutText } = standing(store, army, plans);
       if (cut) el("span", "army-cut", card, S.standing.cut(cut)).title = cutText ?? "";
       const note = (parent: HTMLElement) => {
@@ -486,7 +498,7 @@ export class ArmyBar {
     card(this.loose, loose, state.loose, S.noArmy, S.armyDivisions(loose));
     for (const box of this.fleets) {
       const fleet = Number(box.dataset.army);
-      const ships = store.divisions.filter((d) => d.own && store.isShip(d) && groupOf(store, d) === fleet);
+      const ships = store.divisions.filter((d) => d.own && store.isShip(d) && listedIn(store, d) === fleet);
       const n = fleetNumber(fleet);
       card(box, ships.length, state.fleets.includes(fleet), S.fleet(n), S.shipCount(ships.length));
       if (!ships.length) continue;
@@ -587,7 +599,9 @@ export class ArmyBar {
     if (!army) return;
     const armyId = army.id;
     const head = army.queue[0];
-    this.slot.textContent = editing >= 0 ? S.edit(editing) : head ? S.append : S.newOrder;
+    const holder = store.holderOf(army);
+    this.slot.textContent = holder ? S.charge.corps(holder.name) : editing >= 0 ? S.edit(editing) : head ? S.append : S.newOrder;
+    this.slot.classList.toggle("theirs", holder !== null);
     this.slot.hidden = tool === "sector";
     this.slot.classList.toggle("editing", editing >= 0);
     for (const [key, b] of this.tools) b.setAttribute("aria-pressed", String(tool === key));
@@ -597,7 +611,11 @@ export class ArmyBar {
     this.brush.setAttribute("aria-pressed", String(!erase));
     this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);
-    const commanded = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
+    const picked = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
+    const commanded = picked.filter((a) => !store.holderOf(a));
+    for (const e of this.ofOwn) e.inert = holder !== null;
+    this.runs.inert = this.create.inert = !commanded.length;
+    this.holder.update(store, army.field ? [] : picked.map((a) => store.holderOf(a)), (seat) => this.actions.give(picked, seat));
     this.attack.disabled = !commanded.some(startable);
     this.attack.onclick = () => this.actions.run(true);
     this.stop.disabled = !commanded.some(stoppable);
@@ -608,7 +626,7 @@ export class ArmyBar {
     this.commanderOf.hidden = this.commander.hidden = this.parent.hidden = this.favor.hidden = army.field;
     // The brush takes their room while it is in hand.
     this.corpsTools.hidden = army.field || tool === "occupy";
-    const several = state.picked.size;
+    const several = state.picked.size ? commanded.length : 0;
     this.create.hidden = !several && (army.field || !!army.parent);
     this.disband.hidden = !army.field;
     this.sector.hidden = this.tools.get("sector")!.hidden = !army.field || head?.kind !== MissionKind.FRONT;
@@ -633,7 +651,7 @@ export class ArmyBar {
           for (const a of commanded) if (marked.includes(a.id) === all) this.actions.send({ case: order, value: { armyId: a.id, on: !all } });
         };
       }
-      const fields = plans.filter((a) => a.field);
+      const fields = plans.filter((a) => a.field && (a.id === army.parent || !store.holderOf(a)));
       options(this.parent, S.independent, fields, army.parent);
       this.parent.hidden = !fields.length;
       this.parent.disabled = store.plans.creating(armyId);
@@ -651,6 +669,7 @@ export class ArmyBar {
   private showOrders(store: Store, army: Army, plans: Army[], editing: number) {
     const { queue, destination } = army;
     const { text, waits } = standing(store, army, plans);
+    const theirs = store.holderOf(army) !== null;
     const actual = store.army(army.id)!;
     const max = store.static!.maxQueued;
     // Always two lines: another would change the size of the map, and move what lies on it.
@@ -681,6 +700,7 @@ export class ArmyBar {
     const whole = waits ? text : "";
     if (this.summary.title !== whole) this.summary.title = whole;
     if (waits) el("span", "army-wait", line, text);
+    else if (army.unknown) line.append(""); // what it is to do has not been heard yet
     else if (destination === undefined && !queue.length) el("span", "muted", line, S.noTasks);
 
     // Do not rebind a button under the pointer to another order between
@@ -703,7 +723,7 @@ export class ArmyBar {
         item = li;
       }
       const edit = item.querySelector("button")!;
-      edit.disabled = mission.kind === MissionKind.BREACHED;
+      edit.disabled = mission.kind === MissionKind.BREACHED || theirs;
       edit.setAttribute("aria-pressed", String(editing === i));
       edit.replaceChildren();
       const name = el("strong", "task-name", edit);
@@ -713,11 +733,11 @@ export class ArmyBar {
       const status = mission.kind === MissionKind.BREACHED ? S.queuedBreach
         : mission !== actual.queue[actual.orderIds.indexOf(orderId)] ? S.pending
         : i > 0 ? S.waiting : destination !== undefined ? (army.resumes ? S.resumes : S.meanwhile) : text;
-      const stands = !i && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + coverage(store, army) : "";
+      const stands = !i && !theirs && destination === undefined && mission.kind === MissionKind.FRONT ? " · " + coverage(store, army) : "";
       el("span", "task-status", edit, status + stands);
       edit.title = mission.ports.length || mission.coast.length ? `${S.coastHint}\n${S.editHint}` : S.editHint;
     });
-    this.append.hidden = !queue.length;
+    this.append.hidden = !queue.length || theirs;
     this.append.setAttribute("aria-pressed", String(editing < 0));
   }
 }

@@ -309,7 +309,7 @@ export class SeaWatch {
       const closed = onlyPort(store, province, won);
       if (closed.length && due(`another ${province}`)) news.push({ kind: "another", province, closed });
     }
-    news.push(...this.sunk(store));
+    if (!store.worksHolder()) news.push(...this.sunk(store)); // whoever supplies sees to it
     const landings = new Map<string, { nation: string; divisions: number; province: number; taken: boolean }>();
     for (const d of store.divisions) {
       const before = last.get(d.id);
@@ -853,10 +853,10 @@ function isWatched(store: Store, ships: readonly number[]): Watched {
   return n === ships.length ? "all" : n ? "some" : "none";
 }
 
-/** The seas where warships of the player's stand or are bound for. Those on watch are at home, and the worn out hold nothing. */
+/** The seas where warships of the nation stand or are bound for. Those on watch are at home, and the worn out hold nothing. */
 function posts(store: Store): Set<number> {
-  const home = new Map(store.fleets.flatMap((f) => (f.watch ? f.ships.map((id) => [id, f.watch!.home] as const) : [])));
-  return new Set(store.divisions.flatMap((d) => {
+  const home = new Map([...store.fleets, ...store.othersFleets].flatMap((f) => (f.watch ? f.ships.map((id) => [id, f.watch!.home] as const) : [])));
+  return new Set(store.nation.divisions.flatMap((d) => {
     if (!d.own || !store.isShip(d)) return [];
     return home.get(d.id) ?? (store.isSpent(d) ? [] : stopsOf(store, d).at(-1) ?? d.province);
   }));

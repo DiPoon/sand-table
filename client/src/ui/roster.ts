@@ -210,6 +210,8 @@ export class Roster {
     this.dragged = false;
     const id = this.idAt(e);
     if (id === undefined || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const d = this.store?.division(id);
+    if (d && !this.store!.isMine(d)) return;
     drag(e, {
       begin: () => {
         this.dragged = true;

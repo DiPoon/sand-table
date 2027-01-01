@@ -96,7 +96,22 @@ function escorted(store: Store, army: Army): (Standing & { all: boolean }) | nul
   return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false, all: !some };
 }
 
+/** What is known of a corps that somebody else leads: their plan, and not what its divisions were told one by one. */
+function ofOthers(store: Store, army: Army, plans: readonly Army[]): Standing {
+  const { wait, destination } = army;
+  if (army.unknown) return { short: "", text: "", waits: false };
+  const kind = destination === undefined ? army.queue[0]?.kind : undefined;
+  if (wait !== Wait.UNSPECIFIED) return { short: S.standing.short[wait], text: waitLabel(wait, kind), waits: true };
+  if (destination !== undefined) return { short: S.standing.gathering, text: S.standing.gathering, waits: false };
+  if (kind !== undefined) return { short: S.mission[kind], text: S.running, waits: false };
+  const parent = plans.find((a) => a.id === army.parent);
+  const moves = store.divisions.some((d) => d.own && d.army === army.id && d.path.length > 0);
+  const short = parent && independent(parent) ? S.followsField : moves ? S.roster.doing.moving : S.holding;
+  return { short, text: short, waits: false };
+}
+
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
+  if (store.holderOf(army)) return ofOthers(store, army, plans);
   const { urgent, ...own } = withoutConvoy(store, army, plans);
   const convoy = escorted(store, army);
   if (!convoy) return own;

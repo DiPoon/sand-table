@@ -24,14 +24,14 @@ export function swatch(color: string, parent?: HTMLElement): HTMLSpanElement {
   return s;
 }
 
-/** Says of a player in a list that they are not there, and how, or that they read the guide. */
-export function stateTag({ absence, reading }: Player, parent: HTMLElement) {
+/** Says of a player in a list that they are not there, and how, or that they read the guide. `shared`: others lead the nation with them. */
+export function stateTag({ absence, reading }: Player, parent: HTMLElement, shared = false) {
   if (absence === Absence.UNSPECIFIED) {
     if (reading) el("span", "tag reader", parent, S.people.reader);
     return;
   }
   const gone = absence === Absence.GONE;
-  el("span", "tag absent", parent, gone ? S.people.gone : S.people.quiet).title = gone ? S.people.goneHint : S.people.quietHint;
+  el("span", "tag absent", parent, gone ? S.people.gone : S.people.quiet).title = S.people.awayHint(gone, shared);
 }
 
 /** A number of products as the screen shows it: whole, with separators. */

@@ -57,6 +57,8 @@ const INK = "#1b1d21";
 const CHOSEN = "#fff6c8";
 /** Half the widest line that is drawn along a way, with the circle at its end. */
 const PATH_PAD = 12;
+/** How strong the operations are drawn of those who lead the nation with the player: they are there, and not the player's to change. */
+const THEIRS = 0.35;
 /** The hubs that can raise a division, while the player chooses one. */
 const OFFERED = "#8dff7a";
 const FACTORY = "#3d3a52";
@@ -746,7 +748,7 @@ export class Renderer {
     const start = key.length;
     for (const army of hl.armies) {
       if (!army.queue.length && army.destination === undefined) continue;
-      key.push(army.id, store.corpsNumber(army.id), Number(army.field), army.destination ?? -1, army.queue.length);
+      key.push(army.id, store.corpsNumber(army.id), Number(army.field), Number(!!store.holderOf(army)), army.destination ?? -1, army.queue.length);
       list(army.waypoints);
       army.queue.forEach(mission);
       for (const sectors of [army.sectors, army.pins]) {
@@ -769,7 +771,7 @@ export class Renderer {
       if (hl.mode === "economy" && !hl.army) continue; // the targets of all would cover the railways
       if (hl.army && !selected && !hl.picked.has(army.id)) continue;
       c.save();
-      if (!selected) c.globalAlpha = 0.75;
+      if (!selected) c.globalAlpha = store.holderOf(army) ? THEIRS : 0.75;
       if (army.destination !== undefined) {
         this.drawPending(cam, [army.destination, ...army.waypoints]);
         this.drawLegs(cam, [army.destination, ...army.waypoints], armyColor(store, army.id), selected);
@@ -1368,7 +1370,7 @@ export class Renderer {
     const geo = this.geo!;
     const count = new Map<number, number>();
     for (const d of store.divisions) {
-      if (d.own && groupOf(store, d) === 0 && store.provinces[d.province]?.hub > 0) count.set(d.province, (count.get(d.province) ?? 0) + 1);
+      if (d.own && groupOf(store, d) === 0 && store.isMine(d) && store.provinces[d.province]?.hub > 0) count.set(d.province, (count.get(d.province) ?? 0) + 1);
     }
     if (!count.size) return;
     const taken: Box[] = [

@@ -7,12 +7,14 @@ import { stopsOf } from "../ops";
 import { factionColor } from "../render";
 import { type Division, isFullWay, type Store, tearsDown, type Traffic, type Work } from "../store";
 import { placeName } from "../names";
+import { fleetName } from "../charge";
 import { FLEET, fleetNumber, fleetOf, isFleet, type Sorties, vacantFleets, watchFacts, wholeFleets } from "../fleets";
 import { countOf, doing, gatheredBy, leftOut, portOf } from "../roster";
 import { S } from "../strings";
 import { repairedFrom } from "../works";
 import { el, Press, swatch, whole } from "./dom";
 import { drag } from "./drag";
+import { HolderList } from "./party";
 import { Roster, type RosterActions } from "./roster";
 import { SiteControls, type SiteActions } from "./site";
 import { jobName, jobStatus } from "./works";
@@ -30,6 +32,8 @@ export interface PanelActions extends RosterActions, SiteActions {
   aimWatch(on: boolean): void;
   /** Put the selected divisions in a corps: its ID, 0 for none, "new" to found one. */
   assign(corps: number | "new"): void;
+  /** Give divisions or warships that are in no corps to somebody else who leads the nation. */
+  giveUnits(divisions: number[], seat: number): void;
 }
 
 /** How many provinces products come from, or go to, are named. */
@@ -116,7 +120,10 @@ export class InfoPanel {
     b.addEventListener("pointerdown", (e) => e.preventDefault()); // keep Space for pausing
     b.addEventListener("click", () => this.actions.cancelOrders());
     this.cancel = b;
+    this.holder = new HolderList(this.controls);
   }
+
+  private readonly holder: HolderList;
 
   private readonly site: SiteControls;
   private readonly roster: Roster;
@@ -144,7 +151,11 @@ export class InfoPanel {
   private assignment(store: Store, divs: Division[]) {
     const { plans } = store;
     const items: [string, string][] = [["0", S.independentDivision]];
-    plans.lineup().forEach(({ id, place }) => items.push([String(id), S.corpsOption(place, store.army(id)?.name ?? S.foundingCorps)]));
+    plans.lineup().forEach(({ id, place }) => {
+      const army = store.army(id);
+      const holder = army && store.holderOf(army);
+      items.push([String(id), S.corpsOption(place, army?.name ?? S.foundingCorps) + (holder ? ` · ${holder.name}` : "")]);
+    });
     const next = plans.next();
     if (next) items.push(["new", S.newCorps(next)]);
     const now = new Set(divs.map((d) => plans.corpsOf(d)));
@@ -218,6 +229,10 @@ export class InfoPanel {
       for (const text of watchFacts(store, fleet, this.sorties)) el("div", "", this.facts, fleets.length > 1 ? `${S.fleet(fleet.number)} · ${text}` : text);
     }
     if (troops.length || this.listing) this.assignment(store, troops);
+    // What somebody else leads is there to be looked at.
+    const theirs = own.length > 0 && own.every((d) => !store.isMine(d));
+    this.corps.parentElement!.inert = this.fleet.parentElement!.inert = this.cancel.inert = theirs;
+    this.holder.update(store, own.every((d) => !store.army(d.army)) ? own.map((d) => store.holderOf(d)) : [], (seat) => this.actions.giveUnits(own.map((d) => d.id), seat));
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating) && !fleets.some((f) => f.watch);
     this.cancel.title = troops.length || !ships.length ? S.cancelOrdersHint : S.cancelShipsHint;
     this.roster.uncovered();
@@ -261,9 +276,11 @@ export class InfoPanel {
       const dest = stops.length ? stops.map((p) => this.provName(store, p)).join(" → ") : store.attacks(d) ? S.inBattle : S.holding;
       this.row(t, S.destination, dest);
       const army = store.army(d.army);
-      if (store.isShip(d)) this.row(t, S.assignFleet, S.fleet(fleetNumber(fleetOf(store, d))));
+      if (store.isShip(d)) this.row(t, S.assignFleet, S.fleet(fleetOf(store, d) === FLEET ? 0 : fleetName(fleetNumber(fleetOf(store, d)))));
       else this.row(t, S.army, army ? army.name : S.noArmy);
-      if (army) this.row(t, S.post, d.post >= 0 ? this.provName(store, d.post) : S.none);
+      const holder = store.holderOf(d);
+      if (holder) this.row(t, S.charge.holder, holder.name);
+      if (army && !holder) this.row(t, S.post, d.post >= 0 ? this.provName(store, d.post) : S.none);
     }
     const state: string[] = [];
     const { what } = doing(store, d);
@@ -353,7 +370,7 @@ export class InfoPanel {
       li.addEventListener("keydown", (e) => {
         if (e.key === "Enter") this.actions.selectDivision(d.id, false);
       });
-      this.draggable(store, li, [d.id]);
+      if (store.isMine(d)) this.draggable(store, li, [d.id]);
     }
   }
 
@@ -381,7 +398,7 @@ export class InfoPanel {
     }
     if (view?.inBattle) el("p", "status-line battle", this.root, S.inBattle);
     const here = store.divisionsIn(id);
-    this.pickAll(store, id, here.filter((d) => d.own).map((d) => d.id));
+    this.pickAll(store, id, here.filter((d) => store.isMine(d)).map((d) => d.id));
     const attackers = here.filter((d) => store.attacks(d));
     const list = (title: string, divs: Division[]) => {
       if (divs.length === 0) return;
