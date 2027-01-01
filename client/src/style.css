@@ -690,7 +690,25 @@ input {
   border-top: 1px solid var(--line);
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 860px) {
+.join-narrow {
+  display: none;
+}
+/* A large phone on its side is wider, but low. So may the window of a PC be, which has a mouse. */
+@media (max-width: 860px), (max-height: 480px) and (pointer: coarse) {
+  /* Stays at the top: the page may open scrolled down to the name. */
+  .join-narrow {
+    display: block;
+    flex: none;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    width: 100%;
+    margin: 0;
+    padding: 10px 14px;
+    background: #4a4020;
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+  }
   .join-page {
     flex-direction: column;
     align-items: center;

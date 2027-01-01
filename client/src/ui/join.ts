@@ -63,6 +63,8 @@ export class JoinScreen {
   ) {
     this.root = el("div", "join", container);
     const page = el("div", "join-page", this.root);
+    // Shown on a narrow screen only (style.css): an address sent by a friend is opened on a phone first.
+    el("p", "join-narrow", page, S.openOnPc);
     this.atlas = el("div", "join-atlas", page);
     // Its place is kept from the start: the list must not move under a press when the map comes.
     this.caption = el("p", "join-caption", this.atlas, S.starts.loading);
