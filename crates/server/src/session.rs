@@ -281,8 +281,14 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId, mo
             Some(Msg::SetOpponents(pb::SetOpponents { fill })) => {
                 Event::SetOpponents { client, fill }
             }
+            // 지도를 고르는 말은 판의 무엇도 가리키지 않으므로 이것도 담지 않는다. 앞에 고른 지도가 아직 화면에 닿지 않았을 때
+            // 다시 고른 것도 들어야, 마지막에 고른 지도가 된다.
             Some(Msg::SetScenario(pb::SetScenario { scenario })) => {
-                Event::SetScenario { client, scenario }
+                let event = Event::SetScenario { client, scenario };
+                if !hosted.handle.send(event).await {
+                    return; // 방이 멈췄다
+                }
+                continue;
             }
             Some(Msg::TakeFaction(pb::TakeFaction { faction })) => {
                 Event::TakeFaction { client, faction }

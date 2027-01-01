@@ -16,6 +16,17 @@ const seat = (page: Page) => page.evaluate(() => {
   return { map: status!.scenario, nation: st!.faction(factionId)!.key, nations: st!.factions.length, phase: status!.phase, isHost, own: [...divisions.values()].some((d) => d.own) };
 });
 const map = (page: Page, name: string) => page.locator(".map-choice:visible button", { hasText: name });
+/** All of a text can be read, whatever else there is: in windows of the usual sizes. */
+const readable = async (page: Page, text: string) => {
+  for (const [width, height] of [[1366, 768], [1440, 900], [1536, 864], [1920, 1080], [1280, 720]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => page.locator(text).evaluate((e) => {
+      const { left, top, right, bottom } = e.getBoundingClientRect();
+      const at = [0.02, 0.25, 0.5, 0.75, 0.98];
+      return at.flatMap((x) => at.map((y) => document.elementFromPoint(left + (right - left) * x, top + (bottom - top) * y))).filter((hit) => hit !== e).length;
+    }), `${text} at ${width}`).toBe(0);
+  }
+};
 /** A page that is loaded again forgets this. */
 const mark = (page: Page) => page.evaluate(() => void Object.assign(window, { stayed: true }));
 const stayed = (page: Page) => page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed ?? false);
@@ -80,10 +91,18 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
       }), "with ten nations and the map above them, and not under the buttons").toBe(true);
     }
     await a.setViewportSize({ width: 1280, height: 720 });
+    const limit = a.locator(".limit-choices .active");
+    await a.locator('.faction[data-key="poland"]').click();
+    await a.getByRole("button", { name: "30분" }).click();
     await map(a, "대칭 지도").click();
-    await expect(a.locator(".limit-choices .active"), "the one of that map").toHaveText("10분");
+    await expect(limit, "the one of that map").toHaveText("10분");
+    await expect(a.locator(".join-message")).toHaveText("고르던 나라가 이 지도에 없습니다. 다시 고르세요. 제한 시간은 이 지도의 처음 값(10분)으로 돌아갔습니다.");
     await map(a, "유럽").click();
-    await expect(a.locator(".limit-choices .active")).toHaveText("없음");
+    await expect(limit).toHaveText("없음");
+    await expect(a.locator(".join-message")).toBeEmpty();
+    await a.reload();
+    await expect(a.locator(".join-status"), "it is remembered").toHaveText("유럽 · 나라 10곳");
+    await arrive(a);
   });
   await sit(a, "민수", "germany");
   expect(await seat(a)).toMatchObject({ map: "europe", nation: "germany", nations: 10, isHost: true });
@@ -104,9 +123,32 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
   // France is on both maps. Germany is not: the host gets what is left.
   await expect.poll(() => seat(b)).toMatchObject({ map: "north-africa", nation: "france", nations: 2, isHost: false, own: true });
   await expect.poll(() => seat(a)).toMatchObject({ map: "north-africa", nation: "italy", nations: 2, isHost: true, own: true });
-  await expect(b.locator(".toast")).toHaveText(["지도가 바뀌었습니다: 북아프리카. 내 나라는 프랑스입니다."]);
+  await expect(b.locator(".lobby-note")).toHaveText("지도가 바뀌었습니다: 북아프리카. 내 나라는 프랑스입니다. 제한 시간은 없습니다.");
+  await readable(b, ".lobby-note");
   await expect(c.locator(".join-message")).toHaveText("이 판의 지도는 북아프리카입니다. 나라를 다시 고르세요.");
   await expect(c.locator(".join-status")).toHaveText("민수가 연 판 · 북아프리카 · 기다리는 중");
+  await test.step("and of every map the host tries after that", async () => {
+    const message = c.locator(".join-message");
+    // The pointer rests on a nation that the next map does not have.
+    const point = async () => {
+      const { x, y, width, height } = (await c.locator(".join-map").boundingBox())!;
+      for (const at of [0.95, 0.85, 0.75, 0.65, 0.5]) {
+        await c.mouse.move(x + width * at, y + height * 0.35);
+        if (/소련/.test(await c.locator(".join-caption").innerText())) return;
+      }
+      throw new Error("no such nation under the pointer");
+    };
+    for (const [name, key, nations] of [["유럽", "europe", 10], ["대칭 지도", "duel", 2], ["유럽", "europe", 10], ["북아프리카", "north-africa", 2]] as const) {
+      await map(a, name).click();
+      await expect.poll(() => seat(a)).toMatchObject({ map: key });
+      await expect(message).toHaveText(`이 판의 지도는 ${name}입니다. 나라를 다시 고르세요.`);
+      await expect(c.locator(".join-status")).toHaveText(`민수가 연 판 · ${name} · 기다리는 중`);
+      await expect(c.locator(".faction")).toHaveCount(nations);
+      await expect(c.locator(".join-map")).toBeVisible();
+      if (nations === 10) await point();
+      else await expect(c.locator(".join-caption"), "nothing is left of the nation of the other map").toHaveText("지도나 목록에서 나라를 고르세요. 시작할 때의 모습입니다.");
+    }
+  });
   await shot(a, "lobby-north-africa");
   expect([await stayed(a), await stayed(b)]).toEqual([true, true]);
 
@@ -114,11 +156,37 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     await map(a, "유럽").click();
     await expect(c.locator(".faction")).toHaveCount(10);
     await sit(c, "철수", "poland");
-    await map(a, "대칭 지도").click();
-    await expect(a.locator(".toast").last()).toHaveText("그 지도에는 나라가 모자랍니다. 대기실에 있는 사람이 더 많습니다.");
+    await expect(map(a, "대칭 지도")).toBeDisabled();
+    await expect(map(a, "유럽")).toBeEnabled();
+    await expect(a.locator(".map-few")).toHaveText("대기실에 3명이 있어, 나라가 그보다 적은 지도는 고를 수 없습니다.");
+    await readable(a, ".map-few");
+    // Somebody may come in just before the press.
+    await a.evaluate(() => (window.sandtable as unknown as { control(m: object): void }).control({ case: "setScenario", value: { scenario: "duel" } }));
+    await expect(a.locator(".lobby-note")).toHaveText("그 지도에는 나라가 모자랍니다. 대기실에 있는 사람이 더 많습니다.");
+    await readable(a, ".lobby-note");
+    await shot(a, "lobby-too-many");
     expect(await seat(a)).toMatchObject({ map: "europe" });
     await c.context().close();
     await expect(a.locator(".lobby-players li:not(.opponent)")).toHaveCount(2);
+    await expect(map(a, "대칭 지도")).toBeEnabled();
+    await expect(a.locator(".map-few")).toBeHidden();
+  });
+
+  await test.step("the last press stands, also when the one before it has not been heard of yet", async () => {
+    const press = (...names: string[]) => a.evaluate((names) => {
+      const buttons = [...document.querySelectorAll<HTMLElement>(".lobby .map-choices button")];
+      for (const name of names) buttons.find((b) => b.textContent!.startsWith(name))!.click();
+    }, names);
+    await press("대칭 지도", "유럽");
+    await expect(b.locator(".lobby-note")).toContainText("유럽");
+    await expect.poll(() => seat(a)).toMatchObject({ map: "europe" });
+    await press(...Array.from({ length: 10 }, () => ["북아프리카", "대칭 지도", "유럽"]).flat(), "대칭 지도");
+    for (const page of [a, b]) await expect.poll(() => seat(page)).toMatchObject({ map: "duel", nations: 2 });
+    expect(await a.locator(".toast").allTextContents(), "nothing is said of a lost connection").toEqual([]);
+    await press("유럽");
+    for (const page of [a, b]) await expect.poll(() => seat(page)).toMatchObject({ map: "europe", nations: 10 });
+    await expect(b.locator(".lobby-note")).toContainText("지도가 바뀌었습니다: 유럽. 내 나라는 ");
+    await readable(b, ".lobby-note");
   });
 
   await test.step("anybody moves to a free nation", async () => {

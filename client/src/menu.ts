@@ -12,6 +12,8 @@ export interface MapInfo {
 export interface Menu {
   /** In the order to show them in. */
   maps: MapInfo[];
+  /** The map the server was started with: for one who has never picked. */
+  first: string;
   /** The scenario of the tutorial, if the server has one. */
   tutorial?: string;
 }

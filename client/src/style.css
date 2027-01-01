@@ -1686,6 +1686,23 @@ button.danger {
 .lobby-fills {
   word-break: keep-all;
 }
+.lobby-note,
+.map-few {
+  margin: 0;
+  font-size: 13px;
+  word-break: keep-all;
+}
+.lobby-note:empty,
+.map-few[hidden] {
+  display: none;
+}
+.lobby-note.error {
+  color: var(--danger);
+}
+.map-few {
+  margin-top: 6px;
+  color: var(--muted);
+}
 
 .lobby-fill[hidden],
 .lobby-fills[hidden],

@@ -48,6 +48,7 @@ export class Lobby {
   private readonly start: HTMLButtonElement;
 
   private readonly maps: MapChoice;
+  private readonly note: HTMLElement;
   /** What there is to pick from, once the server has told. */
   private menu: Menu | null = null;
   private asking = false;
@@ -66,7 +67,12 @@ export class Lobby {
     el("h2", "", card, S.lobbyHeading);
     this.ended = el("p", "lobby-over", card);
     this.invite = invite(card); // above the nations, which may be more than a low window has room for
-    this.maps = new MapChoice(card, (scenario) => actions.map(scenario)); // above them too: it changes them
+    this.maps = new MapChoice(card, (scenario) => {
+      this.say("");
+      actions.map(scenario);
+    }); // above them too: it changes them
+    this.note = el("p", "lobby-note", card);
+    this.note.setAttribute("role", "status");
     this.list = el("ul", "lobby-players", card);
     // Made once: a click on it may span an update.
     const label = (this.filling = el("label", "lobby-fill", card));
@@ -94,6 +100,12 @@ export class Lobby {
     this.start.addEventListener("click", () => (this.over ? actions.next : actions.start)());
   }
 
+  /** What just happened in the lobby, or why it did not. On the card: it lies over the place where the map tells its news. "" clears it. */
+  say(text: string, error = false) {
+    this.note.textContent = text;
+    this.note.classList.toggle("error", error);
+  }
+
   /** `mine`: the player took part in the match. `later`: something else is to be read first. `guided`: this player is led through it. `opened`: how the last match came to an end, if that is to be told. */
   update(store: Store, mine: boolean, later: boolean, guided: boolean, opened: string) {
     const status = store.status;
@@ -104,6 +116,7 @@ export class Lobby {
     this.ended.hidden = !this.ended.textContent;
     // A browser leaves the focus on a button it hides until it draws the next
     // frame. A Space pressed before that, to pause, would go to the button.
+    if (status?.phase === MatchPhase.RUNNING) this.say("");
     if (this.root.hidden) {
       this.start.blur();
       this.watch.blur();
@@ -114,7 +127,7 @@ export class Lobby {
     if (!this.menu) void this.askMenu();
     const maps = this.menu?.maps ?? [];
     this.maps.root.hidden = this.over || maps.length < 2;
-    this.maps.update(maps, status.scenario, store.isHost);
+    this.maps.update(maps, status.scenario, store.isHost, status.players.length);
     if (this.rowsOf !== st) this.build(st);
     for (const f of st.factions) {
       const { li, dot, move } = this.rows[f.id - 1];
@@ -165,7 +178,10 @@ export class Lobby {
       move.type = "button";
       move.title = S.moveHint(f.name || f.key);
       move.setAttribute("aria-label", move.title);
-      move.addEventListener("click", () => this.actions.move(f.key));
+      move.addEventListener("click", () => {
+        this.say("");
+        this.actions.move(f.key);
+      });
       return { li, dot, move };
     });
   }

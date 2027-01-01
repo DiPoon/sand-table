@@ -16,7 +16,7 @@ import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { Confirm } from "./confirm";
 import { el, swatch } from "./dom";
 import { fetchMap, JoinMap } from "./join-map";
-import { LimitChoice } from "./limit";
+import { lasts, LimitChoice } from "./limit";
 import { MapChoice } from "./map-choice";
 import type { StaticInfo } from "../store";
 
@@ -85,6 +85,8 @@ export function noRoom({ phase, host, factions }: MatchInfo, said: Room, mine: s
 export const RECORD = "1941-east";
 
 const NAME_KEY = "sandtable.name";
+/** The map picked last for a match of their own in this browser. */
+const MAP_KEY = "sandtable.map";
 const REFRESH_MS = 2000;
 
 /** Which list of nations this is: two maps may have the same ones, in other places. */
@@ -114,8 +116,8 @@ export class JoinScreen {
   private readonly maps: MapChoice;
   /** What there is to pick from. It does not change while the server runs. */
   private menu: Menu | null = null;
-  /** The map picked here, or "": as the room has it. */
-  private scenario = "";
+  /** The map picked here, now or the last time, or "". */
+  private scenario = localStorage.getItem(MAP_KEY) ?? "";
   /** As picked here, or null: as the room has it. */
   private timeLimit: number | null = null;
   private filling: boolean | null = null;
@@ -140,6 +142,8 @@ export class JoinScreen {
   private info: MatchInfo | null = null;
   private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
   private choice = "";
+  /** The message asks for a nation to be picked again. It is about the map that was there then. */
+  private again = false;
   /** The nation that this browser played in the match that is there, or "". */
   private own = "";
   /** The nation under the pointer, on the map or in the list, by its ID. 0 = none. */
@@ -207,10 +211,15 @@ export class JoinScreen {
     this.name.value = localStorage.getItem(NAME_KEY) ?? "";
 
     this.maps = new MapChoice(this.seats, (scenario) => {
+      if (scenario === this.shown?.scenario) return;
+      const had = this.timeLimit;
       this.scenario = scenario;
+      localStorage.setItem(MAP_KEY, scenario);
       this.timeLimit = null; // each map has its own
       this.message.textContent = "";
       this.render();
+      const now = this.shown!.time_limit;
+      if (had !== null && had !== now) this.message.append(this.message.textContent && " ", S.title.limitBack(lasts(now)));
     });
 
     el("h2", "", this.seats, S.chooseFaction);
@@ -275,6 +284,7 @@ export class JoinScreen {
   private take(way: Way) {
     this.way = way;
     this.message.textContent = "";
+    this.again = false;
     this.render();
     // The button that was pressed is gone.
     if (way === "custom" && !this.name.value) this.name.focus();
@@ -283,15 +293,15 @@ export class JoinScreen {
   }
 
   /**
-   * The match as it is to open, for one who picks their own: on another map than the room has, if they picked one. For the
-   * others it is the room as it is.
+   * The match as it is to open, for one who picks their own: on the map they picked last, or the one the server was started
+   * with. The room may have another one, left by the tutorial or by who was there before. For the others it is the room as it is.
    */
   private get shown(): MatchInfo | null {
     const { info, way, menu } = this;
-    if (!info || (way !== "custom" && way !== "tutorial")) return info;
-    const scenario = way === "tutorial" ? this.taught : this.scenario || info.scenario;
-    const map = menu?.maps.find((m) => m.scenario === scenario);
-    return map ? { ...info, scenario, time_limit: map.time_limit, factions: map.factions.map((f) => ({ ...f, taken: false })) } : info;
+    if (!info || !(way ? way !== "guest" : unopened(info))) return info;
+    const find = (scenario?: string) => menu?.maps.find((m) => m.scenario === scenario);
+    const map = way === "tutorial" ? find(this.taught) : (find(this.scenario) ?? find(menu?.first));
+    return map ? { ...info, scenario: map.scenario, time_limit: map.time_limit, factions: map.factions.map((f) => ({ ...f, taken: false })) } : info;
   }
 
   /** The map of the tutorial, or "". */
@@ -377,6 +387,7 @@ export class JoinScreen {
   private choose(key: string) {
     this.choice = key;
     this.message.textContent = "";
+    this.again = false;
     this.render();
   }
 
@@ -440,14 +451,19 @@ export class JoinScreen {
     const list = listOf(info.scenario, info.factions);
     if (list !== this.listOf) {
       const lost = !!this.choice && !info.factions.some((f) => f.key === this.choice);
-      if (this.choice && this.way === "guest") news.push(S.title.otherMap(map, lost));
       if (lost) this.choice = "";
+      // Who has been told to pick again and has not yet is told of each map after that one: the host may try them all.
+      if (this.way === "guest" && (this.choice || lost || this.again)) {
+        this.again = !this.choice;
+        news.push(S.title.otherMap(map, this.again));
+      } else if (lost && this.way === "custom") news.push(S.title.notThere);
       this.build(info, list);
     }
     const gone = info.factions.find((f) => f.key === this.choice && f.taken);
     if (gone) {
       this.choice = "";
       if (gone.player) news.push(S.title.gone(gone.player));
+      this.again = true;
     }
     if (news.length) this.message.textContent = news.join(" ");
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
@@ -476,10 +492,12 @@ export class JoinScreen {
   /** Creates one button per faction. Once for a map, as its factions do not change. */
   private build(info: MatchInfo, list: string) {
     this.listOf = list;
-    this.list.replaceChildren();
-    this.map?.destroy(); // of other factions, if there was one
+    // The map first: a row that has the focus loses it on its way out, and another nation would stand out on the old map.
+    this.map?.destroy();
     this.map = null;
     this.mapOf = "";
+    this.over = 0; // the number of a nation of the old map
+    this.list.replaceChildren();
     const head = el("div", "faction-head", this.list);
     head.title = S.starts.hint;
     for (const what of SIZES) el("span", "", head, S.starts[what]);

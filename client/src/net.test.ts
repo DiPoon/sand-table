@@ -1516,6 +1516,9 @@ describe("Session with the staff", () => {
       const controls = [{ case: "setPause", value: { paused: false } }, { case: "setSpeed", value: { speed: 3 } }, { case: "startMatch", value: {} }] as const;
       expect(controls.map((msg) => session.send(msg)), again).toEqual([false, false, false]);
       expect([staff.waits, sent(now).length, now.sent.length], again).toEqual([0, before, raw]);
+      // All but the map, which is about no match in particular: the one picked last is to stand.
+      expect(session.send({ case: "setScenario", value: { scenario: "duel" } }), again).toBe(true);
+      expect(now.sent.at(-1), again).toMatchObject({ msg: { case: "setScenario" }, matchKey: "" });
       now.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1 }], divisions: [{ id: 1, own: true }] } } });
       staff.answer();
       expect(session.ready, again).toBe(true);
@@ -1907,6 +1910,8 @@ describe("a page behind when the next match opens on the same connection", () =>
     const before = ws.sent.length;
     const seqs = all();
     expect([ws.sent.length - before, staff.waits], "neither to the server nor to the staff").toEqual([0, 0]);
+    session.send({ case: "setScenario", value: { scenario: "duel" } });
+    expect(ws.sent.pop(), "but for the map, which is about no match").toMatchObject({ msg: { case: "setScenario" }, matchKey: "" });
     deliver();
     expect(refused).toEqual(expect.arrayContaining(seqs));
     expect(refused).toHaveLength(seqs.length + controls.length);
