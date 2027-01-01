@@ -2340,7 +2340,11 @@ canvas.drawing ~ .panel.listing {
   }
 }
 .result > .newcomer {
+  margin: 12px 0 0;
   color: var(--accent);
+  text-align: right;
+  text-wrap: balance;
+  word-break: keep-all;
 }
 /* Here it would lie on the panel of what is selected: under the row, where a list that is opened lies over it. */
 @media (max-width: 780px) {

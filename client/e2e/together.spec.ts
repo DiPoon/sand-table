@@ -464,6 +464,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await b.getByLabel("이름").fill("영희");
   await b.evaluate(() => Object.assign(window, { same: true }));
   await shot(b, "13-late");
+  await expect(waits).toBeVisible({ timeout: 10_000 });
   await expect(waits).toHaveText("누군가 들어오려고 기다립니다. 새 판을 열면 들어올 수 있습니다.");
 
   await test.step("the host is told of it while they have the page open, and not of a reload of their own", async () => {
@@ -586,6 +587,11 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
     await expect(why).toContainText("판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. 호스트(민수)에게 다시 하기를 눌러 달라고 하세요.");
     await shot(b, "17-ended");
     const waiting = a.locator(".result .newcomer");
+    const again = a.getByRole("button", { name: "다시 하기" });
+    const at = (await again.boundingBox())!;
+    await expect(waiting, "not yet").toBeHidden();
+    await expect(waiting).toBeVisible({ timeout: 10_000 });
+    expect(await again.boundingBox(), "nothing moves under the pointer").toEqual(at);
     await expect(waiting).toHaveText("누군가 들어오려고 기다립니다. 다시 하기를 누르면 들어올 수 있습니다.");
     await shot(a, "17-ended-host");
     await b.goto("about:blank");

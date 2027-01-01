@@ -41,8 +41,6 @@ export class ResultCard {
     this.title = el("h2", "", this.root);
     this.body = el("div", "result-body", this.root);
     this.waiting = el("p", "muted", this.root, S.end.waiting);
-    this.newcomer = el("p", "newcomer", this.root, S.end.newcomer);
-    this.newcomer.setAttribute("role", "status");
     const row = el("div", "result-buttons", this.root);
     this.fold = el("button", "", row);
     this.watch = el("button", "watch", row, S.replay.open);
@@ -51,6 +49,9 @@ export class ResultCard {
     this.again = el("button", "primary", row, S.end.again);
     this.again.title = S.end.againHint;
     this.close = el("button", "go-on", row);
+    // Under the buttons: it comes and goes, and they must not move.
+    this.newcomer = el("p", "newcomer", this.root, S.end.newcomer);
+    this.newcomer.setAttribute("role", "status");
     this.fold.type = this.watch.type = this.again.type = this.close.type = "button";
     this.again.onclick = () => {
       this.left = this.last?.matchKey ?? "";
