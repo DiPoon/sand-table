@@ -9,8 +9,8 @@ use sim::{
 };
 use staff::{
     Against, Army, Broken, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack,
-    Landed, Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules,
-    Staff, Standing, Task, Unguarded, UnitType, Wait, Waits,
+    Landed, Line, Map, Mission, Order, Parted, Parting, Place, ProductionList, Progress, Refusal,
+    Road, Rules, Staff, Standing, Task, Unguarded, UnitType, Wait, Waits,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -677,7 +677,9 @@ pub fn commands_message(orders: &[sim::Order]) -> pb::StaffCommands {
 
 /// 화면이 그릴 계획 전부.
 ///
-/// 한 나라를 여럿이 맡았으면 친구들의 군단이 하는 일도 들어 있다. 보이기만 하는 것이라 생산과 보급, 이번 틱의 알림은 내 것만 넣는다.
+/// 한 나라를 여럿이 맡았으면 친구들의 군단이 하는 일도 들어 있다. 보이기만 하는 것이라 생산과 보급, 알림은 내 것만 넣는다.
+/// 친구의 사단은 넣지 않는다: 되만든 참모는 같은 값의 자리를 친구와 다르게 고르기도 해서, 사단이 실제로 가는 곳과 다를 수 있다. 화면은
+/// 계획이 없는 사단을 뷰에 있는 서버의 길로 그린다.
 /// 야전군과 함대는 사람마다 1부터 세므로, 친구의 것은 자리마다 겹치지 않는 번호로 바꾼다. 이름은 그대로다.
 pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
     let mut plan = pb::StaffPlan {
@@ -685,6 +687,7 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
         supply: Some(supply_plan(staff)),
         broken_escorts: staff.broken_escorts().iter().map(broken_message).collect(),
         landed_escorts: staff.landed_escorts().iter().map(landed_message).collect(),
+        partings: staff.partings().iter().map(parting_message).collect(),
         ..operations_plan(staff)
     };
     let mut shared = false;
@@ -702,14 +705,12 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
             fleet.number += seat * Fleet::MAX;
         }
         plan.armies.extend(theirs.armies);
-        plan.divisions.extend(theirs.divisions);
         plan.fleets.extend(theirs.fleets);
         plan.chases.extend(theirs.chases);
         plan.escorts.extend(theirs.escorts);
     }
     if shared {
         plan.armies.sort_by_key(|army| army.id);
-        plan.divisions.sort_by_key(|d| d.id);
         plan.fleets.sort_by_key(|fleet| fleet.number);
         plan.chases.sort_by(|a, b| a.ships.cmp(&b.ships));
         plan.escorts.sort_by(|a, b| a.troops.cmp(&b.troops));
@@ -757,6 +758,22 @@ fn landed_message(landed: &Landed) -> pb::LandedEscort {
     pb::LandedEscort {
         ships: ships.iter().map(|id| id.0).collect(),
         at: at.0,
+    }
+}
+
+fn parting_message(parting: &Parting) -> pb::Parting {
+    use pb::parting::What;
+    let all = |ids: &[DivisionId]| ids.iter().map(|id| id.0).collect();
+    let (what, divisions, army_id) = match &parting.what {
+        Parted::Fleet(ships) => (What::Fleet, all(ships), 0),
+        Parted::Escort(ids) => (What::Escort, all(ids), 0),
+        Parted::Corps(army) => (What::Corps, Vec::new(), army.0),
+    };
+    pb::Parting {
+        number: parting.number,
+        what: what.into(),
+        divisions,
+        army_id,
     }
 }
 

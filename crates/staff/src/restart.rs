@@ -47,6 +47,7 @@ pub(crate) fn marches(pending: &[Order]) -> Marches<'_> {
 }
 
 /// 맡아 둔 계획에서 책상을 되만든다. 계획이 없으면 빈 계획이고, 이미 걷거나 싸우는 사단은 그 일을 직접 받은 명령처럼 마친다.
+/// `beside`는 같은 나라의 다른 사람이 지키는 칸이다([`Desk::beside`]).
 pub(crate) fn resume(
     map: &Map,
     pathfinder: &mut Pathfinder,
@@ -54,8 +55,10 @@ pub(crate) fn resume(
     view: &View,
     pending: &[Order],
     plans: Option<&Plans>,
+    beside: Vec<ProvinceId>,
 ) -> Resumed {
     let mut desk = Desk::new(faction);
+    desk.beside = beside;
     desk.tick = Some(view.tick);
     desk.control = view.provinces.iter().map(|p| p.controller).collect();
     desk.see_sites(view);

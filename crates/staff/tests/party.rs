@@ -12,12 +12,14 @@ use std::collections::{BTreeMap, VecDeque};
 use common::script::{Mood, Script};
 use common::worlds::{self, Dice};
 use common::{check_kept, latest};
-use sim::testkit::{add_division, flood, grid, infantry, warship, without_products};
+use sim::testkit::{add_army, add_division, flood, grid, infantry, warship, without_products};
 use sim::{
     ArmyId, Command, DivisionId, Engine, FactionId, Membership, Order as Basic, State, UnitTypeId,
     World,
 };
-use staff::{Charge, Map, Order, Plans, ProductionList, Refusal, Share, Staff, Task};
+use staff::{
+    Change, Charge, Map, Order, Parted, Plans, ProductionList, Refusal, Share, Staff, Task,
+};
 use view::View;
 
 /// 누가 무엇을 맡았는가. 값은 자리의 번호다.
@@ -431,6 +433,76 @@ fn a_nation_that_is_shared_plays_as_if_one_had_it() {
     assert!(marches > 100, "{marches}");
 }
 
+/// 바다를 사이에 두고 마주 보는 두 나라. 첫 나라의 만 안은 바다 한 칸이 세 해안에 닿는다.
+fn bay() -> World {
+    // `A`는 첫 나라의 땅, `B`는 둘째 나라의 땅이다. 만 안의 바다 한 칸이 세 해안에 닿는다.
+    let rows = ["AAAA~~B", "AAA~~~B", "AAAA~~B", "AAA~~~B", "AAAA~~B"];
+    let cells: Vec<char> = rows.iter().flat_map(|row| row.chars()).collect();
+    let mut world = grid(7, 5, 2, 0);
+    without_products(&mut world);
+    world.unit_types = vec![infantry(), warship()];
+    for (at, cell) in cells.iter().enumerate() {
+        let owner = match cell {
+            'A' => Some(FactionId::from_index(0)),
+            'B' => Some(FactionId::from_index(1)),
+            _ => None,
+        };
+        world.initial_control[at] = owner;
+        (world.provinces[at].hub, world.provinces[at].factory) = (0, u8::from(at % 7 == 0));
+    }
+    for at in (0..cells.len()).filter(|&at| cells[at] == '~') {
+        let beside = |n: &usize| (n / 7).abs_diff(at / 7) + (n % 7).abs_diff(at % 7) == 1;
+        let near: Vec<_> = (0..cells.len()).filter(beside).collect();
+        flood(&mut world, at, &near);
+    }
+    world
+}
+
+/// 앞바다의 적이 어느 해안으로 올지를 두 사람이 똑같이 본다: 사단을 많이 보낸 쪽인데, 친구의 사단도 센다. 바닷가를 함께 지키는 판도 한
+/// 사람이 맡은 판과 같다.
+#[test]
+fn two_who_guard_the_coast_see_the_enemy_come_to_the_same_shore() {
+    for (ours, seat) in (2..8).flat_map(|n| [(n, 1), (n, 2), (n, 3)]) {
+        let mut world = bay();
+        let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+        for i in 0..ours {
+            add_division(&mut world, 0, 14, Some(corps[usize::from(i % 4 >= seat)]));
+        }
+        for at in [12, 26] {
+            add_division(&mut world, 1, at, None);
+        }
+        let mut pair = Pair::new(world, 1, 2, 0);
+        for tick in 0..260 {
+            let mut orders = Vec::new();
+            if tick == 0 {
+                for army in corps {
+                    let front = Order::Queue {
+                        army,
+                        order_id: 1,
+                        task: Task::Front(sim::ProvinceId(0)),
+                    };
+                    orders.extend([front, Order::Start { army }].map(|o| (0, o)));
+                }
+            }
+            for (at, division, to) in [(60, 1, 10), (120, 2, 24), (180, 1, 11)] {
+                let sail = Order::Move {
+                    division: DivisionId(ours + division),
+                    destination: sim::ProvinceId(to),
+                };
+                orders.extend((tick == at).then_some((1, sail)));
+            }
+            let orders = orders.into_iter();
+            let orders: Vec<_> = orders.map(|(f, o)| (FactionId::from_index(f), o)).collect();
+            pair.step(&orders, &[]);
+            let (alone, shared) = (pair.alone.0.hash(), pair.shared.0.hash());
+            assert_eq!(
+                alone, shared,
+                "{ours} divisions, {seat} of four to A, tick {tick}"
+            );
+        }
+    }
+}
+
 /// 진짜 지도에서도 같다. 판 도중에 생산을 넘기고, 다음에 군단을 넘겨도 그렇다.
 #[test]
 fn a_shared_nation_on_the_maps_of_the_game() {
@@ -795,6 +867,232 @@ fn a_corps_that_goes_alone_leaves_its_field_army() {
         [None, Some(field), Some(field)]
     );
     assert_eq!(parents(&mut nation.staffs[0], &corps[..1]), [Some(field)]);
+    // 야전군이 하던 일이 없었으면 멈춘 것도 없다.
+    assert_eq!(partings(&nation.staffs[1]), []);
+}
+
+/// 야전군의 일을 하던 군단이 혼자 넘어와 멈추면, 받은 사람이 까닭을 안다. 제 작전이 있던 군단은 그것을 이어 간다.
+#[test]
+fn a_corps_that_stops_when_it_leaves_its_field_army_is_told() {
+    for own in [false, true] {
+        let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+        let (corps, field) = with_field(&mut pair);
+        let foe = foe(&pair);
+        let nation = &mut pair.shared.1[0];
+        operate(&mut nation.staffs[0], field, foe);
+        if own {
+            operate(&mut nation.staffs[0], corps[1], foe);
+        }
+        for _ in 0..5 {
+            pair.step(&[], &[]);
+        }
+        let nation = &mut pair.shared.1[0];
+        nation.hand_over(&[], |table| {
+            let mut all = table.corps.iter_mut();
+            *all.find(|((id, _), _)| *id == corps[1]).unwrap().1 = 1;
+        });
+        let told: &[_] = if own { &[] } else { &[Parted::Corps(corps[1])] };
+        assert_eq!(partings(&nation.staffs[1]), told);
+        assert_eq!(partings(&nation.staffs[0]), []);
+        let plan = proto::staff::plan_message(&mut nation.staffs[1]);
+        assert_eq!(plan.partings.len(), told.len());
+        assert!(plan.partings.iter().all(|p| p.army_id == corps[1].0));
+        let received = nation.staffs[1].armies().find(|a| a.id == corps[1]);
+        assert_eq!(received.unwrap().running, own);
+    }
+}
+
+/// 받은 야전군이 해체한 야전군의 자리를 쓰면 명령의 번호는 거기서 이어진다. 화면은 번호로 작전을 가린다.
+#[test]
+fn orders_of_a_field_army_never_get_an_old_number() {
+    let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+    let (_, field) = with_field(&mut pair);
+    let foe = foe(&pair);
+    let nation = &mut pair.shared.1[0];
+    operate(&mut nation.staffs[1], field, foe);
+    let disband = Order::DisbandField { army: field };
+    nation.staffs[1].order(&disband).unwrap();
+    nation.hand_over(&[], |table| table.corps.values_mut().for_each(|s| *s = 1));
+    let received = nation.staffs[1].armies().find(|a| a.id == field);
+    assert_eq!(received.unwrap().last_order_id, 1);
+}
+
+/// 적의 사단 하나가 있는 칸.
+fn foe(pair: &Pair) -> sim::ProvinceId {
+    let mut all = pair.shared.0.divisions.iter();
+    all.find(|d| d.faction.index() == 1).unwrap().location
+}
+
+/// 상대를 섬멸하는 첫 작전을 주고 실행한다.
+fn operate(staff: &mut Staff, army: ArmyId, foe: sim::ProvinceId) {
+    let order = Order::Queue {
+        army,
+        order_id: 1,
+        task: Task::Destroy(foe),
+    };
+    staff.order(&order).unwrap();
+    staff.order(&Order::Start { army }).unwrap();
+}
+
+/// 해체하라고 한 군단을 넘겼다. 명령이 기다리는 동안은 받은 사람도 해체된 것으로 알고, 서버가 거부했으면 걸어 둔 작전이 돌아온다.
+#[test]
+fn a_corps_that_was_to_be_disbanded_comes_back_to_the_one_who_has_it_now() {
+    let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+    let foe = foe(&pair);
+    let nation = &mut pair.shared.1[0];
+    let &(id, founded) = nation.table.corps.iter().find(|&(_, &s)| s == 0).unwrap().0;
+    operate(&mut nation.staffs[0], id, foe);
+    let army = id.since(founded);
+    nation.staffs[0]
+        .order(&Order::DissolveCorps { army })
+        .unwrap();
+    nation.commands();
+    let view = nation.view.clone();
+    nation.keep(0);
+    nation.table.corps.insert((id, founded), 1);
+    nation.table.follow(&view);
+    for (pending, refused) in [(vec![Basic::DissolveCorps { army }], false), (vec![], true)] {
+        let (charge, others) = (nation.table.charge(&view, 1), nation.others(1));
+        let mut staff = nation.staffs[1].clone();
+        staff.share(&view, &pending, Some(charge), others);
+        let received = staff.armies().find(|a| a.id == id);
+        assert_eq!(received.is_some_and(|a| a.running), refused);
+    }
+}
+
+/// 참모들이 낸 것을 모두 잃고 한 틱이 지난다.
+fn pass(pair: &mut Pair) {
+    pair.engine.step(&mut pair.shared.0, &[]);
+    for nation in &mut pair.shared.1 {
+        let view = View::build(&pair.world, &pair.shared.0, nation.faction);
+        nation.observe(view);
+    }
+}
+
+/// 잃은 이동은, 그사이에 그 사단이 오갔거나 친구의 것을 넘겨받았어도 다시 낸다. 서버의 답은 낸 사람이 센 번호로 온다: 친구의 참모를
+/// 되만들며 센 번호나, 넘겨주어 답을 듣지 못하게 된 이동과 섞이면 답을 끝없이 기다린다.
+#[test]
+fn a_march_that_was_lost_is_given_again_after_hand_overs() {
+    for returned in [false, true] {
+        let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+        let foe = foe(&pair);
+        let nation = &mut pair.shared.1[0];
+        let keys: Vec<_> = nation.table.corps.keys().copied().collect();
+        nation.hand_over(&[], |table| {
+            // 친구의 사단이 내 것보다 번호가 앞선다.
+            for (i, seat) in table.corps.values_mut().enumerate() {
+                *seat = usize::from(i == 0);
+            }
+        });
+        nation.live();
+        operate(&mut nation.staffs[1], keys[0].0, foe);
+        nation.keep(1);
+        pass(&mut pair);
+        let nation = &mut pair.shared.1[0];
+        operate(&mut nation.staffs[0], keys[1].0, foe);
+        let lost = nation.staffs[0].commands();
+        let lost: Vec<_> = lost.iter().filter_map(Basic::division).collect();
+        assert!(!lost.is_empty());
+        let view = nation.view.clone();
+        if returned {
+            nation.table.corps.insert(keys[1], 1);
+            nation.table.follow(&view);
+            let (charge, others) = (nation.table.charge(&view, 0), nation.others(0));
+            nation.staffs[0].share(&view, &[], Some(charge), others);
+        }
+        nation.staffs[0].share(&view, &[], None, Vec::new());
+        for number in 1..=u32::try_from(lost.len()).unwrap() {
+            nation.staffs[0].hear(number);
+        }
+        let mut again = Vec::new();
+        for _ in 0..3 {
+            pair.engine.step(&mut pair.shared.0, &[]);
+            let nation = &mut pair.shared.1[0];
+            let view = View::build(&pair.world, &pair.shared.0, nation.faction);
+            nation.staffs[0].observe(&view);
+            let orders = nation.staffs[0].commands();
+            again.extend(orders.iter().filter_map(Basic::division));
+        }
+        let all = lost.iter().all(|id| again.contains(id));
+        assert!(all, "returned {returned}: {lost:?} {again:?}");
+    }
+}
+
+/// 셋이 맡은 나라에서 둘이 주고받은 것도, 셋째가 바로 안다. 계획을 다시 받기 전이다.
+#[test]
+fn the_third_follows_what_two_others_hand_over() {
+    let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 3, 0);
+    let foe = foe(&pair);
+    let nation = &mut pair.shared.1[0];
+    let &key = nation.table.corps.iter().find(|&(_, &s)| s == 0).unwrap().0;
+    operate(&mut nation.staffs[0], key.0, foe);
+    nation.keep(0);
+    nation.table.corps.insert(key, 1);
+    nation.table.follow(&nation.view);
+    let (charge, others) = (nation.table.charge(&nation.view, 2), nation.others(2));
+    let view = nation.view.clone();
+    let third = &mut nation.staffs[2];
+    third.share(&view, &[], Some(charge), others);
+    for (seat, friend) in third.friends() {
+        let has = friend.armies().any(|a| a.id == key.0 && a.running);
+        assert_eq!(has, seat == number(1), "seat {seat}");
+    }
+}
+
+/// 나라의 군단이 아홉이면, 제 군단이 몇이든 새 군단을 만들지 못한다.
+#[test]
+fn the_corps_of_all_count_toward_the_most_there_can_be() {
+    let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+    for seat in [0, 1].into_iter().cycle() {
+        let nation = &mut pair.shared.1[0];
+        let count = nation.view.armies.len();
+        let troops = nation.staffs[seat].divisions().iter();
+        let land: Vec<_> = troops.filter(|d| d.corps.is_some()).map(|d| d.id).collect();
+        let order = Order::Assign {
+            divisions: vec![land[count % land.len()]],
+            to: Membership::New,
+        };
+        let answer = nation.staffs[seat].order(&order);
+        if count == 9 {
+            assert_eq!(answer, Err(Refusal::CorpsFull));
+            break;
+        }
+        answer.unwrap();
+        pair.step(&[], &[]);
+    }
+}
+
+/// 생산을 맡지 않은 사람도 맡은 사람이 정한 목록을 본다. 군단에 정해 둔 것은 저마다의 것이라, 생산이 넘어가도 남고 남의 것 때문에 계획을
+/// 다시 맡기지 않는다.
+#[test]
+fn what_is_set_for_production_is_seen_and_kept_by_all() {
+    let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+    let order = everything_on(&pair.map);
+    let nation = &mut pair.shared.1[0];
+    let corps = |seat| {
+        let mut all = nation.table.corps.iter();
+        all.find(|&(_, &s)| s == seat).unwrap().0.0
+    };
+    let (mine, theirs) = (corps(0), corps(1));
+    nation.keep(0);
+    nation.keep(1);
+    nation.staffs[0].order(&order).unwrap();
+    nation.keep(0);
+    assert_eq!(nation.staffs[1].production(), nation.staffs[0].production());
+    let favor = |army| Order::Favor { army, on: true };
+    nation.staffs[0].order(&favor(mine)).unwrap();
+    nation.keep(0);
+    let kept = nation.kept[1].clone().unwrap();
+    assert_eq!(nation.staffs[1].plans().since(&kept), Change::Nothing);
+    // 아직 맡기지 않은 것도 생산을 넘겨받으며 잃지 않는다.
+    nation.staffs[1].order(&favor(theirs)).unwrap();
+    nation.table.works = 1;
+    let (charge, others) = (nation.table.charge(&nation.view, 1), nation.others(1));
+    let view = nation.view.clone();
+    nation.staffs[1].share(&view, &[], Some(charge), others);
+    let mut both = [mine, theirs];
+    both.sort_unstable();
+    assert_eq!(nation.staffs[1].favored(), both);
 }
 
 /// 넘겨받은 그 틱에 바로 명령할 수 있다. 멈춘 판에서는 다음 뷰가 오지 않는다.
@@ -823,10 +1121,10 @@ fn what_was_just_received_can_be_ordered_at_once() {
     );
 }
 
-/// 바다를 건너던 호위와 지키던 함대가 그대로 넘어간다.
-#[test]
-fn an_escort_and_a_fleet_go_on_at_sea() {
-    // 한 줄: 우리 땅 0~2, 바다 3~8, 우리 땅 9, 적의 땅 10~11.
+/// 첫 나라의 사단 하나(1번)와 군함 하나(2번)가 2에서 9로 함께 건너고, 다른 군함(3번)은 9번 함대로 바다를 지킨다.
+///
+/// 한 줄: 우리 땅 0~2, 바다 3~8, 우리 땅 9, 적의 땅 10~11.
+fn crossing(ticks: u64) -> Pair {
     let side = FactionId::from_index;
     let at = sim::ProvinceId::from_index;
     let mut world = grid(12, 1, 2, 0);
@@ -858,9 +1156,21 @@ fn an_escort_and_a_fleet_go_on_at_sea() {
         to: at(9),
     };
     staff.order(&order).unwrap();
-    for _ in 0..12 {
+    for _ in 0..ticks {
         pair.step(&[], &[]);
     }
+    pair
+}
+
+fn partings(staff: &Staff) -> Vec<Parted> {
+    staff.partings().iter().map(|p| p.what.clone()).collect()
+}
+
+/// 바다를 건너던 호위와 지키던 함대가 그대로 넘어간다.
+#[test]
+fn an_escort_and_a_fleet_go_on_at_sea() {
+    let (troop, guard) = (DivisionId(1), DivisionId(3));
+    let mut pair = crossing(12);
     let nation = &mut pair.shared.1[0];
     let before = nation.staffs[0].escorts().to_vec();
     assert!(before.len() == 1 && before[0].sailing, "{before:?}");
@@ -886,7 +1196,92 @@ fn an_escort_and_a_fleet_go_on_at_sea() {
         .iter()
         .find(|d| d.id == troop)
         .unwrap();
-    assert_eq!(landed.location, at(9));
+    assert_eq!(landed.location.index(), 9);
+    let nation = &pair.shared.1[0];
+    assert!(nation.staffs.iter().all(|s| s.partings().is_empty()));
+}
+
+/// 호위의 사단이나 군함만 넘어가면 호위가 끝난다. 사단은 가던 해안에 내려 멈추고, 떠나기 전이면 그 자리에 선다. 두 사람 모두 까닭을
+/// 안다.
+#[test]
+fn an_escort_that_is_split_ends_and_both_are_told() {
+    for (ticks, goes) in [(12, 1), (12, 2), (1, 1), (1, 2)] {
+        let mut pair = crossing(ticks);
+        let goes = DivisionId(goes);
+        let other = DivisionId(3 - goes.0);
+        let nation = &mut pair.shared.1[0];
+        let place = nation.view.division(DivisionId(1)).unwrap().province;
+        nation.hand_over(&[], |table| drop(table.divisions.insert(goes, 1)));
+        for (seat, id) in [(0, other), (1, goes)] {
+            let staff = &nation.staffs[seat];
+            assert_eq!(staff.escorts(), []);
+            assert_eq!(partings(staff), [Parted::Escort(vec![id])]);
+            assert_eq!(staff.partings()[0].number, 1);
+        }
+        for tick in 0..150 {
+            pair.step(&[], &[]);
+            let told = pair.shared.1[0].staffs.iter().map(|s| s.partings().len());
+            assert!(told.eq([usize::from(tick < 23); 2]), "{tick}");
+            assert!(pair.shared.1[0].staffs[0].broken_escorts().is_empty());
+        }
+        let d = pair
+            .shared
+            .0
+            .divisions
+            .iter()
+            .find(|d| d.id.0 == 1)
+            .unwrap();
+        let end = if ticks == 1 { place.index() } else { 9 };
+        assert_eq!(
+            d.location.index(),
+            end,
+            "after {ticks} ticks, {goes:?} went"
+        );
+    }
+}
+
+/// 받는 사람의 함대가 아홉이면 넘긴 함대는 풀리고, 받은 사람이 그것을 안다.
+#[test]
+fn a_fleet_that_finds_no_number_is_told() {
+    let side = FactionId::from_index;
+    let mut world = grid(6, 1, 2, 0);
+    world.initial_control.fill(Some(side(0)));
+    for p in 1..=4 {
+        flood(&mut world, p, &[p - 1, p + 1]);
+    }
+    world.initial_control[5] = Some(side(1));
+    without_products(&mut world);
+    world.unit_types = vec![infantry(), warship()];
+    for i in 0..11 {
+        add_division(&mut world, i / 10, if i == 10 { 5 } else { 2 }, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(u16::from(i < 10));
+    }
+    let mut pair = Pair::new(world, 1, 2, 0);
+    let nation = &mut pair.shared.1[0];
+    nation.hand_over(&[], |table| {
+        for id in 1..=9 {
+            table.divisions.insert(DivisionId(id), 1);
+        }
+    });
+    let fleet = |staff: &mut Staff, ship: u32, number: u32| {
+        let order = Order::AssignShips {
+            ships: vec![DivisionId(ship)],
+            fleet: Some(number),
+        };
+        staff.order(&order).unwrap();
+    };
+    for n in 1..=9 {
+        fleet(&mut nation.staffs[1], n, n);
+    }
+    fleet(&mut nation.staffs[0], 10, 1);
+    nation.hand_over(&[], |table| drop(table.divisions.insert(DivisionId(10), 1)));
+    assert_eq!(nation.staffs[1].fleets().len(), 9);
+    assert_eq!(nation.staffs[0].fleets(), []);
+    assert_eq!(partings(&nation.staffs[0]), []);
+    assert_eq!(
+        partings(&nation.staffs[1]),
+        [Parted::Fleet(vec![DivisionId(10)])]
+    );
 }
 
 /// 새 사단 받기와 먼저 채우기는 그 군단을 맡은 사람이 정하고, 생산을 맡은 사람의 참모가 따른다.
@@ -929,7 +1324,8 @@ fn a_new_corps_with_an_old_number_is_not_mine() {
     }
 }
 
-/// 화면이 받는 계획에는 친구의 군단이 하는 일도 친구가 보는 그대로 있다. 야전군의 번호만 내 것과 겹치지 않게 다르다.
+/// 화면이 받는 계획에는 친구의 군단이 하는 일도 친구가 보는 그대로 있다. 야전군의 번호만 내 것과 겹치지 않게 다르다. 친구의 사단은 없다:
+/// 화면이 뷰에 있는 길로 그린다.
 #[test]
 fn the_screen_is_told_what_the_corps_of_a_friend_do() {
     let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
@@ -958,10 +1354,13 @@ fn the_screen_is_told_what_the_corps_of_a_friend_do() {
         .iter_mut()
         .map(proto::staff::plan_message)
         .collect();
-    let mut late = 0;
     for (seat, plan) in plans.iter().enumerate() {
-        let own = nation.view.divisions.iter().filter(|d| d.own.is_some());
-        assert_eq!(plan.divisions.len(), own.count());
+        let mine = nation.table.divisions.iter().filter(|&(_, &s)| s == seat);
+        let mine: Vec<_> = mine.map(|(id, _)| id.0).collect();
+        assert_eq!(
+            plan.divisions.iter().map(|d| d.id).collect::<Vec<_>>(),
+            mine
+        );
         assert!(plan.armies.is_sorted_by_key(|a| a.id));
         for (nth, &id) in corps.iter().enumerate() {
             let find = |plan: &proto::pb::StaffPlan, id| {
@@ -975,23 +1374,56 @@ fn the_screen_is_told_what_the_corps_of_a_friend_do() {
             shown.id = theirs.id;
             assert_eq!(shown, theirs);
         }
-        for d in &plan.divisions {
-            let there = plans[1 - seat]
-                .divisions
-                .iter()
-                .find(|o| o.id == d.id)
-                .unwrap();
-            let seen = nation.view.division(DivisionId(d.id)).unwrap();
-            let now = seen.own.as_ref().unwrap().path.iter().map(|p| p.0);
-            let now: Vec<_> = now.collect();
-            let mut shown = d.clone();
-            // 친구가 이 틱에 막 정한 이동은 다음 뷰부터 보인다. 그때까지는 서버에서 지금 걷는 길이다. 후퇴의 길은 화면이 뷰에서 읽는다.
-            if seen.retreating || shown.path == now {
-                late += usize::from(!seen.retreating && now != there.path);
-                shown.path.clone_from(&there.path);
-            }
-            assert_eq!(&shown, there, "seat {seat}");
-        }
     }
-    assert!(late < 4, "{late}");
+}
+
+/// 친구의 함대와 호위도 보인다. 함대의 번호만 내 것과 겹치지 않게 다르다.
+#[test]
+fn the_screen_is_told_what_the_ships_of_a_friend_do() {
+    let mut pair = crossing(12);
+    let nation = &mut pair.shared.1[0];
+    nation.keep(0);
+    let [first, second] = &mut nation.staffs[..] else {
+        unreachable!("two of them")
+    };
+    let own = proto::staff::plan_message(first);
+    let seen = proto::staff::plan_message(second);
+    assert_eq!(own.escorts.len(), 1);
+    assert_eq!(seen.escorts, own.escorts);
+    let numbers = |plan: &proto::pb::StaffPlan| -> Vec<_> {
+        let fleets = plan.fleets.iter();
+        fleets.map(|f| (f.number, f.ships.clone())).collect()
+    };
+    let moved: Vec<_> = numbers(&own)
+        .into_iter()
+        .map(|(number, ships)| (number + 9, ships))
+        .collect();
+    assert!(moved.iter().any(|(number, _)| *number == 18));
+    assert_eq!(numbers(&seen), moved);
+}
+
+/// 혼자 맡은 나라의 화면도 전선이 꼭 지킬 항구를 안다.
+#[test]
+fn the_screen_is_told_which_ports_are_guarded() {
+    let mut world = bay();
+    (world.provinces[17].hub, world.provinces[17].factory) = (3, 2);
+    let army = add_army(&mut world, 0, "A");
+    for _ in 0..3 {
+        add_division(&mut world, 0, 14, Some(army));
+    }
+    let mut pair = Pair::new(world, 1, 1, 0);
+    let staff = &mut pair.alone.1[0];
+    let task = Task::Front(sim::ProvinceId(0));
+    let order_id = 1;
+    let front = Order::Queue {
+        army,
+        order_id,
+        task,
+    };
+    staff.order(&front).unwrap();
+    staff.order(&Order::Start { army }).unwrap();
+    let due = staff.due_ports();
+    assert_eq!(due, [(army, vec![sim::ProvinceId(17)])]);
+    let plan = proto::staff::plan_message(staff);
+    assert_eq!(plan.armies[0].due, [17]);
 }

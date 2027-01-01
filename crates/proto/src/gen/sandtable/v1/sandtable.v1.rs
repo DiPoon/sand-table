@@ -2150,7 +2150,8 @@ pub struct StaffPlan {
     /// in the order of their IDs; disbanded field armies are left out
     #[prost(message, repeated, tag="1")]
     pub armies: ::prost::alloc::vec::Vec<ArmyPlan>,
-    /// in the order of their IDs
+    /// In the order of their IDs. Those in the charge of others of the same faction are left out: where they go is
+    /// the path in their DivisionView.
     #[prost(message, repeated, tag="2")]
     pub divisions: ::prost::alloc::vec::Vec<DivisionPlan>,
     #[prost(message, optional, tag="3")]
@@ -2172,6 +2173,62 @@ pub struct StaffPlan {
     /// of this tick alone
     #[prost(message, repeated, tag="9")]
     pub landed_escorts: ::prost::alloc::vec::Vec<LandedEscort>,
+    /// of the last day, in the order of their numbers
+    #[prost(message, repeated, tag="10")]
+    pub partings: ::prost::alloc::vec::Vec<Parting>,
+}
+/// What ended because corps or divisions were handed over among those who lead the faction together.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Parting {
+    /// from 1 up since the Snapshot, so that the screen tells each once
+    #[prost(uint32, tag="1")]
+    pub number: u32,
+    #[prost(enumeration="parting::What", tag="2")]
+    pub what: i32,
+    /// division IDs: of WHAT_FLEET and WHAT_ESCORT
+    #[prost(uint32, repeated, tag="3")]
+    pub divisions: ::prost::alloc::vec::Vec<u32>,
+    /// of WHAT_CORPS
+    #[prost(uint32, tag="4")]
+    pub army_id: u32,
+}
+/// Nested message and enum types in `Parting`.
+pub mod parting {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[repr(i32)]
+    pub enum What {
+        Unspecified = 0,
+        /// there was no number left for the fleet of these warships: they are in none now
+        Fleet = 1,
+        /// the warships and the divisions of an escort are led by different people now. These are on this side
+        Escort = 2,
+        /// the corps came without its field army, and stopped what it did for it
+        Corps = 3,
+    }
+    impl What {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "WHAT_UNSPECIFIED",
+                Self::Fleet => "WHAT_FLEET",
+                Self::Escort => "WHAT_ESCORT",
+                Self::Corps => "WHAT_CORPS",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "WHAT_UNSPECIFIED" => Some(Self::Unspecified),
+                "WHAT_FLEET" => Some(Self::Fleet),
+                "WHAT_ESCORT" => Some(Self::Escort),
+                "WHAT_CORPS" => Some(Self::Corps),
+                _ => None,
+            }
+        }
+    }
 }
 /// Warships that crossed the sea with divisions, the last of which is ashore now.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

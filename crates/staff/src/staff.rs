@@ -8,7 +8,7 @@ use sim::{ArmyId, DivisionId, FactionId, MAX_PATH, Membership, ProvinceId, WorkI
 use view::View;
 
 use crate::army::{self, Army};
-use crate::charge::{Bundle, Charge, Partner, Share};
+use crate::charge::{Bundle, Charge, Parted, Parting, Partner, Share};
 use crate::chase::Chase;
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
@@ -76,6 +76,10 @@ pub struct Staff {
     charge: Option<Charge>,
     /// 같은 나라를 맡은 다른 사람들. 자리의 번호 순이다.
     partners: Vec<Partner>,
+    /// 요즘 넘어가며 끝난 것([`Staff::partings`]).
+    partings: Vec<Parting>,
+    /// 지금까지 그런 것의 수.
+    parted: u32,
 }
 
 /// 새 뷰를 따라가고 나서, 그 틱을 마저 볼 때 쓰는 것.
@@ -93,6 +97,14 @@ fn joined<'a>(own: &'a Desk, partners: &[Partner], pick: fn(&Staff) -> &Desk) ->
         whole.to_mut().take_in(pick(&partner.staff));
     }
     whole
+}
+
+/// 이 사람들의 사단이 지키러 간 칸.
+fn held<'a>(partners: impl IntoIterator<Item = &'a Partner>) -> Vec<ProvinceId> {
+    let partners = partners.into_iter();
+    partners
+        .flat_map(|p| p.staff.latest_desk().held())
+        .collect()
 }
 
 /// 사단에게 낸 이동이나 정지.
@@ -152,6 +164,8 @@ impl Staff {
             given: 0,
             charge: None,
             partners: Vec::new(),
+            partings: Vec::new(),
+            parted: 0,
         }
     }
 
@@ -197,7 +211,7 @@ impl Staff {
         pending: &[sim::Order],
         plans: Option<&Plans>,
     ) -> Self {
-        let (mut staff, gone) = Self::begin(map, faction, view, pending, plans);
+        let (mut staff, gone) = Self::begin(map, faction, view, pending, plans, Vec::new());
         let (ground, desk) = ((&staff.map, &staff.segments), &staff.desk);
         staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
         staff
@@ -213,14 +227,20 @@ impl Staff {
         charge: Charge,
         others: Vec<Share>,
     ) -> Self {
-        let seen = charge.narrow(view);
-        let (mut staff, mut gone) = Self::begin(map, faction, &seen, pending, plans);
+        // 친구를 먼저 되만든다. 바다로 온 적이 어디로 올지는 친구가 어디를 지키는지에도 달렸다.
+        let (mut partners, mut lost) = (Vec::new(), Vec::new());
         for share in others {
-            let (partner, lost) = staff.partner(share, view, pending);
-            staff.partners.push(partner);
-            gone.extend(lost);
+            let beside = held(&partners);
+            let (partner, gone) = Self::partner(&map, faction, share, view, pending, beside);
+            partners.push(partner);
+            lost.extend(gone);
         }
-        staff.partners.sort_unstable_by_key(|p| p.seat);
+        partners.sort_unstable_by_key(|p| p.seat);
+        let seen = charge.narrow(view);
+        let beside = held(&partners);
+        let (mut staff, mut gone) = Self::begin(map, faction, &seen, pending, plans, beside);
+        gone.extend(lost);
+        staff.partners = partners;
         let works = charge.works;
         staff.charge = Some(charge);
         let others = staff.partners.iter();
@@ -249,10 +269,11 @@ impl Staff {
         view: &View,
         pending: &[sim::Order],
         plans: Option<&Plans>,
+        beside: Vec<ProvinceId>,
     ) -> (Self, Vec<ArmyId>) {
         let mut staff = Self::new(map, faction);
         let (chart, pathfinder) = (&staff.map, &mut staff.pathfinder);
-        let resumed = restart::resume(chart, pathfinder, faction, view, pending, plans);
+        let resumed = restart::resume(chart, pathfinder, faction, view, pending, plans, beside);
         let Resumed {
             desk,
             gone,
@@ -267,7 +288,6 @@ impl Staff {
         staff.desk.mark_uneven(&staff.map, buffers);
         // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.
         let waiting = restart::marches(pending).into_iter();
-        let waiting = waiting.filter(|&(id, _)| view.division(id).is_some());
         let waiting = waiting.map(|(id, (path, afresh))| {
             let sent = Sent {
                 turned: false,
@@ -296,6 +316,7 @@ impl Staff {
     /// 접속해 있는 동안에는 틱마다 빠짐없이 보인다. 계산이 밀려 틱을 건너뛰어도 되지만, 그사이에 있었던 일은 앞뒤의 뷰에서
     /// 알아낼 수 있는 만큼만 따라가고, 서버에 닿지 않은 직접 명령은 사라진다.
     pub fn observe(&mut self, view: &View) {
+        self.look_beside();
         let mut followed = Vec::from([self.follow(view)]);
         for partner in &mut self.partners {
             followed.push(partner.staff.follow(view));
@@ -349,6 +370,7 @@ impl Staff {
 
     /// 새 뷰의 전황을 책상에 옮긴다. 생산과 함대는 아직 보지 않는다.
     fn follow(&mut self, view: &View) -> Followed {
+        self.partings.retain(|p| view.tick < p.tick + Parting::KEPT);
         let seen = self.seen(view);
         let view = &*seen;
         let (mut gone, mut kept) = (Vec::new(), Vec::new());
@@ -429,16 +451,50 @@ impl Staff {
         partners.map(|partner| (partner.seat, &mut partner.staff))
     }
 
+    /// 저마다에게 나머지 사람들이 지키는 칸을 일러 준다. 혼자면 아무 일도 없다.
+    fn look_beside(&mut self) {
+        if self.partners.is_empty() {
+            self.desk.beside.clear();
+            return;
+        }
+        let all = self.partners.iter().map(|p| &p.staff).chain([&*self]);
+        let all: Vec<Vec<_>> = all
+            .map(|staff| staff.latest_desk().held().collect())
+            .collect();
+        let mine = self.partners.len();
+        for i in 0..all.len() {
+            let others = all.iter().enumerate().filter(|&(other, _)| other != i);
+            let beside = others.flat_map(|(_, held)| held).copied().collect();
+            let staff = if i == mine {
+                &mut *self
+            } else {
+                &mut self.partners[i].staff
+            };
+            for desk in [Some(&mut staff.desk), staff.decided.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                desk.beside.clone_from(&beside);
+            }
+        }
+    }
+
     /// 그 사람의 계획에서 그 사람의 참모를 되만든다. 그사이에 해체된 군단들도 돌려준다.
-    fn partner(&self, share: Share, view: &View, pending: &[sim::Order]) -> (Partner, Vec<ArmyId>) {
+    fn partner(
+        map: &Map,
+        faction: FactionId,
+        share: Share,
+        view: &View,
+        pending: &[sim::Order],
+        beside: Vec<ProvinceId>,
+    ) -> (Partner, Vec<ArmyId>) {
         let Share {
             seat,
             charge,
             plans,
         } = share;
-        let (map, faction) = (self.map.clone(), self.desk.faction);
-        let seen = charge.narrow(view);
-        let (mut staff, gone) = Self::begin(map, faction, &seen, pending, plans.as_ref());
+        let (map, seen) = (map.clone(), charge.narrow(view));
+        let (mut staff, gone) = Self::begin(map, faction, &seen, pending, plans.as_ref(), beside);
         staff.charge = Some(charge);
         let partner = Partner { seat, staff, plans };
         (partner, gone)
@@ -474,7 +530,13 @@ impl Staff {
                 charge,
                 ..share.clone()
             };
-            let (partner, _) = self.partner(share, view, pending);
+            let beside = held(old.values().filter(|p| p.seat != share.seat));
+            let beside = beside
+                .into_iter()
+                .chain(self.latest_desk().held())
+                .collect();
+            let (map, faction) = (&self.map, self.desk.faction);
+            let (partner, _) = Self::partner(map, faction, share, view, pending, beside);
             old.insert(partner.seat, partner);
         }
         let now = |seat| others.iter().find(|s| s.seat == seat).map(|s| &s.charge);
@@ -519,9 +581,6 @@ impl Staff {
         }
         self.partners = old.into_values().collect();
         self.charge = charge;
-        if self.runs_works() && !before.works {
-            self.production.judged = None;
-        }
     }
 
     /// 누가 무엇을 맡았는지의 표만 바꾼다. 다음에 볼 뷰의 것이다: 새로 생긴 군단과 사단, 소속이 바뀐 사단이 누구 것인지가 적혀 있다.
@@ -554,7 +613,13 @@ impl Staff {
                 charge: partner.staff.charge.clone().unwrap_or_default(),
                 plans: Some(plans),
             };
-            let (partner, _) = self.partner(share, view, &[]);
+            let beside = held(self.partners.iter().filter(|p| p.seat != seat));
+            let beside = beside
+                .into_iter()
+                .chain(self.latest_desk().held())
+                .collect();
+            let (map, faction) = (&self.map, self.desk.faction);
+            let (partner, _) = Self::partner(map, faction, share, view, &[], beside);
             self.partners[i] = partner;
         }
         // 생산을 맡은 친구가 정한 것을 따라 본다.
@@ -584,8 +649,10 @@ impl Staff {
 
     /// 이 참모가 맡던 것을 다른 참모에게 넘긴다.
     fn hand(&mut self, to: &mut Self, bundle: &Bundle) {
-        let gone = self.desk.part_with(bundle);
-        to.desk.take_in(&gone);
+        let (map, pathfinder) = (&self.map, &mut self.pathfinder);
+        let (left, gone) = self.desk.hand(&mut to.desk, bundle, map, pathfinder);
+        self.tell_parted(left);
+        to.tell_parted(gone);
         for &id in &bundle.divisions {
             if let Some(way) = self.marching.remove(&id) {
                 to.marching.insert(id, way);
@@ -600,11 +667,23 @@ impl Staff {
                 to.sent.insert(id, sent);
             }
         }
-        for joining in self.joining.values_mut() {
-            joining.retain(|id| !bundle.divisions.contains(id));
-        }
-        self.dissolving.retain(|_, id| !bundle.corps.contains(id));
         (self.decided, to.decided) = (None, None);
+    }
+
+    fn tell_parted(&mut self, parted: Vec<Parted>) {
+        for what in parted {
+            self.parted += 1;
+            self.partings.push(Parting {
+                number: self.parted,
+                tick: self.desk.tick.unwrap_or(0),
+                what,
+            });
+        }
+    }
+
+    /// 요즘 군단이나 사단이 다른 사람에게 넘어가며 끝난 것. 오래된 것부터다. 한동안 들어 있으므로 번호로 가려 한 번만 알린다.
+    pub fn partings(&self) -> &[Parting] {
+        &self.partings
     }
 
     /// 해체하라고 했는데 아직 뷰에 있는 군단은 걸어 둔 것을 그대로 잇는다. 서버가 거부했거나 명령이 아직 닿지 않은 것이다. 닿으면
@@ -797,6 +876,16 @@ impl Staff {
             _ => false,
         };
         let given = self.partners.iter().any(|p| joins(&p.staff));
+        // 군단은 나라에 아홉까지다. 책상은 제 군단만 세므로 친구의 것을 더해 본다.
+        let corps = |staff: &Self| {
+            let corps = staff.desk.armies.iter();
+            corps.filter(|a| !a.field && !a.dissolved).count()
+        };
+        let all = corps(self) + self.partners.iter().map(|p| corps(&p.staff)).sum::<usize>();
+        let founding = usize::try_from(self.desk.founding).unwrap_or(usize::MAX);
+        if to == Membership::New && all.saturating_add(founding) >= Army::MAX_CORPS {
+            return Err(Refusal::CorpsFull);
+        }
         let order = Order::Assign {
             divisions: divisions.to_vec(),
             to: if given { Membership::Independent } else { to },

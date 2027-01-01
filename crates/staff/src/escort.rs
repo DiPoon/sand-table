@@ -978,6 +978,16 @@ impl Desk {
         escort: &Escort,
         why: Unguarded,
     ) -> bool {
+        self.stand_down(map, pathfinder, escort);
+        self.fleets.broken.push(Broken {
+            troops: escort.troops.clone(),
+            why,
+        });
+        false
+    }
+
+    /// 호위를 잃은 사단의 명령을 거둔다.
+    pub(crate) fn stand_down(&mut self, map: &Map, pathfinder: &mut Pathfinder, escort: &Escort) {
         for &id in &escort.troops {
             let Some(i) = self.find_division(id) else {
                 continue;
@@ -991,11 +1001,6 @@ impl Desk {
                 self.come_out_alone(map, i);
             }
         }
-        self.fleets.broken.push(Broken {
-            troops: escort.troops.clone(),
-            why,
-        });
-        false
     }
 }
 

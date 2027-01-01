@@ -69,7 +69,7 @@ mod supply;
 mod watch;
 
 pub use army::{AfterRally, Army, Ending, Wait};
-pub use charge::{Charge, Share};
+pub use charge::{Charge, Parted, Parting, Share};
 pub use chase::{Chase, Waits};
 pub use division::{Assignment, Division};
 pub use escort::{Broken, Escort, Landed, Unguarded};
