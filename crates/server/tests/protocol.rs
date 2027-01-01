@@ -525,7 +525,12 @@ async fn a_whole_match_over_the_wire() {
         .await;
     b.pump("the battle, seen by crimson", |p| p.battles.contains(&p10))
         .await;
-    a.pump("tick 300", |p| p.tick() >= 300).await;
+    // 둘이 함께 받는다. 한쪽이 기다리는 동안 다른 쪽이 읽지 않으면, 틱이 느린 기계에서는 서버가 그 사람을 끊긴 것으로 보고
+    // 판을 멈춘다.
+    tokio::join!(
+        a.pump("tick 300", |p| p.tick() >= 300),
+        b.pump("tick 300", |p| p.tick() >= 300),
+    );
 
     // 일시정지한 뒤, 델타로 만든 뷰가 새 접속의 스냅샷과 같은지 본다.
     a.send(client_message(pb::client_message::Msg::SetPause(
