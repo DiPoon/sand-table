@@ -19,6 +19,7 @@ use persist::{LOG_FILE, Record, read_log, verify_dir};
 use prost::Message;
 use proto::convert::{order_from_message, static_data};
 use proto::{pb, staff as wire};
+use server::maps::Maps;
 use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::shelf::Kept;
@@ -79,14 +80,13 @@ struct Player {
     queue: Queue,
     _dropped: oneshot::Receiver<server::message::ErrorMessage>,
     session: Session,
-    static_data: pb::StaticData,
     tape: Tape,
     /// 서버가 거부한 명령의 수.
     refused: usize,
 }
 
 impl Player {
-    fn join(room: &mut Room, id: u64, faction: &str, world: &World) -> Self {
+    fn join(room: &mut Room, id: u64, faction: &str) -> Self {
         let (outbox, queue) = outbox::channel(64);
         let (dropped, _dropped) = oneshot::channel();
         room.handle(Event::Join {
@@ -94,6 +94,7 @@ impl Player {
             name: faction.into(),
             faction: faction.into(),
             token: String::new(),
+            scenario: None,
             outbox,
             dropped,
         });
@@ -103,24 +104,23 @@ impl Player {
             queue,
             _dropped,
             session: Session::new(),
-            static_data: static_data(world),
             tape: Tape::default(),
             refused: 0,
         }
     }
 
     /// 다시 접속한다. 기록은 이어 쓴다.
-    fn rejoin(&mut self, room: &mut Room, id: u64, faction: &str, world: &World) {
+    fn rejoin(&mut self, room: &mut Room, id: u64, faction: &str) {
         room.handle(Event::Leave { client: self.id });
         let tape = std::mem::take(&mut self.tape);
-        *self = Self::join(room, id, faction, world);
+        *self = Self::join(room, id, faction);
         self.tape = tape;
         self.tape.note(Call::Open, 0, &[]);
     }
 
     /// 다음에 온 메시지의 바이트. 판마다 새로 뽑는 이름은 기록이 늘 같게 고정한다.
     fn next_message(&mut self) -> Option<Vec<u8>> {
-        let mut message = server_message(&self.queue.try_recv().ok()?, &self.static_data);
+        let mut message = server_message(&self.queue.try_recv().ok()?);
         match &mut message.msg {
             Some(pb::server_message::Msg::Welcome(welcome)) => {
                 welcome.session_token = "token".into();
@@ -218,10 +218,9 @@ impl Player {
 
 fn open(world: World, dir: Option<PathBuf>) -> Room {
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 5,
         dir,
         hash_interval: 24,
@@ -316,10 +315,10 @@ fn play(dir: &Path) -> (Room, Player) {
     let map = Map::of(&world);
     let mut room = open(world.clone(), Some(dir.to_path_buf()));
     // 읽지 않은 상태는 뒤의 것으로 바뀌므로, 기록하는 사람은 그때그때 읽는다.
-    let mut recorded = Player::join(&mut room, 1, "azure", &world);
+    let mut recorded = Player::join(&mut room, 1, "azure");
     recorded.tape.note(Call::Open, 0, &[]);
     assert!(recorded.catch_up(), "대기실의 뷰");
-    let other = Player::join(&mut room, 2, "crimson", &world);
+    let other = Player::join(&mut room, 2, "crimson");
     recorded.catch_up();
     let mut players = [recorded, other];
     room.handle(Event::Start {
@@ -331,7 +330,7 @@ fn play(dir: &Path) -> (Room, Player) {
             let player = &mut players[0];
             player.catch_up();
             player.keep(&mut room);
-            player.rejoin(&mut room, 3, "azure", &world);
+            player.rejoin(&mut room, 3, "azure");
         }
         for (side, player) in players.iter_mut().enumerate() {
             let new_view = player.catch_up();
@@ -419,7 +418,7 @@ fn after(then: &[Then]) -> u32 {
         (unit.raise_cost, unit.raise_pace) = (40 * sim::PRODUCT, 10 * sim::PRODUCT); // 네 틱이면 된다
     }
     let mut room = open(world.clone(), None);
-    let mut player = Player::join(&mut room, 1, "azure", &world);
+    let mut player = Player::join(&mut room, 1, "azure");
     room.handle(Event::Start { client: player.id });
     room.settle();
     player.catch_up();
@@ -465,7 +464,7 @@ fn after(then: &[Then]) -> u32 {
             }
             Then::Save => player.keep(&mut room),
             Then::Reload => {
-                player.rejoin(&mut room, step, "azure", &world);
+                player.rejoin(&mut room, step, "azure");
                 player.catch_up();
             }
         }
@@ -488,7 +487,7 @@ fn a_list_switched_on_in_the_lobby_works_once_the_match_starts() {
     let world = data::load(&data, "duel").unwrap();
     let mut room = open(world.clone(), None);
     let faction = world.factions[0].key.clone();
-    let mut player = Player::join(&mut room, 1, &faction, &world);
+    let mut player = Player::join(&mut room, 1, &faction);
     assert!(player.catch_up(), "대기실의 뷰");
     let list = |player: &mut Player| {
         let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
@@ -613,7 +612,6 @@ enum Sent {
 
 /// 격자의 왼쪽 반에 선 군단 둘(사단 셋씩)과, 거기에 접속한 사람. 다시 접속해도 판은 흐르지 않는다.
 struct TwoCorps {
-    world: World,
     room: Room,
     player: Player,
     corps: [ArmyId; 2],
@@ -628,13 +626,12 @@ impl TwoCorps {
             add_division(&mut world, 0, at, Some(corps[index / 3]));
         }
         add_division(&mut world, 1, 11, None);
-        let mut room = open(world.clone(), None);
-        let mut player = Player::join(&mut room, 1, "f1", &world);
+        let mut room = open(world, None);
+        let mut player = Player::join(&mut room, 1, "f1");
         room.handle(Event::Start { client: player.id });
         room.settle();
         player.catch_up();
         let mut game = Self {
-            world,
             room,
             player,
             corps,
@@ -672,8 +669,7 @@ impl TwoCorps {
     fn join_again(&mut self) {
         self.joined += 1;
         self.player.keep(&mut self.room);
-        self.player
-            .rejoin(&mut self.room, self.joined, "f1", &self.world);
+        self.player.rejoin(&mut self.room, self.joined, "f1");
         assert!(self.player.catch_up());
     }
 
@@ -946,8 +942,7 @@ fn plans_that_cannot_be_read_are_told_of() {
             slot: None,
         });
         game.joined += 1;
-        game.player
-            .rejoin(&mut game.room, game.joined, "f1", &game.world);
+        game.player.rejoin(&mut game.room, game.joined, "f1");
         assert!(game.player.catch_up());
         assert_eq!(game.player.session.forgotten().is_some(), damaged);
         assert_eq!(game.player.session.forgotten(), None);
@@ -991,7 +986,7 @@ fn messages_out_of_order_are_errors() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
     let mut room = open(world.clone(), Some(dir.path().to_path_buf()));
-    let mut player = Player::join(&mut room, 1, "azure", &world);
+    let mut player = Player::join(&mut room, 1, "azure");
     let welcome = player.next_message().unwrap();
     let snapshot = player.next_message().unwrap();
     let mut session = Session::new();

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use persist::{CommandLog, LOG_FILE, Record, read_log, verify_dir};
 use server::film::Watched;
+use server::maps::Maps;
 use server::message::{Outgoing, Phase};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
@@ -27,10 +28,9 @@ fn world(scenario: &str, time_limit: Option<u64>) -> World {
 
 fn open(world: World, dir: Option<PathBuf>) -> Room {
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir,
         hash_interval: 24,
@@ -70,6 +70,7 @@ fn join(room: &mut Room, id: u64, faction: &str) -> Client {
         name: faction.into(),
         faction: faction.into(),
         token: String::new(),
+        scenario: None,
         outbox,
         dropped,
     });

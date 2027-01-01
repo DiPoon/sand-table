@@ -212,6 +212,7 @@ mod tests {
 
     fn status(tick: u64) -> Outgoing {
         Outgoing::Status(Status {
+            scenario: "sample".into(),
             phase: Phase::Running,
             paused: None,
             resumed_by: None,

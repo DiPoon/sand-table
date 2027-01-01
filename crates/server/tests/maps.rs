@@ -1,0 +1,553 @@
+//! 지도를 고르는 대기실(protocol.md §6): 바꾸면 모두가 새 지도를 받고 나라에 새로 앉는가, 누가 언제 바꿀 수 있는가, 껐다 켜도
+//! 그 지도로 돌아오는가.
+
+// 테스트 파일이다. 실패하면 그 자리에서 멈추는 것이 맞으므로 unwrap을 허용한다.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::match_dir;
+use persist::{CommandLog, Header, LOG_FILE};
+use server::maps::{Map, Maps};
+use server::message::{ErrorCode, Outgoing, Phase, Status};
+use server::outbox::{self, OUTBOX_CAPACITY, Queue};
+use server::room::{ClientId, Event, Room, RoomConfig};
+use server::seat::SEAT_CAPACITY;
+use server::storage::OpenError;
+use sim::testkit::grid;
+use sim::{SIM_VERSION, World};
+use tokio::sync::{mpsc, oneshot};
+
+/// 나라의 키가 `keys`인 지도. 크기는 나라의 수만큼 다르다.
+fn world(scenario: &str, keys: &[&str], time_limit: Option<u64>) -> World {
+    let side = 4 + keys.len();
+    let mut world = grid(side, side, keys.len(), 1);
+    world.scenario = scenario.into();
+    world.time_limit = time_limit;
+    for (faction, key) in world.factions.iter_mut().zip(keys) {
+        faction.key = (*key).into();
+    }
+    world
+}
+
+/// 나라가 셋인 지도, 그 가운데 하나만 같은 둘인 지도(제한 시간이 있다), 하나뿐인 지도. `first`가 새 방의 지도다.
+fn maps(first: &str) -> Arc<Maps> {
+    let mut maps = vec![
+        world("three", &["a", "b", "c"], None),
+        world("two", &["x", "b"], Some(30)),
+        world("one", &["a"], None),
+    ];
+    let index = maps.iter().position(|w| w.scenario == first).unwrap();
+    maps.swap(0, index);
+    let maps = maps.into_iter().map(|w| Map::new(w, Vec::new()));
+    Maps::of(maps.collect(), None)
+}
+
+fn try_open(first: &str, dir: Option<&Path>) -> Result<Room, OpenError> {
+    Room::open(RoomConfig {
+        id: "m".into(),
+        maps: maps(first),
+        seed: 1,
+        dir: dir.map(PathBuf::from),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600); 3],
+        fill: true,
+    })
+}
+
+fn open(first: &str, dir: Option<&Path>) -> Room {
+    try_open(first, dir).unwrap()
+}
+
+/// 접속 하나와, 마지막으로 들은 것.
+struct Person {
+    id: ClientId,
+    queue: Queue,
+    token: String,
+    /// `Welcome`이 말한 지도와 나라의 키.
+    at: Option<(String, String)>,
+    welcomes: usize,
+    /// 마지막 `Welcome` 뒤에 온 스냅샷의 칸의 수. 아직 오지 않았으면 `None`이다.
+    provinces: Option<usize>,
+    status: Option<Status>,
+    errors: Vec<(ErrorCode, bool)>,
+}
+
+impl Person {
+    fn hello(room: &mut Room, id: u64, name: &str, faction: &str, map: Option<&str>) -> Person {
+        let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
+        let (dropped, _) = oneshot::channel();
+        handle(
+            room,
+            Event::Join {
+                client: ClientId(id),
+                name: name.into(),
+                faction: faction.into(),
+                token: String::new(),
+                scenario: map.map(Into::into),
+                outbox,
+                dropped,
+            },
+        );
+        let mut person = Person {
+            id: ClientId(id),
+            queue,
+            token: String::new(),
+            at: None,
+            welcomes: 0,
+            provinces: None,
+            status: None,
+            errors: Vec::new(),
+        };
+        person.read();
+        person
+    }
+
+    fn join(room: &mut Room, id: u64, faction: &str) -> Person {
+        let person = Person::hello(room, id, faction, faction, None);
+        assert_eq!(person.errors, []);
+        person
+    }
+
+    fn read(&mut self) {
+        while let Ok(message) = self.queue.try_recv() {
+            match message {
+                Outgoing::Welcome {
+                    map,
+                    faction,
+                    token,
+                    status,
+                    ..
+                } => {
+                    let key = map.world.factions[faction.index()].key.clone();
+                    self.at = Some((map.scenario().into(), key));
+                    self.token = token;
+                    self.status = Some(status);
+                    self.welcomes += 1;
+                    self.provinces = None;
+                }
+                Outgoing::Snapshot { view, .. } => self.provinces = Some(view.provinces.len()),
+                Outgoing::Status(status) => self.status = Some(status),
+                Outgoing::Error(error) => self.errors.push((error.code, error.fatal)),
+                Outgoing::Delta(_) | Outgoing::CommandResult { .. } => {}
+            }
+        }
+    }
+
+    /// 지금 앉은 지도와 나라.
+    fn at(&mut self) -> (&str, &str) {
+        self.read();
+        let (map, faction) = self.at.as_ref().unwrap();
+        (map, faction)
+    }
+
+    fn status(&mut self) -> &Status {
+        self.read();
+        self.status.as_ref().unwrap()
+    }
+
+    fn error(&mut self) -> Option<(ErrorCode, bool)> {
+        self.read();
+        self.errors.pop()
+    }
+}
+
+/// 루프가 하듯이 일 하나를 시키고, 디스크를 쓰는 일이 남았으면 그것까지 한다.
+fn handle(room: &mut Room, event: Event) {
+    room.handle(event);
+    if room.map_wanted() {
+        room.change_map().unwrap();
+    } else if room.rematch_wanted() {
+        room.rematch().unwrap();
+    } else if room.limit_unsaved() {
+        room.save_time_limit().unwrap();
+    }
+    room.settle();
+}
+
+fn pick(room: &mut Room, who: &Person, scenario: &str) {
+    let (client, scenario) = (who.id, scenario.into());
+    handle(room, Event::SetScenario { client, scenario });
+}
+
+fn take(room: &mut Room, who: &Person, faction: &str) {
+    let (client, faction) = (who.id, faction.into());
+    handle(room, Event::TakeFaction { client, faction });
+}
+
+fn start(room: &mut Room, host: &Person) {
+    handle(room, Event::Start { client: host.id });
+    assert_eq!(room.info().borrow().phase, Phase::Running);
+}
+
+fn finished(dir: &Path) -> usize {
+    let mut shelf = dir.as_os_str().to_owned();
+    shelf.push(".finished");
+    std::fs::read_dir(shelf).map_or(0, Iterator::count)
+}
+
+/// 호스트가 바꾸면 모두가 같은 연결로 새 지도를 받는다. 새 지도에 같은 나라가 있으면 그 나라에, 없으면 남은 나라에 앉는다.
+#[test]
+fn a_map_picked_by_the_host_reaches_everybody() {
+    let mut room = open("three", None);
+    let mut host = Person::join(&mut room, 1, "a");
+    let mut guest = Person::join(&mut room, 2, "b");
+    assert_eq!(host.status().scenario, "three");
+    let token = host.token.clone();
+    handle(
+        &mut room,
+        Event::SetOpponents {
+            client: host.id,
+            fill: false,
+        },
+    );
+    pick(&mut room, &host, "two");
+
+    // b는 새 지도에도 있다. 먼저 들어온 호스트라도 그 자리를 차지하지 않는다.
+    assert_eq!(host.at(), ("two", "x"));
+    assert_eq!(guest.at(), ("two", "b"));
+    for person in [&mut host, &mut guest] {
+        assert_eq!(person.welcomes, 2);
+        assert_eq!(person.provinces, Some(36));
+        assert_eq!(person.errors, []);
+        let status = person.status();
+        assert_eq!(status.scenario, "two");
+        assert_eq!(status.phase, Phase::Lobby);
+        assert_eq!(status.host.map(|f| f.get()), Some(1), "호스트는 그대로다");
+        // 제한 시간과 배속은 그 지도의 것이고, 호스트가 고른 것 가운데 컴퓨터는 남는다.
+        assert_eq!((status.time_limit, status.speed), (Some(30), 2));
+        assert!(!status.fill);
+        assert_eq!(status.players.len(), 2);
+    }
+    assert_eq!(host.token, token);
+    let info = room.info().borrow().clone();
+    assert_eq!(info.scenario, "two");
+    let keys: Vec<_> = info.factions.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(keys, ["x", "b"]);
+
+    // 나라가 다시 늘어도 된다. 비운 자리의 컴퓨터는 새 지도에서 앉는다.
+    pick(&mut room, &host, "three");
+    assert_eq!(host.at(), ("three", "a"));
+    assert_eq!(guest.at(), ("three", "b"));
+    assert_eq!(host.status().time_limit, None);
+    handle(
+        &mut room,
+        Event::SetOpponents {
+            client: host.id,
+            fill: true,
+        },
+    );
+    start(&mut room, &host);
+    let vacant = room.vacant_seats();
+    assert_eq!(vacant.len(), 1);
+    let (line, _news) = mpsc::channel(SEAT_CAPACITY);
+    room.seat(vacant[0].0, line);
+    room.tick().unwrap();
+    assert_eq!(room.state().tick, 1);
+}
+
+/// 손님, 흐르는 판, 끝난 판, 없는 지도, 자리가 모자란 지도로는 바꾸지 못한다.
+#[test]
+fn who_cannot_change_the_map() {
+    let mut room = open("two", None);
+    let mut host = Person::join(&mut room, 1, "x");
+    let mut guest = Person::join(&mut room, 2, "b");
+    pick(&mut room, &guest, "three");
+    assert_eq!(guest.error(), Some((ErrorCode::NotHost, false)));
+    pick(&mut room, &host, "nowhere");
+    assert_eq!(host.error(), Some((ErrorCode::WrongScenario, false)));
+    pick(&mut room, &host, "one");
+    assert_eq!(host.error(), Some((ErrorCode::TooManyPlayers, false)));
+    pick(&mut room, &host, "two"); // 그대로다
+    assert_eq!(host.error(), None);
+    start(&mut room, &host);
+    pick(&mut room, &host, "three");
+    take(&mut room, &guest, "x");
+    while room.is_running() {
+        room.tick().unwrap();
+    }
+    room.settle();
+    assert_eq!(host.status().phase, Phase::Ended);
+    pick(&mut room, &host, "three");
+    for person in [&mut host, &mut guest] {
+        assert_eq!(person.error(), None);
+        assert_eq!(person.welcomes, 1);
+    }
+    // 새 판을 열면 그 대기실에서 바꾼다.
+    handle(&mut room, Event::Rematch { client: host.id });
+    pick(&mut room, &host, "three");
+    assert_eq!(host.at().0, "three");
+}
+
+/// 대기실에서는 누구나 빈 나라로 옮긴다. 들어온 차례는 그대로라 호스트도 그대로다.
+#[test]
+fn anybody_moves_to_a_free_faction_in_the_lobby() {
+    let mut room = open("three", None);
+    let mut host = Person::join(&mut room, 1, "a");
+    let mut guest = Person::join(&mut room, 2, "b");
+    take(&mut room, &host, "c");
+    assert_eq!(host.at(), ("three", "c"));
+    assert_eq!(host.provinces, Some(49));
+    assert_eq!(guest.welcomes, 1);
+    let status = guest.status();
+    assert_eq!(status.host.map(|f| f.get()), Some(3));
+    let seats: Vec<_> = status.players.iter().map(|p| p.faction.get()).collect();
+    assert_eq!(seats, [2, 3]);
+    take(&mut room, &guest, "c");
+    assert_eq!(guest.error(), Some((ErrorCode::FactionTaken, false)));
+    take(&mut room, &guest, "x");
+    assert_eq!(guest.error(), Some((ErrorCode::UnknownFaction, false)));
+    take(&mut room, &guest, "b");
+    assert_eq!(guest.at(), ("three", "b"));
+    assert_eq!(guest.welcomes, 1);
+    take(&mut room, &guest, "a"); // 호스트가 비운 나라다
+    assert_eq!(guest.at(), ("three", "a"));
+    // 옮긴 사람의 연결이 끊기면 옮긴 자리가 빈다.
+    handle(&mut room, Event::Leave { client: host.id });
+    let taken = |f: &server::room::FactionSlot| f.player.is_some();
+    let taken: Vec<_> = room.info().borrow().factions.iter().map(taken).collect();
+    assert_eq!(taken, [true, false, false]);
+}
+
+/// 지도를 정해 들어오면 비어 있는 방은 그 지도로 열리고, 누가 있거나 흐르는 판은 그대로 있는다.
+#[test]
+fn a_hello_opens_its_map_only_where_nobody_is() {
+    let dir = match_dir();
+    let mut room = open("three", Some(dir.path()));
+    let mut a = Person::hello(&mut room, 1, "a", "x", Some("two"));
+    assert_eq!(a.at(), ("two", "x"));
+    assert_eq!(a.error(), None);
+    assert_eq!(a.status().players.len(), 1);
+    assert_eq!(finished(dir.path()), 0);
+
+    // 남이 연 대기실이다. 지도가 같으면 들어간다.
+    let mut b = Person::hello(&mut room, 2, "b", "b", Some("three"));
+    assert_eq!(b.error(), Some((ErrorCode::WrongScenario, true)));
+    let mut b = Person::hello(&mut room, 3, "b", "b", Some("nowhere"));
+    assert_eq!(b.error(), Some((ErrorCode::WrongScenario, true)));
+    let mut b = Person::hello(&mut room, 4, "b", "c", Some("two"));
+    assert_eq!(b.error(), Some((ErrorCode::UnknownFaction, true)));
+    let mut b = Person::hello(&mut room, 5, "b", "b", Some("two"));
+    assert_eq!(b.at(), ("two", "b"));
+    assert_eq!(b.error(), None);
+    assert_eq!(a.welcomes, 1);
+
+    // 흐르는 판은 비어 있어도 접지 않는다.
+    start(&mut room, &a);
+    room.tick().unwrap();
+    for person in [&a, &b] {
+        handle(&mut room, Event::Quit { client: person.id });
+    }
+    let mut c = Person::hello(&mut room, 6, "c", "a", Some("three"));
+    assert_eq!(c.error(), Some((ErrorCode::WrongScenario, true)));
+    assert_eq!(room.info().borrow().phase, Phase::Running);
+
+    // 끝났고 아무도 없으면 같은 지도라도 새로 연다. 끝난 판의 기록은 남는다.
+    let a = Person::join(&mut room, 7, "x");
+    handle(
+        &mut room,
+        Event::SetPause {
+            client: a.id,
+            paused: false,
+        },
+    );
+    while room.is_running() {
+        room.tick().unwrap();
+    }
+    room.settle();
+    handle(&mut room, Event::Quit { client: a.id });
+    let mut c = Person::hello(&mut room, 8, "c", "x", Some("two"));
+    assert_eq!(c.at(), ("two", "x"));
+    assert_eq!(c.status().phase, Phase::Lobby);
+    assert_eq!(finished(dir.path()), 1);
+}
+
+/// 떠난 사람이 고친 제한 시간은 지도를 정해 들어온 사람의 판에 남지 않는다. 정하지 않고 들어오면 그대로다.
+#[test]
+fn a_hello_with_a_map_gets_the_time_limit_of_the_map() {
+    let mut room = open("two", None);
+    let a = Person::join(&mut room, 1, "x");
+    let client = a.id;
+    handle(&mut room, Event::SetTimeLimit { client, ticks: 7 });
+    handle(&mut room, Event::Quit { client });
+    let mut b = Person::hello(&mut room, 2, "b", "b", None);
+    assert_eq!(b.status().time_limit, Some(7));
+    handle(&mut room, Event::Quit { client: b.id });
+    let mut c = Person::hello(&mut room, 3, "c", "b", Some("two"));
+    assert_eq!(c.status().time_limit, Some(30));
+}
+
+/// 껐다 켜면 서버가 어느 지도로 켜졌든 고른 지도의 판으로 돌아온다. 앞의 판은 남고, 비어 있던 대기실은 남지 않는다.
+#[test]
+fn a_restart_comes_back_to_the_picked_map() {
+    let dir = match_dir();
+    let mut room = open("three", Some(dir.path()));
+    let host = Person::join(&mut room, 1, "a");
+    pick(&mut room, &host, "two");
+    assert_eq!(finished(dir.path()), 0);
+    room.shutdown().unwrap();
+    drop(room);
+
+    let mut room = open("three", Some(dir.path()));
+    assert_eq!(room.world().scenario, "two");
+    assert_eq!(room.info().borrow().scenario, "two");
+    let mut host = Person::join(&mut room, 1, "x");
+    assert_eq!(host.status().time_limit, Some(30));
+    start(&mut room, &host);
+    for _ in 0..5 {
+        room.tick().unwrap();
+    }
+    room.shutdown().unwrap();
+    drop(room);
+
+    let mut room = open("one", Some(dir.path()));
+    assert_eq!(
+        (room.world().scenario.as_str(), room.state().tick),
+        ("two", 5)
+    );
+    // 그 판을 접고 다른 지도로 간다. 접은 판은 그 지도의 기록으로 남아 다시 돌려 볼 수 있다.
+    let host = Person::join(&mut room, 2, "x");
+    handle(&mut room, Event::Rematch { client: host.id });
+    pick(&mut room, &host, "three");
+    assert_eq!(finished(dir.path()), 1);
+    let mut kept = dir.path().as_os_str().to_owned();
+    kept.push(".finished/0001");
+    let world = maps("two").first().world.clone();
+    let report = persist::verify_dir(world, Path::new(&kept)).unwrap();
+    assert_eq!(report.last_tick, 5);
+    room.shutdown().unwrap();
+    drop(room);
+    assert_eq!(open("two", Some(dir.path())).world().scenario, "three");
+}
+
+/// 지도를 바꾸다가 꺼져도 앞의 대기실이거나 온전한 새 대기실이다.
+#[test]
+fn a_change_of_map_cut_short_leaves_one_lobby_or_the_other() {
+    let header = |scenario: &str| {
+        let maps = maps(scenario);
+        Header {
+            sim_version: SIM_VERSION,
+            match_id: "m".into(),
+            scenario: scenario.into(),
+            seed: 9,
+            data_hash: maps.first().data_hash,
+        }
+    };
+    for (torn, moved, want) in [
+        (false, false, "three"), // 새 로그까지 썼다
+        (true, false, "three"),  // 새 로그를 쓰다 말았다
+        (false, true, "two"),    // 앞의 대기실까지 옮겼다
+    ] {
+        let dir = match_dir();
+        open("three", Some(dir.path())).shutdown().unwrap();
+        let mut next = dir.path().as_os_str().to_owned();
+        next.push(".next");
+        let next = Path::new(&next);
+        std::fs::create_dir(next).unwrap();
+        let log = next.join(LOG_FILE);
+        drop(CommandLog::create(&log, &header("two")).unwrap());
+        if torn {
+            // 지도의 이름을 적는 데까지 갔다.
+            let file = std::fs::OpenOptions::new().write(true).open(&log).unwrap();
+            let len = file.metadata().unwrap().len();
+            file.set_len(len - 45).unwrap();
+        }
+        if moved {
+            std::fs::remove_dir_all(dir.path()).unwrap();
+        }
+        let room = open("three", Some(dir.path()));
+        assert_eq!(room.world().scenario, want, "{torn} {moved}");
+        assert_eq!(room.info().borrow().phase, Phase::Lobby);
+        assert!(!next.exists());
+    }
+}
+
+/// 이 서버에 없는 지도의 판은 건드리지 않고 거부한다.
+#[test]
+fn a_match_on_an_unknown_map_is_left_alone() {
+    let dir = match_dir();
+    let elsewhere = Maps::only(world("elsewhere", &["a", "b"], None), Vec::new());
+    let mut room = Room::open(RoomConfig {
+        id: "m".into(),
+        maps: elsewhere,
+        seed: 1,
+        dir: Some(dir.path().into()),
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+        fill: true,
+    })
+    .unwrap();
+    room.shutdown().unwrap();
+    drop(room);
+    let log = std::fs::read(dir.path().join(LOG_FILE)).unwrap();
+    let opened = try_open("three", Some(dir.path()));
+    assert!(matches!(opened, Err(OpenError::OtherMatch { .. })));
+    assert_eq!(std::fs::read(dir.path().join(LOG_FILE)).unwrap(), log);
+}
+
+/// `data/menu.yaml`의 지도를 모두 읽을 수 있고, 튜토리얼은 나라가 둘인 지도다. 목록에 없는 지도로 켜도 고를 수 있다.
+#[test]
+fn the_menu_of_the_repository_loads() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let maps = Maps::load(&data, "sample").unwrap();
+    let names: Vec<_> = maps.iter().map(|m| m.scenario().to_string()).collect();
+    assert_eq!(names, ["north-africa", "duel", "europe", "sample"]);
+    assert_eq!(maps.first().scenario(), "sample");
+    let tutorial = maps.get(maps.tutorial().unwrap()).unwrap();
+    assert_eq!(tutorial.world.factions.len(), 2);
+    let named = Maps::load(&data, "duel").unwrap();
+    assert_eq!(named.iter().count(), 3);
+    assert_eq!(named.first().scenario(), "duel");
+    assert!(Maps::load(&data, "nowhere").is_err());
+}
+
+/// 호스트가 잠깐 나간 사이에 지도가 바뀌어도, 돌아오면 다시 호스트다. 그사이 그 나라의 번호에 다른 사람이 앉았다 나가도 그렇다.
+#[test]
+fn the_host_comes_back_to_another_map_as_the_host() {
+    let mut room = open("three", None);
+    let host = Person::hello(&mut room, 1, "host", "a", None);
+    let mut guest = Person::hello(&mut room, 2, "guest", "b", None);
+    handle(&mut room, Event::Leave { client: host.id });
+    pick(&mut room, &guest, "two");
+    assert_eq!(guest.at(), ("two", "b"));
+    let passer = Person::hello(&mut room, 3, "passer", "x", None); // 번호가 1인 나라다
+    handle(&mut room, Event::Leave { client: passer.id });
+    let mut host = Person::hello(&mut room, 4, "host", "x", None);
+    assert_eq!(host.status().host.map(|f| f.get()), Some(1));
+    pick(&mut room, &host, "three");
+    assert_eq!(guest.at().0, "three");
+}
+
+/// 앞 판에서 끊긴 사람, 멈춘 까닭, 늦게 온 사람은 새 지도의 대기실과 그 판에 남지 않는다.
+#[test]
+fn a_new_map_keeps_nothing_of_the_match_before() {
+    let mut room = open("two", None);
+    let mut host = Person::join(&mut room, 1, "x");
+    let guest = Person::join(&mut room, 2, "b");
+    start(&mut room, &host);
+    room.tick().unwrap();
+    handle(&mut room, Event::Leave { client: guest.id });
+    let lost = room.world().factions.len() - 1;
+    room.stop_awaiting(sim::FactionId::from_index(lost));
+    room.settle();
+    let status = host.status();
+    assert!(status.paused.is_some());
+    assert_eq!(status.players.len(), 2, "끊긴 사람도 보인다");
+    room.set_newcomer(true);
+    handle(&mut room, Event::Rematch { client: host.id });
+    pick(&mut room, &host, "three");
+    let status = host.status();
+    assert_eq!((&status.paused, &status.resumed_by), (&None, &None));
+    assert_eq!(status.players.len(), 1);
+    assert!(!status.newcomer);
+    assert!((0..3).all(|index| !room.awaits_return(sim::FactionId::from_index(index))));
+    start(&mut room, &host);
+    assert_eq!(host.status().opponents.len(), 2);
+    assert!(room.is_running());
+}

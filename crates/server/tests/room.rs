@@ -18,6 +18,7 @@ use persist::{
     CommandLog, LOG_FILE, LimitFrom, MatchLock, PersistError, Record, SNAPSHOT_DIR, read_log,
     read_snapshot, snapshot_files,
 };
+use server::maps::Maps;
 use server::message::{Absence, ErrorCode, ErrorMessage, Outgoing, Pause, Person, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Info, Room, RoomConfig};
@@ -39,10 +40,9 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
     let mut world = data::load(&data, "sample").unwrap();
     world.time_limit = time_limit;
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir,
         hash_interval: 2,
@@ -93,6 +93,7 @@ fn join_as(
         name: name.into(),
         faction: faction.into(),
         token: token.into(),
+        scenario: None,
         outbox,
         dropped,
     });
@@ -431,10 +432,9 @@ fn reconnecting_with_the_token_keeps_the_host() {
 /// 세 나라의 판. 나라의 키는 `f1`, `f2`, `f3`이다.
 fn three_seats() -> Room {
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: grid(6, 6, 3, 1),
+        maps: Maps::only(grid(6, 6, 3, 1), Vec::new()),
         seed: 1,
         dir: None,
         hash_interval: 2,
@@ -816,10 +816,9 @@ fn crowded(dir: &Path) -> (Room, World) {
         add_division(&mut world, 0, (n % 20) * 20 + n / 20 % 8, None);
     }
     let room = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: world.clone(),
+        maps: Maps::only(world.clone(), Vec::new()),
         seed: 1,
         dir: Some(dir.to_path_buf()),
         hash_interval: 2,
@@ -1030,10 +1029,9 @@ fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
     let mut world = data::load(&data, "sample").unwrap();
     world.rules.economy.repair_cost += 1;
     let reopened = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir: Some(dir.path().to_path_buf()),
         hash_interval: 2,
@@ -1081,10 +1079,9 @@ fn settings_are_checked_without_persistence_too() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let open = |hash_interval, speeds: Vec<Duration>| {
         Room::open(RoomConfig {
-            policies: Vec::new(),
             fill: false,
             id: "m".into(),
-            world: data::load(&data, "sample").unwrap(),
+            maps: Maps::only(data::load(&data, "sample").unwrap(), Vec::new()),
             seed: 1,
             dir: None,
             hash_interval,
@@ -1139,10 +1136,9 @@ fn rejects_an_old_match_before_repairing_its_tail() {
         Err(persist::PersistError::SimVersion { .. })
     ));
     let opened = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: header.match_id,
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir: Some(dir.path().to_owned()),
         hash_interval: 2,
@@ -1627,10 +1623,9 @@ fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
     world.time_limit = Some(3);
     readable(home.path(), false);
     let opened = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir: Some(dir),
         hash_interval: 2,
@@ -1654,7 +1649,7 @@ fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
         data_hash: world.data_hash(),
     };
     let mut engine = sim::Engine::new(world);
-    let (storage, state, _) = Storage::open(&fresh, header, &mut engine, 2, 4).unwrap();
+    let (storage, state, _) = Storage::open(&fresh, header, &[], &mut engine, 2, 4).unwrap();
     readable(&fresh, false);
     let error = storage.match_key("key".into()).unwrap_err();
     readable(&fresh, true);
@@ -1780,10 +1775,9 @@ fn a_match_name_is_a_plain_directory_name() {
 
 fn open_named(id: &str, dir: Option<PathBuf>) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: id.into(),
-        world: world_of(Some(3)),
+        maps: Maps::only(world_of(Some(3)), Vec::new()),
         seed: 1,
         dir,
         hash_interval: 2,
@@ -1802,10 +1796,9 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
     };
     let open = |time_limit| {
         Room::open(RoomConfig {
-            policies: Vec::new(),
             fill: false,
             id: "m".into(),
-            world: world_of(time_limit),
+            maps: Maps::only(world_of(time_limit), Vec::new()),
             seed: 1,
             dir: None,
             hash_interval: 2,
@@ -1840,10 +1833,9 @@ fn limit(room: &mut Room, client: &Client, ticks: u64) {
 #[test]
 fn the_host_picks_the_time_limit_in_the_lobby() {
     let mut room = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: world_of(None),
+        maps: Maps::only(world_of(None), Vec::new()),
         seed: 1,
         dir: None,
         hash_interval: 2,
@@ -1972,10 +1964,9 @@ fn a_damaged_time_limit_stops_the_room_from_opening() {
         "{error}"
     );
     let opened = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: world_of(None),
+        maps: Maps::only(world_of(None), Vec::new()),
         seed: 1,
         dir: Some(dir.path().to_path_buf()),
         hash_interval: 2,
@@ -2010,10 +2001,9 @@ fn check_and_open(
     Result<Room, OpenError>,
 ) {
     let opened = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: world_of(None),
+        maps: Maps::only(world_of(None), Vec::new()),
         seed: 1,
         dir: Some(dir.to_path_buf()),
         hash_interval: 2,
@@ -2153,10 +2143,9 @@ fn a_match_that_lost_its_first_ticks_may_pick_its_time_limit_again() {
 /// 해시 주기가 서버의 기본값(24)인 샘플 판을 연다.
 fn open_hourly(dir: &Path, world: World) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir: Some(dir.to_path_buf()),
         hash_interval: 24,
@@ -2667,10 +2656,9 @@ fn who_quits_or_has_lost_already_does_not_stop_the_match() {
 
     // 셋이 두는 판에서 하나가 지고도 앉아 있다가 끊긴다.
     let mut room = Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: grid(9, 4, 3, 2),
+        maps: Maps::only(grid(9, 4, 3, 2), Vec::new()),
         seed: 1,
         dir: None,
         hash_interval: 2,

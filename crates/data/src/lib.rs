@@ -80,6 +80,28 @@ pub fn load_with_policies(dir: &Path, scenario: &str) -> Result<(World, Vec<Poli
     Ok((world, policies))
 }
 
+/// 화면에서 고를 수 있는 지도(`menu.yaml`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Menu {
+    /// 시나리오의 이름. 화면에 보이는 차례다.
+    pub maps: Vec<String>,
+    /// 튜토리얼이 여는 지도. `maps` 가운데 하나다.
+    pub tutorial: String,
+}
+
+/// `dir`의 `menu.yaml`을 읽는다. 적힌 시나리오가 있는지는 읽을 때([`load`]) 안다.
+pub fn menu(dir: &Path) -> Result<Menu, LoadError> {
+    let menu: Menu = read_yaml(&dir.join("menu.yaml"))?;
+    if !menu.maps.contains(&menu.tutorial) {
+        return Err(LoadError::Invalid(format!(
+            "menu: tutorial {:?} is not among the maps",
+            menu.tutorial
+        )));
+    }
+    Ok(menu)
+}
+
 /// `rules.yaml`과 `units.yaml`만 읽는다: 규칙, 지형, 유닛 타입만 있고 맵이 없는 세계.
 ///
 /// [`load`]도 이것으로 시작하므로, 맵 생성기가 이 함수로 규칙을 읽으면 서버가 거부하는

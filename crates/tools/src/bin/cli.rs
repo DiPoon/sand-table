@@ -328,6 +328,7 @@ async fn main() -> anyhow::Result<()> {
                 faction: options.faction,
                 player_name: options.name,
                 session_token: options.token,
+                scenario: String::new(),
             }),
             "",
         ))
