@@ -900,6 +900,12 @@ input {
     display: none; /* the own name among the players has the same colour */
   }
 }
+/* With a score, the chip that counts the nations of the computer takes its room from between the others. */
+@media (max-width: 1514px) {
+  .topbar:has(.score:not([hidden])):has(.player.opponents) {
+    column-gap: 3px;
+  }
+}
 /* With a time limit and a nation that can surrender there is the most to show. One who plays alone is the host, whoever asks. */
 @media (max-width: 1420px) {
   .topbar:has(.score:not([hidden])):has(.standing:not([hidden])) .players:not(:has(.player ~ .player:not(.opponents))) .tag {
@@ -907,7 +913,7 @@ input {
   }
 }
 /* The time that is left and the score take more of it: the same at somewhat larger widths, with room for a longer name. */
-@media (min-width: 1421px) and (max-width: 1499px) {
+@media (min-width: 1421px) and (max-width: 1514px) {
   .topbar:has(.score:not([hidden])) .conn.open {
     font-size: 0;
   }
@@ -915,7 +921,7 @@ input {
     display: none;
   }
 }
-@media (min-width: 1561px) and (max-width: 1719px) {
+@media (min-width: 1561px) and (max-width: 1734px) {
   .topbar:has(.score:not([hidden])) {
     column-gap: 5px;
   }

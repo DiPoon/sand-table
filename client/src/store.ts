@@ -691,6 +691,8 @@ export interface Status {
   hostFaction: number; // 0 = nobody connected
   /** Somebody waits on the join screen, and could join a new match. */
   newcomer: boolean;
+  /** The map of the match, by the name of its scenario. */
+  scenario: string;
   players: Player[];
   /** In the lobby: opponents take the factions nobody holds at the start. */
   fillWithOpponents: boolean;
@@ -890,6 +892,7 @@ export function statusFrom(s: MatchStatus): Status {
     hostFaction: s.hostFaction,
     timeLimit: Number(s.timeLimit),
     newcomer: s.newcomer,
+    scenario: s.scenario,
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence, reading: p.reading })),
     fillWithOpponents: s.fillWithOpponents,
     opponents: [...s.opponents],

@@ -136,7 +136,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(21);
+    expect(h.protocolVersion).toBe(22);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -1077,6 +1077,21 @@ describe("Session with the staff", () => {
     expect(ws.closedWith).toBe(1000);
     vi.advanceTimersByTime(3000);
     expect(ws.sent.length, "once each").toBe(before + 4);
+  });
+
+  it("comes back to the faction of the last welcome, not to the one it first joined", () => {
+    const ws = connect();
+    enter(ws, { phase: MatchPhase.LOBBY });
+    const other = { dataHash: new Uint8Array([2]), provinces: [{ key: "q0" }], factions: [{ key: "azure" }, { key: "crimson" }] };
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 2, sessionToken: "t2", static: other, status: { phase: MatchPhase.LOBBY }, matchKey: "m2" } } });
+    staff.answer({});
+    expect(loadSession(storage)).toMatchObject({ faction: "crimson", token: "t2" });
+    ws.drop();
+    vi.advanceTimersByTime(60_000);
+    const back = FakeSocket.all.at(-1)!;
+    expect(back).not.toBe(ws);
+    back.open();
+    expect(back.sent[0].msg).toMatchObject({ case: "hello", value: { faction: "crimson", sessionToken: "t2" } });
   });
 
   it("does not give a new match what waited in the one before it", () => {

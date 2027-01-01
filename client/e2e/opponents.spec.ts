@@ -31,9 +31,9 @@ test.describe("on the map of Europe", () => {
     await join(page, "alice", "poland");
     const rows = page.locator(".lobby li.opponent");
     await expect(rows).toHaveCount(9);
-    await expect(rows.filter({ hasText: "독일" }).locator(".tag")).toHaveText("상대");
+    await expect(rows.filter({ hasText: "독일" }).locator(".tag")).toHaveText("컴퓨터");
     await shot(page, "lobby");
-    const fill = page.getByRole("checkbox", { name: "빈 나라는 상대가 맡는다" });
+    const fill = page.getByRole("checkbox", { name: "빈 나라는 컴퓨터가 맡는다" });
     await expect(fill).toBeChecked();
     await fill.click();
     await expect(rows).toHaveCount(0);
@@ -43,7 +43,7 @@ test.describe("on the map of Europe", () => {
     await page.locator(".lobby button.primary").click();
     await expect(page.locator(".lobby")).toBeHidden();
     await page.locator(".speed", { hasText: "5" }).click();
-    await expect(page.locator(".player.opponents")).toHaveText("상대 9");
+    await expect(page.locator(".player.opponents")).toHaveText("컴퓨터 9");
     // The list of nations, opened while the match runs.
     await page.locator(".standing").click();
     await expect(page.locator(".nations li .tag")).toHaveCount(9);
@@ -68,7 +68,7 @@ test.describe("on the map of Europe", () => {
     await other.goto("/");
     const germany = other.locator('.faction[data-key="germany"]');
     await expect(germany).toBeDisabled();
-    await expect(germany.locator(".faction-state")).toHaveText("상대가 맡음");
+    await expect(germany.locator(".faction-state")).toHaveText("컴퓨터가 맡음");
     await shot2(other, "join");
     await other.close();
 
@@ -86,7 +86,7 @@ test.describe("on the map of Europe", () => {
     }, { intervals: [500], timeout: 15_000 }).toBe(true);
     await page.goto("/"); // the same tab goes back in by itself
     await page.waitForFunction(() => window.sandtable?.store.joined);
-    await expect(page.locator(".player.opponents")).toHaveText("상대 9");
+    await expect(page.locator(".player.opponents")).toHaveText("컴퓨터 9");
     await expect(page.locator(".pause")).toHaveAttribute("data-paused", "true");
     const on = await run(page, 400, `s.tick >= ${tick + 5}`);
     expect(on.ok).toBe(true);
@@ -104,7 +104,7 @@ test.describe("on the symmetric map", () => {
 
   test("turned off in the lobby, the nation stays free for someone who comes later", async ({ page, context }) => {
     await join(page, "alice", "fuzaldhas");
-    const fill = page.getByRole("checkbox", { name: "빈 나라는 상대가 맡는다" });
+    const fill = page.getByRole("checkbox", { name: "빈 나라는 컴퓨터가 맡는다" });
     await expect(page.locator(".lobby li.opponent")).toHaveCount(1);
     await fill.click();
     await expect(fill).not.toBeChecked();

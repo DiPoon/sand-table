@@ -258,8 +258,9 @@ fn a_map_picked_by_the_host_reaches_everybody() {
 /// 같은 나라가 있는 사람부터 앉고, 나머지는 나라의 번호가 아니라 들어온 차례대로 앉는다.
 #[test]
 fn whoever_has_no_such_faction_sits_in_the_order_of_coming() {
+    // 칸의 수는 다르고 제한 시간은 같다: 엔진도 제한 시간과 상관없이 새 지도의 것이어야 한다.
     let from = Map::new(world("from", &["d", "c", "b"], None), Vec::new());
-    let to = Map::new(world("to", &["b", "y", "z"], None), Vec::new());
+    let to = Map::new(world("to", &["b", "y", "z", "w"], None), Vec::new());
     let mut room = Room::open(RoomConfig {
         maps: Maps::of(vec![from, to], None),
         ..config("three", None)
@@ -272,6 +273,7 @@ fn whoever_has_no_such_faction_sits_in_the_order_of_coming() {
     let mut people = people.map(|(_, person)| person.unwrap());
     pick(&mut room, &people[0], "to");
     assert_eq!(people.each_mut().map(|p| p.at().1), ["y", "z", "b"]);
+    assert_eq!(people[0].provinces, Some(64));
 }
 
 /// 호스트가 지도를 아무리 바꿔도, 받지 못하고 있는 사람의 접속은 끊기지 않는다. 마지막 지도만 받는다.

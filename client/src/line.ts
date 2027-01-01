@@ -19,7 +19,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { CancelledWorksSchema, CancelStage, DroppedCommandSchema, StaffCommandsSchema, type StaffOrder, StaffOrderSchema } from "./gen/sandtable/v1/staff_pb";
 import {
-  type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, deltaTick, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS,
+  type ClientMsg, clock, type CommandCmd, type ConnState, decodeServer, deltaTick, encodeClient, type JoinInfo, PROTOCOL_VERSION, RETRY_MS, seatedAs,
 } from "./net";
 import { reshapes } from "./ops";
 import type { Answer, Request } from "./staff-desk";
@@ -723,6 +723,7 @@ export class Line implements LinePort {
       this.begins = !msg.value.keptPlans; // emptied or unreadable ones are there all the same
       this.follow(msg.value.status);
       this.token = msg.value.sessionToken;
+      if (this.begin) this.begin = { ...this.begin, join: seatedAs(this.begin.join, msg.value) };
       this.quiet.clear();
       this.numbers.clear();
       this.numbered = 0;

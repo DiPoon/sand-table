@@ -14,6 +14,7 @@ import {
   type Error as ServerError,
   ServerMessageSchema,
   type ServerMessage,
+  type Welcome,
   CommandResultSchema,
   CommandStatus,
   MatchPhase,
@@ -106,6 +107,13 @@ export interface JoinInfo {
   faction: string; // faction key
   playerName: string;
 }
+
+/**
+ * The way back in after `w`: to the faction it seated us in. That is another one than we joined when the player moved in the
+ * lobby, or when the host picked a map without ours.
+ */
+export const seatedAs = (join: JoinInfo, w: Welcome): JoinInfo =>
+  ({ ...join, faction: w.static?.factions[w.factionId - 1]?.key ?? join.faction });
 
 /** What survives a page reload: who we joined as and the token that proves it. */
 export interface SavedSession extends JoinInfo {
@@ -244,7 +252,7 @@ export class Session {
 
   constructor(
     private readonly store: Store,
-    private readonly join: JoinInfo,
+    private join: JoinInfo,
     private readonly opts: {
       url: string;
       storage: SessionStorageLike;
@@ -449,6 +457,7 @@ export class Session {
       case "welcome":
         this.seen = null;
         s.welcome(m.msg.value);
+        this.join = seatedAs(this.join, m.msg.value);
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
