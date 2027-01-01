@@ -445,7 +445,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   test.setTimeout(180_000);
   const { a, b, close } = await friends(browser, url(8188));
   await join(a, "민수", "france");
-  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
+  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 컴퓨터가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
   await shot(a, "12-lobby");
   await a.setViewportSize({ width: 1280, height: 400 }); // too low for the whole lobby: the button is not under the corps
   await shot(a, "12-lobby-low");
@@ -632,7 +632,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
 
   await test.step("who comes after the end of a match with the computer is sent to the host as well", async () => {
     await b.getByRole("button", { name: "나가기", exact: true }).click();
-    await expect(a.locator(".lobby li .tag", { hasText: "상대" })).toHaveCount(1);
+    await expect(a.locator(".lobby li .tag", { hasText: "컴퓨터" })).toHaveCount(1);
     await start(a);
     await a.locator(".surrender").click();
     await a.getByRole("button", { name: "항복합니다" }).click();
