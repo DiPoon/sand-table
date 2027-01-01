@@ -900,9 +900,9 @@ input {
     display: none; /* the own name among the players has the same colour */
   }
 }
-/* The chip that counts the nations of the computer takes its room from between the others. */
+/* With a score, the chip that counts the nations of the computer takes its room from between the others. */
 @media (max-width: 1514px) {
-  .topbar:has(.player.opponents) {
+  .topbar:has(.score:not([hidden])):has(.player.opponents) {
     column-gap: 3px;
   }
 }
