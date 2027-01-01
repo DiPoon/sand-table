@@ -2612,6 +2612,8 @@ pub enum ProductionProgress {
     Barren = 10,
     /// no more factories while some stand still for want of room
     Idle = 11,
+    /// of those that raise divisions: every hub within reach is one the player fills first (SupplyPlan.rally); of FACTORIES: every province left to build in is
+    Gathering = 12,
 }
 impl ProductionProgress {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2632,6 +2634,7 @@ impl ProductionProgress {
             Self::GivenUp => "PRODUCTION_PROGRESS_GIVEN_UP",
             Self::Barren => "PRODUCTION_PROGRESS_BARREN",
             Self::Idle => "PRODUCTION_PROGRESS_IDLE",
+            Self::Gathering => "PRODUCTION_PROGRESS_GATHERING",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2649,6 +2652,7 @@ impl ProductionProgress {
             "PRODUCTION_PROGRESS_GIVEN_UP" => Some(Self::GivenUp),
             "PRODUCTION_PROGRESS_BARREN" => Some(Self::Barren),
             "PRODUCTION_PROGRESS_IDLE" => Some(Self::Idle),
+            "PRODUCTION_PROGRESS_GATHERING" => Some(Self::Gathering),
             _ => None,
         }
     }

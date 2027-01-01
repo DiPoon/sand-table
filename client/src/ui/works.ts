@@ -94,13 +94,26 @@ export function jobName(store: Store, job: Job): string {
   }
 }
 
+/** Whether the list raises or builds here and holds it for as long as the player gathers products in the province. */
+export function heldWhileGathering(store: Store, job: Job): boolean {
+  const { id, kind, paused, province } = job.works[0];
+  const { held, works } = store.production;
+  return paused && held.has(id) && works.has(id) && (kind === WorkKind.RAISE || kind === WorkKind.FACTORY) && store.supply.rally.includes(province);
+}
+
 /** How a job is getting on, or what holds it up. */
 export function jobStatus(store: Store, job: Job): { text: string; urgent: boolean } {
   const first = job.works[0];
-  if (first.id === 0) return { text: S.work.leftOff, urgent: false };
+  if (first.id === 0) {
+    // The list would go on with a factory, but not where the player gathers products.
+    const list = store.production.list.lines.some((l) => l.kind === ProductionKind.FACTORIES && l.on);
+    const gathers = list && first.kind === WorkKind.FACTORY && store.supply.rally.includes(first.province);
+    return { text: gathers ? S.work.leftWhileGathering : S.work.leftOff, urgent: false };
+  }
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) {
     if (!store.production.held.has(first.id)) return { text: S.work.paused, urgent: false };
+    if (heldWhileGathering(store, job)) return { text: S.work.heldWhileGathering, urgent: false };
     // Where products are gathered first, that is what holds it, unless the line of the stock stands above its own and is not full yet.
     // A railway takes from the end that holds more.
     const stock = (id: number) => store.provinces[id]?.own?.stock ?? 0;
@@ -163,6 +176,7 @@ export function lineStatus(store: Store, row: Row): { taking: boolean; short?: s
   // Works that stand there without getting anything wait for the lines above too.
   const waits = progress === ProductionProgress.WORKING && kind !== ProductionKind.STOCK;
   const why = progress === ProductionProgress.NO_HUB && kind === ProductionKind.FRONT ? S.line.noHubInReach
+    : kind === ProductionKind.FACTORIES && progress === ProductionProgress.GATHERING ? S.line.gathersWhereToBuild
     : kind === ProductionKind.RAILS && progress === ProductionProgress.BARREN && !store.supply.unpaid.length ? S.line.noWider
       : progress === ProductionProgress.BARREN && (kind === ProductionKind.FRONT || kind === ProductionKind.RAISE) ? S.line.nothingToRaise
         : S.line.progress[progress];
@@ -507,7 +521,7 @@ export class WorksPanel {
       track.title = razes ? "" : S.work.progress(whole(job.done), whole(job.total));
       for (const b of [pause, cancel]) b.disabled = pending;
       setText(pause, paused ? S.work.resume : S.work.pause);
-      const pauseHint = paused ? S.work.resumeHint : razes ? S.work.pauseRaze : S.work.pauseHint;
+      const pauseHint = paused ? (heldWhileGathering(store, job) ? S.work.resumeGathered : S.work.resumeHint) : razes ? S.work.pauseRaze : S.work.pauseHint;
       pause.title = pending ? S.work.notYet : pauseHint;
       pause.setAttribute("aria-label", pauseHint);
       pause.onclick = () => this.actions.send([{ case: "pauseWorks", value: { workIds: ids(job), paused: !paused } }]);

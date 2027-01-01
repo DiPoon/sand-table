@@ -5,7 +5,7 @@ import { CommandSchema, Facility, MatchPhase, StaticDataSchema, WorkKind } from 
 import { Lack, ProductionKind as Line, ProductionPlanSchema, ProductionProgress, StaffPlanSchema } from "./gen/sandtable/v1/staff_pb";
 import { type Division, LINES, type OwnProvince, type Rail, Store, StaticInfo, type Work } from "./store";
 import { S } from "./strings";
-import { jobStatus, lineStatus } from "./ui/works";
+import { heldWhileGathering, jobStatus, lineStatus } from "./ui/works";
 import { edgesOf, MAX_WORKS, moved, repairedFrom, standard, switched, type WorksCommand } from "./works";
 
 // Ours are 0–5. 3 is water, 6 is the enemy's.
@@ -133,7 +133,9 @@ describe("a work that is held", () => {
     const said = () => store.works.map((w) => jobStatus(store, store.building.jobs([w])[0]).text);
     expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
     store.supply = { ...store.supply, rally: [1] };
-    expect(said()).toEqual([S.work.heldToGather, S.work.heldForGood, S.work.held, S.work.paused]);
+    expect(said()).toEqual([S.work.heldToGather, S.work.heldWhileGathering, S.work.held, S.work.paused]);
+    const gathers = () => store.works.map((w) => heldWhileGathering(store, store.building.jobs([w])[0]));
+    expect(gathers()).toEqual([false, true, false, false]);
     store.supply = { ...store.supply, rally: [0] }; // the other end of none of these
     expect(said()).toEqual([S.work.held, S.work.held, S.work.held, S.work.paused]);
     // A railway takes from the end that holds more.
@@ -144,10 +146,21 @@ describe("a work that is held", () => {
     expect(said()).toEqual([S.work.heldToGather]);
     // It waits for the stock where that line is above its own.
     const [stock, rest] = [store.production.list.lines.filter((l) => l.kind === Line.STOCK), store.production.list.lines.filter((l) => l.kind !== Line.STOCK)];
-    store.production = { ...store.production, list: { ...store.production.list, lines: [...stock.map((l) => ({ ...l, on: true })), ...rest] } };
+    store.production = { ...store.production, list: { ...store.production.list, lines: [...stock.map((l) => ({ ...l, on: true })), ...rest.map((l) => ({ ...l, on: true }))] } };
+    expect(said()).toEqual([S.work.heldForStock]);
+    // But what the list raises or builds does not go on once the stock is met, for as long as products are gathered there.
+    const railway = store.works;
+    store.works = [{ ...work(2, WorkKind.RAISE, 1), paused: true }, { ...work(3, WorkKind.FACTORY, 1), paused: true }];
+    store.production.works = new Map([[2, Line.RAISE], [3, Line.FACTORIES]]);
+    expect(said()).toEqual([S.work.heldWhileGathering, S.work.heldWhileGathering]);
+    // A railway of the list goes on with what comes from elsewhere.
+    store.works = railway;
+    store.production.works = new Map([[1, Line.RAILS]]);
     expect(said()).toEqual([S.work.heldForStock]);
     const met = { kind: Line.STOCK, progress: ProductionProgress.MET } as (typeof store.production.standings)[number];
     store.production = { ...store.production, standings: [met] };
+    expect(said()).toEqual([S.work.heldForGood]);
+    store.production.works = new Map();
     expect(said()).toEqual([S.work.heldToGather]);
   });
 });
@@ -176,6 +189,22 @@ describe("what was spent before", () => {
     expect(building.jobs([...building.current(), ...left]).map((j) => j.done)).toEqual([5, 0, 40, 25]);
     building.sent(1, building.railway([0, 1])!.cmds[0]);
     expect(building.leftovers()).toHaveLength(1);
+  });
+
+  it("says that the list does not go on with a factory where products are gathered", () => {
+    const store = makeStore();
+    store.provinces[0].own = own({ factoryWork: 90, hubWork: 40 });
+    const said = () => store.building.leftovers().map((w) => [w.kind, jobStatus(store, store.building.jobs([w])[0]).text]);
+    const on = (on: boolean) => {
+      const lines = store.production.list.lines.map((l) => (l.kind === Line.FACTORIES ? { ...l, on } : l));
+      store.production = { ...store.production, list: { ...store.production.list, lines } };
+    };
+    on(true);
+    expect(said()).toEqual([[WorkKind.FACTORY, S.work.leftOff], [WorkKind.HUB, S.work.leftOff]]);
+    store.supply = { ...store.supply, rally: [0] };
+    expect(said()).toEqual([[WorkKind.FACTORY, S.work.leftWhileGathering], [WorkKind.HUB, S.work.leftOff]]);
+    on(false); // nothing waits for the gathering to end
+    expect(said()).toEqual([[WorkKind.FACTORY, S.work.leftOff], [WorkKind.HUB, S.work.leftOff]]);
   });
 });
 
@@ -296,6 +325,10 @@ describe("what a line of the list says", () => {
     expect(says(Line.RAISE)).toContain("창설할 허브가 없음");
     expect(says(Line.FRONT, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 생산 시설도 없음 · 빈 칸 2");
     expect(says(Line.RAISE, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 생산 시설도 없음");
+    // The player gathers products at every hub: that is why no division is made there.
+    expect(says(Line.FRONT, ProductionProgress.GATHERING)).toContain("사단을 만들 허브가 모두 먼저 모으는 칸이라 만들지 않음 · 빈 칸 2");
+    expect(says(Line.RAISE, ProductionProgress.GATHERING)).toContain("사단을 만들 허브가 모두 먼저 모으는 칸이라 만들지 않음");
+    expect(says(Line.FACTORIES, ProductionProgress.GATHERING)).toContain("생산 시설을 지을 칸이 모두 먼저 모으는 칸이라 짓지 않음");
     expect(says(Line.CONNECT, ProductionProgress.BARREN)).toContain("철도를 놓을 생산품이 모자람");
     // Nothing to raise, but not full: what is empty waits for its divisions.
     expect(says(Line.FRONT, ProductionProgress.WORKING, 0n)).toBe("자리로 돌아올 사단을 기다림");

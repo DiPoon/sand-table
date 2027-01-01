@@ -55,7 +55,9 @@ interface ArmyBarState {
 }
 
 /** Why a corps that is to receive new divisions gets none, as long as the player does nothing about it. */
-const BLOCKED: ReadonlySet<ProductionProgress> = new Set([ProductionProgress.NO_HUB, ProductionProgress.BARREN, ProductionProgress.GIVEN_UP]);
+const BLOCKED: ReadonlySet<ProductionProgress> = new Set([
+  ProductionProgress.NO_HUB, ProductionProgress.GATHERING, ProductionProgress.BARREN, ProductionProgress.GIVEN_UP,
+]);
 
 /** What to say of a fleet in one word: what the first of these that any of its ships does. */
 const PRESSING: readonly Doing[] = ["fighting", "retreating", "blocked", "stranded", "moving", "sailing", "damaged", "recovering"];
