@@ -240,6 +240,7 @@ export const S = {
     fallen: "졌습니다",
     chip: "생산 시설",
     more: "100% 이상",
+    moreShort: "100%+",
     chipHint: (share: string | null, limit: string, left: number) =>
       `${share ? `처음 가졌던 생산 시설의 ${share}를` : "처음보다 많은 생산 시설을"} 가지고 있습니다 · ${limit}보다 적어지면, 곧 ${left}레벨을 더 잃으면 항복합니다 · 누르면 나라마다 봅니다`,
   },
