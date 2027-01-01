@@ -75,6 +75,12 @@ pub struct Hello {
     /// opens the map first. In a match of others that is on another map, it is refused (WRONG_SCENARIO).
     #[prost(string, tag="6")]
     pub scenario: ::prost::alloc::string::String,
+    /// Look for an opponent on the map for that (GET /api/menu); faction and scenario are not read, and the seat is the first
+    /// free one. Whoever looks already is the opponent, and the match starts at once. Nobody comes: the computer takes the other
+    /// seat when the time is up (MatchStatus.search_left_ms), or when the one who looks starts the match. Refused (NO_VERSUS) in
+    /// a match that runs and where others are. A session_token the client made up itself tells its second try from a rival.
+    #[prost(bool, tag="7")]
+    pub versus: bool,
 }
 /// Change the map of the match, in the lobby. Only the host. Everybody gets a new Welcome, with the faction they sit in now.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1021,6 +1027,10 @@ pub struct MatchStatus {
     /// the map of the match: the name of its scenario
     #[prost(string, tag="17")]
     pub scenario: ::prost::alloc::string::String,
+    /// In the lobby: someone looks for an opponent (Hello.versus), for this long from now on. Missing = nobody does. It is not
+    /// sent again as the time goes by.
+    #[prost(uint32, optional, tag="18")]
+    pub search_left_ms: ::core::option::Option<u32>,
 }
 /// A player as they were when they did something: the seat may be another's by now.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1618,6 +1628,8 @@ pub enum ErrorCode {
     WrongScenario = 12,
     /// the map has fewer factions than the lobby has players
     TooManyPlayers = 13,
+    /// no opponent can be looked for here now, or someone looks for one and the joiner does not
+    NoVersus = 14,
 }
 impl ErrorCode {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1640,6 +1652,7 @@ impl ErrorCode {
             Self::InvalidTimeLimit => "ERROR_CODE_INVALID_TIME_LIMIT",
             Self::WrongScenario => "ERROR_CODE_WRONG_SCENARIO",
             Self::TooManyPlayers => "ERROR_CODE_TOO_MANY_PLAYERS",
+            Self::NoVersus => "ERROR_CODE_NO_VERSUS",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1659,6 +1672,7 @@ impl ErrorCode {
             "ERROR_CODE_INVALID_TIME_LIMIT" => Some(Self::InvalidTimeLimit),
             "ERROR_CODE_WRONG_SCENARIO" => Some(Self::WrongScenario),
             "ERROR_CODE_TOO_MANY_PLAYERS" => Some(Self::TooManyPlayers),
+            "ERROR_CODE_NO_VERSUS" => Some(Self::NoVersus),
             _ => None,
         }
     }

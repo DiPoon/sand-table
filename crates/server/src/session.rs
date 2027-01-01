@@ -107,9 +107,10 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
     let join = Event::Join {
         client,
         name: hello.player_name,
-        faction: hello.faction,
+        faction: hello.faction.into(),
         token: hello.session_token,
         scenario: (!hello.scenario.is_empty()).then(|| hello.scenario.into()),
+        versus: hello.versus,
         outbox,
         dropped,
     };
@@ -404,6 +405,7 @@ mod tests {
             scenario: String::new(),
             time_limit: None,
             fill: true,
+            searching: false,
             phase: Phase::Lobby,
             tick: 0,
             host: None,

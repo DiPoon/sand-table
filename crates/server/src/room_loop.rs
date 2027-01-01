@@ -142,6 +142,8 @@ async fn run(
     let mut waits: Vec<Option<Instant>> = vec![None; room.world().factions.len()];
     // 들어올 자리가 없어 기다리는 사람을 언제까지 있는 것으로 보는가.
     let mut newcomer_until: Option<Instant> = None;
+    // 대전의 상대를 언제까지 찾는가.
+    let mut search_until: Option<Instant> = None;
     loop {
         // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
         seat::fill(&mut room, &seats);
@@ -154,6 +156,9 @@ async fn run(
                 .awaits_return(FactionId::from_index(index))
                 .then(|| wait.unwrap_or_else(|| Instant::now() + RETURN_WAIT));
         }
+        search_until = room
+            .search_left()
+            .map(|left| search_until.unwrap_or_else(|| Instant::now() + left));
         let ends = waits.iter().enumerate();
         let first_end = ends
             .filter_map(|(index, wait)| Some(((*wait)?, index)))
@@ -171,19 +176,9 @@ async fn run(
                 // 핸들이 모두 사라졌다: 서버가 끝나는 중이다.
                 let Some(event) = event else { break };
                 let interval = room.interval();
+                tell_search_left(&mut room, search_until);
                 room.handle(event);
-                let written = if room.map_wanted() {
-                    tokio::task::block_in_place(|| room.change_map())
-                } else if room.rematch_wanted() {
-                    tokio::task::block_in_place(|| room.rematch())
-                } else if room.limit_unsaved() {
-                    tokio::task::block_in_place(|| room.save_time_limit())
-                } else if room.stop_wanted() {
-                    tokio::task::block_in_place(|| room.stop())
-                } else {
-                    Ok(())
-                };
-                if let Err(e) = written {
+                if let Err(e) = write_what_is_wanted(&mut room) {
                     tracing::error!(room = %room.id(), error = %e, "match stopped");
                     failure = Some(e);
                     break;
@@ -197,8 +192,18 @@ async fn run(
             // 틱보다 먼저 본다. 틱이 늘 늦는 판도 제때 멈춘다.
             () = tokio::time::sleep_until(first_end.map_or(next_tick, |(end, _)| end)), if first_end.is_some() => {
                 if let Some((_, index)) = first_end {
+                    tell_search_left(&mut room, search_until);
                     room.stop_awaiting(FactionId::from_index(index));
+                    // 상대를 찾던 사람이 돌아오지 않으면 지도를 되돌린다.
+                    if let Err(e) = write_what_is_wanted(&mut room) {
+                        tracing::error!(room = %room.id(), error = %e, "match stopped");
+                        failure = Some(e);
+                        break;
+                    }
                 }
+            }
+            () = tokio::time::sleep_until(search_until.unwrap_or(next_tick)), if search_until.is_some() => {
+                room.set_search_left(Duration::ZERO);
             }
             // 핸들이 모두 사라지면 오류가 오고, 그때는 이 갈래를 건너뛴다. 끝내는 것은 위의 `events`가 한다.
             Ok(()) = knocks.changed() => {
@@ -236,6 +241,29 @@ async fn run(
     (room, result)
 }
 
+/// 상대를 찾는 남은 시간을 방에 적는다. 때가 지났어도 0으로 적지는 않는다: 그만 찾게 하는 것은 타이머의 일이다.
+fn tell_search_left(room: &mut Room, until: Option<Instant>) {
+    if let Some(until) = until {
+        let left = until.saturating_duration_since(Instant::now());
+        room.set_search_left(left.max(Duration::from_millis(1)));
+    }
+}
+
+/// 방이 디스크에 쓰려고 미뤄 둔 일을 한다. 실패하면 방을 멈춰야 한다.
+fn write_what_is_wanted(room: &mut Room) -> Result<(), PersistError> {
+    if room.map_wanted() {
+        tokio::task::block_in_place(|| room.change_map())
+    } else if room.rematch_wanted() {
+        tokio::task::block_in_place(|| room.rematch())
+    } else if room.limit_unsaved() {
+        tokio::task::block_in_place(|| room.save_time_limit())
+    } else if room.stop_wanted() {
+        tokio::task::block_in_place(|| room.stop())
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -244,8 +272,8 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
-    use crate::maps::Maps;
-    use crate::message::{ErrorMessage, Outgoing, Pause, Status};
+    use crate::maps::{Map, Maps};
+    use crate::message::{ErrorMessage, Outgoing, Pause, Phase, Status};
     use crate::outbox::{self, OUTBOX_CAPACITY};
     use crate::room::{ClientId, RoomConfig};
 
@@ -261,6 +289,7 @@ mod tests {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         Room::open(RoomConfig {
             fill: false,
+            search: Duration::ZERO,
             id: "m".into(),
             maps: Maps::only(data::load(&data, "sample").unwrap(), Vec::new()),
             seed: 1,
@@ -298,6 +327,7 @@ mod tests {
                 faction: faction.into(),
                 token: String::new(),
                 scenario: None,
+                versus: false,
                 outbox,
                 dropped,
             };
@@ -393,6 +423,7 @@ mod tests {
                 faction: faction.into(),
                 token: String::new(),
                 scenario: None,
+                versus: false,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -470,6 +501,7 @@ mod tests {
                 faction: faction.into(),
                 token: String::new(),
                 scenario: None,
+                versus: false,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -496,6 +528,69 @@ mod tests {
         task.abort();
     }
 
+    /// 상대를 찾는 시간은 누른 때부터 센다: 그사이의 일이 늘리지 않고, 새로 고친 사람은 남은 만큼을 듣는다. 다 되면 상대가
+    /// 맡는다.
+    #[tokio::test(start_paused = true)]
+    async fn the_search_ends_when_its_time_is_up() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let map = Map::new(data::load(&data, "sample").unwrap(), Vec::new());
+        let room = Room::open(RoomConfig {
+            id: "m".into(),
+            maps: Maps::of(vec![map], None, Some("sample".into())),
+            seed: 1,
+            dir: None,
+            hash_interval: 1,
+            snapshot_interval: 1000,
+            speeds: vec![Duration::from_secs(3600)],
+            fill: false,
+            search: Duration::from_secs(30),
+        });
+        let (handle, task) = spawn(room.unwrap(), std::future::pending());
+        let join = async |client, token: String, versus| {
+            let (outbox, mut queue) = outbox::channel(OUTBOX_CAPACITY);
+            let event = Event::Join {
+                client,
+                name: "a".into(),
+                faction: "azure".into(),
+                token,
+                scenario: None,
+                versus,
+                outbox,
+                dropped: oneshot::channel().0,
+            };
+            assert!(handle.send(event).await);
+            match queue.recv().await {
+                Some(Outgoing::Welcome { status, token, .. }) => (
+                    queue,
+                    token,
+                    status.search_left.unwrap().as_secs_f64().round(),
+                ),
+                other => panic!("not welcome: {other:?}"),
+            }
+        };
+        let seconds = Duration::from_secs;
+        let (_first, token, left) = join(HOST, String::new(), true).await;
+        assert_eq!(left, 30.0);
+        tokio::time::sleep(seconds(10)).await;
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+        tokio::time::sleep(seconds(2)).await;
+        let (mut queue, _, left) = join(GUEST, token, false).await;
+        assert_eq!(left, 18.0);
+        tokio::time::sleep(seconds(17)).await;
+        assert!(handle.info().searching);
+        tokio::time::sleep(seconds(2)).await;
+        let info = handle.info();
+        assert!(!info.searching && info.phase == Phase::Running && info.factions[1].opponent);
+
+        // 그동안 상태는 달라질 때만 갔다.
+        let mut got = Vec::new();
+        while let Ok(message) = queue.try_recv() {
+            got.push(message);
+        }
+        assert!(statuses(&got).count() <= 3, "{}", statuses(&got).count());
+        task.abort();
+    }
+
     /// 들어올 자리가 없는 사람이 거듭 말하는 동안 있는 것으로 보고, 6초 동안 말이 없으면 떠난 것으로 본다. 쏟아 말해도
     /// 방이 내보내는 것은 바뀔 때의 상태 하나씩이다.
     #[tokio::test(start_paused = true)]
@@ -509,6 +604,7 @@ mod tests {
             faction: "azure".into(),
             token: String::new(),
             scenario: None,
+            versus: false,
             outbox,
             dropped: oneshot::channel().0,
         };
@@ -580,6 +676,7 @@ mod tests {
                 faction: "azure".into(),
                 token: String::new(),
                 scenario: None,
+                versus: false,
                 outbox,
                 dropped: oneshot::channel().0,
             };

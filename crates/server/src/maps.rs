@@ -71,12 +71,13 @@ pub struct Maps {
     /// 아무도 고르지 않은 새 방이 여는 지도.
     first: Arc<Map>,
     tutorial: Option<String>,
+    versus: Option<String>,
 }
 
 impl Maps {
     /// 지도가 하나뿐인 목록. 테스트와 도구가 쓴다.
     pub fn only(world: World, policies: Vec<Written>) -> Arc<Maps> {
-        Maps::of(vec![Map::new(world, policies)], None)
+        Maps::of(vec![Map::new(world, policies)], None, None)
     }
 
     /// 읽어 둔 지도들의 목록. 첫 번째를 새 방이 연다.
@@ -84,13 +85,14 @@ impl Maps {
     /// # Panics
     ///
     /// 지도가 하나도 없으면 멈춘다.
-    pub fn of(maps: Vec<Map>, tutorial: Option<String>) -> Arc<Maps> {
+    pub fn of(maps: Vec<Map>, tutorial: Option<String>, versus: Option<String>) -> Arc<Maps> {
         let maps: Vec<Arc<Map>> = maps.into_iter().map(Arc::new).collect();
         let first = Arc::clone(maps.first().expect("지도는 하나 이상이다"));
         Arc::new(Maps {
             maps,
             first,
             tutorial,
+            versus,
         })
     }
 
@@ -99,6 +101,7 @@ impl Maps {
         let Menu {
             maps: mut names,
             tutorial,
+            versus,
         } = data::menu(dir)?;
         if !names.iter().any(|name| name == first) {
             names.push(first.to_string());
@@ -120,6 +123,7 @@ impl Maps {
             first: Arc::clone(first.expect("바로 위에서 더했다")),
             maps,
             tutorial: Some(tutorial),
+            versus: Some(versus),
         }))
     }
 
@@ -136,6 +140,11 @@ impl Maps {
     /// 튜토리얼이 여는 지도의 이름.
     pub fn tutorial(&self) -> Option<&str> {
         self.tutorial.as_deref()
+    }
+
+    /// 대전이 여는 지도의 이름.
+    pub fn versus(&self) -> Option<&str> {
+        self.versus.as_deref()
     }
 
     /// 화면에 보이는 차례로 전부.

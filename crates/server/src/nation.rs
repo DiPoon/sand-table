@@ -149,11 +149,22 @@ pub(crate) struct Player {
 impl Player {
     /// 이 자리를 이어받을 토큰인가.
     pub(crate) fn is_proven_by(&self, token: &str) -> bool {
-        !token.is_empty() && (token == self.token || token == self.came_with)
+        is_one_of(token, [&self.token, &self.came_with])
     }
 }
 
-/// 시작한 판에서 자리를 비운 사람. 자리는 비어 있고, 누가 앉으면 지워진다.
+impl Departed {
+    /// 나간 사람이 내는 토큰인가.
+    pub(crate) fn is_proven_by(&self, token: &str) -> bool {
+        is_one_of(token, self.tokens.each_ref())
+    }
+}
+
+fn is_one_of(token: &str, known: [&String; 2]) -> bool {
+    !token.is_empty() && known.into_iter().any(|known| known == token)
+}
+
+/// 시작한 판이나 대전의 상대를 찾던 대기실에서 자리를 비운 사람. 자리는 비어 있고, 누가 앉으면 지워진다.
 #[derive(Debug)]
 pub(crate) struct Departed {
     pub(crate) name: String,
@@ -163,6 +174,9 @@ pub(crate) struct Departed {
     pub(crate) quit: bool,
     /// 첫 판 따라 하기를 읽던 중인가. 같은 사람이 돌아오면 이어 읽는다.
     pub(crate) reading: bool,
+    /// 그 사람의 토큰들([`Player::token`], [`Player::came_with`]). 상대를 찾던 사람은 이것으로 알아본다: 아무나 그 자리에
+    /// 앉으면 안 된다.
+    pub(crate) tokens: [String; 2],
 }
 
 /// 나간 사람의 차례. 그 사람이 돌아오면 이어받아, 먼저 들어와 호스트였던 사람은 다시 호스트가 된다.

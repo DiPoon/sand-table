@@ -204,7 +204,6 @@ fn march(seq: u32, division: u32, to: u32) -> pb::ClientMessage {
 
 impl Player {
     async fn dial(url: &str, faction: &str, token: &str) -> Player {
-        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
         let hello = pb::Hello {
             protocol_version: proto::PROTOCOL_VERSION,
             match_id: "m".into(),
@@ -213,6 +212,11 @@ impl Player {
             session_token: token.into(),
             ..Default::default()
         };
+        Player::dial_with(url, hello).await
+    }
+
+    async fn dial_with(url: &str, hello: pb::Hello) -> Player {
+        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
         socket
             .send(binary(&client_message(pb::client_message::Msg::Hello(
                 hello,
@@ -345,6 +349,7 @@ fn faction_info(key: &str, name: &str, player: Option<&str>) -> FactionInfo {
 fn config(dir: Option<PathBuf>, speeds: Vec<Duration>) -> RoomConfig {
     RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(sample_world(), Vec::new()),
         seed: 42,
@@ -360,6 +365,7 @@ fn config(dir: Option<PathBuf>, speeds: Vec<Duration>) -> RoomConfig {
 async fn a_newcomer_who_asks_is_told_to_the_host() {
     let filled = RoomConfig {
         fill: true,
+        search: Duration::ZERO,
         ..config(None, vec![Duration::from_secs(3600)])
     };
     let server = TestServer::start(filled, None).await;
@@ -397,7 +403,7 @@ async fn the_map_is_picked_over_the_wire() {
     three.time_limit = Some(900);
     let maps = [sample_world(), three].map(|world| Map::new(world, Vec::new()));
     let config = RoomConfig {
-        maps: Maps::of(maps.into(), Some("sample".into())),
+        maps: Maps::of(maps.into(), Some("sample".into()), None),
         ..config(None, vec![Duration::from_millis(20)])
     };
     let server = TestServer::start(config, None).await;
@@ -465,6 +471,47 @@ async fn the_map_is_picked_over_the_wire() {
     .await;
 }
 
+/// 대전을 누른 사람은 남은 시간을 듣고, 밖에서는 찾는 사람이 있다는 것만 보인다. 둘째가 누르면 둘 다 시작을 듣는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_find_each_other_over_the_wire() {
+    let map = Map::new(sample_world(), Vec::new());
+    let config = RoomConfig {
+        maps: Maps::of(vec![map], None, Some("sample".into())),
+        search: Duration::from_secs(600),
+        ..config(None, vec![Duration::from_millis(20)])
+    };
+    let server = TestServer::start(config, None).await;
+    let (_, menu, _) = get(server.addr, "/api/menu").await.json::<MenuInfo>();
+    assert_eq!(menu.unwrap().versus.as_deref(), Some("sample"));
+    let versus = || pb::Hello {
+        protocol_version: proto::PROTOCOL_VERSION,
+        match_id: "m".into(),
+        player_name: "p".into(),
+        versus: true,
+        ..Default::default()
+    };
+    let mut a = Player::dial_with(&server.url(), versus()).await;
+    a.pump("the search", |p| {
+        let left = p.status.as_ref().and_then(|s| s.search_left_ms);
+        left.is_some_and(|ms| ms > 0 && ms <= 600_000)
+    })
+    .await;
+    let info = server.match_info("m").await.1.unwrap();
+    assert!(info.searching && info.host.is_none());
+    assert!(info.factions.iter().all(|f| f.taken && f.player.is_none()));
+    let mut b = Player::dial_with(&server.url(), versus()).await;
+    for player in [&mut a, &mut b] {
+        player
+            .pump("the match", |p| {
+                let status = p.status.as_ref();
+                p.phase() == pb::MatchPhase::Running
+                    && status.is_some_and(|s| s.search_left_ms.is_none() && s.players.len() == 2)
+            })
+            .await;
+    }
+    assert!(!server.match_info("m").await.1.unwrap().searching);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_whole_match_over_the_wire() {
     let dir = match_dir();
@@ -480,6 +527,7 @@ async fn a_whole_match_over_the_wire() {
         scenario: "sample".into(),
         time_limit: 0,
         fill: false,
+        searching: false,
         phase: "LOBBY".into(),
         tick: 0,
         host: None,

@@ -4,6 +4,7 @@
 //! Protobuf로 바꾼다([`crate::wire`]).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use sim::{Defeat, FactionId, Outcome, RejectReason};
 use view::{Delta, View};
@@ -58,6 +59,8 @@ pub enum ErrorCode {
     WrongScenario,
     /// 그 지도의 나라가 대기실의 사람보다 적다.
     TooManyPlayers,
+    /// 지금은 대전을 시작할 수 없거나, 상대를 찾는 사람이 있는데 들어오려는 사람은 찾지 않는다.
+    NoVersus,
     /// 송신 큐가 넘쳤다.
     SlowConsumer,
     /// 서버가 멈춘다.
@@ -153,6 +156,8 @@ pub struct Status {
     pub time_limit: Option<u64>,
     /// 들어올 자리가 없어 접속 화면에서 기다리는 사람이 있는가. 새 판을 열면 들어올 수 있을 때만이다.
     pub newcomer: bool,
+    /// 대기실에서 대전의 상대를 찾고 있으면 그 남은 시간. 시간이 가는 것만으로는 다시 보내지 않는다.
+    pub search_left: Option<Duration>,
 }
 
 /// 끝난 판의 결과. 상대의 생산량과 잃은 사단의 수는 여기서 처음 보인다.

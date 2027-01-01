@@ -63,6 +63,8 @@ pub struct RoomConfig {
     pub speeds: Vec<Duration>,
     /// 빈 진영을 상대가 맡는가의 처음 값. 호스트가 대기실에서 바꿀 수 있다.
     pub fill: bool,
+    /// 대전의 상대를 찾는 시간. 0이면 찾지 않고 바로 상대가 맡는다.
+    pub search: Duration,
 }
 
 /// 접속 하나를 가리키는 번호. 서버가 접속마다 새로 붙인다.
@@ -79,12 +81,14 @@ pub enum Event {
         /// 참가자의 이름.
         name: String,
         /// 잡으려는 진영의 키.
-        faction: String,
+        faction: Box<str>,
         /// 다시 접속할 때의 토큰. 처음이면 빈 문자열.
         token: String,
         /// 그 진영이 있는 지도. `None`이면 방의 지금 지도다. 아무도 없는 대기실이나 끝난 판이면 이 지도로 새로 연다.
-        /// `String`보다 작은 `Box<str>`에 담는다: 이 열거형의 크기는 가장 큰 일이 정한다.
+        /// 이것과 진영의 키는 `String`보다 작은 `Box<str>`에 담는다: 이 열거형의 크기는 가장 큰 일이 정한다.
         scenario: Option<Box<str>>,
+        /// 대전의 상대를 찾는가. 그러면 진영과 지도는 보지 않는다.
+        versus: bool,
         /// 이 접속의 송신 큐. 방이 버리면 세션의 쓰기 태스크가 연결을 닫는다.
         outbox: Outbox,
         /// 송신 큐가 넘쳐 끊을 때, 그 이유를 큐 밖으로 알리는 통로.
@@ -236,6 +240,8 @@ pub struct Info {
     pub time_limit: Option<u64>,
     /// 시작할 때 빈 진영을 상대가 맡는가.
     pub fill: bool,
+    /// 대전의 상대를 찾는 대기실인가. 그러면 누가 있는지 적지 않는다: 붙기 전에 상대를 보고 고르지 않게 한다.
+    pub searching: bool,
     /// 단계.
     pub phase: Phase,
     /// 지금 틱.
@@ -285,9 +291,10 @@ const MOST_TURNS: usize = 64;
 struct Hello {
     client: ClientId,
     name: String,
-    faction: String,
+    faction: Box<str>,
     token: String,
     scenario: Option<Box<str>>,
+    versus: bool,
     outbox: Outbox,
     dropped: oneshot::Sender<ErrorMessage>,
 }
@@ -316,6 +323,15 @@ struct Wanted {
     map: Arc<Map>,
     /// 이 지도를 정해 들어오려던 접속. 연 다음에 앉힌다.
     then: Option<Box<Hello>>,
+}
+
+/// 대전의 상대를 찾는 대기실([`Event::Join`]의 `versus`). 앉은 사람은 찾는 사람이고, 막 끊긴 사람은 3초를 기다린다.
+#[derive(Debug)]
+struct Search {
+    /// 남은 시간. 방은 시계를 보지 않으므로 루프가 일마다 새로 적는다([`Room::set_search_left`]).
+    left: Duration,
+    /// 찾기 전의 지도와 "빈 진영을 상대가 맡는다". 찾던 사람이 나가면 되돌린다.
+    before: (Arc<Map>, bool),
 }
 
 /// 큐에서 다음 틱을 기다리는 명령.
@@ -377,6 +393,10 @@ pub struct Room {
     newcomer: bool,
     /// 시작할 때 빈 진영을 상대가 맡는가.
     fill: bool,
+    /// 대전의 상대를 찾는 시간의 처음 값.
+    search_time: Duration,
+    /// 대전의 상대를 찾는 중이면 그것. 대기실에서만 있다.
+    search: Option<Search>,
     /// 사람이 더 할 것이 없어 앉은 사람 모두에게 전체 지도를 보이는가. 한 번 켜지면 새 판을 열 때까지 그대로다.
     /// 켜는 곳은 [`Room::reveal`]이다.
     revealed: bool,
@@ -414,6 +434,7 @@ impl Room {
             snapshot_interval,
             speeds,
             fill,
+            search: search_time,
         } = config;
         // 영속성을 끈 판도 같은 설정을 받는다(옛 Go 서버와 같다. 검사의 순서도 같다).
         if hash_interval == 0
@@ -499,6 +520,7 @@ impl Room {
             scenario: String::new(),
             time_limit: None,
             fill,
+            searching: false,
             phase: Phase::Lobby,
             host: None,
             tick: 0,
@@ -530,6 +552,8 @@ impl Room {
             joins: 0,
             newcomer: false,
             fill,
+            search_time,
+            search: None,
             revealed: false,
             limit,
             scene: None,
@@ -896,13 +920,15 @@ impl Room {
                 name: left.name.clone(),
                 order: left.order,
             });
-            if self.phase == Phase::Running {
+            // 상대를 찾다가 스스로 나간 사람은 기다리지 않는다.
+            if self.phase == Phase::Running || (self.search.is_some() && !quit) {
                 self.nations[index].seat.departed = Some(Departed {
                     name: left.name.clone(),
                     // 조용하던 사람은 이미 없는 사람이다. 새로 기다리지 않는다.
-                    awaited: !left.quiet,
+                    awaited: !left.quiet || self.search.is_some(),
                     quit,
                     reading: left.reading,
+                    tokens: [left.token.clone(), left.came_with.clone()],
                 });
             }
             // 먼저 올린다. 접속이 닫힌 것을 본 사람이 곧바로 물어도 자리가 잡혔다고 답하지 않게.
@@ -1003,6 +1029,7 @@ impl Room {
                 }),
             time_limit: self.limit,
             newcomer: self.newcomer,
+            search_left: self.search.as_ref().map(|search| search.left),
         }
     }
 
@@ -1025,7 +1052,8 @@ impl Room {
                     let silent = player.quiet.then_some(Absence::Silent);
                     (&player.name, player.reading, silent)
                 }
-                (None, Some(gone)) if !gone.quit => {
+                // 상대를 찾다가 끊긴 사람은 아직 누구의 상대도 아니다.
+                (None, Some(gone)) if !gone.quit && self.search.is_none() => {
                     let away = (!gone.awaited).then_some(Absence::Gone);
                     (&gone.name, gone.reading, away)
                 }
@@ -1067,7 +1095,10 @@ impl Room {
             return;
         };
         departed.awaited = false;
-        if !departed.quit {
+        if self.search.is_some() {
+            self.nations[faction.index()].seat.departed = None;
+            self.go_on_searching();
+        } else if !departed.quit {
             self.lose(faction.index());
         }
         self.status_dirty = true;
@@ -1121,6 +1152,7 @@ impl Room {
 
     /// `GET /api/match`가 읽을 요약을 새로 올린다.
     fn publish_info(&mut self) {
+        let searching = self.search.is_some();
         let factions = self
             .engine
             .world()
@@ -1130,9 +1162,12 @@ impl Room {
             .map(|(faction, nation)| FactionSlot {
                 key: faction.key.clone(),
                 name: faction.name.clone(),
-                player: nation.seat.player.as_ref().map(|p| p.name.clone()),
+                player: match &nation.seat.player {
+                    Some(player) if !searching => Some(player.name.clone()),
+                    _ => None,
+                },
                 away: match &nation.seat.departed {
-                    Some(gone) if !gone.quit => Some(gone.name.clone()),
+                    Some(gone) if !gone.quit && !searching => Some(gone.name.clone()),
                     _ => None,
                 },
                 opponent: nation.led,
@@ -1143,9 +1178,10 @@ impl Room {
             scenario: self.map.scenario().into(),
             time_limit: self.limit,
             fill: self.fill,
+            searching,
             phase: self.phase,
             tick: self.state.tick,
-            host: self.host().map(|host| host.name),
+            host: self.host().filter(|_| !searching).map(|host| host.name),
             factions,
         };
         // 받는 쪽이 없어도(HTTP 서버가 없는 테스트) 값은 남겨 둔다.
@@ -1163,6 +1199,7 @@ impl Room {
                 faction,
                 token,
                 scenario,
+                versus,
                 outbox,
                 dropped,
             } => {
@@ -1172,6 +1209,7 @@ impl Room {
                     faction,
                     token,
                     scenario,
+                    versus,
                     outbox,
                     dropped,
                 };
@@ -1191,6 +1229,7 @@ impl Room {
                         tracing::info!(name = %player.name, "player quit");
                     }
                     self.drop_player(index, true);
+                    self.go_on_searching();
                 }
             }
             Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
@@ -1237,8 +1276,7 @@ impl Room {
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
             Event::SetTimeLimit { client, ticks } => self.set_time_limit(client, ticks),
             Event::SetOpponents { client, fill } => {
-                if self.as_host(client).is_some() && self.phase == Phase::Lobby && self.fill != fill
-                {
+                if self.as_host(client).is_some() && self.in_open_lobby() && self.fill != fill {
                     self.fill = fill;
                     self.status_dirty = true;
                 }
@@ -1280,13 +1318,15 @@ impl Room {
         let Hello {
             client,
             name,
-            faction: faction_key,
+            faction: _,
             token,
             scenario: _,
+            versus,
             outbox,
             dropped,
         } = hello;
         let refuse = |code, message| refuse(&outbox, code, message);
+        let faction_key = self.map.world.factions[index].key.clone();
 
         // 시작할 때 비어 있던 나라는 그 판이 끝날 때까지 상대가 맡는다.
         if self.nations[index].led {
@@ -1362,6 +1402,15 @@ impl Room {
             outbox,
             dropped: Some(dropped),
         });
+        if versus && self.search.is_none() {
+            self.search = Some(Search {
+                left: self.search_time,
+                before: (Arc::clone(&self.map), self.fill),
+            });
+            self.fill = true;
+            tracing::info!(room = %self.id, "looking for an opponent");
+        }
+        self.go_on_searching();
         self.welcome(index, token, view);
         self.status_dirty = true;
     }
@@ -1371,6 +1420,12 @@ impl Room {
     /// 지도를 정해 온 사람에게 방이 비어 있으면(아무도 없는 대기실이나 끝난 판) 그 지도로 새로 연다. 흐르는 판은 비어 있어도
     /// 접지 않는다.
     fn find_seat(&self, hello: &Hello) -> Result<Door, (ErrorCode, String)> {
+        if self.search.is_some() {
+            return self.find_rival_seat(hello);
+        }
+        if hello.versus {
+            return self.find_versus_seat();
+        }
         let map = match hello.scenario.as_deref() {
             None => &self.map,
             Some(asked) => self
@@ -1382,12 +1437,7 @@ impl Room {
             let message = format!("unknown faction {:?}", hello.faction);
             (ErrorCode::UnknownFaction, message)
         })?;
-        let empty = self.phase != Phase::Running && self.players().next().is_none();
-        // 앞에 있던 사람이 제한 시간을 바꿔 둔 대기실도 새로 연다.
-        let fresh = self.phase == Phase::Lobby
-            && *map == self.map
-            && self.limit == self.map.world.time_limit;
-        if hello.scenario.is_some() && empty && !fresh {
+        if hello.scenario.is_some() && self.is_free() && !self.is_fresh(map) {
             return Ok(Door::Open(Arc::clone(map)));
         }
         if *map != self.map {
@@ -1397,12 +1447,111 @@ impl Room {
         Ok(Door::Seat(index))
     }
 
+    /// 아무도 없는 대기실이나 끝난 판인가. 들어오는 사람이 지도를 정할 수 있다.
+    fn is_free(&self) -> bool {
+        self.phase != Phase::Running && self.players().next().is_none()
+    }
+
+    /// 지도 `map`을 막 연 그대로인 대기실인가. 앞에 있던 사람이 제한 시간을 바꿔 두었으면 아니다.
+    fn is_fresh(&self, map: &Map) -> bool {
+        self.phase == Phase::Lobby && *map == *self.map && self.limit == self.map.world.time_limit
+    }
+
+    /// 대전의 상대를 처음 찾는 사람의 자리. 방이 비어 있어야 한다. 흐르는 판은 비어 있어도 접지 않는다.
+    fn find_versus_seat(&self) -> Result<Door, (ErrorCode, String)> {
+        let refuse = |why: &str| (ErrorCode::NoVersus, why.to_string());
+        let map = self.maps.versus().and_then(|name| self.maps.get(name));
+        let map = map.ok_or_else(|| refuse("this server has no map for a versus match"))?;
+        if !self.is_free() {
+            return Err(refuse("there is a match here already"));
+        }
+        Ok(match self.is_fresh(map) {
+            true => Door::Seat(0),
+            false => Door::Open(Arc::clone(map)),
+        })
+    }
+
+    /// 누가 상대를 찾는 대기실에 온 사람의 자리. 찾던 사람이 돌아왔으면 그 자리이고, 아니면 함께 찾는 사람만 남은 자리에
+    /// 앉는다. 막 끊긴 사람의 자리는 그 사람을 기다린다.
+    fn find_rival_seat(&self, hello: &Hello) -> Result<Door, (ErrorCode, String)> {
+        let own = |n: &Nation| {
+            let here = n.seat.player.as_ref();
+            let gone = n.seat.departed.as_ref();
+            here.is_some_and(|p| p.is_proven_by(&hello.token))
+                || gone.is_some_and(|d| d.is_proven_by(&hello.token))
+        };
+        let free = |n: &Nation| n.seat.player.is_none() && n.seat.departed.is_none();
+        let refuse = |why: &str| (ErrorCode::NoVersus, why.to_string());
+        if let Some(index) = self.nations.iter().position(own) {
+            return Ok(Door::Seat(index));
+        }
+        if !hello.versus {
+            return Err(refuse("someone looks for an opponent here"));
+        }
+        let index = self.nations.iter().position(free);
+        let index = index.ok_or_else(|| refuse("two have found each other already"))?;
+        Ok(Door::Seat(index))
+    }
+
+    /// 대전의 상대를 찾는 중인가.
+    pub fn is_searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// 상대를 찾는 남은 시간. 찾지 않거나 시간이 다 됐으면 `None`이다.
+    pub fn search_left(&self) -> Option<Duration> {
+        let left = self.search.as_ref()?.left;
+        (!left.is_zero()).then_some(left)
+    }
+
+    /// 상대를 찾는 남은 시간을 적는다. 시간이 가는 것만으로는 상태를 보내지 않는다. 0이면 그만 찾는다.
+    pub fn set_search_left(&mut self, left: Duration) {
+        if let Some(search) = &mut self.search {
+            search.left = left;
+            if left.is_zero() {
+                self.go_on_searching();
+            }
+        }
+    }
+
+    /// 상대를 찾는 대기실을 지금의 사람들로 다시 본다. 자리가 다 찼거나 그만 찾을 때가 되었으면 시작하고, 아무도 남지 않았으면
+    /// 찾기 전으로 되돌린다. 막 끊긴 사람이 있으면 돌아오거나 기다림이 끝날 때까지 둔다.
+    fn go_on_searching(&mut self) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let people = self.players().count();
+        let awaited = self.nations.iter().any(|n| n.seat.is_awaited());
+        if people == self.nations.len() || (people > 0 && !awaited && search.left.is_zero()) {
+            self.search = None;
+            self.begin();
+        } else if people == 0 && !awaited {
+            tracing::info!(room = %self.id, "nobody looks for an opponent any more");
+            if let Some(Search {
+                before: (map, fill),
+                ..
+            }) = self.search.take()
+            {
+                self.fill = fill;
+                self.status_dirty = true;
+                if map != self.map {
+                    self.map_wanted = Some(Wanted { map, then: None });
+                }
+            }
+        }
+    }
+
+    /// 사람이 이것저것 고를 수 있는 대기실인가. 대전의 상대를 찾는 대기실은 아니다.
+    fn in_open_lobby(&self) -> bool {
+        self.phase == Phase::Lobby && self.search.is_none()
+    }
+
     /// 대기실의 지도를 바꾸기로 한다. 바꾸는 것은 루프가 부르는 [`Room::change_map`]이다.
     fn set_scenario(&mut self, client: ClientId, scenario: &str) {
         let Some(index) = self.as_host(client) else {
             return;
         };
-        if self.phase != Phase::Lobby {
+        if !self.in_open_lobby() {
             return;
         }
         let Some(map) = self.maps.get(scenario).map(Arc::clone) else {
@@ -1431,7 +1580,7 @@ impl Room {
         let Some(from) = self.joined(client) else {
             return;
         };
-        if self.phase != Phase::Lobby {
+        if !self.in_open_lobby() {
             return;
         }
         let Some(to) = self.map.faction(key) else {
@@ -1642,9 +1791,13 @@ impl Room {
             return Ok(());
         };
         let limit = map.world.time_limit;
+        let before = Arc::clone(&self.map);
         self.open_match(map, limit)?;
         if let Some(hello) = then {
             self.join(*hello);
+        }
+        if let Some(search) = &mut self.search {
+            search.before.0 = before; // 상대를 찾으려고 바꾼 지도다
         }
         Ok(())
     }
@@ -1743,6 +1896,15 @@ impl Room {
         if self.as_host(client).is_none() || self.phase != Phase::Lobby {
             return;
         }
+        if self.is_searching() {
+            self.set_search_left(Duration::ZERO); // 상대를 그만 찾는다
+        } else {
+            self.begin();
+        }
+    }
+
+    /// 대기실의 판을 시작한다.
+    fn begin(&mut self) {
         self.phase = Phase::Running;
         for nation in &mut self.nations {
             nation.led = self.fill && nation.seat.player.is_none();
@@ -1841,7 +2003,7 @@ impl Room {
             return;
         }
         let limit = (ticks != 0).then_some(ticks);
-        if self.phase != Phase::Lobby || limit == self.limit {
+        if !self.in_open_lobby() || limit == self.limit {
             return;
         }
         // 배속을 고르지 않았으면 판의 길이에 맞는 것으로 함께 바꾼다.

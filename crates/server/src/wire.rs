@@ -92,6 +92,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         opponents,
         time_limit,
         newcomer,
+        search_left,
     } = status;
     let (cause, turned_by) = match paused {
         None => (pb::PauseCause::Unspecified, resumed_by.as_ref()),
@@ -113,6 +114,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         speed: *speed,
         speed_by: speed_by.as_ref().map(person_message),
         newcomer: *newcomer,
+        search_left_ms: search_left.map(|left| u32::try_from(left.as_millis()).unwrap_or(u32::MAX)),
         tick: *tick,
         host_faction: faction_number(*host),
         players: players.iter().map(player_message).collect(),
@@ -246,6 +248,7 @@ pub fn error_message(error: &ErrorMessage) -> pb::Error {
         ErrorCode::InvalidTimeLimit => pb::ErrorCode::InvalidTimeLimit,
         ErrorCode::WrongScenario => pb::ErrorCode::WrongScenario,
         ErrorCode::TooManyPlayers => pb::ErrorCode::TooManyPlayers,
+        ErrorCode::NoVersus => pb::ErrorCode::NoVersus,
         ErrorCode::SlowConsumer => pb::ErrorCode::SlowConsumer,
         ErrorCode::ServerShutdown => pb::ErrorCode::ServerShutdown,
     };

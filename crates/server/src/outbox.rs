@@ -238,6 +238,7 @@ mod tests {
             host: None,
             players: Vec::new(),
             fill: false,
+            search_left: None,
             opponents: Vec::new(),
             defeats: Vec::new(),
             result: None,

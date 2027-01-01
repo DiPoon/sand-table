@@ -48,6 +48,7 @@ fn try_open(
     dir: Option<&Path>,
 ) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
+        search: Duration::ZERO,
         fill,
         id: "m".into(),
         maps: Maps::only(world(scenario, time_limit), Vec::new()),
@@ -83,6 +84,7 @@ impl Person {
             faction: faction.into(),
             token: token.into(),
             scenario: None,
+            versus: false,
             outbox,
             dropped,
         });

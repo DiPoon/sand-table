@@ -45,6 +45,7 @@ fn config(world: World, dir: Option<PathBuf>) -> RoomConfig {
         snapshot_interval: 48,
         speeds: vec![Duration::from_millis(2)],
         fill: true,
+        search: Duration::ZERO,
     }
 }
 
@@ -98,6 +99,7 @@ fn join(id: u64, faction: &str) -> (Event, Queue) {
         faction: faction.into(),
         token: String::new(),
         scenario: None,
+        versus: false,
         outbox,
         dropped,
     };

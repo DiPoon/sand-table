@@ -7,3 +7,6 @@ maps:
 
 # 튜토리얼이 여는 지도. 첫 판 따라 하기는 나라가 둘인 지도에서만 한다(client/src/guide.ts).
 tutorial: north-africa
+
+# 대전 시작이 여는 지도. 조건이 같은 나라가 둘인 지도다.
+versus: duel

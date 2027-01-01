@@ -130,6 +130,8 @@ pub struct MatchInfo {
     pub time_limit: u64,
     /// 시작할 때 빈 진영을 상대가 맡는가.
     pub fill: bool,
+    /// 누가 대전의 상대를 찾고 있는가. 그동안은 대전을 누른 사람만 들어올 수 있고, 누구인지는 어디에도 싣지 않는다.
+    pub searching: bool,
     /// `LOBBY`, `RUNNING`, `ENDED`.
     pub phase: String,
     /// 지금 틱.
@@ -178,6 +180,7 @@ async fn match_info(
         scenario: info.scenario,
         time_limit: info.time_limit.unwrap_or(0),
         fill: info.fill,
+        searching: info.searching,
         phase: info.phase.name().into(),
         tick: info.tick,
         host: info.host,
@@ -187,7 +190,7 @@ async fn match_info(
             .map(|slot| FactionInfo {
                 key: slot.key,
                 name: slot.name,
-                taken: slot.player.is_some() || slot.opponent,
+                taken: info.searching || slot.player.is_some() || slot.opponent,
                 player: slot.player,
                 away: slot.away,
                 opponent: slot.opponent,
@@ -205,6 +208,9 @@ pub struct MenuInfo {
     /// 튜토리얼이 여는 지도의 `scenario`. 없으면 JSON에 싣지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tutorial: Option<String>,
+    /// 대전이 여는 지도의 `scenario`. 없으면 JSON에 싣지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versus: Option<String>,
 }
 
 /// 지도 하나.
@@ -245,6 +251,7 @@ async fn menu(State(server): State<Arc<Server>>) -> Response {
     json(&MenuInfo {
         maps: maps.collect(),
         tutorial: server.maps.tutorial().map(Into::into),
+        versus: server.maps.versus().map(Into::into),
     })
 }
 

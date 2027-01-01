@@ -95,6 +95,7 @@ impl Player {
             faction: faction.into(),
             token: String::new(),
             scenario: None,
+            versus: false,
             outbox,
             dropped,
         });
@@ -227,6 +228,7 @@ fn open(world: World, dir: Option<PathBuf>) -> Room {
 fn config(dir: Option<PathBuf>) -> RoomConfig {
     RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(sim::testkit::grid(2, 1, 2, 0), Vec::new()),
         seed: 5,
@@ -533,7 +535,7 @@ fn a_welcome_may_follow_a_welcome() {
         server::maps::Map::new(world, Vec::new())
     });
     let mut room = Room::open(RoomConfig {
-        maps: Maps::of(maps.into(), None),
+        maps: Maps::of(maps.into(), None, None),
         ..config(None)
     })
     .unwrap();
