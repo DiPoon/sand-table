@@ -421,6 +421,14 @@ impl Staff {
         joined(&self.desk, &self.partners, Self::observed_desk)
     }
 
+    /// 같은 나라를 맡은 다른 사람의 자리와, 그 사람의 계획에서 되만든 참모. 자리의 번호 순이고, 혼자면 비어 있다.
+    ///
+    /// 화면에 보이는 데만 쓴다. 여기에 명령을 주어도 그 사람의 참모는 모른다.
+    pub fn friends(&mut self) -> impl Iterator<Item = (u32, &mut Self)> {
+        let partners = self.partners.iter_mut();
+        partners.map(|partner| (partner.seat, &mut partner.staff))
+    }
+
     /// 그 사람의 계획에서 그 사람의 참모를 되만든다. 그사이에 해체된 군단들도 돌려준다.
     fn partner(&self, share: Share, view: &View, pending: &[sim::Order]) -> (Partner, Vec<ArmyId>) {
         let Share {

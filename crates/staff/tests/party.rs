@@ -928,3 +928,70 @@ fn a_new_corps_with_an_old_number_is_not_mine() {
         assert!(staff.armies().all(|a| a.id != army || a.dissolved));
     }
 }
+
+/// 화면이 받는 계획에는 친구의 군단이 하는 일도 친구가 보는 그대로 있다. 야전군의 번호만 내 것과 겹치지 않게 다르다.
+#[test]
+fn the_screen_is_told_what_the_corps_of_a_friend_do() {
+    let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+    let (corps, field) = with_field(&mut pair);
+    let own = |d: &&sim::Division| d.faction.index() == 1;
+    let foe = pair.shared.0.divisions.iter().find(own).unwrap().location;
+    let nation = &mut pair.shared.1[0];
+    for (seat, army) in [(0, field), (1, field)] {
+        let task = Task::Destroy(foe);
+        let order_id = 1;
+        let queue = Order::Queue {
+            army,
+            order_id,
+            task,
+        };
+        nation.staffs[seat].order(&queue).unwrap();
+        nation.staffs[seat].order(&Order::Start { army }).unwrap();
+    }
+    for _ in 0..30 {
+        pair.step(&[], &[]);
+    }
+    let nation = &mut pair.shared.1[0];
+    nation.commands();
+    let plans: Vec<_> = nation
+        .staffs
+        .iter_mut()
+        .map(proto::staff::plan_message)
+        .collect();
+    let mut late = 0;
+    for (seat, plan) in plans.iter().enumerate() {
+        let own = nation.view.divisions.iter().filter(|d| d.own.is_some());
+        assert_eq!(plan.divisions.len(), own.count());
+        assert!(plan.armies.is_sorted_by_key(|a| a.id));
+        for (nth, &id) in corps.iter().enumerate() {
+            let find = |plan: &proto::pb::StaffPlan, id| {
+                plan.armies.iter().find(|a| a.id == id).cloned().unwrap()
+            };
+            let (here, there) = (find(plan, id.0), find(&plans[1 - seat], id.0));
+            assert_eq!(here.parent == field.0, nth / 2 == seat);
+            let mut shown = find(plan, here.parent);
+            let theirs = find(&plans[1 - seat], there.parent);
+            assert!(shown.running && !shown.queue.is_empty());
+            shown.id = theirs.id;
+            assert_eq!(shown, theirs);
+        }
+        for d in &plan.divisions {
+            let there = plans[1 - seat]
+                .divisions
+                .iter()
+                .find(|o| o.id == d.id)
+                .unwrap();
+            let seen = nation.view.division(DivisionId(d.id)).unwrap();
+            let now = seen.own.as_ref().unwrap().path.iter().map(|p| p.0);
+            let now: Vec<_> = now.collect();
+            let mut shown = d.clone();
+            // 친구가 이 틱에 막 정한 이동은 다음 뷰부터 보인다. 그때까지는 서버에서 지금 걷는 길이다. 후퇴의 길은 화면이 뷰에서 읽는다.
+            if seen.retreating || shown.path == now {
+                late += usize::from(!seen.retreating && now != there.path);
+                shown.path.clone_from(&there.path);
+            }
+            assert_eq!(&shown, there, "seat {seat}");
+        }
+    }
+    assert!(late < 4, "{late}");
+}
