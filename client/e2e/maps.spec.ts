@@ -31,22 +31,22 @@ test("a press on a nation of the lobby holds while the state of the room comes i
   const a = await open(browser);
   await arrive(a);
   await sit(a, "민수", "france");
-  // What was in hand for the one nation is not for the other.
-  await a.evaluate(() => window.sandtable.setBuildTool("factory"));
-  const tool = () => a.evaluate(() => window.sandtable.buildTool);
-  expect(await tool()).toBe("factory");
   await test.step("it is said again that this one reads what to do, on each map where that is taught", async () => {
     const reading = () => a.evaluate(() => window.sandtable.store.status!.players[0].reading);
-    await a.getByLabel("첫 판 따라 하기").check();
+    await a.locator(".lobby").getByLabel("첫 판 따라 하기").check();
     await expect.poll(reading).toBe(true);
     await map(a, "대칭 지도").click();
     await expect.poll(() => seat(a)).toMatchObject({ map: "duel" });
     await expect.poll(reading).toBe(true);
     await map(a, "북아프리카").click();
     await expect.poll(() => seat(a)).toMatchObject({ map: "north-africa", nation: "france" });
-    await a.getByLabel("첫 판 따라 하기").uncheck();
+    await a.locator(".lobby").getByLabel("첫 판 따라 하기").uncheck();
     await expect.poll(reading).toBe(false);
   });
+  // What was in hand for the one nation is not for the other.
+  await a.evaluate(() => window.sandtable.setBuildTool("factory"));
+  const tool = () => a.evaluate(() => window.sandtable.buildTool);
+  expect(await tool()).toBe("factory");
   const move = a.locator(".lobby-players .move:visible");
   await move.hover();
   await a.mouse.down();

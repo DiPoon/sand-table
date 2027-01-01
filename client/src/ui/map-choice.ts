@@ -9,7 +9,7 @@ export class MapChoice {
   private readonly choices: HTMLElement;
 
   constructor(parent: HTMLElement, pick: (scenario: string) => void) {
-    this.root = el("fieldset", "lobby-limit map-choice", parent);
+    this.root = el("fieldset", "map-choice", parent);
     el("legend", "", this.root, S.map.title);
     this.choices = el("div", "map-choices", this.root);
     this.choices.addEventListener("click", (e) => {
