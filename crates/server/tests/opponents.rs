@@ -193,7 +193,7 @@ fn opponents_are_not_people() {
     assert!(room.is_running());
     room.handle(Event::Leave { client: a.id });
     room.settle();
-    room.stop_awaiting();
+    room.stop_awaiting(faction(AZURE));
     room.settle();
     assert!(!room.is_running(), "사람이 없으면 멈춘다");
     // 멈춘 방에서 상대가 무엇을 해도 다시 돌지 않는다.

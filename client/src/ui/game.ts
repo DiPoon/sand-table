@@ -13,7 +13,7 @@ import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, restAshore, together, waitBare, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
-import { type PeopleNews, peopleNews, standstill } from "../people";
+import { peopleNews, peopleText, standstill } from "../people";
 import { attachInput, type InputHandlers, letterOf } from "../input";
 import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
@@ -664,7 +664,7 @@ export class Game {
   /** The state of the room that the news of the others was last read from. */
   private room: Status | null = null;
   /** What is up of that news, by what it is about: what comes next about the same takes its place. */
-  private readonly peopleToasts = new Map<PeopleNews["kind"], HTMLElement>();
+  private readonly peopleToasts = new Map<string, HTMLElement>();
 
   /** A person with their nation. */
   private who({ name, factionId }: Person): string {
@@ -681,16 +681,22 @@ export class Game {
     if (status.paused) this.toasts.dismiss(this.peopleToasts.get("resumed"));
     for (const news of peopleNews(before, status, factionId)) {
       const who = this.who(news.who);
-      const text = news.kind === "speed" ? S.people.speed(who, news.speed) : S.people.resumed(who);
-      this.toasts.dismiss(this.peopleToasts.get(news.kind));
-      this.peopleToasts.set(news.kind, this.toasts.show(text));
+      const text = peopleText(news, who);
+      const about = news.kind === "speed" || news.kind === "resumed" ? news.kind : `faction ${news.who.factionId}`;
+      this.toasts.dismiss(this.peopleToasts.get(about));
+      this.peopleToasts.set(about, this.toasts.show(text));
     }
   }
 
   private standstill(): string | null {
     const why = standstill(this.store.status, this.store.factionId);
     if (!why) return null;
-    return why.kind === "unattended" ? S.unattended : S.people.paused(this.who(why.who));
+    switch (why.kind) {
+      case "unattended": return S.unattended;
+      case "was lost": return S.people.wasLost;
+      case "paused": return S.people.paused(this.who(why.who));
+      case "lost": return S.people[({ gone: "lost", silent: "silent", back: "returned" } as const)[why.now]](this.who(why.who));
+    }
   }
 
   /** The host opened a new match: nothing the player had in hand belongs to it. */

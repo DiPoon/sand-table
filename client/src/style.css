@@ -640,6 +640,11 @@ input {
   color: #9cc8f0;
 }
 
+.tag.absent {
+  background: #4d2626;
+  color: #f0aaa0;
+}
+
 .label {
   color: var(--muted);
   font-size: 12px;

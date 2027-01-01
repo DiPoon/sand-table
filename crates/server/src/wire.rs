@@ -9,7 +9,8 @@ use sim::{Defeat, DefeatCause, FactionId, RejectReason};
 
 use crate::film::Watched;
 use crate::message::{
-    ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo, Status,
+    Absence, ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo,
+    Status,
 };
 
 /// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 판의 정적 데이터를 붙인다.
@@ -93,6 +94,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         None => (pb::PauseCause::Unspecified, resumed_by.as_ref()),
         Some(Pause::Player(person)) => (pb::PauseCause::Player, Some(person)),
         Some(Pause::Unattended) => (pb::PauseCause::Unattended, None),
+        Some(Pause::Lost(person)) => (pb::PauseCause::Lost, Some(person)),
     };
     pb::MatchStatus {
         phase: i32::from(match phase {
@@ -107,13 +109,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         speed_by: speed_by.as_ref().map(person_message),
         tick: *tick,
         host_faction: faction_number(*host),
-        players: players
-            .iter()
-            .map(|PlayerInfo { faction, name }| pb::Player {
-                faction_id: u32::from(faction.get()),
-                name: name.clone(),
-            })
-            .collect(),
+        players: players.iter().map(player_message).collect(),
         defeats: defeats
             .iter()
             .map(|&(faction, Defeat { cause, heir, left })| pb::Defeat {
@@ -131,6 +127,23 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         fill_with_opponents: *fill,
         opponents: opponents.iter().map(|f| u32::from(f.get())).collect(),
         time_limit: time_limit.unwrap_or(0),
+    }
+}
+
+fn player_message(player: &PlayerInfo) -> pb::Player {
+    let PlayerInfo {
+        faction,
+        name,
+        absence,
+    } = player;
+    pb::Player {
+        faction_id: u32::from(faction.get()),
+        name: name.clone(),
+        absence: i32::from(match absence {
+            None => pb::Absence::Unspecified,
+            Some(Absence::Silent) => pb::Absence::Silent,
+            Some(Absence::Gone) => pb::Absence::Gone,
+        }),
     }
 }
 

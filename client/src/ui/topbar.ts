@@ -7,7 +7,7 @@ import { ending, scoreline, standings } from "../outcome";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
-import { el, swatch, whole } from "./dom";
+import { absentTag, el, swatch, whole } from "./dom";
 import { kept, percent } from "./nations";
 
 export interface TopBarActions {
@@ -210,6 +210,9 @@ export class TopBar {
         chip.append(p.name);
         if (p.factionId === status?.hostFaction) el("span", "tag", chip, S.host);
         if (p.factionId === store.factionId) chip.classList.add("self");
+        const nation = store.static?.faction(p.factionId);
+        chip.title = nation?.name || nation?.key || "";
+        absentTag(p, chip);
       }
       const led = status?.opponents ?? [];
       if (led.length) {

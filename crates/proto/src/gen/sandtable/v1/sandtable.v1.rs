@@ -8,7 +8,7 @@ pub struct ClientMessage {
     /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -35,6 +35,8 @@ pub mod client_message {
         KeepPlans(super::KeepPlans),
         #[prost(message, tag="11")]
         EndMatch(super::EndMatch),
+        #[prost(message, tag="12")]
+        LeaveMatch(super::LeaveMatch),
     }
 }
 /// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
@@ -299,6 +301,10 @@ pub struct Rematch {
 /// map (Snapshot.whole). Host only; at any other time it does nothing. Who wins is decided as at the time limit.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EndMatch {
+}
+/// The player leaves for good, and closes the connection next. Without it the others hear that the connection was lost.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LeaveMatch {
 }
 /// Whether opponents (docs/opponents.md) take the factions that nobody holds when the match starts.
 /// The host, in the lobby.
@@ -933,6 +939,8 @@ pub struct Player {
     pub faction_id: u32,
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    #[prost(enumeration="Absence", tag="3")]
+    pub absence: i32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct MatchStatus {
@@ -967,7 +975,7 @@ pub struct MatchStatus {
     /// only while paused
     #[prost(enumeration="PauseCause", tag="13")]
     pub pause_cause: i32,
-    /// Who it was. While paused by a player: that one. While it runs: who last let it go on, missing if nobody had to.
+    /// Who it was. While paused: who paused it, or who was lost. While it runs: who last let it go on, missing if nobody had to.
     #[prost(message, optional, tag="14")]
     pub turned_by: ::core::option::Option<Person>,
     /// who picked the speed; missing while it is the one the match opens with
@@ -1445,6 +1453,39 @@ impl MatchPhase {
         }
     }
 }
+/// How a player is not there. One who left for good is no player any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Absence {
+    /// they are there
+    Unspecified = 0,
+    /// the connection is open, but nothing has come over it for a while
+    Silent = 1,
+    /// the connection was lost, in a match that runs. The seat is free for anybody
+    Gone = 2,
+}
+impl Absence {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ABSENCE_UNSPECIFIED",
+            Self::Silent => "ABSENCE_SILENT",
+            Self::Gone => "ABSENCE_GONE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ABSENCE_UNSPECIFIED" => Some(Self::Unspecified),
+            "ABSENCE_SILENT" => Some(Self::Silent),
+            "ABSENCE_GONE" => Some(Self::Gone),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum PauseCause {
@@ -1453,6 +1494,8 @@ pub enum PauseCause {
     Player = 1,
     /// the server did: every player had left, or was not heard from
     Unattended = 2,
+    /// the server did: turned_by, who was still in the match, lost the connection or went silent
+    Lost = 3,
 }
 impl PauseCause {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1464,6 +1507,7 @@ impl PauseCause {
             Self::Unspecified => "PAUSE_CAUSE_UNSPECIFIED",
             Self::Player => "PAUSE_CAUSE_PLAYER",
             Self::Unattended => "PAUSE_CAUSE_UNATTENDED",
+            Self::Lost => "PAUSE_CAUSE_LOST",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1472,6 +1516,7 @@ impl PauseCause {
             "PAUSE_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
             "PAUSE_CAUSE_PLAYER" => Some(Self::Player),
             "PAUSE_CAUSE_UNATTENDED" => Some(Self::Unattended),
+            "PAUSE_CAUSE_LOST" => Some(Self::Lost),
             _ => None,
         }
     }

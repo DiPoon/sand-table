@@ -1,30 +1,50 @@
-// What the other people in a match did to it: who paused it, who let it go on, who made it faster. Read off two states of
+// What becomes of the other people in a match, and what they do to it: who was lost, left or came, who let it go on, who made
+// it faster. Read off two states of
 // the room, one after the other: states in between may never come (docs/protocol.md §7), and what was undone at once is no news.
 
-import { MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
-import type { Person, Status } from "./store";
+import { Absence, MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
+import type { Person, Player, Status } from "./store";
+import { S } from "./strings";
 
 export type PeopleNews =
   | { kind: "resumed"; who: Person }
-  | { kind: "speed"; who: Person; speed: number };
+  | { kind: "speed"; who: Person; speed: number }
+  /** The connection was lost, or is silent. */
+  | { kind: "lost"; who: Person; silent: boolean }
+  | { kind: "back" | "left" | "joined"; who: Person };
 
 /** Why the match stands still, as far as this player has to be told. */
 export type Standstill =
   | { kind: "paused"; who: Person }
   /** The server stopped it, with nobody there. */
-  | { kind: "unattended" };
+  | { kind: "unattended" }
+  /** The server stopped it, as this one was lost. `now` says how it is with them by now. */
+  | { kind: "lost"; who: Person; now: "gone" | "silent" | "back" }
+  /** The same, of this player. */
+  | { kind: "was lost" };
 
-/** Whether that was this player. Somebody else may have had the nation before. */
-function isMe(who: Person, { players }: Status, me: number): boolean {
-  return who.factionId === me && players.some((p) => p.factionId === me && p.name === who.name);
-}
+/** Somebody else may have had the nation before: one person is a nation and a name. */
+const playerOf = ({ players }: Status, who: Person): Player | undefined => players.find((p) => p.factionId === who.factionId && p.name === who.name);
+const isMe = (who: Person, status: Status, me: number): boolean => who.factionId === me && !!playerOf(status, who);
+const isThere = (p: Player): boolean => p.absence === Absence.UNSPECIFIED;
 
-/** What the others did between two states of one match that runs. Nothing that `me`, a faction, did. */
+/** The news between two states of one match that runs. Nothing that `me`, a faction, did, and nothing that `standstill` says all the while. */
 export function peopleNews(before: Status, now: Status, me: number): PeopleNews[] {
   if (before.phase !== MatchPhase.RUNNING || now.phase !== MatchPhase.RUNNING) return [];
   const news: PeopleNews[] = [];
   if (before.paused && !now.paused && now.turnedBy && !isMe(now.turnedBy, now, me)) news.push({ kind: "resumed", who: now.turnedBy });
   if (before.speed !== now.speed && now.speedBy && !isMe(now.speedBy, now, me)) news.push({ kind: "speed", who: now.speedBy, speed: now.speed });
+  const said = standstill(now, me);
+  const others = ({ players }: Status) => players.filter((p) => p.factionId !== me && !(said?.kind === "lost" && said.who.factionId === p.factionId && said.who.name === p.name));
+  for (const p of others(now)) {
+    const was = playerOf(before, p);
+    const who = { factionId: p.factionId, name: p.name };
+    if (!was) news.push({ kind: "joined", who });
+    else if (isThere(was) && !isThere(p)) news.push({ kind: "lost", who, silent: p.absence === Absence.SILENT });
+    else if (!isThere(was) && isThere(p)) news.push({ kind: "back", who });
+  }
+  // One who was away already, and whose nation somebody else takes, does not leave now.
+  for (const p of others(before)) if (isThere(p) && !playerOf(now, p)) news.push({ kind: "left", who: { factionId: p.factionId, name: p.name } });
   return news;
 }
 
@@ -33,5 +53,20 @@ export function standstill(status: Status | null, me: number): Standstill | null
   if (!status?.paused || status.phase !== MatchPhase.RUNNING) return null;
   const { pauseCause, turnedBy } = status;
   if (pauseCause === PauseCause.UNATTENDED) return { kind: "unattended" };
-  return turnedBy && !isMe(turnedBy, status, me) ? { kind: "paused", who: turnedBy } : null;
+  if (!turnedBy) return null;
+  const mine = isMe(turnedBy, status, me);
+  if (pauseCause !== PauseCause.LOST) return mine ? null : { kind: "paused", who: turnedBy };
+  if (mine) return { kind: "was lost" };
+  const player = playerOf(status, turnedBy);
+  return { kind: "lost", who: turnedBy, now: !player || player.absence === Absence.GONE ? "gone" : isThere(player) ? "back" : "silent" };
+}
+
+/** The notice of that news. `who` is its person, as the screen names them. */
+export function peopleText(news: PeopleNews, who: string): string {
+  switch (news.kind) {
+    case "speed": return S.people.speed(who, news.speed);
+    case "lost": return news.silent ? S.people.isSilent(who) : S.people.isLost(who);
+    case "resumed": return S.people.resumed(who);
+    default: return S.people[news.kind](who);
+  }
 }

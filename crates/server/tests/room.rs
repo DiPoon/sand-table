@@ -18,7 +18,7 @@ use persist::{
     CommandLog, LOG_FILE, LimitFrom, MatchLock, PersistError, Record, SNAPSHOT_DIR, read_log,
     read_snapshot, snapshot_files,
 };
-use server::message::{ErrorCode, ErrorMessage, Outgoing, Pause, Person, Phase, Status};
+use server::message::{Absence, ErrorCode, ErrorMessage, Outgoing, Pause, Person, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Info, Room, RoomConfig};
 use server::shelf::Kept;
@@ -115,6 +115,37 @@ fn last_status(messages: &[Outgoing]) -> Status {
 
 const AZURE: u8 = 1;
 const CRIMSON: u8 = 2;
+
+fn azure() -> FactionId {
+    FactionId::new(AZURE).unwrap()
+}
+
+fn crimson() -> FactionId {
+    FactionId::new(CRIMSON).unwrap()
+}
+
+/// 두 사람이 앉아 흐르는 판.
+fn two_play() -> (Room, Client, Client) {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    let b = join(&mut room, 2, "crimson", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    a.drain();
+    (room, a, b)
+}
+
+fn press(room: &mut Room, player: &Client, paused: bool) {
+    let client = player.id;
+    room.handle(Event::SetPause { client, paused });
+    room.settle();
+}
+
+/// 이 진영의 참가자가 자리에 없는 모양. 참가자가 아니면 바깥이 `None`이다.
+fn absence(status: &Status, faction: FactionId) -> Option<Option<Absence>> {
+    let mut players = status.players.iter();
+    players.find(|p| p.faction == faction).map(|p| p.absence)
+}
 
 fn person(faction: u8, name: &str) -> Person {
     Person {
@@ -294,7 +325,8 @@ fn a_client_that_never_reads_its_answers_is_dropped_alone() {
     room.settle();
     let (messages, closed) = a.drain();
     assert!(!closed && a.drop_reason.try_recv().is_err());
-    assert_eq!(last_status(&messages).players.len(), 1);
+    assert!(!last_status(&messages).players.is_empty());
+    assert!(room.info().borrow().factions[1].player.is_none());
     assert_eq!(room.state().tick, tick + 1);
 }
 
@@ -2016,8 +2048,8 @@ fn a_match_pauses_when_nobody_is_heard_from() {
     // 남은 사람이 조용한데 다른 사람이 나가도, 잠깐 기다린 다음에 멈춘다. 다시 앉은 접속은 조용하지 않다.
     room.handle(Event::Leave { client: a.id });
     room.settle();
-    assert!(room.is_running() && room.awaits_return());
-    room.stop_awaiting();
+    assert!(room.is_running() && room.awaits_return(azure()));
+    room.stop_awaiting(azure());
     room.settle();
     assert!(!room.is_running());
     let mut a = join(&mut room, 3, "azure", "", 4096);
@@ -2159,27 +2191,27 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
     };
     let a = join(&mut room, 1, "azure", "", 4096);
     leave(&mut room, &a);
-    assert!(!room.awaits_return(), "대기실에는 멈출 판이 없다");
+    assert!(!room.awaits_return(azure()), "대기실에는 멈출 판이 없다");
 
     let a = join(&mut room, 2, "azure", "", 4096);
     room.handle(Event::Start { client: a.id });
     room.settle();
     leave(&mut room, &a);
-    assert!(room.is_running() && room.awaits_return());
+    assert!(room.is_running() && room.awaits_return(azure()));
     room.tick().unwrap();
     room.settle();
     assert!(
-        room.awaits_return(),
+        room.awaits_return(azure()),
         "기다리는 동안 판이 흘러도 기다림은 그대로다"
     );
     let mut a = join(&mut room, 3, "azure", "", 4096);
     assert_eq!(causes(&mut a), [None]);
-    assert!(room.is_running() && !room.awaits_return());
+    assert!(room.is_running() && !room.awaits_return(azure()));
 
-    // 한 사람이 남아 있으면 기다릴 것이 없다. 남은 사람이 조용해지면 바로 멈춘다.
+    // 한 사람이 나가 기다리는 중이어도, 남은 사람이 조용해지면 바로 멈춘다.
     let b = join(&mut room, 4, "crimson", "", 4096);
     leave(&mut room, &b);
-    assert!(room.is_running() && !room.awaits_return());
+    assert!(room.is_running() && room.awaits_return(crimson()));
     room.handle(Event::Quiet {
         client: a.id,
         quiet: true,
@@ -2187,7 +2219,7 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
     room.settle();
     assert!(!room.is_running());
 
-    // 조용하던 사람의 소식이 오면 나간 사람을 더 기다리지 않는다.
+    // 조용하던 사람의 소식이 오면 판은 흐른다.
     let b = join(&mut room, 5, "crimson", "", 4096);
     let pause = |room: &mut Room, player: &Client, paused| {
         let client = player.id;
@@ -2196,20 +2228,21 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
     };
     pause(&mut room, &b, false);
     leave(&mut room, &b);
-    assert!(room.awaits_return());
+    assert!(room.is_running());
     room.handle(Event::Quiet {
         client: a.id,
         quiet: false,
     });
     room.settle();
-    assert!(room.is_running() && !room.awaits_return());
+    assert!(room.is_running());
 
     // 기다리는 사이에 다른 사람이 들어와 멈추면 사람이 멈춘 것이다. 그 사람이 나가도 그렇다.
     leave(&mut room, &a);
     let b = join(&mut room, 6, "crimson", "", 4096);
     pause(&mut room, &b, true);
     leave(&mut room, &b);
-    assert!(!room.awaits_return());
+    room.stop_awaiting(crimson());
+    room.settle();
     let mut a = join(&mut room, 7, "azure", "", 4096);
     assert_eq!(
         causes(&mut a),
@@ -2220,11 +2253,163 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
     // 돌아오지 않으면 멈추고, 돌아온 사람에게 까닭을 알린다.
     pause(&mut room, &a, false);
     leave(&mut room, &a);
-    room.stop_awaiting();
+    room.stop_awaiting(azure());
     room.settle();
-    assert!(!room.is_running() && !room.awaits_return());
+    assert!(!room.is_running() && !room.awaits_return(azure()));
     let mut a = join(&mut room, 8, "azure", "", 4096);
     assert_eq!(causes(&mut a), [Some(Pause::Unattended)]);
+}
+
+/// 둘이 두는 판에서 한 사람의 연결이 끊기면, 잠깐 기다린 뒤에 판이 멈추고 누구 때문인지를 남은 사람이 안다. 돌아와도 저절로
+/// 흐르지 않고, 남은 사람이 다시 흐르게 한 판은 그 사람이 없어도 흐른다.
+#[test]
+fn a_match_pauses_when_one_of_its_players_is_lost() {
+    let (mut room, mut a, b) = two_play();
+    let seen = |a: &mut Client| {
+        let status = last_status(&a.drain().0);
+        (status.paused.clone(), absence(&status, crimson()))
+    };
+    let lost = || Some(Pause::Lost(person(CRIMSON, "crimson")));
+
+    // 곧 돌아오면 남은 사람은 아무것도 모른다. 자리는 그동안에도 비어 있다.
+    room.handle(Event::Leave { client: b.id });
+    room.settle();
+    assert!(room.is_running() && room.info().borrow().factions[1].player.is_none());
+    assert_eq!(seen(&mut a), (None, Some(None)));
+    let b = join(&mut room, 3, "crimson", "", 4096);
+    assert!(room.is_running() && !room.awaits_return(crimson()));
+    assert_eq!(seen(&mut a), (None, Some(None)));
+
+    room.handle(Event::Leave { client: b.id });
+    room.stop_awaiting(crimson());
+    room.settle();
+    assert_eq!(seen(&mut a), (lost(), Some(Some(Absence::Gone))));
+    press(&mut room, &a, false);
+    assert!(room.is_running(), "남은 사람이 이어 간다");
+    assert_eq!(seen(&mut a), (None, Some(Some(Absence::Gone))));
+    room.tick().unwrap();
+    room.settle();
+    assert!(room.is_running(), "없는 사람 때문에 거듭 멈추지 않는다");
+
+    // 돌아온 사람이 또 끊기면 또 멈춘다. 돌아왔다고 다시 흐르지는 않는다.
+    let b = join(&mut room, 4, "crimson", "", 4096);
+    assert_eq!(seen(&mut a), (None, Some(None)));
+    room.handle(Event::Leave { client: b.id });
+    room.stop_awaiting(crimson());
+    room.settle();
+    let b = join(&mut room, 5, "crimson", "", 4096);
+    assert_eq!(seen(&mut a), (lost(), Some(None)));
+    press(&mut room, &b, false);
+    assert!(room.is_running());
+}
+
+/// 연결은 그대로인데 조용해진 사람도 같다. 그러다 연결이 닫혀도 새로 끊긴 것이 아니라, 이어 가던 판을 또 멈추지 않는다.
+#[test]
+fn a_silent_player_is_a_lost_one() {
+    let (mut room, mut a, b) = two_play();
+    let quiet = |room: &mut Room, quiet| {
+        room.handle(Event::Quiet {
+            client: b.id,
+            quiet,
+        });
+        room.settle();
+    };
+    let seen = |a: &mut Client| {
+        let status = last_status(&a.drain().0);
+        (status.paused.clone(), absence(&status, crimson()))
+    };
+    let lost = || Some(Pause::Lost(person(CRIMSON, "crimson")));
+    quiet(&mut room, true);
+    assert_eq!(seen(&mut a), (lost(), Some(Some(Absence::Silent))));
+    quiet(&mut room, false);
+    assert_eq!(seen(&mut a), (lost(), Some(None)));
+    press(&mut room, &a, false);
+    quiet(&mut room, true);
+    assert!(!room.is_running());
+    press(&mut room, &a, false);
+    room.handle(Event::Leave { client: b.id });
+    room.settle();
+    assert!(room.is_running() && !room.awaits_return(crimson()));
+    assert_eq!(seen(&mut a), (None, Some(Some(Absence::Gone))));
+}
+
+/// 스스로 나간 사람과 이미 진 사람은 판을 멈추지 않는다. 나간 사람은 참가자에서 빠진다. 남은 사람이 없으면 전처럼 멈춘다.
+#[test]
+fn who_quits_or_has_lost_already_does_not_stop_the_match() {
+    let (mut room, mut a, b) = two_play();
+    room.handle(Event::Quit { client: b.id });
+    room.handle(Event::Leave { client: b.id }); // 세션은 그 뒤에 연결이 닫힌 것도 알린다
+    room.settle();
+    let status = last_status(&a.drain().0);
+    assert_eq!(
+        (status.paused.clone(), absence(&status, crimson())),
+        (None, None)
+    );
+    room.stop_awaiting(crimson());
+    room.settle();
+    assert!(room.is_running());
+    room.handle(Event::Quit { client: a.id });
+    room.settle();
+    assert!(room.is_running() && room.awaits_return(azure()));
+    room.stop_awaiting(azure());
+    room.settle();
+    assert!(!room.is_running());
+
+    // 셋이 두는 판에서 하나가 지고도 앉아 있다가 끊긴다.
+    let mut room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: grid(9, 4, 3, 2),
+        seed: 1,
+        dir: None,
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(1)],
+    })
+    .unwrap();
+    let keys: Vec<String> = room
+        .world()
+        .factions
+        .iter()
+        .map(|f| f.key.clone())
+        .collect();
+    let mut a = join(&mut room, 1, &keys[0], "", 4096);
+    let mut b = join(&mut room, 2, &keys[1], "", 4096);
+    room.handle(Event::Start { client: a.id });
+    send(&mut room, &mut b, Order::Surrender).unwrap();
+    room.tick().unwrap();
+    room.settle();
+    assert!(room.state().factions[1].defeat.is_some());
+    room.handle(Event::Leave { client: b.id });
+    room.stop_awaiting(crimson());
+    room.settle();
+    let status = last_status(&a.drain().0);
+    let gone = Some(Some(Absence::Gone));
+    assert_eq!(
+        (status.paused.clone(), absence(&status, crimson())),
+        (None, gone)
+    );
+}
+
+/// 대기실에서 나간 사람은 끊긴 사람으로 남지 않는다. 새 판을 열면 앞 판에서 끊긴 사람도 빠진다.
+#[test]
+fn the_lobby_lists_only_who_is_there() {
+    let (mut room, mut a, b) = two_play();
+    room.handle(Event::Leave { client: b.id });
+    room.stop_awaiting(crimson());
+    send(&mut room, &mut a, Order::Surrender).unwrap();
+    press(&mut room, &a, false);
+    room.tick().unwrap();
+    room.settle();
+    room.handle(Event::Rematch { client: a.id });
+    room.rematch().unwrap();
+    room.settle();
+    assert_eq!(last_status(&a.drain().0).players.len(), 1);
+    let b = join(&mut room, 3, "crimson", "", 4096);
+    room.handle(Event::Leave { client: b.id });
+    room.settle();
+    assert_eq!(last_status(&a.drain().0).players.len(), 1);
 }
 
 /// 기다리는 사이에 제한 시간이 다 되면 판은 그대로 끝난다. 끝난 판은 멈춘 판이 아니다.
@@ -2238,11 +2423,12 @@ fn a_match_may_end_while_its_only_player_is_away() {
     room.handle(Event::Leave { client: a.id });
     room.settle();
     for _ in 0..2 {
-        assert!(room.awaits_return());
+        assert!(room.is_running());
         room.tick().unwrap();
         room.settle();
     }
-    assert!(!room.awaits_return());
+    room.stop_awaiting(azure());
+    room.settle();
     let mut a = join(&mut room, 2, "azure", "", 4096);
     let (messages, _) = a.drain();
     let last = messages.into_iter().rev().find_map(|m| match m {

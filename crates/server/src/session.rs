@@ -272,6 +272,11 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
                     slot: Some(slot.expect("닫지 않는 세마포어다")),
                 }
             }
+            // 어느 판에서든 나가는 것은 나가는 것이라 `Said`에 담지 않는다. 남은 것은 연결을 닫는 일뿐이다.
+            Some(Msg::LeaveMatch(_)) => {
+                hosted.handle.send(Event::Quit { client }).await;
+                return;
+            }
             // 두 번째 `Hello`는 무시한다(옛 Go 서버와 같다). `read_message`가 빈 메시지는 거른다.
             Some(Msg::Hello(_)) | None => continue,
         };

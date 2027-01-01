@@ -1073,10 +1073,10 @@ describe("Session with the staff", () => {
     void session.stop();
     expect(staff.asked.at(-1)).toEqual({ leaving: true });
     expect(open).toBe(true);
-    expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual(["keepPlans", "command", "command"]);
+    expect(ws.sent.slice(before).map((m) => m.msg.case)).toEqual(["keepPlans", "command", "command", "leaveMatch"]);
     expect(ws.closedWith).toBe(1000);
     vi.advanceTimersByTime(3000);
-    expect(ws.sent.length, "once each").toBe(before + 3);
+    expect(ws.sent.length, "once each").toBe(before + 4);
   });
 
   it("does not give a new match what waited in the one before it", () => {

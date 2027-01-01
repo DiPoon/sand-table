@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
+import { Absence, MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
 import { peopleNews, standstill } from "./people";
-import type { Status } from "./store";
+import type { Person, Player, Status } from "./store";
 
 const [ME, FRIEND] = [1, 2];
 const me = { factionId: ME, name: "민수" };
 const friend = { factionId: FRIEND, name: "영희" };
+const there = (who: Person, absence = Absence.UNSPECIFIED): Player => ({ ...who, absence });
 
 const state = (more: Partial<Status> = {}): Status => ({
   phase: MatchPhase.RUNNING, paused: false, pauseCause: PauseCause.UNSPECIFIED, speed: 1, tick: 0, hostFaction: ME,
-  players: [me, friend], fillWithOpponents: false, opponents: [], defeats: [], timeLimit: 0, ...more,
+  players: [there(me), there(friend)], fillWithOpponents: false, opponents: [], defeats: [], timeLimit: 0, ...more,
 });
 const pausedBy = (who: typeof me) => state({ paused: true, pauseCause: PauseCause.PLAYER, turnedBy: who });
 
@@ -49,5 +50,38 @@ describe("why a match stands still", () => {
     expect(standstill(state({ turnedBy: friend }), ME)).toBeNull();
     expect(standstill(null, ME)).toBeNull();
     expect(standstill(state({ paused: true, pauseCause: PauseCause.UNATTENDED }), ME)).toEqual({ kind: "unattended" });
+  });
+});
+
+describe("the others come and go", () => {
+  const gone = there(friend, Absence.GONE);
+  const silent = there(friend, Absence.SILENT);
+  const room = (friends: Player[], more: Partial<Status> = {}) => state({ players: [there(me), ...friends], ...more });
+  const lost = (friends: Player[], who = friend) => room(friends, { paused: true, pauseCause: PauseCause.LOST, turnedBy: who });
+  const here = room([there(friend)]);
+
+  it("says who stopped the match by being lost, and how it is with them, and that is not news as well", () => {
+    expect(standstill(lost([gone]), ME)).toEqual({ kind: "lost", who: friend, now: "gone" });
+    expect(standstill(lost([silent]), ME)).toEqual({ kind: "lost", who: friend, now: "silent" });
+    expect(standstill(lost([there(friend)]), ME)).toEqual({ kind: "lost", who: friend, now: "back" });
+    expect(standstill(lost([there(friend)]), FRIEND)).toEqual({ kind: "was lost" });
+    expect(standstill(lost([there({ ...friend, name: "철수" })]), ME), "another has the nation").toMatchObject({ now: "gone" });
+    for (const [a, b] of [[here, lost([silent])], [lost([silent]), lost([gone])], [lost([gone]), lost([there(friend)])]]) expect(peopleNews(a, b, ME)).toEqual([]);
+  });
+
+  it("tells it of a match that does not stop for it, once", () => {
+    expect(peopleNews(here, room([silent]), ME)).toEqual([{ kind: "lost", who: friend, silent: true }]);
+    expect(peopleNews(here, room([gone]), ME)).toEqual([{ kind: "lost", who: friend, silent: false }]);
+    expect(peopleNews(room([silent]), room([gone]), ME)).toEqual([]);
+    expect(peopleNews(room([gone]), here, ME)).toEqual([{ kind: "back", who: friend }]);
+    expect(peopleNews(here, room([gone]), FRIEND)).toEqual([]);
+  });
+
+  it("tells who leaves and who joins", () => {
+    const other = { factionId: FRIEND, name: "철수" };
+    expect(peopleNews(here, room([]), ME)).toEqual([{ kind: "left", who: friend }]);
+    expect(peopleNews(room([]), here, ME)).toEqual([{ kind: "joined", who: friend }]);
+    expect(peopleNews(room([gone]), room([there(other)]), ME)).toEqual([{ kind: "joined", who: other }]);
+    expect(peopleNews(room([], { phase: MatchPhase.LOBBY }), here, ME)).toEqual([]);
   });
 });

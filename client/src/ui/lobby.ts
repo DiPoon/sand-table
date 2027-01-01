@@ -7,7 +7,7 @@ import { teaches } from "../guide";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { S } from "../strings";
-import { el, swatch } from "./dom";
+import { absentTag, el, swatch } from "./dom";
 
 export interface LobbyActions {
   start(): void;
@@ -109,6 +109,7 @@ export class Lobby {
       el("span", "faction", li, f ? f.name || f.key : "");
       if (p.factionId === status.hostFaction) el("span", "tag", li, S.host);
       if (p.factionId === store.factionId) el("span", "tag self", li, S.you);
+      absentTag(p, li);
     }
     // The host picks again in the lobby of the next match.
     this.filling.hidden = this.over;

@@ -21,9 +21,9 @@ const runs = async (page: Page, ticks = 3) => {
 };
 
 /** 민수, who came first and is the host, and 영희, in browsers that share nothing. */
-async function friends(browser: Browser) {
-  const open = async () => (await browser.newContext({ baseURL: url(8184), viewport: { width: 1280, height: 760 } })).newPage();
-  const [a, b] = [await open(), await open()];
+async function friends(browser: Browser, home: string, theirs = browser) {
+  const open = async (browser: Browser) => (await browser.newContext({ baseURL: home, viewport: { width: 1280, height: 760 } })).newPage();
+  const [a, b] = [await open(browser), await open(theirs)];
   return { a, b, close: () => Promise.all([a, b].map((page) => page.context().close())) };
 }
 
@@ -40,7 +40,7 @@ const start = async (host: Page) => {
 };
 
 test("two friends see what the other one does to the match", async ({ browser }) => {
-  const { a, b, close } = await friends(browser);
+  const { a, b, close } = await friends(browser, url(8184));
   await gather(a, b);
   const [minsu, younghee] = await a.evaluate(() => {
     const { status, static: st } = window.sandtable.store;
@@ -120,6 +120,108 @@ test("two friends see what the other one does to the match", async ({ browser })
   await close();
 });
 
+test("a friend who is lost stops the match, and one who leaves does not", async ({ browser }) => {
+  // The friend has a browser of their own, as all of it is to freeze.
+  const theirs = await browser.browserType().launch();
+  const { a, b, close } = await friends(browser, url(8186), theirs);
+  await gather(a, b);
+  await start(a);
+  await runs(b);
+  const [minsu, younghee] = ["민수(Fuzaldhas Pact)", "영희(Madrost Compact)"];
+  const chip = a.locator(".players .player", { hasText: "영희" });
+  const resume = async (page: Page) => {
+    await stopped(page).getByRole("button", { name: "재개" }).click();
+    await Promise.all([a, b].map((p) => paused(p, false)));
+  };
+  /** Until it stands still for them, by a clock that does not jump. */
+  const lostIn = async (act: () => unknown, text: string) => {
+    const from = performance.now();
+    await act();
+    await expect(stopped(a)).toHaveText(new RegExp(`^${text.replace(/[()]/g, "\\$&")}`), { timeout: 15_000 });
+    expect(performance.now() - from, "told within ten seconds").toBeLessThan(10_000);
+  };
+  const back = async () => {
+    await expect(stopped(a)).toContainText(`${younghee}가 돌아왔습니다. 재개를 누르면 이어집니다.`, { timeout: 15_000 });
+    await expect(chip.locator(".absent")).toHaveCount(0);
+    await expect(stopped(b)).toContainText("내 연결이 끊긴 동안 판을 멈췄습니다.");
+    await paused(a, true); // that is up to them
+  };
+
+  await test.step("a reload is nothing to tell", async () => {
+    const seen = await a.evaluateHandle(() => {
+      const seen: unknown[] = [];
+      window.sandtable.store.subscribe(() => {
+        const { paused, players } = window.sandtable.store.status!;
+        if (paused || players.length !== 2 || players.some((p) => p.absence)) seen.push(players);
+      });
+      return seen;
+    });
+    await b.reload();
+    await b.waitForFunction(() => window.sandtable?.store.joined);
+    await runs(a, 40); // four seconds
+    expect(await seen.evaluate((list) => list)).toEqual([]);
+    await expect(toast(a, "영희")).toHaveCount(0);
+  });
+
+  await test.step("the connection of one goes: the match stops, and says for whom", async () => {
+    await lostIn(() => b.context().setOffline(true), younghee);
+    await expect(chip.locator(".absent")).toHaveText("끊김", { timeout: 15_000 });
+    await expect(stopped(a)).toContainText(`${younghee}의 연결이 끊겨 판을 멈췄습니다.`);
+    await shot(a, "4-lost");
+    await b.context().setOffline(false);
+    await back();
+    await shot(a, "5-back");
+    await shot(b, "6-was-lost");
+    await resume(b);
+    await expect(toast(a, `${younghee}가 판을 다시 흐르게 했습니다`)).toBeVisible();
+  });
+
+  await test.step("their whole computer freezes, and says nothing more: the same", async () => {
+    const cdp = await theirs.newBrowserCDPSession();
+    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
+    const all = (signal: NodeJS.Signals) => {
+      for (const { id } of processInfo) try { process.kill(id, signal); } catch { /* gone meanwhile */ }
+    };
+    try {
+      await lostIn(() => all("SIGSTOP"), `${younghee}의 응답이 없어 판을 멈췄습니다.`);
+      await expect(chip.locator(".absent")).toHaveText("응답 없음");
+      await shot(a, "7-silent");
+    } finally {
+      all("SIGCONT");
+    }
+    await back();
+  });
+
+  await test.step("the other one may go on without them, and hears when they come back", async () => {
+    await resume(a);
+    await lostIn(() => b.context().setOffline(true), younghee);
+    await expect(chip.locator(".absent")).toHaveText("끊김", { timeout: 15_000 });
+    await stopped(a).getByRole("button", { name: "재개" }).click();
+    await paused(a, false);
+    await runs(a, 30);
+    await paused(a, false);
+    await expect(stopped(a)).toBeHidden();
+    await b.context().setOffline(false);
+    await expect(toast(a, `${younghee}가 돌아왔습니다`)).toBeVisible({ timeout: 15_000 });
+    await expect(toast(a, "영희")).toHaveCount(1);
+  });
+
+  await test.step("one leaves by the button, and joins again", async () => {
+    await b.waitForFunction(() => window.sandtable.store.joined);
+    await b.getByRole("button", { name: "나가기", exact: true }).click();
+    await expect(toast(a, `${younghee}가 나갔습니다`)).toBeVisible();
+    await expect(chip).toHaveCount(0);
+    await shot(a, "8-left");
+    await runs(a, 40);
+    await paused(a, false);
+    await join(b, "영희", "madrost");
+    await expect(toast(a, `${younghee}가 들어왔습니다`)).toBeVisible();
+    await expect(toast(b, minsu), "who was there already is no news").toHaveCount(0);
+  });
+  await close();
+  await theirs.close();
+});
+
 test("one who plays alone is told nothing of it", async ({ browser }) => {
   const page = await (await browser.newContext({ baseURL: url(8185), viewport: { width: 1280, height: 760 } })).newPage();
   // Everything that was ever up, as a notice may be gone before it is looked for.
@@ -134,10 +236,12 @@ test("one who plays alone is told nothing of it", async ({ browser }) => {
   await start(page);
   if (await page.locator(".pause").getAttribute("data-paused") === "true") await page.keyboard.press("Space");
   await runs(page);
-  for (const yes of [true, false]) {
-    await page.keyboard.press("Space");
-    await paused(page, yes);
-  }
+  await page.keyboard.press("Space");
+  await settled(page);
+  await expect(page.locator(".banner:visible")).toHaveCount(0);
+  await shot(page, "alone-paused");
+  await page.keyboard.press("Space");
+  await paused(page, false);
   await page.locator(".speed", { hasText: "4" }).click();
   await runs(page, 10);
   await page.reload();

@@ -21,7 +21,8 @@ use view::{Delta, View};
 
 use crate::film::{Ask, Film, Reel, Source, Watched};
 use crate::message::{
-    ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo, Status,
+    Absence, ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo,
+    Status,
 };
 use crate::outbox::Outbox;
 use crate::seat::News;
@@ -90,6 +91,11 @@ pub enum Event {
     },
     /// 연결이 끊겼다.
     Leave {
+        /// 접속.
+        client: ClientId,
+    },
+    /// 스스로 나간다. 끊긴 사람과 달리 돌아오기를 기다리며 판을 멈추지 않는다.
+    Quit {
         /// 접속.
         client: ClientId,
     },
@@ -252,6 +258,16 @@ impl Player {
     }
 }
 
+/// 시작한 판에서 자리를 비운 사람. 자리는 비어 있고, 누가 앉으면 지워진다.
+#[derive(Debug)]
+struct Departed {
+    name: String,
+    /// 막 나가, 돌아오기를 기다리는 중인가([`Room::awaits_return`]). 그동안은 남에게 끊겼다고 하지 않는다.
+    awaited: bool,
+    /// 스스로 나갔는가.
+    quit: bool,
+}
+
 /// 상대가 앉은 자리 하나.
 #[derive(Debug)]
 struct Seated {
@@ -303,13 +319,13 @@ pub struct Room {
     paused: Option<Pause>,
     /// 마지막으로 판을 다시 흐르게 한 사람([`Status::resumed_by`]).
     resumed_by: Option<Person>,
-    /// 듣고 있던 마지막 사람이 막 나가, 돌아오기를 기다리는 중인가([`Room::awaits_return`]).
-    awaiting: bool,
     speed: u32,
     /// 이 배속을 고른 사람([`Status::speed_by`]).
     speed_by: Option<Person>,
     /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
     players: Vec<Option<Player>>,
+    /// 진영마다, 시작한 판에서 그 자리를 비운 사람. 지금 누가 앉아 있으면 `None`이다.
+    departed: Vec<Option<Departed>>,
     joins: u64,
     /// 진영마다 시나리오에 적힌 상대의 방침. 이 판의 방침은 [`Room::policies`]다.
     written: Vec<Written>,
@@ -449,10 +465,10 @@ impl Room {
             },
             paused: (resumed && !over).then_some(Pause::Unattended),
             resumed_by: None,
-            awaiting: false,
             speed: 0,
             speed_by: None,
             players: (0..factions).map(|_| None).collect(),
+            departed: (0..factions).map(|_| None).collect(),
             joins: 0,
             written,
             fill,
@@ -807,7 +823,14 @@ impl Room {
     fn drop_player(&mut self, index: usize) {
         if let Some(left) = self.players[index].take() {
             self.status_dirty = true;
-            self.awaiting = true; // 기다릴 까닭이 없으면 `settle`이 끈다
+            if self.phase == Phase::Running {
+                self.departed[index] = Some(Departed {
+                    name: left.name.clone(),
+                    // 조용하던 사람은 이미 없는 사람이다. 새로 기다리지 않는다.
+                    awaited: !left.quiet,
+                    quit: false,
+                });
+            }
             // 먼저 올린다. 접속이 닫힌 것을 본 사람이 곧바로 물어도 자리가 잡혔다고 답하지 않게.
             self.publish_info();
             drop(left);
@@ -842,15 +865,7 @@ impl Room {
             host: self.host().map(|p| p.faction),
             fill: self.fill,
             opponents: self.opponents().collect(),
-            players: self
-                .players
-                .iter()
-                .flatten()
-                .map(|p| PlayerInfo {
-                    faction: p.faction,
-                    name: p.name.clone(),
-                })
-                .collect(),
+            players: self.player_infos(),
             defeats: self.defeats().collect(),
             result: self
                 .state
@@ -864,6 +879,26 @@ impl Room {
         }
     }
 
+    /// 앉은 사람과 연결이 끊긴 사람. 진영 번호 순이다.
+    fn player_infos(&self) -> Vec<PlayerInfo> {
+        let mut infos = Vec::new();
+        for (index, (player, departed)) in self.players.iter().zip(&self.departed).enumerate() {
+            let (name, absence) = match (player, departed) {
+                (Some(player), _) => (&player.name, player.quiet.then_some(Absence::Silent)),
+                (None, Some(gone)) if !gone.quit => {
+                    (&gone.name, (!gone.awaited).then_some(Absence::Gone))
+                }
+                (None, _) => continue,
+            };
+            infos.push(PlayerInfo {
+                faction: FactionId::from_index(index),
+                name: name.clone(),
+                absence,
+            });
+        }
+        infos
+    }
+
     /// 진 진영과 그 까닭, 남은 땅이 간 곳.
     fn defeats(&self) -> impl Iterator<Item = (FactionId, Defeat)> {
         let factions = self.state.factions.iter().enumerate();
@@ -875,19 +910,44 @@ impl Room {
         self.players.iter().flatten().all(|p| p.quiet)
     }
 
-    /// 듣고 있던 마지막 사람이 막 나갔는데 판은 아직 흐르는가.
+    /// 이 진영의 사람이 막 나가, 돌아오기를 기다리는 중인가.
     ///
-    /// 새로고침한 사람과, 화면이 뒤처져 스스로 다시 접속하는 사람은 곧 돌아온다. 그래서 바로 멈추지 않고
+    /// 새로고침한 사람과, 화면이 뒤처져 스스로 다시 접속하는 사람은 곧 돌아온다. 그래서 바로 멈추거나 알리지 않고
     /// 기다린다. 방은 시계를 보지 않는다. 얼마나 기다릴지는 루프가 정하고, 다 기다렸으면
     /// [`Room::stop_awaiting`]을 부른다.
-    pub fn awaits_return(&self) -> bool {
-        self.awaiting
+    pub fn awaits_return(&self, faction: FactionId) -> bool {
+        let departed = self.departed[faction.index()].as_ref();
+        departed.is_some_and(|d| d.awaited)
     }
 
-    /// 돌아오기를 그만 기다린다. 이어서 부르는 [`Room::settle`]이 판을 멈춘다.
-    pub fn stop_awaiting(&mut self) {
-        self.awaiting = false;
+    /// 이 진영의 사람이 돌아오기를 그만 기다린다. 이제 끊긴 사람이다.
+    pub fn stop_awaiting(&mut self, faction: FactionId) {
+        let Some(departed) = &mut self.departed[faction.index()] else {
+            return;
+        };
+        departed.awaited = false;
+        if !departed.quit {
+            self.lose(faction.index());
+        }
         self.status_dirty = true;
+    }
+
+    /// 진영 칸 `index`의 사람이 끊기거나 조용해졌다. 그 사람이 두고 있던 판이 흐르고 있으면 멈춘다.
+    ///
+    /// 그 순간에 한 번만 멈춘다. 남은 사람이 다시 흐르게 한 판은, 그 사람이 여전히 없어도 흐른다.
+    fn lose(&mut self, index: usize) {
+        if !self.is_running() || self.state.factions[index].defeat.is_some() {
+            return;
+        }
+        let Some(person) = self.person(index) else {
+            return;
+        };
+        tracing::info!(room = %self.id, tick = self.state.tick, name = %person.name, "paused: a player is lost");
+        self.pause(if self.is_unheard() {
+            Pause::Unattended
+        } else {
+            Pause::Lost(person)
+        });
     }
 
     /// 일(메시지 하나나 틱 하나)을 마친다. 진행 중인 판에 지휘할 사람이 없으면 일시정지하고(막 나간 사람을
@@ -899,7 +959,8 @@ impl Room {
     pub fn settle(&mut self) {
         while self.status_dirty {
             self.status_dirty = false;
-            if self.is_running() && self.is_unheard() && !self.awaiting {
+            let awaited = self.departed.iter().flatten().any(|d| d.awaited);
+            if self.is_running() && self.is_unheard() && !awaited {
                 self.pause(Pause::Unattended);
                 tracing::info!(room = %self.id, tick = self.state.tick, "paused: nobody is heard from");
             }
@@ -912,9 +973,6 @@ impl Room {
                 }
             }
         }
-        // 누가 돌아왔거나, 남은 사람의 소식이 있거나, 판이 멈췄거나 끝났으면 기다릴 것이 없다. 켠 채로 두면 다음에
-        // 모두 조용해졌을 때 바로 멈추지 않는다.
-        self.awaiting &= self.is_running() && self.is_unheard();
         self.publish_info();
     }
 
@@ -963,6 +1021,17 @@ impl Room {
                     self.drop_player(index);
                 }
             }
+            Event::Quit { client } => {
+                if let Some(index) = self.player_index(client) {
+                    if let Some(player) = &self.players[index] {
+                        tracing::info!(name = %player.name, "player quit");
+                    }
+                    self.drop_player(index);
+                    if let Some(departed) = &mut self.departed[index] {
+                        departed.quit = true;
+                    }
+                }
+            }
             Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
             Event::Said { event, .. } => {
                 // 다른 판의 이야기다. 명령에는 까닭을 답하고, 나머지는 답이 없는 메시지라 버린다.
@@ -982,7 +1051,10 @@ impl Room {
                     && let Some(player) = &mut self.players[index]
                 {
                     player.quiet = quiet;
-                    self.status_dirty |= quiet;
+                    if quiet {
+                        self.lose(index);
+                    }
+                    self.status_dirty = true;
                 }
             }
             Event::Command { client, seq, order } => self.command(client, seq, order),
@@ -1109,6 +1181,7 @@ impl Room {
             outbox,
             dropped: Some(dropped),
         });
+        self.departed[index] = None;
         self.welcome(index, token, view);
         self.status_dirty = true;
     }
@@ -1295,6 +1368,7 @@ impl Room {
         self.resumed_by = None;
         self.speed = self.first_speed();
         self.speed_by = None;
+        self.departed.fill_with(|| None);
         self.queue.clear();
         self.queued_per_faction.fill(0);
         self.tried_per_faction.fill(0);
@@ -1358,6 +1432,10 @@ impl Room {
             *led = self.fill && player.is_none();
         }
         tracing::info!(room = %self.id, "match started");
+        let quiet = |p: &Option<Player>| p.as_ref().is_some_and(|p| p.quiet);
+        if let Some(index) = self.players.iter().position(quiet) {
+            self.lose(index); // 대기실에서 조용해진 사람이다
+        }
         self.status_dirty = true;
     }
 
@@ -1383,12 +1461,16 @@ impl Room {
         self.resumed_by = None;
     }
 
-    /// 진영 칸 `index`에 앉은 사람.
+    /// 진영 칸 `index`에 앉아 있거나, 앉아 있다가 자리를 비운 사람.
     fn person(&self, index: usize) -> Option<Person> {
-        let player = self.players[index].as_ref()?;
+        let name = match (&self.players[index], &self.departed[index]) {
+            (Some(player), _) => &player.name,
+            (None, Some(departed)) => &departed.name,
+            (None, None) => return None,
+        };
         Some(Person {
-            faction: player.faction,
-            name: player.name.clone(),
+            faction: FactionId::from_index(index),
+            name: name.clone(),
         })
     }
 

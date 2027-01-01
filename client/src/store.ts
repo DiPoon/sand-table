@@ -23,7 +23,7 @@ import type {
   Welcome,
   Work as WorkMessage,
 } from "./gen/sandtable/v1/sandtable_pb";
-import { Halt, type MatchPhase, RemoveReason, Stance, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
+import { type Absence, Halt, type MatchPhase, RemoveReason, Stance, WorkHold, WorkKind } from "./gen/sandtable/v1/sandtable_pb";
 import {
   type ArmyPlan, type DivisionPlan, type Lacking, Ending, Lack, type MissionKind, ProductionKind, type ProductionPlan, ProductionProgress, type StaffPlan,
   type TaskKind, Wait, type BrokenEscort_Reason,
@@ -661,7 +661,10 @@ export interface Person {
   name: string;
 }
 
-export interface Player extends Person {}
+export interface Player extends Person {
+  /** How they are not there. */
+  absence: Absence;
+}
 
 export interface Defeat {
   factionId: number;
@@ -882,7 +885,7 @@ export function statusFrom(s: MatchStatus): Status {
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     timeLimit: Number(s.timeLimit),
-    players: s.players.map((p) => ({ factionId: p.factionId, name: p.name })),
+    players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence })),
     fillWithOpponents: s.fillWithOpponents,
     opponents: [...s.opponents],
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),

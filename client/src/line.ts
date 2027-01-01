@@ -315,6 +315,7 @@ export class Line implements LinePort {
     if (!ws || ws.readyState === WebSocket.CLOSED) return stopped();
     // The server closes its end after it has freed the faction. Only then is it true to ask who holds what.
     ws.onclose = stopped;
+    if (ws.readyState === WebSocket.OPEN) ws.send(encodeClient({ case: "leaveMatch", value: {} }));
     ws.close(1000);
   }
 

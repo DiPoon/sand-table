@@ -25,6 +25,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use persist::PersistError;
+use sim::FactionId;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -41,7 +42,7 @@ const INBOX_CAPACITY: usize = 1024;
 /// 쏟아붓는 세션이 판을 세우지 못하게 한다.
 const MOST_BETWEEN_TICKS: usize = 2048;
 
-/// 지휘하던 마지막 사람이 나간 뒤로 돌아오기를 기다리는 시간. 그 안에 돌아오면 판은 멈추지 않는다.
+/// 연결이 끊긴 사람이 돌아오기를 기다리는 시간. 그 안에 돌아오면 판은 멈추지 않고, 남은 사람에게 아무 말도 하지 않는다.
 ///
 /// 후반의 판을 새로고침하고 돌아오는 데 한가한 기계에서 0.1초, 바쁜 기계에서 길게는 1.2초가 걸렸다. 느린 망과 느린
 /// 기계의 몫을 더했다. 길수록 정말 나간 사람의 판이 지휘 없이 더 흐른다(가장 빠른 배속에서 60틱).
@@ -105,15 +106,22 @@ async fn run(
     let mut next_tick = Instant::now();
     let mut handled = 0; // 지난 틱 뒤로 처리한 일의 수
     let mut failure = None;
-    let mut wait_until: Option<Instant> = None; // 나간 사람을 언제까지 기다리는가
+    // 진영마다, 나간 사람을 언제까지 기다리는가.
+    let mut waits: Vec<Option<Instant>> = vec![None; room.world().factions.len()];
     loop {
         // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
         seat::fill(&mut room, &seats);
         room.settle();
         // 기다리기 시작할 때 한 번 정하고, 그동안의 틱마다 미루지 않는다.
-        wait_until = room
-            .awaits_return()
-            .then(|| wait_until.unwrap_or_else(|| Instant::now() + RETURN_WAIT));
+        for (index, wait) in waits.iter_mut().enumerate() {
+            *wait = room
+                .awaits_return(FactionId::from_index(index))
+                .then(|| wait.unwrap_or_else(|| Instant::now() + RETURN_WAIT));
+        }
+        let ends = waits.iter().enumerate();
+        let first_end = ends
+            .filter_map(|(index, wait)| Some(((*wait)?, index)))
+            .min();
         let running = room.is_running();
         let tick_first = running && handled >= MOST_BETWEEN_TICKS && Instant::now() >= next_tick;
         tokio::select! {
@@ -149,8 +157,10 @@ async fn run(
                 }
             }
             // 틱보다 먼저 본다. 틱이 늘 늦는 판도 제때 멈춘다.
-            () = tokio::time::sleep_until(wait_until.unwrap_or(next_tick)), if wait_until.is_some() => {
-                room.stop_awaiting();
+            () = tokio::time::sleep_until(first_end.map_or(next_tick, |(end, _)| end)), if first_end.is_some() => {
+                if let Some((_, index)) = first_end {
+                    room.stop_awaiting(FactionId::from_index(index));
+                }
             }
             () = tokio::time::sleep_until(next_tick), if running => {
                 let started = Instant::now();
@@ -187,8 +197,8 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
-    use crate::message::{ErrorMessage, Outgoing, Pause, Phase, Status};
-    use crate::outbox::{self, OUTBOX_CAPACITY, Queue};
+    use crate::message::{ErrorMessage, Outgoing, Pause, Status};
+    use crate::outbox::{self, OUTBOX_CAPACITY};
     use crate::room::{ClientId, RoomConfig};
 
     const HOST: ClientId = ClientId(1);
@@ -278,7 +288,7 @@ mod tests {
             client: HOST,
             speed: 2,
         });
-        then.push(Event::Leave { client: GUEST });
+        then.push(Event::Quit { client: GUEST });
         then.push(Event::SetPause {
             client: HOST,
             paused: true,
@@ -294,18 +304,6 @@ mod tests {
         drop(room);
         let again = late_room(dir.path());
         assert_eq!((again.state().tick, again.state().hash()), (tick, hash));
-    }
-
-    /// 시작한 판에 앉은 사람이 `count`명이라는 상태가 올 때까지 읽는다.
-    async fn until_players(queue: &mut Queue, count: usize) -> Status {
-        loop {
-            if let Outgoing::Status(status) = queue.recv().await.unwrap()
-                && status.phase == Phase::Running
-                && status.players.len() == count
-            {
-                return status;
-            }
-        }
     }
 
     /// 다음 틱의 때가 늘 이미 되어 있는 판도 마지막 사람이 나가면 멈춘다: 기다림의 끝을 틱보다 먼저 보고, 틱마다 새로
@@ -333,6 +331,82 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let (handle, task) = spawn(late_room(dir.path()), slow);
+        let join = async |client, name: &str, faction: &str| {
+            let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
+            let event = Event::Join {
+                client,
+                name: name.into(),
+                faction: faction.into(),
+                token: String::new(),
+                outbox,
+                dropped: oneshot::channel().0,
+            };
+            assert!(handle.send(event).await);
+            queue
+        };
+        let _first = join(HOST, "host", "azure").await;
+        let mut seen = join(GUEST, "guest", "crimson").await;
+        let quiet = Event::Quiet {
+            client: GUEST,
+            quiet: true,
+        };
+        let resume = || Event::SetPause {
+            client: HOST,
+            paused: false,
+        };
+        assert!(handle.send(quiet).await);
+        assert!(handle.send(Event::Start { client: HOST }).await);
+        assert!(handle.send(resume()).await); // 조용한 사람이 있는 판은 멈춘 채 시작한다
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+        tokio::time::sleep(RETURN_WAIT / 3).await;
+
+        let _second = join(HOST, "again", "azure").await;
+        // 기계가 멎어 벌써 멈췄으면 다시 흐르게 한다. 흐르고 있으면 아무 일도 아니다.
+        assert!(handle.send(resume()).await);
+        loop {
+            if let Outgoing::Status(status) = seen.recv().await.unwrap()
+                && status.players[0].name == "again"
+                && status.paused.is_none()
+            {
+                break;
+            }
+        }
+        while seen.try_recv().is_ok() {} // 앞의 틱은 세지 않는다
+        let left = Instant::now();
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+
+        // 두 번째로 나간 뒤로, 멈출 때까지 돈 틱을 센다.
+        let most = RETURN_WAIT.as_millis() / LAP.as_millis() + SPARE;
+        let mut ticks = 0;
+        let status = loop {
+            match seen.recv().await.unwrap() {
+                Outgoing::Status(status) if status.paused.is_some() => break status,
+                Outgoing::Delta(_) => {
+                    ticks += 1;
+                    assert!(ticks <= most, "틱이 늘 늦는 판이 제때 멈추지 않는다");
+                }
+                _ => {}
+            }
+        };
+        assert_eq!(status.paused, Some(Pause::Unattended));
+        assert!(status.tick > 0, "나간 다음에도 틱이 돌았다");
+        assert!(
+            left.elapsed() >= RETURN_WAIT,
+            "앞의 기다림에 이어 세지 않는다"
+        );
+        drop(handle);
+        let (room, result) = task.await.unwrap();
+        result.unwrap();
+        assert!(!room.is_running());
+    }
+
+    /// 사람마다 따로 기다린다: 한 사람을 기다리는 중에 다른 사람이 끊겨도, 그 사람도 제 3초를 받는다.
+    #[tokio::test(start_paused = true)]
+    async fn everybody_has_their_own_three_seconds() {
+        let (handle, task) = spawn(
+            open(None, Duration::from_secs(3600)),
+            std::future::pending(),
+        );
         let join = async |client, faction: &str| {
             let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
             let event = Event::Join {
@@ -346,54 +420,24 @@ mod tests {
             assert!(handle.send(event).await);
             queue
         };
-        let _first = join(HOST, "azure").await;
-        let mut seen = join(GUEST, "crimson").await;
-        let quiet = Event::Quiet {
-            client: GUEST,
-            quiet: true,
-        };
-        assert!(handle.send(quiet).await);
+        let ms = Duration::from_millis;
+        let _host = join(HOST, "azure").await;
+        let _guest = join(GUEST, "crimson").await;
         assert!(handle.send(Event::Start { client: HOST }).await);
         assert!(handle.send(Event::Leave { client: HOST }).await);
-        // 읽지 않은 상태는 뒤의 것으로 바뀌므로, 걸음마다 읽고 넘어간다.
-        until_players(&mut seen, 1).await;
-        tokio::time::sleep(RETURN_WAIT / 3).await;
-
-        let _second = join(HOST, "azure").await;
-        until_players(&mut seen, 2).await;
-        // 기계가 멎어 벌써 멈췄으면 다시 흐르게 한다. 흐르고 있으면 아무 일도 아니다.
-        let resume = Event::SetPause {
-            client: HOST,
-            paused: false,
-        };
-        assert!(handle.send(resume).await);
-        let left = Instant::now();
-        assert!(handle.send(Event::Leave { client: HOST }).await);
-
-        // 두 번째로 나간 것을 본 뒤로, 멈출 때까지 돈 틱을 센다.
-        let most = RETURN_WAIT.as_millis() / LAP.as_millis() + SPARE;
-        let mut status = until_players(&mut seen, 1).await;
-        let mut ticks = 0;
-        while status.paused.is_none() {
-            match seen.recv().await.unwrap() {
-                Outgoing::Status(new) => status = new,
-                Outgoing::Delta(_) => {
-                    ticks += 1;
-                    assert!(ticks <= most, "틱이 늘 늦는 판이 제때 멈추지 않는다");
-                }
-                _ => {}
-            }
+        tokio::time::sleep(ms(2000)).await;
+        assert!(handle.send(Event::Leave { client: GUEST }).await);
+        tokio::time::sleep(ms(500)).await;
+        let _host = join(ClientId(3), "azure").await; // 2.5초 만에
+        tokio::time::sleep(ms(2400)).await;
+        let mut guest = join(ClientId(4), "crimson").await; // 2.9초 만에
+        tokio::time::sleep(ms(5000)).await;
+        let mut got = Vec::new();
+        while let Ok(message) = guest.try_recv() {
+            got.push(message);
         }
-        assert_eq!(status.paused, Some(Pause::Unattended));
-        assert!(status.tick > 0, "나간 다음에도 틱이 돌았다");
-        assert!(
-            left.elapsed() >= RETURN_WAIT,
-            "앞의 기다림에 이어 세지 않는다"
-        );
-        drop(handle);
-        let (room, result) = task.await.unwrap();
-        result.unwrap();
-        assert!(!room.is_running());
+        assert_eq!(statuses(&got).last().unwrap().paused, None);
+        task.abort();
     }
 
     /// 기다리는 것은 3초다: 2.9초 만에 돌아오면 흐르고 있고, 3.1초면 멈춰 있다. 돌아왔다가 다시 나가면 앞의 기다림에
