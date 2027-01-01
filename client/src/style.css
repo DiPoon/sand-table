@@ -1396,6 +1396,7 @@ input {
 }
 .holder {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -1408,6 +1409,11 @@ input {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+.holder-note {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.holder-note:empty,
 .holder[hidden],
 .party-rows[hidden],
 .banner.asking[hidden],

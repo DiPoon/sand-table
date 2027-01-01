@@ -201,6 +201,9 @@ impl Bundle {
             ..Fleets::default()
         };
         let list = core::mem::take(&mut fleets.list).into_iter();
+        (gone.unguarded, fleets.unguarded) = core::mem::take(&mut fleets.unguarded)
+            .into_iter()
+            .partition(goes);
         (gone.list, fleets.list) = list.partition(|fleet| fleet.ships.iter().all(goes));
         let part = |ids: Vec<DivisionId>| ids.into_iter().partition::<Vec<_>, _>(goes);
         for chase in core::mem::take(&mut fleets.chases) {
@@ -304,7 +307,7 @@ impl Desk {
         (left, gone)
     }
 
-    /// 군함을 잃은 사단의 명령을 거둔다. 호위가 깨졌을 때와 같다. 사단을 잃은 군함은 가던 바다까지 가서 선다.
+    /// 군함을 잃은 사단의 명령을 거둔다. 사단을 잃은 군함은 가던 바다까지 가서 선다.
     fn call_off_escorts(
         &mut self,
         map: &Map,
@@ -312,7 +315,7 @@ impl Desk {
         escorts: &[Escort],
     ) -> Vec<Parted> {
         let told = escorts.iter().map(|escort| {
-            self.stand_down(map, pathfinder, escort);
+            self.part_from_ships(map, pathfinder, escort);
             Parted::Escort([&escort.ships[..], &escort.troops].concat())
         });
         told.collect()
@@ -448,6 +451,9 @@ impl Fleets {
         }
         self.escorts
             .sort_unstable_by(|a, b| a.troops.cmp(&b.troops));
+        self.unguarded.extend(&other.unguarded);
+        self.unguarded.sort_unstable();
+        self.unguarded.dedup();
         self.newest = self.newest.max(other.newest);
         scattered
     }
@@ -634,6 +640,19 @@ mod tests {
         assert_eq!(gone.escorts, [escort(&[8], &[1])]);
         assert_eq!(fleets.escorts, [escort(&[9], &[2]), escort(&[10], &[3])]);
         assert!(split.gone.is_empty() && split.left.is_empty());
+    }
+
+    /// 맨 앞 번호의 것이 넘어가도 남은 쫓기와 호위는 번호 순이다. 아니면 맡긴 계획이 다시 읽히지 않는다.
+    #[test]
+    fn what_is_left_stays_in_order() {
+        let mut fleets = Fleets {
+            chases: vec![chase(&[4, 9]), chase(&[6])],
+            escorts: vec![escort(&[7, 10], &[1, 3]), escort(&[8], &[2])],
+            ..Fleets::default()
+        };
+        let _ = bundle(&[], &[1, 4, 7]).split_fleets(&mut fleets);
+        assert_eq!(fleets.chases, [chase(&[6]), chase(&[9])]);
+        assert_eq!(fleets.escorts, [escort(&[8], &[2]), escort(&[10], &[3])]);
     }
 
     /// 군함과 사단이 갈린 호위는 어느 쪽에도 남지 않는다.

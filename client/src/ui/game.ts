@@ -928,7 +928,7 @@ export class Game {
       this.toldPartings = number;
       const corps = this.store.army(army);
       if (what === Parting_What.FLEET) this.announce(S.charge.partedFleet(divisions.length), "info", 10_000, () => this.pick(divisions));
-      else if (what === Parting_What.ESCORT) this.announce(S.charge.partedEscort(divisions.length), "error", 10_000, () => this.pick(divisions));
+      else if (what === Parting_What.ESCORT) this.announce(S.charge.partedEscort(divisions.length, divisions.filter((id) => this.store.division(id)?.unguarded).length), "error", 10_000, () => this.pick(divisions));
       else if (corps) this.announce(S.charge.partedCorps(corps.name), "error", 10_000, () => this.showArmies([corps]));
     }
   }

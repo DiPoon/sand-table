@@ -58,7 +58,7 @@ export function sections(store: Store, chosen: readonly number[]): Section[] {
   return [...by].map(([corps, divisions]) => ({ corps, divisions }));
 }
 
-export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "others" | "damaged" | "apart" | "holding";
+export type Doing = "retreating" | "fighting" | "moving" | "blocked" | "recovering" | "stranded" | "sailing" | "unfit" | "adrift" | "waiting" | "others" | "unguarded" | "damaged" | "apart" | "holding";
 
 /** Where an organization gathers, or lies at sea since all are there: that ends the order, but not the wait for the next. */
 export function gathersAt(army: Army): number | undefined {
@@ -88,6 +88,8 @@ export function doing(store: Store, d: Division): { what: Doing; direct: boolean
     const guarded = convoy.ships.every((id) => (store.division(id)?.province ?? convoy.waters) === convoy.waters);
     return { what: guarded ? "others" : "waiting", direct: d.army !== 0 };
   }
+  // So it does where it was to go with them and somebody else has them now.
+  if (d.unguarded && !d.retreating && !d.path.length && !store.provinces[d.province]?.inBattle) return { what: "unguarded", direct: true };
   const type = store.static?.unitTypes[d.type];
   const attacks = store.attacks(d);
   const next = d.path.at(0);

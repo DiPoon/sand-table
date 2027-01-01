@@ -597,6 +597,7 @@ export interface Division {
   post: number; // province its corps gave it to hold or reach, -1 = none
   landing: boolean; // its orders were taken back at sea: it stops where it lands
   uncalled: boolean; // what it follows gathers at sea, or lies there since, and does not call it
+  unguarded: boolean; // it was to cross the sea with warships that somebody else leads now, and stands until it is ordered again
   halt: Halt; // why it has not set out on its path
   enteredFrom: number; // province it came from while it fights in a province it does not hold, -1 = none
   /** What the server reported of its walk. The plan is laid over it again whenever the plan changes. */
@@ -763,6 +764,7 @@ function divisionFrom(d: DivisionView): Division {
     post: -1,
     landing: false,
     uncalled: false,
+    unguarded: false,
     enteredFrom: d.enteredFrom ?? -1,
     walk,
   };
@@ -772,7 +774,7 @@ function divisionFrom(d: DivisionView): Division {
 function follow(d: Division, plan: Readonly<DivisionPlan> | undefined) {
   const { walk } = d;
   if (!plan) {
-    Object.assign(d, walk, { waypoints: [], post: -1, landing: false, uncalled: false });
+    Object.assign(d, walk, { waypoints: [], post: -1, landing: false, uncalled: false, unguarded: false });
     return;
   }
   // The server picks the way of a retreat. The staff hears of it like everybody else.
@@ -781,6 +783,7 @@ function follow(d: Division, plan: Readonly<DivisionPlan> | undefined) {
   d.post = plan.post ?? -1;
   d.landing = plan.landing;
   d.uncalled = plan.uncalled;
+  d.unguarded = plan.unguarded;
   // Until the server has the new way, what it reported is about the old one.
   const same = d.path[0] === walk.path[0];
   d.progress = same ? walk.progress : 0;

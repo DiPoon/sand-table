@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 import { Charge, fleetName } from "./charge";
 import { ChargesSchema, MatchPhase, SnapshotSchema, StaticDataSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffPlanSchema, Wait } from "./gen/sandtable/v1/staff_pb";
+import { doing } from "./roster";
 import { standing } from "./standing";
 import { type Status, Store } from "./store";
 import { asksFor, type MatchInfo, noRoom } from "./ui/join";
-import { rowsOf } from "./ui/party";
+import { rowsOf, splitNote } from "./ui/party";
 import { S } from "./strings";
 
 const NAMES = ["민수", "영희"];
@@ -59,6 +60,21 @@ describe("who leads what", () => {
     expect(fleetName(2 * 9 + 3)).toBe(3);
     expect(charge.ofArmy({ id: 2 ** 30 + 1, founded: 0, field: true })).toBe(1);
     expect(charge.ofArmy({ id: 2 ** 30 + 2 * 9 + 1, founded: 0, field: true })).toBe(2);
+  });
+
+  it("tells what giving a corps away would end, and who stands since", () => {
+    const store = makeStore(1);
+    const note = (corps: number) => splitNote(store, (d) => d.army === corps);
+    const convoy = { ships: [10], troops: [11], gather: 0, waters: 1, to: 1, sailing: false };
+    store.escorts = [convoy];
+    expect(note(1)).toContain("1개");
+    expect(note(2)).toBe("");
+    expect(splitNote(store, (d) => [10, 11].includes(d.id))).toBe("");
+    store.escorts = [{ ...convoy, sailing: true }];
+    expect(note(1)).toBe("");
+    const left = { ...division(store, 11), unguarded: true };
+    expect(doing(store, left)).toEqual({ what: "unguarded", direct: true });
+    expect(doing(store, { ...left, retreating: true }).what).toBe("retreating");
   });
 
   it("waits for the view that a later table is about", () => {

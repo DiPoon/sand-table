@@ -47,6 +47,9 @@ pub(crate) struct Fleets {
     pub chases: Vec<Chase>,
     /// 함께 건너는 군함과 사단들. 첫 사단의 번호 순이다.
     pub escorts: Vec<Escort>,
+    /// 떠나기 전에 함께 건널 군함이 다른 사람에게 넘어간 사단. 번호 순이다. 군단의 작전이 혼자 바다로 내보내지 않게, 다시 명령을 받을
+    /// 때까지 선다. 혼자 맡은 나라에서는 늘 비어 있다.
+    pub unguarded: Vec<DivisionId>,
     /// 이번 뷰에 깨진 호위.
     pub broken: Vec<Broken>,
     /// 이번 뷰에 모두 내려 끝난 호위.
@@ -175,6 +178,7 @@ impl Desk {
             list: Vec::new(),
             chases: Vec::new(),
             escorts: Vec::new(),
+            unguarded: Vec::new(),
             broken: Vec::new(),
             landed: Vec::new(),
             sighted: Vec::new(),

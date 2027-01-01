@@ -2634,6 +2634,10 @@ pub struct DivisionPlan {
     /// directly, or raised since.
     #[prost(bool, tag="7")]
     pub uncalled: bool,
+    /// Before it set out over the sea its warships went to somebody else who leads the faction too. It stands
+    /// until it is ordered again, or its corps is.
+    #[prost(bool, tag="8")]
+    pub unguarded: bool,
 }
 /// The lines of the production list: what is left of the products goes down them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

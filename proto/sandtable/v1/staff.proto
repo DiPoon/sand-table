@@ -552,4 +552,7 @@ message DivisionPlan {
   // What it follows gathers at sea, or lies there since, and does not call it: it was sent off
   // directly, or raised since.
   bool uncalled = 7;
+  // Before it set out over the sea its warships went to somebody else who leads the faction too. It stands
+  // until it is ordered again, or its corps is.
+  bool unguarded = 8;
 }

@@ -36,7 +36,10 @@ const MAGIC: [u8; 4] = *b"STAF";
 /// 앉아 있으면 자리를 다시 나눈다. 21부터 바다의 집결이 부르지 않는 사단([`Army::uncalled`])과, 그때까지 본 가장 큰 사단 번호, 적
 /// 군함이 보여 보급을 보내지 못한 바다를 적는다. 22부터 야전군의 구간([`Army::sectors`])과 그것을 나눈 줄을 적는다: 다음에 나눌 때
 /// 군단이 맡던 차례를 잇는다.
-const FORMAT: u32 = 22;
+/// 23부터 넘겨주며 군함을 잃고 기다리는 사단([`Fleets::unguarded`])을 적는다.
+const FORMAT: u32 = 23;
+/// 이 번호로 쓴 것도 읽는다. 뒤에 더해진 것은 혼자 맡은 나라에는 없던 일뿐이라, 하던 판의 작전을 버릴 까닭이 없다.
+const ALONE: u32 = 22;
 
 type Result<T> = core::result::Result<T, DecodeError>;
 
@@ -116,7 +119,7 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
         }
     }
     let format = d.u32()?;
-    if format != FORMAT {
+    if ![ALONE, FORMAT].contains(&format) {
         return Err(DecodeError::UnknownFormat(format));
     }
     if d.hash()? != map.data_hash {
@@ -128,7 +131,7 @@ pub(crate) fn read(map: &Map, faction: FactionId, bytes: &[u8]) -> Result<Plans>
     let plans = Plans {
         tick: d.u64()?,
         armies: read_all(&mut d, 1, |d| read_army(d, map, faction))?,
-        fleets: read_fleets(&mut d, map)?,
+        fleets: read_fleets(&mut d, map, format)?,
         left: read_all(&mut d, 8, |d| Ok((ArmyId(d.u32()?), read_line(d, map)?)))?,
         owners: d.bool()?.then(|| d.hash()).transpose()?,
         marches: read_all(&mut d, 9, |d| {
@@ -240,6 +243,7 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
         list,
         chases,
         escorts,
+        unguarded,
         broken: _,  // 깨진 뷰에만 알린다
         landed: _,  // 끝난 뷰에만 알린다
         sighted: _, // 다음 뷰까지만 쓴다
@@ -290,10 +294,11 @@ fn write_fleets(e: &mut Encoder, fleets: &Fleets) {
         }
         e.bool(*sailing);
     });
+    write_all(e, unguarded, |e, id| e.u32(id.0));
     e.u32(newest.map_or(0, |id| id.0)); // 번호는 1부터다
 }
 
-fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
+fn read_fleets(d: &mut Decoder<'_>, map: &Map, format: u32) -> Result<Fleets> {
     let list = read_all(d, 9, |d| {
         Ok(Fleet {
             number: d.u32()?,
@@ -329,6 +334,13 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
         })
     })?;
     check_escorts(map, &escorts, &chases)?;
+    let unguarded = match format {
+        ALONE => Vec::new(),
+        _ => read_all(d, 4, |d| Ok(DivisionId(d.u32()?)))?,
+    };
+    if !unguarded.is_sorted_by(|a, b| a < b) {
+        return Err(DecodeError::Invalid("waiting divisions of the staff plans"));
+    }
     let newest = d.u32()?;
     let mut ships: Vec<_> = list.iter().flat_map(|fleet| &fleet.ships).collect();
     let count = ships.len();
@@ -348,6 +360,7 @@ fn read_fleets(d: &mut Decoder<'_>, map: &Map) -> Result<Fleets> {
         list,
         chases,
         escorts,
+        unguarded,
         broken: Vec::new(),
         landed: Vec::new(),
         sighted: Vec::new(),
@@ -1377,7 +1390,7 @@ mod tests {
         let whole = write(&map, desk.faction, &plans(&map, &desk));
         assert_eq!(whole[4..8], FORMAT.to_le_bytes());
         assert!(read(&map, desk.faction, &whole).is_ok());
-        for format in (0..FORMAT).chain([FORMAT + 1]) {
+        for format in (0..ALONE).chain([FORMAT + 1]) {
             let mut other = whole.clone();
             other[4..8].copy_from_slice(&format.to_le_bytes());
             let refused = read(&map, desk.faction, &other).err();
@@ -1604,6 +1617,7 @@ mod tests {
                 to: at(3),
                 sailing: true,
             }]),
+            unguarded: ids(&[7, 8]),
             broken: Vec::new(),
             landed: Vec::new(),
             sighted: Vec::new(),
@@ -1738,6 +1752,25 @@ mod tests {
         assert!(
             kept == now,
             "형식을 올렸다. testdata/staff-plans.txt를 이것으로 바꾼다:\n{now}"
+        );
+    }
+
+    /// 앞 형식으로 맡긴 계획은 그대로 읽힌다. 거기에는 [`Fleets::unguarded`]의 줄만 없다.
+    #[test]
+    fn a_plan_of_who_led_alone_before_is_still_read() {
+        let (map, mut plans) = sample();
+        plans.fleets.unguarded = [0x7e57_0001, 0x7e57_0002].map(DivisionId).into();
+        let whole = write(&map, FactionId::from_index(0), &plans);
+        let list = [2, 0x7e57_0001_u32, 0x7e57_0002]
+            .map(u32::to_le_bytes)
+            .concat();
+        let at = whole.windows(list.len()).position(|w| w == list).unwrap();
+        let mut old = [&whole[..at], &whole[at + list.len()..]].concat();
+        old[4..8].copy_from_slice(&ALONE.to_le_bytes());
+        plans.fleets.unguarded.clear();
+        assert_eq!(
+            read(&map, FactionId::from_index(0), &old),
+            again(&map, &plans)
         );
     }
 

@@ -14,7 +14,7 @@ import { S } from "../strings";
 import { repairedFrom } from "../works";
 import { el, Press, swatch, whole } from "./dom";
 import { drag } from "./drag";
-import { HolderList } from "./party";
+import { HolderList, splitNote } from "./party";
 import { Roster, type RosterActions } from "./roster";
 import { SiteControls, type SiteActions } from "./site";
 import { jobName, jobStatus } from "./works";
@@ -233,7 +233,7 @@ export class InfoPanel {
     const theirs = own.length > 0 && own.every((d) => !store.isMine(d));
     this.controls.classList.toggle("led-by-several", theirs);
     this.corps.parentElement!.inert = this.fleet.parentElement!.inert = this.cancel.inert = theirs;
-    this.holder.update(store, own.every((d) => !store.army(d.army)) ? own.map((d) => store.holderOf(d)) : [], (seat) => this.actions.giveUnits(own.map((d) => d.id), seat));
+    this.holder.update(store, own.every((d) => !store.army(d.army)) ? own.map((d) => store.holderOf(d)) : [], (seat) => this.actions.giveUnits(own.map((d) => d.id), seat), splitNote(store, (d) => own.includes(d)));
     this.cancel.hidden = !this.listing && own.every((d) => d.retreating) && !fleets.some((f) => f.watch);
     this.cancel.title = troops.length || !ships.length ? S.cancelOrdersHint : S.cancelShipsHint;
     this.roster.uncovered();

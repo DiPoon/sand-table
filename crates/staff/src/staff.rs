@@ -1081,6 +1081,11 @@ impl Staff {
         left.map(|d| d.id).collect()
     }
 
+    /// 넘겨주며 함께 건널 군함을 잃고 다음 명령을 기다리는 사단. 번호 순이다.
+    pub fn unguarded(&self) -> &[DivisionId] {
+        &self.desk.fleets.unguarded
+    }
+
     /// 화면이 그릴 사단마다의 일: 걷게 하려는 길, 쌓아 둔 목적지, 맡은 자리. 번호 순이다.
     pub fn divisions(&mut self) -> &[Division] {
         &self.latest().divisions

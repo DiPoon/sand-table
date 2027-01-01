@@ -1139,6 +1139,11 @@ fn what_was_just_received_can_be_ordered_at_once() {
 ///
 /// 한 줄: 우리 땅 0~2, 바다 3~8, 우리 땅 9, 적의 땅 10~11.
 fn crossing(ticks: u64) -> Pair {
+    crossing_of(None, ticks)
+}
+
+/// [`crossing`]과 같되, `gathers`가 있으면 1번 사단이 군단에 들고 그 군단은 거기에 모인다.
+fn crossing_of(gathers: Option<sim::ProvinceId>, ticks: u64) -> Pair {
     let side = FactionId::from_index;
     let at = sim::ProvinceId::from_index;
     let mut world = grid(12, 1, 2, 0);
@@ -1151,8 +1156,9 @@ fn crossing(ticks: u64) -> Pair {
     }
     without_products(&mut world);
     world.unit_types = vec![infantry(), warship()];
+    let army = gathers.map(|_| add_army(&mut world, 0, "A"));
     for (faction, p) in [(0, 2), (0, 3), (0, 4), (0, 0), (1, 11)] {
-        add_division(&mut world, faction, p, None);
+        add_division(&mut world, faction, p, army.filter(|_| p == 2));
         let naval = (3..=8).contains(&p);
         world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(u16::from(naval));
     }
@@ -1164,6 +1170,10 @@ fn crossing(ticks: u64) -> Pair {
         fleet: Some(9),
     };
     staff.order(&order).unwrap();
+    if let Some((army, destination)) = army.zip(gathers) {
+        let order = Order::MoveArmy { army, destination };
+        staff.order(&order).unwrap();
+    }
     let order = Order::Escort {
         ships: vec![ship],
         troops: vec![troop],
@@ -1256,6 +1266,69 @@ fn an_escort_that_is_split_ends_and_both_are_told() {
     }
 }
 
+/// 군단이 바다 건너에 모이고 있어도, 떠나기 전에 군함과 갈린 사단은 혼자 바다로 나가지 않는다. 새로 고쳐도, 도로 넘겨도 그렇다.
+/// 사단이나 군단에 다시 시키면 나간다.
+#[test]
+fn a_division_that_lost_its_ships_waits_to_be_told() {
+    let at = sim::ProvinceId::from_index;
+    let (troop, ship) = (DivisionId(1), DivisionId(2));
+    // 누가 사단을 갖는가: 군단을 넘기면 받은 사람, 군함을 넘기면 넘긴 사람이다.
+    for holder in [1, 0] {
+        // 아직 모이는 중에도, 떠나기로 하고 배에 오르기 전에도 그렇다.
+        for (ticks, told) in [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)] {
+            let mut pair = crossing_of(Some(at(9)), ticks);
+            let nation = &mut pair.shared.1[0];
+            let corps = *nation.table.corps.keys().next().unwrap();
+            let army = corps.0;
+            assert_eq!(nation.staffs[0].escorts()[0].sailing, ticks == 1);
+            let place = nation.view.division(troop).unwrap().province;
+            nation.hand_over(&[], |table| {
+                if holder == 1 {
+                    table.corps.insert(corps, 1);
+                } else {
+                    table.divisions.insert(ship, 1);
+                }
+            });
+            assert_eq!(
+                partings(&nation.staffs[holder]),
+                [Parted::Escort(vec![troop])]
+            );
+            assert_eq!(nation.staffs[holder].unguarded(), [troop]);
+            let stays = |pair: &mut Pair, ticks| {
+                for _ in 0..ticks {
+                    pair.step(&[], &[]);
+                    let d = pair.shared.1[0].view.division(troop).unwrap();
+                    assert_eq!(d.province, place);
+                }
+            };
+            stays(&mut pair, 40);
+            pair.shared.1[0].keep(holder);
+            pair.shared.1[0].rejoin(holder, &[]);
+            assert_eq!(pair.shared.1[0].staffs[holder].unguarded(), [troop]);
+            stays(&mut pair, 40);
+            let staff = &mut pair.shared.1[0].staffs[holder];
+            let order = match told {
+                0 => Order::Recall { division: troop },
+                1 => Order::MoveArmy {
+                    army,
+                    destination: at(9),
+                },
+                _ => Order::Move {
+                    division: troop,
+                    destination: at(9),
+                },
+            };
+            staff.order(&order).unwrap();
+            assert_eq!(staff.unguarded(), []);
+            let gone = (0..60).any(|_| {
+                pair.step(&[], &[]);
+                pair.shared.1[0].view.division(troop).unwrap().province != place
+            });
+            assert!(gone, "{order:?} by {holder}");
+        }
+    }
+}
+
 /// 받는 사람의 함대가 아홉이면 넘긴 함대는 풀리고, 받은 사람이 그것을 안다.
 #[test]
 fn a_fleet_that_finds_no_number_is_told() {
@@ -1268,9 +1341,9 @@ fn a_fleet_that_finds_no_number_is_told() {
     world.initial_control[5] = Some(side(1));
     without_products(&mut world);
     world.unit_types = vec![infantry(), warship()];
-    for i in 0..11 {
-        add_division(&mut world, i / 10, if i == 10 { 5 } else { 2 }, None);
-        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(u16::from(i < 10));
+    for i in 0..12 {
+        add_division(&mut world, i / 11, if i == 11 { 5 } else { 2 }, None);
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(u16::from(i < 11));
     }
     let mut pair = Pair::new(world, 1, 2, 0);
     let nation = &mut pair.shared.1[0];
@@ -1290,16 +1363,22 @@ fn a_fleet_that_finds_no_number_is_told() {
         fleet(&mut nation.staffs[1], n, n);
     }
     fleet(&mut nation.staffs[0], 10, 1);
-    nation.hand_over(&[], |table| {
-        table.divisions.insert(DivisionId(10), 1);
-    });
+    fleet(&mut nation.staffs[0], 11, 2);
+    for ship in [10, 11] {
+        nation.hand_over(&[], |table| {
+            table.divisions.insert(DivisionId(ship), 1);
+        });
+    }
     assert_eq!(nation.staffs[1].fleets().len(), 9);
     assert_eq!(nation.staffs[0].fleets(), []);
     assert_eq!(partings(&nation.staffs[0]), []);
     assert_eq!(
         partings(&nation.staffs[1]),
-        [Parted::Fleet(vec![DivisionId(10)])]
+        [10, 11].map(|ship| Parted::Fleet(vec![DivisionId(ship)]))
     );
+    // 화면은 번호로 이미 알린 것을 가린다. 같은 번호가 둘이면 둘째는 알리지 않는다.
+    let numbers = nation.staffs[1].partings().iter().map(|p| p.number);
+    assert!(numbers.eq([1, 2]));
 }
 
 /// 새 사단 받기와 먼저 채우기는 그 군단을 맡은 사람이 정하고, 생산을 맡은 사람의 참모가 따른다.

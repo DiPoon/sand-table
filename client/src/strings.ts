@@ -1073,6 +1073,7 @@ export const S = {
       adrift: "바다에서 기다림",
       waiting: "호위를 기다림",
       others: "나머지 사단을 기다림",
+      unguarded: "군함 없이 명령을 기다림",
       damaged: "항구 밖에서 상함",
       apart: "따로 기다림",
       holding: "정지",
@@ -1683,7 +1684,11 @@ export const S = {
     takenAway: (by: string, to: string, what: string) => (to ? `자리를 비운 동안 ${subject(by)} ${object(what)} ${to}에게 맡겼습니다` : `자리를 비운 동안 ${subject(by)} ${object(what)} 이어받았습니다`),
     others: (from: string, to: string, what: string) => `${from}의 ${subject(what)} ${to}에게 넘어갔습니다`,
     partedFleet: (ships: number) => `내 함대가 이미 아홉이라, 넘겨받은 군함 ${ships}척은 함대에 들지 않았습니다`,
-    partedEscort: (units: number) => `호위하던 군함과 사단을 맡은 사람이 달라져, 부대 ${units}개의 함께 건너기를 그만두었습니다`,
+    /** `waiting`: how many of them stand until they are ordered again. */
+    partedEscort: (units: number, waiting: number) =>
+      `호위하던 군함과 사단을 맡은 사람이 달라져, 부대 ${units}개의 함께 건너기를 그만두었습니다${waiting ? `. 아직 떠나지 않은 사단 ${waiting}개는 서서 명령을 기다립니다. 군함 없이 보내려면 그 사단이나 군단에 다시 명령하세요` : ""}`,
+    /** Under the list of who leads it. */
+    splitsEscort: (divisions: number) => `군함과 함께 건너려고 모이는 사단이 ${divisions}개 있습니다. 지금 넘기면 함께 건너지 않고 그 자리에 섭니다`,
     partedCorps: (name: string) => `${subject(name)} 야전군에서 빠져, 야전군의 작전을 멈췄습니다`,
   },
   staffDown: "작전 계산 없이 판만 보고 있습니다. 군단과 사단에 명령하려면 새로고침하세요.",

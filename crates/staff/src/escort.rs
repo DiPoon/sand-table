@@ -18,6 +18,7 @@ use sim::{DivisionId, ProvinceId};
 use crate::desk::{Desk, org_permille};
 use crate::division::{Assignment, Division};
 use crate::fleets::Fleets;
+use crate::lifecycle::finish_orders;
 use crate::map::Map;
 use crate::order::Refusal;
 use crate::path::Pathfinder;
@@ -81,11 +82,15 @@ impl Fleets {
             .any(|escort| escort.ships.contains(&ship))
     }
 
-    /// 이 사단은 군함과 나머지 사단을 기다리는가. 모이는 곳에서 기다리거나, 바다에서 모이면 배를 탈 해안에서 기다린다.
+    /// 이 사단은 군함과 나머지 사단을 기다리는가. 모이는 곳에서 기다리거나, 바다에서 모이면 배를 탈 해안에서 기다린다. 넘겨주며 군함을
+    /// 잃은 사단은 어디서든 다음 명령을 기다린다.
     pub(crate) fn is_waiting(&self, d: &Division) -> bool {
-        d.path.is_empty()
-            && !d.retreating
-            && self.escorts.iter().any(|escort| {
+        if !d.path.is_empty() || d.retreating {
+            return false;
+        }
+        let unguarded = self.unguarded.binary_search(&d.id).is_ok() && d.entered_from.is_none();
+        unguarded
+            || self.escorts.iter().any(|escort| {
                 // 뭍에서 모이면 모이는 곳과 앞바다가 다르다.
                 let at_sea = escort.gather == escort.waters;
                 let here = at_sea || d.location == escort.gather;
@@ -99,8 +104,10 @@ impl Fleets {
         troops.copied().collect()
     }
 
-    /// 다른 명령을 받은 군함과 사단을 호위에서 뺀다. 군함이 남지 않은 호위는 다음 뷰에서 [`Desk::accompany`]가 거둔다.
+    /// 다른 명령을 받은 군함과 사단을 호위에서 뺀다. 군함이 남지 않은 호위는 다음 뷰에서 [`Desk::accompany`]가 거둔다. 군함을 잃고
+    /// 기다리던 사단은 이제 기다리지 않는다.
     pub(crate) fn leave_escort(&mut self, ids: &[DivisionId]) {
+        self.unguarded.retain(|id| !ids.contains(id));
         for escort in &mut self.escorts {
             escort.ships.retain(|id| !ids.contains(id));
             escort.troops.retain(|id| !ids.contains(id));
@@ -487,8 +494,10 @@ impl Desk {
     pub(crate) fn accompany(&mut self, map: &Map, pathfinder: &mut Pathfinder) -> bool {
         self.fleets.broken.clear();
         self.fleets.landed.clear();
+        // 군단이 해체됐으면 혼자 바다로 내보낼 작전도 없다.
+        self.rouse(|_, d| d.corps.is_none());
         if self.fleets.escorts.is_empty() {
-            return false;
+            return self.keep_waiting();
         }
         let mut sent = false;
         let before = core::mem::take(&mut self.fleets.escorts);
@@ -984,6 +993,40 @@ impl Desk {
             why,
         });
         false
+    }
+
+    /// 군함이 다른 사람에게 넘어갔다. 사단의 명령을 거두되, 아직 떠나지 않은 사단은 군단의 작전으로 돌아가지 않고 다음 명령을 기다린다:
+    /// 돌아가면 그 작전이 군함 없이 바다로 내보낸다. 이미 바다를 건너는 사단은 가던 해안에 내린 다음 군단의 일을 한다.
+    pub(crate) fn part_from_ships(
+        &mut self,
+        map: &Map,
+        pathfinder: &mut Pathfinder,
+        escort: &Escort,
+    ) {
+        self.stand_down(map, pathfinder, escort);
+        let waits = |id: &DivisionId| {
+            let d = self.find_division(*id).map(|i| &self.divisions[i]);
+            d.is_some_and(|d| d.corps.is_some() && !(escort.sailing && at_sea(map, d).is_some()))
+        };
+        let waiting: Vec<_> = escort.troops.iter().copied().filter(waits).collect();
+        self.fleets.unguarded.extend(waiting);
+        self.fleets.unguarded.sort_unstable();
+        self.fleets.unguarded.dedup();
+        self.keep_waiting();
+    }
+
+    /// 군함을 잃고 기다리던 사단 가운데 `told`인 것은 이제 군단의 일을 한다.
+    pub(crate) fn rouse(&mut self, told: impl Fn(&Self, &Division) -> bool) {
+        for id in self.fleets.unguarded.clone() {
+            let Some(i) = self.find_division(id) else {
+                self.fleets.leave_escort(&[id]); // 잃은 사단이다
+                continue;
+            };
+            if told(self, &self.divisions[i]) {
+                self.fleets.leave_escort(&[id]);
+                finish_orders(&mut self.armies, &mut self.divisions[i]);
+            }
+        }
     }
 
     /// 호위를 잃은 사단의 명령을 거둔다.

@@ -13,7 +13,7 @@ import type { Army, Mission, StaticInfo, Store } from "../store";
 import { directlyLed, standApart, standing } from "../standing";
 import { missionName, S } from "../strings";
 import { el, Press } from "./dom";
-import { HolderList } from "./party";
+import { HolderList, splitNote } from "./party";
 
 export interface ArmyActions {
   /** `add` is with Ctrl: pick this corps together with the others. */
@@ -616,7 +616,7 @@ export class ArmyBar {
     for (const e of this.ofOwn) e.inert = holder !== null;
     this.actionsRow.classList.toggle("led-by-several", store.charge !== null);
     this.runs.inert = this.create.inert = !commanded.length;
-    this.holder.update(store, army.field ? [] : picked.map((a) => store.holderOf(a)), (seat) => this.actions.give(picked, seat));
+    this.holder.update(store, army.field ? [] : picked.map((a) => store.holderOf(a)), (seat) => this.actions.give(picked, seat), splitNote(store, (d) => picked.some((a) => a.id === d.army)));
     this.attack.disabled = !commanded.some(startable);
     this.attack.onclick = () => this.actions.run(true);
     this.stop.disabled = !commanded.some(stoppable);

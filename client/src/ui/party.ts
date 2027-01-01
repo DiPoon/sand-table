@@ -3,17 +3,25 @@
 
 import { isNothing, type Handed, type Partner } from "../charge";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
-import type { Store } from "../store";
+import { splitOff } from "../fleets";
+import type { Division, Store } from "../store";
 import { S } from "../strings";
 import { el, setText } from "./dom";
 
 /** The choice shown while what is picked is led by several. */
 const MIXED = "mixed";
 
+/** What it says under the list while a crossing would end by giving away what `goes` picks. */
+export function splitNote(store: Store, goes: (d: Division) => boolean): string {
+  const n = store.charge ? splitOff(store, goes) : 0;
+  return n ? S.charge.splitsEscort(n) : "";
+}
+
 /** Who leads something, and a list to give it to somebody else. It stays in place while ticks arrive, and an open list stays open. */
 export class HolderList {
   readonly root: HTMLLabelElement;
   private readonly select: HTMLSelectElement;
+  private readonly note: HTMLElement;
 
   constructor(parent: HTMLElement) {
     this.root = el("label", "holder", parent);
@@ -21,13 +29,15 @@ export class HolderList {
     el("span", "", this.root, S.charge.holder);
     this.select = el("select", "", this.root);
     this.select.setAttribute("aria-label", S.charge.holder);
+    this.note = el("span", "holder-note", this.root);
   }
 
-  /** `holders`: of all that is picked, null for what is the player's own. Hidden where the player leads alone, and without any. */
-  update(store: Store, holders: readonly (Partner | null)[], give: (seat: number) => void) {
+  /** `holders`: of all that is picked, null for what is the player's own. Hidden where the player leads alone, and without any. `note`: what giving it away would end. */
+  update(store: Store, holders: readonly (Partner | null)[], give: (seat: number) => void, note = "") {
     const { charge } = store;
     this.root.hidden = !charge || !holders.length;
     if (!charge || this.root.hidden) return;
+    setText(this.note, note);
     const now = new Set(holders.map((h) => h?.seat ?? charge.me));
     const items: [string, string][] = charge.seats.map((p) => [String(p.seat), S.charge.seat(p.name, p.seat === charge.me, p.present)]);
     if (now.size > 1) items.unshift([MIXED, S.charge.mixed]);

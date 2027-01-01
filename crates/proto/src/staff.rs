@@ -727,6 +727,7 @@ fn operations_plan(staff: &mut Staff) -> pb::StaffPlan {
     let resting = staff.resting();
     let due = staff.due_ports();
     let uncalled = staff.uncalled();
+    let unguarded = staff.unguarded().to_vec();
     pb::StaffPlan {
         armies: staff
             .armies()
@@ -738,12 +739,11 @@ fn operations_plan(staff: &mut Staff) -> pb::StaffPlan {
         divisions: staff
             .divisions()
             .iter()
-            .map(|d| {
-                division_message(
-                    d,
-                    resting.binary_search(&d.id).is_ok(),
-                    uncalled.binary_search(&d.id).is_ok(),
-                )
+            .map(|d| pb::DivisionPlan {
+                resting: resting.binary_search(&d.id).is_ok(),
+                uncalled: uncalled.binary_search(&d.id).is_ok(),
+                unguarded: unguarded.binary_search(&d.id).is_ok(),
+                ..division_message(d)
             })
             .collect(),
         fleets: staff.fleets().iter().map(fleet_message).collect(),
@@ -996,15 +996,15 @@ fn army_message(army: &Army, due: &[ProvinceId]) -> pb::ArmyPlan {
     }
 }
 
-fn division_message(division: &Division, resting: bool, uncalled: bool) -> pb::DivisionPlan {
+/// 사단이 스스로 아는 것. 나머지는 [`operations_plan`]이 더한다.
+fn division_message(division: &Division) -> pb::DivisionPlan {
     pb::DivisionPlan {
         id: division.id.0,
         path: division.path.iter().map(|p| p.0).collect(),
         waypoints: ids(&division.waypoints),
         post: division.post.map(|p| p.0),
-        resting,
         landing: division.landing(),
-        uncalled,
+        ..Default::default()
     }
 }
 
