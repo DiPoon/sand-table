@@ -115,32 +115,33 @@ test("the divisions of a corps as a list, while the match runs", async ({ page }
   });
 
   await test.step("no row in sight is empty: not one that the keyboard went to, nor after changes while the list was off the screen", async () => {
-    /** The rows in sight that are not laid out. */
-    const empty = () => page.locator(".roster-list").evaluate((l) => {
+    /**
+     * The rows in sight that are not laid out, once the browser has drawn: the list hears that it was scrolled, or has
+     * another size, only in the next frame, before that is on the screen. `redrawn` waits for the map, which may be done already.
+     */
+    const empty = () => page.locator(".roster-list").evaluate(async (l) => {
+      for (let n = 0; n < 2; n++) await new Promise((drawn) => requestAnimationFrame(drawn));
       const { top, bottom } = l.getBoundingClientRect();
       const inSight = [...l.querySelectorAll("li[data-division]")].filter((li) => li.getBoundingClientRect().bottom > top && li.getBoundingClientRect().top < bottom);
       return inSight.length ? inSight.filter((li) => getComputedStyle(li).contentVisibility !== "visible").length : -1;
     });
     const ids = await listed(page);
     await row(page, ids.at(-1)!).focus();
-    await redrawn(page);
     expect(await scrolled(page)).toBeGreaterThan(0);
     expect(await empty()).toBe(0);
     // Put away and listed again before the browser draws: to it the list was never off the screen, nor scrolled.
     await page.locator(".roster-list").evaluate((l) => (l.scrollTop = 0));
-    await expect.poll(empty).toBe(0);
+    expect(await empty()).toBe(0);
     await page.evaluate((id) => (window.sandtable.selectArmy(0), window.sandtable.selectArmy(id)), first);
     await redrawn(page);
     expect(await empty()).toBe(0);
-    await row(page, ids.at(-1)!).focus();
-    await redrawn(page);
+    // Higher by more than is laid out ahead, and not scrolled by that.
     const wide = page.viewportSize()!;
-    await page.setViewportSize({ ...wide, height: wide.height + 200 });
-    await redrawn(page);
+    await page.setViewportSize({ ...wide, height: wide.height + 800 });
+    await expect.poll(() => page.locator(".roster-list").evaluate((l) => l.clientHeight)).toBeGreaterThan(1000);
     expect(await empty()).toBe(0);
     await page.setViewportSize(wide);
-    await page.locator(".roster-list").evaluate((l) => (l.scrollTop = 0));
-    await expect.poll(empty).toBe(0);
+    expect(await empty()).toBe(0);
 
     const style = await page.addStyleTag({ content: ".panel.listing { display: none; }" });
     const move = (to: number) => page.evaluate(([id, to]) => window.sandtable.session.command({ case: "assignDivisions", value: { divisionIds: [id], armyId: to, newCorps: false } }), [ids[0], to]);
