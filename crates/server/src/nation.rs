@@ -1,14 +1,18 @@
 //! 방이 나라마다 하나씩 두는 것([`Nation`])과, 거기 앉는 사람과 상대.
 //!
-//! 나라의 것과 사람의 자리([`Seat`])의 것을 가른다. 새 판을 열 때 무엇이 남고 무엇이 새로 시작하는지는
+//! 나라의 것과 사람의 자리([`Seat`])의 것을 가른다. 한 나라에 자리가 여럿일 수 있고, 누가 무엇을 맡았는지의 표는
+//! [`crate::crew`]에 있다. 새 판을 열 때 무엇이 남고 무엇이 새로 시작하는지는
 //! [`Nation::begin_again`] 한 곳이 정한다.
 
+use std::sync::Arc;
+
 use opponent::Written;
-use sim::{FactionId, Planned};
+use sim::{FactionId, Planned, State};
 use tokio::sync::{mpsc, oneshot};
 use view::View;
 
-use crate::message::ErrorMessage;
+use crate::crew::{Crew, Place, SeatId};
+use crate::message::{ErrorCode, ErrorMessage, HandedOver, JoinRequest, Outgoing};
 use crate::outbox::Outbox;
 use crate::room::ClientId;
 use crate::seat::News;
@@ -28,57 +32,96 @@ pub(crate) struct Nation {
     pub(crate) seatings: u32,
     /// 큐의 짓고 만드는 명령과 보내기까지 적용한 것([`sim::Engine::plan`]). 틱마다 비운다.
     pub(crate) planned: Planned,
-    /// 사람의 자리.
-    pub(crate) seat: Seat,
+    /// 사람의 자리. 하나는 늘 있다. 칸 번호가 곧 자리의 번호([`SeatId`])라, 사람이 떠나도 당기지 않는다.
+    pub(crate) seats: Vec<Seat>,
+    /// 누가 무엇을 맡았는가. 자리가 하나뿐이면 쓰지 않는다: 모두 그 사람의 것이다.
+    pub(crate) crew: Crew,
+    /// 함께 앉기를 청하고 기다리는 사람. 먼저 온 차례다.
+    pub(crate) asking: Vec<Asking>,
+    /// 표나 자리가 달라질 때마다 오른다. 이 나라 사람마다 어디까지 들었는지를 이것으로 안다([`Player::told`]).
+    pub(crate) version: u32,
 }
 
 impl Nation {
     /// 아무도 앉지 않은 나라. `led`는 복구한 판에서 상대가 맡고 있었는가이다.
-    pub(crate) fn new(written: Written, led: bool, kept: Option<Kept>) -> Nation {
+    pub(crate) fn new(written: Written, led: bool) -> Nation {
         Nation {
             written,
             led,
             opponent: None,
             seatings: 0,
             planned: Planned::default(),
-            seat: Seat {
-                kept,
-                ..Seat::default()
-            },
+            seats: vec![Seat::default()],
+            crew: Crew::new(SeatId::FIRST),
+            asking: Vec::new(),
+            version: 0,
         }
     }
 
-    /// 같은 지도에서 새 판을 연다. 앉은 사람과 시나리오에 적힌 방침은 남고, 나머지는 앞 판의 것이라 버린다. `kept`는 새
-    /// 판에 맡아 둔 계획이다.
-    pub(crate) fn begin_again(&mut self, kept: Option<Kept>) {
+    /// 같은 지도에서 새 판을 연다. 앉은 사람과 시나리오에 적힌 방침은 남고, 나머지는 앞 판의 것이라 버린다. 맡은 것은 모두
+    /// 총사령관인 `commander`의 것에서 다시 시작한다. `state`는 새 판의 처음 상태다.
+    pub(crate) fn begin_again(&mut self, state: &State, faction: FactionId, commander: SeatId) {
         self.led = false;
         self.opponent = None;
         self.seatings = 0;
         self.forget_orders();
-        self.seat.departed = None;
-        self.seat.kept = kept;
-        if let Some(player) = &mut self.seat.player {
-            player.reading = false; // 새 판에서 읽을지는 화면이 다시 말한다
+        for seat in &mut self.seats {
+            seat.departed = None;
+            seat.kept = None;
+            seat.missed.clear();
+            if let Some(player) = &mut seat.player {
+                player.reading = false; // 새 판에서 읽을지는 화면이 다시 말한다
+            }
         }
+        if self.is_empty() {
+            self.start_over();
+        } else if self.seats.len() > 1 {
+            self.crew = Crew::new(commander);
+            self.crew.claim_all(state, faction, commander);
+            self.version += 1;
+        }
+    }
+
+    /// 자리를 처음으로 되돌린다: 빈 자리 하나. 아무도 앉아 있지 않을 때 부른다.
+    pub(crate) fn start_over(&mut self) {
+        self.seats = vec![Seat::default()];
+        self.crew = Crew::new(SeatId::FIRST);
+        self.version += 1;
+    }
+
+    /// 아무도 앉아 있지 않은가.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.seats.iter().all(|seat| seat.player.is_none())
     }
 
     /// 기다리던 명령이 틱에 들어갔다. 센 것을 처음으로 되돌린다.
     pub(crate) fn forget_orders(&mut self) {
         self.planned = Planned::default();
-        self.seat.queued = 0;
-        self.seat.tried = 0;
+        for seat in &mut self.seats {
+            seat.queued = 0;
+            seat.tried = 0;
+        }
     }
 }
 
 /// 사람의 자리 하나.
 #[derive(Debug, Default)]
 pub(crate) struct Seat {
+    /// 누가 앉은 적이 있는가. 대기실에서 스스로 나간 사람의 자리는 처음으로 돌아간다.
+    pub(crate) used: bool,
+    /// 지금 앉았거나 마지막으로 앉은 사람의 이름. 이름을 적지 않은 사람이면 비어 있다.
+    pub(crate) name: String,
     /// 지금 앉아 있는 사람.
     pub(crate) player: Option<Player>,
     /// 시작한 판에서 이 자리를 비운 사람. 지금 누가 앉아 있으면 `None`이다.
     pub(crate) departed: Option<Departed>,
     /// 맡아 둔 계획. 자리를 비워도 이 판이 있는 동안 남는다.
     pub(crate) kept: Option<Kept>,
+    /// 마지막으로 앉았던 사람의 토큰([`Player::token`], [`Player::came_with`]). 같은 나라에 누가 남아 있어도 이것으로 묻지 않고
+    /// 돌아온다. 누가 앉으면 지운다. 디스크에는 적지 않는다.
+    pub(crate) tokens: Vec<String>,
+    /// 자리를 비운 동안 이 자리에서 넘어간 것. 돌아오면 알린다.
+    pub(crate) missed: Vec<HandedOver>,
     /// 큐에 든 명령의 수. 사단에 직접 내린 것은 세지 않는다. 틱마다 0으로 되돌린다.
     pub(crate) queued: usize,
     /// 이 틱에 낸, 거부된 것까지 센 명령의 수.
@@ -90,14 +133,24 @@ impl Seat {
     pub(crate) fn is_awaited(&self) -> bool {
         self.departed.as_ref().is_some_and(|d| d.awaited)
     }
+
+    /// 이 이름의 사람이 비운 자리인가.
+    pub(crate) fn was_left_by(&self, name: &str) -> bool {
+        self.used && self.player.is_none() && self.name == name
+    }
+
+    /// 여기 앉아 있던 사람의 토큰인가.
+    pub(crate) fn was_held_by(&self, token: &str) -> bool {
+        !token.is_empty() && self.tokens.iter().any(|t| t == token)
+    }
 }
 
-/// 진영을 잡은 참가자 하나. 사람이다.
+/// 자리에 앉은 참가자 하나. 사람이다.
 #[derive(Debug)]
 pub(crate) struct Player {
     pub(crate) client: ClientId,
     pub(crate) name: String,
-    pub(crate) faction: FactionId,
+    pub(crate) place: Place,
     /// 들어온 순서. 가장 작은 참가자가 호스트다. 나갔다 돌아온 사람은 처음 것을 이어받는다([`Turn`]).
     pub(crate) order: u64,
     pub(crate) token: String,
@@ -109,7 +162,11 @@ pub(crate) struct Player {
     /// 첫 판 따라 하기를 읽고 있는가([`crate::room::Event::SetReading`]).
     pub(crate) reading: bool,
     /// 마지막으로 보낸 뷰. 다음 틱의 델타는 이것과의 차이다.
-    pub(crate) last_view: View,
+    pub(crate) last_view: Arc<View>,
+    /// 나라의 표를 여기까지 들었다([`Nation::version`]).
+    pub(crate) told: u32,
+    /// 마지막으로 알린, 기다리는 청들. 나눠 주는 사람이 아니면 비어 있다.
+    pub(crate) asked: Vec<JoinRequest>,
     pub(crate) outbox: Outbox,
     pub(crate) dropped: Option<oneshot::Sender<ErrorMessage>>,
 }
@@ -119,6 +176,37 @@ impl Player {
     pub(crate) fn is_proven_by(&self, token: &str) -> bool {
         !token.is_empty() && (token == self.token || token == self.came_with)
     }
+}
+
+/// 들어오겠다는 접속 하나. 아직 참가자가 아니다.
+#[derive(Debug)]
+pub(crate) struct Caller {
+    pub(crate) client: ClientId,
+    pub(crate) name: String,
+    /// 들어올 때 낸 토큰. 처음이면 비어 있다.
+    pub(crate) token: String,
+    pub(crate) outbox: Outbox,
+    pub(crate) dropped: oneshot::Sender<ErrorMessage>,
+}
+
+impl Caller {
+    /// 까닭을 알리고 돌려보낸다. 송신 큐를 버리므로 세션은 그것을 보내고 닫는다.
+    pub(crate) fn refuse(self, code: ErrorCode, message: impl Into<String>) {
+        // 참가자가 된 적이 없어 큐가 찰 만큼 보낸 것이 없다.
+        let _ = self.outbox.send(Outgoing::Error(ErrorMessage {
+            code,
+            message: message.into(),
+            fatal: true,
+        }));
+    }
+}
+
+/// 함께 앉기를 청하고 답을 기다리는 사람.
+#[derive(Debug)]
+pub(crate) struct Asking {
+    /// 청의 번호. 판이 바뀌어도 다시 쓰지 않는다.
+    pub(crate) request: u32,
+    pub(crate) caller: Caller,
 }
 
 /// 시작한 판에서 자리를 비운 사람. 자리는 비어 있고, 누가 앉으면 지워진다.
@@ -136,8 +224,8 @@ pub(crate) struct Departed {
 /// 나간 사람의 차례. 그 사람이 돌아오면 이어받아, 먼저 들어와 호스트였던 사람은 다시 호스트가 된다.
 #[derive(Debug)]
 pub(crate) struct Turn {
-    /// 나간 자리의 진영.
-    pub(crate) faction: FactionId,
+    /// 나간 자리.
+    pub(crate) place: Place,
     pub(crate) name: String,
     pub(crate) order: u64,
 }

@@ -347,6 +347,9 @@ fn faction_info(key: &str, name: &str, player: Option<&str>) -> FactionInfo {
         player: player.map(Into::into),
         away: None,
         opponent: false,
+        partners: Vec::new(),
+        missing: Vec::new(),
+        shares: player.is_some(), // 대기실에서 묻는다,
     }
 }
 

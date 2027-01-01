@@ -17,23 +17,26 @@ use sim::{Command, Defeat, Engine, FactionId, Order, RejectReason, SIM_VERSION, 
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use view::{Delta, View};
 
-use crate::crew::{Handed, Place, SeatId};
+use crate::crew::{CrewRecord, Handed, Place, SeatId};
 use crate::film::{Ask, Film, Reel, Source, Watched};
 use crate::message::{
     Absence, ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo,
     Status,
 };
-use crate::nation::{Departed, Nation, Player, Seated, Turn};
+use crate::nation::{Caller, Departed, Nation, Player, Seat, Seated, Turn};
 use crate::outbox::Outbox;
 use crate::seat::News;
 use crate::shelf::{File, Kept, Shelf};
 use crate::sight::Sight;
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
-/// 진영 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4). 사단에 직접 내리는 명령은 세지 않는다.
-const MAX_QUEUED_PER_FACTION: usize = 256;
-/// 한 진영이 한 틱에 낼 수 있는, 거부된 것까지 센 명령의 수. 거부될 것을 쏟아부어 서버에 검사만 시키지 못한다.
-const MAX_TRIED_PER_FACTION: usize = 2 * MAX_QUEUED_PER_FACTION;
+mod party;
+
+/// 사람 하나가 쌓아 둘 수 있는 대기 명령의 수(tick.md §4). 사단에 직접 내리는 명령은 세지 않는다. 한 나라를 여럿이 맡아도
+/// 저마다 세므로, 한 사람이 다 써서 친구의 명령이 막히는 일이 없다.
+const MAX_QUEUED: usize = 256;
+/// 한 사람이 한 틱에 낼 수 있는, 거부된 것까지 센 명령의 수. 거부될 것을 쏟아부어 서버에 검사만 시키지 못한다.
+const MAX_TRIED: usize = 2 * MAX_QUEUED;
 
 /// 맡아 두는 계획 하나의 가장 큰 크기(protocol.md §3). 이보다 큰 것을 보내면 끊는다.
 pub const MOST_KEPT: usize = 256 << 10;
@@ -268,6 +271,12 @@ pub struct FactionSlot {
     pub away: Option<String>,
     /// 상대가 맡았는가.
     pub opponent: bool,
+    /// `player`와 함께 맡은 다른 사람의 이름. 자리 순이다.
+    pub partners: Vec<String>,
+    /// 사람이 앉은 나라에서, 자리를 비운 사람의 이름. 그 이름으로 청하면 제자리로 돌아간다.
+    pub missing: Vec<String>,
+    /// 새로 온 사람이 함께 앉기를 청할 수 있는가.
+    pub shares: bool,
 }
 
 /// 한 나라에 상대를 앉히는 한도. 상대의 스레드가 거듭 죽는 것은 버그라, 끝없이 되풀이하지 않고 그 나라를
@@ -325,6 +334,8 @@ pub struct Room {
     /// 그대로다. 디스크에는 적지 않는다.
     turns: Vec<Turn>,
     joins: u64,
+    /// 지금까지 받은, 함께 앉겠다는 청의 수. 청의 번호다.
+    requests: u32,
     /// 들어올 자리가 없어 기다리는 사람이 있는가([`Status::newcomer`]).
     newcomer: bool,
     /// 시작할 때 빈 진영을 상대가 맡는가.
@@ -346,6 +357,8 @@ pub struct Room {
     stop_wanted: bool,
     /// 고른 제한 시간을 아직 적지 않았다. 위와 같이 루프가 [`Room::save_time_limit`]을 부른다.
     limit_unsaved: bool,
+    /// 누가 무엇을 맡았는지가 달라졌는데 아직 적지 않았다. 계획처럼 기다리지 않고 적으므로 [`Room::settle`]이 바로 한다.
+    crews_unsaved: bool,
     info: watch::Sender<Info>,
     stats: TickStats,
 }
@@ -411,7 +424,9 @@ impl Room {
             None => engine.world().time_limit,
         };
         let match_key = match_key(storage.as_ref())?;
-        let (shelf, kept) = open_shelf(storage.as_ref(), &match_key, factions);
+        let shelf = storage
+            .as_ref()
+            .map(|storage| Shelf::open(storage.dir(), &match_key));
         written.resize(factions, Written::default());
 
         // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
@@ -422,12 +437,15 @@ impl Room {
             Some(storage) if resumed => storage.opponents()?,
             _ => Vec::new(),
         };
-        let factions = engine.world().factions.iter().zip(written).zip(kept);
-        let nations = factions
-            .map(|((faction, written), kept)| {
-                Nation::new(written, led.contains(&faction.key), kept)
-            })
+        let factions = engine.world().factions.iter().zip(written);
+        let mut nations: Vec<Nation> = factions
+            .map(|(faction, written)| Nation::new(written, led.contains(&faction.key)))
             .collect();
+        if let Some(shelf) = &shelf {
+            // 시작하지 않은 판의 사람들은 모두 떠났고, 아직 나눈 것도 없다.
+            let crews = if resumed { shelf.crews() } else { None };
+            restore_seats(shelf, crews, &state, &mut nations);
+        }
         if let Some(storage) = &mut storage {
             storage.mark_log()?;
         }
@@ -459,6 +477,7 @@ impl Room {
             nations,
             turns: Vec::new(),
             joins: 0,
+            requests: 0,
             newcomer: false,
             fill,
             revealed: false,
@@ -469,10 +488,13 @@ impl Room {
             rematch_wanted: false,
             stop_wanted: false,
             limit_unsaved: false,
+            crews_unsaved: false,
             info,
             stats: TickStats::default(),
         };
         room.speed = room.first_speed();
+        // 시작하지 않은 판에 남은 앞의 것을 지운다.
+        room.crews_unsaved = room.phase == Phase::Lobby;
         if room.stopped() {
             room.revealed = true; // 전체를 보다가 끝낸 판이다
         } else if resumed && !over && room.only_opponents_left() {
@@ -583,6 +605,9 @@ impl Room {
             }
         }
         let synced = Instant::now();
+        // 새 사단과 군단이 누구의 것인지를 그것이 보이기 전에 알린다.
+        self.follow_crews();
+        self.tell_partners();
         self.send_deltas(&result.deaths);
         if !over && !self.revealed && self.only_opponents_left() {
             self.reveal()?;
@@ -596,16 +621,21 @@ impl Room {
     /// 참가자마다 새 뷰를 만들어 직전에 보낸 뷰와의 델타를 보낸다.
     fn send_deltas(&mut self, deaths: &[sim::Death]) {
         for index in 0..self.nations.len() {
-            if self.nations[index].seat.player.is_none() {
+            let faction = FactionId::from_index(index);
+            let seated = self.seated(faction);
+            if seated.is_empty() {
                 continue;
             }
-            let current = self.view_for(FactionId::from_index(index));
-            let Some(player) = &mut self.nations[index].seat.player else {
-                continue;
-            };
-            let delta = Delta::between(&player.last_view, &current, deaths);
-            player.last_view = current;
-            self.send(index, Outgoing::Delta(delta));
+            // 같은 나라 사람은 같은 것을 본다. 한 번 만들어 나눠 쓴다.
+            let current = Arc::new(self.view_for(faction));
+            for place in seated {
+                let Some(player) = self.player_mut(place) else {
+                    continue;
+                };
+                let delta = Delta::between(&player.last_view, &current, deaths);
+                player.last_view = Arc::clone(&current);
+                self.send(place, Outgoing::Delta(delta));
+            }
         }
     }
 
@@ -646,16 +676,16 @@ impl Room {
     /// 앉은 사람마다 지금 보이는 것을 처음부터 다시 보낸다.
     fn send_snapshots(&mut self) {
         for index in 0..self.nations.len() {
-            if self.nations[index].seat.player.is_none() {
-                continue;
+            let faction = FactionId::from_index(index);
+            for place in self.seated(faction) {
+                let view = self.view_for(faction);
+                let Some(player) = self.player_mut(place) else {
+                    continue;
+                };
+                player.last_view = Arc::new(view.clone());
+                let whole = self.revealed;
+                self.send(place, Outgoing::Snapshot { view, whole });
             }
-            let view = self.view_for(FactionId::from_index(index));
-            let Some(player) = &mut self.nations[index].seat.player else {
-                continue;
-            };
-            player.last_view = view.clone();
-            let whole = self.revealed;
-            self.send(index, Outgoing::Snapshot { view, whole });
         }
     }
 
@@ -749,21 +779,26 @@ impl Room {
 
     /// 방을 멈춘다: 모두에게 `SERVER_SHUTDOWN`을 보내고 끊은 뒤, 마지막 틱의 스냅샷을 남긴다.
     pub fn shutdown(&mut self) -> Result<(), PersistError> {
-        for index in 0..self.nations.len() {
-            if self.nations[index].seat.player.is_some() {
-                self.send(
-                    index,
-                    Outgoing::Error(ErrorMessage {
-                        code: ErrorCode::ServerShutdown,
-                        message: "server is shutting down".into(),
-                        fatal: true,
-                    }),
-                );
-                self.drop_player(index, false);
+        const WHY: &str = "server is shutting down";
+        for place in self.places() {
+            self.send(
+                place,
+                Outgoing::Error(ErrorMessage {
+                    code: ErrorCode::ServerShutdown,
+                    message: WHY.into(),
+                    fatal: true,
+                }),
+            );
+            self.drop_player(place, false);
+        }
+        for nation in &mut self.nations {
+            for asked in nation.asking.drain(..) {
+                asked.caller.refuse(ErrorCode::ServerShutdown, WHY);
             }
         }
         self.send_computers_away();
         self.status_dirty = false;
+        self.save_crews();
         self.publish_info();
         self.shelf = None; // 남은 것을 다 적는다
         self.film = None; // 도중이어도 멈춘다
@@ -775,16 +810,16 @@ impl Room {
 
     // ---- 참가자에게 보내기 ----
 
-    /// 진영 칸 `index`의 참가자에게 보낸다. 기다리지 않는다: 읽지 못하고 밀린 참가자는 끊고, 왜 끊었는지는 큐 밖의
+    /// 이 자리의 참가자에게 보낸다. 기다리지 않는다: 읽지 못하고 밀린 참가자는 끊고, 왜 끊었는지는 큐 밖의
     /// 통로로 알린다(protocol.md §7).
-    fn send(&mut self, index: usize, message: Outgoing) {
-        let Some(player) = &mut self.nations[index].seat.player else {
+    fn send(&mut self, place: Place, message: Outgoing) {
+        let Some(player) = self.player_mut(place) else {
             return;
         };
         if player.outbox.send(message).is_ok() {
             return;
         }
-        let (unread, faction) = (player.outbox.unread(), player.faction.get());
+        let (unread, faction) = (player.outbox.unread(), place.faction.get());
         tracing::warn!(name = %player.name, faction, unread, "dropping slow client");
         if let Some(dropped) = player.dropped.take() {
             // 세션이 이미 끝났으면 받을 쪽이 없다. 알릴 곳이 없을 뿐이다.
@@ -794,28 +829,18 @@ impl Room {
                 fatal: true,
             });
         }
-        self.drop_player(index, false);
-    }
-
-    fn send_to_client(&mut self, client: ClientId, message: Outgoing) {
-        if let Some(index) = self.player_index(client) {
-            self.send(index, message);
-        }
+        self.drop_player(place, false);
     }
 
     /// 참가자를 빼고 자리를 비운다. 송신 큐를 버리므로 세션은 남은 메시지를 다 보내고 닫는다.
     /// `quit`는 스스로 나갔는가이다.
-    fn drop_player(&mut self, index: usize, quit: bool) {
-        if let Some(left) = self.nations[index].seat.player.take() {
-            self.status_dirty = true;
-            self.turns.retain(|turn| turn.faction != left.faction);
-            self.turns.push(Turn {
-                faction: left.faction,
-                name: left.name.clone(),
-                order: left.order,
-            });
-            if self.phase == Phase::Running {
-                self.nations[index].seat.departed = Some(Departed {
+    fn drop_player(&mut self, place: Place, quit: bool) {
+        let running = self.phase == Phase::Running;
+        let seat = self.seat_mut(place);
+        if let Some(left) = seat.player.take() {
+            seat.tokens = vec![left.token.clone(), left.came_with.clone()];
+            if running {
+                seat.departed = Some(Departed {
                     name: left.name.clone(),
                     // 조용하던 사람은 이미 없는 사람이다. 새로 기다리지 않는다.
                     awaited: !left.quiet,
@@ -823,15 +848,59 @@ impl Room {
                     reading: left.reading,
                 });
             }
+            self.status_dirty = true;
+            self.turns.retain(|turn| turn.place != place);
+            self.turns.push(Turn {
+                place,
+                name: left.name.clone(),
+                order: left.order,
+            });
+            self.touch(place.faction); // 총사령관의 일을 하는 사람이 바뀔 수 있다
             // 먼저 올린다. 접속이 닫힌 것을 본 사람이 곧바로 물어도 자리가 잡혔다고 답하지 않게.
             self.publish_info();
             drop(left);
         }
     }
 
-    /// 앉아 있는 사람들. 진영 번호 순이다.
+    fn seat_at(&self, place: Place) -> &Seat {
+        &self.nations[place.faction.index()].seats[place.seat.index()]
+    }
+
+    fn seat_mut(&mut self, place: Place) -> &mut Seat {
+        &mut self.nations[place.faction.index()].seats[place.seat.index()]
+    }
+
+    fn player_mut(&mut self, place: Place) -> Option<&mut Player> {
+        self.seat_mut(place).player.as_mut()
+    }
+
+    /// 자리마다, 비었든 찼든. 진영 번호 순이고, 한 진영 안에서는 자리 순이다.
+    fn seats(&self) -> impl Iterator<Item = (Place, &Seat)> {
+        self.nations.iter().enumerate().flat_map(|(index, nation)| {
+            let faction = FactionId::from_index(index);
+            let seats = nation.seats.iter().enumerate();
+            seats.map(move |(i, seat)| {
+                let seat_id = SeatId::from_index(i);
+                (
+                    Place {
+                        faction,
+                        seat: seat_id,
+                    },
+                    seat,
+                )
+            })
+        })
+    }
+
+    /// 사람이 앉아 있는 자리. 위와 같은 차례다.
+    fn places(&self) -> Vec<Place> {
+        let seated = self.seats().filter(|(_, seat)| seat.player.is_some());
+        seated.map(|(place, _)| place).collect()
+    }
+
+    /// 앉아 있는 사람들. 위와 같은 차례다.
     fn players(&self) -> impl Iterator<Item = &Player> {
-        self.nations.iter().filter_map(|n| n.seat.player.as_ref())
+        self.seats().filter_map(|(_, seat)| seat.player.as_ref())
     }
 
     /// 상대의 자리를 모두 비운다. 통로를 버리므로 상대의 스레드도 끝난다.
@@ -841,9 +910,15 @@ impl Room {
         }
     }
 
-    fn player_index(&self, client: ClientId) -> Option<usize> {
-        let seated = |n: &Nation| n.seat.player.as_ref().is_some_and(|p| p.client == client);
-        self.nations.iter().position(seated)
+    /// 이 접속이 앉은 자리. 아니면 `None`이다.
+    ///
+    /// 세션은 `Hello`를 받자마자 `Join`을 보내고, 방은 일을 받은 순서대로 처리한다. 그래서
+    /// 참가자가 아닌 접속의 일은 함께 앉기를 청하고 기다리는 접속의 것이거나, 방이 이미 끝낸 접속이 남긴 것이다: 거부된
+    /// `Join`, 같은 토큰의 재접속으로 밀려난 옛 연결, 쫓겨난(`Kick`) 연결, 느려서 끊긴 연결. 어느 쪽이든 무시하면 된다.
+    fn find(&self, client: ClientId) -> Option<Place> {
+        let mut seats = self.seats();
+        let own = |seat: &Seat| seat.player.as_ref().is_some_and(|p| p.client == client);
+        seats.find(|(_, seat)| own(seat)).map(|(place, _)| place)
     }
 
     /// 호스트: 접속해 있는 참가자 가운데 가장 먼저 들어온 사람(tick.md §3). 막 끊겨 돌아오기를 기다리는 사람도 친다.
@@ -853,33 +928,26 @@ impl Room {
         let soon_back = |gone: &Option<Departed>| {
             self.phase == Phase::Running && gone.as_ref().is_some_and(|d| d.awaited && !d.quit)
         };
-        let candidates = self
-            .nations
-            .iter()
-            .enumerate()
-            .filter_map(|(index, nation)| {
-                let faction = FactionId::from_index(index);
-                let seat = &nation.seat;
-                let turn = self.turns.iter().find(|turn| turn.faction == faction);
-                let (order, name) = match (&seat.player, turn) {
-                    (Some(player), _) => (player.order, &player.name),
-                    (None, Some(turn)) if soon_back(&seat.departed) => (turn.order, &turn.name),
-                    (None, _) => return None,
-                };
-                Some((order, faction, name))
-            });
-        let (_, faction, name) = candidates.min_by_key(|&(order, ..)| order)?;
+        let candidates = self.seats().filter_map(|(place, seat)| {
+            let turn = self.turns.iter().find(|turn| turn.place == place);
+            let (order, name) = match (&seat.player, turn) {
+                (Some(player), _) => (player.order, &player.name),
+                (None, Some(turn)) if soon_back(&seat.departed) => (turn.order, &turn.name),
+                (None, _) => return None,
+            };
+            Some((order, place, name))
+        });
+        let (_, place, name) = candidates.min_by_key(|&(order, ..)| order)?;
         Some(Person {
-            place: Place::first(faction),
+            place,
             name: name.clone(),
         })
     }
 
-    /// 진영 칸 `index`에 앉는 `name`이 돌아온 사람이면 그 차례를 꺼낸다. 같은 사람인지는 자리와 이름으로 본다. 다른
+    /// `place`에 앉는 `name`이 돌아온 사람이면 그 차례를 꺼낸다. 같은 사람인지는 자리와 이름으로 본다. 다른
     /// 자리에 앉아도, 그 이름으로 나간 사람이 하나뿐이면 그 사람이다.
-    fn take_turn(&mut self, index: usize, name: &str) -> Option<u64> {
-        let here = FactionId::from_index(index);
-        let own = |turn: &Turn| turn.faction == here && turn.name == name;
+    fn take_turn(&mut self, place: Place, name: &str) -> Option<u64> {
+        let own = |turn: &Turn| turn.place == place && turn.name == name;
         let at = self.turns.iter().position(own).or_else(|| {
             let mut left = (0..self.turns.len()).filter(|&i| self.turns[i].name == name);
             match (left.next(), left.next()) {
@@ -932,11 +1000,10 @@ impl Room {
         }
     }
 
-    /// 앉은 사람과 연결이 끊긴 사람. 진영 번호 순이다.
+    /// 앉은 사람과 연결이 끊긴 사람. 진영 번호 순이고, 한 진영 안에서는 자리 순이다.
     fn player_infos(&self) -> Vec<PlayerInfo> {
         let mut infos = Vec::new();
-        for (index, nation) in self.nations.iter().enumerate() {
-            let seat = &nation.seat;
+        for (place, seat) in self.seats() {
             let (name, reading, absence) = match (&seat.player, &seat.departed) {
                 (Some(player), _) => {
                     let silent = player.quiet.then_some(Absence::Silent);
@@ -949,7 +1016,7 @@ impl Room {
                 (None, _) => continue,
             };
             infos.push(PlayerInfo {
-                place: Place::first(FactionId::from_index(index)),
+                place,
                 name: name.clone(),
                 absence,
                 reading,
@@ -969,35 +1036,39 @@ impl Room {
         self.players().all(|p| p.quiet)
     }
 
-    /// 이 진영의 사람이 막 나가, 돌아오기를 기다리는 중인가.
+    /// 막 나가, 돌아오기를 기다리는 중인 사람들의 자리.
     ///
     /// 새로고침한 사람과, 화면이 뒤처져 스스로 다시 접속하는 사람은 곧 돌아온다. 그래서 바로 멈추거나 알리지 않고
     /// 기다린다. 방은 시계를 보지 않는다. 얼마나 기다릴지는 루프가 정하고, 다 기다렸으면
     /// [`Room::stop_awaiting`]을 부른다.
-    pub fn awaits_return(&self, faction: FactionId) -> bool {
-        self.nations[faction.index()].seat.is_awaited()
+    pub fn awaited(&self) -> Vec<Place> {
+        let awaited = self.seats().filter(|(_, seat)| seat.is_awaited());
+        awaited.map(|(place, _)| place).collect()
     }
 
-    /// 이 진영의 사람이 돌아오기를 그만 기다린다. 이제 끊긴 사람이다.
-    pub fn stop_awaiting(&mut self, faction: FactionId) {
-        let Some(departed) = &mut self.nations[faction.index()].seat.departed else {
+    /// 이 자리의 사람이 돌아오기를 그만 기다린다. 이제 끊긴 사람이다.
+    pub fn stop_awaiting(&mut self, place: Place) {
+        let Some(departed) = &mut self.seat_mut(place).departed else {
             return;
         };
         departed.awaited = false;
         if !departed.quit {
-            self.lose(faction.index());
+            self.lose(place);
         }
+        self.touch(place.faction); // 이제부터 총사령관의 일을 남은 사람이 한다
+        self.turn_away_unanswered(place.faction);
         self.status_dirty = true;
     }
 
-    /// 진영 칸 `index`의 사람이 끊기거나 조용해졌다. 그 사람이 두고 있던 판이 흐르고 있으면 멈춘다.
+    /// 이 자리의 사람이 끊기거나 조용해졌다. 그 사람이 두고 있던 판이 흐르고 있으면 멈춘다.
     ///
     /// 그 순간에 한 번만 멈춘다. 남은 사람이 다시 흐르게 한 판은, 그 사람이 여전히 없어도 흐른다.
-    fn lose(&mut self, index: usize) {
-        if !self.is_running() || self.state.factions[index].defeat.is_some() {
+    fn lose(&mut self, place: Place) {
+        let defeated = self.state.factions[place.faction.index()].defeat.is_some();
+        if !self.is_running() || defeated {
             return;
         }
-        let Some(person) = self.person(index) else {
+        let Some(person) = self.person(place) else {
             return;
         };
         tracing::info!(room = %self.id, tick = self.state.tick, name = %person.name, "paused: a player is lost");
@@ -1015,9 +1086,13 @@ impl Room {
     /// 뒤의 참가자에게 낡은 상태가 새 상태보다 늦게 갈 수 있기 때문이다. 보내다가 또 누가
     /// 끊기면 다시 표시되므로, 표시가 남지 않을 때까지 되풀이한다.
     pub fn settle(&mut self) {
-        while self.status_dirty {
+        loop {
+            self.tell_partners();
+            if !self.status_dirty {
+                break;
+            }
             self.status_dirty = false;
-            let awaited = self.nations.iter().any(|n| n.seat.is_awaited());
+            let awaited = !self.awaited().is_empty();
             if self.is_running() && self.is_unheard() && !awaited {
                 self.pause(Pause::Unattended);
                 tracing::info!(room = %self.id, tick = self.state.tick, "paused: nobody is heard from");
@@ -1027,12 +1102,11 @@ impl Room {
             // 들어올 자리가 났으면 새 판을 기다리는 사람은 없다. 떠났는지 알게 될 때까지 두지 않는다.
             self.newcomer &= self.info.borrow().keeps_newcomers_out();
             let status = self.status();
-            for index in 0..self.nations.len() {
-                if self.nations[index].seat.player.is_some() {
-                    self.send(index, Outgoing::Status(status.clone()));
-                }
+            for place in self.places() {
+                self.send(place, Outgoing::Status(status.clone()));
             }
         }
+        self.save_crews();
         self.publish_info();
     }
 
@@ -1043,16 +1117,29 @@ impl Room {
             .world()
             .factions
             .iter()
-            .zip(&self.nations)
-            .map(|(faction, nation)| FactionSlot {
-                key: faction.key.clone(),
-                name: faction.name.clone(),
-                player: nation.seat.player.as_ref().map(|p| p.name.clone()),
-                away: match &nation.seat.departed {
-                    Some(gone) if !gone.quit => Some(gone.name.clone()),
-                    _ => None,
-                },
-                opponent: nation.led,
+            .enumerate()
+            .map(|(index, faction)| {
+                let nation = &self.nations[index];
+                let seats = || nation.seats.iter();
+                let mut seated = seats().filter_map(|s| Some(s.player.as_ref()?.name.clone()));
+                let player = seated.next();
+                let left = |seat: &&Seat| seat.player.is_none() && seat.used;
+                let missing = seats().filter(left).map(|seat| seat.name.clone());
+                let away = seats().find_map(|seat| {
+                    let gone = seat.departed.as_ref().filter(|gone| !gone.quit)?;
+                    Some(gone.name.clone())
+                });
+                FactionSlot {
+                    key: faction.key.clone(),
+                    name: faction.name.clone(),
+                    partners: seated.collect(),
+                    // 아무도 없는 나라에는 누구나 바로 앉는다.
+                    missing: player.iter().flat_map(|_| missing.clone()).collect(),
+                    shares: player.is_some() && self.takes_newcomers(index),
+                    away: if player.is_none() { away } else { None },
+                    player,
+                    opponent: nation.led,
+                }
             })
             .collect();
         let info = Info {
@@ -1075,24 +1162,35 @@ impl Room {
                 name,
                 faction,
                 token,
-                beside: _,
+                beside,
                 outbox,
                 dropped,
-            } => self.join(client, name, &faction, &token, outbox, dropped),
+            } => {
+                let caller = Caller {
+                    client,
+                    name,
+                    token,
+                    outbox,
+                    dropped,
+                };
+                self.join(caller, &faction, beside);
+            }
             Event::Leave { client } => {
-                if let Some(index) = self.player_index(client) {
-                    if let Some(player) = &self.nations[index].seat.player {
-                        tracing::info!(name = %player.name, "player left");
-                    }
-                    self.drop_player(index, false);
+                if let Some(place) = self.find(client) {
+                    tracing::info!(name = %self.seat_at(place).name, "player left");
+                    self.drop_player(place, false);
+                } else {
+                    self.forget_asking(client);
                 }
             }
             Event::Quit { client } => {
-                if let Some(index) = self.player_index(client) {
-                    if let Some(player) = &self.nations[index].seat.player {
-                        tracing::info!(name = %player.name, "player quit");
-                    }
-                    self.drop_player(index, true);
+                if let Some(place) = self.find(client) {
+                    tracing::info!(name = %self.seat_at(place).name, "player quit");
+                    self.drop_player(place, true);
+                    self.give_up_seat(place);
+                    self.turn_away_unanswered(place.faction);
+                } else {
+                    self.forget_asking(client);
                 }
             }
             Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
@@ -1103,19 +1201,19 @@ impl Room {
                 }
             }
             Event::Welcomed { client } => {
-                if let Some(index) = self.player_index(client)
-                    && let Some(player) = &mut self.nations[index].seat.player
+                if let Some(place) = self.find(client)
+                    && let Some(player) = self.player_mut(place)
                 {
                     player.came_with.clear();
                 }
             }
             Event::Quiet { client, quiet } => {
-                if let Some(index) = self.player_index(client)
-                    && let Some(player) = &mut self.nations[index].seat.player
+                if let Some(place) = self.find(client)
+                    && let Some(player) = self.player_mut(place)
                 {
                     player.quiet = quiet;
                     if quiet {
-                        self.lose(index);
+                        self.lose(place);
                     }
                     self.status_dirty = true;
                 }
@@ -1125,12 +1223,17 @@ impl Room {
                 self.keep(client, kept);
                 drop(slot);
             }
-            Event::HandOver { .. } | Event::AnswerJoin { .. } => {}
+            Event::HandOver { client, what, to } => self.hand_over(client, &what, to),
+            Event::AnswerJoin {
+                client,
+                request,
+                accept,
+            } => self.answer_join(client, request, accept),
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetReading { client, reading } => {
-                if let Some(index) = self.joined(client)
-                    && let Some(player) = &mut self.nations[index].seat.player
+                if let Some(place) = self.find(client)
+                    && let Some(player) = self.player_mut(place)
                     && player.reading != reading
                 {
                     player.reading = reading;
@@ -1160,65 +1263,78 @@ impl Room {
                 reply,
             } => self.watch(&token, &match_key, tick, reply),
             Event::Kick { client, error } => {
-                if let Some(index) = self.player_index(client) {
-                    self.send(index, Outgoing::Error(error));
-                    self.drop_player(index, false);
+                if let Some(place) = self.find(client) {
+                    self.send(place, Outgoing::Error(error));
+                    self.drop_player(place, false);
+                } else if let Some(caller) = self.forget_asking(client) {
+                    caller.refuse(error.code, error.message);
                 }
             }
         }
     }
 
-    fn join(
-        &mut self,
-        client: ClientId,
-        name: String,
-        faction_key: &str,
-        token: &str,
-        outbox: Outbox,
-        dropped: oneshot::Sender<ErrorMessage>,
-    ) {
-        // 거부할 때는 그 접속의 큐에 오류를 넣고 큐를 버린다. 아직 참가자가 아니므로
-        // 큐가 가득 찰 일은 없다.
-        let refuse = |code, message: String| {
-            let _ = outbox.send(Outgoing::Error(ErrorMessage {
-                code,
-                message,
-                fatal: true,
-            }));
-        };
-        let Some(index) = self
-            .engine
-            .world()
-            .factions
-            .iter()
-            .position(|f| f.key == faction_key)
-        else {
-            refuse(
-                ErrorCode::UnknownFaction,
-                format!("unknown faction {faction_key:?}"),
-            );
+    /// 들어오겠다는 접속을 앉히거나, 함께 앉겠다는 청으로 받거나, 돌려보낸다.
+    fn join(&mut self, caller: Caller, faction_key: &str, beside: bool) {
+        let mut factions = self.engine.world().factions.iter();
+        let Some(index) = factions.position(|f| f.key == faction_key) else {
+            let why = format!("unknown faction {faction_key:?}");
+            caller.refuse(ErrorCode::UnknownFaction, why);
             return;
         };
+        let faction = FactionId::from_index(index);
+        let nation = &self.nations[index];
 
         // 시작할 때 비어 있던 나라는 그 판이 끝날 때까지 상대가 맡는다.
-        if self.nations[index].led {
-            refuse(
-                ErrorCode::FactionTaken,
-                format!("faction {faction_key:?} is led by an opponent"),
-            );
+        if nation.led {
+            let why = format!("faction {faction_key:?} is led by an opponent");
+            caller.refuse(ErrorCode::FactionTaken, why);
             return;
         }
 
-        let faction = FactionId::from_index(index);
-        let mut order = None;
-        if let Some(old) = &mut self.nations[index].seat.player {
-            if !old.is_proven_by(token) {
-                refuse(
-                    ErrorCode::FactionTaken,
-                    format!("faction {faction_key:?} is taken"),
-                );
+        let token = &caller.token;
+        let held = |seat: &Seat| {
+            let player = seat.player.as_ref();
+            player.map_or_else(|| seat.was_held_by(token), |p| p.is_proven_by(token))
+        };
+        let seat = match nation.seats.iter().position(held) {
+            Some(own) => SeatId::from_index(own),
+            None if nation.is_empty() => {
+                let named = nation
+                    .seats
+                    .iter()
+                    .position(|s| s.was_left_by(&caller.name));
+                named.map_or(nation.crew.commander, SeatId::from_index)
+            }
+            None if beside => {
+                self.ask(faction, caller);
                 return;
             }
+            None => {
+                let why = format!("faction {faction_key:?} is taken");
+                caller.refuse(ErrorCode::FactionTaken, why);
+                return;
+            }
+        };
+        if self.nations[index].is_empty() {
+            // 아무도 없던 나라에 앉는 사람이 이제 그 나라의 주인이다. 남은 토큰으로 묻지 않고 들어오지 못한다.
+            for seat in &mut self.nations[index].seats {
+                seat.tokens.clear();
+            }
+        }
+        self.sit(Place { faction, seat }, caller);
+    }
+
+    /// 이 자리에 앉힌다. 같은 참가자의 앞 연결이 앉아 있으면 그것을 밀어낸다.
+    fn sit(&mut self, place: Place, caller: Caller) {
+        let Caller {
+            client,
+            name,
+            token: came_with,
+            outbox,
+            dropped,
+        } = caller;
+        let mut order = None;
+        if let Some(old) = self.player_mut(place) {
             // 서버가 아직 살아 있다고 여기는 연결 위로 같은 참가자가 다시 접속했다. 들어온
             // 순서를 이어받으므로 호스트는 그대로 호스트다.
             order = Some(old.order);
@@ -1231,69 +1347,92 @@ impl Room {
                     fatal: true,
                 });
             }
-            self.drop_player(index, false);
-            self.turns.retain(|turn| turn.faction != faction); // 바로 위에서 이어받았다
+            self.drop_player(place, false);
+            self.turns.retain(|turn| turn.place != place); // 바로 위에서 이어받았다
         }
         let order = order
-            .or_else(|| self.take_turn(index, &name))
+            .or_else(|| self.take_turn(place, &name))
             .unwrap_or_else(|| {
                 self.joins += 1;
                 self.joins
             });
 
-        let view = self.view_for(faction);
-        let came_with = token.to_owned();
+        let view = self.view_for(place.faction);
         let token = new_token();
-        tracing::info!(name = %name, faction = faction_key, "player joined");
+        let (faction, number) = (place.faction.index(), place.seat.get());
+        let key = &self.engine.world().factions[faction].key;
+        tracing::info!(name = %name, faction = %key, seat = number, "player joined");
+        let seat = self.seat_mut(place);
         // 새로고침한 사람이 다시 말할 때까지 다 읽은 것으로 보이지 않게, 읽던 것을 이어받는다.
-        let before = self.nations[index].seat.departed.take();
+        let before = seat.departed.take();
         let own = before.filter(|d| d.name == name);
+        if seat.name != name {
+            seat.missed.clear(); // 다른 사람이 겪은 일이다
+        }
         let reading = own.as_ref().is_some_and(|d| d.reading);
         // 끊긴 사람이 다른 나라를 골라 돌아왔으면, 앞 나라의 끊긴 사람으로 남지 않는다. 이름이 같은 사람이 둘일 수 있으므로
         // (한 브라우저의 두 창은 같은 이름으로 시작한다), 제 나라로 돌아온 사람은 다른 나라에 있던 사람이 아니고, 그 이름으로
         // 끊긴 사람이 여럿이면 누가 돌아왔는지 모르므로 모두 둔다.
         // 끝난 판에서는 나간 자리를 적어 두지 않아 제 나라로 돌아온 사람인지 모르므로 그대로 둔다.
         if own.is_none() && self.phase == Phase::Running {
-            let same_name = |d: &Option<Departed>| d.as_ref().is_some_and(|d| d.name == name);
-            let mut gone =
-                (0..self.nations.len()).filter(|&i| same_name(&self.nations[i].seat.departed));
-            if let (Some(only), None) = (gone.next(), gone.next()) {
-                self.nations[only].seat.departed = None;
+            let same_name = |seat: &Seat| seat.departed.as_ref().is_some_and(|d| d.name == name);
+            let mut gone = self.seats().filter(|(_, seat)| same_name(seat));
+            let only = match (gone.next(), gone.next()) {
+                (Some((only, _)), None) => Some(only),
+                _ => None,
+            };
+            drop(gone);
+            if let Some(only) = only {
+                self.seat_mut(only).departed = None;
             }
         }
-        self.nations[index].seat.player = Some(Player {
+        let seat = self.seat_mut(place);
+        seat.used = true;
+        seat.name.clone_from(&name);
+        seat.tokens.clear();
+        seat.player = Some(Player {
             client,
             name,
-            faction,
+            place,
             order,
             token: token.clone(),
             came_with,
             quiet: false,
             reading,
-            last_view: view.clone(),
+            last_view: Arc::new(view.clone()),
+            told: 0,
+            asked: Vec::new(),
             outbox,
             dropped: Some(dropped),
         });
-        self.welcome(index, token, view);
+        self.touch(place.faction);
+        self.welcome(place, token, view);
+        self.tell_missed(place);
         self.status_dirty = true;
     }
 
-    /// 이 접속이 앉은 진영의 계획을 맡아 둔다. 앞의 것은 버린다.
+    /// 이 접속이 앉은 자리의 계획을 맡아 두고, 같은 나라의 다른 사람에게도 준다. 앞의 것은 버린다.
     fn keep(&mut self, client: ClientId, kept: Kept) {
-        let Some(index) = self.joined(client) else {
+        let Some(place) = self.find(client) else {
             return;
         };
         if let Some(shelf) = &self.shelf {
-            let place = Place::first(FactionId::from_index(index));
             shelf.put(File::Plans(place), kept.clone());
         }
-        self.nations[index].seat.kept = Some(kept);
+        let plans = Arc::clone(&kept.plans);
+        self.seat_mut(place).kept = Some(kept);
+        for partner in self.seated(place.faction) {
+            if partner != place {
+                let (seat, plans) = (place.seat, Arc::clone(&plans));
+                self.send(partner, Outgoing::PartnerPlans { seat, plans });
+            }
+        }
     }
 
     /// 끝난 판을 다시 보게 한다. **끝난 판의 안개 없는 지도로 가는 문은 이것 하나다.** 판이 끝났고, 지금 이 판에 앉아 있는 사람이
     /// 이 판을 두고 청했을 때만 연다. 진 사람도 앉아 있으면 본다.
     fn watch(&mut self, token: &str, match_key: &str, tick: u64, reply: oneshot::Sender<Watched>) {
-        let viewer = self.players().find(|p| p.token == token).map(|p| p.faction);
+        let viewer = self.players().find(|p| p.token == token).map(|p| p.place);
         let (Phase::Ended, true, Some(viewer)) = (self.phase, match_key == self.match_key, viewer)
         else {
             let _ = reply.send(Watched::Refused);
@@ -1368,25 +1507,26 @@ impl Room {
     }
 
     /// 참가자에게 판을 처음부터 보낸다: 접속했을 때와 새 판이 열렸을 때.
-    fn welcome(&mut self, index: usize, token: String, view: View) {
-        let faction = FactionId::from_index(index);
+    fn welcome(&mut self, place: Place, token: String, view: View) {
         let welcome = Outgoing::Welcome {
-            place: Place::first(faction),
+            place,
             token,
             status: self.status(),
             match_key: self.match_key.clone(),
-            pending_commands: self
-                .queue
-                .iter()
-                .map(|q| &q.command)
-                .filter(|c| c.faction == faction)
-                .map(|c| c.order.clone())
-                .collect(),
-            kept_plans: self.nations[index].seat.kept.clone(),
+            pending_commands: self.pending(place.faction),
+            kept_plans: self.seat_at(place).kept.clone(),
         };
-        self.send(index, welcome);
+        self.send(place, welcome);
+        self.introduce_partners(place);
         let whole = self.revealed;
-        self.send(index, Outgoing::Snapshot { view, whole });
+        self.send(place, Outgoing::Snapshot { view, whole });
+    }
+
+    /// 접수한 뒤 아직 틱에 반영하지 않은 이 진영의 명령. 접수한 차례다.
+    fn pending(&self, faction: FactionId) -> Vec<Order> {
+        let commands = self.queue.iter().map(|q| &q.command);
+        let own = commands.filter(|c| c.faction == faction);
+        own.map(|c| c.order.clone()).collect()
     }
 
     /// 호스트가 상대만 남은 판을 끝냈는가. 참이면 [`Room::stop`]을 부른다.
@@ -1453,12 +1593,17 @@ impl Room {
         }
         self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
-        let (shelf, kept) = open_shelf(self.storage.as_ref(), &self.match_key, self.nations.len());
-        self.shelf = shelf;
-        for (nation, kept) in self.nations.iter_mut().zip(kept) {
-            nation.begin_again(kept);
-        }
+        self.shelf = self
+            .storage
+            .as_ref()
+            .map(|storage| Shelf::open(storage.dir(), &self.match_key));
         self.state = self.engine.initial_state(seed);
+        for index in 0..self.nations.len() {
+            let faction = FactionId::from_index(index);
+            let commander = self.acting_commander(faction);
+            self.nations[index].begin_again(&self.state, faction, commander);
+        }
+        self.crews_unsaved = true;
         self.phase = Phase::Lobby;
         self.paused = None;
         self.resumed_by = None;
@@ -1468,39 +1613,25 @@ impl Room {
         self.revealed = false;
         self.stats = TickStats::default();
         tracing::info!(room = %self.id, seed, "a new match opened");
-        for index in 0..self.nations.len() {
-            if self.nations[index].seat.player.is_none() {
-                continue;
-            }
-            let view = self.view_for(FactionId::from_index(index));
-            let Some(player) = &mut self.nations[index].seat.player else {
+        for place in self.places() {
+            let view = self.view_for(place.faction);
+            let Some(player) = self.player_mut(place) else {
                 continue;
             };
-            player.last_view = view.clone();
+            player.last_view = Arc::new(view.clone());
             let token = player.token.clone();
-            self.welcome(index, token, view);
+            self.welcome(place, token, view);
         }
         self.status_dirty = true;
         Ok(())
     }
 
-    /// 진영을 잡은 참가자의 칸 번호. 아니면 `None`이다.
-    ///
-    /// 세션은 `Hello`를 받자마자 `Join`을 보내고, 방은 일을 받은 순서대로 처리한다. 그래서
-    /// 참가자가 아닌 접속의 일은 방이 이미 끝낸 접속이 남긴 것이다: 거부된 `Join`, 같은
-    /// 토큰의 재접속으로 밀려난 옛 연결, 쫓겨난(`Kick`) 연결, 느려서 끊긴 연결. 그 접속의
-    /// 큐는 이미 버렸으므로 알릴 곳이 없고, 무시하면 된다.
-    fn joined(&self, client: ClientId) -> Option<usize> {
-        self.player_index(client)
-    }
-
-    /// 호스트인 참가자의 칸 번호. 참가자지만 호스트가 아니면 `NOT_HOST`를 보낸다.
-    fn as_host(&mut self, client: ClientId) -> Option<usize> {
-        let index = self.joined(client)?;
-        let host = self.host().map(|host| host.place.faction);
-        if host != Some(FactionId::from_index(index)) {
+    /// 호스트인 참가자의 자리. 참가자지만 호스트가 아니면 `NOT_HOST`를 보낸다.
+    fn as_host(&mut self, client: ClientId) -> Option<Place> {
+        let place = self.find(client)?;
+        if self.host().map(|host| host.place) != Some(place) {
             self.send(
-                index,
+                place,
                 Outgoing::Error(ErrorMessage {
                     code: ErrorCode::NotHost,
                     message: "only the host can do that".into(),
@@ -1509,21 +1640,27 @@ impl Room {
             );
             return None;
         }
-        Some(index)
+        Some(place)
     }
 
     fn start(&mut self, client: ClientId) {
         if self.as_host(client).is_none() || self.phase != Phase::Lobby {
             return;
         }
+        self.gather_charges();
         self.phase = Phase::Running;
         for nation in &mut self.nations {
-            nation.led = self.fill && nation.seat.player.is_none();
+            nation.led = self.fill && nation.is_empty();
+            if nation.led && nation.seats.len() > 1 {
+                nation.start_over(); // 거기 앉던 사람들은 이제 돌아올 데가 없다
+                self.crews_unsaved = true;
+            }
         }
+        self.turn_away_late();
         tracing::info!(room = %self.id, "match started");
-        let quiet = |n: &Nation| n.seat.player.as_ref().is_some_and(|p| p.quiet);
-        if let Some(index) = self.nations.iter().position(quiet) {
-            self.lose(index); // 대기실에서 조용해진 사람이다
+        let quiet = self.players().find(|p| p.quiet).map(|p| p.place);
+        if let Some(place) = quiet {
+            self.lose(place); // 대기실에서 조용해진 사람이다
         }
         // 혼자 읽는 사람은 그 화면이 스스로 기다리게 한다(client/src/guide.ts).
         if self.players().count() > 1 && self.players().any(|p| p.reading) && self.is_running() {
@@ -1533,7 +1670,7 @@ impl Room {
     }
 
     fn set_pause(&mut self, client: ClientId, paused: bool) {
-        let Some(person) = self.joined(client).and_then(|index| self.person(index)) else {
+        let Some(person) = self.find(client).and_then(|place| self.person(place)) else {
             return;
         };
         // 대기실에서는 무시한다(protocol.md §6). 이미 그런 판도 그대로 둔다: 멈춘 판을 또 멈춰도 먼저 멈춘 까닭이 남는다.
@@ -1554,31 +1691,29 @@ impl Room {
         self.resumed_by = None;
     }
 
-    /// 진영 칸 `index`에 앉아 있거나, 앉아 있다가 자리를 비운 사람.
-    fn person(&self, index: usize) -> Option<Person> {
-        let name = match (
-            &self.nations[index].seat.player,
-            &self.nations[index].seat.departed,
-        ) {
+    /// 이 자리에 앉아 있거나, 앉아 있다가 자리를 비운 사람.
+    fn person(&self, place: Place) -> Option<Person> {
+        let seat = self.seat_at(place);
+        let name = match (&seat.player, &seat.departed) {
             (Some(player), _) => &player.name,
             (None, Some(departed)) => &departed.name,
             (None, None) => return None,
         };
         Some(Person {
-            place: Place::first(FactionId::from_index(index)),
+            place,
             name: name.clone(),
         })
     }
 
     fn set_speed(&mut self, client: ClientId, speed: u32) {
-        let Some(index) = self.as_host(client) else {
+        let Some(place) = self.as_host(client) else {
             return;
         };
         let levels = self.speeds.len();
         let in_range = usize::try_from(speed).is_ok_and(|s| (1..=levels).contains(&s));
         if !in_range {
             self.send(
-                index,
+                place,
                 Outgoing::Error(ErrorMessage {
                     code: ErrorCode::InvalidSpeed,
                     message: format!("speed must be 1..{levels}"),
@@ -1589,7 +1724,7 @@ impl Room {
         }
         if self.speed != speed {
             self.speed = speed;
-            self.speed_by = self.person(index);
+            self.speed_by = self.person(place);
             self.status_dirty = true;
         }
     }
@@ -1599,12 +1734,12 @@ impl Room {
     /// 제한 시간이 있는 판에서만 견줄 생산량을 실으므로(state.md §6) 뷰가 달라진다. 참가자마다 스냅샷을 다시
     /// 보낸다.
     fn set_time_limit(&mut self, client: ClientId, ticks: u64) {
-        let Some(index) = self.as_host(client) else {
+        let Some(place) = self.as_host(client) else {
             return;
         };
         if ticks > MAX_TIME_LIMIT {
             self.send(
-                index,
+                place,
                 Outgoing::Error(ErrorMessage {
                     code: ErrorCode::InvalidTimeLimit,
                     message: format!("the time limit must be 0..{MAX_TIME_LIMIT} ticks"),
@@ -1652,37 +1787,41 @@ impl Room {
     /// (operations.md §7).
     fn command(&mut self, client: ClientId, seq: u32, order: Option<Order>) {
         let computer = |n: &Nation| n.opponent.as_ref().is_some_and(|s| s.client == client);
-        let seat = self.nations.iter().position(computer);
-        let Some(index) = self.joined(client).or(seat) else {
+        let computer = self.nations.iter().position(computer);
+        // 상대가 맡은 나라에는 사람이 없다. 명령의 수는 빈 첫 자리에 센다.
+        let led = computer.map(|index| Place::first(FactionId::from_index(index)));
+        let Some(place) = self.find(client).or(led) else {
             return;
         };
-        self.stats.orders += u32::from(seat.is_some());
-        let faction = FactionId::from_index(index);
-        // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 엔진의 검증(옛 Go 서버와 같다).
+        self.stats.orders += u32::from(led.is_some());
+        let faction = place.faction;
+        // 검사의 순서가 거부 사유를 정한다: 단계, 큐, 해석, 누가 맡았는가, 엔진의 검증.
         // 사단에 직접 내리는 명령은 상한에 세지 않는다. 자기 사단의 것만 받고 사단마다 하나만 남으므로,
         // 사단의 수보다 많이 쌓이지 않는다.
         let moved = order.as_ref().and_then(Order::division);
         if moved.is_none() {
-            self.nations[index].seat.tried += 1;
+            self.seat_mut(place).tried += 1;
         }
-        let full = self.nations[index].seat.queued >= MAX_QUEUED_PER_FACTION
-            || self.nations[index].seat.tried > MAX_TRIED_PER_FACTION;
+        let seat = self.seat_at(place);
+        let full = seat.queued >= MAX_QUEUED || seat.tried > MAX_TRIED;
         let result = match order {
             _ if self.phase == Phase::Lobby => Err(RejectReason::MatchNotStarted),
             _ if self.phase == Phase::Ended => Err(RejectReason::MatchOver),
             _ if full && moved.is_none() => Err(RejectReason::QueueFull),
             None => Err(RejectReason::Malformed),
+            Some(order) if self.is_out_of_charge(place, &order) => Err(RejectReason::NotYourCharge),
             Some(order) => {
                 let command = Command { faction, order };
                 // 같은 틱에 먼저 받은 명령을 적용한 상태로 확인한다.
-                let planned = &mut self.nations[index].planned;
+                let planned = &mut self.nations[faction.index()].planned;
                 let checked = self.engine.plan(&self.state, &command, planned);
                 if checked.is_ok() {
                     if moved.is_some() {
-                        // 같은 사단의 앞선 것은 새 것이 대신한다. 사단은 한 진영의 것이다.
+                        // 같은 사단의 앞선 것은 새 것이 대신한다. 사단은 한 나라의 것이고, 그 사이에 맡은
+                        // 사람이 바뀌었으면 앞의 것은 다른 사람이 낸 것이다.
                         self.queue.retain(|q| q.command.order.division() != moved);
                     } else {
-                        self.nations[index].seat.queued += 1;
+                        self.seat_mut(place).queued += 1;
                     }
                     self.queue.push(Queued {
                         client,
@@ -1719,24 +1858,44 @@ impl Room {
             result,
             apply_tick,
         };
-        self.send_to_client(client, message);
+        if let Some(place) = self.find(client) {
+            self.send(place, message);
+        }
     }
 }
 
-/// 이 판에서 맡아 둔 계획과, 그것을 적을 곳.
-fn open_shelf(
-    storage: Option<&Storage>,
-    match_key: &str,
-    factions: usize,
-) -> (Option<Shelf>, Vec<Option<Kept>>) {
-    match storage {
-        Some(storage) => {
-            let shelf = Shelf::open(storage.dir(), match_key);
-            let places = (0..factions).map(|i| Place::first(FactionId::from_index(i)));
-            let kept = places.map(|place| shelf.read(File::Plans(place))).collect();
-            (Some(shelf), kept)
+/// 판의 디렉토리에 남은 자리와 맡은 것과 계획을 되살린다. 적힌 것이 없거나 이 판과 맞지 않으면 모두 첫 자리의 것이다.
+fn restore_seats(
+    shelf: &Shelf,
+    crews: Option<Vec<CrewRecord>>,
+    state: &State,
+    nations: &mut [Nation],
+) {
+    let crews = crews.filter(|crews| crews.len() == nations.len());
+    let crews = crews.into_iter().flatten().map(CrewRecord::open);
+    for (index, (nation, crew)) in nations
+        .iter_mut()
+        .zip(crews.chain(std::iter::repeat_with(|| None)))
+        .enumerate()
+    {
+        let faction = FactionId::from_index(index);
+        if let Some((names, crew)) = crew.filter(|(names, _)| names.len() > 1 && !nation.led) {
+            let named = |name: String| Seat {
+                used: !name.is_empty(),
+                name,
+                ..Seat::default()
+            };
+            nation.seats = names.into_iter().map(named).collect();
+            nation.crew = crew;
+            nation.crew.follow(state, faction);
         }
-        None => (None, vec![None; factions]),
+        for (i, seat) in nation.seats.iter_mut().enumerate() {
+            let place = Place {
+                faction,
+                seat: SeatId::from_index(i),
+            };
+            seat.kept = shelf.read(File::Plans(place));
+        }
     }
 }
 

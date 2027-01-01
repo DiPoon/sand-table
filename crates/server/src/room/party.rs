@@ -84,7 +84,7 @@ impl Room {
     fn seat_to_give(&self, faction: FactionId, name: &str) -> Option<SeatId> {
         let seats = &self.nations[faction.index()].seats;
         let free = |seat: &Seat| seat.player.is_none();
-        let own = seats.iter().position(|s| free(s) && s.name == name);
+        let own = seats.iter().position(|seat| seat.was_left_by(name));
         let other = || {
             if self.phase != Phase::Lobby {
                 return None;
@@ -93,6 +93,26 @@ impl Room {
             seats.iter().position(free).or(fresh)
         };
         own.or_else(other).map(SeatId::from_index)
+    }
+
+    /// 이 나라에 앉던 적이 없는 사람도 함께 앉기를 청할 수 있는가.
+    pub(super) fn takes_newcomers(&self, index: usize) -> bool {
+        let seats = &self.nations[index].seats;
+        let free = seats.len() < MOST_SEATS || seats.iter().any(|s| s.player.is_none());
+        self.phase == Phase::Lobby && free
+    }
+
+    /// 답할 사람이 다 떠난 나라에서 기다리던 청을 돌려보낸다. 이제 그 나라에는 청하지 않고 앉을 수 있다.
+    pub(super) fn turn_away_unanswered(&mut self, faction: FactionId) {
+        let nation = &mut self.nations[faction.index()];
+        let awaited = nation.seats.iter().any(Seat::is_awaited);
+        if !nation.is_empty() || awaited {
+            return;
+        }
+        for asked in nation.asking.drain(..) {
+            let why = "nobody is left to answer the request";
+            asked.caller.refuse(ErrorCode::JoinRefused, why);
+        }
     }
 
     /// 청에 답한다. 나눠 주는 사람이 아니거나 그 청이 이미 없으면 아무 일도 아니다.
@@ -141,7 +161,9 @@ impl Room {
             let faction = FactionId::from_index(index);
             let asking = std::mem::take(&mut self.nations[index].asking);
             for asked in asking {
-                if self.nations[index].led || self.seat_to_give(faction, &asked.caller.name).is_none() {
+                if self.nations[index].led
+                    || self.seat_to_give(faction, &asked.caller.name).is_none()
+                {
                     let why = "the match has started";
                     asked.caller.refuse(ErrorCode::FactionTaken, why);
                 } else {
@@ -247,7 +269,7 @@ impl Room {
         if self.phase != Phase::Lobby || self.nations[index].seats.len() == 1 {
             return;
         }
-        if self.seated(faction).is_empty() {
+        if self.nations[index].is_empty() {
             self.nations[index].start_over();
             self.crews_unsaved = true;
             return;
@@ -256,7 +278,7 @@ impl Room {
         self.resign(place, next);
         let nation = &mut self.nations[index];
         nation.seats[seat.index()] = Seat::default();
-        while nation.seats.len() > 1 && nation.seats.last().is_some_and(Seat::is_blank) {
+        while nation.seats.len() > 1 && nation.seats.last().is_some_and(|seat| !seat.used) {
             nation.seats.pop();
         }
         self.touch(faction);
@@ -279,7 +301,7 @@ impl Room {
     pub(super) fn gather_charges(&mut self) {
         for index in 0..self.nations.len() {
             let faction = FactionId::from_index(index);
-            if self.nations[index].seats.len() == 1 || self.seated(faction).is_empty() {
+            if self.nations[index].seats.len() == 1 || self.nations[index].is_empty() {
                 continue;
             }
             let dealer = self.acting_personnel(faction);
@@ -307,8 +329,12 @@ impl Room {
 
     /// 이 나라의 표나 자리가 달라졌다. 다음 [`Room::tell_partners`]가 알린다.
     pub(super) fn touch(&mut self, faction: FactionId) {
-        self.nations[faction.index()].version += 1;
-        self.crews_unsaved = true;
+        let nation = &mut self.nations[faction.index()];
+        // 혼자 맡은 나라에는 표가 없다. 둘이던 나라가 혼자가 된 것은 한 번 알린다.
+        if nation.seats.len() > 1 || nation.version > 0 {
+            nation.version += 1;
+            self.crews_unsaved = true;
+        }
     }
 
     /// 표를 이번 틱의 상태에 맞춘다. 혼자 맡은 나라에는 표가 없다.
@@ -372,6 +398,7 @@ impl Room {
         }
         if let Some(player) = self.player_mut(place) {
             player.told = version;
+            player.asked.clear(); // 새 `Welcome`을 받은 화면은 앞에 들은 것을 잊는다
         }
     }
 
@@ -392,11 +419,9 @@ impl Room {
             name: seat.name.clone(),
             present: seat.player.is_some(),
         };
-        let queue = self.queue.iter().map(|q| &q.command);
-        let pending = queue.filter(|c| c.faction == faction);
         Charges {
             tick: self.state.tick,
-            seats: seats.filter(|(_, s)| !s.is_blank()).map(info).collect(),
+            seats: seats.filter(|(_, seat)| seat.used).map(info).collect(),
             commander: crew.commander,
             personnel: crew.personnel,
             acting_commander: self.acting_commander(faction),
@@ -404,7 +429,7 @@ impl Room {
             works: crew.works,
             corps: crew.corps().collect(),
             divisions: crew.divisions().collect(),
-            pending_commands: pending.map(|c| c.order.clone()).collect(),
+            pending_commands: self.pending(faction),
         }
     }
 

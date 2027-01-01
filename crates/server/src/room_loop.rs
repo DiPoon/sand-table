@@ -21,15 +21,16 @@
 //! 방 안이 모두 동기 코드라 읽기 쉽지만, 세션이 넣는 일에 상한(역압)을 두려면 동기와 비동기
 //! 양쪽에서 기다릴 수 있는 채널이 따로 필요하다.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
 use persist::PersistError;
-use sim::FactionId;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::crew::Place;
 use crate::room::{Event, Info, Room};
 use crate::seat;
 
@@ -138,8 +139,8 @@ async fn run(
     let mut next_tick = Instant::now();
     let mut handled = 0; // 지난 틱 뒤로 처리한 일의 수
     let mut failure = None;
-    // 진영마다, 나간 사람을 언제까지 기다리는가.
-    let mut waits: Vec<Option<Instant>> = vec![None; room.world().factions.len()];
+    // 나간 사람을 언제까지 기다리는가.
+    let mut waits: BTreeMap<Place, Instant> = BTreeMap::new();
     // 들어올 자리가 없어 기다리는 사람을 언제까지 있는 것으로 보는가.
     let mut newcomer_until: Option<Instant> = None;
     loop {
@@ -147,15 +148,15 @@ async fn run(
         seat::fill(&mut room, &seats);
         room.settle();
         // 기다리기 시작할 때 한 번 정하고, 그동안의 틱마다 미루지 않는다.
-        for (index, wait) in waits.iter_mut().enumerate() {
-            *wait = room
-                .awaits_return(FactionId::from_index(index))
-                .then(|| wait.unwrap_or_else(|| Instant::now() + RETURN_WAIT));
-        }
-        let ends = waits.iter().enumerate();
-        let first_end = ends
-            .filter_map(|(index, wait)| Some(((*wait)?, index)))
-            .min();
+        let awaited = room.awaited().into_iter();
+        let until = |place| waits.get(&place).copied();
+        waits = awaited
+            .map(|place| {
+                let end = until(place).unwrap_or_else(|| Instant::now() + RETURN_WAIT);
+                (place, end)
+            })
+            .collect();
+        let first_end = waits.iter().map(|(&place, &end)| (end, place)).min();
         let running = room.is_running();
         let tick_first = running && handled >= MOST_BETWEEN_TICKS && Instant::now() >= next_tick;
         tokio::select! {
@@ -192,8 +193,8 @@ async fn run(
             }
             // 틱보다 먼저 본다. 틱이 늘 늦는 판도 제때 멈춘다.
             () = tokio::time::sleep_until(first_end.map_or(next_tick, |(end, _)| end)), if first_end.is_some() => {
-                if let Some((_, index)) = first_end {
-                    room.stop_awaiting(FactionId::from_index(index));
+                if let Some((_, place)) = first_end {
+                    room.stop_awaiting(place);
                 }
             }
             // 핸들이 모두 사라지면 오류가 오고, 그때는 이 갈래를 건너뛴다. 끝내는 것은 위의 `events`가 한다.
