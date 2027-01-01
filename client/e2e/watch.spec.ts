@@ -80,7 +80,7 @@ test("a match that only opponents are left in is watched on the whole map, and t
       // The news can be read: nothing lies over it.
       const [news, nations] = await Promise.all([page.locator(".toast", { hasText: "전체 지도" }).boundingBox(), page.locator(".replay-nations").boundingBox()]);
       expect(news!.y + news!.height).toBeLessThan(nations!.y);
-      await expect(page.locator(".watch-bar")).toContainText("상대(컴퓨터)만 남았습니다");
+      await expect(page.locator(".watch-bar")).toContainText("컴퓨터만 남았습니다");
       await expect(page.locator(".armybar, .topbar .economy, .works, .surrender").filter({ visible: true })).toHaveCount(0);
       await expect(page.locator(".mapmodes button").filter({ visible: true })).toHaveText(["정치", "지형"]);
     }

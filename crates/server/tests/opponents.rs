@@ -533,6 +533,26 @@ fn a_seat_that_dies_is_filled_again_up_to_a_limit() {
     assert_eq!(room.vacant_seats(), []);
 }
 
+/// 앞 판에서 상대가 거듭 죽었어도 새 판에는 다시 앉는다.
+#[test]
+fn a_new_match_counts_the_seatings_anew() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    while let [(f, _)] = room.vacant_seats()[..] {
+        let (line, news) = mpsc::channel(SEAT_CAPACITY);
+        room.seat(f, line);
+        drop(news); // 앉자마자 죽는다
+        room.tick().unwrap();
+        room.settle();
+    }
+    room.handle(Event::Rematch { client: a.id });
+    room.rematch().unwrap();
+    room.settle();
+    start(&mut room, &a);
+    assert!(matches!(room.vacant_seats()[..], [(f, _)] if f == faction(CRIMSON)));
+}
+
 /// 새 판의 대기실에는 상대가 없고, 고른 것은 남는다. 시작하면 다시 빈 나라를 맡는다.
 #[test]
 fn a_rematch_seats_opponents_anew() {
