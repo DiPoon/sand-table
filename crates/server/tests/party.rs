@@ -877,6 +877,63 @@ fn who_finds_a_nation_empty_owns_it() {
     assert_eq!(ben.error(), Some(ErrorCode::FactionTaken));
 }
 
+/// 터널이 끊기면 둘이 함께 끊긴다. 어느 차례로 돌아오든 저마다 제 토큰으로 묻지 않고 제자리에 앉는다.
+#[test]
+fn two_who_are_cut_off_together_both_return() {
+    for (phase, turns) in [
+        ("lobby", [0, 1]),
+        ("lobby", [1, 0]),
+        ("running", [0, 1]),
+        ("running", [1, 0]),
+        ("paused", [0, 1]),
+        ("paused", [1, 0]),
+    ] {
+        for late in [false, true] {
+            let mut room = open(None);
+            let mut clients = match phase {
+                "lobby" => lobby(&mut room),
+                _ => playing(&mut room),
+            };
+            if phase == "paused" {
+                let client = clients[0].id;
+                let paused = true;
+                press(&mut room, Event::SetPause { client, paused });
+            }
+            let before = holders(&clients[0].charges());
+            for client in &mut clients {
+                client.got();
+                press(&mut room, Event::Leave { client: client.id });
+            }
+            if late {
+                for at in [place(1), place(2)] {
+                    room.stop_awaiting(at);
+                    room.settle();
+                }
+            }
+            let [_first, last] = turns.map(|who| {
+                let (name, token) = (["ann", "ben"][who], &clients[who].token);
+                let id = 10 + u64::try_from(who).unwrap();
+                let mut client = walk_in(&mut room, id, name, token);
+                let at = place(u8::try_from(who + 1).unwrap());
+                let got = client.got();
+                let seated =
+                    |m: &Outgoing| matches!(m, Outgoing::Welcome { place, .. } if *place == at);
+                assert!(
+                    got.iter().any(seated),
+                    "{phase}, {turns:?}, {name}: {got:?}"
+                );
+                (client, got)
+            });
+            // 맡은 것도 그대로다.
+            let table = last.1.iter().rev().find_map(|m| match m {
+                Outgoing::Charges(charges) => Some(holders(charges)),
+                _ => None,
+            });
+            assert_eq!(table, Some(before), "{phase}, {turns:?}");
+        }
+    }
+}
+
 /// 나눠 주는 사람이 막 끊겨 돌아오기를 기다리는 동안에는 아무도 대신 답하지 못하고, 청이 온 것도 듣지 못한다.
 #[test]
 fn nobody_answers_in_place_of_who_is_about_to_return() {
@@ -942,6 +999,42 @@ fn nobody_is_left_waiting_for_an_answer() {
     room.shutdown().unwrap();
     assert_eq!(asked.error(), Some(ErrorCode::ServerShutdown));
     drop(first);
+}
+
+/// 떠나는 길이 무엇이든 답할 사람이 없어지면 청이 풀린다: 대기실에서 창을 닫음, 조용하던 사람이 끊김. 남은 사람이 있으면 그 사람이
+/// 청을 듣는다.
+#[test]
+fn a_request_is_answered_or_sent_back_however_the_others_leave() {
+    let mut room = open(None);
+    let first = walk_in(&mut room, 1, "ann", "");
+    let mut asked = ask(&mut room, 2, "ben");
+    press(&mut room, Event::Leave { client: first.id });
+    assert_eq!(asked.error(), Some(ErrorCode::JoinRefused));
+
+    let mut room = open(None);
+    let [first, second] = playing(&mut room);
+    press(&mut room, Event::Leave { client: second.id });
+    let mut asked = ask(&mut room, 5, "ben");
+    let (client, quiet) = (first.id, true);
+    press(&mut room, Event::Quiet { client, quiet });
+    room.stop_awaiting(place(2));
+    room.settle();
+    assert_eq!(asked.got(), []); // 조용할 뿐이면 답할 수도 있다
+    press(&mut room, Event::Leave { client });
+    assert_eq!(asked.error(), Some(ErrorCode::JoinRefused));
+
+    let mut room = open(None);
+    let [first, mut second] = lobby(&mut room);
+    second.got();
+    press(&mut room, Event::Leave { client: second.id });
+    let mut asked = ask(&mut room, 5, "cat");
+    let mut second = walk_in(&mut room, 6, "ben", &second.token);
+    assert_eq!(requests(&second.got()), []);
+    press(&mut room, Event::Leave { client: first.id });
+    let waiting = requests(&second.got());
+    assert_eq!(waiting.len(), 1, "이제 답할 사람이다");
+    answer(&mut room, &second, waiting[0].0, true);
+    assert!(matches!(&asked.got()[0], Outgoing::Welcome { .. }));
 }
 
 // ---- 대기실과 새 판 ----

@@ -103,15 +103,18 @@ impl Room {
     }
 
     /// 답할 사람이 다 떠난 나라에서 기다리던 청을 돌려보낸다. 이제 그 나라에는 청하지 않고 앉을 수 있다.
-    pub(super) fn turn_away_unanswered(&mut self, faction: FactionId) {
-        let nation = &mut self.nations[faction.index()];
-        let awaited = nation.seats.iter().any(Seat::is_awaited);
-        if !nation.is_empty() || awaited {
-            return;
-        }
-        for asked in nation.asking.drain(..) {
-            let why = "nobody is left to answer the request";
-            asked.caller.refuse(ErrorCode::JoinRefused, why);
+    ///
+    /// 사람은 여러 길로 떠난다(나가기, 끊김, 쫓겨남, 느려서 끊김). 그래서 떠나는 곳마다가 아니라 일을 마칠 때마다 본다.
+    pub(super) fn turn_away_unanswered(&mut self) {
+        for nation in &mut self.nations {
+            let awaited = nation.seats.iter().any(Seat::is_awaited);
+            if !nation.is_empty() || awaited {
+                continue;
+            }
+            for asked in nation.asking.drain(..) {
+                let why = "nobody is left to answer the request";
+                asked.caller.refuse(ErrorCode::JoinRefused, why);
+            }
         }
     }
 

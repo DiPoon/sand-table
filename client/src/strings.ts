@@ -1753,7 +1753,7 @@ export const S = {
     [ErrorCode.INVALID_TIME_LIMIT]: "고를 수 없는 제한 시간입니다",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
-    [ErrorCode.JOIN_REFUSED]: "함께 맡기를 받아 주지 않았습니다",
+    [ErrorCode.JOIN_REFUSED]: "함께 맡기를 받아 주지 않았거나, 답할 사람이 나갔습니다. 다시 고르세요",
     [ErrorCode.NOT_YOUR_CHARGE]: "맡지 않은 것은 넘길 수 없습니다",
   } as Record<ErrorCode, string>,
   /** The numbers of `?perf=1`: mean and worst of the last seconds, in ms. */
