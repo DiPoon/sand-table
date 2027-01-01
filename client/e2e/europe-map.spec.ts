@@ -115,14 +115,18 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     // The map fails to come at first: the names are there, and it is asked for again. The buttons
     // stay the same ones when it comes, as one may be under a press.
     let asked = 0;
-    await page.route("**/api/map*", (route) => (asked++ ? route.continue() : route.abort()));
+    let away = true;
+    await page.route("**/api/map*", (route) => (asked++, away ? route.abort() : route.continue()));
     await arrive(page);
+    await page.mouse.move(2, 2); // off the list, which came up under the press that led to it
     const button = await page.locator('.faction[data-key="italy"]').elementHandle();
     const caption = page.locator(".join-caption");
     await expect(caption).toHaveText("지도를 불러오는 중…");
     const place = await button!.boundingBox();
+    expect(asked).toBeGreaterThan(0);
+    away = false;
     await expect(page.locator(".join-map")).toHaveCount(1, { timeout: 15_000 });
-    expect(asked).toBe(2);
+    expect(asked).toBeGreaterThan(1);
     expect(await button!.boundingBox()).toEqual(place);
     // The server is away for a moment and comes back: still one map.
     await page.route("**/api/match*", (route) => route.abort(), { times: 1 });

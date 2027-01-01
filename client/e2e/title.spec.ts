@@ -128,8 +128,11 @@ test("friends meet in the lobby, also one who was about to play alone", async ({
     await expect(c.getByLabel("첫 판 따라 하기")).toBeHidden();
     for (const [width, height] of sizes) {
       await c.setViewportSize({ width, height });
-      await c.getByRole("button", { name: "시작", exact: true }).click({ trial: true, timeout: 5000 });
-      for (const name of ["시작", "친구 기다리기"]) await expect(c.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+      // Before any click: that would scroll to it.
+      for (const name of ["시작", "친구 기다리기"]) {
+        await expect(c.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+        await c.getByRole("button", { name, exact: true }).click({ trial: true, timeout: 5000 });
+      }
     }
     await c.locator(".limit-choices button", { hasText: "10분" }).click();
     await c.locator('.faction[data-key="italy"]').click();
@@ -145,6 +148,8 @@ test("friends meet in the lobby, also one who was about to play alone", async ({
     await expect(a.locator(".invite a")).toHaveAttribute("href", /play-with-friends\.md#2-/);
     for (const [width, height] of sizes) {
       await a.setViewportSize({ width, height });
+      await expect(a.locator(".lobby button.primary")).toBeInViewport({ ratio: 1 });
+      await expect(a.locator(".invite a")).toBeInViewport({ ratio: 1 });
       await a.locator(".lobby button.primary").click({ trial: true, timeout: 5000 });
       await shot(a, `lobby-${width}`);
     }

@@ -504,6 +504,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
     await expect(b.locator('.faction[data-key="france"]')).toContainText("끊김 · 민수", { timeout: 20_000 });
     await expect(why).toContainText("새 판을 열어 달라고 하세요.");
     await shot(b, "13-host-lost");
+    await b.waitForTimeout(3500); // the match stops for one who is away for three seconds: one who is back before that finds it running
     await a.context().setOffline(false);
     await expect(b.locator('.faction[data-key="france"]')).toContainText("민수 사용 중", { timeout: 20_000 });
     await goOn(a);

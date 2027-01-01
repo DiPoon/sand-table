@@ -887,6 +887,12 @@ input {
   font-weight: 600;
 }
 
+/* Here the page scrolls as a whole, and the buttons stay in view of it as well. */
+@media (max-width: 860px), (max-height: 480px) and (pointer: coarse) {
+  .join-card {
+    overflow: visible;
+  }
+}
 /* Ten nations and what is picked below them fit a window of 720. */
 @media (max-height: 800px) {
   .join-card {
