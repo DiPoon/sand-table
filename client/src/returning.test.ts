@@ -6,7 +6,7 @@ const shelf = () => {
   return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
 };
 const room = (more: object = {}, seat: object = {}) => ({
-  id: "m", scenario: "europe", phase: "RUNNING", factions: [{ key: "a", taken: true }, { key: "b", taken: false, ...seat }], ...more,
+  match_key: "k1", phase: "RUNNING", factions: [{ key: "a", taken: true }, { key: "b", taken: false, ...seat }], ...more,
 });
 
 describe("one who comes back in another tab", () => {
@@ -22,7 +22,7 @@ describe("one who comes back in another tab", () => {
 
   it("finds the seat they left, and not that of somebody else", () => {
     const storage = shelf();
-    sat(storage, room(), "b");
+    sat(storage, "k1", "b");
     expect(ownSeat(storage, room({}, { away: "플레이어 1234" }), ["플레이어 1234"])).toBe("b");
     expect(ownSeat(storage, room({}, { away: "플레이어 5678" }), ["플레이어 1234"]), "another one without a name").toBe("");
   });
@@ -30,10 +30,10 @@ describe("one who comes back in another tab", () => {
   it("finds the last one when the server was started again and knows nobody", () => {
     const storage = shelf();
     expect(ownSeat(storage, room(), [])).toBe("");
-    sat(storage, room(), "b");
+    sat(storage, "k1", "b");
     expect(ownSeat(storage, room(), [])).toBe("b");
     expect(ownSeat(storage, room({ host: "영희" }), []), "it is the match of others").toBe("");
-    expect(ownSeat(storage, room({ scenario: "duel" }), [])).toBe("");
+    expect(ownSeat(storage, room({ match_key: "k2" }), []), "a later match, where somebody else may have had it").toBe("");
     expect(ownSeat(storage, room({ phase: "LOBBY" }), [])).toBe("");
     expect(ownSeat(storage, room({}, { taken: true }), [])).toBe("");
   });

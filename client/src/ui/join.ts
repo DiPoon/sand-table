@@ -8,7 +8,7 @@ import { abandon } from "../abandon";
 import { Guide, teaches } from "../guide";
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
-import { names, ownSeat, sat, unnamed } from "../returning";
+import { names, ownSeat, playedHere, unnamed } from "../returning";
 import { seatedHere } from "../seat";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
@@ -21,6 +21,8 @@ import { LimitChoice } from "./limit";
 /** GET /api/match, see docs/protocol.md. */
 export interface MatchInfo {
   id: string;
+  /** Which match is played in it: another one with every new match. */
+  match_key: string;
   /** The name of the scenario. */
   scenario: string;
   /** How long it is to last, in ticks, 0 for no limit. */
@@ -459,7 +461,7 @@ export class JoinScreen {
     if (this.info?.phase === "ENDED") return void this.giveUp(); // nothing is lost that could go on
     this.confirm.ask({
       title: S.title.dropAsk,
-      text: () => (this.info?.phase === "RUNNING" && !this.drop.hidden ? S.renewText : null),
+      text: () => (this.info?.phase === "RUNNING" && !this.drop.hidden ? [S.renewText, ...(playedHere(localStorage, this.info) ? [] : [S.title.dropOthers])].join(" ") : null),
       yes: S.title.drop,
       no: S.title.dropNo,
       then: () => void this.giveUp(),
@@ -471,6 +473,7 @@ export class JoinScreen {
     const seat = this.own || info.factions.find((f) => !f.taken)?.key;
     if (!seat || this.dropping) return;
     this.dropping = this.drop.disabled = this.button.disabled = true;
+    this.drop.textContent = S.title.dropping;
     this.message.textContent = "";
     let failed = false;
     try {
@@ -509,7 +512,6 @@ export class JoinScreen {
     }
     if (name) localStorage.setItem(NAME_KEY, name);
     const join = { matchId: this.matchId, faction: this.choice, playerName: name || unnamed(localStorage, S.title.nobody) };
-    sat(localStorage, info, this.choice);
     if (way === "guest") return this.onJoin(join);
     if (way === "tutorial") this.guide.follow(true);
     const fill = way === "tutorial" || (this.filling ?? info.fill);

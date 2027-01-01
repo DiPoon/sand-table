@@ -116,6 +116,8 @@ struct MatchQuery {
 pub struct MatchInfo {
     /// 방의 이름.
     pub id: String,
+    /// 어느 판인가. `Welcome.match_key`와 같다. 새 판이면 다른 값이고, 서버를 껐다 켜도 같은 판이면 같다.
+    pub match_key: String,
     /// 시나리오의 이름.
     pub scenario: String,
     /// 이 판의 제한 시간(틱). 없으면 0이다.
@@ -166,6 +168,7 @@ async fn match_info(
     }
     let body = MatchInfo {
         id: query.id,
+        match_key: info.match_key,
         scenario: info.scenario,
         time_limit: info.time_limit.unwrap_or(0),
         fill: info.fill,

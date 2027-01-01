@@ -393,6 +393,7 @@ mod tests {
     /// 방 하나를 둔 서버를 띄우고 그 주소를 돌려준다. 방 대신 테스트가 `inbox`로 온 일을 받는다.
     async fn serve(inbox: mpsc::Sender<Event>) -> String {
         let (_, info) = watch::channel(Info {
+            match_key: String::new(),
             scenario: String::new(),
             time_limit: None,
             fill: true,

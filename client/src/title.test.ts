@@ -5,7 +5,7 @@ import { addressFor, atHome } from "./ui/invite";
 import { forsaken, type MatchInfo, unopened } from "./ui/join";
 
 const room = (more: Partial<MatchInfo> = {}): MatchInfo => ({
-  id: "m", scenario: "europe", time_limit: 0, fill: true, phase: "LOBBY", tick: 0, factions: [{ key: "a", name: "", taken: false }, { key: "b", name: "", taken: false }], ...more,
+  id: "m", match_key: "k", scenario: "europe", time_limit: 0, fill: true, phase: "LOBBY", tick: 0, factions: [{ key: "a", name: "", taken: false }, { key: "b", name: "", taken: false }], ...more,
 });
 
 describe("the title", () => {

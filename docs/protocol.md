@@ -277,7 +277,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 **`GET /api/match?id=<match>`** : 접속 전에 보여 줄 방 정보. JSON이고 캐시하지 않는다 (`Cache-Control: no-store`).
 
 ```json
-{"id":"default","scenario":"sample","time_limit":0,"fill":true,"phase":"LOBBY","tick":0,"host":"alice",
+{"id":"default","match_key":"6b1f…","scenario":"sample","time_limit":0,"fill":true,"phase":"LOBBY","tick":0,"host":"alice",
  "factions":[{"key":"azure","name":"Azure League","taken":true,"player":"alice"},
              {"key":"crimson","name":"Crimson Pact","taken":false}]}
 ```
@@ -286,6 +286,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 필드 | 의미 |
 |---|---|
+| `match_key` | 어느 판인가(`Welcome.match_key`와 같은 값). 서버를 껐다 켜도 같은 판이면 같다. 화면이 이 브라우저에서 하던 판인지 알아보는 데 쓴다. 운영체제의 난수라 판의 시드나 앞일을 알려 주지 않고, 다시 보기(§9)에는 앉은 사람의 토큰이 따로 있어야 한다 |
 | `scenario` | 시나리오의 이름. 화면이 지도의 이름을 여기서 찾는다 |
 | `time_limit`, `fill` | 이 판의 제한 시간(틱, 없으면 0)과, 시작할 때 빈 진영을 상대가 맡는가. 대기실에 들어가기 전에 둘을 고르는 화면이 지금 값을 보여 준다 |
 | `phase` | `LOBBY`, `RUNNING`, `ENDED` |

@@ -25,8 +25,9 @@ export async function abandon(join: JoinInfo, url = defaultURL(), line?: LineMak
           const { status, joined, isHost } = store;
           if (!joined || !status) return;
           if (status.phase === MatchPhase.LOBBY) done();
+          else if (asked) return; // the next one opens, whoever has come meanwhile
           else if (!isHost || status.players.length > 1) fail(new Error("somebody is in the match"));
-          else if (!asked) asked = session!.send({ case: "rematch", value: {} });
+          else asked = session!.send({ case: "rematch", value: {} });
         },
       });
       session.start();

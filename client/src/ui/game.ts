@@ -30,6 +30,7 @@ import {
 import { clock, missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
 import { CellsPanel, cellsAt, nationsList } from "./cells";
+import { sat } from "../returning";
 import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { GuideCard } from "./guide";
@@ -582,6 +583,7 @@ export class Game {
           if (lapsed.corps && !this.store.whole) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
         }
         this.matchKey = this.store.matchKey;
+        sat(localStorage, this.matchKey, this.store.static!.factions[this.store.factionId - 1].key);
         if (this.whole && !this.store.whole) this.look([]);
         if (this.store.whole && this.hl.mode === "economy") this.setMode("political");
         this.whole = this.store.whole;

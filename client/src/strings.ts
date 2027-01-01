@@ -107,7 +107,10 @@ export const S = {
     goOn: "이어서 하기",
     drop: "그만두고 처음으로",
     dropAsk: "하던 판을 그만두시겠습니까?",
+    /** Where it was not played in this browser. */
+    dropOthers: "다른 사람이 하던 판일 수 있습니다. 그만두면 그 사람도 이어서 할 수 없습니다.",
     dropNo: "그대로 둡니다",
+    dropping: "그만두는 중…",
     dropFailed: "판을 그만두지 못했습니다. 그사이 다른 사람이 들어왔거나 서버가 답하지 않습니다.",
     /** The name of one who starts alone and has never given one. */
     nobody: (n: number) => `플레이어 ${n}`,

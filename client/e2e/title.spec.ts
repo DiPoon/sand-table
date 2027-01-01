@@ -110,6 +110,18 @@ test("one who plays alone is in the match with three presses, and a reload leads
     await expect(a.getByRole("button", { name: "이어서 하기" })).toBeEnabled();
   });
 
+  await test.step("another browser, which had that nation in an earlier match, does not take it for its own", async () => {
+    const b = await open(browser, url(8191));
+    await b.addInitScript(() => localStorage.setItem("sandtable.seat", JSON.stringify(["0".repeat(32), "france"])));
+    await b.goto("/");
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("비어 있음");
+    await expect(b.getByRole("button", { name: "참가하기" })).toBeVisible();
+    await b.getByRole("button", { name: "그만두고 처음으로" }).click();
+    await expect(b.locator(".confirm p")).toContainText("다른 사람이 하던 판일 수 있습니다. 그만두면 그 사람도 이어서 할 수 없습니다.");
+    await shot(b, "give-up-others");
+    await b.context().close();
+  });
+
   await test.step("they may give it up, and are back at the start", async () => {
     await a.getByRole("button", { name: "그만두고 처음으로" }).click();
     await expect(a.locator(".confirm p")).toHaveText("지금 판은 여기서 그만두고 이어서 할 수 없습니다.");
