@@ -413,6 +413,7 @@ impl Room {
     fn charges(&self, faction: FactionId) -> Charges {
         let nation = &self.nations[faction.index()];
         let crew = &nation.crew;
+        debug_assert!(crew.fits(&self.state, faction), "{crew:?}");
         let seats = nation.seats.iter().enumerate();
         let info = |(i, seat): (usize, &Seat)| SeatInfo {
             seat: SeatId::from_index(i),

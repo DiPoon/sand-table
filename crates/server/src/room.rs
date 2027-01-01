@@ -1389,7 +1389,6 @@ impl Room {
         let seat = self.seat_mut(place);
         seat.used = true;
         seat.name.clone_from(&name);
-        seat.tokens.clear();
         seat.player = Some(Player {
             client,
             name,

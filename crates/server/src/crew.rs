@@ -178,6 +178,20 @@ impl Crew {
         changed
     }
 
+    /// 표가 이 상태와 맞는가: 살아 있는 사단과 군단마다 맡은 사람이 꼭 하나 적혀 있고, 없는 것은 적혀 있지 않다. 참모는 표가
+    /// 겹치거나 빠진 데가 없다고 믿고 저마다 제 것만 움직인다.
+    pub(crate) fn fits(&self, state: &State, faction: FactionId) -> bool {
+        let own = || state.divisions.iter().filter(move |d| d.faction == faction);
+        let corps = state.armies.iter();
+        let corps = corps.filter(|a| a.faction == faction && !a.vacant);
+        let corps: BTreeSet<_> = corps.map(|a| (a.id, a.founded)).collect();
+        // 군단의 사단은 군단을 따른다. 나머지만 따로 적는다.
+        let loose = own().filter(|d| corps_of(state, d.army).is_none_or(|c| !corps.contains(&c)));
+        self.corps.keys().eq(&corps)
+            && self.divisions.keys().copied().eq(loose.map(|d| d.id))
+            && own().all(|d| self.holder(d.id).is_some())
+    }
+
     /// 살아 있는 이 나라의 사단을 맡은 사람. 이 나라의 사단이 아니거나 없으면 `None`이다.
     pub fn holder(&self, id: DivisionId) -> Option<SeatId> {
         self.last.get(&id).copied()

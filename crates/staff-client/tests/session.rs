@@ -19,6 +19,7 @@ use persist::{LOG_FILE, Record, read_log, verify_dir};
 use prost::Message;
 use proto::convert::{order_from_message, static_data};
 use proto::{pb, staff as wire};
+use server::crew::{Handed, SeatId};
 use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::shelf::Kept;
@@ -83,10 +84,17 @@ struct Player {
     tape: Tape,
     /// 서버가 거부한 명령의 수.
     refused: usize,
+    /// 서버가 준 토큰.
+    token: String,
 }
 
 impl Player {
     fn join(room: &mut Room, id: u64, faction: &str, world: &World) -> Self {
+        Self::enter(room, id, faction, false, world)
+    }
+
+    /// 접속한다. `beside`이면 그 나라에 앉은 사람과 함께 맡기를 청한다.
+    fn enter(room: &mut Room, id: u64, faction: &str, beside: bool, world: &World) -> Self {
         let (outbox, queue) = outbox::channel(64);
         let (dropped, _dropped) = oneshot::channel();
         room.handle(Event::Join {
@@ -94,7 +102,7 @@ impl Player {
             name: faction.into(),
             faction: faction.into(),
             token: String::new(),
-            beside: false,
+            beside,
             outbox,
             dropped,
         });
@@ -107,6 +115,7 @@ impl Player {
             static_data: static_data(world),
             tape: Tape::default(),
             refused: 0,
+            token: String::new(),
         }
     }
 
@@ -119,12 +128,40 @@ impl Player {
         self.tape.note(Call::Open, 0, &[]);
     }
 
+    /// 끊겼다가 제 토큰으로 돌아온다. 누가 남아 있는 나라에서도 묻지 않고 앉는다.
+    fn come_back(&mut self, room: &mut Room, id: u64, world: &World) {
+        room.handle(Event::Leave { client: self.id });
+        let token = std::mem::take(&mut self.token);
+        let (outbox, queue) = outbox::channel(64);
+        let (dropped, _dropped) = oneshot::channel();
+        room.handle(Event::Join {
+            client: ClientId(id),
+            name: "f1".into(),
+            faction: "f1".into(),
+            token,
+            beside: false,
+            outbox,
+            dropped,
+        });
+        room.settle();
+        *self = Self {
+            id: ClientId(id),
+            queue,
+            _dropped,
+            session: Session::new(),
+            static_data: static_data(world),
+            tape: Tape::default(),
+            refused: self.refused,
+            token: String::new(),
+        };
+    }
+
     /// 다음에 온 메시지의 바이트. 판마다 새로 뽑는 이름은 기록이 늘 같게 고정한다.
     fn next_message(&mut self) -> Option<Vec<u8>> {
         let mut message = server_message(&self.queue.try_recv().ok()?, &self.static_data);
         match &mut message.msg {
             Some(pb::server_message::Msg::Welcome(welcome)) => {
-                welcome.session_token = "token".into();
+                self.token = std::mem::replace(&mut welcome.session_token, "token".into());
                 welcome.match_key = "match".into();
             }
             Some(pb::server_message::Msg::CommandResult(result)) => {
@@ -1031,6 +1068,119 @@ fn messages_out_of_order_are_errors() {
     assert!(matches!(session.receive(&strange), Err(Error::Order(_))));
     assert!(session.receive(&first).unwrap());
     assert!(session.receive(&second).unwrap());
+}
+
+/// 왼쪽 나라를 `seats`명이 브라우저의 길로 맡고, 군단 둘이 서로 다른 작전을 한다. 30틱에 둘째 사람이 둘째 군단을 받고, 60틱에
+/// 첫 사람이 끊겼다 돌아오고, 90틱에 군단을 맞바꾸고 생산도 넘긴다.
+fn shared_match(seats: usize) -> (Room, Vec<Player>) {
+    let mut world = grid(12, 3, 2, 0);
+    let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+    for (index, at) in [0, 12, 24, 1, 13, 25].into_iter().enumerate() {
+        add_division(&mut world, 0, at, Some(corps[index / 3]));
+    }
+    for at in [11, 23, 35] {
+        add_division(&mut world, 1, at, None);
+    }
+    let mut room = open(world.clone(), None);
+    let mut players = vec![Player::join(&mut room, 1, "f1", &world)];
+    if seats == 2 {
+        players.push(Player::enter(&mut room, 2, "f1", true, &world));
+        room.handle(Event::AnswerJoin {
+            client: ClientId(1),
+            request: 1,
+            accept: true,
+        });
+    }
+    room.handle(Event::Start {
+        client: ClientId(1),
+    });
+    room.settle();
+    let hand = |room: &mut Room, by: &Player, corps: ArmyId, to: u8, works: bool| {
+        let what = Handed {
+            corps: [(corps, 0)].into(),
+            works,
+            ..Handed::default()
+        };
+        let (client, to) = (by.id, SeatId::new(to).unwrap());
+        room.handle(Event::HandOver { client, what, to });
+        room.settle();
+    };
+    // 누가 어느 군단을 맡았는가.
+    let mut holder = [0, 0];
+    for tick in 0..240 {
+        for player in &mut players {
+            player.catch_up();
+        }
+        if seats == 2 {
+            match tick {
+                30 => {
+                    hand(&mut room, &players[0], corps[1], 2, false);
+                    holder = [0, 1];
+                }
+                60 => {
+                    players[0].keep(&mut room);
+                    players[0].come_back(&mut room, 3, &world);
+                }
+                90 => {
+                    for player in &mut players {
+                        player.keep(&mut room);
+                    }
+                    hand(&mut room, &players[0], corps[0], 2, true);
+                    hand(&mut room, &players[1], corps[1], 1, false);
+                    holder = [1, 0];
+                }
+                _ => {}
+            }
+            for player in &mut players {
+                player.catch_up();
+            }
+        }
+        let orders = match tick {
+            0 => vec![(0, Task::Front(p(0))), (1, Task::Occupy(vec![p(18)]))],
+            100 => vec![(1, Task::Destroy(p(23)))],
+            _ => Vec::new(),
+        };
+        for (nth, task) in orders {
+            let army = corps[nth];
+            let order_id = if tick == 0 { 1 } else { 2 };
+            let player = &mut players[holder[nth]];
+            if tick > 0 {
+                let _ = player.order(&Order::Cancel { army }); // 이미 다 점령해 비었을 수 있다
+            }
+            let queue = Order::Queue {
+                army,
+                order_id,
+                task,
+            };
+            player.order(&queue).unwrap();
+            player.order(&Order::Start { army }).unwrap();
+        }
+        for player in &mut players {
+            player.send(&mut room);
+        }
+        room.tick().unwrap();
+        room.settle();
+    }
+    for player in &mut players {
+        player.catch_up();
+        assert_eq!(player.refused, 0, "제 것만 명령한다");
+    }
+    (room, players)
+}
+
+/// 서버와 주고받는 바이트만으로 둘이 나눠 맡아도, 넘기고 끊기고 맞바꾼 판이 혼자 맡은 판과 같은 상태로 간다.
+#[test]
+fn a_nation_shared_over_the_wire_plays_as_one_person_would() {
+    let (alone, _) = shared_match(1);
+    let (shared, mut players) = shared_match(2);
+    assert!(alone.state().divisions.iter().any(|d| d.location != p(0)));
+    assert_eq!(alone.state().hash(), shared.state().hash());
+    // 두 화면 모두 나라의 군단 둘을 본다. 사단은 저마다 제 것만 계획에 있다.
+    for player in &mut players {
+        let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+        assert_eq!(plan.armies.len(), 2);
+        assert_eq!(plan.divisions.len(), 3);
+    }
 }
 
 fn reference() -> PathBuf {

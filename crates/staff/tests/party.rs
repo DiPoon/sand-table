@@ -458,48 +458,62 @@ fn bay() -> World {
     world
 }
 
+/// 바닷가를 군단 둘이 지키는데, 적의 사단 둘이 앞바다를 오간다. 사단은 첫 나라에 `ours`개이고, 넷 가운데 `to_a`개씩이 첫 군단에
+/// 든다. 첫 나라를 `seats`명이 맡고, `again`틱마다 모두 다시 접속한다(0이면 하지 않고,
+/// 다시 접속하지 않는 혼자의 판과 틱마다 견준다).
+fn guard_the_bay(ours: u32, to_a: u32, seats: usize, again: u64) -> Pair {
+    let mut world = bay();
+    let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+    for i in 0..ours {
+        add_division(&mut world, 0, 14, Some(corps[usize::from(i % 4 >= to_a)]));
+    }
+    for at in [12, 26] {
+        add_division(&mut world, 1, at, None);
+    }
+    let mut pair = Pair::new(world, 1, seats, 0);
+    for tick in 0..260 {
+        let mut orders = Vec::new();
+        if tick == 0 {
+            for army in corps {
+                let front = Order::Queue {
+                    army,
+                    order_id: 1,
+                    task: Task::Front(sim::ProvinceId(0)),
+                };
+                orders.extend([front, Order::Start { army }].map(|o| (0, o)));
+            }
+        }
+        for (at, division, to) in [(60, 1, 10), (120, 2, 24), (180, 1, 11)] {
+            let sail = Order::Move {
+                division: DivisionId(ours + division),
+                destination: sim::ProvinceId(to),
+            };
+            orders.extend((tick == at).then_some((1, sail)));
+        }
+        let orders = orders.into_iter();
+        let orders: Vec<_> = orders.map(|(f, o)| (FactionId::from_index(f), o)).collect();
+        pair.step(&orders, &[]);
+        if again > 0 && tick % again == again - 1 {
+            let nation = &mut pair.shared.1[0];
+            (0..seats).for_each(|seat| nation.keep(seat));
+            (0..seats).for_each(|seat| nation.rejoin(seat, &[]));
+        } else if again == 0 {
+            let (alone, shared) = (pair.alone.0.hash(), pair.shared.0.hash());
+            assert_eq!(alone, shared, "{ours} divisions, {to_a} to A, tick {tick}");
+        }
+    }
+    pair
+}
+
 /// 앞바다의 적이 어느 해안으로 올지를 두 사람이 똑같이 본다: 사단을 많이 보낸 쪽인데, 친구의 사단도 센다. 바닷가를 함께 지키는 판도 한
-/// 사람이 맡은 판과 같다.
+/// 사람이 맡은 판과 같다. 자꾸 다시 접속해도 그렇다.
 #[test]
 fn two_who_guard_the_coast_see_the_enemy_come_to_the_same_shore() {
-    for (ours, seat) in (2..8).flat_map(|n| [(n, 1), (n, 2), (n, 3)]) {
-        let mut world = bay();
-        let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
-        for i in 0..ours {
-            add_division(&mut world, 0, 14, Some(corps[usize::from(i % 4 >= seat)]));
-        }
-        for at in [12, 26] {
-            add_division(&mut world, 1, at, None);
-        }
-        let mut pair = Pair::new(world, 1, 2, 0);
-        for tick in 0..260 {
-            let mut orders = Vec::new();
-            if tick == 0 {
-                for army in corps {
-                    let front = Order::Queue {
-                        army,
-                        order_id: 1,
-                        task: Task::Front(sim::ProvinceId(0)),
-                    };
-                    orders.extend([front, Order::Start { army }].map(|o| (0, o)));
-                }
-            }
-            for (at, division, to) in [(60, 1, 10), (120, 2, 24), (180, 1, 11)] {
-                let sail = Order::Move {
-                    division: DivisionId(ours + division),
-                    destination: sim::ProvinceId(to),
-                };
-                orders.extend((tick == at).then_some((1, sail)));
-            }
-            let orders = orders.into_iter();
-            let orders: Vec<_> = orders.map(|(f, o)| (FactionId::from_index(f), o)).collect();
-            pair.step(&orders, &[]);
-            let (alone, shared) = (pair.alone.0.hash(), pair.shared.0.hash());
-            assert_eq!(
-                alone, shared,
-                "{ours} divisions, {seat} of four to A, tick {tick}"
-            );
-        }
+    for (ours, to_a) in (2..8).flat_map(|n| [(n, 1), (n, 2), (n, 3)]) {
+        guard_the_bay(ours, to_a, 2, 0);
+        let again = [1, 2].map(|seats| guard_the_bay(ours, to_a, seats, 1));
+        let [one, two] = again.map(|pair| pair.shared.0.hash());
+        assert_eq!(one, two, "{ours} divisions, {to_a} to A, joining again");
     }
 }
 
@@ -1211,7 +1225,9 @@ fn an_escort_that_is_split_ends_and_both_are_told() {
         let other = DivisionId(3 - goes.0);
         let nation = &mut pair.shared.1[0];
         let place = nation.view.division(DivisionId(1)).unwrap().province;
-        nation.hand_over(&[], |table| drop(table.divisions.insert(goes, 1)));
+        nation.hand_over(&[], |table| {
+            table.divisions.insert(goes, 1);
+        });
         for (seat, id) in [(0, other), (1, goes)] {
             let staff = &nation.staffs[seat];
             assert_eq!(staff.escorts(), []);
@@ -1274,7 +1290,9 @@ fn a_fleet_that_finds_no_number_is_told() {
         fleet(&mut nation.staffs[1], n, n);
     }
     fleet(&mut nation.staffs[0], 10, 1);
-    nation.hand_over(&[], |table| drop(table.divisions.insert(DivisionId(10), 1)));
+    nation.hand_over(&[], |table| {
+        table.divisions.insert(DivisionId(10), 1);
+    });
     assert_eq!(nation.staffs[1].fleets().len(), 9);
     assert_eq!(nation.staffs[0].fleets(), []);
     assert_eq!(partings(&nation.staffs[0]), []);
