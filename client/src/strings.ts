@@ -1705,7 +1705,7 @@ export const S = {
     [ErrorCode.BAD_MESSAGE]: "서버가 메시지를 해석하지 못했습니다",
     [ErrorCode.UNSUPPORTED_VERSION]: "서버와 프로토콜 버전이 다릅니다. 페이지를 새로고침해 주세요.",
     [ErrorCode.UNKNOWN_MATCH]: "없는 방입니다",
-    [ErrorCode.UNKNOWN_FACTION]: "없는 나라입니다",
+    [ErrorCode.UNKNOWN_FACTION]: "지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.",
     [ErrorCode.FACTION_TAKEN]: "이미 다른 사람이 잡은 나라입니다",
     [ErrorCode.NOT_JOINED]: "참가하지 않은 연결입니다",
     [ErrorCode.NOT_HOST]: "호스트만 할 수 있습니다",

@@ -17,6 +17,7 @@ use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::seat::SEAT_CAPACITY;
+use server::shelf::Kept;
 use server::storage::OpenError;
 use sim::testkit::grid;
 use sim::{SIM_VERSION, World};
@@ -75,6 +76,8 @@ struct Person {
     token: String,
     /// `Welcome`이 말한 지도와 나라의 키.
     at: Option<(String, String)>,
+    /// 마지막 `Welcome`이 돌려준 계획.
+    kept: Option<Kept>,
     welcomes: usize,
     /// 마지막 `Welcome` 뒤에 온 스냅샷의 칸의 수. 아직 오지 않았으면 `None`이다.
     provinces: Option<usize>,
@@ -103,6 +106,7 @@ impl Person {
             queue,
             token: String::new(),
             at: None,
+            kept: None,
             welcomes: 0,
             provinces: None,
             status: None,
@@ -126,10 +130,12 @@ impl Person {
                     faction,
                     token,
                     status,
+                    kept_plans,
                     ..
                 } => {
                     let key = map.world.factions[faction.index()].key.clone();
                     self.at = Some((map.scenario().into(), key));
+                    self.kept = kept_plans;
                     self.token = token;
                     self.status = Some(status);
                     self.welcomes += 1;
@@ -293,6 +299,39 @@ fn changing_the_map_over_and_over_drops_nobody() {
     assert_eq!(guest.at(), ("three", "b"));
     assert_eq!((guest.welcomes, guest.provinces), (2, Some(49)));
     assert_eq!(guest.status().scenario, "three");
+}
+
+/// 앞 지도에서 맡긴 계획은 새 지도로 넘어가지 않고, 앞 지도로 되돌려도 오지 않는다: 그 판은 접었다. 나라의 키가 같아도 그렇다.
+#[test]
+fn plans_stay_with_the_match_they_were_made_in() {
+    let home = match_dir();
+    for dir in [None, Some(home.path())] {
+        let mut room = open("three", dir);
+        let host = Person::join(&mut room, 1, "a");
+        let mut guest = Person::join(&mut room, 2, "b");
+        let kept = Kept {
+            serial: 3,
+            plans: b"plans".as_slice().into(),
+        };
+        handle(
+            &mut room,
+            Event::Keep {
+                client: guest.id,
+                kept: kept.clone(),
+                slot: None,
+            },
+        );
+        take(&mut room, &guest, "c");
+        take(&mut room, &guest, "b");
+        guest.read();
+        assert_eq!(guest.kept, Some(kept), "아직 그 판이다");
+        for map in ["two", "three"] {
+            pick(&mut room, &host, map);
+            assert_eq!(guest.at(), (map, "b"));
+            assert_eq!(guest.kept, None);
+        }
+        room.shutdown().unwrap();
+    }
 }
 
 /// 손님, 흐르는 판, 끝난 판, 없는 지도, 자리가 모자란 지도로는 바꾸지 못한다.

@@ -1660,10 +1660,8 @@ impl Room {
         }
         let changed = map != self.map;
         let before = std::mem::replace(&mut self.map, map);
-        // 호스트가 끝낸 판은 엔진의 제한 시간이 끝낸 틱으로 당겨져 있다. 당긴 것은 앞 판의 것이다.
-        if changed || limit != self.engine.world().time_limit {
-            self.put_time_limit(limit);
-        }
+        // 호스트가 끝낸 판은 엔진의 제한 시간이 끝낸 틱으로 당겨져 있다. 그래서 같은 지도라도 엔진을 새로 만든다.
+        self.put_time_limit(limit);
         self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
         let factions = self.map.world.factions.len();

@@ -218,16 +218,23 @@ impl Player {
 
 fn open(world: World, dir: Option<PathBuf>) -> Room {
     Room::open(RoomConfig {
+        maps: Maps::only(world, Vec::new()),
+        ..config(dir)
+    })
+    .unwrap()
+}
+
+fn config(dir: Option<PathBuf>) -> RoomConfig {
+    RoomConfig {
         fill: false,
         id: "m".into(),
-        maps: Maps::only(world, Vec::new()),
+        maps: Maps::only(sim::testkit::grid(2, 1, 2, 0), Vec::new()),
         seed: 5,
         dir,
         hash_interval: 24,
         snapshot_interval: 720,
         speeds: vec![Duration::from_secs(3600)],
-    })
-    .unwrap()
+    }
 }
 
 fn p(id: u32) -> ProvinceId {
@@ -515,6 +522,37 @@ fn a_list_switched_on_in_the_lobby_works_once_the_match_starts() {
     player.catch_up();
     assert_eq!(player.refused, 0);
     assert_eq!(list(&mut player), on);
+}
+
+/// 호스트가 지도를 거듭 바꾸면 느린 사람은 `Snapshot` 없이 `Welcome`을 잇달아 받는다. 마지막 지도에서 참모가 일한다.
+#[test]
+fn a_welcome_may_follow_a_welcome() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let maps = ["north-africa", "duel"].map(|name| {
+        let world = data::load(&data, name).unwrap();
+        server::maps::Map::new(world, Vec::new())
+    });
+    let mut room = Room::open(RoomConfig {
+        maps: Maps::of(maps.into(), None),
+        ..config(None)
+    })
+    .unwrap();
+    let mut player = Player::join(&mut room, 1, "france");
+    for scenario in ["duel", "north-africa", "duel"] {
+        // `Welcome`만 읽고 그 뒤의 것은 아직 받지 못했다.
+        let welcome = player.next_message().unwrap();
+        assert!(!player.receive(&welcome), "뷰가 아니다");
+        room.handle(Event::SetScenario {
+            client: player.id,
+            scenario: scenario.into(),
+        });
+        room.change_map().unwrap();
+        room.settle();
+    }
+    assert!(player.catch_up(), "마지막 지도의 뷰");
+    let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+    let corps = &room.state().armies;
+    assert!(!plan.armies.is_empty() && plan.armies.len() <= corps.len());
 }
 
 /// 취소를 내고, 답을 듣고, 그 틱이 지나고, 저장하고, 새로고침하는 것이 어떤 차례로 일어나도 취소한 사단은 취소한 것으로

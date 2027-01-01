@@ -31,6 +31,22 @@ test("a press on a nation of the lobby holds while the state of the room comes i
   const a = await open(browser);
   await arrive(a);
   await sit(a, "민수", "france");
+  // What was in hand for the one nation is not for the other.
+  await a.evaluate(() => window.sandtable.setBuildTool("factory"));
+  const tool = () => a.evaluate(() => window.sandtable.buildTool);
+  expect(await tool()).toBe("factory");
+  await test.step("it is said again that this one reads what to do, on each map where that is taught", async () => {
+    const reading = () => a.evaluate(() => window.sandtable.store.status!.players[0].reading);
+    await a.getByLabel("첫 판 따라 하기").check();
+    await expect.poll(reading).toBe(true);
+    await map(a, "대칭 지도").click();
+    await expect.poll(() => seat(a)).toMatchObject({ map: "duel" });
+    await expect.poll(reading).toBe(true);
+    await map(a, "북아프리카").click();
+    await expect.poll(() => seat(a)).toMatchObject({ map: "north-africa", nation: "france" });
+    await a.getByLabel("첫 판 따라 하기").uncheck();
+    await expect.poll(reading).toBe(false);
+  });
   const move = a.locator(".lobby-players .move:visible");
   await move.hover();
   await a.mouse.down();
@@ -38,11 +54,14 @@ test("a press on a nation of the lobby holds while the state of the room comes i
   await a.waitForFunction(() => window.sandtable.store.timeLimit === 2400);
   await a.mouse.up();
   await expect.poll(() => seat(a)).toMatchObject({ nation: "italy" });
+  await expect.poll(tool).toBeNull();
   await a.context().close();
 });
 
 test("the host changes the map, and everybody in the lobby has the new one", async ({ browser }) => {
   const [a, b, c] = [await open(browser), await open(browser), await open(browser)];
+  const broken: string[] = [];
+  for (const page of [a, b, c]) page.on("pageerror", (e) => broken.push(e.message));
   await arrive(a);
   await test.step("another map is picked before there is a match", async () => {
     await expect(map(a, "북아프리카")).toHaveAttribute("aria-pressed", "true");
@@ -116,10 +135,21 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     expect(await seat(b)).toMatchObject({ map: "europe", nation: "iberia" });
   });
 
-  await map(a, "북아프리카").click();
-  await expect.poll(() => seat(a)).toMatchObject({ map: "north-africa", nations: 2 });
+  await test.step("one whose nation went with the map while they were away picks again", async () => {
+    await b.goto("about:blank");
+    await expect(a.locator(".lobby-players li:not(.opponent)")).toHaveCount(1);
+    await map(a, "북아프리카").click();
+    await expect.poll(() => seat(a)).toMatchObject({ map: "north-africa", nations: 2 });
+    await b.goto("/");
+    await expect(b.locator(".join-message")).toHaveText("지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.");
+    await expect(b.getByLabel("이름")).toHaveValue("영희");
+    await b.locator(".faction:enabled").click();
+    await seatButton(b).click();
+    await expect(b.locator(".lobby")).toBeVisible();
+  });
   await a.locator(".lobby button.primary").click();
   await Promise.all([a, b].map((page) => page.waitForFunction(() => window.sandtable.store.tick > 2)));
   expect(await seat(b)).toMatchObject({ map: "north-africa", phase: 2 });
+  expect(broken, "nothing of one map was drawn on another").toEqual([]);
   await Promise.all([a, b].map((page) => page.context().close()));
 });

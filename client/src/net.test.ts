@@ -1094,6 +1094,19 @@ describe("Session with the staff", () => {
     expect(back.sent[0].msg).toMatchObject({ case: "hello", value: { faction: "crimson", sessionToken: "t2" } });
   });
 
+  it("takes the last of several welcomes, as they come to one who is slow while the host tries the maps", () => {
+    const ws = connect();
+    enter(ws, { phase: MatchPhase.LOBBY });
+    for (const matchKey of ["m2", "m3"]) {
+      ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: matchKey, static: { ...staticData, dataHash: new TextEncoder().encode(matchKey) }, status: { phase: MatchPhase.LOBBY }, matchKey } } });
+    }
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 0n } } });
+    for (let i = 0; i < 3; i++) staff.answer({ plan: {} });
+    expect([session.state, store.matchKey, store.tick, store.joined]).toEqual(["open", "m3", 0, true]);
+    expect(loadSession(storage)?.token).toBe("m3");
+    expect(FakeSocket.all.at(-1), "on the same connection").toBe(ws);
+  });
+
   it("does not give a new match what waited in the one before it", () => {
     const ws = connect();
     enter(ws, RUNNING);
