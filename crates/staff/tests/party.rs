@@ -94,6 +94,12 @@ struct Nation {
     table: Table,
     kept: Vec<Option<Plans>>,
     view: View,
+    /// 브라우저의 참모처럼, 서버의 답을 기다리고 먼 걸음을 미루는가.
+    live: bool,
+    /// 자리마다 몇 번째 접속이고 그 접속에서 이동과 편입과 해체를 몇 개 냈는가.
+    given: Vec<(u32, u32)>,
+    /// 아직 답하지 않은 것: 자리, 접속, 번호.
+    asked: Vec<(usize, u32, u32)>,
 }
 
 impl Nation {
@@ -105,6 +111,9 @@ impl Nation {
             table: Table::deal(&view, seats),
             kept: vec![None; seats],
             view,
+            live: false,
+            given: vec![(0, 0); seats],
+            asked: Vec::new(),
         };
         nation.staffs = (0..seats).map(|seat| nation.joined(seat, &[])).collect();
         nation
@@ -131,6 +140,33 @@ impl Nation {
             self.table.charge(&self.view, seat),
             self.others(seat),
         )
+    }
+
+    fn live(&mut self) {
+        self.live = true;
+        for staff in &mut self.staffs {
+            staff.expect_answers();
+            staff.defer_far_turns();
+        }
+    }
+
+    /// 끊겼다가 다시 접속한다. 앞의 접속에 올 답은 오지 않는다.
+    fn rejoin(&mut self, seat: usize, pending: &[Basic]) {
+        self.staffs[seat] = self.joined(seat, pending);
+        self.given[seat] = (self.given[seat].0 + 1, 0);
+        if self.live {
+            self.staffs[seat].expect_answers();
+            self.staffs[seat].defer_far_turns();
+        }
+    }
+
+    /// 서버가 답했다.
+    fn answer(&mut self, asked: &[(usize, u32, u32)]) {
+        for &(seat, join, number) in asked {
+            if self.given[seat].0 == join {
+                self.staffs[seat].hear(number);
+            }
+        }
     }
 
     /// 계획을 맡기고, 서버가 그것을 다른 사람들에게 나눠 준다.
@@ -184,6 +220,12 @@ impl Nation {
         for seat in 0..self.staffs.len() {
             for order in self.staffs[seat].commands() {
                 self.check(seat, &order);
+                let grouped = matches!(order, Basic::Assign { .. } | Basic::DissolveCorps { .. });
+                if grouped || order.division().is_some() {
+                    let (join, number) = &mut self.given[seat];
+                    *number += 1;
+                    self.asked.push((seat, *join, *number));
+                }
                 out.push(order);
             }
         }
@@ -488,7 +530,7 @@ fn a_shared_nation_on_the_maps_of_the_game() {
 fn what_is_handed_over_goes_on_as_it_was() {
     let moods = [Mood::Everything, Mood::Field, Mood::Sectors, Mood::Mainland];
     let (mut handed, mut quiet, mut moved) = (0, 0, Vec::new());
-    for seed in 0..40_usize {
+    for seed in 0..80_usize {
         let salt = u64::try_from(seed).unwrap();
         let world = worlds::random(salt);
         let mut dice = Dice::new(salt ^ 0xBEEF);
@@ -505,7 +547,11 @@ fn what_is_handed_over_goes_on_as_it_was() {
                 (0..seats).map(script).collect()
             })
             .collect();
+        if seed % 8 >= 4 {
+            pair.shared.1.iter_mut().for_each(Nation::live);
+        }
         let mut queue: VecDeque<Vec<Command>> = VecDeque::new();
+        let mut answers: VecDeque<Vec<_>> = VecDeque::new();
         while pair.shared.0.tick < 200 && !pair.shared.0.is_over(&pair.world) {
             let mut given = Vec::new();
             for (f, scripts) in scripts.iter_mut().enumerate() {
@@ -568,13 +614,15 @@ fn what_is_handed_over_goes_on_as_it_was() {
                     let waiting = queue.iter().flatten().filter(|c| c.faction == faction);
                     let waiting = waiting.map(|c| c.order.clone());
                     let pending = latest(waiting.chain(out.iter().cloned()).collect());
-                    nation.staffs[seat] = nation.joined(seat, &pending);
+                    nation.rejoin(seat, &pending);
                 }
                 out.extend(nation.commands());
                 let out = latest(out).into_iter();
                 given.extend(out.map(|order| Command { faction, order }));
             }
             queue.push_back(given);
+            let nations = pair.shared.1.iter_mut();
+            answers.push_back(nations.map(|n| std::mem::take(&mut n.asked)).collect());
             let now = if queue.len() > lag {
                 queue.pop_front()
             } else {
@@ -582,6 +630,12 @@ fn what_is_handed_over_goes_on_as_it_was() {
             };
             pair.engine
                 .step(&mut pair.shared.0, &now.unwrap_or_default());
+            if answers.len() > lag {
+                let heard = answers.pop_front().unwrap();
+                for (nation, asked) in pair.shared.1.iter_mut().zip(&heard) {
+                    nation.answer(asked);
+                }
+            }
             for nation in &mut pair.shared.1 {
                 let view = View::build(&pair.world, &pair.shared.0, nation.faction);
                 nation.observe(view);

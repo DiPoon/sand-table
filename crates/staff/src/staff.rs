@@ -536,6 +536,7 @@ impl Staff {
         let mut known = partner.staff.plans();
         known.wishes.clone_from(&plans.wishes);
         known.waiting.clone_from(&plans.waiting);
+        known.deferred.clone_from(&plans.deferred); // 되만든 참모는 미루지 않는다
         let same = plans.since(&known) == Change::Nothing;
         if same {
             partner.plans = Some(plans);
