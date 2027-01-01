@@ -835,6 +835,7 @@ input {
 
 .join-status {
   margin: 0;
+  word-break: keep-all;
   color: var(--muted);
 }
 
@@ -1369,11 +1370,13 @@ input {
 
 .standstill[hidden],
 .banner[hidden],
-.lobby[hidden] {
+.lobby[hidden],
+.search[hidden] {
   display: none;
 }
 
-.lobby {
+.lobby,
+.search {
   position: absolute;
   inset: 0;
   display: grid;
@@ -1686,6 +1689,7 @@ button.danger {
 .lobby-fills {
   word-break: keep-all;
 }
+.search-left,
 .lobby-note,
 .map-few {
   margin: 0;

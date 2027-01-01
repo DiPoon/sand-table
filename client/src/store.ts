@@ -31,6 +31,7 @@ import {
 import { Designator, missionFrom } from "./area";
 import { Plans } from "./ops";
 import { Works } from "./works";
+import { S } from "./strings";
 
 export interface Terrain {
   key: string;
@@ -212,7 +213,7 @@ export class StaticInfo {
     this.factions = s.factions.map((f, i) => ({
       id: i + 1,
       key: f.key,
-      name: f.name,
+      name: S.nationNames[f.key] ?? f.name,
       start: { provinces: f.startProvinces, factoryLevels: f.startFactoryLevels, divisions: f.startDivisions },
     }));
     this.economy = {
@@ -696,6 +697,8 @@ export interface Status {
   players: Player[];
   /** In the lobby: opponents take the factions nobody holds at the start. */
   fillWithOpponents: boolean;
+  /** Someone looks for an opponent, for this many ms from when this came. */
+  searchLeft?: number;
   /** Factions an opponent leads, once the match has started. Never in `players`. */
   opponents: number[];
   /** Factions out of the match. */
@@ -895,6 +898,7 @@ export function statusFrom(s: MatchStatus): Status {
     scenario: s.scenario,
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence, reading: p.reading })),
     fillWithOpponents: s.fillWithOpponents,
+    searchLeft: s.searchLeftMs,
     opponents: [...s.opponents],
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),
     result: s.result && {

@@ -108,7 +108,12 @@ export interface JoinInfo {
   playerName: string;
   /** The map to open the match on, for one who opens it. The server takes them in nowhere else while it is another one. */
   scenario?: string;
+  /** Look for an opponent: the server picks the map and the nation. */
+  versus?: boolean;
 }
+
+/** What tells a second try of this page from a rival, before the server has given it a token. */
+const madeUp = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 /**
  * The way back in after `w`: to the faction it seated us in. The map is the room's by now. The nation is another one than we joined when the player moved in the
@@ -499,6 +504,7 @@ export class Session {
   }
 
   private token(): string {
+    if (this.join.versus) return madeUp();
     const saved = loadSession(this.opts.storage);
     if (saved && saved.matchId === this.join.matchId && saved.faction === this.join.faction) return saved.token;
     return "";

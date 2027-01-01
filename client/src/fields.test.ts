@@ -239,6 +239,7 @@ describe("the check of the fields", () => {
       "Welcome.status.speedBy.name",
       "Welcome.status.newcomer",
       "Welcome.status.scenario",
+      "Welcome.status.searchLeftMs",
       "Welcome.matchKey",
       "Welcome.keptPlans.serial",
       "Welcome.keptPlans.plans",

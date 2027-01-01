@@ -6,7 +6,7 @@
 
 import { abandon } from "../abandon";
 import { Guide, teaches } from "../guide";
-import { fetchMenu, type MapInfo, type Menu } from "../menu";
+import { fetchMenu, named, type MapInfo, type Menu } from "../menu";
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
 import { names, ownSeat, playedHere, unnamed } from "../returning";
@@ -36,6 +36,8 @@ export interface MatchInfo {
   /** The name of the host, if anybody is connected. */
   host?: string;
   /** `away`: whose seat it is that is free, as their connection is lost. */
+  /** Someone looks for an opponent: who it is is not told, and only another one who does can come in. */
+  searching?: boolean;
   factions: { key: string; name: string; taken: boolean; player?: string; away?: string; opponent?: boolean }[];
 }
 
@@ -43,7 +45,9 @@ export interface MatchInfo {
 export async function fetchMatch(id: string, signal?: AbortSignal, waiting = false): Promise<MatchInfo> {
   const r = await fetch(`/api/match?id=${encodeURIComponent(id)}${waiting ? "&waiting=1" : ""}`, { signal, cache: "no-store" });
   if (!r.ok) throw new Error(`GET /api/match: ${r.status}`);
-  return (await r.json()) as MatchInfo;
+  const info = (await r.json()) as MatchInfo;
+  named(info.factions);
+  return info;
 }
 
 /** Nobody has opened it: who comes now picks how to play. */
@@ -105,6 +109,8 @@ export class JoinScreen {
   /** What to play, and how to get back to that. */
   private readonly ways: HTMLElement;
   private readonly tutorial: HTMLButtonElement;
+  private readonly versus: HTMLButtonElement;
+  private readonly custom: HTMLButtonElement;
   private readonly back: HTMLButtonElement;
   /** The name, the nations and the button. */
   private readonly seats: HTMLElement;
@@ -189,16 +195,17 @@ export class JoinScreen {
     this.full.hidden = true;
 
     this.ways = el("div", "join-ways", card);
-    const button = (way: Way, title: string, hint: string) => {
+    const button = (press: () => void, title: string, hint: string) => {
       const button = el("button", "join-way", this.ways);
       button.type = "button";
       el("strong", "", button, title);
-      button.addEventListener("click", () => this.take(way));
+      button.addEventListener("click", press);
       el("span", "", button, hint);
       return button;
     };
-    this.tutorial = button("tutorial", S.title.tutorial, S.title.tutorialHint);
-    button("custom", S.title.custom, S.title.customHint);
+    this.tutorial = button(() => this.take("tutorial"), S.title.tutorial, S.title.tutorialHint);
+    this.versus = button(() => this.seek(), S.title.versus, S.title.versusHint);
+    this.custom = button(() => this.take("custom"), S.title.custom, S.title.customHint);
 
     this.seats = el("div", "join-seats", card);
     const label = (this.named = el("label", "field", this.seats));
@@ -280,6 +287,11 @@ export class JoinScreen {
     this.show();
   }
 
+  /** Looks for an opponent. Nothing is asked: who has never given a name gets one. */
+  private seek() {
+    this.onJoin({ matchId: this.matchId, faction: "", playerName: this.name.value.trim() || unnamed(localStorage, S.title.nobody), versus: true });
+  }
+
   /** The player picks how to play, or goes back to that. */
   private take(way: Way) {
     this.way = way;
@@ -329,6 +341,8 @@ export class JoinScreen {
     this.maps.update(maps, view.scenario, true);
     this.guiding.hidden = !teaches(view);
     this.tutorial.hidden = !this.taught;
+    this.versus.hidden = !this.menu?.versus;
+    this.tutorial.disabled = this.custom.disabled = !!info.searching;
     this.fill.checked = this.filling ?? info.fill;
     this.limit.update(this.timeLimit ?? view.time_limit, [view.time_limit], true);
   }
@@ -433,17 +447,20 @@ export class JoinScreen {
     const room = this.info!;
     const phase = MatchPhase[room.phase as keyof typeof MatchPhase] ?? MatchPhase.UNSPECIFIED;
     this.status.classList.remove("error");
-    const free = unopened(room);
+    // It is over soon, one way or the other. Until then there is one thing to play.
+    const sought = !!room.searching;
+    const free = sought || unopened(room);
     // For good: should that one leave again, this player is not sent back to the start with half of it filled in.
     const comes = !free && this.way !== "guest";
     const picked = this.way === "custom" || this.way === "tutorial";
     if (comes) this.way = "guest";
+    if (sought) this.way = "";
     this.show();
     const info = this.shown!;
     const map = S.maps[info.scenario] ?? info.scenario;
     const mine = names(localStorage, this.name.value.trim());
     const host = info.phase !== "LOBBY" && info.host && mine.includes(info.host) ? undefined : info.host; // who is waited for, and is back
-    this.status.textContent = free ? S.title.map(map, info.factions.length) : S.title.match(host, map, phase, info.tick);
+    this.status.textContent = sought ? S.title.sought : free ? S.title.map(map, info.factions.length) : S.title.match(host, map, phase, info.tick);
     // What was picked here does not go without a word.
     const news = comes && picked && info.host ? [S.title.first(info.host)] : [];
     // Update the buttons in place: replacing them on every refresh would lose
@@ -468,7 +485,7 @@ export class JoinScreen {
     if (news.length) this.message.textContent = news.join(" ");
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
     this.choice ||= this.own;
-    this.room = noRoom(info, this.room, mine);
+    this.room = sought ? { kind: "", text: "" } : noRoom(info, this.room, mine);
     this.full.hidden = !this.room.kind;
     if (this.full.textContent !== this.room.text) this.full.textContent = this.room.text;
     this.button.disabled = info.factions.every((f) => f.taken);

@@ -291,6 +291,27 @@ fn the_end_of_the_search_waits_for_one_who_may_come_back() {
     assert_eq!(b.status().opponents, [FactionId::from_index(0)]);
 }
 
+/// 한동안 조용하다가 끊긴 사람도 3초만 기다린다. 기다리지 않는 사람으로 두면 아무도 없는 방이 시간이 다 될 때까지
+/// 찾는 중으로 묶인다.
+#[test]
+fn one_who_was_quiet_is_waited_for_as_well() {
+    let mut room = open();
+    let a = Person::versus(&mut room, 1, "");
+    let client = a.id;
+    handle(
+        &mut room,
+        Event::Quiet {
+            client,
+            quiet: true,
+        },
+    );
+    leave(&mut room, &a);
+    assert_eq!(at(&room), searching());
+    give_up_on(&mut room, 0);
+    assert!(!at(&room).3);
+    assert_ne!(at(&room).0, "duel");
+}
+
 /// 답을 받기 전에 끊겨 다시 누른 사람은 제 상대가 되지 않는다. 화면이 지어낸 토큰으로 알아본다.
 #[test]
 fn nobody_is_their_own_opponent() {

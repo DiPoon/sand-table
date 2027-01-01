@@ -35,7 +35,7 @@ test("one who plays alone is in the match with three presses, and a reload leads
   await a.goto("/");
   await expect(a.locator(".join-about")).toHaveText(ABOUT);
   await expect(a.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳");
-  await expect(a.locator(".join-way strong")).toHaveText(["튜토리얼", "커스텀 플레이"]);
+  await expect(a.locator(".join-way strong")).toHaveText(["튜토리얼", "대전 시작", "커스텀 플레이"]);
   await expect(a.getByLabel("이름")).toBeHidden();
   await expect(a.locator(".join-seats")).toBeHidden();
   await expect(a.getByRole("link", { name: "1941년 독소전의 기록" })).toBeVisible();

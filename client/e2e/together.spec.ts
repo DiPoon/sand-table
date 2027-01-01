@@ -203,7 +203,7 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
   await gather(a, b);
   await start(a);
   await runs(b);
-  const [minsu, younghee] = ["민수(Fuzaldhas Pact)", "영희(Madrost Compact)"];
+  const [minsu, younghee] = ["민수(푸잘다스 동맹)", "영희(마드로스트 연방)"];
   const chip = a.locator(".players .player", { hasText: "영희" });
   const resume = async (page: Page) => {
     await goOn(page);
@@ -334,7 +334,7 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
 
 test("a host who was away is the host again when they come back, and all are told who it is", async ({ browser }) => {
   const { a, b, close } = await friends(browser, url(8189));
-  const [minsu, younghee] = ["민수(Fuzaldhas Pact)", "영희(Madrost Compact)"];
+  const [minsu, younghee] = ["민수(푸잘다스 동맹)", "영희(마드로스트 연방)"];
   const isHost = (page: Page, yes: boolean) => expect.poll(() => page.evaluate(() => window.sandtable.store.isHost), { timeout: 15_000 }).toBe(yes);
   const tag = (page: Page) => page.locator(".players .player", { has: page.locator(".tag", { hasText: "호스트" }) });
   const joined = (page: Page) => page.waitForFunction(() => window.sandtable?.store.joined);
@@ -413,7 +413,7 @@ test("a host who was away is the host again when they come back, and all are tol
 test("a match begins paused for a friend who reads the guide", async ({ browser }) => {
   const { a, b, close } = await friends(browser, url(8187));
   await gather(a, b);
-  const nation = "영희(Madrost Compact)";
+  const nation = "영희(마드로스트 연방)";
   await expect(a.locator(".lobby .reader")).toHaveCount(0);
   await b.locator(".lobby").getByLabel("첫 판 따라 하기").check();
   await expect(a.locator(".lobby li", { hasText: "영희" }).locator(".reader")).toHaveText("따라 하기");

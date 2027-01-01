@@ -661,10 +661,10 @@ export class Line implements LinePort {
     ws.onopen = () => {
       if (ws !== this.ws) return;
       this.tell({ kind: "state", state: this.state, wired: true, generation: this.generation });
-      const { matchId, faction, playerName, scenario } = begin.join;
+      const { matchId, faction, playerName, scenario, versus } = begin.join;
       this.sendMsg({
         case: "hello",
-        value: { protocolVersion: PROTOCOL_VERSION, matchId, faction, playerName, sessionToken: this.token, scenario },
+        value: { protocolVersion: PROTOCOL_VERSION, matchId, faction, playerName, sessionToken: this.token, scenario, versus },
       });
       this.asked = true;
     };

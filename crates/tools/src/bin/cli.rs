@@ -329,6 +329,7 @@ async fn main() -> anyhow::Result<()> {
                 player_name: options.name,
                 session_token: options.token,
                 scenario: String::new(),
+                versus: false,
             }),
             "",
         ))

@@ -37,6 +37,7 @@ import { GuideCard } from "./guide";
 import type { Opening } from "./join";
 import { lasts } from "./limit";
 import { Lobby } from "./lobby";
+import { Call, Search } from "./search";
 import { EnemyShipsList } from "./enemy-ships";
 import { NoticeLog } from "./log";
 import { kept, Nations, percent } from "./nations";
@@ -311,16 +312,20 @@ export class Game {
 
   constructor(container: HTMLElement, private readonly join: JoinInfo, exits: GameExits, private opening?: Opening) {
     this.root = el("div", "game", container);
+    this.looking = !!join.versus;
+    this.call = new Call(this.looking);
+    this.cleanup.push(() => this.call.destroy());
+    const giveUp = () => {
+      const closed = this.session.stop();
+      clearSession(sessionStorage);
+      exits.leave(closed);
+    };
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
       nations: () => this.showNations(!!this.nations.root.hidden),
-      leave: () => {
-        const closed = this.session.stop();
-        clearSession(sessionStorage);
-        exits.leave(closed);
-      },
+      leave: giveUp,
     });
     const wrap = el("div", "mapwrap", this.root);
     this.canvas = el("canvas", "map", wrap);
@@ -435,6 +440,10 @@ export class Game {
       map: (scenario) => this.control({ case: "setScenario", value: { scenario } }),
       move: (faction) => this.control({ case: "takeFaction", value: { faction } }),
     });
+    this.search = new Search(wrap, () => {
+      if (this.control({ case: "startMatch", value: {} })) this.hurried = true;
+    }, giveUp);
+    this.cleanup.push(() => this.search.destroy());
     this.result = new ResultCard(wrap, rematch, () => this.watchAgain(), () => this.updateChrome());
     this.confirm = new Confirm(wrap);
     this.cleanup.push(() => this.confirm.close());
@@ -638,6 +647,7 @@ export class Game {
     // Another match is open, or this one was brought back from before its end.
     if (this.replay && (this.store.matchKey !== this.replay.matchKey || this.store.status?.phase !== MatchPhase.ENDED)) this.replay.close();
     this.openAs(c);
+    this.tellFound(c);
     this.tellFallen();
     this.tellPeople(c);
     this.tellAim();
@@ -668,6 +678,36 @@ export class Game {
 
   /** Whether the server was asked for the match as it was picked on this connection. */
   private openingAsked = false;
+
+  private readonly search: Search;
+  private readonly call: Call;
+  /** An opponent is being looked for, and what became of it is still to be told. */
+  private looking: boolean;
+  /** The player did not want to wait for one. */
+  private hurried = false;
+
+  /** Tells who the opponent is, once the match is on. */
+  private tellFound(c: Change) {
+    const { status, factionId, joined } = this.store;
+    if (!status || !joined) return;
+    if (status.searchLeft !== undefined) {
+      this.looking = true;
+      // Nobody is to wait for one who reads, and the next page is not to begin with it in the middle of the match.
+      if (this.guide.on) this.guide.follow(false);
+    }
+    if (!this.looking) return;
+    if (status.phase === MatchPhase.LOBBY) {
+      // The server was started again meanwhile: it is a lobby like any other.
+      if (c === "snapshot" && status.searchLeft === undefined) this.looking = false;
+      return;
+    }
+    this.looking = false;
+    if (this.guide.on) this.guide.follow(false);
+    const rival = status.players.find((p) => p.factionId !== factionId);
+    if (rival) this.toasts.show(S.versus.found(this.who(rival)), "info", 10_000);
+    else if (!this.hurried) this.toasts.show(S.versus.computer, "info", 10_000);
+    this.call.ring(rival ? S.versus.foundTitle : S.versus.computerTitle);
+  }
 
   /**
    * Has the match be as it was picked before joining, and starts it if that was wanted: then no lobby is seen. If
@@ -2430,7 +2470,8 @@ export class Game {
     this.newcomer.hidden = this.renew.hidden || !this.store.status?.newcomer;
     this.updateWatching();
     this.result.update(this.store, mine);
-    this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start, this.guide.on, this.opened);
+    this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start || this.looking || this.store.status?.searchLeft !== undefined, this.guide.on, this.opened);
+    this.search.update(this.store);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
     const why = standstill(status, factionId);

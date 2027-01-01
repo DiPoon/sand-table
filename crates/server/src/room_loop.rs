@@ -576,7 +576,11 @@ mod tests {
         tokio::time::sleep(seconds(2)).await;
         let (mut queue, _, left) = join(GUEST, token, false).await;
         assert_eq!(left, 18.0);
-        tokio::time::sleep(seconds(17)).await;
+        // 빈자리를 묻는 사람이 있어도 늘지 않는다.
+        for _ in 0..17 {
+            tokio::time::sleep(seconds(1)).await;
+            handle.knock();
+        }
         assert!(handle.info().searching);
         tokio::time::sleep(seconds(2)).await;
         let info = handle.info();
