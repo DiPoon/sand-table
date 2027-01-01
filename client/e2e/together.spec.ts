@@ -347,7 +347,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
 
   await test.step("while the host is lost, nobody is sent to their seat", async () => {
     await a.context().setOffline(true);
-    await expect(b.locator('.faction[data-key="france"]')).toContainText("민수의 자리 · 연결이 끊김", { timeout: 20_000 });
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("끊김 · 민수", { timeout: 20_000 });
     await expect(why).toContainText("새 판을 열어 달라고 하세요.");
     await shot(b, "13-host-lost");
     await a.context().setOffline(false);

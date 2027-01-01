@@ -844,6 +844,35 @@ async fn a_match_pauses_when_no_answer_comes_and_the_server_says_it_is_alive() {
     a.pump("on again", |p| p.tick() > stopped).await;
 }
 
+/// 읽는 중인 것과 배속을 고른 사람이 상대의 상태에 실리고, 나간다고 하고 나간 사람은 끊긴 사람으로 남지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_player_does_reaches_the_others() {
+    use pb::client_message::Msg;
+    let speeds = vec![Duration::from_millis(50); 2];
+    let server = TestServer::start(config(None, speeds), None).await;
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    a.pump("a joined", |p| p.view.is_some()).await;
+    let mut b = Player::dial(&server.url(), "crimson", "").await;
+    b.pump("b joined", |p| p.view.is_some()).await;
+    let status = |p: &Player| p.status.clone().unwrap();
+    let reading = |p: &Player| status(p).players.iter().any(|p| p.reading);
+    for reads in [true, false] {
+        let set = Msg::SetReading(pb::SetReading { reading: reads });
+        b.send(client_message(set)).await;
+        a.pump("whether b reads", |p| reading(p) == reads).await;
+    }
+    a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
+        .await;
+    a.send(client_message(Msg::SetSpeed(pb::SetSpeed { speed: 2 })))
+        .await;
+    b.pump("who chose the speed", |p| status(p).speed == 2)
+        .await;
+    assert_eq!(status(&b).speed_by.unwrap().faction_id, 1);
+    b.send(client_message(Msg::LeaveMatch(pb::LeaveMatch {})))
+        .await;
+    a.pump("b left", |p| status(p).players.len() == 1).await;
+}
+
 fn hello_named(name: &str, token: &str) -> Message {
     binary(&client_message(pb::client_message::Msg::Hello(pb::Hello {
         protocol_version: proto::PROTOCOL_VERSION,

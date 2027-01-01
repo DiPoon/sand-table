@@ -232,6 +232,7 @@ export class JoinScreen {
       button.disabled = f.taken;
       button.setAttribute("aria-checked", String(f.key === this.choice));
       state.textContent = f.opponent ? S.takenByOpponent : f.taken ? S.takenBy(f.player || "?") : f.away ? S.seatOf(f.away) : S.free;
+      state.title = f.away && !f.taken ? S.seatOfHint(f.away) : "";
     });
     this.highlight();
     if (this.mapOf !== keys && !this.loading) void this.loadMap(keys);

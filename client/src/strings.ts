@@ -84,7 +84,8 @@ export const S = {
   takenByOpponent: "상대가 맡음",
   takenBy: (name: string) => `${name} 사용 중`,
   /** Free to take, but it is the one of somebody whose connection is lost. */
-  seatOf: (name: string) => `${name}의 자리 · 연결이 끊김`,
+  seatOf: (name: string) => `끊김 · ${name}`,
+  seatOfHint: (name: string) => `${name}의 자리입니다. 연결이 끊겨 비어 있습니다`,
   free: "비어 있음",
   matchLine: (id: string, phase: string, tick: number) => `방 ${id} · ${phase} · ${clock(tick)}`,
   loadingMatch: "방 정보를 불러오는 중…",

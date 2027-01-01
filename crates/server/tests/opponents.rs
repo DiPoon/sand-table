@@ -235,6 +235,35 @@ fn the_host_may_leave_the_empty_factions_empty() {
     assert_eq!(a.status().players.len(), 2);
 }
 
+/// 멈춘 판을, 틱을 기다리는 명령이 있고 상대가 앉은 채로 접어도, 새 판은 처음부터 여는 판과 같다: 흐르고, 앞 판의 명령이
+/// 없고, 상대가 새로 앉는다.
+#[test]
+fn nothing_of_a_match_given_up_halfway_is_left_in_the_next() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let mut a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    assert!(Seats::default().play(&mut room) > 0, "명령이 기다린다");
+    set_pause(&mut room, &a, true);
+    room.handle(Event::Rematch { client: a.id });
+    room.rematch().unwrap();
+    room.settle();
+    start(&mut room, &a);
+    assert!(room.is_running(), "{:?}", a.status());
+    assert_eq!(room.vacant_seats().len(), 1, "상대가 앉을 자리가 비었다");
+    room.tick().unwrap();
+
+    let seed = room.state().seed;
+    let fresh = RoomConfig {
+        seed,
+        ..config(world("sample"), None)
+    };
+    let mut fresh = Room::open(fresh).unwrap();
+    let b = Person::join(&mut fresh, 1, "azure");
+    start(&mut fresh, &b);
+    fresh.tick().unwrap();
+    assert_eq!(room.state().hash(), fresh.state().hash());
+}
+
 /// 상대가 맡은 나라에는 도중에 들어갈 수 없지만, 호스트가 새 판을 열면 들어갈 수 있다. 앞 판의 상대는 새 판에서 아무것도 하지
 /// 못한다.
 #[test]

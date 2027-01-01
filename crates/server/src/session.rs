@@ -176,7 +176,8 @@ async fn next_frame(
             // 너무 오래 조용했으면 끊는다.
             let frame = frame.map_err(|_| ReadError::Closed)?;
             // 연결이 닫힌 것은 소식이 아니다. 소식이라고 하면 방은 그 사람이 돌아왔다가 나간 것으로 안다.
-            if matches!(&frame, Some(Ok(message)) if !matches!(message, Message::Close(_))) {
+            // 나간다는 말도 그렇다.
+            if matches!(&frame, Some(Ok(message)) if !is_goodbye(message)) {
                 tell(false).await;
             }
             frame
@@ -184,6 +185,21 @@ async fn next_frame(
     };
     // 끝났거나 오류다.
     frame.and_then(Result::ok).ok_or(ReadError::Closed)
+}
+
+/// 연결을 끝내는 말인가: 닫는 프레임이나 `LeaveMatch`.
+fn is_goodbye(frame: &Message) -> bool {
+    match frame {
+        Message::Close(_) => true,
+        Message::Binary(bytes) => matches!(
+            pb::ClientMessage::decode(bytes.clone()),
+            Ok(pb::ClientMessage {
+                msg: Some(pb::client_message::Msg::LeaveMatch(_)),
+                ..
+            })
+        ),
+        _ => false,
+    }
 }
 
 /// 메시지 하나와 그 크기(바이트)를 읽는다. ping은 건너뛴다(pong은 라이브러리가 알아서 보낸다). [`WELCOMED`]를 싣고
@@ -467,6 +483,7 @@ mod tests {
         #[derive(Debug, Clone, Copy, PartialEq)]
         enum Then {
             Speaks,
+            Leaves,
             Closes,
             IsCut,
         }
@@ -489,13 +506,26 @@ mod tests {
                     let pong = tungstenite::Message::Pong(Bytes::new());
                     socket.send(pong).await.unwrap();
                 }
+                Then::Leaves => {
+                    let leave = pb::ClientMessage {
+                        msg: Some(pb::client_message::Msg::LeaveMatch(pb::LeaveMatch {})),
+                        ..Default::default()
+                    };
+                    let leave = tungstenite::Message::Binary(leave.encode_to_vec().into());
+                    socket.send(leave).await.unwrap();
+                }
                 Then::Closes => socket.close(None).await.unwrap(),
                 Then::IsCut => drop(socket),
             }
             events.recv().await
         };
-        let (speaks, closes, cut) =
-            tokio::join!(after(Then::Speaks), after(Then::Closes), after(Then::IsCut));
+        let (speaks, leaves, closes, cut) = tokio::join!(
+            after(Then::Speaks),
+            after(Then::Leaves),
+            after(Then::Closes),
+            after(Then::IsCut)
+        );
+        assert!(matches!(leaves, Some(Event::Quit { .. })), "{leaves:?}");
         assert!(matches!(speaks, Some(Event::Quiet { quiet: false, .. })));
         assert!(matches!(closes, Some(Event::Leave { .. })), "{closes:?}");
         assert!(matches!(cut, Some(Event::Leave { .. })), "{cut:?}");

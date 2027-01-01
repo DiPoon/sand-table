@@ -2561,6 +2561,41 @@ fn who_of_two_of_one_name_moved_is_not_guessed() {
     assert_eq!(last_status(&c.drain().0).players.len(), 3);
 }
 
+/// 판이 끝난 뒤에 남은 사람이 새로 고쳐도, 같은 이름의 끊긴 사람이 목록에서 빠지지 않는다.
+#[test]
+fn a_reload_after_the_end_keeps_the_other_of_that_name() {
+    let mut room = sample_room(None);
+    let mut a = join_as(&mut room, 1, "kim", "azure", "", 4096);
+    let b = join_as(&mut room, 2, "kim", "crimson", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    room.handle(Event::Leave { client: b.id });
+    send(&mut room, &mut a, Order::Surrender).unwrap();
+    room.tick().unwrap();
+    room.settle();
+    room.handle(Event::Leave { client: a.id });
+    let mut a = join_as(&mut room, 3, "kim", "azure", "", 4096);
+    let status = last_status(&a.drain().0);
+    assert_eq!((status.phase, status.players.len()), (Phase::Ended, 2));
+}
+
+/// 대기실에서 조용해진 사람이 있는 채로 시작한 판은 곧바로 멈추고, 그 사람 때문이라고 말한다.
+#[test]
+fn a_match_that_begins_with_a_silent_player_stands_still() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    let b = join(&mut room, 2, "crimson", "", 4096);
+    room.handle(Event::Quiet {
+        client: b.id,
+        quiet: true,
+    });
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert!(!room.is_running());
+    let status = last_status(&a.drain().0);
+    assert_eq!(absence(&status, crimson()), Some(Some(Absence::Silent)));
+    assert_eq!(status.paused, Some(Pause::Lost(person(2, "crimson"))));
+}
+
 /// 접속 전의 사람은 빈 자리가 연결이 끊긴 사람의 것인지 안다. 스스로 나간 사람의 자리는 그냥 빈 자리다.
 #[test]
 fn a_seat_says_whose_it_was_until_it_is_taken() {

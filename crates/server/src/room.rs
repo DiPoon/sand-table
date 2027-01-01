@@ -1212,7 +1212,8 @@ impl Room {
         // 끊긴 사람이 다른 나라를 골라 돌아왔으면, 앞 나라의 끊긴 사람으로 남지 않는다. 이름이 같은 사람이 둘일 수 있으므로
         // (한 브라우저의 두 창은 같은 이름으로 시작한다), 제 나라로 돌아온 사람은 다른 나라에 있던 사람이 아니고, 그 이름으로
         // 끊긴 사람이 여럿이면 누가 돌아왔는지 모르므로 모두 둔다.
-        if own.is_none() {
+        // 끝난 판에서는 나간 자리를 적어 두지 않아 제 나라로 돌아온 사람인지 모르므로 그대로 둔다.
+        if own.is_none() && self.phase == Phase::Running {
             let same_name = |d: &Option<Departed>| d.as_ref().is_some_and(|d| d.name == name);
             let mut gone = (0..self.departed.len()).filter(|&i| same_name(&self.departed[i]));
             if let (Some(only), None) = (gone.next(), gone.next()) {
