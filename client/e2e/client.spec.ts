@@ -165,6 +165,24 @@ test.describe.serial("web client", () => {
     await b.close();
   });
 
+  test("the join screen asks for the browser of a PC on a narrow screen only, and lets one in all the same", async ({ page }) => {
+    await page.goto("/");
+    const notice = page.locator(".join-narrow");
+    const join = page.getByRole("button", { name: "참가하기" });
+    for (const [width, height, narrow] of [[390, 844, true], [844, 390, true], [932, 430, true], [1024, 768, false], [1440, 860, false]] as const) {
+      await page.setViewportSize({ width, height });
+      if (!narrow) {
+        await expect(notice).toBeHidden();
+        continue;
+      }
+      await expect(notice).toContainText("PC의 브라우저에서 열어 주세요");
+      await join.scrollIntoViewIfNeeded();
+      await expect(notice).toBeInViewport({ ratio: 1 }); // wherever one scrolls
+      await expect(join).toBeInViewport({ ratio: 1 });
+      await join.click({ trial: true });
+    }
+  });
+
   test("select, order with a right click, and the server moves the division", async ({ page }) => {
     // The match is running but paused: everybody left after the last test.
     await joinAs(page, "carol", "azure");

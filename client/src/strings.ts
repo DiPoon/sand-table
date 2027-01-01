@@ -73,6 +73,7 @@ const mend = (watched: Watched) =>
 const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}곳` : ""}`;
 
 export const S = {
+  openOnPc: "PC의 브라우저에서 열어 주세요. 휴대폰이나 좁은 화면에서는 판을 다루기 어렵습니다.",
   appTitle: "sandtable",
 
   // Join screen
