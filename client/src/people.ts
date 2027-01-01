@@ -12,7 +12,9 @@ export type PeopleNews =
   /** The connection was lost, or is silent. */
   | { kind: "lost"; who: Person; silent: boolean }
   /** "read": through with the guide. */
-  | { kind: "back" | "left" | "joined" | "read"; who: Person };
+  | { kind: "back" | "left" | "joined" | "read"; who: Person }
+  /** May be this player: nobody gets to be the host by what they do. */
+  | { kind: "host"; who: Person };
 
 /** Why the match stands still, as far as this player has to be told. */
 export type Standstill =
@@ -54,6 +56,8 @@ export function peopleNews(before: Status, now: Status, me: number): PeopleNews[
   }
   // One who was away already, and whose nation somebody else takes, does not leave now.
   for (const p of others(before)) if (isThere(p) && !playerOf(now, p)) news.push({ kind: "left", who: { factionId: p.factionId, name: p.name } });
+  const host = now.players.find((p) => p.factionId === now.hostFaction);
+  if (host && before.hostFaction !== now.hostFaction) news.push({ kind: "host", who: { factionId: host.factionId, name: host.name } });
   return news;
 }
 

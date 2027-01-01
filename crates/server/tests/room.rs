@@ -428,6 +428,169 @@ fn reconnecting_with_the_token_keeps_the_host() {
     ));
 }
 
+/// 세 나라의 판. 나라의 키는 `f1`, `f2`, `f3`이다.
+fn three_seats() -> Room {
+    Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: grid(6, 6, 3, 1),
+        seed: 1,
+        dir: None,
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    })
+    .unwrap()
+}
+
+/// 이 참가자가 마지막으로 들은 호스트의 나라 번호.
+fn host_heard_by(client: &mut Client) -> u8 {
+    last_status(&client.drain().0).host.unwrap().get()
+}
+
+/// 접속이 닫히고 3초가 지났다.
+fn gone_for_long(room: &mut Room, client: &Client, faction: FactionId) {
+    room.handle(Event::Leave { client: client.id });
+    room.stop_awaiting(faction);
+    room.settle();
+}
+
+/// 흐르는 판의 호스트가 새로 고치면 호스트는 그대로이고, 3초 넘게 끊기면 남은 사람이 호스트였다가 돌아오면 되찾는다.
+#[test]
+fn a_host_who_comes_back_is_the_host_again() {
+    let (mut room, a, mut b) = two_play();
+    room.handle(Event::Leave { client: a.id });
+    room.settle();
+    assert_eq!(host_heard_by(&mut b), AZURE, "곧 돌아올 사람이다");
+    assert_eq!(room.info().borrow().host.as_deref(), Some("azure"));
+    room.handle(Event::Rematch { client: b.id });
+    assert!(!room.rematch_wanted(), "아직 호스트가 아니다");
+    let mut a = join(&mut room, 3, "azure", "", 4096);
+    assert_eq!(host_heard_by(&mut b), AZURE);
+    assert_eq!(host_heard_by(&mut a), AZURE);
+
+    gone_for_long(&mut room, &a, azure());
+    assert_eq!(host_heard_by(&mut b), CRIMSON);
+    assert_eq!(room.info().borrow().host.as_deref(), Some("crimson"));
+    let a = join(&mut room, 4, "azure", "", 4096);
+    assert_eq!(host_heard_by(&mut b), AZURE);
+
+    // 스스로 나가면 기다리지 않고 넘어간다. 그래도 돌아오면 되찾는다.
+    room.handle(Event::Quit { client: a.id });
+    room.settle();
+    assert_eq!(host_heard_by(&mut b), CRIMSON);
+    let a = join(&mut room, 5, "azure", "", 4096);
+    assert_eq!(host_heard_by(&mut b), AZURE);
+
+    // 손님이 나갔다 와도 호스트는 그대로다.
+    gone_for_long(&mut room, &b, crimson());
+    let mut b = join(&mut room, 6, "crimson", "", 4096);
+    assert_eq!(host_heard_by(&mut b), AZURE);
+    room.handle(Event::Rematch { client: a.id });
+    assert!(room.rematch_wanted());
+}
+
+/// 호스트의 빈 자리에 다른 사람이 앉으면 그 사람이 호스트가 되지 않는다. 호스트가 다른 나라로 돌아오면 되찾는다.
+#[test]
+fn the_turn_of_the_host_is_of_the_person_and_not_of_the_seat() {
+    let mut room = three_seats();
+    let first = FactionId::new(1).unwrap();
+    let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let mut b = join_as(&mut room, 2, "lee", "f2", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    gone_for_long(&mut room, &a, first);
+    let _c = join_as(&mut room, 3, "park", "f1", "", 4096);
+    assert_eq!(host_heard_by(&mut b), 2);
+    let _a = join_as(&mut room, 4, "kim", "f3", "", 4096);
+    assert_eq!(host_heard_by(&mut b), 3);
+}
+
+/// 같은 이름으로 나간 사람이 둘이면, 그 이름으로 셋째 나라에 온 사람이 호스트였는지 모른다. 새로 온 사람으로 본다.
+#[test]
+fn a_host_is_not_guessed_among_two_of_one_name() {
+    let mut room = three_seats();
+    let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let b = join_as(&mut room, 2, "kim", "f2", "", 4096);
+    for client in [a, b] {
+        room.handle(Event::Leave { client: client.id });
+    }
+    let mut c = join_as(&mut room, 3, "kim", "f3", "", 4096);
+    let _b = join_as(&mut room, 4, "kim", "f2", "", 4096);
+    assert_eq!(host_heard_by(&mut c), 2, "제자리로 돌아온 사람은 안다");
+    let _a = join_as(&mut room, 5, "kim", "f1", "", 4096);
+    assert_eq!(host_heard_by(&mut c), 1);
+}
+
+/// 살아 있는 접속 위로 이름을 바꿔 돌아온 호스트는 호스트이고, 앞의 이름으로 온 사람이 그 차례를 또 받지 않는다.
+#[test]
+fn a_turn_is_taken_once() {
+    let mut room = three_seats();
+    let mut a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let mut b = join_as(&mut room, 2, "lee", "f2", "", 4096);
+    let (token, _) = welcome(&a.drain().0);
+    let a = join_as(&mut room, 3, "park", "f1", &token, 4096);
+    assert_eq!(host_heard_by(&mut b), 1);
+    let _other = join_as(&mut room, 4, "kim", "f3", "", 4096);
+    room.handle(Event::Leave { client: a.id });
+    room.settle();
+    assert_eq!(host_heard_by(&mut b), 2);
+}
+
+/// 대기실에서는 기다리지 않고 넘어가고, 나라를 바꾸거나 새로 고치고 돌아오면 되찾는다. 그사이에 새 판이 열렸어도 그렇다.
+#[test]
+fn a_host_comes_back_to_the_lobby_as_the_host() {
+    let mut room = three_seats();
+    let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let mut b = join_as(&mut room, 2, "lee", "f2", "", 4096);
+    room.handle(Event::Quit { client: a.id });
+    room.settle();
+    assert_eq!(host_heard_by(&mut b), 2);
+    let a = join_as(&mut room, 3, "kim", "f3", "", 4096);
+    assert_eq!(host_heard_by(&mut b), 3);
+
+    room.handle(Event::Start { client: a.id });
+    gone_for_long(&mut room, &a, FactionId::new(3).unwrap());
+    room.handle(Event::Rematch { client: b.id });
+    room.rematch().unwrap();
+    room.settle();
+    assert_eq!(host_heard_by(&mut b), 2);
+    let _a = join_as(&mut room, 4, "kim", "f3", "", 4096);
+    assert_eq!(host_heard_by(&mut b), 3);
+}
+
+/// 끝난 판에서도 기다리지 않고 넘어가고, 돌아오면 되찾는다.
+#[test]
+fn a_host_comes_back_to_an_ended_match_as_the_host() {
+    let (mut room, mut a, mut b) = two_play();
+    send(&mut room, &mut a, Order::Surrender).unwrap();
+    room.tick().unwrap();
+    room.settle();
+    assert_eq!(last_status(&b.drain().0).phase, Phase::Ended);
+    room.handle(Event::Leave { client: a.id });
+    room.settle();
+    assert_eq!(host_heard_by(&mut b), CRIMSON);
+    let _a = join(&mut room, 3, "azure", "", 4096);
+    assert_eq!(host_heard_by(&mut b), AZURE);
+}
+
+/// 서버를 껐다 켜면 누가 먼저였는지 모른다. 먼저 들어온 사람이 호스트다.
+#[test]
+fn after_a_restart_the_first_to_come_is_the_host() {
+    let dir = match_dir();
+    let mut room = sample_room(Some(dir.path().into()));
+    let a = join(&mut room, 1, "azure", "", 4096);
+    let _b = join(&mut room, 2, "crimson", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    room.tick().unwrap();
+    room.shutdown().unwrap();
+    drop(room);
+    let mut room = sample_room(Some(dir.path().into()));
+    let mut b = join(&mut room, 3, "crimson", "", 4096);
+    let _a = join(&mut room, 4, "azure", "", 4096);
+    assert_eq!(host_heard_by(&mut b), CRIMSON);
+}
+
 /// 시작한 판을 `ticks`틱 돌린다. 호스트 하나가 들어와 시작한다.
 fn run_ticks(room: &mut Room, ticks: u64) -> Client {
     let host = join(room, 1, "azure", "", 4096);
@@ -2140,7 +2303,7 @@ fn everybody_is_told_who_paused_the_match_and_who_let_it_go_on() {
         client: host,
         speed: 2,
     });
-    room.handle(Event::Leave { client: host });
+    room.handle(Event::Quit { client: host });
     room.settle();
     let mut b = b;
     let status = last_status(&b.drain().0);
@@ -2538,18 +2701,7 @@ fn two_of_one_name_are_two_people() {
 /// 같은 이름으로 끊긴 사람이 둘이면, 그 이름으로 셋째 나라에 온 사람이 누구인지 모른다. 둘 다 끊긴 사람으로 남는다.
 #[test]
 fn who_of_two_of_one_name_moved_is_not_guessed() {
-    let mut room = Room::open(RoomConfig {
-        policies: Vec::new(),
-        fill: false,
-        id: "m".into(),
-        world: grid(6, 6, 3, 1),
-        seed: 1,
-        dir: None,
-        hash_interval: 2,
-        snapshot_interval: 4,
-        speeds: vec![Duration::from_secs(3600)],
-    })
-    .unwrap();
+    let mut room = three_seats();
     let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
     let b = join_as(&mut room, 2, "kim", "f2", "", 4096);
     room.handle(Event::Start { client: a.id });

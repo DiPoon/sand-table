@@ -106,8 +106,8 @@ test("two friends see what the other one does to the match", async ({ browser })
   });
 
   await test.step("the host makes it faster: the other one is told, once for what comes quickly", async () => {
-    const [host, guest] = await a.evaluate(() => window.sandtable.store.isHost) ? [a, b] : [b, a];
-    const name = host === a ? minsu : younghee;
+    expect(await a.evaluate(() => window.sandtable.store.isHost), "after their own reload as well").toBe(true);
+    const [host, guest, name] = [a, b, minsu];
     for (const speed of ["2", "3", "4"]) await host.locator(".speed", { hasText: speed }).click();
     await expect(toast(guest, `${name}가 배속을 4로 바꿨습니다`)).toBeVisible();
     await expect(toast(guest, "배속을")).toHaveCount(1);
@@ -273,6 +273,75 @@ test("a friend who is lost stops the match, and one who leaves does not", async 
   });
   await close();
   await theirs.close();
+});
+
+test("a host who was away is the host again when they come back, and all are told who it is", async ({ browser }) => {
+  const { a, b, close } = await friends(browser, url(8189));
+  const [minsu, younghee] = ["민수(Fuzaldhas Pact)", "영희(Madrost Compact)"];
+  const isHost = (page: Page, yes: boolean) => expect.poll(() => page.evaluate(() => window.sandtable.store.isHost), { timeout: 15_000 }).toBe(yes);
+  const tag = (page: Page) => page.locator(".players .player", { has: page.locator(".tag", { hasText: "호스트" }) });
+  const joined = (page: Page) => page.waitForFunction(() => window.sandtable?.store.joined);
+
+  await test.step("in the lobby: the list shows it", async () => {
+    await gather(a, b);
+    await a.reload();
+    await joined(a);
+    await isHost(a, true);
+    await isHost(b, false);
+    await expect(b.locator(".lobby li", { hasText: "호스트" })).toContainText("민수");
+    await expect(a.locator(".lobby button.primary")).toBeVisible();
+  });
+  await start(a);
+  await runs(b);
+
+  await test.step("a reload of the host passes nothing on, and nobody is told", async () => {
+    const hosts = await b.evaluateHandle(() => {
+      const hosts = new Set<number>();
+      window.sandtable.store.subscribe(() => hosts.add(window.sandtable.store.status!.hostFaction));
+      return hosts;
+    });
+    await a.reload();
+    await joined(a);
+    await runs(b, 40); // four seconds
+    expect(await hosts.evaluate((set) => set.size)).toBe(1);
+    await isHost(a, true);
+    for (const page of [a, b]) await expect(toast(page, "호스트가 됐습니다")).toHaveCount(0);
+  });
+
+  await test.step("lost for longer: the friend is the host, and picks the speed", async () => {
+    await a.context().setOffline(true);
+    await expect(toast(b, "내가 호스트가 됐습니다")).toBeVisible({ timeout: 15_000 });
+    await expect(tag(b)).toContainText("영희");
+    await expect(b.locator(".renew")).toBeVisible();
+    await shot(b, "host-1-passed");
+    await goOn(b);
+    await b.locator(".speed", { hasText: "3" }).click();
+    await expect(b.locator(".speed.active")).toHaveText("3");
+  });
+
+  await test.step("they come back, and are the host again", async () => {
+    await a.context().setOffline(false);
+    await expect(toast(b, `${minsu}가 호스트가 됐습니다`)).toBeVisible({ timeout: 15_000 });
+    await shot(b, "host-2-back");
+    await isHost(a, true);
+    await expect(b.locator(".renew")).toBeHidden();
+    await expect(toast(a, "호스트가 됐습니다"), "they never were anything else, as far as they saw").toHaveCount(0);
+  });
+
+  await test.step("they leave by the button: it passes at once", async () => {
+    await a.getByRole("button", { name: "나가기", exact: true }).click();
+    await expect(toast(b, "내가 호스트가 됐습니다")).toBeVisible();
+    await join(a, "민수", "fuzaldhas");
+    await expect(toast(b, `${minsu}가 호스트가 됐습니다`)).toBeVisible();
+    await expect(toast(b, "호스트가 됐습니다")).toHaveCount(1);
+    await isHost(a, true);
+    // The friend going and coming changes nothing.
+    await b.reload();
+    await joined(b);
+    await isHost(a, true);
+    await expect(toast(a, `${younghee}가 호스트`)).toHaveCount(0);
+  });
+  await close();
 });
 
 test("a match begins paused for a friend who reads the guide", async ({ browser }) => {

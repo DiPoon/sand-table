@@ -36,6 +36,16 @@ describe("what the others did to the match", () => {
     expect(peopleNews(lobby, state(faster), ME)).toEqual([]);
   });
 
+  it("names the new host to everybody, also to that one, but not what a match begins with", () => {
+    const passed = state({ hostFaction: FRIEND });
+    for (const who of [ME, FRIEND]) {
+      expect(peopleNews(state(), passed, who)).toEqual([{ kind: "host", who: friend }]);
+      expect(peopleNews(passed, state(), who)).toEqual([{ kind: "host", who: me }]);
+    }
+    expect(peopleNews(state(), state({ hostFaction: 0, players: [] }), ME)).not.toContainEqual(expect.objectContaining({ kind: "host" }));
+    expect(peopleNews(state({ phase: MatchPhase.LOBBY }), passed, ME)).toEqual([]);
+  });
+
   it("is said of one who had this nation before", () => {
     const before = { factionId: ME, name: "철수" };
     expect(peopleNews(pausedBy(friend), state({ turnedBy: before }), ME)).toEqual([{ kind: "resumed", who: before }]);

@@ -1572,6 +1572,8 @@ export const S = {
     back: (who: string) => `${subject(who)} 돌아왔습니다`,
     left: (who: string) => `${subject(who)} 나갔습니다`,
     joined: (who: string) => `${subject(who)} 들어왔습니다`,
+    host: (who: string) => `${subject(who)} 호스트가 됐습니다`,
+    hostIsMe: "내가 호스트가 됐습니다. 배속과 새 판을 정할 수 있습니다.",
     opened: (who: string) => `${subject(who)} 새 판을 열어 대기실로 돌아왔습니다.`,
     read: (who: string) => `${subject(who)} 첫 판 따라 하기를 끝냈습니다`,
     reader: "따라 하기",

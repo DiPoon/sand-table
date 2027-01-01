@@ -248,7 +248,7 @@ struct Player {
     client: ClientId,
     name: String,
     faction: FactionId,
-    /// 들어온 순서. 가장 작은 참가자가 호스트다.
+    /// 들어온 순서. 가장 작은 참가자가 호스트다. 나갔다 돌아온 사람은 처음 것을 이어받는다([`Turn`]).
     order: u64,
     token: String,
     /// 들어올 때 낸 토큰. `Welcome`이 닿은 것을 알면([`Event::Welcomed`]) 비운다. 그 전에 연결이 끊기면
@@ -281,6 +281,13 @@ struct Departed {
     quit: bool,
     /// 첫 판 따라 하기를 읽던 중인가. 같은 사람이 돌아오면 이어 읽는다.
     reading: bool,
+}
+
+/// 나간 사람의 차례. 그 사람이 돌아오면 이어받아, 먼저 들어와 호스트였던 사람은 다시 호스트가 된다.
+#[derive(Debug)]
+struct Turn {
+    name: String,
+    order: u64,
 }
 
 /// 상대가 앉은 자리 하나.
@@ -341,6 +348,9 @@ pub struct Room {
     players: Vec<Option<Player>>,
     /// 진영마다, 시작한 판에서 그 자리를 비운 사람. 지금 누가 앉아 있으면 `None`이다.
     departed: Vec<Option<Departed>>,
+    /// 진영마다, 그 자리에서 마지막으로 나간 사람의 차례. `departed`와 달리 대기실과 끝난 판에서도 남고, 새 판을 열어도
+    /// 그대로다. 디스크에는 적지 않는다.
+    turns: Vec<Option<Turn>>,
     joins: u64,
     /// 진영마다 시나리오에 적힌 상대의 방침. 이 판의 방침은 [`Room::policies`]다.
     written: Vec<Written>,
@@ -485,6 +495,7 @@ impl Room {
             speed_by: None,
             players: (0..factions).map(|_| None).collect(),
             departed: (0..factions).map(|_| None).collect(),
+            turns: (0..factions).map(|_| None).collect(),
             joins: 0,
             written,
             fill,
@@ -840,6 +851,10 @@ impl Room {
     fn drop_player(&mut self, index: usize, quit: bool) {
         if let Some(left) = self.players[index].take() {
             self.status_dirty = true;
+            self.turns[index] = Some(Turn {
+                name: left.name.clone(),
+                order: left.order,
+            });
             if self.phase == Phase::Running {
                 self.departed[index] = Some(Departed {
                     name: left.name.clone(),
@@ -861,9 +876,42 @@ impl Room {
             .position(|p| p.as_ref().is_some_and(|p| p.client == client))
     }
 
-    /// 호스트: 접속해 있는 참가자 가운데 가장 먼저 들어온 사람(tick.md §3).
-    fn host(&self) -> Option<&Player> {
-        self.players.iter().flatten().min_by_key(|p| p.order)
+    /// 호스트: 접속해 있는 참가자 가운데 가장 먼저 들어온 사람(tick.md §3). 막 끊겨 돌아오기를 기다리는 사람도 친다.
+    /// 그래야 새로고침하는 동안 호스트가 남에게 갔다가 돌아오지 않는다.
+    fn host(&self) -> Option<Person> {
+        let soon_back =
+            |gone: &Option<Departed>| gone.as_ref().is_some_and(|d| d.awaited && !d.quit);
+        let seats = self.players.iter().zip(&self.turns).enumerate();
+        let candidates = seats.filter_map(|(index, (player, turn))| {
+            let faction = FactionId::from_index(index);
+            let (order, name) = match (player, turn) {
+                (Some(player), _) => (player.order, &player.name),
+                (None, Some(turn)) if soon_back(&self.departed[index]) => (turn.order, &turn.name),
+                (None, _) => return None,
+            };
+            Some((order, faction, name))
+        });
+        let (_, faction, name) = candidates.min_by_key(|&(order, ..)| order)?;
+        Some(Person {
+            faction,
+            name: name.clone(),
+        })
+    }
+
+    /// 진영 칸 `index`에 앉는 `name`이 돌아온 사람이면 그 차례를 꺼낸다. 같은 사람인지는 자리와 이름으로 본다. 다른
+    /// 자리에 앉아도, 그 이름으로 나간 사람이 하나뿐이면 그 사람이다.
+    fn take_turn(&mut self, index: usize, name: &str) -> Option<u64> {
+        let same_name = |turn: &Option<Turn>| turn.as_ref().is_some_and(|t| t.name == name);
+        let from = if same_name(&self.turns[index]) {
+            index
+        } else {
+            let mut left = (0..self.turns.len()).filter(|&i| same_name(&self.turns[i]));
+            match (left.next(), left.next()) {
+                (Some(only), None) => only,
+                _ => return None,
+            }
+        };
+        self.turns[from].take().map(|turn| turn.order)
     }
 
     /// 상대가 맡은 진영. 번호 순이다.
@@ -880,7 +928,7 @@ impl Room {
             speed: self.speed,
             speed_by: self.speed_by.clone(),
             tick: self.state.tick,
-            host: self.host().map(|p| p.faction),
+            host: self.host().map(|host| host.faction),
             fill: self.fill,
             opponents: self.opponents().collect(),
             players: self.player_infos(),
@@ -1023,7 +1071,7 @@ impl Room {
         let info = Info {
             phase: self.phase,
             tick: self.state.tick,
-            host: self.host().map(|p| p.name.clone()),
+            host: self.host().map(|host| host.name),
             factions,
         };
         // 받는 쪽이 없어도(HTTP 서버가 없는 테스트) 값은 남겨 둔다.
@@ -1194,11 +1242,14 @@ impl Room {
                 });
             }
             self.drop_player(index, false);
+            self.turns[index] = None; // 바로 위에서 이어받았다
         }
-        let order = order.unwrap_or_else(|| {
-            self.joins += 1;
-            self.joins
-        });
+        let order = order
+            .or_else(|| self.take_turn(index, &name))
+            .unwrap_or_else(|| {
+                self.joins += 1;
+                self.joins
+            });
 
         let faction = FactionId::from_index(index);
         let view = self.view_for(faction);
@@ -1462,8 +1513,8 @@ impl Room {
     /// 호스트인 참가자의 칸 번호. 참가자지만 호스트가 아니면 `NOT_HOST`를 보낸다.
     fn as_host(&mut self, client: ClientId) -> Option<usize> {
         let index = self.joined(client)?;
-        let host = self.host().map(|p| p.client);
-        if host != Some(client) {
+        let host = self.host().map(|host| host.faction);
+        if host != Some(FactionId::from_index(index)) {
             self.send(
                 index,
                 Outgoing::Error(ErrorMessage {

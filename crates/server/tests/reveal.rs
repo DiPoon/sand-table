@@ -450,8 +450,8 @@ fn only_the_host_of_a_match_left_to_opponents_ends_it() {
     assert!(!stop(&mut room, &host, "another match"));
     assert_eq!(phase(&room), Phase::Running);
 
-    // 호스트가 나가면 다음 사람이 호스트다. 멈춘 판에서도 끝낼 수 있다.
-    room.handle(Event::Leave { client: host.id });
+    // 호스트가 스스로 나가면 곧바로 다음 사람이 호스트다. 멈춘 판에서도 끝낼 수 있다.
+    room.handle(Event::Quit { client: host.id });
     room.handle(Event::SetPause {
         client: guest.id,
         paused: true,

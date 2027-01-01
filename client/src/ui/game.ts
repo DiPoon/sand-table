@@ -707,8 +707,8 @@ export class Game {
     if (status.paused) this.toasts.dismiss(this.peopleToasts.get("resumed"));
     for (const news of peopleNews(before, status, factionId)) {
       const who = this.who(news.who);
-      const text = peopleText(news, who);
-      const about = news.kind === "speed" || news.kind === "resumed" ? news.kind : `faction ${news.who.factionId}`;
+      const text = news.kind === "host" && news.who.factionId === factionId ? S.people.hostIsMe : peopleText(news, who);
+      const about = news.kind === "speed" || news.kind === "resumed" || news.kind === "host" ? news.kind : `faction ${news.who.factionId}`;
       this.toasts.dismiss(this.peopleToasts.get(about));
       this.peopleToasts.set(about, this.toasts.show(text));
     }
