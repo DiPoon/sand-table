@@ -28,6 +28,56 @@ async function friends(browser: Browser, home: string, theirs = browser) {
   return { a, b, close: () => Promise.all([a, b].map((page) => page.context().close())) };
 }
 
+/**
+ * No number of the bar, nor one on the row over the map, moves anything as it changes, at any width, and at the usual ones all
+ * of the bar is in one row. The match is paused: what is shown here stands until the next update. `limited`: as if it had the
+ * longest time limit, and the score of three nations.
+ */
+async function still(page: Page, limited = false) {
+  const usual = [...(limited ? [] : [1280]), 1366, 1440, 1536, 1600, 1920]; // all that is too much for 1280
+  const widths = new Set([...Array.from({ length: 16 }, (_, i) => 360 + 40 * i), ...Array.from({ length: 70 }, (_, i) => 1000 + 10 * i), ...usual]);
+  let row = 0;
+  for (const width of [...widths].sort((a, b) => b - a)) {
+    await page.setViewportSize({ width, height: 760 });
+    const seen = await page.evaluate(async (limited) => {
+      type Inner = { store: { books: object; scores: number[]; tick: number; timeLimit: number; status: object; stockpile?: unknown }; topbar: { update(...args: unknown[]): void } };
+      const { store, topbar } = window.sandtable as unknown as Inner;
+      const was = { books: store.books, scores: store.scores, tick: store.tick, status: store.status };
+      if (limited) store.status = { ...store.status, timeLimit: 150 * 24 };
+      const sides = limited ? [1, 2, 3] : was.scores;
+      const badges = [...document.querySelectorAll<HTMLElement>(".mapbar .badge")].map((e) => ({ e, hidden: e.hidden, text: e.textContent }));
+      const boxes = (css: string) => [...document.querySelectorAll(css)].map((e) => e.getBoundingClientRect()).map(({ x, y, width, height }) => `${x} ${y} ${width} ${height}`).join();
+      const show = async (high: boolean) => {
+        const n = high ? 888 : 0;
+        store.books = { potential: n, made: n, repaired: high ? 8888 : 0, built: 0, mustered: 0, wasted: 0 };
+        store.stockpile = () => ({ stock: high ? 888_000 : 0, storage: 1_000_000 }); // over that of the class
+        store.scores = sides.map((_, i) => (high ? 888.25 + i / 4 : 8 + i)); // and about even, which shows decimals
+        store.tick = store.timeLimit ? store.timeLimit - 24 * (limited ? 149 : 20) - (high ? 23 : 0) : was.tick;
+        topbar.update(store, "open", false, true);
+        const share = document.querySelector<HTMLElement>(".standing .value")!;
+        share.textContent = high ? "100%+" : "9%";
+        for (const { e } of badges) [e.hidden, e.textContent] = [!high, "88"];
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        return { at: [boxes(".topbar, .topbar > *, .economy > *, .score > *, canvas.map"), boxes(".mapbar .renew")], text: document.querySelector(".topbar")!.textContent, high: document.querySelector<HTMLElement>(".topbar")!.offsetHeight };
+      };
+      const all = [await show(false), await show(true), await show(false)];
+      Object.assign(store, was);
+      delete store.stockpile;
+      for (const { e, hidden, text } of badges) [e.hidden, e.textContent] = [hidden, text];
+      topbar.update(store, "open", false, true);
+      return all;
+    }, limited);
+    const [low, high, again] = seen;
+    expect(high!.text).toMatch(/\d{3},\d{3}.*−8,888\/시간/);
+    // On a phone the row over the map is too narrow for its own numbers, and the button is under it.
+    const at = (seen: typeof low) => (width > 780 ? seen!.at : seen!.at[0]);
+    for (const other of [high, again]) expect(at(other), `${width} wide`).toEqual(at(low));
+    row ||= low!.high;
+    if (usual.includes(width)) expect(low!.high, `one row, ${width} wide`).toBe(row);
+  }
+  await page.setViewportSize({ width: 1280, height: 760 });
+}
+
 /** Both are in the lobby of a match that has not begun, 민수 as the host. */
 async function gather(a: Page, b: Page) {
   await join(a, "민수", "fuzaldhas");
@@ -135,6 +185,13 @@ test("two friends see what the other one does to the match", async ({ browser })
     await runs(a);
     await a.mouse.up();
     await expect(economy).toHaveClass(/active/);
+  });
+
+  await test.step("the numbers move nothing, with a time limit", async () => {
+    await b.keyboard.press("Space");
+    for (const page of [a, b]) await paused(page, true);
+    await expect(a.locator(".score")).toBeVisible();
+    for (const page of [a, b]) await still(page);
   });
   await close();
 });
@@ -401,7 +458,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
     await expect(a.locator(".topbar .renew"), "the bar is as it was without it").toHaveCount(0);
     await a.locator(".pause", { hasText: "일시정지" }).click();
     await paused(a, true);
-    for (const width of [390, 640, 700, 760, 761, 800, 1024, 1280, 1366, 1440, 1920]) {
+    for (const width of [390, 640, 700, 780, 781, 800, 1024, 1280, 1366, 1440, 1920]) {
       await a.setViewportSize({ width, height: 760 });
       const { shown, without, under } = await a.evaluate(async () => {
         const renew = document.querySelector<HTMLElement>(".mapbar .renew")!;
@@ -533,5 +590,7 @@ test("one who plays alone is told nothing of it", async ({ browser }) => {
   await expect(page.locator(".players .player:not(.opponents)")).toHaveCount(1);
   const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
   expect(seen.filter((text) => /민수|판을|배속|연결|따라 하기/.test(text))).toEqual([]);
+  await test.step("the numbers move nothing, without a time limit", () => still(page));
+  await test.step("nor with one where three nations have a score, and can surrender", () => still(page, true));
   await page.context().close();
 });

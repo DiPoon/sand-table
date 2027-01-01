@@ -61,10 +61,14 @@ export class TopBar {
     this.stockpile = item("stockpile", S.stockpile);
     this.made = item("made", S.made);
     this.spent = item("spent", S.spent);
+    // What changes as the match runs has room for the longest it gets to (style.css): the bar would wrap now and then, and move
+    // the buttons and the map under the pointer.
+    this.stockpile.dataset.room = whole(888_888);
+    this.spent.dataset.room = S.perTick("−", whole(8888));
     this.standing = el("button", "standing", this.root);
     this.standing.type = "button";
     el("span", "label", this.standing, S.nations.chip);
-    el("span", "value", this.standing);
+    el("span", "value", this.standing).dataset.room = S.nations.moreShort;
     this.standing.addEventListener("click", () => actions.nations());
 
     const controls = el("div", "controls", this.root);
@@ -114,7 +118,11 @@ export class TopBar {
     el("span", "label", this.score, S.made);
     sides.forEach((side, i) => {
       if (i) el("span", "versus", this.score, ":");
-      const value = el("span", "value", this.score, side.text);
+      const value = el("span", "value", this.score);
+      value.dataset.room = "888";
+      // Decimals tell two sides apart that are about even. Then they are smaller, and not wider.
+      const long = side.text.replace(/\D/g, "").length + (/\D/.test(side.text) ? 0.7 : 0);
+      el("span", "", value, side.text).style.fontSize = `${Math.min(1, 3 / long)}em`;
       value.style.borderColor = factionColor(side.id);
       value.classList.toggle("leads", side.score === best);
     });
@@ -125,7 +133,7 @@ export class TopBar {
     const mine = store.joined ? standings(store).find((s) => s.id === store.factionId) : undefined;
     this.standing.hidden = !mine; // after a defeat it still opens the list of the others
     if (!mine) return;
-    const share = mine.fallen ? "—" : kept(mine.share);
+    const share = mine.fallen ? "—" : mine.share > 1000 ? S.nations.moreShort : kept(mine.share);
     const value = this.standing.querySelector(".value")!;
     if (value.textContent !== share) value.textContent = share;
     this.standing.classList.toggle("near", mine.near && !mine.fallen);
@@ -157,6 +165,8 @@ export class TopBar {
     this.remaining.parentElement!.hidden = !limit && !ended;
     this.remaining.parentElement!.title = ended ? "" : S.remainingHint;
     this.remainingLabel.textContent = ended ? S.ended : S.remaining;
+    // The hours are left out at midnight.
+    this.remaining.dataset.room = ended || !limit ? "" : span(24 * Math.floor((limit - 1) / 24) + 23);
     this.remaining.textContent = ended ? (played ? whyEnded(store) : "") : span(limit - tick);
     this.remaining.classList.toggle("short", !ended && limit - tick <= LAST_DAYS);
 
@@ -169,6 +179,8 @@ export class TopBar {
     this.stockpile.parentElement!.title = S.stockpileHint(whole(stock), whole(storage), whole(elsewhere));
     this.stockpile.classList.toggle("dry", runDry(store)); // as the news of it has it: what the hubs hold
     this.made.textContent = S.madeOf(whole(made), whole(potential));
+    const most = whole(Math.max(potential, 888));
+    this.made.dataset.room = S.madeOf(most, most);
     this.made.classList.toggle("wasting", wasted >= 1);
     const hint = S.madeHint(whole(made), whole(potential), whole(wasted));
     this.made.parentElement!.title = hint;
