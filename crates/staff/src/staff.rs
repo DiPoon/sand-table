@@ -4,10 +4,11 @@ use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use sim::{ArmyId, DivisionId, FactionId, MAX_PATH, ProvinceId, WorkId};
+use sim::{ArmyId, DivisionId, FactionId, MAX_PATH, Membership, ProvinceId, WorkId};
 use view::View;
 
 use crate::army::{self, Army};
+use crate::charge::{Bundle, Charge, Partner, Share};
 use crate::chase::Chase;
 use crate::costs::HomeCosts;
 use crate::desk::Desk;
@@ -18,7 +19,7 @@ use crate::map::Map;
 use crate::order::{Order, Refusal};
 use crate::path::Pathfinder;
 use crate::placement::Pairs;
-use crate::plans::{Deferred, Plans, Waiting};
+use crate::plans::{Change, Deferred, Plans, Waiting};
 use crate::production::{AutoWork, Lack, Line, Production, ProductionList, Receiver, Standing};
 use crate::restart::{self, Resumed};
 use crate::supply::Segments;
@@ -71,6 +72,27 @@ pub struct Staff {
     dissolving: BTreeMap<u32, ArmyId>,
     /// 지금까지 낸 이동과 정지와 편입과 해체의 수. 마지막 것의 번호이기도 하다.
     given: u32,
+    /// 여럿이 맡은 나라에서 이 참모가 맡은 것. 혼자 맡은 나라면 없고, 모두 이 참모의 것이다.
+    charge: Option<Charge>,
+    /// 같은 나라를 맡은 다른 사람들. 자리의 번호 순이다.
+    partners: Vec<Partner>,
+}
+
+/// 새 뷰를 따라가고 나서, 그 틱을 마저 볼 때 쓰는 것.
+struct Followed {
+    /// 해체된 군단.
+    gone: Vec<ArmyId>,
+    /// 서버에 있는 길을 그대로 따르기로 한 사단.
+    kept: Vec<DivisionId>,
+}
+
+/// 나라 전체의 책상: 내 것에 친구들의 것을 더했다. 혼자 맡은 나라면 내 것 그대로다.
+fn joined<'a>(own: &'a Desk, partners: &[Partner], pick: fn(&Staff) -> &Desk) -> Cow<'a, Desk> {
+    let mut whole = Cow::Borrowed(own);
+    for partner in partners {
+        whole.to_mut().take_in(pick(&partner.staff));
+    }
+    whole
 }
 
 /// 사단에게 낸 이동이나 정지.
@@ -128,6 +150,8 @@ impl Staff {
             joining: BTreeMap::new(),
             dissolving: BTreeMap::new(),
             given: 0,
+            charge: None,
+            partners: Vec::new(),
         }
     }
 
@@ -173,6 +197,59 @@ impl Staff {
         pending: &[sim::Order],
         plans: Option<&Plans>,
     ) -> Self {
+        let (mut staff, gone) = Self::begin(map, faction, view, pending, plans);
+        let (ground, desk) = ((&staff.map, &staff.segments), &staff.desk);
+        staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
+        staff
+    }
+
+    /// 여럿이 맡은 나라에 접속했다. [`Staff::restart`]와 같고, 맡은 것만 다룬다. `view`와 `pending`은 나라 전체의 것이다.
+    pub fn restart_sharing(
+        map: Map,
+        faction: FactionId,
+        view: &View,
+        pending: &[sim::Order],
+        plans: Option<&Plans>,
+        charge: Charge,
+        others: Vec<Share>,
+    ) -> Self {
+        let seen = charge.narrow(view);
+        let (mut staff, mut gone) = Self::begin(map, faction, &seen, pending, plans);
+        for share in others {
+            let (partner, lost) = staff.partner(share, view, pending);
+            staff.partners.push(partner);
+            gone.extend(lost);
+        }
+        staff.partners.sort_unstable_by_key(|p| p.seat);
+        let works = charge.works;
+        staff.charge = Some(charge);
+        let others = staff.partners.iter();
+        let mut others = others.filter(|p| p.staff.runs_works());
+        let wishes = if works {
+            plans
+        } else {
+            others.next().and_then(|p| p.plans.as_ref())
+        };
+        let ground = (&staff.map, &staff.segments);
+        let production = Production::resume(ground, &staff.nation(), view, pending, wishes, &gone);
+        staff.production = production;
+        if !works && let Some(plans) = plans {
+            staff.production.mark(&plans.wishes);
+        }
+        for i in 0..staff.partners.len() {
+            staff.heed(i);
+        }
+        staff
+    }
+
+    /// [`Staff::restart`]에서 작전의 몫: 책상과, 기다리는 이동. 그사이에 해체된 군단들도 돌려준다.
+    fn begin(
+        map: Map,
+        faction: FactionId,
+        view: &View,
+        pending: &[sim::Order],
+        plans: Option<&Plans>,
+    ) -> (Self, Vec<ArmyId>) {
         let mut staff = Self::new(map, faction);
         let (chart, pathfinder) = (&staff.map, &mut staff.pathfinder);
         let resumed = restart::resume(chart, pathfinder, faction, view, pending, plans);
@@ -188,10 +265,9 @@ impl Staff {
         // 맡긴 계획이 이 틱의 것이어도 본다. 돌아와서 이동을 다음 뷰로 미룬 채 또 끊겼을 수 있다.
         let buffers = (&mut staff.pathfinder, &mut staff.pairs, &mut staff.costs);
         staff.desk.mark_uneven(&staff.map, buffers);
-        let (ground, desk) = ((&staff.map, &staff.segments), &staff.desk);
-        staff.production = Production::resume(ground, desk, view, pending, plans, &gone);
         // 기다리는 이동을 이 참모가 낸 것처럼 적는다. 같은 것을 또 내지 않고, 바꾸면 새로 낸다.
         let waiting = restart::marches(pending).into_iter();
+        let waiting = waiting.filter(|&(id, _)| view.division(id).is_some());
         let waiting = waiting.map(|(id, (path, afresh))| {
             let sent = Sent {
                 turned: false,
@@ -212,7 +288,7 @@ impl Staff {
         if settled && !staff.due().is_empty() {
             staff.put_off();
         }
-        staff
+        (staff, gone)
     }
 
     /// 새 뷰를 본다. 뷰의 프로빈스는 지도와 수가 같아야 한다.
@@ -220,9 +296,64 @@ impl Staff {
     /// 접속해 있는 동안에는 틱마다 빠짐없이 보인다. 계산이 밀려 틱을 건너뛰어도 되지만, 그사이에 있었던 일은 앞뒤의 뷰에서
     /// 알아낼 수 있는 만큼만 따라가고, 서버에 닿지 않은 직접 명령은 사라진다.
     pub fn observe(&mut self, view: &View) {
+        let mut followed = Vec::from([self.follow(view)]);
+        for partner in &mut self.partners {
+            followed.push(partner.staff.follow(view));
+        }
+        let gone: Vec<_> = followed.iter().flat_map(|f| &f.gone).copied().collect();
+        for &army in &gone {
+            self.production.forget_corps(army);
+        }
+        // 없어진 군단의 칸은 남은 군단이 이번에 나눠 맡는다. 자리를 정한 다음에 따져야 전선 채우기가 곧 찰 칸에 사단을 만들지 않는다.
+        if !gone.is_empty() {
+            self.decide();
+            for partner in &mut self.partners {
+                partner.staff.decide();
+            }
+        }
+        let pick = if gone.is_empty() {
+            Self::observed_desk
+        } else {
+            Self::latest_desk
+        };
+        let own = match &self.decided {
+            Some(decided) if !gone.is_empty() => decided,
+            _ => &self.desk,
+        };
+        let mut out = Vec::new();
+        self.production.observe(
+            &self.map,
+            &self.segments,
+            &joined(own, &self.partners, pick),
+            view,
+            &mut out,
+        );
+        for army in gone {
+            self.production.forget_given_up(army);
+        }
+        // 생산을 맡지 않았으면 맡은 사람의 참모가 무엇을 할지 따라 볼 뿐이고, 시키지는 않는다.
+        if self.runs_works() {
+            self.postings.append(&mut out);
+        }
+        let forbidden = self.production.seaways.forbidden();
+        let troubled = self.production.supply.troubled(view, forbidden);
+        let mut followed = followed.into_iter();
+        if let Some(own) = followed.next() {
+            self.finish(view, own.kept, &troubled);
+        }
+        for (partner, theirs) in self.partners.iter_mut().zip(followed) {
+            partner.staff.finish(view, theirs.kept, &troubled);
+            partner.staff.commands(); // 낸 것으로 치기만 한다. 진짜는 그 사람의 참모가 낸다
+        }
+    }
+
+    /// 새 뷰의 전황을 책상에 옮긴다. 생산과 함대는 아직 보지 않는다.
+    fn follow(&mut self, view: &View) -> Followed {
+        let seen = self.seen(view);
+        let view = &*seen;
+        let (mut gone, mut kept) = (Vec::new(), Vec::new());
         // 해체된 군단에 정해 둔 것은 잊는다. 일을 따라가며 그 군단의 것으로 다시 적는 것(취소한 창설)까지, 다 따라간 뒤에도 한 번
         // 더 지운다.
-        let (mut gone, mut kept) = (Vec::new(), Vec::new());
         if self.desk.tick != Some(view.tick) {
             let held = self.held_ways(view);
             gone = self.desk.dissolved(view);
@@ -231,9 +362,6 @@ impl Staff {
                 self.desk = decided;
             }
             self.desk.disband(&self.map);
-            for &army in &gone {
-                self.production.forget_corps(army);
-            }
             let joining: Vec<_> = self.joining.values().flatten().copied().collect();
             let pathfinder = &mut self.pathfinder;
             kept = self
@@ -243,28 +371,18 @@ impl Staff {
                 self.desk.leave(army);
             }
         }
-        // 없어진 군단의 칸은 남은 군단이 이번에 나눠 맡는다. 자리를 정한 다음에 따져야 전선 채우기가 곧 찰 칸에 사단을 만들지 않는다.
-        if !gone.is_empty() {
-            self.decide();
-        }
-        let decided = self.decided.as_ref().filter(|_| !gone.is_empty());
-        self.production.observe(
-            &self.map,
-            &self.segments,
-            decided.unwrap_or(&self.desk),
-            view,
-            &mut self.postings,
-        );
-        for army in gone {
-            self.production.forget_given_up(army);
-        }
-        let forbidden = self.production.seaways.forbidden();
-        let troubled = self.production.supply.troubled(view, forbidden);
+        Followed { gone, kept }
+    }
+
+    /// 새 뷰를 마저 본다: 함대가 할 일을 정하고, 낸 명령이 닿았는지 본다. `troubled`는 나라의 보급이 위험한 바다다.
+    fn finish(&mut self, view: &View, kept: Vec<DivisionId>, troubled: &BTreeSet<ProvinceId>) {
+        let seen = self.seen(view);
+        let view = &*seen;
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
         // 쫓기를 먼저 본다. 놓쳤으면 이번에 바로 제자리로 돌려보낸다.
         let pursued = self.desk.pursue(map, pathfinder, view);
         let escorted = self.desk.accompany(map, pathfinder);
-        if self.desk.patrol(map, pathfinder, view, &troubled) || pursued || escorted {
+        if self.desk.patrol(map, pathfinder, view, troubled) || pursued || escorted {
             self.decided = None;
         }
         self.recall(view);
@@ -272,6 +390,212 @@ impl Staff {
             self.sent.remove(&id); // 앞에 낸 것 대신 뷰의 길이 서버의 길이다
         }
         self.note_marching(view);
+    }
+
+    // ---- 함께 맡은 나라 ----
+
+    /// 이 참모가 보는 뷰. 여럿이 맡았으면 맡은 것만 남긴다.
+    fn seen<'a>(&self, view: &'a View) -> Cow<'a, View> {
+        match &self.charge {
+            Some(charge) => Cow::Owned(charge.narrow(view)),
+            None => Cow::Borrowed(view),
+        }
+    }
+
+    /// 생산과 보급을 맡았는가.
+    fn runs_works(&self) -> bool {
+        self.charge.as_ref().is_none_or(|charge| charge.works)
+    }
+
+    fn observed_desk(&self) -> &Desk {
+        &self.desk
+    }
+
+    /// 다음 틱에 할 일까지 정했으면 그것이다.
+    fn latest_desk(&self) -> &Desk {
+        self.decided.as_ref().unwrap_or(&self.desk)
+    }
+
+    /// 나라 전체의 책상.
+    fn nation(&self) -> Cow<'_, Desk> {
+        joined(&self.desk, &self.partners, Self::observed_desk)
+    }
+
+    /// 그 사람의 계획에서 그 사람의 참모를 되만든다. 그사이에 해체된 군단들도 돌려준다.
+    fn partner(&self, share: Share, view: &View, pending: &[sim::Order]) -> (Partner, Vec<ArmyId>) {
+        let Share {
+            seat,
+            charge,
+            plans,
+        } = share;
+        let (map, faction) = (self.map.clone(), self.desk.faction);
+        let seen = charge.narrow(view);
+        let (mut staff, gone) = Self::begin(map, faction, &seen, pending, plans.as_ref());
+        staff.charge = Some(charge);
+        let partner = Partner { seat, staff, plans };
+        (partner, gone)
+    }
+
+    /// 누가 무엇을 맡았는지가 지금 바뀌었다: 누가 넘겨줬거나, 이어받았거나, 새로 앉았다. `view`는 마지막으로 본 나라의 뷰이고
+    /// `pending`은 접수했고 아직 적용하지 않은 나라의 명령이다.
+    ///
+    /// 넘어간 것은 맡던 사람의 계획에서 떼어 맡은 사람의 책상에 더한다. 전부터 맡던 것과 계속 맡는 것은 건드리지 않는다.
+    /// `others`에는 같은 나라의 다른 사람이 빠짐없이 있다. 아무도 없으면 `charge`는 `None`이고 모두 이 참모의 것이다.
+    pub fn share(
+        &mut self,
+        view: &View,
+        pending: &[sim::Order],
+        charge: Option<Charge>,
+        others: Vec<Share>,
+    ) {
+        // 혼자이던 동안에는 모두 내 것이었다.
+        let all = Charge {
+            corps: view.armies.iter().map(|a| (a.id, a.founded)).collect(),
+            works: true,
+            ..Charge::default()
+        };
+        let before = self.charge.clone().unwrap_or_else(|| all.clone());
+        let after = charge.clone().unwrap_or(all);
+        let old = core::mem::take(&mut self.partners);
+        let mut old: BTreeMap<u32, Partner> = old.into_iter().map(|p| (p.seat, p)).collect();
+        for share in &others {
+            // 처음 보는 사람이거나, 계획을 새로 받았다.
+            let known = old.get(&share.seat).and_then(|p| p.staff.charge.clone());
+            let charge = known.unwrap_or_default();
+            let share = Share {
+                charge,
+                ..share.clone()
+            };
+            let (partner, _) = self.partner(share, view, pending);
+            old.insert(partner.seat, partner);
+        }
+        let now = |seat| others.iter().find(|s| s.seat == seat).map(|s| &s.charge);
+
+        // 내가 넘긴 것.
+        for share in &others {
+            let bundle = Bundle::between(view, &before, &share.charge);
+            if let Some(to) = old.get_mut(&share.seat).filter(|_| !bundle.is_empty()) {
+                self.hand(&mut to.staff, &bundle);
+            }
+        }
+        // 내가 받은 것과, 저희끼리 주고받은 것.
+        let seats: Vec<_> = old.keys().copied().collect();
+        for from in seats {
+            let Some(mut giver) = old.remove(&from) else {
+                continue;
+            };
+            let had = giver.staff.charge.clone().unwrap_or_default();
+            let bundle = Bundle::between(view, &had, &after);
+            if !bundle.is_empty() {
+                giver.staff.hand(self, &bundle);
+            }
+            if had.works && after.works {
+                let ground = (&self.map, &self.segments);
+                let plans = giver.plans.as_ref();
+                let marks = self.production.clone();
+                self.production =
+                    Production::resume(ground, &self.nation(), view, pending, plans, &[]);
+                self.production.keep_marks(&marks);
+            }
+            for share in others.iter().filter(|s| s.seat != from) {
+                let bundle = Bundle::between(view, &had, &share.charge);
+                if let Some(to) = old.get_mut(&share.seat).filter(|_| !bundle.is_empty()) {
+                    giver.staff.hand(&mut to.staff, &bundle);
+                }
+            }
+            old.insert(from, giver);
+        }
+        old.retain(|&seat, _| now(seat).is_some());
+        for partner in old.values_mut() {
+            partner.staff.charge = now(partner.seat).cloned();
+        }
+        self.partners = old.into_values().collect();
+        self.charge = charge;
+        if self.runs_works() && !before.works {
+            self.production.judged = None;
+        }
+    }
+
+    /// 누가 무엇을 맡았는지의 표만 바꾼다. 다음에 볼 뷰의 것이다: 새로 생긴 군단과 사단, 소속이 바뀐 사단이 누구 것인지가 적혀 있다.
+    /// 책상은 그 뷰를 보며 따라간다.
+    pub fn assume(&mut self, charge: Option<Charge>, others: &[(u32, Charge)]) {
+        self.charge = charge;
+        for partner in &mut self.partners {
+            if let Some((_, charge)) = others.iter().find(|(seat, _)| *seat == partner.seat) {
+                partner.staff.charge = Some(charge.clone());
+            }
+        }
+    }
+
+    /// 친구가 계획을 새로 맡겼다. `view`는 마지막으로 본 나라의 뷰다.
+    pub fn hear_plans(&mut self, seat: u32, plans: Plans, view: &View) {
+        let Some(i) = self.partners.iter().position(|p| p.seat == seat) else {
+            return;
+        };
+        let partner = &mut self.partners[i];
+        let mut known = partner.staff.plans();
+        known.wishes.clone_from(&plans.wishes);
+        known.waiting.clone_from(&plans.waiting);
+        let same = plans.since(&known) == Change::Nothing;
+        if same {
+            partner.plans = Some(plans);
+        } else {
+            let share = Share {
+                seat,
+                charge: partner.staff.charge.clone().unwrap_or_default(),
+                plans: Some(plans),
+            };
+            let (partner, _) = self.partner(share, view, &[]);
+            self.partners[i] = partner;
+        }
+        // 생산을 맡은 친구가 정한 것을 따라 본다.
+        let theirs = &self.partners[i];
+        if theirs.staff.runs_works()
+            && let Some(plans) = &theirs.plans
+            && !self.production.agrees(&plans.wishes)
+        {
+            let ground = (&self.map, &self.segments);
+            let marks = self.production.clone();
+            self.production =
+                Production::resume(ground, &self.nation(), view, &[], Some(plans), &[]);
+            self.production.keep_marks(&marks);
+        }
+        self.heed(i);
+    }
+
+    /// 친구가 제 군단에 정해 둔 것(먼저 채우기, 새 사단 받기)을 생산이 따르게 한다.
+    fn heed(&mut self, partner: usize) {
+        let Partner { staff, plans, .. } = &self.partners[partner];
+        let corps = staff.charge.iter().flat_map(|charge| charge.corps.keys());
+        let corps: Vec<_> = corps.copied().collect();
+        if let Some(plans) = plans {
+            self.production.follow_marks(&corps, &plans.wishes);
+        }
+    }
+
+    /// 이 참모가 맡던 것을 다른 참모에게 넘긴다.
+    fn hand(&mut self, to: &mut Self, bundle: &Bundle) {
+        let gone = self.desk.part_with(bundle);
+        to.desk.take_in(&gone);
+        for &id in &bundle.divisions {
+            if let Some(way) = self.marching.remove(&id) {
+                to.marching.insert(id, way);
+            }
+            if let Some(sent) = self.sent.remove(&id) {
+                // 번호는 낸 참모의 것이다. 받은 쪽은 답을 듣지 못하므로 다음 뷰에서 닿았는지 본다.
+                let sent = Sent {
+                    number: 0,
+                    awaited: false,
+                    ..sent
+                };
+                to.sent.insert(id, sent);
+            }
+        }
+        for joining in self.joining.values_mut() {
+            joining.retain(|id| !bundle.divisions.contains(id));
+        }
+        self.dissolving.retain(|_, id| !bundle.corps.contains(id));
+        (self.decided, to.decided) = (None, None);
     }
 
     /// 해체하라고 했는데 아직 뷰에 있는 군단은 걸어 둔 것을 그대로 잇는다. 서버가 거부했거나 명령이 아직 닿지 않은 것이다. 닿으면
@@ -367,6 +691,16 @@ impl Staff {
 
     /// 계획을 고친다. 받을 수 없으면 까닭을 돌려주고 계획은 그대로다.
     pub fn order(&mut self, order: &Order) -> Result<(), Refusal> {
+        let for_works = matches!(
+            order,
+            Order::SetProduction(_)
+                | Order::TakeWorks { .. }
+                | Order::Rally { .. }
+                | Order::ForbidWaters { .. }
+        );
+        if for_works && !self.runs_works() {
+            return Err(Refusal::NotYourCharge);
+        }
         // 목록은 사단의 일과 상관이 없다. 다음 틱에 할 일을 다시 정하지 않는다.
         match order {
             Order::SetProduction(list) if !list.sound(&self.map) => {
@@ -434,17 +768,36 @@ impl Staff {
             }
             _ => {}
         }
-        self.desk.order(&self.map, &mut self.pathfinder, order)?;
         if let Order::Assign { divisions, to } = order {
-            self.postings.push(sim::Order::Assign {
-                divisions: divisions.clone(),
-                to: *to,
-            });
+            return self.assign(divisions, *to);
         }
+        self.desk.order(&self.map, &mut self.pathfinder, order)?;
         if let &Order::DissolveCorps { army } = order {
             self.production.set_aside(army.id);
             self.postings.push(sim::Order::DissolveCorps { army });
         }
+        self.decided = None;
+        Ok(())
+    }
+
+    /// 사단의 소속을 바꾼다. 맡지 않은 사단은 건너뛴다. 친구의 군단에 넣은 사단은 다음 뷰부터 친구의 것이다.
+    fn assign(&mut self, divisions: &[DivisionId], to: Membership) -> Result<(), Refusal> {
+        let joins = |staff: &Self| match to {
+            // 책상에 없는 군단은 `Desk::named`가 처음부터 있던 군단으로 여긴다. 있는 것만 견준다.
+            Membership::Corps(corps) => staff.desk.armies.iter().any(|a| a.named() == corps),
+            _ => false,
+        };
+        let given = self.partners.iter().any(|p| joins(&p.staff));
+        let order = Order::Assign {
+            divisions: divisions.to_vec(),
+            to: if given { Membership::Independent } else { to },
+        };
+        self.desk.order(&self.map, &mut self.pathfinder, &order)?;
+        let mut divisions = divisions.to_vec();
+        if self.charge.is_some() {
+            divisions.retain(|&id| self.desk.find_division(id).is_some());
+        }
+        self.postings.push(sim::Order::Assign { divisions, to });
         self.decided = None;
         Ok(())
     }
@@ -789,7 +1142,10 @@ impl Staff {
     pub fn plans(&mut self) -> Plans {
         let due = self.due().into_iter().map(|(id, route, _)| (id, route));
         let due: BTreeMap<_, _> = due.collect();
-        let wishes = self.production.wishes();
+        let mut wishes = self.production.wishes();
+        if let Some(charge) = &self.charge {
+            wishes.keep_to(charge, &self.map);
+        }
         // 해체하라고 한 군단에 걸어 둔 것은 서버가 해체할 때까지 맡겨 둔다. 거부된 것을 듣기 전에 끊겨도 돌아온다.
         let mut desk = Cow::Borrowed(self.decided.as_ref().unwrap_or(&self.desk));
         for &id in &self.desk.leaving {
