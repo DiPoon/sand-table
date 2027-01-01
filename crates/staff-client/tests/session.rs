@@ -1183,63 +1183,97 @@ fn a_nation_shared_over_the_wire_plays_as_one_person_would() {
     }
 }
 
+/// 새 메시지를 읽고, 브라우저의 줄처럼 `receive`가 참일 때만 계획을 내보이고 맡긴다. 참이었는지를 돌려준다.
+fn react(player: &mut Player, room: &mut Room) -> bool {
+    let told = player.catch_up();
+    if told {
+        player.send(room);
+    }
+    room.settle();
+    told
+}
+
+/// 첫 나라를 둘이 맡은 판과 그 두 사람. 군단 둘은 모두 첫 사람의 것이다. 몇 틱이 지났다.
+fn two_in_a_nation(world: &World) -> (Room, [Player; 2]) {
+    let mut room = open(world.clone(), None);
+    let first = Player::join(&mut room, 1, "f1", world);
+    let second = Player::enter(&mut room, 2, "f1", true, world);
+    let client = first.id;
+    room.handle(Event::AnswerJoin {
+        client,
+        request: 1,
+        accept: true,
+    });
+    room.handle(Event::Start { client });
+    room.settle();
+    let mut players = [first, second];
+    pass(&mut room, &mut players);
+    (room, players)
+}
+
+/// 세 틱이 지나고, 두 사람이 그것을 본다.
+fn pass(room: &mut Room, players: &mut [Player]) {
+    for _ in 0..3 {
+        room.tick().unwrap();
+        room.settle();
+        for player in &mut *players {
+            react(player, room);
+        }
+    }
+}
+
+fn pause(room: &mut Room, players: &mut [Player]) {
+    let client = players[0].id;
+    room.handle(Event::SetPause {
+        client,
+        paused: true,
+    });
+    room.settle();
+    for player in players {
+        react(player, room);
+    }
+}
+
+/// 군단 둘에 사단이 둘씩 있다.
+fn two_corps() -> (World, [ArmyId; 2]) {
+    let mut world = grid(12, 3, 2, 0);
+    let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
+    for (index, at) in [0, 12, 1, 13].into_iter().enumerate() {
+        add_division(&mut world, 0, at, Some(corps[index / 2]));
+    }
+    add_division(&mut world, 1, 11, None);
+    (world, corps)
+}
+
+fn order_front(player: &mut Player, army: ArmyId) {
+    let queue = Order::Queue {
+        army,
+        order_id: 1,
+        task: Task::Front(p(0)),
+    };
+    player.order(&queue).unwrap();
+    player.order(&Order::Start { army }).unwrap();
+}
+
+/// 이 사람의 화면에 보이는 그 군단의 작전 수와, 계획에 있는 사단의 수.
+fn shown(player: &mut Player, army: ArmyId) -> (usize, usize) {
+    let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+    let corps = plan.armies.into_iter().filter(|a| a.id == army.0);
+    (corps.flat_map(|a| a.queue).count(), plan.divisions.len())
+}
+
 /// 넘겨받은 군단은 다음 틱을 기다리지 않고 받은 사람의 화면에 보이고, 그 자리에서 새로 고쳐도 하던 일이 남는다. 멈춘 판에는 다음
-/// 틱이 오지 않으므로, 브라우저의 줄처럼 `receive`가 참일 때만 계획을 내보이고 맡긴다.
+/// 틱이 오지 않는다.
 #[test]
 fn a_corps_handed_over_is_there_before_the_next_tick_and_after_a_reload() {
     for paused in [false, true] {
-        let mut world = grid(12, 3, 2, 0);
-        let corps = ["A", "B"].map(|name| add_army(&mut world, 0, name));
-        for (index, at) in [0, 12, 1, 13].into_iter().enumerate() {
-            add_division(&mut world, 0, at, Some(corps[index / 2]));
-        }
-        add_division(&mut world, 1, 11, None);
-        let mut room = open(world.clone(), None);
-        let mut first = Player::join(&mut room, 1, "f1", &world);
-        let mut second = Player::enter(&mut room, 2, "f1", true, &world);
-        room.handle(Event::AnswerJoin {
-            client: first.id,
-            request: 1,
-            accept: true,
-        });
-        room.handle(Event::Start { client: first.id });
-        room.settle();
-        let react = |player: &mut Player, room: &mut Room| {
-            if player.catch_up() {
-                player.send(room);
-            }
-            room.settle();
-        };
-        for _ in 0..3 {
-            room.tick().unwrap();
-            room.settle();
-            react(&mut first, &mut room);
-            react(&mut second, &mut room);
-        }
-        let (army, order_id) = (corps[1], 1);
-        let task = Task::Front(p(0));
-        let queue = Order::Queue {
-            army,
-            order_id,
-            task,
-        };
-        first.order(&queue).unwrap();
-        first.order(&Order::Start { army }).unwrap();
-        first.send(&mut room);
-        for _ in 0..3 {
-            room.tick().unwrap();
-            room.settle();
-            react(&mut first, &mut room);
-            react(&mut second, &mut room);
-        }
+        let (world, [_, army]) = two_corps();
+        let (mut room, mut players) = two_in_a_nation(&world);
+        order_front(&mut players[0], army);
+        players[0].send(&mut room);
+        pass(&mut room, &mut players);
         if paused {
-            room.handle(Event::SetPause {
-                client: first.id,
-                paused: true,
-            });
-            room.settle();
-            react(&mut first, &mut room);
-            react(&mut second, &mut room);
+            pause(&mut room, &mut players);
         }
 
         let what = Handed {
@@ -1247,26 +1281,33 @@ fn a_corps_handed_over_is_there_before_the_next_tick_and_after_a_reload() {
             ..Handed::default()
         };
         let to = SeatId::new(2).unwrap();
-        let client = first.id;
+        let client = players[0].id;
         room.handle(Event::HandOver { client, what, to });
         room.settle();
-        assert!(first.catch_up(), "준 사람의 화면도 바로 달라진다");
-        first.send(&mut room);
-        assert!(second.catch_up(), "받은 사람의 화면에 바로 보인다");
-        second.send(&mut room);
-        let missions = |player: &mut Player| {
-            let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
-            let armies = plan.armies.into_iter();
-            let handed = armies.filter(|a| a.id == army.0);
-            let missions = handed.flat_map(|a| a.queue).count();
-            (missions, plan.divisions.len())
-        };
-        assert_eq!(missions(&mut second), (1, 2), "paused: {paused}");
+        let [first, second] = &mut players;
+        assert!(react(first, &mut room), "준 사람의 화면도 바로 달라진다");
+        assert!(react(second, &mut room), "받은 사람의 화면에 바로 보인다");
+        assert_eq!(shown(second, army), (1, 2), "paused: {paused}");
 
         second.come_back(&mut room, 3, &world);
         second.catch_up();
-        assert_eq!(missions(&mut second), (1, 2), "paused: {paused}");
+        assert_eq!(shown(second, army), (1, 2), "paused: {paused}");
     }
+}
+
+/// 멈춘 판에서 친구가 짠 작전도 다음 틱을 기다리지 않고 보인다.
+#[test]
+fn what_a_partner_plans_in_a_paused_match_is_shown_at_once() {
+    let (world, [army, _]) = two_corps();
+    let (mut room, mut players) = two_in_a_nation(&world);
+    pause(&mut room, &mut players);
+    let [first, second] = &mut players;
+    assert_eq!(shown(second, army).0, 0);
+    order_front(first, army);
+    first.send(&mut room);
+    room.settle();
+    assert!(react(second, &mut room), "화면을 새로 그릴 까닭이 있다");
+    assert_eq!(shown(second, army).0, 1);
 }
 
 fn reference() -> PathBuf {
