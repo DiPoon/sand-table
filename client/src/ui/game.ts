@@ -13,7 +13,7 @@ import { MissionKind, TaskKind, Wait } from "../gen/sandtable/v1/staff_pb";
 import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, restAshore, together, waitBare, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
-import { peopleNews, peopleText, type Standstill, standstill } from "../people";
+import { hostNews, peopleNews, type PeopleNews, peopleText, standstill, type Standstill } from "../people";
 import { attachInput, type InputHandlers, letterOf } from "../input";
 import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
@@ -702,13 +702,20 @@ export class Game {
       const host = status.players.find((p) => p.factionId === status.hostFaction);
       const opened = steady && before.phase === MatchPhase.RUNNING && status.phase === MatchPhase.LOBBY;
       this.opened = opened && host && !this.store.isHost ? S.people.opened(this.who(host)) : "";
+      // The role may have passed meanwhile. One who comes back to another nation is the same host as before.
+      if (before.players.some((p) => p.factionId === factionId)) this.announcePeople(hostNews(before, status));
       return;
     }
     if (status.paused) this.toasts.dismiss(this.peopleToasts.get("resumed"));
-    for (const news of peopleNews(before, status, factionId)) {
+    this.announcePeople(peopleNews(before, status, factionId));
+  }
+
+  private announcePeople(all: PeopleNews[]) {
+    const { factionId } = this.store;
+    for (const news of all) {
       const who = this.who(news.who);
-      const text = peopleText(news, who);
-      const about = news.kind === "speed" || news.kind === "resumed" ? news.kind : `faction ${news.who.factionId}`;
+      const text = news.kind === "host" && news.who.factionId === factionId ? S.people.hostIsMe : peopleText(news, who);
+      const about = news.kind === "speed" || news.kind === "resumed" || news.kind === "host" ? news.kind : `faction ${news.who.factionId}`;
       this.toasts.dismiss(this.peopleToasts.get(about));
       this.peopleToasts.set(about, this.toasts.show(text));
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Absence, DefeatCause, MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
-import { peopleNews, standstill } from "./people";
+import { hostNews, peopleNews, standstill } from "./people";
 import type { Person, Player, Status } from "./store";
 
 const [ME, FRIEND] = [1, 2];
@@ -34,6 +34,19 @@ describe("what the others did to the match", () => {
     const faster = { speed: 2, speedBy: friend };
     expect(peopleNews(lobby, state({ phase: MatchPhase.LOBBY, ...faster }), ME)).toEqual([]);
     expect(peopleNews(lobby, state(faster), ME)).toEqual([]);
+  });
+
+  it("names the new host to everybody, also to that one, but not what a match begins with", () => {
+    const passed = state({ hostFaction: FRIEND });
+    for (const who of [ME, FRIEND]) {
+      expect(peopleNews(state(), passed, who)).toEqual([{ kind: "host", who: friend }]);
+      expect(peopleNews(passed, state(), who)).toEqual([{ kind: "host", who: me }]);
+    }
+    expect(peopleNews(state(), state({ hostFaction: 0, players: [] }), ME)).not.toContainEqual(expect.objectContaining({ kind: "host" }));
+    expect(peopleNews(state({ phase: MatchPhase.LOBBY }), passed, ME)).toEqual([]);
+    expect(hostNews(state(), passed)).toEqual([{ kind: "host", who: friend }]);
+    expect(hostNews(passed, passed)).toEqual([]);
+    expect(hostNews(state(), state({ phase: MatchPhase.LOBBY, hostFaction: FRIEND }))).toEqual([]);
   });
 
   it("is said of one who had this nation before", () => {
