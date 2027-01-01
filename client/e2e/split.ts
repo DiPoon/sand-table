@@ -10,17 +10,24 @@ import { readFileSync } from "node:fs";
  * than another, and nothing is left out. To measure again, add up the times behind the checks of a file in the logs of a run.
  */
 const SECONDS: Record<string, number> = {
+  "together.spec.ts": 300,
   "dissolve-refused.spec.ts": 160,
   "select.spec.ts": 80,
-  "guide.spec.ts": 80,
-  "cut-off.spec.ts": 60,
-  "kept-plans.spec.ts": 50,
-  "rejoin.spec.ts": 40,
+  "guide.spec.ts": 75,
+  "escort.spec.ts": 70,
+  "kept-plans.spec.ts": 60,
+  "cut-off.spec.ts": 55,
+  "receive.spec.ts": 50,
+  "orders-notices.spec.ts": 45,
+  "rejoin.spec.ts": 45,
+  "building.spec.ts": 45,
+  "formation.spec.ts": 40,
   "navy.spec.ts": 40,
-  "building.spec.ts": 40,
-  "receive.spec.ts": 40,
   "duel.spec.ts": 35,
-  "staff.spec.ts": 25,
+  "staff.spec.ts": 30,
+  "opponents.spec.ts": 30,
+  "history.spec.ts": 30,
+  "production.spec.ts": 30,
   "crossing.spec.ts": 25,
 };
 /** Any other one, and one that is new. */
