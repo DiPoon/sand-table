@@ -30,7 +30,7 @@ bin/sandtable-server --scenario north-africa --state-dir var/with-friends
 
 포트는 **8080**이다. 바꾸려면 `--addr 127.0.0.1:8090`처럼 준다. 그만하려면 그 터미널에서 `Ctrl`+`C`를 누르고, 이어 하려면 같은 폴더에서 마지막 줄을 다시 친다.
 
-`--scenario`로 판을 고른다. 판마다 `--state-dir`를 따로 준다.
+`--scenario`는 새 판이 처음 여는 지도다. 하던 판이 있는 `--state-dir`로 켜면 무엇을 주든 그 판의 지도로 이어진다. 판을 따로 두고 싶으면 `--state-dir`를 따로 준다.
 
 | `--scenario` | 나라 | 어떤 판인가 |
 |---|---|---|

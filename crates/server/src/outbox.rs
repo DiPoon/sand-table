@@ -56,6 +56,14 @@ impl Shared {
         self.waiting.get_mut(index)
     }
 
+    /// 아직 나가지 않은 것 가운데 오류만 남긴다. `Welcome`과 그 뒤의 스냅샷은 판을 처음부터 다시 말하므로 앞의 것을 받을
+    /// 까닭이 없다. 쌓이게 두면 호스트가 지도를 연타하는 것만으로 느린 사람의 접속이 끊긴다.
+    fn start_over(&mut self) {
+        self.waiting.retain(|m| matches!(m, Outgoing::Error(_)));
+        self.unread = self.waiting.len(); // 오류는 모두 센다
+        (self.status, self.snapshot) = (None, None);
+    }
+
     /// 맨 앞의 것을 꺼낸다.
     fn take(&mut self) -> Result<Outgoing, TryRecvError> {
         match self.waiting.pop_front() {
@@ -124,6 +132,9 @@ impl Outbox {
         if let Some(old) = shared.still_waiting(old) {
             *old = message;
             return Ok(());
+        }
+        if matches!(message, Outgoing::Welcome { .. }) {
+            shared.start_over();
         }
         if shared.waiting.len() >= self.capacity {
             return Err(TooSlow);

@@ -1651,6 +1651,8 @@ export const S = {
     [ErrorCode.NOT_HOST]: "호스트만 할 수 있습니다",
     [ErrorCode.INVALID_SPEED]: "고를 수 없는 배속입니다",
     [ErrorCode.INVALID_TIME_LIMIT]: "고를 수 없는 제한 시간입니다",
+    [ErrorCode.WRONG_SCENARIO]: "그 지도로 열 수 없습니다",
+    [ErrorCode.TOO_MANY_PLAYERS]: "대기실의 사람이 그 지도의 나라보다 많습니다",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
   } as Record<ErrorCode, string>,

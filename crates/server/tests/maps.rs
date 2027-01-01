@@ -47,8 +47,8 @@ fn maps(first: &str) -> Arc<Maps> {
     Maps::of(maps.collect(), None)
 }
 
-fn try_open(first: &str, dir: Option<&Path>) -> Result<Room, OpenError> {
-    Room::open(RoomConfig {
+fn config(first: &str, dir: Option<&Path>) -> RoomConfig {
+    RoomConfig {
         id: "m".into(),
         maps: maps(first),
         seed: 1,
@@ -57,7 +57,11 @@ fn try_open(first: &str, dir: Option<&Path>) -> Result<Room, OpenError> {
         snapshot_interval: 4,
         speeds: vec![Duration::from_secs(3600); 3],
         fill: true,
-    })
+    }
+}
+
+fn try_open(first: &str, dir: Option<&Path>) -> Result<Room, OpenError> {
+    Room::open(config(first, dir))
 }
 
 fn open(first: &str, dir: Option<&Path>) -> Room {
@@ -249,6 +253,44 @@ fn a_map_picked_by_the_host_reaches_everybody() {
     room.seat(vacant[0].0, line);
     room.tick().unwrap();
     assert_eq!(room.state().tick, 1);
+}
+
+/// 같은 나라가 있는 사람부터 앉고, 나머지는 나라의 번호가 아니라 들어온 차례대로 앉는다.
+#[test]
+fn whoever_has_no_such_faction_sits_in_the_order_of_coming() {
+    let from = Map::new(world("from", &["d", "c", "b"], None), Vec::new());
+    let to = Map::new(world("to", &["b", "y", "z"], None), Vec::new());
+    let mut room = Room::open(RoomConfig {
+        maps: Maps::of(vec![from, to], None),
+        ..config("three", None)
+    })
+    .unwrap();
+    let mut people = ["c", "d", "b"].map(|key| (key, None));
+    for (id, (key, person)) in (1..).zip(&mut people) {
+        *person = Some(Person::join(&mut room, id, key));
+    }
+    let mut people = people.map(|(_, person)| person.unwrap());
+    pick(&mut room, &people[0], "to");
+    assert_eq!(people.each_mut().map(|p| p.at().1), ["y", "z", "b"]);
+}
+
+/// 호스트가 지도를 아무리 바꿔도, 받지 못하고 있는 사람의 접속은 끊기지 않는다. 마지막 지도만 받는다.
+#[test]
+fn changing_the_map_over_and_over_drops_nobody() {
+    let mut room = open("three", None);
+    let host = Person::join(&mut room, 1, "a");
+    let mut guest = Person::join(&mut room, 2, "b");
+    for _ in 0..200 {
+        pick(&mut room, &host, "two");
+        pick(&mut room, &host, "three");
+    }
+    assert_eq!(
+        room.info().borrow().factions[1].player.as_deref(),
+        Some("b")
+    );
+    assert_eq!(guest.at(), ("three", "b"));
+    assert_eq!((guest.welcomes, guest.provinces), (2, Some(49)));
+    assert_eq!(guest.status().scenario, "three");
 }
 
 /// 손님, 흐르는 판, 끝난 판, 없는 지도, 자리가 모자란 지도로는 바꾸지 못한다.
@@ -473,14 +515,8 @@ fn a_match_on_an_unknown_map_is_left_alone() {
     let dir = match_dir();
     let elsewhere = Maps::only(world("elsewhere", &["a", "b"], None), Vec::new());
     let mut room = Room::open(RoomConfig {
-        id: "m".into(),
         maps: elsewhere,
-        seed: 1,
-        dir: Some(dir.path().into()),
-        hash_interval: 2,
-        snapshot_interval: 4,
-        speeds: vec![Duration::from_secs(3600)],
-        fill: true,
+        ..config("three", Some(dir.path()))
     })
     .unwrap();
     room.shutdown().unwrap();
