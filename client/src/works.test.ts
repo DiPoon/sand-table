@@ -296,6 +296,9 @@ describe("what a line of the list says", () => {
     expect(says(Line.RAISE)).toContain("창설할 허브가 없음");
     expect(says(Line.FRONT, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 생산 시설도 없음 · 빈 칸 2");
     expect(says(Line.RAISE, ProductionProgress.BARREN)).toContain("사단을 만들 땅에 재고도 생산 시설도 없음");
+    // The player gathers products at every hub: that is why no division is made there.
+    expect(says(Line.FRONT, ProductionProgress.GATHERING)).toContain("사단을 만들 허브가 모두 먼저 모으는 칸이라 만들지 않음 · 빈 칸 2");
+    expect(says(Line.RAISE, ProductionProgress.GATHERING)).toContain("사단을 만들 허브가 모두 먼저 모으는 칸이라 만들지 않음");
     expect(says(Line.CONNECT, ProductionProgress.BARREN)).toContain("철도를 놓을 생산품이 모자람");
     // Nothing to raise, but not full: what is empty waits for its divisions.
     expect(says(Line.FRONT, ProductionProgress.WORKING, 0n)).toBe("자리로 돌아올 사단을 기다림");

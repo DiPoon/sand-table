@@ -271,14 +271,16 @@ test("new divisions wait in no corps, or go to the corps the player picks", asyn
     await page.waitForFunction(() => window.sandtable?.store.joined);
     await expect(page.locator(".army-receives")).toHaveCount(2);
     if (await page.locator(".pause").getAttribute("data-paused") !== "true") await pause(page); // it stops when its only player leaves
-    await page.evaluate(() => {
-      const g = window.sandtable as unknown as { store: { production: { receivers: { progress: number }[] } }; updateArmies(): void };
-      g.store.production.receivers[0].progress = 5; // NO_HUB
-      g.updateArmies();
-    });
     const blocked = page.locator(".army-receives.blocked");
-    await expect(blocked).toHaveText("새 사단 막힘");
-    await expect(blocked).toHaveAttribute("title", /허브가 없습니다/);
+    for (const [progress, why] of [[5, /허브가 없습니다/], [12, /먼저 모으는 칸/]] as const) { // NO_HUB, GATHERING
+      await page.evaluate((progress) => {
+        const g = window.sandtable as unknown as { store: { production: { receivers: { progress: number }[] } }; updateArmies(): void };
+        g.store.production.receivers[0].progress = progress;
+        g.updateArmies();
+      }, progress);
+      await expect(blocked).toHaveText("새 사단 막힘");
+      await expect(blocked).toHaveAttribute("title", why);
+    }
   });
 });
 

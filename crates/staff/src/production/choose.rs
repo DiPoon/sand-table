@@ -78,6 +78,8 @@ pub(super) struct Judgement<'a> {
     jammed: BTreeSet<ProvinceId>,
     /// 줄마다, 생산품이 닿지 않아 창설을 거둔 허브.
     avoided: Vec<(Line, ProvinceId)>,
+    /// 플레이어가 먼저 모으는 칸. 번호 순이다. 목록은 거기서 사단을 만들지 않는다.
+    rally: Vec<ProvinceId>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
     /// 무리마다, 지금 따지는 줄이 남는 것을 다 쓰는 줄이어서 들어올 것도 세는가. 사단 창설이고, 사단을 만들지 못하는 땅에서는 생산
@@ -166,6 +168,7 @@ impl Production {
                 .filter_map(|w| homes.hub[w.job.sites().0.index()])
                 .collect(),
             avoided: self.avoided.iter().map(|a| (a.line, a.hub)).collect(),
+            rally: self.supply.rally.clone(),
             choked: vec![false; pools],
             endless: vec![false; pools],
             taken: vec![false; pools],
@@ -182,7 +185,7 @@ impl Production {
                 .collect(),
             raising: works
                 .iter()
-                .filter(|w| !self.is_withdrawn(w.id))
+                .filter(|w| !self.is_withdrawn(w.id) && !self.is_parked(w.id))
                 .filter_map(|w| match w.job {
                     Job::Raise { at, army, .. } => Some((at, army)),
                     _ => None,
@@ -260,7 +263,7 @@ impl Production {
             let endless = line == Line::Raise && on && !bounded;
             let able = !matches!(
                 standing.progress,
-                Progress::NoHub | Progress::NoCorps | Progress::GivenUp
+                Progress::NoHub | Progress::Gathering | Progress::NoCorps | Progress::GivenUp
             );
             if endless && able && !unreached {
                 judgement.take_the_rest(&mustering);
@@ -321,7 +324,7 @@ impl Production {
         // 허브도 공장도 없는 땅에 남은 일은 자리를 세지 않는다.
         let idle = |id| self.supply.lack_of(id) == Some(Lack::Cut);
         let mine = self.own.iter().filter(|o| o.line == line);
-        let mine = mine.filter(|o| o.withdrawn.is_none() && !idle(o.id));
+        let mine = mine.filter(|o| o.withdrawn.is_none() && !idle(o.id) && !self.parks(o));
         let (starved, fed): (Vec<&AutoWork>, Vec<_>) = mine.partition(|o| o.starved(view));
         // 하루 넘게 받지 못한 일은 자리를 비켜 준다. 끝없이 쌓이지 않게, 비켜 주는 것도 같은 수까지다.
         let most = self.at_once(judgement);
@@ -342,7 +345,7 @@ impl Production {
         }
         for work in &view.faction.works {
             let id = work.id;
-            if self.line_of(id) != line || self.is_withdrawn(id) {
+            if self.line_of(id) != line || self.is_withdrawn(id) || self.is_parked(id) {
                 continue;
             }
             any = true;
@@ -449,6 +452,16 @@ impl Production {
         self.auto(id).is_some_and(|i| self.own[i].starved(view))
     }
 
+    /// 플레이어가 먼저 모으는 허브에서 목록이 만들던 사단인가. 모으기를 거둘 때까지 멈춰 두고, 그 몫을 떼지 않고, 군단에 올
+    /// 사단으로도 세지 않는다: 다른 허브에서 새로 만든다. 플레이어가 다시 하게 한 것은 이미 플레이어의 일이라 들지 않는다.
+    pub(super) fn parks(&self, own: &AutoWork) -> bool {
+        own.raises_at(&self.supply.rally)
+    }
+
+    pub(super) fn is_parked(&self, id: WorkId) -> bool {
+        self.auto(id).is_some_and(|i| self.parks(&self.own[i]))
+    }
+
     pub(super) fn is_withdrawn(&self, id: WorkId) -> bool {
         self.auto(id)
             .is_some_and(|i| self.own[i].withdrawn.is_some())
@@ -457,11 +470,23 @@ impl Production {
     /// 구간이 좁아 하루 내내 하나도 받지 못한 창설을 거둔다. 생산품이 모자랄 뿐이면 어디서 만들어도
     /// 같으므로 두고 기다린다. 아직 들어간 것이 없을 때만이다: 만들던 사단을 취소하면 들어간 것이 사라진다.
     /// 그 허브에서는 하루 동안 만들지 않으므로, 다음에는 다른 허브를 고른다.
+    ///
+    /// 먼저 모으는 허브의 것([`Self::parks`])도 아직 들어간 것이 없으면 거둔다. 멈춘 것이 뷰에 보인 다음이다: 명령이 가는
+    /// 사이에 들어간 것이 사라지지 않는다.
     fn withdraw(&mut self, view: &View, out: &mut Vec<Order>) {
         self.avoided
             .retain(|a| view.tick < a.since.saturating_add(STARVED_FOR));
         let mut works = Vec::new();
-        for own in &mut self.own {
+        let paused = view.faction.works.iter().filter(|w| w.paused());
+        let paused: BTreeSet<WorkId> = paused.map(|w| w.id).collect();
+        for index in 0..self.own.len() {
+            let parked = paused.contains(&self.own[index].id) && self.parks(&self.own[index]);
+            let own = &mut self.own[index];
+            if parked && own.progress == 0 && own.withdrawn.is_none() && self.list.on(own.line) {
+                own.withdrawn = Some(view.tick);
+                works.push(own.id);
+                continue;
+            }
             let held = self.held.iter().any(|h| h.id == own.id);
             let idle = own.progress == 0 && own.withdrawn.is_none() && !held;
             let Task::Raise { at, .. } = own.task else {
@@ -753,7 +778,7 @@ impl Production {
     /// 무리마다 사단 창설이 쓸 수 있는가: 새 사단을 받는 군단의 땅이고 거기에 허브가 있다. 플레이어가 창설을 취소한 군단은 뺀다.
     /// 지금 만들 것이 있는지는 보지 않는다.
     ///
-    /// 땅은 걸어서 이어진 것으로 보고, 교전 중인 허브도 센다. 철거하는 허브는 세지 않는다. 교전이 생산품의 길과 허브를 잠깐 막아도 군단의 땅은 그대로다.
+    /// 땅은 걸어서 이어진 것으로 보고, 교전 중인 허브도 센다. 철거하는 허브와 플레이어가 먼저 모으는 허브는 세지 않는다. 교전이 생산품의 길과 허브를 잠깐 막아도 군단의 땅은 그대로다.
     /// 그런 땅이 하나도 없으면 가르지 않고 모두 그렇다고 본다. 창설의 줄이 꺼져 있을 때도 그렇다.
     fn mustering(&self, j: &Judgement<'_>) -> Vec<bool> {
         if !self.list.on(Line::Raise) {
@@ -763,6 +788,7 @@ impl Production {
         let cells = || (0..j.view.provinces.len()).map(ProvinceId::from_index);
         let razed = razed_hubs(j.view);
         let hubs = cells().filter(|p| j.view.provinces[p.index()].hub > 0 && !razed.contains(p));
+        let hubs = hubs.filter(|&p| !j.gathers(p));
         let hubs: BTreeSet<Land> = hubs.filter_map(|p| lands.of_cell(p)).collect();
         let mut there: BTreeSet<Land> = BTreeSet::new();
         for id in j.desk.armies.iter().filter(|a| !a.field).map(|a| a.id) {
@@ -1067,6 +1093,10 @@ impl Judgement<'_> {
         if hubs.is_empty() {
             return Some(Raised::NoHub);
         }
+        if hubs.iter().all(|&at| self.gathers(at)) {
+            return Some(Raised::Gathering);
+        }
+        let hubs: Vec<_> = hubs.into_iter().filter(|&at| !self.gathers(at)).collect();
         let unit = self.map.unit_type(unit_type);
         let (cost, pace) = (unit.raise_cost, unit.raise_pace);
         let ticks = cost / pace;
@@ -1119,14 +1149,22 @@ impl Judgement<'_> {
         let barren = |pool: Pool| self.books.income[pool] == 0 && self.books.stock[pool] < cost;
         if hubs.is_empty() {
             Some(Raised::NoHub)
+        } else if hubs.iter().all(|&at| self.gathers(at)) {
+            Some(Raised::Gathering)
         } else if hubs
             .iter()
+            .filter(|&&at| !self.gathers(at))
             .all(|&at| self.books.pool(at).is_some_and(barren))
         {
             Some(Raised::Tried(Try::Barren))
         } else {
             None
         }
+    }
+
+    /// 플레이어가 먼저 모으는 칸인가.
+    fn gathers(&self, at: ProvinceId) -> bool {
+        self.rally.binary_search(&at).is_ok()
     }
 
     /// 이 허브가 거의 찼는가([`CROWDED`]).
@@ -1146,8 +1184,18 @@ impl Judgement<'_> {
         let (Some(own), Some(pool)) = (province.own, self.books.pool(hub)) else {
             return false;
         };
-        2 * wide(own.stock) * wide(self.books.storage[pool])
-            >= wide(self.books.stock[pool]) * wide(storage)
+        // 먼저 모으는 칸은 뺀다. 가득 찬 채로 있어, 함께 세면 쓸 수 있는 허브가 모두 빈 것으로 보인다.
+        let (mut stock, mut room) = (self.books.stock[pool], self.books.storage[pool]);
+        for &at in &self.rally {
+            let province = &self.view.provinces[at.index()];
+            // 허브가 없는 공장의 칸은 처음부터 세지 않았다([`Books::stock`]).
+            let counted = province.hub > 0 && self.books.pool(at) == Some(pool);
+            if let Some(own) = province.own.filter(|_| counted) {
+                stock -= own.stock;
+                room -= self.map.economy.storage(province.hub);
+            }
+        }
+        2 * wide(own.stock) * wide(room) >= wide(stock) * wide(storage)
     }
 
     /// 이 군단에 들어갈, 만드는 중인 사단의 수. 직접 시킨 것도 센다.
@@ -1163,6 +1211,8 @@ pub(super) enum Raised {
     Tried(Try),
     /// 이어진 허브가 없다.
     NoHub,
+    /// 이어진 허브가 모두 플레이어가 먼저 모으는 곳이다.
+    Gathering,
     /// 허브마다 한꺼번에 만들 수 있는 만큼 만들고 있거나, 생산품이 거기까지 닿지 못하고 있다.
     Busy,
 }
@@ -1174,6 +1224,8 @@ pub(super) struct Outcome {
     /// 재고가 모자랐는가. 차례가 온 무리가 하나라도 있으면 참이 든다.
     short: Option<bool>,
     no_hub: bool,
+    /// 이어진 허브가 모두 먼저 모으는 곳이었는가.
+    gathering: bool,
     /// 허브마다 만들 수 있는 만큼 만들고 있는가.
     busy: bool,
     /// 더 시킬 수 없었는가.
@@ -1203,13 +1255,14 @@ impl Outcome {
             started,
             short,
             no_hub,
+            gathering,
             busy,
             full,
             given_up: _, // 시켜 보기 전에 적는다
             barren,
             last_started: _,
         } = *self;
-        !(started || short.is_some() || no_hub || busy || full || barren)
+        !(started || short.is_some() || no_hub || gathering || busy || full || barren)
     }
 
     /// 결과 하나를 더한다. 더 시켜 볼 자리가 있으면 참이다. `None`은 벌인 일이 한도에 닿은 것이다.
@@ -1229,6 +1282,7 @@ impl Outcome {
             }
             Raised::Tried(Try::Barren) => self.barren = true,
             Raised::NoHub => self.no_hub = true,
+            Raised::Gathering => self.gathering = true,
             Raised::Busy => self.busy = true,
         }
         true
@@ -1252,6 +1306,8 @@ impl Outcome {
                 true => Progress::Saving,
                 false => Progress::Waiting,
             }
+        } else if self.gathering {
+            Progress::Gathering // 플레이어가 풀 수 있는 것을 앞세운다
         } else if self.no_hub {
             Progress::NoHub
         } else if self.barren {

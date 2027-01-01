@@ -844,6 +844,7 @@ fn progress_message(progress: Progress) -> i32 {
         Progress::Saving => pb::ProductionProgress::Saving,
         Progress::Waiting => pb::ProductionProgress::Waiting,
         Progress::NoHub => pb::ProductionProgress::NoHub,
+        Progress::Gathering => pb::ProductionProgress::Gathering,
         Progress::NoCorps => pb::ProductionProgress::NoCorps,
         Progress::NoFront => pb::ProductionProgress::NoFront,
         Progress::Crowded => pb::ProductionProgress::Crowded,

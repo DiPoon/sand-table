@@ -1831,7 +1831,9 @@ fn what_waits_at_a_hub_that_gathers_does_not_draw_on_it() {
         let mut list = game.list(&[Line::Stock, Line::Raise]);
         list.stock = 300;
         game.give(&list);
-        game.run(200);
+        game.until("그 허브에서 만들기 시작한다", 400, |game| {
+            raises_at(game, 2).first().is_some_and(|w| given(w) > 0)
+        });
         let (province, on) = (p(2), true);
         game.staff.order(&Order::Rally { province, on }).unwrap();
         let waits = |w: &Work| matches!(w.job, Job::Raise { at, .. } if at == p(2)) && w.paused();
@@ -1864,6 +1866,242 @@ fn what_waits_at_a_hub_that_gathers_does_not_draw_on_it() {
         }
         let still = game.works().iter().find(|w| w.id == work.id);
         assert!(still.is_some_and(Work::paused), "{case:?}: {still:?}");
+    }
+}
+
+/// 이 칸의 사단 창설.
+fn raises_at(game: &Match, at: usize) -> Vec<&Work> {
+    let here = |w: &&Work| matches!(w.job, Job::Raise { at: hub, .. } if hub == p(at));
+    game.works().iter().filter(here).collect()
+}
+
+/// 창설에 지금까지 들어간 것.
+fn given(work: &Work) -> i64 {
+    match work.job {
+        Job::Raise { progress, .. } => progress,
+        _ => 0,
+    }
+}
+
+/// 허브 둘이 이어진 땅(1과 2, 전선에서 가까운 것은 2)에서 목록이 2에 사단을 만들고 있다. `started`가 거짓이면 아직 들어간
+/// 것이 없다.
+fn raising_near_the_front(started: bool) -> Match {
+    let mut game = raises_near_the_front();
+    game.until("가까운 허브에서 만든다", 20, |game| {
+        raises_at(game, 2).first().is_some_and(|w| given(w) > 0)
+    });
+    if !started {
+        // 시킨 틱부터 받으므로, 들어간 것이 없는 일은 허브에 아무것도 없을 때 생긴다.
+        for work in &mut game.state.factions[0].works {
+            if let Job::Raise { progress, .. } = &mut work.job {
+                *progress = 0;
+            }
+        }
+        game.state.provinces[2].stock = 0;
+        game.look();
+    }
+    game
+}
+
+/// 같은 땅에서, 목록이 첫 창설을 막 내려는 때.
+fn raises_near_the_front() -> Match {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut world = strip(5, &[1, 2], &[0, 1, 2, 3]);
+    world.rules = data::load(&dir, "europe").unwrap().rules;
+    world.provinces[0].factory = 5;
+    let enemy = 5;
+    world.provinces[enemy].edges.push(sim::testkit::edge(4));
+    world.provinces[4].edges.push(sim::testkit::edge(enemy));
+    let army = add_army(&mut world, 0, "A");
+    add_division(&mut world, 0, 4, Some(army));
+    let mut game = Match::new(world);
+    game.order(Order::Receive { army, on: true });
+    let mut list = game.list(&[Line::Stock, Line::Raise]);
+    list.stock = 300;
+    list.per_corps = Some(2); // 하나만 더 만든다
+    list.works = 1; // 공장이 적어 한 번에 하나만 벌인다
+    game.give(&list);
+    fill(&mut game);
+    game.look();
+    game
+}
+
+/// 플레이어가 먼저 모으기를 건 허브에 이미 만들던 사단이 있으면 멈춰 두고, 그 군단의 새 사단은 다른 허브에서 만든다. 아직 들어간 것이
+/// 없으면 거둔다. 그동안 모은 것은 줄지 않고, 모으기를 거두면 멈춰 둔 것을 잇는다.
+#[test]
+fn what_was_raised_where_products_are_gathered_is_raised_elsewhere() {
+    for started in [true, false] {
+        let mut game = raising_near_the_front(started);
+        let first = raises_at(&game, 2)[0].id;
+        game.order(Order::Rally {
+            province: p(2),
+            on: true,
+        });
+        game.run(2); // 멈추라는 명령이 닿는다
+        let full = game.world().rules.economy.storage(3);
+        game.state.provinces[2].stock = full;
+        let before = game.state.divisions.len();
+        let mut elsewhere = false;
+        for _ in 0..400 {
+            game.step(Vec::new());
+            let stock = game.state.provinces[2].stock;
+            assert!(stock >= full * 95 / 100, "{started}: {}", stock / PRODUCT);
+            elsewhere |= !raises_at(&game, 1).is_empty();
+            // 멈춰 둔 것은 받지 못해 자리를 비켜 준 것이 아니다.
+            assert_eq!(game.staff.standing(Line::Raise).starved, 0);
+        }
+        assert!(elsewhere, "{started}");
+        assert!(game.state.divisions.len() > before, "{started}");
+        let kept = raises_at(&game, 2);
+        if !started {
+            assert!(kept.is_empty(), "{kept:?}");
+            continue;
+        }
+        assert!(kept.len() == 1 && kept[0].id == first && kept[0].paused());
+        let stood = given(kept[0]);
+        let (province, on) = (p(2), false);
+        game.order(Order::Rally { province, on });
+        game.until("멈춰 둔 것을 잇는다", 60, |game| {
+            let first = raises_at(game, 2).into_iter().find(|w| w.id == first);
+            first.is_some_and(|w| given(w) > stood)
+        });
+    }
+}
+
+/// 군단까지 걸어갈 허브가 모두 먼저 모으는 곳이면 목록은 사단을 만들지 않고, 군단마다 그 까닭을 말한다. 아래의 줄은 기다리지 않는다.
+#[test]
+fn a_land_where_every_hub_gathers_raises_nothing_and_says_why() {
+    let mut game = raising_near_the_front(false);
+    let army = game.state.armies[0].id;
+    for at in [1, 2] {
+        let (province, on) = (p(at), true);
+        game.order(Order::Rally { province, on });
+    }
+    game.run(30);
+    assert!(raises_at(&game, 1).is_empty() && raises_at(&game, 2).is_empty());
+    assert_eq!(game.progress(Line::Raise), Progress::Gathering);
+    assert_eq!(receives(&game, army), Progress::Gathering);
+    // 군단마다의 수가 없으면 사단 창설은 끝이 없지만, 만들 수 없는 동안에는 남는 것을 아래의 줄이 쓴다.
+    let mut list = game.list(&[Line::Stock, Line::Raise, Line::Factories]);
+    list.stock = 300;
+    let raise = list.lines.iter().position(|l| l.0 == Line::Raise).unwrap();
+    let raise = list.lines.remove(raise);
+    let stock = list.lines.iter().position(|l| l.0 == Line::Stock).unwrap();
+    list.lines.insert(stock + 1, raise);
+    game.give(&list);
+    game.run(30);
+    assert_eq!(game.progress(Line::Raise), Progress::Gathering);
+    assert!(!game.staff.standing(Line::Factories).unreached);
+    assert!(!game.auto(Line::Factories).is_empty());
+    let (province, on) = (p(1), false);
+    game.order(Order::Rally { province, on });
+    game.until("거둔 허브에서 만든다", 60, |game| {
+        !raises_at(game, 1).is_empty()
+    });
+    assert!(raises_at(&game, 2).is_empty());
+}
+
+/// 먼저 모으는 허브가 가득 차 있다고 해서 다른 허브가 빈 것으로 보이지 않는다: 재고가 평균의 절반이 안 되는 허브에서는 만들지
+/// 않는데, 그 평균에서 모으는 곳을 뺀다.
+#[test]
+fn a_hub_that_gathers_does_not_make_the_others_look_empty() {
+    let mut game = raising_near_the_front(false);
+    let (province, on) = (p(2), true);
+    game.order(Order::Rally { province, on });
+    let mut list = game.staff.production().clone();
+    list.stock = 100;
+    game.give(&list);
+    let full = game.world().rules.economy.storage(3);
+    let mut raised = false;
+    for _ in 0..30 {
+        (game.state.provinces[1].stock, game.state.provinces[2].stock) = (full / 5, full);
+        game.step(Vec::new());
+        raised |= !raises_at(&game, 1).is_empty();
+    }
+    assert!(raised, "{:?}", game.progress(Line::Raise));
+}
+
+/// 플레이어가 직접 시킨 창설은 먼저 모으는 허브에서도 그대로 간다. 목록이 멈추거나 거두지 않는다.
+#[test]
+fn what_the_player_raises_where_products_are_gathered_goes_on() {
+    let mut game = raising_near_the_front(true);
+    let (province, on) = (p(2), true);
+    game.order(Order::Rally { province, on });
+    game.run(30);
+    fill(&mut game);
+    game.look();
+    let count = 1.try_into().unwrap();
+    game.step(vec![Basic::Raise {
+        at: p(2),
+        unit_type: sim::UnitTypeId(0),
+        count,
+        army: None,
+        by: None,
+    }]);
+    let id = game.works().iter().find(|w| w.by.is_none()).unwrap().id;
+    game.until("직접 시킨 것이 나온다", 600, |game| {
+        game.works().iter().all(|w| w.id != id)
+    });
+    let parked = raises_at(&game, 2);
+    assert!(parked.len() == 1 && parked[0].paused());
+    // 멈춰 둔 것을 플레이어가 다시 하게 하면 그 뒤로는 멈추지 않는다.
+    let works = vec![parked[0].id];
+    let (paused, by) = (false, None);
+    game.step(vec![Basic::PauseWorks { works, paused, by }]);
+    for _ in 0..30 {
+        game.run(1);
+        assert!(raises_at(&game, 2).iter().all(|w| !w.paused()));
+    }
+}
+
+/// 모으기를 건 다음에야 뷰에 보인 창설도 보이자마자 멈춘다: 다음에 따질 때까지 그 재고를 쓰지 않는다.
+#[test]
+fn a_division_seen_only_after_the_hub_gathers_stops_at_once() {
+    let mut game = raises_near_the_front();
+    game.run(1);
+    assert!(game.works().is_empty());
+    let late = game.lose();
+    assert!(matches!(late[..], [Basic::Raise { at, .. }] if at == p(2)));
+    let (province, on) = (p(2), true);
+    game.order(Order::Rally { province, on });
+    game.run(1); // 모으기를 건 것으로 한 번 따진다
+    game.step(late);
+    assert!(!game.works()[0].paused());
+    game.run(1);
+    assert!(game.works()[0].paused());
+}
+
+/// 떨어진 두 땅 가운데 하나의 허브를 모두 모으는 데 쓰면, 거기서 남는 것은 사단 창설의 아래 줄이 쓴다. 다른 땅에서는 여전히 사단
+/// 창설이 남는 것을 다 쓴다.
+#[test]
+fn where_every_hub_gathers_the_lines_below_use_what_is_left() {
+    for gathers in [false, true] {
+        let (mut world, corps) = split_world(&[&[0, 1], &[4, 5]]);
+        for province in &mut world.provinces {
+            province.factory = province.factory.min(3); // 더 지을 자리가 있다
+        }
+        let mut game = Match::new(world);
+        for &army in &corps {
+            game.order(Order::Receive { army, on: true });
+        }
+        for at in [4, 5, 10, 11] {
+            let (province, on) = (p(at), gathers);
+            game.order(Order::Rally { province, on });
+        }
+        let mut list = game.list(&[Line::Raise, Line::Factories]);
+        let order = |line: &Line| match line {
+            Line::Raise => 1,
+            Line::Factories => 2,
+            _ => 0,
+        };
+        list.lines.sort_by_key(|(line, _)| order(line));
+        game.give(&list);
+        fill(&mut game);
+        game.look();
+        game.run(40);
+        assert!(!raises_at(&game, 0).is_empty() || !raises_at(&game, 1).is_empty());
+        let unreached = game.staff.standing(Line::Factories).unreached;
+        assert_eq!(unreached, !gathers);
     }
 }
 
@@ -4969,6 +5207,20 @@ fn a_corps_whose_turn_does_not_come_does_not_say_that_it_is_full() {
     for tick in 1..=30 {
         game.run(1);
         assert_eq!(receives(&game, second), Progress::Barren, "{tick}틱");
+    }
+
+    // 그 땅의 허브가 모두 플레이어가 먼저 모으는 곳이면 그렇다고 말한다.
+    let (world, [first, second]) = lopsided(true);
+    let mut game = chosen(world, &[first, second]);
+    for at in (0..game.state.provinces.len()).filter(|at| at % 6 > 3) {
+        let (province, on) = (p(at), true);
+        game.order(Order::Rally { province, on });
+    }
+    let list = game.list(&[Line::Raise]);
+    game.give(&list);
+    for tick in 1..=30 {
+        game.run(1);
+        assert_eq!(receives(&game, second), Progress::Gathering, "{tick}틱");
     }
 }
 
