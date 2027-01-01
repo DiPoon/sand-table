@@ -7,7 +7,7 @@ import { S } from "../strings";
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls?: string,
-  parent?: HTMLElement,
+  parent?: Node,
   text?: string,
 ): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -25,7 +25,7 @@ export function swatch(color: string, parent?: HTMLElement): HTMLSpanElement {
 }
 
 /** Says of a player in a list that they are not there, and how, or that they read the guide. */
-export function stateTag({ absence, reading }: Player, parent: HTMLElement) {
+export function stateTag({ absence, reading }: Player, parent: Node) {
   if (absence === Absence.UNSPECIFIED) {
     if (reading) el("span", "tag reader", parent, S.people.reader);
     return;

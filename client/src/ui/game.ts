@@ -431,6 +431,8 @@ export class Game {
       fill: (fill) => this.control({ case: "setOpponents", value: { fill } }),
       limit: (ticks) => this.control({ case: "setTimeLimit", value: { ticks: BigInt(ticks) } }),
       guide: (on) => this.followAlong(on),
+      map: (scenario) => this.control({ case: "setScenario", value: { scenario } }),
+      move: (faction) => this.control({ case: "takeFaction", value: { faction } }),
     });
     this.result = new ResultCard(wrap, rematch, () => this.watchAgain(), () => this.updateChrome());
     this.confirm = new Confirm(wrap);
@@ -576,8 +578,15 @@ export class Game {
         this.toldReading = this.store.status?.players.some((p) => p.factionId === this.store.factionId && p.reading) ?? false;
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
-        if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
-        else {
+        const seat = { scenario: this.store.status?.scenario ?? "", faction: this.store.factionId };
+        const before = this.seat;
+        this.seat = seat;
+        if (this.matchKey && (this.matchKey !== this.store.matchKey || before.faction !== seat.faction)) {
+          this.startOver();
+          const nation = this.store.static!.faction(seat.faction);
+          if (before.scenario !== seat.scenario) this.toasts.show(S.map.changed(S.maps[seat.scenario] ?? seat.scenario, nation?.name || nation?.key || ""));
+          else if (this.matchKey !== this.store.matchKey) this.toasts.show(S.end.newMatch);
+        } else {
           if (this.store.whole) this.beginWatching();
           else if (lapsed.divisions) this.announce(S.lapsedDivisions(lapsed.divisions), "error", 10_000);
           if (lapsed.corps && !this.store.whole) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
@@ -679,8 +688,9 @@ export class Game {
     else this.opening = undefined; // from here on it is for the lobby
   }
 
-  /** The match of the last snapshot. */
+  /** The match of the last snapshot, and where the player was in it. */
   private matchKey = "";
+  private seat = { scenario: "", faction: 0 };
   /** The defeats already told. */
   private fallen: Status["defeats"] | null = null;
   /** The surrender sent and not refused, or -1 for one from before the page joined again: once is enough. */
@@ -766,7 +776,7 @@ export class Game {
     }
   }
 
-  /** The host opened a new match: nothing the player had in hand belongs to it. */
+  /** The host opened a new match, or the player moved to another nation in the lobby: nothing the player had in hand belongs to it. */
   private startOver() {
     this.setBox(null);
     this.setBuildTool(null);
@@ -786,7 +796,6 @@ export class Game {
     this.stories.clear();
     this.log.clear();
     this.toasts.startOver();
-    this.toasts.show(S.end.newMatch);
   }
 
   /** Watches the match that is over again. The way back is the result, as it was left. */

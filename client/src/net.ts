@@ -106,14 +106,16 @@ export interface JoinInfo {
   matchId: string;
   faction: string; // faction key
   playerName: string;
+  /** The map to open the match on, for one who opens it. The server takes them in nowhere else while it is another one. */
+  scenario?: string;
 }
 
 /**
- * The way back in after `w`: to the faction it seated us in. That is another one than we joined when the player moved in the
+ * The way back in after `w`: to the faction it seated us in. The map is the room's by now. The nation is another one than we joined when the player moved in the
  * lobby, or when the host picked a map without ours.
  */
 export const seatedAs = (join: JoinInfo, w: Welcome): JoinInfo =>
-  ({ ...join, faction: w.static?.factions[w.factionId - 1]?.key ?? join.faction });
+  ({ matchId: join.matchId, playerName: join.playerName, faction: w.static?.factions[w.factionId - 1]?.key ?? join.faction });
 
 /** What survives a page reload: who we joined as and the token that proves it. */
 export interface SavedSession extends JoinInfo {

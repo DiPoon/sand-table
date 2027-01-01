@@ -1,15 +1,17 @@
-// Lobby overlay: who is here, which nations opponents will lead, how long the match lasts, and the
+// Lobby overlay: who is here, on what map, which nations opponents will lead, how long the match lasts, and the
 // start button for the host. One who comes to a match of others that is over finds it too: there
 // the host opens the next one.
 
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { teaches } from "../guide";
+import { fetchMenu, type Menu } from "../menu";
 import { factionColor } from "../render";
-import type { Store } from "../store";
+import type { StaticInfo, Store } from "../store";
 import { S } from "../strings";
 import { el, stateTag, swatch } from "./dom";
 import { invite } from "./invite";
 import { LimitChoice } from "./limit";
+import { MapChoice } from "./map-choice";
 
 export interface LobbyActions {
   start(): void;
@@ -17,6 +19,10 @@ export interface LobbyActions {
   next(): void;
   /** Watch the match that is over. */
   watch(): void;
+  /** Pick the map, by its scenario. */
+  map(scenario: string): void;
+  /** Sit down in a nation that is free, by its key. */
+  move(faction: string): void;
   /** Pick how long the match is to last, in ticks, 0 for no limit. */
   limit(ticks: number): void;
   /** Pick whether opponents take the nations that nobody holds at the start. */
@@ -41,15 +47,26 @@ export class Lobby {
   private readonly watch: HTMLButtonElement;
   private readonly start: HTMLButtonElement;
 
+  private readonly maps: MapChoice;
+  /** What there is to pick from, once the server has told. */
+  private menu: Menu | null = null;
+  private asking = false;
+  /** One for each nation of `rowsOf`, in the order of their IDs. They stay: a button in one may be under a press. */
+  private rows: { li: HTMLElement; dot: HTMLElement; move: HTMLButtonElement }[] = [];
+  private rowsOf: StaticInfo | null = null;
+  /** Draws it as it was last told. */
+  private again = () => {};
+
   private over = false;
 
-  constructor(parent: HTMLElement, actions: LobbyActions) {
+  constructor(parent: HTMLElement, private readonly actions: LobbyActions) {
     this.root = el("div", "lobby", parent);
     this.root.hidden = true;
     const card = el("div", "lobby-card", this.root);
     el("h2", "", card, S.lobbyHeading);
     this.ended = el("p", "lobby-over", card);
     this.invite = invite(card); // above the nations, which may be more than a low window has room for
+    this.maps = new MapChoice(card, (scenario) => actions.map(scenario)); // above them too: it changes them
     this.list = el("ul", "lobby-players", card);
     // Made once: a click on it may span an update.
     const label = (this.filling = el("label", "lobby-fill", card));
@@ -93,30 +110,37 @@ export class Lobby {
       this.guide.blur();
     }
     if (this.root.hidden || !status || !st) return;
-    this.list.replaceChildren();
-    for (const p of status.players) {
-      const li = el("li", "", this.list);
-      swatch(factionColor(p.factionId), li);
-      el("span", "name", li, p.name);
-      const f = st.faction(p.factionId);
-      el("span", "faction", li, f ? f.name || f.key : "");
-      if (p.factionId === status.hostFaction) el("span", "tag", li, S.host);
-      if (p.factionId === store.factionId) el("span", "tag self", li, S.you);
-      if (status.players.length > 1) stateTag(p, li);
+    this.again = () => this.update(store, mine, later, guided, opened);
+    if (!this.menu) void this.askMenu();
+    const maps = this.menu?.maps ?? [];
+    this.maps.root.hidden = this.over || maps.length < 2;
+    this.maps.update(maps, status.scenario, store.isHost);
+    if (this.rowsOf !== st) this.build(st);
+    for (const f of st.factions) {
+      const { li, dot, move } = this.rows[f.id - 1];
+      const at = status.players.findIndex((p) => p.factionId === f.id);
+      const p = status.players[at];
+      const led = !p && status.fillWithOpponents;
+      li.hidden = !p && this.over;
+      li.className = p ? "" : led ? "opponent" : "free";
+      li.style.order = String(p ? at : status.players.length + f.id); // those who are here first
+      for (const e of [...li.children]) if (e !== dot && e !== move) e.remove();
+      const said = document.createDocumentFragment();
+      el("span", "name", said, p ? p.name : f.name || f.key);
+      if (p) {
+        el("span", "faction", said, f.name || f.key);
+        if (p.factionId === status.hostFaction) el("span", "tag", said, S.host);
+        if (p.factionId === store.factionId) el("span", "tag self", said, S.you);
+        if (status.players.length > 1) stateTag(p, said);
+      } else el("span", "tag", said, led ? S.opponent : S.free);
+      move.before(said);
+      if (p) move.blur(); // it hides, and would take the next press of a key
+      move.hidden = !!p;
     }
     // The host picks again in the lobby of the next match.
     this.filling.hidden = this.over;
     this.guiding.hidden = this.over || !teaches(st);
     this.guide.checked = guided;
-    if (status.fillWithOpponents && !this.over) {
-      const held = new Set(status.players.map((p) => p.factionId));
-      for (const f of st.factions.filter((f) => !held.has(f.id))) {
-        const li = el("li", "opponent", this.list);
-        swatch(factionColor(f.id), li);
-        el("span", "name", li, f.name || f.key);
-        el("span", "tag", li, S.opponent);
-      }
-    }
     this.fills.hidden = this.over || !status.fillWithOpponents || status.players.length >= st.factions.length;
     const host = store.isHost;
     this.fill.checked = status.fillWithOpponents;
@@ -129,5 +153,34 @@ export class Lobby {
     this.buttons.hidden = !this.over && !host;
     this.start.textContent = this.over ? S.openNext : S.start;
     this.hint.textContent = this.over ? (host ? S.lobbyOverHost : S.lobbyOverWaiting) : host ? S.lobbyHostHint : S.lobbyWaiting;
+  }
+
+  private build(st: StaticInfo) {
+    this.rowsOf = st;
+    this.list.replaceChildren();
+    this.rows = st.factions.map((f) => {
+      const li = el("li", "", this.list);
+      const dot = swatch(factionColor(f.id), li);
+      const move = el("button", "move", li, S.move);
+      move.type = "button";
+      move.title = S.moveHint(f.name || f.key);
+      move.setAttribute("aria-label", move.title);
+      move.addEventListener("click", () => this.actions.move(f.key));
+      return { li, dot, move };
+    });
+  }
+
+  /** Asked again with the next update if it fails: all but the choice of the map is there without it. */
+  private async askMenu() {
+    if (this.asking) return;
+    this.asking = true;
+    try {
+      this.menu = await fetchMenu();
+      this.again();
+    } catch (err) {
+      console.warn(err);
+    } finally {
+      this.asking = false;
+    }
   }
 }

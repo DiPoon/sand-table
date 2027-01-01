@@ -101,6 +101,7 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["north-africa", 8191, FAST, OPPONENTS],
   ["europe", 8192, FAST],
   ["duel", 8193, FAST],
+  ["north-africa", 8194, FAST, OPPONENTS],
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */
