@@ -413,6 +413,7 @@ enum ProductionProgress {
   PRODUCTION_PROGRESS_GIVEN_UP = 9; // all that is left is what the player cancelled
   PRODUCTION_PROGRESS_BARREN = 10; // there are railways to lay, and no products reach them; of the line that widens railways: it finds no way that could carry more; of those that raise divisions: where they would be raised is neither stock nor factory
   PRODUCTION_PROGRESS_IDLE = 11; // no more factories while some stand still for want of room
+  PRODUCTION_PROGRESS_GATHERING = 12; // of those that raise divisions: every hub within reach is one the player fills first (SupplyPlan.rally); of FACTORIES: every province left to build in is
 }
 
 message ProductionStanding {

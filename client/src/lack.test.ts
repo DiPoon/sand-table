@@ -149,7 +149,8 @@ describe("what frees a factory without room", () => {
       };
       const raises = store.production.list.lines.find((l) => l.kind === ProductionKind.RAISE)!.on;
       const hub = (id: number) => store.provinces[id].hub > 0;
-      const waits = (id: number) => store.supply.queued.includes(id) || (!hub(id) && store.supply.rally.includes(id));
+      // Of a hub alone in its land that the player fills up, that is what holds it up; one in a battle sends nowhere anyway.
+      const waits = (id: number) => store.supply.queued.includes(id) || ((!hub(id) || open(id)) && store.supply.rally.includes(id));
       const cut = cutOff(store, ours);
       expect(cut).toEqual(ours.filter((id) => !waits(id) && (!hub(id) || raises) && alone(id)));
       const survey = new Survey(store);
@@ -307,6 +308,31 @@ describe("what frees a factory without room", () => {
     expect(adviceFor(store, 0)).toBe("cut");
   });
 
+  it("is to let go of the hubs where the player gathers in all of them, and not to wait", () => {
+    const store = make();
+    store.supply.rally = [2];
+    for (const kind of [ProductionKind.FACTORIES, ProductionKind.RAISE]) {
+      expect(adviceFor(store, 0)).toBe("gathers");
+      turn(store, kind);
+    }
+    expect(S.advice.gathers).not.toBe(S.advice.full);
+    expect(S.advice.gathers).toContain("모으기를 거두면");
+    // While there is another, divisions are raised there and free it.
+    store.provinces[1].hub = 1;
+    store.provinces[1].own!.stock = store.storage(store.provinces[1]);
+    expect(adviceFor(store, 0)).toBe("full");
+    store.supply.rally = [1, 2];
+    expect(adviceFor(store, 0)).toBe("gathers");
+    // At the only hub of the land too: that there is no other is not what holds it up.
+    store.provinces[1].hub = 0;
+    store.supply.rally = [2];
+    expect(adviceFor(store, 2)).toBe("gathers");
+    expect(cutOff(store, [2])).toEqual([]);
+    // Where no corps receives, to let go would not help.
+    store.production.receivers = [{ army: 1, progress: ProductionProgress.GIVEN_UP }];
+    expect(adviceFor(store, 0)).toBe("noCorps");
+  });
+
   it("is that it is kept for what uses it there, and not that the hubs are full", () => {
     const store = make();
     store.supply.saving = [0];
@@ -315,6 +341,12 @@ describe("what frees a factory without room", () => {
     expect(adviceFor(store, 0)).toBe("saving");
     store.supply.pent = [0];
     expect(adviceFor(store, 0)).toBe("carry");
+    // A hub is full since the player wants it so, whatever else may use it there.
+    store.provinces[1].hub = 1;
+    store.supply.saving = [2];
+    expect(adviceFor(store, 2)).toBe("saving");
+    store.supply.rally = [2];
+    expect(adviceFor(store, 2)).toBe("kept");
   });
 
   it("is said in the panel of the province, each in its own words", () => {

@@ -1214,15 +1214,15 @@ fn a_division_of_the_list_leaves_what_is_gathered() {
     game.staffs[0].order(&order).unwrap();
     let rally = |on| Order::Rally { province: p(5), on };
     game.staffs[0].order(&rally(true)).unwrap();
-    // 공장에서 오는 것이 있는 동안에는 돌지만, 모은 것이 줄면 오는 것도 모으기가 먼저 받아 멈춘다.
-    let least = full * 85 / 100;
+    // 허브가 이것 하나뿐이라 아무것도 만들지 않고, 그 까닭을 말한다.
+    let least = full * 95 / 100;
     for _ in 0..200 {
         game.run(1);
         assert!(game.stock(5) >= least, "{}", game.stock(5));
     }
-    // 멈춘 뒤로 도로 찬다.
-    assert!(game.stock(5) >= full * 95 / 100, "{}", game.stock(5));
-    assert!(!game.state.factions[0].works.is_empty());
+    assert!(game.state.factions[0].works.is_empty());
+    let standing = game.staffs[0].standing(Line::Raise);
+    assert_eq!(standing.progress, staff::Progress::Gathering);
     game.staffs[0].order(&rally(false)).unwrap();
     game.until("it goes on", 96, |g| g.stock(5) < least);
 }

@@ -760,6 +760,13 @@ impl Production {
         if self.is_withdrawn(work.id) || (work.paused() && !turn) {
             return; // 플레이어가 멈췄거나, 재고를 채우는 동안 멈춰 뒀다
         }
+        if self.is_parked(work.id) {
+            // 먼저 모으는 칸의 재고는 목록의 창설과 공장 짓기가 쓰지 않는다. 다른 곳에서 올 것이 있어도 도는 동안은 그 재고를 헌다.
+            if held.is_none() && !work.paused() {
+                pause.push(work.id);
+            }
+            return;
+        }
         let cost = remaining(s.map, s.view, &work.job);
         if cost == 0 {
             return; // 철거에는 들지 않는다
