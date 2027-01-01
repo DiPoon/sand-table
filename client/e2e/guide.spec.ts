@@ -311,7 +311,7 @@ test("the production list starts switched on, and what is switched off stays off
   });
 
   await test.step("every line is on, and works though nobody opened the list", async () => {
-    await other.locator(".speed", { hasText: "4" }).click(); // the host since the first reload
+    await page.locator(".speed", { hasText: "4" }).click(); // still the host, after all their reloads
     await expect.poll(works, { timeout: 60_000 }).toBeGreaterThan(0);
     await economy();
     await on(6);
