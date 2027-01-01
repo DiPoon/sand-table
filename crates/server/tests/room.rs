@@ -73,12 +73,24 @@ impl Client {
     }
 }
 
+/// 나라의 이름을 제 이름으로 쓰며 들어간다.
 fn join(room: &mut Room, id: u64, faction: &str, token: &str, capacity: usize) -> Client {
+    join_as(room, id, faction, faction, token, capacity)
+}
+
+fn join_as(
+    room: &mut Room,
+    id: u64,
+    name: &str,
+    faction: &str,
+    token: &str,
+    capacity: usize,
+) -> Client {
     let (outbox, queue) = outbox::channel(capacity);
     let (dropped, drop_reason) = oneshot::channel();
     room.handle(Event::Join {
         client: ClientId(id),
-        name: faction.into(),
+        name: name.into(),
         faction: faction.into(),
         token: token.into(),
         outbox,
@@ -2390,6 +2402,59 @@ fn who_quits_or_has_lost_already_does_not_stop_the_match() {
         (status.paused.clone(), absence(&status, crimson())),
         (None, gone)
     );
+}
+
+/// 여럿이 하는 판에 첫 판 따라 하기를 읽는 사람이 있으면 멈춘 채 시작하고, 누가 읽는지와 다 읽은 것이 보인다. 다시 흐르게 하는 것은
+/// 사람이다. 혼자 하는 판은 서버가 멈추지 않는다.
+#[test]
+fn a_match_of_several_begins_paused_for_those_who_read_the_guide() {
+    let read = |room: &mut Room, client, reading| {
+        room.handle(Event::SetReading { client, reading });
+        room.settle();
+    };
+    let begin = |readers: &[u64], seated: u64| {
+        let mut room = sample_room(None);
+        let mut a = join(&mut room, 1, "azure", "", 4096);
+        let b = (seated > 1).then(|| join(&mut room, 2, "crimson", "", 4096));
+        for &client in readers {
+            read(&mut room, ClientId(client), true);
+        }
+        room.handle(Event::Start { client: a.id });
+        room.settle();
+        a.drain();
+        (room, a, b)
+    };
+    assert!(begin(&[], 2).0.is_running());
+    assert!(begin(&[1], 1).0.is_running(), "혼자 하는 판");
+
+    let (mut room, mut a, b) = begin(&[2], 2);
+    let mut speed = 1;
+    let mut seen = |room: &mut Room| {
+        // 상태는 바뀔 때에만 온다. 배속을 바꿔 새로 받는다.
+        speed = 3 - speed;
+        room.handle(Event::SetSpeed {
+            client: a.id,
+            speed,
+        });
+        room.settle();
+        let status = last_status(&a.drain().0);
+        let reading: Vec<bool> = status.players.iter().map(|p| p.reading).collect();
+        (status.paused, reading)
+    };
+    assert_eq!(seen(&mut room), (Some(Pause::Reading), vec![false, true]));
+    // 새로고침해도 읽던 사람이다.
+    room.handle(Event::Leave {
+        client: b.unwrap().id,
+    });
+    let b = join(&mut room, 3, "crimson", "", 4096);
+    assert_eq!(seen(&mut room), (Some(Pause::Reading), vec![false, true]));
+    read(&mut room, b.id, false);
+    assert_eq!(seen(&mut room), (Some(Pause::Reading), vec![false, false]));
+    press(&mut room, &b, false);
+    assert!(room.is_running());
+    // 흐르는 판에서 다시 읽는다고 멈추지 않는다.
+    read(&mut room, b.id, true);
+    assert!(room.is_running());
 }
 
 /// 대기실에서 나간 사람은 끊긴 사람으로 남지 않는다. 새 판을 열면 앞 판에서 끊긴 사람도 빠진다.

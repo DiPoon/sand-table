@@ -555,6 +555,7 @@ export class Game {
         this.confirm.close(); // what it asked about may have changed, and a yes would go on from there
         this.surrender = this.store.surrendering ? -1 : 0;
         this.guide.rejoined();
+        this.toldReading = this.store.status?.players.some((p) => p.factionId === this.store.factionId && p.reading) ?? false;
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
         if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
@@ -694,6 +695,8 @@ export class Game {
     switch (why.kind) {
       case "unattended": return S.unattended;
       case "was lost": return S.people.wasLost;
+      case "reading": return S.people.reading(why.who.map((p) => this.who(p)));
+      case "read": return S.people.allRead;
       case "paused": return S.people.paused(this.who(why.who));
       case "lost": return S.people[({ gone: "lost", silent: "silent", back: "returned" } as const)[why.now]](this.who(why.who));
     }
@@ -1450,10 +1453,22 @@ export class Game {
   /** Someone who plays against the computer and reads what to do is waited for (guide.ts). */
   private waitFor(followed: Followed | null) {
     const { status } = this.store;
+    this.tellReading(followed);
     // Without a staff nobody is ready: the match is not to go on while the player cannot order anything.
     if (status?.phase !== MatchPhase.RUNNING || this.session.staffDown) return;
     const paused = this.guide.hold(followed, { computer: status.opponents.length > 0, paused: status.paused });
     this.pause(paused);
+  }
+
+  /** What the server was last told of it on this connection. */
+  private toldReading = false;
+
+  /** Has the others know that this one reads the guide: a match of several people begins paused then (docs/protocol.md §6). */
+  private tellReading(followed: Followed | null) {
+    const { status, static: st, joined, whole } = this.store;
+    if (!joined || whole || !st) return;
+    const reading = status?.phase === MatchPhase.LOBBY ? this.guide.on && teaches(st) : followed !== null && followed.step.kind !== "done";
+    if (reading !== this.toldReading && this.session.send({ case: "setReading", value: { reading } })) this.toldReading = reading;
   }
 
   /** What the guide wants of the match, if anything. */

@@ -11,7 +11,8 @@ export type PeopleNews =
   | { kind: "speed"; who: Person; speed: number }
   /** The connection was lost, or is silent. */
   | { kind: "lost"; who: Person; silent: boolean }
-  | { kind: "back" | "left" | "joined"; who: Person };
+  /** "read": through with the guide. */
+  | { kind: "back" | "left" | "joined" | "read"; who: Person };
 
 /** Why the match stands still, as far as this player has to be told. */
 export type Standstill =
@@ -21,7 +22,11 @@ export type Standstill =
   /** The server stopped it, as this one was lost. `now` says how it is with them by now. */
   | { kind: "lost"; who: Person; now: "gone" | "silent" | "back" }
   /** The same, of this player. */
-  | { kind: "was lost" };
+  | { kind: "was lost" }
+  /** It began so for those who read the guide. `who`: the others who still do. */
+  | { kind: "reading"; who: Person[] }
+  /** Nobody does any more. */
+  | { kind: "read" };
 
 /** Somebody else may have had the nation before: one person is a nation and a name. */
 const playerOf = ({ players }: Status, who: Person): Player | undefined => players.find((p) => p.factionId === who.factionId && p.name === who.name);
@@ -42,6 +47,8 @@ export function peopleNews(before: Status, now: Status, me: number): PeopleNews[
     if (!was) news.push({ kind: "joined", who });
     else if (isThere(was) && !isThere(p)) news.push({ kind: "lost", who, silent: p.absence === Absence.SILENT });
     else if (!isThere(was) && isThere(p)) news.push({ kind: "back", who });
+    // The guide of one who is beaten ends as well, but they are not through with it.
+    else if (was.reading && !p.reading && !now.defeats.some((d) => d.factionId === p.factionId)) news.push({ kind: "read", who });
   }
   // One who was away already, and whose nation somebody else takes, does not leave now.
   for (const p of others(before)) if (isThere(p) && !playerOf(now, p)) news.push({ kind: "left", who: { factionId: p.factionId, name: p.name } });
@@ -53,6 +60,16 @@ export function standstill(status: Status | null, me: number): Standstill | null
   if (!status?.paused || status.phase !== MatchPhase.RUNNING) return null;
   const { pauseCause, turnedBy } = status;
   if (pauseCause === PauseCause.UNATTENDED) return { kind: "unattended" };
+  if (pauseCause === PauseCause.READING) {
+    const all = status.players.filter((p) => p.reading);
+    if (!all.length) return { kind: "read" };
+    // One who is silent for a moment is not through with it, and one who is gone is not to be waited for as a reader.
+    const readers = all.filter((p) => p.absence !== Absence.GONE);
+    if (!readers.length) return { kind: "lost", who: { factionId: all[0].factionId, name: all[0].name }, now: "gone" };
+    // One who is the last to read knows.
+    const who = readers.filter((p) => p.factionId !== me).map(({ factionId, name }) => ({ factionId, name }));
+    return who.length ? { kind: "reading", who } : null;
+  }
   if (!turnedBy) return null;
   const mine = isMe(turnedBy, status, me);
   if (pauseCause !== PauseCause.LOST) return mine ? null : { kind: "paused", who: turnedBy };

@@ -8,7 +8,7 @@ pub struct ClientMessage {
     /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -37,6 +37,8 @@ pub mod client_message {
         EndMatch(super::EndMatch),
         #[prost(message, tag="12")]
         LeaveMatch(super::LeaveMatch),
+        #[prost(message, tag="13")]
+        SetReading(super::SetReading),
     }
 }
 /// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
@@ -301,6 +303,13 @@ pub struct Rematch {
 /// map (Snapshot.whole). Host only; at any other time it does nothing. Who wins is decided as at the time limit.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EndMatch {
+}
+/// Whether the player reads the guide through the first match, or is going to in the lobby. A match of several people stands
+/// still from the start if one of them does, and the others see who.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetReading {
+    #[prost(bool, tag="1")]
+    pub reading: bool,
 }
 /// The player leaves for good, and closes the connection next. Without it the others hear that the connection was lost.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -941,6 +950,9 @@ pub struct Player {
     pub name: ::prost::alloc::string::String,
     #[prost(enumeration="Absence", tag="3")]
     pub absence: i32,
+    /// the guide (SetReading)
+    #[prost(bool, tag="4")]
+    pub reading: bool,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct MatchStatus {
@@ -1496,6 +1508,8 @@ pub enum PauseCause {
     Unattended = 2,
     /// the server did: turned_by, who was still in the match, lost the connection or went silent
     Lost = 3,
+    /// the server did, at the start: one of several players reads the guide. players says who still does
+    Reading = 4,
 }
 impl PauseCause {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1508,6 +1522,7 @@ impl PauseCause {
             Self::Player => "PAUSE_CAUSE_PLAYER",
             Self::Unattended => "PAUSE_CAUSE_UNATTENDED",
             Self::Lost => "PAUSE_CAUSE_LOST",
+            Self::Reading => "PAUSE_CAUSE_READING",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1517,6 +1532,7 @@ impl PauseCause {
             "PAUSE_CAUSE_PLAYER" => Some(Self::Player),
             "PAUSE_CAUSE_UNATTENDED" => Some(Self::Unattended),
             "PAUSE_CAUSE_LOST" => Some(Self::Lost),
+            "PAUSE_CAUSE_READING" => Some(Self::Reading),
             _ => None,
         }
     }

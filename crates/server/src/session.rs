@@ -254,6 +254,9 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
             },
             Some(Msg::StartMatch(_)) => Event::Start { client },
             Some(Msg::SetPause(pb::SetPause { paused })) => Event::SetPause { client, paused },
+            Some(Msg::SetReading(pb::SetReading { reading })) => {
+                Event::SetReading { client, reading }
+            }
             Some(Msg::SetSpeed(pb::SetSpeed { speed })) => Event::SetSpeed { client, speed },
             Some(Msg::SetOpponents(pb::SetOpponents { fill })) => {
                 Event::SetOpponents { client, fill }

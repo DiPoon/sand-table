@@ -94,6 +94,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         None => (pb::PauseCause::Unspecified, resumed_by.as_ref()),
         Some(Pause::Player(person)) => (pb::PauseCause::Player, Some(person)),
         Some(Pause::Unattended) => (pb::PauseCause::Unattended, None),
+        Some(Pause::Reading) => (pb::PauseCause::Reading, None),
         Some(Pause::Lost(person)) => (pb::PauseCause::Lost, Some(person)),
     };
     pb::MatchStatus {
@@ -135,6 +136,7 @@ fn player_message(player: &PlayerInfo) -> pb::Player {
         faction,
         name,
         absence,
+        reading,
     } = player;
     pb::Player {
         faction_id: u32::from(faction.get()),
@@ -144,6 +146,7 @@ fn player_message(player: &PlayerInfo) -> pb::Player {
             Some(Absence::Silent) => pb::Absence::Silent,
             Some(Absence::Gone) => pb::Absence::Gone,
         }),
+        reading: *reading,
     }
 }
 

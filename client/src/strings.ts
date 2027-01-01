@@ -1529,6 +1529,8 @@ export const S = {
     /** The connection is open: the computer may have frozen, or the line is slow. */
     silent: (who: string) => `${who}의 응답이 없어 판을 멈췄습니다.`,
     returned: (who: string) => `${subject(who)} 돌아왔습니다. 재개를 누르면 이어집니다.`,
+    reading: (who: string[]) => `${subject(who.join(", "))} 첫 판 따라 하기를 읽고 있어 판을 멈춰 두었습니다.`,
+    allRead: "첫 판 따라 하기가 끝났습니다. 재개를 누르면 시작합니다.",
     wasLost: "내 연결이 끊긴 동안 판을 멈췄습니다.",
     resumed: (who: string) => `${subject(who)} 판을 다시 흐르게 했습니다`,
     speed: (who: string, speed: number) => `${subject(who)} 배속을 ${toward(String(speed))} 바꿨습니다`,
@@ -1537,6 +1539,8 @@ export const S = {
     back: (who: string) => `${subject(who)} 돌아왔습니다`,
     left: (who: string) => `${subject(who)} 나갔습니다`,
     joined: (who: string) => `${subject(who)} 들어왔습니다`,
+    read: (who: string) => `${subject(who)} 첫 판 따라 하기를 마쳤습니다`,
+    reader: "따라 하기",
     gone: "끊김",
     quiet: "응답 없음",
   },

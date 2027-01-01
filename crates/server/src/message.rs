@@ -77,6 +77,8 @@ pub struct PlayerInfo {
     pub name: String,
     /// 자리에 없으면 어떻게 없는가.
     pub absence: Option<Absence>,
+    /// 첫 판 따라 하기를 읽고 있는가. 대기실에서는 읽으려고 하는가다.
+    pub reading: bool,
 }
 
 /// 참가자가 자리에 없는 모양. 스스로 나간 사람은 참가자가 아니다.
@@ -106,6 +108,8 @@ pub enum Pause {
     Unattended,
     /// 판을 두고 있던 이 사람의 연결이 끊기거나 조용해져서 서버가 멈췄다. 남은 사람이 기다릴지 이어 갈지 정한다.
     Lost(Person),
+    /// 여럿이 하는 판에 첫 판 따라 하기를 읽는 사람이 있어서 서버가 멈춘 채 시작했다. 누가 아직 읽는지는 참가자의 목록에 있다.
+    Reading,
 }
 
 /// 방의 상태(`MatchStatus`). 바뀔 때마다 모두에게 보낸다.

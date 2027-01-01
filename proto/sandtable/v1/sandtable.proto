@@ -21,6 +21,7 @@ message ClientMessage {
     KeepPlans keep_plans = 9;
     EndMatch end_match = 11;
     LeaveMatch leave_match = 12;
+    SetReading set_reading = 13;
   }
   // The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
   // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
@@ -209,6 +210,12 @@ message Rematch {}
 // Ends a match that nobody can play on: every faction still in it is led by an opponent, and everybody sees the whole
 // map (Snapshot.whole). Host only; at any other time it does nothing. Who wins is decided as at the time limit.
 message EndMatch {}
+
+// Whether the player reads the guide through the first match, or is going to in the lobby. A match of several people stands
+// still from the start if one of them does, and the others see who.
+message SetReading {
+  bool reading = 1;
+}
 
 // The player leaves for good, and closes the connection next. Without it the others hear that the connection was lost.
 message LeaveMatch {}
@@ -653,6 +660,7 @@ message Player {
   uint32 faction_id = 1;
   string name = 2;
   Absence absence = 3;
+  bool reading = 4; // the guide (SetReading)
 }
 
 // How a player is not there. One who left for good is no player any more.
@@ -686,6 +694,7 @@ enum PauseCause {
   PAUSE_CAUSE_PLAYER = 1; // turned_by paused it
   PAUSE_CAUSE_UNATTENDED = 2; // the server did: every player had left, or was not heard from
   PAUSE_CAUSE_LOST = 3; // the server did: turned_by, who was still in the match, lost the connection or went silent
+  PAUSE_CAUSE_READING = 4; // the server did, at the start: one of several players reads the guide. players says who still does
 }
 
 // A player as they were when they did something: the seat may be another's by now.

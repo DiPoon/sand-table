@@ -145,6 +145,13 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 첫 판 따라 하기를 읽는지, 대기실에서는 읽으려고 하는지 말한다.
+    SetReading {
+        /// 접속.
+        client: ClientId,
+        /// 읽고 있는가.
+        reading: bool,
+    },
     /// 일시정지하거나 재개한다.
     SetPause {
         /// 접속.
@@ -245,6 +252,8 @@ struct Player {
     came_with: String,
     /// 한동안 소식이 없는가([`Event::Quiet`]).
     quiet: bool,
+    /// 첫 판 따라 하기를 읽고 있는가([`Event::SetReading`]).
+    reading: bool,
     /// 마지막으로 보낸 뷰. 다음 틱의 델타는 이것과의 차이다.
     last_view: View,
     outbox: Outbox,
@@ -266,6 +275,8 @@ struct Departed {
     awaited: bool,
     /// 스스로 나갔는가.
     quit: bool,
+    /// 첫 판 따라 하기를 읽던 중인가. 같은 사람이 돌아오면 이어 읽는다.
+    reading: bool,
 }
 
 /// 상대가 앉은 자리 하나.
@@ -829,6 +840,7 @@ impl Room {
                     // 조용하던 사람은 이미 없는 사람이다. 새로 기다리지 않는다.
                     awaited: !left.quiet,
                     quit: false,
+                    reading: left.reading,
                 });
             }
             // 먼저 올린다. 접속이 닫힌 것을 본 사람이 곧바로 물어도 자리가 잡혔다고 답하지 않게.
@@ -883,10 +895,14 @@ impl Room {
     fn player_infos(&self) -> Vec<PlayerInfo> {
         let mut infos = Vec::new();
         for (index, (player, departed)) in self.players.iter().zip(&self.departed).enumerate() {
-            let (name, absence) = match (player, departed) {
-                (Some(player), _) => (&player.name, player.quiet.then_some(Absence::Silent)),
+            let (name, reading, absence) = match (player, departed) {
+                (Some(player), _) => {
+                    let silent = player.quiet.then_some(Absence::Silent);
+                    (&player.name, player.reading, silent)
+                }
                 (None, Some(gone)) if !gone.quit => {
-                    (&gone.name, (!gone.awaited).then_some(Absence::Gone))
+                    let away = (!gone.awaited).then_some(Absence::Gone);
+                    (&gone.name, gone.reading, away)
                 }
                 (None, _) => continue,
             };
@@ -894,6 +910,7 @@ impl Room {
                 faction: FactionId::from_index(index),
                 name: name.clone(),
                 absence,
+                reading,
             });
         }
         infos
@@ -1064,6 +1081,15 @@ impl Room {
             }
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
+            Event::SetReading { client, reading } => {
+                if let Some(index) = self.joined(client)
+                    && let Some(player) = &mut self.players[index]
+                    && player.reading != reading
+                {
+                    player.reading = reading;
+                    self.status_dirty = true;
+                }
+            }
             Event::SetSpeed { client, speed } => self.set_speed(client, speed),
             Event::SetTimeLimit { client, ticks } => self.set_time_limit(client, ticks),
             Event::SetOpponents { client, fill } => {
@@ -1169,6 +1195,9 @@ impl Room {
         let came_with = token.to_owned();
         let token = new_token();
         tracing::info!(name = %name, faction = faction_key, "player joined");
+        // 새로고침한 사람이 다시 말할 때까지 다 읽은 것으로 보이지 않게, 읽던 것을 이어받는다.
+        let before = self.departed[index].take();
+        let reading = before.is_some_and(|d| d.reading && d.name == name);
         self.players[index] = Some(Player {
             client,
             name,
@@ -1177,11 +1206,11 @@ impl Room {
             token: token.clone(),
             came_with,
             quiet: false,
+            reading,
             last_view: view.clone(),
             outbox,
             dropped: Some(dropped),
         });
-        self.departed[index] = None;
         self.welcome(index, token, view);
         self.status_dirty = true;
     }
@@ -1369,6 +1398,9 @@ impl Room {
         self.speed = self.first_speed();
         self.speed_by = None;
         self.departed.fill_with(|| None);
+        for player in self.players.iter_mut().flatten() {
+            player.reading = false; // 새 판에서 읽을지는 화면이 다시 말한다
+        }
         self.queue.clear();
         self.queued_per_faction.fill(0);
         self.tried_per_faction.fill(0);
@@ -1435,6 +1467,11 @@ impl Room {
         let quiet = |p: &Option<Player>| p.as_ref().is_some_and(|p| p.quiet);
         if let Some(index) = self.players.iter().position(quiet) {
             self.lose(index); // 대기실에서 조용해진 사람이다
+        }
+        // 혼자 읽는 사람은 그 화면이 스스로 기다리게 한다(client/src/guide.ts).
+        let seated = self.players.iter().flatten();
+        if seated.clone().count() > 1 && seated.clone().any(|p| p.reading) && self.is_running() {
+            self.pause(Pause::Reading);
         }
         self.status_dirty = true;
     }

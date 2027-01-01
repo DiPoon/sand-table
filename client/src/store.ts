@@ -664,6 +664,8 @@ export interface Person {
 export interface Player extends Person {
   /** How they are not there. */
   absence: Absence;
+  /** The guide, or going to in the lobby. */
+  reading: boolean;
 }
 
 export interface Defeat {
@@ -885,7 +887,7 @@ export function statusFrom(s: MatchStatus): Status {
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     timeLimit: Number(s.timeLimit),
-    players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence })),
+    players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence, reading: p.reading })),
     fillWithOpponents: s.fillWithOpponents,
     opponents: [...s.opponents],
     defeats: s.defeats.map(({ factionId, cause, heir, left }) => ({ factionId, cause, heir, left })),

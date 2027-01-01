@@ -24,9 +24,11 @@ export function swatch(color: string, parent?: HTMLElement): HTMLSpanElement {
   return s;
 }
 
-/** Says of a player in a list that they are not there, and how. */
-export function absentTag({ absence }: Player, parent: HTMLElement) {
-  if (absence !== Absence.UNSPECIFIED) el("span", "tag absent", parent, absence === Absence.GONE ? S.people.gone : S.people.quiet);
+/** Says of a player in a list that they are not there, and how, or that they read the guide. */
+export function stateTag({ absence, reading }: Player, parent: HTMLElement) {
+  if (absence === Absence.UNSPECIFIED) {
+    if (reading) el("span", "tag reader", parent, S.people.reader);
+  } else el("span", "tag absent", parent, absence === Absence.GONE ? S.people.gone : S.people.quiet);
 }
 
 /** A number of products as the screen shows it: whole, with separators. */

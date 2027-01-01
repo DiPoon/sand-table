@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { Absence, MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
+import { Absence, DefeatCause, MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
 import { peopleNews, standstill } from "./people";
 import type { Person, Player, Status } from "./store";
 
 const [ME, FRIEND] = [1, 2];
 const me = { factionId: ME, name: "민수" };
 const friend = { factionId: FRIEND, name: "영희" };
-const there = (who: Person, absence = Absence.UNSPECIFIED): Player => ({ ...who, absence });
+const there = (who: Person, absence = Absence.UNSPECIFIED): Player => ({ ...who, absence, reading: false });
 
 const state = (more: Partial<Status> = {}): Status => ({
   phase: MatchPhase.RUNNING, paused: false, pauseCause: PauseCause.UNSPECIFIED, speed: 1, tick: 0, hostFaction: ME,
@@ -83,5 +83,27 @@ describe("the others come and go", () => {
     expect(peopleNews(room([]), here, ME)).toEqual([{ kind: "joined", who: friend }]);
     expect(peopleNews(room([gone]), room([there(other)]), ME)).toEqual([{ kind: "joined", who: other }]);
     expect(peopleNews(room([], { phase: MatchPhase.LOBBY }), here, ME)).toEqual([]);
+  });
+});
+
+describe("the guide", () => {
+  const reads = (who: Person, absence?: Absence) => ({ ...there(who, absence), reading: true });
+  const begun = (...players: Player[]) => state({ players, paused: true, pauseCause: PauseCause.READING });
+
+  it("says who still reads, and that nobody does any more", () => {
+    expect(standstill(begun(there(me), reads(friend)), ME)).toEqual({ kind: "reading", who: [friend] });
+    expect(standstill(begun(there(me), reads(friend)), FRIEND), "who reads alone knows").toBeNull();
+    expect(standstill(begun(reads(me), reads(friend)), ME)).toEqual({ kind: "reading", who: [friend] });
+    expect(standstill(begun(there(me), there(friend)), ME)).toEqual({ kind: "read" });
+    expect(standstill(begun(there(me), reads(friend, Absence.SILENT)), ME), "silent for a moment").toEqual({ kind: "reading", who: [friend] });
+    expect(standstill(begun(there(me), reads(friend, Absence.GONE)), ME), "gone, and not through with it").toEqual({ kind: "lost", who: friend, now: "gone" });
+  });
+
+  it("tells when one is through with it, and not of one who was beaten", () => {
+    const [before, now] = [begun(there(me), reads(friend)), begun(there(me), there(friend))];
+    expect(peopleNews(before, now, ME)).toEqual([{ kind: "read", who: friend }]);
+    expect(peopleNews(before, now, FRIEND)).toEqual([]);
+    const defeats = [{ factionId: FRIEND, cause: DefeatCause.SURRENDERED, heir: 0, left: 0 }];
+    expect(peopleNews(before, { ...now, defeats }, ME)).toEqual([]);
   });
 });
