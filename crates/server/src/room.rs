@@ -1068,6 +1068,7 @@ impl Room {
             self.lose(place);
         }
         self.touch(place.faction); // 이제부터 총사령관의 일을 남은 사람이 한다
+        self.turn_away_unanswered(place.faction);
         self.status_dirty = true;
     }
 
@@ -1098,7 +1099,6 @@ impl Room {
     /// 끊기면 다시 표시되므로, 표시가 남지 않을 때까지 되풀이한다.
     pub fn settle(&mut self) {
         loop {
-            self.turn_away_unanswered();
             self.tell_partners();
             if !self.status_dirty {
                 break;
@@ -1204,6 +1204,7 @@ impl Room {
                     tracing::info!(name = %self.seat_at(place).name, "player quit");
                     self.drop_player(place, true);
                     self.give_up_seat(place);
+                    self.turn_away_unanswered(place.faction);
                 } else {
                     self.forget_asking(client);
                 }
@@ -1331,11 +1332,11 @@ impl Room {
             }
         };
         let nation = &mut self.nations[index];
-        let own = &nation.seats[seat.index()];
-        let returns = own.was_held_by(&caller.token) || own.was_left_by(&caller.name);
-        if nation.is_empty() && !returns {
-            // 아무도 없던 나라에 앉는 남이 이제 그 나라의 주인이다. 남은 토큰으로 묻지 않고 들어오지 못한다. 돌아온 사람이면 그대로
-            // 둔다: 회선이 끊기면 둘이 함께 끊기고, 차례로 돌아온다.
+        let proven = nation.seats[seat.index()].was_held_by(&caller.token);
+        if nation.is_empty() && !proven {
+            // 아무도 없던 나라에 앉는 사람이 이제 그 나라의 주인이다. 남은 토큰으로 묻지 않고 들어오지 못한다. 토큰으로 돌아온
+            // 사람이면 그대로 둔다: 회선이 끊기면 둘이 함께 끊기고, 차례로 돌아온다. 이름만 맞는 것으로는 모자라다: 그사이에 남이
+            // 앉았다 나갔을 수 있고, 그 사람의 토큰도 잊어야 한다.
             for seat in &mut nation.seats {
                 seat.tokens.clear();
             }

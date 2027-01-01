@@ -877,6 +877,22 @@ fn who_finds_a_nation_empty_owns_it() {
     assert_eq!(ben.error(), Some(ErrorCode::FactionTaken));
 }
 
+/// 빈 나라에 잠깐 앉았다 나간 남은, 앞에 앉던 사람이 이름으로 돌아온 뒤에 제 토큰으로 묻지 않고 들어오지 못한다.
+#[test]
+fn who_passed_through_an_empty_nation_has_to_ask_again() {
+    let mut room = open(None);
+    for client in playing(&mut room).map(|c| c.id) {
+        press(&mut room, Event::Leave { client });
+    }
+    let mut zed = walk_in(&mut room, 5, "zed", "");
+    zed.got();
+    press(&mut room, Event::Leave { client: zed.id });
+    let mut ben = walk_in(&mut room, 6, "ben", "");
+    assert!(matches!(&ben.got()[0], Outgoing::Welcome { place: at, .. } if *at == place(2)));
+    let mut again = walk_in(&mut room, 7, "zed", &zed.token);
+    assert_eq!(again.error(), Some(ErrorCode::FactionTaken));
+}
+
 /// 터널이 끊기면 둘이 함께 끊긴다. 어느 차례로 돌아오든 저마다 제 토큰으로 묻지 않고 제자리에 앉는다.
 #[test]
 fn two_who_are_cut_off_together_both_return() {
@@ -1009,6 +1025,19 @@ fn a_request_is_answered_or_sent_back_however_the_others_leave() {
     let first = walk_in(&mut room, 1, "ann", "");
     let mut asked = ask(&mut room, 2, "ben");
     press(&mut room, Event::Leave { client: first.id });
+    assert_eq!(asked.got(), []); // 새로 고침일 수 있다
+    assert_eq!(room.unanswered(), [us()]);
+    let mut first = walk_in(&mut room, 3, "ann", "");
+    assert_eq!(room.unanswered(), []);
+    let (request, _) = requests(&first.got()).pop().unwrap();
+    answer(&mut room, &first, request, true);
+    assert!(matches!(&asked.got()[0], Outgoing::Welcome { .. }));
+
+    let mut room = open(None);
+    let first = walk_in(&mut room, 1, "ann", "");
+    let mut asked = ask(&mut room, 2, "ben");
+    press(&mut room, Event::Leave { client: first.id });
+    room.turn_away_unanswered(us());
     assert_eq!(asked.error(), Some(ErrorCode::JoinRefused));
 
     let mut room = open(None);
@@ -1021,6 +1050,8 @@ fn a_request_is_answered_or_sent_back_however_the_others_leave() {
     room.settle();
     assert_eq!(asked.got(), []); // 조용할 뿐이면 답할 수도 있다
     press(&mut room, Event::Leave { client });
+    assert_eq!(room.unanswered(), [us()]);
+    room.turn_away_unanswered(us());
     assert_eq!(asked.error(), Some(ErrorCode::JoinRefused));
 
     let mut room = open(None);

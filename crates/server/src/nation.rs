@@ -94,6 +94,11 @@ impl Nation {
         self.seats.iter().all(|seat| seat.player.is_none())
     }
 
+    /// 아무도 앉아 있지 않고, 막 끊겨 기다리는 사람도 없는가.
+    pub(crate) fn is_deserted(&self) -> bool {
+        self.is_empty() && !self.seats.iter().any(Seat::is_awaited)
+    }
+
     /// 기다리던 명령이 틱에 들어갔다. 센 것을 처음으로 되돌린다.
     pub(crate) fn forget_orders(&mut self) {
         self.planned = Planned::default();
@@ -119,7 +124,7 @@ pub(crate) struct Seat {
     pub(crate) kept: Option<Kept>,
     /// 마지막으로 앉았던 사람의 토큰([`Player::token`], [`Player::came_with`]). 같은 나라에 누가 남아 있어도 이것으로 묻지 않고
     /// 돌아온다. 누가 앉아 있는 동안에는 보지 않고, 그 사람이 나가면 그 사람의 것으로 바뀐다. 아무도 없던 나라에
-    /// 앉던 적이 없는 사람이 앉으면 모두 지운다. 디스크에는 적지 않는다.
+    /// 누가 토큰 없이 앉으면 모두 지운다. 디스크에는 적지 않는다.
     pub(crate) tokens: Vec<String>,
     /// 자리를 비운 동안 이 자리에서 넘어간 것. 돌아오면 알린다.
     pub(crate) missed: Vec<HandedOver>,

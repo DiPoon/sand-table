@@ -102,19 +102,27 @@ impl Room {
         self.phase == Phase::Lobby && free
     }
 
-    /// 답할 사람이 다 떠난 나라에서 기다리던 청을 돌려보낸다. 이제 그 나라에는 청하지 않고 앉을 수 있다.
+    /// 기다리는 청이 있는데 답할 사람이 다 떠난 나라. 번호 순이다.
     ///
-    /// 사람은 여러 길로 떠난다(나가기, 끊김, 쫓겨남, 느려서 끊김). 그래서 떠나는 곳마다가 아니라 일을 마칠 때마다 본다.
-    pub(super) fn turn_away_unanswered(&mut self) {
-        for nation in &mut self.nations {
-            let awaited = nation.seats.iter().any(Seat::is_awaited);
-            if !nation.is_empty() || awaited {
-                continue;
-            }
-            for asked in nation.asking.drain(..) {
-                let why = "nobody is left to answer the request";
-                asked.caller.refuse(ErrorCode::JoinRefused, why);
-            }
+    /// 떠난 사람이 새로고침한 것이면 곧 돌아와 답한다. 그래서 바로 돌려보내지 않는다. 얼마나 기다릴지는 루프가 정하고, 다
+    /// 기다렸으면 [`Room::turn_away_unanswered`]를 부른다. 시작한 판에서 막 끊긴 사람은 [`Room::awaited`]가 이미 기다린다.
+    /// 어떻게 떠났는지는 보지 않으므로(끊김, 쫓겨남, 느려서 끊김) 빠지는 길이 없다.
+    pub fn unanswered(&self) -> Vec<FactionId> {
+        let nations = self.nations.iter().enumerate();
+        let left = nations.filter(|(_, nation)| !nation.asking.is_empty() && nation.is_deserted());
+        left.map(|(index, _)| FactionId::from_index(index))
+            .collect()
+    }
+
+    /// 답할 사람이 다 떠난 나라에서 기다리던 청을 돌려보낸다. 이제 그 나라에는 청하지 않고 앉을 수 있다.
+    pub fn turn_away_unanswered(&mut self, faction: FactionId) {
+        let nation = &mut self.nations[faction.index()];
+        if !nation.is_deserted() {
+            return;
+        }
+        for asked in nation.asking.drain(..) {
+            let why = "nobody is left to answer the request";
+            asked.caller.refuse(ErrorCode::JoinRefused, why);
         }
     }
 
