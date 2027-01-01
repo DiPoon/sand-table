@@ -688,8 +688,8 @@ input {
 .join-narrow {
   display: none;
 }
-/* As wide as the large phones are on their side, those are low. */
-@media (max-width: 860px), (max-height: 480px) {
+/* A large phone on its side is wider, but low. So may the window of a PC be, which has a mouse. */
+@media (max-width: 860px), (max-height: 480px) and (pointer: coarse) {
   /* Stays at the top: the page may open scrolled down to the name. */
   .join-narrow {
     display: block;
