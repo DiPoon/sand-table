@@ -58,8 +58,8 @@ impl Nation {
         }
     }
 
-    /// 같은 지도에서 새 판을 연다. 앉은 사람과 시나리오에 적힌 방침은 남고, 나머지는 앞 판의 것이라 버린다. 맡은 것은 모두
-    /// 총사령관인 `commander`의 것에서 다시 시작한다. `state`는 새 판의 처음 상태다.
+    /// 같은 지도에서 새 판을 연다. 앉은 사람과 시나리오에 적힌 방침은 남고, 나머지는 앞 판의 것이라 버린다. 스스로 나간 사람의
+    /// 자리도 비운다. 맡은 것은 모두 총사령관인 `commander`의 것에서 다시 시작한다. `state`는 새 판의 처음 상태다.
     pub(crate) fn begin_again(&mut self, state: &State, faction: FactionId, commander: SeatId) {
         self.led = false;
         self.opponent = None;
@@ -73,9 +73,16 @@ impl Nation {
                 player.reading = false; // 새 판에서 읽을지는 화면이 다시 말한다
             }
         }
+        let shared = self.seats.len() > 1;
         if self.is_empty() {
             self.start_over();
-        } else if self.seats.len() > 1 {
+        } else if shared {
+            for seat in &mut self.seats {
+                if seat.quit {
+                    *seat = Seat::default();
+                }
+            }
+            self.drop_unused();
             self.crew = Crew::new(commander);
             self.crew.claim_all(state, faction, commander);
             self.version += 1;
@@ -87,6 +94,13 @@ impl Nation {
         self.seats = vec![Seat::default()];
         self.crew = Crew::new(SeatId::FIRST);
         self.version += 1;
+    }
+
+    /// 끝에 남은, 아무도 앉은 적이 없는 자리를 없앤다. 앞의 자리는 남의 번호가 바뀌지 않게 빈 채로 둔다.
+    pub(crate) fn drop_unused(&mut self) {
+        while self.seats.len() > 1 && self.seats.last().is_some_and(|seat| !seat.used) {
+            self.seats.pop();
+        }
     }
 
     /// 아무도 앉아 있지 않은가.
@@ -118,6 +132,8 @@ pub(crate) struct Seat {
     pub(crate) name: String,
     /// 지금 앉아 있는 사람.
     pub(crate) player: Option<Player>,
+    /// 마지막으로 앉은 사람이 스스로 나갔는가. 새 판을 열 때 그 자리를 비운다.
+    pub(crate) quit: bool,
     /// 시작한 판에서 이 자리를 비운 사람. 지금 누가 앉아 있으면 `None`이다.
     pub(crate) departed: Option<Departed>,
     /// 맡아 둔 계획. 자리를 비워도 이 판이 있는 동안 남는다.
@@ -234,6 +250,8 @@ pub(crate) struct Turn {
     pub(crate) place: Place,
     pub(crate) name: String,
     pub(crate) order: u64,
+    /// 총사령관이었는데 나간 사이에 그 일이 남에게 넘어갔는가. 돌아오면 되찾는다.
+    pub(crate) commanded: bool,
 }
 
 /// 상대가 앉은 자리 하나.

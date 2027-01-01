@@ -256,6 +256,7 @@ impl Game {
     }
 
     /// 같은 나라를 맡은 사람이 계획을 맡겼다. 읽을 수 없으면(버전이 다른 화면) 그 사람의 계획을 모르는 것이다.
+    /// 그 자리의 사람이 바뀌어 서버가 비우라고 보낸 빈 것도 그렇다.
     /// 읽었으면 참이다: 화면에 보이는 그 사람의 작전이 달라졌을 수 있다.
     fn hear_plans(&mut self, seat: u32, bytes: &[u8]) -> bool {
         let Ok(plans) = Plans::read(&self.map, self.faction, bytes) else {

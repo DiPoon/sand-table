@@ -347,7 +347,7 @@ pub(crate) struct CrewRecord {
 }
 
 impl CrewRecord {
-    /// 자리의 이름들과 표. 없는 자리를 가리키면 `None`이다.
+    /// 자리의 이름들과 표. 없는 자리를 가리키거나 자리가 너무 많으면 `None`이다.
     pub(crate) fn open(self) -> Option<(Vec<String>, Crew)> {
         let Self {
             names,
@@ -361,7 +361,8 @@ impl CrewRecord {
         named.extend(personnel);
         named.extend(corps.iter().map(|&(.., seat)| seat));
         named.extend(divisions.iter().map(|&(_, seat)| seat));
-        if named.iter().any(|seat| seat.index() >= names.len()) {
+        let most = usize::from(u8::MAX); // 그보다 많으면 번호를 붙일 수 없다
+        if names.len() > most || named.iter().any(|seat| seat.index() >= names.len()) {
             return None;
         }
         let corps = corps.into_iter();
@@ -622,6 +623,28 @@ mod tests {
         assert_eq!(game.crew.leader(game.named(B)), Some(seat(1)));
     }
 
+    /// 한 틱에 해체되고 다시 쓰여도 그렇다. 앞 군단을 맡던 사람의 것이 되지 않고, 앞 군단을 가리킨 것은 새 군단에 닿지 않는다.
+    #[test]
+    fn a_number_reused_in_the_same_tick_is_another_corps() {
+        let mut game = Game::shared();
+        let old = game.named(B);
+        let faction = us();
+        let orders = [
+            Order::DissolveCorps { army: old },
+            assign(&[IN_A[0]], Membership::New),
+        ];
+        let commands = orders.map(|order| Command { faction, order });
+        let result = game.engine.step(&mut game.state, &commands);
+        assert!(result.rejections.is_empty(), "{:?}", result.rejections);
+        game.crew.follow(&game.state, us());
+        let new = game.named(B);
+        assert_ne!(new, old);
+        assert_eq!(game.crew.leader(new), Some(seat(1)));
+        assert_eq!(game.crew.holder(IN_A[0]), Some(seat(1)));
+        let given = game.crew.hand(seat(1), seat(1), &corps(B), seat(2));
+        assert_eq!(given, Ok(BTreeMap::new()));
+    }
+
     #[test]
     fn who_had_the_corps_keeps_the_divisions_it_leaves() {
         let mut game = Game::shared();
@@ -711,8 +734,17 @@ mod tests {
         // 없는 자리를 가리키는 기록은 읽지 않는다.
         let short = CrewRecord {
             names: vec!["one".to_owned()],
-            ..record
+            ..record.clone()
         };
         assert!(short.open().is_none());
+        // 번호를 붙일 수 없을 만큼 많은 자리도 그렇다.
+        for (count, opens) in [(255, true), (256, false)] {
+            let names = vec!["one".to_owned(); count];
+            let many = CrewRecord {
+                names,
+                ..record.clone()
+            };
+            assert_eq!(many.open().is_some(), opens);
+        }
     }
 }

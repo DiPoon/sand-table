@@ -1278,6 +1278,7 @@ export const DivisionChargeSchema: GenMessage<DivisionCharge> = /*@__PURE__*/
 
 /**
  * What another who leads the same faction has last kept (KeepPlans): on joining, and whenever they keep something new.
+ * Empty = forget what they kept: they gave the seat up, or somebody else has it now.
  *
  * @generated from message sandtable.v1.PartnerPlans
  */

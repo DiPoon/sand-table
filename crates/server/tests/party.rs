@@ -966,10 +966,11 @@ fn nobody_answers_in_place_of_who_is_about_to_return() {
     room.stop_awaiting(place(1));
     room.settle();
     assert_eq!(requests(&second.got()).len(), 1);
-    // 먼저 온 사람이 제자리로 돌아오면 그 사람에게 간다.
+    // 그 사람이 제자리로 돌아오면 줄 자리가 없어 돌려보낸다.
     let mut first = walk_in(&mut room, 6, "ann", &mine);
-    assert_eq!(requests(&first.got()).len(), 1);
-    assert_eq!(requests(&second.got()), []);
+    assert_eq!(asked.error(), Some(ErrorCode::FactionTaken));
+    assert_eq!(requests(&first.got()), []);
+    assert!(second.got().contains(&Outgoing::JoinRequests(Vec::new())));
 }
 
 /// 기다리는 청은 새 판이 열려도 남는다. 화면은 새 `Welcome`에 앞의 것을 잊으므로 다시 듣는다.
@@ -1059,9 +1060,8 @@ fn a_request_is_answered_or_sent_back_however_the_others_leave() {
     second.got();
     press(&mut room, Event::Leave { client: second.id });
     let mut asked = ask(&mut room, 5, "cat");
-    let mut second = walk_in(&mut room, 6, "ben", &second.token);
-    assert_eq!(requests(&second.got()), []);
     press(&mut room, Event::Leave { client: first.id });
+    let mut second = walk_in(&mut room, 6, "ben", &second.token);
     let waiting = requests(&second.got());
     assert_eq!(waiting.len(), 1, "이제 답할 사람이다");
     answer(&mut room, &second, waiting[0].0, true);
@@ -1098,6 +1098,115 @@ fn who_quits_the_lobby_leaves_all_to_the_other() {
     press(&mut room, Event::Quit { client: third.id });
     press(&mut room, Event::Start { client: second.id });
     assert_eq!(order(&mut room, &mut second, Order::Surrender), Ok(()));
+}
+
+/// 자리의 사람이 바뀌면 앞 사람의 계획은 어디에도 남지 않는다: 친구에게는 비우라는 것이 가고, 서버를 껐다 켜도 새로 앉은 사람이 받지
+/// 않는다. 스스로 나갔든, 떠난 자리에 남을 받았든, 대기실에서 서버가 꺼졌든 그렇다.
+#[test]
+fn the_plans_of_who_sat_there_before_are_forgotten() {
+    for how in ["quit", "leave", "restart"] {
+        let dir = match_dir();
+        let mut room = open(Some(dir.path().into()));
+        let [mut first, second] = lobby(&mut room);
+        let plans = [2].into();
+        press(&mut room, keep(&second, &Kept { serial: 1, plans }));
+        first.got();
+        let mut first = if how == "restart" {
+            room.shutdown().unwrap();
+            room = open(Some(dir.path().into()));
+            walk_in(&mut room, 3, "ann", "")
+        } else {
+            let client = second.id;
+            let event = if how == "quit" {
+                Event::Quit { client }
+            } else {
+                Event::Leave { client }
+            };
+            press(&mut room, event);
+            first
+        };
+        let asked = ask(&mut room, 4, "cid");
+        let mut got = first.got();
+        let (request, _) = requests(&got).pop().unwrap();
+        answer(&mut room, &first, request, true);
+        got.extend(first.got());
+        let emptied = Outgoing::PartnerPlans {
+            seat: seat(2),
+            plans: [].into(),
+        };
+        let times = got.iter().filter(|m| **m == emptied).count();
+        assert_eq!(times, usize::from(how != "restart"), "{how}");
+        drop(asked);
+
+        press(&mut room, Event::Start { client: first.id });
+        tick(&mut room);
+        room.shutdown().unwrap();
+        drop(room);
+        let mut room = open(Some(dir.path().into()));
+        let got = walk_in(&mut room, 1, "cid", "").got();
+        let Outgoing::Welcome {
+            place: at,
+            kept_plans,
+            ..
+        } = &got[0]
+        else {
+            panic!("{got:?}")
+        };
+        assert_eq!((*at, kept_plans), (place(2), &None), "{how}");
+    }
+}
+
+/// 자리가 차면 기다리던 다른 청은 돌아간다. 답하는 사람에게도 남지 않는다.
+#[test]
+fn the_others_who_ask_are_sent_back_once_the_seat_is_taken() {
+    let mut room = open(None);
+    let mut first = walk_in(&mut room, 1, "ann", "");
+    let _ben = ask(&mut room, 2, "ben");
+    let mut cid = ask(&mut room, 3, "cid");
+    let (request, _) = requests(&first.got()).remove(0);
+    answer(&mut room, &first, request, true);
+    assert_eq!(cid.error(), Some(ErrorCode::FactionTaken));
+    assert!(cid.is_closed());
+    let got = first.got();
+    assert!(got.contains(&Outgoing::JoinRequests(Vec::new())), "{got:?}");
+}
+
+/// 대기실에서 나갔다 돌아온 총사령관은 호스트와 함께 그 일을 되찾는다. 맡았던 것은 돌아오지 않는다.
+#[test]
+fn who_commanded_takes_it_back_as_the_host_does() {
+    let mut room = open(None);
+    let [first, mut second] = lobby(&mut room);
+    press(&mut room, Event::Quit { client: first.id });
+    assert_eq!(second.charges().commander, seat(2));
+    let mut first = let_in(&mut room, &mut second, 3, "ann");
+    let charges = first.charges();
+    assert_eq!(charges.commander, seat(1));
+    assert_eq!(holders(&charges).0, [(A, 2), (B, 2)]);
+    assert_eq!(room.info().borrow().host.as_deref(), Some("ann"));
+    // 둘째가 나갔다 와도 그대로다.
+    press(&mut room, Event::Quit { client: second.id });
+    let mut second = let_in(&mut room, &mut first, 4, "ben");
+    assert_eq!(second.charges().commander, seat(1));
+}
+
+/// 다른 나라에서 온 사람은 먼저 들어와 호스트여도 총사령관이 되지 않는다.
+#[test]
+fn a_host_from_another_nation_does_not_take_command() {
+    let mut room = open(None);
+    let (id, name, faction, token) = (1, "ann", "f2", "");
+    let ann = Hello {
+        id,
+        name,
+        faction,
+        token,
+        beside: false,
+    };
+    let ann = hello(&mut room, &ann);
+    let mut ben = walk_in(&mut room, 2, "ben", "");
+    press(&mut room, Event::Quit { client: ann.id });
+    let mut ann = let_in(&mut room, &mut ben, 3, "ann");
+    assert_eq!(ann.charges().commander, seat(1));
+    assert_eq!(room.info().borrow().host.as_deref(), Some("ann"));
 }
 
 /// 대기실에서 탭을 닫은 사람의 자리는 남는다. 그 자리에 다른 사람을 받으면 맡았던 것은 남은 사람의 것이 되고, 그대로 시작해도
@@ -1164,7 +1273,75 @@ fn a_new_match_keeps_the_seats_and_starts_the_table_again() {
     );
 }
 
+/// 하던 판에서 스스로 나간 사람의 자리는 새 판에 없다. 그 사람이 총사령관이었으면 돌아왔을 때 그 일을 되찾는다. 끊긴 사람의 자리는
+/// 남는다.
+#[test]
+fn a_new_match_has_no_seat_for_who_quit() {
+    for quit in [true, false] {
+        for ended in [true, false] {
+            let mut room = open(None);
+            let [first, mut second] = playing(&mut room);
+            if ended {
+                let foe = Hello {
+                    id: 9,
+                    name: "foe",
+                    faction: "f2",
+                    token: "",
+                    beside: false,
+                };
+                let mut foe = hello(&mut room, &foe);
+                assert_eq!(order(&mut room, &mut foe, Order::Surrender), Ok(()));
+                tick(&mut room);
+            }
+            let client = first.id;
+            let event = if quit {
+                Event::Quit { client }
+            } else {
+                Event::Leave { client }
+            };
+            press(&mut room, event);
+            room.stop_awaiting(place(1)); // 3초가 지났다
+            room.rematch().unwrap();
+            room.settle();
+            assert_eq!(slot(&room).missing.is_empty(), quit);
+            assert_eq!(second.charges().commander, seat(2));
+            let mut first = let_in(&mut room, &mut second, 5, "ann");
+            assert_eq!(first.charges().commander, seat(1));
+            // 둘째가 나가면 혼자다.
+            press(&mut room, Event::Start { client: first.id });
+            press(&mut room, Event::Quit { client: second.id });
+            room.rematch().unwrap();
+            room.settle();
+            let got = first.got();
+            let welcome = got
+                .iter()
+                .rposition(|m| matches!(m, Outgoing::Welcome { .. }));
+            let after = &got[welcome.unwrap()..];
+            assert!(!after.iter().any(|m| matches!(m, Outgoing::Charges(_))));
+        }
+    }
+}
+
 // ---- 디스크 ----
+
+/// 서버가 꺼질 때 마지막으로 달라진 표까지 적는다.
+#[test]
+fn what_was_handed_over_last_is_written_at_the_end() {
+    let dir = match_dir();
+    let mut room = open(Some(dir.path().into()));
+    let [first, _second] = playing(&mut room);
+    tick(&mut room);
+    room.handle(Event::HandOver {
+        client: first.id,
+        what: corps(&[old(A)]),
+        to: seat(2),
+    });
+    room.shutdown().unwrap();
+    drop(room);
+    let mut room = open(Some(dir.path().into()));
+    let mut ann = walk_in(&mut room, 1, "ann", "");
+    assert_eq!(holders(&ann.charges()).0, [(A, 2), (B, 2)]);
+}
 
 /// 서버를 껐다 켜도 자리와 맡은 것과 저마다의 계획이 남는다. 먼저 온 사람은 바로, 둘째는 청해서 제자리에 앉는다.
 #[test]

@@ -315,6 +315,7 @@ message DivisionCharge {
 }
 
 // What another who leads the same faction has last kept (KeepPlans): on joining, and whenever they keep something new.
+// Empty = forget what they kept: they gave the seat up, or somebody else has it now.
 message PartnerPlans {
   uint32 seat = 1;
   bytes plans = 2;

@@ -471,6 +471,7 @@ pub struct DivisionCharge {
     pub seat: u32,
 }
 /// What another who leads the same faction has last kept (KeepPlans): on joining, and whenever they keep something new.
+/// Empty = forget what they kept: they gave the seat up, or somebody else has it now.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PartnerPlans {
     #[prost(uint32, tag="1")]

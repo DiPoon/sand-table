@@ -850,6 +850,7 @@ impl Room {
         let running = self.phase == Phase::Running;
         let seat = self.seat_mut(place);
         if let Some(left) = seat.player.take() {
+            seat.quit = quit;
             seat.tokens = vec![left.token.clone(), left.came_with.clone()];
             if running {
                 seat.departed = Some(Departed {
@@ -866,6 +867,7 @@ impl Room {
                 place,
                 name: left.name.clone(),
                 order: left.order,
+                commanded: false,
             });
             self.touch(place.faction); // 총사령관의 일을 하는 사람이 바뀔 수 있다
             // 먼저 올린다. 접속이 닫힌 것을 본 사람이 곧바로 물어도 자리가 잡혔다고 답하지 않게.
@@ -958,7 +960,7 @@ impl Room {
 
     /// `place`에 앉는 `name`이 돌아온 사람이면 그 차례를 꺼낸다. 같은 사람인지는 자리와 이름으로 본다. 다른
     /// 자리에 앉아도, 그 이름으로 나간 사람이 하나뿐이면 그 사람이다.
-    fn take_turn(&mut self, place: Place, name: &str) -> Option<u64> {
+    fn take_turn(&mut self, place: Place, name: &str) -> Option<Turn> {
         let own = |turn: &Turn| turn.place == place && turn.name == name;
         let at = self.turns.iter().position(own).or_else(|| {
             let mut left = (0..self.turns.len()).filter(|&i| self.turns[i].name == name);
@@ -967,7 +969,7 @@ impl Room {
                 _ => None,
             }
         })?;
-        Some(self.turns.remove(at).order)
+        Some(self.turns.remove(at))
     }
 
     /// 상대가 맡은 진영. 번호 순이다.
@@ -1370,12 +1372,16 @@ impl Room {
             self.drop_player(place, false);
             self.turns.retain(|turn| turn.place != place); // 바로 위에서 이어받았다
         }
-        let order = order
-            .or_else(|| self.take_turn(place, &name))
-            .unwrap_or_else(|| {
-                self.joins += 1;
-                self.joins
-            });
+        if order.is_none()
+            && let Some(turn) = self.take_turn(place, &name)
+        {
+            self.take_command_back(place, &turn);
+            order = Some(turn.order);
+        }
+        let order = order.unwrap_or_else(|| {
+            self.joins += 1;
+            self.joins
+        });
 
         let view = self.view_for(place.faction);
         let token = new_token();
@@ -1408,6 +1414,7 @@ impl Room {
         }
         let seat = self.seat_mut(place);
         seat.used = true;
+        seat.quit = false;
         seat.name.clone_from(&name);
         seat.player = Some(Player {
             client,
@@ -1427,6 +1434,7 @@ impl Room {
         self.touch(place.faction);
         self.welcome(place, token, view);
         self.tell_missed(place);
+        self.turn_away_late(place.faction); // 이 사람이 마지막 자리에 앉았을 수 있다
         self.status_dirty = true;
     }
 
@@ -1620,6 +1628,11 @@ impl Room {
         for index in 0..self.nations.len() {
             let faction = FactionId::from_index(index);
             let commander = self.acting_commander(faction);
+            let before = self.nations[index].crew.commander;
+            if commander != before {
+                let seat = before;
+                self.pass_command(Place { faction, seat }, commander);
+            }
             self.nations[index].begin_again(&self.state, faction, commander);
         }
         self.crews_unsaved = true;
@@ -1675,7 +1688,9 @@ impl Room {
                 self.crews_unsaved = true;
             }
         }
-        self.turn_away_late();
+        for index in 0..self.nations.len() {
+            self.turn_away_late(FactionId::from_index(index));
+        }
         tracing::info!(room = %self.id, "match started");
         let quiet = self.players().find(|p| p.quiet).map(|p| p.place);
         if let Some(place) = quiet {

@@ -95,11 +95,22 @@ impl Player {
 
     /// 접속한다. `beside`이면 그 나라에 앉은 사람과 함께 맡기를 청한다.
     fn enter(room: &mut Room, id: u64, faction: &str, beside: bool, world: &World) -> Self {
+        Self::enter_as(room, id, faction, faction, beside, world)
+    }
+
+    fn enter_as(
+        room: &mut Room,
+        id: u64,
+        name: &str,
+        faction: &str,
+        beside: bool,
+        world: &World,
+    ) -> Self {
         let (outbox, queue) = outbox::channel(64);
         let (dropped, _dropped) = oneshot::channel();
         room.handle(Event::Join {
             client: ClientId(id),
-            name: faction.into(),
+            name: name.into(),
             faction: faction.into(),
             token: String::new(),
             beside,
@@ -1308,6 +1319,62 @@ fn what_a_partner_plans_in_a_paused_match_is_shown_at_once() {
     room.settle();
     assert!(react(second, &mut room), "화면을 새로 그릴 까닭이 있다");
     assert_eq!(shown(second, army).0, 1);
+}
+
+/// 대기실에서 떠난 친구의 자리에 다른 사람이 앉으면, 그 친구가 짜 둔 작전은 군단과 함께 남은 사람의 것이 되고 그 친구의 것으로는 남지
+/// 않는다. 스스로 나갔을 때도 그렇다.
+#[test]
+fn what_a_partner_planned_goes_with_the_corps_when_the_seat_changes_hands() {
+    for quit in [false, true] {
+        let (world, [_, army]) = two_corps();
+        let mut room = open(world.clone(), None);
+        let first = Player::join(&mut room, 1, "f1", &world);
+        let second = Player::enter(&mut room, 2, "f1", true, &world);
+        let client = first.id;
+        let accept = |request| Event::AnswerJoin {
+            client,
+            request,
+            accept: true,
+        };
+        room.handle(accept(1));
+        let what = Handed {
+            corps: [(army, 0)].into(),
+            ..Handed::default()
+        };
+        let to = SeatId::new(2).unwrap();
+        room.handle(Event::HandOver { client, what, to });
+        room.settle();
+        let mut players = [first, second];
+        for player in &mut players {
+            react(player, &mut room);
+        }
+        let [first, second] = &mut players;
+        order_front(second, army);
+        second.send(&mut room);
+        react(first, &mut room);
+        assert_eq!(shown(first, army).0, 1);
+
+        let client = second.id;
+        room.handle(if quit {
+            Event::Quit { client }
+        } else {
+            Event::Leave { client }
+        });
+        room.settle();
+        let mut third = Player::enter_as(&mut room, 3, "cid", "f1", true, &world);
+        room.handle(accept(2));
+        room.settle();
+        react(first, &mut room);
+        react(&mut third, &mut room);
+        assert_eq!(shown(first, army).0, 1, "quit: {quit}");
+        assert_eq!(shown(&mut third, army).0, 1, "남은 사람의 작전이다");
+        // 남은 사람이 그 작전을 지우면 아무에게도 없다. 앞 사람의 계획에서 되살아나지 않는다.
+        first.order(&Order::Cancel { army }).unwrap();
+        first.send(&mut room);
+        react(&mut third, &mut room);
+        assert_eq!(shown(first, army).0, 0, "quit: {quit}");
+        assert_eq!(shown(&mut third, army).0, 0, "quit: {quit}");
+    }
 }
 
 fn reference() -> PathBuf {

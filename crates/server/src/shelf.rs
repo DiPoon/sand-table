@@ -79,8 +79,8 @@ struct Shared {
 /// 아직 쓰지 않은 것.
 #[derive(Debug, Default)]
 struct Waiting {
-    /// 파일마다 마지막 것.
-    kept: BTreeMap<File, Kept>,
+    /// 파일마다 마지막 것. `None`이면 파일을 지운다.
+    kept: BTreeMap<File, Option<Kept>>,
     closing: bool,
 }
 
@@ -126,6 +126,15 @@ impl Shelf {
 
     /// 이 파일의 것을 바꾼다. 기다리지 않는다.
     pub(crate) fn put(&self, file: File, kept: Kept) {
+        self.leave(file, Some(kept));
+    }
+
+    /// 이 파일을 지운다. 기다리지 않는다.
+    pub(crate) fn remove(&self, file: File) {
+        self.leave(file, None);
+    }
+
+    fn leave(&self, file: File, kept: Option<Kept>) {
         self.shared.waiting().kept.insert(file, kept);
         self.shared.changed.notify_one();
     }
@@ -170,7 +179,11 @@ fn write_all(dir: &Path, match_key: &str, shared: &Shared) {
         }
         for (file, kept) in kept {
             let path = file.path(dir);
-            if let Err(e) = write(&path, &encode(&kept, match_key)) {
+            let done = match kept {
+                Some(kept) => write(&path, &encode(&kept, match_key)),
+                None => remove(&path),
+            };
+            if let Err(e) = done {
                 tracing::error!(path = %path.display(), error = %e, "a kept file was not written");
             }
         }
@@ -192,6 +205,14 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let draft = path.with_extension("new");
     std::fs::write(&draft, bytes)?;
     std::fs::rename(&draft, path)
+}
+
+/// 지운다. 없으면 이미 지운 것이다.
+fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
 }
 
 /// 뒤의 것 모두의 해시, 번호, 판의 이름의 길이, 판의 이름, 계획.
