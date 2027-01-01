@@ -170,11 +170,11 @@ test("products on their way, and what the player does about them", async ({ page
     await shot(page, "3-stopped");
     await page.locator(".works .fold").click();
     await page.locator('.claim[data-line="raise"] .switch').click();
-    // Slower, for the same reason: one could be full again by the pause. The other is the host since the reload.
-    await other.locator(".speed", { hasText: "3" }).click();
+    // Slower, for the same reason: one could be full again by the pause.
+    await page.locator(".speed", { hasText: "3" }).click();
     expect((await run(page, 200, "s.stopped().length === 0 && s.books.made === s.books.potential")).ok, "they run again").toBe(true);
     await expect(page.locator(".topbar .made .value")).not.toHaveClass(/wasting/);
-    await other.locator(".speed", { hasText: "5" }).click();
+    await page.locator(".speed", { hasText: "5" }).click();
     expect(await page.evaluate((raise) => [...window.sandtable.store.production.works.values()].includes(raise), ProductionKind.RAISE)).toBe(true);
     await page.locator(".works .fold").click();
   });

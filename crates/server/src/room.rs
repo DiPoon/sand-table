@@ -894,8 +894,10 @@ impl Room {
     /// 호스트: 접속해 있는 참가자 가운데 가장 먼저 들어온 사람(tick.md §3). 막 끊겨 돌아오기를 기다리는 사람도 친다.
     /// 그래야 새로고침하는 동안 호스트가 남에게 갔다가 돌아오지 않는다.
     fn host(&self) -> Option<Person> {
-        let soon_back =
-            |gone: &Option<Departed>| gone.as_ref().is_some_and(|d| d.awaited && !d.quit);
+        // 끊긴 지 3초 안에 판이 끝나면 더 기다리지 않는다. 남은 사람이 바로 다시 하기를 누를 수 있다.
+        let soon_back = |gone: &Option<Departed>| {
+            self.phase == Phase::Running && gone.as_ref().is_some_and(|d| d.awaited && !d.quit)
+        };
         let seats = self.players.iter().zip(&self.turns).enumerate();
         let candidates = seats.filter_map(|(index, (player, turn))| {
             let faction = FactionId::from_index(index);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Absence, DefeatCause, MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
-import { peopleNews, standstill } from "./people";
+import { hostNews, peopleNews, standstill } from "./people";
 import type { Person, Player, Status } from "./store";
 
 const [ME, FRIEND] = [1, 2];
@@ -44,6 +44,9 @@ describe("what the others did to the match", () => {
     }
     expect(peopleNews(state(), state({ hostFaction: 0, players: [] }), ME)).not.toContainEqual(expect.objectContaining({ kind: "host" }));
     expect(peopleNews(state({ phase: MatchPhase.LOBBY }), passed, ME)).toEqual([]);
+    expect(hostNews(state(), passed)).toEqual([{ kind: "host", who: friend }]);
+    expect(hostNews(passed, passed)).toEqual([]);
+    expect(hostNews(state(), state({ phase: MatchPhase.LOBBY, hostFaction: FRIEND }))).toEqual([]);
   });
 
   it("is said of one who had this nation before", () => {

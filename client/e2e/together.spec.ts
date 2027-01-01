@@ -398,6 +398,15 @@ test("a host who was away is the host again when they come back, and all are tol
     await isHost(a, true);
     await expect(toast(a, `${younghee}가 호스트`)).toHaveCount(0);
   });
+
+  await test.step("it passed to one who was away as well: they are told as they come back", async () => {
+    await b.context().setOffline(true);
+    await expect(a.locator(".players .absent")).toHaveText("끊김", { timeout: 15_000 });
+    await a.getByRole("button", { name: "나가기", exact: true }).click();
+    await b.context().setOffline(false);
+    await expect(toast(b, "내가 호스트가 됐습니다")).toBeVisible({ timeout: 15_000 });
+    await isHost(b, true);
+  });
   await close();
 });
 

@@ -269,9 +269,9 @@ test("the production list starts switched on, and what is switched off stays off
   const on = (n: number) => expect(page.locator(".claim.line .switch:enabled:checked")).toHaveCount(n);
 
   await test.step("two players are led each on their own, and the match waits for both from the start", async () => {
+    await enter(other, "bob", "madrost"); // the host: the next match is opened by another than the one who is watched
     await enter(page, "alice", "fuzaldhas");
-    await enter(other, "bob", "madrost");
-    await start(page);
+    await start(other);
     for (const p of [page, other]) await step(p, "pick");
     // It begins paused for the two who read, and each of them may let it go on.
     for (const [p, friend] of [[page, "bob"], [other, "alice"]] as const) {
@@ -311,7 +311,7 @@ test("the production list starts switched on, and what is switched off stays off
   });
 
   await test.step("every line is on, and works though nobody opened the list", async () => {
-    await other.locator(".speed", { hasText: "4" }).click(); // the host since the first reload
+    await other.locator(".speed", { hasText: "4" }).click();
     await expect.poll(works, { timeout: 60_000 }).toBeGreaterThan(0);
     await economy();
     await on(6);

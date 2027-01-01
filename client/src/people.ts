@@ -56,9 +56,14 @@ export function peopleNews(before: Status, now: Status, me: number): PeopleNews[
   }
   // One who was away already, and whose nation somebody else takes, does not leave now.
   for (const p of others(before)) if (isThere(p) && !playerOf(now, p)) news.push({ kind: "left", who: { factionId: p.factionId, name: p.name } });
+  return [...news, ...hostNews(before, now)];
+}
+
+/** Who is the host now, if it was another: also for one who joins again, as the role may have passed while they were away. */
+export function hostNews(before: Status, now: Status): PeopleNews[] {
+  if (before.phase !== MatchPhase.RUNNING || now.phase !== MatchPhase.RUNNING || before.hostFaction === now.hostFaction) return [];
   const host = now.players.find((p) => p.factionId === now.hostFaction);
-  if (host && before.hostFaction !== now.hostFaction) news.push({ kind: "host", who: { factionId: host.factionId, name: host.name } });
-  return news;
+  return host ? [{ kind: "host", who: { factionId: host.factionId, name: host.name } }] : [];
 }
 
 /** Null while it runs, and when this player paused it: they know. */
