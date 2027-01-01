@@ -212,7 +212,7 @@ pub enum Event {
 /// 접속하기 전에 보여 줄 방의 요약(`GET /api/match`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
-    /// 어느 판인가([`match_key`]). 운영체제의 난수라 판의 시드나 앞일을 알려 주지 않고, 이것만으로 할 수 있는 일도 없다.
+    /// 어느 판인가(`Welcome.match_key`와 같은 값). 운영체제의 난수라 판의 시드나 앞일을 알려 주지 않고, 이것만으로 할 수 있는 일도 없다.
     pub match_key: String,
     /// 시나리오의 이름. 화면이 지도의 이름을 여기서 찾는다.
     pub scenario: String,
