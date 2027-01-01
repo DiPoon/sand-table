@@ -45,6 +45,8 @@
 
 **윈도우에서 짓지 않고 해 보기**  [main의 CI 실행](https://github.com/DiPoon/sand-table/actions/workflows/ci.yml?query=branch%3Amain) 가운데 가장 위의 것을 열어 맨 아래 Artifacts의 `sandtable-windows-…`를 받고(GitHub에 로그인해야 하고, 30일 동안 있습니다), 압축을 푼 뒤 `sandtable.cmd`를 더블클릭합니다. 서명하지 않은 프로그램이라 처음 켤 때 윈도우가 막으며 물을 수 있습니다: "추가 정보" → "실행"을 누릅니다. 시나리오와 시드, 판을 남길 폴더는 그 파일을 메모장으로 열어 고칩니다. 하던 판은 묶음의 밖에 남아, 규칙의 버전이 같으면 새 묶음에서도 이어집니다.
 
+**친구와 같이 하기**  내 컴퓨터에서 서버를 켜고 터널 도구로 주소를 내면 친구가 그 주소로 들어옵니다: [docs/play-with-friends.md](docs/play-with-friends.md).
+
 직접 지으려면 아래를 따릅니다.
 
 필요한 것: rustup(서버는 러스트입니다. 툴체인은 `rust-toolchain.toml`이 정하고 rustup이 처음에 내려받습니다), Node.js 22.12 이상과 npm. 스키마 코드를 만드는 도구도 이 둘로 설치합니다(`make tools`, `make proto`). Go는 필요 없습니다.

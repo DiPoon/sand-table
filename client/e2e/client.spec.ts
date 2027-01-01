@@ -165,6 +165,32 @@ test.describe.serial("web client", () => {
     await b.close();
   });
 
+  test("the join screen asks for the browser of a PC on a narrow screen only, and lets one in all the same", async ({ browser, baseURL }) => {
+    const screens = [
+      [390, 844, false, true], [844, 390, false, true], [844, 390, true, true], [932, 430, true, true],
+      [1280, 480, false, false], [1024, 460, false, false], [1024, 768, false, false], [1440, 860, false, false],
+    ] as const;
+    for (const [width, height, phone, narrow] of screens) {
+      const context = await browser.newContext({ baseURL, viewport: { width, height }, isMobile: phone, hasTouch: phone });
+      const page = await context.newPage();
+      await page.goto("/");
+      await expect(page.locator(".faction").first()).toBeVisible();
+      const notice = page.locator(".join-narrow");
+      const join = page.getByRole("button", { name: "참가하기" });
+      if (narrow) {
+        await expect(notice).toContainText("PC의 브라우저에서 열어 주세요");
+        await join.scrollIntoViewIfNeeded();
+        await expect(notice).toBeInViewport({ ratio: 1 }); // wherever one scrolls
+        await join.click({ trial: true });
+      } else {
+        await expect(notice).toBeHidden();
+        const [map, card] = [await page.locator(".join-atlas").boundingBox(), await page.locator(".join-card").boundingBox()];
+        expect(map!.x + map!.width, `${width}x${height}: the map is beside the list`).toBeLessThan(card!.x);
+      }
+      await context.close();
+    }
+  });
+
   test("select, order with a right click, and the server moves the division", async ({ page }) => {
     // The match is running but paused: everybody left after the last test.
     await joinAs(page, "carol", "azure");
