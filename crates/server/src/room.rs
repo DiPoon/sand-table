@@ -1201,11 +1201,16 @@ impl Room {
         tracing::info!(name = %name, faction = faction_key, "player joined");
         // 새로고침한 사람이 다시 말할 때까지 다 읽은 것으로 보이지 않게, 읽던 것을 이어받는다.
         let before = self.departed[index].take();
-        let reading = before.is_some_and(|d| d.reading && d.name == name);
-        // 끊긴 사람이 다른 나라를 골라 돌아왔으면, 앞 나라의 끊긴 사람으로 남지 않는다.
-        for departed in &mut self.departed {
-            if departed.as_ref().is_some_and(|d| d.name == name) {
-                *departed = None;
+        let own = before.filter(|d| d.name == name);
+        let reading = own.as_ref().is_some_and(|d| d.reading);
+        // 끊긴 사람이 다른 나라를 골라 돌아왔으면, 앞 나라의 끊긴 사람으로 남지 않는다. 이름이 같은 사람이 둘일 수 있으므로
+        // (한 브라우저의 두 창은 같은 이름으로 시작한다), 제 나라로 돌아온 사람은 다른 나라에 있던 사람이 아니고, 그 이름으로
+        // 끊긴 사람이 여럿이면 누가 돌아왔는지 모르므로 모두 둔다.
+        if own.is_none() {
+            let same_name = |d: &Option<Departed>| d.as_ref().is_some_and(|d| d.name == name);
+            let mut gone = (0..self.departed.len()).filter(|&i| same_name(&self.departed[i]));
+            if let (Some(only), None) = (gone.next(), gone.next()) {
+                self.departed[only] = None;
             }
         }
         self.players[index] = Some(Player {

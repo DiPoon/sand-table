@@ -2499,6 +2499,68 @@ fn who_comes_back_to_another_nation_is_not_lost_as_well() {
     );
 }
 
+/// 이름이 같은 둘이 함께 끊기고 하나만 제 나라로 돌아와도, 안 돌아온 쪽은 끊긴 사람이다. 남은 쪽이 새로 고쳐도 그렇다.
+#[test]
+fn two_of_one_name_are_two_people() {
+    let mut room = sample_room(None);
+    let a = join_as(&mut room, 1, "kim", "azure", "", 4096);
+    let b = join_as(&mut room, 2, "kim", "crimson", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    room.handle(Event::Leave { client: a.id });
+    room.handle(Event::Leave { client: b.id });
+    let mut a = join_as(&mut room, 3, "kim", "azure", "", 4096);
+    assert!(room.awaits_return(crimson()));
+    room.stop_awaiting(crimson());
+    room.settle();
+    assert!(!room.is_running(), "하나가 돌아오지 않았다");
+    let (messages, _) = a.drain();
+    assert_eq!(
+        absence(&last_status(&messages), crimson()),
+        Some(Some(Absence::Gone))
+    );
+
+    // 새로 고침: 앞 접속이 닫힌 다음에 오기도, 그 위로 오기도 한다.
+    room.handle(Event::Leave { client: a.id });
+    let mut a = join_as(&mut room, 4, "kim", "azure", "", 4096);
+    let (messages, _) = a.drain();
+    assert_eq!(
+        absence(&last_status(&messages), crimson()),
+        Some(Some(Absence::Gone))
+    );
+    let (token, _) = welcome(&messages);
+    let mut a = join_as(&mut room, 5, "kim", "azure", &token, 4096);
+    assert_eq!(
+        absence(&last_status(&a.drain().0), crimson()),
+        Some(Some(Absence::Gone))
+    );
+}
+
+/// 같은 이름으로 끊긴 사람이 둘이면, 그 이름으로 셋째 나라에 온 사람이 누구인지 모른다. 둘 다 끊긴 사람으로 남는다.
+#[test]
+fn who_of_two_of_one_name_moved_is_not_guessed() {
+    let mut room = Room::open(RoomConfig {
+        policies: Vec::new(),
+        fill: false,
+        id: "m".into(),
+        world: grid(6, 6, 3, 1),
+        seed: 1,
+        dir: None,
+        hash_interval: 2,
+        snapshot_interval: 4,
+        speeds: vec![Duration::from_secs(3600)],
+    })
+    .unwrap();
+    let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let b = join_as(&mut room, 2, "kim", "f2", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    for client in [a, b] {
+        room.handle(Event::Leave { client: client.id });
+    }
+    let mut c = join_as(&mut room, 3, "kim", "f3", "", 4096);
+    room.settle();
+    assert_eq!(last_status(&c.drain().0).players.len(), 3);
+}
+
 /// 대기실에서 나간 사람은 끊긴 사람으로 남지 않는다. 새 판을 열면 앞 판에서 끊긴 사람도 빠진다.
 #[test]
 fn the_lobby_lists_only_who_is_there() {

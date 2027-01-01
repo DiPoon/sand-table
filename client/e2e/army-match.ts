@@ -22,6 +22,17 @@ export async function join(page: Page, name: string, faction: string) {
 }
 
 /**
+ * Waits until the match has stopped for each player of an earlier test, whose page is closed. Only from then on is it this
+ * page alone that pauses and resumes it.
+ */
+export async function alone(page: Page) {
+  await page.waitForFunction(() => {
+    const { status, factionId } = window.sandtable.store;
+    return status!.players.every((p) => p.factionId === factionId || p.absence !== 0);
+  });
+}
+
+/**
  * Switches the production list off, as each new match begins with it on: what a check does not order itself is not to happen.
  * The page takes no orders in the lobby, but by the first tick the list has ordered something. So this one goes past that.
  */
