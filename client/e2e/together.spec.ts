@@ -442,6 +442,7 @@ test("a match begins paused for a friend who reads the guide", async ({ browser 
 });
 
 test("a friend who comes late reads why they cannot join, and joins once the host opens a new match", async ({ browser }) => {
+  test.setTimeout(180_000);
   const { a, b, close } = await friends(browser, url(8188));
   await join(a, "민수", "france");
   await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
@@ -481,6 +482,21 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
     await a.waitForFunction(() => window.sandtable?.store.joined);
     await a.waitForTimeout(3000);
     await expect(waits).toBeHidden();
+    // Nor of a second tab of their own browser, for as long as the first one sits in the match.
+    const second = await a.context().newPage();
+    const asked: string[] = [];
+    second.on("request", (r) => void (r.url().includes("/api/match") && asked.push(r.url())));
+    await second.goto("/");
+    await expect(second.locator(".join-full")).toContainText("판이 이미 시작됐습니다.");
+    await expect.poll(() => asked.length, { timeout: 15_000 }).toBeGreaterThan(3);
+    expect(asked.filter((url) => url.includes("waiting"))).toEqual([]);
+    await expect(waits).toBeHidden();
+    const seats = () => second.evaluate(async () => (await navigator.locks.query()).held!.length);
+    expect(await seats()).toBe(1);
+    await a.getByRole("button", { name: "나가기", exact: true }).click();
+    await expect.poll(seats, { message: "who leaves sits there no more" }).toBe(0);
+    await second.close();
+    await join(a, "민수", "france");
     await b.goto("/");
     await expect(waits).toBeVisible({ timeout: 10_000 });
     await b.getByLabel("이름").fill("영희");
@@ -512,6 +528,9 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
           const [o, r] = [box(e), box(mine)];
           return e !== mine && o.width > 0 && o.left < r.right && r.left < o.right && o.top < r.bottom && r.top < o.bottom;
         }));
+        // The legend alone, as long as a corps is selected: the note is still there to read.
+        panel!.hidden = true;
+        if (!box(note).width) under.push(note);
         [panel!.hidden, legend!.hidden, legend!.innerHTML] = was;
         // Where nothing is open, the note is there to read.
         if (!box(note).width || box(note).right > innerWidth) under.push(note);
@@ -520,6 +539,36 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
       expect(shown, `${width}`).toBe(without);
       expect(under, `${width}`).toEqual([]);
       await shot(a, `14-map-${width}`);
+    }
+    // The legends the game shows by itself for as long as the map or the selection stays: the note is there, and on neither.
+    // And with what a host reads who was away, which has a button.
+    for (const what of ["economy", "corps", "stopped"]) {
+      if (what === "economy") await a.locator('.mapmodes [data-mode="economy"]').click();
+      if (what === "corps") await a.locator(".army[data-army]").first().click();
+      if (what === "stopped") {
+        await a.keyboard.press("Escape");
+        await goOn(a);
+        await a.goto("about:blank");
+        await a.waitForTimeout(4000); // one who is back sooner has stopped nothing
+        await a.goto("/");
+        await expect(a.locator(".banner.stopped")).toBeVisible({ timeout: 15_000 });
+        await expect(waits).toBeVisible({ timeout: 10_000 });
+      }
+      for (const width of [390, 780, 800, 950, 951, 1280, 1300, 1301, 1440]) {
+        if (what === "corps" && width <= 950) continue; // its panel, which has buttons, lies there
+        await a.setViewportSize({ width, height: 760 });
+        await expect(waits, `${what} ${width}`).toBeVisible();
+        const on = await waits.evaluate((note) => {
+          const r = note.getBoundingClientRect();
+          return [...document.querySelectorAll(".legend, .mapbar > :not(.newcomer), .banner, .standstill, .topbar, .armybar")].filter((e) => {
+            const o = e.getBoundingClientRect();
+            return o.width > 0 && o.left < r.right && r.left < o.right && o.top < r.bottom && r.top < o.bottom;
+          }).map((e) => e.className);
+        });
+        expect(on, `${what} ${width}`).toEqual([]);
+        await shot(a, `14-${what}-${width}`);
+      }
+      if (what !== "stopped") await a.locator('.mapmodes [data-mode="political"]').click();
     }
     await a.setViewportSize({ width: 1280, height: 760 });
     await goOn(a);

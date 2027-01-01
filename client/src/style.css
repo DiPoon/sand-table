@@ -2314,7 +2314,7 @@ canvas.drawing ~ .panel.listing {
 /* Under the button, and of no more use than to be read: what is pressed there is the map. */
 .mapbar .newcomer {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 6px + var(--note-down));
   left: max(430px, calc(100% + 12px));
   width: max-content;
   max-width: 210px;
@@ -2330,10 +2330,31 @@ canvas.drawing ~ .panel.listing {
 .newcomer[hidden] {
   display: none;
 }
-/* It gives way to what the player has just opened: a long legend and, in a narrow window, the panel of what is selected. */
-.mapwrap:has(.legend:not([hidden])) .mapbar .newcomer {
-  display: none;
+/* Below the line that says why the match stands still, as that has a button. */
+.mapwrap {
+  --note-down: 0px;
 }
+.mapwrap:has(.banner.stopped:not([hidden])) {
+  --note-down: 28px;
+}
+/* The legend is up as long as a corps with a front is selected: it makes way, as nothing in it is pressed. */
+@media (max-width: 1300px) {
+  .mapwrap:has(.mapbar .newcomer:not([hidden])) .legend:not(.economy-legend) {
+    top: calc(100px + var(--note-down));
+  }
+}
+@media (min-width: 1301px) {
+  .mapwrap:has(.mapbar .newcomer:not([hidden])) .legend {
+    max-width: calc(100% - 676px);
+  }
+}
+/* That of the economy is always up, and a narrow column. */
+@media (max-width: 950px) {
+  .mapwrap:has(.mapbar .newcomer:not([hidden])) .economy-legend {
+    top: calc(100px + var(--note-down));
+  }
+}
+/* The panel of what is selected has buttons, and stays. In a narrow window it lies where the note is. */
 @media (max-width: 950px) {
   .mapwrap:has(.panel:not([hidden])) .mapbar .newcomer {
     display: none;
@@ -2354,7 +2375,7 @@ canvas.drawing ~ .panel.listing {
   }
   /* Beside the button, which has its row for itself. */
   .mapbar .newcomer {
-    top: calc(100% + 8px);
+    top: calc(100% + 8px + var(--note-down));
     left: 62px;
     max-width: min(240px, calc(100vw - 90px));
     font-size: 11px;

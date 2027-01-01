@@ -3,6 +3,7 @@
 
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
+import { seatedHere } from "../seat";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { el, swatch } from "./dom";
@@ -204,7 +205,8 @@ export class JoinScreen {
     if (this.abort.signal.aborted) return; // gone while it waited
     this.timer = null;
     try {
-      this.info = await fetchMatch(this.matchId, this.abort.signal, this.room.kind === "full");
+      const waiting = this.room.kind === "full" && !(await seatedHere(this.matchId));
+      this.info = await fetchMatch(this.matchId, this.abort.signal, waiting);
       this.render();
     } catch (err) {
       if (this.abort.signal.aborted) return;
