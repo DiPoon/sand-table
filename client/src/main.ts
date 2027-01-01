@@ -4,6 +4,7 @@
 import "./style.css";
 import { loadSession, type JoinInfo } from "./net";
 import { measure } from "./perf";
+import { takeSeat } from "./seat";
 import { S } from "./strings";
 import { Game } from "./ui/game";
 import { JoinScreen, RECORD } from "./ui/join";
@@ -21,14 +22,18 @@ const app = document.getElementById("app")!;
 const query = new URLSearchParams(location.search);
 const matchId = query.get("match") || "default";
 let screen: Game | JoinScreen | null = null;
+let leaveSeat = () => {};
 
 function showJoin(message?: string, left?: Promise<void>) {
   screen?.destroy();
+  leaveSeat();
   screen = new JoinScreen(app, matchId, play, message, left);
 }
 
 function play(join: JoinInfo) {
   screen?.destroy();
+  leaveSeat();
+  leaveSeat = takeSeat(join.matchId);
   screen = new Game(app, join, {
     fatal: (e) => showJoin(S.error[e.code] ?? e.message),
     leave: (closed) => showJoin(undefined, closed),

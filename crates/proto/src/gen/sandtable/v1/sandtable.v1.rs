@@ -993,6 +993,9 @@ pub struct MatchStatus {
     /// who picked the speed; missing while it is the one the match opens with
     #[prost(message, optional, tag="15")]
     pub speed_by: ::core::option::Option<Person>,
+    /// Somebody has the join screen open and no seat to take, and a new match would give them one. Who it is, nobody knows yet.
+    #[prost(bool, tag="16")]
+    pub newcomer: bool,
 }
 /// A player as they were when they did something: the seat may be another's by now.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

@@ -3,6 +3,7 @@
 
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
+import { seatedHere } from "../seat";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { el, swatch } from "./dom";
@@ -19,8 +20,9 @@ export interface MatchInfo {
   factions: { key: string; name: string; taken: boolean; player?: string; away?: string; opponent?: boolean }[];
 }
 
-export async function fetchMatch(id: string, signal?: AbortSignal): Promise<MatchInfo> {
-  const r = await fetch(`/api/match?id=${encodeURIComponent(id)}`, { signal, cache: "no-store" });
+/** `waiting`: there is no seat for who asks, and they wait for one. The host is told. */
+export async function fetchMatch(id: string, signal?: AbortSignal, waiting = false): Promise<MatchInfo> {
+  const r = await fetch(`/api/match?id=${encodeURIComponent(id)}${waiting ? "&waiting=1" : ""}`, { signal, cache: "no-store" });
   if (!r.ok) throw new Error(`GET /api/match: ${r.status}`);
   return (await r.json()) as MatchInfo;
 }
@@ -203,7 +205,8 @@ export class JoinScreen {
     if (this.abort.signal.aborted) return; // gone while it waited
     this.timer = null;
     try {
-      this.info = await fetchMatch(this.matchId, this.abort.signal);
+      const waiting = this.room.kind === "full" && !(await seatedHere(this.matchId));
+      this.info = await fetchMatch(this.matchId, this.abort.signal, waiting);
       this.render();
     } catch (err) {
       if (this.abort.signal.aborted) return;

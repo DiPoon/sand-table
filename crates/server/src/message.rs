@@ -142,6 +142,8 @@ pub struct Status {
     pub result: Option<MatchResult>,
     /// 이 판의 제한 시간(틱). 대기실에서 호스트가 바꾼다. 없으면 시간으로는 끝나지 않는다.
     pub time_limit: Option<u64>,
+    /// 들어올 자리가 없어 접속 화면에서 기다리는 사람이 있는가. 새 판을 열면 들어올 수 있을 때만이다.
+    pub newcomer: bool,
 }
 
 /// 끝난 판의 결과. 상대의 생산량과 잃은 사단의 수는 여기서 처음 보인다.

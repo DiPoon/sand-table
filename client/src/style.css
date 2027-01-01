@@ -2317,11 +2317,75 @@ canvas.drawing ~ .panel.listing {
   height: 100%;
   white-space: nowrap;
 }
+/* Under the button, and of no more use than to be read: what is pressed there is the map. */
+.mapbar .newcomer {
+  position: absolute;
+  top: calc(100% + 6px + var(--note-down));
+  left: max(430px, calc(100% + 12px));
+  width: max-content;
+  max-width: 210px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(21, 25, 30, 0.92);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+}
+.newcomer[hidden] {
+  display: none;
+}
+/* Below the line that says why the match stands still, as that has a button. */
+.mapwrap {
+  --note-down: 0px;
+}
+.mapwrap:has(.banner.stopped:not([hidden])) {
+  --note-down: 28px;
+}
+/* The legend is up as long as a corps with a front is selected: it makes way, as nothing in it is pressed. */
+@media (max-width: 1300px) {
+  .mapwrap:has(.mapbar .newcomer:not([hidden])) .legend:not(.economy-legend) {
+    top: calc(100px + var(--note-down));
+  }
+}
+@media (min-width: 1301px) {
+  .mapwrap:has(.mapbar .newcomer:not([hidden])) .legend {
+    max-width: calc(100% - 676px);
+  }
+}
+/* That of the economy is always up, and a narrow column. */
+@media (max-width: 950px) {
+  .mapwrap:has(.mapbar .newcomer:not([hidden])) .economy-legend {
+    top: calc(100px + var(--note-down));
+  }
+}
+/* The panel of what is selected has buttons, and stays. In a narrow window it lies where the note is. */
+@media (max-width: 950px) {
+  .mapwrap:has(.panel:not([hidden])) .mapbar .newcomer {
+    display: none;
+  }
+}
+.result > .newcomer {
+  margin: 12px 0 0;
+  color: var(--accent);
+  text-align: right;
+  text-wrap: balance;
+  word-break: keep-all;
+}
 /* Here it would lie on the panel of what is selected: under the row, where a list that is opened lies over it. */
 @media (max-width: 780px) {
   .mapbar .renew {
     top: calc(100% + 8px);
     left: 0;
+  }
+  /* Beside the button, which has its row for itself. */
+  .mapbar .newcomer {
+    top: calc(100% + 8px + var(--note-down));
+    left: 62px;
+    max-width: min(240px, calc(100vw - 90px));
+    font-size: 11px;
+    line-height: 14px;
   }
   .mapwrap:has(.renew:not([hidden])) .banner.staffless {
     top: 96px;
