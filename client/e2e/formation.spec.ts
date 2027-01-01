@@ -108,7 +108,7 @@ test("corps by list and by key, queued moves, and field armies as frames", async
     await a.keyboard.press("+");
     await expect(b.locator(".speed.active")).toHaveText("5");
     await b.keyboard.press("-");
-    await expect(b.locator(".toast")).toContainText("호스트만");
+    await expect(b.locator(".toast", { hasText: "호스트만" })).toBeVisible();
     await expect(b.locator(".speed.active")).toHaveText("5");
   });
 

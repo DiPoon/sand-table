@@ -301,7 +301,7 @@ test.describe.serial("web client", () => {
       if (await start.isVisible()) await start.click();
       await expect(page.locator(".lobby")).toBeHidden();
       // Those before left the match, and the server stopped it: that banner is another one.
-      const stopped = page.locator(".unattended");
+      const stopped = page.locator(".banner.stopped");
       if (await stopped.isVisible()) await stopped.getByRole("button").click();
       await expect(stopped).toBeHidden();
       const { width, height } = page.viewportSize()!;

@@ -187,7 +187,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
-    use crate::message::{ErrorMessage, Outgoing, Phase, Status};
+    use crate::message::{ErrorMessage, Outgoing, Pause, Phase, Status};
     use crate::outbox::{self, OUTBOX_CAPACITY, Queue};
     use crate::room::{ClientId, RoomConfig};
 
@@ -285,7 +285,7 @@ mod tests {
         });
         let (room, got) = run_with(dir.path(), then).await;
         let last = statuses(&got).last().unwrap();
-        assert!(last.paused);
+        assert!(last.paused.is_some());
         assert_eq!((last.speed, last.players.len()), (2, 1));
         assert!(room.state().tick <= 2, "{}", room.state().tick);
 
@@ -374,7 +374,7 @@ mod tests {
         let most = RETURN_WAIT.as_millis() / LAP.as_millis() + SPARE;
         let mut status = until_players(&mut seen, 1).await;
         let mut ticks = 0;
-        while !status.paused {
+        while status.paused.is_none() {
             match seen.recv().await.unwrap() {
                 Outgoing::Status(new) => status = new,
                 Outgoing::Delta(_) => {
@@ -384,7 +384,7 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(status.unattended);
+        assert_eq!(status.paused, Some(Pause::Unattended));
         assert!(status.tick > 0, "나간 다음에도 틱이 돌았다");
         assert!(
             left.elapsed() >= RETURN_WAIT,
@@ -421,7 +421,7 @@ mod tests {
             while let Ok(message) = queue.try_recv() {
                 got.push(message);
             }
-            let paused = statuses(&got).last().unwrap().paused;
+            let paused = statuses(&got).last().unwrap().paused.is_some();
             (queue, paused)
         };
         let (_first, _) = join(HOST).await;

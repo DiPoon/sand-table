@@ -1071,7 +1071,7 @@ input {
 }
 
 .banner.staffless,
-.banner.unattended {
+.banner.stopped {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1106,7 +1106,7 @@ input {
 }
 
 /* Nothing went wrong: it only says why the match stands still. */
-.banner.unattended {
+.banner.stopped {
   background: rgba(21, 25, 30, 0.95);
   border-color: var(--line);
 }

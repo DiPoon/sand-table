@@ -18,7 +18,7 @@ use persist::{
     CommandLog, LOG_FILE, LimitFrom, MatchLock, PersistError, Record, SNAPSHOT_DIR, read_log,
     read_snapshot, snapshot_files,
 };
-use server::message::{ErrorCode, ErrorMessage, Outgoing, Phase, Status};
+use server::message::{ErrorCode, ErrorMessage, Outgoing, Pause, Person, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Info, Room, RoomConfig};
 use server::shelf::Kept;
@@ -115,6 +115,13 @@ fn last_status(messages: &[Outgoing]) -> Status {
 
 const AZURE: u8 = 1;
 const CRIMSON: u8 = 2;
+
+fn person(faction: u8, name: &str) -> Person {
+    Person {
+        faction: FactionId::new(faction).unwrap(),
+        name: name.into(),
+    }
+}
 
 /// 상태를 모두에게 보내는 도중에 느린 호스트가 끊기면, 남은 참가자가 마지막으로 받는 상태는
 /// 끊긴 뒤의 것이어야 한다.
@@ -230,7 +237,7 @@ fn pausing_over_and_over_drops_nobody() {
     let is_status = |m: &&Outgoing| matches!(m, Outgoing::Status(_));
     assert_eq!(messages.iter().filter(is_status).count(), 1);
     assert_eq!(results(&messages), 1001);
-    assert!(last_status(&messages).paused);
+    assert!(last_status(&messages).paused.is_some());
 
     // 틱 사이마다 눌러도, 뷰가 밀린 사람이 그만큼 일찍 끊기지 않는다.
     for _ in 0..200 {
@@ -857,7 +864,7 @@ fn a_match_ends_with_its_time() {
     let status = last_status(&messages);
     assert_eq!(
         (status.phase, status.tick, status.paused),
-        (Phase::Ended, 3, false)
+        (Phase::Ended, 3, None)
     );
     let result = status.result.unwrap();
     assert_eq!(
@@ -1996,15 +2003,15 @@ fn a_match_pauses_when_nobody_is_heard_from() {
     let causes = |player: &mut Client| {
         let (messages, _) = player.drain();
         let status = messages.into_iter().filter_map(|m| match m {
-            Outgoing::Status(status) => Some((status.paused, status.unattended)),
+            Outgoing::Status(status) => Some(status.paused),
             _ => None,
         });
         status.collect::<Vec<_>>()
     };
-    assert_eq!(causes(&mut a), [(true, true)]);
+    assert_eq!(causes(&mut a), [Some(Pause::Unattended)]);
     assert!(!room.is_running(), "소식이 다시 와도 누를 때까지 멈춰 있다");
     resume(&mut room, &a);
-    assert_eq!(causes(&mut a), [(false, false)]);
+    assert_eq!(causes(&mut a), [None]);
 
     // 남은 사람이 조용한데 다른 사람이 나가도, 잠깐 기다린 다음에 멈춘다. 다시 앉은 접속은 조용하지 않다.
     room.handle(Event::Leave { client: a.id });
@@ -2014,16 +2021,60 @@ fn a_match_pauses_when_nobody_is_heard_from() {
     room.settle();
     assert!(!room.is_running());
     let mut a = join(&mut room, 3, "azure", "", 4096);
-    assert_eq!(causes(&mut a), [(true, true)]);
+    assert_eq!(causes(&mut a), [Some(Pause::Unattended)]);
     resume(&mut room, &a);
     assert!(room.is_running());
-    assert_eq!(causes(&mut a), [(false, false)]);
+    assert_eq!(causes(&mut a), [None]);
     room.handle(Event::SetPause {
         client: a.id,
         paused: true,
     });
     room.settle();
-    assert_eq!(causes(&mut a), [(true, false)], "사람이 멈췄다");
+    assert_eq!(
+        causes(&mut a),
+        [Some(Pause::Player(person(AZURE, "azure")))],
+        "사람이 멈췄다"
+    );
+}
+
+/// 멈춘 사람과 다시 흐르게 한 사람이 모두에게 간다. 이미 멈춘 판을 또 멈춰도 먼저 멈춘 사람이 남는다.
+#[test]
+fn everybody_is_told_who_paused_the_match_and_who_let_it_go_on() {
+    let mut room = sample_room(None);
+    let mut a = join(&mut room, 1, "azure", "", 4096);
+    let b = join(&mut room, 2, "crimson", "", 4096);
+    let host = a.id;
+    room.handle(Event::Start { client: host });
+    room.settle();
+    let mut press = |client, paused| {
+        room.handle(Event::SetPause { client, paused });
+        room.settle();
+    };
+    let mut told = || {
+        let status = last_status(&a.drain().0);
+        (status.paused, status.resumed_by)
+    };
+    let by_b = || person(CRIMSON, "crimson");
+    assert_eq!(told(), (None, None));
+    press(b.id, true);
+    assert_eq!(told(), (Some(Pause::Player(by_b())), None));
+    press(b.id, false);
+    assert_eq!(told(), (None, Some(by_b())));
+    press(b.id, true);
+    press(host, true);
+    assert_eq!(told(), (Some(Pause::Player(by_b())), None));
+
+    // 배속을 바꾼 호스트가 바로 나가면 그다음 상태의 호스트는 다른 사람이다.
+    room.handle(Event::SetSpeed {
+        client: host,
+        speed: 2,
+    });
+    room.handle(Event::Leave { client: host });
+    room.settle();
+    let mut b = b;
+    let status = last_status(&b.drain().0);
+    assert_eq!(status.host, FactionId::new(CRIMSON));
+    assert_eq!(status.speed_by, Some(person(AZURE, "azure")));
 }
 
 /// `Welcome`이 닿은 것을 알기 전에는 들어올 때 낸 토큰으로도 돌아온다. 한 자리에 듣는 토큰은 그것과 가장 새것, 둘까지다.
@@ -2097,7 +2148,7 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
     let causes = |player: &mut Client| {
         let (messages, _) = player.drain();
         let status = messages.into_iter().filter_map(|m| match m {
-            Outgoing::Status(status) => Some((status.paused, status.unattended)),
+            Outgoing::Status(status) => Some(status.paused),
             _ => None,
         });
         status.collect::<Vec<_>>()
@@ -2122,7 +2173,7 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
         "기다리는 동안 판이 흘러도 기다림은 그대로다"
     );
     let mut a = join(&mut room, 3, "azure", "", 4096);
-    assert_eq!(causes(&mut a), [(false, false)]);
+    assert_eq!(causes(&mut a), [None]);
     assert!(room.is_running() && !room.awaits_return());
 
     // 한 사람이 남아 있으면 기다릴 것이 없다. 남은 사람이 조용해지면 바로 멈춘다.
@@ -2160,7 +2211,11 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
     leave(&mut room, &b);
     assert!(!room.awaits_return());
     let mut a = join(&mut room, 7, "azure", "", 4096);
-    assert_eq!(causes(&mut a), [(true, false)]);
+    assert_eq!(
+        causes(&mut a),
+        [Some(Pause::Player(person(CRIMSON, "crimson")))],
+        "멈춘 사람이 나가도 누가 멈췄는지는 남는다"
+    );
 
     // 돌아오지 않으면 멈추고, 돌아온 사람에게 까닭을 알린다.
     pause(&mut room, &a, false);
@@ -2169,7 +2224,7 @@ fn a_match_goes_on_when_its_only_player_is_soon_back() {
     room.settle();
     assert!(!room.is_running() && !room.awaits_return());
     let mut a = join(&mut room, 8, "azure", "", 4096);
-    assert_eq!(causes(&mut a), [(true, true)]);
+    assert_eq!(causes(&mut a), [Some(Pause::Unattended)]);
 }
 
 /// 기다리는 사이에 제한 시간이 다 되면 판은 그대로 끝난다. 끝난 판은 멈춘 판이 아니다.
@@ -2191,10 +2246,10 @@ fn a_match_may_end_while_its_only_player_is_away() {
     let mut a = join(&mut room, 2, "azure", "", 4096);
     let (messages, _) = a.drain();
     let last = messages.into_iter().rev().find_map(|m| match m {
-        Outgoing::Status(status) => Some((status.phase, status.paused, status.unattended)),
+        Outgoing::Status(status) => Some((status.phase, status.paused)),
         _ => None,
     });
-    assert_eq!(last, Some((Phase::Ended, false, false)));
+    assert_eq!(last, Some((Phase::Ended, None)));
 }
 
 /// `home` 아래의 모든 파일과 그 내용. 디렉토리는 내용이 없다. 잠금 파일은 뺀다.

@@ -817,7 +817,11 @@ async fn a_match_pauses_when_no_answer_comes_and_the_server_says_it_is_alive() {
     let stopped = tick().await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(tick().await, stopped, "모두 조용하면 멈춘다");
-    let unattended = |p: &Player| p.status.as_ref().is_some_and(|s| s.paused && s.unattended);
+    let unattended = |p: &Player| {
+        p.status
+            .as_ref()
+            .is_some_and(|s| s.pause_cause() == pb::PauseCause::Unattended)
+    };
     a.pump("the cause", unattended).await;
     a.send(client_message(Msg::SetPause(pb::SetPause {
         paused: false,

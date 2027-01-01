@@ -20,7 +20,9 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use view::{Delta, View};
 
 use crate::film::{Ask, Film, Reel, Source, Watched};
-use crate::message::{ErrorCode, ErrorMessage, MatchResult, Outgoing, Phase, PlayerInfo, Status};
+use crate::message::{
+    ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo, Status,
+};
 use crate::outbox::Outbox;
 use crate::seat::News;
 use crate::shelf::{Kept, Shelf};
@@ -297,12 +299,15 @@ pub struct Room {
     speeds: Vec<Duration>,
 
     phase: Phase,
-    paused: bool,
-    /// 멈춘 까닭이 지휘하는 사람이 없어서인가([`Status::unattended`]).
-    unattended: bool,
+    /// 멈춰 있으면 그 까닭.
+    paused: Option<Pause>,
+    /// 마지막으로 판을 다시 흐르게 한 사람([`Status::resumed_by`]).
+    resumed_by: Option<Person>,
     /// 듣고 있던 마지막 사람이 막 나가, 돌아오기를 기다리는 중인가([`Room::awaits_return`]).
     awaiting: bool,
     speed: u32,
+    /// 이 배속을 고른 사람([`Status::speed_by`]).
+    speed_by: Option<Person>,
     /// 진영의 칸 번호(0부터)로 찾는다. 비어 있는 진영은 `None`.
     players: Vec<Option<Player>>,
     joins: u64,
@@ -442,10 +447,11 @@ impl Room {
                 (false, true) => Phase::Running,
                 (false, false) => Phase::Lobby,
             },
-            paused: resumed && !over,
-            unattended: resumed && !over,
+            paused: (resumed && !over).then_some(Pause::Unattended),
+            resumed_by: None,
             awaiting: false,
             speed: 0,
+            speed_by: None,
             players: (0..factions).map(|_| None).collect(),
             joins: 0,
             written,
@@ -499,7 +505,7 @@ impl Room {
 
     /// 틱이 도는 중인가: 시작했고 일시정지하지 않았다.
     pub fn is_running(&self) -> bool {
-        self.phase == Phase::Running && !self.paused
+        self.phase == Phase::Running && self.paused.is_none()
     }
 
     /// 지금 배속의 틱 간격.
@@ -828,9 +834,10 @@ impl Room {
     fn status(&self) -> Status {
         Status {
             phase: self.phase,
-            paused: self.paused,
-            unattended: self.unattended,
+            paused: self.paused.clone(),
+            resumed_by: self.resumed_by.clone(),
             speed: self.speed,
+            speed_by: self.speed_by.clone(),
             tick: self.state.tick,
             host: self.host().map(|p| p.faction),
             fill: self.fill,
@@ -893,8 +900,7 @@ impl Room {
         while self.status_dirty {
             self.status_dirty = false;
             if self.is_running() && self.is_unheard() && !self.awaiting {
-                self.paused = true;
-                self.unattended = true;
+                self.pause(Pause::Unattended);
                 tracing::info!(room = %self.id, tick = self.state.tick, "paused: nobody is heard from");
             }
             // 먼저 올린다. 시작을 전해 들은 사람이 곧바로 물어도 대기실이라고 답하지 않게.
@@ -1233,8 +1239,8 @@ impl Room {
         }
         persist::stop_now(&mut self.engine, &self.state);
         self.phase = Phase::Ended;
-        self.paused = false;
-        self.unattended = false;
+        self.paused = None;
+        self.resumed_by = None;
         self.queue.clear(); // 상대가 다음 틱에 하려던 것이다
         self.seats.fill_with(|| None);
         self.status_dirty = true;
@@ -1285,9 +1291,10 @@ impl Room {
         (self.shelf, self.kept) = open_shelf(self.storage.as_ref(), &self.match_key, factions);
         self.state = self.engine.initial_state(seed);
         self.phase = Phase::Lobby;
-        self.paused = false;
-        self.unattended = false;
+        self.paused = None;
+        self.resumed_by = None;
         self.speed = self.first_speed();
+        self.speed_by = None;
         self.queue.clear();
         self.queued_per_faction.fill(0);
         self.tried_per_faction.fill(0);
@@ -1347,7 +1354,6 @@ impl Room {
             return;
         }
         self.phase = Phase::Running;
-        self.paused = false;
         for (led, player) in self.led.iter_mut().zip(&self.players) {
             *led = self.fill && player.is_none();
         }
@@ -1356,13 +1362,34 @@ impl Room {
     }
 
     fn set_pause(&mut self, client: ClientId, paused: bool) {
-        // 대기실에서는 무시한다(protocol.md §6).
-        if self.joined(client).is_none() || self.phase != Phase::Running || self.paused == paused {
+        let Some(person) = self.joined(client).and_then(|index| self.person(index)) else {
+            return;
+        };
+        // 대기실에서는 무시한다(protocol.md §6). 이미 그런 판도 그대로 둔다: 멈춘 판을 또 멈춰도 먼저 멈춘 까닭이 남는다.
+        if self.phase != Phase::Running || self.paused.is_some() == paused {
             return;
         }
-        self.paused = paused;
-        self.unattended = false;
+        if paused {
+            self.pause(Pause::Player(person));
+        } else {
+            self.paused = None;
+            self.resumed_by = Some(person);
+        }
         self.status_dirty = true;
+    }
+
+    fn pause(&mut self, cause: Pause) {
+        self.paused = Some(cause);
+        self.resumed_by = None;
+    }
+
+    /// 진영 칸 `index`에 앉은 사람.
+    fn person(&self, index: usize) -> Option<Person> {
+        let player = self.players[index].as_ref()?;
+        Some(Person {
+            faction: player.faction,
+            name: player.name.clone(),
+        })
     }
 
     fn set_speed(&mut self, client: ClientId, speed: u32) {
@@ -1384,6 +1411,7 @@ impl Room {
         }
         if self.speed != speed {
             self.speed = speed;
+            self.speed_by = self.person(index);
             self.status_dirty = true;
         }
     }
@@ -1417,6 +1445,7 @@ impl Room {
         self.limit_unsaved = true;
         if untouched {
             self.speed = self.first_speed();
+            self.speed_by = None;
         }
         self.send_snapshots();
         self.status_dirty = true;

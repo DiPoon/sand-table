@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { MatchPhase, PauseCause } from "./gen/sandtable/v1/sandtable_pb";
+import { peopleNews, standstill } from "./people";
+import type { Status } from "./store";
+
+const [ME, FRIEND] = [1, 2];
+const me = { factionId: ME, name: "민수" };
+const friend = { factionId: FRIEND, name: "영희" };
+
+const state = (more: Partial<Status> = {}): Status => ({
+  phase: MatchPhase.RUNNING, paused: false, pauseCause: PauseCause.UNSPECIFIED, speed: 1, tick: 0, hostFaction: ME,
+  players: [me, friend], fillWithOpponents: false, opponents: [], defeats: [], timeLimit: 0, ...more,
+});
+const pausedBy = (who: typeof me) => state({ paused: true, pauseCause: PauseCause.PLAYER, turnedBy: who });
+
+describe("what the others did to the match", () => {
+  it("names who let it go on, and not to themselves", () => {
+    const on = state({ turnedBy: friend });
+    expect(peopleNews(pausedBy(me), on, ME)).toEqual([{ kind: "resumed", who: friend }]);
+    expect(peopleNews(pausedBy(me), on, FRIEND)).toEqual([]);
+    expect(peopleNews(on, on, ME), "it ran already").toEqual([]);
+  });
+
+  it("names who made it faster, also when that one is not the host any more", () => {
+    const faster = state({ speed: 5, speedBy: friend, hostFaction: ME });
+    expect(peopleNews(state(), faster, ME)).toEqual([{ kind: "speed", who: friend, speed: 5 }]);
+    expect(peopleNews(state(), faster, FRIEND)).toEqual([]);
+    expect(peopleNews(state({ speed: 3 }), state({ speed: 1 }), ME), "nobody picked it").toEqual([]);
+  });
+
+  it("is of a match that runs: a speed picked in the lobby is no news, nor is the start", () => {
+    const lobby = state({ phase: MatchPhase.LOBBY });
+    const faster = { speed: 2, speedBy: friend };
+    expect(peopleNews(lobby, state({ phase: MatchPhase.LOBBY, ...faster }), ME)).toEqual([]);
+    expect(peopleNews(lobby, state(faster), ME)).toEqual([]);
+  });
+
+  it("is said of one who had this nation before", () => {
+    const before = { factionId: ME, name: "철수" };
+    expect(peopleNews(pausedBy(friend), state({ turnedBy: before }), ME)).toEqual([{ kind: "resumed", who: before }]);
+    expect(standstill(pausedBy(before), ME)).toEqual({ kind: "paused", who: before });
+  });
+});
+
+describe("why a match stands still", () => {
+  it("is told to everybody but the one who paused it", () => {
+    expect(standstill(pausedBy(friend), ME)).toEqual({ kind: "paused", who: friend });
+    expect(standstill(pausedBy(friend), FRIEND)).toBeNull();
+    expect(standstill(state({ turnedBy: friend }), ME)).toBeNull();
+    expect(standstill(null, ME)).toBeNull();
+    expect(standstill(state({ paused: true, pauseCause: PauseCause.UNATTENDED }), ME)).toEqual({ kind: "unattended" });
+  });
+});

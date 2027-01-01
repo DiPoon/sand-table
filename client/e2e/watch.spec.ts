@@ -136,7 +136,7 @@ test("a match that only opponents are left in is watched on the whole map, and t
       await a.setViewportSize({ width, height: 860 });
       const over = await a.evaluate(() => {
         const box = (of: string) => [...document.querySelectorAll<HTMLElement>(of)].find((e) => e.offsetParent)!.getBoundingClientRect();
-        const banner = document.querySelector<HTMLElement>(".banner.unattended")!;
+        const banner = document.querySelector<HTMLElement>(".banner.stopped")!;
         banner.hidden = false;
         const card = box(".result");
         const under = [banner.getBoundingClientRect(), box(".mapbar")];

@@ -213,9 +213,10 @@ mod tests {
     fn status(tick: u64) -> Outgoing {
         Outgoing::Status(Status {
             phase: Phase::Running,
-            paused: false,
-            unattended: false,
+            paused: None,
+            resumed_by: None,
             speed: 1,
+            speed_by: None,
             tick,
             host: None,
             players: Vec::new(),

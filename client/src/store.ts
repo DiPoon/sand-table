@@ -12,6 +12,7 @@ import type {
   Command,
   DefeatCause,
   Delta,
+  PauseCause,
   DivisionView,
   FactionView,
   MatchStatus,
@@ -654,10 +655,13 @@ export interface Task {
   provinces: number[];
 }
 
-export interface Player {
+/** Somebody as they were when they did something. */
+export interface Person {
   factionId: number;
   name: string;
 }
+
+export interface Player extends Person {}
 
 export interface Defeat {
   factionId: number;
@@ -671,9 +675,13 @@ export interface Defeat {
 export interface Status {
   phase: MatchPhase;
   paused: boolean;
-  /** Paused by the server: every player had left, or was not heard from. */
-  unattended: boolean;
+  /** Only while paused. */
+  pauseCause: PauseCause;
+  /** Who paused it, or who last let it go on, if anybody did. */
+  turnedBy?: Person;
   speed: number;
+  /** Who picked that speed; missing while it is the one the match opens with. */
+  speedBy?: Person;
   tick: number;
   hostFaction: number; // 0 = nobody connected
   players: Player[];
@@ -861,12 +869,16 @@ function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "comma
   };
 }
 
+const personFrom = (p?: Person): Person | undefined => p && { factionId: p.factionId, name: p.name };
+
 export function statusFrom(s: MatchStatus): Status {
   return {
     phase: s.phase,
     paused: s.paused,
-    unattended: s.unattended,
+    pauseCause: s.pauseCause,
+    turnedBy: personFrom(s.turnedBy),
     speed: s.speed,
+    speedBy: personFrom(s.speedBy),
     tick: Number(s.tick),
     hostFaction: s.hostFaction,
     timeLimit: Number(s.timeLimit),

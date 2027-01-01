@@ -243,7 +243,7 @@ test("the plan is the same after a reload and in another browser, and what never
       await home.waitForTimeout(500);
       expect(await serverTick(EUROPE)).toBe(stopped);
       relay.release();
-      const why = home.locator(".banner.unattended");
+      const why = home.locator(".banner.stopped");
       await expect(why).toContainText("자리를 비운 동안 판을 멈췄습니다", { timeout: 15_000 });
       await expect.poll(() => tick(home)).toBe(stopped);
       await why.getByRole("button", { name: "재개" }).click();
@@ -274,7 +274,7 @@ test("the plan is the same after a reload and in another browser, and what never
       expect(await gathering()).toEqual([undefined, true]);
       // The server waits a moment for the only player: the match was never stopped.
       await expect(home.locator(".pause")).toHaveAttribute("data-paused", "false");
-      await expect(home.locator(".banner.unattended")).toBeHidden();
+      await expect(home.locator(".banner.stopped")).toBeHidden();
       const back = await tick(home);
       await home.waitForFunction((t) => window.sandtable.store.tick >= t, back + 10);
       await pause(home);

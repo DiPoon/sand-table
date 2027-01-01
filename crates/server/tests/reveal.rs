@@ -466,7 +466,7 @@ fn only_the_host_of_a_match_left_to_opponents_ends_it() {
     assert_eq!((phase(&room), room.state().tick), (Phase::Ended, at));
     assert!(guest.sees_all(&room));
     let status = guest.status.clone().unwrap();
-    assert!(!status.paused && status.result.unwrap().stopped);
+    assert!(status.paused.is_none() && status.result.unwrap().stopped);
     assert!(room.vacant_seats().is_empty());
     assert_eq!(news.try_recv().err(), Some(TryRecvError::Disconnected)); // 상대를 내보냈다
     assert!(!stop(&mut room, &guest, &guest.match_key)); // 이미 끝났다

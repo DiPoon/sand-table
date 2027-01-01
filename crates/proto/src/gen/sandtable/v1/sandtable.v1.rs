@@ -964,9 +964,23 @@ pub struct MatchStatus {
     /// the match ends with this tick, 0 = no limit
     #[prost(uint64, tag="11")]
     pub time_limit: u64,
-    /// paused by the server: every player had left, or was not heard from
-    #[prost(bool, tag="12")]
-    pub unattended: bool,
+    /// only while paused
+    #[prost(enumeration="PauseCause", tag="13")]
+    pub pause_cause: i32,
+    /// Who it was. While paused by a player: that one. While it runs: who last let it go on, missing if nobody had to.
+    #[prost(message, optional, tag="14")]
+    pub turned_by: ::core::option::Option<Person>,
+    /// who picked the speed; missing while it is the one the match opens with
+    #[prost(message, optional, tag="15")]
+    pub speed_by: ::core::option::Option<Person>,
+}
+/// A player as they were when they did something: the seat may be another's by now.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Person {
+    #[prost(uint32, tag="1")]
+    pub faction_id: u32,
+    #[prost(string, tag="2")]
+    pub name: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Defeat {
@@ -1427,6 +1441,37 @@ impl MatchPhase {
             "MATCH_PHASE_LOBBY" => Some(Self::Lobby),
             "MATCH_PHASE_RUNNING" => Some(Self::Running),
             "MATCH_PHASE_ENDED" => Some(Self::Ended),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PauseCause {
+    Unspecified = 0,
+    /// turned_by paused it
+    Player = 1,
+    /// the server did: every player had left, or was not heard from
+    Unattended = 2,
+}
+impl PauseCause {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PAUSE_CAUSE_UNSPECIFIED",
+            Self::Player => "PAUSE_CAUSE_PLAYER",
+            Self::Unattended => "PAUSE_CAUSE_UNATTENDED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PAUSE_CAUSE_UNSPECIFIED" => Some(Self::Unspecified),
+            "PAUSE_CAUSE_PLAYER" => Some(Self::Player),
+            "PAUSE_CAUSE_UNATTENDED" => Some(Self::Unattended),
             _ => None,
         }
     }

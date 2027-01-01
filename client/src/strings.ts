@@ -1520,6 +1520,14 @@ export const S = {
   staffBroken: "작전 계산이 멈췄습니다. 군은 받은 길까지만 갑니다. 서버에 맡겨 둔 작전을 비웠으니, 새로고침하면 빈 계획으로 다시 지휘합니다.",
   staffUnstarted: "작전 계산을 시작하지 못했습니다. 군은 받은 길까지만 갑니다. 작전은 서버에 그대로 있으니, 새로고침하면 이어서 지휘합니다.",
   unattended: "자리를 비운 동안 판을 멈췄습니다.",
+  // What the other people in the match do (people.ts)
+  people: {
+    /** Two may have the same name, and a name alone does not say which nation is theirs. */
+    who: (name: string, nation: string) => (nation ? `${name}(${nation})` : name),
+    paused: (who: string) => `${subject(who)} 판을 멈췄습니다.`,
+    resumed: (who: string) => `${subject(who)} 판을 다시 흐르게 했습니다`,
+    speed: (who: string, speed: number) => `${subject(who)} 배속을 ${toward(String(speed))} 바꿨습니다`,
+  },
   staffDown: "작전 계산 없이 판만 보고 있습니다. 군단과 사단에 명령하려면 새로고침하세요.",
   staffInPage: "작전 계산이 화면과 따로 돌지 못해 화면이 자주 멎을 수 있습니다. 새로고침하면 대개 풀립니다.",
   staffDownOrder: "작전 계산이 멈춰 군단과 사단에 명령할 수 없습니다. 새로고침하면 다시 지휘합니다.",

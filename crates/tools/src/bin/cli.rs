@@ -210,13 +210,14 @@ impl Client {
             Some(Msg::MatchStatus(status)) => {
                 let phase =
                     pb::MatchPhase::try_from(status.phase).map_or("UNKNOWN", |p| p.as_str_name());
+                let cause = pb::PauseCause::try_from(status.pause_cause)
+                    .map_or("UNKNOWN", |c| c.as_str_name());
                 let host = u8::try_from(status.host_faction)
                     .ok()
                     .and_then(FactionId::new);
                 println!(
-                    "status: {phase} paused={} unattended={} speed={} tick={} host={} players={}",
+                    "status: {phase} paused={} cause={cause} speed={} tick={} host={} players={}",
                     status.paused,
-                    status.unattended,
                     status.speed,
                     status.tick,
                     self.faction(host),

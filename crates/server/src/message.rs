@@ -77,17 +77,38 @@ pub struct PlayerInfo {
     pub name: String,
 }
 
+/// 무엇을 한 사람. 그때의 이름을 적어 둔다: 그 뒤에 나가거나 그 자리에 다른 사람이 앉을 수 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    /// 그때 잡고 있던 진영.
+    pub faction: FactionId,
+    /// 이름.
+    pub name: String,
+}
+
+/// 판이 멈춰 있는 까닭.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pause {
+    /// 이 사람이 멈췄다.
+    Player(Person),
+    /// 지휘하는 사람이 모두 끊기거나 조용해서 서버가 멈췄다. 껐다 켠 판도 그렇다.
+    Unattended,
+}
+
 /// 방의 상태(`MatchStatus`). 바뀔 때마다 모두에게 보낸다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     /// 단계.
     pub phase: Phase,
-    /// 일시정지했는가.
-    pub paused: bool,
-    /// 사람이 누른 것이 아니라, 지휘하는 사람이 모두 끊기거나 조용해서 서버가 멈췄는가. 멈춰 있을 때만 참이다.
-    pub unattended: bool,
+    /// 멈춰 있으면 그 까닭. 흐르거나 시작하기 전이면 `None`이다.
+    pub paused: Option<Pause>,
+    /// 마지막으로 판을 다시 흐르게 한 사람. 그런 적이 없거나 지금 멈춰 있으면 `None`이다.
+    pub resumed_by: Option<Person>,
     /// 배속(1부터).
     pub speed: u32,
+    /// 이 배속을 고른 사람. 판을 여는 배속 그대로면 `None`이다. 호스트의 이름으로 대신하지 못한다: 배속을 바꾼 호스트가
+    /// 바로 나가면 다음 상태의 호스트는 다른 사람이다.
+    pub speed_by: Option<Person>,
     /// 지금 틱.
     pub tick: u64,
     /// 호스트의 진영. 아무도 없으면 `None`이다.

@@ -662,7 +662,23 @@ message MatchStatus {
   bool fill_with_opponents = 9; // in the lobby: the start gives the factions nobody holds to opponents
   repeated uint32 opponents = 10; // factions led by an opponent, in order; never in players
   uint64 time_limit = 11; // the match ends with this tick, 0 = no limit
-  bool unattended = 12; // paused by the server: every player had left, or was not heard from
+  reserved 12; // v19 unattended, now a cause of a pause
+  PauseCause pause_cause = 13; // only while paused
+  // Who it was. While paused by a player: that one. While it runs: who last let it go on, missing if nobody had to.
+  Person turned_by = 14;
+  Person speed_by = 15; // who picked the speed; missing while it is the one the match opens with
+}
+
+enum PauseCause {
+  PAUSE_CAUSE_UNSPECIFIED = 0;
+  PAUSE_CAUSE_PLAYER = 1; // turned_by paused it
+  PAUSE_CAUSE_UNATTENDED = 2; // the server did: every player had left, or was not heard from
+}
+
+// A player as they were when they did something: the seat may be another's by now.
+message Person {
+  uint32 faction_id = 1;
+  string name = 2;
 }
 
 enum DefeatCause {
