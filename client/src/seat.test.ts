@@ -1,40 +1,29 @@
-import { describe, expect, it } from "vitest";
-import { names, ownSeat, sat, unnamed } from "./seat";
+import { expect, it } from "vitest";
+import { seatedHere, takeSeat } from "./seat";
 
-const shelf = () => {
-  const kept = new Map<string, string>();
-  return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
-};
-const room = (more: object = {}, seat: object = {}) => ({
-  id: "m", scenario: "europe", phase: "RUNNING", factions: [{ key: "a", taken: true }, { key: "b", taken: false, ...seat }], ...more,
-});
+/** As much of the locks of a browser as is used: shared ones, held until their promise is done. */
+function browser(): LockManager {
+  const held: LockInfo[] = [];
+  return {
+    request: async (name: string, options: LockOptions, callback: () => Promise<void>) => {
+      const lock = { name, mode: options.mode };
+      held.push(lock);
+      await callback();
+      held.splice(held.indexOf(lock), 1);
+    },
+    query: async () => ({ held: [...held], pending: [] }),
+  } as unknown as LockManager;
+}
 
-describe("one who comes back in another tab", () => {
-  it("has one name for good when none was given, and it is not what they typed", () => {
-    const storage = shelf();
-    expect(names(storage, "")).toEqual([]);
-    const name = unnamed(storage, (n) => `플레이어 ${n}`);
-    expect(name).toMatch(/^플레이어 \d{4}$/);
-    expect(unnamed(storage, () => "another")).toBe(name);
-    expect(names(storage, "")).toEqual([name]);
-    expect(names(storage, "민수")).toEqual(["민수", name]);
-  });
-
-  it("finds the seat they left, and not that of somebody else", () => {
-    const storage = shelf();
-    sat(storage, room(), "b");
-    expect(ownSeat(storage, room({}, { away: "플레이어 1234" }), ["플레이어 1234"])).toBe("b");
-    expect(ownSeat(storage, room({}, { away: "플레이어 5678" }), ["플레이어 1234"]), "another one without a name").toBe("");
-  });
-
-  it("finds the last one when the server was started again and knows nobody", () => {
-    const storage = shelf();
-    expect(ownSeat(storage, room(), [])).toBe("");
-    sat(storage, room(), "b");
-    expect(ownSeat(storage, room(), [])).toBe("b");
-    expect(ownSeat(storage, room({ host: "영희" }), []), "it is the match of others").toBe("");
-    expect(ownSeat(storage, room({ scenario: "duel" }), [])).toBe("");
-    expect(ownSeat(storage, room({ phase: "LOBBY" }), [])).toBe("");
-    expect(ownSeat(storage, room({}, { taken: true }), [])).toBe("");
-  });
+it("knows of the seats that the tabs of this browser hold, match by match", async () => {
+  const locks = browser();
+  expect(await seatedHere("a", locks)).toBe(false);
+  const [first, second] = [takeSeat("a", locks), takeSeat("a", locks)];
+  expect([await seatedHere("a", locks), await seatedHere("b", locks)]).toEqual([true, false]);
+  first();
+  await Promise.resolve();
+  expect(await seatedHere("a", locks), "the other one still sits there").toBe(true);
+  second();
+  await new Promise((done) => setTimeout(done));
+  expect(await seatedHere("a", locks)).toBe(false);
 });

@@ -16,15 +16,24 @@ export function addressFor({ hostname, href }: Pick<Location, "hostname" | "href
   return url.href;
 }
 
+/** Whether an address only works in the same house: that of a private network, or the bare name of a computer. */
+export function atHome(hostname: string): boolean {
+  if (hostname.startsWith("[")) return /^\[f([cd]|e[89ab])/.test(hostname);
+  return /^(10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\./.test(hostname) && /^[\d.]+$/.test(hostname) || /^[^.]+(\.local)?$/.test(hostname);
+}
+
 export function invite(parent: HTMLElement): HTMLElement {
   const root = el("div", "invite", parent);
   const address = addressFor(location);
-  if (!address) {
-    const text = el("p", "", root, S.invite.local(location.host));
+  const tunnel = (said: string) => {
+    const text = el("p", "", root, said);
     const how = el("a", "", text, S.invite.how);
     how.href = `${GUIDE_TO_FRIENDS}#2-주소를-낸다`;
     how.target = "_blank";
     how.rel = "noopener";
+  };
+  if (!address) {
+    tunnel(S.invite.local(location.host));
     return root;
   }
   const label = el("label", "field", root);
@@ -36,6 +45,7 @@ export function invite(parent: HTMLElement): HTMLElement {
   field.addEventListener("focus", () => field.select());
   const copy = el("button", "", row, S.invite.copy);
   copy.type = "button";
+  if (atHome(location.hostname)) tunnel(S.invite.home);
   let timer = 0;
   copy.addEventListener("click", async () => {
     let copied = true;
@@ -46,9 +56,9 @@ export function invite(parent: HTMLElement): HTMLElement {
       field.select();
       copied = document.execCommand("copy");
     }
-    copy.textContent = copied ? S.invite.copied : S.invite.copy;
+    copy.textContent = copied ? S.invite.copied : S.invite.byHand;
     clearTimeout(timer);
-    timer = window.setTimeout(() => (copy.textContent = S.invite.copy), 2000);
+    timer = window.setTimeout(() => (copy.textContent = S.invite.copy), copied ? 2000 : 6000);
   });
   return root;
 }

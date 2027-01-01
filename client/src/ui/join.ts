@@ -4,12 +4,15 @@
 // opened is told whose it is, and has only one way to go: a name, and a nation from /api/match. The
 // map beside it (/api/map) shows where each nation is, and its row how large it starts.
 
+import { abandon } from "../abandon";
 import { Guide, teaches } from "../guide";
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
-import { names, ownSeat, sat, unnamed } from "../seat";
+import { names, ownSeat, sat, unnamed } from "../returning";
+import { seatedHere } from "../seat";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
+import { Confirm } from "./confirm";
 import { el, swatch } from "./dom";
 import { GUIDE_TO_FRIENDS } from "./invite";
 import { fetchMap, JoinMap } from "./join-map";
@@ -32,14 +35,22 @@ export interface MatchInfo {
   factions: { key: string; name: string; taken: boolean; player?: string; away?: string; opponent?: boolean }[];
 }
 
-export async function fetchMatch(id: string, signal?: AbortSignal): Promise<MatchInfo> {
-  const r = await fetch(`/api/match?id=${encodeURIComponent(id)}`, { signal, cache: "no-store" });
+/** `waiting`: there is no seat for who asks, and they wait for one. The host is told. */
+export async function fetchMatch(id: string, signal?: AbortSignal, waiting = false): Promise<MatchInfo> {
+  const r = await fetch(`/api/match?id=${encodeURIComponent(id)}${waiting ? "&waiting=1" : ""}`, { signal, cache: "no-store" });
   if (!r.ok) throw new Error(`GET /api/match: ${r.status}`);
   return (await r.json()) as MatchInfo;
 }
 
 /** Nobody has opened it: who comes now picks how to play. */
 export const unopened = ({ phase, host, factions }: MatchInfo) => phase === "LOBBY" && !host && factions.every((f) => !f.taken);
+
+/**
+ * A match that is there though nobody is in it, and that nobody else may come back to: whoever is here can give it up for a new one.
+ * `mine`: as for `noRoom`.
+ */
+export const forsaken = ({ phase, factions }: MatchInfo, mine: string[]) =>
+  phase !== "LOBBY" && factions.every((f) => (f.taken ? f.opponent : !f.away || mine.includes(f.away)));
 
 /** What was picked for the match before joining, as in the lobby. `start`: it is to start as soon as the player is in, without a stop there. */
 export interface Opening { timeLimit: number; fill: boolean; start: boolean }
@@ -58,10 +69,12 @@ export function noRoom({ phase, host, factions }: MatchInfo, said: Room, mine: s
     return { kind: "full", text: why };
   }
   if (factions.some((f) => !f.taken && !f.away)) return said.kind ? { kind: "over", text: S.noRoom.over } : said;
-  // Only the seat of somebody who is lost: it can be taken, but it is not for this to send anybody there.
-  if (said.kind === "full") return said;
   const away = factions.flatMap((f) => (!f.taken && f.away) || []);
-  return away.some((name) => mine.includes(name)) ? { kind: "", text: "" } : { kind: "away", text: S.noRoom.away(away) }; // or it is theirs
+  const theirs = away.some((name) => mine.includes(name));
+  // Only the seat of somebody who is lost: it can be taken, but it is not for this to send anybody there. Without a host there is
+  // nobody to ask for a new match.
+  if (said.kind === "full" && host && !theirs) return said;
+  return theirs ? { kind: "", text: "" } : { kind: "away", text: S.noRoom.away(away) }; // or it is theirs
 }
 
 /** The record of a real campaign, as `?history=` names it (main.ts). */
@@ -104,6 +117,12 @@ export class JoinScreen {
   /** Opens the lobby for friends. */
   private readonly wait: HTMLButtonElement;
   private readonly waitHint: HTMLElement;
+  /** Gives up the match that is there, where nobody is in it. */
+  private readonly drop: HTMLButtonElement;
+  private readonly confirm: Confirm;
+  /** While it is being given up, what the server says of it is not shown. `round`: how often that was, for answers on their way. */
+  private dropping = false;
+  private round = 0;
   private readonly message: HTMLElement;
   /** Why nobody can join now, and what to do about it. */
   private readonly full: HTMLElement;
@@ -218,12 +237,17 @@ export class JoinScreen {
     this.wait = el("button", "", row, S.title.wait);
     this.wait.type = "button";
     this.wait.addEventListener("click", () => this.submit(false));
+    this.drop = el("button", "", row, S.title.drop);
+    this.drop.type = "button";
+    this.drop.addEventListener("click", () => this.askDrop());
     this.button = el("button", "primary", row, S.join);
     this.button.type = "submit";
     card.addEventListener("submit", (e) => {
       e.preventDefault();
       this.submit(true);
     });
+
+    this.confirm = new Confirm(this.root);
 
     if (left) void left.then(() => this.refresh());
     else this.refresh();
@@ -251,8 +275,8 @@ export class JoinScreen {
     this.back.hidden = !way || !info || !unopened(info);
     this.status.classList.toggle("theirs", way === "guest");
     this.named.hidden = way === "tutorial";
+    if (!info || way !== "guest") this.drop.hidden = true;
     this.options.hidden = this.wait.hidden = this.waitHint.hidden = !custom;
-    this.button.textContent = way === "guest" ? S.join : S.start;
     if (!info) return;
     const led = teaches(info);
     this.guiding.hidden = !led;
@@ -331,9 +355,14 @@ export class JoinScreen {
   private async refresh() {
     if (this.abort.signal.aborted) return; // gone while it waited
     this.timer = null;
+    const { round } = this;
     try {
-      this.info = await fetchMatch(this.matchId, this.abort.signal);
-      this.render();
+      const waiting = this.room.kind === "full" && !(await seatedHere(this.matchId));
+      const info = await fetchMatch(this.matchId, this.abort.signal, waiting);
+      if (!this.dropping && round === this.round) {
+        this.info = info;
+        this.render();
+      }
     } catch (err) {
       if (this.abort.signal.aborted) return;
       this.info = null;
@@ -345,7 +374,7 @@ export class JoinScreen {
       console.warn(err);
     }
     // Keep the taken/free state current while the player decides.
-    if (!this.abort.signal.aborted) this.timer = setTimeout(() => this.refresh(), REFRESH_MS);
+    if (!this.abort.signal.aborted) this.timer = setTimeout(() => this.refresh(), round === this.round ? REFRESH_MS : 0);
   }
 
   private render() {
@@ -354,19 +383,32 @@ export class JoinScreen {
     this.status.classList.remove("error");
     const map = S.maps[info.scenario] ?? info.scenario;
     const free = unopened(info);
-    this.status.textContent = free ? S.title.map(map, info.factions.length) : S.title.match(info.host, map, phase, info.tick);
     // For good: should that one leave again, this player is not sent back to the start with half of it filled in.
     const comes = !free && this.way !== "guest";
+    const picked = this.way === "custom" || this.way === "tutorial";
     if (comes) this.way = "guest";
     this.show();
-    if (info.factions.find((f) => f.key === this.choice)?.taken) this.choice = "";
     const mine = names(localStorage, this.name.value.trim());
+    const host = info.phase !== "LOBBY" && info.host && mine.includes(info.host) ? undefined : info.host; // who is waited for, and is back
+    this.status.textContent = free ? S.title.map(map, info.factions.length) : S.title.match(host, map, phase, info.tick);
+    // What was picked here does not go without a word.
+    const news = comes && picked && info.host ? [S.title.first(info.host)] : [];
+    const gone = info.factions.find((f) => f.key === this.choice && f.taken);
+    if (gone) {
+      this.choice = "";
+      if (gone.player) news.push(S.title.gone(gone.player));
+    }
+    if (news.length) this.message.textContent = news.join(" ");
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
     this.choice ||= this.own;
     this.room = noRoom(info, this.room, mine);
     this.full.hidden = !this.room.kind;
     if (this.full.textContent !== this.room.text) this.full.textContent = this.room.text;
     this.button.disabled = info.factions.every((f) => f.taken);
+    this.button.textContent = this.way !== "guest" ? S.start : phase === MatchPhase.RUNNING && this.own && this.choice === this.own ? S.title.goOn : S.join;
+    this.drop.hidden = this.way !== "guest" || !forsaken(info, mine);
+    this.drop.textContent = phase === MatchPhase.ENDED ? S.title.back : S.title.drop;
+    this.confirm.update();
     // Update the buttons in place: replacing them on every refresh would lose
     // a click that spans the refresh, and the keyboard focus.
     const keys = info.factions.map((f) => f.key).join("\n");
@@ -413,6 +455,43 @@ export class JoinScreen {
     });
   }
 
+  private askDrop() {
+    if (this.info?.phase === "ENDED") return void this.giveUp(); // nothing is lost that could go on
+    this.confirm.ask({
+      title: S.title.dropAsk,
+      text: () => (this.info?.phase === "RUNNING" && !this.drop.hidden ? S.renewText : null),
+      yes: S.title.drop,
+      no: S.title.dropNo,
+      then: () => void this.giveUp(),
+    });
+  }
+
+  private async giveUp() {
+    const info = this.info!;
+    const seat = this.own || info.factions.find((f) => !f.taken)?.key;
+    if (!seat || this.dropping) return;
+    this.dropping = this.drop.disabled = this.button.disabled = true;
+    this.message.textContent = "";
+    let failed = false;
+    try {
+      const player = info.factions.find((f) => f.key === seat)!.away ?? unnamed(localStorage, S.title.nobody);
+      await abandon({ matchId: this.matchId, faction: seat, playerName: player });
+      this.way = "";
+      this.choice = "";
+    } catch (err) {
+      console.warn(err);
+      failed = true;
+    }
+    if (this.abort.signal.aborted) return;
+    this.dropping = this.drop.disabled = false;
+    this.round++;
+    if (failed) this.message.textContent = S.title.dropFailed;
+    if (!this.timer) return; // an answer is on its way, and the next one is asked for after it
+    clearTimeout(this.timer);
+    await this.refresh();
+    if (!failed && !this.way) this.ways.querySelector<HTMLElement>("button:enabled")?.focus();
+  }
+
   /** `start`: not to wait for friends. Only for the one who opens the match. */
   private submit(start: boolean) {
     const { way, info } = this;
@@ -439,6 +518,7 @@ export class JoinScreen {
 
   destroy() {
     this.abort.abort();
+    this.confirm.close();
     this.map?.destroy();
     if (this.timer) clearTimeout(this.timer);
     this.root.remove();

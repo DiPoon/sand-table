@@ -125,6 +125,7 @@ export class Game {
   private readonly log: NoticeLog;
   /** For the host only: opens a new match. */
   private readonly renew: HTMLButtonElement;
+  private readonly newcomer: HTMLElement;
   private readonly enemyShips = new EnemyShips();
   private readonly enemyList: EnemyShipsList;
   private readonly canvas: HTMLCanvasElement;
@@ -415,6 +416,9 @@ export class Game {
     this.renew.hidden = true;
     this.renew.addEventListener("pointerdown", (e) => e.preventDefault());
     this.renew.addEventListener("click", () => this.askRenew());
+    this.newcomer = el("p", "newcomer", bar, S.renewNewcomer);
+    this.newcomer.setAttribute("role", "status");
+    this.newcomer.hidden = true;
     this.toasts = new Toasts(wrap, () => this.armed, () => this.log.open(true));
     this.guideCard = new GuideCard(wrap, () => this.followAlong(false));
     this.nations = new Nations(wrap, () => this.showNations(false));
@@ -660,6 +664,8 @@ export class Game {
     if (!opening || !status || !joined) return;
     if (status.phase !== MatchPhase.LOBBY || status.players.length > 1 || !this.store.isHost) {
       this.opening = undefined;
+      const host = status.players.find((p) => p.factionId === status.hostFaction);
+      if (!this.openingAsked && host && !this.store.isHost) this.toasts.show(S.title.first(host.name), "info", 8000);
       return;
     }
     if (this.openingAsked || !this.session.ready) return;
@@ -855,7 +861,7 @@ export class Game {
   private askRenew() {
     this.confirm.ask({
       title: S.renewAsk,
-      text: () => (this.store.isHost && this.store.status?.phase === MatchPhase.RUNNING ? [S.renewText, ...(this.store.status.players.length > 1 ? [S.renewOthers] : [])].join(" ") : null),
+      text: () => (this.store.isHost && this.store.status?.phase === MatchPhase.RUNNING ? [S.renewText, ...(this.store.status.players.length > 1 ? [S.renewOthers] : this.store.status.newcomer ? [S.renewWaiting] : [])].join(" ") : null),
       yes: S.renewYes,
       no: S.renewNo,
       then: () => this.control({ case: "rematch", value: {} }),
@@ -2406,6 +2412,7 @@ export class Game {
     this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
     this.renew.hidden = !this.store.isHost || this.store.status?.phase !== MatchPhase.RUNNING;
     this.renew.disabled = this.conn !== "open";
+    this.newcomer.hidden = this.renew.hidden || !this.store.status?.newcomer;
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start, this.guide.on, this.opened);

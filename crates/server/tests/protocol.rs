@@ -360,6 +360,40 @@ fn config(dir: Option<PathBuf>, speeds: Vec<Duration>) -> RoomConfig {
     }
 }
 
+/// 들어올 자리가 없는 사람이 기다린다고 말하며 물으면 호스트가 안다. 그냥 물은 것이나, 대기실을 두고 물은 것은 아니다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newcomer_who_asks_is_told_to_the_host() {
+    let filled = RoomConfig {
+        fill: true,
+        ..config(None, vec![Duration::from_secs(3600)])
+    };
+    let server = TestServer::start(filled, None).await;
+    let waits = || get(server.addr, "/api/match?id=m&waiting=1");
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    a.pump("snapshot", |p| p.view.is_some()).await;
+    assert_eq!(waits().await.status, 200);
+    a.send(client_message(pb::client_message::Msg::StartMatch(
+        pb::StartMatch {},
+    )))
+    .await;
+    a.pump("start", |p| p.phase() == pb::MatchPhase::Running)
+        .await;
+    assert_eq!(server.match_info("m").await.0, 200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.send(client_message(pb::client_message::Msg::SetPause(
+        pb::SetPause { paused: true },
+    )))
+    .await;
+    a.pump("pause", |p| p.status.as_ref().is_some_and(|s| s.paused))
+        .await;
+    assert!(!a.status.as_ref().unwrap().newcomer);
+    assert_eq!(waits().await.status, 200);
+    a.pump("newcomer", |p| {
+        p.status.as_ref().is_some_and(|s| s.newcomer)
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_whole_match_over_the_wire() {
     let dir = match_dir();
@@ -494,7 +528,12 @@ async fn a_whole_match_over_the_wire() {
         .await;
     b.pump("the battle, seen by crimson", |p| p.battles.contains(&p10))
         .await;
-    a.pump("tick 300", |p| p.tick() >= 300).await;
+    // 둘이 함께 받는다. 한쪽이 기다리는 동안 다른 쪽이 읽지 않으면, 틱이 느린 기계에서는 서버가 그 사람을 끊긴 것으로 보고
+    // 판을 멈춘다.
+    tokio::join!(
+        a.pump("tick 300", |p| p.tick() >= 300),
+        b.pump("tick 300", |p| p.tick() >= 300),
+    );
 
     // 일시정지한 뒤, 델타로 만든 뷰가 새 접속의 스냅샷과 같은지 본다.
     a.send(client_message(pb::client_message::Msg::SetPause(

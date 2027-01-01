@@ -100,6 +100,15 @@ export const S = {
     wait: "친구 기다리기",
     waitHint: "친구와 하려면 시작하기 전에 친구 기다리기를 누르세요.",
     back: "처음으로",
+    /** To one who was picking a match of their own when somebody else opened one. */
+    first: (host: string) => `${subject(host)} 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다.`,
+    gone: (player: string) => `고르던 나라에는 ${subject(player)} 들어갔습니다. 다른 나라를 고르세요.`,
+    /** Of a match that nobody is in. */
+    goOn: "이어서 하기",
+    drop: "그만두고 처음으로",
+    dropAsk: "하던 판을 그만두시겠습니까?",
+    dropNo: "그대로 둡니다",
+    dropFailed: "판을 그만두지 못했습니다. 그사이 다른 사람이 들어왔거나 서버가 답하지 않습니다.",
     /** The name of one who starts alone and has never given one. */
     nobody: (n: number) => `플레이어 ${n}`,
     /** The free nation that was played in this browser. */
@@ -157,6 +166,8 @@ export const S = {
     title: "친구에게 보낼 주소",
     copy: "복사",
     copied: "복사됨",
+    byHand: "직접 복사하세요",
+    home: "같은 공유기에 있는 사람만 열 수 있습니다. 밖의 친구에게는 터널로 낸 주소를 보내세요. ",
     local: (host: string) => `지금 연 주소(${host})는 이 컴퓨터에서만 열립니다. 친구에게는 터널로 낸 주소를 보내세요. `,
     how: "주소 내는 법",
   },
@@ -242,6 +253,9 @@ export const S = {
   renewAsk: "새 판을 여시겠습니까?",
   renewText: "지금 판은 여기서 그만두고 이어서 할 수 없습니다.",
   renewOthers: "들어와 있는 사람은 모두 나라를 그대로 잡고 대기실로 돌아가며, 늦게 온 사람도 들어올 수 있습니다.",
+  renewWaiting: "기다리던 사람은 대기실에서 들어올 수 있습니다.",
+  /** Beside that button. Who it is, nobody knows before they have joined. */
+  renewNewcomer: "누군가 들어오려고 기다립니다. 새\u00a0판을 열면 들어올 수 있습니다.",
   renewYes: "새 판을 엽니다",
   renewNo: "이 판을 계속합니다",
   surrender: "항복",
@@ -319,6 +333,7 @@ export const S = {
     again: "다시 하기",
     againHint: "같은 지도에서 새 판을 엽니다. 모두 나라를 그대로 잡고 대기실에서 시작합니다",
     waiting: "호스트가 다시 하기를 누르면 새 판이 열립니다.",
+    newcomer: "누군가 들어오려고 기다립니다. 다시 하기를 누르면 들어올 수 있습니다.",
     fold: "지도 보기",
     unfold: "결과 보기",
     newMatch: "새 판이 열렸습니다",

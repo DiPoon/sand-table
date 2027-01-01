@@ -22,7 +22,7 @@ export async function arrive(page: Page, address = "/") {
 }
 
 /** The button that leads to the lobby, or into the match of others: the one who opens a match waits there for friends. */
-export const seatButton = (page: Page) => page.getByRole("button", { name: /^(참가하기|친구 기다리기)$/ });
+export const seatButton = (page: Page) => page.getByRole("button", { name: /^(참가하기|친구 기다리기|이어서 하기)$/ });
 
 /** Joins as one who knows the game (no guide, playwright.config.ts) and builds by hand: the production list is switched off. */
 export async function join(page: Page, name: string, faction: string) {

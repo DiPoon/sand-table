@@ -30,6 +30,8 @@ const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: b
 test("one who plays alone is in the match with three presses, and a reload leads back to it", async ({ browser }) => {
   let a = await open(browser, url(8191));
   await watchFor(a, ".lobby");
+  const waits: string[] = []; // who could come in is nobody that the host has to let in
+  a.on("request", (r) => void (r.url().includes("waiting") && waits.push(r.url())));
   await a.goto("/");
   await expect(a.locator(".join-about")).toHaveText(ABOUT);
   await expect(a.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳");
@@ -56,6 +58,8 @@ test("one who plays alone is in the match with three presses, and a reload leads
   await a.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.store.tick > 2);
   expect(await match(a)).toEqual({ phase: 2, players: [expect.stringMatching(/^플레이어 \d{4}$/)], opponents: 1, limit: 0, isHost: true });
   expect(await seen(a), "the lobby did not show").toBe(false);
+  expect(waits).toEqual([]);
+  await expect(a.locator(".mapbar .newcomer")).toBeHidden();
 
   await test.step("a friend who comes now reads whose match it is", async () => {
     const b = await open(browser, url(8191));
@@ -63,6 +67,7 @@ test("one who plays alone is in the match with three presses, and a reload leads
     await expect(b.locator(".join-status")).toHaveText(/^플레이어 \d{4}[이가] 연 판 · 북아프리카 · 진행 중\(\d+일차 \d\d시\)$/);
     await expect(b.locator(".join-full")).toContainText("판이 이미 시작됐습니다");
     await expect(b.locator(".join-ways")).toBeHidden();
+    await expect(a.locator(".mapbar .newcomer"), "the host is told").toBeVisible({ timeout: 10_000 });
     await b.context().close();
   });
 
@@ -91,7 +96,9 @@ test("one who plays alone is in the match with three presses, and a reload leads
     await expect(a.locator('.faction[data-key="france"]')).toContainText("내 자리");
     await expect(a.locator(".join-full")).toBeHidden();
     await expect(a.getByLabel("이름"), "the name it was given is not that of the player").toHaveValue("");
-    await a.getByRole("button", { name: "참가하기" }).click();
+    await expect(a.locator(".join-status")).toHaveText(/^하던 판이 있습니다 · /);
+    await shot(a, "back");
+    await a.getByRole("button", { name: "이어서 하기" }).click();
     await a.waitForFunction(() => window.sandtable?.store.joined);
     expect(await match(a)).toMatchObject({ phase: 2, players: [name], isHost: true });
   });
@@ -100,7 +107,25 @@ test("one who plays alone is in the match with three presses, and a reload leads
     await a.getByRole("button", { name: "나가기" }).click();
     await expect(a.locator(".join-status")).toHaveText(/^하던 판이 있습니다 · 북아프리카 · /);
     await expect(a.locator(".join-ways")).toBeHidden();
-    await expect(a.getByRole("button", { name: "참가하기" })).toBeEnabled();
+    await expect(a.getByRole("button", { name: "이어서 하기" })).toBeEnabled();
+  });
+
+  await test.step("they may give it up, and are back at the start", async () => {
+    await a.getByRole("button", { name: "그만두고 처음으로" }).click();
+    await expect(a.locator(".confirm p")).toHaveText("지금 판은 여기서 그만두고 이어서 할 수 없습니다.");
+    await shot(a, "give-up");
+    await a.getByRole("button", { name: "그대로 둡니다" }).click();
+    await expect(a.locator(".join-status")).toHaveText(/^하던 판이 있습니다 · /);
+    await a.getByRole("button", { name: "그만두고 처음으로" }).click();
+    await a.locator(".confirm").getByRole("button", { name: "그만두고 처음으로" }).click();
+    await expect(a.locator(".join-way").first()).toBeFocused({ timeout: 10_000 });
+    await expect(a.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳");
+    await a.reload();
+    await expect(a.locator(".join-way").first(), "no seat is left behind").toBeVisible();
+    await a.getByRole("button", { name: "튜토리얼" }).click();
+    await a.locator('.faction[data-key="italy"]').click();
+    await a.getByRole("button", { name: "시작", exact: true }).click();
+    await a.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.store.status!.phase === 2);
   });
   await a.context().close();
 });
@@ -140,7 +165,7 @@ test("what is picked beside the nations is that of the match", async ({ browser 
 
 test("friends meet in the lobby, also one who was about to play alone", async ({ browser }) => {
   const home = url(8192);
-  const [a, b, c] = [await open(browser, home), await open(browser, home), await open(browser, home)];
+  const [a, b, c, d] = [await open(browser, home), await open(browser, home), await open(browser, home), await open(browser, home)];
   const sizes = [[1366, 768], [1280, 720], [1024, 600], [800, 500]] as const;
 
   await test.step("with ten nations the button is in view, whatever the window", async () => {
@@ -166,7 +191,18 @@ test("friends meet in the lobby, also one who was about to play alone", async ({
   const stale = await (await c.request.get("/api/match?id=default")).text();
   await c.route("**/api/match*", (route) => route.fulfill({ contentType: "application/json", body: stale }));
 
+  await d.goto("/");
+  await d.getByRole("button", { name: "커스텀 플레이" }).click();
+  await d.locator(".limit-choices button", { hasText: "30분" }).click();
+  await d.locator('.faction[data-key="germany"]').click();
+
   await join(a, "민수", "germany");
+  await test.step("one who was picking is told what becomes of it", async () => {
+    await expect(d.locator(".join-message")).toHaveText("민수가 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다. 고르던 나라에는 민수가 들어갔습니다. 다른 나라를 고르세요.");
+    await expect(d.locator(".join-status")).toHaveText("민수가 연 판 · 유럽 · 기다리는 중");
+    await shot(d, "first");
+    await d.context().close();
+  });
   await test.step("the host is told what to send", async () => {
     await expect(a.locator(".invite")).toContainText("이 컴퓨터에서만 열립니다. 친구에게는 터널로 낸 주소를 보내세요.");
     await expect(a.locator(".invite a")).toHaveAttribute("href", /play-with-friends\.md#2-/);
@@ -198,7 +234,25 @@ test("friends meet in the lobby, also one who was about to play alone", async ({
   await expect(a.locator(".lobby-players li:not(.opponent)")).toHaveCount(3);
   await c.waitForTimeout(500); // for what it would have asked for to come back refused
   expect(await match(c)).toMatchObject({ phase: 1, limit: 0, isHost: false });
-  await expect(c.locator(".toast")).toHaveCount(0);
+  await expect(c.locator(".toast")).toHaveText(["민수가 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다."]);
 
   await Promise.all([a, b, c].map((page) => page.context().close()));
+});
+
+test("the address of a house is said to work there only, and is copied by hand where the browser refuses", async ({ browser }) => {
+  const { port } = new URL(url(8193));
+  const home = await browser.browserType().launch({ args: ["--host-resolver-rules=MAP 192.168.0.7 127.0.0.1"] });
+  const a = await home.newPage();
+  await a.addInitScript(() => (document.execCommand = () => false));
+  await a.goto(`http://192.168.0.7:${port}/`);
+  await a.getByRole("button", { name: "커스텀 플레이" }).click();
+  await a.getByLabel("이름").fill("민수");
+  await a.locator('.faction[data-key="fuzaldhas"]').click();
+  await a.getByRole("button", { name: "친구 기다리기" }).click();
+  await expect(a.locator(".invite input")).toHaveValue(`http://192.168.0.7:${port}/`);
+  await expect(a.locator(".invite p")).toContainText("같은 공유기에 있는 사람만 열 수 있습니다.");
+  await a.locator(".invite button").click();
+  await expect(a.locator(".invite button")).toHaveText("직접 복사하세요");
+  await shot(a, "house");
+  await home.close();
 });

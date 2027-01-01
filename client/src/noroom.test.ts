@@ -32,6 +32,8 @@ describe("one who finds no nation left", () => {
     expect(noRoom(match("RUNNING", lost, led), full, ["영희"])).toEqual(full);
     for (const said of [none, over]) expect(noRoom(match("RUNNING", lost, led), said, ["영희"])).toEqual(away);
     expect(noRoom(match("RUNNING", lost, led), none, ["민수"]), "it is theirs").toEqual(none);
+    expect(noRoom(match("RUNNING", lost, led), full, ["민수"]), "theirs as well").toEqual(none);
+    expect(noRoom({ ...match("RUNNING", lost, led), host: undefined }, full, ["영희"]), "no host to ask").toEqual(away);
     expect(noRoom(match("RUNNING", lost, free), full, ["영희"])).toEqual(over);
   });
 });
