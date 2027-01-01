@@ -767,8 +767,7 @@ input {
   word-break: keep-all;
 }
 
-.join-full[hidden],
-.renew[hidden] {
+.join-full[hidden] {
   display: none;
 }
 
@@ -980,51 +979,15 @@ input {
   color: var(--muted);
 }
 
-/*
- * The numbers change every tick: each has room for the longest it gets to, and no more however long it is, or the bar shifts
- * and wraps under the pointer. Digits are 1ch wide; the rest is what the signs between them take.
- */
+/* The numbers change every tick: give them room, or the bar shifts and wraps under the pointer. */
 .economy .value {
   display: inline-block;
-  white-space: nowrap;
-}
-.economy .stockpile .value {
-  width: 8ch; /* 999,999 */
-}
-.economy .made .value {
-  width: calc(8ch + 2.5em); /* +9,999 / 9,999 */
-}
-.economy .spent .value {
-  width: calc(5ch + 3.6em); /* −99,999/시간 */
-}
-/* Where every pixel counts, they come closer together instead. */
-@media (max-width: 1300px) {
-  .economy {
-    gap: 4px;
-  }
-  .economy .label {
-    margin-right: 2px;
-  }
-  .economy .stockpile .value {
-    width: calc(6ch + 0.35em);
-  }
-  .economy .spent .value {
-    width: calc(9ch + 14px - 2.85em); /* −9,999 */
-  }
-  .economy .unit {
-    display: none;
-  }
+  min-width: 7.5ch;
 }
 
-/* As wide as the longest text, which `data-room` is, whatever they say now. */
-[data-room] {
-  display: inline-grid;
-}
-[data-room]::after {
-  content: attr(data-room);
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
+/* Up to a million. */
+.economy .stockpile .value {
+  min-width: 8ch;
 }
 
 .controls {
@@ -1103,16 +1066,11 @@ input {
 }
 
 .leave,
-.renew,
 .surrender {
   font-size: 12px;
 }
 .surrender[hidden] {
   display: none;
-}
-/* See TopBar.place. */
-.renew.last {
-  order: 1;
 }
 
 /* ---- Overlays on the map ---- */
@@ -2315,6 +2273,25 @@ canvas.drawing ~ .panel.listing {
   border: none;
   padding: 4px 12px;
 }
+/*
+ * At the end of the row, a little away from what is pressed all the time. It is laid out on its own: nothing makes way for it.
+ */
+.mapbar .renew {
+  position: absolute;
+  left: calc(100% + 20px);
+  height: 100%;
+  white-space: nowrap;
+}
+/* Here it would lie on the panel of what is selected: under the row, where a list that is opened lies over it. */
+@media (max-width: 760px) {
+  .mapbar .renew {
+    top: calc(100% + 8px);
+    left: 0;
+  }
+  .mapwrap:has(.renew:not([hidden])) .banner.staffless {
+    top: 96px;
+  }
+}
 
 /* ---- Operation legend and input feedback ---- */
 .legend {
@@ -2333,6 +2310,12 @@ canvas.drawing ~ .panel.listing {
   font-size: 12px;
   pointer-events: none;
   padding: 6px;
+}
+/* Beside the button of the host as well, and the numbers on those before it. */
+@media (min-width: 761px) {
+  .mapwrap:has(.renew:not([hidden])) .legend {
+    max-width: calc(100% - 490px);
+  }
 }
 .legend span {
   display: inline-flex;

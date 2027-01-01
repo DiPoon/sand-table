@@ -328,58 +328,37 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await b.evaluate(() => Object.assign(window, { same: true }));
   await shot(b, "13-late");
 
-  await test.step("the button moves neither of those beside it, however wide the window is", async () => {
-    await a.locator(".pause", { hasText: "일시정지" }).click(); // the next step is for the numbers
-    await paused(a, true);
-    for (let width = 360; width <= 1480; width += 40) {
-      await a.setViewportSize({ width, height: 760 });
-      const [shown, without] = await a.evaluate(async () => {
-        const renew = document.querySelector<HTMLElement>(".renew")!;
-        const at = () => [".surrender", ".leave"].map((c) => document.querySelector(c)!.getBoundingClientRect()).map(({ x, y }) => `${x} ${y}`).join(", ");
-        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-        const shown = at();
-        renew.style.display = "none";
-        const without = at();
-        renew.style.display = "";
-        return [shown, without];
-      });
-      expect(shown, `${width}`).toBe(without);
-      if ([400, 800, 1000, 1120].includes(width)) await shot(a, `14-bar-${width}`);
-    }
-    await a.setViewportSize({ width: 1280, height: 760 });
-    await goOn(a);
-  });
-
-  await test.step("no number of the bar moves anything as it changes, at any width", async () => {
+  await test.step("the button changes nothing of the bar and the map, and lies on nothing", async () => {
+    await expect(a.locator(".topbar .renew"), "the bar is as it was without it").toHaveCount(0);
     await a.locator(".pause", { hasText: "일시정지" }).click();
     await paused(a, true);
-    const widths = [...Array.from({ length: 16 }, (_, i) => 360 + 40 * i), ...Array.from({ length: 41 }, (_, i) => 1000 + 10 * i)];
-    for (const width of widths) {
+    for (const width of [390, 640, 700, 760, 761, 800, 1024, 1280, 1366, 1440, 1920]) {
       await a.setViewportSize({ width, height: 760 });
-      const [low, high, high2, low2] = await a.evaluate(async () => {
-        const game = window.sandtable as unknown as { store: Record<string, unknown>; topbar: { update(...args: unknown[]): void } };
-        const { store, topbar } = game;
-        const { books } = store;
-        const show = async (made: number, potential: number, spent: number, stock: number, share: string) => {
-          store.books = { potential, made, repaired: spent, built: 0, mustered: 0, wasted: 0 };
-          store.stockpile = () => ({ stock, storage: 1_000_000 }); // over that of the class
-          topbar.update(store, "open", false, true);
-          document.querySelector(".standing .value")!.textContent = share; // until the next update
-          for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-          const items = [...document.querySelectorAll<HTMLElement>(".topbar, .topbar > *, .economy > *")].map((e) => e.getBoundingClientRect());
-          return { at: items.map(({ x, y, width, height }) => `${x} ${y} ${width} ${height}`).join(", "), text: document.querySelector(".economy")!.textContent };
-        };
-        const few = () => show(0, 0, 0, 0, "9%");
-        const many = () => show(1234, 5678, 9876, 987_654, "100%");
-        const seen = [await few(), await many(), await many(), await few()];
-        store.books = books;
-        delete store.stockpile;
-        topbar.update(store, "open", false, true);
-        return seen;
+      const { shown, without, under } = await a.evaluate(async () => {
+        const renew = document.querySelector<HTMLElement>(".mapbar .renew")!;
+        const box = (e: Element) => e.getBoundingClientRect();
+        const all = () => [...document.querySelectorAll(".topbar, .topbar > *, canvas.map, .mapbar > :not(.renew)")].map((e) => JSON.stringify(box(e))).join();
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        const shown = all();
+        renew.style.display = "none";
+        const without = all();
+        renew.style.display = "";
+        const r = box(renew);
+        // With the panel of what is selected and a long legend, which the host may have open at any time.
+        const [panel, legend] = [".panel", ".legend"].map((css) => document.querySelector<HTMLElement>(css)!);
+        const was = [panel!.hidden, legend!.hidden, legend!.innerHTML] as const;
+        panel!.hidden = legend!.hidden = false;
+        legend!.innerHTML = "<span>전선을 지키는 곳</span>".repeat(12);
+        const under = [...document.querySelectorAll(".mapbar > :not(.renew), .panel, .legend, .topbar, .armybar")].filter((e) => {
+          const o = box(e);
+          return o.width > 0 && o.left < r.right && r.left < o.right && o.top < r.bottom && r.top < o.bottom;
+        });
+        [panel!.hidden, legend!.hidden, legend!.innerHTML] = was;
+        return { shown, without, under: under.map((e) => e.className) };
       });
-      expect(low!.text).toMatch(/\+0.*−0/);
-      expect(high!.text).toMatch(/\d{3},\d{3}.*\+1,234 \/ 5,678.*−9,876/);
-      for (const other of [high, high2, low2]) expect(other!.at, `${width}`).toBe(low!.at);
+      expect(shown, `${width}`).toBe(without);
+      expect(under, `${width}`).toEqual([]);
+      await shot(a, `14-map-${width}`);
     }
     await a.setViewportSize({ width: 1280, height: 760 });
     await goOn(a);

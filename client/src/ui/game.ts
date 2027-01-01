@@ -122,6 +122,8 @@ export class Game {
   readonly selected = new Set<number>();
   readonly toasts: Toasts;
   private readonly log: NoticeLog;
+  /** For the host only: opens a new match. */
+  private readonly renew: HTMLButtonElement;
   private readonly enemyShips = new EnemyShips();
   private readonly enemyList: EnemyShipsList;
   private readonly canvas: HTMLCanvasElement;
@@ -309,7 +311,6 @@ export class Game {
       setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
-      renew: () => this.askRenew(),
       nations: () => this.showNations(!!this.nations.root.hidden),
       leave: () => {
         const closed = this.session.stop();
@@ -407,6 +408,12 @@ export class Game {
       this.toasts.unfold();
     });
     this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), (ids) => this.chaseListed(ids), () => this.log.open(false));
+    this.renew = el("button", "renew", bar, S.renew);
+    this.renew.type = "button";
+    this.renew.title = S.renewHint;
+    this.renew.hidden = true;
+    this.renew.addEventListener("pointerdown", (e) => e.preventDefault());
+    this.renew.addEventListener("click", () => this.askRenew());
     this.toasts = new Toasts(wrap, () => this.armed, () => this.log.open(true));
     this.guideCard = new GuideCard(wrap, () => this.followAlong(false));
     this.nations = new Nations(wrap, () => this.showNations(false));
@@ -2364,6 +2371,8 @@ export class Game {
     }
     const mine = this.played.has(matchKey, factionId);
     this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
+    this.renew.hidden = !this.store.isHost || this.store.status?.phase !== MatchPhase.RUNNING;
+    this.renew.disabled = this.conn !== "open";
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind, this.guide.on, this.opened);

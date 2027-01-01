@@ -796,8 +796,6 @@ export const S = {
   made: "생산",
   spent: "소비",
   perTick: (sign: string, n: string) => `${sign}${n}/시간`,
-  spentNow: (n: string) => `−${n}`,
-  anHour: "/시간",
   stockpileHint: (hubs: string, storage: string, elsewhere: string) =>
     `모든 칸에 쌓인 생산품 · 허브에 ${hubs} / ${storage}, 다른 칸에 ${elsewhere} · 사단의 병력을 채우고, 시설을 짓고, 사단을 만드는 데 그 칸의 것을 쓴다`,
   madeOf: (made: string, potential: string) => (potential === "0" ? `+${made}` : `+${made} / ${potential}`),

@@ -14,8 +14,6 @@ export interface TopBarActions {
   setPause(paused: boolean): void;
   setSpeed(speed: number): void;
   surrender(): void;
-  /** The host opens a new match. */
-  renew(): void;
   leave(): void;
   /** Shows or hides how far every nation is from surrendering. */
   nations(): void;
@@ -34,10 +32,6 @@ export class TopBar {
   private readonly remaining: HTMLElement;
   private readonly score: HTMLElement;
   private readonly surrender: HTMLButtonElement;
-  private readonly renew: HTMLButtonElement;
-  private readonly leave: HTMLButtonElement;
-  /** What the place of `renew` was found for. */
-  private placed = "";
   private readonly economy: HTMLElement;
   private readonly stockpile: HTMLElement;
   private readonly made: HTMLElement;
@@ -57,7 +51,6 @@ export class TopBar {
     const remaining = el("span", "remaining", this.root);
     this.remainingLabel = el("span", "label", remaining);
     this.remaining = el("span", "value", remaining);
-    this.remaining.dataset.room = span(99 * 24 + 23);
     this.score = el("span", "score", this.root);
     this.economy = el("span", "economy", this.root);
     const item = (cls: string, label: string) => {
@@ -67,13 +60,11 @@ export class TopBar {
     };
     this.stockpile = item("stockpile", S.stockpile);
     this.made = item("made", S.made);
-    const spent = item("spent", S.spent);
-    this.spent = el("span", "", spent);
-    el("span", "unit", spent, S.anHour);
+    this.spent = item("spent", S.spent);
     this.standing = el("button", "standing", this.root);
     this.standing.type = "button";
     el("span", "label", this.standing, S.nations.chip);
-    el("span", "value", this.standing).dataset.room = "100%";
+    el("span", "value", this.standing);
     this.standing.addEventListener("click", () => actions.nations());
 
     const controls = el("div", "controls", this.root);
@@ -93,42 +84,17 @@ export class TopBar {
 
     this.players = el("div", "players", this.root);
     this.conn = el("span", "conn", this.root);
-    this.renew = el("button", "renew", this.root, S.renew);
-    this.renew.type = "button";
-    this.renew.title = S.renewHint;
-    this.renew.addEventListener("click", () => actions.renew());
     this.surrender = el("button", "surrender", this.root, S.surrender);
     this.surrender.type = "button";
     this.surrender.title = S.surrenderHint;
     this.surrender.addEventListener("click", () => actions.surrender());
-    this.leave = el("button", "leave", this.root, S.leave);
-    this.leave.type = "button";
-    this.leave.addEventListener("click", () => actions.leave());
-    new ResizeObserver(() => this.place()).observe(this.root);
+    const leave = el("button", "leave", this.root, S.leave);
+    leave.type = "button";
+    leave.addEventListener("click", () => actions.leave());
     // Mouse clicks do not move the focus here, so Space keeps meaning "pause" afterwards.
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault();
     });
-  }
-
-  /**
-   * "New match" stands beside "surrender" and "leave", and moves neither of them, however the bar wraps: to their left if
-   * the line has room, and behind them if it has none. That is found again with another width of the window or other people
-   * only: the numbers have room of their own (style.css), and move nothing as they change.
-   */
-  place() {
-    if (this.renew.hidden) return;
-    const shown = [...this.root.children].map((e) => Number(!(e as HTMLElement).hidden)).join("");
-    const found = [this.root.clientWidth, this.players.offsetWidth, this.conn.offsetWidth, shown].join(" ");
-    if (found === this.placed) return;
-    this.placed = found;
-    const at = () => [this.surrender, this.leave].map((e) => `${e.offsetLeft} ${e.offsetTop}`).join(" ");
-    this.renew.classList.remove("last");
-    const beside = at();
-    this.renew.style.display = "none";
-    const alone = at();
-    this.renew.style.display = "";
-    this.renew.classList.toggle("last", beside !== alone);
   }
 
   /** What the factories of every side make, the player's own first. */
@@ -209,16 +175,14 @@ export class TopBar {
     // Where the output decides, it stands by the time that is left instead.
     this.made.parentElement!.hidden = store.scores.length > 0;
     this.showScore(store, hint);
-    this.spent.textContent = S.spentNow(whole(repaired + built + mustered));
-    this.spent.parentElement!.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
+    this.spent.textContent = S.perTick("−", whole(repaired + built + mustered));
+    this.spent.parentElement!.title = S.spentHint(whole(repaired), whole(built), whole(mustered));
 
     this.showStanding(store);
 
     const running = status?.phase === MatchPhase.RUNNING;
     const out = status?.defeats.some((d) => d.factionId === store.factionId);
     this.surrender.hidden = !running || !!out;
-    this.renew.hidden = !running || !store.isHost;
-    this.renew.disabled = conn !== "open";
     this.surrender.disabled = conn !== "open" || surrendered;
     const paused = !!status?.paused;
     this.pause.dataset.paused = String(paused);
@@ -261,7 +225,6 @@ export class TopBar {
     this.conn.className = `conn ${conn}`;
     this.conn.textContent = S.conn[conn];
     this.conn.title = S.conn[conn];
-    this.place();
   }
 }
 

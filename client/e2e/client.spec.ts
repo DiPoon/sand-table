@@ -340,7 +340,8 @@ test.describe.serial("web client", () => {
           const { x, y, width, height } = tool.getBoundingClientRect();
           return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".staffless");
         }).map((tool) => tool.textContent)), `covered, ${wide} wide`).toEqual([]);
-        await expect(page.locator(".mapbar button")).toHaveCount(5);
+        await expect(page.locator(".mapbar button")).toHaveCount(6);
+        await expect(page.locator(".mapbar .renew"), "the one of the host").toBeVisible();
         await free(".mapbar button");
         await page.getByRole("button", { name: "경제", exact: true }).click();
         await expect(page.locator(".works .build-tool")).not.toHaveCount(0);
