@@ -624,6 +624,24 @@ fn after_a_restart_the_first_to_come_is_the_host() {
     assert_eq!(host_heard_by(&mut b), CRIMSON);
 }
 
+/// 스스로 나간 사람의 자리는 빈자리다. 상대의 나라가 있어도 거기로 들어올 수 있으니, 새 판을 기다릴 까닭이 없다.
+#[test]
+fn a_seat_that_was_left_lets_a_newcomer_in() {
+    let mut room = three_seats();
+    let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let b = join_as(&mut room, 2, "lee", "f2", "", 4096);
+    room.handle(Event::SetOpponents {
+        client: a.id,
+        fill: true,
+    });
+    room.handle(Event::Start { client: a.id });
+    room.settle();
+    assert!(room.info().borrow().keeps_newcomers_out());
+    room.handle(Event::Quit { client: b.id });
+    room.settle();
+    assert!(!room.info().borrow().keeps_newcomers_out());
+}
+
 /// 새 판을 열면 들어올 수 있는 사람만 들이지 못하는 것으로 본다: 시작한 판에 빈자리가 없고, 상대의 나라가 있을 때다.
 /// 나간 호스트가 돌아올 자리를 두고 기다린다고 하지 않고, 새 판이 열리면 기다린다는 표시도 없어진다.
 #[test]
