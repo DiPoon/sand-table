@@ -1,6 +1,6 @@
 // The generated map, on its own server (see playwright.config.ts).
 import { expect, test, type Page } from "@playwright/test";
-import { largestFactory, written } from "./army-match";
+import { arrive, largestFactory, seatButton, written } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs the generated map on its own server");
@@ -22,10 +22,10 @@ async function viewDrawn(page: Page) {
 
 test("the final shared polygons match all land edges and meet the minimum border length", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("mapper");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
 
   const r = await page.evaluate(() => {
@@ -75,10 +75,10 @@ test("the final shared polygons match all land edges and meet the minimum border
 
 test("map modes switch and a province shows its facilities", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("mapper");
   await page.locator(`.faction[data-key="${info.factions[1].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
   await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
 
@@ -119,10 +119,10 @@ test("map modes switch and a province shows its facilities", async ({ page, requ
 
 test("an unnamed sea cell is called by the shore it lies off, or by its terrain, not by an internal key", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("sailor");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
   await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
   // A sea cell on screen, away from the corners where the panels sit.
@@ -144,10 +144,10 @@ test("an unnamed sea cell is called by the shore it lies off, or by its terrain,
 
 test("zoomed in, only provinces near the screen are labelled and marked", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("zoomer");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
   const n = await page.evaluate(() => {
     const g = (window as any).sandtable;
@@ -216,10 +216,10 @@ test("zoomed in, only provinces near the screen are labelled and marked", async 
 
 test("the browser is not made to measure a path of many cells again for every cell", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("tracer");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
   const n = await page.evaluate(() => {
     const g = (window as any).sandtable;
@@ -257,10 +257,10 @@ test("the browser is not made to measure a path of many cells again for every ce
 
 test("railways are drawn by the size of a cell on screen, not by pixels a kilometre", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("railfan");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
   const sleepers = await page.evaluate(() => {
     const g = (window as any).sandtable;
@@ -299,10 +299,10 @@ test("on a map too big for its window, zooming in still reaches cells big enough
   // A small window stands in for a large map: the whole map shows cells of a few pixels.
   await page.setViewportSize({ width: 480, height: 360 });
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("squinter");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
   const cells = await page.evaluate(() => {
     const g = (window as any).sandtable;
@@ -314,10 +314,10 @@ test("on a map too big for its window, zooming in still reaches cells big enough
 
 test("rivers show along the front", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("rafter");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.provinces.length > 0);
   await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
   const r = await page.evaluate(() => {
@@ -395,10 +395,10 @@ test("rivers show along the front", async ({ page, request }) => {
 
 test("the largest cities are named at every zoom, and nothing is numbered", async ({ page, request }) => {
   const info = await (await request.get("/api/match?id=default")).json();
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("reader");
   await page.locator(`.faction[data-key="${info.factions[0].key}"]`).click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
   await page.evaluate(() => ((document.querySelector(".lobby") as HTMLElement).style.display = "none"));
   const largest = [await largestFactory(page, 1), await largestFactory(page, 2)];

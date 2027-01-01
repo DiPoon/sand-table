@@ -578,7 +578,8 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await test.step("while the host is lost, nobody is sent to their seat", async () => {
     await a.context().setOffline(true);
     await expect(b.locator('.faction[data-key="france"]')).toContainText("끊김 · 민수", { timeout: 20_000 });
-    await expect(why).toContainText("새 판을 열어 달라고 하세요.");
+    await expect(why, "there is no host to ask").toHaveText("비어 있는 나라는 연결이 끊긴 민수의 자리입니다. 그 사람이 돌아올 수 있으니, 대신 이어서 둘 때에만 앉으세요.");
+    await expect(b.getByRole("button", { name: "그만두고 처음으로" }), "it is not for them to end").toBeHidden();
     await shot(b, "13-host-lost");
     await b.waitForTimeout(3500); // the match stops for one who is away for three seconds: one who is back before that finds it running
     await a.context().setOffline(false);

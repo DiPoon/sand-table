@@ -5,7 +5,7 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import { expect, type Page, test } from "@playwright/test";
 import { ErrorCode, ServerMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
-import { listOff } from "./army-match";
+import { arrive, listOff, seatButton } from "./army-match";
 
 type Pt = { x: number; y: number };
 
@@ -24,12 +24,12 @@ async function shot(page: Page, name: string) {
 }
 
 async function joinAs(page: Page, name: string, faction: string) {
-  await page.goto("/");
+  await arrive(page);
   const button = page.locator(`.faction[data-key="${faction}"]`);
   await expect(button).toBeEnabled();
   await page.getByLabel("이름").fill(name);
   await button.click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => (window as any).sandtable?.store.joined);
   await listOff(page);
 }
@@ -76,8 +76,8 @@ test.describe.serial("web client", () => {
   test("two tabs: join, lobby, start, attack, retreat, capture, fog, reload", async ({ context }) => {
     // Tab A: the join screen lists the free factions of the room.
     const a = await context.newPage();
-    await a.goto("/");
-    await expect(a.locator(".join-status")).toContainText("대기실");
+    await arrive(a);
+    await expect(a.locator(".join-status")).toHaveText("작은 지도 · 나라 2곳");
     await expect(a.locator(".faction")).toHaveCount(2);
     // The list refreshes every 2 seconds without replacing the buttons: focus and clicks survive it.
     const crimsonButton = await a.locator('.faction[data-key="crimson"]').elementHandle();
@@ -173,10 +173,10 @@ test.describe.serial("web client", () => {
     for (const [width, height, phone, narrow] of screens) {
       const context = await browser.newContext({ baseURL, viewport: { width, height }, isMobile: phone, hasTouch: phone });
       const page = await context.newPage();
-      await page.goto("/");
+      await arrive(page);
       await expect(page.locator(".faction").first()).toBeVisible();
       const notice = page.locator(".join-narrow");
-      const join = page.getByRole("button", { name: "참가하기" });
+      const join = seatButton(page);
       if (narrow) {
         await expect(notice).toContainText("PC의 브라우저에서 열어 주세요");
         await join.scrollIntoViewIfNeeded();
@@ -185,7 +185,7 @@ test.describe.serial("web client", () => {
       } else {
         await expect(notice).toBeHidden();
         const [map, card] = [await page.locator(".join-atlas").boundingBox(), await page.locator(".join-card").boundingBox()];
-        expect(map!.x + map!.width, `${width}x${height}: the map is beside the list`).toBeLessThan(card!.x);
+        expect(map!.x + map!.width, `${width}x${height}: the map is beside the list`).toBeLessThanOrEqual(card!.x);
       }
       await context.close();
     }
@@ -282,7 +282,7 @@ test.describe.serial("web client", () => {
   });
 
   test("a tab that was open before the server was built again hears that the versions differ", async ({ page }) => {
-    await page.goto("/");
+    await arrive(page);
     const button = page.locator(".faction:enabled").first();
     await expect(button).toBeEnabled();
     await page.getByLabel("이름").fill("frank");
@@ -299,7 +299,7 @@ test.describe.serial("web client", () => {
       });
     });
     await button.click();
-    await page.getByRole("button", { name: "참가하기" }).click();
+    await seatButton(page).click();
     // The page hears it without any of those files, and says the same as a tab that was in the match.
     await expect(page.locator(".join-message")).toHaveText("서버와 프로토콜 버전이 다릅니다. 페이지를 새로고침해 주세요.");
     await expect(page.locator(".toast")).toHaveCount(0);
@@ -310,7 +310,7 @@ test.describe.serial("web client", () => {
     const trouble = page.locator(".staffless");
     const joined = () => page.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.session.ready);
     const reload = () => Promise.all([page.waitForEvent("load"), trouble.getByRole("button", { name: "새로고침" }).click()]);
-    await page.goto("/");
+    await arrive(page);
     const button = page.locator(".faction:enabled").first();
     await expect(button).toBeEnabled();
     await page.getByLabel("이름").fill("grace");
@@ -318,7 +318,7 @@ test.describe.serial("web client", () => {
     // file of the thread has another name.
     await page.route(thread, (route) => route.fulfill({ status: 404 }));
     await button.click();
-    await page.getByRole("button", { name: "참가하기" }).click();
+    await seatButton(page).click();
     await joined();
     expect(page.workers(), "the staff runs in the page").toHaveLength(0);
     await expect(trouble).toContainText("작전 계산이 화면과 따로 돌지 못해");

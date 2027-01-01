@@ -473,9 +473,13 @@ async fn a_whole_match_over_the_wire() {
     let url = server.url();
 
     // 아무도 들어오기 전: 빈 진영들.
+    let match_key = server.match_info("m").await.1.unwrap().match_key;
     let mut want = MatchInfo {
         id: "m".into(),
+        match_key: match_key.clone(),
         scenario: "sample".into(),
+        time_limit: 0,
+        fill: false,
         phase: "LOBBY".into(),
         tick: 0,
         host: None,
@@ -500,6 +504,7 @@ async fn a_whole_match_over_the_wire() {
     let mut b = Player::dial(&url, "crimson", "").await;
     b.pump("snapshot", |p| p.view.is_some()).await;
     assert_eq!(a.phase(), pb::MatchPhase::Lobby);
+    assert_eq!(a.match_key, match_key);
     want.host = Some("azure".into());
     want.factions = vec![
         faction_info("azure", "Azure League", Some("azure")),
@@ -661,6 +666,8 @@ async fn a_whole_match_over_the_wire() {
         (recovered.state().tick, recovered.state().hash()),
         (tick, hash)
     );
+    // 껐다 켜도 같은 판이라, 화면이 제 판을 알아본다.
+    assert_eq!(recovered.info().borrow().match_key, match_key);
 }
 
 /// 대기실에서 고른 제한 시간은 모두에게 가고, 방의 루프가 그 자리에서 적는다.
@@ -1199,6 +1206,9 @@ async fn a_surrender_and_a_rematch_over_the_wire() {
     a.send(client_message(Msg::StartMatch(pb::StartMatch {})))
         .await;
     b.pump("the new match runs", |p| p.tick() > 3).await;
+    let told = server.match_info("m").await.1.unwrap().match_key;
+    assert_eq!(told, a.match_key);
+    assert_ne!(told, last);
     // 앞 판을 보고 누른 항복이 새 판이 시작된 뒤에 닿는다.
     b.send_about(last, order(2, &sim::Order::Surrender)).await;
     assert_eq!(b.result(2).await.reason(), pb::RejectReason::Stale);

@@ -122,8 +122,14 @@ struct MapQuery {
 pub struct MatchInfo {
     /// 방의 이름.
     pub id: String,
-    /// 지도. 시나리오의 이름이다.
+    /// 어느 판인가. `Welcome.match_key`와 같다. 새 판이면 다른 값이고, 서버를 껐다 켜도 같은 판이면 같다.
+    pub match_key: String,
+    /// 시나리오의 이름.
     pub scenario: String,
+    /// 이 판의 제한 시간(틱). 없으면 0이다.
+    pub time_limit: u64,
+    /// 시작할 때 빈 진영을 상대가 맡는가.
+    pub fill: bool,
     /// `LOBBY`, `RUNNING`, `ENDED`.
     pub phase: String,
     /// 지금 틱.
@@ -168,7 +174,10 @@ async fn match_info(
     }
     let body = MatchInfo {
         id: query.id,
+        match_key: info.match_key,
         scenario: info.scenario,
+        time_limit: info.time_limit.unwrap_or(0),
+        fill: info.fill,
         phase: info.phase.name().into(),
         tick: info.tick,
         host: info.host,
