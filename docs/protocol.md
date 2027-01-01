@@ -59,11 +59,11 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `SetReading` | `reading` | 첫 판 따라 하기를 읽는가, 대기실에서는 읽으려고 하는가([§6](#6-방-제어)) |
 | `LeaveMatch` | | 스스로 나간다. 보낸 쪽이 이어서 접속을 닫는다. 어느 판에서든 듣고 `match_key`를 보지 않는다([§7](#7-오류와-연결-관리)) |
 | `EndMatch` | | 컴퓨터만 남은 판을 지금 틱에서 끝낸다([rules.md §10.3](rules.md#103-판이-끝나는-때)). 호스트만, 전체가 보이는(`Snapshot.whole`) `RUNNING`에서만. 멈춘 판에서도 된다. 그 밖의 때에는 버린다 |
-| `SetScenario` | `scenario` | 지도를 바꾼다. 호스트만, `LOBBY`에서만. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
+| `SetScenario` | `scenario` | 지도를 바꾼다. 호스트만, `LOBBY`에서만. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다. `match_key`를 보지 않는다: 앞에 고른 지도가 닿기 전에 다시 골라도 마지막에 고른 것이 된다 |
 | `TakeFaction` | `faction`(키) | 아무도 없는 다른 진영으로 옮겨 앉는다. 누구나, `LOBBY`에서만. 옮긴 사람만 새 `Welcome`과 `Snapshot`을 받는다. 토큰과 들어온 순서는 그대로다 |
 | `Rematch` | | 같은 지도의 새 판을 연다. 호스트만, `RUNNING`이나 `ENDED`에서. 흐르던 판은 그 자리에서 접고, 이어서 할 수 없다. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
 
-**`Hello`를 뺀 모든 메시지에 `match_key`를 싣는다**(봉투 `ClientMessage`의 필드. `Welcome.match_key`의 값). 새 판은 같은 접속에서 열리므로, 늦게 닿은 앞 판의 말이 새 판에 적용되지 않게 한다. 지금의 판이 아니거나 비어 있으면 명령은 `STALE`로 거부하고, 다른 것은 버린다.
+**`Hello`, `LeaveMatch`, `SetScenario`를 뺀 모든 메시지에 `match_key`를 싣는다**(봉투 `ClientMessage`의 필드. `Welcome.match_key`의 값). 새 판은 같은 접속에서 열리므로, 늦게 닿은 앞 판의 말이 새 판에 적용되지 않게 한다. 지금의 판이 아니거나 비어 있으면 명령은 `STALE`로 거부하고, 다른 것은 버린다.
 
 서버 → 클라이언트:
 
@@ -318,10 +318,11 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 ```json
 {"maps":[{"scenario":"north-africa","time_limit":0,
           "factions":[{"key":"france","name":"프랑스"},{"key":"italy","name":"이탈리아"}]}],
- "tutorial":"north-africa"}
+ "first":"europe","tutorial":"north-africa"}
 ```
 
 - `maps[]`는 화면에 보이는 차례다. `time_limit`은 그 지도를 고르면 정해지는 제한 시간(틱, 0은 없음)이고, `factions[]`는 진영 ID 순이다.
+- `first`는 서버를 켤 때 준 지도(`--scenario`)다. 화면은 이 브라우저에서 고른 적이 없는 사람에게 이것을 권한다. 방의 지금 지도는 앞 사람이나 튜토리얼이 바꿔 둔 것일 수 있다.
 - `tutorial`은 튜토리얼이 여는 지도다. 화면은 `Hello.scenario`에 이것을 싣는다.
 
 **`GET /api/map?id=<match>`** : 접속 전에 보여 줄 지도. `&scenario=<이름>`을 붙이면 방의 지금 지도가 아니라 그 지도를 준다. 본문은 `Welcome.static`과 같은 `StaticData`이고 JSON이 아니라 protobuf다(`application/x-protobuf`, `no-store`). 나라를 고르는 화면이 나라의 자리(`provinces[].polygon`과 `start_controller`)와 크기(`factions[]`의 `start_provinces`, `start_factory_levels`, `start_divisions`)를 그린다.

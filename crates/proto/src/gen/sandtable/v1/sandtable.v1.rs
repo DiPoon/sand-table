@@ -5,7 +5,8 @@
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
     /// The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
-    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello,
+    /// LeaveMatch and SetScenario need none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
     #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15")]

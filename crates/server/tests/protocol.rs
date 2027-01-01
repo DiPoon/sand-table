@@ -412,6 +412,7 @@ async fn the_map_is_picked_over_the_wire() {
     let (_, menu, _) = response.json::<MenuInfo>();
     let menu = menu.unwrap();
     assert_eq!(menu.tutorial.as_deref(), Some("sample"));
+    assert_eq!(menu.first, "sample");
     let maps: Vec<_> = menu
         .maps
         .iter()
@@ -447,6 +448,20 @@ async fn the_map_is_picked_over_the_wire() {
         assert_eq!(player.static_data.as_ref().unwrap().provinces.len(), 36);
     }
     assert_eq!(provinces("").await, (200, 36));
+
+    // 앞에 고른 지도를 아직 못 본 채 다시 골라도 마지막에 고른 지도가 된다.
+    let first_match = a.match_key.clone();
+    for scenario in ["sample", "three"] {
+        let scenario = scenario.into();
+        let msg = pb::client_message::Msg::SetScenario(pb::SetScenario { scenario });
+        a.send_about(first_match.clone(), client_message(msg)).await;
+    }
+    a.pump("the map picked last", |p| {
+        p.match_key != first_match && moved(p)
+    })
+    .await;
+    b.pump("the map picked last", |p| p.match_key == a.match_key)
+        .await;
     assert_eq!(server.match_info("m").await.1.unwrap().scenario, "three");
 
     let faction = "f3".into();
@@ -503,9 +518,12 @@ async fn two_find_each_other_over_the_wire() {
     for player in [&mut a, &mut b] {
         player
             .pump("the match", |p| {
-                let status = p.status.as_ref();
-                p.phase() == pb::MatchPhase::Running
-                    && status.is_some_and(|s| s.search_left_ms.is_none() && s.players.len() == 2)
+                // 둘째 사람에게는 아직 아무것도 오지 않았을 수 있다.
+                p.status.is_some()
+                    && p.phase() == pb::MatchPhase::Running
+                    && p.status
+                        .as_ref()
+                        .is_some_and(|s| s.search_left_ms.is_none() && s.players.len() == 2)
             })
             .await;
     }

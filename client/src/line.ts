@@ -75,7 +75,7 @@ export interface LinePort {
    * A ClientMessage of the player to send as it is, numbered by the page like an order. If it cannot go, or the connection
    * or the match that the player saw is gone, the page is told.
    */
-  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen): void;
+  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen | null): void;
   /** The page could not follow the views of connection `generation`: join again, unless that one is gone already. */
   reconnect(generation: number): void;
   /** The page is going: what waits to be kept goes now, and the marches the staff holds back. It may be too late for them to arrive. */
@@ -319,8 +319,9 @@ export class Line implements LinePort {
     ws.close(1000);
   }
 
-  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen) {
-    if (this.ws?.readyState !== WebSocket.OPEN || !this.current(seen)) return this.tell({ kind: "unsent", seq });
+  /** `seen`: null for what is said about no match in particular. */
+  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen | null) {
+    if (this.ws?.readyState !== WebSocket.OPEN || (seen && !this.current(seen))) return this.tell({ kind: "unsent", seq });
     if (!this.heed(message, seq)) this.ws.send(message);
   }
 

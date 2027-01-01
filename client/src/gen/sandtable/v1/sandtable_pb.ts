@@ -110,7 +110,8 @@ export type ClientMessage = Message<"sandtable.v1.ClientMessage"> & {
 
   /**
    * The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
-   * and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+   * and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello,
+   * LeaveMatch and SetScenario need none.
    *
    * @generated from field: string match_key = 10;
    */

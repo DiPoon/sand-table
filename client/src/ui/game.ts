@@ -35,6 +35,7 @@ import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { GuideCard } from "./guide";
 import type { Opening } from "./join";
+import { lasts } from "./limit";
 import { Lobby } from "./lobby";
 import { EnemyShipsList } from "./enemy-ships";
 import { NoticeLog } from "./log";
@@ -552,6 +553,7 @@ export class Game {
 
   private onChange(c: Change) {
     if (c === "snapshot" || this.store.status?.speed === this.askedSpeed) this.askedSpeed = 0;
+    if (c === "status" || c === "delta") this.seat.lobby = this.store.status?.phase === MatchPhase.LOBBY;
     if (c === "welcome" && this.store.static && this.store.static !== this.mapOf) {
       this.mapOf = this.store.static;
       this.geo = geometryFor(this.store.static);
@@ -578,13 +580,15 @@ export class Game {
         this.toldReading = this.store.status?.players.some((p) => p.factionId === this.store.factionId && p.reading) ?? false;
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
-        const seat = { scenario: this.store.status?.scenario ?? "", faction: this.store.factionId };
+        const seat = { scenario: this.store.status?.scenario ?? "", faction: this.store.factionId, lobby: this.store.status?.phase === MatchPhase.LOBBY };
         const before = this.seat;
         this.seat = seat;
         if (this.matchKey && (this.matchKey !== this.store.matchKey || before.faction !== seat.faction)) {
           this.startOver();
           const nation = this.store.static!.faction(seat.faction);
-          if (before.scenario !== seat.scenario) this.toasts.show(S.map.changed(S.maps[seat.scenario] ?? seat.scenario, nation?.name || nation?.key || ""));
+          // Back on the map this page had, when the ones between never came: it opened anew all the same.
+          const again = before.lobby && seat.lobby && this.matchKey !== this.store.matchKey;
+          if (before.scenario !== seat.scenario || again) this.lobby.say(S.map.changed(S.maps[seat.scenario] ?? seat.scenario, nation?.name || nation?.key || "", this.store.timeLimit ? lasts(this.store.timeLimit) : ""));
           else if (this.matchKey !== this.store.matchKey) this.toasts.show(S.end.newMatch);
         } else {
           if (this.store.whole) this.beginWatching();
@@ -690,7 +694,7 @@ export class Game {
 
   /** The match of the last snapshot, and where the player was in it. */
   private matchKey = "";
-  private seat = { scenario: "", faction: 0 };
+  private seat = { scenario: "", faction: 0, lobby: false };
   /** The defeats already told. */
   private fallen: Status["defeats"] | null = null;
   /** The surrender sent and not refused, or -1 for one from before the page joined again: once is enough. */
@@ -2812,7 +2816,9 @@ export class Game {
 
   private onServerError(e: ServerError) {
     this.opening = undefined; // it may have been refused: the lobby shows what there is to do
-    this.toasts.show(S.error[e.code] ?? e.message, "error");
+    const text = S.error[e.code] ?? e.message;
+    if (this.lobby.root.hidden) this.toasts.show(text, "error");
+    else this.lobby.say(text, true);
   }
 
   private syncPending() {

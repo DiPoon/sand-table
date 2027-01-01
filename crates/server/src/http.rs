@@ -205,6 +205,8 @@ async fn match_info(
 pub struct MenuInfo {
     /// 화면에 보이는 차례다.
     pub maps: Vec<MapInfo>,
+    /// 서버를 켤 때 준 지도의 `scenario`. 아직 고른 적이 없는 사람에게 권한다.
+    pub first: String,
     /// 튜토리얼이 여는 지도의 `scenario`. 없으면 JSON에 싣지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tutorial: Option<String>,
@@ -250,6 +252,7 @@ async fn menu(State(server): State<Arc<Server>>) -> Response {
     });
     json(&MenuInfo {
         maps: maps.collect(),
+        first: server.maps.first().scenario().into(),
         tutorial: server.maps.tutorial().map(Into::into),
         versus: server.maps.versus().map(Into::into),
     })

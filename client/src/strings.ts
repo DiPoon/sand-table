@@ -102,6 +102,9 @@ export const S = {
     gone: (player: string) => `고르던 나라에는 ${subject(player)} 들어갔습니다. 다른 나라를 고르세요.`,
     /** To one who had picked a nation, when the match turns out to be on another map. `again`: it has no such nation. */
     otherMap: (map: string, again: boolean) => `이 판의 지도는 ${map}입니다.${again ? " 나라를 다시 고르세요." : ""}`,
+    /** To one who picks another map for a match of their own: what they had picked before does not go without a word. */
+    notThere: "고르던 나라가 이 지도에 없습니다. 다시 고르세요.",
+    limitBack: (lasts: string) => `제한 시간은 이 지도의 처음 값(${lasts})으로 돌아갔습니다.`,
     /** Of a match that nobody is in. */
     goOn: "이어서 하기",
     drop: "그만두고 처음으로",
@@ -139,8 +142,10 @@ export const S = {
     hints: { "north-africa": "나라 둘, 전선 하나", duel: "나라 둘, 같은 조건", europe: "나라 열" } as Record<string, string>,
     nations: (n: number) => `나라 ${n}곳`,
     hostOnly: "지도는 호스트만 바꿀 수 있습니다",
-    /** To everybody in the lobby: the nation may be another one now. */
-    changed: (map: string, nation: string) => `지도가 바뀌었습니다: ${map}. 내 나라는 ${nation}입니다.`,
+    /** To everybody in the lobby: the nation may be another one now, and how long it lasts is as the map has it. */
+    changed: (map: string, nation: string, lasts: string) => `지도가 바뀌었습니다: ${map}. 내 나라는 ${nation}입니다. 제한 시간은 ${lasts ? `${lasts}입니다` : "없습니다"}.`,
+    /** To the host, when some maps have fewer nations than there are people. */
+    tooFew: (people: number) => `대기실에 ${people}명이 있어, 나라가 그보다 적은 지도는 고를 수 없습니다.`,
   },
   move: "옮기기",
   moveHint: (nation: string) => `이 나라로 옮깁니다: ${nation}`,

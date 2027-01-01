@@ -157,6 +157,12 @@ test("the tutorial is a match with the guide on, also for one who has been throu
   await expect(a.locator(".guide")).toBeVisible();
   // The server was started with the computer off: in the tutorial it always plays.
   expect(await match(a)).toMatchObject({ opponents: 1, limit: 0, map: "north-africa" });
+  await test.step("and a match of their own is on the map the server was started with again", async () => {
+    await a.getByRole("button", { name: "나가기" }).click();
+    await a.getByRole("button", { name: "그만두고 처음으로" }).click();
+    await a.locator(".confirm").getByRole("button", { name: "그만두고 처음으로" }).click();
+    await expect(a.locator(".join-status")).toHaveText("대칭 지도 · 나라 2곳");
+  });
   await a.context().close();
 });
 

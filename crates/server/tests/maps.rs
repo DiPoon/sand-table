@@ -22,7 +22,7 @@ use server::seat::SEAT_CAPACITY;
 use server::shelf::Kept;
 use server::storage::OpenError;
 use sim::testkit::grid;
-use sim::{SIM_VERSION, World};
+use sim::{Order, SIM_VERSION, World};
 use tokio::sync::mpsc;
 
 /// 나라의 키가 `keys`인 지도. 크기는 나라의 수만큼 다르다.
@@ -340,6 +340,45 @@ fn a_hello_opens_its_map_only_where_nobody_is() {
     assert_eq!(c.at(), ("two", "x"));
     assert_eq!(c.status().phase, Phase::Lobby);
     assert_eq!(finished(dir.path()), 1);
+}
+
+/// 호스트가 끝낸 판은 엔진의 제한 시간이 끝낸 틱으로 당겨져 있다. 그것이 지도에 적힌 제한 시간과 우연히 같아도, 그 지도를 정해
+/// 들어온 사람은 그 지도의 제한 시간으로 열린 새 판에 앉는다.
+#[test]
+fn a_match_ended_at_the_limit_of_the_map_opens_anew() {
+    let map = Map::new(world("short", &["a", "b", "c"], Some(4)), Vec::new());
+    let mut room = Room::open(RoomConfig {
+        maps: Maps::of(vec![map], None, None),
+        ..config("three", None)
+    })
+    .unwrap();
+    let host = Person::join(&mut room, 1, "a");
+    let client = host.id;
+    handle(&mut room, Event::SetTimeLimit { client, ticks: 30 });
+    start(&mut room, &host);
+    // 컴퓨터만 남은 판만 끝낼 수 있다.
+    handle(
+        &mut room,
+        Event::Command {
+            client,
+            seq: 1,
+            order: Some(Order::Surrender),
+        },
+    );
+    for _ in 0..4 {
+        room.tick().unwrap();
+        room.settle();
+    }
+    handle(&mut room, Event::Stop { client });
+    assert!(room.stop_wanted());
+    room.stop().unwrap();
+    handle(&mut room, Event::Quit { client });
+    assert_eq!(room.world().time_limit, Some(4), "끝낸 틱");
+
+    let mut next = Person::hello(&mut room, 2, "next", "b", Some("short"));
+    assert_eq!(next.at(), ("short", "b"));
+    let status = next.status();
+    assert_eq!((status.phase, status.time_limit), (Phase::Lobby, Some(4)));
 }
 
 /// 떠난 사람이 고친 제한 시간은 지도를 정해 들어온 사람의 판에 남지 않는다. 정하지 않고 들어오면 그대로다.

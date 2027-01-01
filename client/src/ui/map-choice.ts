@@ -7,19 +7,25 @@ import { el } from "./dom";
 export class MapChoice {
   readonly root: HTMLFieldSetElement;
   private readonly choices: HTMLElement;
+  /** Why some cannot be picked. */
+  private readonly few: HTMLElement;
 
   constructor(parent: HTMLElement, pick: (scenario: string) => void) {
     this.root = el("fieldset", "map-choice", parent);
     el("legend", "", this.root, S.map.title);
     this.choices = el("div", "map-choices", this.root);
+    this.few = el("p", "map-few", this.root);
     this.choices.addEventListener("click", (e) => {
       const scenario = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset.scenario;
       if (scenario !== undefined) pick(scenario);
     });
   }
 
-  /** The buttons stay while the maps do: one may be under a press. */
-  update(maps: MapInfo[], picked: string, host: boolean) {
+  /** The buttons stay while the maps do: one may be under a press. `people`: how many need a nation. */
+  update(maps: MapInfo[], picked: string, host: boolean, people = 0) {
+    const small = new Set(maps.filter((m) => m.factions.length < people).map((m) => m.scenario));
+    this.few.hidden = !host || !small.size;
+    this.few.textContent = this.few.hidden ? "" : S.map.tooFew(people);
     const key = maps.map((m) => m.scenario).join();
     if (key !== this.choices.dataset.maps) {
       this.choices.dataset.maps = key;
@@ -36,8 +42,9 @@ export class MapChoice {
       const chosen = b.dataset.scenario === picked;
       b.setAttribute("aria-pressed", String(chosen));
       b.classList.toggle("active", chosen);
-      b.disabled = !host;
-      b.title = host ? "" : S.map.hostOnly;
+      const few = small.has(b.dataset.scenario!);
+      b.disabled = !host || few;
+      b.title = !host ? S.map.hostOnly : few ? S.map.tooFew(people) : "";
     }
   }
 }

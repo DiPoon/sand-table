@@ -309,8 +309,12 @@ export class Session {
 
   /** Sends a message of the player, numbered. If the line finds it cannot send it after all, it is refused. */
   private post(msg: ClientMsg, seq: number): boolean {
-    if (!this.wired || this.stopped || !this.seen) return false;
-    this.line.send(encodeClient(msg, this.seen.match), seq, this.seen);
+    if (!this.wired || this.stopped) return false;
+    // The map may be picked again before the page has the one picked last, and between a welcome and its snapshot: it is
+    // about no match in particular, and the last pick is to stand.
+    const seen = msg.case === "setScenario" ? null : this.seen;
+    if (!seen && msg.case !== "setScenario") return false;
+    this.line.send(encodeClient(msg, seen?.match), seq, seen);
     return true;
   }
 
