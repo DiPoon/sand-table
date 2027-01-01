@@ -907,3 +907,24 @@ fn the_marks_of_a_friend_reach_the_one_who_runs_production() {
         assert_eq!(works.favored().contains(&army), on);
     }
 }
+
+/// 해체한 군단의 번호는 새 군단이 다시 쓴다. 표가 늦게 와도, 내가 맡던 번호라고 친구의 새 군단에 든 사단을 부리지 않는다.
+#[test]
+fn a_new_corps_with_an_old_number_is_not_mine() {
+    let mut pair = Pair::new(worlds::scenario("north-africa"), 7, 2, 0);
+    let nation = &mut pair.shared.1[0];
+    let (&(army, founded), _) = nation.table.corps.iter().find(|&(_, &s)| s == 0).unwrap();
+    let mut view = nation.view.clone();
+    view.tick += 1;
+    let reborn = view.armies.iter_mut().find(|a| a.id == army).unwrap();
+    reborn.founded = founded + 1;
+    let own = view.divisions.iter();
+    let own = own.filter(|d| d.own.as_ref().is_some_and(|o| o.army == Some(army)));
+    let troops: Vec<_> = own.map(|d| d.id).collect();
+    assert!(!troops.is_empty());
+    for staff in &mut nation.staffs {
+        staff.observe(&view);
+        assert!(staff.divisions().iter().all(|d| !troops.contains(&d.id)));
+        assert!(staff.armies().all(|a| a.id != army || a.dissolved));
+    }
+}

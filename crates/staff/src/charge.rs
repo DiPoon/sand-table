@@ -41,8 +41,10 @@ impl Charge {
         self.corps.get(&corps.id) == Some(&corps.founded)
     }
 
-    /// 이 사단이나 군함을 맡았는가. 우리 나라의 것이 아니면 거짓이다.
-    pub fn commands(&self, division: &DivisionView) -> bool {
+    /// `view`에 있는 이 사단이나 군함을 맡았는가. 우리 나라의 것이 아니면 거짓이다.
+    ///
+    /// 사단에는 군단의 번호만 적혀 있다. 해체한 번호를 새 군단이 쓰고 있을 수 있어, 그 군단을 만든 틱까지 뷰에서 찾아 견준다.
+    pub fn commands(&self, view: &View, division: &DivisionView) -> bool {
         let Some(own) = &division.own else {
             return false;
         };
@@ -51,9 +53,14 @@ impl Charge {
         }
         self.divisions.contains(&division.id)
             || match own.army {
-                Some(corps) => self.corps.contains_key(&corps),
+                Some(corps) => self.leads_in(view, corps),
                 None => self.works,
             }
+    }
+
+    fn leads_in(&self, view: &View, corps: ArmyId) -> bool {
+        let corps = view.armies.iter().find(|a| a.id == corps);
+        corps.is_some_and(|a| self.leads(a))
     }
 
     /// 나라의 뷰에서 우리 것은 맡은 것만 남긴다. 적과 땅은 그대로다.
@@ -65,11 +72,11 @@ impl Charge {
             ..view.clone()
         };
         let divisions = view.divisions.iter();
-        let divisions = divisions.filter(|d| d.own.is_none() || self.commands(d));
+        let divisions = divisions.filter(|d| d.own.is_none() || self.commands(view, d));
         seen.divisions = divisions.cloned().collect();
         // 남의 군단에 든 사단 하나만 맡았으면 군단이 없는 것과 같다.
         for own in seen.divisions.iter_mut().filter_map(|d| d.own.as_mut()) {
-            own.army = own.army.filter(|army| self.corps.contains_key(army));
+            own.army = own.army.filter(|&army| self.leads_in(view, army));
         }
         seen
     }
@@ -113,7 +120,7 @@ impl Bundle {
     pub(crate) fn between(view: &View, from: &Charge, to: &Charge) -> Self {
         let corps = view.armies.iter().filter(|a| from.leads(a) && to.leads(a));
         let divisions = view.divisions.iter();
-        let divisions = divisions.filter(|d| from.commands(d) && to.commands(d));
+        let divisions = divisions.filter(|d| from.commands(view, d) && to.commands(view, d));
         Self {
             corps: corps.map(|a| a.id).collect(),
             divisions: divisions.map(|d| d.id).collect(),
