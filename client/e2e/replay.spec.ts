@@ -4,7 +4,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
-import { fitted, join } from "./army-match";
+import { arrive, fitted, join } from "./army-match";
 import { url } from "./ports";
 
 test.use({ baseURL: url(8144), viewport: { width: 1440, height: 860 } });
@@ -36,7 +36,7 @@ async function drag(page: Page, share: number) {
 
 test("a match that is over is watched again, without fog", async ({ context }) => {
   const [a, b] = [await context.newPage(), await context.newPage()];
-  await a.goto("/");
+  await arrive(a);
   await expect(a.locator(".faction")).toHaveCount(2);
   const [first, second] = await a.locator(".faction").evaluateAll((f) => f.map((e) => (e as HTMLElement).dataset.key!));
   await join(a, "alice", first);
@@ -231,7 +231,7 @@ test("a match that is over is watched again, without fog", async ({ context }) =
 
 test("who comes after the end watches it from the lobby, and without an answer is told so", async ({ context, browser }) => {
   const page = await context.newPage();
-  await page.goto("/");
+  await arrive(page);
   const key = await page.locator(".faction").first().getAttribute("data-key");
   await join(page, "carol", key!);
   // The host of the test before has left, and its next match waits in the lobby.

@@ -3,7 +3,7 @@
 // test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join, pause, resume } from "./army-match";
+import { arrive, join, pause, resume } from "./army-match";
 import { url } from "./ports";
 import { rejoin } from "./two-browsers";
 
@@ -17,7 +17,7 @@ const surrender = async (page: Page) => {
 
 test("the result stays until it is closed, and a newcomer finds the lobby", async ({ context, browser }) => {
   const [a, b] = [await context.newPage(), await context.newPage()];
-  await a.goto("/");
+  await arrive(a);
   await expect(a.locator(".faction")).toHaveCount(2);
   const [azure, other] = await a.locator(".faction").evaluateAll((f) => f.map((e) => (e as HTMLElement).dataset.key!));
   await join(a, "alice", azure);

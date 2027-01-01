@@ -6,7 +6,7 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { ClientMessageSchema, type Command } from "../src/gen/sandtable/v1/sandtable_pb";
 import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
-import { advance, clickCell, join, largestFactory, pause, resume, settled } from "./army-match";
+import { advance, arrive, clickCell, join, largestFactory, pause, resume, settled } from "./army-match";
 import { url } from "./ports";
 
 test.use({ baseURL: url(8106), viewport: { width: 1280, height: 760 } });
@@ -54,7 +54,7 @@ async function until(page: Page, what: string, cond: () => boolean) {
 async function enter(context: BrowserContext, name: string, faction: number) {
   const page = await context.newPage();
   const sent = listen(page);
-  await page.goto("/");
+  await arrive(page);
   const key = await page.locator(".faction").nth(faction).getAttribute("data-key");
   await join(page, name, key!);
   return { page, sent };

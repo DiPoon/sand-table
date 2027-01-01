@@ -2,7 +2,7 @@
 // opponent. The capital falls in the view of the page only.
 
 import { expect, type Page, test } from "@playwright/test";
-import { join } from "./army-match";
+import { arrive, join } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match against an opponent on its own server");
@@ -45,7 +45,7 @@ const ruin = (page: Page, share: number) => page.evaluate((share) => {
 }, share);
 
 test("the next match starts with nothing told", async ({ page }) => {
-  await page.goto("/");
+  await arrive(page);
   await join(page, "alice", (await page.locator(".faction").first().getAttribute("data-key"))!);
   const lines = page.locator(".notice-log li");
   const great = lines.filter({ hasText: /보급 허브 빼앗김$/ }).and(page.locator(".great"));

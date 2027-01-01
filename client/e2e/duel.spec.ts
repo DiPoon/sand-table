@@ -5,7 +5,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { DefeatCause, MatchPhase } from "../src/gen/sandtable/v1/sandtable_pb";
-import { join, largestFactory, settled } from "./army-match";
+import { arrive, join, largestFactory, settled } from "./army-match";
 import { url } from "./ports";
 
 test.use({ baseURL: url(8102), viewport: { width: 1440, height: 860 } });
@@ -40,7 +40,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
   const a = await context.newPage();
   const b = await context.newPage();
   const factions = async (page: Page) => page.locator(".faction").evaluateAll((list) => list.map((f) => (f as HTMLElement).dataset.key!));
-  await a.goto("/");
+  await arrive(a);
   await expect(a.locator(".faction")).toHaveCount(2);
   const [first, second] = await factions(a);
   await join(a, "alice", first);
@@ -174,7 +174,7 @@ test("a match from the lobby to the end, another, and a surrender", async ({ con
 
 test("a paused match takes the surrender when it goes on", async ({ context }) => {
   const a = await context.newPage();
-  await a.goto("/");
+  await arrive(a);
   const key = await a.locator(".faction").first().getAttribute("data-key");
   await join(a, "carol", key!);
   // The match of the test before has ended; its host has left. This one was not in it.
