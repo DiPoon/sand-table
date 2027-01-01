@@ -7,7 +7,7 @@ import { measure } from "./perf";
 import { takeSeat } from "./seat";
 import { S } from "./strings";
 import { Game } from "./ui/game";
-import { JoinScreen, RECORD } from "./ui/join";
+import { JoinScreen, RECORD, type Opening } from "./ui/join";
 
 // `?perf=1` shows where the time goes while the match runs (docs/late-game.md).
 if (new URLSearchParams(location.search).get("perf") === "1") {
@@ -30,14 +30,14 @@ function showJoin(message?: string, left?: Promise<void>) {
   screen = new JoinScreen(app, matchId, play, message, left);
 }
 
-function play(join: JoinInfo) {
+function play(join: JoinInfo, opening?: Opening) {
   screen?.destroy();
   leaveSeat();
   leaveSeat = takeSeat(join.matchId);
   screen = new Game(app, join, {
     fatal: (e) => showJoin(S.error[e.code] ?? e.message),
     leave: (closed) => showJoin(undefined, closed),
-  });
+  }, opening);
 }
 
 // `?history=1941-east` opens the record of a real campaign, which has nothing to do with a match:

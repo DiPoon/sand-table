@@ -4,7 +4,7 @@
 // each other, but they share a page: the match goes on. Screenshots go to test-results/screens.
 
 import { expect, type Page, test } from "@playwright/test";
-import { fitted, listOff, pause, redrawn, resume } from "./army-match";
+import { arrive, fitted, listOff, pause, redrawn, resume, seatButton } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match of Europe on its own server");
@@ -46,10 +46,10 @@ test.beforeAll(async ({ browser }) => {
     // Before the page hears of it.
     addEventListener("pointerup", () => (window.release = { marks: window.marks(), tick: window.sandtable?.store.tick }), true);
   });
-  await page.goto("/");
+  await arrive(page);
   await page.getByLabel("이름").fill("alice");
   await page.locator('.faction[data-key="germany"]').click();
-  await page.getByRole("button", { name: "참가하기" }).click();
+  await seatButton(page).click();
   await page.waitForFunction(() => window.sandtable?.store.joined);
   await listOff(page);
   const start = page.locator(".lobby button.primary");

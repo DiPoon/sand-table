@@ -47,13 +47,13 @@ test("it opens from the first screen, and leads back there", async ({ page }) =>
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("1941년 6월 21일");
   await expect(page.getByText("실제 역사의 기록입니다.")).toBeVisible();
   await page.getByRole("link", { name: "첫 화면으로" }).click();
-  await expect(page.getByLabel("이름")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("sandtable");
   expect(new URL(page.url()).search).toBe("?match=default");
 });
 
 test("an unknown name is the first screen", async ({ page }) => {
   await page.goto("/?history=1812");
-  await expect(page.getByLabel("이름")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("sandtable");
 });
 
 test("nothing is asked of a match while it is open", async ({ page }) => {

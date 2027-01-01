@@ -4,7 +4,7 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { WorkKind } from "../src/gen/sandtable/v1/sandtable_pb";
-import { advance, join, largestFactory, pause, resume, run } from "./army-match";
+import { advance, arrive, join, largestFactory, pause, resume, run } from "./army-match";
 import { url } from "./ports";
 
 test.use({ baseURL: url(8103), viewport: { width: 1440, height: 860 } });
@@ -83,7 +83,7 @@ async function pick(page: Page, which: "city" | "hub" | "bare") {
 
 test("raise a division, find the button, and hear of what is ready", async ({ context }) => {
   const a = await context.newPage();
-  await a.goto("/");
+  await arrive(a);
   const key = await a.locator(".faction").first().getAttribute("data-key");
   await join(a, "alice", key!);
   await a.locator(".lobby button.primary").click();
