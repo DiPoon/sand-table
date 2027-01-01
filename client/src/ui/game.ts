@@ -703,14 +703,14 @@ export class Game {
       const opened = steady && before.phase === MatchPhase.RUNNING && status.phase === MatchPhase.LOBBY;
       this.opened = opened && host && !this.store.isHost ? S.people.opened(this.who(host)) : "";
       // The role may have passed meanwhile. One who comes back to another nation is the same host as before.
-      if (before.players.some((p) => p.factionId === factionId)) this.tellNews(hostNews(before, status));
+      if (before.players.some((p) => p.factionId === factionId)) this.announcePeople(hostNews(before, status));
       return;
     }
     if (status.paused) this.toasts.dismiss(this.peopleToasts.get("resumed"));
-    this.tellNews(peopleNews(before, status, factionId));
+    this.announcePeople(peopleNews(before, status, factionId));
   }
 
-  private tellNews(all: PeopleNews[]) {
+  private announcePeople(all: PeopleNews[]) {
     const { factionId } = this.store;
     for (const news of all) {
       const who = this.who(news.who);

@@ -522,6 +522,22 @@ fn a_host_is_not_guessed_among_two_of_one_name() {
     assert_eq!(host_heard_by(&mut c), 1);
 }
 
+/// 차례는 돌아온 사람이 가져간다. 그 뒤에 같은 이름으로 온 사람은 새로 온 사람이다.
+#[test]
+fn a_turn_is_not_left_for_another_of_that_name() {
+    let mut room = three_seats();
+    let first = FactionId::new(1).unwrap();
+    let a = join_as(&mut room, 1, "kim", "f1", "", 4096);
+    let mut b = join_as(&mut room, 2, "lee", "f2", "", 4096);
+    room.handle(Event::Start { client: a.id });
+    gone_for_long(&mut room, &a, first);
+    let a = join_as(&mut room, 3, "kim", "f1", "", 4096);
+    let _other = join_as(&mut room, 4, "kim", "f3", "", 4096);
+    assert_eq!(host_heard_by(&mut b), 1);
+    gone_for_long(&mut room, &a, first);
+    assert_eq!(host_heard_by(&mut b), 2);
+}
+
 /// 살아 있는 접속 위로 이름을 바꿔 돌아온 호스트는 호스트이고, 앞의 이름으로 온 사람이 그 차례를 또 받지 않는다.
 #[test]
 fn a_turn_is_taken_once() {
@@ -572,6 +588,23 @@ fn a_host_comes_back_to_an_ended_match_as_the_host() {
     assert_eq!(host_heard_by(&mut b), CRIMSON);
     let _a = join(&mut room, 3, "azure", "", 4096);
     assert_eq!(host_heard_by(&mut b), AZURE);
+}
+
+/// 끊긴 호스트를 기다리는 3초 안에 판이 끝나면 더 기다리지 않는다. 남은 사람이 곧바로 새 판을 열 수 있다.
+#[test]
+fn the_end_of_the_match_does_not_wait_for_the_host() {
+    let (mut room, a, mut b) = two_play();
+    room.handle(Event::Leave { client: a.id });
+    room.settle();
+    assert_eq!(host_heard_by(&mut b), AZURE);
+    send(&mut room, &mut b, Order::Surrender).unwrap();
+    room.tick().unwrap();
+    room.settle();
+    assert!(room.awaits_return(azure()));
+    let status = last_status(&b.drain().0);
+    assert_eq!((status.phase, status.host), (Phase::Ended, Some(crimson())));
+    room.handle(Event::Rematch { client: b.id });
+    assert!(room.rematch_wanted());
 }
 
 /// 서버를 껐다 켜면 누가 먼저였는지 모른다. 먼저 들어온 사람이 호스트다.
