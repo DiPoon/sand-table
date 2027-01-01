@@ -1,6 +1,6 @@
 # 러스트 코드 읽기 안내서
 
-> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`), `staff`와 `staff-client`(작전을 계산하는 참모), `opponent`(사람이 없는 나라를 맡는 상대)다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
+> **상태: 넷째 판(2026-12-11, R5).** 서버는 모두 러스트다. 레포의 러스트 크레이트는 `sim`(결정론 코어), `data`(데이터 로더), `view`(뷰와 델타), `persist`(명령 로그와 스냅샷), `proto`(와이어 메시지), `server`(방과 전송, `sandtable-server`), `tools`(`sandtable-replay`, `sandtable-cli`), `mapgen`(맵 생성기, `sandtable-mapgen`), `staff`와 `staff-client`(작전을 계산하는 참모), `opponent`(사람이 없는 나라를 맡는 컴퓨터)다. 처음의 Go 서버는 R5에서 지웠다([rust-plan.md](rust-plan.md#계획과-달라진-점)). 이 문서의 "Go"는 그 옛 서버를 말한다.
 
 러스트를 배우면서 이 레포를 읽는 사람을 위한 문서다. 규칙 자체는 [rules.md](rules.md), [tick.md](tick.md), [state.md](state.md)에 있고, 코드는 그 문서를 구현한다. 이 문서는 "어디서부터 어떤 순서로 읽는가"와 "이 코드에 나오는 러스트의 개념이 어디서 처음 나오는가"를 적는다.
 
@@ -18,9 +18,9 @@
 | 4 | `crates/persist` | 명령 로그와 스냅샷의 파일 형식, 복구, 리플레이 검증. 동기 | `sim`, `crc32c`, `thiserror` |
 | 5 | `crates/staff` | 참모: 뷰와 플레이어의 계획에서 사단마다의 이동과 정지를, 자동 생산 목록에서 짓고 만들 것을 정한다([operations.md](operations.md), [economy.md §12](economy.md#12-자동-생산-목록)). `no_std` | `sim`, `view` |
 | 5 | `crates/proto` | prost가 만든 와이어 메시지와, 코어·뷰·참모 ↔ 메시지 변환 | `sim`, `view`, `staff`, `prost` |
-| 6 | `crates/opponent` | 상대: 사람이 없는 나라의 방침. 뷰를 보고 참모에게 지시한다([opponents.md](opponents.md)). `no_std` | `sim`, `view`, `staff` |
+| 6 | `crates/opponent` | 컴퓨터: 사람이 없는 나라의 방침. 뷰를 보고 참모에게 지시한다([opponents.md](opponents.md)). `no_std` | `sim`, `view`, `staff` |
 | 6 | `crates/staff-client` | 서버가 보낸 바이트로 참모를 돌린다. 브라우저용 wasm이 이것이다 | `staff`, `proto` |
-| 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 상대의 자리. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
+| 6 | `crates/server` | 방(틱 루프, 명령 큐, 접속), WebSocket과 HTTP. 컴퓨터의 자리. 실행 파일 `sandtable-server` | 위의 것들, `tokio`, `axum`, `tower-http` |
 | 7 | `crates/tools` | 실행 파일 `sandtable-replay`(리플레이 검증)와 `sandtable-cli`(글자 클라이언트) | `persist`, `data`, `proto`, `tokio-tungstenite` |
 | 8 | `crates/mapgen` | 맵과 시나리오를 정수만으로 만든다. 땅을 지어내거나 지리 자료(`data/geo/`)에서 만든다. 실행 파일 `sandtable-mapgen` | `sim`(난수), `data`(규칙 읽기), `serde-saphyr`(지리 자료), `clap`, `thiserror`, `anyhow`(실행 파일) |
 

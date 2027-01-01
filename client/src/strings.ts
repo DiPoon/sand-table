@@ -81,7 +81,7 @@ export const S = {
   playerNamePlaceholder: "플레이어 이름",
   chooseFaction: "나라 선택",
   join: "참가하기",
-  takenByOpponent: "상대가 맡음",
+  takenByOpponent: "컴퓨터가 맡음",
   takenBy: (name: string) => `${name} 사용 중`,
   /** Free to take, but it is the one of somebody whose connection is lost. */
   seatOf: (name: string) => `끊김 · ${name}`,
@@ -122,14 +122,14 @@ export const S = {
   // Lobby
   lobbyHeading: "대기실",
   lobbyWaiting: "호스트가 판을 시작하기를 기다리는 중입니다.",
-  lobbyFills: "시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.",
+  lobbyFills: "시작하면 빈 나라는 컴퓨터가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.",
   lobbyHostHint: "모두 모이면 시작하세요.",
   /** The program that leads a nation no person took (docs/opponents.md). */
-  opponent: "상대",
-  opponents: (n: number) => `상대 ${n}`,
-  opponentsHint: (names: string) => `사람이 없는 나라를 상대가 맡습니다: ${names}`,
-  fillWithOpponents: "빈 나라는 상대가 맡는다",
-  fillWithOpponentsHint: "시작할 때 비어 있는 나라를 컴퓨터가 이끕니다. 시작한 뒤에는 바꿀 수 없고, 상대가 맡은 나라에는 들어갈 수 없습니다.",
+  opponent: "컴퓨터",
+  opponents: (n: number) => `컴퓨터 ${n}`,
+  opponentsHint: (names: string) => `사람이 없는 나라를 컴퓨터가 맡습니다: ${names}`,
+  fillWithOpponents: "빈 나라는 컴퓨터가 맡는다",
+  fillWithOpponentsHint: "시작할 때 비어 있는 나라를 컴퓨터가 이끕니다. 시작한 뒤에는 바꿀 수 없고, 컴퓨터가 맡은 나라에는 들어갈 수 없습니다.",
   start: "시작",
   // The first match, followed along (guide.ts). The names and keys are those of the buttons.
   guide: {
@@ -218,10 +218,10 @@ export const S = {
 
   /** Only opponents are left in the match: everybody sees the whole map, and the host may end it. */
   watch: {
-    left: "상대(컴퓨터)만 남았습니다",
+    left: "컴퓨터만 남았습니다",
     wait: "호스트가 여기서 끝낼 수 있습니다",
     news: (host: boolean) =>
-      `상대(컴퓨터)만 남아 이제 전체 지도가 보입니다. 판은 계속 흐릅니다.${host ? " 아래의 여기서 끝내기로 끝낼 수 있습니다." : ""}`,
+      `컴퓨터만 남아 이제 전체 지도가 보입니다. 판은 계속 흐릅니다.${host ? " 아래의 여기서 끝내기로 끝낼 수 있습니다." : ""}`,
     pick: "칸을 누르면 그 칸에 있는 부대가 보입니다",
     end: "여기서 끝내기",
     endHint: "판을 지금 끝내고 결과를 봅니다. 한 번 더 묻습니다",
