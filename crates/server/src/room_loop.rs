@@ -48,18 +48,32 @@ const MOST_BETWEEN_TICKS: usize = 2048;
 /// 기계의 몫을 더했다. 길수록 정말 나간 사람의 판이 지휘 없이 더 흐른다(가장 빠른 배속에서 60틱).
 const RETURN_WAIT: Duration = Duration::from_secs(3);
 
+/// 접속 화면이 기다린다고 다시 말하지 않으면 떠난 것으로 보는 시간. 화면은 2초마다 말한다.
+const NEWCOMER_GONE: Duration = Duration::from_secs(6);
+
+/// 기다린다는 말을 방에 전하는 간격. 누가 쏟아 물어도 방은 이만큼에 한 번만 깬다.
+const KNOCK_INTERVAL: Duration = Duration::from_secs(1);
+
 /// 세션이 방에 말하는 통로. 복제해서 세션마다 하나씩 쥔다.
 #[derive(Debug, Clone)]
 pub struct RoomHandle {
     inbox: mpsc::Sender<Event>,
     info: watch::Receiver<Info>,
+    /// 들어올 자리가 없는 사람이 기다린다고 마지막으로 말한 때. 받은편지함과 따로라, 쏟아부어도 플레이어의 일이 그 뒤에
+    /// 서지 않는다.
+    knocked: watch::Sender<Option<Instant>>,
 }
 
 impl RoomHandle {
     /// 방 없이 만든 통로. 테스트가 방 노릇을 한다.
     #[cfg(test)]
     pub(crate) fn to(inbox: mpsc::Sender<Event>, info: watch::Receiver<Info>) -> RoomHandle {
-        RoomHandle { inbox, info }
+        let knocked = watch::Sender::new(None);
+        RoomHandle {
+            inbox,
+            info,
+            knocked,
+        }
     }
 
     /// 방에 일을 보낸다. 방이 이미 멈췄으면 거짓이다.
@@ -70,6 +84,18 @@ impl RoomHandle {
     /// 방의 요약(`GET /api/match`). 방이 멈춘 뒤에는 마지막 값이다.
     pub fn info(&self) -> Info {
         self.info.borrow().clone()
+    }
+
+    /// 들어올 자리가 없는 사람이 기다린다고 방에 알린다. 누구인지, 몇인지는 적지 않는다.
+    pub fn knock(&self) {
+        let now = Instant::now();
+        self.knocked.send_if_modified(|last| {
+            let due = last.is_none_or(|last| now >= last + KNOCK_INTERVAL);
+            if due {
+                *last = Some(now);
+            }
+            due
+        });
     }
 }
 
@@ -88,17 +114,23 @@ pub fn spawn(
 ) -> (RoomHandle, JoinHandle<Stopped>) {
     let (inbox, events) = mpsc::channel(INBOX_CAPACITY);
     let seats = inbox.downgrade();
+    let (knocked, knocks) = watch::channel(None);
     let handle = RoomHandle {
         inbox,
         info: room.info(),
+        knocked,
     };
-    (handle, tokio::spawn(run(room, events, seats, shutdown)))
+    (
+        handle,
+        tokio::spawn(run(room, events, seats, knocks, shutdown)),
+    )
 }
 
 async fn run(
     mut room: Room,
     mut events: mpsc::Receiver<Event>,
     seats: mpsc::WeakSender<Event>,
+    mut knocks: watch::Receiver<Option<Instant>>,
     shutdown: impl Future<Output = ()>,
 ) -> Stopped {
     // `select!`이 매번 같은 퓨처를 다시 기다리게 고정(pin)한다.
@@ -108,6 +140,8 @@ async fn run(
     let mut failure = None;
     // 진영마다, 나간 사람을 언제까지 기다리는가.
     let mut waits: Vec<Option<Instant>> = vec![None; room.world().factions.len()];
+    // 들어올 자리가 없어 기다리는 사람을 언제까지 있는 것으로 보는가.
+    let mut newcomer_until: Option<Instant> = None;
     loop {
         // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
         seat::fill(&mut room, &seats);
@@ -161,6 +195,15 @@ async fn run(
                 if let Some((_, index)) = first_end {
                     room.stop_awaiting(FactionId::from_index(index));
                 }
+            }
+            // 핸들이 모두 사라지면 오류가 오고, 그때는 이 갈래를 건너뛴다. 끝내는 것은 위의 `events`가 한다.
+            Ok(()) = knocks.changed() => {
+                newcomer_until = knocks.borrow_and_update().map(|at| at + NEWCOMER_GONE);
+                room.set_newcomer(newcomer_until.is_some());
+            }
+            () = tokio::time::sleep_until(newcomer_until.unwrap_or(next_tick)), if newcomer_until.is_some() => {
+                newcomer_until = None;
+                room.set_newcomer(false);
             }
             () = tokio::time::sleep_until(next_tick), if running => {
                 let started = Instant::now();
@@ -262,7 +305,13 @@ mod tests {
         let seats = inbox.downgrade();
         drop(inbox); // 쌓인 것을 다 처리하면 끝난다
         let room = late_room(dir);
-        let task = tokio::spawn(run(room, events, seats, std::future::pending()));
+        let task = tokio::spawn(run(
+            room,
+            events,
+            seats,
+            watch::channel(None).1,
+            std::future::pending(),
+        ));
         let (room, result) = task.await.unwrap();
         result.unwrap();
         let mut got = Vec::new();
@@ -438,6 +487,66 @@ mod tests {
         }
         assert_eq!(statuses(&got).last().unwrap().paused, None);
         task.abort();
+    }
+
+    /// 들어올 자리가 없는 사람이 거듭 말하는 동안 있는 것으로 보고, 6초 동안 말이 없으면 떠난 것으로 본다. 쏟아 말해도
+    /// 방이 내보내는 것은 바뀔 때의 상태 하나씩이다.
+    #[tokio::test(start_paused = true)]
+    async fn a_newcomer_is_there_as_long_as_they_say_so() {
+        let hour = Duration::from_secs(3600);
+        let (handle, task) = spawn(open(None, hour), std::future::pending());
+        let (outbox, mut queue) = outbox::channel(OUTBOX_CAPACITY);
+        let join = Event::Join {
+            client: HOST,
+            name: "a".into(),
+            faction: "azure".into(),
+            token: String::new(),
+            outbox,
+            dropped: oneshot::channel().0,
+        };
+        assert!(handle.send(join).await);
+        assert!(handle.send(Event::Start { client: HOST }).await);
+        let ms = Duration::from_millis;
+        tokio::time::sleep(ms(10)).await;
+        let mut told = || {
+            let mut got = Vec::new();
+            while let Ok(message) = queue.try_recv() {
+                got.push(message);
+            }
+            statuses(&got).map(|s| s.newcomer).collect::<Vec<_>>()
+        };
+        assert!(!told().contains(&true));
+        for _ in 0..500 {
+            handle.knock();
+            tokio::time::sleep(ms(20)).await; // 모두 10초
+        }
+        assert_eq!(told(), [true]);
+        tokio::time::sleep(ms(4500)).await;
+        assert!(told().is_empty());
+        tokio::time::sleep(ms(1600)).await;
+        assert_eq!(told(), [false]);
+        handle.knock();
+        tokio::time::sleep(ms(10)).await;
+        assert_eq!(told(), [true], "다시 왔다");
+        task.abort();
+    }
+
+    /// 쏟아 말해도 방은 1초에 한 번만 깬다.
+    #[tokio::test(start_paused = true)]
+    async fn a_flood_of_knocks_wakes_the_room_once_a_second() {
+        let (inbox, _events) = mpsc::channel(1);
+        let handle = RoomHandle::to(inbox, open(None, Duration::from_secs(1)).info());
+        let mut knocks = handle.knocked.subscribe();
+        let mut woken = 0;
+        for _ in 0..1000 {
+            handle.knock();
+            if knocks.has_changed().unwrap() {
+                knocks.borrow_and_update();
+                woken += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await; // 모두 5초
+        }
+        assert_eq!(woken, 5);
     }
 
     /// 기다리는 것은 3초다: 2.9초 만에 돌아오면 흐르고 있고, 3.1초면 멈춰 있다. 돌아왔다가 다시 나가면 앞의 기다림에

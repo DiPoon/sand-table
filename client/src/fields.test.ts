@@ -237,6 +237,7 @@ describe("the check of the fields", () => {
       "Welcome.status.turnedBy.name",
       "Welcome.status.speedBy.factionId",
       "Welcome.status.speedBy.name",
+      "Welcome.status.newcomer",
       "Welcome.matchKey",
       "Welcome.keptPlans.serial",
       "Welcome.keptPlans.plans",

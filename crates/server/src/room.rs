@@ -223,6 +223,18 @@ pub struct Info {
     pub factions: Vec<FactionSlot>,
 }
 
+impl Info {
+    /// 지금은 앉을 자리가 없지만 새 판을 열면 생기는가. 새 판은 상대의 나라를 비우고, 사람의 나라는 그대로 둔다.
+    ///
+    /// 연결이 끊긴 사람의 자리는 누구나 앉을 수 있지만, 화면이 늦게 온 사람에게 권하지 않으므로 빈자리로 치지 않는다.
+    pub fn keeps_newcomers_out(&self) -> bool {
+        let held = |f: &FactionSlot| f.opponent || f.player.is_some() || f.away.is_some();
+        self.phase != Phase::Lobby
+            && self.factions.iter().all(held)
+            && self.factions.iter().any(|f| f.opponent)
+    }
+}
+
 /// 진영 하나의 자리.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactionSlot {
@@ -352,6 +364,8 @@ pub struct Room {
     /// 그대로다. 디스크에는 적지 않는다.
     turns: Vec<Option<Turn>>,
     joins: u64,
+    /// 들어올 자리가 없어 기다리는 사람이 있는가([`Status::newcomer`]).
+    newcomer: bool,
     /// 진영마다 시나리오에 적힌 상대의 방침. 이 판의 방침은 [`Room::policies`]다.
     written: Vec<Written>,
     /// 시작할 때 빈 진영을 상대가 맡는가.
@@ -497,6 +511,7 @@ impl Room {
             departed: (0..factions).map(|_| None).collect(),
             turns: (0..factions).map(|_| None).collect(),
             joins: 0,
+            newcomer: false,
             written,
             fill,
             led,
@@ -942,6 +957,17 @@ impl Room {
                     stopped: self.stopped(),
                 }),
             time_limit: self.limit,
+            newcomer: self.newcomer,
+        }
+    }
+
+    /// 들어올 자리가 없어 접속 화면에서 기다리는 사람이 있는지 적는다. 얼마나 지나면 떠난 것인지는 루프가 정한다.
+    pub fn set_newcomer(&mut self, newcomer: bool) {
+        // 루프에 닿기 전에 새 판이 열렸을 수 있다.
+        let newcomer = newcomer && self.phase != Phase::Lobby;
+        if self.newcomer != newcomer {
+            self.newcomer = newcomer;
+            self.status_dirty = true;
         }
     }
 
@@ -1471,6 +1497,7 @@ impl Room {
         self.speed = self.first_speed();
         self.speed_by = None;
         self.departed.fill_with(|| None);
+        self.newcomer = false; // 이제 들어올 수 있다
         for player in self.players.iter_mut().flatten() {
             player.reading = false; // 새 판에서 읽을지는 화면이 다시 말한다
         }

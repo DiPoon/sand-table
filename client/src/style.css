@@ -2311,11 +2311,50 @@ canvas.drawing ~ .panel.listing {
   height: 100%;
   white-space: nowrap;
 }
+/* Under the button, and of no more use than to be read: what is pressed there is the map. */
+.mapbar .newcomer {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: max(430px, calc(100% + 12px));
+  width: max-content;
+  max-width: 210px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(21, 25, 30, 0.92);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+}
+.newcomer[hidden] {
+  display: none;
+}
+/* It gives way to what the player has just opened: a long legend and, in a narrow window, the panel of what is selected. */
+.mapwrap:has(.legend:not([hidden])) .mapbar .newcomer {
+  display: none;
+}
+@media (max-width: 950px) {
+  .mapwrap:has(.panel:not([hidden])) .mapbar .newcomer {
+    display: none;
+  }
+}
+.result > .newcomer {
+  color: var(--accent);
+}
 /* Here it would lie on the panel of what is selected: under the row, where a list that is opened lies over it. */
 @media (max-width: 780px) {
   .mapbar .renew {
     top: calc(100% + 8px);
     left: 0;
+  }
+  /* Beside the button, which has its row for itself. */
+  .mapbar .newcomer {
+    top: calc(100% + 8px);
+    left: 62px;
+    max-width: min(240px, calc(100vw - 90px));
+    font-size: 11px;
+    line-height: 14px;
   }
   .mapwrap:has(.renew:not([hidden])) .banner.staffless {
     top: 96px;

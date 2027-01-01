@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 20이다. 버전이 다르면 접속을 거부한다. 맡아 두는 계획(`KeepPlans`)은 256 KiB까지 받고, 다른 메시지는 64 KiB와 `5 × 그 방의 프로빈스 수 + 64`바이트 중 큰 값까지 받는다. 넘으면 `BAD_MESSAGE`로 끊는다. 뒤의 것은 지도 전체를 적은 건설 명령이 들어가던 크기다. 지금은 명령 하나에 칸을 400개까지만 적으므로([§4](#4-명령과-검증)) 명령은 이 상한에 닿지 않는다.
+- 현재 `protocol_version`은 21이다. 버전이 다르면 접속을 거부한다. 맡아 두는 계획(`KeepPlans`)은 256 KiB까지 받고, 다른 메시지는 64 KiB와 `5 × 그 방의 프로빈스 수 + 64`바이트 중 큰 값까지 받는다. 넘으면 `BAD_MESSAGE`로 끊는다. 뒤의 것은 지도 전체를 적은 건설 명령이 들어가던 크기다. 지금은 명령 하나에 칸을 400개까지만 적으므로([§4](#4-명령과-검증)) 명령은 이 상한에 닿지 않는다.
 
 ## 2. 접속 흐름
 
@@ -71,7 +71,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]`, `whole` | `Welcome` 직후 1회, 대기실에서 제한 시간이 바뀌었을 때, 그리고 상대만 남았을 때. `whole`이 참이면 안개 없는 전체 지도이고([state.md §6](state.md#6-뷰-플레이어에게-보이는-상태)), 다음 `Snapshot`까지의 `Delta`도 그렇다. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다 지금 가진 생산 시설의 생산량 합(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `dissolved_armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]`, 그리고 숫자의 줄 `walked[]`·`progress[]`와 `stocked[]`·`stock[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `pause_cause`, `turned_by`, `speed_by` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `pause_cause`, `turned_by`, `speed_by`는 누가 멈추고 흐르게 하고 배속을 골랐는가([§6](#6-방-제어)), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수, 호스트가 끝냈는가(`stopped`). 호스트가 끝낸 판에서도 `time_limit`은 대기실에서 고른 값이다 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `pause_cause`, `turned_by`, `speed_by`, `newcomer` | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 상대가 맡기로 했는가, `opponents`는 시작한 판에서 상대가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `pause_cause`, `turned_by`, `speed_by`는 누가 멈추고 흐르게 하고 배속을 골랐는가([§6](#6-방-제어)), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수, 호스트가 끝냈는가(`stopped`). 호스트가 끝낸 판에서도 `time_limit`은 대기실에서 고른 값이다 |
 | `Alive` | | 1초마다. 줄은 5초 동안 아무것도 오지 않으면 다시 접속한다 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
 
@@ -234,6 +234,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
   | `pause_cause` | 멈춰 있는 동안의 까닭. `PLAYER`: 사람이 멈췄다. `UNATTENDED`: 사람이 모두 나갔거나 조용해서 서버가 멈췄다([§7](#7-오류와-연결-관리)). 껐다 켠 판도 그렇다. `LOST`: 한 사람의 연결이 끊기거나 조용해져 서버가 멈췄다. `READING`: 첫 판 따라 하기를 읽는 사람이 있어 서버가 멈춘 채 시작했다 |
   | `turned_by` | 멈춰 있으면 멈춘 사람(`PLAYER`)이나 끊긴 사람(`LOST`), 흐르면 마지막으로 다시 흐르게 한 사람(그런 적이 없으면 없다) |
   | `speed_by` | 지금의 배속을 고른 사람. 판을 여는 배속 그대로면 없다 |
+  | `newcomer` | 들어올 자리가 없어 접속 화면에서 기다리는 사람이 있는가(§8의 `waiting`). 새 판을 열면 들어올 수 있을 때만이다. 들어오기 전이라 누구인지는 모르고, 몇인지도 세지 않는다. 화면은 호스트에게만 보인다 |
 
   따로 보내는 알림은 없다. 화면이 앞의 상태와 견주어 알린다(`client/src/people.ts`): 흐르는 판에서, 남이 한 일만. 사이의 상태는 오지 않을 수 있으므로([§7](#7-오류와-연결-관리)) 멈췄다가 바로 흐르게 한 것은 알림이 되지 않고, 연타해도 쌓이지 않는다. 막 붙은 화면은 견줄 것이 없어 아무것도 알리지 않는다.
 - **첫 판 따라 하기를 읽는 사람이 있으면 여럿이 하는 판은 멈춘 채 시작한다.** 시작할 때 앉은 사람이 둘 이상이고 그 가운데 하나라도 읽으면(`SetReading`) 까닭이 `READING`이다. 누가 아직 읽는지는 `Player.reading`이 말한다. 모두 마쳐도 저절로 흐르지 않고, 다 읽기 전에도 누구나 재개할 수 있다. 서버는 읽던 사람이 같은 이름으로 다시 들어오면 읽던 것을 이어 두고, 새 판을 열면 지운다. 혼자 앉은 판은 서버가 멈추지 않는다: 그 화면이 스스로 멈추고 흐르게 한다(`client/src/guide.ts`).
@@ -280,6 +281,8 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
  "factions":[{"key":"azure","name":"Azure League","taken":true,"player":"alice"},
              {"key":"crimson","name":"Crimson Pact","taken":false}]}
 ```
+
+주소에 `waiting=1`을 붙이면 "들어올 자리가 없어 기다린다"는 말이다. 접속 화면은 빈자리가 없는 동안 2초마다 그렇게 묻는다. 시작한 판에 빈자리가 없고 상대가 맡은 나라가 있을 때만(새 판을 열면 들어올 수 있을 때만) 서버가 `MatchStatus.newcomer`를 켜고, 6초 동안 다시 말하는 사람이 없으면 끈다. 연결이 끊긴 사람의 자리는 화면이 권하지 않으므로 빈자리로 치지 않는다. 적어 두는 것은 마지막으로 말한 때 하나이고 방에는 1초에 한 번까지만 전하므로, 쏟아 물어도 호스트의 화면에 그 한 줄이 떠 있을 뿐이다. 응답은 붙이지 않은 것과 같다.
 
 | 필드 | 의미 |
 |---|---|

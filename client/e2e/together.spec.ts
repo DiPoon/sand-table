@@ -444,6 +444,8 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await start(a); // one click, and nothing asked
   await a.setViewportSize({ width: 1280, height: 760 });
   await runs(a);
+  const waits = a.locator(".mapbar .newcomer");
+  await expect(waits, "nobody is there").toBeHidden();
 
   await b.goto("/");
   const why = b.locator(".join-full");
@@ -453,6 +455,27 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await b.getByLabel("이름").fill("영희");
   await b.evaluate(() => Object.assign(window, { same: true }));
   await shot(b, "13-late");
+  await expect(waits).toHaveText("누군가 들어오려고 기다립니다. 새 판을 열면 들어올 수 있습니다.");
+
+  await test.step("the host is told of it while they have the page open, and not of a reload of their own", async () => {
+    await b.goto("about:blank");
+    await expect(waits).toBeHidden({ timeout: 10_000 });
+    const said = await a.evaluateHandle(() => {
+      const said: boolean[] = [];
+      window.sandtable.store.subscribe(() => said.push(window.sandtable.store.status!.newcomer));
+      return said;
+    });
+    await runs(a, 30);
+    expect(await said.evaluate((list) => list.includes(true))).toBe(false);
+    await a.reload();
+    await a.waitForFunction(() => window.sandtable?.store.joined);
+    await a.waitForTimeout(3000);
+    await expect(waits).toBeHidden();
+    await b.goto("/");
+    await expect(waits).toBeVisible({ timeout: 10_000 });
+    await b.getByLabel("이름").fill("영희");
+    await b.evaluate(() => Object.assign(window, { same: true }));
+  });
 
   await test.step("the button changes nothing of the bar and the map, and lies on nothing", async () => {
     await expect(a.locator(".topbar .renew"), "the bar is as it was without it").toHaveCount(0);
@@ -463,23 +486,25 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
       const { shown, without, under } = await a.evaluate(async () => {
         const renew = document.querySelector<HTMLElement>(".mapbar .renew")!;
         const box = (e: Element) => e.getBoundingClientRect();
-        const all = () => [...document.querySelectorAll(".topbar, .topbar > *, canvas.map, .mapbar > :not(.renew)")].map((e) => JSON.stringify(box(e))).join();
+        const note = document.querySelector<HTMLElement>(".mapbar .newcomer")!;
+        const all = () => [...document.querySelectorAll(".topbar, .topbar > *, canvas.map, .mapbar > :not(.renew, .newcomer)")].map((e) => JSON.stringify(box(e))).join();
         for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
         const shown = all();
-        renew.style.display = "none";
+        renew.style.display = note.style.display = "none";
         const without = all();
-        renew.style.display = "";
-        const r = box(renew);
+        renew.style.display = note.style.display = "";
         // With the panel of what is selected and a long legend, which the host may have open at any time.
         const [panel, legend] = [".panel", ".legend"].map((css) => document.querySelector<HTMLElement>(css)!);
         const was = [panel!.hidden, legend!.hidden, legend!.innerHTML] as const;
         panel!.hidden = legend!.hidden = false;
         legend!.innerHTML = "<span>전선을 지키는 곳</span>".repeat(12);
-        const under = [...document.querySelectorAll(".mapbar > :not(.renew), .panel, .legend, .topbar, .armybar")].filter((e) => {
-          const o = box(e);
-          return o.width > 0 && o.left < r.right && r.left < o.right && o.top < r.bottom && r.top < o.bottom;
-        });
+        const under = [renew, note].flatMap((mine) => [...document.querySelectorAll(".mapbar > *, .panel, .legend, .topbar, .armybar")].filter((e) => {
+          const [o, r] = [box(e), box(mine)];
+          return e !== mine && o.width > 0 && o.left < r.right && r.left < o.right && o.top < r.bottom && r.top < o.bottom;
+        }));
         [panel!.hidden, legend!.hidden, legend!.innerHTML] = was;
+        // Where nothing is open, the note is there to read.
+        if (!box(note).width || box(note).right > innerWidth) under.push(note);
         return { shown, without, under: under.map((e) => e.className) };
       });
       expect(shown, `${width}`).toBe(without);
@@ -505,7 +530,7 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
     const key = () => a.evaluate(() => window.sandtable.store.matchKey);
     const was = await key();
     await a.locator(".renew").click();
-    await expect(a.locator(".confirm p"), "nobody else is there").toHaveText("지금 판은 여기서 그만두고 이어서 할 수 없습니다.");
+    await expect(a.locator(".confirm p"), "nobody else is in it").toHaveText("지금 판은 여기서 그만두고 이어서 할 수 없습니다. 기다리던 사람은 대기실에서 들어올 수 있습니다.");
     await shot(a, "14-ask");
     await a.getByRole("button", { name: "이 판을 계속합니다" }).click();
     await runs(a);
@@ -551,6 +576,11 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
     await a.getByRole("button", { name: "항복합니다" }).click();
     await expect(why).toContainText("판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. 호스트(민수)에게 다시 하기를 눌러 달라고 하세요.");
     await shot(b, "17-ended");
+    const waiting = a.locator(".result .newcomer");
+    await expect(waiting).toHaveText("누군가 들어오려고 기다립니다. 다시 하기를 누르면 들어올 수 있습니다.");
+    await shot(a, "17-ended-host");
+    await b.goto("about:blank");
+    await expect(waiting).toBeHidden({ timeout: 10_000 });
   });
   await close();
 });
