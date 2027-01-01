@@ -644,8 +644,7 @@ pub fn refusal_message(refusal: Refusal) -> pb::RejectReason {
     match refusal {
         Refusal::NotYourDivision => Wire::NotYourDivision,
         Refusal::DivisionRetreating => Wire::DivisionRetreating,
-        // 저만의 사유는 서버가 거절하게 될 때 함께 더한다. 그때까지는 나라를 함께 맡는 길이 없다.
-        Refusal::NotYourCharge => Wire::NotYourArmy,
+        Refusal::NotYourCharge => Wire::NotYourCharge,
         Refusal::UnknownProvince => Wire::UnknownProvince,
         Refusal::NoPath => Wire::NoPath,
         Refusal::NotYourArmy => Wire::NotYourArmy,

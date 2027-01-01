@@ -18,6 +18,7 @@ use persist::{
     CommandLog, LOG_FILE, LimitFrom, MatchLock, PersistError, Record, SNAPSHOT_DIR, read_log,
     read_snapshot, snapshot_files,
 };
+use server::crew::Place;
 use server::message::{Absence, ErrorCode, ErrorMessage, Outgoing, Pause, Person, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Info, Room, RoomConfig};
@@ -93,6 +94,7 @@ fn join_as(
         name: name.into(),
         faction: faction.into(),
         token: token.into(),
+        beside: false,
         outbox,
         dropped,
     });
@@ -156,12 +158,14 @@ fn press(room: &mut Room, player: &Client, paused: bool) {
 /// 이 진영의 참가자가 자리에 없는 모양. 참가자가 아니면 바깥이 `None`이다.
 fn absence(status: &Status, faction: FactionId) -> Option<Option<Absence>> {
     let mut players = status.players.iter();
-    players.find(|p| p.faction == faction).map(|p| p.absence)
+    players
+        .find(|p| p.place.faction == faction)
+        .map(|p| p.absence)
 }
 
 fn person(faction: u8, name: &str) -> Person {
     Person {
-        faction: FactionId::new(faction).unwrap(),
+        place: Place::first(FactionId::new(faction).unwrap()),
         name: name.into(),
     }
 }
@@ -181,7 +185,7 @@ fn a_dropped_client_leaves_no_stale_status() {
 
     let (messages, _) = b.drain();
     let status = last_status(&messages);
-    assert_eq!(status.host, FactionId::new(CRIMSON));
+    assert_eq!(status.host, FactionId::new(CRIMSON).map(Place::first));
     assert_eq!(status.players.len(), 1);
 
     let (_, closed) = a.drain();
@@ -412,7 +416,7 @@ fn reconnecting_with_the_token_keeps_the_host() {
     assert!(closed, "the old connection was not replaced");
     let (messages, _) = b.drain();
     let status = last_status(&messages);
-    assert_eq!(status.host, FactionId::new(AZURE));
+    assert_eq!(status.host, FactionId::new(AZURE).map(Place::first));
     assert_eq!(status.players.len(), 2);
 
     // 토큰 없이는 잡힌 진영에 들어갈 수 없다.
@@ -446,7 +450,7 @@ fn three_seats() -> Room {
 
 /// 이 참가자가 마지막으로 들은 호스트의 나라 번호.
 fn host_heard_by(client: &mut Client) -> u8 {
-    last_status(&client.drain().0).host.unwrap().get()
+    last_status(&client.drain().0).host.unwrap().faction.get()
 }
 
 /// 접속이 닫히고 3초가 지났다.
@@ -602,7 +606,10 @@ fn the_end_of_the_match_does_not_wait_for_the_host() {
     room.settle();
     assert!(room.awaits_return(azure()));
     let status = last_status(&b.drain().0);
-    assert_eq!((status.phase, status.host), (Phase::Ended, Some(crimson())));
+    assert_eq!(
+        (status.phase, status.host),
+        (Phase::Ended, Some(Place::first(crimson())))
+    );
     room.handle(Event::Rematch { client: b.id });
     assert!(room.rematch_wanted());
 }
@@ -2415,7 +2422,7 @@ fn everybody_is_told_who_paused_the_match_and_who_let_it_go_on() {
     room.settle();
     let mut b = b;
     let status = last_status(&b.drain().0);
-    assert_eq!(status.host, FactionId::new(CRIMSON));
+    assert_eq!(status.host, FactionId::new(CRIMSON).map(Place::first));
     assert_eq!(status.speed_by, Some(person(AZURE, "azure")));
 }
 

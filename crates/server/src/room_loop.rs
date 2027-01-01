@@ -293,6 +293,7 @@ mod tests {
                 name: faction.into(),
                 faction: faction.into(),
                 token: String::new(),
+                beside: false,
                 outbox,
                 dropped,
             };
@@ -387,6 +388,7 @@ mod tests {
                 name: name.into(),
                 faction: faction.into(),
                 token: String::new(),
+                beside: false,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -463,6 +465,7 @@ mod tests {
                 name: faction.into(),
                 faction: faction.into(),
                 token: String::new(),
+                beside: false,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -501,6 +504,7 @@ mod tests {
             name: "a".into(),
             faction: "azure".into(),
             token: String::new(),
+            beside: false,
             outbox,
             dropped: oneshot::channel().0,
         };
@@ -571,6 +575,7 @@ mod tests {
                 name: "a".into(),
                 faction: "azure".into(),
                 token: String::new(),
+                beside: false,
                 outbox,
                 dropped: oneshot::channel().0,
             };

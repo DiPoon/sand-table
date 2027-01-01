@@ -94,6 +94,7 @@ impl Player {
             name: faction.into(),
             faction: faction.into(),
             token: String::new(),
+            beside: false,
             outbox,
             dropped,
         });

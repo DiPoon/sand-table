@@ -19,6 +19,7 @@ use sim::{
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use view::{Delta, View};
 
+use crate::crew::{Handed, Place, SeatId};
 use crate::film::{Ask, Film, Reel, Source, Watched};
 use crate::message::{
     Absence, ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo,
@@ -26,7 +27,7 @@ use crate::message::{
 };
 use crate::outbox::Outbox;
 use crate::seat::News;
-use crate::shelf::{Kept, Shelf};
+use crate::shelf::{File, Kept, Shelf};
 use crate::sight::Sight;
 use crate::storage::{OpenError, RecoveryNotes, Storage};
 
@@ -84,6 +85,8 @@ pub enum Event {
         faction: String,
         /// 다시 접속할 때의 토큰. 처음이면 빈 문자열.
         token: String,
+        /// 그 나라를 누가 맡고 있으면, 함께 앉기를 청하고 기다리는가.
+        beside: bool,
         /// 이 접속의 송신 큐. 방이 버리면 세션의 쓰기 태스크가 연결을 닫는다.
         outbox: Outbox,
         /// 송신 큐가 넘쳐 끊을 때, 그 이유를 큐 밖으로 알리는 통로.
@@ -139,6 +142,24 @@ pub enum Event {
         kept: Kept,
         /// 방이 이 일을 끝내면 버려지는 표. 세션은 이것이 돌아와야 다음 것을 보내므로, 큰 것을 쏟아부어도 방에 쌓이지 않는다.
         slot: Option<OwnedSemaphorePermit>,
+    },
+    /// 맡은 것을 같은 나라의 다른 사람에게 넘긴다.
+    HandOver {
+        /// 접속.
+        client: ClientId,
+        /// 넘길 것.
+        what: Handed,
+        /// 받을 자리.
+        to: SeatId,
+    },
+    /// 함께 앉겠다는 청에 답한다. 누가 무엇을 맡을지 정하는 사람만.
+    AnswerJoin {
+        /// 접속.
+        client: ClientId,
+        /// 청의 번호([`crate::message::JoinRequest`]).
+        request: u32,
+        /// 받는가.
+        accept: bool,
     },
     /// 시작한다. 호스트만.
     Start {
@@ -910,7 +931,7 @@ impl Room {
         });
         let (_, faction, name) = candidates.min_by_key(|&(order, ..)| order)?;
         Some(Person {
-            faction,
+            place: Place::first(faction),
             name: name.clone(),
         })
     }
@@ -945,7 +966,7 @@ impl Room {
             speed: self.speed,
             speed_by: self.speed_by.clone(),
             tick: self.state.tick,
-            host: self.host().map(|host| host.faction),
+            host: self.host().map(|host| host.place),
             fill: self.fill,
             opponents: self.opponents().collect(),
             players: self.player_infos(),
@@ -988,7 +1009,7 @@ impl Room {
                 (None, _) => continue,
             };
             infos.push(PlayerInfo {
-                faction: FactionId::from_index(index),
+                place: Place::first(FactionId::from_index(index)),
                 name: name.clone(),
                 absence,
                 reading,
@@ -1117,6 +1138,7 @@ impl Room {
                 name,
                 faction,
                 token,
+                beside: _,
                 outbox,
                 dropped,
             } => self.join(client, name, &faction, &token, outbox, dropped),
@@ -1166,6 +1188,7 @@ impl Room {
                 self.keep(client, kept);
                 drop(slot);
             }
+            Event::HandOver { .. } | Event::AnswerJoin { .. } => {}
             Event::Start { client } => self.start(client),
             Event::SetPause { client, paused } => self.set_pause(client, paused),
             Event::SetReading { client, reading } => {
@@ -1323,7 +1346,8 @@ impl Room {
             return;
         };
         if let Some(shelf) = &self.shelf {
-            shelf.put(FactionId::from_index(index), kept.clone());
+            let place = Place::first(FactionId::from_index(index));
+            shelf.put(File::Plans(place), kept.clone());
         }
         self.kept[index] = Some(kept);
     }
@@ -1409,7 +1433,7 @@ impl Room {
     fn welcome(&mut self, index: usize, token: String, view: View) {
         let faction = FactionId::from_index(index);
         let welcome = Outgoing::Welcome {
-            faction,
+            place: Place::first(faction),
             token,
             status: self.status(),
             match_key: self.match_key.clone(),
@@ -1542,7 +1566,7 @@ impl Room {
     /// 호스트인 참가자의 칸 번호. 참가자지만 호스트가 아니면 `NOT_HOST`를 보낸다.
     fn as_host(&mut self, client: ClientId) -> Option<usize> {
         let index = self.joined(client)?;
-        let host = self.host().map(|host| host.faction);
+        let host = self.host().map(|host| host.place.faction);
         if host != Some(FactionId::from_index(index)) {
             self.send(
                 index,
@@ -1608,7 +1632,7 @@ impl Room {
             (None, None) => return None,
         };
         Some(Person {
-            faction: FactionId::from_index(index),
+            place: Place::first(FactionId::from_index(index)),
             name: name.clone(),
         })
     }
@@ -1773,7 +1797,9 @@ fn open_shelf(
 ) -> (Option<Shelf>, Vec<Option<Kept>>) {
     match storage {
         Some(storage) => {
-            let (shelf, kept) = Shelf::open(storage.dir(), match_key, factions);
+            let shelf = Shelf::open(storage.dir(), match_key);
+            let places = (0..factions).map(|i| Place::first(FactionId::from_index(i)));
+            let kept = places.map(|place| shelf.read(File::Plans(place))).collect();
             (Some(shelf), kept)
         }
         None => (None, vec![None; factions]),

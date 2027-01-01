@@ -1,10 +1,12 @@
 //! 접속 하나: 바이트를 받아 참모에게 보이고, 참모가 낸 것을 바이트로 돌려준다.
 
+use std::collections::BTreeMap;
+
 use prost::Message;
 use proto::convert::{WireError, delta_from_message, order_from_message, view_from_message};
 use proto::{pb, staff as wire};
-use sim::FactionId;
-use staff::{Change, Map, Plans, Refusal, Staff};
+use sim::{ArmyId, DivisionId, FactionId};
+use staff::{Change, Charge, Map, Plans, Refusal, Share, Staff};
 use view::View;
 
 /// 받은 바이트를 쓰지 못한 까닭.
@@ -37,6 +39,12 @@ pub struct Session {
 /// 판 하나.
 struct Game {
     faction: FactionId,
+    /// 이 사람의 자리.
+    seat: u32,
+    /// 나라를 여럿이 맡았으면, 마지막으로 받은 표. 혼자면 `None`이고 모두 이 사람의 것이다.
+    charges: Option<pb::Charges>,
+    /// 같은 나라를 맡은 사람마다 마지막으로 맡긴 계획. 읽지 못한 것은 없는 것으로 둔다.
+    partners: BTreeMap<u32, Plans>,
     map: Map,
     /// 스냅샷이 와야 생긴다.
     staff: Option<Staff>,
@@ -113,6 +121,14 @@ impl Session {
                 game.see(view)?;
                 Ok(true)
             }
+            Some(Msg::Charges(charges)) => {
+                self.game()?.share(charges);
+                Ok(false)
+            }
+            Some(Msg::PartnerPlans(pb::PartnerPlans { seat, plans })) => {
+                self.game()?.hear_plans(seat, &plans);
+                Ok(false)
+            }
             _ => Ok(false),
         }
     }
@@ -136,6 +152,9 @@ impl Session {
         };
         self.game = Some(Game {
             faction,
+            seat: welcome.seat,
+            charges: None,
+            partners: BTreeMap::new(),
             map,
             staff: None,
             view: None,
@@ -216,6 +235,71 @@ impl Session {
 }
 
 impl Game {
+    /// 누가 무엇을 맡았는지가 바뀌었다.
+    fn share(&mut self, charges: pb::Charges) {
+        let tick = charges.tick;
+        let pending = charges.pending_commands.iter();
+        let pending: Vec<_> = pending.filter_map(order_from_message).collect();
+        // 자리가 하나로 줄면 다시 혼자다.
+        self.charges = (charges.seats.len() > 1).then_some(charges);
+        let charge = self.charge_of(self.seat);
+        let others = self.others();
+        let (Some(staff), Some(view)) = (&mut self.staff, &self.view) else {
+            return; // 곧 올 스냅샷에서 이 표로 시작한다
+        };
+        if tick > view.tick {
+            let others = others.into_iter().map(|share| (share.seat, share.charge));
+            staff.assume(charge, &others.collect::<Vec<_>>());
+        } else {
+            staff.share(view, &pending, charge, others);
+        }
+    }
+
+    /// 같은 나라를 맡은 사람이 계획을 맡겼다. 읽을 수 없으면(버전이 다른 화면) 그 사람의 계획을 모르는 것이다.
+    fn hear_plans(&mut self, seat: u32, bytes: &[u8]) {
+        let Ok(plans) = Plans::read(&self.map, self.faction, bytes) else {
+            self.partners.remove(&seat);
+            return;
+        };
+        if let (Some(staff), Some(view)) = (&mut self.staff, &self.view) {
+            staff.hear_plans(seat, plans.clone(), view);
+        }
+        self.partners.insert(seat, plans);
+    }
+
+    /// 이 자리의 사람이 맡은 것. 혼자 맡은 나라면 `None`이다.
+    fn charge_of(&self, seat: u32) -> Option<Charge> {
+        let charges = self.charges.as_ref()?;
+        let corps = charges.corps.iter().filter(|c| c.seat == seat);
+        let corps = corps.filter_map(|c| c.corps.as_ref());
+        let (mine, theirs): (Vec<_>, Vec<_>) =
+            charges.divisions.iter().partition(|d| d.seat == seat);
+        let ids = |list: Vec<&pb::DivisionCharge>| {
+            let ids = list.into_iter().map(|d| DivisionId(d.division_id));
+            ids.collect()
+        };
+        Some(Charge {
+            corps: corps.map(|c| (ArmyId(c.army_id), c.founded)).collect(),
+            divisions: ids(mine),
+            lent: ids(theirs),
+            works: charges.works == seat,
+        })
+    }
+
+    /// 같은 나라를 맡은 다른 사람들.
+    fn others(&self) -> Vec<Share> {
+        let seats = self.charges.iter().flat_map(|charges| &charges.seats);
+        let others = seats.map(|s| s.seat).filter(|&seat| seat != self.seat);
+        let share = |seat| {
+            Some(Share {
+                seat,
+                charge: self.charge_of(seat)?,
+                plans: self.partners.get(&seat).cloned(),
+            })
+        };
+        others.filter_map(share).collect()
+    }
+
     fn see(&mut self, view: View) -> Result<(), Error> {
         if !wire::fits(&self.map, &view) {
             return Err(Error::Order("the view is of another map"));
@@ -225,7 +309,14 @@ impl Game {
             None => {
                 let pending = core::mem::take(&mut self.pending);
                 let (map, plans) = (self.map.clone(), self.kept.as_ref());
-                let mut staff = Staff::restart(map, self.faction, &view, &pending, plans);
+                let faction = self.faction;
+                let mut staff = match self.charge_of(self.seat) {
+                    Some(charge) => {
+                        let others = self.others();
+                        Staff::restart_sharing(map, faction, &view, &pending, plans, charge, others)
+                    }
+                    None => Staff::restart(map, faction, &view, &pending, plans),
+                };
                 self.short = staff.cut_short().len();
                 // 이 판에서 아직 아무것도 맡기지 않았으면, 처음의 계획은 맡길 것이 아니다.
                 self.kept.get_or_insert_with(|| staff.plans());

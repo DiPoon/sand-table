@@ -216,6 +216,7 @@ impl Player {
             faction: faction.into(),
             player_name: faction.into(),
             session_token: token.into(),
+            beside: false,
         };
         socket
             .send(binary(&client_message(pb::client_message::Msg::Hello(
@@ -308,6 +309,9 @@ impl Player {
             }
             Msg::MatchStatus(status) => self.status = Some(status),
             Msg::Alive(_) => self.alive += 1,
+            Msg::Charges(_) | Msg::PartnerPlans(_) | Msg::JoinRequests(_) | Msg::HandedOver(_) => {
+                unreachable!("everybody leads a faction alone")
+            }
             Msg::Error(error) => self
                 .errors
                 .push((pb::ErrorCode::try_from(error.code).unwrap(), error.fatal)),
@@ -919,6 +923,7 @@ fn hello_named(name: &str, token: &str) -> Message {
         faction: "azure".into(),
         player_name: name.into(),
         session_token: token.into(),
+        beside: false,
     })))
 }
 
@@ -951,6 +956,7 @@ async fn refusals_before_joining() {
             faction: "azure".into(),
             player_name: "x".into(),
             session_token: String::new(),
+            beside: false,
         })))
     };
     let cases = [

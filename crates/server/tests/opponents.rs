@@ -12,6 +12,7 @@ use std::time::Duration;
 use common::match_dir;
 use opponent::{Policy, Written};
 use persist::{LOG_FILE, Record, read_log, verify_dir};
+use server::crew::Place;
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
@@ -97,6 +98,7 @@ fn join(id: u64, faction: &str) -> (Event, Queue) {
         name: faction.into(),
         faction: faction.into(),
         token: String::new(),
+        beside: false,
         outbox,
         dropped,
     };
@@ -175,8 +177,8 @@ fn opponents_are_not_people() {
 
     let status = a.status();
     assert_eq!(status.opponents, [faction(CRIMSON)]);
-    assert_eq!(status.host, Some(faction(AZURE)));
-    let players: Vec<_> = status.players.iter().map(|p| p.faction).collect();
+    assert_eq!(status.host, Some(Place::first(faction(AZURE))));
+    let players: Vec<_> = status.players.iter().map(|p| p.place.faction).collect();
     assert_eq!(players, [faction(AZURE)]);
     let info = room.info().borrow().clone();
     let slots: Vec<_> = info
@@ -200,7 +202,7 @@ fn opponents_are_not_people() {
     seats.play(&mut room);
     assert!(!room.is_running());
     let mut again = Person::join(&mut room, 3, "azure");
-    assert_eq!(again.status().host, Some(faction(AZURE)));
+    assert_eq!(again.status().host, Some(Place::first(faction(AZURE))));
     set_pause(&mut room, &again, false);
     assert!(room.is_running());
 }

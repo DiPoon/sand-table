@@ -1619,6 +1619,7 @@ export const S = {
     [RejectReason.QUEUE_FULL]: "대기 중인 명령이 너무 많습니다",
     [RejectReason.MATCH_NOT_STARTED]: "판이 아직 시작되지 않았습니다",
     [RejectReason.NOT_YOUR_ARMY]: "내 군단이나 야전군이 아닙니다",
+    [RejectReason.NOT_YOUR_CHARGE]: "같이 하는 사람이 맡은 부대입니다",
     [RejectReason.INVALID_LINE]: "거기에는 맡을 국경이나 해안이 없습니다. 해안을 지키려면 내 땅을 클릭하세요.",
     [RejectReason.UNKNOWN_COMMANDER]: "없는 군단장입니다",
     [RejectReason.INVALID_TARGET]: "통행 가능한 영토를 선택하세요.",
@@ -1653,6 +1654,8 @@ export const S = {
     [ErrorCode.INVALID_TIME_LIMIT]: "고를 수 없는 제한 시간입니다",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
+    [ErrorCode.JOIN_REFUSED]: "함께 맡기를 받아 주지 않았습니다",
+    [ErrorCode.NOT_YOUR_CHARGE]: "맡지 않은 것은 넘길 수 없습니다",
   } as Record<ErrorCode, string>,
   /** The numbers of `?perf=1`: mean and worst of the last seconds, in ms. */
   perf: ({ gap, staff, tick, parts, draw, painting, perSecond, behind, undrawn, long, busy, heap, seconds }: PerfNumbers) => [
