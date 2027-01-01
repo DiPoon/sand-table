@@ -225,6 +225,7 @@ mod tests {
             defeats: Vec::new(),
             result: None,
             time_limit: None,
+            newcomer: false,
         })
     }
 

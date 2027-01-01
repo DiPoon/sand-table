@@ -106,6 +106,9 @@ async fn websocket(ws: WebSocketUpgrade, State(server): State<Arc<Server>>) -> R
 struct MatchQuery {
     #[serde(default)]
     id: String,
+    /// 들어올 자리가 없어 기다리는 화면이 묻는 것이면 `1`이다.
+    #[serde(default)]
+    waiting: u8,
 }
 
 /// `GET /api/match`의 본문.
@@ -152,6 +155,9 @@ async fn match_info(
         return (StatusCode::NOT_FOUND, "unknown match\n").into_response();
     };
     let info = hosted.handle.info();
+    if query.waiting == 1 && info.keeps_newcomers_out() {
+        hosted.handle.knock();
+    }
     let body = MatchInfo {
         id: query.id,
         phase: info.phase.name().into(),

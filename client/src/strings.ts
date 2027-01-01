@@ -206,6 +206,9 @@ export const S = {
   renewAsk: "새 판을 여시겠습니까?",
   renewText: "지금 판은 여기서 그만두고 이어서 할 수 없습니다.",
   renewOthers: "들어와 있는 사람은 모두 나라를 그대로 잡고 대기실로 돌아가며, 늦게 온 사람도 들어올 수 있습니다.",
+  renewWaiting: "기다리던 사람은 대기실에서 들어올 수 있습니다.",
+  /** Beside that button. Who it is, nobody knows before they have joined. */
+  renewNewcomer: "누군가 들어오려고 기다립니다. 새\u00a0판을 열면 들어올 수 있습니다.",
   renewYes: "새 판을 엽니다",
   renewNo: "이 판을 계속합니다",
   surrender: "항복",
@@ -283,6 +286,7 @@ export const S = {
     again: "다시 하기",
     againHint: "같은 지도에서 새 판을 엽니다. 모두 나라를 그대로 잡고 대기실에서 시작합니다",
     waiting: "호스트가 다시 하기를 누르면 새 판이 열립니다.",
+    newcomer: "누군가 들어오려고 기다립니다. 다시 하기를 누르면 들어올 수 있습니다.",
     fold: "지도 보기",
     unfold: "결과 보기",
     newMatch: "새 판이 열렸습니다",

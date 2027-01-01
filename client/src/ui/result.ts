@@ -21,6 +21,8 @@ export class ResultCard {
   /** Says that the next match is open, above the result of the last one. */
   private readonly next: HTMLElement;
   private readonly close: HTMLButtonElement;
+  /** To the host: somebody could join if they opened another match. */
+  private readonly newcomer: HTMLElement;
   /** The result still shown while the store is at another match already. */
   private last: { matchKey: string; status: Status; st: StaticInfo; factionId: number } | null = null;
   /** The match this player ended with the button: its card goes at once. */
@@ -47,6 +49,9 @@ export class ResultCard {
     this.again = el("button", "primary", row, S.end.again);
     this.again.title = S.end.againHint;
     this.close = el("button", "go-on", row);
+    // Under the buttons: it comes and goes, and they must not move.
+    this.newcomer = el("p", "newcomer", this.root, S.end.newcomer);
+    this.newcomer.setAttribute("role", "status");
     this.fold.type = this.watch.type = this.again.type = this.close.type = "button";
     this.again.onclick = () => {
       this.left = this.last?.matchKey ?? "";
@@ -98,6 +103,7 @@ export class ResultCard {
     this.watch.hidden = !!past || !ended; // who fell early waits for the others
     this.again.hidden = !!past || !ended || !store.isHost;
     this.waiting.hidden = !!past || !ended || store.isHost;
+    this.newcomer.hidden = this.again.hidden || !now?.newcomer;
     if (past && this.body.hidden) this.open(true);
     if (store.whole && !this.whole && !ended) this.open(false);
     this.whole = store.whole;
