@@ -289,6 +289,14 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await b.evaluate(() => Object.assign(window, { same: true }));
   await shot(b, "13-late");
 
+  for (const width of [800, 390]) {
+    await a.setViewportSize({ width, height: 760 });
+    await shot(a, `14-bar-${width}`);
+    await b.setViewportSize({ width, height: 760 });
+    await shot(b, `13-late-${width}`);
+  }
+  for (const page of [a, b]) await page.setViewportSize({ width: 1280, height: 760 });
+
   await test.step("the host is asked once, and may think better of it", async () => {
     const key = () => a.evaluate(() => window.sandtable.store.matchKey);
     const was = await key();
