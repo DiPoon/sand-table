@@ -15,13 +15,26 @@ export interface MatchInfo {
   tick: number;
   /** The name of the host, if anybody is connected. */
   host?: string;
-  factions: { key: string; name: string; taken: boolean; player?: string; opponent?: boolean }[];
+  /** `away`: whose seat it is that is free, as their connection is lost. */
+  factions: { key: string; name: string; taken: boolean; player?: string; away?: string; opponent?: boolean }[];
 }
 
 export async function fetchMatch(id: string, signal?: AbortSignal): Promise<MatchInfo> {
   const r = await fetch(`/api/match?id=${encodeURIComponent(id)}`, { signal, cache: "no-store" });
   if (!r.ok) throw new Error(`GET /api/match: ${r.status}`);
   return (await r.json()) as MatchInfo;
+}
+
+/** Why nobody can join now and what to do about it, or that it is over. `said`: what it was before, empty if nothing. */
+export function noRoom({ phase, host, factions }: MatchInfo, said: string): string {
+  if (factions.every((f) => f.taken)) {
+    // A new match takes the nations from the computer, but not from people.
+    if (!factions.some((f) => f.opponent)) return S.noRoom.people;
+    return phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
+  }
+  if (factions.some((f) => !f.taken && !f.away)) return said && S.noRoom.over;
+  // Only the seat of somebody who is lost: it can be taken, but it is not for this to send anybody there.
+  return said === S.noRoom.over ? "" : said;
 }
 
 /** The record of a real campaign, as `?history=` names it (main.ts). */
@@ -205,13 +218,11 @@ export class JoinScreen {
     this.status.classList.remove("error");
     this.status.textContent = S.matchLine(info.id, S.phase[phase], info.tick);
     if (info.factions.find((f) => f.key === this.choice)?.taken) this.choice = "";
-    const full = info.factions.every((f) => f.taken);
-    const why = !full ? (this.full.hidden ? "" : S.noRoom.over)
-      : phase === MatchPhase.RUNNING && info.factions.some((f) => f.opponent) ? S.noRoom.begun(info.host) : S.noRoom.people;
+    const why = noRoom(info, this.full.textContent ?? "");
     this.full.hidden = !why;
-    this.full.classList.toggle("over", !full);
+    this.full.classList.toggle("over", why === S.noRoom.over);
     if (this.full.textContent !== why) this.full.textContent = why;
-    this.button.disabled = full;
+    this.button.disabled = info.factions.every((f) => f.taken);
     // Update the buttons in place: replacing them on every refresh would lose
     // a click that spans the refresh, and the keyboard focus.
     const keys = info.factions.map((f) => f.key).join("\n");
@@ -220,7 +231,7 @@ export class JoinScreen {
       const { button, state } = this.buttons[i];
       button.disabled = f.taken;
       button.setAttribute("aria-checked", String(f.key === this.choice));
-      state.textContent = f.opponent ? S.takenByOpponent : f.taken ? S.takenBy(f.player || "?") : S.free;
+      state.textContent = f.opponent ? S.takenByOpponent : f.taken ? S.takenBy(f.player || "?") : f.away ? S.seatOf(f.away) : S.free;
     });
     this.highlight();
     if (this.mapOf !== keys && !this.loading) void this.loadMap(keys);

@@ -815,7 +815,7 @@ export class Game {
   private askRenew() {
     this.confirm.ask({
       title: S.renewAsk,
-      text: () => (this.store.isHost && this.store.status?.phase === MatchPhase.RUNNING ? S.renewText : null),
+      text: () => (this.store.isHost && this.store.status?.phase === MatchPhase.RUNNING ? [S.renewText, ...(this.store.status.players.length > 1 ? [S.renewOthers] : [])].join(" ") : null),
       yes: S.renewYes,
       no: S.renewNo,
       then: () => this.control({ case: "rematch", value: {} }),

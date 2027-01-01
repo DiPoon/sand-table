@@ -309,7 +309,7 @@ test("a match begins paused for a friend who reads the guide", async ({ browser 
 test("a friend who comes late reads why they cannot join, and joins once the host opens a new match", async ({ browser }) => {
   const { a, b, close } = await friends(browser, url(8188));
   await join(a, "민수", "france");
-  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 컴퓨터가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
+  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 상대가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
   await shot(a, "12-lobby");
   await start(a); // one click, and nothing asked
   await runs(a);
@@ -323,17 +323,54 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
   await b.evaluate(() => Object.assign(window, { same: true }));
   await shot(b, "13-late");
 
+  await test.step("the button moves neither of those beside it, however wide the window is", async () => {
+    await a.locator(".pause", { hasText: "일시정지" }).click(); // as the numbers of the bar grow with the match
+    await paused(a, true);
+    for (let width = 360; width <= 1480; width += 40) {
+      await a.setViewportSize({ width, height: 760 });
+      const [shown, without] = await a.evaluate(async () => {
+        const renew = document.querySelector<HTMLElement>(".renew")!;
+        const at = () => [".surrender", ".leave"].map((c) => document.querySelector(c)!.getBoundingClientRect()).map(({ x, y }) => `${x} ${y}`).join(", ");
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        const shown = at();
+        renew.style.display = "none";
+        const without = at();
+        renew.style.display = "";
+        return [shown, without];
+      });
+      expect(shown, `${width}`).toBe(without);
+      if ([400, 800, 1000, 1120].includes(width)) await shot(a, `14-bar-${width}`);
+    }
+    await a.setViewportSize({ width: 1280, height: 760 });
+    await goOn(a);
+  });
+
+  await test.step("while the host is lost, nobody is sent to their seat", async () => {
+    await a.context().setOffline(true);
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("민수의 자리 · 연결이 끊김", { timeout: 20_000 });
+    await expect(why).toContainText("새 판을 열어 달라고 하세요.");
+    await shot(b, "13-host-lost");
+    await a.context().setOffline(false);
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("민수 사용 중", { timeout: 20_000 });
+    await goOn(a);
+    await runs(a);
+  });
+
   await test.step("the host is asked once, and may think better of it", async () => {
     const key = () => a.evaluate(() => window.sandtable.store.matchKey);
     const was = await key();
     await a.locator(".renew").click();
+    await expect(a.locator(".confirm p"), "nobody else is there").toHaveText("지금 판은 여기서 그만두고 이어서 할 수 없습니다.");
     await shot(a, "14-ask");
     await a.getByRole("button", { name: "이 판을 계속합니다" }).click();
     await runs(a);
     expect(await key()).toBe(was);
+    await a.evaluate(() => (window.sandtable as unknown as { announce(text: string, kind: string, ms: number): void }).announce("옛 소식", "info", 60_000));
+    await expect(toast(a, "옛 소식")).toBeVisible();
     await a.locator(".renew").click();
     await a.getByRole("button", { name: "새 판을 엽니다" }).click();
     await expect(a.locator(".lobby")).toBeVisible();
+    await expect(toast(a, "옛 소식"), "news of the last match").toHaveCount(0);
     expect(await key()).not.toBe(was);
     expect(await a.evaluate(() => window.sandtable.store.status!.players.map((p) => p.name))).toEqual(["민수"]);
     await expect(a.locator(".lobby-over"), "they know").toBeHidden();
@@ -354,10 +391,21 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
 
   await test.step("the friend is told who opened the next one, and keeps their nation", async () => {
     await a.locator(".renew").click();
+    await expect(a.locator(".confirm p")).toContainText("들어와 있는 사람은 모두 나라를 그대로 잡고 대기실로 돌아가며");
     await a.getByRole("button", { name: "새 판을 엽니다" }).click();
     await expect(b.locator(".lobby-over")).toHaveText("민수(프랑스)가 새 판을 열어 대기실로 돌아왔습니다.");
     await expect(b.locator(".lobby li")).toHaveCount(2);
     await shot(b, "16-next");
+  });
+
+  await test.step("who comes after the end of a match with the computer is sent to the host as well", async () => {
+    await b.getByRole("button", { name: "나가기", exact: true }).click();
+    await expect(a.locator(".lobby li .tag", { hasText: "상대" })).toHaveCount(1);
+    await start(a);
+    await a.locator(".surrender").click();
+    await a.getByRole("button", { name: "항복합니다" }).click();
+    await expect(why).toContainText("판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. 호스트(민수)에게 다시 하기를 눌러 달라고 하세요.");
+    await shot(b, "17-ended");
   });
   await close();
 });

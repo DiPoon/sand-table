@@ -232,6 +232,8 @@ pub struct FactionSlot {
     pub name: String,
     /// 잡고 있는 참가자의 이름. 비어 있거나 상대가 맡았으면 `None`이다.
     pub player: Option<String>,
+    /// 비어 있지만 연결이 끊긴 사람의 자리이면, 그 사람의 이름. 누구나 앉을 수 있는 것은 같다.
+    pub away: Option<String>,
     /// 상대가 맡았는가.
     pub opponent: bool,
 }
@@ -789,7 +791,7 @@ impl Room {
                         fatal: true,
                     }),
                 );
-                self.drop_player(index);
+                self.drop_player(index, false);
             }
         }
         self.seats.fill_with(|| None);
@@ -824,7 +826,7 @@ impl Room {
                 fatal: true,
             });
         }
-        self.drop_player(index);
+        self.drop_player(index, false);
     }
 
     fn send_to_client(&mut self, client: ClientId, message: Outgoing) {
@@ -834,7 +836,8 @@ impl Room {
     }
 
     /// 참가자를 빼고 자리를 비운다. 송신 큐를 버리므로 세션은 남은 메시지를 다 보내고 닫는다.
-    fn drop_player(&mut self, index: usize) {
+    /// `quit`는 스스로 나갔는가이다.
+    fn drop_player(&mut self, index: usize, quit: bool) {
         if let Some(left) = self.players[index].take() {
             self.status_dirty = true;
             if self.phase == Phase::Running {
@@ -842,7 +845,7 @@ impl Room {
                     name: left.name.clone(),
                     // 조용하던 사람은 이미 없는 사람이다. 새로 기다리지 않는다.
                     awaited: !left.quiet,
-                    quit: false,
+                    quit,
                     reading: left.reading,
                 });
             }
@@ -1003,11 +1006,17 @@ impl Room {
             .world()
             .factions
             .iter()
-            .zip(self.players.iter().zip(&self.led))
-            .map(|(faction, (player, &opponent))| FactionSlot {
+            .zip(&self.players)
+            .zip(&self.departed)
+            .zip(&self.led)
+            .map(|(((faction, player), departed), &opponent)| FactionSlot {
                 key: faction.key.clone(),
                 name: faction.name.clone(),
                 player: player.as_ref().map(|p| p.name.clone()),
+                away: match departed {
+                    Some(gone) if !gone.quit => Some(gone.name.clone()),
+                    _ => None,
+                },
                 opponent,
             })
             .collect();
@@ -1039,7 +1048,7 @@ impl Room {
                     if let Some(player) = &self.players[index] {
                         tracing::info!(name = %player.name, "player left");
                     }
-                    self.drop_player(index);
+                    self.drop_player(index, false);
                 }
             }
             Event::Quit { client } => {
@@ -1047,10 +1056,7 @@ impl Room {
                     if let Some(player) = &self.players[index] {
                         tracing::info!(name = %player.name, "player quit");
                     }
-                    self.drop_player(index);
-                    if let Some(departed) = &mut self.departed[index] {
-                        departed.quit = true;
-                    }
+                    self.drop_player(index, true);
                 }
             }
             Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
@@ -1119,7 +1125,7 @@ impl Room {
             Event::Kick { client, error } => {
                 if let Some(index) = self.player_index(client) {
                     self.send(index, Outgoing::Error(error));
-                    self.drop_player(index);
+                    self.drop_player(index, false);
                 }
             }
         }
@@ -1187,7 +1193,7 @@ impl Room {
                     fatal: true,
                 });
             }
-            self.drop_player(index);
+            self.drop_player(index, false);
         }
         let order = order.unwrap_or_else(|| {
             self.joins += 1;

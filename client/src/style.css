@@ -1074,6 +1074,10 @@ input {
 .surrender[hidden] {
   display: none;
 }
+/* See TopBar.place. */
+.renew.last {
+  order: 1;
+}
 
 /* ---- Overlays on the map ---- */
 
@@ -1481,6 +1485,9 @@ button.danger {
 .lobby-fills {
   margin: 0;
   color: var(--muted);
+}
+.lobby-fills {
+  word-break: keep-all;
 }
 
 .lobby-fill[hidden],

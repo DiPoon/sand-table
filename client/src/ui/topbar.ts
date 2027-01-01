@@ -35,6 +35,9 @@ export class TopBar {
   private readonly score: HTMLElement;
   private readonly surrender: HTMLButtonElement;
   private readonly renew: HTMLButtonElement;
+  private readonly leave: HTMLButtonElement;
+  /** The widths that the place of `renew` was found for. */
+  private placed = "";
   private readonly economy: HTMLElement;
   private readonly stockpile: HTMLElement;
   private readonly made: HTMLElement;
@@ -95,13 +98,33 @@ export class TopBar {
     this.surrender.type = "button";
     this.surrender.title = S.surrenderHint;
     this.surrender.addEventListener("click", () => actions.surrender());
-    const leave = el("button", "leave", this.root, S.leave);
-    leave.type = "button";
-    leave.addEventListener("click", () => actions.leave());
+    this.leave = el("button", "leave", this.root, S.leave);
+    this.leave.type = "button";
+    this.leave.addEventListener("click", () => actions.leave());
+    new ResizeObserver(() => this.place()).observe(this.root);
     // Mouse clicks do not move the focus here, so Space keeps meaning "pause" afterwards.
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault();
     });
+  }
+
+  /**
+   * "New match" stands beside "surrender" and "leave", and moves neither of them, however the bar wraps: to their left if
+   * the line has room, and behind them if it has none. Call it whenever the bar may have another width or content.
+   */
+  place() {
+    if (this.renew.hidden) return;
+    const items = [...this.root.children].filter((e) => e !== this.renew) as HTMLElement[];
+    const widths = [this.root.clientWidth, ...items.map((e) => e.offsetWidth)].join(" ");
+    if (widths === this.placed) return;
+    this.placed = widths;
+    const at = () => [this.surrender, this.leave].map((e) => `${e.offsetLeft} ${e.offsetTop}`).join(" ");
+    this.renew.classList.remove("last");
+    const beside = at();
+    this.renew.style.display = "none";
+    const alone = at();
+    this.renew.style.display = "";
+    this.renew.classList.toggle("last", beside !== alone);
   }
 
   /** What the factories of every side make, the player's own first. */
@@ -234,6 +257,7 @@ export class TopBar {
     this.conn.className = `conn ${conn}`;
     this.conn.textContent = S.conn[conn];
     this.conn.title = S.conn[conn];
+    this.place();
   }
 }
 

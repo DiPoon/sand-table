@@ -341,6 +341,7 @@ fn faction_info(key: &str, name: &str, player: Option<&str>) -> FactionInfo {
         name: name.into(),
         taken: player.is_some(),
         player: player.map(Into::into),
+        away: None,
         opponent: false,
     }
 }

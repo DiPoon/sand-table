@@ -101,8 +101,9 @@ export class Toasts {
     setTimeout(() => !this.more.hidden && this.links.set(this.more, () => this.list()), SETTLE_MS);
   }
 
-  /** Another match: those that are up may go on to their end, but the list that they were in is gone. */
+  /** Another match: what was told of the last one is no news here. */
   startOver() {
+    for (const t of this.stack().filter(up)) this.drop(t);
     this.missed = new WeakMap();
     this.unfold();
   }

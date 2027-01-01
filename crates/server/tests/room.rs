@@ -2561,6 +2561,27 @@ fn who_of_two_of_one_name_moved_is_not_guessed() {
     assert_eq!(last_status(&c.drain().0).players.len(), 3);
 }
 
+/// 접속 전의 사람은 빈 자리가 연결이 끊긴 사람의 것인지 안다. 스스로 나간 사람의 자리는 그냥 빈 자리다.
+#[test]
+fn a_seat_says_whose_it_was_until_it_is_taken() {
+    let (mut room, a, b) = two_play();
+    let away = |room: &Room| {
+        let info = room.info().borrow().clone();
+        let seats = info.factions.into_iter();
+        seats.map(|seat| seat.away).collect::<Vec<_>>()
+    };
+    assert_eq!(away(&room), [None, None]);
+    room.handle(Event::Leave { client: b.id });
+    assert_eq!(away(&room), [None, Some("crimson".into())]);
+    let b = join(&mut room, 3, "crimson", "", 256);
+    room.settle();
+    assert_eq!(away(&room), [None, None]);
+    room.handle(Event::Quit { client: b.id });
+    assert_eq!(away(&room), [None, None]);
+    room.handle(Event::Leave { client: a.id });
+    assert_eq!(away(&room), [Some("azure".into()), None]);
+}
+
 /// 대기실에서 나간 사람은 끊긴 사람으로 남지 않는다. 새 판을 열면 앞 판에서 끊긴 사람도 빠진다.
 #[test]
 fn the_lobby_lists_only_who_is_there() {
