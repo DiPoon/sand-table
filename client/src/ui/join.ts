@@ -7,9 +7,11 @@
 import { Guide, teaches } from "../guide";
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
+import { names, ownSeat, sat, unnamed } from "../seat";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { el, swatch } from "./dom";
+import { GUIDE_TO_FRIENDS } from "./invite";
 import { fetchMap, JoinMap } from "./join-map";
 import { LimitChoice } from "./limit";
 
@@ -48,8 +50,8 @@ type Way = "" | "tutorial" | "custom" | "guest";
 /** What there is to say of the free nations: none is, one is again, or only those of people who are lost. */
 export interface Room { kind: "" | "full" | "over" | "away"; text: string }
 
-/** `said`: what it was before. `name`: who is asking, as far as they have said. */
-export function noRoom({ phase, host, factions }: MatchInfo, said: Room, name: string): Room {
+/** `said`: what it was before. `mine`: the names of who is asking, as far as is known. */
+export function noRoom({ phase, host, factions }: MatchInfo, said: Room, mine: string[]): Room {
   if (factions.every((f) => f.taken)) {
     // A new match takes the nations from the computer, but not from people.
     const why = !factions.some((f) => f.opponent) ? S.noRoom.people : phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
@@ -59,7 +61,7 @@ export function noRoom({ phase, host, factions }: MatchInfo, said: Room, name: s
   // Only the seat of somebody who is lost: it can be taken, but it is not for this to send anybody there.
   if (said.kind === "full") return said;
   const away = factions.flatMap((f) => (!f.taken && f.away) || []);
-  return away.includes(name) ? { kind: "", text: "" } : { kind: "away", text: S.noRoom.away(away) }; // or it is theirs
+  return away.some((name) => mine.includes(name)) ? { kind: "", text: "" } : { kind: "away", text: S.noRoom.away(away) }; // or it is theirs
 }
 
 /** The record of a real campaign, as `?history=` names it (main.ts). */
@@ -82,6 +84,7 @@ export class JoinScreen {
   private readonly ways: HTMLElement;
   private readonly tutorial: HTMLButtonElement;
   private readonly tutorialHint: HTMLElement;
+  private readonly otherMap: HTMLAnchorElement;
   private readonly back: HTMLButtonElement;
   /** The name, the nations and the button. */
   private readonly seats: HTMLElement;
@@ -108,6 +111,8 @@ export class JoinScreen {
   private info: MatchInfo | null = null;
   private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
   private choice = "";
+  /** The nation that this browser played in the match that is there, or "". */
+  private own = "";
   /** The nation under the pointer, on the map or in the list, by its ID. 0 = none. */
   private over = 0;
   private map: JoinMap | null = null;
@@ -156,6 +161,10 @@ export class JoinScreen {
       return { button, hint: el("span", "", button, hint) };
     };
     ({ button: this.tutorial, hint: this.tutorialHint } = button("tutorial", S.title.tutorial, S.title.tutorialHint));
+    this.otherMap = el("a", "join-other-map", this.ways, S.title.otherMap);
+    this.otherMap.href = `${GUIDE_TO_FRIENDS}#1-서버를-켠다`;
+    this.otherMap.target = "_blank";
+    this.otherMap.rel = "noopener";
     button("custom", S.title.custom, S.title.customHint);
 
     this.seats = el("div", "join-seats", card);
@@ -248,6 +257,7 @@ export class JoinScreen {
     const led = teaches(info);
     this.guiding.hidden = !led;
     this.tutorial.disabled = !led;
+    this.otherMap.hidden = led;
     this.tutorialHint.textContent = led ? S.title.tutorialHint : S.title.tutorialNot(S.maps[info.scenario] ?? info.scenario);
     this.fill.checked = this.filling ?? info.fill;
     this.limit.update(this.timeLimit ?? info.time_limit, [info.time_limit], true);
@@ -349,9 +359,11 @@ export class JoinScreen {
     const comes = !free && this.way !== "guest";
     if (comes) this.way = "guest";
     this.show();
-    if (comes && !this.name.value) this.name.focus();
     if (info.factions.find((f) => f.key === this.choice)?.taken) this.choice = "";
-    this.room = noRoom(info, this.room, this.name.value.trim());
+    const mine = names(localStorage, this.name.value.trim());
+    this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
+    this.choice ||= this.own;
+    this.room = noRoom(info, this.room, mine);
     this.full.hidden = !this.room.kind;
     if (this.full.textContent !== this.room.text) this.full.textContent = this.room.text;
     this.button.disabled = info.factions.every((f) => f.taken);
@@ -363,9 +375,11 @@ export class JoinScreen {
       const { button, state } = this.buttons[i];
       button.disabled = f.taken;
       button.setAttribute("aria-checked", String(f.key === this.choice));
-      state.textContent = f.opponent ? S.takenByOpponent : f.taken ? S.takenBy(f.player || "?") : f.away ? S.seatOf(f.away) : S.free;
-      state.title = f.away && !f.taken ? S.seatOfHint(f.away) : "";
+      state.textContent = f.opponent ? S.takenByOpponent : f.taken ? S.takenBy(f.player || "?") : f.key === this.own ? S.title.own : f.away ? S.seatOf(f.away) : S.free;
+      state.title = f.away && !f.taken && f.key !== this.own ? S.seatOfHint(f.away) : "";
     });
+    if (comes && this.own) this.button.focus();
+    else if (comes && !this.name.value) this.name.focus();
     this.highlight();
     if (this.mapOf !== keys && !this.loading) void this.loadMap(keys);
   }
@@ -404,8 +418,8 @@ export class JoinScreen {
     const { way, info } = this;
     if (!way || !info) return;
     const name = this.name.value.trim();
-    // Who starts at once is seen by nobody for now. The others want to know who it is.
-    if (!name && (way === "guest" || !start)) {
+    // Who starts at once is seen by nobody for now, and who goes on with that is known. The others want to know who it is.
+    if (!name && (way === "guest" ? !this.own || this.choice !== this.own : !start)) {
       this.message.textContent = S.nameRequired;
       this.name.focus();
       return;
@@ -415,7 +429,8 @@ export class JoinScreen {
       return;
     }
     if (name) localStorage.setItem(NAME_KEY, name);
-    const join = { matchId: this.matchId, faction: this.choice, playerName: name || S.title.nobody };
+    const join = { matchId: this.matchId, faction: this.choice, playerName: name || unnamed(localStorage, S.title.nobody) };
+    sat(localStorage, info, this.choice);
     if (way === "guest") return this.onJoin(join);
     if (way === "tutorial") this.guide.follow(true);
     const fill = way === "tutorial" || (this.filling ?? info.fill);

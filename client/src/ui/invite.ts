@@ -3,8 +3,8 @@
 import { S } from "../strings";
 import { el } from "./dom";
 
-/** How to get an address that works from outside (docs/play-with-friends.md). */
-const HOW = "https://github.com/DiPoon/sand-table/blob/main/docs/play-with-friends.md#2-주소를-낸다";
+/** How to start the server and get an address that works from outside. */
+export const GUIDE_TO_FRIENDS = "https://github.com/DiPoon/sand-table/blob/main/docs/play-with-friends.md";
 
 /** The address for a friend, or null where this page was opened with one that only works on this computer. */
 export function addressFor({ hostname, href }: Pick<Location, "hostname" | "href">): string | null {
@@ -22,7 +22,7 @@ export function invite(parent: HTMLElement): HTMLElement {
   if (!address) {
     const text = el("p", "", root, S.invite.local(location.host));
     const how = el("a", "", text, S.invite.how);
-    how.href = HOW;
+    how.href = `${GUIDE_TO_FRIENDS}#2-주소를-낸다`;
     how.target = "_blank";
     how.rel = "noopener";
     return root;

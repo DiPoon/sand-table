@@ -28,7 +28,7 @@ const watchFor = (page: Page, css: string) => page.addInitScript((css) => {
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: boolean }).seen);
 
 test("one who plays alone is in the match with three presses, and a reload leads back to it", async ({ browser }) => {
-  const a = await open(browser, url(8191));
+  let a = await open(browser, url(8191));
   await watchFor(a, ".lobby");
   await a.goto("/");
   await expect(a.locator(".join-about")).toHaveText(ABOUT);
@@ -54,13 +54,13 @@ test("one who plays alone is in the match with three presses, and a reload leads
   await a.locator('.faction[data-key="france"]').click();
   await a.getByRole("button", { name: "시작", exact: true }).click();
   await a.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.store.tick > 2);
-  expect(await match(a)).toEqual({ phase: 2, players: ["플레이어"], opponents: 1, limit: 0, isHost: true });
+  expect(await match(a)).toEqual({ phase: 2, players: [expect.stringMatching(/^플레이어 \d{4}$/)], opponents: 1, limit: 0, isHost: true });
   expect(await seen(a), "the lobby did not show").toBe(false);
 
   await test.step("a friend who comes now reads whose match it is", async () => {
     const b = await open(browser, url(8191));
     await b.goto("/");
-    await expect(b.locator(".join-status")).toHaveText(/^플레이어가 연 판 · 북아프리카 · 진행 중\(\d+일차 \d\d시\)$/);
+    await expect(b.locator(".join-status")).toHaveText(/^플레이어 \d{4}[이가] 연 판 · 북아프리카 · 진행 중\(\d+일차 \d\d시\)$/);
     await expect(b.locator(".join-full")).toContainText("판이 이미 시작됐습니다");
     await expect(b.locator(".join-ways")).toBeHidden();
     await b.context().close();
@@ -71,6 +71,29 @@ test("one who plays alone is in the match with three presses, and a reload leads
     await a.reload();
     await a.waitForFunction(() => window.sandtable?.store.joined);
     expect(await seen(a)).toBe(false);
+  });
+
+  await test.step("closed and opened again, the tab is known without a name, and one press leads back", async () => {
+    const [context, name] = [a.context(), (await match(a)).players[0]];
+    await a.close();
+    const b = await open(browser, url(8191)); // somebody else, who started without a name as well
+    await b.addInitScript(() => localStorage.setItem("sandtable.unnamed", "플레이어 1"));
+    await b.goto("/");
+    await expect(b.locator(".join-full")).toContainText(`${name}의 자리입니다`);
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("끊김");
+    await b.locator('.faction[data-key="france"]').click();
+    await b.getByRole("button", { name: "참가하기" }).click();
+    await expect(b.locator(".join-message"), "the others want to know who it is").toHaveText("이름을 입력하세요.");
+    await b.context().close();
+
+    a = await context.newPage();
+    await a.goto("/");
+    await expect(a.locator('.faction[data-key="france"]')).toContainText("내 자리");
+    await expect(a.locator(".join-full")).toBeHidden();
+    await expect(a.getByLabel("이름"), "the name it was given is not that of the player").toHaveValue("");
+    await a.getByRole("button", { name: "참가하기" }).click();
+    await a.waitForFunction(() => window.sandtable?.store.joined);
+    expect(await match(a)).toMatchObject({ phase: 2, players: [name], isHost: true });
   });
 
   await test.step("the match they left is there for whoever opens the address next", async () => {
@@ -123,7 +146,8 @@ test("friends meet in the lobby, also one who was about to play alone", async ({
   await test.step("with ten nations the button is in view, whatever the window", async () => {
     await c.goto("/");
     await expect(c.getByRole("button", { name: "튜토리얼" }), "it is for two nations").toBeDisabled();
-    await expect(c.locator(".join-way").first()).toContainText("나라가 둘인 지도에서만 할 수 있습니다. 지금 지도는 유럽입니다.");
+    await expect(c.locator(".join-way").first()).toContainText("나라가 둘인 지도에서만 합니다. 지금 지도는 유럽입니다.");
+    await expect(c.getByRole("link", { name: "북아프리카로 켜는 법" })).toHaveAttribute("href", /play-with-friends\.md#1-/);
     await c.getByRole("button", { name: "커스텀 플레이" }).click();
     await expect(c.getByLabel("첫 판 따라 하기")).toBeHidden();
     for (const [width, height] of sizes) {

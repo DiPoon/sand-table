@@ -93,14 +93,17 @@ export const S = {
     tutorial: "튜토리얼",
     tutorialHint: "컴퓨터를 상대로 한 판을 하면서, 무엇을 누를지 한 단계씩 따라 합니다.",
     /** Only a match of two nations can be followed along (guide.ts). */
-    tutorialNot: (map: string) => `나라가 둘인 지도에서만 할 수 있습니다. 지금 지도는 ${map}입니다.`,
+    tutorialNot: (map: string) => `나라가 둘인 지도에서만 합니다. 지금 지도는 ${map}입니다. 서버를 북아프리카로 다시 켜면 할 수 있습니다.`,
+    otherMap: "북아프리카로 켜는 법",
     custom: "커스텀 플레이",
     customHint: "혼자서도, 친구와도 합니다. 나라와 제한 시간을 고르고, 빈 나라는 컴퓨터가 맡습니다.",
     wait: "친구 기다리기",
     waitHint: "친구와 하려면 시작하기 전에 친구 기다리기를 누르세요.",
     back: "처음으로",
     /** The name of one who starts alone and has never given one. */
-    nobody: "플레이어",
+    nobody: (n: number) => `플레이어 ${n}`,
+    /** The free nation that was played in this browser. */
+    own: "내 자리",
     /** A match nobody has come to yet. */
     map: (map: string, nations: number) => `${map} · 나라 ${nations}곳`,
     /** The match of others: who opened it, on what map, and how it stands. */

@@ -763,6 +763,11 @@ input {
   text-align: left;
   word-break: keep-all;
 }
+.join-other-map {
+  align-self: flex-start;
+  margin: -6px 0 0 19px;
+  color: var(--accent);
+}
 /* It says why it cannot be pressed. */
 .join-way:disabled {
   opacity: 1;
