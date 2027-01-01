@@ -217,7 +217,8 @@ pub enum Progress {
     /// 허브가 없어 사단을 만들지 못한다: 군단이 있는 곳에(전선 채우기는 남은 빈 칸에) 이어진, 교전 중이 아닌 허브가
     /// 없다.
     NoHub,
-    /// 그런 허브가 있지만 모두 플레이어가 먼저 모으는 곳이라, 거기서 사단을 만들지 않는다.
+    /// 그런 허브가 있지만 모두 플레이어가 먼저 모으는 곳이라, 거기서 사단을 만들지 않는다. 생산 시설 짓기면 남은 자리가 모두
+    /// 그런 칸이다.
     Gathering,
     /// 사단을 넣을 군단이 없다.
     NoCorps,
@@ -314,9 +315,12 @@ impl AutoWork {
         view.tick >= self.fed.saturating_add(STARVED_FOR)
     }
 
-    /// 이 칸들(번호 순이다) 가운데 하나에서 사단을 만드는가.
-    fn raises_at(&self, places: &[ProvinceId]) -> bool {
-        matches!(self.task, Task::Raise { at, .. } if places.binary_search(&at).is_ok())
+    /// 이 칸들(번호 순이다) 가운데 하나에서 사단을 만들거나 공장을 짓는가. 철도는 아니다: 그 칸을 채우는 길을 넓힌다.
+    fn stands_at(&self, places: &[ProvinceId]) -> bool {
+        match self.task {
+            Task::Raise { at, .. } | Task::Factory { at, .. } => places.binary_search(&at).is_ok(),
+            Task::Rail { .. } => false,
+        }
     }
 }
 
@@ -681,7 +685,7 @@ impl Production {
         if going.any(|s| self.seaways.is_forbidden(&s.path)) {
             self.supply.judged = None;
         }
-        // 모으기를 걸기 전에 낸 창설이 이제야 보일 수 있다. 바로 멈춘다.
+        // 모으기를 걸기 전에 낸 일이 이제야 보일 수 있다. 바로 멈춘다.
         let mut works = view.faction.works.iter().filter(|w| !w.paused());
         if works.any(|w| self.is_parked(w.id) && self.held.iter().all(|h| h.id != w.id)) {
             self.supply.judged = None;

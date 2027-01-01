@@ -2054,6 +2054,56 @@ fn what_the_player_raises_where_products_are_gathered_goes_on() {
     }
 }
 
+/// 플레이어가 먼저 모으는 칸에서는 목록이 생산 시설도 짓지 않는다. 짓던 것은 거두고, 들어간 것은 칸에 남아 모으기를 거두면 이어서
+/// 짓는다. 지을 자리가 그런 칸뿐이면 그렇다고 말한다. 플레이어가 직접 시킨 것은 그대로 짓는다.
+#[test]
+fn no_factory_is_built_where_products_are_gathered() {
+    let site = 2;
+    let building = |game: &Match| {
+        let here = |w: &&Work| matches!(w.job, Job::Factory { at, .. } if at == p(site));
+        game.works().iter().filter(here).count()
+    };
+    let mut world = strip(5, &[1, 2], &[]);
+    // 빈 칸은 모두 끝까지 지어 두고 한 칸만 남긴다.
+    for (index, province) in world.provinces[..5].iter_mut().enumerate() {
+        province.factory = if index == site { 1 } else { 10 };
+    }
+    let mut game = Match::new(world);
+    fill(&mut game);
+    game.look();
+    game.turn_on(&[Line::Stock, Line::Factories]);
+    let work = |game: &Match| game.state.provinces[site].factory_work;
+    game.until("짓기 시작한다", 30, |game| work(game) > 0);
+    let rally = |on| Order::Rally {
+        province: p(site),
+        on,
+    };
+    game.order(rally(true));
+    game.run(1); // 멈추라는 명령이 닿는다
+    let spent = work(&game);
+    let full = game.world().rules.economy.storage(3);
+    game.state.provinces[site].stock = full;
+    game.run(30);
+    assert_eq!((building(&game), work(&game)), (0, spent));
+    assert!(game.state.provinces[site].stock >= full * 95 / 100);
+    assert_eq!(game.progress(Line::Factories), Progress::Gathering);
+    game.order(rally(false));
+    game.until("이어서 짓는다", 30, |game| work(game) > spent);
+    game.order(rally(true));
+    game.run(10);
+    let spent = work(&game);
+    assert_eq!(building(&game), 0);
+    game.step(vec![Basic::Build {
+        facility: sim::Build::Factory,
+        provinces: vec![p(site)],
+        level: 2,
+        by: None,
+    }]);
+    game.until("직접 시킨 것은 짓는다", 30, |game| {
+        work(game) > spent
+    });
+}
+
 /// 모으기를 건 다음에야 뷰에 보인 창설도 보이자마자 멈춘다: 다음에 따질 때까지 그 재고를 쓰지 않는다.
 #[test]
 fn a_division_seen_only_after_the_hub_gathers_stops_at_once() {
@@ -2080,11 +2130,12 @@ fn where_every_hub_gathers_the_lines_below_use_what_is_left() {
         for province in &mut world.provinces {
             province.factory = province.factory.min(3); // 더 지을 자리가 있다
         }
+        world.provinces[5].hub = 0; // 모으지 않는 칸 하나에 짓는다
         let mut game = Match::new(world);
         for &army in &corps {
             game.order(Order::Receive { army, on: true });
         }
-        for at in [4, 5, 10, 11] {
+        for at in [4, 10, 11] {
             let (province, on) = (p(at), gathers);
             game.order(Order::Rally { province, on });
         }

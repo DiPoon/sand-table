@@ -2325,7 +2325,7 @@ export enum ProductionProgress {
   IDLE = 11,
 
   /**
-   * of those that raise divisions: every hub within reach is one the player fills first (SupplyPlan.rally)
+   * of those that raise divisions: every hub within reach is one the player fills first (SupplyPlan.rally); of FACTORIES: every province left to build in is
    *
    * @generated from enum value: PRODUCTION_PROGRESS_GATHERING = 12;
    */

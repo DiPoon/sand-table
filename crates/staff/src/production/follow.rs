@@ -59,8 +59,8 @@ impl Production {
             let turn = held
                 .iter()
                 .any(|h| h.id == own.id && h.cause == Cause::Turn);
-            // 먼저 모으는 허브의 창설은 구간에 막힌 것이 아니다.
-            let parked = own.raises_at(&self.supply.rally);
+            // 먼저 모으는 칸에서 멈춰 둔 일은 구간에 막힌 것이 아니다.
+            let parked = own.stands_at(&self.supply.rally);
             if work.received > 0 || parked || (work.paused() && !turn) {
                 own.fed = view.tick;
             }

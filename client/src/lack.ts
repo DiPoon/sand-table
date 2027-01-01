@@ -190,9 +190,11 @@ export const lackWord = (store: Store, d: Division): string => (unbacked(store, 
  * - saving: the products are kept for what is done in the province, or for the front
  * - soon: it filled up since the staff last looked, and there is a hub with room
  * - noCorps: divisions are raised, but for no corps that stands in this land. Of a hub that reaches no other one too, if no way out can be won by land
+ * - kept: the player has this hub filled up, and another has room
+ * - gathers: the player has every hub that it reaches filled up, its own too: the list neither raises nor builds there
  * - use, full: no hub that it reaches has room, with the raising of divisions off and on
  */
-export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "noHub" | "onlyHub" | "rally" | "queue" | "saving" | "soon" | "noCorps";
+export type Advice = "use" | "full" | "carry" | "widen" | "unpaid" | "walled" | "cut" | "noHub" | "onlyHub" | "rally" | "queue" | "saving" | "soon" | "noCorps" | "gathers" | "kept";
 
 /** A hub takes what another one or a factory cannot hold while it holds less than this: the staff sends there (`ROOMY`). */
 const ROOMY = 0.75;
@@ -211,8 +213,8 @@ function joined(store: Store, province: number): number[] {
   return [...seen];
 }
 
-/** Hubs, and those of them with room. */
-interface Hubs { hubs: number; roomy: number }
+/** Hubs, those of them with room, and those that the player has filled up. */
+interface Hubs { hubs: number; roomy: number; rallied: number }
 
 /** Which provinces products go through (`isOpen`), and in which piece of that land each lies: they get anywhere within one. */
 interface Pieces { open: Uint8Array; piece: Int32Array; count: number }
@@ -274,10 +276,17 @@ export class Survey {
     return store.static!.neighbours[province].some((next) => isOpen(store, next) && count(this.around(next)) > 0);
   }
 
+  /** Whether products get to hubs, its own among them, and the player has every one of them filled up. */
+  gathers(province: number): boolean {
+    if (!this.store.supply.rally.length || !isOpen(this.store, province)) return false;
+    const { hubs, rallied } = this.around(province);
+    return hubs > 0 && rallied === hubs;
+  }
+
   private hubsAt(province: number): Hubs {
     const p = this.store.provinces[province];
-    if (p.hub <= 0) return { hubs: 0, roomy: 0 };
-    return { hubs: 1, roomy: Number(!!p.own && p.own.stock < ROOMY * this.store.storage(p)) };
+    if (p.hub <= 0) return { hubs: 0, roomy: 0, rallied: 0 };
+    return { hubs: 1, roomy: Number(!!p.own && p.own.stock < ROOMY * this.store.storage(p)), rallied: Number(this.store.supply.rally.includes(province)) };
   }
 
   /** What products get to from a province that they go through. */
@@ -288,12 +297,13 @@ export class Survey {
 
   private countHubs(): { piece: Int32Array; hubs: Hubs[] } {
     const { piece, count } = piecesOf(this.store);
-    const all = Array.from({ length: count }, () => ({ hubs: 0, roomy: 0 }));
+    const all = Array.from({ length: count }, () => ({ hubs: 0, roomy: 0, rallied: 0 }));
     this.store.provinces.forEach((p, id) => {
       if (p.hub <= 0 || piece[id] < 0) return;
-      const { hubs, roomy } = this.hubsAt(id);
+      const { hubs, roomy, rallied } = this.hubsAt(id);
       all[piece[id]].hubs += hubs;
       all[piece[id]].roomy += roomy;
+      all[piece[id]].rallied += rallied;
     });
     return { piece, hubs: all };
   }
@@ -314,7 +324,7 @@ export class Survey {
 const isCutOff = (store: Store, province: number, survey: Survey): boolean =>
   // This first: it holds for few, and the lists of the others are gone through for each.
   !survey.reaches(province, false) && !filledUp(store, province) && !store.supply.queued.includes(province)
-  && (store.provinces[province].hub <= 0 || raises(store));
+  && (store.provinces[province].hub <= 0 || raises(store)) && !survey.gathers(province);
 
 /** Those of these provinces that are. */
 export const cutOff = (store: Store, stopped: readonly number[], survey = new Survey(store)): number[] =>
@@ -402,10 +412,11 @@ export function adviceFor(store: Store, province: number, survey = new Survey(st
     if (!on(store, ProductionKind.RAILS)) return "carry";
     return supply.walled.includes(province) ? "walled" : supply.unpaid.includes(province) ? "unpaid" : "widen";
   }
-  if (supply.saving.includes(province)) return "saving";
+  if (supply.saving.includes(province)) return supply.rally.includes(province) ? "kept" : "saving";
   if (survey.reaches(province, true)) return "soon";
-  if (!raises(store)) return "use";
-  return withoutCorps(false) ? "noCorps" : "full";
+  if (withoutCorps(false)) return "noCorps"; // never with the raising off
+  if (survey.gathers(province)) return "gathers"; // to turn the raising on, or to wait for it, frees nothing
+  return raises(store) ? "full" : "use";
 }
 
 /** What the panel of a province says when its factory stands still for want of room, or "". */

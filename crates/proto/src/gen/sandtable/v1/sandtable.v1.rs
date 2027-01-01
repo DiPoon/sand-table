@@ -2506,7 +2506,7 @@ pub enum ProductionProgress {
     Barren = 10,
     /// no more factories while some stand still for want of room
     Idle = 11,
-    /// of those that raise divisions: every hub within reach is one the player fills first (SupplyPlan.rally)
+    /// of those that raise divisions: every hub within reach is one the player fills first (SupplyPlan.rally); of FACTORIES: every province left to build in is
     Gathering = 12,
 }
 impl ProductionProgress {

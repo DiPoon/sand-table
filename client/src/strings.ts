@@ -814,11 +814,13 @@ export const S = {
     onlyHub: "이 땅에는 내보낼 다른 허브가 없습니다. 허브를 짓거나 늘리세요",
     saving: "여기의 일과 사단이나 전선이 쓸 몫으로 쌓아 두고 있습니다. 쓰는 대로 다시 돕니다",
     rally: "먼저 모으기를 거두면 다시 허브로 나갑니다",
+    kept: "먼저 모으는 칸이라 가득 채워 두고 있습니다. 모으기를 거두면 다시 나갑니다",
+    gathers: "닿는 허브가 모두 먼저 모으는 칸이라 자동 생산이 그 생산품을 쓰지 않습니다. 모으기를 거두면 씁니다",
     queue: "나라가 한꺼번에 나를 수 있는 만큼을 다 나르고 있어 차례를 기다립니다. 그 칸의 허브를 늘리면 나르지 않고 쌓아 둡니다",
   } satisfies Record<Advice, string>,
   shortHere: (n: number, why: string) => `사단 ${n}개: ${why}`,
   rally: "여기에 먼저 모으기",
-  rallyHint: "이 칸을 먼저 채웁니다. 싸우는 사단 다음이고, 거둘 때까지 가득 채워 둡니다. 여기에 직접 시킨 일은 절반을 넘은 것만 쓰고, 자동 생산은 여기서 사단을 만들지 않으며 여기에 시킨 다른 일은 모으기 다음입니다. 교전 중에도 들어오지만 그것으로는 모자라니, 싸움이 날 곳에 미리 쌓아 두세요",
+  rallyHint: "이 칸을 먼저 채웁니다. 싸우는 사단 다음이고, 거둘 때까지 가득 채워 둡니다. 여기에 직접 시킨 일은 절반을 넘은 것만 쓰고, 자동 생산은 여기서 사단을 만들지도 생산 시설을 짓지도 않습니다. 교전 중에도 들어오지만 그것으로는 모자라니, 싸움이 날 곳에 미리 쌓아 두세요",
   rallyFactory: "생산 시설이 있고 허브가 없는 칸이라, 다 차면 생산 시설이 멈춥니다",
   rallies: "먼저 모으는 칸",
   rallyOff: (name: string) => `${name} · 먼저 모으기를 거둡니다`,
@@ -836,7 +838,7 @@ export const S = {
     [ProductionProgress.SAVING]: "생산품이 모이기를 기다립니다",
     [ProductionProgress.WAITING]: "차례를 기다립니다",
     [ProductionProgress.NO_HUB]: "이 군단까지 걸어갈 수 있는 땅에 사단을 만들 허브가 없습니다",
-    [ProductionProgress.GATHERING]: "이 군단까지 걸어갈 수 있는 허브가 모두 먼저 모으는 칸이라 사단을 만들지 않습니다. 하나를 거두면 거기서 만듭니다",
+    [ProductionProgress.GATHERING]: "이 군단까지 걸어갈 수 있는 허브가 모두 먼저 모으는 칸이라 사단을 만들지 않습니다. 하나를 거두면 거기서 만듭니다. 덜 찬 모으는 칸이 더 있으면 그 칸들부터 채운 다음입니다",
     [ProductionProgress.NO_CORPS]: "",
     [ProductionProgress.NO_FRONT]: "",
     [ProductionProgress.CROWDED]: "벌여 둔 일이 많아 기다립니다",
@@ -1028,6 +1030,7 @@ export const S = {
     pauseHint: "생산품을 받지 않게 멈춥니다. 지금까지 지은 것은 남습니다",
     resume: "재개",
     resumeHint: "이어서 합니다",
+    resumeGathered: "여기 모아 둔 재고를 절반까지 쓰면서 이어서 합니다",
     cancel: "취소",
     cancelBuild: "그만 짓습니다. 지금까지 쓴 것은 시설에 남고, 다시 지으면 이어집니다",
     cancelRaise: "그만 만듭니다. 지금까지 쓴 것은 사라집니다",
@@ -1040,6 +1043,7 @@ export const S = {
     heldForStock: "재고가 목표에 차기를 기다림",
     heldToGather: "먼저 모으는 칸 · 더 쌓이면 이어짐",
     heldForGood: "이 칸은 먼저 모으기가 앞섬",
+    heldWhileGathering: "먼저 모으는 칸 · 모으기를 거두면 이어짐",
     byList: "자동",
     leftOff: "짓다 만 것 · 다시 지으면 이어집니다",
     notYet: "적용된 뒤에 바꿀 수 있습니다",
@@ -1177,6 +1181,8 @@ export const S = {
     } satisfies Record<ProductionProgress, string>,
     /** Of the line that widens railways. */
     noWider: "막힌 곳에서 더 나를 길을 찾지 못함",
+    /** Of the line that builds factories. */
+    gathersWhereToBuild: "생산 시설을 지을 칸이 모두 먼저 모으는 칸이라 짓지 않음",
     /** For the line that fills the front: divisions raised at any hub there is would not get to what is empty. */
     noHubInReach: "빈 칸까지 걸어갈 수 있는 허브가 없음",
     /** For the line that raises divisions, with no corps to receive them. */

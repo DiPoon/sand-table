@@ -78,7 +78,7 @@ pub(super) struct Judgement<'a> {
     jammed: BTreeSet<ProvinceId>,
     /// 줄마다, 생산품이 닿지 않아 창설을 거둔 허브.
     avoided: Vec<(Line, ProvinceId)>,
-    /// 플레이어가 먼저 모으는 칸. 번호 순이다. 목록은 거기서 사단을 만들지 않는다.
+    /// 플레이어가 먼저 모으는 칸. 번호 순이다. 목록은 거기서 사단을 만들지도 공장을 짓지도 않는다.
     rally: Vec<ProvinceId>,
     /// 무리마다, 지금 줄의 일 가운데 그렇게 막힌 것이 있는가.
     choked: Vec<bool>,
@@ -452,10 +452,10 @@ impl Production {
         self.auto(id).is_some_and(|i| self.own[i].starved(view))
     }
 
-    /// 플레이어가 먼저 모으는 허브에서 목록이 만들던 사단인가. 모으기를 거둘 때까지 멈춰 두고, 그 몫을 떼지 않고, 군단에 올
+    /// 플레이어가 먼저 모으는 칸에서 목록이 만들던 사단이거나 짓던 공장인가. 모으기를 거둘 때까지 멈춰 두고, 그 몫을 떼지 않고, 군단에 올
     /// 사단으로도 세지 않는다: 다른 허브에서 새로 만든다. 플레이어가 다시 하게 한 것은 이미 플레이어의 일이라 들지 않는다.
     pub(super) fn parks(&self, own: &AutoWork) -> bool {
-        own.raises_at(&self.supply.rally)
+        own.stands_at(&self.supply.rally)
     }
 
     pub(super) fn is_parked(&self, id: WorkId) -> bool {
@@ -471,7 +471,7 @@ impl Production {
     /// 같으므로 두고 기다린다. 아직 들어간 것이 없을 때만이다: 만들던 사단을 취소하면 들어간 것이 사라진다.
     /// 그 허브에서는 하루 동안 만들지 않으므로, 다음에는 다른 허브를 고른다.
     ///
-    /// 먼저 모으는 허브의 것([`Self::parks`])도 아직 들어간 것이 없으면 거둔다. 멈춘 것이 뷰에 보인 다음이다: 명령이 가는
+    /// 먼저 모으는 칸의 것([`Self::parks`])도 아직 들어간 것이 없으면 거둔다. 공장은 들어간 것이 칸에 남으므로 늘 거둔다. 멈춘 것이 뷰에 보인 다음이다: 명령이 가는
     /// 사이에 들어간 것이 사라지지 않는다.
     fn withdraw(&mut self, view: &View, out: &mut Vec<Order>) {
         self.avoided
@@ -649,6 +649,11 @@ impl Production {
             };
             let haul = j.homes.distance[index];
             if more <= 0 || j.jammed.contains(&hub) || j.sites.contains(&(at, None)) {
+                continue;
+            }
+            // 플레이어가 먼저 모으는 칸에서는 짓지 않는다: 그 재고를 헌다.
+            if j.gathers(at) {
+                outcome.gathering = true;
                 continue;
             }
             // 거기서 만든 것이 갈 허브가 이미 넘치면 그 둘레에는 짓지 않는다. 지어 봐야 그 칸에서 선다. 멈춰 있는 공장이 많을
