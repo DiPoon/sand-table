@@ -740,6 +740,20 @@ input {
   color: #ff8a7d;
 }
 
+.join-full {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
+.join-full[hidden],
+.renew[hidden] {
+  display: none;
+}
+
 .join-message {
   margin: 0;
   min-height: 1.2em;
@@ -1035,6 +1049,7 @@ input {
 }
 
 .leave,
+.renew,
 .surrender {
   font-size: 12px;
 }
@@ -1444,12 +1459,14 @@ button.danger {
   color: var(--muted);
 }
 
-.lobby-hint {
+.lobby-hint,
+.lobby-fills {
   margin: 0;
   color: var(--muted);
 }
 
 .lobby-fill[hidden],
+.lobby-fills[hidden],
 .lobby-guide[hidden],
 .lobby-limit[hidden] {
   display: none;

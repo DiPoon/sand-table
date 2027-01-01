@@ -235,6 +235,34 @@ fn the_host_may_leave_the_empty_factions_empty() {
     assert_eq!(a.status().players.len(), 2);
 }
 
+/// 상대가 맡은 나라에는 도중에 들어갈 수 없지만, 호스트가 새 판을 열면 들어갈 수 있다. 앞 판의 상대는 새 판에서 아무것도 하지
+/// 못한다.
+#[test]
+fn a_new_match_opens_the_seats_of_the_opponents() {
+    let mut room = Room::open(config(world("sample"), None)).unwrap();
+    let a = Person::join(&mut room, 1, "azure");
+    start(&mut room, &a);
+    let mut seats = Seats::default();
+    seats.play(&mut room);
+    let taken = |room: &Room| {
+        let info = room.info().borrow().clone();
+        (info.host, info.factions[1].opponent)
+    };
+    assert_eq!(taken(&room), (Some("azure".into()), true));
+    room.handle(Event::Rematch { client: a.id });
+    assert!(room.rematch_wanted());
+    room.rematch().unwrap();
+    room.settle();
+    assert_eq!(taken(&room), (Some("azure".into()), false));
+    let before = room.state().hash();
+    seats.play(&mut room);
+    assert_eq!(room.state().hash(), before);
+    let mut b = Person::join(&mut room, 2, "crimson");
+    assert_eq!(b.errors(), []);
+    start(&mut room, &a);
+    assert_eq!(room.vacant_seats(), []);
+}
+
 /// 사람이 시작할 때 잡고 있던 나라는 나가도 상대가 이어받지 않는다.
 #[test]
 fn a_faction_a_person_started_with_stays_theirs() {

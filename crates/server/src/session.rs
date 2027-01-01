@@ -376,6 +376,7 @@ mod tests {
         let (_, info) = watch::channel(Info {
             phase: Phase::Lobby,
             tick: 0,
+            host: None,
             factions: Vec::new(),
         });
         let hosted = Hosted {

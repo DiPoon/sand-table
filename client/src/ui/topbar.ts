@@ -14,6 +14,8 @@ export interface TopBarActions {
   setPause(paused: boolean): void;
   setSpeed(speed: number): void;
   surrender(): void;
+  /** The host opens a new match. */
+  renew(): void;
   leave(): void;
   /** Shows or hides how far every nation is from surrendering. */
   nations(): void;
@@ -32,6 +34,7 @@ export class TopBar {
   private readonly remaining: HTMLElement;
   private readonly score: HTMLElement;
   private readonly surrender: HTMLButtonElement;
+  private readonly renew: HTMLButtonElement;
   private readonly economy: HTMLElement;
   private readonly stockpile: HTMLElement;
   private readonly made: HTMLElement;
@@ -84,6 +87,10 @@ export class TopBar {
 
     this.players = el("div", "players", this.root);
     this.conn = el("span", "conn", this.root);
+    this.renew = el("button", "renew", this.root, S.renew);
+    this.renew.type = "button";
+    this.renew.title = S.renewHint;
+    this.renew.addEventListener("click", () => actions.renew());
     this.surrender = el("button", "surrender", this.root, S.surrender);
     this.surrender.type = "button";
     this.surrender.title = S.surrenderHint;
@@ -183,6 +190,8 @@ export class TopBar {
     const running = status?.phase === MatchPhase.RUNNING;
     const out = status?.defeats.some((d) => d.factionId === store.factionId);
     this.surrender.hidden = !running || !!out;
+    this.renew.hidden = !running || !store.isHost;
+    this.renew.disabled = conn !== "open";
     this.surrender.disabled = conn !== "open" || surrendered;
     const paused = !!status?.paused;
     this.pause.dataset.paused = String(paused);

@@ -59,7 +59,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `SetReading` | `reading` | 첫 판 따라 하기를 읽는가, 대기실에서는 읽으려고 하는가([§6](#6-방-제어)) |
 | `LeaveMatch` | | 스스로 나간다. 보낸 쪽이 이어서 접속을 닫는다. 어느 판에서든 듣고 `match_key`를 보지 않는다([§7](#7-오류와-연결-관리)) |
 | `EndMatch` | | 상대만 남은 판을 지금 틱에서 끝낸다([rules.md §10.3](rules.md#103-판이-끝나는-때)). 호스트만, 전체가 보이는(`Snapshot.whole`) `RUNNING`에서만. 멈춘 판에서도 된다. 그 밖의 때에는 버린다 |
-| `Rematch` | | 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만, `ENDED`에서만. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
+| `Rematch` | | 같은 시나리오의 새 판을 연다. 호스트만, `RUNNING`이나 `ENDED`에서. 흐르던 판은 그 자리에서 접고, 이어서 할 수 없다. 모두가 같은 연결로 새 `Welcome`과 `Snapshot`을 받는다 |
 
 **`Hello`를 뺀 모든 메시지에 `match_key`를 싣는다**(봉투 `ClientMessage`의 필드. `Welcome.match_key`의 값). 새 판은 같은 접속에서 열리므로, 늦게 닿은 앞 판의 말이 새 판에 적용되지 않게 한다. 지금의 판이 아니거나 비어 있으면 명령은 `STALE`로 거부하고, 다른 것은 버린다.
 
@@ -276,7 +276,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 **`GET /api/match?id=<match>`** : 접속 전에 보여 줄 방 정보. JSON이고 캐시하지 않는다 (`Cache-Control: no-store`).
 
 ```json
-{"id":"default","phase":"LOBBY","tick":0,
+{"id":"default","phase":"LOBBY","tick":0,"host":"alice",
  "factions":[{"key":"azure","name":"Azure League","taken":true,"player":"alice"},
              {"key":"crimson","name":"Crimson Pact","taken":false}]}
 ```
@@ -285,6 +285,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 |---|---|
 | `phase` | `LOBBY`, `RUNNING`, `ENDED` |
 | `tick` | 현재 틱 |
+| `host` | 호스트의 이름. 접속한 사람이 없으면 싣지 않는다. 늦게 와서 들어갈 나라가 없는 사람에게 누구에게 새 판을 부탁할지 알려 준다 |
 | `factions[]` | 진영 ID 순 (`factions[i]`의 ID는 `i + 1`). `taken`이면 들어갈 수 없다: 살아 있는 연결이 그 진영을 잡고 있거나(`player`는 그 이름) 상대가 맡았다(`opponent`가 참. 아니면 싣지 않는다) |
 
 - 없는 방이면 `404`.

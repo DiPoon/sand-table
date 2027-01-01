@@ -180,7 +180,7 @@ pub enum Event {
         /// 이 틱을 마치면 판이 끝난다. 0이면 제한이 없다.
         ticks: u64,
     },
-    /// 끝난 판 다음에 같은 시나리오의 새 판을 연다. 호스트만.
+    /// 끝난 판이나 흐르던 판을 접고 같은 시나리오의 새 판을 연다. 호스트만, 대기실에서는 아니다.
     Rematch {
         /// 접속.
         client: ClientId,
@@ -217,6 +217,8 @@ pub struct Info {
     pub phase: Phase,
     /// 지금 틱.
     pub tick: u64,
+    /// 호스트의 이름. 접속한 사람이 없으면 `None`이다.
+    pub host: Option<String>,
     /// 진영 번호 순.
     pub factions: Vec<FactionSlot>,
 }
@@ -455,6 +457,7 @@ impl Room {
         }
         let info = watch::Sender::new(Info {
             phase: Phase::Lobby,
+            host: None,
             tick: 0,
             factions: Vec::new(),
         });
@@ -1011,6 +1014,7 @@ impl Room {
         let info = Info {
             phase: self.phase,
             tick: self.state.tick,
+            host: self.host().map(|p| p.name.clone()),
             factions,
         };
         // 받는 쪽이 없어도(HTTP 서버가 없는 테스트) 값은 남겨 둔다.
@@ -1100,7 +1104,7 @@ impl Room {
                 }
             }
             Event::Rematch { client } => {
-                self.rematch_wanted = self.as_host(client).is_some() && self.phase == Phase::Ended;
+                self.rematch_wanted = self.as_host(client).is_some() && self.phase != Phase::Lobby;
             }
             Event::Stop { client } => {
                 self.stop_wanted =
@@ -1376,7 +1380,7 @@ impl Room {
         self.rematch_wanted
     }
 
-    /// 끝난 판을 남겨 두고, 같은 시나리오의 새 판을 대기실에서 연다. 참가자는 진영을 잡은 채로
+    /// 하던 판의 기록을 남겨 두고, 같은 시나리오의 새 판을 대기실에서 연다. 참가자는 진영을 잡은 채로
     /// 새 판의 `Welcome`과 스냅샷을 받는다. 시드는 하나 올린다. 같은 시드면 같은 명령에 같은
     /// 전투가 되풀이된다.
     ///

@@ -98,6 +98,12 @@ export const S = {
   },
   nameRequired: "이름을 입력하세요.",
   factionRequired: "나라를 고르세요.",
+  // No nation is left to join with
+  noRoom: {
+    begun: (host?: string) => `판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
+    people: "나라마다 사람이 있어 지금은 들어갈 수 없습니다. 누가 나가면 이 화면에서 바로 들어갈 수 있습니다.",
+    over: "이제 들어갈 수 있습니다. 나라를 고르세요.",
+  },
 
   phase: {
     [MatchPhase.UNSPECIFIED]: "알 수 없음",
@@ -109,6 +115,7 @@ export const S = {
   // Lobby
   lobbyHeading: "대기실",
   lobbyWaiting: "호스트가 판을 시작하기를 기다리는 중입니다.",
+  lobbyFills: "시작하면 빈 나라는 컴퓨터가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.",
   lobbyHostHint: "모두 모이면 시작하세요.",
   /** The program that leads a nation no person took (docs/opponents.md). */
   opponent: "상대",
@@ -187,6 +194,12 @@ export const S = {
     last: (name: string) => `${name}만 남음`,
     nobody: "남은 나라 없음",
   },
+  renew: "새 판",
+  renewHint: "이 판을 그만두고 대기실에서 새 판을 엽니다. 한 번 더 묻습니다",
+  renewAsk: "새 판을 여시겠습니까?",
+  renewText: "지금 판은 여기서 그만두고 이어서 할 수 없습니다. 들어와 있는 사람은 모두 나라를 그대로 잡고 대기실로 돌아가며, 늦게 온 사람도 들어올 수 있습니다.",
+  renewYes: "새 판을 엽니다",
+  renewNo: "이 판을 계속합니다",
   surrender: "항복",
   surrenderHint: "판을 포기합니다. 한 번 더 묻습니다",
   surrenderAsk: "항복하시겠습니까?",
@@ -1548,6 +1561,7 @@ export const S = {
     back: (who: string) => `${subject(who)} 돌아왔습니다`,
     left: (who: string) => `${subject(who)} 나갔습니다`,
     joined: (who: string) => `${subject(who)} 들어왔습니다`,
+    opened: (who: string) => `${subject(who)} 새 판을 열어 대기실로 돌아왔습니다.`,
     read: (who: string) => `${subject(who)} 첫 판 따라 하기를 마쳤습니다`,
     reader: "따라 하기",
     gone: "끊김",

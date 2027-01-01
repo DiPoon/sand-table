@@ -272,6 +272,62 @@ test("a match begins paused for a friend who reads the guide", async ({ browser 
   await close();
 });
 
+test("a friend who comes late reads why they cannot join, and joins once the host opens a new match", async ({ browser }) => {
+  const { a, b, close } = await friends(browser, url(8188));
+  await join(a, "민수", "france");
+  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 컴퓨터가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
+  await shot(a, "12-lobby");
+  await start(a); // one click, and nothing asked
+  await runs(a);
+
+  await b.goto("/");
+  const why = b.locator(".join-full");
+  await expect(why).toContainText("판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. 호스트(민수)에게 새 판을 열어 달라고 하세요.");
+  const enter = b.getByRole("button", { name: "참가하기" });
+  await expect(enter).toBeDisabled();
+  await b.getByLabel("이름").fill("영희");
+  await b.evaluate(() => Object.assign(window, { same: true }));
+  await shot(b, "13-late");
+
+  await test.step("the host is asked once, and may think better of it", async () => {
+    const key = () => a.evaluate(() => window.sandtable.store.matchKey);
+    const was = await key();
+    await a.locator(".renew").click();
+    await shot(a, "14-ask");
+    await a.getByRole("button", { name: "이 판을 계속합니다" }).click();
+    await runs(a);
+    expect(await key()).toBe(was);
+    await a.locator(".renew").click();
+    await a.getByRole("button", { name: "새 판을 엽니다" }).click();
+    await expect(a.locator(".lobby")).toBeVisible();
+    expect(await key()).not.toBe(was);
+    expect(await a.evaluate(() => window.sandtable.store.status!.players.map((p) => p.name))).toEqual(["민수"]);
+    await expect(a.locator(".lobby-over"), "they know").toBeHidden();
+  });
+
+  await test.step("the page of the friend lets them in by itself", async () => {
+    await expect(why).toHaveText("이제 들어갈 수 있습니다. 나라를 고르세요.");
+    await shot(b, "15-open");
+    await b.locator('.faction[data-key="italy"]').click();
+    await enter.click();
+    await b.waitForFunction(() => window.sandtable?.store.joined);
+    expect(await b.evaluate(() => "same" in window), "never loaded again").toBe(true);
+    await expect(a.locator(".lobby-fills"), "no nation is left for the computer").toBeHidden();
+    await start(a);
+    await runs(b);
+    await expect(b.locator(".renew"), "for the host only").toBeHidden();
+  });
+
+  await test.step("the friend is told who opened the next one, and keeps their nation", async () => {
+    await a.locator(".renew").click();
+    await a.getByRole("button", { name: "새 판을 엽니다" }).click();
+    await expect(b.locator(".lobby-over")).toHaveText("민수(프랑스)가 새 판을 열어 대기실로 돌아왔습니다.");
+    await expect(b.locator(".lobby li")).toHaveCount(2);
+    await shot(b, "16-next");
+  });
+  await close();
+});
+
 test("one who plays alone is told nothing of it", async ({ browser }) => {
   const page = await (await browser.newContext({ baseURL: url(8185), viewport: { width: 1280, height: 760 } })).newPage();
   // Everything that was ever up, as a notice may be gone before it is looked for.

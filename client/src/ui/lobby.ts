@@ -39,6 +39,7 @@ export class Lobby {
   private readonly choices: HTMLElement;
   private readonly limitHint: HTMLElement;
   private readonly hint: HTMLElement;
+  private readonly fills: HTMLElement;
   private readonly buttons: HTMLElement;
   private readonly watch: HTMLButtonElement;
   private readonly start: HTMLButtonElement;
@@ -74,6 +75,7 @@ export class Lobby {
     el("span", "", guide, S.guide.title);
     this.guide.addEventListener("change", () => actions.guide(this.guide.checked));
     this.hint = el("p", "lobby-hint", card);
+    this.fills = el("p", "lobby-fills", card, S.lobbyFills);
     const row = this.buttons = el("div", "lobby-buttons", card);
     this.watch = el("button", "watch", row, S.replay.open);
     this.watch.type = "button";
@@ -84,14 +86,14 @@ export class Lobby {
     this.start.addEventListener("click", () => (this.over ? actions.next : actions.start)());
   }
 
-  /** `mine`: the player took part in the match. `later`: something else is to be read first. `guided`: this player is led through it. */
-  update(store: Store, mine: boolean, later: boolean, guided: boolean) {
+  /** `mine`: the player took part in the match. `later`: something else is to be read first. `guided`: this player is led through it. `opened`: how the last match came to an end, if that is to be told. */
+  update(store: Store, mine: boolean, later: boolean, guided: boolean, opened: string) {
     const status = store.status;
     const st = store.static;
     this.over = status?.phase === MatchPhase.ENDED && !mine;
     this.root.hidden = later || !status || !st || !(status.phase === MatchPhase.LOBBY || this.over);
-    this.ended.hidden = !this.over;
-    this.ended.textContent = this.over ? S.lobbyOver : "";
+    this.ended.textContent = this.over ? S.lobbyOver : opened;
+    this.ended.hidden = !this.ended.textContent;
     // A browser leaves the focus on a button it hides until it draws the next
     // frame. A Space pressed before that, to pause, would go to the button.
     if (this.root.hidden) {
@@ -124,6 +126,7 @@ export class Lobby {
         el("span", "tag", li, S.opponent);
       }
     }
+    this.fills.hidden = this.over || !status.fillWithOpponents || status.players.length >= st.factions.length;
     const host = store.isHost;
     this.fill.checked = status.fillWithOpponents;
     this.fill.disabled = !host;

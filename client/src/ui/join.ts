@@ -13,6 +13,8 @@ export interface MatchInfo {
   id: string;
   phase: "LOBBY" | "RUNNING" | "ENDED" | string;
   tick: number;
+  /** The name of the host, if anybody is connected. */
+  host?: string;
   factions: { key: string; name: string; taken: boolean; player?: string; opponent?: boolean }[];
 }
 
@@ -39,6 +41,8 @@ export class JoinScreen {
   private readonly name: HTMLInputElement;
   private readonly button: HTMLButtonElement;
   private readonly message: HTMLElement;
+  /** Why nobody can join now, and what to do about it. */
+  private readonly full: HTMLElement;
   private info: MatchInfo | null = null;
   private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
   private choice = "";
@@ -69,6 +73,10 @@ export class JoinScreen {
     const card = el("form", "join-card", page);
     el("h1", "", card, S.appTitle);
     this.status = el("p", "join-status", card, S.loadingMatch);
+
+    this.full = el("p", "join-full", card);
+    this.full.setAttribute("role", "status");
+    this.full.hidden = true;
 
     const label = el("label", "field", card);
     el("span", "", label, S.playerName);
@@ -195,6 +203,13 @@ export class JoinScreen {
     this.status.classList.remove("error");
     this.status.textContent = S.matchLine(info.id, S.phase[phase], info.tick);
     if (info.factions.find((f) => f.key === this.choice)?.taken) this.choice = "";
+    const full = info.factions.every((f) => f.taken);
+    const why = !full ? (this.full.hidden ? "" : S.noRoom.over)
+      : phase === MatchPhase.RUNNING && info.factions.some((f) => f.opponent) ? S.noRoom.begun(info.host) : S.noRoom.people;
+    this.full.hidden = !why;
+    this.full.classList.toggle("over", !full);
+    if (this.full.textContent !== why) this.full.textContent = why;
+    this.button.disabled = full;
     // Update the buttons in place: replacing them on every refresh would lose
     // a click that spans the refresh, and the keyboard focus.
     const keys = info.factions.map((f) => f.key).join("\n");

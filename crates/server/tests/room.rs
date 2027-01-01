@@ -1049,8 +1049,6 @@ fn the_host_opens_a_new_match() {
         room.handle(Event::Rematch { client: client.id });
         room.rematch_wanted()
     };
-    // 아직 도는 판은 다시 시작하지 않는다. 호스트가 아니어도 안 된다.
-    assert!(!ask(&mut room, &a), "아직 끝나지 않았다");
     room.tick().unwrap();
     room.settle();
     assert!(!ask(&mut room, &b), "호스트가 아니다");
@@ -1061,6 +1059,7 @@ fn the_host_opens_a_new_match() {
     room.rematch().unwrap();
     room.settle();
     assert!(!room.rematch_wanted());
+    assert!(!ask(&mut room, &a), "대기실에서는 열 것이 없다");
     assert_eq!((room.state().tick, room.state().seed), (0, 2));
     let mut views = Vec::new();
     let mut second = String::new();
@@ -1128,6 +1127,34 @@ fn the_host_opens_a_new_match() {
     room.rematch().unwrap();
     assert!(kept.join("0002").join(LOG_FILE).exists());
     assert_eq!(room.state().seed, 3);
+}
+
+/// 호스트는 흐르던 판을 접고 새 판을 열 수 있다. 모두 나라를 그대로 잡고, 접은 판의 기록도 온전히 남는다.
+#[test]
+fn the_host_may_open_a_new_match_before_the_end() {
+    let home = tempfile::tempdir().unwrap();
+    let mut room = timed_room(Some(home.path().join("m")), None);
+    let mut a = run_ticks(&mut room, 3);
+    let mut b = join(&mut room, 2, "crimson", "", 256);
+    let played = room.state().hash();
+    room.handle(Event::Rematch { client: b.id });
+    assert!(!room.rematch_wanted(), "호스트가 아니다");
+    room.handle(Event::Rematch { client: a.id });
+    assert!(room.rematch_wanted());
+    room.rematch().unwrap();
+    room.settle();
+    for client in [&mut a, &mut b] {
+        let (messages, closed) = client.drain();
+        assert!(!closed);
+        let status = last_status(&messages);
+        assert_eq!((status.phase, status.players.len()), (Phase::Lobby, 2));
+    }
+    room.handle(Event::Start { client: a.id });
+    room.tick().unwrap();
+    room.shutdown().unwrap();
+    let kept = home.path().join("m.finished").join("0001");
+    let report = persist::verify_dir(world_of(None), &kept).unwrap();
+    assert_eq!((report.last_tick, report.final_hash), (3, played));
 }
 
 /// 계획을 맡긴다.

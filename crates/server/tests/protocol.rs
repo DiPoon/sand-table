@@ -371,6 +371,7 @@ async fn a_whole_match_over_the_wire() {
         id: "m".into(),
         phase: "LOBBY".into(),
         tick: 0,
+        host: None,
         factions: vec![
             faction_info("azure", "Azure League", None),
             faction_info("crimson", "Crimson Pact", None),
@@ -392,6 +393,7 @@ async fn a_whole_match_over_the_wire() {
     let mut b = Player::dial(&url, "crimson", "").await;
     b.pump("snapshot", |p| p.view.is_some()).await;
     assert_eq!(a.phase(), pb::MatchPhase::Lobby);
+    want.host = Some("azure".into());
     want.factions = vec![
         faction_info("azure", "Azure League", Some("azure")),
         faction_info("crimson", "Crimson Pact", Some("crimson")),
