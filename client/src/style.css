@@ -885,7 +885,7 @@ input {
 /* The numbers of the top bar come first where everything would not fit in one row. */
 @media (max-width: 1560px) {
   .topbar {
-    column-gap: 6px;
+    column-gap: 5px;
   }
   .brand,
   .topbar .label:not(.economy .label, .remaining .label, .score .label, .standing .label) {
@@ -898,6 +898,29 @@ input {
   }
   .me span:not(.swatch) {
     display: none; /* the own name among the players has the same colour */
+  }
+}
+/* With a time limit and a nation that can surrender there is the most to show. One who plays alone is the host, whoever asks. */
+@media (max-width: 1420px) {
+  .topbar:has(.score:not([hidden])):has(.standing:not([hidden])) .players:not(:has(.player ~ .player:not(.opponents))) .tag {
+    display: none;
+  }
+}
+/* The time that is left and the score take more of it: the same at somewhat larger widths, with room for a longer name. */
+@media (min-width: 1421px) and (max-width: 1499px) {
+  .topbar:has(.score:not([hidden])) .conn.open {
+    font-size: 0;
+  }
+  .topbar:has(.score:not([hidden])) .me span:not(.swatch) {
+    display: none;
+  }
+}
+@media (min-width: 1561px) and (max-width: 1719px) {
+  .topbar:has(.score:not([hidden])) {
+    column-gap: 5px;
+  }
+  .topbar:has(.score:not([hidden])) :is(.brand, .controls .label, .players .label) {
+    display: none;
   }
 }
 
@@ -953,9 +976,13 @@ input {
   font-size: 13px;
   color: var(--muted);
 }
+.score .value[data-room]::after,
+.score .value > span {
+  grid-area: 1 / 1; /* of the same height as well, however small the number is */
+  height: auto;
+}
 .score .value {
-  min-width: 3ch;
-  text-align: center;
+  place-items: baseline center;
   font-weight: 600;
   border-bottom: 3px solid;
 }
@@ -979,15 +1006,17 @@ input {
   color: var(--muted);
 }
 
-/* The numbers change every tick: give them room, or the bar shifts and wraps under the pointer. */
-.economy .value {
-  display: inline-block;
-  min-width: 7.5ch;
+/* As wide as the longest text it gets to, which `data-room` is, whatever it says now. */
+.topbar [data-room] {
+  display: inline-grid;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-
-/* Up to a million. */
-.economy .stockpile .value {
-  min-width: 8ch;
+.topbar [data-room]::after {
+  content: attr(data-room);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .controls {
@@ -2278,12 +2307,12 @@ canvas.drawing ~ .panel.listing {
  */
 .mapbar .renew {
   position: absolute;
-  left: calc(100% + 20px);
+  left: max(430px, calc(100% + 12px)); /* behind the numbers on those before it, which come and go */
   height: 100%;
   white-space: nowrap;
 }
 /* Here it would lie on the panel of what is selected: under the row, where a list that is opened lies over it. */
-@media (max-width: 760px) {
+@media (max-width: 780px) {
   .mapbar .renew {
     top: calc(100% + 8px);
     left: 0;
@@ -2312,9 +2341,9 @@ canvas.drawing ~ .panel.listing {
   padding: 6px;
 }
 /* Beside the button of the host as well, and the numbers on those before it. */
-@media (min-width: 761px) {
+@media (min-width: 781px) {
   .mapwrap:has(.renew:not([hidden])) .legend {
-    max-width: calc(100% - 490px);
+    max-width: calc(100% - 510px);
   }
 }
 .legend span {
