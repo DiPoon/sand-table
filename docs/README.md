@@ -247,7 +247,7 @@ PR과 `main`, 그리고 이름이 `ci/`로 시작하는 시험용 브랜치에 p
 | `rust` | Linux x64, Linux arm64, Windows x64 | `cargo clippy`(경고를 오류로), `cargo test`(기준 자료와 틱마다 대조하고 바이트까지 같게 다시 쓰는지, 영속성, 프로토콜, 맵 생성기의 골든 파일). Linux x64에서는 `cargo fmt --check`, `cargo doc`, `sim`, `view`, `staff`, `opponent`, `staff-client`의 wasm32 빌드, `make reference`가 아무것도 바꾸지 않는지도 |
 | `client` | Linux x64 | `npm test`, `npm run build`, 커밋된 생성 코드가 스키마와 같은지(`make tools proto`). Go를 설치하지 않는다 |
 | `e2e-build` | Linux x64 | `make build`(러스트 서버), `make client-sync`. 서버와 웹 클라이언트, 브라우저 검사의 전체 목록을 다음 작업에 넘긴다 |
-| `e2e-shard` | Linux x64, 셋이 나란히 | `npm run e2e`를 파일 단위로, 걸리는 시간이 비슷하게 셋으로 나눠(`client/e2e/split.ts`) 돌린다. 실패하면 화면과 기록을 아티팩트 `e2e-results-<번호>`로 올린다. 검사가 멎으면 12분에 스스로 실패하고(`client/playwright.config.ts`의 `globalTimeout`), 멎은 검사의 화면도 거기에 남는다 |
+| `e2e-shard` | Linux x64, 넷이 나란히 | `npm run e2e`를 파일 단위로, 걸리는 시간이 비슷하게 넷으로 나눠(`client/e2e/split.ts`) 돌린다. 실패하면 화면과 기록을 아티팩트 `e2e-results-<번호>`로 올린다. 검사가 멎으면 12분에 스스로 실패하고(`client/playwright.config.ts`의 `globalTimeout`), 멎은 검사의 화면도 거기에 남는다 |
 | `e2e` | Linux x64 | 조각이 하나라도 실패했으면 실패한다. 조각들이 돌린 검사를 전체 목록과 견줘, 빠지거나 두 번 돈 것이 있어도 실패한다(`client/e2e/shards.ts`) |
 | `windows-bundle` | Windows x64. `main`과, 이름이 `ci/windows`로 시작하는 브랜치에서만 | 짓지 않고 해 보는 묶음(서버, `data/`, 웹 클라이언트, 더블클릭으로 켜는 `windows/sandtable.cmd`)을 만들어 아티팩트 `sandtable-windows-<커밋>`으로 올린다. 올리기 전에 켜는 파일로 서버를 띄워 첫 화면이 오는지, 다시 켜면 하던 판을 잇는지 본다(`windows/check.ps1`). 릴리스는 만들지 않는다 |
 
