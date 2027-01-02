@@ -88,14 +88,20 @@ impl Fleets {
         if !d.path.is_empty() || d.retreating {
             return false;
         }
-        let unguarded = self.unguarded.binary_search(&d.id).is_ok() && d.entered_from.is_none();
-        unguarded
+        self.unguarded.binary_search(&d.id).is_ok()
             || self.escorts.iter().any(|escort| {
                 // 뭍에서 모이면 모이는 곳과 앞바다가 다르다.
                 let at_sea = escort.gather == escort.waters;
                 let here = at_sea || d.location == escort.gather;
                 !escort.sailing && here && escort.troops.binary_search(&d.id).is_ok()
             })
+    }
+
+    /// 군함을 잃은 사단을 다음 명령까지 기다리게 한다. 번호 순으로 둔다: 어긋나면 맡긴 계획이 읽히지 않는다.
+    pub(crate) fn leave_waiting(&mut self, ids: &[DivisionId]) {
+        self.unguarded.extend(ids);
+        self.unguarded.sort_unstable();
+        self.unguarded.dedup();
     }
 
     /// 호위에 든 사단.
@@ -1009,9 +1015,17 @@ impl Desk {
             d.is_some_and(|d| d.corps.is_some() && !(escort.sailing && at_sea(map, d).is_some()))
         };
         let waiting: Vec<_> = escort.troops.iter().copied().filter(waits).collect();
-        self.fleets.unguarded.extend(waiting);
-        self.fleets.unguarded.sort_unstable();
-        self.fleets.unguarded.dedup();
+        for &id in &waiting {
+            // 모이는 군단은 바다에 있는 사단도 불러 건너편으로 데려간다. 이 사단은 부름을 따르지 않고 돌아가던 해안에 내린다.
+            let i = self.find_division(id);
+            let d = i.map(|i| &mut self.divisions[i]);
+            if let Some(d) =
+                d.filter(|d| d.assignment == Assignment::Rally && map.is_sea(d.location))
+            {
+                d.finish_crossing(map);
+            }
+        }
+        self.fleets.leave_waiting(&waiting);
         self.keep_waiting();
     }
 

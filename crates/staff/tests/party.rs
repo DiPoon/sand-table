@@ -1144,6 +1144,11 @@ fn crossing(ticks: u64) -> Pair {
 
 /// [`crossing`]과 같되, `gathers`가 있으면 1번 사단이 군단에 들고 그 군단은 거기에 모인다.
 fn crossing_of(gathers: Option<sim::ProvinceId>, ticks: u64) -> Pair {
+    crossing_from(gathers, 2, ticks)
+}
+
+/// [`crossing_of`]과 같되, 사단이 `from`에서 나선다. 바다의 칸이면 이미 바다에 나와 있다.
+fn crossing_from(gathers: Option<sim::ProvinceId>, from: usize, ticks: u64) -> Pair {
     let side = FactionId::from_index;
     let at = sim::ProvinceId::from_index;
     let mut world = grid(12, 1, 2, 0);
@@ -1157,9 +1162,15 @@ fn crossing_of(gathers: Option<sim::ProvinceId>, ticks: u64) -> Pair {
     without_products(&mut world);
     world.unit_types = vec![infantry(), warship()];
     let army = gathers.map(|_| add_army(&mut world, 0, "A"));
-    for (faction, p) in [(0, 2), (0, 3), (0, 4), (0, 0), (1, 11)] {
-        add_division(&mut world, faction, p, army.filter(|_| p == 2));
-        let naval = (3..=8).contains(&p);
+    let units = [
+        (0, from, false),
+        (0, 3, true),
+        (0, 4, true),
+        (0, 0, false),
+        (1, 11, false),
+    ];
+    for (i, (faction, p, naval)) in units.into_iter().enumerate() {
+        add_division(&mut world, faction, p, army.filter(|_| i == 0));
         world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(u16::from(naval));
     }
     let mut pair = Pair::new(world, 1, 2, 0);
@@ -1327,6 +1338,107 @@ fn a_division_that_lost_its_ships_waits_to_be_told() {
             assert!(gone, "{order:?} by {holder}");
         }
     }
+}
+
+/// 바다에서 모이던 사단도 그렇다: 군함과 갈리면 군단이 바다 건너로 부르고 있어도 가까운 우리 해안으로 돌아가 기다린다.
+#[test]
+fn a_division_that_lost_its_ships_at_sea_comes_back_ashore() {
+    let at = sim::ProvinceId::from_index;
+    let (troop, ship) = (DivisionId(1), DivisionId(2));
+    for holder in [1, 0] {
+        for again in [false, true] {
+            let mut pair = crossing_from(Some(at(9)), 5, 1);
+            let nation = &mut pair.shared.1[0];
+            let escorts = nation.staffs[0].escorts();
+            assert!(escorts.len() == 1 && !escorts[0].sailing, "{escorts:?}");
+            let corps = *nation.table.corps.keys().next().unwrap();
+            nation.hand_over(&[], |table| {
+                if holder == 1 {
+                    table.corps.insert(corps, 1);
+                } else {
+                    table.divisions.insert(ship, 1);
+                }
+            });
+            assert_eq!(nation.staffs[holder].unguarded(), [troop]);
+            for tick in 0..200 {
+                pair.step(&[], &[]);
+                if again && tick % 20 == 3 {
+                    pair.shared.1[0].keep(holder);
+                    pair.shared.1[0].rejoin(holder, &[]);
+                }
+                let nation = &pair.shared.1[0];
+                let province = nation.view.division(troop).unwrap().province;
+                assert!(province.index() <= 5, "{province:?} on tick {tick}");
+            }
+            let nation = &pair.shared.1[0];
+            assert_eq!(nation.view.division(troop).unwrap().province, at(2));
+            assert_eq!(nation.staffs[holder].unguarded(), [troop]);
+        }
+    }
+}
+
+/// 이미 떠난 사단은 기다리지 않는다: 내린 다음 군단의 일을 한다.
+#[test]
+fn a_division_under_way_is_not_made_to_wait() {
+    let mut pair = crossing_of(Some(sim::ProvinceId::from_index(9)), 12);
+    let nation = &mut pair.shared.1[0];
+    assert!(nation.staffs[0].escorts()[0].sailing);
+    nation.hand_over(&[], |table| {
+        table.divisions.insert(DivisionId(2), 1);
+    });
+    assert_eq!(nation.staffs[0].unguarded(), []);
+}
+
+/// 기다리는 사단은 도로 넘겨도 기다리고, 다른 군단에 넣으면 그 군단의 일을 한다. 받은 사람이 이미 가진 것과 섞여도 차례가 맞아 맡긴
+/// 계획이 읽힌다.
+#[test]
+fn a_division_that_waits_goes_from_hand_to_hand() {
+    let (troop, ship) = (DivisionId(1), DivisionId(2));
+    let mut pair = crossing_of(Some(sim::ProvinceId::from_index(9)), 0);
+    let nation = &mut pair.shared.1[0];
+    let corps = *nation.table.corps.keys().next().unwrap();
+    nation.hand_over(&[], |table| {
+        table.divisions.insert(ship, 1);
+    });
+    for to in [1, 0] {
+        nation.hand_over(&[], |table| {
+            table.corps.insert(corps, to);
+        });
+        assert_eq!(nation.staffs[to].unguarded(), [troop]);
+        assert_eq!(nation.staffs[1 - to].unguarded(), []);
+        // 셋째 사람이 처음 들어올 때처럼 남의 계획을 합쳐 읽어도 남는다.
+        nation.keep(to);
+        nation.rejoin(to, &[]);
+        assert_eq!(nation.staffs[to].unguarded(), [troop]);
+    }
+    let order = Order::Assign {
+        divisions: vec![troop],
+        to: Membership::Independent,
+    };
+    nation.staffs[0].order(&order).unwrap();
+    assert_eq!(nation.staffs[0].unguarded(), []);
+}
+
+/// 군단이 해체되면 데려갈 작전도 없으니 기다리지 않는다.
+#[test]
+fn a_division_that_waits_is_free_once_its_corps_is_gone() {
+    let mut pair = crossing_of(Some(sim::ProvinceId::from_index(9)), 0);
+    let nation = &mut pair.shared.1[0];
+    let corps = *nation.table.corps.keys().next().unwrap();
+    nation.hand_over(&[], |table| {
+        table.divisions.insert(DivisionId(2), 1);
+    });
+    let (id, founded) = corps;
+    let army = sim::CorpsRef { id, founded };
+    let order = Order::DissolveCorps { army };
+    nation.staffs[0].order(&order).unwrap();
+    for _ in 0..5 {
+        pair.step(&[], &[]);
+    }
+    let nation = &pair.shared.1[0];
+    let d = nation.view.division(DivisionId(1)).unwrap();
+    assert_eq!(nation.staffs[0].unguarded(), []);
+    assert_eq!(d.province.index(), 2);
 }
 
 /// 받는 사람의 함대가 아홉이면 넘긴 함대는 풀리고, 받은 사람이 그것을 안다.

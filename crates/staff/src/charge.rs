@@ -451,9 +451,7 @@ impl Fleets {
         }
         self.escorts
             .sort_unstable_by(|a, b| a.troops.cmp(&b.troops));
-        self.unguarded.extend(&other.unguarded);
-        self.unguarded.sort_unstable();
-        self.unguarded.dedup();
+        self.leave_waiting(&other.unguarded);
         self.newest = self.newest.max(other.newest);
         scattered
     }
@@ -514,6 +512,18 @@ mod tests {
 
     fn ids(ids: &[u32]) -> Vec<DivisionId> {
         ids.iter().copied().map(DivisionId).collect()
+    }
+
+    /// 계획은 번호 순이어야 다시 읽힌다.
+    #[test]
+    fn who_waits_is_kept_in_order() {
+        let waits = |who: &[u32]| Fleets {
+            unguarded: ids(who),
+            ..Fleets::default()
+        };
+        let mut fleets = waits(&[3, 8]);
+        fleets.take_in(&waits(&[2, 3, 5]));
+        assert_eq!(fleets.unguarded, ids(&[2, 3, 5, 8]));
     }
 
     fn bundle(corps: &[u32], divisions: &[u32]) -> Bundle {
