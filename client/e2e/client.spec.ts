@@ -366,7 +366,7 @@ test.describe.serial("web client", () => {
     // The thread starts, and what the staff is made of never comes: the match shows all the same, and the page says why it does not plan.
     await page.context().route(/\.wasm$/, (route) => route.abort("connectionreset"));
     await page.reload();
-    await joined();
+    await page.waitForFunction(() => window.sandtable?.store.joined);
     await expect(trouble).toBeVisible();
     await expect(page.locator(".toast", { hasText: "작전 계산을 시작하지 못했습니다" })).toBeVisible();
     await shot(page, "14-staff-never-came");
