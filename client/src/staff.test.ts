@@ -170,9 +170,11 @@ describe("the staff in the thread of the line", () => {
       commands: () => (calls.push("commands"), nothing),
       plan: () => (calls.push("plan"), nothing),
       keep: () => void calls.push("keep"),
+      readHandedOver: () => (calls.push("read"), 3),
     } as unknown as Staff;
-    answer(staff, { message: nothing, heard: [4], dropped: [new Uint8Array([1]), new Uint8Array([2])] });
-    expect(calls).toEqual(["hear 4", "order 1", "order 2", "receive", "commands", "plan", "keep"]);
+    const { read } = answer(staff, { message: nothing, heard: [4], dropped: [new Uint8Array([1]), new Uint8Array([2])] });
+    expect(calls).toEqual(["hear 4", "order 1", "order 2", "receive", "commands", "plan", "keep", "read"]);
+    expect(read).toBe(3);
   });
 
   it("answers every request with the error once it failed, or never loaded", async () => {

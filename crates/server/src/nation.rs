@@ -274,8 +274,6 @@ pub(crate) struct Player {
     pub(crate) asked: Vec<JoinRequest>,
     /// 이 접속에 보낸 [`Outgoing::HandedOver`]의 수.
     pub(crate) news: u32,
-    /// 그 가운데 몇 번째까지 닿았는가([`crate::room::Event::HeardHandOver`]). 보낸 차례대로 닿는다.
-    pub(crate) heard: u32,
     pub(crate) outbox: Outbox,
     pub(crate) dropped: Option<oneshot::Sender<ErrorMessage>>,
 }
@@ -288,7 +286,8 @@ impl Player {
 }
 
 /// 넘겨받은 것 한 묶음. 작전은 넘긴 사람의 참모와 받은 사람의 참모가 저마다 계획을 고쳐 옮긴다. 넘긴 쪽은 곧 제 계획에서 떼어
-/// 내므로, 받은 쪽이 읽기 전에 끊기면 그 작전을 아는 계획이 없다. 그래서 받은 쪽이 제 계획에 넣어 맡길 때까지 여기 둔다.
+/// 내므로, 받은 쪽이 읽기 전에 끊기면 그 작전을 아는 계획이 없다. 그래서 받은 쪽이 제 계획에 넣어 맡기고
+/// 읽었다고 할 때까지([`crate::room::Event::ReadHandedOver`]) 여기 둔다.
 #[derive(Debug, Clone)]
 pub(crate) struct Unread {
     /// 누구에게서 무엇이 왔는가.
@@ -296,20 +295,7 @@ pub(crate) struct Unread {
     /// 넘어갈 때의 넘긴 사람의 계획. 맡긴 적이 없으면 비어 있다.
     pub(crate) plans: Arc<[u8]>,
     /// 지금의 접속에 알린 것 가운데 몇 번째인가([`Player::news`]). 알리지 않았으면 `None`이다.
-    pub(crate) nth: Option<u32>,
-    /// 닿은 뒤로 그 접속이 1초마다 가는 ping에 답한 횟수.
-    pub(crate) answers: u32,
-}
-
-impl Unread {
-    /// 닿고도 이만큼(1초에 한 번이니 10초쯤) 새로 맡기지 않았으면 제 계획에 넣을 것이 없었던 것이다. 계획은 달라졌을 때만
-    /// 맡긴다.
-    const SETTLED: u32 = 10;
-
-    /// 읽고 할 일을 마쳤다고 볼 만큼 지났는가.
-    pub(crate) fn is_settled(&self) -> bool {
-        self.answers >= Self::SETTLED
-    }
+    pub(crate) number: Option<u32>,
 }
 
 /// 들어오겠다는 접속 하나. 아직 참가자가 아니다.

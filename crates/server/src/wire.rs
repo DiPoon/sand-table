@@ -58,7 +58,9 @@ pub fn server_message(message: &Outgoing) -> pb::ServerMessage {
         Outgoing::JoinRequests(requests) => Msg::JoinRequests(pb::JoinRequests {
             requests: requests.iter().map(request_message).collect(),
         }),
-        Outgoing::HandedOver { news, nth: _ } => Msg::HandedOver(handed_over_message(news)),
+        Outgoing::HandedOver { news, number } => {
+            Msg::HandedOver(handed_over_message(news, *number))
+        }
         Outgoing::Error(error) => Msg::Error(error_message(error)),
     };
     pb::ServerMessage { msg: Some(msg) }
@@ -157,7 +159,7 @@ fn request_message(asked: &JoinRequest) -> pb::JoinRequest {
     }
 }
 
-fn handed_over_message(handed: &HandedOver) -> pb::HandedOver {
+fn handed_over_message(handed: &HandedOver, number: u32) -> pb::HandedOver {
     let HandedOver {
         by,
         from,
@@ -170,6 +172,7 @@ fn handed_over_message(handed: &HandedOver) -> pb::HandedOver {
         away,
     } = handed;
     pb::HandedOver {
+        number,
         by: u32::from(by.get()),
         from: u32::from(from.get()),
         to: u32::from(to.get()),

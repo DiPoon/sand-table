@@ -241,14 +241,6 @@ impl Player {
             Change::Decisions => 2,
         };
         self.tape.note(Call::Keep, code, &plans);
-        if self.handed > 0 {
-            let (client, nth) = (self.id, self.handed);
-            room.handle(Event::HeardHandOver {
-                client,
-                nth,
-                regular: true,
-            });
-        }
         if change != Change::Nothing {
             let plans = plans.into();
             room.handle(Event::Keep {
@@ -256,6 +248,10 @@ impl Player {
                 kept: Kept { serial: 1, plans },
                 slot: None,
             });
+        }
+        if let Some(number) = self.session.read_handed_over() {
+            let client = self.id;
+            room.handle(Event::ReadHandedOver { client, number });
         }
     }
 
@@ -1652,6 +1648,32 @@ fn what_was_handed_over_outlives_the_connection_of_who_did_not_read_it() {
             }
         }
     }
+}
+
+/// 읽었다고 할 때는 넘겨받은 작전이 이미 계획에 있고, 그 말은 한 번만 한다.
+#[test]
+fn what_is_said_to_be_read_is_in_the_plans() {
+    let (world, [_, army]) = two_corps();
+    let (mut room, mut players) = two_in_a_nation(&world);
+    order_front(&mut players[0], army);
+    players[0].send(&mut room);
+    pass(&mut room, &mut players);
+    let what = Handed {
+        corps: [(army, 0)].into(),
+        ..Handed::default()
+    };
+    hand_over(&mut room, &players[0], what, 2);
+    let second = &mut players[1];
+    let mut said = Vec::new();
+    while let Some(bytes) = second.next_message() {
+        second.receive(&bytes);
+        if let Some(number) = second.session.read_handed_over() {
+            assert_ne!(second.session.keep().0, Change::Nothing);
+            assert_eq!(shown(second, army).0, 1);
+            said.push(number);
+        }
+    }
+    assert_eq!(said, [1]);
 }
 
 /// 읽기 전에 끊긴 사람을 기다리지 않고 준 사람이 도로 이어받아도 작전은 그대로다. 준 사람마저 그것을 읽기 전에 끊겨도 그렇다.

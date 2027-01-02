@@ -455,8 +455,7 @@ impl Room {
                 ..news.clone()
             },
             plans,
-            nth: None,
-            answers: 0,
+            number: None,
         });
         // 주는 사람의 것에서 떼어 왔으므로, 거듭 주고받아도 하나는 한 사람의 곁에만 있다.
         if let Some(taker) = seats.get_mut(news.to.index()) {
@@ -469,7 +468,7 @@ impl Room {
     pub(super) fn tell_unread(&mut self, place: Place) {
         let Place { faction, seat } = place;
         let unread = &self.seat_at(place).unread;
-        let Some(first) = unread.iter().position(|unread| unread.nth.is_none()) else {
+        let Some(first) = unread.iter().position(|unread| unread.number.is_none()) else {
             return;
         };
         let unread = unread[first..].to_vec();
@@ -497,8 +496,8 @@ impl Room {
                 self.send(place, Outgoing::PartnerPlans { seat, plans });
             }
             if let Some(player) = self.player_mut(place) {
-                let nth = player.news;
-                self.seat_mut(place).unread[first + i].nth = Some(nth);
+                let number = player.news;
+                self.seat_mut(place).unread[first + i].number = Some(number);
             }
         }
         let version = self.nations[faction.index()].version;
@@ -530,8 +529,8 @@ impl Room {
     fn send_handed(&mut self, place: Place, news: HandedOver) {
         if let Some(player) = self.player_mut(place) {
             player.news += 1;
-            let nth = player.news;
-            self.send(place, Outgoing::HandedOver { news, nth });
+            let number = player.news;
+            self.send(place, Outgoing::HandedOver { news, number });
         }
     }
 
@@ -771,8 +770,7 @@ impl Room {
     /// 이어 들려준다.
     pub(super) fn introduce_partners(&mut self, place: Place) {
         for unread in &mut self.seat_mut(place).unread {
-            unread.nth = None; // 앞의 접속에 말한 것이다
-            unread.answers = 0;
+            unread.number = None; // 앞의 접속에 말한 것이다
         }
         let before = self.tables_before(place, &self.seat_at(place).unread);
         let nation = &self.nations[place.faction.index()];

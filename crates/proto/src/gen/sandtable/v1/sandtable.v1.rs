@@ -9,7 +9,7 @@ pub struct ClientMessage {
     /// LeaveMatch and SetScenario need none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -49,8 +49,10 @@ pub mod client_message {
         #[prost(message, tag="17")]
         AnswerJoin(super::AnswerJoin),
         #[prost(message, tag="18")]
-        AppointPersonnel(super::AppointPersonnel),
+        ReadHandedOver(super::ReadHandedOver),
         #[prost(message, tag="19")]
+        AppointPersonnel(super::AppointPersonnel),
+        #[prost(message, tag="20")]
         RemovePartner(super::RemovePartner),
     }
 }
@@ -65,6 +67,13 @@ pub struct KeepPlans {
     /// at most 256 KiB; empty = start from none
     #[prost(bytes="vec", tag="2")]
     pub plans: ::prost::alloc::vec::Vec<u8>,
+}
+/// The staff of this player has gone by every HandedOver up to this one: what came over is in the plans that were given to keep
+/// before this. Until then the server tells it again to who joins again, with the plans it came from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadHandedOver {
+    #[prost(uint32, tag="1")]
+    pub number: u32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Hello {
@@ -564,6 +573,9 @@ pub struct HandedOver {
     /// it happened while this player was away
     #[prost(bool, tag="5")]
     pub away: bool,
+    /// from 1 on each connection, for ReadHandedOver
+    #[prost(uint32, tag="6")]
+    pub number: u32,
 }
 /// Still here: once a second. A client that hears nothing for longer has lost the server, though nobody closed the connection
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
