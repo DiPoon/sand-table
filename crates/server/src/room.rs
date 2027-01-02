@@ -560,11 +560,11 @@ impl Room {
         let over = state.is_over(engine.world());
         // 시작하지 않은 판에 남은 것은 첫 틱 전에 꺼진 것이다. 다시 고른다.
         let led = match &storage {
-            Some(storage) if resumed => storage.opponents()?,
+            Some(storage) if resumed => storage.opponents(),
             _ => Vec::new(),
         };
         let versus = match &storage {
-            Some(storage) if resumed => storage.versus()?,
+            Some(storage) if resumed => storage.versus(),
             _ => None,
         };
         let home = versus.as_ref().and_then(|before| {
@@ -1105,14 +1105,12 @@ impl Room {
     /// 그래야 새로고침하는 동안 호스트가 남에게 갔다가 돌아오지 않는다.
     fn host(&self) -> Option<Person> {
         // 끊긴 지 3초 안에 판이 끝나면 더 기다리지 않는다. 남은 사람이 바로 다시 하기를 누를 수 있다.
-        let soon_back = |gone: &Option<Departed>| {
-            self.phase == Phase::Running && gone.as_ref().is_some_and(|d| d.awaited && !d.quit)
-        };
+        let soon_back = |seat: &Seat| self.phase == Phase::Running && seat.is_soon_back();
         let candidates = self.seats().filter_map(|(place, seat)| {
             let turn = self.turns.iter().find(|turn| turn.place == Some(place));
             let (order, name) = match (&seat.player, turn) {
                 (Some(player), _) => (player.order, &player.name),
-                (None, Some(turn)) if soon_back(&seat.departed) => (turn.order, &turn.name),
+                (None, Some(turn)) if soon_back(seat) => (turn.order, &turn.name),
                 (None, _) => return None,
             };
             Some((order, place, name))
@@ -1625,6 +1623,7 @@ impl Room {
             drop(gone);
             if let Some(only) = only {
                 self.seat_mut(only).departed = None;
+                self.touch(only.faction); // 기다리던 총사령관이었으면 그 일을 이제 남은 사람이 한다
             }
         }
         // 받아 준 사람이다. 전의 거절로 막지 않는다.

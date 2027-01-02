@@ -80,7 +80,7 @@ describe("the others come and go", () => {
     expect(standstill(lost([silent]), ME)).toEqual({ kind: "lost", who: friend, now: "silent" });
     expect(standstill(lost([there(friend)]), ME)).toEqual({ kind: "lost", who: friend, now: "back" });
     expect(standstill(lost([there(friend)]), FRIEND)).toEqual({ kind: "was lost" });
-    expect(standstill(lost([there({ ...friend, name: "철수" })]), ME), "another has the nation").toMatchObject({ now: "gone" });
+    expect(standstill(lost([there({ ...friend, name: "철수" })]), ME), "another has the place").toMatchObject({ now: "replaced" });
     for (const [a, b] of [[here, lost([silent])], [lost([silent]), lost([gone])], [lost([gone]), lost([there(friend)])]]) expect(peopleNews(a, b, ME)).toEqual([]);
   });
 

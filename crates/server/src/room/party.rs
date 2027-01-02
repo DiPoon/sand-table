@@ -26,9 +26,7 @@ impl Room {
 
     /// 이 자리의 사람이 있는 것으로 치는가: 앉아 있거나, 막 끊겨 돌아오기를 기다리는 중이다. 호스트를 정할 때와 같다.
     fn is_here(&self, seat: &Seat) -> bool {
-        let gone = seat.departed.as_ref();
-        let soon_back = gone.is_some_and(|d| d.awaited && !d.quit);
-        seat.player.is_some() || (self.phase == Phase::Running && soon_back)
+        seat.player.is_some() || (self.phase == Phase::Running && seat.is_soon_back())
     }
 
     /// 총사령관의 일을 지금 하는 사람: 총사령관이 없는 동안에는 남은 사람 가운데 먼저 앉은 사람이다.
@@ -102,8 +100,9 @@ impl Room {
 
     /// 이 나라에 앉던 적이 없는 사람에게 줄 자리. 없으면 `None`이고, 그때는 청할 수도 없다.
     ///
-    /// 대기실에서는 빈 자리면 된다. 흐르는 판에서 비운 자리에는 그 사람의 군단과 계획이 남아 있으므로, 스스로 나갔고 맡은 것이 없는
-    /// 사람의 것만 준다. 끝난 판과 진 나라에는 새로 앉을 까닭이 없고, 대전은 나라마다 한 사람이다.
+    /// 대기실에서는 빈 자리면 된다. 흐르는 판에서는 맡은 것이 없는 자리만 준다: 맡은 것이 있으면 그 사람의 군단과 계획이 거기
+    /// 남아 있다. 막 끊긴 사람은 새로고침한 것일 수 있어, 기다리는 동안([`Room::awaited`])에는 그 자리도 주지 않는다. 끝난
+    /// 판과 진 나라에는 새로 앉을 까닭이 없고, 대전은 나라마다 한 사람이다.
     pub(super) fn free_seat(&self, faction: FactionId) -> Option<SeatId> {
         let nation = &self.nations[faction.index()];
         let defeated = self.state.factions[faction.index()].defeat.is_some();
@@ -112,7 +111,7 @@ impl Room {
         }
         let free = |(i, seat): &(usize, &Seat)| {
             let holds = || !nation.crew.all_of(SeatId::from_index(*i)).is_empty();
-            let left = !seat.used || (seat.quit && !holds());
+            let left = !seat.used || (!seat.is_soon_back() && !holds());
             seat.player.is_none() && (self.phase == Phase::Lobby || left)
         };
         let old = nation.seats.iter().enumerate().find(free);

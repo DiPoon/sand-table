@@ -185,6 +185,11 @@ impl Seat {
         self.departed.as_ref().is_some_and(|d| d.awaited)
     }
 
+    /// 막 끊겨 곧 돌아올 수 있는 사람의 자리인가. 스스로 나간 사람은 그렇지 않다.
+    pub(crate) fn is_soon_back(&self) -> bool {
+        self.is_awaited() && !self.quit
+    }
+
     /// 이 이름의 사람이 비운 자리인가.
     pub(crate) fn was_left_by(&self, name: &str) -> bool {
         self.used && self.player.is_none() && self.name == name

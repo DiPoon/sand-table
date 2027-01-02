@@ -468,22 +468,28 @@ fn a_server_stopped_before_the_first_tick_opens_in_the_lobby() {
     assert_eq!(b.errors(), []);
 }
 
-/// 상대가 생기기 전의 판이거나 파일이 없어졌으면 아무 나라도 상대가 맡지 않는다.
+/// 상대가 생기기 전의 판이거나 파일이 없어졌거나 깨졌으면 아무 나라도 상대가 맡지 않는다.
 #[test]
 fn a_match_without_the_list_of_opponents_has_none() {
-    let dir = match_dir();
-    let at = || Some(dir.path().to_path_buf());
-    let mut room = Room::open(config(world("sample"), at())).unwrap();
-    let a = Person::join(&mut room, 1, "azure");
-    start(&mut room, &a);
-    Seats::default().run(&mut room, 5);
-    room.shutdown().unwrap();
-    drop(room);
-    std::fs::remove_file(dir.path().join("opponents")).unwrap();
-    let mut room = Room::open(config(world("sample"), at())).unwrap();
-    assert_eq!(room.vacant_seats(), []);
-    let mut b = Person::join(&mut room, 1, "crimson");
-    assert_eq!(b.errors(), []);
+    for broken in [None, Some(b"\xff\xfe")] {
+        let dir = match_dir();
+        let at = || Some(dir.path().to_path_buf());
+        let mut room = Room::open(config(world("sample"), at())).unwrap();
+        let a = Person::join(&mut room, 1, "azure");
+        start(&mut room, &a);
+        Seats::default().run(&mut room, 5);
+        room.shutdown().unwrap();
+        drop(room);
+        let list = dir.path().join("opponents");
+        match broken {
+            None => std::fs::remove_file(list).unwrap(),
+            Some(broken) => std::fs::write(list, broken).unwrap(),
+        }
+        let mut room = Room::open(config(world("sample"), at())).unwrap();
+        assert_eq!(room.vacant_seats(), []);
+        let mut b = Person::join(&mut room, 1, "crimson");
+        assert_eq!(b.errors(), []);
+    }
 }
 
 /// 목록은 다 쓴 다음에 바꿔 넣는다. 고쳐 쓰는 도중에 꺼져도 앞의 것이 온전하게 남는다.

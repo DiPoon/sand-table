@@ -585,6 +585,7 @@ export class Game {
   }
 
   private onChange(c: Change) {
+    if (c === "welcome" || c === "charge") this.callToAnswer();
     if (c === "snapshot" || c === "charge") satWith(localStorage, this.store.matchKey, this.store.charge?.others.map((p) => p.name) ?? []);
     if (c === "snapshot" || this.store.status?.speed === this.askedSpeed) this.askedSpeed = 0;
     if (c === "status" || c === "delta") this.seat.lobby = this.store.status?.phase === MatchPhase.LOBBY;
@@ -708,6 +709,8 @@ export class Game {
 
   private readonly search: Search;
   private readonly call: Call;
+  /** The requests to lead the nation too that there were last, by their numbers. */
+  private calledFor: number[] = [];
   /** An opponent is being looked for, and what became of it is still to be told. */
   private looking: boolean;
   /** The server had this player in the room as one who looks. */
@@ -742,6 +745,15 @@ export class Game {
       this.whenSeen(() => this.toasts.show(text, "info", 10_000, undefined, () => this.log.missed(line)));
     }
     this.call.ring(rival ? S.versus.foundTitle : S.versus.computerTitle);
+  }
+
+  /** Somebody asks to lead the nation too, and waits for an answer: the row says so, but not to who is in another tab. */
+  private callToAnswer() {
+    const before = this.calledFor;
+    this.calledFor = this.store.requests.map((r) => r.request);
+    const fresh = this.store.requests.find((r) => !before.includes(r.request));
+    if (fresh) this.call.ring(S.charge.asksTitle(fresh.name));
+    else if (before.length && !this.calledFor.length) this.call.hush();
   }
 
   /** Now, or when the player is back from another tab: what is up for some seconds would be gone by then. */
@@ -862,7 +874,7 @@ export class Game {
       case "read": return S.people.allRead;
       case "paused": return S.people.paused(this.who(why.who));
       case "others lost": return S.people.returnedAlone(this.who(why.who), why.missing.map((p) => this.who(p)));
-      case "lost": return S.people[({ gone: "lost", silent: "silent", back: "returned" } as const)[why.now]](this.who(why.who));
+      case "lost": return S.people[({ gone: "lost", replaced: "replaced", silent: "silent", back: "returned" } as const)[why.now]](this.who(why.who));
     }
   }
 

@@ -159,7 +159,7 @@ pub fn verify_dir(mut world: World, dir: &Path) -> Result<Report, PersistError> 
     if log.header.data_hash != world.data_hash() {
         return Err(PersistError::DataHash);
     }
-    let limit_from = settle_time_limit(dir, &log.records, &mut world)?;
+    let limit_from = settle_time_limit(dir, &log.records, &mut world);
     let limit = world.time_limit;
 
     // 오래된 것부터 차례로 대조하며 앞에서 뺀다.
