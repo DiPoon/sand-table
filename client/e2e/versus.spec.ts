@@ -38,6 +38,15 @@ test("two who look for an opponent play each other at once", async ({ browser })
     await expect(a.locator(".search-left")).toHaveText(/^다른 사람이 대전 시작을 누르면 바로 시작합니다\. \d+초 안에 없으면 컴퓨터와 시작합니다\.$/);
     await expect(a.locator(".lobby")).toBeHidden();
     await shot(a, "looking");
+    await expect(a.getByRole("button", { name: "바로 컴퓨터와 시작" })).toBeEnabled();
+    expect(await a.evaluate(() => {
+      const { search, store } = window.sandtable as unknown as { search: { update(of: object): void }; store: { status: object } };
+      const off = (joined: boolean) => {
+        search.update({ status: store.status, joined });
+        return document.querySelector(".search .primary")!.matches(":disabled");
+      };
+      return [off(false), off(true)];
+    }), "a press before the match has come would be lost").toEqual([true, false]);
     const left = async () => Number((await a.locator(".search-left").textContent())!.match(/(\d+)초/)![1]);
     const first = await left();
     await expect.poll(left, "it counts").toBeLessThan(first - 1);
@@ -57,6 +66,7 @@ test("two who look for an opponent play each other at once", async ({ browser })
     await expect(a.locator(".search")).toBeVisible();
     for (const page of [b, c]) {
       await expect(page.locator(".join-status")).toHaveText("상대를 찾는 사람이 있습니다. 대전 시작을 누르면 바로 겨룹니다.");
+      await expect(way(page, "대전 시작"), "also to one who was picking").toBeVisible();
       await expect(way(page, "대전 시작")).toBeEnabled();
       await expect(way(page, "커스텀 플레이")).toBeDisabled();
       await expect(way(page, "튜토리얼")).toBeDisabled();
@@ -90,6 +100,7 @@ test("two who look for an opponent play each other at once", async ({ browser })
       await expect(page.locator(".search")).toBeHidden();
       await expect(page.locator(".lobby")).toBeHidden();
       await expect(page.locator(".guide")).toBeHidden();
+      expect(await page.evaluate(() => window.sandtable.store.armies.filter((a) => !a.field).map((a) => a.name))).toEqual(["제1군단", "제2군단", "제3군단"]);
     }
     await shot(b, "found");
   });

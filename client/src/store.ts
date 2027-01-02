@@ -855,7 +855,7 @@ const unplanned = ({ id, name, commander, founded, place }: Corps): Army => ({
 function armyFrom(a: ArmyPlan, { commander, founded, place }: Pick<Corps, "commander" | "founded" | "place">): Army {
   return {
     id: a.id,
-    name: a.name,
+    name: S.corpsName(a.name),
     commander,
     founded,
     place,

@@ -142,6 +142,8 @@ export const S = {
     foundTitle: "상대를 찾았습니다!",
     computerTitle: "컴퓨터와 시작했습니다",
   },
+  /** The corps of a map that was made by a program are named in English there. Those founded in the match are named like this. */
+  corpsName: (name: string) => name.replace(/^(\d+)(?:st|nd|rd|th) Corps$/, "제$1군단"),
   /** Nations that have no Korean name in the data, by their key: those of the map that was made by a program. */
   nationNames: { fuzaldhas: "푸잘다스 동맹", madrost: "마드로스트 연방" } as Record<string, string>,
   /** The maps, by the name of their scenario. */

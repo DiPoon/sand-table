@@ -528,7 +528,7 @@ mod tests {
         task.abort();
     }
 
-    /// 상대를 찾는 시간은 누른 때부터 센다: 그사이의 일이 늘리지 않고, 새로 고친 사람은 남은 만큼을 듣는다. 다 되면 상대가
+    /// 상대를 찾는 시간은 누른 때부터 센다: 그사이의 일이 늘리지 않고, 새로 고친 사람은 남은 만큼을 듣는다. 다 되면 컴퓨터가
     /// 맡는다.
     #[tokio::test(start_paused = true)]
     async fn the_search_ends_when_its_time_is_up() {
@@ -563,19 +563,19 @@ mod tests {
                 Some(Outgoing::Welcome { status, token, .. }) => (
                     queue,
                     token,
-                    status.search_left.unwrap().as_secs_f64().round(),
+                    (status.search_left.unwrap() + Duration::from_millis(500)).as_secs(),
                 ),
                 other => panic!("not welcome: {other:?}"),
             }
         };
         let seconds = Duration::from_secs;
         let (_first, token, left) = join(HOST, String::new(), true).await;
-        assert_eq!(left, 30.0);
+        assert_eq!(left, 30);
         tokio::time::sleep(seconds(10)).await;
         assert!(handle.send(Event::Leave { client: HOST }).await);
         tokio::time::sleep(seconds(2)).await;
         let (mut queue, _, left) = join(GUEST, token, false).await;
-        assert_eq!(left, 18.0);
+        assert_eq!(left, 18);
         // 빈자리를 묻는 사람이 있어도 늘지 않는다.
         for _ in 0..17 {
             tokio::time::sleep(seconds(1)).await;

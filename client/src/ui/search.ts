@@ -32,8 +32,9 @@ export class Search {
     this.now.addEventListener("click", start);
   }
 
-  update({ status }: Store) {
+  update({ status, joined }: Store) {
     const left = status?.searchLeft;
+    this.now.disabled = !joined; // nothing can be said of a match that is still to come
     this.root.hidden = left === undefined;
     if (left === undefined) {
       this.now.blur(); // a Space pressed next is to pause the match
