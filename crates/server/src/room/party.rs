@@ -88,7 +88,7 @@ impl Room {
         let free = |seat: &Seat| seat.player.is_none();
         let own = seats.iter().position(|seat| seat.was_left_by(name));
         let other = || {
-            if self.phase != Phase::Lobby {
+            if !self.in_open_lobby() {
                 return None;
             }
             let fresh = (seats.len() < MOST_SEATS).then_some(seats.len());
@@ -101,7 +101,7 @@ impl Room {
     pub(super) fn takes_newcomers(&self, index: usize) -> bool {
         let seats = &self.nations[index].seats;
         let free = seats.len() < MOST_SEATS || seats.iter().any(|s| s.player.is_none());
-        self.phase == Phase::Lobby && free
+        self.in_open_lobby() && free
     }
 
     /// 기다리는 청이 있는데 답할 사람이 다 떠난 나라. 번호 순이다.
@@ -331,7 +331,7 @@ impl Room {
         let Some(from) = self.find(client) else {
             return;
         };
-        if self.phase != Phase::Lobby {
+        if !self.in_open_lobby() {
             return;
         }
         let Some(to) = self.map.faction(key) else {

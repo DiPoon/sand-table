@@ -38,7 +38,7 @@ data/
 ├── maps/lifeline.yaml        # 철도 한 줄에 매달린 두 진영. 경제를 해 보는 맵 (손으로 쓴 42칸)
 ├── maps/europe.yaml          # 실제 유럽. geo/europe/의 지리 자료로 만든다
 ├── maps/north-africa.yaml    # 튀니지와 리비아. 유럽의 자료를 잘라 만든 전역 하나짜리 맵
-├── menu.yaml                 # 화면에서 고를 수 있는 지도와 튜토리얼의 지도
+├── menu.yaml                 # 화면에서 고를 수 있는 지도, 튜토리얼과 대전의 지도
 ├── geo/                      # 실제 땅의 지도를 만드는 자료. 서버는 읽지 않는다 (geo/README.md)
 ├── history/                  # 역사의 기록. 서버는 읽지 않는다 (history/README.md)
 └── scenarios/*.yaml          # 맵 참조, 허브의 처음 재고, 진영의 영토, 초기 사단, 제한 시간, 항복의 기준

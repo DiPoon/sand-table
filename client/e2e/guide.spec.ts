@@ -96,7 +96,7 @@ test("a first match is followed along, and then not again", async ({ browser }) 
   await test.step("land of the enemy is marked, and nothing moves until the operation starts", async () => {
     await (await told(page)).button.click();
     await step(page, "target");
-    await expect(text(page)).toContainText("Madrost Compact의 땅");
+    await expect(text(page)).toContainText("마드로스트 연방의 땅");
     await shot(page, "target");
     // The keys that the card names move the map, with the tool in hand.
     const named = /지도는 (방향키)나 ([A-Z]+)로 움직입니다/.exec((await text(page).textContent())!)!;

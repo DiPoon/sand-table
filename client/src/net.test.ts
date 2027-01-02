@@ -13,7 +13,7 @@ import {
 } from "./gen/sandtable/v1/sandtable_pb";
 import { CancelStage, StaffCommandsSchema, StaffOrderSchema, StaffPlanSchema, TaskKind } from "./gen/sandtable/v1/staff_pb";
 import { MOST_KEPT, here, Line, LINE_SEQ, type Told } from "./line";
-import { BEHIND_MS, deltaTick, loadSession, RETRY_MS, Session, type SessionStorageLike, STOP_MS } from "./net";
+import { BEHIND_MS, deltaTick, loadSession, saveSession, RETRY_MS, Session, type SessionStorageLike, STOP_MS } from "./net";
 import type { ArmyOrder } from "./ops";
 import type { Answer, Request } from "./staff-desk";
 import { NO_STAFF, type StaffPort } from "./staff-link";
@@ -136,13 +136,35 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(23);
+    expect(h.protocolVersion).toBe(24);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
     expect(loadSession(storage)).toEqual({ ...join, token: "tok1" });
     expect(store.tick).toBe(5);
     expect(session.state).toBe("open");
+  });
+
+  it("looks for an opponent with a token of its own, the same one until it is in, and comes back as anybody else", () => {
+    session.stop();
+    FakeSocket.all = [];
+    saveSession(storage, { ...join, token: "of another match" });
+    const seek = { matchId: "default", faction: "", playerName: "alice", versus: true };
+    session = new Session(store, seek, { url: "ws://x/ws", storage, retryMs: 2000, line: here(NO_STAFF, (u) => new FakeSocket(u) as unknown as WebSocket) });
+    session.start();
+    FakeSocket.all[0].open();
+    const first = hello(FakeSocket.all[0]);
+    expect(first).toMatchObject({ versus: true, faction: "" });
+    expect(first.sessionToken).toMatch(/^[0-9a-f]{32}$/);
+    FakeSocket.all[0].drop(); // before there was an answer
+    vi.advanceTimersByTime(2000);
+    FakeSocket.all[1].open();
+    expect(hello(FakeSocket.all[1]), "or it would be its own opponent").toMatchObject({ versus: true, sessionToken: first.sessionToken });
+    welcomeAndSnapshot(FakeSocket.all[1], "tok1", 5n);
+    FakeSocket.all[1].drop();
+    vi.advanceTimersByTime(2000);
+    FakeSocket.all[2].open();
+    expect(hello(FakeSocket.all[2])).toMatchObject({ versus: false, faction: "azure", sessionToken: "tok1" });
   });
 
   it("rejoins with the saved token after a disconnect, every 2 seconds", () => {
@@ -249,6 +271,22 @@ describe("Session", () => {
     there.open();
     expect(hello(there)).toMatchObject({ faction: "moved", sessionToken: "tok1", beside: true });
     void again.stop();
+  });
+
+  it("forgets the seat of a search for an opponent that was given up", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "tok1", static: staticData, status: { searchLeftMs: 5000 } } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1, visible: true }] } } });
+    expect(loadSession(storage)).toMatchObject({ sought: true });
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[1];
+    back.open();
+    back.deliver({ msg: { case: "error", value: { code: ErrorCode.UNKNOWN_FACTION, fatal: true } } });
+    back.drop();
+    expect(fatal).toEqual([ErrorCode.UNKNOWN_FACTION]);
+    expect(loadSession(storage)).toBeNull(); // or a reload would say again that it was given up
   });
 
   const taken = (ws: FakeSocket) => {

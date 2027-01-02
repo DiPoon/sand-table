@@ -5,24 +5,26 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[path = "common/people.rs"]
+mod people;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::match_dir;
+use people::{Person, handle};
 use persist::{CommandLog, Header, LOG_FILE};
 use server::crew::{Handed, Place, SeatId};
 use server::maps::{Map, Maps};
-use server::message::{Charges, ErrorCode, Outgoing, Pause, Phase, Status};
-use server::outbox::{self, OUTBOX_CAPACITY, Queue};
-use server::room::{ClientId, Event, Room, RoomConfig};
+use server::message::{ErrorCode, Pause, Phase};
+use server::room::{Event, Room, RoomConfig};
 use server::seat::SEAT_CAPACITY;
 use server::shelf::Kept;
 use server::storage::OpenError;
 use sim::testkit::grid;
 use sim::{FactionId, Order, SIM_VERSION, World};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 /// 나라의 키가 `keys`인 지도. 크기는 나라의 수만큼 다르다.
 fn world(scenario: &str, keys: &[&str], time_limit: Option<u64>) -> World {
@@ -46,7 +48,7 @@ fn maps(first: &str) -> Arc<Maps> {
     let index = maps.iter().position(|w| w.scenario == first).unwrap();
     maps.swap(0, index);
     let maps = maps.into_iter().map(|w| Map::new(w, Vec::new()));
-    Maps::of(maps.collect(), None)
+    Maps::of(maps.collect(), None, None)
 }
 
 fn config(first: &str, dir: Option<&Path>) -> RoomConfig {
@@ -59,6 +61,7 @@ fn config(first: &str, dir: Option<&Path>) -> RoomConfig {
         snapshot_interval: 4,
         speeds: vec![Duration::from_secs(3600); 3],
         fill: true,
+        search: Duration::ZERO,
     }
 }
 
@@ -68,166 +71,6 @@ fn try_open(first: &str, dir: Option<&Path>) -> Result<Room, OpenError> {
 
 fn open(first: &str, dir: Option<&Path>) -> Room {
     try_open(first, dir).unwrap()
-}
-
-/// 접속 하나와, 마지막으로 들은 것.
-struct Person {
-    id: ClientId,
-    queue: Queue,
-    token: String,
-    /// `Welcome`이 말한 지도와 나라의 키.
-    at: Option<(String, String)>,
-    /// `Welcome`이 말한 자리의 번호.
-    seat: u8,
-    /// 마지막 `Welcome` 뒤에 온 표. 혼자 맡은 나라면 `None`이다.
-    charges: Option<Charges>,
-    /// 마지막 `Welcome` 뒤에 온, 답을 기다리는 청의 번호.
-    requests: Vec<u32>,
-    /// 마지막 `Welcome` 뒤에 온 친구의 계획의 수.
-    partner_plans: usize,
-    /// 마지막 `Welcome` 뒤에 들은, 무엇이 넘어갔다는 알림의 수.
-    handed: usize,
-    /// 마지막 `Welcome`이 돌려준 계획.
-    kept: Option<Kept>,
-    welcomes: usize,
-    /// 마지막 `Welcome` 뒤에 온 스냅샷의 칸의 수. 아직 오지 않았으면 `None`이다.
-    provinces: Option<usize>,
-    status: Option<Status>,
-    errors: Vec<(ErrorCode, bool)>,
-}
-
-impl Person {
-    fn hello(room: &mut Room, id: u64, name: &str, faction: &str, map: Option<&str>) -> Person {
-        Person::enter(room, id, name, faction, map, "", false)
-    }
-
-    /// 누가 맡은 나라에 함께 앉기를 청한다.
-    fn ask(room: &mut Room, id: u64, name: &str, faction: &str) -> Person {
-        Person::enter(room, id, name, faction, None, "", true)
-    }
-
-    /// 토큰으로 돌아온다.
-    fn come_back(room: &mut Room, id: u64, left: &Person, faction: &str) -> Person {
-        Person::enter(room, id, "again", faction, None, &left.token, false)
-    }
-
-    fn enter(
-        room: &mut Room,
-        id: u64,
-        name: &str,
-        faction: &str,
-        map: Option<&str>,
-        token: &str,
-        beside: bool,
-    ) -> Person {
-        let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
-        let (dropped, _) = oneshot::channel();
-        handle(
-            room,
-            Event::Join {
-                client: ClientId(id),
-                name: name.into(),
-                faction: faction.into(),
-                token: token.into(),
-                beside,
-                scenario: map.map(Into::into),
-                outbox,
-                dropped,
-            },
-        );
-        let mut person = Person {
-            id: ClientId(id),
-            queue,
-            token: String::new(),
-            at: None,
-            seat: 0,
-            charges: None,
-            requests: Vec::new(),
-            partner_plans: 0,
-            handed: 0,
-            kept: None,
-            welcomes: 0,
-            provinces: None,
-            status: None,
-            errors: Vec::new(),
-        };
-        person.read();
-        person
-    }
-
-    fn join(room: &mut Room, id: u64, faction: &str) -> Person {
-        let person = Person::hello(room, id, faction, faction, None);
-        assert_eq!(person.errors, []);
-        person
-    }
-
-    fn read(&mut self) {
-        while let Ok(message) = self.queue.try_recv() {
-            match message {
-                Outgoing::Welcome {
-                    map,
-                    place,
-                    token,
-                    status,
-                    kept_plans,
-                    ..
-                } => {
-                    let key = map.world.factions[place.faction.index()].key.clone();
-                    self.at = Some((map.scenario().into(), key));
-                    self.seat = place.seat.get();
-                    self.charges = None;
-                    self.requests.clear();
-                    self.partner_plans = 0;
-                    self.handed = 0;
-                    self.kept = kept_plans;
-                    self.token = token;
-                    self.status = Some(status);
-                    self.welcomes += 1;
-                    self.provinces = None;
-                }
-                Outgoing::Snapshot { view, .. } => self.provinces = Some(view.provinces.len()),
-                Outgoing::Status(status) => self.status = Some(status),
-                Outgoing::Error(error) => self.errors.push((error.code, error.fatal)),
-                Outgoing::Charges(charges) => self.charges = Some(charges),
-                Outgoing::JoinRequests(asking) => {
-                    self.requests = asking.iter().map(|a| a.request).collect();
-                }
-                Outgoing::PartnerPlans { .. } => self.partner_plans += 1,
-                Outgoing::HandedOver(_) => self.handed += 1,
-                Outgoing::Delta(_) | Outgoing::CommandResult { .. } => {}
-            }
-        }
-    }
-
-    /// 지금 앉은 지도와 나라.
-    fn at(&mut self) -> (&str, &str) {
-        self.read();
-        let (map, faction) = self.at.as_ref().unwrap();
-        (map, faction)
-    }
-
-    fn status(&mut self) -> &Status {
-        self.read();
-        self.status.as_ref().unwrap()
-    }
-
-    fn error(&mut self) -> Option<(ErrorCode, bool)> {
-        self.read();
-        self.errors.pop()
-    }
-}
-
-/// 루프가 하듯이 일 하나를 시키고, 디스크를 쓰는 일이 남았으면 그것까지 한다.
-fn handle(room: &mut Room, event: Event) {
-    room.handle(event);
-    if room.map_wanted() {
-        room.change_map().unwrap();
-    } else if room.rematch_wanted() {
-        room.rematch().unwrap();
-    } else if room.limit_unsaved() {
-        room.save_time_limit().unwrap();
-    }
-    room.settle();
 }
 
 fn pick(room: &mut Room, who: &Person, scenario: &str) {
@@ -322,7 +165,7 @@ fn whoever_has_no_such_faction_sits_in_the_order_of_coming() {
     let from = Map::new(world("from", &["d", "c", "b"], None), Vec::new());
     let to = Map::new(world("to", &["b", "y", "z", "w"], None), Vec::new());
     let mut room = Room::open(RoomConfig {
-        maps: Maps::of(vec![from, to], None),
+        maps: Maps::of(vec![from, to], None, None),
         ..config("three", None)
     })
     .unwrap();
@@ -514,7 +357,7 @@ fn a_hello_opens_its_map_only_where_nobody_is() {
 fn a_match_ended_at_the_limit_of_the_map_opens_anew() {
     let map = Map::new(world("short", &["a", "b", "c"], Some(4)), Vec::new());
     let mut room = Room::open(RoomConfig {
-        maps: Maps::of(vec![map], None),
+        maps: Maps::of(vec![map], None, None),
         ..config("three", None)
     })
     .unwrap();

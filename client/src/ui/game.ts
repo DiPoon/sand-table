@@ -37,6 +37,7 @@ import { el, setText } from "./dom";
 import { GuideCard } from "./guide";
 import type { Opening } from "./join";
 import { Lobby } from "./lobby";
+import { Call, Search } from "./search";
 import { EnemyShipsList } from "./enemy-ships";
 import { NoticeLog } from "./log";
 import { kept, Nations, percent } from "./nations";
@@ -57,10 +58,10 @@ import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
 export interface GameExits {
-  /** The server refused us for good; go back to the join screen. */
-  fatal(e: ServerError): void;
+  /** The server refused us for good; go back to the join screen. `sought`: an opponent was being looked for in that seat. */
+  fatal(e: ServerError, sought: boolean): void;
   /** The player left on purpose. The promise is kept when the connection is closed: the server has freed the faction by then. */
-  leave(closed: Promise<void>): void;
+  leave(closed: Promise<void>, sought: boolean): void;
 }
 
 /** A stroke being drawn with a building tool. It is apart from the stroke of an army, which the views may take away. */
@@ -316,10 +317,15 @@ export class Game {
 
   constructor(container: HTMLElement, private readonly join: JoinInfo, exits: GameExits, private opening?: Opening) {
     this.root = el("div", "game", container);
+    this.sought = !!join.sought;
+    this.looking = !!join.versus || this.sought;
+    this.call = new Call(!!join.versus);
+    this.cleanup.push(() => this.call.destroy());
     const leave = () => {
+      const sought = this.store.status?.searchLeft !== undefined;
       const closed = this.session.stop();
       clearSession(sessionStorage);
-      exits.leave(closed);
+      exits.leave(closed, sought);
     };
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
@@ -446,6 +452,10 @@ export class Game {
       map: (scenario) => this.control({ case: "setScenario", value: { scenario } }),
       move: (faction) => this.control({ case: "takeFaction", value: { faction } }),
     });
+    this.search = new Search(wrap, () => {
+      if (this.control({ case: "startMatch", value: {} })) this.hurried = true;
+    }, leave);
+    this.cleanup.push(() => this.search.destroy());
     this.result = new ResultCard(wrap, rematch, () => this.watchAgain(), () => this.updateChrome());
     this.confirm = new Confirm(wrap);
     this.cleanup.push(() => this.confirm.close());
@@ -498,7 +508,7 @@ export class Game {
         },
         behind: () => this.announce(S.fellBehind, "error", 15_000),
         state: (s) => this.onConn(s),
-        fatal: (e) => exits.fatal(e),
+        fatal: (e) => exits.fatal(e, this.looking && this.sought),
       },
     );
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
@@ -662,6 +672,7 @@ export class Game {
     // Another match is open, or this one was brought back from before its end.
     if (this.replay && (this.store.matchKey !== this.replay.matchKey || this.store.status?.phase !== MatchPhase.ENDED)) this.replay.close();
     this.openAs(c);
+    this.tellFound(c);
     this.tellFallen();
     this.tellPeople(c);
     this.tellAim();
@@ -692,6 +703,56 @@ export class Game {
 
   /** Whether the server was asked for the match as it was picked on this connection. */
   private openingAsked = false;
+
+  private readonly search: Search;
+  private readonly call: Call;
+  /** An opponent is being looked for, and what became of it is still to be told. */
+  private looking: boolean;
+  /** The server had this player in the room as one who looks. */
+  private sought: boolean;
+  /** The player did not want to wait for one. */
+  private hurried = false;
+
+  /** Tells who the opponent is, once the match is on. */
+  private tellFound(c: Change) {
+    const { status, factionId, joined } = this.store;
+    if (!status || !joined) return;
+    if (status.searchLeft !== undefined) {
+      this.looking = this.sought = true;
+      // Nobody is to wait for one who reads, and the next page is not to begin with it in the middle of the match.
+      this.guide.putOff();
+    }
+    if (!this.looking) return;
+    if (status.phase === MatchPhase.LOBBY) {
+      // It was given up while the connection was lost, or the server was started again: it is a lobby like any other.
+      if (c === "snapshot" && status.searchLeft === undefined) {
+        this.looking = false;
+        this.toasts.show(S.versus.dropped, "info", 10_000);
+      }
+      return;
+    }
+    this.looking = false;
+    this.guide.putOff();
+    const rival = status.players.find((p) => p.factionId !== factionId);
+    const text = rival ? S.versus.found(this.who(rival)) : this.hurried ? "" : S.versus.computer;
+    if (text) {
+      const line = this.log.add(text, "info", clock(this.store.tick));
+      this.whenSeen(() => this.toasts.show(text, "info", 10_000, undefined, () => this.log.missed(line)));
+    }
+    this.call.ring(rival ? S.versus.foundTitle : S.versus.computerTitle);
+  }
+
+  /** Now, or when the player is back from another tab: what is up for some seconds would be gone by then. */
+  private whenSeen(show: () => void) {
+    if (!document.hidden) return show();
+    const seen = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", seen);
+      show();
+    };
+    document.addEventListener("visibilitychange", seen);
+    this.cleanup.push(() => document.removeEventListener("visibilitychange", seen));
+  }
 
   /**
    * Has the match be as it was picked before joining, and starts it if that was wanted: then no lobby is seen. If
@@ -2564,7 +2625,8 @@ export class Game {
     this.newcomer.hidden = this.renew.hidden || !this.store.status?.newcomer;
     this.updateWatching();
     this.result.update(this.store, mine);
-    this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start, this.guide.on, this.opened);
+    this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start || this.looking || this.store.status?.searchLeft !== undefined, this.guide.on, this.opened);
+    this.search.update(this.store, this.lost);
     this.nations.update(this.store);
     this.party.update(this.store);
     this.party.root.hidden ||= this.lost || status?.phase !== MatchPhase.RUNNING; // the lobby has them too

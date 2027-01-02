@@ -31,7 +31,7 @@ import { StaffThread } from "./staff-link";
 import { metered, timed } from "./perf";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 23;
+export const PROTOCOL_VERSION = 24;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
@@ -113,7 +113,14 @@ export interface JoinInfo {
   askedOf?: string;
   /** The map to open the match on, for one who opens it. The server takes them in nowhere else while it is another one. */
   scenario?: string;
+  /** Look for an opponent: the server picks the map and the nation. */
+  versus?: boolean;
+  /** An opponent was being looked for in that seat when the server was last heard of. */
+  sought?: boolean;
 }
+
+/** What tells a second try of this page from a rival, before the server has given it a token. */
+const madeUp = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 /**
  * The way back in after `w`: to the faction it seated us in. The map is the room's by now. The nation is another one than we joined when the player moved in the
@@ -141,7 +148,10 @@ export function loadSession(storage: SessionStorageLike): SavedSession | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as Partial<SavedSession>;
     if (typeof s.matchId !== "string" || typeof s.faction !== "string" || typeof s.playerName !== "string") return null;
-    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "", ...(s.beside === true && { beside: true }), ...(typeof s.askedOf === "string" && { askedOf: s.askedOf }) };
+    return {
+      matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "", ...(s.sought && { sought: true }),
+      ...(s.beside === true && { beside: true }), ...(typeof s.askedOf === "string" && { askedOf: s.askedOf }),
+    };
   } catch {
     return null;
   }
@@ -444,7 +454,8 @@ export class Session {
       case "fatal":
         this.stopped = true;
         // On another map the seat may be there still, in the nation a partner was moved to: the token is the way back.
-        if (this.fatalError?.code !== ErrorCode.UNKNOWN_FACTION) clearSession(this.opts.storage);
+        // Not so after a search for an opponent that was given up.
+        if (this.fatalError?.code !== ErrorCode.UNKNOWN_FACTION || this.join.sought) clearSession(this.opts.storage);
         if (this.fatalError) this.events.fatal?.(this.fatalError);
         break;
     }
@@ -475,6 +486,7 @@ export class Session {
         this.seen = null;
         s.welcome(m.msg.value);
         this.join = seatedAs(this.join, m.msg.value);
+        this.join.sought = s.status?.searchLeft !== undefined;
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
@@ -490,6 +502,10 @@ export class Session {
         break;
       case "matchStatus":
         s.setStatus(m.msg.value);
+        if (this.join.sought && s.status?.searchLeft === undefined) {
+          this.join.sought = false;
+          saveSession(this.opts.storage, { ...this.join, token: s.token });
+        }
         break;
       case "commandResult":
         if (plan) s.planned(plan); // of a corps that is not dissolved after all
@@ -527,6 +543,7 @@ export class Session {
 
   /** Of no use for another nation than it was given for, unless the seat was moved there with a partner. */
   private token(): string {
+    if (this.join.versus) return madeUp();
     const saved = loadSession(this.opts.storage);
     return saved?.matchId === this.join.matchId ? saved.token : "";
   }

@@ -88,16 +88,19 @@ pub struct Menu {
     pub maps: Vec<String>,
     /// 튜토리얼이 여는 지도. `maps` 가운데 하나다.
     pub tutorial: String,
+    /// 대전이 여는 지도. `maps` 가운데 하나다.
+    pub versus: String,
 }
 
 /// `dir`의 `menu.yaml`을 읽는다. 적힌 시나리오가 있는지는 읽을 때([`load`]) 안다.
 pub fn menu(dir: &Path) -> Result<Menu, LoadError> {
     let menu: Menu = read_yaml(&dir.join("menu.yaml"))?;
-    if !menu.maps.contains(&menu.tutorial) {
-        return Err(LoadError::Invalid(format!(
-            "menu: tutorial {:?} is not among the maps",
-            menu.tutorial
-        )));
+    for (what, map) in [("tutorial", &menu.tutorial), ("versus", &menu.versus)] {
+        if !menu.maps.contains(map) {
+            return Err(LoadError::Invalid(format!(
+                "menu: {what} {map:?} is not among the maps"
+            )));
+        }
     }
     Ok(menu)
 }
