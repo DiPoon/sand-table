@@ -118,6 +118,8 @@ export const S = {
     /** To one who was picking a match of their own when somebody else opened one. */
     first: (host: string) => `${subject(host)} 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다.`,
     gone: (player: string) => `고르던 나라에는 ${subject(player)} 들어갔습니다. 다른 나라를 고르세요.`,
+    /** To one whose own nation that is: they led it together. */
+    partnerBack: (player: string) => `${subject(player)} 먼저 돌아왔습니다. 내 자리로 돌아가려면 함께 맡기를 누르세요.`,
     /** To one who had picked a nation, when the match turns out to be on another map. `again`: it has no such nation. */
     otherMap: (map: string, again: boolean) => `이 판의 지도는 ${map}입니다.${again ? " 나라를 다시 고르세요." : ""}`,
     /** To one who picks another map for a match of their own: what they had picked before does not go without a word. */
@@ -187,6 +189,8 @@ export const S = {
   factionRequired: "나라를 고르세요.",
   // No nation is left to join with
   noRoom: {
+    /** `led`: the computer leads some, and a new match would free them. */
+    share: (player: string, nation: string, led: boolean, host?: string) => `판이 이미 시작됐습니다. ${subject(player)} 맡은 ${nation}에 함께 맡기를 청하면 지금 들어갈 수 있습니다.${led ? ` 나라를 따로 맡으려면 ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요.` : ""}`,
     begun: (host?: string) => `판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
     ended: (host?: string) => `판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 다시 하기를 눌러 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
     people: "나라마다 사람이 있어 지금은 들어갈 수 없습니다. 누가 나가면 이 화면에서 바로 들어갈 수 있습니다.",
@@ -198,7 +202,7 @@ export const S = {
   // Lobby
   lobbyHeading: "대기실",
   lobbyWaiting: "호스트가 판을 시작하기를 기다리는 중입니다.",
-  lobbyFills: "시작하면 빈 나라는 컴퓨터가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.",
+  lobbyFills: "시작하면 빈 나라는 컴퓨터가 맡습니다. 나라를 따로 맡을 사람은 시작하기 전에 들어와야 합니다.",
   lobbyHostHint: "모두 모이면 시작하세요.",
   /** What the host sends to a friend. */
   invite: {
@@ -1799,7 +1803,7 @@ export const S = {
     [ErrorCode.TOO_MANY_PLAYERS]: "그 지도에는 나라가 모자랍니다. 대기실에서 사람이 앉은 나라가 더 많습니다.",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
-    [ErrorCode.JOIN_REFUSED]: "함께 맡기를 받아 주지 않았거나, 답할 사람이 나갔습니다. 다시 고르세요",
+    [ErrorCode.JOIN_REFUSED]: "함께 맡기를 받아 주지 않았거나, 답할 사람이 나갔습니다. 시작한 판이면 30초 뒤에 다시 청할 수 있습니다",
     [ErrorCode.NOT_YOUR_CHARGE]: "맡지 않은 것은 넘길 수 없습니다",
   } as Record<ErrorCode, string>,
   /** The numbers of `?perf=1`: mean and worst of the last seconds, in ms. */

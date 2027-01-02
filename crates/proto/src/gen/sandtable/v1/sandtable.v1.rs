@@ -81,7 +81,8 @@ pub struct Hello {
     #[prost(string, tag="6")]
     pub scenario: ::prost::alloc::string::String,
     /// If somebody leads the faction already: ask them to lead it together, and wait. Either a Welcome comes or an error
-    /// (JOIN_REFUSED, FACTION_TAKEN). In a match that runs, only who had a seat there may ask, by their name.
+    /// (JOIN_REFUSED, FACTION_TAKEN). A match that runs goes on meanwhile. In one that ended, only who had a seat there may ask, by
+    /// their name.
     #[prost(bool, tag="8")]
     pub beside: bool,
 }

@@ -679,6 +679,7 @@ impl Room {
             for index in 0..self.nations.len() {
                 if over || self.state.factions[index].defeat.is_some() {
                     self.nations[index].opponent = None;
+                    self.turn_away_late(FactionId::from_index(index));
                 }
             }
         }
@@ -1235,7 +1236,8 @@ impl Room {
                     name: faction.name.clone(),
                     partners: seated.collect(),
                     missing,
-                    shares: player.is_some() && self.takes_newcomers(index),
+                    shares: player.is_some()
+                        && self.free_seat(FactionId::from_index(index)).is_some(),
                     away,
                     player,
                     opponent: nation.led,

@@ -2561,7 +2561,7 @@ export class Game {
     this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
     this.renew.hidden = !this.store.isHost || this.store.status?.phase !== MatchPhase.RUNNING;
     this.renew.disabled = this.conn !== "open";
-    this.newcomer.hidden = this.renew.hidden || !this.store.status?.newcomer;
+    this.newcomer.hidden = this.renew.hidden || !this.store.status?.newcomer || this.store.requests.length > 0; // who asks has a row of their own
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start, this.guide.on, this.opened);

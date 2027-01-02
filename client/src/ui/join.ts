@@ -76,8 +76,11 @@ export interface Room { kind: "" | "full" | "over" | "away"; text: string }
 
 /** `said`: what it was before. `mine`: the names of who is asking, as far as is known. */
 export function noRoom({ phase, host, factions }: MatchInfo, said: Room, mine: string[]): Room {
-  if (factions.some((f) => asksFor(f, mine)) && factions.every((f) => f.taken)) return { kind: "", text: "" };
   if (factions.every((f) => f.taken)) {
+    const open = factions.find((f) => asksFor(f, mine));
+    if (open && (phase === "LOBBY" || seatIn(open, mine))) return { kind: "", text: "" };
+    // Somebody new to a match that runs may ask to lead a nation with who has it, or wait for one of their own.
+    if (open) return { kind: "full", text: S.noRoom.share(open.player ?? "?", open.name || open.key, factions.some((f) => f.opponent), host) };
     // A new match takes the nations from the computer, but not from people.
     const why = !factions.some((f) => f.opponent) ? S.noRoom.people : phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
     return { kind: "full", text: why };
@@ -481,7 +484,13 @@ export class JoinScreen {
       } else if (lost && this.way === "custom") news.push(S.title.notThere);
       this.build(info, list);
     }
-    const gone = info.factions.find((f) => f.key === this.choice && f.taken && !(this.asking === f.key && asksFor(f, mine)));
+    // Whoever was to be asked is lost. To sit down in their place is something else, and not for the same press.
+    if (this.asking && info.factions.some((f) => f.key === this.asking && !f.taken && f.away)) this.choice = "";
+    const held = info.factions.find((f) => f.key === this.choice && f.taken && !(this.asking === f.key && asksFor(f, mine)));
+    // A partner who was away as well may be back first. The seat beside them is still this player's.
+    const back = held && asksFor(held, mine) && seatIn(held, mine);
+    if (back) news.push(S.title.partnerBack(held.player ?? "?"));
+    const gone = back ? undefined : held;
     if (gone) {
       this.choice = "";
       if (gone.player) news.push(S.title.gone(gone.player));
@@ -491,6 +500,11 @@ export class JoinScreen {
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
     this.beside = this.way === "guest" ? (info.factions.find((f) => f.taken && !f.opponent && seatIn(f, mine))?.key ?? "") : "";
     this.choice ||= this.own || this.beside;
+    // The one way into a match that runs is picked, so that the button says what it does.
+    if (!this.choice && phase === MatchPhase.RUNNING && info.factions.every((f) => f.taken)) {
+      const ways = info.factions.filter((f) => asksFor(f, mine));
+      if (ways.length === 1) this.choice = ways[0].key;
+    }
     if (this.beside && this.message.textContent === S.error[ErrorCode.UNKNOWN_FACTION]) {
       const there = info.factions.find((f) => f.key === this.beside)!;
       this.message.textContent = S.title.movedSeat(there.name || there.key);

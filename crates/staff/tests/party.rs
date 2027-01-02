@@ -775,6 +775,53 @@ fn a_division_goes_into_the_corps_of_a_friend() {
     assert!(!has(0) && has(1));
 }
 
+/// 혼자 하던 판에 늦게 온 친구가 맡은 것 없이 앉아도, 하던 작전은 틱마다 그대로다.
+#[test]
+fn a_friend_who_comes_late_changes_nothing_of_what_goes_on() {
+    let mut marches = 0;
+    for seed in 0..12_u64 {
+        let world = worlds::random(seed);
+        let map = Map::of(&world);
+        let mut engine = Engine::new(world.clone());
+        let us = FactionId::from_index(0);
+        // 친구가 오지 않는 판과 오는 판.
+        let mut games = [false, true].map(|comes| {
+            let state = engine.initial_state(seed);
+            let view = View::build(&world, &state, us);
+            let staff = Staff::restart(map.clone(), us, &view, &[], None);
+            (comes, state, staff)
+        });
+        let mut script = Script::new(us, seed, Mood::Everything);
+        for tick in 0..200 {
+            let view = View::build(&world, &games[0].1, us);
+            let orders = script.orders(&world, &view, &mut games[0].2);
+            for (comes, state, staff) in &mut games {
+                for order in &orders {
+                    let _ = staff.order(order);
+                }
+                if *comes && tick == 60 + seed {
+                    let table = Table::deal(&view, 1);
+                    let friend = Share {
+                        seat: 2,
+                        charge: table.charge(&view, 1),
+                        plans: None,
+                    };
+                    let all = table.charge(&view, 0);
+                    staff.share(&view, &[], Some(all), vec![friend]);
+                }
+                let given = latest(staff.commands()).into_iter();
+                let given: Vec<_> = given.map(|order| Command { faction: us, order }).collect();
+                marches += given.len();
+                engine.step(state, &given);
+                staff.observe(&View::build(&world, state, us));
+            }
+            let [alone, joined] = &games;
+            assert_eq!(alone.1.hash(), joined.1.hash(), "seed {seed}, tick {tick}");
+        }
+    }
+    assert!(marches > 100, "{marches}");
+}
+
 /// 친구가 떠나 혼자가 되면 모두 내 것이고, 걸어 둔 것이 그대로 이어진다.
 #[test]
 fn the_one_who_is_left_goes_on_with_everything() {

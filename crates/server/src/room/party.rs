@@ -13,7 +13,7 @@ use crate::crew::{Handed, NotYours, Place, SeatId};
 use crate::message::{
     Charges, ErrorCode, ErrorMessage, HandedOver, JoinRequest, Outgoing, Phase, SeatInfo,
 };
-use crate::nation::{Asking, Caller, Seat, Turn};
+use crate::nation::{Asking, Caller, Nation, Seat, Turn};
 use crate::shelf::File;
 
 /// 한 나라를 함께 맡을 수 있는 사람의 수. 자료의 꼴은 이 수를 모른다.
@@ -67,7 +67,15 @@ impl Room {
     /// 누가 맡고 있는 나라에 함께 앉기를 청한다. 답이 올 때까지 접속을 열어 둔다.
     pub(super) fn ask(&mut self, faction: FactionId, caller: Caller) {
         let full = self.seat_to_give(faction, &caller.name).is_none();
-        let asking = &mut self.nations[faction.index()].asking;
+        let Nation {
+            asking, declined, ..
+        } = &mut self.nations[faction.index()];
+        // 지휘하는 사람을 거듭 부르지 못하게 한다. 이름을 바꾸면 지나가므로, 막는 것이 아니라 줄이는 것이다.
+        if self.phase == Phase::Running && declined.iter().any(|(_, name)| *name == caller.name) {
+            let why = "the request was turned down a moment ago";
+            caller.refuse(ErrorCode::JoinRefused, why);
+            return;
+        }
         if full || asking.len() >= MOST_ASKING {
             caller.refuse(ErrorCode::FactionTaken, "nobody else can join the faction");
             return;
@@ -78,30 +86,51 @@ impl Room {
             request: self.requests,
             caller,
         });
+        // 기다린다던 사람이 이 사람일 수 있다. 다른 사람이면 곧 다시 말한다.
+        self.set_newcomer(false);
     }
 
     /// `name`이 함께 앉으면 어느 자리인가. 줄 자리가 없으면 `None`이다.
     ///
-    /// 이름이 같은 빈자리가 있으면 돌아온 사람이라 언제나 그 자리다. 새로 오는 사람은 대기실에서만 받는다.
+    /// 이름이 같은 빈자리가 있으면 돌아온 사람이라 언제나 그 자리다. 새로 오는 사람의 것은 [`Room::free_seat`]이다.
     fn seat_to_give(&self, faction: FactionId, name: &str) -> Option<SeatId> {
-        let seats = &self.nations[faction.index()].seats;
-        let free = |seat: &Seat| seat.player.is_none();
-        let own = seats.iter().position(|seat| seat.was_left_by(name));
-        let other = || {
-            if self.phase != Phase::Lobby {
-                return None;
-            }
-            let fresh = (seats.len() < MOST_SEATS).then_some(seats.len());
-            seats.iter().position(free).or(fresh)
-        };
-        own.or_else(other).map(SeatId::from_index)
+        let seats = self.nations[faction.index()].seats.iter();
+        let own = seats.enumerate().find(|(_, s)| s.was_left_by(name));
+        own.map(|(i, _)| SeatId::from_index(i))
+            .or_else(|| self.free_seat(faction))
     }
 
-    /// 이 나라에 앉던 적이 없는 사람도 함께 앉기를 청할 수 있는가.
-    pub(super) fn takes_newcomers(&self, index: usize) -> bool {
-        let seats = &self.nations[index].seats;
-        let free = seats.len() < MOST_SEATS || seats.iter().any(|s| s.player.is_none());
-        self.phase == Phase::Lobby && free
+    /// 이 나라에 앉던 적이 없는 사람에게 줄 자리. 없으면 `None`이고, 그때는 청할 수도 없다.
+    ///
+    /// 대기실에서는 빈 자리면 된다. 흐르는 판에서 비운 자리에는 그 사람의 군단과 계획이 남아 있으므로, 스스로 나갔고 맡은 것이 없는
+    /// 사람의 것만 준다. 끝난 판과 진 나라에는 새로 앉을 까닭이 없다.
+    pub(super) fn free_seat(&self, faction: FactionId) -> Option<SeatId> {
+        let nation = &self.nations[faction.index()];
+        let defeated = self.state.factions[faction.index()].defeat.is_some();
+        if self.phase == Phase::Ended || defeated {
+            return None;
+        }
+        let free = |(i, seat): &(usize, &Seat)| {
+            let holds = || !nation.crew.all_of(SeatId::from_index(*i)).is_empty();
+            let left = !seat.used || (seat.quit && !holds());
+            seat.player.is_none() && (self.phase == Phase::Lobby || left)
+        };
+        let old = nation.seats.iter().enumerate().find(free);
+        let fresh = (nation.seats.len() < MOST_SEATS).then_some(nation.seats.len());
+        old.map(|(i, _)| i).or(fresh).map(SeatId::from_index)
+    }
+
+    /// 거절당한 청의 번호. 그 사람은 한동안 다시 청하지 못한다. 얼마나인지는 루프가 정하고, 다 지났으면 [`Room::forgive`]를 부른다.
+    pub fn declined(&self) -> Vec<u32> {
+        let declined = self.nations.iter().flat_map(|nation| &nation.declined);
+        declined.map(|&(request, _)| request).collect()
+    }
+
+    /// 이 청을 거절당한 사람이 다시 청할 수 있다.
+    pub fn forgive(&mut self, request: u32) {
+        for nation in &mut self.nations {
+            nation.declined.retain(|&(declined, _)| declined != request);
+        }
     }
 
     /// 기다리는 청이 있는데 답할 사람이 다 떠난 나라. 번호 순이다.
@@ -140,6 +169,8 @@ impl Room {
         }
         let Asking { caller, .. } = self.nations[faction.index()].asking.remove(at);
         if !accept {
+            let declined = &mut self.nations[faction.index()].declined;
+            declined.push((request, caller.name.clone()));
             caller.refuse(ErrorCode::JoinRefused, "the request was turned down");
             return;
         }
@@ -159,7 +190,7 @@ impl Room {
             // 서버가 대기실에서 꺼졌으면 그때 둘째였던 사람의 것이 디스크에 남아 있다.
             self.forget_plans(Place { faction, seat });
         } else if nation.seats[seat.index()].name != caller.name {
-            // 대기실에서 떠난 사람의 자리다. 그 사람이 맡았던 것까지 주지는 않는다.
+            // 떠난 사람의 자리다. 그 사람이 맡았던 것까지 주지는 않는다.
             self.resign(Place { faction, seat }, place.seat);
             forgotten = self.forget_plans(Place { faction, seat });
         }
@@ -169,12 +200,13 @@ impl Room {
         }
     }
 
-    /// 이제 줄 자리가 없는 청을 거절한다. 자리가 찼거나 판이 시작됐을 때 부른다. 시작한 판에서는 돌아온 사람의 것만 남는다.
+    /// 이제 줄 자리가 없는 청을 거절한다. 자리가 찼거나, 판이 시작되거나 끝났거나, 나라가 졌을 때 부른다.
     pub(super) fn turn_away_late(&mut self, faction: FactionId) {
         let index = faction.index();
         let asking = std::mem::take(&mut self.nations[index].asking);
         for asked in asking {
             let full = self.seat_to_give(faction, &asked.caller.name).is_none();
+            // 컴퓨터가 맡은 나라에는 거기 앉던 사람도 돌아가지 못한다.
             if full || self.nations[index].led {
                 let why = "nobody else can join the faction any more";
                 asked.caller.refuse(ErrorCode::FactionTaken, why);
@@ -579,7 +611,7 @@ impl Room {
             return;
         }
         if let Some(shelf) = &self.shelf {
-            let record = |nation: &crate::nation::Nation| {
+            let record = |nation: &Nation| {
                 let names = nation.seats.iter().map(|seat| seat.name.clone());
                 nation.crew.record(names.collect())
             };

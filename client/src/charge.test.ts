@@ -198,4 +198,16 @@ describe("a nation that somebody leads, before joining", () => {
     expect(noRoom(info(nation()), none, []).kind).toBe("full");
     expect(noRoom(info(nation({ shares: true })), none, []).kind).toBe("");
   });
+
+  it("is the first way into a match that runs, before a new one", () => {
+    const none = { kind: "" as const, text: "" };
+    const late = (...factions: MatchInfo["factions"]) => ({ ...info(...factions), phase: "RUNNING" });
+    const led = { key: "red", name: "적국", taken: true, opponent: true };
+    const text = (...factions: MatchInfo["factions"]) => noRoom(late(...factions), none, ["영희"]);
+    expect(text(nation({ shares: true }), led)).toEqual({ kind: "full", text: S.noRoom.share("민수", "청국", true, "민수") });
+    expect(text(nation({ shares: true }), led).text).toMatch(/함께 맡기를 청하면 지금.*새 판을 열어/);
+    expect(text(nation({ shares: true }), nation({ key: "red" })).text, "a new match frees none").not.toContain("새 판");
+    expect(text(nation(), led).text).toBe(S.noRoom.begun("민수"));
+    expect(text(nation({ missing: ["영희"] }), led), "it is theirs").toEqual(none);
+  });
 });

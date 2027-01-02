@@ -69,7 +69,7 @@ export interface PartyActions {
 /** Those who ask to come in, what somebody left behind who is away, and who has nothing to lead. */
 export class PartyRows {
   readonly root: HTMLElement;
-  private shown = "";
+  private readonly rows = new Map<string, HTMLElement>();
 
   constructor(parent: HTMLElement, private readonly actions: PartyActions) {
     this.root = el("div", "party-rows", parent);
@@ -80,12 +80,17 @@ export class PartyRows {
   update(store: Store) {
     const rows = rowsOf(store);
     this.root.hidden = !rows.length;
-    const key = JSON.stringify(rows.map((r) => [r.key, r.text]));
-    if (key === this.shown) return; // a button under the pointer stays where it is
-    this.shown = key;
-    this.root.replaceChildren();
-    for (const { text, buttons } of rows) {
+    // A row that is there stays as it is, and a new one goes under it: a press on its button may be under way.
+    const keys = new Map(rows.map((r) => [JSON.stringify([r.key, r.text]), r]));
+    for (const [key, row] of this.rows) {
+      if (keys.has(key)) continue;
+      row.remove();
+      this.rows.delete(key);
+    }
+    for (const [key, { text, buttons }] of keys) {
+      if (this.rows.has(key)) continue;
       const row = el("div", "party-row", this.root);
+      this.rows.set(key, row);
       el("span", "", row, text);
       for (const { label, primary, act } of buttons) {
         const b = el("button", primary ? "primary" : "", row);

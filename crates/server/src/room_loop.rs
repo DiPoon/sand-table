@@ -56,11 +56,14 @@ const NEWCOMER_GONE: Duration = Duration::from_secs(6);
 /// 기다린다는 말을 방에 전하는 간격. 누가 쏟아 물어도 방은 이만큼에 한 번만 깬다.
 const KNOCK_INTERVAL: Duration = Duration::from_secs(1);
 
+/// 흐르는 판에 함께 앉기를 청했다가 거절당한 사람이 다시 청할 수 있을 때까지. 지휘하는 사람이 거듭 불리지 않을 만큼이다.
+const ASK_AGAIN: Duration = Duration::from_secs(30);
+
 /// 무엇마다 언제까지 기다리는가. 기다리기 시작할 때 한 번 정하고, 그동안의 틱마다 미루지 않는다. 더 기다리지 않는 것은 빠진다.
-fn keep_waiting<K: Ord>(waits: &mut BTreeMap<K, Instant>, now: Vec<K>) {
+fn keep_waiting<K: Ord>(waits: &mut BTreeMap<K, Instant>, now: Vec<K>, wait: Duration) {
     let ends = now.into_iter().map(|key| {
         let end = waits.get(&key).copied();
-        (key, end.unwrap_or_else(|| Instant::now() + RETURN_WAIT))
+        (key, end.unwrap_or_else(|| Instant::now() + wait))
     });
     *waits = ends.collect();
 }
@@ -158,15 +161,19 @@ async fn run(
     let mut waits: BTreeMap<Place, Instant> = BTreeMap::new();
     // 답할 사람이 없어진 나라의 청을 언제까지 두는가.
     let mut unanswered: BTreeMap<FactionId, Instant> = BTreeMap::new();
+    // 거절당한 사람이 언제부터 다시 청할 수 있는가.
+    let mut declined: BTreeMap<u32, Instant> = BTreeMap::new();
     // 들어올 자리가 없어 기다리는 사람을 언제까지 있는 것으로 보는가.
     let mut newcomer_until: Option<Instant> = None;
     loop {
         // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
         seat::fill(&mut room, &seats);
         room.settle();
-        keep_waiting(&mut waits, room.awaited());
-        keep_waiting(&mut unanswered, room.unanswered());
+        keep_waiting(&mut waits, room.awaited(), RETURN_WAIT);
+        keep_waiting(&mut unanswered, room.unanswered(), RETURN_WAIT);
+        keep_waiting(&mut declined, room.declined(), ASK_AGAIN);
         let (returns, answers) = (first_end(&waits), first_end(&unanswered));
+        let forgiven = first_end(&declined);
         let running = room.is_running();
         let tick_first = running && handled >= MOST_BETWEEN_TICKS && Instant::now() >= next_tick;
         tokio::select! {
@@ -212,6 +219,11 @@ async fn run(
             () = tokio::time::sleep_until(answers.map_or(next_tick, |(end, _)| end)), if answers.is_some() => {
                 if let Some((_, faction)) = answers {
                     room.turn_away_unanswered(faction);
+                }
+            }
+            () = tokio::time::sleep_until(forgiven.map_or(next_tick, |(end, _)| end)), if forgiven.is_some() => {
+                if let Some((_, request)) = forgiven {
+                    room.forgive(request);
                 }
             }
             // 핸들이 모두 사라지면 오류가 오고, 그때는 이 갈래를 건너뛴다. 끝내는 것은 위의 `events`가 한다.
@@ -551,6 +563,46 @@ mod tests {
         assert_eq!(heard(&mut asked), None, "새로 기다린다");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(heard(&mut asked), Some(ErrorCode::JoinRefused));
+        task.abort();
+    }
+
+    /// 흐르는 판에서 거절당한 사람은 30초 뒤에 다시 청할 수 있다. 그동안 다시 청해도 더 길어지지 않는다.
+    #[tokio::test(start_paused = true)]
+    async fn who_was_turned_down_may_ask_again_after_thirty_seconds() {
+        let hour = Duration::from_secs(3600);
+        let (handle, task) = spawn(open(None, hour), std::future::pending());
+        let join = async |client, name: &str, beside| {
+            let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
+            let event = Event::Join {
+                client,
+                name: name.into(),
+                faction: "azure".into(),
+                token: String::new(),
+                beside,
+                scenario: None,
+                outbox,
+                dropped: oneshot::channel().0,
+            };
+            assert!(handle.send(event).await);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            queue
+        };
+        let _first = join(HOST, "ann", false).await;
+        assert!(handle.send(Event::Start { client: HOST }).await);
+        let _asked = join(GUEST, "ben", true).await;
+        let no = Event::AnswerJoin {
+            client: HOST,
+            request: 1,
+            accept: false,
+        };
+        assert!(handle.send(no).await);
+        let refused = |queue: &mut outbox::Queue| matches!(queue.try_recv(), Ok(Outgoing::Error(e)) if e.code == ErrorCode::JoinRefused);
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert!(refused(&mut join(ClientId(3), "ben", true).await));
+        tokio::time::sleep(Duration::from_millis(14_900)).await;
+        assert!(refused(&mut join(ClientId(4), "ben", true).await));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!refused(&mut join(ClientId(5), "ben", true).await));
         task.abort();
     }
 
