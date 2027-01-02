@@ -146,6 +146,8 @@ async fn run(
         // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
         seat::fill(&mut room, &seats);
         room.settle();
+        // 지도가 바뀌면 나라의 수도 바뀐다. 그때는 기다리는 사람이 없다.
+        waits.resize(room.world().factions.len(), None);
         // 기다리기 시작할 때 한 번 정하고, 그동안의 틱마다 미루지 않는다.
         for (index, wait) in waits.iter_mut().enumerate() {
             *wait = room
@@ -170,7 +172,9 @@ async fn run(
                 let Some(event) = event else { break };
                 let interval = room.interval();
                 room.handle(event);
-                let written = if room.rematch_wanted() {
+                let written = if room.map_wanted() {
+                    tokio::task::block_in_place(|| room.change_map())
+                } else if room.rematch_wanted() {
                     tokio::task::block_in_place(|| room.rematch())
                 } else if room.limit_unsaved() {
                     tokio::task::block_in_place(|| room.save_time_limit())
@@ -240,6 +244,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+    use crate::maps::Maps;
     use crate::message::{ErrorMessage, Outgoing, Pause, Status};
     use crate::outbox::{self, OUTBOX_CAPACITY};
     use crate::room::{ClientId, RoomConfig};
@@ -255,10 +260,9 @@ mod tests {
     fn open(dir: Option<PathBuf>, interval: Duration) -> Room {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         Room::open(RoomConfig {
-            policies: Vec::new(),
             fill: false,
             id: "m".into(),
-            world: data::load(&data, "sample").unwrap(),
+            maps: Maps::only(data::load(&data, "sample").unwrap(), Vec::new()),
             seed: 1,
             dir,
             hash_interval: 1,
@@ -293,6 +297,7 @@ mod tests {
                 name: faction.into(),
                 faction: faction.into(),
                 token: String::new(),
+                scenario: None,
                 outbox,
                 dropped,
             };
@@ -387,6 +392,7 @@ mod tests {
                 name: name.into(),
                 faction: faction.into(),
                 token: String::new(),
+                scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -463,6 +469,7 @@ mod tests {
                 name: faction.into(),
                 faction: faction.into(),
                 token: String::new(),
+                scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -501,6 +508,7 @@ mod tests {
             name: "a".into(),
             faction: "azure".into(),
             token: String::new(),
+            scenario: None,
             outbox,
             dropped: oneshot::channel().0,
         };
@@ -571,6 +579,7 @@ mod tests {
                 name: "a".into(),
                 faction: "azure".into(),
                 token: String::new(),
+                scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
             };

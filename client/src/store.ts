@@ -691,6 +691,8 @@ export interface Status {
   hostFaction: number; // 0 = nobody connected
   /** Somebody waits on the join screen, and could join a new match. */
   newcomer: boolean;
+  /** The map of the match, by the name of its scenario. */
+  scenario: string;
   players: Player[];
   /** In the lobby: opponents take the factions nobody holds at the start. */
   fillWithOpponents: boolean;
@@ -890,6 +892,7 @@ export function statusFrom(s: MatchStatus): Status {
     hostFaction: s.hostFaction,
     timeLimit: Number(s.timeLimit),
     newcomer: s.newcomer,
+    scenario: s.scenario,
     players: s.players.map((p) => ({ factionId: p.factionId, name: p.name, absence: p.absence, reading: p.reading })),
     fillWithOpponents: s.fillWithOpponents,
     opponents: [...s.opponents],
@@ -1072,14 +1075,35 @@ export class Store {
     if (!this.static || this.static.dataHash !== next.dataHash) {
       this.static = next;
       this.designator.setMap(w.static);
+      this.clearView();
     }
     this.factionId = w.factionId;
     this.token = w.sessionToken;
     this.matchKey = w.matchKey;
     this.status = w.status ? statusFrom(w.status) : null;
     this.pendingCommands = w.pendingCommands;
-    // The old view stays drawn until the snapshot that always follows replaces it.
+    // On the same map the old view stays drawn until the snapshot replaces it. Another welcome may come before that.
     this.emit("welcome");
+  }
+
+  /** What was seen on another map has no place on this one: until the snapshot comes there is nothing to draw. */
+  private clearView() {
+    this.tick = -1;
+    this.provinces = [];
+    this.divisions = [];
+    this.corpsViews = [];
+    this.rails = [];
+    this.sends = [];
+    this.segments = [];
+    this.losses = [];
+    this.uses.clear();
+    this.scores = [];
+    this.whole = false;
+    this.lastRemoved = [];
+    this.lastFallen = [];
+    this.takeFaction(undefined);
+    this.plan = undefined;
+    this.layPlan();
   }
 
   /** The staff changed its plan between two views. */

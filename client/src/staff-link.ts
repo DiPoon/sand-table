@@ -24,7 +24,7 @@ export type Asked =
   | { start: Begin }
   | { order: [seq: number, order: Uint8Array, posts: boolean, seen: Seen] }
   | { orders: [orders: Numbered[], seen: Seen] }
-  | { send: [message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen] }
+  | { send: [message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen | null] }
   | { reconnect: number }
   | { leave: true }
   | { stop: true };
@@ -117,7 +117,7 @@ export class StaffThread implements LinePort {
     this.post({ orders: [batch.orders, batch.seen] }, batch.orders.map(([, order]) => order.buffer as ArrayBuffer));
   }
 
-  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen) {
+  send(message: Uint8Array<ArrayBuffer>, seq: number, seen: Seen | null) {
     this.post({ send: [message, seq, seen] }, [message.buffer]);
   }
 

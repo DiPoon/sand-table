@@ -124,6 +124,7 @@ impl Host {
             faction: "azure".into(),
             player_name: "azure".into(),
             session_token: String::new(),
+            ..Default::default()
         }))
         .await;
         host.wait_for_match().await;

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use tower_http::services::ServeDir;
 
+use crate::maps::Maps;
 use crate::message::Phase;
 use crate::room::{ClientId, Event, MOST_KEPT};
 use crate::room_loop::RoomHandle;
@@ -34,13 +35,11 @@ pub(crate) fn read_limit(provinces: usize) -> usize {
     (64 << 10).max(provinces.saturating_mul(5).saturating_add(64))
 }
 
-/// 서버가 여는 방 하나와, 그 방의 클라이언트에 보낼 정적 데이터.
+/// 서버가 여는 방 하나.
 #[derive(Debug)]
 pub struct Hosted {
     /// 방에 말하는 통로.
     pub handle: RoomHandle,
-    /// `Welcome.static`과 `GET /api/map`. 판마다 한 번 만들어 둔다.
-    pub static_data: Arc<pb::StaticData>,
 }
 
 /// 모든 요청이 함께 보는 것.
@@ -48,14 +47,17 @@ pub struct Hosted {
 pub struct Server {
     /// 방 이름으로 찾는다.
     pub rooms: BTreeMap<String, Hosted>,
+    /// 방들이 함께 쓰는 지도.
+    pub maps: Arc<Maps>,
     next_client: AtomicU64,
 }
 
 impl Server {
-    /// 방들로 서버를 만든다.
-    pub fn new(rooms: BTreeMap<String, Hosted>) -> Server {
+    /// 방들과 지도들로 서버를 만든다.
+    pub fn new(rooms: BTreeMap<String, Hosted>, maps: Arc<Maps>) -> Server {
         Server {
             rooms,
+            maps,
             next_client: AtomicU64::new(1),
         }
     }
@@ -74,6 +76,7 @@ pub fn router(server: Arc<Server>, web: Option<&Path>) -> Router {
         .route("/ws", get(websocket))
         .route("/api/match", get(match_info))
         .route("/api/map", get(match_map))
+        .route("/api/menu", get(menu))
         .route(
             "/api/replay",
             post(replay).layer(DefaultBodyLimit::max(MOST_ASKED)),
@@ -89,14 +92,8 @@ pub fn router(server: Arc<Server>, web: Option<&Path>) -> Router {
 
 async fn websocket(ws: WebSocketUpgrade, State(server): State<Arc<Server>>) -> Response {
     // 아무 출처(origin)나 받는다. 쿠키로 하는 인증이 없어서 지킬 것이 없다.
-    let provinces = server
-        .rooms
-        .values()
-        .map(|room| room.static_data.provinces.len())
-        .max()
-        .unwrap_or_default();
     // 맡기는 계획은 다른 메시지보다 클 수 있다. 나머지는 세션이 `read_limit`까지만 받는다.
-    let limit = read_limit(provinces).max(MOST_KEPT + 128);
+    let limit = read_limit(server.maps.most_provinces()).max(MOST_KEPT + 128);
     ws.max_message_size(limit)
         .max_frame_size(limit)
         .on_upgrade(move |socket| session::run(socket, server))
@@ -109,6 +106,15 @@ struct MatchQuery {
     /// 들어올 자리가 없어 기다리는 화면이 묻는 것이면 `1`이다.
     #[serde(default)]
     waiting: u8,
+}
+
+#[derive(Deserialize)]
+struct MapQuery {
+    #[serde(default)]
+    id: String,
+    /// 볼 지도. 비우면 그 방의 지금 지도다.
+    #[serde(default)]
+    scenario: String,
 }
 
 /// `GET /api/match`의 본문.
@@ -188,21 +194,84 @@ async fn match_info(
             })
             .collect(),
     };
-    let mut response = axum::Json(body).into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    json(&body)
+}
+
+/// `GET /api/menu`의 본문: 들어오기 전에 고를 수 있는 지도.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MenuInfo {
+    /// 화면에 보이는 차례다.
+    pub maps: Vec<MapInfo>,
+    /// 서버를 켤 때 준 지도의 `scenario`. 아직 고른 적이 없는 사람에게 권한다.
+    pub first: String,
+    /// 튜토리얼이 여는 지도의 `scenario`. 없으면 JSON에 싣지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tutorial: Option<String>,
+}
+
+/// 지도 하나.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MapInfo {
+    /// 시나리오의 이름.
+    pub scenario: String,
+    /// 이 지도를 고르면 정해지는 제한 시간(틱). 0이면 없다.
+    pub time_limit: u64,
+    /// 진영 번호 순.
+    pub factions: Vec<NationInfo>,
+}
+
+/// 지도의 나라 하나.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NationInfo {
+    /// 진영의 키.
+    pub key: String,
+    /// 진영의 이름.
+    pub name: String,
+}
+
+/// `GET /api/menu`. 서버를 켤 때 읽은 것이라 판마다 다르지 않다.
+async fn menu(State(server): State<Arc<Server>>) -> Response {
+    let maps = server.maps.iter().map(|map| MapInfo {
+        scenario: map.scenario().into(),
+        time_limit: map.world.time_limit.unwrap_or(0),
+        factions: map
+            .world
+            .factions
+            .iter()
+            .map(|f| NationInfo {
+                key: f.key.clone(),
+                name: f.name.clone(),
+            })
+            .collect(),
+    });
+    json(&MenuInfo {
+        maps: maps.collect(),
+        first: server.maps.first().scenario().into(),
+        tutorial: server.maps.tutorial().map(Into::into),
+    })
+}
+
+/// JSON 하나를 본문으로. 브라우저가 묵은 것을 보이지 않게 한다.
+fn json(body: &impl Serialize) -> Response {
+    let headers = [(header::CACHE_CONTROL, "no-store")];
+    (headers, axum::Json(body)).into_response()
 }
 
 /// `GET /api/map`의 본문: 참가하면 `Welcome`에 실려 올 정적 데이터를 그대로, protobuf로.
 ///
-/// 방을 열 때 시나리오와 지도에서 만들어 둔 것이라 판이 어떻게 흘렀는지는 들어 있지 않다.
-async fn match_map(Query(query): Query<MatchQuery>, State(server): State<Arc<Server>>) -> Response {
+/// `scenario`를 붙이면 아직 열지 않은 지도도 준다. 켤 때 시나리오와 지도에서 만들어 둔 것이라 판이 어떻게 흘렀는지는 들어 있지 않다.
+async fn match_map(Query(query): Query<MapQuery>, State(server): State<Arc<Server>>) -> Response {
     let Some(hosted) = server.rooms.get(&query.id) else {
         return (StatusCode::NOT_FOUND, "unknown match\n").into_response();
     };
-    protobuf(&*hosted.static_data)
+    let scenario = match query.scenario {
+        empty if empty.is_empty() => hosted.handle.info().scenario,
+        asked => asked,
+    };
+    match server.maps.get(&scenario) {
+        Some(map) => protobuf(&map.static_data),
+        None => (StatusCode::NOT_FOUND, "unknown map\n").into_response(),
+    }
 }
 
 /// protobuf 메시지 하나를 본문으로.

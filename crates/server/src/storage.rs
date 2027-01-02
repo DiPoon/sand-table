@@ -108,9 +108,13 @@ impl Storage {
     /// `header`는 이 서버가 쓸 헤더다. 있는 로그는 시드만 다를 수 있다: 있는 판의 시드는
     /// 서버의 옵션이 아니라 로그의 것을 쓴다(persistence.md §5의 1). 두 간격은 `Room::open`이
     /// 이미 검사했다(0이 아니고, 스냅샷 간격이 해시 간격의 배수다).
+    ///
+    /// `known`은 이 서버가 여는 지도마다의 헤더다. 지도를 바꾸다가 꺼졌으면 미리 써 둔 로그가 `header`와 다른 지도의 것일 수
+    /// 있다.
     pub fn open(
         dir: &Path,
         header: Header,
+        known: &[Header],
         engine: &mut Engine,
         hash_interval: u64,
         snapshot_interval: u64,
@@ -121,7 +125,7 @@ impl Storage {
         // 새 판을 열다가 꺼졌으면([`Storage::restart`]) 미리 써 둔 로그가 남아 있다. 끝난 판을
         // 이미 옮겼으면 그것이 이 방의 판이고, 아직이거나 쓰다 만 것이면 버린다.
         let next = next_dir(dir);
-        match look_at_next(&next, &header)? {
+        match look_at_next(&next, known)? {
             Some(NewLog::Whole) if !exists(dir)? => rename(&next, dir)?,
             Some(_) => remove_next(&next)?,
             None => {}
@@ -278,29 +282,30 @@ impl Storage {
         self.dir.join(LOG_FILE)
     }
 
-    /// 하던 판의 디렉토리를 옆으로 옮기고, 같은 시나리오의 새 판을 시드 `seed`로 시작한다
-    /// (persistence.md §5). `state`는 그 판의 지금 상태다. 끝나지 않은 판이어도 된다.
+    /// 하던 판의 디렉토리를 옆으로 옮기고 `header`의 새 판을 시작한다(persistence.md §5). 시드만 다르거나, 지도까지
+    /// 다르다. `state`는 그 판의 지금 상태다. 끝나지 않은 판이어도 된다. 한 틱도 흐르지 않은 대기실이면 남기지 않고 지운다.
     ///
     /// 새 로그를 옆에 다 써 둔 다음에 그 판을 옮긴다. 그래서 어느 순간에 꺼져도, 다시 켜면
     /// 그 판이거나 온전한 새 판이다([`Storage::open`]).
-    pub fn restart(self, state: &State, seed: u64) -> Result<Storage, PersistError> {
+    pub fn restart(self, state: &State, header: Header) -> Result<Storage, PersistError> {
         let dir = self.dir.clone();
-        let header = Header {
-            seed,
-            ..self.header.clone()
-        };
         let (hash_interval, snapshot_interval) = (self.hash_interval, self.snapshot_interval);
         // 파일을 모두 닫는다. 윈도우는 열린 파일이 있으면 옮기지 못한다. 잠금은 놓지 않고 새 판이 이어받는다.
         let lock = self.close(state)?;
         let next = next_dir(&dir);
-        if look_at_next(&next, &header)?.is_some() {
+        if look_at_next(&next, std::slice::from_ref(&header))?.is_some() {
             remove_next(&next)?;
         }
         create_dir(&next)?;
         drop(CommandLog::create(&next.join(LOG_FILE), &header)?);
         let kept = set_aside(&dir)?;
-        tracing::info!(dir = %kept.display(), "the last match was kept");
         rename(&next, &dir)?;
+        if state.tick > 0 {
+            tracing::info!(dir = %kept.display(), "the last match was kept");
+        } else if let Err(e) = std::fs::remove_dir_all(&kept) {
+            // 아무 일도 없던 대기실이 남을 뿐이다.
+            tracing::warn!(dir = %kept.display(), error = %e, "an empty lobby was left behind");
+        }
         let log = CommandLog::open(&dir.join(LOG_FILE))?.log;
         Ok(Storage::start(
             &dir,
@@ -494,6 +499,18 @@ fn set_aside(dir: &Path) -> Result<PathBuf, PersistError> {
     Ok(kept)
 }
 
+/// `dir`에 있는 판의 지도(시나리오의 이름). 판이 없거나 그 로그의 머리를 읽을 수 없으면 `None`이다: 까닭은 여는 쪽이 말한다.
+///
+/// 새 판을 열다가 꺼져 방의 디렉토리가 없으면, 미리 써 둔 새 판의 것이다([`Storage::restart`]).
+pub fn saved_scenario(dir: &Path) -> Result<Option<String>, PersistError> {
+    let home = match exists(dir)? {
+        true => dir.to_path_buf(),
+        false => next_dir(dir),
+    };
+    let header = persist::read_header(&home.join(LOG_FILE));
+    Ok(header.ok().map(|header| header.scenario))
+}
+
 /// 새 판의 로그를 미리 써 두는 자리. 끝난 판을 옮긴 뒤에 이름만 바꿔 방의 디렉토리로 쓴다.
 fn next_dir(dir: &Path) -> PathBuf {
     beside(dir, "next")
@@ -501,14 +518,17 @@ fn next_dir(dir: &Path) -> PathBuf {
 
 /// 새 판을 미리 써 두는 자리에 무엇이 있는가. 없으면 `None`이다.
 ///
-/// 부르는 쪽이 지우거나 이어받으므로, 그래도 **잃을 것이 없는 것만** 돌려준다: 이 방의 헤더(시드는
+/// 부르는 쪽이 지우거나 이어받으므로, 그래도 **잃을 것이 없는 것만** 돌려준다: 이 방의 헤더(`known` 가운데 하나이고, 시드는
 /// 달라도 된다)만 있는 새 로그와 그것을 쓰다 만 것(빈 자리도). [`Storage::restart`]가 이름을 바꾸기 전에
 /// 남기는 것은 이뿐이다. 레코드가 하나라도 있거나 모르는 것이 있으면, 같은 이름의 판이어도 오류다.
-fn look_at_next(next: &Path, header: &Header) -> Result<Option<NewLog>, PersistError> {
+fn look_at_next(next: &Path, known: &[Header]) -> Result<Option<NewLog>, PersistError> {
     let taken = |reason: String| {
         Err(PersistError::NextTaken {
             dir: next.to_path_buf(),
-            match_id: header.match_id.clone(),
+            match_id: known
+                .first()
+                .map(|h| h.match_id.clone())
+                .unwrap_or_default(),
             reason,
         })
     };
@@ -526,7 +546,16 @@ fn look_at_next(next: &Path, header: &Header) -> Result<Option<NewLog>, PersistE
         if entry.file_name() != LOG_FILE || !entry.file_type().map_err(io(&path))?.is_file() {
             return taken(format!("it holds {:?}", entry.file_name()));
         }
-        match new_log(&path, header)? {
+        let mut seen = None;
+        for header in known {
+            // 쓰다 만 것은 여러 지도의 것으로 보일 수 있다. 다 쓰인 것은 하나뿐이다.
+            match new_log(&path, header)? {
+                Some(NewLog::Whole) => seen = Some(NewLog::Whole),
+                Some(NewLog::Torn) => seen = seen.or(Some(NewLog::Torn)),
+                None => {}
+            }
+        }
+        match seen {
             Some(log) => found = log,
             None => return taken("its log is not a new, empty one of this match".into()),
         }

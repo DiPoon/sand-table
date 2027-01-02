@@ -5,10 +5,11 @@
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientMessage {
     /// The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
-    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello,
+    /// LeaveMatch and SetScenario need none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -39,6 +40,10 @@ pub mod client_message {
         LeaveMatch(super::LeaveMatch),
         #[prost(message, tag="13")]
         SetReading(super::SetReading),
+        #[prost(message, tag="14")]
+        SetScenario(super::SetScenario),
+        #[prost(message, tag="15")]
+        TakeFaction(super::TakeFaction),
     }
 }
 /// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
@@ -67,6 +72,24 @@ pub struct Hello {
     /// optional: replaces a live connection of the same player
     #[prost(string, tag="5")]
     pub session_token: ::prost::alloc::string::String,
+    /// The name of the map the faction is of; empty = whichever the match is on. In a lobby or an ended match nobody is in, this
+    /// opens the map first. In a match of others that is on another map, it is refused (WRONG_SCENARIO).
+    #[prost(string, tag="6")]
+    pub scenario: ::prost::alloc::string::String,
+}
+/// Change the map of the match, in the lobby. Only the host. Everybody gets a new Welcome, with the faction they sit in now.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetScenario {
+    /// one of GET /api/menu
+    #[prost(string, tag="1")]
+    pub scenario: ::prost::alloc::string::String,
+}
+/// Move to another faction that nobody holds, in the lobby. Whoever moved gets a new Welcome.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TakeFaction {
+    /// faction key
+    #[prost(string, tag="1")]
+    pub faction: ::prost::alloc::string::String,
 }
 /// What a player does in the match. The server carries these out without a plan of its own: it
 /// finds no way for a division and knows no operations. Those are the staff's, on the player's side
@@ -996,6 +1019,9 @@ pub struct MatchStatus {
     /// Somebody has the join screen open and no seat to take, and a new match would give them one. Who it is, nobody knows yet.
     #[prost(bool, tag="16")]
     pub newcomer: bool,
+    /// the map of the match: the name of its scenario
+    #[prost(string, tag="17")]
+    pub scenario: ::prost::alloc::string::String,
 }
 /// A player as they were when they did something: the seat may be another's by now.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1589,6 +1615,10 @@ pub enum ErrorCode {
     SlowConsumer = 9,
     ServerShutdown = 10,
     InvalidTimeLimit = 11,
+    /// no such map, or the match of others is on another one (fatal when joining)
+    WrongScenario = 12,
+    /// the map has fewer factions than the lobby has players
+    TooManyPlayers = 13,
 }
 impl ErrorCode {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -1609,6 +1639,8 @@ impl ErrorCode {
             Self::SlowConsumer => "ERROR_CODE_SLOW_CONSUMER",
             Self::ServerShutdown => "ERROR_CODE_SERVER_SHUTDOWN",
             Self::InvalidTimeLimit => "ERROR_CODE_INVALID_TIME_LIMIT",
+            Self::WrongScenario => "ERROR_CODE_WRONG_SCENARIO",
+            Self::TooManyPlayers => "ERROR_CODE_TOO_MANY_PLAYERS",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1626,6 +1658,8 @@ impl ErrorCode {
             "ERROR_CODE_SLOW_CONSUMER" => Some(Self::SlowConsumer),
             "ERROR_CODE_SERVER_SHUTDOWN" => Some(Self::ServerShutdown),
             "ERROR_CODE_INVALID_TIME_LIMIT" => Some(Self::InvalidTimeLimit),
+            "ERROR_CODE_WRONG_SCENARIO" => Some(Self::WrongScenario),
+            "ERROR_CODE_TOO_MANY_PLAYERS" => Some(Self::TooManyPlayers),
             _ => None,
         }
     }

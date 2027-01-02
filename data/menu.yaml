@@ -1,0 +1,9 @@
+# 화면에서 고를 수 있는 지도(docs/protocol.md §8). 서버는 켤 때 이것을 모두 읽는다.
+# 이름은 scenarios/의 파일 이름이고, 화면에는 이 차례로 나온다. 플레이어에게 보일 이름과 설명은 화면의 글이다.
+maps:
+  - north-africa
+  - duel
+  - europe
+
+# 튜토리얼이 여는 지도. 첫 판 따라 하기는 나라가 둘인 지도에서만 한다(client/src/guide.ts).
+tutorial: north-africa

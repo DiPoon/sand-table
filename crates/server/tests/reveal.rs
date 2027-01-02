@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use persist::{CommandLog, LOG_FILE, Record, read_log, verify_dir};
 use server::film::Watched;
+use server::maps::Maps;
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
@@ -47,10 +48,9 @@ fn try_open(
     dir: Option<&Path>,
 ) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill,
         id: "m".into(),
-        world: world(scenario, time_limit),
+        maps: Maps::only(world(scenario, time_limit), Vec::new()),
         seed: 1,
         dir: dir.map(PathBuf::from),
         hash_interval: 24,
@@ -82,6 +82,7 @@ impl Person {
             name: faction.into(),
             faction: faction.into(),
             token: token.into(),
+            scenario: None,
             outbox,
             dropped,
         });

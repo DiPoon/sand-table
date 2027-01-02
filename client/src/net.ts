@@ -14,6 +14,7 @@ import {
   type Error as ServerError,
   ServerMessageSchema,
   type ServerMessage,
+  type Welcome,
   CommandResultSchema,
   CommandStatus,
   MatchPhase,
@@ -29,7 +30,7 @@ import { StaffThread } from "./staff-link";
 import { metered, timed } from "./perf";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
@@ -105,7 +106,16 @@ export interface JoinInfo {
   matchId: string;
   faction: string; // faction key
   playerName: string;
+  /** The map to open the match on, for one who opens it. The server takes them in nowhere else while it is another one. */
+  scenario?: string;
 }
+
+/**
+ * The way back in after `w`: to the faction it seated us in. The map is the room's by now. The nation is another one than we joined when the player moved in the
+ * lobby, or when the host picked a map without ours.
+ */
+export const seatedAs = (join: JoinInfo, w: Welcome): JoinInfo =>
+  ({ matchId: join.matchId, playerName: join.playerName, faction: w.static?.factions[w.factionId - 1]?.key ?? join.faction });
 
 /** What survives a page reload: who we joined as and the token that proves it. */
 export interface SavedSession extends JoinInfo {
@@ -244,7 +254,7 @@ export class Session {
 
   constructor(
     private readonly store: Store,
-    private readonly join: JoinInfo,
+    private join: JoinInfo,
     private readonly opts: {
       url: string;
       storage: SessionStorageLike;
@@ -299,8 +309,12 @@ export class Session {
 
   /** Sends a message of the player, numbered. If the line finds it cannot send it after all, it is refused. */
   private post(msg: ClientMsg, seq: number): boolean {
-    if (!this.wired || this.stopped || !this.seen) return false;
-    this.line.send(encodeClient(msg, this.seen.match), seq, this.seen);
+    if (!this.wired || this.stopped) return false;
+    // The map may be picked again before the page has the one picked last, and between a welcome and its snapshot: it is
+    // about no match in particular, and the last pick is to stand.
+    const seen = msg.case === "setScenario" ? null : this.seen;
+    if (!seen && msg.case !== "setScenario") return false;
+    this.line.send(encodeClient(msg, seen?.match), seq, seen);
     return true;
   }
 
@@ -449,6 +463,7 @@ export class Session {
       case "welcome":
         this.seen = null;
         s.welcome(m.msg.value);
+        this.join = seatedAs(this.join, m.msg.value);
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":

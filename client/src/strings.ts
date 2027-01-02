@@ -92,17 +92,19 @@ export const S = {
     about: "지도 위에서 군단과 사단을 지휘해 적을 포위하고 섬멸하는 실시간 전략 게임",
     tutorial: "튜토리얼",
     tutorialHint: "컴퓨터를 상대로 한 판을 하면서, 무엇을 누를지 한 단계씩 따라 합니다.",
-    /** Only a match of two nations can be followed along (guide.ts). */
-    tutorialNot: (map: string) => `나라가 둘인 지도에서만 합니다. 지금 지도는 ${map}입니다. 서버를 북아프리카로 다시 켜면 할 수 있습니다.`,
-    otherMap: "북아프리카로 켜는 법",
     custom: "커스텀 플레이",
-    customHint: "혼자서도, 친구와도 합니다. 나라와 제한 시간을 고르고, 빈 나라는 컴퓨터가 맡습니다.",
+    customHint: "혼자서도, 친구와도 합니다. 지도와 나라, 제한 시간을 고르고, 빈 나라는 컴퓨터가 맡습니다.",
     wait: "친구 기다리기",
     waitHint: "친구와 하려면 시작하기 전에 친구 기다리기를 누르세요.",
     back: "처음으로",
     /** To one who was picking a match of their own when somebody else opened one. */
     first: (host: string) => `${subject(host)} 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다.`,
     gone: (player: string) => `고르던 나라에는 ${subject(player)} 들어갔습니다. 다른 나라를 고르세요.`,
+    /** To one who had picked a nation, when the match turns out to be on another map. `again`: it has no such nation. */
+    otherMap: (map: string, again: boolean) => `이 판의 지도는 ${map}입니다.${again ? " 나라를 다시 고르세요." : ""}`,
+    /** To one who picks another map for a match of their own: what they had picked before does not go without a word. */
+    notThere: "고르던 나라가 이 지도에 없습니다. 다시 고르세요.",
+    limitBack: (lasts: string) => `제한 시간은 이 지도의 처음 값(${lasts})으로 돌아갔습니다.`,
     /** Of a match that nobody is in. */
     goOn: "이어서 하기",
     drop: "그만두고 처음으로",
@@ -134,6 +136,19 @@ export const S = {
     generated: "만든 지도",
     lifeline: "철도 지도",
   } as Record<string, string>,
+  map: {
+    title: "지도",
+    /** What tells them apart, under the name. */
+    hints: { "north-africa": "나라 둘, 전선 하나", duel: "나라 둘, 같은 조건", europe: "나라 열" } as Record<string, string>,
+    nations: (n: number) => `나라 ${n}곳`,
+    hostOnly: "지도는 호스트만 바꿀 수 있습니다",
+    /** To everybody in the lobby: the nation may be another one now, and how long it lasts is as the map has it. */
+    changed: (map: string, nation: string, lasts: string) => `지도가 바뀌었습니다: ${map}. 내 나라는 ${nation}입니다. 제한 시간은 ${lasts ? `${lasts}입니다` : "없습니다"}.`,
+    /** To the host, when some maps have fewer nations than there are people. */
+    tooFew: (people: number) => `대기실에 ${people}명이 있어, 나라가 그보다 적은 지도는 고를 수 없습니다.`,
+  },
+  move: "옮기기",
+  moveHint: (nation: string) => `이 나라로 옮깁니다: ${nation}`,
   loadingMatch: "방 정보를 불러오는 중…",
   matchLoadFailed: "방 정보를 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요.",
   starts: {
@@ -1695,12 +1710,14 @@ export const S = {
     [ErrorCode.BAD_MESSAGE]: "서버가 메시지를 해석하지 못했습니다",
     [ErrorCode.UNSUPPORTED_VERSION]: "서버와 프로토콜 버전이 다릅니다. 페이지를 새로고침해 주세요.",
     [ErrorCode.UNKNOWN_MATCH]: "없는 방입니다",
-    [ErrorCode.UNKNOWN_FACTION]: "없는 나라입니다",
+    [ErrorCode.UNKNOWN_FACTION]: "지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.",
     [ErrorCode.FACTION_TAKEN]: "이미 다른 사람이 잡은 나라입니다",
     [ErrorCode.NOT_JOINED]: "참가하지 않은 연결입니다",
     [ErrorCode.NOT_HOST]: "호스트만 할 수 있습니다",
     [ErrorCode.INVALID_SPEED]: "고를 수 없는 배속입니다",
     [ErrorCode.INVALID_TIME_LIMIT]: "고를 수 없는 제한 시간입니다",
+    [ErrorCode.WRONG_SCENARIO]: "그 지도로 시작하지 못했습니다. 그사이 다른 지도로 판이 열렸습니다.",
+    [ErrorCode.TOO_MANY_PLAYERS]: "그 지도에는 나라가 모자랍니다. 대기실에 있는 사람이 더 많습니다.",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
   } as Record<ErrorCode, string>,

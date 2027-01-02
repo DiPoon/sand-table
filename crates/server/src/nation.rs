@@ -8,6 +8,7 @@ use sim::{FactionId, Planned};
 use tokio::sync::{mpsc, oneshot};
 use view::View;
 
+use crate::maps::Map;
 use crate::message::ErrorMessage;
 use crate::outbox::Outbox;
 use crate::room::ClientId;
@@ -92,6 +93,37 @@ impl Seat {
     }
 }
 
+/// 지도를 바꾼 대기실에 사람들을 다시 앉힌다. `old`는 지도 `from`의 나라들이고, `new`는 지도 `to`의 빈 나라들이다.
+///
+/// 새 지도에 같은 나라가 있으면 거기에, 없으면 들어온 차례대로 남은 나라 가운데 앞의 것에 앉는다.
+///
+/// # Panics
+///
+/// 사람이 새 지도의 나라보다 많으면 멈춘다. 방은 그런 지도로 바꾸지 않는다.
+pub(crate) fn seat_people(old: Vec<Nation>, from: &Map, new: &mut [Nation], to: &Map) {
+    let mut homeless = Vec::new();
+    for (nation, faction) in old.into_iter().zip(&from.world.factions) {
+        let Some(player) = nation.seat.player else {
+            continue;
+        };
+        match to.faction(&faction.key) {
+            Some(index) => seat(new, index, player),
+            None => homeless.push(player),
+        }
+    }
+    homeless.sort_by_key(|player| player.order);
+    for player in homeless {
+        let free = new.iter().position(|n| n.seat.player.is_none());
+        seat(new, free.expect("나라가 모자라면 바꾸지 않는다"), player);
+    }
+}
+
+fn seat(nations: &mut [Nation], index: usize, mut player: Player) {
+    player.faction = FactionId::from_index(index);
+    player.reading = false; // 읽을지는 화면이 다시 말한다
+    nations[index].seat.player = Some(player);
+}
+
 /// 진영을 잡은 참가자 하나. 사람이다.
 #[derive(Debug)]
 pub(crate) struct Player {
@@ -136,8 +168,8 @@ pub(crate) struct Departed {
 /// 나간 사람의 차례. 그 사람이 돌아오면 이어받아, 먼저 들어와 호스트였던 사람은 다시 호스트가 된다.
 #[derive(Debug)]
 pub(crate) struct Turn {
-    /// 나간 자리의 진영.
-    pub(crate) faction: FactionId,
+    /// 나간 자리의 진영. 그 뒤로 지도가 바뀌었으면 `None`이고, 이름으로만 찾는다.
+    pub(crate) faction: Option<FactionId>,
     pub(crate) name: String,
     pub(crate) order: u64,
 }

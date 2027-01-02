@@ -56,6 +56,14 @@ impl Shared {
         self.waiting.get_mut(index)
     }
 
+    /// 아직 나가지 않은 것 가운데 오류만 남긴다. `Welcome`과 그 뒤의 스냅샷은 판을 처음부터 다시 말하므로 앞의 것을 받을
+    /// 까닭이 없다. 쌓이게 두면 호스트가 지도를 연타하는 것만으로 느린 사람의 접속이 끊긴다.
+    fn start_over(&mut self) {
+        self.waiting.retain(|m| matches!(m, Outgoing::Error(_)));
+        self.unread = self.waiting.len(); // 오류는 모두 센다
+        (self.status, self.snapshot) = (None, None);
+    }
+
     /// 맨 앞의 것을 꺼낸다.
     fn take(&mut self) -> Result<Outgoing, TryRecvError> {
         match self.waiting.pop_front() {
@@ -124,6 +132,9 @@ impl Outbox {
         if let Some(old) = shared.still_waiting(old) {
             *old = message;
             return Ok(());
+        }
+        if matches!(message, Outgoing::Welcome { .. }) {
+            shared.start_over();
         }
         if shared.waiting.len() >= self.capacity {
             return Err(TooSlow);
@@ -208,10 +219,16 @@ mod tests {
     use view::{Delta, View};
 
     use super::*;
+    use crate::maps::Map;
     use crate::message::{ErrorCode, ErrorMessage, Phase, Status};
 
     fn status(tick: u64) -> Outgoing {
-        Outgoing::Status(Status {
+        Outgoing::Status(status_of(tick))
+    }
+
+    fn status_of(tick: u64) -> Status {
+        Status {
+            scenario: "sample".into(),
             phase: Phase::Running,
             paused: None,
             resumed_by: None,
@@ -226,7 +243,7 @@ mod tests {
             result: None,
             time_limit: None,
             newcomer: false,
-        })
+        }
     }
 
     fn answer(seq: u32) -> Outgoing {
@@ -282,6 +299,31 @@ mod tests {
             outbox.send(message).unwrap();
         }
         assert_eq!(drain(&mut queue), [status(3), error(), status(5)]);
+    }
+
+    /// 새 `Welcome`은 밀린 것을 모두 대신하지만 오류는 남긴다. 그 뒤의 상태는 앞의 것이 있던 자리로 가지 않는다.
+    #[test]
+    fn a_welcome_takes_the_place_of_all_but_errors() {
+        let (outbox, mut queue) = channel(8);
+        let welcome = || Outgoing::Welcome {
+            map: Arc::new(Map::new(grid(2, 1, 2, 0), Vec::new())),
+            faction: FactionId::from_index(0),
+            token: String::new(),
+            status: status_of(2),
+            match_key: String::new(),
+            pending_commands: Vec::new(),
+            kept_plans: None,
+        };
+        for message in [snapshot(1), status(1), error(), delta(2), answer(1)] {
+            outbox.send(message).unwrap();
+        }
+        outbox.send(welcome()).unwrap();
+        assert_eq!(outbox.unread(), 2);
+        for message in [snapshot(2), status(2)] {
+            outbox.send(message).unwrap();
+        }
+        let expected = [error(), welcome(), snapshot(2), status(2)];
+        assert_eq!(drain(&mut queue), expected);
     }
 
     /// 새 스냅샷은 밀린 델타를 넘어 앞으로 가지 않는다. 넘어가면 받는 쪽이 새 스냅샷 위에 옛 델타를 얹는다.
