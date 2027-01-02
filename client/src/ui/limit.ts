@@ -7,6 +7,9 @@ import { el } from "./dom";
 const MINUTE = 120;
 const LIMITS = [10 * MINUTE, 20 * MINUTE, 30 * MINUTE, 0];
 
+/** How long that is, for a button or a sentence. */
+export const lasts = (ticks: number) => (ticks ? S.limit.minutes(Math.round((10 * ticks) / MINUTE) / 10) : S.limit.none);
+
 export class LimitChoice {
   readonly root: HTMLFieldSetElement;
   private readonly choices: HTMLElement;
@@ -32,7 +35,7 @@ export class LimitChoice {
       this.choices.dataset.limits = key;
       this.choices.replaceChildren();
       for (const ticks of limits) {
-        const b = el("button", "", this.choices, ticks ? S.limit.minutes(Math.round((10 * ticks) / MINUTE) / 10) : S.limit.none);
+        const b = el("button", "", this.choices, lasts(ticks));
         b.type = "button";
         b.dataset.ticks = String(ticks);
       }

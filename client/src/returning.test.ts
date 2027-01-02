@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { names, ownSeat, sat, unnamed } from "./returning";
+import { names, ownSeat, playedWith, sat, satWith, unnamed } from "./returning";
 
 const shelf = () => {
   const kept = new Map<string, string>();
@@ -18,6 +18,14 @@ describe("one who comes back in another tab", () => {
     expect(unnamed(storage, () => "another")).toBe(name);
     expect(names(storage, "")).toEqual([name]);
     expect(names(storage, "민수")).toEqual(["민수", name]);
+  });
+
+  it("knows who led the nation with them, in that match alone", () => {
+    const storage = shelf();
+    expect(playedWith(storage, { match_key: "k1" })).toEqual([]);
+    satWith(storage, "k1", ["영희"]);
+    expect(playedWith(storage, { match_key: "k1" })).toEqual(["영희"]);
+    expect(playedWith(storage, { match_key: "k2" })).toEqual([]);
   });
 
   it("finds the seat they left, and not that of somebody else", () => {

@@ -25,12 +25,97 @@ const runs = async (page: Page, ticks = 3) => {
   await page.waitForFunction((t) => window.sandtable.store.tick >= t, at + ticks);
 };
 const missions = (page: Page, corps: number) => page.evaluate((id) => window.sandtable.store.army(id)!.queue.map((m) => m.kind), corps);
-const open = async (browser: Browser) => (await browser.newContext({ baseURL: url(8194), viewport: { width: 1280, height: 760 } })).newPage();
+const open = async (browser: Browser) => (await browser.newContext({ baseURL: url(8196), viewport: { width: 1280, height: 760 } })).newPage();
 /** The division of a corps to click on, where no other stands. */
 const alone = (page: Page, corps: number) => page.evaluate((id) => {
   const { divisions } = window.sandtable.store;
   return divisions.find((d) => d.army === id && divisions.every((o) => o.province !== d.province || o.army === id))!.province;
 }, corps);
+
+test("two who share a nation go to another map together, and one may move out", async ({ browser }) => {
+  const a = await open(browser);
+  const b = await open(browser);
+  const broken: string[] = [];
+  for (const page of [a, b]) page.on("pageerror", (e) => broken.push(e.message));
+  const at = (page: Page) => page.evaluate(() => {
+    const { status, static: st, factionId, seat, charge } = window.sandtable.store;
+    return { map: status!.scenario, nation: st!.faction(factionId)!.key, seat, shares: !!charge };
+  });
+  const rows = (page: Page) => page.locator(".lobby-players li:not(.free, .opponent)").evaluateAll((all) =>
+    all.sort((x, y) => Number(x.style.order) - Number(y.style.order)).map((li) => li.querySelector(".name")!.textContent));
+  const ask = async () => {
+    await arrive(b);
+    await b.getByLabel("이름").fill("영희");
+    await b.locator('.faction[data-key="france"]').click();
+    await b.getByRole("button", { name: "함께 맡기", exact: true }).click();
+    await a.getByRole("button", { name: "함께 맡기", exact: true }).click();
+    await expect.poll(() => at(b)).toMatchObject({ nation: "france", seat: 2, shares: true });
+  };
+  const map = (name: string) => a.locator(".lobby .map-choice button", { hasText: name });
+  await join(a, "민수", "france");
+  await ask();
+
+  await test.step("the map is changed: both are in one nation there, and deal out anew", async () => {
+    await a.locator(".share-row").nth(2).locator("select").selectOption({ label: "영희" });
+    await expect(b.locator(".share-row").nth(2).locator("option:checked")).toContainText("영희");
+    await map("유럽").click();
+    for (const [page, seat] of [[a, 1], [b, 2]] as const) {
+      await expect.poll(() => at(page)).toEqual({ map: "europe", nation: "france", seat, shares: true });
+      await expect.poll(() => rows(page)).toEqual(["민수", "영희"]);
+      await expect(page.locator(".share-row").nth(2).locator("option:checked")).toContainText("민수");
+      await expect(page.locator(".lobby-note")).toContainText("지도가 바뀌었습니다: 유럽. 내 나라는 프랑스입니다.");
+    }
+    await shot(a, "map-europe");
+    await shot(b, "map-europe-guest");
+    await map("대칭 지도").click();
+    for (const page of [a, b]) await expect.poll(() => at(page)).toMatchObject({ map: "duel", nation: "azure", shares: true });
+  });
+
+  await test.step("one moves to a free nation: each leads one alone", async () => {
+    const move = b.locator(".lobby-players .move:visible");
+    await expect(move).toHaveAttribute("title", /지금 나라는 민수에게 맡깁니다/);
+    await move.click();
+    await expect.poll(() => at(b)).toEqual({ map: "duel", nation: "crimson", seat: 1, shares: false });
+    await expect.poll(() => at(a)).toEqual({ map: "duel", nation: "azure", seat: 1, shares: false });
+    for (const page of [a, b]) {
+      await expect(page.locator(".lobby-share")).toBeHidden();
+      await expect.poll(() => rows(page)).toEqual(["민수", "영희"]);
+    }
+    await shot(a, "moved-out");
+    // The page is loaded again in the nation it moved to.
+    await b.reload();
+    await b.waitForFunction(() => window.sandtable?.store.joined);
+    expect(await at(b)).toMatchObject({ nation: "crimson", shares: false });
+    await map("북아프리카").click();
+    await expect.poll(() => at(a)).toMatchObject({ map: "north-africa", nation: "france" });
+  });
+
+  await test.step("who was given nothing is not said to be through with the guide", async () => {
+    await b.getByRole("button", { name: "나가기", exact: true }).click();
+    await ask();
+    for (const page of [a, b]) await page.locator(".lobby").getByLabel("첫 판 따라 하기").check();
+    await expect.poll(() => a.evaluate(() => window.sandtable.store.status!.players.map((p) => p.reading))).toEqual([true, false]);
+    await a.locator(".lobby button.primary").click();
+    await expect(a.locator(".lobby")).toBeHidden();
+    await expect(b.locator(".party-row")).toContainText("맡은 군단이 없습니다");
+    await expect(toast(a, "따라 하기를 끝냈습니다")).toHaveCount(0);
+    await shot(a, "guide");
+  });
+
+  await test.step("one who gives up the match for a new one is told that it is the other's too", async () => {
+    await b.getByRole("button", { name: "나가기", exact: true }).click();
+    await expect(b.locator(".join")).toBeVisible();
+    await b.context().close();
+    await a.getByRole("button", { name: "나가기", exact: true }).click();
+    await a.getByRole("button", { name: "그만두고 처음으로" }).click();
+    await expect(a.locator(".confirm p")).toContainText("영희와 함께 맡은 나라입니다. 그만두면 영희도 이어서 할 수 없습니다.");
+    await shot(a, "drop");
+    await a.locator(".confirm").getByRole("button", { name: "그만두고 처음으로" }).click();
+    await expect(a.locator(".join-ways")).toBeVisible();
+  });
+  expect(broken).toEqual([]);
+  await a.context().close();
+});
 
 test("two lead one nation, from the first page to coming back", async ({ browser }) => {
   const a = await open(browser);
@@ -144,7 +229,7 @@ test("two lead one nation, from the first page to coming back", async ({ browser
     await redrawn(a);
     await a.keyboard.press("f");
     await clickCell(a, border);
-    await expect(toast(a, "영희의 제2군단도 같은 곳을 맡고 있습니다")).toContainText("한 사람이 맡아 야전군으로 묶거나");
+    await expect(toast(a, "영희의 제2군단도 같은 곳을 맡아 겹쳐 섭니다")).toContainText("한 사람이 맡아 야전군으로 묶거나");
     await a.keyboard.press("Escape");
     await shot(a, "overlap");
     const height = () => a.locator("canvas.map").evaluate((e) => e.clientHeight);

@@ -122,10 +122,7 @@ impl Room {
         if !nation.is_deserted() {
             return;
         }
-        for asked in nation.asking.drain(..) {
-            let why = "nobody is left to answer the request";
-            asked.caller.refuse(ErrorCode::JoinRefused, why);
-        }
+        nation.turn_everyone_away();
     }
 
     /// 청에 답한다. 나눠 주는 사람이 아니거나 그 청이 이미 없으면 아무 일도 아니다.
@@ -326,6 +323,81 @@ impl Room {
         }
     }
 
+    /// 대기실에서 아무도 없는 다른 나라로 옮겨 앉는다. 들어온 차례와 토큰은 그대로다.
+    ///
+    /// 앞 나라에는 스스로 나간 것과 같다([`Room::give_up_seat`]): 함께 맡던 사람이 있으면 맡은 것은 그 사람의 것이 된다. 누가 맡고
+    /// 있는 나라로는 옮기지 못한다. 거기 함께 앉으려면 나갔다가 청한다.
+    pub(super) fn take_faction(&mut self, client: ClientId, key: &str) {
+        let Some(from) = self.find(client) else {
+            return;
+        };
+        if self.phase != Phase::Lobby {
+            return;
+        }
+        let Some(to) = self.map.faction(key) else {
+            let message = format!("unknown faction {key:?}");
+            self.warn(from, ErrorCode::UnknownFaction, message);
+            return;
+        };
+        if to == from.faction.index() {
+            return;
+        }
+        if !self.nations[to].is_empty() {
+            let message = format!("faction {key:?} is taken");
+            self.warn(from, ErrorCode::FactionTaken, message);
+            return;
+        }
+        let Some(mut player) = self.seat_mut(from).player.take() else {
+            return;
+        };
+        // 이 자리에서 전에 나간 사람의 차례는 이름으로만 찾는다. 지금 떠나는 사람이 총사령관이던 것이 그 사람의 것으로 적히지
+        // 않게 한다.
+        for turn in self.turns.iter_mut().filter(|t| t.place == Some(from)) {
+            turn.place = None;
+        }
+        // 혼자 맡던 나라의 계획은 그 나라에 남는다. 마음을 바꿔 돌아오면 그대로다.
+        let left = self.seat_mut(from);
+        left.quit = true;
+        left.tokens.clear();
+        self.give_up_seat(from);
+        self.turn_away_unanswered(from.faction);
+
+        let faction = FactionId::from_index(to);
+        let seat = self.seat_in_empty(faction, &player.name, "");
+        let place = Place { faction, seat };
+        player.place = place;
+        let seat = self.seat_mut(place);
+        seat.used = true;
+        seat.quit = false;
+        seat.departed = None;
+        if seat.name != player.name {
+            seat.missed.clear(); // 다른 사람이 겪은 일이다
+        }
+        seat.name.clone_from(&player.name);
+        seat.player = Some(player);
+        self.touch(faction);
+        self.welcome_again(place);
+        self.tell_missed(place);
+        self.status_dirty = true;
+    }
+
+    /// 아무도 앉아 있지 않은 나라에 앉을 사람의 자리: `token`이나 이름으로 알아본 제자리, 없으면 총사령관의 자리다.
+    ///
+    /// 토큰으로 돌아온 사람이 아니면 그 나라에 남은 토큰을 모두 잊는다. 이제 그 사람이 나라의 주인이라, 남은 토큰으로 묻지 않고
+    /// 들어오지 못한다. 회선이 끊기면 둘이 함께 끊기고 차례로 돌아오므로, 토큰으로 돌아온 사람이면 그대로 둔다. 이름만 맞는
+    /// 것으로는 모자라다: 그사이에 남이 앉았다 나갔을 수 있고, 그 사람의 토큰도 잊어야 한다.
+    pub(super) fn seat_in_empty(&mut self, faction: FactionId, name: &str, token: &str) -> SeatId {
+        let nation = &mut self.nations[faction.index()];
+        if let Some(own) = nation.seats.iter().position(|s| s.was_held_by(token)) {
+            return SeatId::from_index(own);
+        }
+        for seat in &mut nation.seats {
+            seat.tokens.clear();
+        }
+        let named = nation.seats.iter().position(|s| s.was_left_by(name));
+        named.map_or(nation.crew.commander, SeatId::from_index)
+    }
+
     /// 대기실에서 떠난 사람의 일과 맡은 것이 모두 `next`의 것이 된다.
     fn resign(&mut self, from: Place, next: SeatId) {
         self.give_all(from, next);
@@ -340,7 +412,7 @@ impl Room {
 
     /// 자리를 비운 총사령관의 일이 `next`에게 넘어간다. 돌아오면 되찾도록, 나간 사람의 차례에 적어 둔다.
     pub(super) fn pass_command(&mut self, from: Place, next: SeatId) {
-        let turn = self.turns.iter_mut().find(|turn| turn.place == from);
+        let turn = self.turns.iter_mut().find(|turn| turn.place == Some(from));
         if let Some(turn) = turn {
             turn.commanded = true;
         }
@@ -354,14 +426,14 @@ impl Room {
         let seat = crew.commander;
         let now = self.order_of(Place { seat, ..place });
         let first = now.is_none_or(|order| turn.order < order);
-        if turn.commanded && turn.place.faction == place.faction && first {
+        if turn.commanded && turn.place.is_some_and(|p| p.faction == place.faction) && first {
             self.nations[place.faction.index()].crew.commander = place.seat;
         }
     }
 
     /// 이 자리의 사람이나 이 자리를 비운 사람이 들어온 순서.
     fn order_of(&self, place: Place) -> Option<u64> {
-        let left = || self.turns.iter().find(|turn| turn.place == place);
+        let left = || self.turns.iter().find(|turn| turn.place == Some(place));
         let player = self.seat_at(place).player.as_ref();
         player.map(|p| p.order).or_else(|| left().map(|t| t.order))
     }

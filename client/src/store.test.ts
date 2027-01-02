@@ -518,6 +518,17 @@ describe("Store", () => {
     const before = store.static;
     store.welcome(welcome);
     expect(store.static).toBe(before);
+    expect([store.joined, store.divisions.length], "the old view stays drawn").toEqual([true, 2]);
+  });
+
+  it("forgets the view when the map is another one, until the snapshot of that comes", () => {
+    const other = wire(WelcomeSchema, { ...welcome, static: { ...welcome.static!, dataHash: new Uint8Array([9]), provinces: welcome.static!.provinces.slice(0, 1) } });
+    store.welcome(other);
+    store.welcome(other); // the snapshot of the one before may have been dropped
+    const { joined, tick, provinces, divisions, rails, sends, segments, armies } = store;
+    expect({ joined, tick, all: [provinces, divisions, rails, sends, segments, armies].flat() }).toEqual({ joined: false, tick: -1, all: [] });
+    snapshot(store);
+    expect([store.joined, store.divisions.length]).toEqual([true, 2]);
   });
 });
 

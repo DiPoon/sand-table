@@ -9,6 +9,7 @@ use sim::{CorpsRef, Defeat, DivisionId, FactionId, Order, Outcome, RejectReason}
 use view::{Delta, View};
 
 use crate::crew::{Handed, Place, SeatId};
+use crate::maps::Map;
 use crate::shelf::Kept;
 
 /// 방의 단계(tick.md §3).
@@ -54,6 +55,10 @@ pub enum ErrorCode {
     InvalidSpeed,
     /// 범위 밖의 제한 시간이다.
     InvalidTimeLimit,
+    /// 없는 지도이거나, 남이 연 방의 지도와 다르다.
+    WrongScenario,
+    /// 그 지도의 나라가 대기실의 사람보다 적다.
+    TooManyPlayers,
     /// 송신 큐가 넘쳤다.
     SlowConsumer,
     /// 서버가 멈춘다.
@@ -122,6 +127,8 @@ pub enum Pause {
 /// 방의 상태(`MatchStatus`). 바뀔 때마다 모두에게 보낸다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
+    /// 이 판의 지도. 시나리오의 이름이다.
+    pub scenario: String,
     /// 단계.
     pub phase: Phase,
     /// 멈춰 있으면 그 까닭. 흐르거나 시작하기 전이면 `None`이다.
@@ -227,8 +234,10 @@ pub struct HandedOver {
 /// 방이 세션 하나에 보내는 것.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outgoing {
-    /// 접속 승인. 정적 데이터는 세션이 보낼 때 붙인다.
+    /// 접속 승인. 새 판이 열리거나, 지도나 나라가 바뀌었을 때도 보낸다.
     Welcome {
+        /// 이 판의 지도. 세션이 그 정적 데이터를 붙여 보낸다.
+        map: Arc<Map>,
         /// 앉은 자리.
         place: Place,
         /// 다시 접속할 때 쓰는 토큰.

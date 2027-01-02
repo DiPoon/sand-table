@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use view::View;
 
 use crate::crew::{Crew, Place, SeatId};
+use crate::maps::Map;
 use crate::message::{ErrorCode, ErrorMessage, HandedOver, JoinRequest, Outgoing};
 use crate::outbox::Outbox;
 use crate::room::ClientId;
@@ -58,7 +59,7 @@ impl Nation {
         }
     }
 
-    /// 같은 지도에서 새 판을 연다. 앉은 사람과 시나리오에 적힌 방침은 남고, 나머지는 앞 판의 것이라 버린다. 스스로 나간 사람의
+    /// 새 판을 연다. 앉은 사람과 시나리오에 적힌 방침은 남고, 나머지는 앞 판의 것이라 버린다. 스스로 나간 사람의
     /// 자리도 비운다. 맡은 것은 모두 총사령관인 `commander`의 것에서 다시 시작한다. `state`는 새 판의 처음 상태다.
     pub(crate) fn begin_again(&mut self, state: &State, faction: FactionId, commander: SeatId) {
         self.led = false;
@@ -106,6 +107,31 @@ impl Nation {
     /// 아무도 앉아 있지 않은가.
     pub(crate) fn is_empty(&self) -> bool {
         self.seats.iter().all(|seat| seat.player.is_none())
+    }
+
+    /// 앉아 있는 사람 가운데 가장 먼저 들어온 사람의 차례([`Player::order`]). 아무도 없으면 `None`이다.
+    fn first_order(&self) -> Option<u64> {
+        let players = self.seats.iter().filter_map(|seat| seat.player.as_ref());
+        players.map(|player| player.order).min()
+    }
+
+    /// 지도를 바꾸기 전의 나라 `old`에 있던 사람들을 이 나라 `here`로 데려온다. 앞 판의 것은 [`Nation::begin_again`]이 버린다.
+    fn take_people(&mut self, old: Nation, here: FactionId) {
+        self.seats = old.seats;
+        self.crew = old.crew;
+        self.asking = old.asking;
+        self.version = old.version;
+        for player in self.seats.iter_mut().filter_map(|s| s.player.as_mut()) {
+            player.place.faction = here;
+        }
+    }
+
+    /// 답할 사람이 없는 청을 모두 돌려보낸다.
+    pub(crate) fn turn_everyone_away(&mut self) {
+        for asked in self.asking.drain(..) {
+            let why = "nobody is left to answer the request";
+            asked.caller.refuse(ErrorCode::JoinRefused, why);
+        }
     }
 
     /// 아무도 앉아 있지 않고, 막 끊겨 기다리는 사람도 없는가.
@@ -165,6 +191,46 @@ impl Seat {
     pub(crate) fn was_held_by(&self, token: &str) -> bool {
         !token.is_empty() && self.tokens.iter().any(|t| t == token)
     }
+}
+
+/// 지도를 바꾼 대기실에 사람들을 다시 앉힌다. `old`는 지도 `from`의 나라들이고, `new`는 지도 `to`의 빈 나라들이다. 돌려주는 것은
+/// 앞 지도의 나라마다 어느 나라가 되었는가이고, 아무도 앉아 있지 않던 나라는 `None`이다.
+///
+/// 새 지도에 같은 나라가 있으면 거기에, 없으면 들어온 차례대로 남은 나라 가운데 앞의 것에 앉는다. 한 나라를 함께 맡은 사람들은
+/// 늘 함께 옮긴다: 잠깐 끊긴 사람의 자리도, 함께 앉기를 청하고 기다리는 사람도 따라간다.
+///
+/// # Panics
+///
+/// 사람이 앉은 나라가 새 지도의 나라보다 많으면 멈춘다. 방은 그런 지도로 바꾸지 않는다.
+pub(crate) fn seat_people(
+    old: Vec<Nation>,
+    from: &Map,
+    new: &mut [Nation],
+    to: &Map,
+) -> Vec<Option<FactionId>> {
+    let mut moved = vec![None; old.len()];
+    let mut homeless = Vec::new();
+    for (index, (mut nation, faction)) in old.into_iter().zip(&from.world.factions).enumerate() {
+        let Some(first) = nation.first_order() else {
+            nation.turn_everyone_away();
+            continue;
+        };
+        match to.faction(&faction.key) {
+            Some(there) => {
+                new[there].take_people(nation, FactionId::from_index(there));
+                moved[index] = Some(FactionId::from_index(there));
+            }
+            None => homeless.push((first, index, nation)),
+        }
+    }
+    homeless.sort_by_key(|&(first, ..)| first);
+    for (_, index, nation) in homeless {
+        let free = new.iter().position(Nation::is_empty);
+        let there = free.expect("나라가 모자라면 바꾸지 않는다");
+        new[there].take_people(nation, FactionId::from_index(there));
+        moved[index] = Some(FactionId::from_index(there));
+    }
+    moved
 }
 
 /// 자리에 앉은 참가자 하나. 사람이다.
@@ -246,8 +312,8 @@ pub(crate) struct Departed {
 /// 나간 사람의 차례. 그 사람이 돌아오면 이어받아, 먼저 들어와 호스트였던 사람은 다시 호스트가 된다.
 #[derive(Debug)]
 pub(crate) struct Turn {
-    /// 나간 자리.
-    pub(crate) place: Place,
+    /// 나간 자리. 그 뒤로 지도가 바뀌어 없어졌으면 `None`이고, 이름으로만 찾는다.
+    pub(crate) place: Option<Place>,
     pub(crate) name: String,
     pub(crate) order: u64,
     /// 총사령관이었는데 나간 사이에 그 일이 남에게 넘어갔는가. 돌아오면 되찾는다.

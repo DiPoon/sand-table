@@ -16,6 +16,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use clap::Parser;
 use server::http::{self, Hosted, Server};
+use server::maps::Maps;
 use server::room::{Room, RoomConfig};
 use server::room_loop;
 use tokio::net::TcpListener;
@@ -32,7 +33,7 @@ struct Options {
     /// Data directory
     #[arg(long, default_value = "data")]
     data: PathBuf,
-    /// Scenario name
+    /// Map a new match opens on: the name of a scenario. A saved match keeps its own, and the host can pick another in the lobby
     #[arg(long, default_value = "sample")]
     scenario: String,
     /// Match ID: letters, digits, - and _
@@ -90,10 +91,9 @@ fn main() -> ExitCode {
 }
 
 fn run(options: Options) -> anyhow::Result<()> {
-    let (world, policies) = data::load_with_policies(&options.data, &options.scenario)
-        .with_context(|| format!("loading scenario {:?}", options.scenario))?;
-    let static_data = Arc::new(proto::convert::static_data(&world));
-    let (provinces, divisions) = (world.provinces.len(), world.initial_divisions.len());
+    // 지도는 모두 지금 읽는다. 대기실에서 바꿀 때 디스크를 읽지 않는다.
+    let maps = Maps::load(&options.data, &options.scenario)
+        .with_context(|| format!("loading the maps of {}", options.data.display()))?;
 
     // 새 판의 시드. 판의 난수는 모두 이 수 하나에서 나온다. 주지 않으면 운영체제의 난수로 고른다. 저장된 판이
     // 있으면 방이 이것을 버리고 로그의 시드를 쓴다.
@@ -105,7 +105,7 @@ fn run(options: Options) -> anyhow::Result<()> {
     // 방을 연다. 로그가 있으면 복구한다. 디스크를 읽으므로 런타임을 만들기 전에 한다.
     let room = Room::open(RoomConfig {
         id: options.match_id.clone(),
-        world,
+        maps: Arc::clone(&maps),
         seed,
         dir: (!options.in_memory).then(|| options.state_dir.join(&options.match_id)),
         hash_interval: options.hash_interval,
@@ -116,11 +116,13 @@ fn run(options: Options) -> anyhow::Result<()> {
             .copied()
             .map(Duration::from_millis)
             .collect(),
-        policies: policies.into_iter().map(server::seat::written).collect(),
         fill: !options.no_opponents,
     })?;
     // 복구한 판이면 옵션이 아니라 로그에 있던 시드다. 같은 판을 다시 만들려면 이 수를 `--seed`로 준다.
     tracing::info!(r#match = %options.match_id, seed = room.state().seed, "the seed of this match");
+    let world = room.world();
+    let scenario = world.scenario.clone();
+    let (provinces, divisions) = (world.provinces.len(), world.initial_divisions.len());
 
     // 방의 루프가 디스크를 기다릴 때 `block_in_place`를 쓰므로 여러 스레드의 런타임이어야
     // 한다(room_loop 모듈의 맨 위 주석).
@@ -137,12 +139,9 @@ fn run(options: Options) -> anyhow::Result<()> {
         let mut rooms = BTreeMap::new();
         rooms.insert(
             options.match_id.clone(),
-            Hosted {
-                handle,
-                static_data,
-            },
+            Hosted { handle },
         );
-        let app = http::router(Arc::new(Server::new(rooms)), Some(&options.web));
+        let app = http::router(Arc::new(Server::new(rooms, maps)), Some(&options.web));
         let (stop_http, http_stopped) = oneshot::channel::<()>();
         let http_task = tokio::spawn(async move {
             axum::serve(listener, app)
@@ -155,7 +154,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         tracing::info!(
             addr = %addr,
             r#match = %options.match_id,
-            scenario = %options.scenario,
+            scenario = %scenario,
             provinces,
             divisions,
             "listening"

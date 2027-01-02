@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use common::match_dir;
 use server::crew::{Handed, Place, SeatId};
+use server::maps::Maps;
 use server::message::{Charges, ErrorCode, ErrorMessage, HandedOver, Outgoing, Pause, Phase};
 use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, FactionSlot, Room, RoomConfig};
@@ -71,10 +72,9 @@ fn world() -> World {
 
 fn open(dir: Option<PathBuf>) -> Room {
     Room::open(RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: world(),
+        maps: Maps::only(world(), Vec::new()),
         seed: 1,
         dir,
         hash_interval: 1,
@@ -147,6 +147,7 @@ fn hello(room: &mut Room, hello: &Hello) -> Client {
         faction: hello.faction.into(),
         token: hello.token.into(),
         beside: hello.beside,
+        scenario: None,
         outbox,
         dropped: oneshot::channel().0,
     });
@@ -489,6 +490,15 @@ fn the_summary_tells_who_shares_a_nation() {
         (now.away, now.missing, now.shares),
         (Some("ann".into()), vec!["ben".into()], false)
     );
+
+    // 스스로 나간 사람은 잃어버린 사람이 아니다.
+    let mut room = open(None);
+    let [first, second] = lobby(&mut room);
+    press(&mut room, Event::Start { client: first.id });
+    press(&mut room, Event::Quit { client: first.id });
+    press(&mut room, Event::Leave { client: second.id });
+    let now = slot(&room);
+    assert_eq!((now.away, now.missing), (Some("ben".into()), vec![]));
 }
 
 // ---- 맡은 것과 거절 ----

@@ -108,9 +108,10 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
     let join = Event::Join {
         client,
         name: hello.player_name,
-        faction: hello.faction,
+        faction: hello.faction.into(),
         token: hello.session_token,
         beside: hello.beside,
+        scenario: (!hello.scenario.is_empty()).then(|| hello.scenario.into()),
         outbox,
         dropped,
     };
@@ -118,10 +119,11 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
         return; // 방이 멈췄다
     }
 
-    let writing = write_loop(sender, queue, drop_reason, Arc::clone(&hosted.static_data));
+    let most = read_limit(server.maps.most_provinces());
+    let writing = write_loop(sender, queue, drop_reason);
     tokio::pin!(writing);
     let (socket, mut queue) = tokio::select! {
-        () = read_loop(receiver, hosted, client) => {
+        () = read_loop(receiver, hosted, client, most) => {
             // 클라이언트가 닫았거나 쫓겨났다. 방이 자리를 비우면 송신 큐가 닫히고, 쓰기는
             // 남은 것(쫓아낸 이유)을 쓴 뒤 끝난다.
             hosted.handle.send(Event::Leave { client }).await;
@@ -237,10 +239,9 @@ async fn read_message(
 }
 
 /// `Hello` 뒤의 메시지를 방의 일로 바꿔 보낸다. 연결이 닫히거나 해석할 수 없는 메시지가
-/// 오면 끝난다. 후자는 `BAD_MESSAGE`로 쫓아내 달라고 방에 보낸 뒤 끝난다.
-async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
+/// 오면 끝난다(`most`는 계획이 아닌 메시지의 가장 큰 크기다). 후자는 `BAD_MESSAGE`로 쫓아내 달라고 방에 보낸 뒤 끝난다.
+async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId, most: usize) {
     use pb::client_message::Msg;
-    let most = read_limit(hosted.static_data.provinces.len());
     // 방이 앞의 계획을 맡을 때까지 다음 것을 보내지 않는다. 방에 쌓이는 것은 접속마다 하나까지다.
     let slots = Arc::new(Semaphore::new(1));
     loop {
@@ -281,6 +282,18 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId) {
             Some(Msg::SetSpeed(pb::SetSpeed { speed })) => Event::SetSpeed { client, speed },
             Some(Msg::SetOpponents(pb::SetOpponents { fill })) => {
                 Event::SetOpponents { client, fill }
+            }
+            // 지도를 고르는 말은 판의 무엇도 가리키지 않으므로 이것도 담지 않는다. 앞에 고른 지도가 아직 화면에 닿지 않았을 때
+            // 다시 고른 것도 들어야, 마지막에 고른 지도가 된다.
+            Some(Msg::SetScenario(pb::SetScenario { scenario })) => {
+                let event = Event::SetScenario { client, scenario };
+                if !hosted.handle.send(event).await {
+                    return; // 방이 멈췄다
+                }
+                continue;
+            }
+            Some(Msg::TakeFaction(pb::TakeFaction { faction })) => {
+                Event::TakeFaction { client, faction }
             }
             Some(Msg::Rematch(_)) => Event::Rematch { client },
             Some(Msg::EndMatch(_)) => Event::Stop { client },
@@ -336,7 +349,6 @@ async fn write_loop(
     mut sender: Sender,
     mut queue: Queue,
     mut drop_reason: oneshot::Receiver<ErrorMessage>,
-    static_data: Arc<pb::StaticData>,
 ) -> (Sender, Queue) {
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay); // 쓰기가 밀렸다고 ping을 몰아 보내지 않는다
@@ -346,7 +358,7 @@ async fn write_loop(
         tokio::select! {
             message = queue.recv() => {
                 let Some(message) = message else { break };
-                if !write(&mut sender, &server_message(&message, &static_data)).await {
+                if !write(&mut sender, &server_message(&message)).await {
                     return (sender, queue); // 연결이 죽었다
                 }
                 if matches!(message, Outgoing::Welcome { .. }) {
@@ -402,6 +414,7 @@ mod tests {
     use tokio_tungstenite::tungstenite;
 
     use super::*;
+    use crate::maps::Maps;
     use crate::message::Phase;
     use crate::room::Info;
     use crate::room_loop::RoomHandle;
@@ -418,11 +431,14 @@ mod tests {
             host: None,
             factions: Vec::new(),
         });
+        let maps = Maps::only(sim::testkit::grid(2, 2, 1, 1), Vec::new());
         let hosted = Hosted {
             handle: RoomHandle::to(inbox, info),
-            static_data: Arc::default(),
         };
-        let server = Arc::new(Server::new(BTreeMap::from([("m".to_string(), hosted)])));
+        let server = Arc::new(Server::new(
+            BTreeMap::from([("m".to_string(), hosted)]),
+            maps,
+        ));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, crate::http::router(server, None)).await });

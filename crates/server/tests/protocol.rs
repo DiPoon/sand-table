@@ -15,9 +15,10 @@ use std::time::Duration;
 use common::match_dir;
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
-use proto::convert::{delta_from_message, static_data, view_from_message};
+use proto::convert::{delta_from_message, view_from_message};
 use proto::pb;
-use server::http::{FactionInfo, Hosted, MatchInfo, Server, router};
+use server::http::{FactionInfo, Hosted, MatchInfo, MenuInfo, Server, router};
+use server::maps::{Map, Maps};
 use server::room::{MOST_KEPT, Room, RoomConfig};
 use server::room_loop::{self, Stopped};
 use tokio::net::{TcpListener, TcpStream};
@@ -43,21 +44,15 @@ struct TestServer {
 
 impl TestServer {
     async fn start(config: RoomConfig, web: Option<&Path>) -> TestServer {
-        let static_data = Arc::new(static_data(&config.world));
+        let maps = Arc::clone(&config.maps);
         let room = tokio::task::block_in_place(|| Room::open(config)).unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
         let (handle, room) = room_loop::spawn(room, async {
             let _ = stopped.await;
         });
         let mut rooms = BTreeMap::new();
-        rooms.insert(
-            "m".to_string(),
-            Hosted {
-                handle,
-                static_data,
-            },
-        );
-        let app = router(Arc::new(Server::new(rooms)), web);
+        rooms.insert("m".to_string(), Hosted { handle });
+        let app = router(Arc::new(Server::new(rooms, maps)), web);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -102,7 +97,7 @@ impl HttpResponse {
             .map(|(_, v)| v.clone())
     }
 
-    fn json(self) -> (u16, Option<MatchInfo>, Option<String>) {
+    fn json<T: serde::de::DeserializeOwned>(self) -> (u16, Option<T>, Option<String>) {
         let content_type = self.header("content-type");
         let body = (self.status == 200).then(|| serde_json::from_str(&self.body).unwrap());
         (self.status, body, content_type)
@@ -216,7 +211,7 @@ impl Player {
             faction: faction.into(),
             player_name: faction.into(),
             session_token: token.into(),
-            beside: false,
+            ..Default::default()
         };
         socket
             .send(binary(&client_message(pb::client_message::Msg::Hello(
@@ -355,10 +350,9 @@ fn faction_info(key: &str, name: &str, player: Option<&str>) -> FactionInfo {
 
 fn config(dir: Option<PathBuf>, speeds: Vec<Duration>) -> RoomConfig {
     RoomConfig {
-        policies: Vec::new(),
         fill: false,
         id: "m".into(),
-        world: sample_world(),
+        maps: Maps::only(sample_world(), Vec::new()),
         seed: 42,
         dir,
         hash_interval: 24,
@@ -397,6 +391,97 @@ async fn a_newcomer_who_asks_is_told_to_the_host() {
     assert_eq!(waits().await.status, 200);
     a.pump("newcomer", |p| {
         p.status.as_ref().is_some_and(|s| s.newcomer)
+    })
+    .await;
+}
+
+/// 들어오기 전에 지도를 보고 고르고, 대기실에서 바꾸면 같은 연결로 새 지도가 온다. 나라가 는 판에서도 끊긴 사람을 기다린다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_map_is_picked_over_the_wire() {
+    let mut three = sim::testkit::grid(6, 6, 3, 1);
+    three.scenario = "three".into();
+    three.time_limit = Some(900);
+    let maps = [sample_world(), three].map(|world| Map::new(world, Vec::new()));
+    let config = RoomConfig {
+        maps: Maps::of(maps.into(), Some("three".into())),
+        ..config(None, vec![Duration::from_millis(20)])
+    };
+    let server = TestServer::start(config, None).await;
+    let response = get(server.addr, "/api/menu").await;
+    assert_eq!(response.status, 200);
+    let (_, menu, _) = response.json::<MenuInfo>();
+    let menu = menu.unwrap();
+    assert_eq!(menu.tutorial.as_deref(), Some("three"));
+    assert_eq!(menu.first, "sample");
+    let maps: Vec<_> = menu
+        .maps
+        .iter()
+        .map(|m| (m.scenario.as_str(), m.time_limit))
+        .collect();
+    assert_eq!(maps, [("sample", 0), ("three", 900)]);
+    let nations: Vec<_> = menu.maps[1]
+        .factions
+        .iter()
+        .map(|f| f.key.as_str())
+        .collect();
+    assert_eq!(nations, ["f1", "f2", "f3"]);
+    let provinces = async |query: &str| {
+        let response = get(server.addr, &format!("/api/map?id=m{query}")).await;
+        let map = pb::StaticData::decode(&response.bytes[..]).unwrap_or_default();
+        (response.status, map.provinces.len())
+    };
+    assert_eq!(provinces("").await, (200, 16));
+    assert_eq!(provinces("&scenario=three").await, (200, 36));
+    assert_eq!(provinces("&scenario=nowhere").await.0, 404);
+
+    let mut a = Player::dial(&server.url(), "azure", "").await;
+    let mut b = Player::dial(&server.url(), "crimson", "").await;
+    for player in [&mut a, &mut b] {
+        player.pump("snapshot", |p| p.view.is_some()).await;
+    }
+    let scenario = "three".into();
+    let set = pb::client_message::Msg::SetScenario(pb::SetScenario { scenario });
+    a.send(client_message(set)).await;
+    let moved = |p: &Player| p.status.as_ref().is_some_and(|s| s.scenario == "three");
+    for player in [&mut a, &mut b] {
+        player.pump("the other map", moved).await;
+        assert_eq!(player.static_data.as_ref().unwrap().provinces.len(), 36);
+    }
+    assert_eq!(provinces("").await, (200, 36));
+
+    // 앞에 고른 지도를 아직 못 본 채 다시 골라도 마지막에 고른 지도가 된다.
+    let first_match = a.match_key.clone();
+    for scenario in ["sample", "three"] {
+        let scenario = scenario.into();
+        let msg = pb::client_message::Msg::SetScenario(pb::SetScenario { scenario });
+        a.send_about(first_match.clone(), client_message(msg)).await;
+    }
+    a.pump("the map picked last", |p| {
+        p.match_key != first_match && moved(p)
+    })
+    .await;
+    b.pump("the map picked last", |p| p.match_key == a.match_key)
+        .await;
+    assert_eq!(server.match_info("m").await.1.unwrap().scenario, "three");
+
+    let faction = "f3".into();
+    let take = pb::client_message::Msg::TakeFaction(pb::TakeFaction { faction });
+    b.send(client_message(take)).await;
+    a.pump("b in the third faction", |p| {
+        let players = p.status.iter().flat_map(|s| &s.players);
+        players.map(|p| p.faction_id).eq([1, 3])
+    })
+    .await;
+    a.send(client_message(pb::client_message::Msg::StartMatch(
+        pb::StartMatch {},
+    )))
+    .await;
+    a.pump("start", |p| p.phase() == pb::MatchPhase::Running)
+        .await;
+    drop(b);
+    a.pump("the pause for who is lost", |p| {
+        let lost = i32::from(pb::PauseCause::Lost);
+        p.status.as_ref().is_some_and(|s| s.pause_cause == lost)
     })
     .await;
 }
@@ -934,7 +1019,7 @@ fn hello_named(name: &str, token: &str) -> Message {
         faction: "azure".into(),
         player_name: name.into(),
         session_token: token.into(),
-        beside: false,
+        ..Default::default()
     })))
 }
 
@@ -967,7 +1052,7 @@ async fn refusals_before_joining() {
             faction: "azure".into(),
             player_name: "x".into(),
             session_token: String::new(),
-            beside: false,
+            ..Default::default()
         })))
     };
     let cases = [

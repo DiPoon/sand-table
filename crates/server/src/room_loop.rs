@@ -181,7 +181,9 @@ async fn run(
                 let Some(event) = event else { break };
                 let interval = room.interval();
                 room.handle(event);
-                let written = if room.rematch_wanted() {
+                let written = if room.map_wanted() {
+                    tokio::task::block_in_place(|| room.change_map())
+                } else if room.rematch_wanted() {
                     tokio::task::block_in_place(|| room.rematch())
                 } else if room.limit_unsaved() {
                     tokio::task::block_in_place(|| room.save_time_limit())
@@ -256,6 +258,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+    use crate::maps::Maps;
     use crate::message::{ErrorCode, ErrorMessage, Outgoing, Pause, Status};
     use crate::outbox::{self, OUTBOX_CAPACITY};
     use crate::room::{ClientId, RoomConfig};
@@ -271,10 +274,9 @@ mod tests {
     fn open(dir: Option<PathBuf>, interval: Duration) -> Room {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         Room::open(RoomConfig {
-            policies: Vec::new(),
             fill: false,
             id: "m".into(),
-            world: data::load(&data, "sample").unwrap(),
+            maps: Maps::only(data::load(&data, "sample").unwrap(), Vec::new()),
             seed: 1,
             dir,
             hash_interval: 1,
@@ -310,6 +312,7 @@ mod tests {
                 faction: faction.into(),
                 token: String::new(),
                 beside: false,
+                scenario: None,
                 outbox,
                 dropped,
             };
@@ -405,6 +408,7 @@ mod tests {
                 faction: faction.into(),
                 token: String::new(),
                 beside: false,
+                scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -482,6 +486,7 @@ mod tests {
                 faction: faction.into(),
                 token: String::new(),
                 beside: false,
+                scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -521,6 +526,7 @@ mod tests {
                 faction: "azure".into(),
                 token: String::new(),
                 beside,
+                scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
             };
@@ -561,6 +567,7 @@ mod tests {
             faction: "azure".into(),
             token: String::new(),
             beside: false,
+            scenario: None,
             outbox,
             dropped: oneshot::channel().0,
         };
@@ -632,6 +639,7 @@ mod tests {
                 faction: "azure".into(),
                 token: String::new(),
                 beside: false,
+                scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
             };

@@ -19,16 +19,17 @@ use view::{Delta, View};
 
 use crate::crew::{CrewRecord, Handed, Place, SeatId};
 use crate::film::{Ask, Film, Reel, Source, Watched};
+use crate::maps::{Map, Maps};
 use crate::message::{
     Absence, ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo,
     Status,
 };
-use crate::nation::{Caller, Departed, Nation, Player, Seat, Seated, Turn};
+use crate::nation::{Caller, Departed, Nation, Player, Seat, Seated, Turn, seat_people};
 use crate::outbox::Outbox;
 use crate::seat::News;
 use crate::shelf::{File, Kept, Shelf};
 use crate::sight::Sight;
-use crate::storage::{OpenError, RecoveryNotes, Storage};
+use crate::storage::{OpenError, RecoveryNotes, Storage, saved_scenario};
 
 mod party;
 
@@ -52,8 +53,8 @@ const MAX_TIME_LIMIT: u64 = 1_000_000;
 pub struct RoomConfig {
     /// 방의 이름.
     pub id: String,
-    /// 세계.
-    pub world: World,
+    /// 고를 수 있는 지도들. 새 방은 그 첫 지도로, 있는 방은 로그에 적힌 지도로 연다.
+    pub maps: Arc<Maps>,
     /// 새 판의 시드. 있는 판은 로그의 시드를 쓴다.
     pub seed: u64,
     /// 로그와 스냅샷을 두는 방의 디렉토리. `None`이면 파일에 남기지 않는다.
@@ -64,8 +65,6 @@ pub struct RoomConfig {
     pub snapshot_interval: u64,
     /// 배속마다의 틱 간격. 첫 칸이 배속 1이다.
     pub speeds: Vec<Duration>,
-    /// 상대가 맡을 때의 방침으로 시나리오에 적힌 것. 진영 번호 순이고, 모자란 진영은 치는 나라다.
-    pub policies: Vec<Written>,
     /// 빈 진영을 상대가 맡는가의 처음 값. 호스트가 대기실에서 바꿀 수 있다.
     pub fill: bool,
 }
@@ -84,11 +83,14 @@ pub enum Event {
         /// 참가자의 이름.
         name: String,
         /// 잡으려는 진영의 키.
-        faction: String,
+        faction: Box<str>,
         /// 다시 접속할 때의 토큰. 처음이면 빈 문자열.
         token: String,
         /// 그 나라를 누가 맡고 있으면, 함께 앉기를 청하고 기다리는가.
         beside: bool,
+        /// 그 진영이 있는 지도. `None`이면 방의 지금 지도다. 아무도 없는 대기실이나 끝난 판이면 이 지도로 새로 연다.
+        /// `faction`처럼 `String`보다 작은 `Box<str>`에 담는다: 이 열거형의 크기는 가장 큰 일이 정한다.
+        scenario: Option<Box<str>>,
         /// 이 접속의 송신 큐. 방이 버리면 세션의 쓰기 태스크가 연결을 닫는다.
         outbox: Outbox,
         /// 송신 큐가 넘쳐 끊을 때, 그 이유를 큐 밖으로 알리는 통로.
@@ -203,6 +205,20 @@ pub enum Event {
         /// 이 틱을 마치면 판이 끝난다. 0이면 제한이 없다.
         ticks: u64,
     },
+    /// 지도를 바꾼다. 호스트만, 대기실에서.
+    SetScenario {
+        /// 접속.
+        client: ClientId,
+        /// 지도. 시나리오의 이름이다.
+        scenario: String,
+    },
+    /// 아무도 없는 다른 진영으로 옮겨 앉는다. 대기실에서 누구나.
+    TakeFaction {
+        /// 접속.
+        client: ClientId,
+        /// 진영의 키.
+        faction: String,
+    },
     /// 끝난 판이나 흐르던 판을 접고 같은 시나리오의 새 판을 연다. 호스트만, 대기실에서는 아니다.
     Rematch {
         /// 접속.
@@ -292,6 +308,34 @@ pub struct FactionSlot {
 /// 상대가 맡지 않는 빈 나라로 되돌린다.
 const MOST_SEATINGS: u32 = 10;
 
+/// 지도를 바꿀 때 남겨 두는, 나간 사람의 차례의 수. 오래된 것부터 잊는다.
+const MOST_TURNS: usize = 64;
+
+/// 들어오려는 접속 하나([`Event::Join`]).
+#[derive(Debug)]
+struct Hello {
+    caller: Caller,
+    faction: Box<str>,
+    beside: bool,
+    scenario: Option<Box<str>>,
+}
+
+/// 들어오려는 사람이 갈 곳([`Room::find_seat`]).
+enum Door {
+    /// 지금 판의 이 진영 칸.
+    Seat(usize),
+    /// 이 지도로 새로 연 판.
+    Open(Arc<Map>),
+}
+
+/// 루프가 열어 줄 지도([`Room::change_map`]).
+#[derive(Debug)]
+struct Wanted {
+    map: Arc<Map>,
+    /// 이 지도를 정해 들어오려던 접속. 연 다음에 앉힌다.
+    then: Option<Box<Hello>>,
+}
+
 /// 큐에서 다음 틱을 기다리는 명령.
 #[derive(Debug)]
 struct Queued {
@@ -316,6 +360,10 @@ struct TickStats {
 /// 방 하나.
 pub struct Room {
     id: String,
+    /// 고를 수 있는 지도들. 서버의 다른 방과 함께 쓴다.
+    maps: Arc<Maps>,
+    /// 이 판의 지도.
+    map: Arc<Map>,
     engine: Engine,
     state: State,
     storage: Option<Storage>,
@@ -360,6 +408,8 @@ pub struct Room {
     /// 이번 일(메시지 하나나 틱 하나)에서 단계·일시정지·배속·호스트·참가자가 바뀌었는가.
     /// [`Room::settle`]이 일이 끝난 뒤에 한 번 상태를 보낸다.
     status_dirty: bool,
+    /// 지도를 바꿔 달라고 했다. 디스크를 쓰는 일이라 루프가 [`Room::change_map`]을 따로 부른다.
+    map_wanted: Option<Wanted>,
     /// 호스트가 새 판을 청했다. 디스크를 쓰는 일이라 루프가 [`Room::rematch`]를 따로 부른다.
     rematch_wanted: bool,
     /// 호스트가 판을 끝냈다. 위와 같이 루프가 [`Room::stop`]을 부른다.
@@ -379,13 +429,12 @@ impl Room {
     pub fn open(config: RoomConfig) -> Result<Room, OpenError> {
         let RoomConfig {
             id,
-            world,
+            maps,
             seed,
             dir,
             hash_interval,
             snapshot_interval,
             speeds,
-            policies: mut written,
             fill,
         } = config;
         // 영속성을 끈 판도 같은 설정을 받는다(옛 Go 서버와 같다. 검사의 순서도 같다).
@@ -410,20 +459,34 @@ impl Room {
                 "the match ID may only have letters, digits, - and _",
             ));
         }
-        let header = Header {
-            sim_version: SIM_VERSION,
-            match_id: id.clone(),
-            scenario: world.scenario.clone(),
-            seed,
-            data_hash: world.data_hash(),
+        // 있는 판은 그 판의 지도로 연다. 이 서버에 없는 지도면 첫 지도로 열려다가 `OtherMatch`로 거부된다.
+        let saved = match &dir {
+            Some(dir) => saved_scenario(dir)?,
+            None => None,
         };
-        let factions = world.factions.len();
-        let mut engine = Engine::new(world);
+        let map = saved.as_deref().and_then(|saved| maps.get(saved));
+        let map = Arc::clone(map.unwrap_or(maps.first()));
+        if map != *maps.first() {
+            tracing::info!(
+                room = %id,
+                scenario = map.scenario(),
+                asked = maps.first().scenario(),
+                "the saved match is on another map than a new one would be: it goes on with its own"
+            );
+        }
+        let mut engine = Engine::new(map.world.clone());
         let (mut storage, state, notes) = match dir {
             None => (None, engine.initial_state(seed), RecoveryNotes::default()),
             Some(dir) => {
-                let (storage, state, notes) =
-                    Storage::open(&dir, header, &mut engine, hash_interval, snapshot_interval)?;
+                let known: Vec<Header> = maps.iter().map(|map| header(&id, map, seed)).collect();
+                let (storage, state, notes) = Storage::open(
+                    &dir,
+                    header(&id, &map, seed),
+                    &known,
+                    &mut engine,
+                    hash_interval,
+                    snapshot_interval,
+                )?;
                 (Some(storage), state, notes)
             }
         };
@@ -436,7 +499,6 @@ impl Room {
         let shelf = storage
             .as_ref()
             .map(|storage| Shelf::open(storage.dir(), &match_key));
-        written.resize(factions, Written::default());
 
         // 복구한 판은 시작한 판의 일시정지 상태로, 끝난 판은 끝난 채로 연다(tick.md §3).
         let resumed = state.tick > 0;
@@ -446,9 +508,9 @@ impl Room {
             Some(storage) if resumed => storage.opponents()?,
             _ => Vec::new(),
         };
-        let factions = engine.world().factions.iter().zip(written);
+        let factions = engine.world().factions.iter().zip(&map.policies);
         let mut nations: Vec<Nation> = factions
-            .map(|(faction, written)| Nation::new(written, led.contains(&faction.key)))
+            .map(|(faction, &written)| Nation::new(written, led.contains(&faction.key)))
             .collect();
         if let Some(shelf) = &shelf {
             // 시작하지 않은 판의 사람들은 모두 떠났고, 아직 나눈 것도 없다.
@@ -470,6 +532,8 @@ impl Room {
         });
         let mut room = Room {
             id,
+            maps,
+            map,
             engine,
             state,
             storage,
@@ -498,6 +562,7 @@ impl Room {
             scene: None,
             queue: Vec::new(),
             status_dirty: false,
+            map_wanted: None,
             rematch_wanted: false,
             stop_wanted: false,
             limit_unsaved: false,
@@ -845,6 +910,18 @@ impl Room {
         self.drop_player(place, false);
     }
 
+    /// 연결은 그대로 두고, 하려던 일을 하지 않은 까닭을 알린다.
+    fn warn(&mut self, place: Place, code: ErrorCode, message: String) {
+        self.send(
+            place,
+            Outgoing::Error(ErrorMessage {
+                code,
+                message,
+                fatal: false,
+            }),
+        );
+    }
+
     /// 참가자를 빼고 자리를 비운다. 송신 큐를 버리므로 세션은 남은 메시지를 다 보내고 닫는다.
     /// `quit`는 스스로 나갔는가이다.
     fn drop_player(&mut self, place: Place, quit: bool) {
@@ -863,9 +940,9 @@ impl Room {
                 });
             }
             self.status_dirty = true;
-            self.turns.retain(|turn| turn.place != place);
+            self.turns.retain(|turn| turn.place != Some(place));
             self.turns.push(Turn {
-                place,
+                place: Some(place),
                 name: left.name.clone(),
                 order: left.order,
                 commanded: false,
@@ -944,7 +1021,7 @@ impl Room {
             self.phase == Phase::Running && gone.as_ref().is_some_and(|d| d.awaited && !d.quit)
         };
         let candidates = self.seats().filter_map(|(place, seat)| {
-            let turn = self.turns.iter().find(|turn| turn.place == place);
+            let turn = self.turns.iter().find(|turn| turn.place == Some(place));
             let (order, name) = match (&seat.player, turn) {
                 (Some(player), _) => (player.order, &player.name),
                 (None, Some(turn)) if soon_back(&seat.departed) => (turn.order, &turn.name),
@@ -962,7 +1039,7 @@ impl Room {
     /// `place`에 앉는 `name`이 돌아온 사람이면 그 차례를 꺼낸다. 같은 사람인지는 자리와 이름으로 본다. 다른
     /// 자리에 앉아도, 그 이름으로 나간 사람이 하나뿐이면 그 사람이다.
     fn take_turn(&mut self, place: Place, name: &str) -> Option<Turn> {
-        let own = |turn: &Turn| turn.place == place && turn.name == name;
+        let own = |turn: &Turn| turn.place == Some(place) && turn.name == name;
         let at = self.turns.iter().position(own).or_else(|| {
             let mut left = (0..self.turns.len()).filter(|&i| self.turns[i].name == name);
             match (left.next(), left.next()) {
@@ -982,6 +1059,7 @@ impl Room {
 
     fn status(&self) -> Status {
         Status {
+            scenario: self.map.scenario().into(),
             phase: self.phase,
             paused: self.paused.clone(),
             resumed_by: self.resumed_by.clone(),
@@ -1166,7 +1244,7 @@ impl Room {
             .collect();
         let info = Info {
             match_key: self.match_key.clone(),
-            scenario: self.engine.world().scenario.clone(),
+            scenario: self.map.scenario().into(),
             time_limit: self.limit,
             fill: self.fill,
             phase: self.phase,
@@ -1189,17 +1267,23 @@ impl Room {
                 faction,
                 token,
                 beside,
+                scenario,
                 outbox,
                 dropped,
             } => {
-                let caller = Caller {
-                    client,
-                    name,
-                    token,
-                    outbox,
-                    dropped,
+                let hello = Hello {
+                    caller: Caller {
+                        client,
+                        name,
+                        token,
+                        outbox,
+                        dropped,
+                    },
+                    faction,
+                    beside,
+                    scenario,
                 };
-                self.join(caller, &faction, beside);
+                self.join(hello);
             }
             Event::Leave { client } => {
                 if let Some(place) = self.find(client) {
@@ -1275,6 +1359,8 @@ impl Room {
                     self.status_dirty = true;
                 }
             }
+            Event::SetScenario { client, scenario } => self.set_scenario(client, &scenario),
+            Event::TakeFaction { client, faction } => self.take_faction(client, &faction),
             Event::Rematch { client } => {
                 self.rematch_wanted = self.as_host(client).is_some() && self.phase != Phase::Lobby;
             }
@@ -1299,14 +1385,24 @@ impl Room {
         }
     }
 
-    /// 들어오겠다는 접속을 앉히거나, 함께 앉겠다는 청으로 받거나, 돌려보낸다.
-    fn join(&mut self, caller: Caller, faction_key: &str, beside: bool) {
-        let mut factions = self.engine.world().factions.iter();
-        let Some(index) = factions.position(|f| f.key == faction_key) else {
-            let why = format!("unknown faction {faction_key:?}");
-            caller.refuse(ErrorCode::UnknownFaction, why);
-            return;
+    /// 들어오겠다는 접속을 앉히거나, 함께 앉겠다는 청으로 받거나, 돌려보낸다. 새로 열 지도를 정해 왔으면 루프가 그 지도를 연 다음에
+    /// 다시 부른다([`Room::change_map`]).
+    fn join(&mut self, hello: Hello) {
+        let index = match self.find_seat(&hello) {
+            Ok(Door::Seat(index)) => index,
+            Ok(Door::Open(map)) => {
+                let then = Some(Box::new(hello));
+                self.map_wanted = Some(Wanted { map, then });
+                return;
+            }
+            Err((code, message)) => return hello.caller.refuse(code, message),
         };
+        let Hello {
+            caller,
+            faction: faction_key,
+            beside,
+            scenario: _,
+        } = hello;
         let faction = FactionId::from_index(index);
         let nation = &self.nations[index];
 
@@ -1323,14 +1419,8 @@ impl Room {
             player.map_or_else(|| seat.was_held_by(token), |p| p.is_proven_by(token))
         };
         let seat = match nation.seats.iter().position(held) {
+            _ if nation.is_empty() => self.seat_in_empty(faction, &caller.name, token),
             Some(own) => SeatId::from_index(own),
-            None if nation.is_empty() => {
-                let named = nation
-                    .seats
-                    .iter()
-                    .position(|s| s.was_left_by(&caller.name));
-                named.map_or(nation.crew.commander, SeatId::from_index)
-            }
             None if beside => {
                 self.ask(faction, caller);
                 return;
@@ -1341,16 +1431,6 @@ impl Room {
                 return;
             }
         };
-        let nation = &mut self.nations[index];
-        let proven = nation.seats[seat.index()].was_held_by(&caller.token);
-        if nation.is_empty() && !proven {
-            // 아무도 없던 나라에 앉는 사람이 이제 그 나라의 주인이다. 남은 토큰으로 묻지 않고 들어오지 못한다. 토큰으로 돌아온
-            // 사람이면 그대로 둔다: 회선이 끊기면 둘이 함께 끊기고, 차례로 돌아온다. 이름만 맞는 것으로는 모자라다: 그사이에 남이
-            // 앉았다 나갔을 수 있고, 그 사람의 토큰도 잊어야 한다.
-            for seat in &mut nation.seats {
-                seat.tokens.clear();
-            }
-        }
         self.sit(Place { faction, seat }, caller);
     }
 
@@ -1378,7 +1458,7 @@ impl Room {
                 });
             }
             self.drop_player(place, false);
-            self.turns.retain(|turn| turn.place != place); // 바로 위에서 이어받았다
+            self.turns.retain(|turn| turn.place != Some(place)); // 바로 위에서 이어받았다
         }
         if order.is_none()
             && let Some(turn) = self.take_turn(place, &name)
@@ -1444,6 +1524,64 @@ impl Room {
         self.tell_missed(place);
         self.turn_away_late(place.faction); // 이 사람이 마지막 자리에 앉았을 수 있다
         self.status_dirty = true;
+    }
+
+    /// `hello`가 말하는 지도와 나라를 찾는다. 들어올 수 없으면 그 까닭이다.
+    ///
+    /// 지도를 정해 온 사람에게 방이 비어 있으면(아무도 없는 대기실이나 끝난 판) 그 지도로 새로 연다. 흐르는 판은 비어 있어도
+    /// 접지 않는다.
+    fn find_seat(&self, hello: &Hello) -> Result<Door, (ErrorCode, String)> {
+        let map = match hello.scenario.as_deref() {
+            None => &self.map,
+            Some(asked) => self
+                .maps
+                .get(asked)
+                .ok_or_else(|| (ErrorCode::WrongScenario, format!("unknown map {asked:?}")))?,
+        };
+        let index = map.faction(&hello.faction).ok_or_else(|| {
+            let message = format!("unknown faction {:?}", hello.faction);
+            (ErrorCode::UnknownFaction, message)
+        })?;
+        let empty = self.phase != Phase::Running && self.players().next().is_none();
+        // 앞에 있던 사람이 제한 시간을 바꿔 둔 대기실도 새로 연다.
+        let fresh = self.phase == Phase::Lobby
+            && *map == self.map
+            && self.limit == self.map.world.time_limit;
+        if hello.scenario.is_some() && empty && !fresh {
+            return Ok(Door::Open(Arc::clone(map)));
+        }
+        if *map != self.map {
+            let message = format!("this match is on the map {:?}", self.map.scenario());
+            return Err((ErrorCode::WrongScenario, message));
+        }
+        Ok(Door::Seat(index))
+    }
+
+    /// 대기실의 지도를 바꾸기로 한다. 바꾸는 것은 루프가 부르는 [`Room::change_map`]이다.
+    fn set_scenario(&mut self, client: ClientId, scenario: &str) {
+        let Some(place) = self.as_host(client) else {
+            return;
+        };
+        if self.phase != Phase::Lobby {
+            return;
+        }
+        let Some(map) = self.maps.get(scenario).map(Arc::clone) else {
+            let message = format!("unknown map {scenario:?}");
+            self.warn(place, ErrorCode::WrongScenario, message);
+            return;
+        };
+        if map == self.map {
+            return;
+        }
+        // 누구를 내보낼지는 서버가 정하지 않는다. 한 나라를 함께 맡은 사람들은 함께 옮기므로 나라로 센다.
+        let taken = self.nations.iter().filter(|n| !n.is_empty()).count();
+        let seats = map.world.factions.len();
+        if taken > seats {
+            let message = format!("the map has {seats} factions for the {taken} that are led");
+            self.warn(place, ErrorCode::TooManyPlayers, message);
+            return;
+        }
+        self.map_wanted = Some(Wanted { map, then: None });
     }
 
     /// 이 접속이 앉은 자리의 계획을 맡아 두고, 같은 나라의 다른 사람에게도 준다. 앞의 것은 버린다.
@@ -1544,6 +1682,7 @@ impl Room {
     /// 참가자에게 판을 처음부터 보낸다: 접속했을 때와 새 판이 열렸을 때.
     fn welcome(&mut self, place: Place, token: String, view: View) {
         let welcome = Outgoing::Welcome {
+            map: Arc::clone(&self.map),
             place,
             token,
             status: self.status(),
@@ -1596,7 +1735,7 @@ impl Room {
 
     /// 이 판의 제한 시간을 바꾼다.
     fn put_time_limit(&mut self, limit: Option<u64>) {
-        let mut world = self.engine.world().clone();
+        let mut world = self.map.world.clone();
         world.time_limit = limit;
         self.engine = Engine::new(world);
         self.limit = limit;
@@ -1616,22 +1755,64 @@ impl Room {
     /// 디스크를 읽고 쓰므로 [`Room::tick`]처럼 부른다. 실패하면 방을 멈춰야 한다.
     pub fn rematch(&mut self) -> Result<(), PersistError> {
         self.rematch_wanted = false;
+        self.open_match(Arc::clone(&self.map), self.limit)
+    }
+
+    /// 지도를 바꿔 달라고 했는가. 참이면 [`Room::change_map`]을 부른다.
+    pub fn map_wanted(&self) -> bool {
+        self.map_wanted.is_some()
+    }
+
+    /// 고른 지도로 새 대기실을 연다. 사람은 나라에 새로 앉고(`seat_people`), 제한 시간과 배속은 그 지도의 것이 된다.
+    /// 그 지도를 정해 들어오려던 사람이 있으면 이어서 앉힌다.
+    ///
+    /// 디스크에 쓰므로 [`Room::tick`]처럼 부른다. 실패하면 방을 멈춰야 한다.
+    pub fn change_map(&mut self) -> Result<(), PersistError> {
+        let Some(Wanted { map, then }) = self.map_wanted.take() else {
+            return Ok(());
+        };
+        let limit = map.world.time_limit;
+        self.open_match(map, limit)?;
+        if let Some(hello) = then {
+            self.join(*hello);
+        }
+        Ok(())
+    }
+
+    /// 지금 판을 접고 지도 `map`에서 제한 시간이 `limit`인 새 판의 대기실을 연다.
+    fn open_match(&mut self, map: Arc<Map>, limit: Option<u64>) -> Result<(), PersistError> {
         let seed = self.state.seed.wrapping_add(1);
         self.shelf = None; // 남은 것을 다 적은 다음에 판의 디렉토리를 옮긴다
         self.film = None; // 로그를 읽고 있으면 옮길 수 없다. 도중이어도 멈춘다
         self.tape = Tape::default();
         if let Some(storage) = self.storage.take() {
-            self.storage = Some(storage.restart(&self.state, seed)?);
+            self.storage = Some(storage.restart(&self.state, header(&self.id, &map, seed))?);
         }
-        if self.stopped() {
-            self.put_time_limit(self.limit); // 당긴 것은 앞 판의 것이다
-        }
+        let changed = map != self.map;
+        let before = std::mem::replace(&mut self.map, map);
+        // 호스트가 끝낸 판은 엔진의 제한 시간이 끝낸 틱으로 당겨져 있다. 그래서 같은 지도라도 엔진을 새로 만든다.
+        self.put_time_limit(limit);
         self.save_time_limit()?;
         self.match_key = match_key(self.storage.as_ref())?;
         self.shelf = self
             .storage
             .as_ref()
             .map(|storage| Shelf::open(storage.dir(), &self.match_key));
+        if changed {
+            let policies = self.map.policies.iter();
+            let fresh = policies.map(|&written| Nation::new(written, false));
+            let old = std::mem::replace(&mut self.nations, fresh.collect());
+            let moved = seat_people(old, &before, &mut self.nations, &self.map);
+            // 앞 지도의 번호는 새 지도에서 다른 나라다. 함께 맡던 사람이 옮긴 나라의 것만 따라가고, 나머지는 이름으로 알아본다.
+            for turn in &mut self.turns {
+                turn.place = turn.place.and_then(|Place { faction, seat }| {
+                    let faction = moved[faction.index()]?;
+                    Some(Place { faction, seat })
+                });
+            }
+            let old_turns = self.turns.len().saturating_sub(MOST_TURNS);
+            self.turns.drain(..old_turns);
+        }
         self.state = self.engine.initial_state(seed);
         for index in 0..self.nations.len() {
             let faction = FactionId::from_index(index);
@@ -1652,18 +1833,23 @@ impl Room {
         self.queue.clear();
         self.revealed = false;
         self.stats = TickStats::default();
-        tracing::info!(room = %self.id, seed, "a new match opened");
+        tracing::info!(room = %self.id, seed, scenario = self.map.scenario(), "a new match opened");
         for place in self.places() {
-            let view = self.view_for(place.faction);
-            let Some(player) = self.player_mut(place) else {
-                continue;
-            };
-            player.last_view = Arc::new(view.clone());
-            let token = player.token.clone();
-            self.welcome(place, token, view);
+            self.welcome_again(place);
         }
         self.status_dirty = true;
         Ok(())
+    }
+
+    /// 이 자리에 사람이 앉아 있으면, 그 접속에 앉은 나라와 판을 처음부터 다시 알린다.
+    fn welcome_again(&mut self, place: Place) {
+        let view = self.view_for(place.faction);
+        let Some(player) = self.player_mut(place) else {
+            return;
+        };
+        player.last_view = Arc::new(view.clone());
+        let token = player.token.clone();
+        self.welcome(place, token, view);
     }
 
     /// 호스트인 참가자의 자리. 참가자지만 호스트가 아니면 `NOT_HOST`를 보낸다.
@@ -1903,6 +2089,17 @@ impl Room {
         if let Some(place) = self.find(client) {
             self.send(place, message);
         }
+    }
+}
+
+/// 방 `id`가 지도 `map`으로 여는 판의 로그의 머리.
+fn header(id: &str, map: &Map, seed: u64) -> Header {
+    Header {
+        sim_version: SIM_VERSION,
+        match_id: id.into(),
+        scenario: map.scenario().into(),
+        seed,
+        data_hash: map.data_hash,
     }
 }
 

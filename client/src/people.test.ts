@@ -9,7 +9,7 @@ const friend = { ...FRIEND, name: "영희" };
 const there = (who: Person, absence = Absence.UNSPECIFIED): Player => ({ ...who, absence, reading: false });
 
 const state = (more: Partial<Status> = {}): Status => ({
-  phase: MatchPhase.RUNNING, paused: false, pauseCause: PauseCause.UNSPECIFIED, speed: 1, tick: 0, hostFaction: ME.factionId, hostSeat: 1, newcomer: false,
+  phase: MatchPhase.RUNNING, paused: false, pauseCause: PauseCause.UNSPECIFIED, speed: 1, tick: 0, hostFaction: ME.factionId, hostSeat: 1, newcomer: false, scenario: "sample",
   players: [there(me), there(friend)], fillWithOpponents: false, opponents: [], defeats: [], timeLimit: 0, ...more,
 });
 const pausedBy = (who: typeof me) => state({ paused: true, pauseCause: PauseCause.PLAYER, turnedBy: who });

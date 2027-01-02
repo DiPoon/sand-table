@@ -14,11 +14,12 @@ use crate::message::{
     Pause, Person, Phase, PlayerInfo, SeatInfo, Status,
 };
 
-/// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 판의 정적 데이터를 붙인다.
-pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::ServerMessage {
+/// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 그 지도의 정적 데이터를 붙인다.
+pub fn server_message(message: &Outgoing) -> pb::ServerMessage {
     use pb::server_message::Msg;
     let msg = match message {
         Outgoing::Welcome {
+            map,
             place: Place { faction, seat },
             token,
             status,
@@ -29,7 +30,7 @@ pub fn server_message(message: &Outgoing, static_data: &pb::StaticData) -> pb::S
             faction_id: u32::from(faction.get()),
             seat: u32::from(seat.get()),
             session_token: token.clone(),
-            r#static: Some(static_data.clone()),
+            r#static: Some(map.static_data.clone()),
             status: Some(status_message(status)),
             match_key: match_key.clone(),
             pending_commands: pending_messages(pending_commands),
@@ -193,6 +194,7 @@ pub fn handed_from_message(message: &pb::Handed) -> Handed {
 
 fn status_message(status: &Status) -> pb::MatchStatus {
     let Status {
+        scenario,
         phase,
         paused,
         resumed_by,
@@ -216,6 +218,7 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         Some(Pause::Lost(person)) => (pb::PauseCause::Lost, Some(person)),
     };
     pb::MatchStatus {
+        scenario: scenario.clone(),
         phase: i32::from(match phase {
             Phase::Lobby => pb::MatchPhase::Lobby,
             Phase::Running => pb::MatchPhase::Running,
@@ -365,6 +368,8 @@ pub fn error_message(error: &ErrorMessage) -> pb::Error {
         ErrorCode::NotHost => pb::ErrorCode::NotHost,
         ErrorCode::InvalidSpeed => pb::ErrorCode::InvalidSpeed,
         ErrorCode::InvalidTimeLimit => pb::ErrorCode::InvalidTimeLimit,
+        ErrorCode::WrongScenario => pb::ErrorCode::WrongScenario,
+        ErrorCode::TooManyPlayers => pb::ErrorCode::TooManyPlayers,
         ErrorCode::SlowConsumer => pb::ErrorCode::SlowConsumer,
         ErrorCode::ServerShutdown => pb::ErrorCode::ServerShutdown,
         ErrorCode::JoinRefused => pb::ErrorCode::JoinRefused,

@@ -5,10 +5,11 @@
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ClientMessage {
     /// The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
-    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+    /// and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello,
+    /// LeaveMatch and SetScenario need none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 16, 17")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -39,6 +40,10 @@ pub mod client_message {
         LeaveMatch(super::LeaveMatch),
         #[prost(message, tag="13")]
         SetReading(super::SetReading),
+        #[prost(message, tag="14")]
+        SetScenario(super::SetScenario),
+        #[prost(message, tag="15")]
+        TakeFaction(super::TakeFaction),
         #[prost(message, tag="16")]
         HandOver(super::HandOver),
         #[prost(message, tag="17")]
@@ -71,10 +76,30 @@ pub struct Hello {
     /// optional: replaces a live connection of the same player
     #[prost(string, tag="5")]
     pub session_token: ::prost::alloc::string::String,
+    /// The name of the map the faction is of; empty = whichever the match is on. In a lobby or an ended match nobody is in, this
+    /// opens the map first. In a match of others that is on another map, it is refused (WRONG_SCENARIO).
+    #[prost(string, tag="6")]
+    pub scenario: ::prost::alloc::string::String,
     /// If somebody leads the faction already: ask them to lead it together, and wait. Either a Welcome comes or an error
     /// (JOIN_REFUSED, FACTION_TAKEN). In a match that runs, only who had a seat there may ask, by their name.
     #[prost(bool, tag="8")]
     pub beside: bool,
+}
+/// Change the map of the match, in the lobby. Only the host. Everybody gets a new Welcome, with the faction they sit in now:
+/// those who lead a faction together stay together.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetScenario {
+    /// one of GET /api/menu
+    #[prost(string, tag="1")]
+    pub scenario: ::prost::alloc::string::String,
+}
+/// Move to another faction that nobody holds, in the lobby. Whoever moved gets a new Welcome. If others lead the old faction
+/// too, what the mover had is theirs.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TakeFaction {
+    /// faction key
+    #[prost(string, tag="1")]
+    pub faction: ::prost::alloc::string::String,
 }
 /// Gives divisions, corps and production to somebody else who leads the same faction. Who has them may, and so may who deals
 /// them out (Charges.acting_personnel). What is not there any more is skipped. Nothing is given if one of them may not be.
@@ -1155,6 +1180,9 @@ pub struct MatchStatus {
     /// Somebody has the join screen open and no seat to take, and a new match would give them one. Who it is, nobody knows yet.
     #[prost(bool, tag="16")]
     pub newcomer: bool,
+    /// the map of the match: the name of its scenario
+    #[prost(string, tag="17")]
+    pub scenario: ::prost::alloc::string::String,
     /// which of those who lead host_faction, 0 = nobody connected
     #[prost(uint32, tag="19")]
     pub host_seat: u32,
@@ -1757,6 +1785,10 @@ pub enum ErrorCode {
     SlowConsumer = 9,
     ServerShutdown = 10,
     InvalidTimeLimit = 11,
+    /// no such map, or the match of others is on another one (fatal when joining)
+    WrongScenario = 12,
+    /// the map has fewer factions than the lobby has players
+    TooManyPlayers = 13,
     /// whoever leads the faction did not want to lead it together
     JoinRefused = 15,
     /// a HandOver of what is not one's own to give
@@ -1781,6 +1813,8 @@ impl ErrorCode {
             Self::SlowConsumer => "ERROR_CODE_SLOW_CONSUMER",
             Self::ServerShutdown => "ERROR_CODE_SERVER_SHUTDOWN",
             Self::InvalidTimeLimit => "ERROR_CODE_INVALID_TIME_LIMIT",
+            Self::WrongScenario => "ERROR_CODE_WRONG_SCENARIO",
+            Self::TooManyPlayers => "ERROR_CODE_TOO_MANY_PLAYERS",
             Self::JoinRefused => "ERROR_CODE_JOIN_REFUSED",
             Self::NotYourCharge => "ERROR_CODE_NOT_YOUR_CHARGE",
         }
@@ -1800,6 +1834,8 @@ impl ErrorCode {
             "ERROR_CODE_SLOW_CONSUMER" => Some(Self::SlowConsumer),
             "ERROR_CODE_SERVER_SHUTDOWN" => Some(Self::ServerShutdown),
             "ERROR_CODE_INVALID_TIME_LIMIT" => Some(Self::InvalidTimeLimit),
+            "ERROR_CODE_WRONG_SCENARIO" => Some(Self::WrongScenario),
+            "ERROR_CODE_TOO_MANY_PLAYERS" => Some(Self::TooManyPlayers),
             "ERROR_CODE_JOIN_REFUSED" => Some(Self::JoinRefused),
             "ERROR_CODE_NOT_YOUR_CHARGE" => Some(Self::NotYourCharge),
             _ => None,

@@ -124,7 +124,7 @@ async fn seats_of_europe(args: &[&str]) -> String {
         faction: "danube".into(),
         player_name: "danube".into(),
         session_token: String::new(),
-        beside: false,
+        ..Default::default()
     });
     socket.send(frame(hello, String::new())).await.unwrap();
     // 처음 오는 것이 `Welcome`이다. 거기 든 판의 이름을 실어야 서버가 듣는다.

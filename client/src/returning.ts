@@ -5,6 +5,7 @@ type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
 const UNNAMED = "sandtable.unnamed";
 const LAST = "sandtable.seat";
+const WITH = "sandtable.partners";
 
 /** The name of this browser for one who starts without giving any: another one in each, so that two of them are not taken for one. */
 export function unnamed(storage: Storage, called: (n: number) => string): string {
@@ -32,6 +33,17 @@ export const lostIn = ({ away, missing }: Pick<Room["factions"][number], "away" 
 /** Remembers the match this browser is in, and the nation. */
 export function sat(storage: Storage, matchKey: string, faction: string) {
   storage.setItem(LAST, JSON.stringify([matchKey, faction]));
+}
+
+/** Remembers who led it with them in that match. */
+export function satWith(storage: Storage, matchKey: string, names: string[]) {
+  storage.setItem(WITH, JSON.stringify([matchKey, ...names]));
+}
+
+/** Who led a nation with this browser in the match that is there now, as far as it knows. */
+export function playedWith(storage: Storage, { match_key }: Pick<Room, "match_key">): string[] {
+  const [key, ...names] = JSON.parse(storage.getItem(WITH) ?? "[]") as string[];
+  return key === match_key ? names : [];
 }
 
 /** The nation that was played here in the match that is there now, or "". */

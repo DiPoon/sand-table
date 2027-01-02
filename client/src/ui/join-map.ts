@@ -12,8 +12,9 @@ const SEA = "#33475a";
 const NOBODY = "#5d6166";
 const EDGE = "#10151b";
 
-export async function fetchMap(id: string, signal?: AbortSignal): Promise<StaticInfo> {
-  const r = await fetch(`/api/map?id=${encodeURIComponent(id)}`, { signal, cache: "no-store" });
+/** `scenario`: one of the menu, whichever the room has. */
+export async function fetchMap(id: string, scenario: string, signal?: AbortSignal): Promise<StaticInfo> {
+  const r = await fetch(`/api/map?id=${encodeURIComponent(id)}&scenario=${encodeURIComponent(scenario)}`, { signal, cache: "no-store" });
   if (!r.ok) throw new Error(`GET /api/map: ${r.status}`);
   return new StaticInfo(fromBinary(StaticDataSchema, new Uint8Array(await r.arrayBuffer())));
 }

@@ -96,8 +96,8 @@ function escorted(store: Store, army: Army): (Standing & { all: boolean }) | nul
   return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false, all: !some };
 }
 
-/** Whether divisions of a corps are on their way. */
-const walks = (store: Store, army: Army) => store.divisions.some((d) => d.own && d.army === army.id && !d.retreating && d.path.length > 0);
+/** Whether divisions of a corps are on their way. Those whose warships were given away stand, though the server has yet to hear it. */
+const walks = (store: Store, army: Army) => store.divisions.some((d) => d.own && d.army === army.id && !d.retreating && !d.unguarded && d.path.length > 0);
 
 /** What is known of a corps that somebody else leads: their plan, and not what its divisions were told one by one. */
 function ofOthers(store: Store, army: Army, plans: readonly Army[]): Standing {

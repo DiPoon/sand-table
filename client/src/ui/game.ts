@@ -18,7 +18,7 @@ import { attachInput, type InputHandlers, letterOf } from "../input";
 import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
 import { dropOldPlans, Played } from "../played";
-import { type Handed, type HandOver, handOverFrom } from "../charge";
+import { type Handed, type HandOver, handOverFrom, isNothing } from "../charge";
 import { clearSession, type ClientMsg, type ConnState, defaultURL, loadSession, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
@@ -31,7 +31,7 @@ import {
 import { clock, missionName, S } from "../strings";
 import { ArmyBar } from "./armies";
 import { CellsPanel, cellsAt, nationsList } from "./cells";
-import { sat } from "../returning";
+import { sat, satWith } from "../returning";
 import { Confirm } from "./confirm";
 import { el, setText } from "./dom";
 import { GuideCard } from "./guide";
@@ -443,6 +443,8 @@ export class Game {
       guide: (on) => this.followAlong(on),
       answer: (request, accept) => this.answer(request, accept),
       handOver: (what, seat) => this.handOver(what, seat),
+      map: (scenario) => this.control({ case: "setScenario", value: { scenario } }),
+      move: (faction) => this.control({ case: "takeFaction", value: { faction } }),
     });
     this.result = new ResultCard(wrap, rematch, () => this.watchAgain(), () => this.updateChrome());
     this.confirm = new Confirm(wrap);
@@ -571,7 +573,9 @@ export class Game {
   }
 
   private onChange(c: Change) {
+    if (c === "snapshot" || c === "charge") satWith(localStorage, this.store.matchKey, this.store.charge?.others.map((p) => p.name) ?? []);
     if (c === "snapshot" || this.store.status?.speed === this.askedSpeed) this.askedSpeed = 0;
+    if (c === "status" || c === "delta") this.seat.lobby = this.store.status?.phase === MatchPhase.LOBBY;
     if (c === "welcome" && this.store.static && this.store.static !== this.mapOf) {
       this.mapOf = this.store.static;
       this.geo = geometryFor(this.store.static);
@@ -598,8 +602,17 @@ export class Game {
         this.toldReading = this.store.status?.players.some((p) => this.store.isMe(p) && p.reading) ?? false;
         this.resetStroke();
         const lapsed = this.plans.takeLapsed();
-        if (this.matchKey && this.matchKey !== this.store.matchKey) this.startOver();
-        else {
+        const seat = { scenario: this.store.status?.scenario ?? "", faction: this.store.factionId, lobby: this.store.status?.phase === MatchPhase.LOBBY };
+        const before = this.seat;
+        this.lobby.arrived(seat.scenario, this.matchKey === this.store.matchKey);
+        this.seat = seat;
+        if (this.matchKey && (this.matchKey !== this.store.matchKey || before.faction !== seat.faction)) {
+          this.startOver();
+          // Back on the map this page had, when the ones between never came: it opened anew all the same.
+          const again = before.lobby && seat.lobby && this.matchKey !== this.store.matchKey;
+          if (before.scenario !== seat.scenario || again) this.lobby.tellMap();
+          else if (this.matchKey !== this.store.matchKey) this.toasts.show(S.end.newMatch);
+        } else {
           if (this.store.whole) this.beginWatching();
           else if (lapsed.divisions) this.announce(S.lapsedDivisions(lapsed.divisions), "error", 10_000);
           if (lapsed.corps && !this.store.whole) this.announce(S.lapsedCorps(lapsed.corps), "error", 10_000);
@@ -703,8 +716,9 @@ export class Game {
     else this.opening = undefined; // from here on it is for the lobby
   }
 
-  /** The match of the last snapshot. */
+  /** The match of the last snapshot, and where the player was in it. */
   private matchKey = "";
+  private seat = { scenario: "", faction: 0, lobby: false };
   /** The defeats already told. */
   private fallen: Status["defeats"] | null = null;
   /** The surrender sent and not refused, or -1 for one from before the page joined again: once is enough. */
@@ -789,7 +803,7 @@ export class Game {
     }
   }
 
-  /** The host opened a new match: nothing the player had in hand belongs to it. */
+  /** The host opened a new match, or the player moved to another nation in the lobby: nothing the player had in hand belongs to it. */
   private startOver() {
     this.setBox(null);
     this.setBuildTool(null);
@@ -809,7 +823,6 @@ export class Game {
     this.stories.clear();
     this.log.clear();
     this.toasts.startOver();
-    this.toasts.show(S.end.newMatch);
   }
 
   /** Watches the match that is over again. The way back is the result, as it was left. */
@@ -1610,9 +1623,11 @@ export class Game {
 
   /** Has the others know that this one reads the guide: a match of several people begins paused then (docs/protocol.md §6). */
   private tellReading(followed: Followed | null) {
-    const { status, static: st, joined, whole } = this.store;
+    const { status, static: st, joined, whole, charge } = this.store;
     if (!joined || whole || !st) return;
-    const reading = status?.phase === MatchPhase.LOBBY ? this.guide.on && teaches(st) : followed !== null && followed.step.kind !== "done";
+    // There is nothing to read for one who leads nothing. Said from the start, or it would look as if they were through with it.
+    const idle = charge !== null && isNothing(charge.allOf(charge.me));
+    const reading = status?.phase === MatchPhase.LOBBY ? this.guide.on && teaches(st) && !idle : followed !== null && followed.step.kind !== "done";
     if (reading !== this.toldReading && this.session.send({ case: "setReading", value: { reading } })) this.toldReading = reading;
   }
 
@@ -2941,7 +2956,9 @@ export class Game {
 
   private onServerError(e: ServerError) {
     this.opening = undefined; // it may have been refused: the lobby shows what there is to do
-    this.toasts.show(S.error[e.code] ?? e.message, "error");
+    const text = S.error[e.code] ?? e.message;
+    if (this.lobby.root.hidden) this.toasts.show(text, "error");
+    else this.lobby.refuse(text);
   }
 
   private syncPending() {

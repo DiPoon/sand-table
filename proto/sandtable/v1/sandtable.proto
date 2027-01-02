@@ -22,11 +22,14 @@ message ClientMessage {
     EndMatch end_match = 11;
     LeaveMatch leave_match = 12;
     SetReading set_reading = 13;
+    SetScenario set_scenario = 14;
+    TakeFaction take_faction = 15;
     HandOver hand_over = 16;
     AnswerJoin answer_join = 17;
   }
   // The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
-  // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello needs none.
+  // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello,
+  // LeaveMatch and SetScenario need none.
   string match_key = 10;
 }
 
@@ -44,9 +47,24 @@ message Hello {
   string faction = 3; // faction key
   string player_name = 4;
   string session_token = 5; // optional: replaces a live connection of the same player
+  // The name of the map the faction is of; empty = whichever the match is on. In a lobby or an ended match nobody is in, this
+  // opens the map first. In a match of others that is on another map, it is refused (WRONG_SCENARIO).
+  string scenario = 6;
   // If somebody leads the faction already: ask them to lead it together, and wait. Either a Welcome comes or an error
   // (JOIN_REFUSED, FACTION_TAKEN). In a match that runs, only who had a seat there may ask, by their name.
   bool beside = 8;
+}
+
+// Change the map of the match, in the lobby. Only the host. Everybody gets a new Welcome, with the faction they sit in now:
+// those who lead a faction together stay together.
+message SetScenario {
+  string scenario = 1; // one of GET /api/menu
+}
+
+// Move to another faction that nobody holds, in the lobby. Whoever moved gets a new Welcome. If others lead the old faction
+// too, what the mover had is theirs.
+message TakeFaction {
+  string faction = 1; // faction key
 }
 
 // Gives divisions, corps and production to somebody else who leads the same faction. Who has them may, and so may who deals
@@ -787,6 +805,7 @@ message MatchStatus {
   Person speed_by = 15; // who picked the speed; missing while it is the one the match opens with
   // Somebody has the join screen open and no seat to take, and a new match would give them one. Who it is, nobody knows yet.
   bool newcomer = 16;
+  string scenario = 17; // the map of the match: the name of its scenario
   uint32 host_seat = 19; // which of those who lead host_faction, 0 = nobody connected
 }
 
@@ -847,6 +866,8 @@ enum ErrorCode {
   ERROR_CODE_SLOW_CONSUMER = 9;
   ERROR_CODE_SERVER_SHUTDOWN = 10;
   ERROR_CODE_INVALID_TIME_LIMIT = 11;
+  ERROR_CODE_WRONG_SCENARIO = 12; // no such map, or the match of others is on another one (fatal when joining)
+  ERROR_CODE_TOO_MANY_PLAYERS = 13; // the map has fewer factions than the lobby has players
   ERROR_CODE_JOIN_REFUSED = 15; // whoever leads the faction did not want to lead it together
   ERROR_CODE_NOT_YOUR_CHARGE = 16; // a HandOver of what is not one's own to give
 }

@@ -1,5 +1,5 @@
 // The title: who opens the address first picks what to play, a friend who was sent it reads whose match it is, and one who has a
-// seat goes straight back to it (issue #339). On North Africa on 8191 for one who plays alone, on the symmetric map on 8190 for the tutorial, on Europe on 8192 for friends.
+// seat goes straight back to it (issue #339). On North Africa on 8191 for one who plays alone, on the symmetric map on 8190 for the tutorial, which opens its own map, on Europe on 8192 for friends.
 // Screenshots go to test-results/screens.
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
@@ -13,7 +13,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `test-results
 const open = async (browser: Browser, baseURL: string) => (await browser.newContext({ baseURL, viewport: { width: 1280, height: 720 } })).newPage();
 const match = (page: Page) => page.evaluate(() => {
   const { status, isHost } = window.sandtable.store;
-  return { phase: status!.phase, players: status!.players.map((p) => p.name), opponents: status!.opponents.length, limit: status!.timeLimit, isHost };
+  return { phase: status!.phase, players: status!.players.map((p) => p.name), opponents: status!.opponents.length, limit: status!.timeLimit, map: status!.scenario, isHost };
 });
 /** Notes in the page whether one of these was ever to be seen, from the first drawing on. */
 const watchFor = (page: Page, css: string) => page.addInitScript((css) => {
@@ -56,7 +56,7 @@ test("one who plays alone is in the match with three presses, and a reload leads
   await a.locator('.faction[data-key="france"]').click();
   await a.getByRole("button", { name: "시작", exact: true }).click();
   await a.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.store.tick > 2);
-  expect(await match(a)).toEqual({ phase: 2, players: [expect.stringMatching(/^플레이어 \d{4}$/)], opponents: 1, limit: 0, isHost: true });
+  expect(await match(a)).toEqual({ phase: 2, players: [expect.stringMatching(/^플레이어 \d{4}$/)], opponents: 1, limit: 0, map: "north-africa", isHost: true });
   expect(await seen(a), "the lobby did not show").toBe(false);
   expect(waits).toEqual([]);
   await expect(a.locator(".mapbar .newcomer")).toBeHidden();
@@ -150,12 +150,19 @@ test("the tutorial is a match with the guide on, also for one who has been throu
   await expect(a.getByLabel("이름"), "no name is asked for").toBeHidden();
   await expect(a.locator(".join-options")).toBeHidden();
   await shot(a, "tutorial");
-  await a.locator('.faction[data-key="fuzaldhas"]').click();
+  await expect(a.locator(".join-status"), "whatever map the server was started with").toHaveText("북아프리카 · 나라 2곳");
+  await a.locator('.faction[data-key="france"]').click();
   await a.getByRole("button", { name: "시작", exact: true }).click();
   await a.waitForFunction(() => window.sandtable?.store.joined && window.sandtable.store.status!.phase === 2);
   await expect(a.locator(".guide")).toBeVisible();
   // The server was started with the computer off: in the tutorial it always plays.
-  expect(await match(a)).toMatchObject({ opponents: 1, limit: 1200 });
+  expect(await match(a)).toMatchObject({ opponents: 1, limit: 0, map: "north-africa" });
+  await test.step("and a match of their own is on the map the server was started with again", async () => {
+    await a.getByRole("button", { name: "나가기" }).click();
+    await a.getByRole("button", { name: "그만두고 처음으로" }).click();
+    await a.locator(".confirm").getByRole("button", { name: "그만두고 처음으로" }).click();
+    await expect(a.locator(".join-status")).toHaveText("대칭 지도 · 나라 2곳");
+  });
   await a.context().close();
 });
 
@@ -182,9 +189,7 @@ test("friends meet in the lobby, also one who was about to play alone", async ({
 
   await test.step("with ten nations the button is in view, whatever the window", async () => {
     await c.goto("/");
-    await expect(c.getByRole("button", { name: "튜토리얼" }), "it is for two nations").toBeDisabled();
-    await expect(c.locator(".join-way").first()).toContainText("나라가 둘인 지도에서만 합니다. 지금 지도는 유럽입니다.");
-    await expect(c.getByRole("link", { name: "북아프리카로 켜는 법" })).toHaveAttribute("href", /play-with-friends\.md#1-/);
+    await expect(c.getByRole("button", { name: "튜토리얼" }), "it has its own map").toBeEnabled();
     await c.getByRole("button", { name: "커스텀 플레이" }).click();
     await expect(c.getByLabel("첫 판 따라 하기")).toBeHidden();
     for (const [width, height] of sizes) {
@@ -243,7 +248,7 @@ test("friends meet in the lobby, also one who was about to play alone", async ({
 
   await c.getByRole("button", { name: "시작", exact: true }).click();
   await expect(c.locator(".lobby")).toBeVisible();
-  await expect(a.locator(".lobby-players li:not(.opponent)")).toHaveCount(3);
+  await expect(a.locator(".lobby-players li:not(.opponent, .free)")).toHaveCount(3);
   await c.waitForTimeout(500); // for what it would have asked for to come back refused
   expect(await match(c)).toMatchObject({ phase: 1, limit: 0, isHost: false });
   await expect(c.locator(".toast")).toHaveText(["민수가 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다."]);

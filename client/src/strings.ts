@@ -110,22 +110,25 @@ export const S = {
     about: "지도 위에서 군단과 사단을 지휘해 적을 포위하고 섬멸하는 실시간 전략 게임",
     tutorial: "튜토리얼",
     tutorialHint: "컴퓨터를 상대로 한 판을 하면서, 무엇을 누를지 한 단계씩 따라 합니다.",
-    /** Only a match of two nations can be followed along (guide.ts). */
-    tutorialNot: (map: string) => `나라가 둘인 지도에서만 합니다. 지금 지도는 ${map}입니다. 서버를 북아프리카로 다시 켜면 할 수 있습니다.`,
-    otherMap: "북아프리카로 켜는 법",
     custom: "커스텀 플레이",
-    customHint: "혼자서도, 친구와도 합니다. 나라와 제한 시간을 고르고, 빈 나라는 컴퓨터가 맡습니다.",
+    customHint: "혼자서도, 친구와도 합니다. 지도와 나라, 제한 시간을 고르고, 빈 나라는 컴퓨터가 맡습니다.",
     wait: "친구 기다리기",
     waitHint: "친구와 하려면 시작하기 전에 친구 기다리기를 누르세요.",
     back: "처음으로",
     /** To one who was picking a match of their own when somebody else opened one. */
     first: (host: string) => `${subject(host)} 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다.`,
     gone: (player: string) => `고르던 나라에는 ${subject(player)} 들어갔습니다. 다른 나라를 고르세요.`,
+    /** To one who had picked a nation, when the match turns out to be on another map. `again`: it has no such nation. */
+    otherMap: (map: string, again: boolean) => `이 판의 지도는 ${map}입니다.${again ? " 나라를 다시 고르세요." : ""}`,
+    /** To one who picks another map for a match of their own: what they had picked before does not go without a word. */
+    notThere: "고르던 나라가 이 지도에 없습니다. 다시 고르세요.",
+    limitBack: (lasts: string) => `제한 시간은 이 지도의 처음 값(${lasts})으로 돌아갔습니다.`,
     /** Of a match that nobody is in. */
     goOn: "이어서 하기",
     drop: "그만두고 처음으로",
     dropAsk: "하던 판을 그만두시겠습니까?",
     /** Where it was not played in this browser. */
+    dropShared: (names: string[]) => `${along(names.join(", "))} 함께 맡은 나라입니다. 그만두면 ${names.join(", ")}도 이어서 할 수 없습니다.`,
     dropOthers: "다른 사람이 하던 판일 수 있습니다. 그만두면 그 사람도 이어서 할 수 없습니다.",
     dropNo: "그대로 둡니다",
     dropping: "그만두는 중…",
@@ -152,6 +155,19 @@ export const S = {
     generated: "만든 지도",
     lifeline: "철도 지도",
   } as Record<string, string>,
+  map: {
+    title: "지도",
+    /** What tells them apart, under the name. */
+    hints: { "north-africa": "나라 둘, 전선 하나", duel: "나라 둘, 같은 조건", europe: "나라 열" } as Record<string, string>,
+    nations: (n: number) => `나라 ${n}곳`,
+    hostOnly: "지도는 호스트만 바꿀 수 있습니다",
+    /** To everybody in the lobby: the nation may be another one now, and how long it lasts is as the map has it. */
+    changed: (map: string, nation: string, lasts: string) => `지도가 바뀌었습니다: ${map}. 내 나라는 ${nation}입니다. 제한 시간은 ${lasts ? `${lasts}입니다` : "없습니다"}.`,
+    /** To the host, when some maps have fewer nations than are led. `shared`: some by several people. */
+    tooFew: (nations: number, shared: boolean) => `대기실에 ${shared ? `사람이 앉은 나라가 ${nations}곳` : `${nations}명이`} 있어, 나라가 그보다 적은 지도는 고를 수 없습니다.`,
+  },
+  move: "옮기기",
+  moveHint: (nation: string) => `이 나라로 옮깁니다: ${nation}`,
   loadingMatch: "방 정보를 불러오는 중…",
   matchLoadFailed: "방 정보를 불러오지 못했습니다. 서버가 켜져 있는지 확인하세요.",
   starts: {
@@ -1563,7 +1579,7 @@ export const S = {
       : "군단마다 맡은 곳 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요."}`,
   /** The same where somebody else leads one of them: a field army is made of what one player leads. */
   sharedWithPartner: (names: string[], cells: number) =>
-    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 같은 곳을 맡고 있습니다(겹치는 곳 ${cells}칸). 맡은 사람이 다르면 구간을 나누지 않아 같은 칸에 겹쳐 섭니다. 나눠 지키려면 한 사람이 맡아 야전군으로 묶거나, 지역 점령으로 구간을 나누세요.`,
+    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 같은 곳을 맡아 겹쳐 섭니다(${cells}칸). 나누려면 한 사람이 맡아 야전군으로 묶거나, 지역 점령을 쓰세요.`,
   noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
   previewFailed: "미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.",
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",
@@ -1668,6 +1684,8 @@ export const S = {
     holderFixed: "내가 맡은 것만 넘길 수 있습니다.",
     seat: (name: string, me: boolean, present: boolean) => `${name}${me ? " (나)" : ""}${present ? "" : " · 끊김"}`,
     mixed: "나눠 맡음",
+    /** What becomes of the nation that one leaves behind in the lobby. */
+    moveHint: (name: string) => `지금 나라는 ${name}에게 맡깁니다.`,
     leads: (name: string) => `${subject(name)} 맡음`,
     corps: (name: string) => `${subject(name)} 맡은 군단입니다`,
     units: (name: string) => `${subject(name)} 맡은 부대입니다`,
@@ -1769,12 +1787,14 @@ export const S = {
     [ErrorCode.BAD_MESSAGE]: "서버가 메시지를 해석하지 못했습니다",
     [ErrorCode.UNSUPPORTED_VERSION]: "서버와 프로토콜 버전이 다릅니다. 페이지를 새로고침해 주세요.",
     [ErrorCode.UNKNOWN_MATCH]: "없는 방입니다",
-    [ErrorCode.UNKNOWN_FACTION]: "없는 나라입니다",
+    [ErrorCode.UNKNOWN_FACTION]: "지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.",
     [ErrorCode.FACTION_TAKEN]: "이미 다른 사람이 잡은 나라입니다",
     [ErrorCode.NOT_JOINED]: "참가하지 않은 연결입니다",
     [ErrorCode.NOT_HOST]: "호스트만 할 수 있습니다",
     [ErrorCode.INVALID_SPEED]: "고를 수 없는 배속입니다",
     [ErrorCode.INVALID_TIME_LIMIT]: "고를 수 없는 제한 시간입니다",
+    [ErrorCode.WRONG_SCENARIO]: "그 지도로 시작하지 못했습니다. 그사이 다른 지도로 판이 열렸습니다.",
+    [ErrorCode.TOO_MANY_PLAYERS]: "그 지도에는 나라가 모자랍니다. 대기실에서 사람이 앉은 나라가 더 많습니다.",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",
     [ErrorCode.JOIN_REFUSED]: "함께 맡기를 받아 주지 않았거나, 답할 사람이 나갔습니다. 다시 고르세요",

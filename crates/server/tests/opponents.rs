@@ -13,6 +13,7 @@ use common::match_dir;
 use opponent::{Policy, Written};
 use persist::{LOG_FILE, Record, read_log, verify_dir};
 use server::crew::Place;
+use server::maps::Maps;
 use server::message::{ErrorCode, Outgoing, Phase, Status};
 use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
@@ -38,13 +39,12 @@ fn world(scenario: &str) -> World {
 fn config(world: World, dir: Option<PathBuf>) -> RoomConfig {
     RoomConfig {
         id: "m".into(),
-        world,
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir,
         hash_interval: 24,
         snapshot_interval: 48,
         speeds: vec![Duration::from_millis(2)],
-        policies: Vec::new(),
         fill: true,
     }
 }
@@ -99,6 +99,7 @@ fn join(id: u64, faction: &str) -> (Event, Queue) {
         faction: faction.into(),
         token: String::new(),
         beside: false,
+        scenario: None,
         outbox,
         dropped,
     };
@@ -369,9 +370,10 @@ fn a_written_policy_reaches_the_opponents() {
 fn free_room(seed: u64, dir: Option<PathBuf>) -> Room {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let (world, policies) = data::load_with_policies(&data, "europe").unwrap();
-    let mut settings = config(world, dir);
+    let policies = policies.into_iter().map(written).collect();
+    let mut settings = config(world.clone(), dir);
     settings.seed = seed;
-    settings.policies = policies.into_iter().map(written).collect();
+    settings.maps = Maps::only(world, policies);
     Room::open(settings).unwrap()
 }
 
@@ -671,7 +673,7 @@ fn a_slow_opponent_does_not_hold_the_room_up() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn opponents_run_beside_the_room_and_end_with_it() {
     let mut settings = config(world("sample"), None);
-    settings.policies = vec![Written::Fixed(Policy::Defend); 2];
+    settings.maps = Maps::only(world("sample"), vec![Written::Fixed(Policy::Defend); 2]);
     let room = Room::open(settings).unwrap();
     let start = room.state().divisions.clone();
     let (handle, task) = room_loop::spawn(room, std::future::pending());

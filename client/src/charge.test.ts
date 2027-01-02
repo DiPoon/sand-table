@@ -102,6 +102,18 @@ describe("the corps of a partner", () => {
     expect(store.armies.find((a) => a.id === 1)!.unknown).toBeFalsy();
   });
 
+  it("stands for both once its warships were given away, though the server still has it walk", () => {
+    for (const me of [1, 2]) {
+      const store = makeStore(me);
+      const corps = { ...store.armies.find((a) => a.id === 1)!, unknown: undefined };
+      const told = (unguarded: boolean) => {
+        store.divisions = store.divisions.map((d) => (d.army === 1 ? { ...d, path: [1], unguarded } : d));
+        return standing(store, corps, store.armies).short;
+      };
+      expect([told(false), told(true)]).toEqual([S.roster.doing.moving, S.holding]);
+    }
+  });
+
   it("is told of without what to press", () => {
     const store = makeStore(1);
     const told = [1, 2].map((id) => standing(store, { ...store.armies.find((a) => a.id === id)!, unknown: undefined, wait: Wait.START }, store.armies));

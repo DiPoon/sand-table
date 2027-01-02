@@ -20,6 +20,7 @@ use prost::Message;
 use proto::convert::{order_from_message, static_data};
 use proto::{pb, staff as wire};
 use server::crew::{Handed, SeatId};
+use server::maps::Maps;
 use server::outbox::{self, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::shelf::Kept;
@@ -80,7 +81,6 @@ struct Player {
     queue: Queue,
     _dropped: oneshot::Receiver<server::message::ErrorMessage>,
     session: Session,
-    static_data: pb::StaticData,
     tape: Tape,
     /// 서버가 거부한 명령의 수.
     refused: usize,
@@ -89,23 +89,16 @@ struct Player {
 }
 
 impl Player {
-    fn join(room: &mut Room, id: u64, faction: &str, world: &World) -> Self {
-        Self::enter(room, id, faction, false, world)
+    fn join(room: &mut Room, id: u64, faction: &str) -> Self {
+        Self::enter(room, id, faction, false)
     }
 
     /// 접속한다. `beside`이면 그 나라에 앉은 사람과 함께 맡기를 청한다.
-    fn enter(room: &mut Room, id: u64, faction: &str, beside: bool, world: &World) -> Self {
-        Self::enter_as(room, id, faction, faction, beside, world)
+    fn enter(room: &mut Room, id: u64, faction: &str, beside: bool) -> Self {
+        Self::enter_as(room, id, faction, faction, beside)
     }
 
-    fn enter_as(
-        room: &mut Room,
-        id: u64,
-        name: &str,
-        faction: &str,
-        beside: bool,
-        world: &World,
-    ) -> Self {
+    fn enter_as(room: &mut Room, id: u64, name: &str, faction: &str, beside: bool) -> Self {
         let (outbox, queue) = outbox::channel(64);
         let (dropped, _dropped) = oneshot::channel();
         room.handle(Event::Join {
@@ -114,6 +107,7 @@ impl Player {
             faction: faction.into(),
             token: String::new(),
             beside,
+            scenario: None,
             outbox,
             dropped,
         });
@@ -123,7 +117,6 @@ impl Player {
             queue,
             _dropped,
             session: Session::new(),
-            static_data: static_data(world),
             tape: Tape::default(),
             refused: 0,
             token: String::new(),
@@ -131,16 +124,16 @@ impl Player {
     }
 
     /// 다시 접속한다. 기록은 이어 쓴다.
-    fn rejoin(&mut self, room: &mut Room, id: u64, faction: &str, world: &World) {
+    fn rejoin(&mut self, room: &mut Room, id: u64, faction: &str) {
         room.handle(Event::Leave { client: self.id });
         let tape = std::mem::take(&mut self.tape);
-        *self = Self::join(room, id, faction, world);
+        *self = Self::join(room, id, faction);
         self.tape = tape;
         self.tape.note(Call::Open, 0, &[]);
     }
 
     /// 끊겼다가 제 토큰으로 돌아온다. 누가 남아 있는 나라에서도 묻지 않고 앉는다.
-    fn come_back(&mut self, room: &mut Room, id: u64, world: &World) {
+    fn come_back(&mut self, room: &mut Room, id: u64) {
         room.handle(Event::Leave { client: self.id });
         let token = std::mem::take(&mut self.token);
         let (outbox, queue) = outbox::channel(64);
@@ -151,6 +144,7 @@ impl Player {
             faction: "f1".into(),
             token,
             beside: false,
+            scenario: None,
             outbox,
             dropped,
         });
@@ -160,7 +154,6 @@ impl Player {
             queue,
             _dropped,
             session: Session::new(),
-            static_data: static_data(world),
             tape: Tape::default(),
             refused: self.refused,
             token: String::new(),
@@ -169,7 +162,7 @@ impl Player {
 
     /// 다음에 온 메시지의 바이트. 판마다 새로 뽑는 이름은 기록이 늘 같게 고정한다.
     fn next_message(&mut self) -> Option<Vec<u8>> {
-        let mut message = server_message(&self.queue.try_recv().ok()?, &self.static_data);
+        let mut message = server_message(&self.queue.try_recv().ok()?);
         match &mut message.msg {
             Some(pb::server_message::Msg::Welcome(welcome)) => {
                 self.token = std::mem::replace(&mut welcome.session_token, "token".into());
@@ -267,17 +260,23 @@ impl Player {
 
 fn open(world: World, dir: Option<PathBuf>) -> Room {
     Room::open(RoomConfig {
-        policies: Vec::new(),
+        maps: Maps::only(world, Vec::new()),
+        ..config(dir)
+    })
+    .unwrap()
+}
+
+fn config(dir: Option<PathBuf>) -> RoomConfig {
+    RoomConfig {
         fill: false,
         id: "m".into(),
-        world,
+        maps: Maps::only(sim::testkit::grid(2, 1, 2, 0), Vec::new()),
         seed: 5,
         dir,
         hash_interval: 24,
         snapshot_interval: 720,
         speeds: vec![Duration::from_secs(3600)],
-    })
-    .unwrap()
+    }
 }
 
 fn p(id: u32) -> ProvinceId {
@@ -365,10 +364,10 @@ fn play(dir: &Path) -> (Room, Player) {
     let map = Map::of(&world);
     let mut room = open(world.clone(), Some(dir.to_path_buf()));
     // 읽지 않은 상태는 뒤의 것으로 바뀌므로, 기록하는 사람은 그때그때 읽는다.
-    let mut recorded = Player::join(&mut room, 1, "azure", &world);
+    let mut recorded = Player::join(&mut room, 1, "azure");
     recorded.tape.note(Call::Open, 0, &[]);
     assert!(recorded.catch_up(), "대기실의 뷰");
-    let other = Player::join(&mut room, 2, "crimson", &world);
+    let other = Player::join(&mut room, 2, "crimson");
     recorded.catch_up();
     let mut players = [recorded, other];
     room.handle(Event::Start {
@@ -380,7 +379,7 @@ fn play(dir: &Path) -> (Room, Player) {
             let player = &mut players[0];
             player.catch_up();
             player.keep(&mut room);
-            player.rejoin(&mut room, 3, "azure", &world);
+            player.rejoin(&mut room, 3, "azure");
         }
         for (side, player) in players.iter_mut().enumerate() {
             let new_view = player.catch_up();
@@ -468,7 +467,7 @@ fn after(then: &[Then]) -> u32 {
         (unit.raise_cost, unit.raise_pace) = (40 * sim::PRODUCT, 10 * sim::PRODUCT); // 네 틱이면 된다
     }
     let mut room = open(world.clone(), None);
-    let mut player = Player::join(&mut room, 1, "azure", &world);
+    let mut player = Player::join(&mut room, 1, "azure");
     room.handle(Event::Start { client: player.id });
     room.settle();
     player.catch_up();
@@ -514,7 +513,7 @@ fn after(then: &[Then]) -> u32 {
             }
             Then::Save => player.keep(&mut room),
             Then::Reload => {
-                player.rejoin(&mut room, step, "azure", &world);
+                player.rejoin(&mut room, step, "azure");
                 player.catch_up();
             }
         }
@@ -537,7 +536,7 @@ fn a_list_switched_on_in_the_lobby_works_once_the_match_starts() {
     let world = data::load(&data, "duel").unwrap();
     let mut room = open(world.clone(), None);
     let faction = world.factions[0].key.clone();
-    let mut player = Player::join(&mut room, 1, &faction, &world);
+    let mut player = Player::join(&mut room, 1, &faction);
     assert!(player.catch_up(), "대기실의 뷰");
     let list = |player: &mut Player| {
         let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
@@ -565,6 +564,37 @@ fn a_list_switched_on_in_the_lobby_works_once_the_match_starts() {
     player.catch_up();
     assert_eq!(player.refused, 0);
     assert_eq!(list(&mut player), on);
+}
+
+/// 호스트가 지도를 거듭 바꾸면 느린 사람은 `Snapshot` 없이 `Welcome`을 잇달아 받는다. 마지막 지도에서 참모가 일한다.
+#[test]
+fn a_welcome_may_follow_a_welcome() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let maps = ["north-africa", "duel"].map(|name| {
+        let world = data::load(&data, name).unwrap();
+        server::maps::Map::new(world, Vec::new())
+    });
+    let mut room = Room::open(RoomConfig {
+        maps: Maps::of(maps.into(), None),
+        ..config(None)
+    })
+    .unwrap();
+    let mut player = Player::join(&mut room, 1, "france");
+    for scenario in ["duel", "north-africa", "duel"] {
+        // `Welcome`만 읽고 그 뒤의 것은 아직 받지 못했다.
+        let welcome = player.next_message().unwrap();
+        assert!(!player.receive(&welcome), "뷰가 아니다");
+        room.handle(Event::SetScenario {
+            client: player.id,
+            scenario: scenario.into(),
+        });
+        room.change_map().unwrap();
+        room.settle();
+    }
+    assert!(player.catch_up(), "마지막 지도의 뷰");
+    let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+    let corps = &room.state().armies;
+    assert!(!plan.armies.is_empty() && plan.armies.len() <= corps.len());
 }
 
 /// 취소를 내고, 답을 듣고, 그 틱이 지나고, 저장하고, 새로고침하는 것이 어떤 차례로 일어나도 취소한 사단은 취소한 것으로
@@ -662,7 +692,6 @@ enum Sent {
 
 /// 격자의 왼쪽 반에 선 군단 둘(사단 셋씩)과, 거기에 접속한 사람. 다시 접속해도 판은 흐르지 않는다.
 struct TwoCorps {
-    world: World,
     room: Room,
     player: Player,
     corps: [ArmyId; 2],
@@ -677,13 +706,12 @@ impl TwoCorps {
             add_division(&mut world, 0, at, Some(corps[index / 3]));
         }
         add_division(&mut world, 1, 11, None);
-        let mut room = open(world.clone(), None);
-        let mut player = Player::join(&mut room, 1, "f1", &world);
+        let mut room = open(world, None);
+        let mut player = Player::join(&mut room, 1, "f1");
         room.handle(Event::Start { client: player.id });
         room.settle();
         player.catch_up();
         let mut game = Self {
-            world,
             room,
             player,
             corps,
@@ -721,8 +749,7 @@ impl TwoCorps {
     fn join_again(&mut self) {
         self.joined += 1;
         self.player.keep(&mut self.room);
-        self.player
-            .rejoin(&mut self.room, self.joined, "f1", &self.world);
+        self.player.rejoin(&mut self.room, self.joined, "f1");
         assert!(self.player.catch_up());
     }
 
@@ -995,8 +1022,7 @@ fn plans_that_cannot_be_read_are_told_of() {
             slot: None,
         });
         game.joined += 1;
-        game.player
-            .rejoin(&mut game.room, game.joined, "f1", &game.world);
+        game.player.rejoin(&mut game.room, game.joined, "f1");
         assert!(game.player.catch_up());
         assert_eq!(game.player.session.forgotten().is_some(), damaged);
         assert_eq!(game.player.session.forgotten(), None);
@@ -1040,7 +1066,7 @@ fn messages_out_of_order_are_errors() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let world = data::load(&data, "sample").unwrap();
     let mut room = open(world.clone(), Some(dir.path().to_path_buf()));
-    let mut player = Player::join(&mut room, 1, "azure", &world);
+    let mut player = Player::join(&mut room, 1, "azure");
     let welcome = player.next_message().unwrap();
     let snapshot = player.next_message().unwrap();
     let mut session = Session::new();
@@ -1093,9 +1119,9 @@ fn shared_match(seats: usize) -> (Room, Vec<Player>) {
         add_division(&mut world, 1, at, None);
     }
     let mut room = open(world.clone(), None);
-    let mut players = vec![Player::join(&mut room, 1, "f1", &world)];
+    let mut players = vec![Player::join(&mut room, 1, "f1")];
     if seats == 2 {
-        players.push(Player::enter(&mut room, 2, "f1", true, &world));
+        players.push(Player::enter(&mut room, 2, "f1", true));
         room.handle(Event::AnswerJoin {
             client: ClientId(1),
             request: 1,
@@ -1130,7 +1156,7 @@ fn shared_match(seats: usize) -> (Room, Vec<Player>) {
                 }
                 60 => {
                     players[0].keep(&mut room);
-                    players[0].come_back(&mut room, 3, &world);
+                    players[0].come_back(&mut room, 3);
                 }
                 90 => {
                     for player in &mut players {
@@ -1207,8 +1233,8 @@ fn react(player: &mut Player, room: &mut Room) -> bool {
 /// 첫 나라를 둘이 맡은 판과 그 두 사람. 군단 둘은 모두 첫 사람의 것이다. 몇 틱이 지났다.
 fn two_in_a_nation(world: &World) -> (Room, [Player; 2]) {
     let mut room = open(world.clone(), None);
-    let first = Player::join(&mut room, 1, "f1", world);
-    let second = Player::enter(&mut room, 2, "f1", true, world);
+    let first = Player::join(&mut room, 1, "f1");
+    let second = Player::enter(&mut room, 2, "f1", true);
     let client = first.id;
     room.handle(Event::AnswerJoin {
         client,
@@ -1300,7 +1326,7 @@ fn a_corps_handed_over_is_there_before_the_next_tick_and_after_a_reload() {
         assert!(react(second, &mut room), "받은 사람의 화면에 바로 보인다");
         assert_eq!(shown(second, army), (1, 2), "paused: {paused}");
 
-        second.come_back(&mut room, 3, &world);
+        second.come_back(&mut room, 3);
         second.catch_up();
         assert_eq!(shown(second, army), (1, 2), "paused: {paused}");
     }
@@ -1328,8 +1354,8 @@ fn what_a_partner_planned_goes_with_the_corps_when_the_seat_changes_hands() {
     for quit in [false, true] {
         let (world, [_, army]) = two_corps();
         let mut room = open(world.clone(), None);
-        let first = Player::join(&mut room, 1, "f1", &world);
-        let second = Player::enter(&mut room, 2, "f1", true, &world);
+        let first = Player::join(&mut room, 1, "f1");
+        let second = Player::enter(&mut room, 2, "f1", true);
         let client = first.id;
         let accept = |request| Event::AnswerJoin {
             client,
@@ -1361,7 +1387,7 @@ fn what_a_partner_planned_goes_with_the_corps_when_the_seat_changes_hands() {
             Event::Leave { client }
         });
         room.settle();
-        let mut third = Player::enter_as(&mut room, 3, "cid", "f1", true, &world);
+        let mut third = Player::enter_as(&mut room, 3, "cid", "f1", true);
         room.handle(accept(2));
         room.settle();
         react(first, &mut room);
