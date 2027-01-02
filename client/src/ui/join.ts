@@ -81,12 +81,15 @@ export interface Room { kind: "" | "full" | "over" | "away"; text: string }
 /** `said`: what it was before. `mine`: the names of who is asking, as far as is known. */
 export function noRoom({ phase, host, factions }: MatchInfo, said: Room, mine: string[]): Room {
   if (factions.every((f) => f.taken)) {
-    const open = factions.find((f) => asksFor(f, mine));
+    const ways = factions.filter((f) => asksFor(f, mine));
+    const open = ways.find((f) => seatIn(f, mine)) ?? ways[0];
     if (open && (phase === "LOBBY" || seatIn(open, mine))) return { kind: "", text: "" };
     // Somebody new to a match that runs may ask to lead a nation with who has it, or wait for one of their own.
-    if (open) return { kind: "full", text: S.noRoom.share(open.player ?? "?", open.name || open.key, factions.some((f) => f.opponent), host) };
+    const led = factions.some((f) => f.opponent);
+    if (ways.length > 1) return { kind: "full", text: S.noRoom.shareAny(led, host) };
+    if (open) return { kind: "full", text: S.noRoom.share(open.player ?? "?", open.name || open.key, led, host) };
     // A new match takes the nations from the computer, but not from people.
-    const why = !factions.some((f) => f.opponent) ? S.noRoom.people : phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
+    const why = !led ? S.noRoom.people : phase === "ENDED" ? S.noRoom.ended(host) : S.noRoom.begun(host);
     return { kind: "full", text: why };
   }
   if (factions.some((f) => !f.taken && !f.away)) return said.kind ? { kind: "over", text: S.noRoom.over } : said;

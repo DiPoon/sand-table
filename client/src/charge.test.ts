@@ -207,6 +207,10 @@ describe("a nation that somebody leads, before joining", () => {
     expect(text(nation({ shares: true }), led)).toEqual({ kind: "full", text: S.noRoom.share("민수", "청국", true, "민수") });
     expect(text(nation({ shares: true }), led).text).toMatch(/함께 맡기를 청하면 지금.*새 판을 열어/);
     expect(text(nation({ shares: true }), nation({ key: "red" })).text, "a new match frees none").not.toContain("새 판");
+    const two = [nation({ shares: true }), nation({ key: "red", name: "적국", player: "철수", shares: true })];
+    expect(text(...two, led).text, "whom they came for is not known").toBe(S.noRoom.shareAny(true, "민수"));
+    expect(text(...two).text).toBe(S.noRoom.shareAny(false, "민수"));
+    expect(text(two[0], nation({ key: "red", missing: ["영희"] })), "one of them is theirs").toEqual(none);
     expect(text(nation(), led).text).toBe(S.noRoom.begun("민수"));
     expect(text(nation({ missing: ["영희"] }), led), "it is theirs").toEqual(none);
   });

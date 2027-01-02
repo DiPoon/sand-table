@@ -217,6 +217,8 @@ export const S = {
   noRoom: {
     /** `led`: the computer leads some, and a new match would free them. */
     share: (player: string, nation: string, led: boolean, host?: string) => `판이 이미 시작됐습니다. ${subject(player)} 맡은 ${nation}에 함께 맡기를 청하면 지금 들어갈 수 있습니다.${led ? ` 나라를 따로 맡으려면 ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요.` : ""}`,
+    /** Several nations are led by people who can let somebody in. */
+    shareAny: (led: boolean, host?: string) => `판이 이미 시작됐습니다. 사람이 맡은 나라를 골라 함께 맡기를 청하면 지금 들어갈 수 있습니다.${led ? ` 나라를 따로 맡으려면 ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요.` : ""}`,
     begun: (host?: string) => `판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 새 판을 열어 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
     ended: (host?: string) => `판이 끝났습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. ${host ? `호스트(${host})` : "호스트"}에게 다시 하기를 눌러 달라고 하세요. 새 판이 열리면 이 화면에서 바로 들어갈 수 있습니다.`,
     people: "나라마다 사람이 있어 지금은 들어갈 수 없습니다. 누가 나가면 이 화면에서 바로 들어갈 수 있습니다.",
@@ -325,6 +327,8 @@ export const S = {
   renewWaiting: "기다리던 사람은 대기실에서 들어올 수 있습니다.",
   /** Beside that button. Who it is, nobody knows before they have joined. */
   renewNewcomer: "누군가 들어오려고 기다립니다. 새\u00a0판을 열면 들어올 수 있습니다.",
+  /** As `renewNewcomer`, where they can come into this match too. */
+  newcomerMayAsk: "누군가 들어오려고 기다립니다. 함께 맡기를 청하면 받아 줄 수 있습니다. 나라를 따로 맡게 하려면 새\u00a0판을 여세요.",
   renewYes: "새 판을 엽니다",
   renewNo: "이 판을 계속합니다",
   surrender: "항복",

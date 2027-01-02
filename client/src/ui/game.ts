@@ -35,7 +35,7 @@ import { sat, satWith } from "../returning";
 import { Confirm } from "./confirm";
 import { el, setText } from "./dom";
 import { GuideCard } from "./guide";
-import type { Opening } from "./join";
+import { fetchMatch, type Opening } from "./join";
 import { Lobby } from "./lobby";
 import { Call, Search } from "./search";
 import { EnemyShipsList } from "./enemy-ships";
@@ -130,6 +130,8 @@ export class Game {
   /** For the host only: opens a new match. */
   private readonly renew: HTMLButtonElement;
   private readonly newcomer: HTMLElement;
+  /** The status that the line above was asked for. */
+  private newcomerOf: Store["status"] = null;
   private readonly enemyShips = new EnemyShips();
   private readonly enemyList: EnemyShipsList;
   private readonly canvas: HTMLCanvasElement;
@@ -2612,6 +2614,24 @@ export class Game {
     this.nations.update(this.store);
   }
 
+  /** Tells the host of somebody who wants to come in, and how they can. Whether they can ask for a seat in this match is what the join page reads. */
+  private showNewcomer(waits: boolean) {
+    const { status } = this.store;
+    if (!waits) {
+      this.newcomer.hidden = true;
+      this.newcomerOf = null;
+    } else if (this.newcomerOf !== status) {
+      // Who sits where comes with the status, and so may the answer.
+      this.newcomerOf = status;
+      void fetchMatch(this.join.matchId).then(({ factions }) => factions.some((f) => f.shares), () => false).then((shares) => {
+        if (this.newcomerOf !== status) return;
+        setText(this.newcomer, shares ? S.newcomerMayAsk : S.renewNewcomer);
+        this.newcomer.classList.toggle("long", shares);
+        this.newcomer.hidden = false;
+      });
+    }
+  }
+
   private updateChrome() {
     const { status, matchKey, factionId } = this.store;
     // One who takes over a nation that was beaten already has no part in that.
@@ -2622,7 +2642,7 @@ export class Game {
     this.topbar.update(this.store, this.conn, this.surrender !== 0, mine);
     this.renew.hidden = !this.store.isHost || this.store.status?.phase !== MatchPhase.RUNNING;
     this.renew.disabled = this.conn !== "open";
-    this.newcomer.hidden = this.renew.hidden || !this.store.status?.newcomer || this.store.requests.length > 0; // who asks has a row of their own
+    this.showNewcomer(!this.renew.hidden && !!status?.newcomer && !this.store.requests.length); // who asks has a row of their own
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start || this.looking || this.store.status?.searchLeft !== undefined, this.guide.on, this.opened);

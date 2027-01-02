@@ -1386,10 +1386,25 @@ input {
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100% - 24px);
+  pointer-events: none;
 }
 /* As high as that line is, with the button it has. */
 .mapwrap:has(.banner.stopped:not([hidden])) > .party-rows {
   top: calc(54px + var(--note-down));
+}
+/* Between the list of the economy map and its legend, or the panel of what is selected. */
+@media (min-width: 640px) and (max-width: 1400px) {
+  .works:not([hidden]) ~ .party-rows {
+    left: 324px;
+    right: 290px;
+    width: fit-content;
+    max-width: none;
+    margin-inline: auto;
+    transform: none;
+  }
+  .mapwrap:has(.panel:not([hidden])) > .works:not([hidden]) ~ .party-rows {
+    right: 324px;
+  }
 }
 .party-row {
   display: flex;
@@ -1400,6 +1415,11 @@ input {
   border-radius: 6px;
   background: var(--panel);
   word-break: keep-all;
+  pointer-events: auto;
+}
+/* It has just come up: a press is for what was there. */
+.party-row[data-fresh] {
+  pointer-events: none;
 }
 .party-row > span {
   flex: 1;
@@ -2665,12 +2685,19 @@ canvas.drawing ~ .panel.listing {
   line-height: 16px;
   pointer-events: none;
 }
+.mapbar .newcomer.long {
+  word-break: keep-all;
+}
 .newcomer[hidden] {
   display: none;
 }
 /* Below the line that says why the match stands still, as that has a button. */
 .mapwrap {
   --note-down: 0px;
+  --note-more: 0px;
+}
+.mapwrap:has(.mapbar .newcomer.long:not([hidden])) {
+  --note-more: 26px;
 }
 .mapwrap:has(.banner.stopped:not([hidden])) {
   --note-down: 28px;
@@ -2678,7 +2705,7 @@ canvas.drawing ~ .panel.listing {
 /* The legend is up as long as a corps with a front is selected: it makes way, as nothing in it is pressed. */
 @media (max-width: 1300px) {
   .mapwrap:has(.mapbar .newcomer:not([hidden])) .legend:not(.economy-legend) {
-    top: calc(100px + var(--note-down));
+    top: calc(100px + var(--note-down) + var(--note-more));
   }
 }
 @media (min-width: 1301px) {
@@ -2689,7 +2716,7 @@ canvas.drawing ~ .panel.listing {
 /* That of the economy is always up, and a narrow column. */
 @media (max-width: 950px) {
   .mapwrap:has(.mapbar .newcomer:not([hidden])) .economy-legend {
-    top: calc(100px + var(--note-down));
+    top: calc(100px + var(--note-down) + var(--note-more));
   }
 }
 /* The panel of what is selected has buttons, and stays. In a narrow window it lies where the note is. */

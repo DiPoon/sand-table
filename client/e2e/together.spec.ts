@@ -467,7 +467,7 @@ test("a friend who comes late reads how to get a nation of their own, and has on
   await b.evaluate(() => Object.assign(window, { same: true }));
   await shot(b, "13-late");
   await expect(waits).toBeVisible({ timeout: 10_000 });
-  await expect(waits).toHaveText("누군가 들어오려고 기다립니다. 새 판을 열면 들어올 수 있습니다.");
+  await expect(waits).toHaveText("누군가 들어오려고 기다립니다. 함께 맡기를 청하면 받아 줄 수 있습니다. 나라를 따로 맡게 하려면 새 판을 여세요.");
 
   await test.step("the host is told of it while they have the page open, and not of a reload of their own", async () => {
     await b.goto("about:blank");

@@ -8,7 +8,7 @@ import { arrive, focus, join, redrawn, resume } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match on its own server");
-test.setTimeout(240_000);
+test.setTimeout(420_000);
 
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/late-${name}.png` });
 const open = async (browser: Browser) => (await browser.newContext({ baseURL: url(8198), viewport: { width: 1280, height: 760 } })).newPage();
@@ -31,6 +31,22 @@ const come = async (page: Page, name: string) => {
   await page.getByLabel("이름").fill(name);
 };
 
+/** What lies under the button that turns a request down, as soon as the rows change and once they have been there for a while. */
+const under = (page: Page) => page.evaluate(() => new Promise<boolean[]>((done) => {
+  const rows = document.querySelector(".mapwrap > .party-rows")!;
+  const pressed = () => {
+    const button = [...rows.querySelectorAll(".party-row button:last-child")].at(-1)!;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return document.elementFromPoint(x + width / 2, y + height / 2) === button;
+  };
+  const seen = new MutationObserver(() => {
+    seen.disconnect();
+    const first = pressed();
+    setTimeout(() => done([first, pressed()]), 1000);
+  });
+  seen.observe(rows, { childList: true });
+}));
+
 /** The row of who asks moves nothing that is there without it, and lies on no other button, at the usual widths. */
 async function moves(page: Page, name: string) {
   for (const width of [1024, 1280, 1366, 1440, 1536, 1920]) {
@@ -42,7 +58,7 @@ async function moves(page: Page, name: string) {
         return [...document.querySelectorAll(".topbar, .topbar *, canvas.map, .mapbar > :not(.newcomer), .armybar, .armybar *")].map((e) => e.getBoundingClientRect()).map(({ x, y, width, height }) => `${x} ${y} ${width} ${height}`);
       };
       const box = rows.getBoundingClientRect();
-      const under = [...document.querySelectorAll("button, select, .standstill, .legend")].filter((e) => {
+      const under = [...document.querySelectorAll("button, select, .standstill, .legend, .works")].filter((e) => {
         const o = e.getBoundingClientRect();
         return !rows.contains(e) && o.width > 0 && o.left < box.right && box.left < o.right && o.top < box.bottom && box.top < o.bottom;
       }).map((e) => e.className || e.textContent);
@@ -81,7 +97,8 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
     await expect(b.locator('.faction[data-key="france"]')).toHaveAttribute("aria-checked", "true");
     await expect(b.locator('.faction[data-key="italy"]')).toBeDisabled();
     await expect(asks(b)).toBeEnabled();
-    await expect(a.locator(".mapbar .newcomer")).toBeVisible({ timeout: 10_000 });
+    await expect(a.locator(".mapbar .newcomer"), "the host is told of both ways as well").toHaveText("누군가 들어오려고 기다립니다. 함께 맡기를 청하면 받아 줄 수 있습니다. 나라를 따로 맡게 하려면 새 판을 여세요.", { timeout: 10_000 });
+    await shot(a, "newcomer");
     await shot(b, "first-page");
   });
 
@@ -184,16 +201,37 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
     for (const [map, limit] of [["북아프리카", "20분"], ["유럽", "없음"], ["유럽", "20분"], ["대칭 지도", "20분"]] as const) {
       await a.locator(".lobby .map-choice button", { hasText: map }).click();
       await a.locator(".lobby .limit-choices button", { hasText: limit }).click();
+      const more = map === "유럽" && limit === "20분";
+      if (more) await join(b, "지수", "italy"); // and stays for the map after it
       await start(a);
       const c = await open(browser); // somebody whom the browser does not take straight back
-      await come(c, "영희");
-      await asks(c).click();
-      await expect(row(a)).toHaveCount(1);
+      const d = await open(browser);
+      await come(c, "가나다라마바사아자차카타");
+      await come(d, "하거너더러머버서어저처커");
+      if (more) {
+        await expect(c.locator(".join-full")).toHaveText("판이 이미 시작됐습니다. 사람이 맡은 나라를 골라 함께 맡기를 청하면 지금 들어갈 수 있습니다. 나라를 따로 맡으려면 호스트(민수)에게 새 판을 열어 달라고 하세요.");
+        await expect(c.locator('.faction[aria-checked="true"]'), "whom they came for is for them to say").toHaveCount(0);
+        await shot(c, "several");
+      }
+      for (const page of [c, d]) {
+        await page.locator(".faction", { hasText: "민수" }).click();
+        const came = under(a);
+        await asks(page).click();
+        expect(await came, "a press that was under way is for the map").toEqual([false, true]);
+      }
+      await expect(row(a)).toHaveCount(2);
       await a.locator(".pause").click();
       await expect(a.locator(".pause")).toHaveAttribute("data-paused", "true");
       await moves(a, `${map}-${limit}`);
+      await a.getByRole("button", { name: "경제", exact: true }).click();
+      await expect(a.locator(".works")).toBeVisible();
+      await moves(a, `${map}-${limit}-경제`);
+      await a.getByRole("button", { name: "정치", exact: true }).click();
+      const next = under(a);
+      await a.getByRole("button", { name: "거절" }).first().click();
+      expect(await next, "nor does a double click answer the one after").toEqual([false, true]);
       await a.getByRole("button", { name: "거절" }).click();
-      await c.context().close();
+      for (const page of [c, d]) await page.context().close();
       await a.locator(".renew").click();
       await a.getByRole("button", { name: "새 판을 엽니다" }).click();
       await expect(a.locator(".lobby")).toBeVisible();

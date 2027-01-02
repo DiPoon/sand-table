@@ -11,6 +11,9 @@ import { el, setText } from "./dom";
 /** The choice shown while what is picked is led by several. */
 const MIXED = "mixed";
 
+/** So long, in ms, a press goes through a row that has just come up or moved: it was meant for what was there. */
+const FRESH_MS = 500;
+
 /** What it says under the list while a crossing would end by giving away what `goes` picks. */
 export function splitNote(store: Store, goes: (d: Division) => boolean): string {
   const n = store.charge ? splitOff(store, goes) : 0;
@@ -82,15 +85,21 @@ export class PartyRows {
     this.root.hidden = !rows.length;
     // A row that is there stays as it is, and a new one goes under it: a press on its button may be under way.
     const keys = new Map(rows.map((r) => [JSON.stringify([r.key, r.text]), r]));
+    let moved = false;
     for (const [key, row] of this.rows) {
-      if (keys.has(key)) continue;
+      if (keys.has(key)) {
+        if (moved) fresh(row); // or the second press of a double click answers the next one
+        continue;
+      }
       row.remove();
       this.rows.delete(key);
+      moved = true;
     }
     for (const [key, { text, buttons }] of keys) {
       if (this.rows.has(key)) continue;
       const row = el("div", "party-row", this.root);
       this.rows.set(key, row);
+      fresh(row);
       el("span", "", row, text);
       for (const { label, primary, act } of buttons) {
         const b = el("button", primary ? "primary" : "", row);
@@ -101,6 +110,14 @@ export class PartyRows {
       }
     }
   }
+}
+
+function fresh(row: HTMLElement) {
+  const since = String(performance.now());
+  row.dataset.fresh = since;
+  setTimeout(() => {
+    if (row.dataset.fresh === since) delete row.dataset.fresh;
+  }, FRESH_MS);
 }
 
 interface PartyRow {
