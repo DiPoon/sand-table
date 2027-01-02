@@ -291,9 +291,8 @@ pub enum Outgoing {
     HandedOver {
         /// 무엇이 누구에게서 누구에게.
         news: HandedOver,
-        /// 이 접속에 말한 것 가운데 몇 번째인가. 1부터다. 와이어에는 싣지 않고, 닿았는지를 알 때 쓴다
-        /// ([`crate::room::Event::HeardHandOver`]).
-        nth: u32,
+        /// 이 접속에 말한 것 가운데 몇 번째인가. 1부터다. 읽었다는 답([`crate::room::Event::ReadHandedOver`])이 이것을 댄다.
+        number: u32,
     },
     /// 오류.
     Error(ErrorMessage),

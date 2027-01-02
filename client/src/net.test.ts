@@ -136,7 +136,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(24);
+    expect(h.protocolVersion).toBe(25);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -1216,6 +1216,20 @@ describe("Session with the staff", () => {
     ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: { phase: MatchPhase.LOBBY }, matchKey: "m2" } } });
     vi.advanceTimersByTime(3000);
     expect(keeps(ws)).toEqual([[0, 6]]);
+  });
+
+  it("tells the server what came over from a partner is read once the plans that have it went", () => {
+    const ws = connect();
+    enter(ws, RUNNING);
+    const said = () => ws.sent.flatMap((m) => (m.msg.case === "keepPlans" ? [`kept ${m.msg.value.plans[0]}`] : m.msg.case === "readHandedOver" ? [`read ${m.msg.value.number}`] : []));
+    delta(ws, 6n);
+    staff.answer({ plan: {}, keep: kept(1, false) });
+    delta(ws, 7n);
+    staff.answer({ plan: {}, keep: kept(2, false) }); // the ground waits for its second
+    ws.deliver({ msg: { case: "handedOver", value: { number: 3 } } });
+    expect(said(), "the staff has not come to it yet").toEqual(["kept 1"]);
+    staff.answer({ read: 3 });
+    expect(said()).toEqual(["kept 1", "kept 2", "read 3"]);
   });
 
   it("has the server keep what was decided at once, and the ground alone once a second", () => {

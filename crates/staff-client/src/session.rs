@@ -57,6 +57,9 @@ struct Game {
     forgotten: Option<String>,
     /// 직접 보낸 곳까지 잇지 못한 사단의 수.
     short: usize,
+    /// 마지막으로 온 `HandedOver`의 번호와, 읽었다고 알린 마지막 번호.
+    handed: u32,
+    read: u32,
 }
 
 impl Session {
@@ -125,6 +128,10 @@ impl Session {
             Some(Msg::PartnerPlans(pb::PartnerPlans { seat, plans })) => {
                 Ok(self.game()?.hear_plans(seat, &plans))
             }
+            Some(Msg::HandedOver(handed)) => {
+                self.game()?.handed = handed.number;
+                Ok(false)
+            }
             _ => Ok(false),
         }
     }
@@ -158,6 +165,8 @@ impl Session {
             kept,
             forgotten,
             short: 0,
+            handed: 0,
+            read: 0,
         });
         Ok(())
     }
@@ -221,6 +230,18 @@ impl Session {
     /// 마지막 `Welcome`에 온 계획을 읽지 못했으면 그 까닭. 한 번만 알린다. 그때는 빈 계획에서 시작한다.
     pub fn forgotten(&mut self) -> Option<String> {
         self.game.as_mut()?.forgotten.take()
+    }
+
+    /// 여기까지의 `HandedOver`를 읽었다고 서버에 알릴 번호. 한 번만 알린다. [`Session::keep`]이 준 계획을 맡긴 다음에 보낸다.
+    ///
+    /// 넘어간 것이 적힌 표는 늘 소식보다 먼저 오고, 작전은 그 표를 볼 때 옮겨 온다.
+    pub fn read_handed_over(&mut self) -> Option<u32> {
+        let game = self.game.as_mut()?;
+        if game.staff.is_none() || game.handed <= game.read {
+            return None;
+        }
+        game.read = game.handed;
+        Some(game.read)
     }
 
     /// 마지막 `Snapshot`에서 시작할 때, 직접 보낸 곳까지 가지 못하고 서버에 남은 길까지만 가게 된 사단의 수. 한 번만 알린다.

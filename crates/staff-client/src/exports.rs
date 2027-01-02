@@ -157,6 +157,12 @@ pub extern "C" fn forgotten() -> usize {
     })
 }
 
+/// 읽었다고 알릴 `HandedOver`의 번호([`Session::read_handed_over`]). 알릴 것이 없으면 0이다.
+#[unsafe(no_mangle)]
+pub extern "C" fn read_handed_over() -> u32 {
+    with(|i| i.session.read_handed_over().unwrap_or(0))
+}
+
 /// 직접 보낸 곳까지 가지 못하게 된 사단의 수([`Session::short`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn short() -> usize {

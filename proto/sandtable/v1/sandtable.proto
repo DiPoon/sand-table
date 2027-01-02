@@ -26,6 +26,7 @@ message ClientMessage {
     TakeFaction take_faction = 15;
     HandOver hand_over = 16;
     AnswerJoin answer_join = 17;
+    ReadHandedOver read_handed_over = 18;
   }
   // The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
   // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello,
@@ -39,6 +40,12 @@ message ClientMessage {
 message KeepPlans {
   uint32 serial = 1; // how many decisions of the player are in the plans, as the client counts them
   bytes plans = 2;   // at most 256 KiB; empty = start from none
+}
+
+// The staff of this player has gone by every HandedOver up to this one: what came over is in the plans that were given to keep
+// before this. Until then the server tells it again to who joins again, with the plans it came from.
+message ReadHandedOver {
+  uint32 number = 1;
 }
 
 message Hello {
@@ -363,6 +370,7 @@ message HandedOver {
   uint32 to = 3;
   Handed what = 4;
   bool away = 5; // it happened while this player was away
+  uint32 number = 6; // from 1 on each connection, for ReadHandedOver
 }
 
 // Still here: once a second. A client that hears nothing for longer has lost the server, though nobody closed the connection
