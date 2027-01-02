@@ -1428,6 +1428,8 @@ struct Board {
     side: usize,
     /// 건널 사단, 지킬 군함, 가려는 땅.
     escort: Option<(Vec<DivisionId>, Vec<DivisionId>, ProvinceId)>,
+    /// 배가 떠난 뒤에 넘긴다.
+    sailing: bool,
 }
 
 impl Board {
@@ -1439,12 +1441,13 @@ impl Board {
             world,
             side,
             escort,
+            sailing: false,
         }
     }
 
     /// 한 줄로 이어진 지도: 우리 땅 0~2, 바다 3~8, 건너편 9~11. 군단 하나가 건너편에서 적과 맞서고, 군단에 들지 않은 사단 둘이
     /// 군함과 함께 그리로 건넌다.
-    fn sea() -> Self {
+    fn sea(sailing: bool) -> Self {
         let mut world = grid(12, 1, 2, 0);
         without_products(&mut world);
         world.initial_control.fill(Some(FactionId::from_index(0)));
@@ -1471,6 +1474,7 @@ impl Board {
             world,
             side: 0,
             escort,
+            sailing,
         }
     }
 
@@ -1485,7 +1489,7 @@ impl Board {
         ProvinceId::from_index((0..held.len()).find(|&at| faces(at)).unwrap())
     }
 
-    /// 둘이 앉고, 첫 사람이 군단마다 전선을, 있으면 호위도 걸었다. 세 틱이 지났다.
+    /// 둘이 앉고, 첫 사람이 군단마다 전선과 그다음에 할 점령을, 있으면 호위도 걸었다. 걸린 지 얼마 되지 않았거나, 배가 막 떠났다.
     fn play(&self) -> (Room, [Player; 2]) {
         let mut room = open(self.world.clone(), None);
         let key = &self.world.factions[self.side].key;
@@ -1509,6 +1513,12 @@ impl Board {
                 task: Task::Front(self.border()),
             };
             first.order(&queue).unwrap();
+            let next = Order::Queue {
+                army,
+                order_id: 2,
+                task: Task::Occupy(vec![self.border()]),
+            };
+            first.order(&next).unwrap();
             first.order(&Order::Start { army }).unwrap();
         }
         if let Some((troops, ships, to)) = self.escort.clone() {
@@ -1517,6 +1527,13 @@ impl Board {
         first.send(&mut room);
         let mut players = [first, second];
         pass(&mut room, &mut players);
+        for _ in 0..40 {
+            if self.sailing == has_sailed(&mut players[0]) {
+                break;
+            }
+            pass(&mut room, &mut players);
+        }
+        assert_eq!(has_sailed(&mut players[0]), self.sailing);
         (room, players)
     }
 
@@ -1549,9 +1566,16 @@ impl Board {
     }
 }
 
-fn boards() -> [(&'static str, Board); 4] {
+/// 이 사람이 아는 호위 가운데 떠난 것이 있는가.
+fn has_sailed(player: &mut Player) -> bool {
+    let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+    plan.escorts.iter().any(|e| e.sailing)
+}
+
+fn boards() -> [(&'static str, Board); 5] {
     [
-        ("sea", Board::sea()),
+        ("sea", Board::sea(false)),
+        ("at sea", Board::sea(true)),
         ("sample", Board::data("sample", 0)),
         ("duel", Board::data("duel", 0)),
         ("north-africa", Board::data("north-africa", 1)),

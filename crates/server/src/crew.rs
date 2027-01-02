@@ -139,6 +139,12 @@ impl Crew {
         self.divisions.iter().map(|(&id, &seat)| (id, seat))
     }
 
+    /// 무엇이라도 맡은 사람들. 번호 순이다.
+    pub(crate) fn holders(&self) -> BTreeSet<SeatId> {
+        let listed = self.corps.values().chain(self.divisions.values());
+        listed.copied().chain([self.works]).collect()
+    }
+
     /// 모두를 한 사람의 것으로 적는다.
     pub fn claim_all(&mut self, state: &State, faction: FactionId, seat: SeatId) {
         self.works = seat;
