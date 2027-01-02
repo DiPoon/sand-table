@@ -71,6 +71,7 @@ fn join(room: &mut Room, id: u64, faction: &str) -> Client {
         name: faction.into(),
         faction: faction.into(),
         token: String::new(),
+        beside: false,
         scenario: None,
         versus: false,
         outbox,

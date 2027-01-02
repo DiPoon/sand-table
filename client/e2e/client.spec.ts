@@ -90,12 +90,12 @@ test.describe.serial("web client", () => {
     await expect(a.locator(".mapmodes button")).toHaveText(["정치", "지형", "경제"]);
     await expect(a.locator(".lobby button.primary")).toBeVisible(); // first in: host
 
-    // Tab B sees that azure is taken and by whom.
+    // Tab B sees by whom azure is led, and that they may be asked to share it.
     const b = await context.newPage();
     await b.goto("/");
     const azure = b.locator('.faction[data-key="azure"]');
-    await expect(azure).toBeDisabled();
-    await expect(azure).toContainText("alice 사용 중");
+    await expect(azure.locator(".faction-people")).toHaveText("alice");
+    await expect(azure.locator(".faction-state")).toHaveText("함께 맡기");
     await shot(b, "2-join-taken");
     await joinAs(b, "bob", "crimson");
     await expect(b.locator(".lobby-hint")).toHaveText("호스트가 판을 시작하기를 기다리는 중입니다.");

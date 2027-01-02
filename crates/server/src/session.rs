@@ -22,12 +22,13 @@ use proto::pb;
 use tokio::sync::{Semaphore, oneshot};
 use tokio::time::{MissedTickBehavior, timeout};
 
+use crate::crew::SeatId;
 use crate::http::{Hosted, Server, read_limit};
 use crate::message::{ErrorCode, ErrorMessage, Outgoing};
 use crate::outbox::{self, OUTBOX_CAPACITY, Queue};
 use crate::room::{ClientId, Event, MOST_KEPT};
 use crate::shelf::Kept;
-use crate::wire::{error_message, server_message};
+use crate::wire::{error_message, handed_from_message, server_message};
 
 /// 첫 메시지(`Hello`)를 기다리는 시간.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -109,6 +110,7 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
         name: hello.player_name,
         faction: hello.faction.into(),
         token: hello.session_token,
+        beside: hello.beside,
         scenario: (!hello.scenario.is_empty()).then(|| hello.scenario.into()),
         versus: hello.versus,
         outbox,
@@ -308,6 +310,20 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId, mo
                     slot: Some(slot.expect("닫지 않는 세마포어다")),
                 }
             }
+            // 없는 자리나 빈 것을 적은 말은 넘길 것이 없는 말이다.
+            Some(Msg::HandOver(pb::HandOver { what, seat })) => {
+                let to = u8::try_from(seat).ok().and_then(SeatId::new);
+                let (Some(what), Some(to)) = (what, to) else {
+                    continue;
+                };
+                let what = handed_from_message(&what);
+                Event::HandOver { client, what, to }
+            }
+            Some(Msg::AnswerJoin(pb::AnswerJoin { request, accept })) => Event::AnswerJoin {
+                client,
+                request,
+                accept,
+            },
             // 어느 판에서든 나가는 것은 나가는 것이라 `Said`에 담지 않는다. 남은 것은 연결을 닫는 일뿐이다.
             Some(Msg::LeaveMatch(_)) => {
                 hosted.handle.send(Event::Quit { client }).await;

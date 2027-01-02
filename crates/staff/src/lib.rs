@@ -31,7 +31,8 @@
 //! 6. `orders.rs`: 명령의 검사와 적용. `fleets.rs`: 함대. `watch.rs`: 함대가 바닷길을 지키기. `chase.rs`: 군함이 적 군함을 쫓기. `escort.rs`: 군함과 사단이 함께 건너기. `plans.rs`: 서버에 맡겨 둘 계획. `codec.rs`: 그것의 인코딩. `restart.rs`: 거기서 새로 시작하기.
 //! 7. `production.rs`: 자동 생산 목록(economy.md §12). 무엇을 어디에 시킬지(`production/choose.rs`)와 어디에
 //!    먼저 보낼지(`production/supply.rs`)가 나뉘어 있다.
-//! 8. `supply.rs`: 자동 보급의 장부(economy.md §8). `nearest.rs`: 남는 칸과 자리가 있는 허브로 가는 길.
+//! 8. `charge.rs`: 한 나라를 여럿이 맡았을 때 참모마다 맡은 것과, 넘겨주기.
+//! 9. `supply.rs`: 자동 보급의 장부(economy.md §8). `nearest.rs`: 남는 칸과 자리가 있는 허브로 가는 길.
 //!
 //! 코어와 같은 이유로 `no_std`이고 정수만 쓴다: 같은 뷰와 같은 명령이면 어느 기계에서나 같은 명령이
 //! 나온다.
@@ -44,6 +45,7 @@ mod nearest;
 pub mod objectives;
 
 mod army;
+mod charge;
 mod chase;
 mod coast;
 mod codec;
@@ -67,6 +69,7 @@ mod supply;
 mod watch;
 
 pub use army::{AfterRally, Army, Ending, Wait};
+pub use charge::{Charge, Parted, Parting, Share};
 pub use chase::{Chase, Waits};
 pub use division::{Assignment, Division};
 pub use escort::{Broken, Escort, Landed, Unguarded};

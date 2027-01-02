@@ -21,11 +21,12 @@ export class MapChoice {
     });
   }
 
-  /** The buttons stay while the maps do: one may be under a press. `people`: how many need a nation. */
-  update(maps: MapInfo[], picked: string, host: boolean, people = 0) {
-    const small = new Set(maps.filter((m) => m.factions.length < people).map((m) => m.scenario));
+  /** The buttons stay while the maps do: one may be under a press. `nations`: how many are led. `shared`: by more people than that. */
+  update(maps: MapInfo[], picked: string, host: boolean, nations = 0, shared = false) {
+    const small = new Set(maps.filter((m) => m.factions.length < nations).map((m) => m.scenario));
+    const why = S.map.tooFew(nations, shared);
     this.few.hidden = !host || !small.size;
-    this.few.textContent = this.few.hidden ? "" : S.map.tooFew(people);
+    this.few.textContent = this.few.hidden ? "" : why;
     const key = maps.map((m) => m.scenario).join();
     if (key !== this.choices.dataset.maps) {
       this.choices.dataset.maps = key;
@@ -44,7 +45,7 @@ export class MapChoice {
       b.classList.toggle("active", chosen);
       const few = small.has(b.dataset.scenario!);
       b.disabled = !host || few;
-      b.title = !host ? S.map.hostOnly : few ? S.map.tooFew(people) : "";
+      b.title = !host ? S.map.hostOnly : few ? why : "";
     }
   }
 }

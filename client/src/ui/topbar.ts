@@ -4,6 +4,7 @@ import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
 import { ending, scoreline, standings } from "../outcome";
+import { byNation, hostOf } from "../people";
 import { factionColor } from "../render";
 import type { Store } from "../store";
 import { clock, S, span } from "../strings";
@@ -194,7 +195,7 @@ export class TopBar {
 
     const running = status?.phase === MatchPhase.RUNNING;
     const out = status?.defeats.some((d) => d.factionId === store.factionId);
-    this.surrender.hidden = !running || !!out;
+    this.surrender.hidden = !running || !!out || (!!store.charge && store.charge.actingCommander !== store.charge.me);
     this.surrender.disabled = conn !== "open" || surrendered;
     const paused = !!status?.paused;
     this.pause.dataset.paused = String(paused);
@@ -216,15 +217,17 @@ export class TopBar {
       this.shown = status;
       this.players.replaceChildren();
       el("span", "label", this.players, S.players);
-      for (const p of status?.players ?? []) {
+      for (const [factionId, people] of byNation(status?.players ?? [])) {
         const chip = el("span", "player", this.players);
-        swatch(factionColor(p.factionId), chip);
-        chip.append(p.name);
-        if (p.factionId === status?.hostFaction) el("span", "tag", chip, S.host);
-        if (p.factionId === store.factionId) chip.classList.add("self");
-        const nation = store.static?.faction(p.factionId);
+        swatch(factionColor(factionId), chip);
+        people.forEach((p, i) => {
+          chip.append(`${i ? " · " : ""}${p.name}`);
+          if (status && hostOf(status) === p) el("span", "tag", chip, S.host);
+          if (store.isMe(p)) chip.classList.add("self");
+          if (status!.players.length > 1) stateTag(p, chip, people.length > 1);
+        });
+        const nation = store.static?.faction(factionId);
         chip.title = nation?.name || nation?.key || "";
-        if (status!.players.length > 1) stateTag(p, chip);
       }
       const led = status?.opponents ?? [];
       if (led.length) {

@@ -274,6 +274,9 @@ pub enum RejectReason {
     /// 명령이 보고 있던 것이 이제 다른 것이다: 그 번호의 군단이 해체되고 새로 만들어졌다. 다른 판을 보고 낸
     /// 명령을 거부할 때 서버도 쓴다.
     Stale,
+    /// 이 진영의 것이지만, 진영을 함께 맡은 다른 사람이 맡은 것이다. 엔진은 누가 무엇을 맡았는지 모르므로 내지 않고
+    /// 서버가 쓴다.
+    NotYourCharge,
 }
 
 impl RejectReason {
@@ -301,6 +304,7 @@ impl RejectReason {
             Self::UnknownSend => 29,
             Self::Stale => 30,
             Self::NoPort => 31,
+            Self::NotYourCharge => 32,
         }
     }
 }
@@ -328,6 +332,7 @@ impl fmt::Display for RejectReason {
             Self::SendsFull => "SENDS_FULL",
             Self::UnknownSend => "UNKNOWN_SEND",
             Self::Stale => "STALE",
+            Self::NotYourCharge => "NOT_YOUR_CHARGE",
         };
         f.write_str(text)
     }

@@ -63,6 +63,8 @@ const OUT_OF_REACH: ReadonlySet<ProductionProgress> = new Set([ProductionProgres
 
 interface Seen {
   divisions: Map<number, { name: string; province: number; ship: boolean }>;
+  /** The other divisions of the nation: one of them may be given to the player. */
+  others: ReadonlySet<number>;
   /** Of each province three numbers in a row: whether it is the player's, and the levels of its factory and its hub. */
   facilities: Int16Array;
   /** Those the player sees the work on, in the order of the store, and the level of each. */
@@ -143,8 +145,10 @@ export class Watch {
     const last = this.seen;
     const auto = store.works.filter((w) => store.building.byList(w));
     const { stock, storage } = store.stockpile();
+    const supplies = !store.worksHolder();
     this.seen = {
-      divisions: new Map(store.divisions.filter((d) => d.own).map((d) => [d.id, { name: d.name, province: d.province, ship: store.isShip(d) }])),
+      divisions: new Map(store.divisions.filter((d) => store.isMine(d)).map((d) => [d.id, { name: d.name, province: d.province, ship: store.isShip(d) }])),
+      others: new Set(store.charge ? store.divisions.filter((d) => d.own && !store.isMine(d)).map((d) => d.id) : []),
       facilities: facilitiesOf(store),
       rails: railsOf(store),
       auto: {
@@ -153,7 +157,7 @@ export class Watch {
       },
     };
     const survey = new Survey(store);
-    const full = this.watchRoom(store, !last, survey);
+    const full = supplies ? this.watchRoom(store, !last, survey) : [];
     if (!last) {
       this.dry = stock < storage * REFILLED;
       return this.waitingAlready(store);
@@ -171,10 +175,10 @@ export class Watch {
       return at >= 0;
     };
     const built = (facility: WorkKind.FACTORY | WorkKind.HUB | WorkKind.RAIL, level: number, province: number, other = 0) => {
-      if (!last.auto.sites.has(site(facility, province, other))) news.push({ kind: "built", facility, level, province });
+      if (supplies && !last.auto.sites.has(site(facility, province, other))) news.push({ kind: "built", facility, level, province });
     };
     for (const [id, d] of last.divisions) {
-      if (!this.seen.divisions.has(id)) news.push({ kind: "lost", ...d });
+      if (!this.seen.divisions.has(id) && !store.division(id)) news.push({ kind: "lost", ...d }); // not one that somebody else leads now
     }
     const whose = (d: Division) => (leftOut(store, d) ? gatheredBy(store, d) : undefined);
     for (const id of this.waiting) {
@@ -182,8 +186,8 @@ export class Watch {
       if (!army || gathersAt(army) === undefined) this.waiting.delete(id);
     }
     for (const d of store.divisions) {
-      if (!d.own || last.divisions.has(d.id)) continue;
-      const [byList, by] = [ordered(d), whose(d)];
+      if (!store.isMine(d) || last.divisions.has(d.id) || last.others.has(d.id)) continue;
+      const [byList, by] = [ordered(d) || !supplies, whose(d)]; // what somebody else raises is no news either
       const waits = by !== undefined && !!store.static?.isSea(by.at);
       // What the list raises is no news, but that it has to be fetched is, once for as long as they gather.
       if (byList && (!waits || this.waiting.has(by.army.id))) continue;
@@ -213,7 +217,7 @@ export class Watch {
       if (of[at]?.a === r.a && of[at].b === r.b && rails.levels[i] > levels[at]) built(WorkKind.RAIL, r.level, r.a, r.b);
     });
     news.push(...this.watchReceivers(store));
-    if (!this.dry && runDry(store)) {
+    if (supplies && !this.dry && runDry(store)) {
       this.dry = true;
       // A list that spends all there is does what it was asked to.
       if (!auto.length) news.push({ kind: "empty" });

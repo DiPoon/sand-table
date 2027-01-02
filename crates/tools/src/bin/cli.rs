@@ -229,7 +229,15 @@ impl Client {
                     pb::ErrorCode::try_from(error.code).map_or("UNKNOWN", |c| c.as_str_name());
                 println!("error: {code} {}", error.message);
             }
-            Some(Msg::Alive(_)) | None => {}
+            // 이 도구는 혼자 앉는다. 나라를 함께 맡는 사람에게만 오는 것은 찍지 않는다.
+            Some(
+                Msg::Alive(_)
+                | Msg::Charges(_)
+                | Msg::PartnerPlans(_)
+                | Msg::JoinRequests(_)
+                | Msg::HandedOver(_),
+            )
+            | None => {}
         }
         Ok(())
     }
@@ -328,6 +336,7 @@ async fn main() -> anyhow::Result<()> {
                 faction: options.faction,
                 player_name: options.name,
                 session_token: options.token,
+                beside: false,
                 scenario: String::new(),
                 versus: false,
             }),

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use common::match_dir;
 use people::{Person, handle};
+use server::crew::Place;
 use server::maps::{Map, Maps};
 use server::message::{ErrorCode, Phase};
 use server::room::{Event, Room, RoomConfig};
@@ -69,11 +70,16 @@ fn searching() -> (String, Phase, usize, bool) {
     is_at("duel", Phase::Lobby, 0, true)
 }
 
+/// 나라 `index`의 첫 자리. 대전에서는 그것뿐이다.
+fn first_seat(index: usize) -> Place {
+    Place::first(FactionId::from_index(index))
+}
+
 /// 루프가 3초를 기다린 다음에 하는 일.
 fn give_up_on(room: &mut Room, index: usize) {
-    let faction = FactionId::from_index(index);
-    assert!(room.awaits_return(faction));
-    room.stop_awaiting(faction);
+    let place = first_seat(index);
+    assert!(room.awaited().contains(&place));
+    room.stop_awaiting(place);
     if room.map_wanted() {
         room.change_map().unwrap();
     }
@@ -105,7 +111,7 @@ fn two_who_press_it_play_at_once() {
     for person in [&mut a, &mut b] {
         let status = person.status();
         assert_eq!((status.phase, status.search_left), (Phase::Running, None));
-        assert_eq!(status.host, Some(FactionId::from_index(0)));
+        assert_eq!(status.host, Some(first_seat(0)));
         assert_eq!(status.players.len(), 2);
         assert_eq!(status.time_limit, Some(40));
     }
@@ -262,11 +268,7 @@ fn one_who_reloads_goes_on_searching() {
     let mut a = Person::back(&mut room, 6, "p1", "f1", &a.token);
     assert_eq!(a.at(), ("duel", "f1"));
     assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
-    assert_eq!(
-        b.status().host,
-        Some(FactionId::from_index(0)),
-        "먼저 누른 사람이다"
-    );
+    assert_eq!(b.status().host, Some(first_seat(0)), "먼저 누른 사람이다");
 }
 
 /// 막 끊긴 사람을 기다리는 동안 시간이 다 되면, 기다림이 끝난 다음에 정한다.
@@ -291,6 +293,7 @@ fn the_end_of_the_search_waits_for_one_who_may_come_back() {
     give_up_on(&mut room, 0);
     assert_eq!(at(&room), is_at("duel", Phase::Running, 1, false));
     assert_eq!(b.status().opponents, [FactionId::from_index(0)]);
+    assert_eq!(b.status().players.len(), 1, "이제 컴퓨터의 나라다");
 }
 
 /// 한동안 조용하다가 끊긴 사람도 3초만 기다린다. 기다리지 않는 사람으로 두면 아무도 없는 방이 시간이 다 될 때까지
@@ -371,7 +374,7 @@ fn whoever_pressed_it_first_is_the_host() {
     let _second = Person::versus(&mut room, 3, ""); // 이름이 p3이다
     assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
     assert_eq!(first.at(), ("duel", "f1"));
-    assert_eq!(first.status().host, Some(FactionId::from_index(0)));
+    assert_eq!(first.status().host, Some(first_seat(0)));
 }
 
 /// 대전을 하던 사람이 다시 하면 같은 지도의 보통 대기실이고, 모두 나가면 누르기 전의 지도와 설정으로 돌아간다.
@@ -427,4 +430,127 @@ fn a_running_match_stays_when_all_have_left() {
         handle(&mut room, Event::Quit { client: who.id });
     }
     assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
+}
+
+/// 나라 `index`에 새로 온 사람이 함께 앉기를 청할 수 있다고 밖에 알리는가.
+fn is_shared(room: &Room, index: usize) -> bool {
+    room.info().borrow().factions[index].shares
+}
+
+/// 대전은 나라마다 한 사람이다. 찾는 동안에도, 시작한 판과 끝난 판에서도 함께 앉겠다는 청을 받지 않는다. 다시 하면 보통
+/// 대기실이라 받는다.
+#[test]
+fn nobody_sits_beside_in_a_versus_match() {
+    let mut room = open();
+    let mut a = Person::versus(&mut room, 1, "");
+    assert!(!is_shared(&room, 0));
+    assert_eq!(Person::ask(&mut room, 2, "c", "f1").error(), REFUSED);
+    // 묻는 사람이 없던 자리에 그냥 앉지도 못한다.
+    assert_eq!(Person::ask(&mut room, 3, "c", "f2").error(), REFUSED);
+
+    let _b = Person::versus(&mut room, 4, "");
+    let taken = Some((ErrorCode::FactionTaken, true));
+    for phase in [Phase::Running, Phase::Ended] {
+        assert_eq!(at(&room).1, phase);
+        for (index, faction) in ["f1", "f2"].into_iter().enumerate() {
+            assert!(!is_shared(&room, index));
+            assert_eq!(Person::ask(&mut room, 5, "c", faction).error(), taken);
+        }
+        while room.is_running() {
+            room.tick().unwrap();
+        }
+        room.settle();
+    }
+    a.read();
+    assert!(a.requests.is_empty() && a.charges.is_none());
+
+    handle(&mut room, Event::Rematch { client: a.id });
+    assert!(is_shared(&room, 0));
+    assert_eq!(Person::ask(&mut room, 6, "c", "f1").error(), None);
+    a.read();
+    assert_eq!(a.requests.len(), 1, "이제 보통 대기실이다");
+}
+
+/// 함께 맡던 사람들이 끊겨 빈 대기실에서 누르면, 그 사람들의 자리와 청은 남지 않는다. 그 대기실이 대전의 지도에 있어도 그렇다.
+#[test]
+fn what_others_left_in_the_lobby_is_gone() {
+    for map in ["first", "duel"] {
+        let mut room = open();
+        let mut ann = Person::hello(&mut room, 1, "ann", "f1", Some(map));
+        let ben = Person::ask(&mut room, 2, "ben", "f1");
+        ann.read();
+        let (client, request) = (ann.id, ann.requests[0]);
+        let accept = true;
+        handle(
+            &mut room,
+            Event::AnswerJoin {
+                client,
+                request,
+                accept,
+            },
+        );
+        ann.read();
+        let token = ann.token.clone();
+        for who in [&ann, &ben] {
+            leave(&mut room, who);
+        }
+
+        let mut a = Person::versus(&mut room, 3, "");
+        assert_eq!(a.at(), ("duel", "f1"));
+        assert_eq!(a.seat, 1);
+        assert!(a.charges.is_none(), "혼자 맡는다");
+        let mut back = Person::back(&mut room, 4, "ann", "f1", &token);
+        assert_eq!(back.error(), REFUSED, "{map}: 그 대기실은 이제 없다");
+        let mut b = Person::versus(&mut room, 5, "");
+        assert_eq!(b.at(), ("duel", "f2"));
+        assert_eq!(b.seat, 1);
+        assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
+        assert_eq!(a.status().players.len(), 2);
+    }
+}
+
+/// 답할 사람이 막 끊긴 청도 대전이 시작되면 돌려보낸다. 찾는 사람에게 청이 가지 않는다.
+#[test]
+fn a_request_nobody_answered_is_turned_away() {
+    for map in ["first", "duel"] {
+        let mut room = open();
+        let ann = Person::hello(&mut room, 1, "ann", "f1", Some(map));
+        let mut ben = Person::ask(&mut room, 2, "ben", "f1");
+        leave(&mut room, &ann);
+        assert_eq!(ben.error(), None, "돌아와 답할 수 있다");
+        let mut a = Person::versus(&mut room, 3, "");
+        assert_eq!(ben.error(), Some((ErrorCode::JoinRefused, true)), "{map}");
+        assert_eq!(a.at(), ("duel", "f1"));
+        assert!(a.requests.is_empty());
+        assert_eq!(at(&room), searching());
+    }
+}
+
+/// 대전 뒤의 대기실에서 한 나라를 함께 맡은 사람들이 모두 나가도, 방은 누르기 전으로 돌아가고 그 자리들은 남지 않는다.
+#[test]
+fn the_room_goes_back_from_a_shared_nation() {
+    let mut room = open();
+    let mut a = Person::versus(&mut room, 1, "");
+    time_is_up(&mut room);
+    handle(&mut room, Event::Rematch { client: a.id });
+    let mut c = Person::ask(&mut room, 2, "c", "f1");
+    a.read();
+    let (client, request) = (a.id, a.requests[0]);
+    let accept = true;
+    handle(
+        &mut room,
+        Event::AnswerJoin {
+            client,
+            request,
+            accept,
+        },
+    );
+    assert_eq!(c.at(), ("duel", "f1"));
+    assert_eq!(c.seat, 2);
+    handle(&mut room, Event::Quit { client: a.id });
+    assert_eq!(at(&room).0, "duel", "한 사람이 남았다");
+    handle(&mut room, Event::Quit { client: c.id });
+    assert_eq!(at(&room), is_at("first", Phase::Lobby, 0, false));
+    let next = Person::join(&mut room, 3, "f1");
+    assert_eq!((next.seat, next.charges), (1, None));
 }

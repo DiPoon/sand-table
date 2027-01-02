@@ -1,18 +1,19 @@
 //! 접속 하나의 송신 큐: 방이 넣고([`Outbox`]), 세션의 쓰기 태스크가 꺼낸다([`Queue`]).
 //!
-//! tokio의 채널(`mpsc`)과 다른 점은 하나다. **방의 상태와 스냅샷은 아직 나가지 않은 앞의 것이 있으면 쌓이지 않고
-//! 그것을 대신한다.** 둘 다 "지금은 이렇다"는 말이라 낡은 것을 받을 까닭이 없다. 쌓이게 두면 한 사람이 일시정지를
+//! tokio의 채널(`mpsc`)과 다른 점은 하나다. **방의 상태와 스냅샷처럼 지금의 모습을 통째로 말하는 것(`Kind`)은 아직 나가지 않은
+//! 앞의 것이 있으면 쌓이지 않고 그것을 대신한다.** "지금은 이렇다"는 말이라 낡은 것을 받을 까닭이 없다. 쌓이게 두면 한 사람이 일시정지를
 //! 연타하는 것만으로 다른 사람의 큐를 채워 접속을 끊을 수 있다(protocol.md §7).
 //!
 //! 방의 태스크와 쓰기 태스크는 다른 스레드에서 함께 돌 수 있으므로, 둘이 함께 보는 것은 잠금(`Mutex`) 안에 둔다.
 //! 잠근 동안에는 큐에 넣고 빼기만 하고 기다리지 않는다.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use tokio::sync::mpsc::error::TryRecvError;
 
+use crate::crew::SeatId;
 use crate::message::Outgoing;
 
 /// 뷰와 오류가 이만큼 나가지 못하고 쌓이면 그 세션을 끊는다(protocol.md §7). 틱마다 뷰가 하나이므로, 가장 빠른
@@ -29,6 +30,34 @@ pub const OUTBOX_CAPACITY: usize = 16_384;
 #[derive(Debug, PartialEq, Eq)]
 pub struct TooSlow;
 
+/// 지금의 모습을 통째로 말하는 것의 종류. 새것이 앞의 것을 대신한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Status,
+    Snapshot,
+    Charges,
+    Requests,
+    /// 이 자리의 사람이 맡긴 계획.
+    Plans(SeatId),
+}
+
+impl Kind {
+    fn of(message: &Outgoing) -> Option<Self> {
+        match message {
+            Outgoing::Status(_) => Some(Self::Status),
+            Outgoing::Snapshot { .. } => Some(Self::Snapshot),
+            Outgoing::Charges(_) => Some(Self::Charges),
+            Outgoing::JoinRequests(_) => Some(Self::Requests),
+            Outgoing::PartnerPlans { seat, .. } => Some(Self::Plans(*seat)),
+            Outgoing::Welcome { .. }
+            | Outgoing::Delta(_)
+            | Outgoing::CommandResult { .. }
+            | Outgoing::HandedOver(_)
+            | Outgoing::Error(_) => None,
+        }
+    }
+}
+
 /// 두 쪽이 함께 보는 것.
 #[derive(Debug, Default)]
 struct Shared {
@@ -36,9 +65,8 @@ struct Shared {
     waiting: VecDeque<Outgoing>,
     /// 지금까지 나간 수. `waiting[i]`는 처음부터 세어 `taken + i`번째다.
     taken: usize,
-    /// 새것으로 바꿔 넣어도 되는 상태와 스냅샷이 몇 번째인가. 이미 나갔을 수도 있다.
-    status: Option<usize>,
-    snapshot: Option<usize>,
+    /// 새것으로 바꿔 넣어도 되는 것이 종류마다 몇 번째인가. 이미 나갔을 수도 있다.
+    latest: BTreeMap<Kind, usize>,
     /// `waiting` 가운데 느린지를 가리는 데 세는 것의 수([`counts`]).
     unread: usize,
     /// 방이 큐를 버렸다. 남은 것이 나가면 끝이다.
@@ -61,7 +89,7 @@ impl Shared {
     fn start_over(&mut self) {
         self.waiting.retain(|m| matches!(m, Outgoing::Error(_)));
         self.unread = self.waiting.len(); // 오류는 모두 센다
-        (self.status, self.snapshot) = (None, None);
+        self.latest.clear();
     }
 
     /// 맨 앞의 것을 꺼낸다.
@@ -78,13 +106,21 @@ impl Shared {
     }
 }
 
-/// 이것이 쌓이면 느린 것인가. 명령의 결과는 제가 낸 만큼 온다. 상태는 다른 것 사이마다 하나까지만 남으므로 세지
-/// 않아도 한없이 쌓이지 않고, 세면 남이 상태를 자주 바꿀수록 빨리 끊긴다.
+/// 이것이 쌓이면 느린 것인가. 명령의 결과는 제가 낸 만큼 온다. 상태와 맡은 것과 친구의 계획과 청은 다른 것 사이마다 하나까지만
+/// 남으므로 세지 않아도 한없이 쌓이지 않고, 세면 남이 그것을 자주 바꿀수록 빨리 끊긴다.
 fn counts(message: &Outgoing) -> bool {
-    !matches!(
-        message,
-        Outgoing::CommandResult { .. } | Outgoing::Status(_)
-    )
+    match message {
+        Outgoing::Welcome { .. }
+        | Outgoing::Snapshot { .. }
+        | Outgoing::Delta(_)
+        | Outgoing::HandedOver(_)
+        | Outgoing::Error(_) => true,
+        Outgoing::CommandResult { .. }
+        | Outgoing::Status(_)
+        | Outgoing::Charges(_)
+        | Outgoing::PartnerPlans { .. }
+        | Outgoing::JoinRequests(_) => false,
+    }
 }
 
 /// 잠근다. 잠근 채 패닉하는 코드가 없으므로 "잠근 쪽이 죽었다"는 표시(poison)는 보지 않는다.
@@ -122,13 +158,10 @@ impl Outbox {
         if shared.deserted {
             return Ok(());
         }
-        // 앞의 것 뒤에 명령의 결과와 상태밖에 없을 때만 대신한다. 델타나 새 판의 `Welcome`을 넘어 앞으로 가면
+        // 앞의 것 뒤에 순서를 따지지 않는 것밖에 없을 때만 대신한다. 델타나 새 판의 `Welcome`을 넘어 앞으로 가면
         // 순서가 틀어진다.
-        let old = match &message {
-            Outgoing::Status(_) => shared.status,
-            Outgoing::Snapshot { .. } => shared.snapshot,
-            _ => None,
-        };
+        let kind = Kind::of(&message);
+        let old = kind.and_then(|kind| shared.latest.get(&kind).copied());
         if let Some(old) = shared.still_waiting(old) {
             *old = message;
             return Ok(());
@@ -139,13 +172,21 @@ impl Outbox {
         if shared.waiting.len() >= self.capacity {
             return Err(TooSlow);
         }
-        let nth = Some(shared.taken + shared.waiting.len());
-        match &message {
-            Outgoing::CommandResult { .. } => {}
-            Outgoing::Status(_) => shared.status = nth,
-            // 스냅샷 앞의 상태를 뒤의 것으로 바꾸지 않는다.
-            Outgoing::Snapshot { .. } => (shared.status, shared.snapshot) = (None, nth),
-            _ => (shared.status, shared.snapshot) = (None, None),
+        let in_any_order = matches!(
+            message,
+            Outgoing::CommandResult { .. }
+                | Outgoing::Status(_)
+                | Outgoing::PartnerPlans { .. }
+                | Outgoing::JoinRequests(_)
+        );
+        if !in_any_order {
+            // 이것 앞의 것을 뒤의 것으로 바꾸지 않는다.
+            shared.latest.clear();
+        }
+        if let Some(kind) = kind {
+            shared
+                .latest
+                .insert(kind, shared.taken + shared.waiting.len());
         }
         shared.unread += usize::from(counts(&message));
         shared.waiting.push_back(message);
@@ -219,8 +260,9 @@ mod tests {
     use view::{Delta, View};
 
     use super::*;
+    use crate::crew::Place;
     use crate::maps::Map;
-    use crate::message::{ErrorCode, ErrorMessage, Phase, Status};
+    use crate::message::{Charges, ErrorCode, ErrorMessage, JoinRequest, Phase, Status};
 
     fn status(tick: u64) -> Outgoing {
         Outgoing::Status(status_of(tick))
@@ -308,7 +350,7 @@ mod tests {
         let (outbox, mut queue) = channel(8);
         let welcome = || Outgoing::Welcome {
             map: Arc::new(Map::new(grid(2, 1, 2, 0), Vec::new())),
-            faction: FactionId::from_index(0),
+            place: Place::first(FactionId::from_index(0)),
             token: String::new(),
             status: status_of(2),
             match_key: String::new(),
@@ -357,6 +399,54 @@ mod tests {
             outbox.send(message).unwrap();
         }
         assert_eq!(drain(&mut queue), [snapshot(4), status(4)]);
+    }
+
+    fn plans(seat: u8, plan: u8) -> Outgoing {
+        Outgoing::PartnerPlans {
+            seat: SeatId::new(seat).unwrap(),
+            plans: [plan].into(),
+        }
+    }
+
+    /// 맡은 것과 친구의 계획과 청도 마지막 것만 남는다. 친구의 계획은 사람마다 따로이고, 어느 것도 표나 뷰를 넘어 앞으로 가지
+    /// 않는다.
+    #[test]
+    fn only_the_last_word_of_each_partner_waits() {
+        let charges = |tick| {
+            Outgoing::Charges(Charges {
+                tick,
+                seats: Vec::new(),
+                commander: SeatId::FIRST,
+                personnel: None,
+                acting_commander: SeatId::FIRST,
+                acting_personnel: SeatId::FIRST,
+                works: SeatId::FIRST,
+                corps: Vec::new(),
+                divisions: Vec::new(),
+                pending_commands: Vec::new(),
+            })
+        };
+        let asked = |request| {
+            let name = String::new();
+            Outgoing::JoinRequests(vec![JoinRequest { request, name }])
+        };
+        let (outbox, mut queue) = channel(16);
+        for message in [plans(1, 1), plans(2, 1), asked(1), plans(1, 2), asked(2)] {
+            outbox.send(message).unwrap();
+        }
+        assert_eq!(drain(&mut queue), [plans(1, 2), plans(2, 1), asked(2)]);
+        for message in [plans(1, 1), charges(1), plans(1, 2), charges(2), delta(3)] {
+            outbox.send(message).unwrap();
+        }
+        outbox.send(charges(4)).unwrap();
+        let expected = [plans(1, 1), charges(2), plans(1, 2), delta(3), charges(4)];
+        assert_eq!(drain(&mut queue), expected);
+        // 친구가 아무리 자주 바꿔도 느린 사람으로 치지 않는다.
+        for tick in 0..1000 {
+            outbox.send(charges(tick)).unwrap();
+            outbox.send(plans(1, 1)).unwrap();
+        }
+        assert_eq!(outbox.unread(), 0);
     }
 
     /// 비어 있는 큐를 기다리는 쪽은 새것이 올 때도, 큐가 닫힐 때도 깨어난다. 닫히기 전에 넣은 것은 다 나간다.

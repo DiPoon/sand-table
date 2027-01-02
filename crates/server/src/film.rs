@@ -18,9 +18,11 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use persist::{PersistError, Tape};
-use sim::{Engine, FactionId, Hash, State, World};
+use sim::{Engine, Hash, State, World};
 use tokio::sync::oneshot;
 use view::View;
+
+use crate::crew::Place;
 
 /// 판을 돌리는 동안 몇 틱마다 멈추라는 말이 있는지 보는가. 대조할 때는 들어온 청에도 이때 답한다.
 const BREATH: u64 = 24;
@@ -105,7 +107,7 @@ struct Shared {
 #[derive(Debug, Default)]
 struct Desk {
     /// 사람마다 마지막 것 하나. 막대를 빨리 끌어도, 쏟아부어도 쌓이지 않는다.
-    asks: BTreeMap<FactionId, Ask>,
+    asks: BTreeMap<Place, Ask>,
     closing: bool,
     /// 스레드가 끝났다. 닫는 중이 아닌데 그렇다면 패닉이다.
     gone: bool,
@@ -147,7 +149,7 @@ impl Film {
     }
 
     /// `viewer`의 청을 넘긴다. 기다리지 않는다.
-    pub(crate) fn ask(&self, viewer: FactionId, ask: Ask) {
+    pub(crate) fn ask(&self, viewer: Place, ask: Ask) {
         let mut desk = self.shared.desk();
         if desk.gone {
             // 받는 쪽이 이미 끊었으면 알릴 곳이 없을 뿐이다.
@@ -214,7 +216,7 @@ fn run(reel: Reel, shared: &Shared) {
 
 /// 다음 청을 기다린다. 닫는 중이면 `None`이다. `last` 다음 사람부터 차례로 꺼내므로, 한 사람이 쉴 새 없이 청해도 다른
 /// 사람이 밀리지 않는다.
-fn wait(shared: &Shared, last: Option<FactionId>) -> Option<(FactionId, Ask)> {
+fn wait(shared: &Shared, last: Option<Place>) -> Option<(Place, Ask)> {
     let idle = |desk: &mut Desk| desk.asks.is_empty() && !desk.closing;
     let desk = shared.changed.wait_while(shared.desk(), idle);
     let mut desk = desk.unwrap_or_else(PoisonError::into_inner);
@@ -316,14 +318,14 @@ struct Stage {
     /// 잡아 둔 상태. `n`번째가 `n * every`틱이다.
     stills: Vec<Vec<u8>>,
     /// 사람마다 마지막으로 본 상태. 재생하면 여기서 이어 돌린다.
-    seen: BTreeMap<FactionId, State>,
+    seen: BTreeMap<Place, State>,
 }
 
 impl Stage {
     /// `tick`의 모습. 끝난 틱을 넘지 않는 틱이어야 한다. 닫는 중이면 `None`이다: 아주 긴 판에서는 잡아 둔 상태의 간격도 넓다.
     fn show(
         &mut self,
-        viewer: FactionId,
+        viewer: Place,
         tick: u64,
         shared: &Shared,
     ) -> Result<Option<View>, Mismatch> {
@@ -361,7 +363,7 @@ fn count(len: usize) -> u64 {
 mod tests {
     use std::path::Path;
 
-    use sim::Command;
+    use sim::{Command, FactionId};
 
     use super::*;
 
@@ -372,7 +374,10 @@ mod tests {
 
     fn answer(film: &Film) -> Watched {
         let (reply, answer) = oneshot::channel();
-        film.ask(FactionId::from_index(0), Ask { tick: 10, reply });
+        film.ask(
+            Place::first(FactionId::from_index(0)),
+            Ask { tick: 10, reply },
+        );
         answer.blocking_recv().unwrap()
     }
 
@@ -428,7 +433,7 @@ mod tests {
                 hash: state.hash(),
             }
         };
-        let viewer = FactionId::from_index(0);
+        let viewer = Place::first(FactionId::from_index(0));
         let shared = Shared::default();
         let mut stage = check(reel(), &shared).unwrap().unwrap();
         assert_eq!(stage.show(viewer, 10, &shared).unwrap().unwrap().tick, 10);
@@ -441,7 +446,7 @@ mod tests {
     #[test]
     fn viewers_take_turns() {
         let shared = Shared::default();
-        let viewers = [0, 1, 2].map(FactionId::from_index);
+        let viewers = [0, 1, 2].map(|i| Place::first(FactionId::from_index(i)));
         let mut last = None;
         let mut order = Vec::new();
         for _ in 0..6 {

@@ -90,6 +90,8 @@ export type Told =
    * The state of the connection: "open" once the match is joined. `wired`: the socket is open, and a command can go.
    */
   | { kind: "state"; state: ConnState; wired: boolean; generation: number }
+  /** The server is there, and holds this connection open until who leads the nation answers whether they let us in. */
+  | { kind: "asking" }
   /**
    * A message of the server for the page: any but the results of the staff's own marches. With a
    * view, the plan the staff made of it. `at` is when it came in (ms since the epoch), `answered`
@@ -178,6 +180,7 @@ const EXPECTED = new Set([
   // the player ordered the same or filled the list of works meanwhile. The staff looks again.
   RejectReason.INVALID_SITE, RejectReason.NO_HUB, RejectReason.UNKNOWN_WORK, RejectReason.MAX_LEVEL, RejectReason.WORKS_FULL,
   RejectReason.UNKNOWN_SEND, // all of it had gone already
+  RejectReason.NOT_YOUR_CHARGE, // it went to another who leads the nation meanwhile
   RejectReason.MATCH_NOT_STARTED, // the staff supplies from the first view on, also in the lobby
 ]);
 
@@ -240,6 +243,11 @@ export class Line implements LinePort {
   private fed = -1;
   /** The server keeps no plans of this match yet, so the next snapshot begins them: the first time in it, not a return to it. */
   private begins = false;
+  /** Whether the player builds, raises and supplies, and not another who leads the nation with them. */
+  private builds = true;
+  private seat = 0;
+  /** Ask to be let in beside who leads the nation already: who did so once is to get back as well when the server has forgotten them. */
+  private beside = false;
   /**
    * The views are the whole map (Snapshot.whole): only opponents are left in the match. The staff sees no more than its own
    * faction does, so from here on nothing gets to it, and nothing that it still gives goes out.
@@ -294,6 +302,7 @@ export class Line implements LinePort {
     this.begin = begin;
     this.token = begin.token;
     this.decided = begin.decided;
+    this.beside = !!begin.join.beside;
     this.stopped = false;
     this.connect();
   }
@@ -473,6 +482,8 @@ export class Line implements LinePort {
     const { msg } = fromBinary(ClientMessageSchema, message);
     const built = msg.case === "command" ? sites(msg.value.cmd) : [];
     if (built.length) this.byHand.set(seq, { sites: built, applied: -1 });
+    // Who gets it goes on by the plans that the server has.
+    if (msg.case === "handOver") this.keepNow();
     if (msg.case !== "command") return false;
     if (msg.value.cmd.case !== "cancelWorks") {
       this.unheard.set(seq, { cmd: msg.value.cmd, applied: -1 });
@@ -664,7 +675,7 @@ export class Line implements LinePort {
       const { matchId, faction, playerName, scenario, versus } = begin.join;
       this.sendMsg({
         case: "hello",
-        value: { protocolVersion: PROTOCOL_VERSION, matchId, faction, playerName, sessionToken: this.token, scenario, versus },
+        value: { protocolVersion: PROTOCOL_VERSION, matchId, faction, playerName, sessionToken: this.token, scenario, versus, beside: this.beside },
       });
       this.asked = true;
     };
@@ -697,7 +708,12 @@ export class Line implements LinePort {
   /** Hands a message to the staff, sends what it gives, and tells the page the message with the plan that fits it. */
   private receive(msg: Read, bytes: Uint8Array, at: number) {
     const { ws } = this;
-    if (msg.case === "alive") return;
+    if (msg.case === "alive") {
+      if (this.seated) return;
+      this.expect(this.joinMs); // who leads the nation has yet to answer whether they let us in
+      if (this.beside) this.tell({ kind: "asking" });
+      return;
+    }
     if (msg.case === "snapshot" && !this.listening) {
       this.waited();
       this.listen();
@@ -715,7 +731,9 @@ export class Line implements LinePort {
       this.doubtUntil = -Infinity;
       this.match = msg.value.matchKey;
       this.whole = false; // the snapshot that follows says
-      this.key = `${msg.value.matchKey}.${msg.value.factionId}`;
+      this.seat = msg.value.seat;
+      this.builds = true;
+      this.key = `${msg.value.matchKey}.${msg.value.factionId}${this.seat > 1 ? `.${this.seat}` : ""}`;
       if (!this.listening) {
         this.joinMs = JOIN_MS;
         this.expect(WELCOMED_MS);
@@ -724,7 +742,12 @@ export class Line implements LinePort {
       this.begins = !msg.value.keptPlans; // emptied or unreadable ones are there all the same
       this.follow(msg.value.status);
       this.token = msg.value.sessionToken;
-      if (this.begin) this.begin = { ...this.begin, join: seatedAs(this.begin.join, msg.value) };
+      if (this.begin) {
+        const { join } = this.begin;
+        this.begin = { ...this.begin, join: seatedAs(join, msg.value) };
+        // Alone in another nation, until it is told who leads that one too.
+        if (this.begin.join.faction !== join.faction) this.beside = false;
+      }
       this.quiet.clear();
       this.numbers.clear();
       this.numbered = 0;
@@ -757,8 +780,13 @@ export class Line implements LinePort {
       for (const [seq, { applied }] of this.unheard) if (applied >= 0 && this.fed >= applied) this.unheard.delete(seq);
     }
     const { key } = this;
-    const begins = msg.case === "snapshot" && this.begins;
-    if (begins) this.begins = false;
+    if (msg.case === "charges") {
+      this.builds = msg.value.works === this.seat;
+      this.beside = msg.value.seats.length > 1;
+    }
+    // Only who builds has a list to switch on. It goes along with that to who gets it later.
+    const begins = msg.case === "snapshot" && this.begins && this.builds;
+    if (msg.case === "snapshot") this.begins = false;
     // An empty request keeps the turn: the page is told in the order things came.
     const heard = this.heard.length ? this.heard.splice(0) : undefined;
     const refused = this.dropped.length ? this.dropped.splice(0) : undefined;
@@ -766,7 +794,7 @@ export class Line implements LinePort {
       if (ws !== this.ws) return;
       if (this.past(ws, key)) {
         // The next match is open already. The page is still to be told how this one went.
-        return this.show(bytes, at, msg.case !== "matchStatus", answer.plan, clock() - at);
+        return this.show(bytes, at, isView(msg), answer.plan, clock() - at);
       }
       // From the view on that has it the staff knows what the player built. Views that came in since are still to be answered.
       if (msg.case === "snapshot" || msg.case === "delta") {
@@ -782,7 +810,7 @@ export class Line implements LinePort {
           this.works.delete(seq);
         }
       }
-      this.show(bytes, at, msg.case !== "matchStatus", plan, clock() - at);
+      this.show(bytes, at, isView(msg), plan, clock() - at);
       if (msg.case === "welcome") this.setState("open");
     });
   }
@@ -878,7 +906,10 @@ export class Line implements LinePort {
     const taken = f?.code === ErrorCode.FACTION_TAKEN;
     // Another window of the player has our place now. Without the token we do not take it back, but get in once it is free.
     const replaced = taken && this.seated;
-    if (replaced) this.token = "";
+    if (replaced) {
+      this.token = "";
+      this.beside = false; // not to ask ourselves
+    }
     const doubt = taken && Date.now() < this.doubtUntil;
     if (f && !replaced && !doubt && !RETRYABLE.has(f.code)) {
       this.stopped = true;
@@ -889,6 +920,9 @@ export class Line implements LinePort {
     this.timer = setTimeout(() => this.connect(), this.begin?.retryMs ?? RETRY_MS);
   }
 }
+
+/** What the page builds its view of the match from: of a connection that it fell behind on it is of no use. */
+const isView = ({ case: of }: Read) => of === "welcome" || of === "snapshot" || of === "delta";
 
 /** A command without its number, to compare. */
 const written = (cmd: Command["cmd"]) => toBinary(CommandSchema, create(CommandSchema, { cmd })).join();

@@ -3,11 +3,22 @@
 // 테스트 파일마다 따로 컴파일되고, 저마다 일부만 쓴다.
 #![allow(dead_code)]
 
-use server::message::{ErrorCode, Outgoing, Status};
+use server::message::{Charges, ErrorCode, Outgoing, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Room};
 use server::shelf::Kept;
 use tokio::sync::oneshot;
+
+/// 무엇을 하러 들어오는가.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wish {
+    /// 진영을 잡는다.
+    Seat,
+    /// 누가 맡은 진영에 함께 앉는다.
+    Beside,
+    /// 대전의 상대를 찾는다.
+    Versus,
+}
 
 /// 접속 하나와, 마지막으로 들은 것.
 pub struct Person {
@@ -16,6 +27,14 @@ pub struct Person {
     pub token: String,
     /// `Welcome`이 말한 지도와 나라의 키.
     pub at: Option<(String, String)>,
+    /// `Welcome`이 말한 자리의 번호.
+    pub seat: u8,
+    /// 마지막 `Welcome` 뒤에 온 표. 혼자 맡은 나라면 `None`이다.
+    pub charges: Option<Charges>,
+    /// 마지막 `Welcome` 뒤에 온, 답을 기다리는 청의 번호.
+    pub requests: Vec<u32>,
+    /// 마지막 `Welcome` 뒤에 온 친구의 계획의 수.
+    pub partner_plans: usize,
     /// 마지막 `Welcome`이 돌려준 계획.
     pub kept: Option<Kept>,
     pub welcomes: usize,
@@ -28,17 +47,41 @@ pub struct Person {
 impl Person {
     /// 진영 `faction`을 잡으려고 들어온다. `map`이 있으면 그 지도를 정해 온다.
     pub fn hello(room: &mut Room, id: u64, name: &str, faction: &str, map: Option<&str>) -> Person {
-        Person::knock(room, id, name, faction, map, "", false)
+        Person::knock(room, id, name, faction, map, "", Wish::Seat)
+    }
+
+    /// 누가 맡은 나라에 함께 앉기를 청한다.
+    pub fn ask(room: &mut Room, id: u64, name: &str, faction: &str) -> Person {
+        Person::knock(room, id, name, faction, None, "", Wish::Beside)
     }
 
     /// 대전의 상대를 찾으러 온다.
     pub fn versus(room: &mut Room, id: u64, token: &str) -> Person {
-        Person::knock(room, id, &format!("p{id}"), "", None, token, true)
+        Person::knock(room, id, &format!("p{id}"), "", None, token, Wish::Versus)
     }
 
     /// 토큰을 가지고 진영 `faction`으로 돌아온다.
     pub fn back(room: &mut Room, id: u64, name: &str, faction: &str, token: &str) -> Person {
-        Person::knock(room, id, name, faction, None, token, false)
+        Person::knock(room, id, name, faction, None, token, Wish::Seat)
+    }
+
+    /// `left`의 토큰으로 돌아온다.
+    pub fn come_back(room: &mut Room, id: u64, left: &Person, faction: &str) -> Person {
+        Person::back(room, id, "again", faction, &left.token)
+    }
+
+    /// 하나하나 정해 들어온다. `beside`이면 누가 맡은 나라에 함께 앉기를 청한다.
+    pub fn enter(
+        room: &mut Room,
+        id: u64,
+        name: &str,
+        faction: &str,
+        map: Option<&str>,
+        token: &str,
+        beside: bool,
+    ) -> Person {
+        let wish = if beside { Wish::Beside } else { Wish::Seat };
+        Person::knock(room, id, name, faction, map, token, wish)
     }
 
     fn knock(
@@ -48,7 +91,7 @@ impl Person {
         faction: &str,
         map: Option<&str>,
         token: &str,
-        versus: bool,
+        wish: Wish,
     ) -> Person {
         let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
         let (dropped, _) = oneshot::channel();
@@ -59,8 +102,9 @@ impl Person {
                 name: name.into(),
                 faction: faction.into(),
                 token: token.into(),
+                beside: wish == Wish::Beside,
                 scenario: map.map(Into::into),
-                versus,
+                versus: wish == Wish::Versus,
                 outbox,
                 dropped,
             },
@@ -70,6 +114,10 @@ impl Person {
             queue,
             token: String::new(),
             at: None,
+            seat: 0,
+            charges: None,
+            requests: Vec::new(),
+            partner_plans: 0,
             kept: None,
             welcomes: 0,
             provinces: None,
@@ -91,14 +139,18 @@ impl Person {
             match message {
                 Outgoing::Welcome {
                     map,
-                    faction,
+                    place,
                     token,
                     status,
                     kept_plans,
                     ..
                 } => {
-                    let key = map.world.factions[faction.index()].key.clone();
+                    let key = map.world.factions[place.faction.index()].key.clone();
                     self.at = Some((map.scenario().into(), key));
+                    self.seat = place.seat.get();
+                    self.charges = None;
+                    self.requests.clear();
+                    self.partner_plans = 0;
                     self.kept = kept_plans;
                     self.token = token;
                     self.status = Some(status);
@@ -108,7 +160,12 @@ impl Person {
                 Outgoing::Snapshot { view, .. } => self.provinces = Some(view.provinces.len()),
                 Outgoing::Status(status) => self.status = Some(status),
                 Outgoing::Error(error) => self.errors.push((error.code, error.fatal)),
-                Outgoing::Delta(_) | Outgoing::CommandResult { .. } => {}
+                Outgoing::Charges(charges) => self.charges = Some(charges),
+                Outgoing::JoinRequests(asking) => {
+                    self.requests = asking.iter().map(|a| a.request).collect();
+                }
+                Outgoing::PartnerPlans { .. } => self.partner_plans += 1,
+                Outgoing::Delta(_) | Outgoing::CommandResult { .. } | Outgoing::HandedOver(_) => {}
             }
         }
     }

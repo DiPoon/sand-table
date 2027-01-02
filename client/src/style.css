@@ -1371,6 +1371,126 @@ input {
   }
 }
 
+/* ---- A nation that several lead together ---- */
+
+/* Under the line that says why the match stands still. */
+.party-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mapwrap > .party-rows {
+  position: absolute;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+}
+/* As high as that line is, with the button it has. */
+.mapwrap:has(.banner.stopped:not([hidden])) > .party-rows {
+  top: calc(54px + var(--note-down));
+}
+.party-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  word-break: keep-all;
+}
+.party-row > span {
+  flex: 1;
+}
+.party-row > button {
+  flex: none;
+}
+.banner.asking {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  top: 40%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  background: var(--panel);
+  border-color: var(--accent);
+}
+.holder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.holder select {
+  padding: 4px 6px;
+  font: inherit;
+  color: var(--text);
+  background: #1a1f25;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.holder-note {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.holder-note:empty,
+.holder[hidden],
+.party-rows[hidden],
+.banner.asking[hidden],
+.lobby-share[hidden] {
+  display: none;
+}
+.lobby-share {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lobby-share h3,
+.lobby-share p {
+  margin: 0;
+  font-size: 13px;
+}
+.lobby-share p {
+  color: var(--muted);
+}
+.share-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.share-row .holder > span {
+  display: none;
+}
+/* Theirs are there to be looked at. */
+.army.theirs > :not(.army-name) {
+  opacity: 0.5;
+}
+.army-holder {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #3a4450;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+}
+.slot.theirs {
+  color: var(--text);
+}
+.led-by-several [inert] {
+  opacity: 0.45;
+}
+.faction-people:not(:empty) {
+  margin-left: 8px;
+  color: var(--muted);
+}
+.works.of-another > :not(.holder, .works-others) {
+  display: none;
+}
+
 .standstill[hidden],
 .banner[hidden],
 .lobby[hidden],

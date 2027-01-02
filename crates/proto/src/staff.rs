@@ -9,8 +9,8 @@ use sim::{
 };
 use staff::{
     Against, Army, Broken, CancelStage, Chase, Division, Economy, Ending, Escort, Fleet, Lack,
-    Landed, Line, Map, Mission, Order, Place, ProductionList, Progress, Refusal, Road, Rules,
-    Staff, Standing, Task, Unguarded, UnitType, Wait, Waits,
+    Landed, Line, Map, Mission, Order, Parted, Parting, Place, ProductionList, Progress, Refusal,
+    Road, Rules, Staff, Standing, Task, Unguarded, UnitType, Wait, Waits,
 };
 
 use crate::convert::{WireError, assign_message, dissolve_message, ids, order_message, provinces};
@@ -644,6 +644,7 @@ pub fn refusal_message(refusal: Refusal) -> pb::RejectReason {
     match refusal {
         Refusal::NotYourDivision => Wire::NotYourDivision,
         Refusal::DivisionRetreating => Wire::DivisionRetreating,
+        Refusal::NotYourCharge => Wire::NotYourCharge,
         Refusal::UnknownProvince => Wire::UnknownProvince,
         Refusal::NoPath => Wire::NoPath,
         Refusal::NotYourArmy => Wire::NotYourArmy,
@@ -675,10 +676,58 @@ pub fn commands_message(orders: &[sim::Order]) -> pb::StaffCommands {
 }
 
 /// 화면이 그릴 계획 전부.
+///
+/// 한 나라를 여럿이 맡았으면 친구들의 군단이 하는 일도 들어 있다. 보이기만 하는 것이라 생산과 보급, 알림은 내 것만 넣는다.
+/// 친구의 사단은 넣지 않는다: 되만든 참모는 같은 값의 자리를 친구와 다르게 고르기도 해서, 사단이 실제로 가는 곳과 다를 수 있다. 화면은
+/// 계획이 없는 사단을 뷰에 있는 서버의 길로 그린다.
+/// 야전군과 함대는 사람마다 1부터 세므로, 친구의 것은 자리마다 겹치지 않는 번호로 바꾼다. 이름은 그대로다.
 pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
+    let mut plan = pb::StaffPlan {
+        production: Some(production_plan(staff)),
+        supply: Some(supply_plan(staff)),
+        broken_escorts: staff.broken_escorts().iter().map(broken_message).collect(),
+        landed_escorts: staff.landed_escorts().iter().map(landed_message).collect(),
+        partings: staff.partings().iter().map(parting_message).collect(),
+        ..operations_plan(staff)
+    };
+    let mut shared = false;
+    for (seat, friend) in staff.friends() {
+        shared = true;
+        let mut theirs = operations_plan(friend);
+        for army in &mut theirs.armies {
+            if army.field {
+                army.id += seat * FIELDS;
+            } else if army.parent != 0 {
+                army.parent += seat * FIELDS;
+            }
+        }
+        for fleet in &mut theirs.fleets {
+            fleet.number += seat * Fleet::MAX;
+        }
+        plan.armies.extend(theirs.armies);
+        plan.fleets.extend(theirs.fleets);
+        plan.chases.extend(theirs.chases);
+        plan.escorts.extend(theirs.escorts);
+    }
+    if shared {
+        plan.armies.sort_by_key(|army| army.id);
+        plan.fleets.sort_by_key(|fleet| fleet.number);
+        plan.chases.sort_by(|a, b| a.ships.cmp(&b.ships));
+        plan.escorts.sort_by(|a, b| a.troops.cmp(&b.troops));
+    }
+    plan
+}
+
+/// 한 사람이 가질 수 있는 야전군의 수. 친구의 야전군에 다른 번호를 줄 때 쓴다.
+const FIELDS: u32 = 9;
+const _: () = assert!(Army::MAX_CORPS == 9);
+
+/// 참모 하나가 맡은 군단과 사단과 함대가 하는 일.
+fn operations_plan(staff: &mut Staff) -> pb::StaffPlan {
     let resting = staff.resting();
     let due = staff.due_ports();
     let uncalled = staff.uncalled();
+    let unguarded = staff.unguarded().to_vec();
     pb::StaffPlan {
         armies: staff
             .armies()
@@ -690,21 +739,17 @@ pub fn plan_message(staff: &mut Staff) -> pb::StaffPlan {
         divisions: staff
             .divisions()
             .iter()
-            .map(|d| {
-                division_message(
-                    d,
-                    resting.binary_search(&d.id).is_ok(),
-                    uncalled.binary_search(&d.id).is_ok(),
-                )
+            .map(|d| pb::DivisionPlan {
+                resting: resting.binary_search(&d.id).is_ok(),
+                uncalled: uncalled.binary_search(&d.id).is_ok(),
+                unguarded: unguarded.binary_search(&d.id).is_ok(),
+                ..division_message(d)
             })
             .collect(),
-        production: Some(production_plan(staff)),
-        supply: Some(supply_plan(staff)),
         fleets: staff.fleets().iter().map(fleet_message).collect(),
         chases: staff.chases().iter().map(chase_message).collect(),
         escorts: staff.escorts().iter().map(escort_message).collect(),
-        broken_escorts: staff.broken_escorts().iter().map(broken_message).collect(),
-        landed_escorts: staff.landed_escorts().iter().map(landed_message).collect(),
+        ..Default::default()
     }
 }
 
@@ -713,6 +758,22 @@ fn landed_message(landed: &Landed) -> pb::LandedEscort {
     pb::LandedEscort {
         ships: ships.iter().map(|id| id.0).collect(),
         at: at.0,
+    }
+}
+
+fn parting_message(parting: &Parting) -> pb::Parting {
+    use pb::parting::What;
+    let all = |ids: &[DivisionId]| ids.iter().map(|id| id.0).collect();
+    let (what, divisions, army_id) = match &parting.what {
+        Parted::Fleet(ships) => (What::Fleet, all(ships), 0),
+        Parted::Escort(ids) => (What::Escort, all(ids), 0),
+        Parted::Corps(army) => (What::Corps, Vec::new(), army.0),
+    };
+    pb::Parting {
+        number: parting.number,
+        what: what.into(),
+        divisions,
+        army_id,
     }
 }
 
@@ -935,15 +996,15 @@ fn army_message(army: &Army, due: &[ProvinceId]) -> pb::ArmyPlan {
     }
 }
 
-fn division_message(division: &Division, resting: bool, uncalled: bool) -> pb::DivisionPlan {
+/// 사단이 스스로 아는 것. 나머지는 [`operations_plan`]이 더한다.
+fn division_message(division: &Division) -> pb::DivisionPlan {
     pb::DivisionPlan {
         id: division.id.0,
         path: division.path.iter().map(|p| p.0).collect(),
         waypoints: ids(&division.waypoints),
         post: division.post.map(|p| p.0),
-        resting,
         landing: division.landing(),
-        uncalled,
+        ..Default::default()
     }
 }
 

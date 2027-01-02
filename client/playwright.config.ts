@@ -102,8 +102,9 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["europe", 8192, FAST],
   ["duel", 8193, FAST],
   ["north-africa", 8194, FAST, OPPONENTS],
-  ["north-africa", 8195, FAST, "", 600],
-  ["north-africa", 8196, FAST, "", 4],
+  ["north-africa", 8196, FAST],
+  ["north-africa", 8197, FAST, "", 600],
+  ["north-africa", 8198, FAST, "", 4],
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */
@@ -151,8 +152,9 @@ export default defineConfig({
   // together.spec.ts on the symmetric map on 8184, 8186, 8187 and 8189 for two friends, and on North Africa on 8185 for one who plays alone
   // and 8188 for a friend who comes late.
   // title.spec.ts on the symmetric map on 8190 for the tutorial and on 8193, on North Africa on 8191 for one who plays alone,
-  // and on Europe on 8192 for friends.
-  // versus.spec.ts on 8195, where an opponent is looked for until one comes, and on 8196, where the computer takes the seat soon.
+  // and on Europe on 8192 for friends. maps.spec.ts on North Africa on 8194. party.spec.ts on North Africa on 8196 for two who lead one nation,
+  // and on 8195 on a server that it starts again itself.
+  // versus.spec.ts on 8197, where an opponent is looked for until one comes, and on 8198, where the computer takes the seat soon.
   webServer: external
     ? undefined
     : SERVERS.map(([scenario, usual, speeds, opponents, search]) => ({

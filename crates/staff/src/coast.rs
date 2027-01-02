@@ -650,8 +650,8 @@ impl Desk {
             let lands = map.lanes(d.province).iter().map(|lane| lane.to);
             if map.is_sea(d.province) {
                 let holds = |p: ProvinceId| {
-                    let there = self.divisions.iter().map(Stand::of);
-                    there.filter(|stand| stand.holds == Some(p)).count()
+                    let all = self.held().chain(self.beside.iter().copied());
+                    all.filter(|&at| at == p).count()
                 };
                 let worth = |p: &ProvinceId| (site(*p).hub > 0, holds(*p), site(*p).factory);
                 let best = lands.filter(|p| !d.retreating && ours(p));
@@ -686,6 +686,11 @@ impl Desk {
             }
         };
         foes.map(count).collect()
+    }
+
+    /// 사단이 지키러 간 칸. 사단마다 하나다.
+    pub(crate) fn held(&self) -> impl Iterator<Item = ProvinceId> {
+        self.divisions.iter().filter_map(|d| Stand::of(d).holds)
     }
 
     /// 새 뷰에서 바다로 온 적을 본다([`Desk::landings`]). 달라졌으면 그 해안을 맡은 전선이 자리를 다시 나눈다.

@@ -13,14 +13,14 @@ export const MAX_FLEETS = 9;
 export const FLEET = Number.MIN_SAFE_INTEGER;
 
 /** Whether this stands for a fleet, or for the warships in none, rather than for a corps. */
-export const isFleet = (group: number) => group <= FLEET + MAX_FLEETS;
+export const isFleet = (group: number) => group < FLEET + 2 ** 20; // those who lead the nation too have theirs above nine
 
 /** The number of the fleet that this stands for, 0 for the warships in none. */
 export const fleetNumber = (group: number) => group - FLEET;
 
 /** What stands for the fleet a warship is in. */
 export function fleetOf(store: Store, ship: Division): number {
-  return FLEET + (store.fleets.find((f) => f.ships.includes(ship.id))?.number ?? 0);
+  return FLEET + ([...store.fleets, ...store.othersFleets].find((f) => f.ships.includes(ship.id))?.number ?? 0);
 }
 
 /** The numbers without a fleet, the lowest first. */
@@ -100,6 +100,16 @@ export function calledOff(store: Store, fleets: readonly number[], others: reado
   const led = watching.filter((f) => partly.includes(f) || (fleets.includes(f.number) && isLed(store, f)));
   const dropped = watching.filter((f) => !partly.includes(f) && f.ships.some((id) => called.includes(id) && !store.division(id)?.retreating));
   return { called, led: led.map((f) => f.number), dropped: dropped.map((f) => f.number) };
+}
+
+/** How many divisions that gather to cross the sea with warships would stay without them, if all that `goes` went to somebody else and the rest did not. */
+export function splitOff(store: Store, goes: (d: Division) => boolean): number {
+  const given = (id: number) => goes(store.division(id)!);
+  const split = store.escorts.filter(({ ships, troops, sailing }) => {
+    const all = [...ships, ...troops].filter((id) => store.division(id));
+    return !sailing && all.some(given) && !all.every(given);
+  });
+  return split.reduce((n, { troops }) => n + troops.length, 0);
 }
 
 /** For how long after an enemy sailed on, in milliseconds, a click on the sea where it was is still meant for it. */

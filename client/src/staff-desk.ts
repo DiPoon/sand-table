@@ -70,7 +70,7 @@ export function answer(staff: Staff, request: Request): Answer {
   for (const number of request.heard ?? []) staff.hear(number);
   for (const order of request.dropped ?? []) staff.order(order);
   if (request.message) {
-    changed = staff.receive(request.message);
+    changed = staff.receive(request.message); // also when corps change hands: in a paused match no view comes to show it
     if (request.begins) switchOn(staff);
     out.forgotten = staff.forgotten() || undefined;
     out.short = staff.short() || undefined;

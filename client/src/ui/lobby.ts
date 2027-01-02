@@ -8,12 +8,15 @@ import { fetchMenu, type Menu } from "../menu";
 import { factionColor } from "../render";
 import type { StaticInfo, Store } from "../store";
 import { S } from "../strings";
+import type { Army } from "../store";
+import { byNation, hostOf } from "../people";
 import { el, stateTag, swatch } from "./dom";
 import { invite } from "./invite";
 import { lasts, LimitChoice } from "./limit";
 import { MapChoice } from "./map-choice";
+import { HolderList, type PartyActions, PartyRows } from "./party";
 
-export interface LobbyActions {
+export interface LobbyActions extends PartyActions {
   start(): void;
   /** Open the next match in a room whose match is over. */
   next(): void;
@@ -65,12 +68,17 @@ export class Lobby {
   /** The map that is there. */
   private scenario = "";
   /** One for each nation of `rowsOf`, in the order of their IDs. They stay: a button in one may be under a press. */
-  private rows: { li: HTMLElement; dot: HTMLElement; move: HTMLButtonElement }[] = [];
+  private rows: { people: { li: HTMLElement; dot: HTMLElement }[]; move: HTMLButtonElement }[] = [];
   private rowsOf: StaticInfo | null = null;
   /** Draws it as it was last told. */
   private again = () => {};
 
   private over = false;
+  /** Who asks to lead the nation too. */
+  private readonly asks: PartyRows;
+  /** Who of them is to lead what. The lists stay, as one may be open. */
+  private readonly share: HTMLElement;
+  private readonly shares = new Map<number, { row: HTMLElement; name: HTMLElement; list: HolderList }>();
 
   constructor(parent: HTMLElement, private readonly actions: LobbyActions) {
     this.root = el("div", "lobby", parent);
@@ -78,6 +86,7 @@ export class Lobby {
     const card = el("div", "lobby-card", this.root);
     el("h2", "", card, S.lobbyHeading);
     this.ended = el("p", "lobby-over", card);
+    this.asks = new PartyRows(card, actions);
     this.invite = invite(card); // above the nations, which may be more than a low window has room for
     this.maps = new MapChoice(card, (scenario) => {
       this.refusal = "";
@@ -86,6 +95,9 @@ export class Lobby {
     this.note = el("p", "lobby-note", card);
     this.note.setAttribute("role", "status");
     this.list = el("ul", "lobby-players", card);
+    this.share = el("div", "lobby-share", card);
+    el("h3", "", this.share, S.charge.share);
+    el("p", "", this.share, S.charge.shareHint);
     // Made once: a click on it may span an update.
     const label = (this.filling = el("label", "lobby-fill", card));
     label.title = S.fillWithOpponentsHint;
@@ -177,43 +189,64 @@ export class Lobby {
     this.again = () => this.update(store, mine, later, guided, opened);
     if (!this.menu) void this.askMenu();
     const maps = this.menu?.maps ?? [];
+    const nations = byNation(status.players);
     this.maps.root.hidden = this.over || maps.length < 2;
-    this.maps.update(maps, status.scenario, store.isHost, status.players.length);
+    // Those who lead a nation together need one.
+    this.maps.update(maps, status.scenario, store.isHost, nations.size, status.players.length > nations.size);
     this.tell(store);
     this.scenario = status.scenario;
     const busy = !!this.coming || !store.joined;
     if (this.rowsOf !== st) this.build(st);
+    const order = [...nations.keys()];
+    const leaves = store.charge?.others.find((p) => p.present)?.name;
     for (const f of st.factions) {
-      const { li, dot, move } = this.rows[f.id - 1];
-      const at = status.players.findIndex((p) => p.factionId === f.id);
-      const p = status.players[at];
-      const led = !p && status.fillWithOpponents;
-      li.hidden = !p && this.over;
-      li.className = p ? "" : led ? "opponent" : "free";
-      li.style.order = String(p ? at : status.players.length + f.id); // those who are here first
-      for (const e of [...li.children]) if (e !== dot && e !== move) e.remove();
-      const said = document.createDocumentFragment();
-      el("span", "name", said, p ? p.name : f.name || f.key);
-      if (p) {
-        el("span", "faction", said, f.name || f.key);
-        if (p.factionId === status.hostFaction) el("span", "tag", said, S.host);
-        if (p.factionId === store.factionId) el("span", "tag self", said, S.you);
-        if (status.players.length > 1) stateTag(p, said);
-      } else el("span", "tag", said, led ? S.opponent : S.free);
-      move.before(said);
-      if (p) move.blur(); // it hides, and would take the next press of a key
-      move.hidden = !!p;
+      const { people, move } = this.rows[f.id - 1];
+      const here = nations.get(f.id) ?? [];
+      // A row for each of them. The first is there without anybody, too.
+      while (people.length < here.length) {
+        const li = el("li");
+        people[people.length - 1].li.after(li);
+        people.push({ li, dot: swatch(factionColor(f.id), li) });
+      }
+      for (const { li } of people.splice(Math.max(here.length, 1))) li.remove();
+      people.forEach(({ li, dot }, i) => {
+        const p = here.at(i);
+        const led = !p && status.fillWithOpponents;
+        li.hidden = !p && this.over;
+        li.className = p ? "" : led ? "opponent" : "free";
+        li.style.order = String(p ? order.indexOf(f.id) : status.players.length + f.id); // those who are here first
+        for (const e of [...li.children]) if (e !== dot && e !== move) e.remove();
+        const said = document.createDocumentFragment();
+        el("span", "name", said, p ? p.name : f.name || f.key);
+        if (p) {
+          el("span", "faction", said, f.name || f.key);
+          if (p === hostOf(status)) el("span", "tag", said, S.host);
+          if (store.isMe(p)) el("span", "tag self", said, S.you);
+          if (status.players.length > 1) stateTag(p, said, here.length > 1);
+        } else el("span", "tag", said, led ? S.opponent : S.free);
+        dot.after(said);
+      });
+      if (here.length) move.blur(); // it hides, and would take the next press of a key
+      move.hidden = !!here.length;
       move.disabled = busy;
+      const hint = S.moveHint(f.name || f.key) + (leaves ? ` ${S.charge.moveHint(leaves)}` : "");
+      if (move.title !== hint) {
+        move.title = hint;
+        move.setAttribute("aria-label", hint);
+      }
     }
+    this.asks.update(store);
+    this.showShares(store);
+    this.asks.root.inert = this.share.inert = busy;
     // The host picks again in the lobby of the next match.
     this.filling.hidden = this.over;
     this.guiding.hidden = this.over || !teaches(st);
     this.guide.checked = guided;
-    this.fills.hidden = this.over || !status.fillWithOpponents || status.players.length >= st.factions.length;
+    this.fills.hidden = this.over || !status.fillWithOpponents || nations.size >= st.factions.length;
     const host = store.isHost;
     this.fill.checked = status.fillWithOpponents;
     this.fill.disabled = !host || busy;
-    this.invite.hidden = this.over || !host || status.players.length >= st.factions.length;
+    this.invite.hidden = this.over || !host; // a friend can also lead a nation together with somebody
     this.limit.root.hidden = this.over;
     this.limit.root.disabled = busy; // all in it
     if (!this.over) this.limit.update(store.timeLimit, [st.timeLimit], host); // everybody sees how long it will be
@@ -225,6 +258,34 @@ export class Lobby {
     this.hint.textContent = this.over ? (host ? S.lobbyOverHost : S.lobbyOverWaiting) : host ? S.lobbyHostHint : S.lobbyWaiting;
   }
 
+  /** The corps, and production with supply, each with who is to lead it. */
+  private showShares(store: Store) {
+    const { charge } = store;
+    this.share.hidden = this.over || !charge;
+    if (!charge || this.over) return;
+    const corps = [...store.corps()].sort((a, b) => store.corpsNumber(a.id) - store.corpsNumber(b.id));
+    for (const [id, { row }] of this.shares) {
+      if (id === 0 || corps.some((a) => a.id === id)) continue;
+      row.remove();
+      this.shares.delete(id);
+    }
+    const show = (of: Army | null) => {
+      const id = of?.id ?? 0; // 0 for production
+      let share = this.shares.get(id);
+      if (!share) {
+        const row = el("div", "share-row");
+        this.shares.set(id, (share = { row, name: el("span", "", row), list: new HolderList(row) }));
+        this.share.insertBefore(row, id ? (this.shares.get(0)?.row ?? null) : null);
+      }
+      const name = of?.name ?? S.charge.production;
+      if (share.name.textContent !== name) share.name.textContent = name;
+      share.list.update(store, [of ? store.holderOf(of) : store.worksHolder()], (seat) =>
+        this.actions.handOver({ corps: of ? [of] : [], divisions: [], works: !of }, seat));
+    };
+    for (const a of corps) show(a);
+    show(null);
+  }
+
   private build(st: StaticInfo) {
     this.rowsOf = st;
     this.list.replaceChildren();
@@ -233,13 +294,11 @@ export class Lobby {
       const dot = swatch(factionColor(f.id), li);
       const move = el("button", "move", li, S.move);
       move.type = "button";
-      move.title = S.moveHint(f.name || f.key);
-      move.setAttribute("aria-label", move.title);
       move.addEventListener("click", () => {
         this.refusal = "";
         this.actions.move(f.key);
       });
-      return { li, dot, move };
+      return { people: [{ li, dot }], move };
     });
   }
 

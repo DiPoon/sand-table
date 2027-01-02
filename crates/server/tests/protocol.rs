@@ -308,6 +308,9 @@ impl Player {
             }
             Msg::MatchStatus(status) => self.status = Some(status),
             Msg::Alive(_) => self.alive += 1,
+            Msg::Charges(_) | Msg::PartnerPlans(_) | Msg::JoinRequests(_) | Msg::HandedOver(_) => {
+                unreachable!("everybody leads a faction alone")
+            }
             Msg::Error(error) => self
                 .errors
                 .push((pb::ErrorCode::try_from(error.code).unwrap(), error.fatal)),
@@ -343,6 +346,9 @@ fn faction_info(key: &str, name: &str, player: Option<&str>) -> FactionInfo {
         player: player.map(Into::into),
         away: None,
         opponent: false,
+        partners: Vec::new(),
+        missing: Vec::new(),
+        shares: player.is_some(), // 대기실에서 묻는다,
     }
 }
 

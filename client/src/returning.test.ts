@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { names, ownSeat, sat, unnamed } from "./returning";
+import { names, ownSeat, playedWith, sat, satWith, unnamed } from "./returning";
 
 const shelf = () => {
   const kept = new Map<string, string>();
@@ -20,11 +20,20 @@ describe("one who comes back in another tab", () => {
     expect(names(storage, "민수")).toEqual(["민수", name]);
   });
 
+  it("knows who led the nation with them, in that match alone", () => {
+    const storage = shelf();
+    expect(playedWith(storage, { match_key: "k1" })).toEqual([]);
+    satWith(storage, "k1", ["영희"]);
+    expect(playedWith(storage, { match_key: "k1" })).toEqual(["영희"]);
+    expect(playedWith(storage, { match_key: "k2" })).toEqual([]);
+  });
+
   it("finds the seat they left, and not that of somebody else", () => {
     const storage = shelf();
     sat(storage, "k1", "b");
     expect(ownSeat(storage, room({}, { away: "플레이어 1234" }), ["플레이어 1234"])).toBe("b");
     expect(ownSeat(storage, room({}, { away: "플레이어 5678" }), ["플레이어 1234"]), "another one without a name").toBe("");
+    expect(ownSeat(storage, room({}, { away: "민수", missing: ["영희"] }), ["영희"]), "one of two who led it").toBe("b");
   });
 
   it("finds the last one when the server was started again and knows nobody", () => {

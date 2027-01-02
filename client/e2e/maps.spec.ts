@@ -179,7 +179,7 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     await readable(a, ".map-few");
     // Somebody may come in just before the press.
     await a.evaluate(() => (window.sandtable as unknown as { control(m: object): void }).control({ case: "setScenario", value: { scenario: "duel" } }));
-    await expect(a.locator(".lobby-note")).toHaveText("그 지도에는 나라가 모자랍니다. 대기실에 있는 사람이 더 많습니다.");
+    await expect(a.locator(".lobby-note")).toHaveText("그 지도에는 나라가 모자랍니다. 대기실에서 사람이 앉은 나라가 더 많습니다.");
     await readable(a, ".lobby-note");
     await shot(a, "lobby-too-many");
     expect(await seat(a)).toMatchObject({ map: "europe" });
@@ -247,7 +247,8 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     await b.goto("/");
     await expect(b.locator(".join-message")).toHaveText("지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.");
     await expect(b.getByLabel("이름")).toHaveValue("영희");
-    await b.locator(".faction:enabled").click();
+    const { nation } = await seat(a); // one that is led can be picked too, to ask for a place in it
+    await b.locator(`.faction:enabled:not([data-key="${nation}"])`).click();
     await seatButton(b).click();
     await expect(b.locator(".lobby")).toBeVisible();
   });

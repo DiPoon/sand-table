@@ -11,7 +11,7 @@ const status = (output: number[], winner: number | null, fell: number[] = []): S
   paused: false, pauseCause: 0,
   speed: 1,
   tick: 10,
-  hostFaction: 1, newcomer: false, scenario: "sample",
+  hostFaction: 1, hostSeat: 1, newcomer: false, scenario: "sample",
   timeLimit: 0,
   players: [],
   fillWithOpponents: false,

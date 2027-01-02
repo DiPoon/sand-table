@@ -256,7 +256,9 @@ message StaffCommands {
 // The whole plan, as the screen draws it.
 message StaffPlan {
   repeated ArmyPlan armies = 1; // in the order of their IDs; disbanded field armies are left out
-  repeated DivisionPlan divisions = 2; // in the order of their IDs
+  // In the order of their IDs. Those in the charge of others of the same faction are left out: where they go is
+  // the path in their DivisionView.
+  repeated DivisionPlan divisions = 2;
   ProductionPlan production = 3;
   SupplyPlan supply = 4;
   repeated FleetPlan fleets = 5; // in the order of their numbers
@@ -264,6 +266,21 @@ message StaffPlan {
   repeated EscortPlan escorts = 7; // in the order of the first of their divisions
   repeated BrokenEscort broken_escorts = 8; // of this tick alone
   repeated LandedEscort landed_escorts = 9; // of this tick alone
+  repeated Parting partings = 10; // of the last day, in the order of their numbers
+}
+
+// What ended because corps or divisions were handed over among those who lead the faction together.
+message Parting {
+  enum What {
+    WHAT_UNSPECIFIED = 0;
+    WHAT_FLEET = 1; // there was no number left for the fleet of these warships: they are in none now
+    WHAT_ESCORT = 2; // the warships and the divisions of an escort are led by different people now. These are on this side
+    WHAT_CORPS = 3; // the corps came without its field army, and stopped what it did for it
+  }
+  uint32 number = 1; // from 1 up since the Snapshot, so that the screen tells each once
+  What what = 2;
+  repeated uint32 divisions = 3; // division IDs: of WHAT_FLEET and WHAT_ESCORT
+  uint32 army_id = 4; // of WHAT_CORPS
 }
 
 // Warships that crossed the sea with divisions, the last of which is ashore now.
@@ -535,4 +552,7 @@ message DivisionPlan {
   // What it follows gathers at sea, or lies there since, and does not call it: it was sent off
   // directly, or raised since.
   bool uncalled = 7;
+  // Before it set out over the sea its warships went to somebody else who leads the faction too. It stands
+  // until it is ordered again, or its corps is.
+  bool unguarded = 8;
 }

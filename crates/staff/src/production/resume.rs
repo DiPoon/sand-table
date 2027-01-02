@@ -14,6 +14,7 @@ use super::{
     Asked, AskedSend, Cause, GivenUp, Held, Line, Production, ProductionList, Progress, Receiver,
     RefusedLink, RefusedRelief, Stage, Task, TheirWork,
 };
+use crate::charge::Charge;
 use crate::desk::Desk;
 use crate::map::Map;
 use crate::plans::Plans;
@@ -66,7 +67,62 @@ pub(crate) struct Cancelled {
     pub progress: i64,
 }
 
+impl Wishes {
+    /// 여럿이 맡은 나라에서 이 사람이 맡길 것만 남긴다: 제 군단에 정해 둔 것과, 생산을 맡았으면 생산의 것.
+    pub(crate) fn keep_to(&mut self, charge: &Charge, map: &Map) {
+        let mine = |army: &ArmyId| charge.corps.contains_key(army);
+        self.receivers.retain(mine);
+        self.favored.retain(mine);
+        if !charge.works {
+            *self = Self {
+                receivers: core::mem::take(&mut self.receivers),
+                favored: core::mem::take(&mut self.favored),
+                ..Production::new(map).wishes()
+            };
+        }
+    }
+}
+
 impl Production {
+    /// 이 군단들에 정해 둔 것을 `wishes`에 적힌 대로 고친다. 다른 군단의 것은 그대로다.
+    pub(crate) fn follow_marks(&mut self, corps: &[ArmyId], wishes: &Wishes) {
+        for &army in corps {
+            let receives = wishes.receivers.contains(&army);
+            if receives != self.receivers.iter().any(|r| r.army == army) {
+                self.receive(army, receives);
+            }
+            let favored = wishes.favored.contains(&army);
+            if favored != self.supply.favored.contains(&army) {
+                self.supply.favor(army, favored);
+            }
+        }
+    }
+
+    /// `wishes`에 적힌 군단의 표시를 더한다.
+    pub(crate) fn mark(&mut self, wishes: &Wishes) {
+        let marked = wishes.receivers.iter().chain(&wishes.favored);
+        let marked: Vec<_> = marked.copied().collect();
+        self.follow_marks(&marked, wishes);
+    }
+
+    /// 새로 시작한 생산에, 앞의 것이 알던 군단의 표시를 모두 옮긴다.
+    pub(crate) fn keep_marks(&mut self, before: &Self) {
+        self.receivers.clone_from(&before.receivers);
+        self.supply.favored.clone_from(&before.supply.favored);
+    }
+
+    /// 생산을 맡은 친구가 정한 것이 이미 여기 있는 것과 같은가. 군단의 표시와, 저절로 달라지는 것은 견주지 않는다.
+    pub(crate) fn agrees(&self, wishes: &Wishes) -> bool {
+        let own = self.wishes();
+        let ids = |wishes: &Wishes| -> Vec<_> { wishes.cancelled.iter().map(|c| c.id).collect() };
+        let decided = |w: &Wishes| {
+            let given_up = (w.given_up.clone(), w.refused.clone(), w.unrelieved.clone());
+            let places = (w.rally.clone(), w.forbidden.clone());
+            (w.list.clone(), w.engaged, given_up, places, ids(w))
+        };
+        decided(&own) == decided(wishes)
+    }
+
     /// 맡겨 둘 것. 해체하라고 한 군단에 정해 둔 것도 든다.
     pub(crate) fn wishes(&self) -> Wishes {
         if let Some(aside) = self.aside.first() {
