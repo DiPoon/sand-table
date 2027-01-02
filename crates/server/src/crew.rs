@@ -78,6 +78,19 @@ impl Handed {
     pub fn is_empty(&self) -> bool {
         self.corps.is_empty() && self.divisions.is_empty() && !self.works
     }
+
+    /// `what`에도 있는 것을 여기서 떼어 낸다.
+    pub(crate) fn take(&mut self, what: &Handed) -> Handed {
+        let taken = Handed {
+            corps: self.corps.intersection(&what.corps).copied().collect(),
+            divisions: (self.divisions.intersection(&what.divisions).copied()).collect(),
+            works: self.works && what.works,
+        };
+        self.corps.retain(|corps| !taken.corps.contains(corps));
+        self.divisions.retain(|id| !taken.divisions.contains(id));
+        self.works &= !taken.works;
+        taken
+    }
 }
 
 /// 제 것도 아니고 나눠 주는 사람도 아니어서 넘길 수 없다.
@@ -287,6 +300,32 @@ impl Crew {
             self.put(handed, to);
         }
         Ok(given)
+    }
+
+    /// `what`이 넘어가기 전의 표: 지금 `holder`가 맡고 있는 것만 `from`에게 되돌려 적는다. 그사이에 없어졌거나 또 다른 사람에게
+    /// 간 것은 그대로다.
+    pub(crate) fn before(
+        &self,
+        what: &Handed,
+        from: SeatId,
+        holder: SeatId,
+        state: &State,
+        faction: FactionId,
+    ) -> Self {
+        let mut before = self.clone();
+        before.put(&self.held_of(what, holder), from);
+        before.follow(state, faction);
+        before
+    }
+
+    /// `what` 가운데 지금 `holder`가 맡고 있는 것.
+    fn held_of(&self, what: &Handed, holder: SeatId) -> Handed {
+        let all = self.all_of(holder);
+        Handed {
+            corps: what.corps.intersection(&all.corps).copied().collect(),
+            divisions: (what.divisions.intersection(&all.divisions).copied()).collect(),
+            works: what.works && all.works,
+        }
     }
 
     /// `from`이 맡은 것 모두.

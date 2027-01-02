@@ -44,11 +44,17 @@ export class HolderList {
     const now = new Set(holders.map((h) => h?.seat ?? charge.me));
     const items: [string, string][] = charge.seats.map((p) => [String(p.seat), S.charge.seat(p.name, p.seat === charge.me, p.present)]);
     if (now.size > 1) items.unshift([MIXED, S.charge.mixed]);
+    // Nothing can be given to who is away (Room::hand_over): what they have stands.
+    const away = new Set(charge.seats.filter((p) => !p.present).map((p) => String(p.seat)));
     const key = JSON.stringify(items);
     if (key !== this.select.dataset.items) {
       this.select.dataset.items = key;
       this.select.replaceChildren();
-      for (const [value, text] of items) el("option", "", this.select, text).value = value;
+      for (const [value, text] of items) {
+        const option = el("option", "", this.select, text);
+        option.value = value;
+        option.disabled = away.has(value);
+      }
       if (now.size > 1) this.select.options[0].disabled = true;
     }
     this.select.value = now.size > 1 ? MIXED : String([...now][0]);

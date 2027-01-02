@@ -261,6 +261,11 @@ test("two lead one nation, from the first page to coming back", async ({ browser
     await expect(row).toBeVisible();
     await expect(a.locator(".standstill")).toBeVisible();
     await shot(a, "lost");
+    await card(a, 1).click();
+    const list = a.locator(".armybar .holder select");
+    await expect(list.locator("option", { hasText: "영희 · 끊김" }), "nothing goes to who is away").toBeDisabled();
+    await expect(list.locator("option", { hasText: "민수" })).toBeEnabled();
+    await a.keyboard.press("Escape");
     await row.getByRole("button", { name: "영희의 군단 이어받기" }).click();
     await expect(a.locator(".army-holder")).toHaveCount(0);
     await expect(row).toHaveCount(0);
@@ -317,9 +322,12 @@ test("both come back to their own after the network goes, and after the server s
   };
   let server = await start();
   const relay = await Relay.open(at);
+  const theirs = await Relay.open(at); // the way of the second one alone
   // At an address of its own, so that it is not led along like a first match (playwright.config.ts).
-  const storageState = { cookies: [], origins: [{ origin: relay.url, localStorage: [{ name: "sandtable.guide", value: "off" }] }] };
-  const [a, b] = await Promise.all([0, 1].map(async () => (await browser.newContext({ baseURL: relay.url, viewport: { width: 1280, height: 760 }, storageState })).newPage()));
+  const [a, b] = await Promise.all([relay, theirs].map(async ({ url }) => {
+    const storageState = { cookies: [], origins: [{ origin: url, localStorage: [{ name: "sandtable.guide", value: "off" }] }] };
+    return (await browser.newContext({ baseURL: url, viewport: { width: 1280, height: 760 }, storageState })).newPage();
+  }));
   const lost = (page: Page) => page.locator(".banner", { hasText: "서버와 연결이 끊겼습니다" });
   const waiting = (page: Page) => page.locator(".banner.asking");
   const joined = (page: Page) => page.waitForFunction(() => window.sandtable.session.ready);
@@ -336,7 +344,7 @@ test("both come back to their own after the network goes, and after the server s
     await runs(b, 1);
 
     await test.step("the network goes and comes: nobody is asked", async () => {
-      relay.cut();
+      for (const way of [relay, theirs]) way.cut();
       for (const page of [a, b]) await expect(lost(page)).toBeVisible();
       for (const page of [a, b]) await joined(page);
       for (const page of [a, b]) {
@@ -345,6 +353,41 @@ test("both come back to their own after the network goes, and after the server s
         await expect(page.locator(".party-row")).toHaveCount(0);
       }
       expect([await holders(a), await holders(b)]).toEqual([["영희", "영희"], ["민수", "민수"]]);
+    });
+
+    await test.step("what was handed to one whose connection is gone by then goes on when they are back", async () => {
+      const border = await a.evaluate(() => {
+        const { store } = window.sandtable;
+        const { neighbours } = store.static!;
+        return store.provinces.findIndex((p, at) => p.controller === store.factionId
+          && neighbours[at].some((n) => ![0, store.factionId].includes(store.provinces[n].controller)));
+      });
+      await card(a, 1).click();
+      await focus(a, border);
+      await redrawn(a);
+      await a.keyboard.press("f");
+      await clickCell(a, border);
+      await expect.poll(() => missions(a, 1)).toEqual([MissionKind.FRONT]);
+      await a.keyboard.press("Escape");
+      await card(a, 1).click();
+      theirs.holdDown();
+      const kept = relay.kept.length;
+      await a.locator(".armybar .holder select").selectOption({ label: "영희" });
+      await expect.poll(() => holders(a)).toHaveLength(3);
+      await expect.poll(() => relay.kept.length, "it is out of the plans of who gave it").toBeGreaterThan(kept);
+      theirs.cut();
+      await expect(lost(b)).toBeVisible();
+      await joined(b);
+      await expect.poll(() => holders(b)).toHaveLength(1);
+      await expect.poll(() => missions(b, 1)).toEqual([MissionKind.FRONT]);
+      await expect.poll(() => missions(a, 1), "and the other one sees it").toEqual([MissionKind.FRONT]);
+      await shot(b, "handed-while-cut-off");
+      // Back to how it was.
+      await card(b, 1).click();
+      await b.locator(".armybar .holder select").selectOption({ label: "민수" });
+      await expect.poll(() => missions(a, 1)).toEqual([MissionKind.FRONT]);
+      await expect.poll(() => holders(b)).toHaveLength(2);
+      for (const page of [a, b]) await page.keyboard.press("Escape");
     });
 
     for (const answered of ["asked twice", "let in"]) await test.step(`the server starts again: the second to come gives up and asks again, or waits: ${answered}`, async () => {
@@ -375,7 +418,7 @@ test("both come back to their own after the network goes, and after the server s
     });
   } finally {
     await Promise.all([a, b].map((page) => page.context().close()));
-    relay.close();
+    for (const way of [relay, theirs]) way.close();
     await stop(server);
     await rm(home, { recursive: true });
   }

@@ -115,6 +115,13 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 접속에 보낸 [`Outgoing::HandedOver`]가 `nth`번째 것까지 클라이언트에 닿았다. 같은 말이 여러 번 올 수 있다.
+    HeardHandOver {
+        /// 접속.
+        client: ClientId,
+        /// 마지막으로 닿은 것의 번호.
+        nth: u32,
+    },
     /// 연결은 닫히지 않았는데 한동안 소식이 없거나(`quiet`), 다시 소식이 왔다.
     Quiet {
         /// 접속.
@@ -1423,6 +1430,13 @@ impl Room {
                     player.came_with.clear();
                 }
             }
+            Event::HeardHandOver { client, nth } => {
+                if let Some(place) = self.find(client)
+                    && let Some(player) = self.player_mut(place)
+                {
+                    player.heard = nth;
+                }
+            }
             Event::Quiet { client, quiet } => {
                 if let Some(place) = self.find(client)
                     && let Some(player) = self.player_mut(place)
@@ -1649,6 +1663,8 @@ impl Room {
             last_view: Arc::new(view.clone()),
             told: 0,
             asked: Vec::new(),
+            news: 0,
+            heard: 0,
             outbox,
             dropped: Some(dropped),
         });
@@ -1895,7 +1911,12 @@ impl Room {
             shelf.put(File::Plans(place), kept.clone());
         }
         let plans = Arc::clone(&kept.plans);
-        self.seat_mut(place).kept = Some(kept);
+        let seat = self.seat_mut(place);
+        seat.kept = Some(kept);
+        // 닿은 뒤에 맡긴 계획에는 넘겨받은 것이 들어 있다.
+        let heard = seat.player.as_ref().map_or(0, |player| player.heard);
+        seat.unread
+            .retain(|unread| unread.nth.is_none_or(|nth| nth > heard));
         for partner in self.seated(place.faction) {
             if partner != place {
                 let (seat, plans) = (place.seat, Arc::clone(&plans));
@@ -1996,6 +2017,7 @@ impl Room {
         self.introduce_partners(place);
         let whole = self.revealed;
         self.send(place, Outgoing::Snapshot { view, whole });
+        self.tell_unread(place);
     }
 
     /// 접수한 뒤 아직 틱에 반영하지 않은 이 진영의 명령. 접수한 차례다.

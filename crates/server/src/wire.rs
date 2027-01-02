@@ -58,7 +58,7 @@ pub fn server_message(message: &Outgoing) -> pb::ServerMessage {
         Outgoing::JoinRequests(requests) => Msg::JoinRequests(pb::JoinRequests {
             requests: requests.iter().map(request_message).collect(),
         }),
-        Outgoing::HandedOver(handed) => Msg::HandedOver(handed_over_message(handed)),
+        Outgoing::HandedOver { news, nth: _ } => Msg::HandedOver(handed_over_message(news)),
         Outgoing::Error(error) => Msg::Error(error_message(error)),
     };
     pb::ServerMessage { msg: Some(msg) }

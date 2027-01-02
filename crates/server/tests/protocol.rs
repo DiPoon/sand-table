@@ -170,6 +170,10 @@ struct Player {
     battles: BTreeSet<usize>,
     /// 받은 `Alive`의 수.
     alive: u32,
+    /// 받은 `HandedOver`의 수.
+    handed: u32,
+    /// 함께 맡기를 청하고 기다리는 사람들의 번호.
+    asking: Vec<u32>,
     closed: bool,
 }
 
@@ -237,6 +241,8 @@ impl Player {
             errors: Vec::new(),
             battles: BTreeSet::new(),
             alive: 0,
+            handed: 0,
+            asking: Vec::new(),
             closed: false,
         }
     }
@@ -308,9 +314,11 @@ impl Player {
             }
             Msg::MatchStatus(status) => self.status = Some(status),
             Msg::Alive(_) => self.alive += 1,
-            Msg::Charges(_) | Msg::PartnerPlans(_) | Msg::JoinRequests(_) | Msg::HandedOver(_) => {
-                unreachable!("everybody leads a faction alone")
+            Msg::Charges(_) | Msg::PartnerPlans(_) => {}
+            Msg::JoinRequests(all) => {
+                self.asking = all.requests.iter().map(|r| r.request).collect();
             }
+            Msg::HandedOver(_) => self.handed += 1,
             Msg::Error(error) => self
                 .errors
                 .push((pb::ErrorCode::try_from(error.code).unwrap(), error.fatal)),
@@ -971,6 +979,56 @@ async fn plans_are_kept_over_the_wire() {
     assert_eq!(b.errors, [(pb::ErrorCode::BadMessage, true)]);
 }
 
+/// 넘겨받은 것을 읽고 계획을 맡긴 사람은 돌아와서 다시 듣지 않는다. 읽은 것을 알리는 것은 pong이라 클라이언트는 아무 말도 하지
+/// 않는다. 잇달아 온 둘에 pong이 하나만 가도 그렇다.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_handed_over_is_known_to_be_read() {
+    use pb::client_message::Msg;
+    let server = TestServer::start(config(None, vec![Duration::from_secs(1)]), None).await;
+    let hello = |name: &str, token: &str| pb::Hello {
+        protocol_version: proto::PROTOCOL_VERSION,
+        match_id: "m".into(),
+        faction: "azure".into(),
+        player_name: name.into(),
+        session_token: token.into(),
+        beside: name == "ben",
+        ..Default::default()
+    };
+    let mut ann = Player::dial_with(&server.url(), hello("ann", "")).await;
+    ann.pump("the snapshot", |p| p.view.is_some()).await;
+    let mut ben = Player::dial_with(&server.url(), hello("ben", "")).await;
+    ann.pump("the request", |p| !p.asking.is_empty()).await;
+    let request = ann.asking[0];
+    let accept = true;
+    let yes = Msg::AnswerJoin(pb::AnswerJoin { request, accept });
+    ann.send(client_message(yes)).await;
+    ben.pump("the snapshot", |p| p.view.is_some()).await;
+
+    let corps = pb::CorpsNumber {
+        army_id: 1,
+        founded: 0,
+    };
+    for (corps, works) in [(vec![], true), (vec![corps], false)] {
+        let divisions = Vec::new();
+        let what = Some(pb::Handed {
+            corps,
+            divisions,
+            works,
+        });
+        let give = Msg::HandOver(pb::HandOver { what, seat: 2 });
+        ann.send(client_message(give)).await;
+    }
+    ben.pump("both", |p| p.handed == 2).await;
+    let alive = ben.alive;
+    ben.pump("alive", |p| p.alive > alive).await; // 그동안 pong이 나간다
+    ben.send(keep(1, 1)).await;
+    ben.pump("alive still", |p| p.alive > alive + 1).await;
+    let mut back = Player::dial_with(&server.url(), hello("ben", &ben.token)).await;
+    back.pump("alive", |p| p.alive >= 1).await;
+    assert_eq!(back.kept.as_ref().unwrap().serial, 1);
+    assert_eq!(back.handed, 0);
+}
+
 /// `Welcome`을 읽은 접속은 앞의 토큰을 듣지 않게 하고, 읽지 못한 접속은 듣게 둔다. 알리는 것은 pong이라 클라이언트는
 /// 아무 말도 하지 않는다.
 #[tokio::test(flavor = "multi_thread")]
@@ -1154,6 +1212,8 @@ async fn refusals_before_joining() {
             errors: Vec::new(),
             battles: BTreeSet::new(),
             alive: 0,
+            handed: 0,
+            asking: Vec::new(),
             closed: false,
         };
         player.socket.send(first).await.unwrap();

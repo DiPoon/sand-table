@@ -583,7 +583,7 @@ fn a_seat_left_in_a_running_match_is_kept_for_who_left_it() {
                 ..
             }
         ));
-        let others = |m: &Outgoing| matches!(m, Outgoing::HandedOver(_));
+        let others = |m: &Outgoing| matches!(m, Outgoing::HandedOver { .. });
         assert!(!got.iter().any(others), "앞 사람이 겪은 일이다: {got:?}");
         let blank =
             |m: &Outgoing| matches!(m, Outgoing::PartnerPlans { plans, .. } if plans.is_empty());
@@ -985,7 +985,7 @@ fn what_a_tick_makes_is_told_before_it_is_seen() {
         Outgoing::Charges(_)
             | Outgoing::PartnerPlans { .. }
             | Outgoing::JoinRequests(_)
-            | Outgoing::HandedOver(_)
+            | Outgoing::HandedOver { .. }
     )));
 }
 
@@ -1014,7 +1014,12 @@ fn what_one_has_can_be_given_and_only_the_dealer_takes() {
     let mut room = open(None);
     let [mut first, mut second] = playing(&mut room);
     let got = second.got();
-    let [.., Outgoing::Charges(charges), Outgoing::HandedOver(news)] = &got[..] else {
+    let [
+        ..,
+        Outgoing::Charges(charges),
+        Outgoing::HandedOver { news, .. },
+    ] = &got[..]
+    else {
         panic!("{got:?}")
     };
     assert_eq!(holders(charges).0, [(A, 1), (B, 2)]);
@@ -1054,7 +1059,8 @@ fn what_one_has_can_be_given_and_only_the_dealer_takes() {
         what: corps(&[old(B)]),
         away: false,
     };
-    assert!(second.got().contains(&Outgoing::HandedOver(taken)));
+    let told = |m: &Outgoing| matches!(m, Outgoing::HandedOver { news, .. } if *news == taken);
+    assert!(second.got().iter().any(told));
     // 없는 자리와 이미 그 사람의 것은 아무 일도 아니다.
     first.got();
     hand(&mut room, &first, &corps(&[old(B)]), 3);
@@ -1202,10 +1208,10 @@ fn what_was_taken_while_one_was_away_is_told_on_return() {
         what: corps(&[old(B)]),
         away: true,
     };
-    let told = |m: &&Outgoing| matches!(m, Outgoing::HandedOver(_));
+    let told = |m: &&Outgoing| matches!(m, Outgoing::HandedOver { .. });
     assert_eq!(
         got.iter().filter(told).collect::<Vec<_>>(),
-        [&Outgoing::HandedOver(lost)]
+        [&Outgoing::HandedOver { news: lost, nth: 1 }]
     );
     assert!(room.is_running());
     // 한 번만 듣는다.
@@ -1213,6 +1219,162 @@ fn what_was_taken_while_one_was_away_is_told_on_return() {
     press(&mut room, Event::Leave { client: back.id });
     let mut back = walk_in(&mut room, 8, "ben", &again);
     assert!(!back.got().iter().any(|m| told(&m)));
+}
+
+/// 넘어갔다는 소식, 표에서 A와 B를 맡은 사람, 친구의 계획. 온 차례대로다.
+#[derive(Debug, PartialEq, Eq)]
+enum Heard {
+    Handed(Vec<ArmyId>),
+    Table(u8, u8),
+    Plans(Vec<u8>),
+    Snapshot,
+}
+
+fn heard(client: &mut Client) -> Vec<Heard> {
+    let of = |message| match message {
+        Outgoing::HandedOver { news, .. } => {
+            Some(Heard::Handed(news.what.corps.iter().map(|c| c.0).collect()))
+        }
+        Outgoing::Charges(charges) => {
+            let corps = holders(&charges).0;
+            let whose = |army| corps.iter().find(|c| c.0 == army).map_or(0, |c| c.1);
+            Some(Heard::Table(whose(A), whose(B)))
+        }
+        Outgoing::PartnerPlans { plans, .. } => Some(Heard::Plans(plans.to_vec())),
+        Outgoing::Snapshot { .. } => Some(Heard::Snapshot),
+        _ => None,
+    };
+    client.got().into_iter().filter_map(of).collect()
+}
+
+fn plan(serial: u32) -> Kept {
+    let number = u8::try_from(serial).unwrap();
+    Kept {
+        serial,
+        plans: [number].into(),
+    }
+}
+
+/// 끊겼다가 제 토큰으로 돌아온다.
+fn return_as(room: &mut Room, client: &Client, id: u64, name: &str) -> Client {
+    let token = client.token.clone();
+    press(room, Event::Leave { client: client.id });
+    walk_in(room, id, name, &token)
+}
+
+/// 넘겨받은 것은 그것을 읽고 난 계획을 맡길 때까지, 돌아올 때마다 넘어오기 전의 표에서 시작해 하나씩 다시 들려준다(이슈 #352).
+/// 읽기 전에 보낸 계획이 엇갈려 닿은 것으로는 읽었다고 치지 않는다.
+#[test]
+fn what_was_handed_over_is_told_again_until_it_is_in_the_plans() {
+    use Heard::{Handed, Plans, Snapshot, Table};
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room); // B가 넘어갔다
+    press(&mut room, keep(&first, &plan(1)));
+    hand(&mut room, &first, &corps(&[old(A)]), 2);
+    press(&mut room, keep(&first, &plan(2)));
+    second.got();
+    press(&mut room, keep(&second, &plan(1)));
+
+    let mut second = return_as(&mut room, &second, 7, "ben");
+    let all = [
+        Table(1, 1),
+        Plans(vec![2]),
+        Snapshot,
+        Plans(vec![]),
+        Table(1, 2),
+        Handed(vec![B]),
+        Plans(vec![1]),
+        Table(2, 2),
+        Handed(vec![A]),
+        Plans(vec![2]),
+    ];
+    let now = heard(&mut second);
+    // B의 소식 뒤에 지금의 계획도 간다.
+    assert_eq!(now[..6], all[..6]);
+    assert_eq!(now[now.len() - 4..], all[6..]);
+
+    // 첫째 것만 읽고 맡겼다.
+    let (client, nth) = (second.id, 1);
+    press(&mut room, Event::HeardHandOver { client, nth });
+    press(&mut room, keep(&second, &plan(2)));
+    let mut second = return_as(&mut room, &second, 8, "ben");
+    let again = heard(&mut second);
+    assert_eq!(again[..3], [Table(1, 2), Plans(vec![2]), Snapshot]);
+    assert_eq!(again[3..], all[6..]);
+
+    let client = second.id;
+    press(&mut room, Event::HeardHandOver { client, nth });
+    press(&mut room, keep(&second, &plan(3)));
+    let mut second = return_as(&mut room, &second, 9, "ben");
+    let none = [Table(2, 2), Plans(vec![2]), Snapshot];
+    assert_eq!(heard(&mut second), none);
+}
+
+/// 넘어간 표는 그 앞에 맡긴 넘긴 사람의 계획보다 먼저 가지 않는다. 받는 쪽은 그 계획에서 작전을 옮겨 온다.
+#[test]
+fn the_table_does_not_overtake_the_plans_it_is_about() {
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room);
+    second.got();
+    // 둘째가 읽지 않는 사이에 표가 한 번 바뀌고, 새 계획이 그 뒤에 선다.
+    let first = return_as(&mut room, &first, 7, "ann");
+    press(&mut room, keep(&first, &plan(5)));
+    hand(&mut room, &first, &corps(&[old(A)]), 2);
+    let got = heard(&mut second);
+    let plans = got.iter().position(|m| *m == Heard::Plans(vec![5]));
+    let table = got.iter().position(|m| *m == Heard::Table(2, 2));
+    assert!(plans.unwrap() < table.unwrap(), "{got:?}");
+}
+
+/// 새 판에서는 앞 판에 넘겨받은 것을 말하지 않는다.
+#[test]
+fn what_was_handed_over_ends_with_the_match() {
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room);
+    press(&mut room, Event::Rematch { client: first.id });
+    room.rematch().unwrap();
+    room.settle();
+    second.got();
+    let mut second = return_as(&mut room, &second, 8, "ben");
+    let got = heard(&mut second);
+    assert!(got.contains(&Heard::Snapshot));
+    assert!(
+        !got.iter().any(|m| matches!(m, Heard::Handed(_))),
+        "{got:?}"
+    );
+}
+
+/// 떠난 사람이 읽지 못한 것을 그 자리에 새로 앉은 사람에게 말하지 않는다. 그사이에 없어진 군단은 이어받는 사람에게도 가지 않는다.
+#[test]
+fn who_gets_a_seat_hears_nothing_of_what_was_handed_to_another() {
+    let mut room = open(None);
+    let [mut first, mut second] = playing(&mut room);
+    let gone = Order::DissolveCorps { army: old(B) };
+    assert_eq!(order(&mut room, &mut second, gone), Ok(()));
+    press(
+        &mut room,
+        Event::SetPause {
+            client: first.id,
+            paused: false,
+        },
+    );
+    tick(&mut room);
+    press(&mut room, Event::Leave { client: second.id });
+    press_all_lost(&mut room);
+    let divisions = BTreeSet::from([IN_B]);
+    let rest = Handed {
+        divisions,
+        ..Handed::default()
+    };
+    hand(&mut room, &first, &rest, 1);
+    first.got();
+    let mut third = let_in(&mut room, &mut first, 9, "cid");
+    let got = heard(&mut third);
+    assert!(got.contains(&Heard::Snapshot));
+    assert!(
+        !got.iter().any(|m| matches!(m, Heard::Handed(_))),
+        "{got:?}"
+    );
 }
 
 /// 나라에 아무도 없으면 누구나 앉는다. 그 이름의 자리가 있으면 그 자리, 없으면 총사령관의 자리이고, 그 뒤로 남은 토큰은 듣지
@@ -1257,7 +1419,7 @@ fn who_finds_a_nation_empty_owns_it() {
     let mut eve = walk_in(&mut room, 5, "eve", "");
     let got = eve.got();
     assert!(matches!(&got[0], Outgoing::Welcome { place: at, .. } if *at == place(1)));
-    assert!(!got.iter().any(|m| matches!(m, Outgoing::HandedOver(_))));
+    assert!(!got.iter().any(|m| matches!(m, Outgoing::HandedOver { .. })));
     let mut ben = walk_in(&mut room, 6, "ben", &theirs);
     assert_eq!(ben.error(), Some(ErrorCode::FactionTaken));
 }

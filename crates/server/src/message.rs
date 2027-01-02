@@ -288,7 +288,13 @@ pub enum Outgoing {
     /// 함께 앉겠다고 청하고 기다리는 사람들. 받을지 정하는 사람에게만 보낸다.
     JoinRequests(Vec<JoinRequest>),
     /// 맡은 것이 넘어갔다.
-    HandedOver(HandedOver),
+    HandedOver {
+        /// 무엇이 누구에게서 누구에게.
+        news: HandedOver,
+        /// 이 접속에 말한 것 가운데 몇 번째인가. 1부터다. 와이어에는 싣지 않고, 닿았는지를 알 때 쓴다
+        /// ([`crate::room::Event::HeardHandOver`]).
+        nth: u32,
+    },
     /// 오류.
     Error(ErrorMessage),
 }

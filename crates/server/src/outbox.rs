@@ -52,7 +52,7 @@ impl Kind {
             Outgoing::Welcome { .. }
             | Outgoing::Delta(_)
             | Outgoing::CommandResult { .. }
-            | Outgoing::HandedOver(_)
+            | Outgoing::HandedOver { .. }
             | Outgoing::Error(_) => None,
         }
     }
@@ -113,7 +113,7 @@ fn counts(message: &Outgoing) -> bool {
         Outgoing::Welcome { .. }
         | Outgoing::Snapshot { .. }
         | Outgoing::Delta(_)
-        | Outgoing::HandedOver(_)
+        | Outgoing::HandedOver { .. }
         | Outgoing::Error(_) => true,
         Outgoing::CommandResult { .. }
         | Outgoing::Status(_)
@@ -151,6 +151,14 @@ pub fn channel(capacity: usize) -> (Outbox, Queue) {
 }
 
 impl Outbox {
+    /// 지금까지 넣은 것을 뒤의 것으로 바꾸지 않는다. 뒤에 넣는 것은 모두 그 뒤에 나간다.
+    ///
+    /// 넘어간 군단의 작전은 받은 쪽이 새 표를 볼 때 친구의 계획에서 옮긴다. 그 표가 기다리는 앞의 표를 대신하면, 그 뒤에서 기다리는
+    /// 친구의 계획보다 먼저 나간다.
+    pub fn hold_order(&self) {
+        lock(&self.shared).latest.clear();
+    }
+
     /// 큐에 넣는다. 기다리지 않는다. 세션이 이미 끝났으면 버린다: 곧 올 `Leave`가 자리를 비운다.
     pub fn send(&self, message: Outgoing) -> Result<(), TooSlow> {
         let mut guard = lock(&self.shared);
@@ -409,7 +417,7 @@ mod tests {
     }
 
     /// 맡은 것과 친구의 계획과 청도 마지막 것만 남는다. 친구의 계획은 사람마다 따로이고, 어느 것도 표나 뷰를 넘어 앞으로 가지
-    /// 않는다.
+    /// 않는다. 순서를 지키라고 한 뒤의 표는 친구의 계획도 넘지 않는다.
     #[test]
     fn only_the_last_word_of_each_partner_waits() {
         let charges = |tick| {
@@ -440,6 +448,12 @@ mod tests {
         }
         outbox.send(charges(4)).unwrap();
         let expected = [plans(1, 1), charges(2), plans(1, 2), delta(3), charges(4)];
+        assert_eq!(drain(&mut queue), expected);
+        outbox.send(charges(1)).unwrap();
+        outbox.send(plans(1, 1)).unwrap();
+        outbox.hold_order();
+        outbox.send(charges(2)).unwrap();
+        let expected = [charges(1), plans(1, 1), charges(2)];
         assert_eq!(drain(&mut queue), expected);
         // 친구가 아무리 자주 바꿔도 느린 사람으로 치지 않는다.
         for tick in 0..1000 {

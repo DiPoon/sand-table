@@ -125,7 +125,7 @@ impl Person {
                 Outgoing::Charges(_)
                 | Outgoing::PartnerPlans { .. }
                 | Outgoing::JoinRequests(_)
-                | Outgoing::HandedOver(_) => unreachable!("everybody leads a faction alone"),
+                | Outgoing::HandedOver { .. } => unreachable!("everybody leads a faction alone"),
             }
         }
     }

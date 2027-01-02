@@ -174,6 +174,8 @@ export class JoinScreen {
   private people = new Map<string, string[]>();
   /** The message asks for a nation to be picked again. It is about the map that was there then. */
   private again = false;
+  /** The nation that was picked for the player, as the only way in, or "". */
+  private offered = "";
   /** What the message says of who came into this nation. It holds until there is room in it again. */
   private cameIn = { key: "", text: "" };
   /** The nation that this browser played in the match that is there, or "". */
@@ -441,6 +443,7 @@ export class JoinScreen {
 
   private choose(key: string) {
     this.choice = key;
+    this.offered = "";
     this.asking = this.shown?.factions.find((f) => f.key === key)?.taken ? key : "";
     this.message.textContent = "";
     this.again = false;
@@ -547,12 +550,15 @@ export class JoinScreen {
     if (gone && news.length) this.cameIn = { key: gone.key, text: news.join(" ") };
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
     this.beside = this.way === "guest" ? (info.factions.find((f) => f.taken && !f.opponent && seatIn(f, mine))?.key ?? "") : "";
+    // What the player did not pick does not stay picked once there is another way.
+    if (this.offered && this.choice === this.offered) this.choice = "";
+    this.offered = "";
     this.choice ||= this.own || this.beside;
     // The one way into a match that runs is picked, so that the button says what it does. Not for one who came for another nation
     // and is to pick again: this one may be led by their opponent.
     if (!this.choice && !this.again && phase === MatchPhase.RUNNING && info.factions.every((f) => f.taken)) {
       const ways = info.factions.filter((f) => asksFor(f, mine));
-      if (ways.length === 1) this.choice = ways[0].key;
+      if (ways.length === 1) this.choice = this.offered = ways[0].key;
     }
     if (this.beside && this.message.textContent === S.error[ErrorCode.UNKNOWN_FACTION]) {
       const there = info.factions.find((f) => f.key === this.beside)!;

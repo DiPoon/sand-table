@@ -9,11 +9,11 @@ use std::sync::Arc;
 use sim::{FactionId, Order};
 
 use super::{ClientId, Room};
-use crate::crew::{Handed, NotYours, Place, SeatId};
+use crate::crew::{Crew, Handed, NotYours, Place, SeatId};
 use crate::message::{
     Charges, ErrorCode, ErrorMessage, HandedOver, JoinRequest, Outgoing, Phase, SeatInfo,
 };
-use crate::nation::{Asking, Caller, Nation, Seat, Turn};
+use crate::nation::{Asking, Caller, Nation, Seat, Turn, Unread};
 use crate::shelf::File;
 
 /// 한 나라를 함께 맡을 수 있는 사람의 수. 자료의 꼴은 이 수를 모른다.
@@ -223,7 +223,9 @@ impl Room {
         if let Some(shelf) = &self.shelf {
             shelf.remove(File::Plans(place));
         }
-        self.seat_mut(place).kept.take().is_some()
+        let seat = self.seat_mut(place);
+        seat.unread.clear();
+        seat.kept.take().is_some()
     }
 
     /// 이 자리의 계획을 잊었다고 같은 나라 사람에게 알린다. 빈 계획을 보내는 것이 비우라는 뜻이다.
@@ -302,8 +304,7 @@ impl Room {
         let index = faction.index();
         self.nations[index].crew.follow(&self.state, faction);
         self.touch(faction);
-        // 표가 먼저 가야 받는 쪽이 누구의 것인지를 안다.
-        self.tell_partners();
+        let mut all = Vec::new();
         for (from, what) in given {
             let news = HandedOver {
                 by,
@@ -319,9 +320,119 @@ impl Room {
                     ..news.clone()
                 });
             }
+            self.set_aside(faction, &news);
+            all.push(news);
+        }
+        // 표가 먼저 가야 받는 쪽이 누구의 것인지를 안다.
+        self.tell_unread(Place { faction, seat: to });
+        self.tell_partners();
+        for news in all {
             for place in self.seated(faction) {
-                self.send(place, Outgoing::HandedOver(news.clone()));
+                if place.seat != to {
+                    self.send_handed(place, news.clone());
+                }
             }
+        }
+    }
+
+    // ---- 넘겨받고 아직 읽지 않은 것 ----
+
+    /// 넘어간 것을 받은 사람이 읽을 때까지 곁에 둔다([`Unread`]). 넘긴 사람도 아직 읽지 못한 것이면 그 사람의 계획에도 없으므로,
+    /// 그 앞 사람의 계획째로 옮긴다.
+    fn set_aside(&mut self, faction: FactionId, news: &HandedOver) {
+        let seats = &mut self.nations[faction.index()].seats;
+        let giver = &mut seats[news.from.index()];
+        let mut rest = news.what.clone();
+        let mut moved = Vec::new();
+        for unread in &mut giver.unread {
+            let what = unread.news.what.take(&rest);
+            if !what.is_empty() {
+                rest.take(&what);
+                moved.push((what, Arc::clone(&unread.plans)));
+            }
+        }
+        giver.unread.retain(|unread| !unread.news.what.is_empty());
+        if !rest.is_empty() {
+            moved.push((rest, giver.plans()));
+        }
+        let moved = moved.into_iter().map(|(what, plans)| Unread {
+            news: HandedOver {
+                what,
+                ..news.clone()
+            },
+            plans,
+            nth: None,
+        });
+        // 주는 사람의 것에서 떼어 왔으므로, 거듭 주고받아도 하나는 한 사람의 곁에만 있다.
+        seats[news.to.index()].unread.extend(moved);
+    }
+
+    /// 넘겨받은 것 가운데 이 접속에 아직 말하지 않은 것을 하나씩 들려준다: 넘긴 사람의 그때 계획, 그것까지 넘어간 표, 넘어갔다는
+    /// 소식. 받는 쪽의 참모는 표가 바뀔 때 그 계획에서 작전을 옮겨 온다. 자리를 비운 사람이면 돌아왔을 때 부른다.
+    pub(super) fn tell_unread(&mut self, place: Place) {
+        let Place { faction, seat } = place;
+        let unread = &self.seat_at(place).unread;
+        let Some(first) = unread.iter().position(|unread| unread.nth.is_none()) else {
+            return;
+        };
+        let unread = unread[first..].to_vec();
+        let tables = self.tables_before(place, &unread);
+        if let Some(player) = self.player_mut(place) {
+            player.outbox.hold_order();
+        }
+        for (i, Unread { news, plans, .. }) in unread.into_iter().enumerate() {
+            let from = news.from;
+            let now = self.nations[faction.index()].seats[from.index()].plans();
+            let old = now != plans;
+            if old {
+                self.send(place, Outgoing::PartnerPlans { seat: from, plans });
+            }
+            let table = match tables.get(i + 1) {
+                Some(next) => self.charges_by(faction, next),
+                None => self.charges(faction),
+            };
+            self.send(place, Outgoing::Charges(table));
+            self.send_handed(place, news);
+            if old {
+                let (seat, plans) = (from, now);
+                self.send(place, Outgoing::PartnerPlans { seat, plans });
+            }
+            if let Some(player) = self.player_mut(place) {
+                let nth = player.news;
+                self.seat_mut(place).unread[first + i].nth = Some(nth);
+            }
+        }
+        let version = self.nations[faction.index()].version;
+        if let Some(player) = self.player_mut(Place { faction, seat }) {
+            player.told = version;
+        }
+    }
+
+    /// `unread`가 하나씩 넘어오기 바로 전의 표. 첫째 것은 하나도 넘어오지 않은 표다. 나라의 군단과 사단은 지금의 것이다.
+    fn tables_before(&self, place: Place, unread: &[Unread]) -> Vec<Crew> {
+        let mut tables: Vec<Crew> = Vec::new();
+        for Unread { news, .. } in unread.iter().rev() {
+            let now = tables.last();
+            let now = now.unwrap_or(&self.nations[place.faction.index()].crew);
+            let before = now.before(
+                &news.what,
+                news.from,
+                place.seat,
+                &self.state,
+                place.faction,
+            );
+            tables.push(before);
+        }
+        tables.reverse();
+        tables
+    }
+
+    /// 넘어갔다는 소식을 보내고, 이 접속에 몇 개째인지 센다.
+    fn send_handed(&mut self, place: Place, news: HandedOver) {
+        if let Some(player) = self.player_mut(place) {
+            player.news += 1;
+            let nth = player.news;
+            self.send(place, Outgoing::HandedOver { news, nth });
         }
     }
 
@@ -551,7 +662,14 @@ impl Room {
     }
 
     /// 새로 앉은 사람이 그 나라를 함께 맡은 사람들에 대해 알아야 하는 것. 첫 스냅샷보다 먼저 보낸다.
+    ///
+    /// 끊기기 전에 넘겨받고 읽지 못한 것이 있으면 그것이 넘어오기 전의 표를 준다. 첫 스냅샷 뒤에 [`Room::tell_unread`]가 차례대로
+    /// 이어 들려준다.
     pub(super) fn introduce_partners(&mut self, place: Place) {
+        for unread in &mut self.seat_mut(place).unread {
+            unread.nth = None; // 앞의 접속에 말한 것이다
+        }
+        let before = self.tables_before(place, &self.seat_at(place).unread);
         let nation = &self.nations[place.faction.index()];
         let version = nation.version;
         if nation.seats.len() > 1 {
@@ -563,7 +681,11 @@ impl Room {
                 Some(Outgoing::PartnerPlans { seat, plans })
             });
             let plans: Vec<_> = plans.collect();
-            self.send(place, Outgoing::Charges(self.charges(place.faction)));
+            let table = match before.first() {
+                Some(before) => self.charges_by(place.faction, before),
+                None => self.charges(place.faction),
+            };
+            self.send(place, Outgoing::Charges(table));
             for plans in plans {
                 self.send(place, plans);
             }
@@ -578,13 +700,17 @@ impl Room {
     pub(super) fn tell_missed(&mut self, place: Place) {
         let seat = &mut self.nations[place.faction.index()].seats[place.seat.index()];
         for news in std::mem::take(&mut seat.missed) {
-            self.send(place, Outgoing::HandedOver(news));
+            self.send_handed(place, news);
         }
     }
 
     fn charges(&self, faction: FactionId) -> Charges {
+        self.charges_by(faction, &self.nations[faction.index()].crew)
+    }
+
+    /// 이 나라의 표가 `crew`일 때 보낼 것.
+    fn charges_by(&self, faction: FactionId, crew: &Crew) -> Charges {
         let nation = &self.nations[faction.index()];
-        let crew = &nation.crew;
         debug_assert!(crew.fits(&self.state, faction), "{crew:?}");
         let seats = nation.seats.iter().enumerate();
         let info = |(i, seat): (usize, &Seat)| SeatInfo {

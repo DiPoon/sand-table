@@ -1392,8 +1392,9 @@ input {
 .mapwrap:has(.banner.stopped:not([hidden])) > .party-rows {
   top: calc(54px + var(--note-down));
 }
-/* Between the list of the economy map and its legend, or the panel of what is selected. */
-@media (min-width: 640px) and (max-width: 1400px) {
+/* Between the list of the economy map and its legend, or the panel of what is selected. The names in a row may be long: at any
+   width it folds before it lies on them. */
+@media (min-width: 640px) {
   .works:not([hidden]) ~ .party-rows {
     left: 324px;
     right: 290px;
@@ -1404,6 +1405,12 @@ input {
   }
   .mapwrap:has(.panel:not([hidden])) > .works:not([hidden]) ~ .party-rows {
     right: 324px;
+  }
+}
+/* On the other maps the panel alone: in the middle all the same, so that a row does not move as it opens. */
+@media (min-width: 1024px) {
+  .mapwrap:has(.panel:not([hidden])) > .party-rows {
+    max-width: calc(100% - 648px);
   }
 }
 .party-row {
