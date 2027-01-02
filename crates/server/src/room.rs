@@ -275,13 +275,14 @@ pub struct FactionSlot {
     pub name: String,
     /// 잡고 있는 참가자의 이름. 비어 있거나 상대가 맡았으면 `None`이다.
     pub player: Option<String>,
-    /// 비어 있지만 연결이 끊긴 사람의 자리이면, 그 사람의 이름. 누구나 앉을 수 있는 것은 같다.
+    /// 비어 있지만 연결이 끊긴 사람의 자리이면, 그 사람(여럿이면 자리가 앞선 사람)의 이름. 누구나 앉을 수 있는 것은 같다.
     pub away: Option<String>,
     /// 상대가 맡았는가.
     pub opponent: bool,
     /// `player`와 함께 맡은 다른 사람의 이름. 자리 순이다.
     pub partners: Vec<String>,
-    /// 사람이 앉은 나라에서, 자리를 비운 사람의 이름. 그 이름으로 청하면 제자리로 돌아간다.
+    /// 사람이 앉은 나라에서는 자리를 비운 사람의 이름이고, 그 이름으로 청하면 제자리로 돌아간다. 빈 나라에서는 `away`와
+    /// 함께 맡다가 같이 끊긴 사람의 이름이다.
     pub missing: Vec<String>,
     /// 새로 온 사람이 함께 앉기를 청할 수 있는가.
     pub shares: bool,
@@ -1137,20 +1138,27 @@ impl Room {
                 let seats = || nation.seats.iter();
                 let mut seated = seats().filter_map(|s| Some(s.player.as_ref()?.name.clone()));
                 let player = seated.next();
-                let left = |seat: &&Seat| seat.player.is_none() && seat.used;
-                let missing = seats().filter(left).map(|seat| seat.name.clone());
-                let away = seats().find_map(|seat| {
-                    let gone = seat.departed.as_ref().filter(|gone| !gone.quit)?;
-                    Some(gone.name.clone())
-                });
+                let absent = seats().filter(|seat| seat.player.is_none() && seat.used);
+                let lost = |seat: &Seat| seat.departed.as_ref().is_some_and(|gone| !gone.quit);
+                // 아무도 없는 나라에는 누구나 바로 앉는다. 그래도 누구의 자리인지는 모두 말한다.
+                let first_lost = seats().position(lost).filter(|_| player.is_none());
+                let away = first_lost.map(|i| nation.seats[i].name.clone());
+                let missing = if player.is_some() {
+                    absent.map(|seat| seat.name.clone()).collect()
+                } else if away.is_some() {
+                    let others =
+                        absent.filter(|seat| !seat.quit && Some(&seat.name) != away.as_ref());
+                    others.map(|seat| seat.name.clone()).collect()
+                } else {
+                    Vec::new()
+                };
                 FactionSlot {
                     key: faction.key.clone(),
                     name: faction.name.clone(),
                     partners: seated.collect(),
-                    // 아무도 없는 나라에는 누구나 바로 앉는다.
-                    missing: player.iter().flat_map(|_| missing.clone()).collect(),
+                    missing,
                     shares: player.is_some() && self.takes_newcomers(index),
-                    away: if player.is_none() { away } else { None },
+                    away,
                     player,
                     opponent: nation.led,
                 }

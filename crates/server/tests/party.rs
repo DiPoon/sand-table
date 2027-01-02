@@ -468,7 +468,7 @@ fn the_summary_tells_who_shares_a_nation() {
     assert!(slot(&room).shares);
     drop(first);
     let mut room = open(None);
-    let [_first, second] = lobby(&mut room);
+    let [first, second] = lobby(&mut room);
     let now = slot(&room);
     assert_eq!(
         (now.player, now.partners, now.shares),
@@ -480,13 +480,15 @@ fn the_summary_tells_who_shares_a_nation() {
         (now.partners.len(), now.missing, now.shares),
         (0, vec!["ben".into()], true)
     );
-    press(
-        &mut room,
-        Event::Start {
-            client: ClientId(1),
-        },
-    );
+    press(&mut room, Event::Start { client: first.id });
     assert!(!slot(&room).shares);
+    // 둘 다 끊기면 누구나 앉을 수 있지만, 누구의 자리인지는 모두 말한다.
+    press(&mut room, Event::Leave { client: first.id });
+    let now = slot(&room);
+    assert_eq!(
+        (now.away, now.missing, now.shares),
+        (Some("ann".into()), vec!["ben".into()], false)
+    );
 }
 
 // ---- 맡은 것과 거절 ----
@@ -1136,6 +1138,11 @@ fn the_plans_of_who_sat_there_before_are_forgotten() {
         };
         let times = got.iter().filter(|m| **m == emptied).count();
         assert_eq!(times, usize::from(how != "restart"), "{how}");
+        // 넘어간 군단의 작전은 새 표를 볼 때 이 계획에서 옮겨 간다. 비우라는 것이 앞서면 옮길 것이 없다.
+        if let Some(at) = got.iter().position(|m| *m == emptied) {
+            let table = |m: &Outgoing| matches!(m, Outgoing::Charges(_));
+            assert!(got[..at].iter().any(table), "{how}: {got:?}");
+        }
         drop(asked);
 
         press(&mut room, Event::Start { client: first.id });
@@ -1154,6 +1161,32 @@ fn the_plans_of_who_sat_there_before_are_forgotten() {
         };
         assert_eq!((*at, kept_plans), (place(2), &None), "{how}");
     }
+}
+
+/// 대기실에서 마지막 사람이 스스로 나간 나라에 새로 앉은 사람도 앞 사람들의 계획을 받지 않는다.
+#[test]
+fn the_plans_of_a_nation_all_left_are_forgotten() {
+    let dir = match_dir();
+    let mut room = open(Some(dir.path().into()));
+    let [first, second] = lobby(&mut room);
+    for client in [&first, &second] {
+        let plans = [2].into();
+        press(&mut room, keep(client, &Kept { serial: 1, plans }));
+    }
+    // 탭을 닫은 사람의 것은 남겨 두지만, 남은 사람이 스스로 나가면 나라가 처음으로 돌아간다.
+    press(&mut room, Event::Leave { client: first.id });
+    press(&mut room, Event::Quit { client: second.id });
+    let third = walk_in(&mut room, 3, "cid", "");
+    press(&mut room, Event::Start { client: third.id });
+    tick(&mut room);
+    room.shutdown().unwrap();
+    drop(room);
+    let mut room = open(Some(dir.path().into()));
+    let got = walk_in(&mut room, 1, "cid", "").got();
+    let Outgoing::Welcome { kept_plans, .. } = &got[0] else {
+        panic!("{got:?}")
+    };
+    assert_eq!(*kept_plans, None);
 }
 
 /// 자리가 차면 기다리던 다른 청은 돌아간다. 답하는 사람에게도 남지 않는다.
@@ -1207,6 +1240,31 @@ fn a_host_from_another_nation_does_not_take_command() {
     let mut ann = let_in(&mut room, &mut ben, 3, "ann");
     assert_eq!(ann.charges().commander, seat(1));
     assert_eq!(room.info().borrow().host.as_deref(), Some("ann"));
+    // 이 나라에서 나갔다 와도 그렇다. 먼저 온 사람이지만 총사령관이던 적이 없다.
+    press(&mut room, Event::Quit { client: ann.id });
+    let mut ann = let_in(&mut room, &mut ben, 4, "ann");
+    assert_eq!(ann.charges().commander, seat(1));
+}
+
+/// 떠나온 나라에서 총사령관이었어도 여기서는 아니다.
+#[test]
+fn who_commanded_another_nation_does_not_take_command() {
+    let mut room = open(None);
+    let in_second = |id, name, beside| Hello {
+        id,
+        name,
+        faction: "f2",
+        token: "",
+        beside,
+    };
+    let mut ann = hello(&mut room, &in_second(1, "ann", false));
+    let _asked = hello(&mut room, &in_second(2, "cid", true));
+    let (request, _) = requests(&ann.got()).pop().unwrap();
+    answer(&mut room, &ann, request, true);
+    let mut ben = walk_in(&mut room, 3, "ben", "");
+    press(&mut room, Event::Quit { client: ann.id });
+    let mut ann = let_in(&mut room, &mut ben, 4, "ann");
+    assert_eq!(ann.charges().commander, seat(1));
 }
 
 /// 대기실에서 탭을 닫은 사람의 자리는 남는다. 그 자리에 다른 사람을 받으면 맡았던 것은 남은 사람의 것이 되고, 그대로 시작해도

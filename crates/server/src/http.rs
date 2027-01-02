@@ -156,7 +156,7 @@ pub struct FactionInfo {
     /// `player`와 함께 맡은 다른 사람의 이름. 없으면 JSON에 싣지 않는다. 아래의 둘도 그렇다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub partners: Vec<String>,
-    /// 사람이 앉은 나라에서, 자리를 비운 사람의 이름.
+    /// 사람이 앉은 나라에서는 자리를 비운 사람의 이름. 빈 나라에서는 `away` 말고 함께 끊긴 사람의 이름.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
     /// 새로 온 사람이 함께 앉기를 청할 수 있는가.
