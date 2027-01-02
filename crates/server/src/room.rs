@@ -330,8 +330,14 @@ struct Wanted {
 struct Search {
     /// 남은 시간. 방은 시계를 보지 않으므로 루프가 일마다 새로 적는다([`Room::set_search_left`]).
     left: Duration,
-    /// 찾기 전의 지도와 "빈 진영을 상대가 맡는다". 찾던 사람이 나가면 되돌린다.
-    before: (Arc<Map>, bool),
+}
+
+/// 대전을 누르기 전의 방. 대전을 하던 사람들이 모두 나가면 이대로 돌아간다([`Room::go_home`]).
+#[derive(Debug)]
+struct Home {
+    map: Arc<Map>,
+    /// 빈 진영을 상대가 맡는가.
+    fill: bool,
 }
 
 /// 큐에서 다음 틱을 기다리는 명령.
@@ -397,6 +403,8 @@ pub struct Room {
     search_time: Duration,
     /// 대전의 상대를 찾는 중이면 그것. 대기실에서만 있다.
     search: Option<Search>,
+    /// 대전을 누른 뒤로, 그 전의 방. 디스크에는 적지 않는다.
+    home: Option<Home>,
     /// 사람이 더 할 것이 없어 앉은 사람 모두에게 전체 지도를 보이는가. 한 번 켜지면 새 판을 열 때까지 그대로다.
     /// 켜는 곳은 [`Room::reveal`]이다.
     revealed: bool,
@@ -554,6 +562,7 @@ impl Room {
             fill,
             search_time,
             search: None,
+            home: None,
             revealed: false,
             limit,
             scene: None,
@@ -1173,11 +1182,13 @@ impl Room {
                 opponent: nation.led,
             })
             .collect();
+        // 대전을 하던 사람들이 끊겨 빈 방을 새로 여는 사람은 그 전의 설정에서 시작한다([`Room::join`]).
+        let home = self.home.as_ref().filter(|_| !searching && self.is_free());
         let info = Info {
             match_key: self.match_key.clone(),
             scenario: self.map.scenario().into(),
             time_limit: self.limit,
-            fill: self.fill,
+            fill: home.map_or(self.fill, |home| home.fill),
             searching,
             phase: self.phase,
             tick: self.state.tick,
@@ -1230,6 +1241,9 @@ impl Room {
                     }
                     self.drop_player(index, true);
                     self.go_on_searching();
+                    if !self.is_searching() {
+                        self.go_home();
+                    }
                 }
             }
             Event::Said { match_key, event } if match_key == self.match_key => self.handle(*event),
@@ -1306,7 +1320,16 @@ impl Room {
     }
 
     fn join(&mut self, hello: Hello) {
-        let index = match self.find_seat(&hello) {
+        let seat = self.find_seat(&hello);
+        if seat.is_ok() && !self.is_searching() {
+            if hello.versus {
+                self.leave_home();
+            } else if hello.scenario.is_some() && self.is_free() {
+                // 대전을 하던 사람들이 끊겨 빈 방을 새로 여는 사람이다. 지도는 이 사람이 정했다.
+                self.fill = self.home.take().map_or(self.fill, |home| home.fill);
+            }
+        }
+        let index = match seat {
             Ok(Door::Seat(index)) => index,
             Ok(Door::Open(map)) => {
                 let then = Some(Box::new(hello));
@@ -1405,7 +1428,6 @@ impl Room {
         if versus && self.search.is_none() {
             self.search = Some(Search {
                 left: self.search_time,
-                before: (Arc::clone(&self.map), self.fill),
             });
             self.fill = true;
             tracing::info!(room = %self.id, "looking for an opponent");
@@ -1527,17 +1549,36 @@ impl Room {
             self.begin();
         } else if people == 0 && !awaited {
             tracing::info!(room = %self.id, "nobody looks for an opponent any more");
-            if let Some(Search {
-                before: (map, fill),
-                ..
-            }) = self.search.take()
-            {
-                self.fill = fill;
-                self.status_dirty = true;
-                if map != self.map {
-                    self.map_wanted = Some(Wanted { map, then: None });
-                }
-            }
+            self.search = None;
+            self.go_home();
+        }
+    }
+
+    /// 대전을 누른 사람이 빈방에 들어온다. 돌아갈 곳을 적어 두고, 전에 있던 사람들의 차례를 잊는다: 둘째로 누른 사람이 이
+    /// 방에 먼저 왔던 적이 있어도, 호스트는 먼저 누른 사람이다.
+    fn leave_home(&mut self) {
+        // 대전이 끝난 자리에서 또 누르면, 돌아갈 곳은 처음의 방이다.
+        self.home.get_or_insert_with(|| Home {
+            map: Arc::clone(&self.map),
+            fill: self.fill,
+        });
+        self.turns.clear();
+    }
+
+    /// 대전을 하던 방이 비었으면 누르기 전의 지도와 설정으로 돌아간다. 흐르는 판은 비어 있어도 접지 않는다.
+    ///
+    /// 스스로 나간 다음에만 부른다. 끊긴 사람은 새로고침하는 중일 수 있고, 지도가 바뀌면 보던 결과와 제 나라를 잃는다.
+    fn go_home(&mut self) {
+        if !self.is_free() {
+            return;
+        }
+        let Some(Home { map, fill }) = self.home.take() else {
+            return;
+        };
+        self.fill = fill;
+        self.status_dirty = true;
+        if map != self.map {
+            self.map_wanted = Some(Wanted { map, then: None });
         }
     }
 
@@ -1791,13 +1832,9 @@ impl Room {
             return Ok(());
         };
         let limit = map.world.time_limit;
-        let before = Arc::clone(&self.map);
         self.open_match(map, limit)?;
         if let Some(hello) = then {
             self.join(*hello);
-        }
-        if let Some(search) = &mut self.search {
-            search.before.0 = before; // 상대를 찾으려고 바꾼 지도다
         }
         Ok(())
     }
@@ -1963,6 +2000,9 @@ impl Room {
         let Some(index) = self.as_host(client) else {
             return;
         };
+        if self.is_searching() {
+            return; // 둘째는 누가 고르지 않은 배속으로 시작한다
+        }
         let levels = self.speeds.len();
         let in_range = usize::try_from(speed).is_ok_and(|s| (1..=levels).contains(&s));
         if !in_range {

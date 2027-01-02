@@ -154,6 +154,7 @@ fn nothing_else_goes_on_while_someone_searches() {
             faction: "f2".into(),
         },
         Event::SetTimeLimit { client, ticks: 9 },
+        Event::SetSpeed { client, speed: 3 },
         Event::SetOpponents {
             client,
             fill: false,
@@ -164,6 +165,7 @@ fn nothing_else_goes_on_while_someone_searches() {
     }
     assert_eq!(a.at(), ("duel", "f1"));
     assert_eq!((a.status().time_limit, a.status().fill), (Some(40), true));
+    assert_ne!(a.status().speed, 3);
     for (id, faction, map) in [
         (2, "f2", None),
         (3, "f1", Some("first")),
@@ -344,13 +346,85 @@ fn it_opens_over_a_match_that_is_over() {
         REFUSED,
         "둘이 아직 보고 있다"
     );
-    for who in [&a, &b] {
-        handle(&mut room, Event::Quit { client: who.id });
-    }
+    leave(&mut room, &a);
+    leave(&mut room, &b);
+    assert_eq!(at(&room).1, Phase::Ended, "새로 고치는 중일 수 있다");
     let mut c = Person::versus(&mut room, 4, "");
     assert_eq!(c.at(), ("duel", "f1"));
     assert_eq!(at(&room), searching());
     handle(&mut room, Event::Quit { client: c.id });
-    assert_eq!(at(&room), is_at("duel", Phase::Lobby, 0, false));
+    assert_eq!(
+        at(&room),
+        is_at("first", Phase::Lobby, 0, false),
+        "처음의 방이다"
+    );
     room.shutdown().unwrap();
+}
+
+/// 전에 이 방에 먼저 왔던 사람이 둘째로 눌러도, 호스트는 먼저 누른 사람이다.
+#[test]
+fn whoever_pressed_it_first_is_the_host() {
+    let mut room = open();
+    let old = Person::hello(&mut room, 1, "p3", "f1", None);
+    handle(&mut room, Event::Quit { client: old.id });
+    let mut first = Person::versus(&mut room, 2, "");
+    let _second = Person::versus(&mut room, 3, ""); // 이름이 p3이다
+    assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
+    assert_eq!(first.at(), ("duel", "f1"));
+    assert_eq!(first.status().host, Some(FactionId::from_index(0)));
+}
+
+/// 대전을 하던 사람이 다시 하면 같은 지도의 보통 대기실이고, 모두 나가면 누르기 전의 지도와 설정으로 돌아간다.
+#[test]
+fn the_room_goes_back_after_the_match_as_well() {
+    let home = match_dir();
+    for again in [false, true] {
+        let mut room = Room::open(config(Some(home.path()))).unwrap();
+        let mut a = Person::versus(&mut room, 1, "");
+        time_is_up(&mut room);
+        while room.is_running() {
+            room.tick().unwrap();
+        }
+        room.settle();
+        if again {
+            handle(&mut room, Event::Rematch { client: a.id });
+            assert_eq!(a.at(), ("duel", "f1"));
+            assert_eq!(at(&room), is_at("duel", Phase::Lobby, 0, false));
+            assert!(a.status().fill, "컴퓨터와 다시 할 수 있다");
+        }
+        handle(&mut room, Event::Quit { client: a.id });
+        assert_eq!(at(&room), is_at("first", Phase::Lobby, 0, false));
+        assert!(!room.info().borrow().fill);
+        room.shutdown().unwrap();
+    }
+}
+
+/// 대전을 하던 사람들이 끊겨 빈 방에 새로 온 사람은, 대전이 켜 둔 설정을 물려받지 않는다.
+#[test]
+fn what_the_match_had_set_is_not_left_to_others() {
+    for map in ["first", "duel"] {
+        let mut room = open();
+        let a = Person::versus(&mut room, 1, "");
+        time_is_up(&mut room);
+        handle(&mut room, Event::Rematch { client: a.id });
+        assert!(room.info().borrow().fill);
+        leave(&mut room, &a);
+        assert_eq!(at(&room), is_at("duel", Phase::Lobby, 0, false));
+        assert!(!room.info().borrow().fill, "첫 화면이 보는 것");
+        let mut b = Person::hello(&mut room, 2, "other", "f1", Some(map));
+        assert_eq!(b.at(), (map, "f1"));
+        assert!(!b.status().fill);
+    }
+}
+
+/// 흐르던 대전은 모두 나가도 접지 않는다.
+#[test]
+fn a_running_match_stays_when_all_have_left() {
+    let mut room = open();
+    let a = Person::versus(&mut room, 1, "");
+    let b = Person::versus(&mut room, 2, "");
+    for who in [&a, &b] {
+        handle(&mut room, Event::Quit { client: who.id });
+    }
+    assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
 }
