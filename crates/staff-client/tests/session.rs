@@ -243,7 +243,11 @@ impl Player {
         self.tape.note(Call::Keep, code, &plans);
         if self.handed > 0 {
             let (client, nth) = (self.id, self.handed);
-            room.handle(Event::HeardHandOver { client, nth });
+            room.handle(Event::HeardHandOver {
+                client,
+                nth,
+                regular: true,
+            });
         }
         if change != Change::Nothing {
             let plans = plans.into();

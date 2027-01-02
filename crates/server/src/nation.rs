@@ -297,18 +297,18 @@ pub(crate) struct Unread {
     pub(crate) plans: Arc<[u8]>,
     /// 지금의 접속에 알린 것 가운데 몇 번째인가([`Player::news`]). 알리지 않았으면 `None`이다.
     pub(crate) nth: Option<u32>,
-    /// 닿은 뒤로 그 접속이 살아 있다고 답한 횟수.
+    /// 닿은 뒤로 그 접속이 1초마다 가는 ping에 답한 횟수.
     pub(crate) answers: u32,
 }
 
 impl Unread {
-    /// 닿고도 이만큼(ping마다 한 번이니 10초쯤) 새로 맡기지 않았으면 제 계획에 넣을 것이 없었던 것이다. 계획은 달라졌을 때만
+    /// 닿고도 이만큼(1초에 한 번이니 10초쯤) 새로 맡기지 않았으면 제 계획에 넣을 것이 없었던 것이다. 계획은 달라졌을 때만
     /// 맡긴다.
     const SETTLED: u32 = 10;
 
     /// 읽고 할 일을 마쳤다고 볼 만큼 지났는가.
     pub(crate) fn is_settled(&self) -> bool {
-        self.answers > Self::SETTLED
+        self.answers >= Self::SETTLED
     }
 }
 

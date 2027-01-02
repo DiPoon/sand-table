@@ -1315,7 +1315,14 @@ fn what_was_handed_over_is_told_again_until_it_is_in_the_plans() {
 
     // 첫째 것만 읽고 맡겼다.
     let (client, nth) = (second.id, 1);
-    press(&mut room, Event::HeardHandOver { client, nth });
+    press(
+        &mut room,
+        Event::HeardHandOver {
+            client,
+            nth,
+            regular: true,
+        },
+    );
     press(&mut room, keep(&second, &plan(2)));
     let mut second = return_as(&mut room, &second, 8, "ben");
     let again = heard(&mut second);
@@ -1323,7 +1330,14 @@ fn what_was_handed_over_is_told_again_until_it_is_in_the_plans() {
     assert_eq!(again[3..], all[6..]);
 
     let client = second.id;
-    press(&mut room, Event::HeardHandOver { client, nth });
+    press(
+        &mut room,
+        Event::HeardHandOver {
+            client,
+            nth,
+            regular: true,
+        },
+    );
     press(&mut room, keep(&second, &plan(3)));
     let mut second = return_as(&mut room, &second, 9, "ben");
     let none = [Table(2, 2), Plans(vec![2]), Snapshot];
@@ -2466,13 +2480,51 @@ fn what_was_read_long_ago_is_not_told_again() {
         got.iter().filter(|m| matches!(m, Heard::Handed(_))).count()
     };
     assert_eq!(told(&mut second), 2);
-    for (id, answers, again) in [(7, 1, 2), (8, 11, 0), (9, 0, 0)] {
+    // 끊기면 처음부터 다시 센다.
+    for (id, answers, again) in [(7, 1, 2), (8, 9, 2), (9, 9, 2), (10, 10, 0), (11, 0, 0)] {
         for _ in 0..answers {
             let (client, nth) = (second.id, 2);
-            press(&mut room, Event::HeardHandOver { client, nth });
+            press(
+                &mut room,
+                Event::HeardHandOver {
+                    client,
+                    nth,
+                    regular: true,
+                },
+            );
         }
         second = return_as(&mut room, &second, id, "ben");
         assert_eq!(told(&mut second), again, "{answers}");
+    }
+}
+
+/// 아직 닿지 않은 소식은 앞의 것에 대한 답으로 지워지지 않고, 소식마다 가는 ping에 대한 답은 아무리 많아도 세지 않는다.
+#[test]
+fn only_regular_answers_to_what_has_arrived_count() {
+    for (nth, regular, left) in [(1, true, 1), (2, false, 2)] {
+        let mut room = open(None);
+        let [first, mut second] = playing(&mut room);
+        second.got();
+        let works = Handed {
+            works: true,
+            ..Handed::default()
+        };
+        hand(&mut room, &first, &works, 2);
+        for _ in 0..30 {
+            let client = second.id;
+            press(
+                &mut room,
+                Event::HeardHandOver {
+                    client,
+                    nth,
+                    regular,
+                },
+            );
+        }
+        second = return_as(&mut room, &second, 7, "ben");
+        let got = heard(&mut second);
+        let told = got.iter().filter(|m| matches!(m, Heard::Handed(_)));
+        assert_eq!(told.count(), left, "{nth}, regular {regular}");
     }
 }
 
@@ -2554,7 +2606,14 @@ fn whatever_order_it_comes_in_the_room_lives() {
                 }
                 8 => {
                     let nth = u32::try_from(dice.roll(4)).unwrap();
-                    press(&mut room, Event::HeardHandOver { client, nth });
+                    press(
+                        &mut room,
+                        Event::HeardHandOver {
+                            client,
+                            nth,
+                            regular: true,
+                        },
+                    );
                 }
                 9 => {
                     let plans = plan(u32::try_from(1 + dice.roll(200)).unwrap());

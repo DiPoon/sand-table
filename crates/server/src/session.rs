@@ -52,7 +52,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(50);
 /// 이것이 돌아오면 `Welcome`도 닿은 것이다. 브라우저는 밀린 ping 가운데 마지막 것에만 답해도 되므로, 그 뒤의
 /// ping에 모두 싣는다.
 ///
-/// 이 뒤에는 마지막으로 쓴 `HandedOver`의 번호(u32, 리틀 엔디언)를 붙인다([`mark_after`]).
+/// 이 뒤에는 마지막으로 쓴 `HandedOver`의 번호(u32, 리틀 엔디언)와, 1초마다 가는 ping인지(1이면 그렇다)를 붙인다([`mark_after`]).
 const WELCOMED: &[u8] = b"welcomed";
 
 /// 읽기가 메시지를 얻지 못한 이유.
@@ -230,11 +230,15 @@ async fn read_message(
             Message::Text(_) => return Err(ReadError::Bad),
             Message::Pong(told) => {
                 if let Some((hosted, client)) = seat
-                    && let Some(nth) = heard_in(&told)
+                    && let Some((nth, regular)) = heard_in(&told)
                 {
                     hosted.handle.send(Event::Welcomed { client }).await;
                     if nth > 0 {
-                        let heard = Event::HeardHandOver { client, nth };
+                        let heard = Event::HeardHandOver {
+                            client,
+                            nth,
+                            regular,
+                        };
                         hosted.handle.send(heard).await;
                     }
                 }
@@ -370,8 +374,7 @@ async fn write_loop(
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay); // 쓰기가 밀렸다고 ping을 몰아 보내지 않는다
     ping.tick().await; // 첫 tick은 바로 온다. 첫 ping은 한 간격 뒤에 보낸다.
-    let mut mark = Bytes::new();
-    let mut handed = 0;
+    let mut handed = None; // `Welcome` 앞에는 없다
     loop {
         tokio::select! {
             message = queue.recv() => {
@@ -380,18 +383,17 @@ async fn write_loop(
                     return (sender, queue); // 연결이 죽었다
                 }
                 match message {
-                    Outgoing::Welcome { .. } => {}
-                    Outgoing::HandedOver { nth, .. } => handed = nth,
+                    Outgoing::Welcome { .. } => handed = Some(0),
+                    Outgoing::HandedOver { nth, .. } => handed = Some(nth),
                     _ => continue,
                 }
                 // 닿은 것을 되도록 일찍 알려고 다음 ping의 때를 기다리지 않는다.
-                mark = mark_after(handed);
-                if !write_ping(&mut sender, &mark).await {
+                if !write_ping(&mut sender, mark_after(handed, false)).await {
                     return (sender, queue);
                 }
             }
             _ = ping.tick() => {
-                if !write_ping(&mut sender, &mark).await {
+                if !write_ping(&mut sender, mark_after(handed, true)).await {
                     return (sender, queue);
                 }
                 let alive = pb::server_message::Msg::Alive(pb::Alive {});
@@ -412,20 +414,27 @@ async fn write_loop(
     (sender, queue)
 }
 
-/// `Welcome`과 `handed`번째까지의 `HandedOver`를 쓴 뒤의 ping에 싣는 것.
-fn mark_after(handed: u32) -> Bytes {
-    [WELCOMED, &handed.to_le_bytes()].concat().into()
+/// `Welcome`과 `handed`번째까지의 `HandedOver`를 쓴 뒤의 ping에 싣는 것. `Welcome` 앞이면 비어 있다. `regular`는 1초마다
+/// 가는 ping인가다.
+fn mark_after(handed: Option<u32>, regular: bool) -> Bytes {
+    let Some(handed) = handed else {
+        return Bytes::new();
+    };
+    [WELCOMED, &handed.to_le_bytes(), &[u8::from(regular)]]
+        .concat()
+        .into()
 }
 
-/// 이 pong이 [`mark_after`]에 대한 것이면, 거기 실었던 번호. `Welcome` 앞의 ping에 대한 것이면 `None`이다.
-fn heard_in(pong: &[u8]) -> Option<u32> {
-    let handed = pong.strip_prefix(WELCOMED)?;
-    Some(u32::from_le_bytes(handed.try_into().ok()?))
+/// 이 pong이 [`mark_after`]에 대한 것이면, 거기 실었던 번호와 1초마다 가는 ping이었는지. `Welcome` 앞의 ping에 대한 것이면
+/// `None`이다.
+fn heard_in(pong: &[u8]) -> Option<(u32, bool)> {
+    let (regular, handed) = pong.strip_prefix(WELCOMED)?.split_last()?;
+    Some((u32::from_le_bytes(handed.try_into().ok()?), *regular == 1))
 }
 
 /// ping을 쓴다. 쓰지 못했으면 거짓이다.
-async fn write_ping(sender: &mut Sender, mark: &Bytes) -> bool {
-    let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(mark.clone()))).await;
+async fn write_ping(sender: &mut Sender, mark: Bytes) -> bool {
+    let sent = timeout(WRITE_TIMEOUT, sender.send(Message::Ping(mark))).await;
     matches!(sent, Ok(Ok(())))
 }
 

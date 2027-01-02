@@ -1027,6 +1027,31 @@ async fn what_was_handed_over_is_known_to_be_read() {
     back.pump("alive", |p| p.alive >= 1).await;
     assert_eq!(back.kept.as_ref().unwrap().serial, 1);
     assert_eq!(back.handed, 0);
+
+    // 잇달아 많이 넘어와 소식마다 답해도, 맡기기 전에 끊기면 다시 듣는다.
+    let gives = [(true, 1), (true, 2)].into_iter();
+    for (works, seat) in gives.chain([(false, 1), (false, 2)].repeat(12)) {
+        let corps = if works { vec![] } else { vec![corps] };
+        let divisions = Vec::new();
+        let what = Some(pb::Handed {
+            corps,
+            divisions,
+            works,
+        });
+        let give = Msg::HandOver(pb::HandOver { what, seat });
+        ann.send(client_message(give)).await;
+        let before = back.handed;
+        back.pump("one more", |p| p.handed > before).await;
+    }
+    let token = back.token.clone();
+    let mut again = Player::dial_with(&server.url(), hello("ben", &token)).await;
+    again.pump("both", |p| p.handed == 2).await;
+
+    // 소식이 닿은 채로 한동안 이어져 있으면, 맡길 것이 없었던 것이다.
+    again.pump("ten answers", |p| p.alive >= 12).await;
+    let mut settled = Player::dial_with(&server.url(), hello("ben", &again.token)).await;
+    settled.pump("alive", |p| p.alive >= 1).await;
+    assert_eq!(settled.handed, 0);
 }
 
 /// `Welcome`을 읽은 접속은 앞의 토큰을 듣지 않게 하고, 읽지 못한 접속은 듣게 둔다. 알리는 것은 pong이라 클라이언트는
