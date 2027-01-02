@@ -3,11 +3,13 @@
 import type { Store } from "../store";
 import { S } from "../strings";
 import { el } from "./dom";
+import { lasts } from "./limit";
 
 const SHOW_MS = 250;
 
 export class Search {
   readonly root: HTMLElement;
+  private readonly what: HTMLElement;
   private readonly text: HTMLElement;
   private readonly now: HTMLButtonElement;
   /** When it is over, by the clock that never jumps. */
@@ -22,6 +24,7 @@ export class Search {
     this.root.hidden = true;
     const card = el("div", "lobby-card", this.root);
     el("h2", "", card, S.versus.looking);
+    this.what = el("p", "search-what", card);
     this.text = el("p", "search-left", card);
     const row = el("div", "lobby-buttons", card);
     const stop = el("button", "", row, S.versus.stop);
@@ -32,17 +35,24 @@ export class Search {
     this.now.addEventListener("click", start);
   }
 
-  update({ status, joined }: Store) {
+  /** `lost`: the connection is, for now. */
+  update({ status, joined }: Store, lost: boolean) {
     const left = status?.searchLeft;
-    this.now.disabled = !joined; // nothing can be said of a match that is still to come
+    this.now.disabled = !joined || lost; // nothing can be said of a match that is still to come
     this.root.hidden = left === undefined;
     if (left === undefined) {
       this.now.blur(); // a Space pressed next is to pause the match
       this.stop();
-    } else if (status !== this.read) {
-      this.until = performance.now() + left;
-      this.timer ??= setInterval(() => this.show(), SHOW_MS);
-      this.show();
+    } else {
+      this.what.textContent = S.versus.what(S.maps[status!.scenario] ?? status!.scenario, lasts(status!.timeLimit));
+      if (status !== this.read) this.until = performance.now() + left;
+      if (lost) {
+        this.stop();
+        this.text.textContent = S.versus.lost;
+      } else {
+        this.timer ??= setInterval(() => this.show(), SHOW_MS);
+        this.show();
+      }
     }
     this.read = status;
   }

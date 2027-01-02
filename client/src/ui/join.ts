@@ -92,6 +92,8 @@ const NAME_KEY = "sandtable.name";
 /** The map picked last for a match of their own in this browser. */
 const MAP_KEY = "sandtable.map";
 const REFRESH_MS = 2000;
+const STALE_MS = 1000;
+const AGAIN_MS = 100;
 
 /** Which list of nations this is: two maps may have the same ones, in other places. */
 const listOf = (scenario: string, factions: readonly { key: string }[]) => [scenario, ...factions.map((f) => f.key)].join("\n");
@@ -146,6 +148,8 @@ export class JoinScreen {
   private readonly full: HTMLElement;
   private room: Room = { kind: "", text: "" };
   private info: MatchInfo | null = null;
+  /** Until then, whoever is said to look for an opponent may be this player, who has just given it up. */
+  private stale = 0;
   private buttons: { key: string; button: HTMLButtonElement; state: HTMLElement; sizes: Record<Size, HTMLElement> }[] = [];
   private choice = "";
   /** The message asks for a nation to be picked again. It is about the map that was there then. */
@@ -173,6 +177,8 @@ export class JoinScreen {
     message?: string,
     /** After leaving a match, kept when that connection is closed: asked before, the server may still count the player in. */
     left: Promise<void> | null = null,
+    /** An opponent was being looked for in that match. */
+    sought = false,
   ) {
     this.root = el("div", "join", container);
     const page = el("div", "join-page", this.root);
@@ -205,6 +211,7 @@ export class JoinScreen {
     };
     this.tutorial = button(() => this.take("tutorial"), S.title.tutorial, S.title.tutorialHint);
     this.versus = button(() => this.seek(), S.title.versus, S.title.versusHint);
+    if (this.guide.unread) el("span", "join-new", this.versus, S.title.versusNew);
     this.custom = button(() => this.take("custom"), S.title.custom, S.title.customHint);
 
     this.seats = el("div", "join-seats", card);
@@ -287,7 +294,10 @@ export class JoinScreen {
 
     this.confirm = new Confirm(this.root);
 
-    if (left) void left.then(() => this.refresh());
+    if (left) void left.then(() => {
+      if (sought) this.stale = performance.now() + STALE_MS;
+      void this.refresh();
+    });
     else this.refresh();
     this.show();
   }
@@ -429,6 +439,10 @@ export class JoinScreen {
       const info = await fetchMatch(this.matchId, this.abort.signal, waiting);
       // A server that was started again may have others.
       if (!this.menu?.maps.some((m) => m.scenario === info.scenario)) this.menu = await fetchMenu(this.abort.signal);
+      if (info.searching && performance.now() < this.stale) {
+        if (!this.abort.signal.aborted) this.timer = setTimeout(() => this.refresh(), AGAIN_MS);
+        return;
+      }
       if (!this.dropping && round === this.round) {
         this.info = info;
         this.render();

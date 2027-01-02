@@ -56,10 +56,10 @@ import type { BuildKind, BuildTool, Job, WorksCommand } from "../works";
 import { whole } from "./dom";
 
 export interface GameExits {
-  /** The server refused us for good; go back to the join screen. */
-  fatal(e: ServerError): void;
+  /** The server refused us for good; go back to the join screen. `sought`: an opponent was being looked for in that seat. */
+  fatal(e: ServerError, sought: boolean): void;
   /** The player left on purpose. The promise is kept when the connection is closed: the server has freed the faction by then. */
-  leave(closed: Promise<void>): void;
+  leave(closed: Promise<void>, sought: boolean): void;
 }
 
 /** A stroke being drawn with a building tool. It is apart from the stroke of an army, which the views may take away. */
@@ -311,13 +311,15 @@ export class Game {
 
   constructor(container: HTMLElement, private readonly join: JoinInfo, exits: GameExits, private opening?: Opening) {
     this.root = el("div", "game", container);
-    this.looking = !!join.versus;
-    this.call = new Call(this.looking);
+    this.sought = !!join.sought;
+    this.looking = !!join.versus || this.sought;
+    this.call = new Call(!!join.versus);
     this.cleanup.push(() => this.call.destroy());
     const giveUp = () => {
+      const sought = this.store.status?.searchLeft !== undefined;
       const closed = this.session.stop();
       clearSession(sessionStorage);
-      exits.leave(closed);
+      exits.leave(closed, sought);
     };
     this.topbar = new TopBar(this.root, {
       setPause: (paused) => this.control({ case: "setPause", value: { paused } }),
@@ -485,7 +487,7 @@ export class Game {
         },
         behind: () => this.announce(S.fellBehind, "error", 15_000),
         state: (s) => this.onConn(s),
-        fatal: (e) => exits.fatal(e),
+        fatal: (e) => exits.fatal(e, this.looking && this.sought),
       },
     );
     this.cleanup.push(this.store.subscribe((c) => this.onChange(c)));
@@ -682,6 +684,8 @@ export class Game {
   private readonly call: Call;
   /** An opponent is being looked for, and what became of it is still to be told. */
   private looking: boolean;
+  /** The server had this player in the room as one who looks. */
+  private sought: boolean;
   /** The player did not want to wait for one. */
   private hurried = false;
 
@@ -690,22 +694,40 @@ export class Game {
     const { status, factionId, joined } = this.store;
     if (!status || !joined) return;
     if (status.searchLeft !== undefined) {
-      this.looking = true;
+      this.looking = this.sought = true;
       // Nobody is to wait for one who reads, and the next page is not to begin with it in the middle of the match.
-      if (this.guide.on) this.guide.follow(false);
+      this.guide.putOff();
     }
     if (!this.looking) return;
     if (status.phase === MatchPhase.LOBBY) {
-      // The server was started again meanwhile: it is a lobby like any other.
-      if (c === "snapshot" && status.searchLeft === undefined) this.looking = false;
+      // It was given up while the connection was lost, or the server was started again: it is a lobby like any other.
+      if (c === "snapshot" && status.searchLeft === undefined) {
+        this.looking = false;
+        this.toasts.show(S.versus.dropped, "info", 10_000);
+      }
       return;
     }
     this.looking = false;
-    if (this.guide.on) this.guide.follow(false);
+    this.guide.putOff();
     const rival = status.players.find((p) => p.factionId !== factionId);
-    if (rival) this.toasts.show(S.versus.found(this.who(rival)), "info", 10_000);
-    else if (!this.hurried) this.toasts.show(S.versus.computer, "info", 10_000);
+    const text = rival ? S.versus.found(this.who(rival)) : this.hurried ? "" : S.versus.computer;
+    if (text) {
+      const line = this.log.add(text, "info", clock(this.store.tick));
+      this.whenSeen(() => this.toasts.show(text, "info", 10_000, undefined, () => this.log.missed(line)));
+    }
     this.call.ring(rival ? S.versus.foundTitle : S.versus.computerTitle);
+  }
+
+  /** Now, or when the player is back from another tab: what is up for some seconds would be gone by then. */
+  private whenSeen(show: () => void) {
+    if (!document.hidden) return show();
+    const seen = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", seen);
+      show();
+    };
+    document.addEventListener("visibilitychange", seen);
+    this.cleanup.push(() => document.removeEventListener("visibilitychange", seen));
   }
 
   /**
@@ -2470,7 +2492,7 @@ export class Game {
     this.updateWatching();
     this.result.update(this.store, mine);
     this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start || this.looking || this.store.status?.searchLeft !== undefined, this.guide.on, this.opened);
-    this.search.update(this.store);
+    this.search.update(this.store, this.lost);
     this.nations.update(this.store);
     this.banner.hidden = !this.lost;
     const why = standstill(status, factionId);

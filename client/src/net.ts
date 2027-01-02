@@ -110,6 +110,8 @@ export interface JoinInfo {
   scenario?: string;
   /** Look for an opponent: the server picks the map and the nation. */
   versus?: boolean;
+  /** An opponent was being looked for in that seat when the server was last heard of. */
+  sought?: boolean;
 }
 
 /** What tells a second try of this page from a rival, before the server has given it a token. */
@@ -141,7 +143,7 @@ export function loadSession(storage: SessionStorageLike): SavedSession | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as Partial<SavedSession>;
     if (typeof s.matchId !== "string" || typeof s.faction !== "string" || typeof s.playerName !== "string") return null;
-    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "" };
+    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "", ...(s.sought && { sought: true }) };
   } catch {
     return null;
   }
@@ -469,6 +471,7 @@ export class Session {
         this.seen = null;
         s.welcome(m.msg.value);
         this.join = seatedAs(this.join, m.msg.value);
+        this.join.sought = s.status?.searchLeft !== undefined;
         saveSession(this.opts.storage, { ...this.join, token: m.msg.value.sessionToken });
         break;
       case "snapshot":
@@ -484,6 +487,10 @@ export class Session {
         break;
       case "matchStatus":
         s.setStatus(m.msg.value);
+        if (this.join.sought && s.status?.searchLeft === undefined) {
+          this.join.sought = false;
+          saveSession(this.opts.storage, { ...this.join, token: s.token });
+        }
         break;
       case "commandResult":
         if (plan) s.planned(plan); // of a corps that is not dissolved after all

@@ -94,6 +94,8 @@ export const S = {
     tutorialHint: "컴퓨터를 상대로 한 판을 하면서, 무엇을 누를지 한 단계씩 따라 합니다.",
     versus: "대전 시작",
     versusHint: "지금 상대를 찾는 사람과 같은 조건에서 바로 겨룹니다. 아무도 없으면 컴퓨터와 시작합니다.",
+    /** To one who has not been through the tutorial. */
+    versusNew: "처음이면 튜토리얼부터 하세요.",
     /** Somebody else looks for an opponent: nothing else can be played here until they have found one. */
     sought: "상대를 찾는 사람이 있습니다. 대전 시작을 누르면 바로 겨룹니다.",
     custom: "커스텀 플레이",
@@ -134,6 +136,11 @@ export const S = {
   versus: {
     looking: "상대를 찾는 중",
     left: (seconds: number) => `다른 사람이 대전 시작을 누르면 바로 시작합니다. ${seconds}초 안에 없으면 컴퓨터와 시작합니다.`,
+    /** What is going to be played. */
+    what: (map: string, lasts: string) => `${map} · ${lasts}`,
+    /** The server is not heard of: for how long it still looks, nobody knows. */
+    lost: "연결이 끊겼습니다. 다시 잇는 중입니다.",
+    dropped: "연결이 끊겨 상대 찾기를 거두었습니다.",
     now: "바로 컴퓨터와 시작",
     stop: "그만두기",
     found: (who: string) => `상대를 찾았습니다: ${who}`,

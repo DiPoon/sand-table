@@ -18,7 +18,7 @@ const open = async (browser: Browser, baseURL: string, name: string) => {
   await page.goto("/");
   return page;
 };
-const way = (page: Page, name: string) => page.locator(".join-way", { hasText: name });
+const way = (page: Page, name: string) => page.locator(".join-way").filter({ has: page.locator("strong", { hasText: name }) });
 const match = (page: Page) => page.evaluate(() => {
   const { status, static: st } = window.sandtable.store;
   return { map: status!.scenario, phase: status!.phase, paused: status!.paused, players: status!.players.length, opponents: status!.opponents.length, limit: status!.timeLimit, nations: st!.factions.map((f) => f.name) };
@@ -33,16 +33,18 @@ const hide = (page: Page, hidden: boolean) => page.evaluate((hidden) => {
 test("two who look for an opponent play each other at once", async ({ browser }) => {
   const a = await open(browser, url(8195), "민수");
   await test.step("one press, and it can be given up", async () => {
+    await expect(way(a, "대전 시작")).toContainText("처음이면 튜토리얼부터 하세요.");
     await way(a, "대전 시작").click();
     await expect(a.locator(".search")).toBeVisible();
     await expect(a.locator(".search-left")).toHaveText(/^다른 사람이 대전 시작을 누르면 바로 시작합니다\. \d+초 안에 없으면 컴퓨터와 시작합니다\.$/);
+    await expect(a.locator(".search-what")).toHaveText("대칭 지도 · 10분");
     await expect(a.locator(".lobby")).toBeHidden();
     await shot(a, "looking");
     await expect(a.getByRole("button", { name: "바로 컴퓨터와 시작" })).toBeEnabled();
     expect(await a.evaluate(() => {
-      const { search, store } = window.sandtable as unknown as { search: { update(of: object): void }; store: { status: object } };
+      const { search, store } = window.sandtable as unknown as { search: { update(of: object, lost: boolean): void }; store: { status: object } };
       const off = (joined: boolean) => {
-        search.update({ status: store.status, joined });
+        search.update({ status: store.status, joined }, false);
         return document.querySelector(".search .primary")!.matches(":disabled");
       };
       return [off(false), off(true)];
@@ -50,9 +52,46 @@ test("two who look for an opponent play each other at once", async ({ browser })
     const left = async () => Number((await a.locator(".search-left").textContent())!.match(/(\d+)초/)![1]);
     const first = await left();
     await expect.poll(left, "it counts").toBeLessThan(first - 1);
+    await test.step("nothing is counted or pressed while the connection is lost", async () => {
+      await a.context().setOffline(true);
+      await expect(a.locator(".search-left")).toHaveText("연결이 끊겼습니다. 다시 잇는 중입니다.", { timeout: 20_000 });
+      await expect(a.getByRole("button", { name: "바로 컴퓨터와 시작" })).toBeDisabled();
+      await shot(a, "lost");
+      await a.context().setOffline(false);
+    });
+  });
+
+  await test.step("one who was away for too long is told that it was given up", async () => {
+    // Back in time it goes on, and else the title says so.
+    const dropped = a.locator(".join-message", { hasText: "상대 찾기를 거두었습니다" });
+    await expect(a.locator(".search .primary:enabled").or(dropped)).toBeVisible({ timeout: 20_000 });
+    if (await dropped.isVisible()) await way(a, "대전 시작").click();
+    await expect(a.getByRole("button", { name: "바로 컴퓨터와 시작" })).toBeEnabled({ timeout: 20_000 });
+    await a.goto("about:blank");
+    await expect.poll(async () => (await (await a.request.get(`${url(8195)}/api/match?id=default`)).json()).searching ?? false).toBe(false);
+    await a.goto("/");
+    await expect(a.locator(".join-message")).toHaveText("연결이 끊겨 상대 찾기를 거두었습니다.");
+    await expect(way(a, "대전 시작"), "the tutorial is still to be done").toContainText("처음이면 튜토리얼부터 하세요.");
+    await way(a, "대전 시작").click();
+    await expect(a.locator(".search")).toBeVisible();
+  });
+
+  await test.step("one who gives it up is not told that somebody looks", async () => {
+    await a.evaluate(() => {
+      const told = ((window as unknown as { told: string[] }).told = [] as string[]);
+      new MutationObserver(() => told.push(document.querySelector(".join-status")?.textContent ?? "")).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    // The first answer is from before the server has seen the player go.
+    const before = await (await a.request.get(`${url(8195)}/api/match?id=default`)).json();
+    expect(before.searching).toBe(true);
+    let stale = 0;
+    await a.route("**/api/match?*", (route) => (stale++ ? route.continue() : route.fulfill({ json: before })));
     await a.getByRole("button", { name: "그만두기" }).click();
     await expect(way(a, "커스텀 플레이")).toBeEnabled();
     await expect(a.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳");
+    expect(await a.evaluate(() => (window as unknown as { told: string[] }).told.filter((t) => t.includes("상대를 찾는 사람")))).toEqual([]);
+    expect(stale).toBeGreaterThan(1);
+    await a.unroute("**/api/match?*");
   });
 
   const b = await open(browser, url(8195), "영희");
@@ -90,6 +129,7 @@ test("two who look for an opponent play each other at once", async ({ browser })
     await way(b, "대전 시작").click();
     for (const page of [a, b]) await running(page);
     await expect(a).toHaveTitle("상대를 찾았습니다!");
+    await expect(a.locator(".toast", { hasText: "상대를 찾았습니다" }), "it waits for the player to be back").toHaveCount(0);
     await hide(a, false);
     await expect(a).toHaveTitle("sandtable");
     await expect(b).toHaveTitle("sandtable");
@@ -103,6 +143,8 @@ test("two who look for an opponent play each other at once", async ({ browser })
       expect(await page.evaluate(() => window.sandtable.store.armies.filter((a) => !a.field).map((a) => a.name))).toEqual(["제1군단", "제2군단", "제3군단"]);
     }
     await shot(b, "found");
+    await a.getByRole("button", { name: "지난 알림" }).click();
+    await expect(a.locator(".notice-log li", { hasText: "상대를 찾았습니다: 영희" })).toBeVisible();
   });
   for (const page of [a, b, c]) await page.context().close();
 });
