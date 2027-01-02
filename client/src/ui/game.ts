@@ -19,7 +19,7 @@ import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
 import { dropOldPlans, Played } from "../played";
 import { type Handed, type HandOver, handOverFrom } from "../charge";
-import { clearSession, type ClientMsg, type ConnState, defaultURL, type JoinInfo, type Measured, note, Session } from "../net";
+import { clearSession, type ClientMsg, type ConnState, defaultURL, loadSession, type JoinInfo, type Measured, note, Session } from "../net";
 import { staffLoader } from "../staff";
 import { metered, timed } from "../perf";
 import { type ArmyCommand, assignable, covers, frontSize, independent, type Move, orderCommand, sharers, startable, stoppable, stopsOf, Stroke, type Tool } from "../ops";
@@ -33,7 +33,7 @@ import { ArmyBar } from "./armies";
 import { CellsPanel, cellsAt, nationsList } from "./cells";
 import { sat } from "../returning";
 import { Confirm } from "./confirm";
-import { el } from "./dom";
+import { el, setText } from "./dom";
 import { GuideCard } from "./guide";
 import type { Opening } from "./join";
 import { Lobby } from "./lobby";
@@ -191,6 +191,10 @@ export class Game {
   /** Stays up while the match goes on without a staff, or with one that holds the page up: a reload helps both. */
   private readonly staffless: HTMLElement;
   private conn: ConnState = "connecting";
+  /** The player asks for the first time to be let in: it says so at once, before the server is heard. */
+  private newcomes: boolean;
+  /** Who is waited for to let the player in. */
+  private readonly awaitedOf: HTMLElement;
   private lost = false; // the connection dropped and we are trying to get it back
   private geo: MapGeometry | null = null;
   private mapOf: StaticInfo | null = null;
@@ -449,7 +453,8 @@ export class Game {
     this.awaited = el("div", "banner asking", wrap);
     this.awaited.setAttribute("role", "status");
     this.awaited.hidden = true;
-    el("span", undefined, this.awaited, S.asking.wait(join.beside ? (join.askedOf ?? "") : ""));
+    this.awaitedOf = el("span", undefined, this.awaited);
+    this.newcomes = !!join.beside && !loadSession(sessionStorage);
     el("button", "", this.awaited, S.asking.stop).addEventListener("click", leave);
     this.stopped = el("div", "banner stopped", wrap);
     this.stopped.setAttribute("role", "status");
@@ -940,7 +945,7 @@ export class Game {
     };
     this.confirm.ask({
       title: S.surrenderAsk,
-      text: () => (canStill() ? S.surrenderText : null),
+      text: () => (canStill() ? [...(this.store.charge ? [S.charge.surrenderShared(this.store.charge.others.map((p) => p.name))] : []), S.surrenderText].join(" ") : null),
       yes: S.surrenderYes,
       no: S.surrenderNo,
       then: () => {
@@ -2246,7 +2251,9 @@ export class Game {
   private tellShared(seq: number, army: Army, front: Mission) {
     const { others, cells, fields, on } = sharers(army, front, this.hl.armies);
     if (!others.length) return;
-    const text = S.sharedFront(others.map((a) => a.name), cells, fields, on);
+    const holders = others.map((a) => this.store.holderOf(a));
+    const names = others.map((a, i) => (holders[i] ? S.charge.of(holders[i].name, a.name) : a.name));
+    const text = holders.some((h) => h) ? S.sharedWithPartner(names, cells) : S.sharedFront(names, cells, fields, on);
     this.whenTaken([seq], () => this.toasts.show(text, "info", 10_000));
   }
 
@@ -2323,7 +2330,8 @@ export class Game {
   private showPreview() {
     const { hover } = this.hl;
     const army = this.hl.armies.find((a) => a.id === this.army);
-    const unit = this.store.charge && !this.army ? this.store.division([...this.selected][0]) : undefined;
+    const units = this.store.charge && !this.army ? [...this.selected].map((id) => this.store.division(id)).filter((d) => d !== undefined) : [];
+    const unit = units.find((d) => this.store.isMine(d)) ?? units[0]; // those of others picked with them do not go
     const holder = (army && this.store.holderOf(army)) ?? (unit?.own ? this.store.holderOf(unit) : null);
     let text = holder && this.picked.size < 2 ? (army ? S.charge.corps : S.charge.units)(holder.name)
       : this.tool ? (this.erasing ? S.eraseHint : S.hintTool[this.tool])
@@ -2400,9 +2408,12 @@ export class Game {
     const st = store.static;
     const troops = this.army ? sections(store, this.commanded()).flatMap((s) => s.divisions.map((d) => d.id)) : this.troops();
     const fleet = !troops.length && this.selected.size > 0;
-    const ids = (fleet ? [...this.selected] : troops).filter((id) => store.division(id));
+    const known = (fleet ? [...this.selected] : troops).filter((id) => store.division(id));
+    // Of what several lead only the player's own goes.
+    const mine = store.charge ? known.filter((id) => store.isMine(store.division(id)!)) : known;
+    const ids = mine.length ? mine : known;
     if (!st || !ids.length) return null;
-    const holder = this.army ? (this.holds(this.army) ? store.holderOf(store.army(this.army)!) : null) : store.holderOf(store.division(ids[0])!);
+    const holder = store.holderOf(store.division(ids[0])!);
     if (holder) return { text: (this.army ? S.charge.corps : S.charge.units)(holder.name), invalid: true };
     const none = { text: S.reject[RejectReason.NO_PATH], invalid: true };
     if (!st.reachable(dest)) return none;
@@ -2510,7 +2521,10 @@ export class Game {
 
   private onConn(s: ConnState) {
     this.conn = s;
-    if (s === "closed") this.lost = true;
+    if (s === "closed") {
+      this.lost = true;
+      this.newcomes = false;
+    }
     if (s === "open") this.lost = false;
     else this.steady = false;
     this.updateChrome();
@@ -2539,8 +2553,11 @@ export class Game {
     this.nations.update(this.store);
     this.party.update(this.store);
     this.party.root.hidden ||= this.lost || status?.phase !== MatchPhase.RUNNING; // the lobby has them too
-    this.banner.hidden = !this.lost;
-    this.awaited.hidden = this.lost || !this.join.beside || this.store.token !== "";
+    // A server that was started again has forgotten the player, and waits for the other to let them in. It is there.
+    const asking = this.session.asking || (this.newcomes && this.store.token === "");
+    this.banner.hidden = !this.lost || asking;
+    this.awaited.hidden = !asking;
+    setText(this.awaitedOf, S.asking.wait(this.store.charge?.others[0]?.name ?? this.join.askedOf ?? ""));
     const why = standstill(status, this.store);
     this.stopped.hidden = this.lost || why?.kind !== "unattended";
     const text = why && why.kind !== "unattended" ? this.standstillText(why) : "";

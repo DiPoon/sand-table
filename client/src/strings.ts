@@ -64,6 +64,12 @@ export function subject(name: string): string {
   return `${name}${final === null ? "이(가)" : final ? "이" : "가"}`;
 }
 
+/** Who something is done with: "과" after a consonant, "와" after a vowel. */
+function along(name: string): string {
+  const final = finalOf(name);
+  return `${name}${final === null ? "과(와)" : final ? "과" : "와"}`;
+}
+
 /** What something is done to: "을" after a consonant, "를" after a vowel. */
 export function object(name: string): string {
   const final = finalOf(name);
@@ -1555,6 +1561,9 @@ export const S = {
     `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}${{ border: "도 이 국경을", coast: "도 이 해안을", both: "도 이 국경과 해안을" }[on]} 맡고 있습니다(겹치는 곳 ${cells}칸). ${fields
       ? "야전군의 작전을 따르는 군단끼리만 구간을 나누므로 같은 칸에 겹쳐 섭니다. 함께 나누려면 한 야전군에 넣고, 군단에 따로 건 전선은 취소하세요."
       : "군단마다 맡은 곳 전체에 서므로 같은 칸에 겹쳐 섭니다. 구간을 나누려면 야전군으로 묶어 맡기세요."}`,
+  /** The same where somebody else leads one of them: a field army is made of what one player leads. */
+  sharedWithPartner: (names: string[], cells: number) =>
+    `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` 외 ${names.length - 2}곳` : ""}도 같은 곳을 맡고 있습니다(겹치는 곳 ${cells}칸). 맡은 사람이 다르면 구간을 나누지 않아 같은 칸에 겹쳐 섭니다. 나눠 지키려면 한 사람이 맡아 야전군으로 묶거나, 지역 점령으로 구간을 나누세요.`,
   noPreview: "미리보기를 준비하는 중입니다. 명령은 내릴 수 있습니다.",
   previewFailed: "미리보기를 띄우지 못했습니다. 명령은 내릴 수 있고, 맡은 곳은 계획에 보입니다.",
   emptyOccupation: "마지막 칸을 지우면 지역 점령 명령을 취소합니다.",
@@ -1658,15 +1667,25 @@ export const S = {
     holderHint: "맡은 사람을 바꿉니다. 하던 작전은 그대로 이어집니다.",
     holderFixed: "내가 맡은 것만 넘길 수 있습니다.",
     seat: (name: string, me: boolean, present: boolean) => `${name}${me ? " (나)" : ""}${present ? "" : " · 끊김"}`,
-    mixed: "여럿이 나눠 맡음",
+    mixed: "나눠 맡음",
     leads: (name: string) => `${subject(name)} 맡음`,
     corps: (name: string) => `${subject(name)} 맡은 군단입니다`,
     units: (name: string) => `${subject(name)} 맡은 부대입니다`,
+    of: (name: string, corps: string) => `${name}의 ${corps}`,
+    /** Of corps picked together, `mine` of which are the player's. Short: a line more would change the size of the map. */
+    someCorps: (mine: number) => `내 군단 ${mine}개만 따릅니다`,
+    someCorpsHint: (name: string) => `${name}의 군단이 섞여 있습니다. 명령은 내 군단에만 갑니다`,
+    surrenderShared: (names: string[]) => `${along(names.join(", "))} 함께 맡은 나라입니다.`,
+    /** To those who did not do it. */
+    surrendered: (name: string) => `${subject(name)} 항복을 정했습니다.`,
     works: (name: string) => `짓기와 생산, 보급은 ${subject(name)} 맡고 있습니다`,
     production: "생산과 보급",
     share: "맡을 군단",
     shareHint: "군단마다 맡을 사람을 고르세요. 시작한 뒤에도 바꿀 수 있습니다.",
     asks: (name: string, nation: string) => `${subject(name)} ${object(nation)} 함께 맡고 싶어 합니다`,
+    /** Somebody with the name of one who is away. `has`: something is left to them. */
+    returns: (name: string, has: boolean) => `${name}의 이름으로 다시 들어오려는 사람이 있습니다. 받으면 ${name}의 자리에 앉${has ? "고, 맡았던 것을 그대로 가집니다" : "습니다"}`,
+    giveBack: "받기",
     accept: "함께 맡기",
     refuse: "거절",
     /** `dealer`: who can give something, or "" if that is the player. */

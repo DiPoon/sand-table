@@ -8,7 +8,7 @@ import { abandon } from "../abandon";
 import { Guide, teaches } from "../guide";
 import type { JoinInfo } from "../net";
 import { factionColor } from "../palette";
-import { names, ownSeat, playedHere, unnamed } from "../returning";
+import { lostIn, names, ownSeat, playedHere, unnamed } from "../returning";
 import { seatedHere } from "../seat";
 import { S } from "../strings";
 import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
@@ -33,7 +33,7 @@ export interface MatchInfo {
   tick: number;
   /** The name of the host, if anybody is connected. */
   host?: string;
-  /** `away`: whose seat it is that is free, as their connection is lost. */
+  /** `away`: whose seat it is that is free, as their connection is lost. The others who led it with that one are `missing`. */
   factions: { key: string; name: string; taken: boolean; player?: string; away?: string; opponent?: boolean;
     /** Who leads it together with `player`, and who did and is away. `shares`: somebody new can ask to. */
     partners?: string[]; missing?: string[]; shares?: boolean }[];
@@ -61,7 +61,7 @@ export const unopened = ({ phase, host, factions }: MatchInfo) => phase === "LOB
  * `mine`: as for `noRoom`.
  */
 export const forsaken = ({ phase, factions }: MatchInfo, mine: string[]) =>
-  phase !== "LOBBY" && factions.every((f) => (f.taken ? f.opponent : !f.away || mine.includes(f.away)));
+  phase !== "LOBBY" && factions.every((f) => (f.taken ? f.opponent : lostIn(f).every((name) => mine.includes(name))));
 
 /** What was picked for the match before joining, as in the lobby. `start`: it is to start as soon as the player is in, without a stop there. */
 export interface Opening { timeLimit: number; fill: boolean; start: boolean }
@@ -81,7 +81,7 @@ export function noRoom({ phase, host, factions }: MatchInfo, said: Room, mine: s
     return { kind: "full", text: why };
   }
   if (factions.some((f) => !f.taken && !f.away)) return said.kind ? { kind: "over", text: S.noRoom.over } : said;
-  const away = factions.flatMap((f) => (!f.taken && f.away) || []);
+  const away = factions.flatMap((f) => (f.taken ? [] : lostIn(f)));
   const theirs = away.some((name) => mine.includes(name));
   // Only the seat of somebody who is lost: it can be taken, but it is not for this to send anybody there. Without a host there is
   // nobody to ask for a new match.
@@ -146,6 +146,8 @@ export class JoinScreen {
   private asking = "";
   /** The nation that this browser played in the match that is there, or "". */
   private own = "";
+  /** The nation somebody is in where a seat beside them is theirs, or "". */
+  private beside = "";
   /** The nation under the pointer, on the map or in the list, by its ID. 0 = none. */
   private over = 0;
   private map: JoinMap | null = null;
@@ -417,7 +419,8 @@ export class JoinScreen {
     }
     if (news.length) this.message.textContent = news.join(" ");
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
-    this.choice ||= this.own;
+    this.beside = this.way === "guest" ? (info.factions.find((f) => f.taken && !f.opponent && seatIn(f, mine))?.key ?? "") : "";
+    this.choice ||= this.own || this.beside;
     this.room = noRoom(info, this.room, mine);
     this.full.hidden = !this.room.kind;
     if (this.full.textContent !== this.room.text) this.full.textContent = this.room.text;
@@ -436,11 +439,11 @@ export class JoinScreen {
       const asks = asksFor(f, mine);
       button.disabled = f.taken && !asks;
       button.setAttribute("aria-checked", String(f.key === this.choice));
-      state.textContent = f.opponent ? S.takenByOpponent : asks ? (seatIn(f, mine) ? S.title.own : S.askToShare) : f.taken ? S.takenBy(peopleIn(f).join(" · ")) : f.key === this.own ? S.title.own : f.away ? S.seatOf(f.away) : S.free;
+      state.textContent = f.opponent ? S.takenByOpponent : asks ? (seatIn(f, mine) ? S.title.own : S.askToShare) : f.taken ? S.takenBy(peopleIn(f).join(" · ")) : f.key === this.own ? S.title.own : f.away ? S.seatOf(lostIn(f).join(" · ")) : S.free;
       people.textContent = asks ? peopleIn(f).join(" · ") : "";
-      state.title = asks ? S.sharedHint(peopleIn(f)[0]) : f.away && !f.taken && f.key !== this.own ? S.seatOfHint(f.away) : "";
+      state.title = asks ? S.sharedHint(peopleIn(f)[0]) : f.away && !f.taken && f.key !== this.own ? S.seatOfHint(lostIn(f).join(", ")) : "";
     });
-    if (comes && this.own) this.button.focus();
+    if (comes && (this.own || this.beside)) this.button.focus();
     else if (comes && !this.name.value) this.name.focus();
     this.highlight();
     if (this.mapOf !== keys && !this.loading) void this.loadMap(keys);
@@ -520,7 +523,7 @@ export class JoinScreen {
     if (!way || !info) return;
     const name = this.name.value.trim();
     // Who starts at once is seen by nobody for now, and who goes on with that is known. The others want to know who it is.
-    if (!name && (way === "guest" ? !this.own || this.choice !== this.own : !start)) {
+    if (!name && (way === "guest" ? !this.choice || ![this.own, this.beside].includes(this.choice) : !start)) {
       this.message.textContent = S.nameRequired;
       this.name.focus();
       return;

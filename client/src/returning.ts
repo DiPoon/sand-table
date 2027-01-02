@@ -23,8 +23,11 @@ interface Room {
   match_key: string;
   phase: string;
   host?: string;
-  factions: { key: string; taken: boolean; away?: string }[];
+  factions: { key: string; taken: boolean; away?: string; missing?: string[] }[];
 }
+
+/** Whose seats a nation is that nobody is in, as far as the server knows. */
+export const lostIn = ({ away, missing }: Pick<Room["factions"][number], "away" | "missing">): string[] => (away ? [away, ...(missing ?? [])] : []);
 
 /** Remembers the match this browser is in, and the nation. */
 export function sat(storage: Storage, matchKey: string, faction: string) {
@@ -44,7 +47,7 @@ export function playedHere(storage: Storage, { match_key, factions }: Pick<Room,
 export function ownSeat(storage: Storage, room: Room, mine: string[]): string {
   const { phase, host, factions } = room;
   if (phase === "LOBBY") return "";
-  const left = factions.find((f) => !f.taken && f.away && mine.includes(f.away));
+  const left = factions.find((f) => !f.taken && lostIn(f).some((name) => mine.includes(name)));
   if (left) return left.key;
   if (host || factions.some((f) => f.away)) return "";
   const last = playedHere(storage, room);

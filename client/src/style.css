@@ -1368,6 +1368,10 @@ input {
   width: max-content;
   max-width: calc(100% - 24px);
 }
+/* As high as that line is, with the button it has. */
+.mapwrap:has(.banner.stopped:not([hidden])) > .party-rows {
+  top: calc(54px + var(--note-down));
+}
 .party-row {
   display: flex;
   align-items: center;

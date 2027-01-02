@@ -600,7 +600,11 @@ export class ArmyBar {
     const armyId = army.id;
     const head = army.queue[0];
     const holder = store.holderOf(army);
-    this.slot.textContent = holder ? S.charge.corps(holder.name) : editing >= 0 ? S.edit(editing) : head ? S.append : S.newOrder;
+    const picked = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
+    const commanded = picked.filter((a) => !store.holderOf(a));
+    const partner = picked.map((a) => store.holderOf(a)).find((h) => h !== null);
+    this.slot.textContent = partner && commanded.length && editing < 0 ? S.charge.someCorps(commanded.length) : holder ? S.charge.corps(holder.name) : editing >= 0 ? S.edit(editing) : head ? S.append : S.newOrder;
+    this.slot.title = partner && commanded.length ? S.charge.someCorpsHint(partner.name) : "";
     this.slot.classList.toggle("theirs", holder !== null);
     this.slot.hidden = tool === "sector";
     this.slot.classList.toggle("editing", editing >= 0);
@@ -611,8 +615,6 @@ export class ArmyBar {
     this.brush.setAttribute("aria-pressed", String(!erase));
     this.erase.setAttribute("aria-pressed", String(erase));
     this.size.value = String(state.size);
-    const picked = state.picked.size ? plans.filter((a) => state.picked.has(a.id)) : [army];
-    const commanded = picked.filter((a) => !store.holderOf(a));
     for (const e of this.ofOwn) e.inert = holder !== null;
     this.actionsRow.classList.toggle("led-by-several", store.charge !== null);
     this.runs.inert = this.create.inert = !commanded.length;
@@ -662,7 +664,7 @@ export class ArmyBar {
         plans.filter((a) => a.parent === parent).length === commanded.length;
       this.create.disabled = together || commanded.some((a) => store.plans.creating(a.id));
       this.parent.onchange = () => this.actions.send({ case: "attachCorps", value: { armyId, field: Number(this.parent.value) } });
-      this.create.textContent = !together && this.create.disabled ? S.creating : several ? S.groupCorps(several) : S.createField;
+      this.create.textContent = !together && this.create.disabled ? S.creating : several && (several > 1 || !partner) ? S.groupCorps(several) : S.createField;
     }
     this.showOrders(store, army, plans, editing);
   }

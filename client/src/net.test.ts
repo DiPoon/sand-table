@@ -333,6 +333,33 @@ describe("Session", () => {
     expect(FakeSocket.all).toHaveLength(2);
   });
 
+  it("says that it waits to be let in, once a server that was started again holds it for the other", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    welcomeAndSnapshot(ws, "tok1", 5n);
+    vi.advanceTimersByTime(1000);
+    expect(session.asking, "the match is joined").toBe(false);
+    const seats = ["alice", "bob"].map((name, i) => ({ seat: i + 1, name, present: true }));
+    ws.deliver({ msg: { case: "charges", value: { tick: 5n, seats, commander: 1, actingCommander: 1, actingPersonnel: 1, works: 1 } } });
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[1];
+    back.open();
+    expect(hello(back).beside).toBe(true);
+    expect(session.asking).toBe(false);
+    vi.advanceTimersByTime(1000);
+    expect([session.asking, states.at(-1)]).toEqual([true, "connecting"]);
+    back.drop();
+    expect(session.asking, "the server is gone").toBe(false);
+    vi.advanceTimersByTime(2000);
+    const again = FakeSocket.all[2];
+    again.open();
+    vi.advanceTimersByTime(1000);
+    expect(session.asking).toBe(true);
+    welcomeAndSnapshot(again, "tok2", 5n);
+    expect([session.asking, session.state]).toEqual([false, "open"]);
+  });
+
   it("numbers commands", () => {
     const ws = FakeSocket.all[0];
     ws.open();

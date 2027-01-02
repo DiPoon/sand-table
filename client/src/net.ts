@@ -130,7 +130,7 @@ export function loadSession(storage: SessionStorageLike): SavedSession | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as Partial<SavedSession>;
     if (typeof s.matchId !== "string" || typeof s.faction !== "string" || typeof s.playerName !== "string") return null;
-    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "", ...(s.beside === true && { beside: true }) };
+    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "", ...(s.beside === true && { beside: true }), ...(typeof s.askedOf === "string" && { askedOf: s.askedOf }) };
   } catch {
     return null;
   }
@@ -159,7 +159,7 @@ function loadDecided(storage: SessionStorageLike): Decided | null {
 export type ConnState = "connecting" | "open" | "closed";
 
 export interface SessionEvents {
-  /** Connection state changed. "closed" also when the server was silent for too long. */
+  /** Connection state changed, or `asking` did. "closed" also when the server was silent for too long. */
   state?(s: ConnState): void;
   commandResult?(r: CommandResult): void;
   /** A non-fatal error; the connection stays open. */
@@ -245,6 +245,8 @@ export class Session {
   private seen: Seen | null = null;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
+  /** Whether the server waits for who leads the nation to let us in: on first joining, and after it has forgotten us. */
+  asking = false;
 
   constructor(
     private readonly store: Store,
@@ -383,7 +385,10 @@ export class Session {
     switch (t.kind) {
       case "state":
         this.wired = t.state === "open" || t.wired;
-        this.setState(t.state);
+        this.setState(t.state, false);
+        break;
+      case "asking":
+        this.setState(this.state, true);
         break;
       case "message": {
         if (t.answered !== undefined) note(this.measured.answers, t.answered);
@@ -474,12 +479,12 @@ export class Session {
         this.events.commandResult?.(m.msg.value);
         break;
       case "charges": {
-        const others = m.msg.value.seats.length > 1;
         s.setCharges(m.msg.value);
         if (plan && s.settled) s.planned(plan);
         // Should the token be of no use when this tab comes back, as after a new start of the server, the other may have come first.
         const saved = loadSession(this.opts.storage);
-        if (saved && others !== !!saved.beside) saveSession(this.opts.storage, { ...saved, beside: others });
+        const other = m.msg.value.seats.find((p) => p.seat !== s.seat);
+        if (saved && (!!other !== !!saved.beside || other?.name !== saved.askedOf)) saveSession(this.opts.storage, { ...saved, beside: !!other, askedOf: other?.name });
         break;
       }
       case "partnerPlans":
@@ -496,9 +501,10 @@ export class Session {
     this.events.message?.(m);
   }
 
-  private setState(s: ConnState) {
-    if (this.state === s) return;
+  private setState(s: ConnState, asking = false) {
+    if (this.state === s && this.asking === asking) return;
     this.state = s;
+    this.asking = asking;
     this.events.state?.(s);
   }
 

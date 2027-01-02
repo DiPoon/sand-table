@@ -110,10 +110,16 @@ export function rowsOf(store: Store): PartyRow[] {
   const running = status?.phase === MatchPhase.RUNNING;
   if (!running && status?.phase !== MatchPhase.LOBBY) return [];
   const nation = st?.faction(store.factionId);
+  // By the name alone: whoever gives the name of one who is away gets that seat, and it may be somebody else.
+  const seatOf = (name: string) => charge?.others.find((p) => !p.present && name && p.name === name);
+  const claims = (name: string) => {
+    const seat = seatOf(name);
+    return seat && charge && S.charge.returns(name, !isNothing(charge.allOf(seat.seat)));
+  };
   const rows = requests.map(({ request, name }): PartyRow => ({
-    key: `request ${request}`, text: S.charge.asks(name, nation?.name || nation?.key || "?"),
+    key: `request ${request}`, text: claims(name) ?? S.charge.asks(name, nation?.name || nation?.key || "?"),
     buttons: [
-      { label: S.charge.accept, primary: true, act: (actions) => actions.answer(request, true) },
+      { label: seatOf(name) ? S.charge.giveBack : S.charge.accept, primary: true, act: (actions) => actions.answer(request, true) },
       { label: S.charge.refuse, act: (actions) => actions.answer(request, false) },
     ],
   }));
@@ -122,6 +128,8 @@ export function rowsOf(store: Store): PartyRow[] {
   const dealer = charge.partner(charge.actingPersonnel);
   if (isNothing(charge.allOf(charge.me))) rows.push({ key: "nothing", text: S.charge.nothing(deals ? "" : (dealer?.name ?? "")), buttons: [] });
   for (const { seat, name, present } of deals ? charge.others : []) {
+    // Taking over stands apart from the answer to one who wants that very seat.
+    if (requests.some((r) => seatOf(r.name)?.seat === seat)) continue;
     const all = charge.allOf(seat);
     if (present === isNothing(all)) rows.push(present
       ? { key: `idle ${seat}`, text: S.charge.idle(name), buttons: [] }

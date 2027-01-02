@@ -59,6 +59,8 @@ const CHOSEN = "#fff6c8";
 const PATH_PAD = 12;
 /** How strong the operations are drawn of those who lead the nation with the player: they are there, and not the player's to change. */
 const THEIRS = 0.35;
+/** What the counters of their divisions are made of, and the edge and the number of a marker with none but theirs. */
+const THEIR_PAPER = "#b9b3a5";
 /** The hubs that can raise a division, while the player chooses one. */
 const OFFERED = "#8dff7a";
 const FACTORY = "#3d3a52";
@@ -171,6 +173,8 @@ interface PlacedStack extends Box {
   selected: boolean;
   /** The colour of the corps in hand, if any of its divisions is here. */
   mark: string | null;
+  /** Of the player's nation, and led by others all of them. */
+  theirs: boolean;
 }
 
 /** A name on the map as last drawn, with the crossed swords of a battle beside it, or those alone. */
@@ -1152,7 +1156,7 @@ export class Renderer {
     const draw = (p: PlacedCounter) => {
       if (this.offScreen({ x: p.x + p.w / 2, y: p.y + p.h / 2 }, p.w)) return;
       if (p.d.own && members.has(p.d.army)) this.drawArmyMark(p.x, p.y, p.w, p.h, armyColor(store, p.d.army));
-      this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id), store.afloat(p.d));
+      this.drawCounter(p.d, p.x, p.y, p.w, p.h, hl.selected.has(p.d.id), store.afloat(p.d), p.d.own && !store.isMine(p.d));
       this.drawState(this.stateOf(store, p.d), p.x + p.w - 2, p.y + 1, Math.round(Math.max(6, p.w * 0.21)));
     };
     for (const p of placed) if (!hl.selected.has(p.d.id)) draw(p);
@@ -1304,6 +1308,7 @@ export class Renderer {
         ...cam.toScreen(stack.at), ...size, size: font, stack, text,
         selected: chosen > 0,
         mark: marked ? armyColor(store, marked.army) : null,
+        theirs: !!store.charge && stack.members.every((d) => d.own && !store.isMine(d)),
       };
     });
     // Off the great factories too: they are what a march is for. In a corner of the screen there is
@@ -1356,7 +1361,7 @@ export class Renderer {
     for (const m of marks) {
       if (this.offScreen(m, m.w)) continue;
       if (m.mark) this.drawArmyMark(m.x - m.w / 2, m.y - m.h / 2, m.w, m.h, m.mark);
-      const key = `stack ${m.stack.faction} ${m.stack.apart} ${m.w} ${m.h} ${m.text} ${m.selected}`;
+      const key = `stack ${m.stack.faction} ${m.stack.apart} ${m.w} ${m.h} ${m.text} ${m.selected} ${m.theirs}`;
       this.stamps.put(key, m.x, m.y, m.w + 16, m.h + 16, (to) => paintStack(to, m));
       if (m.stack.members.some((d) => this.stateOf(store, d) === "fighting")) this.drawState("fighting", m.x + m.w / 2 - 1, m.y - m.h / 2 + 1, 6);
     }
@@ -1642,7 +1647,7 @@ export class Renderer {
     c.restore();
   }
 
-  private drawCounter(d: Division, x: number, y: number, w: number, h: number, selected: boolean, afloat: boolean) {
+  private drawCounter(d: Division, x: number, y: number, w: number, h: number, selected: boolean, afloat: boolean, theirs: boolean) {
     const c = this.ctx;
     const type = this.st!.unitTypes[d.type];
     const pad = 3;
@@ -1655,7 +1660,7 @@ export class Renderer {
     // A retreating division is drawn see-through.
     c.globalAlpha = d.retreating ? 0.45 : 1;
     const boat = afloat && !type?.naval; // a division on its way stands on a hull
-    this.stamps.put(`counter ${d.type} ${d.faction} ${w} ${boat}`, x + w / 2, y + h / 2, w + 24, h + 24, (to) => {
+    this.stamps.put(`counter ${d.type} ${d.faction} ${w} ${boat} ${theirs}`, x + w / 2, y + h / 2, w + 24, h + 24, (to) => {
       const color = factionColor(d.faction);
       if (boat) {
         hull(to, w + 14, h / 2 - 3, 11, 9);
@@ -1668,7 +1673,7 @@ export class Renderer {
       to.shadowColor = "rgba(0, 0, 0, 0.45)";
       to.shadowBlur = 4;
       to.shadowOffsetY = 1;
-      to.fillStyle = "#f4f1e9";
+      to.fillStyle = theirs ? THEIR_PAPER : "#f4f1e9";
       roundRect(to, -w / 2, -h / 2, w, h, 3);
       to.fill();
       to.shadowColor = "transparent";
@@ -2106,7 +2111,7 @@ function paintState(c: CanvasRenderingContext2D, state: State, r: number) {
 
 const stackFont = (size: number) => `700 ${size}px ${FONT}`;
 
-function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, selected }: PlacedStack) {
+function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, selected, theirs }: PlacedStack) {
   if (selected) {
     c.fillStyle = CHOSEN;
     roundRect(c, -w / 2 - 4, -h / 2 - 4, w + 8, h + 8, 8);
@@ -2120,12 +2125,12 @@ function paintStack(c: CanvasRenderingContext2D, { stack, w, h, text, size, sele
   c.strokeStyle = INK;
   c.stroke();
   c.lineWidth = 1.75;
-  c.strokeStyle = "#ffffff";
+  c.strokeStyle = theirs ? THEIR_PAPER : "#ffffff";
   c.stroke();
   c.font = stackFont(size);
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillStyle = "#ffffff";
+  c.fillStyle = theirs ? THEIR_PAPER : "#ffffff";
   c.fillText(text, 0, 1);
 }
 

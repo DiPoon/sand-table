@@ -110,6 +110,25 @@ describe("the corps of a partner", () => {
   });
 });
 
+describe("corps of several picked together, and of one that walks", () => {
+  it("are said to walk on both screens", () => {
+    for (const seat of [1, 2]) {
+      const store = makeStore(seat);
+      const army = { ...store.armies.find((a) => a.id === 1)!, unknown: undefined };
+      const short = () => standing(store, army, store.armies).short;
+      expect(short()).toBe(S.holding);
+      division(store, 11).path = [1];
+      expect(short()).toBe(S.roster.doing.moving);
+    }
+  });
+
+  it("say so only where the nation has more than one", () => {
+    const store = makeStore(1, null);
+    division(store, 11).path = [1];
+    expect(standing(store, store.armies.find((a) => a.id === 1)!, store.armies).short).toBe(S.holding);
+  });
+});
+
 describe("the rows above the map", () => {
   const texts = (store: Store) => rowsOf(store).map((r) => r.text);
 
@@ -119,6 +138,16 @@ describe("the rows above the map", () => {
     const [row] = rowsOf(store);
     expect(row.text).toBe(S.charge.asks("철수", "청국"));
     expect(row.buttons.map((b) => b.label)).toEqual([S.charge.accept, S.charge.refuse]);
+  });
+
+  it("say of one with the name of who is away what they get, and offer to take that over only once it is answered", () => {
+    const seats = NAMES.map((name, i) => ({ seat: i + 1, name, present: i === 0 }));
+    const store = makeStore(1, table({ seats }));
+    store.requests = [{ request: 3, name: "영희" }];
+    expect(texts(store)).toEqual([S.charge.returns("영희", true)]);
+    expect(rowsOf(store)[0].buttons.map((b) => b.label)).toEqual([S.charge.giveBack, S.charge.refuse]);
+    store.requests = [{ request: 4, name: "철수" }];
+    expect(texts(store)).toEqual([S.charge.asks("철수", "청국"), S.charge.away("영희")]);
   });
 
   it("offer what is left by one who is away only to who deals things out", () => {

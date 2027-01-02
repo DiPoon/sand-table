@@ -90,6 +90,8 @@ export type Told =
    * The state of the connection: "open" once the match is joined. `wired`: the socket is open, and a command can go.
    */
   | { kind: "state"; state: ConnState; wired: boolean; generation: number }
+  /** The server is there, and holds this connection open until who leads the nation answers whether they let us in. */
+  | { kind: "asking" }
   /**
    * A message of the server for the page: any but the results of the staff's own marches. With a
    * view, the plan the staff made of it. `at` is when it came in (ms since the epoch), `answered`
@@ -706,7 +708,9 @@ export class Line implements LinePort {
   private receive(msg: Read, bytes: Uint8Array, at: number) {
     const { ws } = this;
     if (msg.case === "alive") {
-      if (!this.seated) this.expect(this.joinMs); // who leads the nation has yet to answer whether they let us in
+      if (this.seated) return;
+      this.expect(this.joinMs); // who leads the nation has yet to answer whether they let us in
+      if (this.beside) this.tell({ kind: "asking" });
       return;
     }
     if (msg.case === "snapshot" && !this.listening) {

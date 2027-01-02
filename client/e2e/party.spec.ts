@@ -2,10 +2,16 @@
 // out in the lobby and handed over in the match, and what one leads the other sees but does not order. On North Africa.
 // Screenshots go to test-results/screens.
 
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as path, resolve } from "node:path";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { arrive, clickCell, focus, join, redrawn } from "./army-match";
-import { url } from "./ports";
+import { address, port, url } from "./ports";
+import { Relay } from "./relay";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match on its own server");
 test.setTimeout(180_000);
@@ -30,6 +36,7 @@ test("two lead one nation, from the first page to coming back", async ({ browser
   const a = await open(browser);
   const b = await open(browser);
   await join(a, "민수", "france");
+  let border = -1;
 
   await test.step("the second one asks, and is told whom they wait for", async () => {
     await arrive(b);
@@ -100,7 +107,7 @@ test("two lead one nation, from the first page to coming back", async ({ browser
 
   await test.step("a list that is open stays open while the match runs, and hands over a corps with what it is at", async () => {
     await card(a, 2).click();
-    const border = await a.evaluate(() => {
+    border = await a.evaluate(() => {
       const { store } = window.sandtable;
       const { neighbours } = store.static!;
       return store.provinces.findIndex((p, at) => p.controller === store.factionId
@@ -125,6 +132,27 @@ test("two lead one nation, from the first page to coming back", async ({ browser
     expect(await missions(b, 2)).toEqual(before);
     await shot(b, "handed");
     await shot(a, "gave");
+    await expect(toast(b, "민수가 제2군단을 넘겼습니다")).toHaveClass(/link/);
+    const at = (await toast(b, "민수가 제2군단을 넘겼습니다").boundingBox())!;
+    await b.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await expect.poll(() => b.evaluate(() => (window.sandtable as unknown as { army: number }).army)).toBe(2);
+  });
+
+  await test.step("where fronts of both overlap it says whose the other is, and nothing that cannot be done", async () => {
+    await card(a, 1).click();
+    await focus(a, border);
+    await redrawn(a);
+    await a.keyboard.press("f");
+    await clickCell(a, border);
+    await expect(toast(a, "영희의 제2군단도 같은 곳을 맡고 있습니다")).toContainText("한 사람이 맡아 야전군으로 묶거나");
+    await a.keyboard.press("Escape");
+    await shot(a, "overlap");
+    const height = () => a.locator("canvas.map").evaluate((e) => e.clientHeight);
+    const before = await height();
+    await card(a, 2).click({ modifiers: ["ControlOrMeta"] });
+    await expect(a.locator(".slot")).toHaveText("내 군단 1개만 따릅니다");
+    expect(await height()).toBe(before);
+    await shot(a, "mixed");
   });
 
   await test.step("one is lost: the other takes over what they had, and goes on", async () => {
@@ -147,6 +175,108 @@ test("two lead one nation, from the first page to coming back", async ({ browser
     await shot(b, "back");
     await shot(a, "idle");
   });
+
+  await test.step("one who leaves on their own finds their nation picked", async () => {
+    await b.getByRole("button", { name: "나가기", exact: true }).click();
+    await b.getByLabel("이름").fill("영희");
+    await expect(b.locator('.faction[data-key="france"]')).toHaveAttribute("aria-checked", "true");
+    await b.getByRole("button", { name: "함께 맡기", exact: true }).click();
+    await a.getByRole("button", { name: "받기", exact: true }).click();
+    await b.waitForFunction(() => window.sandtable?.store.joined);
+  });
+
+  await test.step("giving up is for both, and the other reads who did", async () => {
+    await a.getByRole("button", { name: "항복", exact: true }).click();
+    await expect(a.getByText("영희와 함께 맡은 나라입니다.")).toBeVisible();
+    await shot(a, "surrender");
+    await a.getByRole("button", { name: "항복합니다" }).click();
+    const resume = a.getByRole("button", { name: "재개", exact: true });
+    if (await resume.isVisible()) await resume.click(); // it is taken when the match goes on
+    await expect(b.locator(".result")).toContainText("민수가 항복을 정했습니다.");
+    await expect(a.locator(".result")).toBeVisible();
+    await expect(a.locator(".result")).not.toContainText("민수가");
+    await shot(b, "surrendered");
+  });
   await a.context().close();
   await b.context().close();
+});
+
+// The one who keeps the match restarts the server, and the network between goes and comes: both pages stay open all the while.
+test("both come back to their own after the network goes, and after the server starts again", async ({ browser }) => {
+  const home = await mkdtemp(path(tmpdir(), "sandtable-party-"));
+  const at = port(8195);
+  const start = async () => {
+    const server = spawn(resolve("../bin/sandtable-server"), ["--addr", `127.0.0.1:${at}`, "--state-dir", home, "--seed", "42", "--no-opponents", "--scenario", "north-africa"], { cwd: resolve(".."), stdio: "ignore" });
+    await expect.poll(() => fetch(`${address(at)}/api/match?id=default`).then((r) => r.ok, () => false)).toBe(true);
+    return server;
+  };
+  const stop = async (server: Awaited<ReturnType<typeof start>>) => {
+    const gone = once(server, "exit");
+    server.kill("SIGTERM");
+    await gone;
+  };
+  let server = await start();
+  const relay = await Relay.open(at);
+  // At an address of its own, so that it is not led along like a first match (playwright.config.ts).
+  const storageState = { cookies: [], origins: [{ origin: relay.url, localStorage: [{ name: "sandtable.guide", value: "off" }] }] };
+  const [a, b] = await Promise.all([0, 1].map(async () => (await browser.newContext({ baseURL: relay.url, viewport: { width: 1280, height: 760 }, storageState })).newPage()));
+  const lost = (page: Page) => page.locator(".banner", { hasText: "서버와 연결이 끊겼습니다" });
+  const waiting = (page: Page) => page.locator(".banner.asking");
+  const joined = (page: Page) => page.waitForFunction(() => window.sandtable.session.ready);
+  const holders = (page: Page) => page.locator(".army-holder").allTextContents();
+  try {
+    await join(a, "민수", "france");
+    await arrive(b);
+    await b.getByLabel("이름").fill("영희");
+    await b.locator('.faction[data-key="france"]').click();
+    await b.getByRole("button", { name: "함께 맡기", exact: true }).click();
+    await a.getByRole("button", { name: "함께 맡기", exact: true }).click();
+    for (const n of [2, 3]) await a.locator(".share-row").nth(n).locator("select").selectOption({ label: "영희" });
+    await a.locator(".lobby button.primary").click();
+    await runs(b, 1);
+
+    await test.step("the network goes and comes: nobody is asked", async () => {
+      relay.cut();
+      for (const page of [a, b]) await expect(lost(page)).toBeVisible();
+      for (const page of [a, b]) await joined(page);
+      for (const page of [a, b]) {
+        await expect(lost(page)).toBeHidden();
+        await expect(waiting(page)).toBeHidden();
+        await expect(page.locator(".party-row")).toHaveCount(0);
+      }
+      expect([await holders(a), await holders(b)]).toEqual([["영희", "영희"], ["민수", "민수"]]);
+    });
+
+    for (const answered of ["asked twice", "let in"]) await test.step(`the server starts again: the second to come gives up and asks again, or waits: ${answered}`, async () => {
+      await stop(server);
+      await expect(lost(b)).toBeVisible();
+      await expect(waiting(b)).toBeHidden();
+      server = await start();
+      // Whoever comes first is let in at once.
+      await expect.poll(async () => (await waiting(a).isVisible()) || (await waiting(b).isVisible())).toBe(true);
+      const [first, second, name, other] = (await waiting(b).isVisible()) ? [a, b, "영희", "민수"] : [b, a, "민수", "영희"];
+      await expect(waiting(second)).toContainText(`${other}가 받아 주기를 기다립니다`);
+      await expect(lost(second)).toBeHidden();
+      await expect(first.locator(".party-row")).toHaveCount(1);
+      await expect(first.locator(".party-row")).toContainText(`${name}의 이름으로 다시 들어오려는 사람이 있습니다`);
+      await shot(first, `restarted-${answered.replace(" ", "-")}-first`);
+      await shot(second, `restarted-${answered.replace(" ", "-")}-second`);
+      if (answered === "asked twice") {
+        await waiting(second).getByRole("button", { name: "그만두기" }).click();
+        await expect(first.locator(".party-row")).toContainText(`${name}의 군단 이어받기`);
+        await second.getByLabel("이름").fill(name);
+        await second.locator('.faction[data-key="france"]').click();
+        await second.getByRole("button", { name: "함께 맡기", exact: true }).click();
+      }
+      await first.getByRole("button", { name: "받기", exact: true }).click();
+      await joined(second);
+      await expect(waiting(second)).toBeHidden();
+      expect([await holders(a), await holders(b)]).toEqual([["영희", "영희"], ["민수", "민수"]]);
+    });
+  } finally {
+    await Promise.all([a, b].map((page) => page.context().close()));
+    relay.close();
+    await stop(server);
+    await rm(home, { recursive: true });
+  }
 });

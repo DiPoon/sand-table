@@ -25,6 +25,7 @@ describe("one who comes back in another tab", () => {
     sat(storage, "k1", "b");
     expect(ownSeat(storage, room({}, { away: "플레이어 1234" }), ["플레이어 1234"])).toBe("b");
     expect(ownSeat(storage, room({}, { away: "플레이어 5678" }), ["플레이어 1234"]), "another one without a name").toBe("");
+    expect(ownSeat(storage, room({}, { away: "민수", missing: ["영희"] }), ["영희"]), "one of two who led it").toBe("b");
   });
 
   it("finds the last one when the server was started again and knows nobody", () => {

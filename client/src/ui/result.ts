@@ -3,7 +3,7 @@
 // the others play on. When the host opens the next match the card of the others
 // stays until each of them closes it.
 
-import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
+import { DefeatCause, MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { amounts, ending, endText, fallStory, fallText, verdict as verdictOf } from "../outcome";
 import { factionColor } from "../render";
 import type { StaticInfo, Status, Store } from "../store";
@@ -29,6 +29,9 @@ export class ResultCard {
   private left = "";
   private shown: unknown = null; // the status the card was made from
   private over = false;
+  /** The match in which the nation was last seen to go on, and who gave it up of those who lead it with the player. */
+  private stood = "";
+  private gaveUp = { matchKey: "", name: "" };
   /** The map behind it shows everything now: the card must not lie over it. */
   private whole = false;
 
@@ -77,6 +80,17 @@ export class ResultCard {
     return !this.next.hidden;
   }
 
+  /** Only one of them can give the nation up, and who that is may change later: it is taken down as it happens. */
+  private watchSurrender({ status, factionId, matchKey, charge }: Store) {
+    if (!status?.defeats.some((d) => d.factionId === factionId)) {
+      if (status?.phase === MatchPhase.RUNNING) this.stood = matchKey;
+    } else if (this.stood === matchKey) {
+      this.stood = "";
+      const by = charge && charge.actingCommander !== charge.me ? charge.partner(charge.actingCommander) : undefined;
+      this.gaveUp = { matchKey, name: by?.name ?? "" };
+    }
+  }
+
   /** `mine`: the player took part in the match of the store. What others did is nothing to show. */
   update(store: Store, mine: boolean) {
     const now = store.status;
@@ -89,6 +103,7 @@ export class ResultCard {
     const st = past ? past.st : store.static;
     const out = status?.defeats.find((d) => d.factionId === store.factionId);
     const ended = status?.phase === MatchPhase.ENDED;
+    this.watchSurrender(store);
     this.next.hidden = this.close.hidden = !past;
     if (!status || !st || (ended ? !mine && !past : !out)) {
       this.root.hidden = true;
@@ -120,6 +135,9 @@ export class ResultCard {
     this.body.replaceChildren();
     const fell = new Map(status.defeats.map((d) => [d.factionId, d]));
     const why = endText(status, name);
+    if (out?.cause === DefeatCause.SURRENDERED && this.gaveUp.name && this.gaveUp.matchKey === (past ?? store).matchKey) {
+      el("p", "why", this.body, S.charge.surrendered(this.gaveUp.name));
+    }
     if (!result && out) el("p", "why", this.body, fallText(out, store.factionId, name));
     el("p", "why", this.body, why);
     if (!result) return;
