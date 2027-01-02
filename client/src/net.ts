@@ -109,7 +109,7 @@ export interface JoinInfo {
   playerName: string;
   /** Ask whoever leads the nation already to lead it together. */
   beside?: boolean;
-  /** Who is asked, by name, for the screen to say so. */
+  /** Who is asked, by name, for the screen to say so. None if it may be any of several. */
   askedOf?: string;
   /** The map to open the match on, for one who opens it. The server takes them in nowhere else while it is another one. */
   scenario?: string;
@@ -516,8 +516,9 @@ export class Session {
         if (plan && s.settled) s.planned(plan);
         // Should the token be of no use when this tab comes back, as after a new start of the server, the other may have come first.
         const saved = loadSession(this.opts.storage);
-        const other = m.msg.value.seats.find((p) => p.seat !== s.seat);
-        if (saved && (!!other !== !!saved.beside || other?.name !== saved.askedOf)) saveSession(this.opts.storage, { ...saved, beside: !!other, askedOf: other?.name });
+        const others = m.msg.value.seats.filter((p) => p.seat !== s.seat);
+        const beside = others.length > 0, askedOf = others.length === 1 ? others[0].name : undefined; // which of several is not known by then
+        if (saved && (beside !== !!saved.beside || askedOf !== saved.askedOf)) saveSession(this.opts.storage, { ...saved, beside, askedOf });
         break;
       }
       case "partnerPlans":

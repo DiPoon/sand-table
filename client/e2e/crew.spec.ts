@@ -61,7 +61,7 @@ test("three lead one nation: one commands, one deals out, and who is lost stops 
     await come(b, "수진");
     await accept(a).click();
     await expect(a.locator(".lobby-share")).toBeVisible();
-    await a.locator(".lobby button.primary").click();
+    await a.getByRole("button", { name: "시작", exact: true }).click();
     await expect(a.locator(".lobby")).toBeHidden();
     if (await paused(a)) await resume(a);
     await expect(a.locator(".topbar .player")).toContainText(["민수호스트 · 수진"]);
@@ -131,9 +131,11 @@ test("three lead one nation: one commands, one deals out, and who is lost stops 
     await expect(chip(a), "the office can be taken back still").toHaveText("프랑스 2명");
     expect(await paused(a)).toBe(false);
     await c.goto("/");
-    await expect(c.locator(".join")).toBeVisible();
-    await expect(c.locator(".join-message")).not.toBeEmpty();
+    await expect(c.locator(".banner.asking"), "they ask anew, and which of the two answers is not theirs to know").toContainText("그 나라의 사람이 받아 주기를 기다립니다");
+    await expect(row(b, "영희가 프랑스를 함께 맡고 싶어 합니다")).toBeVisible();
     await shot(c, "removed");
+    await row(b, "영희가").getByRole("button", { name: "거절" }).click();
+    await expect(c.locator(".join-message")).not.toBeEmpty();
     await button(a, 2, "인사참모 해임").click();
     await expect(toast(b, "민수가 나를 인사참모에서 해임했습니다")).toBeVisible();
     await expect(chip(a)).toHaveCount(0);

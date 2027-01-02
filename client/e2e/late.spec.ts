@@ -124,7 +124,7 @@ async function filled(browser: Browser, a: Page) {
   await asks(d).click();
   await asks(a).click();
   await d.waitForFunction(() => window.sandtable?.store.joined);
-  await expect(c.locator(".join-message")).toHaveText("고르던 나라에는 서연이 들어갔습니다. 다른 나라를 고르세요.", { timeout: 15_000 });
+  await expect(c.locator(".join-message")).toHaveText(/^고르던 나라에는 .*서연이 들어갔습니다\. 다른 나라를 고르세요\.$/, { timeout: 15_000 });
   await expect(c.locator('.faction[aria-checked="true"]'), "the one way left is to their opponent, and not picked for them").toHaveCount(0);
   await shot(c, "filled");
   const e = await open(browser);
@@ -255,7 +255,9 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
     expect(await tick(a)).toBeGreaterThan(at);
     expect(await a.evaluate(() => window.sandtable.store.status!.paused)).toBe(false);
     expect(await missions(a, 1)).toEqual([MissionKind.FRONT]);
-    await expect(c.locator(".join-message"), "it was not the one who had been there all along").toHaveText("고르던 나라에는 서연이 들어갔습니다.", { timeout: 10_000 });
+    await expect(c.locator('.faction[data-key="france"]'), "who is in there is read again").toContainText("서연", { timeout: 10_000 });
+    await expect(c.locator('.faction[data-key="france"]'), "there is room for more").toHaveAttribute("aria-checked", "true");
+    await expect(c.locator(".join-message")).toBeEmpty();
     await shot(c, "came-first");
     await c.context().close();
     await expect(a.locator(".mapbar .newcomer")).toBeHidden({ timeout: 15_000 });
@@ -305,7 +307,7 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
     await expect(a.locator(".standstill"), "nobody waits for them now").toContainText("서연(프랑스)의 연결이 끊겨 판을 멈췄습니다. 재개를 누르면 이어집니다.");
     await shot(a, "place-given");
     await b.goto("/");
-    await expect(b.locator(".join-message")).toHaveText("자리를 비운 사이 지수가 내 자리에 들어왔습니다.");
+    await expect(b.locator(".join-message")).toHaveText("자리를 비운 사이 다른 사람이 내 자리에 들어왔습니다.");
     await shot(b, "place-lost");
     await c.getByRole("button", { name: "나가기", exact: true }).click();
     await expect(b.locator(".join-message"), "there is room again").toBeEmpty({ timeout: 15_000 });

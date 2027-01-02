@@ -1,9 +1,12 @@
 // Friends without a browser: they ask to lead a nation together and stay connected. For checks that need several at once.
 
+import { readFileSync } from "node:fs";
 import { create, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import type { Page } from "@playwright/test";
 import { ClientMessageSchema, ServerMessageSchema } from "../src/gen/sandtable/v1/sandtable_pb";
-import { PROTOCOL_VERSION } from "../src/net";
+
+// Read, not imported: net.ts brings the staff along, which is for the browser.
+const PROTOCOL_VERSION = Number(/PROTOCOL_VERSION = (\d+)/.exec(readFileSync(new URL("../src/net.ts", import.meta.url), "utf8"))![1]);
 
 export interface Friend {
   name: string;

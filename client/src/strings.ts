@@ -176,8 +176,8 @@ export const S = {
     goOn: "이어서 하기",
     /** To one who was away while the map was changed, and whom a partner took along to another nation. */
     movedSeat: (nation: string) => `지도가 바뀌어 내 자리는 이제 ${nation}입니다. 함께 맡기를 누르면 돌아갑니다.`,
-    /** To one who was away for so long that their own place was given to others. */
-    seatGiven: (players: string[]) => `자리를 비운 사이 ${subject(players.join(", "))} 내 자리에 들어왔습니다.`,
+    /** To one who was away for so long that their own place was given away. Of several who came since, it is not known which has it. */
+    seatGiven: (came: string[]) => `자리를 비운 사이 ${subject(came.length > 1 ? "다른 사람" : came[0])} 내 자리에 들어왔습니다.`,
     drop: "그만두고 처음으로",
     dropAsk: "하던 판을 그만두시겠습니까?",
     /** Where it was not played in this browser. */
