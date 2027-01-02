@@ -442,11 +442,11 @@ test("a match begins paused for a friend who reads the guide", async ({ browser 
   await close();
 });
 
-test("a friend who comes late reads why they cannot join, and joins once the host opens a new match", async ({ browser }) => {
+test("a friend who comes late reads how to get a nation of their own, and has one once the host opens a new match", async ({ browser }) => {
   test.setTimeout(180_000);
   const { a, b, close } = await friends(browser, url(8188));
   await join(a, "민수", "france");
-  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 컴퓨터가 맡습니다. 같이 할 사람은 시작하기 전에 들어와야 합니다.");
+  await expect(a.locator(".lobby-fills")).toHaveText("시작하면 빈 나라는 컴퓨터가 맡습니다. 나라를 따로 맡을 사람은 시작하기 전에 들어와야 합니다.");
   await shot(a, "12-lobby");
   await a.setViewportSize({ width: 1280, height: 400 }); // too low for the whole lobby: the button is not under the corps
   await shot(a, "12-lobby-low");
@@ -460,14 +460,14 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
 
   await b.goto("/");
   const why = b.locator(".join-full");
-  await expect(why).toContainText("판이 이미 시작됐습니다. 빈 나라가 없어 지금은 들어갈 수 없습니다. 호스트(민수)에게 새 판을 열어 달라고 하세요.");
+  await expect(why).toHaveText("판이 이미 시작됐습니다. 민수가 맡은 프랑스에 함께 맡기를 청하면 지금 들어갈 수 있습니다. 나라를 따로 맡으려면 호스트(민수)에게 새 판을 열어 달라고 하세요.");
   const enter = b.getByRole("button", { name: "참가하기" });
-  await expect(enter).toBeDisabled();
+  await expect(enter, "they can only ask (late.spec.ts)").toHaveCount(0);
   await b.getByLabel("이름").fill("영희");
   await b.evaluate(() => Object.assign(window, { same: true }));
   await shot(b, "13-late");
   await expect(waits).toBeVisible({ timeout: 10_000 });
-  await expect(waits).toHaveText("누군가 들어오려고 기다립니다. 새 판을 열면 들어올 수 있습니다.");
+  await expect(waits).toHaveText("누군가 들어오려고 기다립니다. 함께 맡기를 청하면 받아 줄 수 있습니다. 나라를 따로 맡게 하려면 새 판을 여세요.");
 
   await test.step("the host is told of it while they have the page open, and not of a reload of their own", async () => {
     await b.goto("about:blank");
@@ -581,10 +581,11 @@ test("a friend who comes late reads why they cannot join, and joins once the hos
     await expect(b.locator('.faction[data-key="france"]')).toContainText("끊김 · 민수", { timeout: 20_000 });
     await expect(why, "there is no host to ask").toHaveText("비어 있는 나라는 연결이 끊긴 민수의 자리입니다. 그 사람이 돌아올 수 있으니, 대신 이어서 둘 때에만 앉으세요.");
     await expect(b.getByRole("button", { name: "그만두고 처음으로" }), "it is not for them to end").toBeHidden();
+    await expect(b.locator('.faction[aria-checked="true"]'), "nor is it picked").toHaveCount(0);
     await shot(b, "13-host-lost");
     await b.waitForTimeout(3500); // the match stops for one who is away for three seconds: one who is back before that finds it running
     await a.context().setOffline(false);
-    await expect(b.locator('.faction[data-key="france"]')).toContainText("민수 사용 중", { timeout: 20_000 });
+    await expect(b.locator('.faction[data-key="france"]')).toContainText("함께 맡기", { timeout: 20_000 });
     await goOn(a);
     await runs(a);
   });

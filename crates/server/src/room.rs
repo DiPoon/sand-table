@@ -29,7 +29,7 @@ use crate::outbox::Outbox;
 use crate::seat::News;
 use crate::shelf::{File, Kept, Shelf};
 use crate::sight::Sight;
-use crate::storage::{OpenError, RecoveryNotes, Storage, saved_scenario};
+use crate::storage::{BeforeVersus, OpenError, RecoveryNotes, Storage, saved_scenario};
 
 mod party;
 
@@ -447,7 +447,9 @@ pub struct Room {
     search_time: Duration,
     /// 대전의 상대를 찾는 중이면 그것. 대기실에서만 있다.
     search: Option<Search>,
-    /// 대전을 누른 뒤로, 그 전의 방. 디스크에는 적지 않는다.
+    /// 대전으로 시작한 판인가. 다시 하기로 연 판은 아니다.
+    versus: bool,
+    /// 대전을 누른 뒤로, 그 전의 방. 대전으로 시작한 판이면 디스크에도 적는다([`Storage::save_versus`]).
     home: Option<Home>,
     /// 사람이 더 할 것이 없어 앉은 사람 모두에게 전체 지도를 보이는가. 한 번 켜지면 새 판을 열 때까지 그대로다.
     /// 켜는 곳은 [`Room::reveal`]이다.
@@ -561,6 +563,21 @@ impl Room {
             Some(storage) if resumed => storage.opponents()?,
             _ => Vec::new(),
         };
+        let versus = match &storage {
+            Some(storage) if resumed => storage.versus()?,
+            _ => None,
+        };
+        let home = versus.as_ref().and_then(|before| {
+            // 그 지도를 이제 열지 않는 서버면 돌아갈 곳이 없다.
+            let map = Arc::clone(maps.get(&before.scenario)?);
+            Some(Home {
+                limit: before.limit(map.world.time_limit),
+                map,
+                fill: before.fill,
+                away: Vec::new(), // 껐다 켠 뒤에는 막 끊긴 사람이 없다
+                leaving: false,
+            })
+        });
         let factions = engine.world().factions.iter().zip(&map.policies);
         let mut nations: Vec<Nation> = factions
             .map(|(faction, &written)| Nation::new(written, led.contains(&faction.key)))
@@ -610,10 +627,11 @@ impl Room {
             joins: 0,
             requests: 0,
             newcomer: false,
-            fill,
+            fill: fill || versus.is_some(), // 대전은 이것을 켜고 시작한다
             search_time,
             search: None,
-            home: None,
+            versus: versus.is_some(),
+            home,
             revealed: false,
             limit,
             scene: None,
@@ -701,6 +719,10 @@ impl Room {
         if let Some(storage) = &mut self.storage {
             if self.state.tick == 0 {
                 storage.save_opponents(&led_keys(self.engine.world(), &self.nations))?;
+                let home = self.home.as_ref().filter(|_| self.versus);
+                let before =
+                    home.map(|home| BeforeVersus::new(home.map.scenario(), home.limit, home.fill));
+                storage.save_versus(before.as_ref())?;
             }
             let limit = self.engine.world().time_limit;
             storage.before_step(self.state.tick + 1, &commands, limit)?;
@@ -736,6 +758,7 @@ impl Room {
             for index in 0..self.nations.len() {
                 if over || self.state.factions[index].defeat.is_some() {
                     self.nations[index].opponent = None;
+                    self.turn_away_late(FactionId::from_index(index));
                 }
             }
         }
@@ -1310,7 +1333,8 @@ impl Room {
                     name: faction.name.clone(),
                     partners: seated.collect(),
                     missing,
-                    shares: player.is_some() && self.takes_newcomers(index),
+                    shares: player.is_some()
+                        && self.free_seat(FactionId::from_index(index)).is_some(),
                     away,
                     player,
                     opponent: nation.led,
@@ -1603,6 +1627,9 @@ impl Room {
                 self.seat_mut(only).departed = None;
             }
         }
+        // 받아 준 사람이다. 전의 거절로 막지 않는다.
+        let declined = &mut self.nations[faction].declined;
+        declined.retain(|(_, declined)| *declined != name);
         if let Some(home) = &mut self.home {
             home.away.retain(|&gone| gone != place);
             home.leaving = false;
@@ -1746,6 +1773,7 @@ impl Room {
         let awaited = self.seats().any(|(_, seat)| seat.is_awaited());
         if !alone || (!nobody && !awaited && search.left.is_zero()) {
             self.search = None;
+            self.versus = true;
             self.begin();
         } else if nobody && !awaited {
             tracing::info!(room = %self.id, "nobody looks for an opponent any more");
@@ -2101,6 +2129,7 @@ impl Room {
         }
         self.crews_unsaved = true;
         self.phase = Phase::Lobby;
+        self.versus = false;
         self.paused = None;
         self.resumed_by = None;
         self.speed = self.first_speed();

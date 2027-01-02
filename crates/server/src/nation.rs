@@ -39,6 +39,8 @@ pub(crate) struct Nation {
     pub(crate) crew: Crew,
     /// 함께 앉기를 청하고 기다리는 사람. 먼저 온 차례다.
     pub(crate) asking: Vec<Asking>,
+    /// 얼마 전에 거절당한 청의 번호와 그 사람의 이름([`crate::room::Room::declined`]).
+    pub(crate) declined: Vec<(u32, String)>,
     /// 표나 자리가 달라질 때마다 오른다. 이 나라 사람마다 어디까지 들었는지를 이것으로 안다([`Player::told`]).
     pub(crate) version: u32,
 }
@@ -55,6 +57,7 @@ impl Nation {
             seats: vec![Seat::default()],
             crew: Crew::new(SeatId::FIRST),
             asking: Vec::new(),
+            declined: Vec::new(),
             version: 0,
         }
     }
@@ -65,6 +68,7 @@ impl Nation {
         self.led = false;
         self.opponent = None;
         self.seatings = 0;
+        self.declined.clear();
         self.forget_orders();
         for seat in &mut self.seats {
             seat.departed = None;

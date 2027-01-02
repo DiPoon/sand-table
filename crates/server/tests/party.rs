@@ -57,7 +57,12 @@ fn old(id: ArmyId) -> CorpsRef {
 
 /// 두 나라가 줄 하나의 양 끝에 있다. 서로 보이지 않을 만큼 멀다.
 fn world() -> World {
-    let mut world = grid(12, 1, 2, 0);
+    world_of(2)
+}
+
+/// 위와 같고, 나라가 `factions`곳이다.
+fn world_of(factions: usize) -> World {
+    let mut world = grid(6 * factions, 1, factions, 0);
     without_products(&mut world);
     world.unit_types = vec![infantry()];
     add_army(&mut world, 0, "A");
@@ -67,14 +72,21 @@ fn world() -> World {
         add_division(&mut world, 0, 1, army);
     }
     add_division(&mut world, 1, 10, Some(THEIRS));
+    for other in 2..factions {
+        add_division(&mut world, other, 6 * other, None);
+    }
     world
 }
 
 fn open(dir: Option<PathBuf>) -> Room {
+    open_world(world(), dir)
+}
+
+fn open_world(world: World, dir: Option<PathBuf>) -> Room {
     Room::open(RoomConfig {
         fill: false,
         id: "m".into(),
-        maps: Maps::only(world(), Vec::new()),
+        maps: Maps::only(world, Vec::new()),
         seed: 1,
         dir,
         hash_interval: 1,
@@ -434,32 +446,313 @@ fn only_who_deals_out_answers() {
     assert!(matches!(&again.got()[0], Outgoing::Welcome { place: at, .. } if *at == place(1)));
 }
 
-/// 흐르는 판에는 새 사람이 앉지 못한다. 기다리던 사람은 돌려보내고, 그 나라에 앉던 사람만 그 이름으로 청한다.
+/// 흐르는 판에도 늦게 온 친구가 앉는다. 판은 멈추지 않고, 받을 때까지 아무것도 듣지 못하며, 맡은 것이 없이 시작한다.
 #[test]
-fn only_who_sat_there_comes_back_to_a_running_match() {
+fn a_friend_who_comes_late_joins_a_running_match() {
+    let dir = match_dir();
+    let mut room = open(Some(dir.path().into()));
+    let mut first = walk_in(&mut room, 1, "ann", "");
+    press(&mut room, Event::Start { client: first.id });
+    for _ in 0..3 {
+        tick(&mut room);
+    }
+    assert!(slot(&room).shares);
+    let mut late = ask(&mut room, 2, "ben");
+    tick(&mut room);
+    assert_eq!(late.got(), []);
+    let got = first.got();
+    assert_eq!(requests(&got), [(1, "ben".into())]);
+    assert!(!got.iter().any(|m| matches!(m, Outgoing::Charges(_))));
+
+    answer(&mut room, &first, 1, true);
+    let reading = Event::SetReading {
+        client: late.id,
+        reading: true,
+    };
+    press(&mut room, reading);
+    let got = late.got();
+    assert!(
+        matches!(&got[0], Outgoing::Welcome { place: at, kept_plans: None, .. } if *at == place(2))
+    );
+    let snapshot = got.iter().find_map(|m| match m {
+        Outgoing::Snapshot { view, .. } => Some(view),
+        _ => None,
+    });
+    assert_eq!(snapshot, Some(&View::build(&world(), room.state(), us())));
+    let Some(Outgoing::Charges(charges)) = got.get(1) else {
+        panic!("{got:?}")
+    };
+    let all = (vec![(A, 1), (B, 1)], vec![(LOOSE, 1)], 1);
+    assert_eq!(holders(charges), all, "맡은 것이 없이 앉는다");
+    assert!(room.is_running(), "따라 하기를 읽어도 멈추지 않는다");
+    assert!(!slot(&room).shares);
+    hand(&mut room, &first, &corps(&[old(B)]), 2);
+    let charges = late.charges();
+    assert_eq!(holders(&charges), (vec![(A, 1), (B, 2)], all.1, 1));
+    for _ in 0..3 {
+        tick(&mut room);
+    }
+
+    // 그때부터는 다른 사람과 같다. 끊기면 멈추고, 서버가 죽었다 살아나도 제자리다.
+    press(&mut room, Event::Leave { client: late.id });
+    press_all_lost(&mut room);
+    assert!(!room.is_running());
+    drop(room);
+    let mut room = open(Some(dir.path().into()));
+    let mut late = walk_in(&mut room, 1, "ben", "");
+    let charges = late.charges();
+    assert_eq!(names(&charges), [(1, "ann", false), (2, "ben", true)]);
+    assert_eq!(holders(&charges).0, [(A, 1), (B, 2)]);
+}
+
+/// 막 나간 사람을 더 기다리지 않는다.
+fn press_all_lost(room: &mut Room) {
+    for place in room.awaited() {
+        room.stop_awaiting(place);
+    }
+    room.settle();
+}
+
+/// 대기실에서 기다리던 청은 시작해도 남는다.
+#[test]
+fn a_request_outlives_the_start() {
     let mut room = open(None);
-    let first = walk_in(&mut room, 1, "ann", "");
+    let mut first = walk_in(&mut room, 1, "ann", "");
     let mut late = ask(&mut room, 2, "ben");
     press(&mut room, Event::Start { client: first.id });
-    assert_eq!(late.error(), Some(ErrorCode::FactionTaken));
-    assert_eq!(
-        ask(&mut room, 3, "ben").error(),
-        Some(ErrorCode::FactionTaken)
-    );
+    assert_eq!(requests(&first.got()), [(1, "ben".into())]);
+    answer(&mut room, &first, 1, true);
+    assert_eq!(late.charges().acting_commander, seat(1));
+}
 
+/// 흐르는 판에서 비운 자리에는 그 사람의 것이 남아 있다. 스스로 나갔고 맡은 것이 없을 때에만 남에게 준다.
+#[test]
+fn a_seat_left_in_a_running_match_is_kept_for_who_left_it() {
+    for (quit, hands) in [(false, false), (false, true), (true, false), (true, true)] {
+        let how = format!("quit {quit}, hands over {hands}");
+        let mut room = open(None);
+        let [mut first, second] = playing(&mut room);
+        press(
+            &mut room,
+            keep(
+                &second,
+                &Kept {
+                    serial: 1,
+                    plans: [7].into(),
+                },
+            ),
+        );
+        let client = second.id;
+        press(
+            &mut room,
+            if quit {
+                Event::Quit { client }
+            } else {
+                Event::Leave { client }
+            },
+        );
+        press_all_lost(&mut room);
+        if hands {
+            hand(&mut room, &first, &corps(&[old(B)]), 1);
+        }
+        let free = quit && hands;
+        assert_eq!(slot(&room).shares, free, "{how}");
+        if !free {
+            let late = ask(&mut room, 3, "eve").error();
+            assert_eq!(late, Some(ErrorCode::FactionTaken), "{how}");
+            let mut back = let_in(&mut room, &mut first, 4, "ben");
+            let all = if hands { 1 } else { 2 };
+            assert_eq!(holders(&back.charges()).0, [(A, 1), (B, all)], "{how}");
+            continue;
+        }
+        let mut late = let_in(&mut room, &mut first, 3, "eve");
+        let got = late.got();
+        assert!(matches!(
+            &got[0],
+            Outgoing::Welcome {
+                kept_plans: None,
+                ..
+            }
+        ));
+        let others = |m: &Outgoing| matches!(m, Outgoing::HandedOver(_));
+        assert!(!got.iter().any(others), "앞 사람이 겪은 일이다: {got:?}");
+        let blank =
+            |m: &Outgoing| matches!(m, Outgoing::PartnerPlans { plans, .. } if plans.is_empty());
+        assert!(first.got().iter().any(blank), "앞 사람의 계획은 잊는다");
+        let back = ask(&mut room, 5, "ben").error();
+        assert_eq!(back, Some(ErrorCode::FactionTaken));
+    }
+}
+
+/// 총사령관이 모두 넘기고 나간 자리에 앉은 사람은, 맡은 것도 나라의 일도 받지 않는다.
+#[test]
+fn who_gets_the_seat_of_a_commander_who_quit_is_not_the_commander() {
     let mut room = open(None);
-    let [mut first, second] = playing(&mut room);
+    let [first, mut second] = playing(&mut room);
+    let all = Handed {
+        divisions: [LOOSE].into(),
+        works: true,
+        ..corps(&[old(A)])
+    };
+    hand(&mut room, &first, &all, 2);
+    press(&mut room, Event::Quit { client: first.id });
+    press_all_lost(&mut room);
+    let mut late = let_in(&mut room, &mut second, 3, "eve");
+    let charges = late.charges();
+    assert_eq!(names(&charges), [(1, "eve", true), (2, "ben", true)]);
+    assert_eq!(
+        (charges.commander, charges.acting_personnel),
+        (seat(2), seat(2))
+    );
+    assert_eq!(holders(&charges).0, [(A, 2), (B, 2)]);
+}
+
+/// 대기실에서 첫 사람이 스스로 나가 비운 자리는 누구의 것도 아니다. 시작한 뒤에도 준다.
+#[test]
+fn a_seat_nobody_has_is_given_in_a_running_match() {
+    let mut room = open(None);
+    let [first, mut second] = lobby(&mut room);
+    press(&mut room, Event::Quit { client: first.id });
+    press(&mut room, Event::Start { client: second.id });
+    assert!(slot(&room).shares);
+    let mut late = let_in(&mut room, &mut second, 3, "eve");
+    assert_eq!(names(&late.charges()), [(1, "eve", true), (2, "ben", true)]);
+}
+
+/// 컴퓨터가 맡은 나라에는 청할 수 없다.
+#[test]
+fn a_nation_the_computer_leads_takes_nobody() {
+    let mut room = open(None);
+    let first = walk_in(&mut room, 1, "ann", "");
+    let client = first.id;
+    press(&mut room, Event::SetOpponents { client, fill: true });
+    press(&mut room, Event::Start { client });
+    let asks = Hello {
+        id: 2,
+        name: "ben",
+        faction: "f2",
+        token: "",
+        beside: true,
+    };
+    let late = hello(&mut room, &asks).error();
+    assert_eq!(late, Some(ErrorCode::FactionTaken));
+    let led = room.info().borrow().factions[1].clone();
+    assert_eq!((led.opponent, led.shares), (true, false));
+}
+
+/// "누군가 기다린다"는 말은 그 사람이 청하면 그친다. 청한 것은 그 나라 사람만 안다.
+#[test]
+fn who_asks_no_longer_waits_for_a_new_match() {
+    let mut room = open(None);
+    let mut first = walk_in(&mut room, 1, "ann", "");
+    let client = first.id;
+    press(&mut room, Event::SetOpponents { client, fill: true });
+    press(&mut room, Event::Start { client });
+    room.set_newcomer(true);
+    room.settle();
+    let waits = |got: Vec<Outgoing>| {
+        let last = got.into_iter().rev().find_map(|m| match m {
+            Outgoing::Status(status) => Some(status.newcomer),
+            _ => None,
+        });
+        last.unwrap()
+    };
+    assert!(waits(first.got()));
+    ask(&mut room, 2, "ben");
+    assert!(!waits(first.got()));
+}
+
+/// 진 나라와 끝난 판에는 새로 앉지 못하고, 기다리던 사람은 돌려보낸다.
+#[test]
+fn a_beaten_nation_and_a_finished_match_take_nobody_new() {
+    let mut room = open_world(world_of(3), None); // 하나가 져도 판은 이어진다
+    let mut first = walk_in(&mut room, 1, "ann", "");
+    press(&mut room, Event::Start { client: first.id });
+    let mut late = ask(&mut room, 2, "ben");
+    assert_eq!(order(&mut room, &mut first, Order::Surrender), Ok(()));
+    assert_eq!(late.got(), []);
+    tick(&mut room);
+    assert_eq!(room.info().borrow().phase, Phase::Running);
+    assert_eq!(late.error(), Some(ErrorCode::FactionTaken));
+    assert!(!slot(&room).shares);
+    let late = ask(&mut room, 3, "ben").error();
+    assert_eq!(late, Some(ErrorCode::FactionTaken));
+
+    // 이긴 나라도 끝난 판에서는 그렇다. 새 판이 열리면 다시 청할 수 있다.
+    let mut room = open(None);
+    let first = walk_in(&mut room, 1, "ann", "");
+    let mut foe = hello(
+        &mut room,
+        &Hello {
+            id: 2,
+            name: "foe",
+            faction: "f2",
+            token: "",
+            beside: false,
+        },
+    );
+    press(&mut room, Event::Start { client: first.id });
+    let mut late = ask(&mut room, 3, "ben");
+    assert_eq!(order(&mut room, &mut foe, Order::Surrender), Ok(()));
+    tick(&mut room);
+    assert_eq!(room.info().borrow().phase, Phase::Ended);
+    assert_eq!(late.error(), Some(ErrorCode::FactionTaken));
+    assert!(!slot(&room).shares);
+    press(&mut room, Event::Rematch { client: first.id });
+    room.rematch().unwrap();
+    room.settle();
+    assert!(slot(&room).shares);
+}
+
+/// 거절당했어도 그 뒤에 앉은 사람은, 나갔다 오면 바로 다시 청할 수 있다.
+#[test]
+fn who_was_let_in_after_all_is_not_held_to_an_old_refusal() {
+    let mut room = open(None);
+    let [mut first, mut second] = playing(&mut room);
+    second.got();
     press(&mut room, Event::Leave { client: second.id });
-    assert_eq!(
-        ask(&mut room, 3, "eve").error(),
-        Some(ErrorCode::FactionTaken)
-    );
-    let mut back = let_in(&mut room, &mut first, 4, "ben");
-    assert_eq!(
-        holders(&back.charges()).0,
-        [(A, 1), (B, 2)],
-        "맡은 것이 그대로다"
-    );
+    ask(&mut room, 3, "ben");
+    answer(&mut room, &first, 2, false);
+    // 청하는 것과 따로, 토큰으로는 바로 돌아온다.
+    let second = walk_in(&mut room, 4, "ben", &second.token);
+    press(&mut room, Event::Quit { client: second.id });
+    first.got();
+    ask(&mut room, 5, "ben");
+    assert_eq!(requests(&first.got()), [(3, "ben".into())]);
+}
+
+/// 흐르는 판에서 거절당한 사람은 루프가 됐다고 할 때까지 그 이름으로 다시 청하지 못한다. 다른 이름과 대기실은 그대로다.
+#[test]
+fn who_was_turned_down_waits_before_asking_again() {
+    let mut room = open(None);
+    let mut first = walk_in(&mut room, 1, "ann", "");
+    ask(&mut room, 2, "ben");
+    answer(&mut room, &first, 1, false);
+    first.got();
+    ask(&mut room, 3, "ben");
+    assert_eq!(requests(&first.got()), [(2, "ben".into())]);
+    answer(&mut room, &first, 2, false);
+    press(&mut room, Event::Start { client: first.id });
+    ask(&mut room, 7, "ben");
+    assert_eq!(requests(&first.got()), [(3, "ben".into())], "대기실의 거절");
+    answer(&mut room, &first, 3, false);
+    first.got();
+
+    let again = ask(&mut room, 4, "ben").error();
+    assert_eq!(again, Some(ErrorCode::JoinRefused));
+    assert_eq!(requests(&first.got()), []);
+    ask(&mut room, 5, "eve");
+    assert_eq!(requests(&first.got()), [(4, "eve".into())]);
+    for request in room.declined() {
+        room.forgive(request);
+    }
+    ask(&mut room, 6, "ben");
+    assert_eq!(requests(&first.got()).len(), 2);
+    // 새 판에서는 앞 판의 거절을 잊는다.
+    answer(&mut room, &first, 5, false);
+    press(&mut room, Event::Rematch { client: first.id });
+    room.rematch().unwrap();
+    assert!(room.declined().is_empty());
 }
 
 /// 첫 화면이 아는 것: 함께 앉은 사람의 이름과 비운 사람의 이름, 청할 수 있는가.
@@ -484,6 +777,7 @@ fn the_summary_tells_who_shares_a_nation() {
         (0, vec!["ben".into()], true)
     );
     press(&mut room, Event::Start { client: first.id });
+    // 앉던 사람이 돌아올 자리라 남에게는 없다.
     assert!(!slot(&room).shares);
     // 둘 다 끊기면 누구나 앉을 수 있지만, 누구의 자리인지는 모두 말한다.
     press(&mut room, Event::Leave { client: first.id });
