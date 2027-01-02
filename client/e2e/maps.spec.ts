@@ -97,9 +97,11 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     await map(a, "대칭 지도").click();
     await expect(limit, "the one of that map").toHaveText("10분");
     await expect(a.locator(".join-message")).toHaveText("고르던 나라가 이 지도에 없습니다. 다시 고르세요. 제한 시간은 이 지도의 처음 값(10분)으로 돌아갔습니다.");
+    await a.getByRole("button", { name: "20분" }).click();
+    await expect(a.locator(".join-message"), "it is another one now").toHaveText("고르던 나라가 이 지도에 없습니다. 다시 고르세요.");
     await map(a, "유럽").click();
     await expect(limit).toHaveText("없음");
-    await expect(a.locator(".join-message")).toBeEmpty();
+    await expect(a.locator(".join-message"), "what is said is of the last map alone").toHaveText("제한 시간은 이 지도의 처음 값(없음)으로 돌아갔습니다.");
     await a.reload();
     await expect(a.locator(".join-status"), "it is remembered").toHaveText("유럽 · 나라 10곳");
     await arrive(a);
@@ -125,6 +127,21 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
   await expect.poll(() => seat(a)).toMatchObject({ map: "north-africa", nation: "italy", nations: 2, isHost: true, own: true });
   await expect(b.locator(".lobby-note")).toHaveText("지도가 바뀌었습니다: 북아프리카. 내 나라는 프랑스입니다. 제한 시간은 없습니다.");
   await readable(b, ".lobby-note");
+  await test.step("and it stays true, whatever is picked after that", async () => {
+    const reads = async (limit: string) => {
+      const note = (nation: string) => `지도가 바뀌었습니다: 북아프리카. 내 나라는 ${nation}입니다. 제한 시간은 ${limit}.`;
+      await expect(a.locator(".lobby-note")).toHaveText(note("이탈리아"));
+      await expect(b.locator(".lobby-note")).toHaveText(note("프랑스"));
+    };
+    await a.locator(".lobby").getByRole("button", { name: "20분" }).click();
+    await reads("20분입니다");
+    await a.locator(".lobby .lobby-fill input").uncheck();
+    await expect(b.locator(".lobby .lobby-fill input")).not.toBeChecked();
+    await reads("20분입니다");
+    await a.locator(".lobby .lobby-fill input").check();
+    await a.locator(".lobby .limit-choices").getByRole("button", { name: "없음" }).click();
+    await reads("없습니다");
+  });
   await expect(c.locator(".join-message")).toHaveText("이 판의 지도는 북아프리카입니다. 나라를 다시 고르세요.");
   await expect(c.locator(".join-status")).toHaveText("민수가 연 판 · 북아프리카 · 기다리는 중");
   await test.step("and of every map the host tries after that", async () => {
@@ -170,6 +187,7 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     await expect(a.locator(".lobby-players li:not(.opponent)")).toHaveCount(2);
     await expect(map(a, "대칭 지도")).toBeEnabled();
     await expect(a.locator(".map-few")).toBeHidden();
+    await expect(a.locator(".lobby-note"), "nor is it said that they are too many").toHaveText(/^지도가 바뀌었습니다: 유럽\./);
   });
 
   await test.step("the last press stands, also when the one before it has not been heard of yet", async () => {
@@ -189,11 +207,29 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     await readable(b, ".lobby-note");
   });
 
+  await test.step("nothing but a map can be pressed until the map picked last is there", async () => {
+    const pressed = await a.evaluate(() => {
+      const button = (css: string, text = "") => [...document.querySelectorAll<HTMLButtonElement>(`.lobby ${css}`)].find((b) => b.textContent!.startsWith(text))!;
+      const start = button(".lobby-buttons .primary");
+      button(".map-choices button", "대칭 지도").click();
+      const off = [start, button(".limit-choices button", "20분"), button(".lobby-fill input")].map((b) => b.matches(":disabled"));
+      button(".map-choices button", "유럽").click();
+      start.click();
+      return { off, maps: button(".map-choices button", "북아프리카").matches(":disabled"), same: button(".lobby-buttons .primary") === start };
+    });
+    expect(pressed).toEqual({ off: [true, true, true], maps: false, same: true });
+    await expect(a.locator(".lobby button.primary")).toBeEnabled();
+    expect(await seat(a)).toMatchObject({ map: "europe", phase: 1 });
+    await map(a, "유럽").click();
+    await expect(a.locator(".lobby button.primary"), "that one is there already").toBeEnabled({ timeout: 1000 });
+  });
+
   await test.step("anybody moves to a free nation", async () => {
     const iberia = b.locator(".lobby-players li", { hasText: "이베리아" });
     await iberia.getByRole("button", { name: "이 나라로 옮깁니다: 이베리아" }).click();
     await expect.poll(() => seat(b)).toMatchObject({ map: "europe", nation: "iberia", own: true });
     await expect(a.locator(".lobby-players li", { hasText: "영희" })).toContainText("이베리아");
+    await expect(b.locator(".lobby-note")).toHaveText("지도가 바뀌었습니다: 유럽. 내 나라는 이베리아입니다. 제한 시간은 없습니다.");
     await expect(a.locator(".lobby-players li", { hasText: "민수" }).locator(".move"), "nobody moves onto a person").toBeHidden();
   });
 

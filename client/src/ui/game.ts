@@ -35,7 +35,6 @@ import { Confirm } from "./confirm";
 import { el } from "./dom";
 import { GuideCard } from "./guide";
 import type { Opening } from "./join";
-import { lasts } from "./limit";
 import { Lobby } from "./lobby";
 import { Call, Search } from "./search";
 import { EnemyShipsList } from "./enemy-ships";
@@ -591,13 +590,13 @@ export class Game {
         const lapsed = this.plans.takeLapsed();
         const seat = { scenario: this.store.status?.scenario ?? "", faction: this.store.factionId, lobby: this.store.status?.phase === MatchPhase.LOBBY };
         const before = this.seat;
+        this.lobby.arrived(seat.scenario, this.matchKey === this.store.matchKey);
         this.seat = seat;
         if (this.matchKey && (this.matchKey !== this.store.matchKey || before.faction !== seat.faction)) {
           this.startOver();
-          const nation = this.store.static!.faction(seat.faction);
           // Back on the map this page had, when the ones between never came: it opened anew all the same.
           const again = before.lobby && seat.lobby && this.matchKey !== this.store.matchKey;
-          if (before.scenario !== seat.scenario || again) this.lobby.say(S.map.changed(S.maps[seat.scenario] ?? seat.scenario, nation?.name || nation?.key || "", this.store.timeLimit ? lasts(this.store.timeLimit) : ""));
+          if (before.scenario !== seat.scenario || again) this.lobby.tellMap();
           else if (this.matchKey !== this.store.matchKey) this.toasts.show(S.end.newMatch);
         } else {
           if (this.store.whole) this.beginWatching();
@@ -2859,7 +2858,7 @@ export class Game {
     this.opening = undefined; // it may have been refused: the lobby shows what there is to do
     const text = S.error[e.code] ?? e.message;
     if (this.lobby.root.hidden) this.toasts.show(text, "error");
-    else this.lobby.say(text, true);
+    else this.lobby.refuse(text);
   }
 
   private syncPending() {
