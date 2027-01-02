@@ -355,6 +355,8 @@ enum Door {
 #[derive(Debug)]
 struct Wanted {
     map: Arc<Map>,
+    /// 새 판의 제한 시간. 대개 그 지도의 것이다.
+    limit: Option<u64>,
     /// 이 지도를 정해 들어오려던 접속. 연 다음에 앉힌다.
     then: Option<Box<Hello>>,
 }
@@ -370,8 +372,14 @@ struct Search {
 #[derive(Debug)]
 struct Home {
     map: Arc<Map>,
+    limit: Option<u64>,
     /// 빈 진영을 상대가 맡는가.
     fill: bool,
+    /// 대전을 한 뒤 막 끊긴 사람의 자리. 새로 고치는 중이면 보던 결과로 돌아온다. 얼마나 기다릴지는 루프가 정한다
+    /// ([`Room::stop_expecting`]).
+    away: Vec<Place>,
+    /// 마지막 사람이 스스로 나갔고, `away`의 사람들만 기다리는 중인가.
+    leaving: bool,
 }
 
 /// 큐에서 다음 틱을 기다리는 명령.
@@ -990,6 +998,12 @@ impl Room {
                     reading: left.reading,
                 });
             }
+            if !quit
+                && !searching
+                && let Some(home) = &mut self.home
+            {
+                home.away.push(place);
+            }
             self.status_dirty = true;
             self.turns.retain(|turn| turn.place != Some(place));
             self.turns.push(Turn {
@@ -1469,8 +1483,11 @@ impl Room {
         let index = match seat {
             Ok(Door::Seat(index)) => index,
             Ok(Door::Open(map)) => {
-                let then = Some(Box::new(hello));
-                self.map_wanted = Some(Wanted { map, then });
+                self.map_wanted = Some(Wanted {
+                    limit: map.world.time_limit,
+                    map,
+                    then: Some(Box::new(hello)),
+                });
                 return;
             }
             Err((code, message)) => return hello.caller.refuse(code, message),
@@ -1585,6 +1602,10 @@ impl Room {
             if let Some(only) = only {
                 self.seat_mut(only).departed = None;
             }
+        }
+        if let Some(home) = &mut self.home {
+            home.away.retain(|&gone| gone != place);
+            home.leaving = false;
         }
         let seat = self.seat_mut(place);
         seat.used = true;
@@ -1737,10 +1758,14 @@ impl Room {
     /// 방에 먼저 왔던 적이 있어도, 호스트는 먼저 누른 사람이다.
     fn leave_home(&mut self) {
         // 대전이 끝난 자리에서 또 누르면, 돌아갈 곳은 처음의 방이다.
-        self.home.get_or_insert_with(|| Home {
+        let home = self.home.get_or_insert_with(|| Home {
             map: Arc::clone(&self.map),
+            limit: self.limit,
             fill: self.fill,
+            away: Vec::new(),
+            leaving: false,
         });
+        home.away.clear(); // 그 사람들이 보던 결과는 이제 없다
         self.turns.clear();
         // 막 끊긴 사람이 돌아와 답하기를 기다리던 청이다. 그 대기실은 이제 없다.
         for nation in &mut self.nations {
@@ -1750,18 +1775,45 @@ impl Room {
 
     /// 대전을 하던 방이 비었으면 누르기 전의 지도와 설정으로 돌아간다. 흐르는 판은 비어 있어도 접지 않는다.
     ///
-    /// 스스로 나간 다음에만 부른다. 끊긴 사람은 새로고침하는 중일 수 있고, 지도가 바뀌면 보던 결과와 제 나라를 잃는다.
+    /// 스스로 나간 다음에만 부른다. 끊긴 사람은 새로고침하는 중일 수 있고, 지도가 바뀌면 보던 결과와 제 나라를 잃는다. 그래서
+    /// 막 끊긴 사람이 있으면 그 사람을 그만 기다릴 때([`Room::stop_expecting`]) 돌아간다.
     fn go_home(&mut self) {
         if !self.is_free() {
             return;
         }
-        let Some(Home { map, fill }) = self.home.take() else {
+        if let Some(home) = &mut self.home
+            && !home.away.is_empty()
+        {
+            home.leaving = true;
+            return;
+        }
+        let Some(home) = self.home.take() else {
             return;
         };
-        self.fill = fill;
+        self.fill = home.fill;
         self.status_dirty = true;
-        if map != self.map {
-            self.map_wanted = Some(Wanted { map, then: None });
+        if home.map != self.map || home.limit != self.limit {
+            self.map_wanted = Some(Wanted {
+                map: home.map,
+                limit: home.limit,
+                then: None,
+            });
+        }
+    }
+
+    /// 대전을 한 뒤 막 끊겨, 돌아오면 보던 것을 다시 볼 사람들의 자리. 이들을 기다리는 동안 방은 대전 전으로 돌아가지 않는다.
+    pub fn expected(&self) -> Vec<Place> {
+        self.home.as_ref().map_or(Vec::new(), |h| h.away.clone())
+    }
+
+    /// 이 자리의 사람을 그만 기다린다. 다른 사람이 모두 스스로 나갔으면 방은 대전 전으로 돌아간다.
+    pub fn stop_expecting(&mut self, place: Place) {
+        let Some(home) = &mut self.home else {
+            return;
+        };
+        home.away.retain(|&gone| gone != place);
+        if home.leaving {
+            self.go_home();
         }
     }
 
@@ -1794,7 +1846,17 @@ impl Room {
             self.warn(place, ErrorCode::TooManyPlayers, message);
             return;
         }
-        self.map_wanted = Some(Wanted { map, then: None });
+        let limit = map.world.time_limit;
+        if let Some(home) = &mut self.home {
+            // 대전 뒤의 대기실에서 고른 지도다. 모두 나가도 보통 대기실처럼 남는다.
+            home.map = Arc::clone(&map);
+            home.limit = limit;
+        }
+        self.map_wanted = Some(Wanted {
+            map,
+            limit,
+            then: None,
+        });
     }
 
     /// 이 접속이 앉은 자리의 계획을 맡아 두고, 같은 나라의 다른 사람에게도 준다. 앞의 것은 버린다.
@@ -1976,15 +2038,15 @@ impl Room {
         self.map_wanted.is_some()
     }
 
-    /// 고른 지도로 새 대기실을 연다. 사람은 나라에 새로 앉고(`seat_people`), 제한 시간과 배속은 그 지도의 것이 된다.
+    /// 고른 지도로 새 대기실을 연다. 사람은 나라에 새로 앉고(`seat_people`), 제한 시간과 배속은 그 지도의 것이 된다(대전 전으로
+    /// 돌아갈 때의 제한 시간은 그때의 것이다).
     /// 그 지도를 정해 들어오려던 사람이 있으면 이어서 앉힌다.
     ///
     /// 디스크에 쓰므로 [`Room::tick`]처럼 부른다. 실패하면 방을 멈춰야 한다.
     pub fn change_map(&mut self) -> Result<(), PersistError> {
-        let Some(Wanted { map, then }) = self.map_wanted.take() else {
+        let Some(Wanted { map, limit, then }) = self.map_wanted.take() else {
             return Ok(());
         };
-        let limit = map.world.time_limit;
         self.open_match(map, limit)?;
         if let Some(hello) = then {
             self.join(*hello);
@@ -2207,6 +2269,11 @@ impl Room {
         }
         // 배속을 고르지 않았으면 판의 길이에 맞는 것으로 함께 바꾼다.
         let untouched = self.speed == self.first_speed();
+        if let Some(home) = &mut self.home
+            && home.map == self.map
+        {
+            home.limit = limit; // 위와 같다([`Room::set_scenario`])
+        }
         self.put_time_limit(limit);
         self.limit_unsaved = true;
         if untouched {
