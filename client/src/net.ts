@@ -31,7 +31,7 @@ import { StaffThread } from "./staff-link";
 import { metered, timed } from "./perf";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 24;
+export const PROTOCOL_VERSION = 25;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */

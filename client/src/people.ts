@@ -80,6 +80,12 @@ export function byNation(players: readonly Player[]): Map<number, Player[]> {
   return nations;
 }
 
+/** So many lead one nation that the match goes on when one of them is lost (crates/server/src/room/party.rs), and that the top bar counts them. */
+export const MANY = 3;
+
+/** Whether the match goes on though one of this nation is lost, as long as another is there. */
+export const carriesOn = ({ players }: Status, factionId: number): boolean => players.filter((p) => p.factionId === factionId).length >= MANY;
+
 /** The host, or nobody while none is connected. */
 export const hostOf = ({ players, hostFaction, hostSeat }: Status): Player | undefined => players.find((p) => p.factionId === hostFaction && p.seat === hostSeat);
 

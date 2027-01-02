@@ -75,6 +75,11 @@ export class Charge {
     this.divisions = new Map(c.divisions.map(({ divisionId, seat }) => [divisionId, seat]));
   }
 
+  /** Who was named to deal things out, and is not the commander: 0 for nobody. */
+  get officer(): number {
+    return this.personnel === this.commander ? 0 : this.personnel;
+  }
+
   partner(seat: number): Partner | undefined {
     return this.seats.find((s) => s.seat === seat);
   }

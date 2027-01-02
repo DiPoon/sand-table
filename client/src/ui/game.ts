@@ -13,7 +13,7 @@ import { MissionKind, Parting_What, TaskKind, Wait } from "../gen/sandtable/v1/s
 import { comeAlone, type Crossing, dangers, elsewhere, gathersIn, onwardFrom, restAshore, together, waitBare, type Way, waysOver } from "../crossing";
 import { Camera, geometryFor, type MapGeometry, type Point, type Rect } from "../geometry";
 import { type Followed, Guide, teaches } from "../guide";
-import { hostNews, hostOf, peopleNews, type PeopleNews, peopleText, standstill, type Standstill } from "../people";
+import { carriesOn, hostNews, hostOf, peopleNews, type PeopleNews, peopleText, standstill, type Standstill } from "../people";
 import { attachInput, type InputHandlers, letterOf } from "../input";
 import { landsWithoutPort } from "../lack";
 import { fallsText } from "../outcome";
@@ -42,7 +42,8 @@ import { EnemyShipsList } from "./enemy-ships";
 import { NoticeLog } from "./log";
 import { kept, Nations, percent } from "./nations";
 import { InfoPanel } from "./panel";
-import { PartyRows } from "./party";
+import { CrewWindow } from "./crew";
+import { leftBehind, PartyRows } from "./party";
 import { ReplayScreen } from "./replay";
 import { ResultCard } from "./result";
 import { type ToastKind, Toasts } from "./toast";
@@ -134,6 +135,7 @@ export class Game {
   private newcomerOf: Store["status"] = null;
   private readonly enemyShips = new EnemyShips();
   private readonly enemyList: EnemyShipsList;
+  private readonly crew: CrewWindow;
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: Renderer;
   private readonly panel: InfoPanel;
@@ -334,6 +336,10 @@ export class Game {
       setSpeed: (speed) => this.setSpeed(speed),
       surrender: () => this.askSurrender(),
       nations: () => this.showNations(!!this.nations.root.hidden),
+      crew: () => {
+        this.crew.open(!!this.crew.root.hidden);
+        this.crew.update(this.store);
+      },
       leave: () => leave(),
     });
     const wrap = el("div", "mapwrap", this.root);
@@ -426,9 +432,22 @@ export class Game {
     // They open in the same place.
     this.log = new NoticeLog(bar, wrap, () => {
       this.enemyList.open(false);
+      this.crew.open(false);
       this.toasts.unfold();
     });
-    this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), (ids) => this.chaseListed(ids), () => this.log.open(false));
+    this.enemyList = new EnemyShipsList(bar, wrap, (province) => this.showEnemies(province), (ids) => this.chaseListed(ids), () => {
+      this.log.open(false);
+      this.crew.open(false);
+    });
+    this.crew = new CrewWindow(wrap, {
+      handOver: (what, seat) => this.handOver(what, seat),
+      appoint: (seat) => this.control({ case: "appointPersonnel", value: { seat } }),
+      remove: (seat) => this.askRemove(seat),
+      show: (corps) => this.showArmies([corps]),
+    }, () => {
+      this.log.open(false);
+      this.enemyList.open(false);
+    });
     this.renew = el("button", "renew", bar, S.renew);
     this.renew.type = "button";
     this.renew.title = S.renewHint;
@@ -586,6 +605,7 @@ export class Game {
 
   private onChange(c: Change) {
     if (c === "welcome" || c === "charge") this.callToAnswer();
+    if (c === "welcome" || c === "snapshot" || c === "charge") this.tellOffices();
     if (c === "snapshot" || c === "charge") satWith(localStorage, this.store.matchKey, this.store.charge?.others.map((p) => p.name) ?? []);
     if (c === "snapshot" || this.store.status?.speed === this.askedSpeed) this.askedSpeed = 0;
     if (c === "status" || c === "delta") this.seat.lobby = this.store.status?.phase === MatchPhase.LOBBY;
@@ -864,11 +884,48 @@ export class Game {
   private announcePeople(all: PeopleNews[]) {
     for (const news of all) {
       const who = this.who(news.who);
-      const text = news.kind === "host" && this.store.isMe(news.who) ? S.people.hostIsMe : peopleText(news, who);
+      const text = news.kind === "host" && this.store.isMe(news.who) ? S.people.hostIsMe : this.lossOf(news) ?? peopleText(news, who);
       const about = news.kind === "speed" || news.kind === "resumed" || news.kind === "host" ? news.kind : `seat ${news.who.factionId}.${news.who.seat}`;
       this.toasts.dismiss(this.peopleToasts.get(about));
       this.peopleToasts.set(about, this.toasts.show(text));
     }
+  }
+
+  /** To those who lead a nation with one who was lost, while the match goes on without them: what stands now. Who can take it has a row that says so. */
+  private lossOf(news: PeopleNews): string | null {
+    const { charge, status, factionId } = this.store;
+    if (news.kind !== "lost" || news.who.factionId !== factionId || !charge || !status || !carriesOn(status, factionId)) return null;
+    if (charge.actingPersonnel === charge.me || isNothing(charge.allOf(news.who.seat))) return null;
+    return leftBehind(this.store, news.who.seat, news.silent);
+  }
+
+  /** Who had which office in the nation when it was last looked at. */
+  private offices: { match: string; officer: number; acting: number; names: Map<number, string> } | null = null;
+
+  /** That somebody was named to deal things out or is not any more, and that the player stands in for the commander. */
+  private tellOffices() {
+    const { charge, status, matchKey, factionId } = this.store;
+    const before = this.offices;
+    if (!charge) {
+      this.offices = null;
+      return;
+    }
+    const { officer, actingCommander: acting, me } = charge;
+    this.offices = { match: matchKey, officer, acting, names: new Map(charge.seats.map((p) => [p.seat, p.name])) };
+    if (!before || before.match !== matchKey || status?.phase !== MatchPhase.RUNNING) return;
+    const name = (seat: number) => charge.partner(seat)?.name ?? before.names.get(seat) ?? "?";
+    if (officer !== before.officer && acting !== me) {
+      this.announce(officer === me ? S.crew.named(name(acting)) : officer ? S.crew.nowNamed(name(officer))
+        : before.officer === me ? S.crew.dismissed(name(acting)) : S.crew.nowNobody(name(before.officer)), "info", 10_000);
+    }
+    if (acting !== before.acting && acting === me && charge.commander !== me && carriesOn(status, factionId)) this.announce(S.crew.acts(name(charge.commander)), "info", 10_000);
+  }
+
+  /** Who of the others lets the player in again, as far as it is known. */
+  private whoAnswers(): string | undefined {
+    const { charge } = this.store;
+    if (!charge) return undefined;
+    return (charge.actingPersonnel === charge.me ? charge.others.find((p) => p.present) ?? charge.others[0] : charge.partner(charge.actingPersonnel))?.name;
   }
 
   private standstillText(why: Exclude<Standstill, { kind: "unattended" }>): string {
@@ -1028,6 +1085,23 @@ export class Game {
       else if (what === Parting_What.ESCORT) this.announce(S.charge.partedEscort(divisions.length, divisions.filter((id) => this.store.division(id)?.unguarded).length), "error", 10_000, () => this.pick(divisions));
       else if (corps) this.announce(S.charge.partedCorps(corps.name), "error", 10_000, () => this.showArmies([corps]));
     }
+  }
+
+  private askRemove(seat: number) {
+    const name = this.store.charge?.partner(seat)?.name ?? "?";
+    this.confirm.ask({
+      title: S.crew.removeAsk(name),
+      text: () => {
+        const { charge } = this.store;
+        const partner = charge?.partner(seat);
+        if (!charge || !partner || partner.present || partner.name !== name || charge.actingPersonnel !== charge.me) return null; // they are back
+        const { corps, divisions, works } = charge.allOf(seat);
+        return S.crew.removeText(name, S.charge.what(corps.map(({ id }) => this.store.army(id)?.name ?? ""), divisions.length, works));
+      },
+      yes: S.crew.remove,
+      no: S.crew.keep,
+      then: () => this.control({ case: "removePartner", value: { seat } }),
+    });
   }
 
   private askSurrender() {
@@ -2664,13 +2738,15 @@ export class Game {
     this.lobby.update(this.store, mine, this.result.behind || !!this.opening?.start || this.looking || this.store.status?.searchLeft !== undefined, this.guide.on, this.opened);
     this.search.update(this.store, this.lost);
     this.nations.update(this.store);
+    if (this.lost || status?.phase !== MatchPhase.RUNNING) this.crew.open(false);
+    this.crew.update(this.store);
     this.party.update(this.store);
     this.party.root.hidden ||= this.lost || status?.phase !== MatchPhase.RUNNING; // the lobby has them too
     // A server that was started again has forgotten the player, and waits for the other to let them in. It is there.
     const asking = this.session.asking || (this.newcomes && this.store.token === "");
     this.banner.hidden = !this.lost || asking;
     this.awaited.hidden = !asking;
-    setText(this.awaitedOf, S.asking.wait(this.store.charge?.others[0]?.name ?? this.join.askedOf ?? ""));
+    setText(this.awaitedOf, S.asking.wait(this.whoAnswers() ?? this.join.askedOf ?? ""));
     const why = standstill(status, this.store);
     this.stopped.hidden = this.lost || why?.kind !== "unattended";
     const text = why && why.kind !== "unattended" ? this.standstillText(why) : "";

@@ -325,6 +325,16 @@ async fn read_loop(mut receiver: Receiver, hosted: &Hosted, client: ClientId, mo
                 let what = handed_from_message(&what);
                 Event::HandOver { client, what, to }
             }
+            Some(Msg::AppointPersonnel(pb::AppointPersonnel { seat })) => Event::Appoint {
+                client,
+                seat: u8::try_from(seat).ok().and_then(SeatId::new),
+            },
+            Some(Msg::RemovePartner(pb::RemovePartner { seat })) => {
+                let Some(seat) = u8::try_from(seat).ok().and_then(SeatId::new) else {
+                    continue;
+                };
+                Event::RemovePartner { client, seat }
+            }
             Some(Msg::AnswerJoin(pb::AnswerJoin { request, accept })) => Event::AnswerJoin {
                 client,
                 request,

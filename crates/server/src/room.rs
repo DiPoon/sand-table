@@ -167,6 +167,20 @@ pub enum Event {
         /// 받을 자리.
         to: SeatId,
     },
+    /// 인사참모를 임명하거나 해임한다. 지금 총사령관의 일을 하는 사람만.
+    Appoint {
+        /// 접속.
+        client: ClientId,
+        /// 임명할 사람의 자리. 없으면 해임한다.
+        seat: Option<SeatId>,
+    },
+    /// 자리를 비운 사람을 내보낸다. 누가 무엇을 맡을지 정하는 사람만.
+    RemovePartner {
+        /// 접속.
+        client: ClientId,
+        /// 내보낼 사람의 자리.
+        seat: SeatId,
+    },
     /// 함께 앉겠다는 청에 답한다. 누가 무엇을 맡을지 정하는 사람만.
     AnswerJoin {
         /// 접속.
@@ -1254,10 +1268,11 @@ impl Room {
 
     /// 이 자리의 사람이 끊기거나 조용해졌다. 그 사람이 두고 있던 판이 흐르고 있으면 멈춘다.
     ///
-    /// 그 순간에 한 번만 멈춘다. 남은 사람이 다시 흐르게 한 판은, 그 사람이 여전히 없어도 흐른다.
+    /// 그 순간에 한 번만 멈춘다. 남은 사람이 다시 흐르게 한 판은, 그 사람이 여전히 없어도 흐른다. 여럿이 맡은 나라에 아직 사람이
+    /// 있으면 멈추지 않는다([`Room::carries_on`]).
     fn lose(&mut self, place: Place) {
         let defeated = self.state.factions[place.faction.index()].defeat.is_some();
-        if !self.is_running() || defeated {
+        if !self.is_running() || defeated || self.carries_on(place.faction) {
             return;
         }
         let Some(person) = self.person(place) else {
@@ -1405,7 +1420,11 @@ impl Room {
             Event::Quit { client } => {
                 if let Some(place) = self.find(client) {
                     tracing::info!(name = %self.seat_at(place).name, "player quit");
+                    let carried_on = self.carries_on(place.faction);
                     self.drop_player(place, true);
+                    if carried_on {
+                        self.lose_the_last(place.faction);
+                    }
                     self.give_up_seat(place);
                     self.turn_away_unanswered(place.faction);
                     self.go_on_searching();
@@ -1454,6 +1473,8 @@ impl Room {
                 drop(slot);
             }
             Event::HandOver { client, what, to } => self.hand_over(client, &what, to),
+            Event::Appoint { client, seat } => self.appoint(client, seat),
+            Event::RemovePartner { client, seat } => self.remove_partner(client, seat),
             Event::AnswerJoin {
                 client,
                 request,

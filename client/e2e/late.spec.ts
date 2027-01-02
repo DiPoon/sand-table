@@ -5,6 +5,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
 import { arrive, clickCell, focus, join, redrawn, resume } from "./army-match";
+import { letIn } from "./friend";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match on its own server");
@@ -36,6 +37,12 @@ const hide = (page: Page, hidden: boolean) => page.evaluate((hidden) => {
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   document.dispatchEvent(new Event("visibilitychange"));
 }, hidden);
+/** With three more and two others the nation is full. */
+const REST = ["하늘", "바다", "구름"];
+const fill = async (a: Page) => letIn(a, url(8198), await a.evaluate(() => {
+  const { static: st, factionId } = window.sandtable.store;
+  return st!.faction(factionId)!.key;
+}), REST);
 /** Counts the tones that a page makes from now on. */
 const listen = (page: Page) => page.evaluate(() => {
   const heard = window as unknown as { tones: number };
@@ -111,6 +118,7 @@ async function filled(browser: Browser, a: Page) {
   await expect(a).toHaveTitle(title);
   await hide(a, false);
 
+  const rest = await fill(a);
   await c.locator(".faction", { hasText: "민수" }).click();
   await d.locator(".faction", { hasText: "민수" }).click();
   await asks(d).click();
@@ -128,6 +136,7 @@ async function filled(browser: Browser, a: Page) {
   await e.locator(".faction", { hasText: "지수" }).click();
   await e.waitForTimeout(3000); // the list is read again in between
   await expect(e.locator('.faction[aria-checked="true"]'), "what they did pick stays").toContainText("지수");
+  for (const friend of rest) friend.leave();
   for (const page of [c, d, e]) await page.context().close();
 }
 
@@ -140,11 +149,12 @@ async function longest(browser: Browser, a: Page) {
   await asks(c).click();
   await asks(a).click();
   await c.waitForFunction(() => window.sandtable?.store.joined);
+  const rest = await fill(a);
   await c.context().close();
   await come(d, "혀겨녀뎌려며벼셔여져쳐켜");
   await d.locator(".faction", { hasText: "민수" }).click({ timeout: 15_000 });
   await asks(d).click();
-  await expect(row(a)).toContainText("받으면 자리를 비운 갸냐댜랴먀뱌샤야쟈챠캬탸의 자리에 앉습니다");
+  await expect(row(a).last()).toContainText("받으면 자리를 비운 갸냐댜랴먀뱌샤야쟈챠캬탸의 자리에 앉습니다");
   await moves(a, "자리");
   const own = await a.evaluate(() => window.sandtable.store.divisions.find((d) => d.own)!.province);
   await clickCell(a, own);
@@ -158,6 +168,7 @@ async function longest(browser: Browser, a: Page) {
   await moves(a, "자리-경제");
   await a.getByRole("button", { name: "정치", exact: true }).click();
   await a.getByRole("button", { name: "거절" }).click();
+  for (const friend of rest) friend.leave();
   await d.context().close();
 }
 
@@ -281,12 +292,13 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
   await test.step("the place of one who is lost goes to another once what they had is taken over, and they can ask again", async () => {
     await b.goto("about:blank");
     await expect(a.locator(".standstill")).toContainText("서연(프랑스)의 연결이 끊겨 판을 멈췄습니다. 기다리거나", { timeout: 15_000 });
+    const rest = await fill(a);
     const c = await open(browser);
     await come(c, "지수");
     await expect(c.locator(".faction", { hasText: "민수" }), "the corps is there for who had it").toBeDisabled();
     await a.getByRole("button", { name: "서연의 군단 이어받기" }).click();
     await asks(c).click({ timeout: 15_000 });
-    await expect(row(a), "whose seat it is").toContainText("지수가 프랑스를 함께 맡고 싶어 합니다. 받으면 자리를 비운 서연의 자리에 앉습니다");
+    await expect(row(a).last(), "whose seat it is").toContainText("지수가 프랑스를 함께 맡고 싶어 합니다. 받으면 자리를 비운 서연의 자리에 앉습니다");
     await shot(a, "asks-for-seat");
     await asks(a).click();
     await c.waitForFunction(() => window.sandtable?.store.joined);
@@ -298,10 +310,11 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
     await c.getByRole("button", { name: "나가기", exact: true }).click();
     await expect(b.locator(".join-message"), "there is room again").toBeEmpty({ timeout: 15_000 });
     await asks(b).click();
-    await expect(row(a)).toContainText("서연이 프랑스를 함께 맡고 싶어 합니다");
+    await expect(row(a).last()).toContainText("서연이 프랑스를 함께 맡고 싶어 합니다");
     await asks(a).click();
     await b.waitForFunction(() => window.sandtable?.store.joined);
     await expect(row(b)).toContainText("맡은 군단이 없습니다");
+    for (const friend of rest) friend.leave();
     await c.context().close();
   });
 

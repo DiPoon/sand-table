@@ -1,12 +1,12 @@
 // Top bar: clock, pause, speed, players, connection.
 
-import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
+import { Absence, MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import type { ConnState } from "../net";
 import { runDry } from "../notices";
 import { ending, scoreline, standings } from "../outcome";
-import { byNation, hostOf } from "../people";
+import { byNation, hostOf, MANY } from "../people";
 import { factionColor } from "../render";
-import type { Store } from "../store";
+import type { Player, Store } from "../store";
 import { clock, S, span } from "../strings";
 import { el, stateTag, swatch, whole } from "./dom";
 import { kept, percent } from "./nations";
@@ -18,6 +18,8 @@ export interface TopBarActions {
   leave(): void;
   /** Shows or hides how far every nation is from surrendering. */
   nations(): void;
+  /** Shows or hides who leads what in the own nation. */
+  crew(): void;
 }
 
 export const SPEEDS = [1, 2, 3, 4, 5];
@@ -42,9 +44,10 @@ export class TopBar {
   private readonly speeds: HTMLButtonElement[];
   private readonly players: HTMLElement;
   private readonly conn: HTMLElement;
-  private shown: unknown = null; // the status object the player list was built from
+  /** The status object the player list was built from, and who deals things out in the own nation. */
+  private shown: [unknown, number] = [null, 0];
 
-  constructor(parent: HTMLElement, actions: TopBarActions) {
+  constructor(parent: HTMLElement, private readonly actions: TopBarActions) {
     this.root = el("header", "topbar", parent);
     el("span", "brand", this.root, S.appTitle);
     this.me = el("span", "me", this.root);
@@ -100,6 +103,23 @@ export class TopBar {
     this.root.addEventListener("pointerdown", (e) => {
       if ((e.target as HTMLElement).closest("button")) e.preventDefault();
     });
+  }
+
+  /** A nation that many lead: how many, and of the player's own nation the window that says who. */
+  private countPeople(store: Store, factionId: number, people: readonly Player[]) {
+    const own = factionId === store.factionId;
+    const chip = el(own && store.charge ? "button" : "span", "player many", this.players);
+    if (own) chip.classList.add("self");
+    if (chip instanceof HTMLButtonElement) {
+      chip.type = "button";
+      chip.addEventListener("click", () => this.actions.crew());
+    }
+    swatch(factionColor(factionId), chip);
+    const nation = store.static?.faction(factionId);
+    chip.append(S.crew.chip(nation?.name || nation?.key || "?", people.length));
+    const away = people.filter((p) => p.absence !== Absence.UNSPECIFIED).length;
+    if (away) el("span", "tag absent", chip, S.crew.awayChip(away));
+    chip.title = [people.map((p) => p.name).join(", "), own ? S.crew.open : ""].filter(Boolean).join("\n");
   }
 
   /** What the factories of every side make, the player's own first. */
@@ -213,11 +233,17 @@ export class TopBar {
       b.setAttribute("aria-pressed", String(status?.speed === i + 1));
     }
 
-    if (status !== this.shown) {
-      this.shown = status;
+    const officer = store.charge?.officer ?? 0;
+    if (status !== this.shown[0] || officer !== this.shown[1]) {
+      this.shown = [status, officer];
       this.players.replaceChildren();
       el("span", "label", this.players, S.players);
       for (const [factionId, people] of byNation(status?.players ?? [])) {
+        // Too many for their names, or one of them has an office that the window alone tells of.
+        if (people.length >= MANY || (factionId === store.factionId && officer)) {
+          this.countPeople(store, factionId, people);
+          continue;
+        }
         const chip = el("span", "player", this.players);
         swatch(factionColor(factionId), chip);
         people.forEach((p, i) => {

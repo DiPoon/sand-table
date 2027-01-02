@@ -1232,6 +1232,14 @@ input {
   font-weight: 700;
 }
 
+/* A nation that three or more lead: how many. The player's own opens the window of who leads what. */
+.player.many {
+  white-space: nowrap;
+}
+button.player.many {
+  padding: 3px 7px;
+}
+
 .conn {
   display: flex;
   align-items: center;
@@ -1428,11 +1436,134 @@ input {
 .party-row[data-fresh] {
   pointer-events: none;
 }
+.party-row.urgent {
+  border-color: var(--danger);
+}
 .party-row > span {
   flex: 1;
 }
 .party-row > button {
   flex: none;
+}
+.crew {
+  position: absolute;
+  z-index: 1;
+  top: 54px;
+  left: 12px;
+  width: 340px;
+  max-height: calc(100% - 104px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(30, 36, 44, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  word-break: keep-all;
+}
+.crew[hidden],
+.crew [hidden] {
+  display: none;
+}
+/* Beside the list of the economy map. */
+.works:not([hidden]) ~ .crew {
+  left: 324px;
+}
+/* The rows above the map keep clear of it, where there is room beside. */
+@media (min-width: 1024px) {
+  .crew:not([hidden]) ~ .party-rows {
+    left: 364px;
+    right: 12px;
+    width: fit-content;
+    max-width: none;
+    margin-inline: auto;
+    transform: none;
+  }
+  .works:not([hidden]) ~ .crew:not([hidden]) ~ .party-rows {
+    left: 676px;
+  }
+  .mapwrap:has(.panel:not([hidden])) > .crew:not([hidden]) ~ .party-rows {
+    right: 324px;
+    max-width: none;
+  }
+}
+.crew > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 0 12px;
+}
+.crew h2,
+.crew h3,
+.crew p {
+  margin: 0;
+}
+.crew h2 {
+  font-size: 15px;
+}
+.crew h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+}
+.crew p {
+  font-size: 12px;
+}
+.crew > p {
+  padding: 4px 12px 8px;
+}
+.crew-list {
+  overflow-y: auto;
+}
+.crew-person {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+}
+.crew-person > p:empty,
+.crew-things:empty {
+  display: none;
+}
+.crew-thing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+  padding: 2px 0;
+}
+.crew-thing > .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--text);
+}
+.crew-thing > .link:not(:disabled):hover {
+  text-decoration: underline;
+}
+.crew-thing > .link:disabled {
+  opacity: 1;
+  cursor: default;
+}
+/* The row names the thing, and the head of the section who has it. */
+.crew-thing .holder > span:first-child {
+  display: none;
+}
+.crew-thing select {
+  max-width: 150px;
+}
+.crew-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.crew-buttons > button {
+  padding: 3px 8px;
+  font-size: 12px;
 }
 .banner.asking {
   display: flex;

@@ -219,6 +219,8 @@ pub struct JoinRequest {
     pub request: u32,
     /// 이름.
     pub name: String,
+    /// 앉게 될 자리가 아직 자리를 비운 사람의 것이면 그 자리. 이름이 같은 제자리이거나, 다른 자리가 없어 내주는 남의 자리다.
+    pub seat_of: Option<SeatId>,
 }
 
 /// 맡은 것이 넘어갔다.

@@ -201,7 +201,11 @@ export class Lobby {
     const busy = !!this.coming || !store.joined;
     if (this.rowsOf !== st) this.build(st);
     const order = [...nations.keys()];
-    const leaves = store.charge?.others.find((p) => p.present)?.name;
+    // What one leaves behind goes to who commands then. After one who commands now it is who came first of the others: that is not known here.
+    const { charge } = store;
+    const rest = charge?.others.filter((p) => p.present);
+    const next = charge?.actingCommander === charge?.me ? (rest?.length === 1 ? rest[0].seat : undefined) : charge?.actingCommander;
+    const leaves = next === undefined ? undefined : charge?.partner(next)?.name;
     for (const f of st.factions) {
       const { people, move } = this.rows[f.id - 1];
       const here = nations.get(f.id) ?? [];

@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import { Charge, fleetName } from "./charge";
-import { ChargesSchema, MatchPhase, SnapshotSchema, StaticDataSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
+import { Absence, ChargesSchema, MatchPhase, SnapshotSchema, StaticDataSchema, WelcomeSchema } from "./gen/sandtable/v1/sandtable_pb";
 import { StaffPlanSchema, Wait } from "./gen/sandtable/v1/staff_pb";
 import { doing } from "./roster";
 import { standing } from "./standing";
@@ -151,7 +151,7 @@ describe("the rows above the map", () => {
 
   it("ask to let somebody in, in a nation led alone too", () => {
     const store = makeStore(1, null);
-    store.requests = [{ request: 3, name: "철수" }];
+    store.requests = [{ request: 3, name: "철수", seatOf: 0 }];
     const [row] = rowsOf(store);
     expect(row.text).toBe(S.charge.asks("철수", "청국"));
     expect(row.buttons.map((b) => b.label)).toEqual([S.charge.accept, S.charge.refuse]);
@@ -160,10 +160,10 @@ describe("the rows above the map", () => {
   it("say of one with the name of who is away what they get, and offer to take that over only once it is answered", () => {
     const seats = NAMES.map((name, i) => ({ seat: i + 1, name, present: i === 0 }));
     const store = makeStore(1, table({ seats }));
-    store.requests = [{ request: 3, name: "영희" }];
+    store.requests = [{ request: 3, name: "영희", seatOf: 2 }];
     expect(texts(store)).toEqual([S.charge.returns("영희", true)]);
     expect(rowsOf(store)[0].buttons.map((b) => b.label)).toEqual([S.charge.giveBack, S.charge.refuse]);
-    store.requests = [{ request: 4, name: "철수" }];
+    store.requests = [{ request: 4, name: "철수", seatOf: 0 }];
     expect(texts(store)).toEqual([S.charge.asks("철수", "청국"), S.charge.away("영희")]);
   });
 
@@ -171,7 +171,7 @@ describe("the rows above the map", () => {
     const seats = NAMES.map((name, i) => ({ seat: i + 1, name, present: i === 0 }));
     const all = { corps: [1, 2].map((armyId) => ({ corps: { armyId, founded: 0n }, seat: 1 })), divisions: [] };
     const store = makeStore(1, table({ seats, ...all }));
-    store.requests = [{ request: 4, name: "철수" }];
+    store.requests = [{ request: 4, name: "철수", seatOf: 2 }];
     expect(texts(store)).toEqual([S.charge.asksForSeat("철수", "청국", "영희")]);
     expect(rowsOf(store)[0].buttons.map((b) => b.label)).toEqual([S.charge.accept, S.charge.refuse]);
     // In the lobby it is given whatever they had.
@@ -191,7 +191,37 @@ describe("the rows above the map", () => {
   it("tell one who has nothing whom to ask", () => {
     const all = { corps: [1, 2].map((armyId) => ({ corps: { armyId, founded: 0n }, seat: 1 })), divisions: [] };
     expect(texts(makeStore(2, table(all)))).toEqual([S.charge.nothing("민수")]);
-    expect(texts(makeStore(1, table(all)))).toEqual([S.charge.idle("영희")]);
+    expect(texts(makeStore(1, table(all)))).toEqual([S.charge.idle(["영희"])]);
+  });
+});
+
+describe("a nation that three lead", () => {
+  const seats = (...away: number[]) => [...NAMES, "지수"].map((name, i) => ({ seat: i + 1, name, present: !away.includes(i + 1) }));
+  const withPlayers = (store: Store, absence: Absence, who = 2, people = 3) => {
+    store.status!.players = [1, 2, 3].slice(0, people).map((seat) => ({ factionId: 1, seat, name: "", absence: seat === who ? absence : Absence.UNSPECIFIED }) as never);
+    return store;
+  };
+
+  it("has a row to take over at once what one who is lost or silent had, and says what it is", () => {
+    for (const absence of [Absence.GONE, Absence.SILENT]) {
+      const silent = absence === Absence.SILENT;
+      const rows = (me: number, people = 3) => rowsOf(withPlayers(makeStore(me, table({ seats: seats(...(silent ? [] : [2])) })), absence, 2, people)).filter((r) => r.key === "away 2");
+      const [row] = rows(1);
+      expect(row).toMatchObject({ urgent: true, text: expect.stringMatching(silent ? /^영희의 응답이 없습니다/ : /^영희의 연결이 끊겼습니다/) });
+      expect(row.text).toContain("무소속 부대 1개");
+      expect(rows(3), "only who deals things out has it").toEqual([]);
+      // Two wait for each other, as ever.
+      expect(rows(1, 2).map((r) => [r.text, r.urgent])).toEqual(silent ? [] : [[S.charge.away("영희"), false]]);
+    }
+  });
+
+  it("names all who have nothing in one row", () => {
+    const store = withPlayers(makeStore(1, table({ seats: seats(), corps: [], divisions: [] })), Absence.UNSPECIFIED);
+    expect(rowsOf(store).map((r) => r.text)).toEqual([S.charge.idle(["영희", "지수"])]);
+  });
+
+  it("has nobody named but the commander where that one was named too", () => {
+    expect([0, 1, 2].map((personnel) => new Charge(table({ personnel }), 1).officer)).toEqual([0, 0, 2]);
   });
 });
 

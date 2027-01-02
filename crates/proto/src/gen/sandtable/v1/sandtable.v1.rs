@@ -9,7 +9,7 @@ pub struct ClientMessage {
     /// LeaveMatch and SetScenario need none.
     #[prost(string, tag="10")]
     pub match_key: ::prost::alloc::string::String,
-    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17")]
+    #[prost(oneof="client_message::Msg", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19")]
     pub msg: ::core::option::Option<client_message::Msg>,
 }
 /// Nested message and enum types in `ClientMessage`.
@@ -48,6 +48,10 @@ pub mod client_message {
         HandOver(super::HandOver),
         #[prost(message, tag="17")]
         AnswerJoin(super::AnswerJoin),
+        #[prost(message, tag="18")]
+        AppointPersonnel(super::AppointPersonnel),
+        #[prost(message, tag="19")]
+        RemovePartner(super::RemovePartner),
     }
 }
 /// What the player has decided, for the server to hand back on joining again (Welcome.kept_plans). The server keeps the last
@@ -107,6 +111,21 @@ pub struct TakeFaction {
     /// faction key
     #[prost(string, tag="1")]
     pub faction: ::prost::alloc::string::String,
+}
+/// Names who deals out what the others have and lets others in (Charges.personnel), or nobody: then whoever commands does it. Only
+/// who commands now may (Charges.acting_commander). Nobody is asked, and it holds at once.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppointPersonnel {
+    /// somebody must sit there. 0 or one's own = nobody
+    #[prost(uint32, tag="1")]
+    pub seat: u32,
+}
+/// Clears the seat of somebody who is away: what they still had goes to who says so, and they have to ask to come back. Only who
+/// deals things out may (Charges.acting_personnel), and the seat of the commander stays. In the lobby as well.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemovePartner {
+    #[prost(uint32, tag="1")]
+    pub seat: u32,
 }
 /// Gives divisions, corps and production to somebody else who leads the same faction. Who has them may, and so may who deals
 /// them out (Charges.acting_personnel). What is not there any more is skipped. Nothing is given if one of them may not be.
@@ -524,6 +543,10 @@ pub struct JoinRequest {
     pub request: u32,
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    /// The seat they would get, if it is still that of somebody who is away: their own by the name, or another's because there is no
+    /// other. 0 = a free one.
+    #[prost(uint32, tag="3")]
+    pub seat_of: u32,
 }
 /// Something was given to another seat. To all who lead the faction, after the Charges that say the same. Who was away when
 /// it was taken from them gets it after joining again.
