@@ -236,9 +236,9 @@ impl Staff {
             lost.extend(gone);
         }
         partners.sort_unstable_by_key(|p| p.seat);
-        let seen = charge.narrow(view);
         let beside = held(&partners);
-        let (mut staff, mut gone) = Self::begin(map, faction, &seen, pending, plans, beside);
+        let (mut staff, mut gone) =
+            Self::begin_sharing(map, faction, &charge, view, pending, plans, beside);
         gone.extend(lost);
         staff.partners = partners;
         let works = charge.works;
@@ -307,6 +307,33 @@ impl Staff {
         // 없으면 새로 낼 까닭이 없으므로, 다음 뷰에서 정한다. 이 참모는 아직 이동을 미루지 않으므로, 먼 데서만 달라진 것도 여기서 드러난다.
         if settled && !staff.due().is_empty() {
             staff.put_off();
+        }
+        (staff, gone)
+    }
+
+    /// [`Staff::begin`]과 같되, 나라의 뷰에서 맡은 것만 본다. 끊긴 사이에 군함이나 사단만 남에게 넘어간 호위는, 접속해 있을 때
+    /// 넘긴 것처럼 거둔다.
+    fn begin_sharing(
+        map: Map,
+        faction: FactionId,
+        charge: &Charge,
+        view: &View,
+        pending: &[sim::Order],
+        plans: Option<&Plans>,
+        beside: Vec<ProvinceId>,
+    ) -> (Self, Vec<ArmyId>) {
+        let seen = charge.narrow(view);
+        let (mut staff, gone) = Self::begin(map, faction, &seen, pending, plans, beside);
+        let parted = plans.map(|plans| charge.parted_escorts(view, &plans.fleets.escorts));
+        if let Some(parted) = parted.filter(|parted| !parted.is_empty()) {
+            for escort in &parted {
+                staff.desk.fleets.leave_escort(&escort.ships);
+                staff.desk.fleets.leave_escort(&escort.troops);
+            }
+            let (map, pathfinder) = (&staff.map, &mut staff.pathfinder);
+            let told = staff.desk.call_off_escorts(map, pathfinder, &parted);
+            staff.tell_parted(told);
+            staff.decided = None;
         }
         (staff, gone)
     }
@@ -493,8 +520,9 @@ impl Staff {
             charge,
             plans,
         } = share;
-        let (map, seen) = (map.clone(), charge.narrow(view));
-        let (mut staff, gone) = Self::begin(map, faction, &seen, pending, plans.as_ref(), beside);
+        let (map, kept) = (map.clone(), plans.as_ref());
+        let (mut staff, gone) =
+            Self::begin_sharing(map, faction, &charge, view, pending, kept, beside);
         staff.charge = Some(charge);
         let partner = Partner { seat, staff, plans };
         (partner, gone)

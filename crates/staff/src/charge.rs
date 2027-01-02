@@ -67,6 +67,28 @@ impl Charge {
         corps.is_some_and(|a| self.leads(a))
     }
 
+    /// 맡긴 계획의 호위 가운데 군함이나 사단이 모두 남에게 넘어가 이어 갈 수 없는 것의 남은 쪽. 잃은 것은 넘어간 것이 아니다.
+    pub(crate) fn parted_escorts(&self, view: &View, escorts: &[Escort]) -> Vec<Escort> {
+        let mine = |id: &DivisionId| view.division(*id).is_some_and(|d| self.commands(view, d));
+        let given = |id: &DivisionId| {
+            let ours = view.division(*id).filter(|d| d.own.is_some());
+            ours.is_some_and(|d| !self.commands(view, d))
+        };
+        let mut parted = Vec::new();
+        for escort in escorts {
+            let mut left = escort.clone();
+            left.ships.retain(mine);
+            left.troops.retain(mine);
+            let no_ships = left.ships.is_empty() && escort.ships.iter().any(given);
+            let no_troops = left.troops.is_empty() && escort.troops.iter().any(given);
+            let none = left.ships.is_empty() && left.troops.is_empty();
+            if (no_ships || no_troops) && !none {
+                parted.push(left);
+            }
+        }
+        parted
+    }
+
     /// 나라의 뷰에서 우리 것은 맡은 것만 남긴다. 적과 땅은 그대로다.
     pub(crate) fn narrow(&self, view: &View) -> View {
         let corps = view.armies.iter().filter(|a| self.leads(a));
@@ -308,7 +330,7 @@ impl Desk {
     }
 
     /// 군함을 잃은 사단의 명령을 거둔다. 사단을 잃은 군함은 가던 바다까지 가서 선다.
-    fn call_off_escorts(
+    pub(crate) fn call_off_escorts(
         &mut self,
         map: &Map,
         pathfinder: &mut Pathfinder,

@@ -1377,6 +1377,45 @@ fn a_division_that_lost_its_ships_at_sea_comes_back_ashore() {
     }
 }
 
+/// 끊긴 사이에 군함만 넘어가도 그렇다: 돌아온 사람의 사단은 기다리고, 그 사람이 까닭을 안다. 사단만 넘어갔으면 군함이 선 까닭을
+/// 안다.
+#[test]
+fn ships_taken_while_their_leader_is_away_leave_the_division_waiting() {
+    let at = sim::ProvinceId::from_index;
+    let (troop, ship) = (DivisionId(1), DivisionId(2));
+    // 사단이 어디서 나섰고, 얼마나 지나 군함이 넘어갔는가. 모이는 중, 떠나기로 하고 배에 오르기 전, 이미 바다에서 모이는 중이다.
+    for (from, ticks) in [(2, 0), (2, 1), (5, 1)] {
+        let mut pair = crossing_from(Some(at(9)), from, ticks);
+        let nation = &mut pair.shared.1[0];
+        nation.keep(0);
+        nation.table.divisions.insert(ship, 1);
+        nation.rejoin(0, &[]);
+        nation.rejoin(1, &[]);
+        let told = partings(&nation.staffs[0]);
+        assert_eq!(told, [Parted::Escort(vec![troop])], "{from} {ticks}");
+        for tick in 0..200 {
+            if tick % 50 == 3 {
+                pair.shared.1[0].keep(0);
+                pair.shared.1[0].rejoin(0, &[]);
+            }
+            assert_eq!(pair.shared.1[0].staffs[0].unguarded(), [troop]);
+            pair.step(&[], &[]);
+            let province = pair.shared.1[0].view.division(troop).unwrap().province;
+            assert!(province.index() <= from, "{province:?} on tick {tick}");
+        }
+        let d = pair.shared.1[0].view.division(troop).unwrap();
+        assert_eq!(d.province, at(2));
+    }
+
+    let mut pair = crossing_from(Some(at(9)), 2, 1);
+    let nation = &mut pair.shared.1[0];
+    nation.keep(0);
+    nation.table.corps.values_mut().for_each(|s| *s = 1);
+    nation.table.follow(&nation.view);
+    nation.rejoin(0, &[]);
+    assert_eq!(partings(&nation.staffs[0]), [Parted::Escort(vec![ship])]);
+}
+
 /// 이미 떠난 사단은 기다리지 않는다: 내린 다음 군단의 일을 한다.
 #[test]
 fn a_division_under_way_is_not_made_to_wait() {

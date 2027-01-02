@@ -247,7 +247,8 @@ test("the host changes the map, and everybody in the lobby has the new one", asy
     await b.goto("/");
     await expect(b.locator(".join-message")).toHaveText("지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.");
     await expect(b.getByLabel("이름")).toHaveValue("영희");
-    await b.locator(".faction:enabled").click();
+    const { nation } = await seat(a); // one that is led can be picked too, to ask for a place in it
+    await b.locator(`.faction:enabled:not([data-key="${nation}"])`).click();
     await seatButton(b).click();
     await expect(b.locator(".lobby")).toBeVisible();
   });

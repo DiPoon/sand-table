@@ -39,53 +39,53 @@ test("two who share a nation go to another map together, and one may move out", 
   for (const page of [a, b]) page.on("pageerror", (e) => broken.push(e.message));
   const at = (page: Page) => page.evaluate(() => {
     const { status, static: st, factionId, seat, charge } = window.sandtable.store;
-    return { map: status!.scenario, nation: st!.faction(factionId)!.key, seat, shares: !!charge };
+    return { map: status?.scenario, nation: st?.faction(factionId)?.key, seat, shares: !!charge };
   });
   const rows = (page: Page) => page.locator(".lobby-players li:not(.free, .opponent)").evaluateAll((all) =>
     all.sort((x, y) => Number(x.style.order) - Number(y.style.order)).map((li) => li.querySelector(".name")!.textContent));
   const ask = async () => {
     await arrive(b);
-    await b.getByLabel("이름").fill("영희");
+    await b.getByLabel("이름").fill("서연");
     await b.locator('.faction[data-key="france"]').click();
     await b.getByRole("button", { name: "함께 맡기", exact: true }).click();
     await a.getByRole("button", { name: "함께 맡기", exact: true }).click();
     await expect.poll(() => at(b)).toMatchObject({ nation: "france", seat: 2, shares: true });
   };
   const map = (name: string) => a.locator(".lobby .map-choice button", { hasText: name });
-  await join(a, "민수", "france");
+  await join(a, "지우", "france");
   await ask();
 
   await test.step("the map is changed: both are in one nation there, and deal out anew", async () => {
-    await a.locator(".share-row").nth(2).locator("select").selectOption({ label: "영희" });
-    await expect(b.locator(".share-row").nth(2).locator("option:checked")).toContainText("영희");
+    await a.locator(".share-row").nth(2).locator("select").selectOption({ label: "서연" });
+    await expect(b.locator(".share-row").nth(2).locator("option:checked")).toContainText("서연");
     await map("유럽").click();
     for (const [page, seat] of [[a, 1], [b, 2]] as const) {
       await expect.poll(() => at(page)).toEqual({ map: "europe", nation: "france", seat, shares: true });
-      await expect.poll(() => rows(page)).toEqual(["민수", "영희"]);
-      await expect(page.locator(".share-row").nth(2).locator("option:checked")).toContainText("민수");
+      await expect.poll(() => rows(page)).toEqual(["지우", "서연"]);
+      await expect(page.locator(".share-row").nth(2).locator("option:checked")).toContainText("지우");
       await expect(page.locator(".lobby-note")).toContainText("지도가 바뀌었습니다: 유럽. 내 나라는 프랑스입니다.");
     }
     await shot(a, "map-europe");
     await shot(b, "map-europe-guest");
     await map("대칭 지도").click();
-    for (const page of [a, b]) await expect.poll(() => at(page)).toMatchObject({ map: "duel", nation: "azure", shares: true });
+    for (const page of [a, b]) await expect.poll(() => at(page)).toMatchObject({ map: "duel", nation: "fuzaldhas", shares: true });
   });
 
   await test.step("one moves to a free nation: each leads one alone", async () => {
     const move = b.locator(".lobby-players .move:visible");
-    await expect(move).toHaveAttribute("title", /지금 나라는 민수에게 맡깁니다/);
+    await expect(move).toHaveAttribute("title", /지금 나라는 지우에게 맡깁니다/);
     await move.click();
-    await expect.poll(() => at(b)).toEqual({ map: "duel", nation: "crimson", seat: 1, shares: false });
-    await expect.poll(() => at(a)).toEqual({ map: "duel", nation: "azure", seat: 1, shares: false });
+    await expect.poll(() => at(b)).toEqual({ map: "duel", nation: "madrost", seat: 1, shares: false });
+    await expect.poll(() => at(a)).toEqual({ map: "duel", nation: "fuzaldhas", seat: 1, shares: false });
     for (const page of [a, b]) {
       await expect(page.locator(".lobby-share")).toBeHidden();
-      await expect.poll(() => rows(page)).toEqual(["민수", "영희"]);
+      await expect.poll(() => rows(page)).toEqual(["지우", "서연"]);
     }
     await shot(a, "moved-out");
     // The page is loaded again in the nation it moved to.
     await b.reload();
     await b.waitForFunction(() => window.sandtable?.store.joined);
-    expect(await at(b)).toMatchObject({ nation: "crimson", shares: false });
+    expect(await at(b)).toMatchObject({ nation: "madrost", shares: false });
     await map("북아프리카").click();
     await expect.poll(() => at(a)).toMatchObject({ map: "north-africa", nation: "france" });
   });
@@ -108,7 +108,7 @@ test("two who share a nation go to another map together, and one may move out", 
     await b.context().close();
     await a.getByRole("button", { name: "나가기", exact: true }).click();
     await a.getByRole("button", { name: "그만두고 처음으로" }).click();
-    await expect(a.locator(".confirm p")).toContainText("영희와 함께 맡은 나라입니다. 그만두면 영희도 이어서 할 수 없습니다.");
+    await expect(a.locator(".confirm p")).toContainText("서연과 함께 맡은 나라입니다. 그만두면 서연도 이어서 할 수 없습니다.");
     await shot(a, "drop");
     await a.locator(".confirm").getByRole("button", { name: "그만두고 처음으로" }).click();
     await expect(a.locator(".join-ways")).toBeVisible();

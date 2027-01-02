@@ -356,9 +356,7 @@ impl Room {
             turn.place = None;
         }
         // 혼자 맡던 나라의 계획은 그 나라에 남는다. 마음을 바꿔 돌아오면 그대로다.
-        let left = self.seat_mut(from);
-        left.quit = true;
-        left.tokens.clear();
+        self.seat_mut(from).quit = true;
         self.give_up_seat(from);
         self.turn_away_unanswered(from.faction);
 

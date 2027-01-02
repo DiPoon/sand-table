@@ -894,6 +894,21 @@ fn who_moves_away_leaves_all_to_the_partner() {
     room.tick().unwrap();
 }
 
+/// 두 번 새로 고친 다음에 옮겨도, 떠난 나라에는 옛 토큰으로 묻지 않고 들어오지 못한다.
+#[test]
+fn who_moved_away_left_no_token_behind() {
+    let mut room = open("three", None);
+    let [first, _ben, _bob] = shared(&mut room);
+    handle(&mut room, Event::Leave { client: first.id });
+    let second = Person::come_back(&mut room, 4, &first, "a");
+    handle(&mut room, Event::Leave { client: second.id });
+    let mut third = Person::come_back(&mut room, 5, &second, "a");
+    take(&mut room, &third, "c");
+    assert_eq!(third.at(), ("three", "c"));
+    let mut old = Person::come_back(&mut room, 6, &first, "a");
+    assert_eq!(old.error(), Some((ErrorCode::FactionTaken, true)));
+}
+
 /// 혼자 맡던 사람이 옮기면 거기서 기다리던 청은 돌려보낸다. 옮긴 나라에 남은 토큰으로는 묻지 않고 들어오지 못한다.
 #[test]
 fn who_moves_answers_nobody_and_owns_the_new_nation() {
