@@ -824,7 +824,7 @@ interface Corps {
   place: number;
 }
 
-const corpsFrom = ({ id, name, commander, founded, place }: ArmyView): Corps => ({ id, name, commander, founded: Number(founded), place });
+const corpsFrom = ({ id, name, commander, founded, place }: ArmyView): Corps => ({ id, name: S.corpsName(name), commander, founded: Number(founded), place });
 
 /** A corps the staff has not seen yet, or without a staff. */
 const unplanned = ({ id, name, commander, founded, place }: Corps): Army => ({
