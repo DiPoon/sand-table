@@ -37,8 +37,30 @@ const VERSUS_FILE: &str = "versus";
 pub struct BeforeVersus {
     /// 지도(시나리오의 이름).
     pub scenario: String,
+    /// 제한 시간(틱). 0은 없음이다. 이 칸이 없으면 그 지도의 것이다.
+    #[serde(default)]
+    time_limit: Option<u64>,
     /// 빈 나라를 상대가 맡는가.
     pub fill: bool,
+}
+
+impl BeforeVersus {
+    /// 지도 `scenario`에서 제한 시간이 `limit`이던 방.
+    pub fn new(scenario: &str, limit: Option<u64>, fill: bool) -> Self {
+        Self {
+            scenario: scenario.into(),
+            time_limit: Some(limit.unwrap_or(0)),
+            fill,
+        }
+    }
+
+    /// 제한 시간. 적혀 있지 않으면 그 지도의 것(`of_map`)이다.
+    pub fn limit(&self, of_map: Option<u64>) -> Option<u64> {
+        match self.time_limit {
+            Some(ticks) => Some(ticks).filter(|&ticks| ticks > 0),
+            None => of_map,
+        }
+    }
 }
 
 /// 방을 열지 못한 이유.

@@ -67,9 +67,21 @@ test("a token of another map leads to no wrong seat", async ({ browser }) => {
     await b.locator(".surrender").click();
     await b.getByRole("button", { name: "항복합니다" }).click();
     for (const page of [a, b]) await page.waitForFunction(() => window.sandtable.store.status!.phase === 3);
+    const leave = () => b.getByRole("button", { name: /^(나가기|처음 화면으로)$/ }).filter({ visible: true }).first().click();
+    const result = a.locator(".result");
+    await expect(result).toBeVisible();
     await a.goto("about:blank");
-    await b.getByRole("button", { name: /^(나가기|처음 화면으로)$/ }).filter({ visible: true }).first().click();
-    await expect(b.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳");
+    await leave();
+    await expect(b.locator(".join-status")).toContainText("대칭 지도");
+    await a.goto("/");
+    await expect(result, "the one who is back at once finds the result").toBeVisible();
+
+    await b.locator('.faction[data-key="fuzaldhas"]').click();
+    await seatButton(b).click();
+    await b.waitForFunction(() => window.sandtable?.store.joined);
+    await a.goto("about:blank");
+    await leave();
+    await expect(b.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳", { timeout: 20_000 });
     await a.goto("/");
     await expect(a.locator(".join-message")).toHaveText("지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.");
     await italy();

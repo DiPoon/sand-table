@@ -555,14 +555,18 @@ fn the_room_goes_back_from_a_shared_nation() {
     assert_eq!((next.seat, next.charges), (1, None));
 }
 
-/// 흐르는 대전에서 서버를 껐다 켠다. `before`는 그 전의 방이 빈 나라를 상대에게 맡겼는가이고, 다시 켠 서버는 늘 비워 둔다.
-/// `spoil`은 꺼진 동안 디렉토리에 하는 일이다.
-fn restarted(dir: &Path, before: bool, spoil: impl FnOnce(&Path)) -> (Room, Person, Person) {
-    let mut room = Room::open(RoomConfig {
-        fill: before,
-        ..config(Some(dir))
-    })
-    .unwrap();
+/// 대전을 누르기 전의 방. 지도, 제한 시간, 빈 나라를 상대가 맡는가.
+type Before = (&'static str, Option<u64>, bool);
+
+/// 흐르는 대전에서 서버를 껐다 켠다. 다시 켠 서버는 빈 나라를 늘 비워 둔다. `spoil`은 꺼진 동안 디렉토리에 하는 일이다.
+fn restarted(dir: &Path, before: Before, spoil: impl FnOnce(&Path)) -> (Room, Person, Person) {
+    let (map, limit, fill) = before;
+    let config = || config(Some(dir));
+    let mut room = Room::open(RoomConfig { fill, ..config() }).unwrap();
+    let old = Person::hello(&mut room, 9, "old", "f1", Some(map));
+    let (client, ticks) = (old.id, limit.unwrap_or(0));
+    handle(&mut room, Event::SetTimeLimit { client, ticks });
+    handle(&mut room, Event::Quit { client });
     let a = Person::versus(&mut room, 1, "");
     let b = Person::versus(&mut room, 2, "");
     for _ in 0..5 {
@@ -570,7 +574,7 @@ fn restarted(dir: &Path, before: bool, spoil: impl FnOnce(&Path)) -> (Room, Pers
     }
     room.shutdown().unwrap();
     spoil(dir);
-    let mut room = Room::open(config(Some(dir))).unwrap();
+    let mut room = Room::open(config()).unwrap();
     assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
     let versus = dir.join("versus").exists();
     assert_eq!(room.info().borrow().fill, versus, "대전은 켜고 시작했다");
@@ -592,7 +596,12 @@ fn play_out(room: &mut Room) {
 /// 돌아간다.
 #[test]
 fn a_restarted_server_knows_that_the_match_is_a_versus_match() {
-    for before in [true, false] {
+    let befores = [
+        ("first", None, true),
+        ("first", Some(77), false),
+        ("duel", None, false), // 그 지도의 것은 40이다
+    ];
+    for before in befores {
         let home = match_dir();
         let (mut room, a, b) = restarted(home.path(), before, |_| ());
         for (index, faction) in ["f1", "f2"].into_iter().enumerate() {
@@ -604,10 +613,29 @@ fn a_restarted_server_knows_that_the_match_is_a_versus_match() {
         for who in [&a, &b] {
             handle(&mut room, Event::Quit { client: who.id });
         }
-        assert_eq!(at(&room), is_at("first", Phase::Lobby, 0, false));
-        assert_eq!(room.info().borrow().fill, before);
+        let info = room.info().borrow().clone();
+        assert_eq!(info.phase, Phase::Lobby);
+        assert_eq!((info.scenario.as_str(), info.time_limit, info.fill), before);
         room.shutdown().unwrap();
     }
+}
+
+/// 제한 시간을 적지 않은 파일이면 그 지도의 것으로 돌아간다.
+#[test]
+fn a_time_limit_that_was_not_written_down_is_that_of_the_map() {
+    let home = match_dir();
+    let (mut room, a, b) = restarted(home.path(), ("duel", Some(77), false), |dir| {
+        let without = r#"{"scenario":"duel","fill":false}"#;
+        std::fs::write(dir.join("versus"), without).unwrap();
+    });
+    play_out(&mut room);
+    for who in [&a, &b] {
+        handle(&mut room, Event::Quit { client: who.id });
+    }
+    // 대전의 지도이고 제한 시간도 같으므로 새로 열 것이 없다. 다르게 읽었으면 대기실을 연다.
+    assert_eq!(at(&room), is_at("duel", Phase::Ended, 0, false));
+    assert_eq!(room.info().borrow().time_limit, Some(40));
+    room.shutdown().unwrap();
 }
 
 /// 대전인지를 적지 않던 때의 디렉토리는 그대로 열리고, 대전이 아닌 판이다.
@@ -615,7 +643,7 @@ fn a_restarted_server_knows_that_the_match_is_a_versus_match() {
 fn a_match_from_before_it_was_written_down_is_not_a_versus_match() {
     let home = match_dir();
     let forget = |dir: &Path| std::fs::remove_file(dir.join("versus")).unwrap();
-    let (mut room, a, b) = restarted(home.path(), true, forget);
+    let (mut room, a, b) = restarted(home.path(), ("first", None, true), forget);
     assert!(is_shared(&room, 0));
     assert_eq!(Person::ask(&mut room, 5, "c", "f1").error(), None);
     play_out(&mut room);
@@ -656,4 +684,98 @@ fn an_ordinary_match_after_it_is_not_a_versus_match() {
         assert!(is_shared(&room, 0), "다시 켠 뒤에도");
         room.shutdown().unwrap();
     }
+}
+
+/// 결과를 보던 사람이 새로 고치는 사이에 다른 사람이 나가도 결과는 남는다. 기다려도 오지 않으면 그때 되돌아간다.
+#[test]
+fn a_reload_does_not_lose_the_result_when_the_other_one_leaves() {
+    for back in [true, false] {
+        let mut room = open();
+        let a = Person::versus(&mut room, 1, "");
+        let b = Person::versus(&mut room, 2, "");
+        while room.is_running() {
+            room.tick().unwrap();
+        }
+        room.settle();
+        leave(&mut room, &a);
+        handle(&mut room, Event::Quit { client: b.id });
+        assert_eq!(at(&room).1, Phase::Ended, "곧 돌아올 수 있다");
+        assert_eq!(room.expected(), [first_seat(0)]);
+        if back {
+            let mut a = Person::back(&mut room, 3, "p1", "f1", &a.token);
+            assert_eq!(a.at(), ("duel", "f1"));
+            assert_eq!(a.status().phase, Phase::Ended);
+            assert_eq!(room.expected(), []);
+            // 다시 끊기면, 나간 사람이 없으므로 결과는 남는다.
+            leave(&mut room, &a);
+            stop_expecting(&mut room, 0);
+            assert_eq!(at(&room).1, Phase::Ended);
+        } else {
+            stop_expecting(&mut room, 0);
+            assert_eq!(at(&room), is_at("first", Phase::Lobby, 0, false));
+        }
+    }
+}
+
+/// 루프가 3초를 기다린 다음에 하는 일. 판이 끝난 뒤의 것이다.
+fn stop_expecting(room: &mut Room, index: usize) {
+    room.stop_expecting(first_seat(index));
+    if room.map_wanted() {
+        room.change_map().unwrap();
+    }
+    room.settle();
+}
+
+fn pick(room: &mut Room, who: &Person, scenario: &str) {
+    let (client, scenario) = (who.id, scenario.into());
+    handle(room, Event::SetScenario { client, scenario });
+}
+
+/// 제한 시간도 누르기 전의 것으로 돌아간다. 그 방이 대전의 지도에 있었어도 그렇다.
+#[test]
+fn the_time_limit_goes_back_as_well() {
+    for map in ["first", "duel"] {
+        let mut room = open();
+        let old = Person::hello(&mut room, 1, "old", "f1", Some(map));
+        let (client, ticks) = (old.id, 77);
+        handle(&mut room, Event::SetTimeLimit { client, ticks });
+        handle(&mut room, Event::Quit { client });
+        let mut a = Person::versus(&mut room, 2, "");
+        assert_eq!(a.status().time_limit, Some(40));
+        handle(&mut room, Event::Quit { client: a.id });
+        assert_eq!(at(&room), is_at(map, Phase::Lobby, 0, false));
+        assert_eq!(room.info().borrow().time_limit, Some(77), "{map}");
+    }
+}
+
+/// 대전 뒤의 대기실에서 고른 지도와 제한 시간은, 모두 나가도 보통 대기실처럼 남는다. 대전이 켜 둔 것만 되돌린다.
+#[test]
+fn what_was_picked_after_the_match_stays() {
+    for (ticks, limit) in [(None, Some(40)), (Some(77), Some(77))] {
+        let mut room = open();
+        let a = Person::versus(&mut room, 1, "");
+        time_is_up(&mut room);
+        let client = a.id;
+        handle(&mut room, Event::Rematch { client });
+        pick(&mut room, &a, "first");
+        pick(&mut room, &a, "duel");
+        if let Some(ticks) = ticks {
+            handle(&mut room, Event::SetTimeLimit { client, ticks });
+        }
+        handle(&mut room, Event::Quit { client });
+        assert_eq!(at(&room), is_at("duel", Phase::Lobby, 0, false));
+        let info = room.info().borrow().clone();
+        assert_eq!((info.time_limit, info.fill), (limit, false));
+    }
+}
+
+/// 상대를 찾다가 끊긴 사람은 찾기를 그만둘 때까지만 기다린다. 대전 뒤의 기다림이 그 위에 더해지지 않는다.
+#[test]
+fn a_search_given_up_is_not_waited_for_twice() {
+    let mut room = open();
+    let a = Person::versus(&mut room, 1, "");
+    leave(&mut room, &a);
+    assert_eq!(room.expected(), []);
+    give_up_on(&mut room, 0);
+    assert_eq!(at(&room), is_at("first", Phase::Lobby, 0, false));
 }
