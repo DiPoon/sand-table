@@ -104,12 +104,16 @@ export function calledOff(store: Store, fleets: readonly number[], others: reado
 
 /** How many divisions that gather to cross the sea with warships would stay without them, if all that `goes` went to somebody else and the rest did not. */
 export function splitOff(store: Store, goes: (d: Division) => boolean): number {
-  const given = (id: number) => goes(store.division(id)!);
-  const split = store.escorts.filter(({ ships, troops, sailing }) => {
-    const all = [...ships, ...troops].filter((id) => store.division(id));
-    return !sailing && all.some(given) && !all.every(given);
-  });
-  return split.reduce((n, { troops }) => n + troops.length, 0);
+  let stay = 0;
+  for (const { ships, troops, sailing } of store.escorts) {
+    if (sailing) continue;
+    // Those given and those kept each go on with the warships on their side, if there are any.
+    for (const given of [true, false]) {
+      const here = (id: number) => !!store.division(id) && goes(store.division(id)!) === given;
+      if (!ships.some(here)) stay += troops.filter(here).length;
+    }
+  }
+  return stay;
 }
 
 /** For how long after an enemy sailed on, in milliseconds, a click on the sea where it was is still meant for it. */

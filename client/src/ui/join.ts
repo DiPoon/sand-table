@@ -12,7 +12,7 @@ import { factionColor } from "../palette";
 import { lostIn, names, ownSeat, playedHere, playedWith, unnamed } from "../returning";
 import { seatedHere } from "../seat";
 import { S } from "../strings";
-import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
+import { ErrorCode, MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { Confirm } from "./confirm";
 import { el, swatch } from "./dom";
 import { fetchMap, JoinMap } from "./join-map";
@@ -491,6 +491,10 @@ export class JoinScreen {
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
     this.beside = this.way === "guest" ? (info.factions.find((f) => f.taken && !f.opponent && seatIn(f, mine))?.key ?? "") : "";
     this.choice ||= this.own || this.beside;
+    if (this.beside && this.message.textContent === S.error[ErrorCode.UNKNOWN_FACTION]) {
+      const there = info.factions.find((f) => f.key === this.beside)!;
+      this.message.textContent = S.title.movedSeat(there.name || there.key);
+    }
     this.room = noRoom(info, this.room, mine);
     this.full.hidden = !this.room.kind;
     if (this.full.textContent !== this.room.text) this.full.textContent = this.room.text;

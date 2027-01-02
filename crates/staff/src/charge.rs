@@ -67,15 +67,22 @@ impl Charge {
         corps.is_some_and(|a| self.leads(a))
     }
 
-    /// 맡긴 계획의 호위 가운데 군함이나 사단이 모두 남에게 넘어가 이어 갈 수 없는 것의 남은 쪽. 잃은 것은 넘어간 것이 아니다.
-    pub(crate) fn parted_escorts(&self, view: &View, escorts: &[Escort]) -> Vec<Escort> {
+    /// 맡긴 계획의 호위 가운데 군함이나 사단이 모두 남에게 넘어가 이어 갈 수 없는 것의 남은 쪽과, 그
+    /// 호위들에서 넘어간 군함과 사단. 잃은 것은 넘어간 것이 아니다.
+    pub(crate) fn parted_escorts(
+        &self,
+        view: &View,
+        escorts: &[Escort],
+    ) -> (Vec<Escort>, Vec<DivisionId>) {
         let mine = |id: &DivisionId| view.division(*id).is_some_and(|d| self.commands(view, d));
         let given = |id: &DivisionId| {
             let ours = view.division(*id).filter(|d| d.own.is_some());
             ours.is_some_and(|d| !self.commands(view, d))
         };
-        let mut parted = Vec::new();
+        let (mut parted, mut gone) = (Vec::new(), Vec::new());
         for escort in escorts {
+            let all = escort.ships.iter().chain(&escort.troops);
+            gone.extend(all.copied().filter(given));
             let mut left = escort.clone();
             left.ships.retain(mine);
             left.troops.retain(mine);
@@ -86,7 +93,7 @@ impl Charge {
                 parted.push(left);
             }
         }
-        parted
+        (parted, gone)
     }
 
     /// 나라의 뷰에서 우리 것은 맡은 것만 남긴다. 적과 땅은 그대로다.

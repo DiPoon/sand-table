@@ -604,7 +604,7 @@ export class Game {
         const lapsed = this.plans.takeLapsed();
         const seat = { scenario: this.store.status?.scenario ?? "", faction: this.store.factionId, lobby: this.store.status?.phase === MatchPhase.LOBBY };
         const before = this.seat;
-        this.lobby.arrived(seat.scenario, this.matchKey === this.store.matchKey);
+        this.lobby.arrived(seat.scenario, this.matchKey === this.store.matchKey, !!this.store.charge);
         this.seat = seat;
         if (this.matchKey && (this.matchKey !== this.store.matchKey || before.faction !== seat.faction)) {
           this.startOver();
