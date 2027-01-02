@@ -254,6 +254,41 @@ describe("Session", () => {
     expect(FakeSocket.all).toHaveLength(1);
   });
 
+  it("keeps the token for the nation a partner was moved to while it was away", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    welcomeAndSnapshot(ws, "tok1", 5n);
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[1];
+    back.open();
+    back.deliver({ msg: { case: "error", value: { code: ErrorCode.UNKNOWN_FACTION, fatal: true } } });
+    back.drop();
+    expect(fatal).toEqual([ErrorCode.UNKNOWN_FACTION]);
+    const again = new Session(new Store(), { ...join, faction: "moved", beside: true }, { url: "ws://x/ws", storage, line: here(NO_STAFF, (u) => new FakeSocket(u) as unknown as WebSocket) });
+    again.start();
+    const there = FakeSocket.all.at(-1)!;
+    there.open();
+    expect(hello(there)).toMatchObject({ faction: "moved", sessionToken: "tok1", beside: true });
+    void again.stop();
+  });
+
+  it("forgets the seat of a search for an opponent that was given up", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "tok1", static: staticData, status: { searchLeftMs: 5000 } } } });
+    ws.deliver({ msg: { case: "snapshot", value: { tick: 5n, provinces: [{ id: 0, controller: 1, visible: true }] } } });
+    expect(loadSession(storage)).toMatchObject({ sought: true });
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[1];
+    back.open();
+    back.deliver({ msg: { case: "error", value: { code: ErrorCode.UNKNOWN_FACTION, fatal: true } } });
+    back.drop();
+    expect(fatal).toEqual([ErrorCode.UNKNOWN_FACTION]);
+    expect(loadSession(storage)).toBeNull(); // or a reload would say again that it was given up
+  });
+
   const taken = (ws: FakeSocket) => {
     ws.open();
     ws.deliver({ msg: { case: "error", value: { code: ErrorCode.FACTION_TAKEN, fatal: true } } });

@@ -1393,6 +1393,7 @@ fn ships_taken_while_their_leader_is_away_leave_the_division_waiting() {
         nation.rejoin(1, &[]);
         let told = partings(&nation.staffs[0]);
         assert_eq!(told, [Parted::Escort(vec![troop])], "{from} {ticks}");
+        assert_eq!(nation.staffs[0].escorts(), []);
         for tick in 0..200 {
             if tick % 50 == 3 {
                 pair.shared.1[0].keep(0);
@@ -1414,6 +1415,33 @@ fn ships_taken_while_their_leader_is_away_leave_the_division_waiting() {
     nation.table.follow(&nation.view);
     nation.rejoin(0, &[]);
     assert_eq!(partings(&nation.staffs[0]), [Parted::Escort(vec![ship])]);
+}
+
+/// 끊긴 사이에 군함과 사단이 함께 넘어갔으면 호위는 받은 사람의 것이다. 돌아온 사람에게는 틱이 지나기 전에도 보이지 않는다.
+#[test]
+fn an_escort_taken_while_its_leader_is_away_is_not_seen_twice() {
+    let mut pair = crossing_from(Some(sim::ProvinceId::from_index(9)), 2, 1);
+    let nation = &mut pair.shared.1[0];
+    nation.keep(0);
+    nation.table.divisions.insert(DivisionId(2), 1);
+    nation.table.corps.values_mut().for_each(|s| *s = 1);
+    nation.table.follow(&nation.view);
+    nation.rejoin(0, &[]);
+    assert_eq!(nation.staffs[0].escorts(), []);
+    assert_eq!(partings(&nation.staffs[0]), []);
+}
+
+/// 끊긴 사이에 가라앉은 군함은 넘어간 것이 아니다. 혼자 맡은 나라에서처럼 호위가 깨진 것이고, 사단은 기다리지 않는다.
+#[test]
+fn ships_lost_while_their_leader_is_away_were_not_taken() {
+    let mut pair = crossing_from(Some(sim::ProvinceId::from_index(9)), 2, 1);
+    let nation = &mut pair.shared.1[0];
+    nation.keep(0);
+    nation.view.divisions.retain(|d| d.id != DivisionId(2));
+    nation.table.follow(&nation.view);
+    nation.rejoin(0, &[]);
+    assert_eq!(partings(&nation.staffs[0]), []);
+    assert_eq!(nation.staffs[0].unguarded(), []);
 }
 
 /// 이미 떠난 사단은 기다리지 않는다: 내린 다음 군단의 일을 한다.

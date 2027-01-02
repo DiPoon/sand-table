@@ -2,6 +2,7 @@
 // (docs/protocol.md §6, issue #340). Screenshots go to test-results/screens.
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
+import { arrive, seatButton } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match on its own server");
@@ -29,6 +30,52 @@ const hide = (page: Page, hidden: boolean) => page.evaluate((hidden) => {
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   document.dispatchEvent(new Event("visibilitychange"));
 }, hidden);
+
+test("a token of another map leads to no wrong seat", async ({ browser }) => {
+  const a = await open(browser, url(8197), "민수");
+  const b = await open(browser, url(8197), "영희");
+  const seat = (page: Page) => page.evaluate(() => {
+    const { status, static: st, factionId } = window.sandtable.store;
+    return { map: status!.scenario, nation: st!.faction(factionId)!.key, players: status!.players.length };
+  });
+  const free = () => expect.poll(async () => (await (await b.request.get(`${url(8197)}/api/match?id=default`)).json()).factions.every((f: { taken: boolean }) => !f.taken)).toBe(true);
+  const italy = async () => {
+    await arrive(a);
+    await a.locator('.faction[data-key="italy"]').click();
+    await seatButton(a).click();
+    await expect(a.locator(".lobby")).toBeVisible();
+    expect(await seat(a)).toEqual({ map: "north-africa", nation: "italy", players: 1 });
+  };
+
+  await test.step("one who comes back from the map before plays the one who looks", async () => {
+    await italy();
+    await a.goto("about:blank");
+    await free();
+    await way(b, "대전 시작").click();
+    await expect(b.locator(".search")).toBeVisible();
+    await a.goto("/");
+    await expect(a.locator(".join-message")).toContainText("다시 고르세요");
+    expect(await b.evaluate(() => window.sandtable.store.status!.players.length)).toBe(1);
+    await way(a, "대전 시작").click();
+    for (const page of [a, b]) await running(page);
+    const [first, second] = [await seat(b), await seat(a)];
+    expect([first.map, first.players, second.map, second.players]).toEqual(["duel", 2, "duel", 2]);
+    expect(second.nation).not.toBe(first.nation);
+  });
+
+  await test.step("one who was away when the room went back to its own map sits where they pick", async () => {
+    await b.locator(".surrender").click();
+    await b.getByRole("button", { name: "항복합니다" }).click();
+    for (const page of [a, b]) await page.waitForFunction(() => window.sandtable.store.status!.phase === 3);
+    await a.goto("about:blank");
+    await b.getByRole("button", { name: /^(나가기|처음 화면으로)$/ }).filter({ visible: true }).first().click();
+    await expect(b.locator(".join-status")).toHaveText("북아프리카 · 나라 2곳");
+    await a.goto("/");
+    await expect(a.locator(".join-message")).toHaveText("지도가 바뀌어 그 나라가 없습니다. 나라를 다시 고르세요.");
+    await italy();
+  });
+  for (const page of [a, b]) await page.context().close();
+});
 
 test("two who look for an opponent play each other at once", async ({ browser }) => {
   const a = await open(browser, url(8197), "민수");
@@ -156,7 +203,7 @@ test("two who look for an opponent play each other at once", async ({ browser })
 });
 
 test("the computer comes when nobody does, or when it is asked for", async ({ browser }) => {
-  const a = await open(browser, url(8198), "민수");
+  const a = await open(browser, url(8180), "민수");
   await way(a, "대전 시작").click();
   await expect(a.locator(".search")).toBeVisible();
   await running(a);

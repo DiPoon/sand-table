@@ -35,6 +35,8 @@ pub struct Person {
     pub requests: Vec<u32>,
     /// 마지막 `Welcome` 뒤에 온 친구의 계획의 수.
     pub partner_plans: usize,
+    /// 마지막 `Welcome` 뒤에 들은, 무엇이 넘어갔다는 알림의 수.
+    pub handed: usize,
     /// 마지막 `Welcome`이 돌려준 계획.
     pub kept: Option<Kept>,
     pub welcomes: usize,
@@ -118,6 +120,7 @@ impl Person {
             charges: None,
             requests: Vec::new(),
             partner_plans: 0,
+            handed: 0,
             kept: None,
             welcomes: 0,
             provinces: None,
@@ -151,6 +154,7 @@ impl Person {
                     self.charges = None;
                     self.requests.clear();
                     self.partner_plans = 0;
+                    self.handed = 0;
                     self.kept = kept_plans;
                     self.token = token;
                     self.status = Some(status);
@@ -165,7 +169,8 @@ impl Person {
                     self.requests = asking.iter().map(|a| a.request).collect();
                 }
                 Outgoing::PartnerPlans { .. } => self.partner_plans += 1,
-                Outgoing::Delta(_) | Outgoing::CommandResult { .. } | Outgoing::HandedOver(_) => {}
+                Outgoing::HandedOver(_) => self.handed += 1,
+                Outgoing::Delta(_) | Outgoing::CommandResult { .. } => {}
             }
         }
     }

@@ -120,7 +120,6 @@ impl Nation {
         self.seats = old.seats;
         self.crew = old.crew;
         self.asking = old.asking;
-        self.version = old.version;
         for player in self.seats.iter_mut().filter_map(|s| s.player.as_mut()) {
             player.place.faction = here;
         }

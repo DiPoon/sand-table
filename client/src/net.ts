@@ -17,6 +17,7 @@ import {
   type Welcome,
   CommandResultSchema,
   CommandStatus,
+  ErrorCode,
   MatchPhase,
   RejectReason,
 } from "./gen/sandtable/v1/sandtable_pb";
@@ -452,7 +453,9 @@ export class Session {
         break;
       case "fatal":
         this.stopped = true;
-        clearSession(this.opts.storage);
+        // On another map the seat may be there still, in the nation a partner was moved to: the token is the way back.
+        // Not so after a search for an opponent that was given up.
+        if (this.fatalError?.code !== ErrorCode.UNKNOWN_FACTION || this.join.sought) clearSession(this.opts.storage);
         if (this.fatalError) this.events.fatal?.(this.fatalError);
         break;
     }
@@ -538,11 +541,11 @@ export class Session {
     this.events.state?.(s);
   }
 
+  /** Of no use for another nation than it was given for, unless the seat was moved there with a partner. */
   private token(): string {
     if (this.join.versus) return madeUp();
     const saved = loadSession(this.opts.storage);
-    if (saved && saved.matchId === this.join.matchId && saved.faction === this.join.faction) return saved.token;
-    return "";
+    return saved?.matchId === this.join.matchId ? saved.token : "";
   }
 }
 
