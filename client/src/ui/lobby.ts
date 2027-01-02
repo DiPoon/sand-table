@@ -10,7 +10,7 @@ import type { StaticInfo, Store } from "../store";
 import { S } from "../strings";
 import { el, stateTag, swatch } from "./dom";
 import { invite } from "./invite";
-import { LimitChoice } from "./limit";
+import { lasts, LimitChoice } from "./limit";
 import { MapChoice } from "./map-choice";
 
 export interface LobbyActions {
@@ -19,8 +19,8 @@ export interface LobbyActions {
   next(): void;
   /** Watch the match that is over. */
   watch(): void;
-  /** Pick the map, by its scenario. */
-  map(scenario: string): void;
+  /** Pick the map, by its scenario. Returns whether it was sent. */
+  map(scenario: string): boolean;
   /** Sit down in a nation that is free, by its key. */
   move(faction: string): void;
   /** Pick how long the match is to last, in ticks, 0 for no limit. */
@@ -30,6 +30,8 @@ export interface LobbyActions {
   /** Pick whether this player is led through the match. It is no matter of the others. */
   guide(on: boolean): void;
 }
+
+const LATE_MS = 3000;
 
 export class Lobby {
   readonly root: HTMLElement;
@@ -49,9 +51,19 @@ export class Lobby {
 
   private readonly maps: MapChoice;
   private readonly note: HTMLElement;
+  /** The map was changed while this page was in the lobby. */
+  private moved = false;
+  /** Why the last press did nothing, and what it was about: once that is another, it is no longer true. */
+  private refusal = "";
+  private about = "";
+  /** The map picked here that has yet to come. What is pressed meanwhile would be about a lobby that is gone, and come to nothing. */
+  private coming = "";
+  private late: ReturnType<typeof setTimeout> | undefined;
   /** What there is to pick from, once the server has told. */
   private menu: Menu | null = null;
   private asking = false;
+  /** The map that is there. */
+  private scenario = "";
   /** One for each nation of `rowsOf`, in the order of their IDs. They stay: a button in one may be under a press. */
   private rows: { li: HTMLElement; dot: HTMLElement; move: HTMLButtonElement }[] = [];
   private rowsOf: StaticInfo | null = null;
@@ -68,8 +80,8 @@ export class Lobby {
     this.ended = el("p", "lobby-over", card);
     this.invite = invite(card); // above the nations, which may be more than a low window has room for
     this.maps = new MapChoice(card, (scenario) => {
-      this.say("");
-      actions.map(scenario);
+      this.refusal = "";
+      if (actions.map(scenario)) this.await(scenario);
     }); // above them too: it changes them
     this.note = el("p", "lobby-note", card);
     this.note.setAttribute("role", "status");
@@ -100,10 +112,49 @@ export class Lobby {
     this.start.addEventListener("click", () => (this.over ? actions.next : actions.start)());
   }
 
-  /** What just happened in the lobby, or why it did not. On the card: it lies over the place where the map tells its news. "" clears it. */
-  say(text: string, error = false) {
-    this.note.textContent = text;
-    this.note.classList.toggle("error", error);
+  // What just happened in the lobby, or why it did not, is read on the card: it lies over the place where the map tells its news.
+
+  /** The map was changed. */
+  tellMap() {
+    this.moved = true;
+  }
+
+  /** A snapshot came. `same`: of the match that was there before, so that what was asked for on the last connection may be lost. */
+  arrived(scenario: string, same: boolean) {
+    if (same || scenario === this.coming) this.coming = "";
+  }
+
+  /** Nothing but another map can be picked until this one is there, or for so long. */
+  private await(scenario: string) {
+    if (!this.coming && scenario === this.scenario) return; // it is there
+    this.coming = scenario;
+    clearTimeout(this.late);
+    this.late = setTimeout(() => {
+      this.coming = "";
+      this.again();
+    }, LATE_MS);
+    this.again();
+  }
+
+  /** The server did not do what was asked for. */
+  refuse(text: string) {
+    this.refusal = text;
+    this.coming = "";
+    this.again();
+  }
+
+  /** Written anew with every state of the room: what stays to be read is never of one that is over. */
+  private tell(store: Store) {
+    const { status, static: st, timeLimit, factionId } = store;
+    const about = [status!.phase, status!.scenario, status!.hostFaction, ...status!.players.map((p) => p.factionId)].join();
+    if (about !== this.about) this.refusal = "";
+    this.about = about;
+    const nation = st!.faction(factionId);
+    const map = S.maps[status!.scenario] ?? status!.scenario;
+    const news = this.moved ? S.map.changed(map, nation?.name || nation?.key || "", timeLimit ? lasts(timeLimit) : "") : "";
+    const text = this.refusal || news;
+    if (this.note.textContent !== text) this.note.textContent = text;
+    this.note.classList.toggle("error", !!this.refusal);
   }
 
   /** `mine`: the player took part in the match. `later`: something else is to be read first. `guided`: this player is led through it. `opened`: how the last match came to an end, if that is to be told. */
@@ -116,7 +167,7 @@ export class Lobby {
     this.ended.hidden = !this.ended.textContent;
     // A browser leaves the focus on a button it hides until it draws the next
     // frame. A Space pressed before that, to pause, would go to the button.
-    if (status?.phase === MatchPhase.RUNNING) this.say("");
+    if (status && status.phase !== MatchPhase.LOBBY) this.moved = false;
     if (this.root.hidden) {
       this.start.blur();
       this.watch.blur();
@@ -128,6 +179,9 @@ export class Lobby {
     const maps = this.menu?.maps ?? [];
     this.maps.root.hidden = this.over || maps.length < 2;
     this.maps.update(maps, status.scenario, store.isHost, status.players.length);
+    this.tell(store);
+    this.scenario = status.scenario;
+    const busy = !!this.coming || !store.joined;
     if (this.rowsOf !== st) this.build(st);
     for (const f of st.factions) {
       const { li, dot, move } = this.rows[f.id - 1];
@@ -149,6 +203,7 @@ export class Lobby {
       move.before(said);
       if (p) move.blur(); // it hides, and would take the next press of a key
       move.hidden = !!p;
+      move.disabled = busy;
     }
     // The host picks again in the lobby of the next match.
     this.filling.hidden = this.over;
@@ -157,12 +212,14 @@ export class Lobby {
     this.fills.hidden = this.over || !status.fillWithOpponents || status.players.length >= st.factions.length;
     const host = store.isHost;
     this.fill.checked = status.fillWithOpponents;
-    this.fill.disabled = !host;
+    this.fill.disabled = !host || busy;
     this.invite.hidden = this.over || !host || status.players.length >= st.factions.length;
     this.limit.root.hidden = this.over;
+    this.limit.root.disabled = busy; // all in it
     if (!this.over) this.limit.update(store.timeLimit, [st.timeLimit], host); // everybody sees how long it will be
     this.watch.hidden = !this.over;
     this.start.hidden = !host;
+    this.start.disabled = busy;
     this.buttons.hidden = !this.over && !host;
     this.start.textContent = this.over ? S.openNext : S.start;
     this.hint.textContent = this.over ? (host ? S.lobbyOverHost : S.lobbyOverWaiting) : host ? S.lobbyHostHint : S.lobbyWaiting;
@@ -179,7 +236,7 @@ export class Lobby {
       move.title = S.moveHint(f.name || f.key);
       move.setAttribute("aria-label", move.title);
       move.addEventListener("click", () => {
-        this.say("");
+        this.refusal = "";
         this.actions.move(f.key);
       });
       return { li, dot, move };

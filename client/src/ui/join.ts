@@ -210,6 +210,10 @@ export class JoinScreen {
     this.name.autocomplete = "username";
     this.name.value = localStorage.getItem(NAME_KEY) ?? "";
 
+    this.name.addEventListener("input", () => {
+      if (this.message.textContent === S.nameRequired) this.message.textContent = "";
+    });
+
     this.maps = new MapChoice(this.seats, (scenario) => {
       if (scenario === this.shown?.scenario) return;
       const had = this.timeLimit;
@@ -219,7 +223,7 @@ export class JoinScreen {
       this.message.textContent = "";
       this.render();
       const now = this.shown!.time_limit;
-      if (had !== null && had !== now) this.message.append(this.message.textContent && " ", S.title.limitBack(lasts(now)));
+      if (had !== null && had !== now) el("span", "limit-back", this.message, (this.message.textContent && " ") + S.title.limitBack(lasts(now)));
     });
 
     el("h2", "", this.seats, S.chooseFaction);
@@ -240,6 +244,7 @@ export class JoinScreen {
     this.fill.addEventListener("change", () => (this.filling = this.fill.checked));
     this.limit = new LimitChoice(this.options, (ticks) => {
       this.timeLimit = ticks;
+      this.message.querySelector(".limit-back")?.remove(); // it is another one now
       this.show();
     });
     const { label: guiding, input: follow } = box(S.guide.title, S.guide.offerHint);

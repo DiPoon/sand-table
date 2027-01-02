@@ -397,7 +397,7 @@ async fn the_map_is_picked_over_the_wire() {
     three.time_limit = Some(900);
     let maps = [sample_world(), three].map(|world| Map::new(world, Vec::new()));
     let config = RoomConfig {
-        maps: Maps::of(maps.into(), Some("sample".into())),
+        maps: Maps::of(maps.into(), Some("three".into())),
         ..config(None, vec![Duration::from_millis(20)])
     };
     let server = TestServer::start(config, None).await;
@@ -405,7 +405,7 @@ async fn the_map_is_picked_over_the_wire() {
     assert_eq!(response.status, 200);
     let (_, menu, _) = response.json::<MenuInfo>();
     let menu = menu.unwrap();
-    assert_eq!(menu.tutorial.as_deref(), Some("sample"));
+    assert_eq!(menu.tutorial.as_deref(), Some("three"));
     assert_eq!(menu.first, "sample");
     let maps: Vec<_> = menu
         .maps
