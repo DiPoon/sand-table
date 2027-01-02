@@ -27,6 +27,8 @@ message ClientMessage {
     HandOver hand_over = 16;
     AnswerJoin answer_join = 17;
     ReadHandedOver read_handed_over = 18;
+    AppointPersonnel appoint_personnel = 19;
+    RemovePartner remove_partner = 20;
   }
   // The match this is said about: Welcome.match_key. Said about another match, or without it, a command is refused (STALE)
   // and anything else is dropped: the next match may have opened on the same connection meanwhile. Hello,
@@ -78,6 +80,18 @@ message SetScenario {
 // too, what the mover had is theirs.
 message TakeFaction {
   string faction = 1; // faction key
+}
+
+// Names who deals out what the others have and lets others in (Charges.personnel), or nobody: then whoever commands does it. Only
+// who commands now may (Charges.acting_commander). Nobody is asked, and it holds at once.
+message AppointPersonnel {
+  uint32 seat = 1; // somebody must sit there. 0 or one's own = nobody
+}
+
+// Clears the seat of somebody who is away: what they still had goes to who says so, and they have to ask to come back. Only who
+// deals things out may (Charges.acting_personnel), and the seat of the commander stays. In the lobby as well.
+message RemovePartner {
+  uint32 seat = 1;
 }
 
 // Gives divisions, corps and production to somebody else who leads the same faction. Who has them may, and so may who deals
@@ -360,6 +374,9 @@ message JoinRequests {
 message JoinRequest {
   uint32 request = 1;
   string name = 2;
+  // The seat they would get, if it is still that of somebody who is away: their own by the name, or another's because there is no
+  // other. 0 = a free one.
+  uint32 seat_of = 3;
 }
 
 // Something was given to another seat. To all who lead the faction, after the Charges that say the same. Who was away when

@@ -147,10 +147,15 @@ fn corps_number(id: ArmyId, founded: u64) -> pb::CorpsNumber {
 }
 
 fn request_message(asked: &JoinRequest) -> pb::JoinRequest {
-    let JoinRequest { request, name } = asked;
+    let JoinRequest {
+        request,
+        name,
+        seat_of,
+    } = asked;
     pb::JoinRequest {
         request: *request,
         name: name.clone(),
+        seat_of: seat_of.map_or(0, |seat| u32::from(seat.get())),
     }
 }
 

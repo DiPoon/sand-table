@@ -2,8 +2,9 @@
 // what, a list to give it to another of them, and the rows that wait for an answer.
 
 import { isNothing, type Handed, type Partner } from "../charge";
-import { MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
+import { Absence, MatchPhase } from "../gen/sandtable/v1/sandtable_pb";
 import { splitOff } from "../fleets";
+import { carriesOn } from "../people";
 import type { Division, Store } from "../store";
 import { S } from "../strings";
 import { el, setText } from "./dom";
@@ -90,7 +91,7 @@ export class PartyRows {
     const rows = rowsOf(store);
     this.root.hidden = !rows.length;
     // A row that is there stays as it is, and a new one goes under it: a press on its button may be under way.
-    const keys = new Map(rows.map((r) => [JSON.stringify([r.key, r.text]), r]));
+    const keys = new Map(rows.map((r) => [JSON.stringify([r.key, r.text, !!r.urgent]), r]));
     let moved = false;
     for (const [key, row] of this.rows) {
       if (keys.has(key)) {
@@ -101,9 +102,9 @@ export class PartyRows {
       this.rows.delete(key);
       moved = true;
     }
-    for (const [key, { text, buttons }] of keys) {
+    for (const [key, { text, buttons, urgent }] of keys) {
       if (this.rows.has(key)) continue;
-      const row = el("div", "party-row", this.root);
+      const row = el("div", urgent ? "party-row urgent" : "party-row", this.root);
       this.rows.set(key, row);
       fresh(row);
       el("span", "", row, text);
@@ -129,7 +130,17 @@ function fresh(row: HTMLElement) {
 interface PartyRow {
   key: string;
   text: string;
+  /** Something goes wrong for as long as it is not answered. */
+  urgent?: boolean;
   buttons: { label: string; primary?: boolean; act: (actions: PartyActions) => void }[];
+}
+
+/** That one was lost in a match that goes on, and what of theirs stands. `silent`: the connection is open still. */
+export function leftBehind(store: Store, seat: number, silent: boolean): string {
+  const { charge } = store;
+  const all = charge!.allOf(seat);
+  const corps = all.corps.map(({ id }) => store.army(id)?.name ?? "");
+  return S.charge.stands(charge!.partner(seat)?.name ?? "?", S.charge.what(corps, all.divisions.length, all.works), silent);
 }
 
 /** The rows for this player. Of what somebody has who is away it is told only to who can take it over. */
@@ -138,37 +149,40 @@ export function rowsOf(store: Store): PartyRow[] {
   const running = status?.phase === MatchPhase.RUNNING;
   if (!running && status?.phase !== MatchPhase.LOBBY) return [];
   const nation = st?.faction(store.factionId);
-  // By the name alone: whoever gives the name of one who is away gets that seat, and it may be somebody else.
-  const seatOf = (name: string) => charge?.others.find((p) => !p.present && name && p.name === name);
-  const claims = (name: string) => {
-    const seat = seatOf(name);
-    return seat && charge && S.charge.returns(name, !isNothing(charge.allOf(seat.seat)));
-  };
-  // The seat that somebody new gets is that of who is away, if there is one (Room::free_seat). In a match that runs it is not given
-  // while anything is left to them.
-  const given = charge?.others.find((p) => !p.present && p.name && (!running || isNothing(charge.allOf(p.seat))));
-  const asks = (name: string) => {
+  const rows = requests.map(({ request, name, seatOf }): PartyRow => {
     const place = nation?.name || nation?.key || "?";
-    return given ? S.charge.asksForSeat(name, place, given.name) : S.charge.asks(name, place);
-  };
-  const rows = requests.map(({ request, name }): PartyRow => ({
-    key: `request ${request}`, text: claims(name) ?? asks(name),
-    buttons: [
-      { label: seatOf(name) ? S.charge.giveBack : S.charge.accept, primary: true, act: (actions) => actions.answer(request, true) },
-      { label: S.charge.refuse, act: (actions) => actions.answer(request, false) },
-    ],
-  }));
+    const lost = charge?.partner(seatOf);
+    // By the name alone: whoever gives the name of one who is away gets that seat, and it may be somebody else.
+    const claims = !!lost && !!name && lost.name === name;
+    const text = claims ? S.charge.returns(name, !isNothing(charge!.allOf(seatOf))) : lost?.name ? S.charge.asksForSeat(name, place, lost.name) : S.charge.asks(name, place);
+    return {
+      key: `request ${request}`, text,
+      buttons: [
+        { label: claims ? S.charge.giveBack : S.charge.accept, primary: true, act: (actions) => actions.answer(request, true) },
+        { label: S.charge.refuse, act: (actions) => actions.answer(request, false) },
+      ],
+    };
+  });
   if (!charge || !running || store.whole || status.defeats.some((d) => d.factionId === store.factionId)) return rows;
   const deals = charge.actingPersonnel === charge.me;
   const dealer = charge.partner(charge.actingPersonnel);
   if (isNothing(charge.allOf(charge.me))) rows.push({ key: "nothing", text: S.charge.nothing(deals ? "" : (dealer?.name ?? "")), buttons: [] });
+  // The match does not wait for who is lost: what they had stands until somebody takes it.
+  const goesOn = carriesOn(status, store.factionId);
+  const silent = (seat: number) => status.players.some((p) => p.factionId === store.factionId && p.seat === seat && p.absence === Absence.SILENT);
+  const idle: string[] = [];
   for (const { seat, name, present } of deals ? charge.others : []) {
-    // Taking over stands apart from the answer to one who wants that very seat.
-    if (requests.some((r) => seatOf(r.name)?.seat === seat)) continue;
     const all = charge.allOf(seat);
-    if (present === isNothing(all)) rows.push(present
-      ? { key: `idle ${seat}`, text: S.charge.idle(name), buttons: [] }
-      : { key: `away ${seat}`, text: S.charge.away(name), buttons: [{ label: S.charge.takeOver(name), primary: true, act: (actions) => actions.handOver(all, charge.me) }] });
+    const there = present && !(goesOn && silent(seat));
+    if (there && isNothing(all)) idle.push(name);
+    if (there || isNothing(all)) continue;
+    // Taking over stands apart from the answer to one who wants that very seat.
+    if (requests.some((r) => r.seatOf === seat)) continue;
+    rows.push({
+      key: `away ${seat}`, text: goesOn ? leftBehind(store, seat, present) : S.charge.away(name), urgent: goesOn,
+      buttons: [{ label: S.charge.takeOver(name), primary: true, act: (actions) => actions.handOver(all, charge.me) }],
+    });
   }
+  if (idle.length) rows.push({ key: "idle", text: S.charge.idle(idle), buttons: [] });
   return rows;
 }

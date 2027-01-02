@@ -157,9 +157,26 @@ test("two lead one nation, from the first page to coming back", async ({ browser
     await a.getByRole("button", { name: "거절" }).click();
     await expect(b.locator(".join-message")).not.toBeEmpty();
     await expect(a.locator(".lobby .party-row")).toHaveCount(0);
+  });
+
+  await test.step("let in, they are told so while the staff is still on its way", async () => {
+    let arrives = () => {};
+    const held = new Promise<void>((done) => (arrives = done));
+    await b.context().route(/\.wasm$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await arrive(b); // the one before had it loaded
+    await b.getByLabel("이름").fill("영희");
     await b.locator('.faction[data-key="france"]').click();
     await b.getByRole("button", { name: "함께 맡기", exact: true }).click();
+    await expect(b.locator(".banner.asking")).toContainText("민수가 받아 주기를 기다립니다");
     await a.getByRole("button", { name: "함께 맡기", exact: true }).click();
+    await expect(b.locator(".banner.asking")).toContainText("함께 맡게 됐습니다. 판을 불러오는 중입니다…");
+    await shot(b, "let-in");
+    arrives();
+    await b.waitForFunction(() => window.sandtable?.store.joined);
+    await b.context().unroute(/\.wasm$/);
   });
 
   await test.step("the corps are dealt out in the lobby, by the one who has them", async () => {

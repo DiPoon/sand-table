@@ -436,7 +436,11 @@ mod tests {
         };
         let asked = |request| {
             let name = String::new();
-            Outgoing::JoinRequests(vec![JoinRequest { request, name }])
+            Outgoing::JoinRequests(vec![JoinRequest {
+                request,
+                name,
+                seat_of: None,
+            }])
         };
         let (outbox, mut queue) = channel(16);
         for message in [plans(1, 1), plans(2, 1), asked(1), plans(1, 2), asked(2)] {

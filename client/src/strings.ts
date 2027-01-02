@@ -64,6 +64,12 @@ export function subject(name: string): string {
   return `${name}${final === null ? "이(가)" : final ? "이" : "가"}`;
 }
 
+/** What is spoken of: "은" after a consonant, "는" after a vowel. */
+function topic(name: string): string {
+  const final = finalOf(name);
+  return `${name}${final === null ? "은(는)" : final ? "은" : "는"}`;
+}
+
 /** Who something is done with: "과" after a consonant, "와" after a vowel. */
 function along(name: string): string {
   const final = finalOf(name);
@@ -101,8 +107,43 @@ export const S = {
   free: "비어 있음",
   sharedHint: (name: string) => `${subject(name)} 맡은 나라입니다. 청해서 받아 주면 군단을 나눠 맡습니다`,
   askToShare: "함께 맡기",
+  /** Who leads what, where three or more lead a nation together. */
+  crew: {
+    title: "인사",
+    close: "닫기",
+    open: "누르면 누가 무엇을 맡았는지 봅니다",
+    chip: (nation: string, people: number) => `${nation} ${people}명`,
+    awayChip: (people: number) => `자리 비움 ${people}`,
+    commander: "총사령관",
+    acting: "총사령관 대신",
+    officer: "인사참모",
+    youDeal: "누가 무엇을 맡을지 내가 정합니다.",
+    deals: (name: string) => `누가 무엇을 맡을지는 ${subject(name)} 정합니다. 내가 맡은 것은 내가 넘길 수 있습니다.`,
+    idle: (names: string[]) => `맡은 것이 없는 사람 ${names.length}명: ${names.join(", ")}.`,
+    nothing: "맡은 것이 없습니다.",
+    away: (nothing: boolean) => `자리를 비웠습니다. 같은 이름으로 돌아오면 이 자리에 앉습니다.${nothing ? "" : " 맡은 것은 누가 이어받을 때까지 지휘 없이 남습니다."}`,
+    loose: (divisions: number) => `무소속 부대 ${divisions}개`,
+    appoint: "인사참모로 임명",
+    appointHint: "누가 무엇을 맡을지 정하고 함께 맡겠다는 사람을 받는 일을 맡깁니다. 총사령관이 맡은 것도 옮길 수 있습니다.",
+    dismiss: "인사참모 해임",
+    dismissHint: "누가 무엇을 맡을지 다시 총사령관이 정합니다.",
+    take: "모두 거두기",
+    takeHint: "이 사람이 맡은 것을 모두 내가 맡습니다. 하던 작전은 그대로 이어집니다.",
+    remove: "내보내기",
+    keep: "그대로 두기",
+    removeHint: "자리를 비웁니다. 다시 들어오려면 함께 맡기를 청해야 합니다.",
+    removeAsk: (name: string) => `${object(name)} 내보낼까요?`,
+    removeText: (name: string, what: string) => `${what ? `맡았던 ${object(what)} 내가 이어받습니다. ` : ""}${topic(name)} 다시 들어오려면 함께 맡기를 청해야 합니다.`,
+    /** What is told when somebody was named, or is not any more. */
+    named: (by: string) => `${subject(by)} 나를 인사참모로 임명했습니다. 누가 무엇을 맡을지 정하고 거둘 수 있습니다`,
+    dismissed: (by: string) => `${subject(by)} 나를 인사참모에서 해임했습니다`,
+    nowNamed: (name: string) => `${subject(name)} 인사참모가 됐습니다. 누가 무엇을 맡을지 정합니다`,
+    nowNobody: (name: string) => `${topic(name)} 이제 인사참모가 아닙니다. 누가 무엇을 맡을지는 총사령관이 정합니다`,
+    acts: (name: string) => `${subject(name)} 자리를 비워, 돌아올 때까지 내가 총사령관의 일을 합니다: 인사참모 임명과 항복`,
+  },
   asking: {
     wait: (name: string) => `${subject(name || "그 나라의 사람")} 받아 주기를 기다립니다`,
+    letIn: "함께 맡게 됐습니다. 판을 불러오는 중입니다…",
     stop: "그만두기",
   },
   // The title, which the join screen opens with
@@ -136,8 +177,8 @@ export const S = {
     goOn: "이어서 하기",
     /** To one who was away while the map was changed, and whom a partner took along to another nation. */
     movedSeat: (nation: string) => `지도가 바뀌어 내 자리는 이제 ${nation}입니다. 함께 맡기를 누르면 돌아갑니다.`,
-    /** To one who was away for so long that their own place was given to others. */
-    seatGiven: (players: string[]) => `자리를 비운 사이 ${subject(players.join(", "))} 내 자리에 들어왔습니다.`,
+    /** To one who was away for so long that their own place was given away. Of several who came since, it is not known which has it. */
+    seatGiven: (came: string[]) => `자리를 비운 사이 ${subject(came.length > 1 ? "다른 사람" : came[0])} 내 자리에 들어왔습니다.`,
     drop: "그만두고 처음으로",
     dropAsk: "하던 판을 그만두시겠습니까?",
     /** Where it was not played in this browser. */
@@ -1754,8 +1795,10 @@ export const S = {
     refuse: "거절",
     /** `dealer`: who can give something, or "" if that is the player. */
     nothing: (dealer: string) => (dealer ? `맡은 군단이 없습니다. ${subject(dealer)} 군단 카드에서 넘겨줄 수 있습니다` : "맡은 군단이 없습니다. 군단 카드의 맡은 사람에서 나를 고르면 맡습니다"),
-    idle: (name: string) => `${subject(name)} 맡은 군단이 없습니다. 군단 카드의 맡은 사람에서 넘겨줄 수 있습니다`,
+    idle: (names: string[]) => `${subject(names.join(", "))} 맡은 군단이 없습니다. 군단 카드의 맡은 사람에서 넘겨줄 수 있습니다`,
     away: (name: string) => `${subject(name)} 자리를 비웠습니다. 기다리거나 맡은 것을 이어받을 수 있습니다`,
+    /** One of several was lost, and the match goes on. `what` they had. */
+    stands: (name: string, what: string, silent: boolean) => `${name}의 ${silent ? "응답이 없습니다" : "연결이 끊겼습니다"}. 판은 계속 흐르고, 맡았던 ${topic(what)} 누가 이어받을 때까지 지휘 없이 남습니다`,
     takeOver: (name: string) => `${name}의 군단 이어받기`,
     /** What went from one to another: a corps by its name, or how many. */
     what: (corps: string[], divisions: number, works: boolean) =>

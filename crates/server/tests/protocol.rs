@@ -172,6 +172,8 @@ struct Player {
     alive: u32,
     /// 받은 `HandedOver`의 수.
     handed: u32,
+    /// 마지막 `HandedOver`의 번호.
+    number: u32,
     /// 함께 맡기를 청하고 기다리는 사람들의 번호.
     asking: Vec<u32>,
     closed: bool,
@@ -242,6 +244,7 @@ impl Player {
             battles: BTreeSet::new(),
             alive: 0,
             handed: 0,
+            number: 0,
             asking: Vec::new(),
             closed: false,
         }
@@ -318,7 +321,10 @@ impl Player {
             Msg::JoinRequests(all) => {
                 self.asking = all.requests.iter().map(|r| r.request).collect();
             }
-            Msg::HandedOver(_) => self.handed += 1,
+            Msg::HandedOver(news) => {
+                self.handed += 1;
+                self.number = news.number;
+            }
             Msg::Error(error) => self
                 .errors
                 .push((pb::ErrorCode::try_from(error.code).unwrap(), error.fatal)),
@@ -1026,7 +1032,8 @@ async fn what_was_handed_over_is_known_to_be_read() {
     back.pump("both again", |p| p.handed == 2).await;
     assert_eq!(back.kept.as_ref().unwrap().serial, 1);
 
-    let read = Msg::ReadHandedOver(pb::ReadHandedOver { number: 2 });
+    let number = back.number;
+    let read = Msg::ReadHandedOver(pb::ReadHandedOver { number });
     back.send(client_message(read)).await;
     let alive = back.alive;
     back.pump("alive", |p| p.alive > alive + 1).await;
@@ -1219,6 +1226,7 @@ async fn refusals_before_joining() {
             battles: BTreeSet::new(),
             alive: 0,
             handed: 0,
+            number: 0,
             asking: Vec::new(),
             closed: false,
         };

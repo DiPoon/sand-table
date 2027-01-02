@@ -1365,7 +1365,7 @@ fn what_a_partner_plans_in_a_paused_match_is_shown_at_once() {
     assert_eq!(shown(second, army).0, 1);
 }
 
-/// 대기실에서 떠난 친구의 자리에 다른 사람이 앉으면, 그 친구가 짜 둔 작전은 군단과 함께 남은 사람의 것이 되고 그 친구의 것으로는 남지
+/// 대기실에서 떠난 친구를 내보내고 그 자리에 다른 사람이 앉으면, 그 친구가 짜 둔 작전은 군단과 함께 남은 사람의 것이 되고 그 친구의 것으로는 남지
 /// 않는다. 스스로 나갔을 때도 그렇다.
 #[test]
 fn what_a_partner_planned_goes_with_the_corps_when_the_seat_changes_hands() {
@@ -1404,6 +1404,10 @@ fn what_a_partner_planned_goes_with_the_corps_when_the_seat_changes_hands() {
         } else {
             Event::Leave { client }
         });
+        if !quit {
+            let (client, seat) = (first.id, to);
+            room.handle(Event::RemovePartner { client, seat });
+        }
         room.settle();
         let mut third = Player::enter_as(&mut room, 3, "cid", "f1", true);
         room.handle(accept(2));
@@ -1724,4 +1728,72 @@ fn write_reference_staff_session() {
     let (_, player) = play(dir.path());
     fs::create_dir_all(reference().parent().unwrap()).unwrap();
     fs::write(reference(), player.tape.file()).unwrap();
+}
+
+/// 셋이 맡은 나라에서 인사참모가 총사령관의 군단을 다른 사람에게 옮기고, 그 사람이 끊기자 거두고 내보낸다. 군단이 하던 일은 그때마다
+/// 새로 맡은 사람의 것으로 이어지고, 아무도 남의 것에 명령하지 않으며, 판은 멈추지 않는다.
+#[test]
+fn what_a_corps_does_follows_it_through_three_people() {
+    let (world, [army, _]) = two_corps();
+    let (mut room, players) = two_in_a_nation(&world);
+    let third = Player::enter(&mut room, 3, "f1", true);
+    let [first, second] = players;
+    room.handle(Event::AnswerJoin {
+        client: first.id,
+        request: 2,
+        accept: true,
+    });
+    let mut players = [first, second, third];
+    pass(&mut room, &mut players);
+    order_front(&mut players[0], army);
+    players[0].send(&mut room);
+    pass(&mut room, &mut players);
+
+    let seat = |number| SeatId::new(number).unwrap();
+    let client = players[0].id;
+    let named = Some(seat(2));
+    room.handle(Event::Appoint {
+        client,
+        seat: named,
+    });
+    let dealer = players[1].id;
+    let give = |room: &mut Room, to| {
+        let what = Handed {
+            corps: [(army, 0)].into(),
+            ..Handed::default()
+        };
+        let (client, to) = (dealer, seat(to));
+        room.handle(Event::HandOver { client, what, to });
+        room.settle();
+    };
+    give(&mut room, 3);
+    pass(&mut room, &mut players);
+    assert_eq!(shown(&mut players[2], army), (1, 2));
+
+    let client = players[2].id;
+    room.handle(Event::Leave { client });
+    for place in room.awaited() {
+        room.stop_awaiting(place);
+    }
+    give(&mut room, 2);
+    let client = dealer;
+    room.handle(Event::RemovePartner {
+        client,
+        seat: seat(3),
+    });
+    room.settle();
+    let [mut first, mut second, _] = players;
+    for _ in 0..5 {
+        for player in [&mut first, &mut second] {
+            react(player, &mut room);
+        }
+        assert!(room.is_running());
+        room.tick().unwrap();
+        room.settle();
+    }
+    for player in [&mut first, &mut second] {
+        player.catch_up();
+        assert_eq!(player.refused, 0, "제 것만 명령한다");
+    }
+    assert_eq!(shown(&mut second, army), (1, 2));
 }

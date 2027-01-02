@@ -136,7 +136,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(25);
+    expect(h.protocolVersion).toBe(26);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -429,7 +429,7 @@ describe("Session", () => {
     vi.advanceTimersByTime(1000);
     expect(session.asking).toBe(true);
     welcomeAndSnapshot(again, "tok2", 5n);
-    expect([session.asking, session.state]).toEqual([false, "open"]);
+    expect([session.asking, session.letIn, session.state]).toEqual([false, false, "open"]);
   });
 
   it("numbers commands", () => {
@@ -511,14 +511,14 @@ describe("Session with the staff", () => {
   let results: Pick<CommandResult, "clientSeq" | "status" | "reason">[];
   let trouble: string[];
 
-  function connect() {
+  function connect(beside = false) {
     store = new Store();
     staff = new FakeStaff();
     results = [];
     trouble = [];
     session = new Session(
       store,
-      join,
+      { ...join, beside },
       {
         url: "ws://x/ws", storage,
         line: here(staff, (u) => new FakeSocket(u) as unknown as WebSocket),
@@ -1687,6 +1687,39 @@ describe("Session with the staff", () => {
     staff.answer({ error: "no wasm", unstarted: true });
     expect([staff.restarts, trouble, session.staffDown]).toEqual([1, ["unstarted"], true]);
     expect(FakeSocket.all.flatMap(keeps)).toEqual([]);
+  });
+
+  it("says so after two tries too when each takes long to fail, as on a slow connection", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const tries of [1, 2]) {
+      const ws = tries === 1 ? connect() : FakeSocket.all.at(-1)!;
+      ws.open();
+      ws.deliver({ msg: { case: "welcome", value: { factionId: 1, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
+      for (let s = 0; s < 40; s++) {
+        vi.advanceTimersByTime(1000);
+        ws.deliver({ msg: { case: "alive", value: {} } });
+      }
+      staff.answer({ error: "no wasm", unstarted: true });
+      expect(trouble).toEqual(tries === 1 ? [] : ["unstarted"]);
+    }
+  });
+
+  it("says that they were let in while the staff is still to come, to one who had to ask only", () => {
+    const welcome = (ws: FakeSocket) => ws.deliver({ msg: { case: "welcome", value: { factionId: 1, seat: 2, sessionToken: "t", static: staticData, status: RUNNING, matchKey: "m1" } } });
+    const shown = () => [session.asking, session.letIn, session.state];
+    const ws = connect(true);
+    ws.open();
+    ws.deliver({ msg: { case: "alive", value: {} } });
+    expect(shown()).toEqual([true, false, "connecting"]);
+    welcome(ws);
+    expect(shown()).toEqual([false, true, "connecting"]);
+    ws.drop();
+    expect(shown()).toEqual([false, false, "closed"]);
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all.at(-1)!;
+    back.open();
+    welcome(back); // with the token: nobody was asked
+    expect(shown()).toEqual([false, false, "connecting"]);
   });
 });
 

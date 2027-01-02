@@ -948,7 +948,8 @@ export class Store {
   /** The same as the next view will have it. Undefined when that changes nothing. */
   private coming: Charge | null | undefined;
   /** Those who ask to lead the nation together with the player, for who can let them in. */
-  requests: { request: number; name: string }[] = [];
+  /** `seatOf`: whose seat they would get, if it is that of somebody who is away, else 0. */
+  requests: { request: number; name: string; seatOf: number }[] = [];
   /** Joined, but the snapshot is still to come: what is shown is the view of before. */
   private arriving = false;
   token = "";
@@ -1163,7 +1164,7 @@ export class Store {
   }
 
   setRequests(r: JoinRequests) {
-    this.requests = r.requests.map(({ request, name }) => ({ request, name }));
+    this.requests = r.requests.map(({ request, name, seatOf }) => ({ request, name, seatOf }));
     this.emit("charge");
   }
 

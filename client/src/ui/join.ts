@@ -687,7 +687,9 @@ export class JoinScreen {
     }
     if (name) localStorage.setItem(NAME_KEY, name);
     const join = { matchId: this.matchId, faction: this.choice, playerName: name || unnamed(localStorage, S.title.nobody) };
-    if (way === "guest") return this.onJoin(this.asking ? { ...join, beside: true, askedOf: info.factions.find((f) => f.key === this.asking)?.player } : join);
+    // Which of several answers is not told to those outside.
+    const asked = info.factions.find((f) => f.key === this.asking);
+    if (way === "guest") return this.onJoin(this.asking ? { ...join, beside: true, askedOf: asked?.partners?.length ? undefined : asked?.player } : join);
     if (way === "tutorial") this.guide.follow(true);
     const fill = way === "tutorial" || (this.filling ?? info.fill);
     const timeLimit = way === "tutorial" ? info.time_limit : this.timeLimit ?? info.time_limit;

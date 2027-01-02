@@ -16,8 +16,10 @@ use crate::message::{
 use crate::nation::{Asking, Caller, Nation, Seat, Turn, Unread};
 use crate::shelf::File;
 
-/// 한 나라를 함께 맡을 수 있는 사람의 수. 자료의 꼴은 이 수를 모른다.
-const MOST_SEATS: usize = 2;
+/// 한 나라를 함께 맡을 수 있는 사람의 수. 군단 단위로 나눠 맡으므로 그보다 많으면 맡을 것이 모자란다. 자료의 꼴은 이 수를 모른다.
+const MOST_SEATS: usize = 5;
+/// 사람이 이만큼인 나라는 한 사람이 끊겨도 판을 멈추지 않는다.
+const ENOUGH_TO_CARRY_ON: usize = 3;
 /// 한 나라에서 답을 기다릴 수 있는 청의 수. 주소를 아는 사람이 쏟아부어도 화면을 채우지 못한다.
 const MOST_ASKING: usize = 4;
 
@@ -52,6 +54,41 @@ impl Room {
             seat.is_some_and(|seat| self.is_here(seat))
         });
         here.unwrap_or_else(|| self.acting_commander(faction))
+    }
+
+    /// 한 사람이 끊겨도 멈추지 않고 이어 가는 나라인가: 끊긴 사람까지 셋 이상이고, 그 가운데 누가 앉아서 듣고 있다.
+    ///
+    /// 스스로 나갔거나 내보낸 사람은 세지 않는다. 그래서 셋이던 나라가 둘이 되면 둘의 규칙으로 돌아간다.
+    pub(super) fn carries_on(&self, faction: FactionId) -> bool {
+        let seats = &self.nations[faction.index()].seats;
+        let stays = |seat: &&Seat| {
+            let lost = seat.departed.as_ref().is_some_and(|gone| !gone.quit);
+            seat.player.is_some() || lost
+        };
+        let hears = |seat: &Seat| seat.player.as_ref().is_some_and(|player| !player.quiet);
+        seats.iter().filter(stays).count() >= ENOUGH_TO_CARRY_ON && seats.iter().any(hears)
+    }
+
+    /// 여럿이 맡은 나라에서 막 한 사람이 스스로 나갔다. 남은 사람이 모두 끊긴 사람이면, 끊겼을 때 멈추지 않은 판을 이제 멈춘다.
+    pub(super) fn lose_the_last(&mut self, faction: FactionId) {
+        let hears = |place: &Place| {
+            let player = self.seat_at(*place).player.as_ref();
+            player.is_some_and(|player| !player.quiet)
+        };
+        let back_soon = self.nations[faction.index()]
+            .seats
+            .iter()
+            .any(Seat::is_soon_back);
+        if self.seated(faction).iter().any(hears) || back_soon {
+            return; // 막 끊긴 사람은 돌아오지 않으면 그때 멈춘다
+        }
+        let missing = self.seats().find(|(place, seat)| {
+            let lost = seat.departed.as_ref().is_some_and(|gone| !gone.quit);
+            place.faction == faction && (seat.player.is_some() || lost)
+        });
+        if let Some((place, _)) = missing {
+            self.lose(place);
+        }
     }
 
     /// 같은 나라의 다른 사람이 맡은 것에 내린 명령인가.
@@ -104,8 +141,8 @@ impl Room {
 
     /// 이 나라에 앉던 적이 없는 사람에게 줄 자리. 없으면 `None`이고, 그때는 청할 수도 없다.
     ///
-    /// 대기실에서는 빈 자리면 된다. 흐르는 판에서는 맡은 것이 없는 자리만 준다: 맡은 것이 있으면 그 사람의 군단과 계획이 거기
-    /// 남아 있다. 막 끊긴 사람은 새로고침한 것일 수 있어, 기다리는 동안([`Room::awaited`])에는 그 자리도 주지 않는다. 끝난
+    /// 아무의 것도 아닌 자리와 스스로 나간 사람의 자리가 먼저다. 자리가 다 찼을 때만 끊긴 사람의 것을 준다. 흐르는 판에서는 누구의
+    /// 것이든 맡은 것이 없는 자리만 준다: 맡은 것이 있으면 그 사람의 군단과 계획이 거기 남아 있다. 막 끊긴 사람은 새로고침한 것일 수 있어, 기다리는 동안([`Room::awaited`])에는 그 자리도 주지 않는다. 끝난
     /// 판과 진 나라에는 새로 앉을 까닭이 없고, 대전은 나라마다 한 사람이다.
     pub(super) fn free_seat(&self, faction: FactionId) -> Option<SeatId> {
         let nation = &self.nations[faction.index()];
@@ -113,14 +150,17 @@ impl Room {
         if self.phase == Phase::Ended || defeated || self.versus {
             return None;
         }
-        let free = |(i, seat): &(usize, &Seat)| {
+        let left = |(i, seat): &(usize, &Seat)| {
             let holds = || !nation.crew.all_of(SeatId::from_index(*i)).is_empty();
-            let left = !seat.used || (!seat.is_soon_back() && !holds());
-            seat.player.is_none() && (self.phase == Phase::Lobby || left)
+            let given_up = self.phase == Phase::Lobby || (!seat.is_soon_back() && !holds());
+            seat.player.is_none() && given_up
         };
-        let old = nation.seats.iter().enumerate().find(free);
+        let left: Vec<_> = nation.seats.iter().enumerate().filter(left).collect();
+        let nobodys = left.iter().find(|(_, seat)| !seat.used || seat.quit);
         let fresh = (nation.seats.len() < MOST_SEATS).then_some(nation.seats.len());
-        old.map(|(i, _)| i).or(fresh).map(SeatId::from_index)
+        let old = nobodys.map(|&(i, _)| i).or(fresh);
+        old.or_else(|| left.first().map(|&(i, _)| i))
+            .map(SeatId::from_index)
     }
 
     /// 거절당한 청의 번호. 그 사람은 한동안 다시 청하지 못한다. 얼마나인지는 루프가 정하고, 다 지났으면 [`Room::forgive`]를 부른다.
@@ -341,6 +381,52 @@ impl Room {
         }
     }
 
+    // ---- 인사참모와 내보내기 ----
+
+    /// 인사참모를 임명한다. `seat`이 없거나 제 자리면 해임하는 것이고, 그 일을 총사령관이 겸한다. 총사령관의 일을 하는 사람이
+    /// 아니거나, 그 자리에 아무도 앉아 있지 않으면 아무 일도 아니다.
+    pub(super) fn appoint(&mut self, client: ClientId, seat: Option<SeatId>) {
+        let Some(place) = self.find(client) else {
+            return;
+        };
+        let faction = place.faction;
+        if self.phase == Phase::Ended || self.acting_commander(faction) != place.seat {
+            return;
+        }
+        let named = seat.filter(|&seat| seat != place.seat);
+        let nation = &mut self.nations[faction.index()];
+        let seated = |seat: SeatId| {
+            let seat = nation.seats.get(seat.index());
+            seat.is_some_and(|seat| seat.player.is_some())
+        };
+        if named.is_some_and(|seat| !seated(seat)) || nation.crew.personnel == named {
+            return;
+        }
+        nation.crew.personnel = named;
+        self.touch(faction);
+    }
+
+    /// 자리를 비운 사람을 내보낸다. 맡은 것은 내보낸 사람의 것이 되고, 다시 오려면 새로 청해야 한다. 나눠 주는 사람이 아니거나,
+    /// 앉아 있는 사람이거나 총사령관이면 아무 일도 아니다: 총사령관의 일은 나눠 주는 사람이 정하지 않는다.
+    pub(super) fn remove_partner(&mut self, client: ClientId, seat: SeatId) {
+        let Some(Place { faction, seat: by }) = self.find(client) else {
+            return;
+        };
+        let nation = &self.nations[faction.index()];
+        let away = |seat: &Seat| seat.used && seat.player.is_none();
+        if self.phase == Phase::Ended
+            || self.acting_personnel(faction) != by
+            || nation.crew.commander == seat
+            || !nation.seats.get(seat.index()).is_some_and(away)
+        {
+            return;
+        }
+        let place = Place { faction, seat };
+        tracing::info!(name = %self.seat_at(place).name, "removed from the faction");
+        self.clear_seat(place, by);
+        self.status_dirty = true;
+    }
+
     // ---- 넘겨받고 아직 읽지 않은 것 ----
 
     /// 넘어간 것을 받은 사람이 읽을 때까지 곁에 둔다([`Unread`]). 넘긴 사람도 아직 읽지 못한 것이면 그 사람의 계획에도 없으므로,
@@ -375,6 +461,22 @@ impl Room {
         if let Some(taker) = seats.get_mut(news.to.index()) {
             taker.unread.extend(moved);
         }
+        let seat = news.to;
+        self.forget_gone(Place { faction, seat });
+    }
+
+    /// 곁에 둔 것 가운데 이 사람이 이제 맡고 있지 않은 것을 잊는다: 군단이 해체됐거나, 사단이 전멸했거나 군단에 들었다. 다시
+    /// 들려줘도 표에서 옮겨 올 것이 없다([`Crew::before`]). 읽었다고 하지 않는 접속에 끝없이 쌓이지 않게 한다: 남는 것은
+    /// 아무리 많아도 지금 맡은 것의 수만큼이다.
+    fn forget_gone(&mut self, place: Place) {
+        let nation = &mut self.nations[place.faction.index()];
+        let Some(seat) = nation.seats.get_mut(place.seat.index()) else {
+            return;
+        };
+        for unread in &mut seat.unread {
+            unread.news.what = nation.crew.held_of(&unread.news.what, place.seat);
+        }
+        seat.unread.retain(|unread| !unread.news.what.is_empty());
     }
 
     /// 넘겨받은 것 가운데 이 접속에 아직 말하지 않은 것을 하나씩 들려준다: 넘긴 사람의 그때 계획, 그것까지 넘어간 표, 넘어갔다는
@@ -453,7 +555,7 @@ impl Room {
     /// 대기실에서 스스로 나갔다. 판이 아직 없으므로 자리를 남겨 두지 않는다: 맡은 것은 남은 사람의 것이 되고, 총사령관이었으면 그
     /// 일도 넘어간다.
     pub(super) fn give_up_seat(&mut self, place: Place) {
-        let Place { faction, seat } = place;
+        let faction = place.faction;
         let index = faction.index();
         if self.phase != Phase::Lobby || self.nations[index].seats.len() == 1 {
             return;
@@ -468,12 +570,17 @@ impl Room {
             return;
         }
         let next = self.acting_commander(faction);
+        self.clear_seat(place, next);
+    }
+
+    /// 아무도 앉아 있지 않은 자리를 처음으로 되돌린다. 맡은 것은 `next`의 것이 된다.
+    fn clear_seat(&mut self, place: Place, next: SeatId) {
         self.resign(place, next);
         let forgotten = self.forget_plans(place);
-        let nation = &mut self.nations[index];
-        nation.seats[seat.index()] = Seat::default();
+        let nation = &mut self.nations[place.faction.index()];
+        nation.seats[place.seat.index()] = Seat::default();
         nation.drop_unused();
-        self.touch(faction);
+        self.touch(place.faction);
         if forgotten {
             self.tell_forgotten(place);
         }
@@ -551,7 +658,7 @@ impl Room {
         named.map_or(nation.crew.commander, SeatId::from_index)
     }
 
-    /// 대기실에서 떠난 사람의 일과 맡은 것이 모두 `next`의 것이 된다.
+    /// 자리를 내놓는 사람의 일과 맡은 것이 모두 `next`의 것이 된다.
     fn resign(&mut self, from: Place, next: SeatId) {
         self.give_all(from, next);
         if self.nations[from.faction.index()].crew.commander == from.seat {
@@ -653,7 +760,7 @@ impl Room {
             for place in self.seated(faction) {
                 let asking: Vec<_> = if place.seat == dealer {
                     let asking = self.nations[index].asking.iter();
-                    asking.map(Asking::message).collect()
+                    asking.map(|asked| self.request(faction, asked)).collect()
                 } else {
                     Vec::new()
                 };
@@ -678,6 +785,7 @@ impl Room {
     /// 끊기기 전에 넘겨받고 읽지 못한 것이 있으면 그것이 넘어오기 전의 표를 준다. 첫 스냅샷 뒤에 [`Room::tell_unread`]가 차례대로
     /// 이어 들려준다.
     pub(super) fn introduce_partners(&mut self, place: Place) {
+        self.forget_gone(place);
         for unread in &mut self.seat_mut(place).unread {
             unread.number = None; // 앞의 접속에 말한 것이다
         }
@@ -714,6 +822,16 @@ impl Room {
         let seat = &mut self.nations[place.faction.index()].seats[place.seat.index()];
         for news in std::mem::take(&mut seat.missed) {
             self.send_handed(place, news);
+        }
+    }
+
+    fn request(&self, faction: FactionId, asked: &Asking) -> JoinRequest {
+        let seats = &self.nations[faction.index()].seats;
+        let used = |seat: &SeatId| seats.get(seat.index()).is_some_and(|seat| seat.used);
+        JoinRequest {
+            request: asked.request,
+            name: asked.caller.name.clone(),
+            seat_of: self.seat_to_give(faction, &asked.caller.name).filter(used),
         }
     }
 
@@ -767,15 +885,6 @@ impl Room {
                 nation.crew.record(names.collect())
             };
             shelf.put_crews(&self.nations.iter().map(record).collect::<Vec<_>>());
-        }
-    }
-}
-
-impl Asking {
-    fn message(&self) -> JoinRequest {
-        JoinRequest {
-            request: self.request,
-            name: self.caller.name.clone(),
         }
     }
 }
