@@ -5,7 +5,7 @@
 - WebSocket, 엔드포인트 `GET /ws`. **바이너리 프레임 1개 = Protobuf 메시지 1개**다. 메시지는 `ClientMessage` 또는 `ServerMessage`이고 둘 다 `oneof` 봉투다.
 - 스키마는 `proto/sandtable/v1/sandtable.proto` (proto3, 패키지 `sandtable.v1`). 같은 폴더의 `staff.proto`는 화면과 참모가 주고받는 것이고 서버로 오지 않는다([operations.md §8](operations.md#8-화면과-저장)). 와이어 형식의 기준은 그 파일이고, 이 문서는 의미를 설명한다.
 - 개체는 서버가 부여한 정수 ID로 가리킨다. 문자열 키(`p03`, `infantry`)와의 대응은 `Welcome.static`에 들어 있다.
-- 현재 `protocol_version`은 22이다. 버전이 다르면 접속을 거부한다. 맡아 두는 계획(`KeepPlans`)은 256 KiB까지 받고, 다른 메시지는 64 KiB와 `5 × 그 방의 프로빈스 수 + 64`바이트 중 큰 값까지 받는다. 넘으면 `BAD_MESSAGE`로 끊는다. 뒤의 것은 지도 전체를 적은 건설 명령이 들어가던 크기다. 지금은 명령 하나에 칸을 400개까지만 적으므로([§4](#4-명령과-검증)) 명령은 이 상한에 닿지 않는다.
+- 현재 `protocol_version`은 24이다. 버전이 다르면 접속을 거부한다. 맡아 두는 계획(`KeepPlans`)은 256 KiB까지 받고, 다른 메시지는 64 KiB와 `5 × 그 방의 프로빈스 수 + 64`바이트 중 큰 값까지 받는다. 넘으면 `BAD_MESSAGE`로 끊는다. 뒤의 것은 지도 전체를 적은 건설 명령이 들어가던 크기다. 지금은 명령 하나에 칸을 400개까지만 적으므로([§4](#4-명령과-검증)) 명령은 이 상한에 닿지 않는다.
 
 ## 2. 접속 흐름
 
@@ -48,7 +48,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 
 | 메시지 | 필드 | 설명 |
 |---|---|---|
-| `Hello` | `protocol_version`, `match_id`, `faction`(키), `player_name`, `session_token`(선택), `scenario`(선택. 그 진영이 있는 지도), `beside`(선택) | 접속 후 첫 메시지여야 한다. `scenario`를 실으면 아무도 없는 대기실이나 끝난 판은 그 지도로 새로 연다([§6](#6-방-제어)). `beside`는 누가 맡은 나라면 함께 앉기를 청한다는 뜻이다([§10](#10-한-나라를-여럿이-맡기)) |
+| `Hello` | `protocol_version`, `match_id`, `faction`(키), `player_name`, `session_token`(선택), `scenario`(선택. 그 진영이 있는 지도), `versus`(선택. 대전의 상대를 찾는다), `beside`(선택) | 접속 후 첫 메시지여야 한다. `scenario`를 실으면 아무도 없는 대기실이나 끝난 판은 그 지도로 새로 연다([§6](#6-방-제어)). `versus`면 `faction`과 `scenario`를 읽지 않는다(§6). `beside`는 누가 맡은 나라면 함께 앉기를 청한다는 뜻이다([§10](#10-한-나라를-여럿이-맡기)) |
 | `Command` | `client_seq`, [명령 본문](#4-명령과-검증) 하나 | 명령 결과는 같은 `client_seq`로 회신한다. |
 | `StartMatch` | | `LOBBY` → `RUNNING`. 호스트만 |
 | `SetPause` | `paused` | 일시정지/재개. 누구나 |
@@ -75,7 +75,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `Snapshot` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `armies[]`, `faction`, `sends[]`, `scores[]`, `whole` | `Welcome` 직후 1회, 대기실에서 제한 시간이 바뀌었을 때, 그리고 컴퓨터만 남았을 때. `whole`이 참이면 안개 없는 전체 지도이고([state.md §6](state.md#6-뷰-플레이어에게-보이는-상태)), 다음 `Snapshot`까지의 `Delta`도 그렇다. `faction`은 늘 있다. `sends`는 자기 진영의 보내기다. `scores`는 진영마다 지금 가진 생산 시설의 생산량 합(진영 번호 순)이고, 제한 시간이 없는 판에서는 비어 있다 |
 | `Delta` | `tick`, `provinces[]`, `rails[]`, `divisions[]`, `removed[]`, `armies[]`, `dissolved_armies[]`, `faction`, `sends[]`, `finished_sends[]`, `scores[]`, 그리고 숫자의 줄 `walked[]`·`progress[]`와 `stocked[]`·`stock[]` | 틱마다 1개. 변화가 없어도 `tick`만 담아 보낸다. `sends`에는 새것과 바뀐 것이 있고, 길은 처음 한 번만 싣는다. `faction`과 `scores`는 바뀐 틱에만 있다 |
 | `CommandResult` | `client_seq`, `status`, `reason`, `apply_tick` | 명령 접수 직후. 드물게 적용 시점에 한 번 더 (거부) |
-| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `host_seat`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `pause_cause`, `turned_by`, `speed_by`, `newcomer`, `scenario`(지도의 이름) | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 컴퓨터가 맡기로 했는가, `opponents`는 시작한 판에서 컴퓨터가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `pause_cause`, `turned_by`, `speed_by`는 누가 멈추고 흐르게 하고 배속을 골랐는가([§6](#6-방-제어)), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수, 호스트가 끝냈는가(`stopped`). 호스트가 끝낸 판에서도 `time_limit`은 대기실에서 고른 값이다 |
+| `MatchStatus` | `phase`, `paused`, `speed`, `tick`, `host_faction`, `host_seat`, `players[]`, `defeats[]`, `result`, `fill_with_opponents`, `opponents[]`, `time_limit`, `pause_cause`, `turned_by`, `speed_by`, `newcomer`, `scenario`(지도의 이름), `search_left_ms`(대전의 상대를 찾는 남은 시간. 찾지 않으면 없다) | 단계·일시정지·배속·호스트·참가자·제한 시간·진 진영이 바뀔 때 전원에게. `fill_with_opponents`는 빈 진영을 컴퓨터가 맡기로 했는가, `opponents`는 시작한 판에서 컴퓨터가 맡은 진영이다(`players`에는 없다). `defeats`는 진 진영마다 까닭과, 남은 땅을 받은 진영(`heir`, 0은 주인 없는 땅이 됐거나 남은 땅이 없음)과 그 칸의 수(`left`)이고, `pause_cause`, `turned_by`, `speed_by`는 누가 멈추고 흐르게 하고 배속을 골랐는가([§6](#6-방-제어)), `result`는 `ENDED`에서만 있다: 이긴 진영(0은 무승부), 진영마다의 생산량과 잃은 사단의 수, 호스트가 끝냈는가(`stopped`). 호스트가 끝낸 판에서도 `time_limit`은 대기실에서 고른 값이다 |
 | `Charges`, `PartnerPlans`, `JoinRequests`, `HandedOver` | | 한 나라를 여럿이 맡은 사람에게만([§10](#10-한-나라를-여럿이-맡기)) |
 | `Alive` | | 1초마다. 줄은 5초 동안 아무것도 오지 않으면 다시 접속한다 |
 | `Error` | `code`, `message`, `fatal` | 프로토콜 오류. `fatal`이면 서버가 연결을 닫는다 |
@@ -246,6 +246,18 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
   | 아무도 없는 `LOBBY` | 그 지도로 연 다음 앉힌다. 떠난 사람이 바꿔 둔 제한 시간도 그 지도의 것으로 돌아간다 |
   | 아무도 없는 `ENDED` | 끝난 판을 남겨 두고(persistence.md §5) 그 지도의 새 대기실을 연 다음 앉힌다. 같은 지도라도 그렇다 |
   | 누가 있는 방, 그리고 `RUNNING` | 지금 지도와 같으면 보통처럼 앉는다. 다르면 `WRONG_SCENARIO`로 거부한다. 흐르는 판은 아무도 없어도 접지 않는다: 누가 이어 할 판일 수 있다 |
+- **대전의 상대를 찾는 사람**(`Hello.versus`)은 빈방에서만 받는다. 방은 `data/menu.yaml`의 `versus`가 가리키는 지도의 대기실이 되고, 찾는 사람은 앞의 진영에 앉는다.
+  - 찾는 사람이 하나 더 오면 남은 진영에 앉히고 **곧바로 시작한다**. 먼저 누른 사람이 호스트다: 그 전에 이 방에 있던 사람들의 차례는 잊는다. 누가 이길지를 견주어 짝을 고르지는 않는다.
+  - `--search-seconds`(기본 30)가 지나도 오지 않거나, 찾던 사람이 `StartMatch`를 보내면 빈 진영을 컴퓨터가 맡고 시작한다. 0이면 기다리지 않는다.
+  - 남은 시간은 `MatchStatus.search_left_ms`다. 시간이 가는 것만으로는 다시 보내지 않으므로 화면이 받은 때부터 센다.
+  - 찾는 동안 그 방에는 찾는 사람만 들어온다. 지도, 제한 시간, 배속, 빈 진영을 바꾸거나 옮겨 앉는 말은 듣지 않는다.
+  - 대전은 **나라마다 한 사람**이다. 찾는 동안에는 `Hello.beside`도 `NO_VERSUS`로 거부하고, 시작한 판과 끝난 판에서는 [§10](#10-한-나라를-여럿이-맡기)의 규칙대로 새 사람이 함께 앉지 못한다.
+  - 사람들이 끊겨 빈 대기실에서 누르면 그 대기실은 없어진다. 남은 자리와 토큰은 잊고, 기다리던 청은 `JOIN_REFUSED`로 돌려보낸다.
+  - 나가면 방은 찾기 전의 지도와 설정으로 돌아간다. 연결이 끊긴 사람은 3초 동안 기다리고([§7](#7-오류와-연결-관리)), 그 자리는 그 사람의 토큰으로만 들어온다.
+  - 대전이 끝난 뒤에도 그렇다. 결과를 보던 사람들이 모두 나가면(`LeaveMatch`) 방은 찾기 전의 지도와 설정의 대기실로 돌아간다. 연결만 끊겼으면 새로 고치는 중일 수 있으므로 그대로 두고, 다음 사람이 `scenario`를 정해 열 때 설정을 되돌린다. 흐르는 판은 비어 있어도 접지 않는다. 흐르거나 끝난 대전은 서버를 다시 켜도 대전이고 돌아갈 곳도 기억한다([persistence.md §1](persistence.md#1-파일)). 찾는 동안이나 `Rematch` 뒤에 서버를 다시 켜면 돌아갈 곳을 잊는다.
+  - 대전 뒤의 `Rematch`는 같은 사람들이 앉은 같은 지도의 보통 대기실이다. 다시 찾지 않고, 호스트가 시작한다. 보통 대기실이므로 한 나라를 함께 맡겠다고 청할 수도 있다.
+  - 화면은 첫 `Hello`에 스스로 지은 `session_token`을 싣는다. 답을 받지 못하고 다시 붙은 사람이 자기 자신과 짝지어지지 않게 한다.
+  - 다음이면 `NO_VERSUS`로 거부한다: 사람이 있는 방, 아무도 없어도 흐르는 판, 대전의 지도가 없는 서버. 찾는 중인 방에 `versus` 없이 온 사람도 그렇다.
 - **누가 했는가**도 `MatchStatus`에 있다. 사람은 그때의 진영과 자리와 이름으로 적는다(`Person`): 그 뒤에 나가거나, 그 자리에 다른 사람이 앉을 수 있다.
 
   | 필드 | 뜻 |
@@ -273,6 +285,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
   | `JOIN_REFUSED` | 함께 앉기를 청했는데 받아 주지 않았다([§10](#10-한-나라를-여럿이-맡기)) | 끊는다 |
   | `SLOW_CONSUMER` | 밀린 메시지가 상한을 넘었다(아래) | 끊는다 |
   | `SERVER_SHUTDOWN` | 서버가 꺼진다 | 끊는다 |
+  | `NO_VERSUS` | 대전의 상대를 찾을 수 없는 방이거나, 누가 찾고 있는 방이다(§6) | 끊는다 |
   | `NOT_HOST`, `INVALID_SPEED`, `INVALID_TIME_LIMIT`, `TOO_MANY_PLAYERS` | §6 | 유지한다 |
   | `NOT_YOUR_CHARGE` | 제 것이 아닌 것을 넘기려 했다([§10](#10-한-나라를-여럿이-맡기)) | 유지한다 |
 
@@ -313,6 +326,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 | `scenario` | 시나리오의 이름. 화면이 지도의 이름을 여기서 찾는다 |
 | `time_limit`, `fill` | 이 판의 제한 시간(틱, 없으면 0)과, 시작할 때 빈 진영을 컴퓨터가 맡는가. 대기실에 들어가기 전에 둘을 고르는 화면이 지금 값을 보여 준다 |
 | `phase` | `LOBBY`, `RUNNING`, `ENDED` |
+| `searching` | 누가 대전의 상대를 찾고 있는가. 그동안 누구인지는 싣지 않고(`host`도 `player`도 없다) 모든 진영이 `taken`이다: `versus`로만 들어올 수 있다 |
 | `tick` | 현재 틱 |
 | `host` | 호스트의 이름. 접속한 사람도, 돌아오기를 기다리는 사람도 없으면 싣지 않는다. 늦게 와서 들어갈 나라가 없는 사람에게 누구에게 새 판을 부탁할지 알려 준다 |
 | `factions[]` | 진영 ID 순 (`factions[i]`의 ID는 `i + 1`). `taken`이면 들어갈 수 없다: 살아 있는 연결이 그 진영을 잡고 있거나(`player`는 그 이름) 컴퓨터가 맡았다(`opponent`가 참. 아니면 싣지 않는다). `away`는 연결이 끊긴 사람의 자리라는 뜻이고 값은 그 이름이다. 그 자리는 비어 있어 누구나 들어갈 수 있지만, 화면은 그것을 권하지 않는다. 사람이 앉은 나라에는 함께 맡은 다른 사람의 이름 `partners[]`, 그 나라의 자리를 비운 사람의 이름 `missing[]`, 새로 온 사람이 함께 앉기를 청할 수 있는가 `shares`가 더 있다. 둘이 맡던 나라에서 모두 끊겼으면 첫 사람의 이름이 `away`에, 나머지가 `missing[]`에 있다(비었거나 거짓이면 싣지 않는다, [§10](#10-한-나라를-여럿이-맡기)) |
@@ -326,12 +340,13 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 ```json
 {"maps":[{"scenario":"north-africa","time_limit":0,
           "factions":[{"key":"france","name":"프랑스"},{"key":"italy","name":"이탈리아"}]}],
- "first":"europe","tutorial":"north-africa"}
+ "first":"europe","tutorial":"north-africa","versus":"duel"}
 ```
 
 - `maps[]`는 화면에 보이는 차례다. `time_limit`은 그 지도를 고르면 정해지는 제한 시간(틱, 0은 없음)이고, `factions[]`는 진영 ID 순이다.
 - `first`는 서버를 켤 때 준 지도(`--scenario`)다. 화면은 이 브라우저에서 고른 적이 없는 사람에게 이것을 권한다. 방의 지금 지도는 앞 사람이나 튜토리얼이 바꿔 둔 것일 수 있다.
 - `tutorial`은 튜토리얼이 여는 지도다. 화면은 `Hello.scenario`에 이것을 싣는다.
+- `versus`는 대전 시작이 여는 지도다. 없으면 싣지 않고, 화면은 그 단추를 보이지 않는다.
 
 **`GET /api/map?id=<match>`** : 접속 전에 보여 줄 지도. `&scenario=<이름>`을 붙이면 방의 지금 지도가 아니라 그 지도를 준다. 본문은 `Welcome.static`과 같은 `StaticData`이고 JSON이 아니라 protobuf다(`application/x-protobuf`, `no-store`). 나라를 고르는 화면이 나라의 자리(`provinces[].polygon`과 `start_controller`)와 크기(`factions[]`의 `start_provinces`, `start_factory_levels`, `start_divisions`)를 그린다.
 
@@ -382,7 +397,7 @@ S → C   Delta{tick = T+1, ...}, Delta{tick = T+2, ...}, ...     틱마다 1개
 - 나라에 아무도 없으면 바로 앉는다. 그 이름이 앉던 자리가 있으면 그 자리, 없으면 총사령관의 자리다.
 - 누가 앉아 있으면 `Hello.beside`를 켜서 청한다. 서버는 접속을 열어 둔 채 답을 기다리고, 받으면 `Welcome`을, 받지 않으면 `JOIN_REFUSED`를 보낸다. 그동안 청한 사람에게는 `Alive`만 간다. 줄 자리가 없거나 기다리는 청이 그 나라에 이미 넷이면 바로 `FACTION_TAKEN`이다.
 - **그 나라에 앉던 사람이 그 이름으로** 청하면(다른 창으로 돌아왔거나, 서버를 껐다 켠 뒤의 둘째 사람) 어느 때나 들어주고, 받으면 제자리이고 맡은 것이 그대로다.
-- 새로 오는 사람은 `LOBBY`와 `RUNNING`에서 청할 수 있다. 판은 멈추지 않고, 받으면 맡은 것 없이 앉는다. 흐르는 판에서 비운 자리는 그 사람의 것이라 남에게 주지 않는다. 스스로 나갔고(`LeaveMatch`) 맡은 것이 없을 때만 준다. 컴퓨터가 맡은 나라, 진 나라, 끝난 판에서는 새로 오는 사람을 받지 않고(`FACTION_TAKEN`), 그렇게 되면 기다리던 청도 돌려보낸다.
+- 새로 오는 사람은 `LOBBY`와 `RUNNING`에서 청할 수 있다. 판은 멈추지 않고, 받으면 맡은 것 없이 앉는다. 흐르는 판에서 비운 자리는 그 사람의 것이라 남에게 주지 않는다. 스스로 나갔고(`LeaveMatch`) 맡은 것이 없을 때만 준다. 컴퓨터가 맡은 나라, 진 나라, 끝난 판, 대전으로 시작한 판([§6](#6-방-제어))에서는 새로 오는 사람을 받지 않고(`FACTION_TAKEN`. 상대를 찾는 동안은 `NO_VERSUS`), 그렇게 되면 기다리던 청도 돌려보낸다.
 - 흐르는 판에서 거절당하면 30초 동안 그 나라에 같은 이름으로 다시 청할 수 없다(바로 `JOIN_REFUSED`). 이름을 바꾸면 지나가므로, 막는 것이 아니라 답하는 사람이 덜 불리게 하는 것이다.
 - 사람이 남아 있는 나라에서는 나간 자리의 토큰도 듣는다. 새로고침한 사람은 청하지 않고 제자리로 돌아온다. 둘이 함께 끊겼다가 차례로 돌아와도 그렇다. 아무도 없던 나라에 누가 토큰 없이 앉으면(이름이 맞아도) 남은 토큰을 모두 잊는다.
 - 자리가 차면 기다리던 다른 청은 `FACTION_TAKEN`이다.

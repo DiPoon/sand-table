@@ -7,7 +7,7 @@ import { MissionKind, ProductionKind } from "./gen/sandtable/v1/staff_pb";
 import { independent, type Tool } from "./ops";
 import type { Army, Production } from "./store";
 
-/** "off" once the player has been through it, or skipped it. For the browser, not for a match. */
+/** "off" once the player has been through it, or skipped it, and "later" when a match with an opponent came first. For the browser, not for a match. */
 const KEY = "sandtable.guide";
 
 export type Step =
@@ -56,13 +56,16 @@ export const teaches = (st: { factions: readonly unknown[] }) => st.factions.len
 export class Guide {
   private following: boolean;
   private finished = false;
+  private later: boolean;
   /** The match stands still for the player to read, or has done so. */
   private holding: "not yet" | "now" | "over" = "not yet";
   /** Paused or not, as last asked for, until the server has done it. */
   private asked: boolean | null = null;
 
   constructor(private readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
-    this.following = storage.getItem(KEY) !== "off";
+    const was = storage.getItem(KEY);
+    this.following = was === null;
+    this.later = was === "later";
   }
 
   /** Whether the match is followed along, or the next one is to be. */
@@ -73,7 +76,22 @@ export class Guide {
   /** The player asks for it, or skips it. */
   follow(on: boolean) {
     this.following = on;
+    this.later = false;
     this.keep(on);
+  }
+
+  /** An opponent does not wait for one who reads: it is off from here on, though the player has not been through it. */
+  putOff() {
+    if (!this.following) return;
+    this.follow(false);
+    if (this.finished) return;
+    this.later = true;
+    this.write("later");
+  }
+
+  /** Whether the player has neither been through it nor skipped it. */
+  get unread(): boolean {
+    return this.following || this.later;
   }
 
   /** Another match. */
@@ -148,9 +166,13 @@ export class Guide {
   }
 
   private keep(on: boolean) {
+    this.write(on ? null : "off");
+  }
+
+  private write(what: string | null) {
     try {
-      if (on) this.storage.removeItem(KEY);
-      else this.storage.setItem(KEY, "off");
+      if (what === null) this.storage.removeItem(KEY);
+      else this.storage.setItem(KEY, what);
     } catch {
       // Full: this page still knows.
     }

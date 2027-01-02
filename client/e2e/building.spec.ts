@@ -202,7 +202,7 @@ test("build, widen, raise, order and capture", async ({ context }) => {
   await test.step("a division is raised at a hub and joins the chosen corps at full strength and no organization", async () => {
     await open(a, "c01");
     await a.getByLabel("유형", { exact: true }).selectOption({ label: "기갑 · 11,500" });
-    await a.getByLabel("들어갈 군단").selectOption({ label: "1 · 1st Corps" });
+    await a.getByLabel("들어갈 군단").selectOption({ label: "1 · 제1군단" });
     await a.getByLabel("수", { exact: true }).selectOption("2");
     await a.getByRole("button", { name: "창설", exact: true }).click();
     await expect(a.locator(".panel .joblist li")).toHaveCount(2);

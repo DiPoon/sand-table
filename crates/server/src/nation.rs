@@ -300,11 +300,11 @@ pub(crate) struct Asking {
     pub(crate) caller: Caller,
 }
 
-/// 시작한 판에서 자리를 비운 사람. 자리는 비어 있고, 누가 앉으면 지워진다.
+/// 시작한 판이나 대전의 상대를 찾던 대기실에서 자리를 비운 사람. 자리는 비어 있고, 누가 앉으면 지워진다.
 #[derive(Debug)]
 pub(crate) struct Departed {
     pub(crate) name: String,
-    /// 막 나가, 돌아오기를 기다리는 중인가([`crate::room::Room::awaits_return`]). 그동안은 남에게 끊겼다고 하지 않는다.
+    /// 막 나가, 돌아오기를 기다리는 중인가([`crate::room::Room::awaited`]). 그동안은 남에게 끊겼다고 하지 않는다.
     pub(crate) awaited: bool,
     /// 스스로 나갔는가.
     pub(crate) quit: bool,

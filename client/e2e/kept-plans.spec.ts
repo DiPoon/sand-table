@@ -311,7 +311,7 @@ test("an order to the last match does nothing in the next one, however late it c
     });
     relay.delayUp(8000);
     // Nothing comes of the guest for that long, and the match stops for them, once.
-    await expect(host.locator(".standstill")).toContainText("bob(Madrost Compact)의 응답이 없어 판을 멈췄습니다.", { timeout: 10_000 });
+    await expect(host.locator(".standstill")).toContainText("bob(마드로스트 연방)의 응답이 없어 판을 멈췄습니다.", { timeout: 10_000 });
     await resume(host);
     // Fast enough for the staff to give orders of its own meanwhile.
     await host.locator(".speed", { hasText: "5" }).click();

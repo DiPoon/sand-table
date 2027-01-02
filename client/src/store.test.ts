@@ -385,6 +385,14 @@ describe("Store", () => {
     expect(corps()).toEqual([0, 0]); // from here on the view tells
   });
 
+  it("names a corps the same whether its plan is there or not", () => {
+    store.snapshot(
+      wire(SnapshotSchema, { tick: 20n, armies: [{ id: 1, name: "1st Corps", place: 1 }, { id: 2, name: "2nd Corps", place: 2 }, { id: 3, name: "Reserve", place: 3 }] }),
+      wire(StaffPlanSchema, { armies: [{ id: 1, name: "1st Corps" }] }),
+    );
+    expect(store.corps().map((a) => a.name)).toEqual(["제1군단", "제2군단", "Reserve"]);
+  });
+
   it("changes the books only when a delta carries them", () => {
     store.delta(wire(DeltaSchema, { tick: 11n }));
     expect(store.books.made).toBe(7.25);

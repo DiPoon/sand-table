@@ -17,6 +17,7 @@ use persist::{
     set_aside_snapshots_after, settle_time_limit, snapshot_files, sync_dir, sync_parent,
     write_snapshot, write_time_limit,
 };
+use serde::{Deserialize, Serialize};
 use sim::{Command, Engine, Hash, State};
 
 /// 남겨 두는 스냅샷의 수(persistence.md §4).
@@ -27,6 +28,18 @@ const KEY_FILE: &str = "match.key";
 
 /// 상대가 맡은 진영의 키를 한 줄에 하나씩 적어 두는 파일.
 const OPPONENTS_FILE: &str = "opponents";
+
+/// 대전으로 시작한 판에만 있는 파일. 대전을 누르기 전의 방([`BeforeVersus`])을 JSON으로 적는다.
+const VERSUS_FILE: &str = "versus";
+
+/// 대전을 누르기 전의 방. 대전을 하던 사람들이 모두 나가면 이대로 돌아간다.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeforeVersus {
+    /// 지도(시나리오의 이름).
+    pub scenario: String,
+    /// 빈 나라를 상대가 맡는가.
+    pub fill: bool,
+}
 
 /// 방을 열지 못한 이유.
 #[derive(Debug, thiserror::Error)]
@@ -368,6 +381,32 @@ impl Storage {
         }
         let lines = std::fs::read_to_string(&path).map_err(io(&path))?;
         Ok(lines.lines().map(str::to_owned).collect())
+    }
+
+    /// 대전으로 시작한 판이면 누르기 전의 방을 적어 둔다. 아니면 `None`이고, 남은 파일을 지운다: 대전이 첫 틱을 적기 전에
+    /// 꺼졌으면 같은 디렉토리에서 보통 판이 시작할 수 있다. 첫 틱을 돌리기 전에 부른다.
+    pub fn save_versus(&self, before: Option<&BeforeVersus>) -> Result<(), PersistError> {
+        let path = self.dir.join(VERSUS_FILE);
+        if let Some(before) = before {
+            let text = serde_json::to_vec(before).expect("이름과 참거짓뿐이라 늘 적을 수 있다");
+            return replace_file(&path, &text);
+        }
+        if exists(&path)? {
+            std::fs::remove_file(&path).map_err(io(&path))?;
+            sync_dir(&self.dir)?;
+        }
+        Ok(())
+    }
+
+    /// 대전으로 시작한 판이면 누르기 전의 방. 보통 판이나, 이 파일이 생기기 전의 판이면 `None`이다.
+    pub fn versus(&self) -> Result<Option<BeforeVersus>, PersistError> {
+        let path = self.dir.join(VERSUS_FILE);
+        if !exists(&path)? {
+            return Ok(None);
+        }
+        let text = std::fs::read(&path).map_err(io(&path))?;
+        let before = serde_json::from_slice(&text);
+        before.map(Some).map_err(|e| io(&path)(e.into()))
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.

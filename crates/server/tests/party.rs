@@ -92,6 +92,7 @@ fn open_world(world: World, dir: Option<PathBuf>) -> Room {
         hash_interval: 1,
         snapshot_interval: 4,
         speeds: vec![Duration::from_secs(3600); 2],
+        search: Duration::ZERO,
     })
     .unwrap()
 }
@@ -160,6 +161,7 @@ fn hello(room: &mut Room, hello: &Hello) -> Client {
         token: hello.token.into(),
         beside: hello.beside,
         scenario: None,
+        versus: false,
         outbox,
         dropped: oneshot::channel().0,
     });

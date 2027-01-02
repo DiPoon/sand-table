@@ -148,6 +148,28 @@ describe("being led", () => {
     expect([guide.on, new Guide(storage).on, storage.kept.size]).toEqual([true, true, 0]);
   });
 
+  it("is put off by an opponent, who does not wait for one who reads", () => {
+    const storage = shelf();
+    const guide = new Guide(storage);
+    guide.putOff();
+    const next = new Guide(storage);
+    expect([guide.on, guide.unread, next.on, next.unread]).toEqual([false, true, false, true]);
+    next.putOff();
+    next.follow(true);
+    expect([next.on, new Guide(storage).on]).toEqual([true, true]);
+    next.follow(false); // skipped
+    next.putOff();
+    expect([next.unread, new Guide(storage).unread]).toEqual([false, false]);
+  });
+
+  it("is not put off by one who is through it", () => {
+    const storage = shelf();
+    const guide = new Guide(storage);
+    expect(step(guide, all)).toEqual({ kind: "done" });
+    guide.putOff();
+    expect([guide.on, guide.unread, new Guide(storage).unread]).toEqual([false, false, false]);
+  });
+
   it("ends when every corps has set out, and says so until it is closed or the next match", () => {
     const storage = shelf();
     const guide = new Guide(storage);

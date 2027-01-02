@@ -34,7 +34,7 @@ const FAST = "1000,500,250,100,20";
 /** Nations nobody takes are led by opponents, as on a server started plainly. Elsewhere they stay empty: those checks play alone. */
 const OPPONENTS = "opponents";
 
-const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: string][] = [
+const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: string, search?: number][] = [
   ["sample", 8091],
   ["generated", 8092],
   ["europe", 8105],
@@ -104,6 +104,8 @@ const SERVERS: [scenario: string, usual: number, speeds?: string, opponents?: st
   ["north-africa", 8194, FAST, OPPONENTS],
   ["north-africa", 8196, FAST],
   ["north-africa", 8198, FAST, OPPONENTS],
+  ["north-africa", 8197, FAST, "", 600],
+  ["north-africa", 8180, FAST, "", 4],
 ];
 
 /** A browser that has been through the first match: only guide.spec.ts is led along. */
@@ -153,12 +155,13 @@ export default defineConfig({
   // title.spec.ts on the symmetric map on 8190 for the tutorial and on 8193, on North Africa on 8191 for one who plays alone,
   // and on Europe on 8192 for friends. maps.spec.ts on North Africa on 8194. party.spec.ts on North Africa on 8196 for two who lead one nation,
   // and on 8195 on a server that it starts again itself. late.spec.ts on North Africa on 8198 for a friend who comes when the match runs.
+  // versus.spec.ts on 8197, where an opponent is looked for until one comes, and on 8180, where the computer takes the seat soon.
   webServer: external
     ? undefined
-    : SERVERS.map(([scenario, usual, speeds, opponents]) => ({
+    : SERVERS.map(([scenario, usual, speeds, opponents, search]) => ({
         // From the repository root, where the server finds data/ and client/dist by default.
         // The seed is given, so that every run plays the same matches.
-        command: `${late ? `node client/e2e/late.mjs ${port(usual)} ${late} bin/sandtable-server --addr 127.0.0.1:0` : `bin/sandtable-server --addr 127.0.0.1:${port(usual)}`} --in-memory --seed 42${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}`,
+        command: `${late ? `node client/e2e/late.mjs ${port(usual)} ${late} bin/sandtable-server --addr 127.0.0.1:0` : `bin/sandtable-server --addr 127.0.0.1:${port(usual)}`} --in-memory --seed 42${opponents ? "" : " --no-opponents"} --scenario ${scenario}${speeds ? ` --speeds ${speeds}` : ""}${search ? ` --search-seconds ${search}` : ""}`,
         cwd: "..",
         url: `${url(usual)}/api/match?id=default`,
         reuseExistingServer: false,

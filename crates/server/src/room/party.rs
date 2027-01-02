@@ -103,11 +103,11 @@ impl Room {
     /// 이 나라에 앉던 적이 없는 사람에게 줄 자리. 없으면 `None`이고, 그때는 청할 수도 없다.
     ///
     /// 대기실에서는 빈 자리면 된다. 흐르는 판에서 비운 자리에는 그 사람의 군단과 계획이 남아 있으므로, 스스로 나갔고 맡은 것이 없는
-    /// 사람의 것만 준다. 끝난 판과 진 나라에는 새로 앉을 까닭이 없다.
+    /// 사람의 것만 준다. 끝난 판과 진 나라에는 새로 앉을 까닭이 없고, 대전은 나라마다 한 사람이다.
     pub(super) fn free_seat(&self, faction: FactionId) -> Option<SeatId> {
         let nation = &self.nations[faction.index()];
         let defeated = self.state.factions[faction.index()].defeat.is_some();
-        if self.phase == Phase::Ended || defeated {
+        if self.phase == Phase::Ended || defeated || self.versus {
             return None;
         }
         let free = |(i, seat): &(usize, &Seat)| {
@@ -365,7 +365,7 @@ impl Room {
         let Some(from) = self.find(client) else {
             return;
         };
-        if self.phase != Phase::Lobby {
+        if !self.in_open_lobby() {
             return;
         }
         let Some(to) = self.map.faction(key) else {

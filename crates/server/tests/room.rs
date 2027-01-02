@@ -42,6 +42,7 @@ fn timed_room(dir: Option<PathBuf>, time_limit: Option<u64>) -> Room {
     world.time_limit = time_limit;
     Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world, Vec::new()),
         seed: 1,
@@ -96,6 +97,7 @@ fn join_as(
         token: token.into(),
         beside: false,
         scenario: None,
+        versus: false,
         outbox,
         dropped,
     });
@@ -437,6 +439,7 @@ fn reconnecting_with_the_token_keeps_the_host() {
 fn three_seats() -> Room {
     Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(grid(6, 6, 3, 1), Vec::new()),
         seed: 1,
@@ -824,6 +827,7 @@ fn crowded(dir: &Path) -> (Room, World) {
     }
     let room = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world.clone(), Vec::new()),
         seed: 1,
@@ -1037,6 +1041,7 @@ fn a_recovered_match_opens_paused_at_the_last_logged_tick() {
     world.rules.economy.repair_cost += 1;
     let reopened = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world, Vec::new()),
         seed: 1,
@@ -1087,6 +1092,7 @@ fn settings_are_checked_without_persistence_too() {
     let open = |hash_interval, speeds: Vec<Duration>| {
         Room::open(RoomConfig {
             fill: false,
+            search: Duration::ZERO,
             id: "m".into(),
             maps: Maps::only(data::load(&data, "sample").unwrap(), Vec::new()),
             seed: 1,
@@ -1144,6 +1150,7 @@ fn rejects_an_old_match_before_repairing_its_tail() {
     ));
     let opened = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: header.match_id,
         maps: Maps::only(world, Vec::new()),
         seed: 1,
@@ -1631,6 +1638,7 @@ fn opening_and_moving_a_match_sync_the_directory_its_name_is_in() {
     readable(home.path(), false);
     let opened = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world, Vec::new()),
         seed: 1,
@@ -1783,6 +1791,7 @@ fn a_match_name_is_a_plain_directory_name() {
 fn open_named(id: &str, dir: Option<PathBuf>) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: id.into(),
         maps: Maps::only(world_of(Some(3)), Vec::new()),
         seed: 1,
@@ -1804,6 +1813,7 @@ fn a_timed_match_opens_at_the_speed_its_length_is_meant_for() {
     let open = |time_limit| {
         Room::open(RoomConfig {
             fill: false,
+            search: Duration::ZERO,
             id: "m".into(),
             maps: Maps::only(world_of(time_limit), Vec::new()),
             seed: 1,
@@ -1841,6 +1851,7 @@ fn limit(room: &mut Room, client: &Client, ticks: u64) {
 fn the_host_picks_the_time_limit_in_the_lobby() {
     let mut room = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world_of(None), Vec::new()),
         seed: 1,
@@ -1972,6 +1983,7 @@ fn a_damaged_time_limit_stops_the_room_from_opening() {
     );
     let opened = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world_of(None), Vec::new()),
         seed: 1,
@@ -2009,6 +2021,7 @@ fn check_and_open(
 ) {
     let opened = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world_of(None), Vec::new()),
         seed: 1,
@@ -2151,6 +2164,7 @@ fn a_match_that_lost_its_first_ticks_may_pick_its_time_limit_again() {
 fn open_hourly(dir: &Path, world: World) -> Result<Room, OpenError> {
     Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world, Vec::new()),
         seed: 1,
@@ -2667,6 +2681,7 @@ fn who_quits_or_has_lost_already_does_not_stop_the_match() {
     // 셋이 두는 판에서 하나가 지고도 앉아 있다가 끊긴다.
     let mut room = Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(grid(9, 4, 3, 2), Vec::new()),
         seed: 1,

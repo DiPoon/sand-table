@@ -29,6 +29,7 @@ fn world(scenario: &str, time_limit: Option<u64>) -> World {
 fn open(world: World, dir: Option<PathBuf>) -> Room {
     Room::open(RoomConfig {
         fill: false,
+        search: Duration::ZERO,
         id: "m".into(),
         maps: Maps::only(world, Vec::new()),
         seed: 1,
@@ -72,6 +73,7 @@ fn join(room: &mut Room, id: u64, faction: &str) -> Client {
         token: String::new(),
         beside: false,
         scenario: None,
+        versus: false,
         outbox,
         dropped,
     });

@@ -30,7 +30,8 @@ const SECONDS: Record<string, number> = {
   "production.spec.ts": 30,
   "crossing.spec.ts": 25,
   "title.spec.ts": 25,
-  "maps.spec.ts": 20,
+  "maps.spec.ts": 30,
+  "versus.spec.ts": 25,
 };
 /** Any other one, and one that is new. */
 const OTHERS = 13;

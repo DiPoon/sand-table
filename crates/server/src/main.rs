@@ -57,6 +57,9 @@ struct Options {
     /// Start with the lobby's "opponents take the factions nobody holds" turned off
     #[arg(long)]
     no_opponents: bool,
+    /// How long someone who wants a versus match is looked an opponent for, before the computer takes the seat. 0 = not at all
+    #[arg(long, default_value_t = 30)]
+    search_seconds: u32,
     /// Tick interval in ms for each speed level
     #[arg(long, default_value = "1000,500,250,100,50", value_delimiter = ',')]
     speeds: Vec<u64>,
@@ -117,6 +120,7 @@ fn run(options: Options) -> anyhow::Result<()> {
             .map(Duration::from_millis)
             .collect(),
         fill: !options.no_opponents,
+        search: Duration::from_secs(options.search_seconds.into()),
     })?;
     // 복구한 판이면 옵션이 아니라 로그에 있던 시드다. 같은 판을 다시 만들려면 이 수를 `--seed`로 준다.
     tracing::info!(r#match = %options.match_id, seed = room.state().seed, "the seed of this match");

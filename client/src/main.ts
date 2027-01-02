@@ -2,6 +2,7 @@
 // session token is in sessionStorage) goes straight back into the game.
 
 import "./style.css";
+import { ErrorCode } from "./gen/sandtable/v1/sandtable_pb";
 import { loadSession, type JoinInfo } from "./net";
 import { measure } from "./perf";
 import { takeSeat } from "./seat";
@@ -24,10 +25,13 @@ const matchId = query.get("match") || "default";
 let screen: Game | JoinScreen | null = null;
 let leaveSeat = () => {};
 
-function showJoin(message?: string, left?: Promise<void>) {
+/** What one hears who comes back to a seat that is no longer theirs. */
+const GONE: ReadonlySet<ErrorCode> = new Set([ErrorCode.UNKNOWN_FACTION, ErrorCode.FACTION_TAKEN, ErrorCode.NO_VERSUS]);
+
+function showJoin(message?: string, left?: Promise<void>, sought = false) {
   screen?.destroy();
   leaveSeat();
-  screen = new JoinScreen(app, matchId, play, message, left);
+  screen = new JoinScreen(app, matchId, play, message, left, sought);
 }
 
 function play(join: JoinInfo, opening?: Opening) {
@@ -35,8 +39,9 @@ function play(join: JoinInfo, opening?: Opening) {
   leaveSeat();
   leaveSeat = takeSeat(join.matchId);
   screen = new Game(app, join, {
-    fatal: (e) => showJoin(S.error[e.code] ?? e.message),
-    leave: (closed) => showJoin(undefined, closed),
+    // The seat was given up while the connection was lost. Which of the reasons it is now says nothing to one who picked none.
+    fatal: (e, sought) => showJoin(sought && GONE.has(e.code) ? S.versus.dropped : S.error[e.code] ?? e.message),
+    leave: (closed, sought) => showJoin(undefined, closed, sought),
   }, opening);
 }
 

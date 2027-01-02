@@ -112,6 +112,7 @@ pub async fn run(socket: WebSocket, server: Arc<Server>) {
         token: hello.session_token,
         beside: hello.beside,
         scenario: (!hello.scenario.is_empty()).then(|| hello.scenario.into()),
+        versus: hello.versus,
         outbox,
         dropped,
     };
@@ -426,6 +427,7 @@ mod tests {
             scenario: String::new(),
             time_limit: None,
             fill: true,
+            searching: false,
             phase: Phase::Lobby,
             tick: 0,
             host: None,

@@ -110,6 +110,12 @@ export const S = {
     about: "지도 위에서 군단과 사단을 지휘해 적을 포위하고 섬멸하는 실시간 전략 게임",
     tutorial: "튜토리얼",
     tutorialHint: "컴퓨터를 상대로 한 판을 하면서, 무엇을 누를지 한 단계씩 따라 합니다.",
+    versus: "대전 시작",
+    versusHint: "지금 상대를 찾는 사람과 같은 조건에서 바로 겨룹니다. 아무도 없으면 컴퓨터와 시작합니다.",
+    /** To one who has not been through the tutorial. */
+    versusNew: "처음이면 튜토리얼부터 하세요.",
+    /** Somebody else looks for an opponent: nothing else can be played here until they have found one. */
+    sought: "상대를 찾는 사람이 있습니다. 대전 시작을 누르면 바로 겨룹니다.",
     custom: "커스텀 플레이",
     customHint: "혼자서도, 친구와도 합니다. 지도와 나라, 제한 시간을 고르고, 빈 나라는 컴퓨터가 맡습니다.",
     wait: "친구 기다리기",
@@ -150,6 +156,26 @@ export const S = {
       return `${subject(host)} 연 판 · ${map} · ${ended ? "끝남" : phase === MatchPhase.LOBBY ? "기다리는 중" : `진행 중(${clock(tick)})`}`;
     },
   },
+  versus: {
+    looking: "상대를 찾는 중",
+    left: (seconds: number) => `다른 사람이 대전 시작을 누르면 바로 시작합니다. ${seconds}초 안에 없으면 컴퓨터와 시작합니다.`,
+    /** What is going to be played. */
+    what: (map: string, lasts: string) => `${map} · ${lasts}`,
+    /** The server is not heard of: for how long it still looks, nobody knows. */
+    lost: "연결이 끊겼습니다. 다시 잇는 중입니다.",
+    dropped: "연결이 끊겨 상대 찾기를 거두었습니다.",
+    now: "바로 컴퓨터와 시작",
+    stop: "그만두기",
+    found: (who: string) => `상대를 찾았습니다: ${who}`,
+    computer: "상대를 찾지 못해 컴퓨터와 시작합니다.",
+    /** The title of the tab. */
+    foundTitle: "상대를 찾았습니다!",
+    computerTitle: "컴퓨터와 시작했습니다",
+  },
+  /** The corps of a map that was made by a program are named in English there. Those founded in the match are named like this. */
+  corpsName: (name: string) => name.replace(/^(\d+)(?:st|nd|rd|th) Corps$/, "제$1군단"),
+  /** Nations that have no Korean name in the data, by their key: those of the map that was made by a program. */
+  nationNames: { fuzaldhas: "푸잘다스 동맹", madrost: "마드로스트 연방" } as Record<string, string>,
   /** The maps, by the name of their scenario. */
   maps: {
     "north-africa": "북아프리카",
@@ -1800,6 +1826,7 @@ export const S = {
     [ErrorCode.INVALID_SPEED]: "고를 수 없는 배속입니다",
     [ErrorCode.INVALID_TIME_LIMIT]: "고를 수 없는 제한 시간입니다",
     [ErrorCode.WRONG_SCENARIO]: "그 지도로 시작하지 못했습니다. 그사이 다른 지도로 판이 열렸습니다.",
+    [ErrorCode.NO_VERSUS]: "그사이 다른 사람이 이 서버에서 판을 열었거나 상대를 찾고 있어 시작하지 못했습니다. 다시 고르세요.",
     [ErrorCode.TOO_MANY_PLAYERS]: "그 지도에는 나라가 모자랍니다. 대기실에서 사람이 앉은 나라가 더 많습니다.",
     [ErrorCode.SLOW_CONSUMER]: "연결이 느려 서버가 끊었습니다",
     [ErrorCode.SERVER_SHUTDOWN]: "서버가 종료되었습니다",

@@ -769,6 +769,9 @@ input {
 .join-way span {
   color: var(--muted);
 }
+.join-way .join-new {
+  color: var(--accent);
+}
 .join-line {
   display: flex;
   align-items: center;
@@ -835,6 +838,7 @@ input {
 
 .join-status {
   margin: 0;
+  word-break: keep-all;
   color: var(--muted);
 }
 
@@ -1489,11 +1493,13 @@ input {
 
 .standstill[hidden],
 .banner[hidden],
-.lobby[hidden] {
+.lobby[hidden],
+.search[hidden] {
   display: none;
 }
 
-.lobby {
+.lobby,
+.search {
   position: absolute;
   inset: 0;
   display: grid;
@@ -1806,6 +1812,8 @@ button.danger {
 .lobby-fills {
   word-break: keep-all;
 }
+.search-what,
+.search-left,
 .lobby-note,
 .map-few {
   margin: 0;
