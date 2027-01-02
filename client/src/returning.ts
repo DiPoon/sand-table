@@ -5,6 +5,7 @@ type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
 const UNNAMED = "sandtable.unnamed";
 const LAST = "sandtable.seat";
+const WITH = "sandtable.partners";
 
 /** The name of this browser for one who starts without giving any: another one in each, so that two of them are not taken for one. */
 export function unnamed(storage: Storage, called: (n: number) => string): string {
@@ -23,12 +24,26 @@ interface Room {
   match_key: string;
   phase: string;
   host?: string;
-  factions: { key: string; taken: boolean; away?: string }[];
+  factions: { key: string; taken: boolean; away?: string; missing?: string[] }[];
 }
+
+/** Whose seats a nation is that nobody is in, as far as the server knows. */
+export const lostIn = ({ away, missing }: Pick<Room["factions"][number], "away" | "missing">): string[] => (away ? [away, ...(missing ?? [])] : []);
 
 /** Remembers the match this browser is in, and the nation. */
 export function sat(storage: Storage, matchKey: string, faction: string) {
   storage.setItem(LAST, JSON.stringify([matchKey, faction]));
+}
+
+/** Remembers who led it with them in that match. */
+export function satWith(storage: Storage, matchKey: string, names: string[]) {
+  storage.setItem(WITH, JSON.stringify([matchKey, ...names]));
+}
+
+/** Who led a nation with this browser in the match that is there now, as far as it knows. */
+export function playedWith(storage: Storage, { match_key }: Pick<Room, "match_key">): string[] {
+  const [key, ...names] = JSON.parse(storage.getItem(WITH) ?? "[]") as string[];
+  return key === match_key ? names : [];
 }
 
 /** The nation that was played here in the match that is there now, or "". */
@@ -44,7 +59,7 @@ export function playedHere(storage: Storage, { match_key, factions }: Pick<Room,
 export function ownSeat(storage: Storage, room: Room, mine: string[]): string {
   const { phase, host, factions } = room;
   if (phase === "LOBBY") return "";
-  const left = factions.find((f) => !f.taken && f.away && mine.includes(f.away));
+  const left = factions.find((f) => !f.taken && lostIn(f).some((name) => mine.includes(name)));
   if (left) return left.key;
   if (host || factions.some((f) => f.away)) return "";
   const last = playedHere(storage, room);

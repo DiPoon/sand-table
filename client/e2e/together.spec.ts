@@ -401,7 +401,8 @@ test("a host who was away is the host again when they come back, and all are tol
 
   await test.step("it passed to one who was away as well: they are told as they come back", async () => {
     await b.context().setOffline(true);
-    await expect(a.locator(".players .absent")).toHaveText("끊김", { timeout: 15_000 });
+    // A browser that is offline may keep the socket open: then they are only not heard from.
+    await expect(a.locator(".players .absent")).toHaveText(/끊김|응답 없음/, { timeout: 15_000 });
     await a.getByRole("button", { name: "나가기", exact: true }).click();
     await b.context().setOffline(false);
     await expect(toast(b, "내가 호스트가 됐습니다")).toBeVisible({ timeout: 15_000 });

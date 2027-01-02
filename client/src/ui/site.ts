@@ -112,10 +112,14 @@ export class SiteControls {
     // The key that opens it belongs to the map: a click does not keep the focus here.
     summary.addEventListener("pointerdown", (e) => e.preventDefault());
     this.razes = el("div", "site-razes", this.razing);
+    this.others = el("p", "site-others muted", parent);
+    this.others.hidden = true;
   }
 
+  private readonly others: HTMLElement;
+
   hide() {
-    this.root.hidden = true;
+    this.root.hidden = this.others.hidden = true;
     this.setFor = "";
     this.razing.open = false;
   }
@@ -124,7 +128,11 @@ export class SiteControls {
   update(store: Store, province: number, corps: number) {
     const st = store.static;
     const view = store.provinces[province];
-    this.root.hidden = !st?.passable(province) || !view?.own;
+    const ours = !!st?.passable(province) && !!view?.own;
+    const holder = store.worksHolder();
+    this.root.hidden = !ours || holder !== null;
+    this.others.hidden = !ours || !holder;
+    if (holder) setText(this.others, S.charge.works(holder.name));
     if (!st || this.root.hidden) return;
     const { building } = store;
     const rallied = store.supply.rally.includes(province);
@@ -193,7 +201,7 @@ export class SiteControls {
       this.chosen = { id: of?.id ?? 0, founded: of?.founded ?? 0 };
     };
     this.army.onchange = () => choose(Number(this.army.value));
-    options(this.army, [["0", S.independentDivision], ...store.corps().map((a): [string, string] => [String(a.id), S.corpsOption(store.corpsNumber(a.id), a.name)])]);
+    options(this.army, [["0", S.independentDivision], ...store.corps().map((a): [string, string] => [String(a.id), S.corpsOption(store.corpsNumber(a.id), a.name) + (store.holderOf(a) ? ` · ${store.holderOf(a)!.name}` : "")])]);
     // The selected corps, or the first one. After that it is up to the player.
     const setFor = `${province}:${corps}`;
     // What is raised by hand must not end up in another corps than the one the player chose: once that is dissolved, in none.

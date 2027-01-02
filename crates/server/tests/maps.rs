@@ -12,15 +12,16 @@ use std::time::Duration;
 
 use common::match_dir;
 use persist::{CommandLog, Header, LOG_FILE};
+use server::crew::{Handed, Place, SeatId};
 use server::maps::{Map, Maps};
-use server::message::{ErrorCode, Outgoing, Phase, Status};
+use server::message::{Charges, ErrorCode, Outgoing, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::seat::SEAT_CAPACITY;
 use server::shelf::Kept;
 use server::storage::OpenError;
 use sim::testkit::grid;
-use sim::{Order, SIM_VERSION, World};
+use sim::{FactionId, Order, SIM_VERSION, World};
 use tokio::sync::{mpsc, oneshot};
 
 /// 나라의 키가 `keys`인 지도. 크기는 나라의 수만큼 다르다.
@@ -76,6 +77,14 @@ struct Person {
     token: String,
     /// `Welcome`이 말한 지도와 나라의 키.
     at: Option<(String, String)>,
+    /// `Welcome`이 말한 자리의 번호.
+    seat: u8,
+    /// 마지막 `Welcome` 뒤에 온 표. 혼자 맡은 나라면 `None`이다.
+    charges: Option<Charges>,
+    /// 마지막 `Welcome` 뒤에 온, 답을 기다리는 청의 번호.
+    requests: Vec<u32>,
+    /// 마지막 `Welcome` 뒤에 온 친구의 계획의 수.
+    partner_plans: usize,
     /// 마지막 `Welcome`이 돌려준 계획.
     kept: Option<Kept>,
     welcomes: usize,
@@ -87,6 +96,28 @@ struct Person {
 
 impl Person {
     fn hello(room: &mut Room, id: u64, name: &str, faction: &str, map: Option<&str>) -> Person {
+        Person::enter(room, id, name, faction, map, "", false)
+    }
+
+    /// 누가 맡은 나라에 함께 앉기를 청한다.
+    fn ask(room: &mut Room, id: u64, name: &str, faction: &str) -> Person {
+        Person::enter(room, id, name, faction, None, "", true)
+    }
+
+    /// 토큰으로 돌아온다.
+    fn come_back(room: &mut Room, id: u64, left: &Person, faction: &str) -> Person {
+        Person::enter(room, id, "again", faction, None, &left.token, false)
+    }
+
+    fn enter(
+        room: &mut Room,
+        id: u64,
+        name: &str,
+        faction: &str,
+        map: Option<&str>,
+        token: &str,
+        beside: bool,
+    ) -> Person {
         let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
         let (dropped, _) = oneshot::channel();
         handle(
@@ -95,7 +126,8 @@ impl Person {
                 client: ClientId(id),
                 name: name.into(),
                 faction: faction.into(),
-                token: String::new(),
+                token: token.into(),
+                beside,
                 scenario: map.map(Into::into),
                 outbox,
                 dropped,
@@ -106,6 +138,10 @@ impl Person {
             queue,
             token: String::new(),
             at: None,
+            seat: 0,
+            charges: None,
+            requests: Vec::new(),
+            partner_plans: 0,
             kept: None,
             welcomes: 0,
             provinces: None,
@@ -127,14 +163,18 @@ impl Person {
             match message {
                 Outgoing::Welcome {
                     map,
-                    faction,
+                    place,
                     token,
                     status,
                     kept_plans,
                     ..
                 } => {
-                    let key = map.world.factions[faction.index()].key.clone();
+                    let key = map.world.factions[place.faction.index()].key.clone();
                     self.at = Some((map.scenario().into(), key));
+                    self.seat = place.seat.get();
+                    self.charges = None;
+                    self.requests.clear();
+                    self.partner_plans = 0;
                     self.kept = kept_plans;
                     self.token = token;
                     self.status = Some(status);
@@ -144,7 +184,12 @@ impl Person {
                 Outgoing::Snapshot { view, .. } => self.provinces = Some(view.provinces.len()),
                 Outgoing::Status(status) => self.status = Some(status),
                 Outgoing::Error(error) => self.errors.push((error.code, error.fatal)),
-                Outgoing::Delta(_) | Outgoing::CommandResult { .. } => {}
+                Outgoing::Charges(charges) => self.charges = Some(charges),
+                Outgoing::JoinRequests(asking) => {
+                    self.requests = asking.iter().map(|a| a.request).collect();
+                }
+                Outgoing::PartnerPlans { .. } => self.partner_plans += 1,
+                Outgoing::Delta(_) | Outgoing::CommandResult { .. } | Outgoing::HandedOver(_) => {}
             }
         }
     }
@@ -228,7 +273,11 @@ fn a_map_picked_by_the_host_reaches_everybody() {
         let status = person.status();
         assert_eq!(status.scenario, "two");
         assert_eq!(status.phase, Phase::Lobby);
-        assert_eq!(status.host.map(|f| f.get()), Some(1), "호스트는 그대로다");
+        assert_eq!(
+            status.host.map(|h| h.faction.get()),
+            Some(1),
+            "호스트는 그대로다"
+        );
         // 제한 시간과 배속은 그 지도의 것이고, 호스트가 고른 것 가운데 컴퓨터는 남는다.
         assert_eq!((status.time_limit, status.speed), (Some(30), 2));
         assert!(!status.fill);
@@ -378,8 +427,12 @@ fn anybody_moves_to_a_free_faction_in_the_lobby() {
     assert_eq!(host.provinces, Some(49));
     assert_eq!(guest.welcomes, 1);
     let status = guest.status();
-    assert_eq!(status.host.map(|f| f.get()), Some(3));
-    let seats: Vec<_> = status.players.iter().map(|p| p.faction.get()).collect();
+    assert_eq!(status.host.map(|h| h.faction.get()), Some(3));
+    let seats: Vec<_> = status
+        .players
+        .iter()
+        .map(|p| p.place.faction.get())
+        .collect();
     assert_eq!(seats, [2, 3]);
     take(&mut room, &guest, "c");
     assert_eq!(guest.error(), Some((ErrorCode::FactionTaken, false)));
@@ -635,7 +688,7 @@ fn the_host_comes_back_to_another_map_as_the_host() {
     let passer = Person::hello(&mut room, 3, "passer", "x", None); // 번호가 1인 나라다
     handle(&mut room, Event::Leave { client: passer.id });
     let mut host = Person::hello(&mut room, 4, "host", "x", None);
-    assert_eq!(host.status().host.map(|f| f.get()), Some(1));
+    assert_eq!(host.status().host.map(|h| h.faction.get()), Some(1));
     pick(&mut room, &host, "three");
     assert_eq!(guest.at().0, "three");
 }
@@ -650,7 +703,7 @@ fn a_new_map_keeps_nothing_of_the_match_before() {
     room.tick().unwrap();
     handle(&mut room, Event::Leave { client: guest.id });
     let lost = room.world().factions.len() - 1;
-    room.stop_awaiting(sim::FactionId::from_index(lost));
+    room.stop_awaiting(Place::first(FactionId::from_index(lost)));
     room.settle();
     let status = host.status();
     assert!(status.paused.is_some());
@@ -662,8 +715,277 @@ fn a_new_map_keeps_nothing_of_the_match_before() {
     assert_eq!((&status.paused, &status.resumed_by), (&None, &None));
     assert_eq!(status.players.len(), 1);
     assert!(!status.newcomer);
-    assert!((0..3).all(|index| !room.awaits_return(sim::FactionId::from_index(index))));
+    assert_eq!(room.awaited(), []);
     start(&mut room, &host);
     assert_eq!(host.status().opponents.len(), 2);
     assert!(room.is_running());
+}
+
+// ---- 한 나라를 함께 맡은 사람들 ----
+
+/// `by`가 기다리는 청을 모두 받는다.
+fn accept(room: &mut Room, by: &mut Person) {
+    by.read();
+    for request in std::mem::take(&mut by.requests) {
+        let (client, accept) = (by.id, true);
+        let answer = Event::AnswerJoin {
+            client,
+            request,
+            accept,
+        };
+        handle(room, answer);
+    }
+}
+
+/// 앤과 벤이 a를 함께 맡고(앤이 호스트이고 총사령관이다), 밥이 b를 맡은 대기실.
+fn shared(room: &mut Room) -> [Person; 3] {
+    let mut ann = Person::hello(room, 1, "ann", "a", None);
+    let bob = Person::hello(room, 2, "bob", "b", None);
+    let mut ben = Person::ask(room, 3, "ben", "a");
+    accept(room, &mut ann);
+    assert_eq!(ben.at(), ("three", "a"));
+    [ann, ben, bob]
+}
+
+/// 생산을 벤에게 넘긴다.
+fn give_works(room: &mut Room, ann: &Person) {
+    let what = Handed {
+        works: true,
+        ..Handed::default()
+    };
+    let (client, to) = (ann.id, SeatId::new(2).unwrap());
+    handle(room, Event::HandOver { client, what, to });
+}
+
+/// 표에 적힌 사람들, 총사령관, 생산을 맡은 사람.
+fn table(person: &mut Person) -> (Vec<(String, bool)>, u8, u8) {
+    person.read();
+    let charges = person.charges.as_ref().expect("a table");
+    let seats = charges.seats.iter();
+    let seats = seats.map(|s| (s.name.clone(), s.present)).collect();
+    (seats, charges.commander.get(), charges.works.get())
+}
+
+fn people(names: [(&str, bool); 2]) -> Vec<(String, bool)> {
+    names.map(|(name, here)| (name.into(), here)).to_vec()
+}
+
+/// 함께 맡은 사람들은 함께 옮긴다. 앞 지도에서 나눈 것과 맡긴 계획은 따라오지 않는다. 지도가 모자란지는 나라로 센다.
+#[test]
+fn who_shares_a_nation_moves_together() {
+    let mut room = open("three", None);
+    let [mut ann, mut ben, mut bob] = shared(&mut room);
+    give_works(&mut room, &ann);
+    assert_eq!(table(&mut ben).2, 2);
+    for person in [&ann, &ben] {
+        let kept = Kept {
+            serial: 1,
+            plans: [1, 2, 3].into(),
+        };
+        let (client, slot) = (person.id, None);
+        handle(&mut room, Event::Keep { client, kept, slot });
+    }
+
+    // 셋이지만 나라는 둘이라 앉을 수 있다. 나라가 하나인 지도로는 안 된다.
+    pick(&mut room, &ann, "one");
+    assert_eq!(ann.error(), Some((ErrorCode::TooManyPlayers, false)));
+    pick(&mut room, &ann, "two");
+    assert_eq!(ann.at(), ("two", "x"));
+    assert_eq!(ben.at(), ("two", "x"));
+    assert_eq!(bob.at(), ("two", "b"));
+    assert_eq!((ann.seat, ben.seat), (1, 2));
+    for person in [&mut ann, &mut ben] {
+        let both = people([("ann", true), ("ben", true)]);
+        assert_eq!(table(person), (both, 1, 1), "모두 총사령관의 것에서 다시");
+        assert_eq!((&person.kept, person.partner_plans), (&None, 0));
+        assert_eq!(person.provinces, Some(36));
+    }
+    assert!(bob.charges.is_none());
+    let host = ann.status().host;
+    assert_eq!(host, Some(Place::first(FactionId::from_index(0))));
+    let x = room.info().borrow().factions[0].clone();
+    assert_eq!(
+        (x.player, x.partners),
+        (Some("ann".into()), vec!["ben".into()])
+    );
+
+    // 새 지도에서 나누고 시작한다.
+    give_works(&mut room, &ann);
+    assert_eq!(table(&mut ann).2, 2);
+    start(&mut room, &ann);
+    room.tick().unwrap();
+}
+
+/// 잠깐 끊긴 사람의 자리도 따라간다. 돌아오면 묻지 않고 앉고, 총사령관이었으면 다시 총사령관이다.
+#[test]
+fn who_is_cut_off_while_the_map_changes_keeps_the_seat() {
+    let mut room = open("three", None);
+    let [ann, mut ben, bob] = shared(&mut room);
+    handle(&mut room, Event::Leave { client: ann.id });
+    // 이제 밥이 호스트다.
+    pick(&mut room, &bob, "two");
+    let without = people([("ann", false), ("ben", true)]);
+    assert_eq!(table(&mut ben), (without, 2, 2));
+    assert_eq!(room.info().borrow().factions[0].missing, ["ann"]);
+
+    // 앞 지도의 나라로 오면 그런 나라가 없다. 화면이 지금의 나라를 보고 다시 들어온다.
+    let mut lost = Person::come_back(&mut room, 4, &ann, "a");
+    assert_eq!(lost.error(), Some((ErrorCode::UnknownFaction, true)));
+    let mut ann = Person::enter(&mut room, 5, "ann", "x", None, &ann.token, false);
+    assert_eq!(ann.at(), ("two", "x"));
+    assert_eq!(ann.seat, 1);
+    let (_, commander, works) = table(&mut ann);
+    assert_eq!((commander, works), (1, 2));
+    assert_eq!(
+        ben.status().host,
+        Some(Place::first(FactionId::from_index(0)))
+    );
+}
+
+/// 함께 앉기를 청하고 기다리는 사람도 그 사람들을 따라간다. 답할 사람이 없던 나라의 청은 돌려보낸다.
+#[test]
+fn who_waits_for_an_answer_follows_to_the_new_map() {
+    let mut room = open("three", None);
+    let mut ann = Person::hello(&mut room, 1, "ann", "a", None);
+    let cal = Person::hello(&mut room, 2, "cal", "c", None);
+    let mut ben = Person::ask(&mut room, 3, "ben", "a");
+    let mut dan = Person::ask(&mut room, 4, "dan", "c");
+    handle(&mut room, Event::Leave { client: cal.id });
+    pick(&mut room, &ann, "two");
+    assert_eq!(ben.error(), None);
+    assert!(ben.at.is_none());
+    assert_eq!(dan.error(), Some((ErrorCode::JoinRefused, true)));
+    assert_eq!(room.unanswered(), []);
+    accept(&mut room, &mut ann);
+    assert_eq!(ben.at(), ("two", "x"));
+    assert_eq!(ben.seat, 2);
+}
+
+/// 함께 맡은 나라에서 옮기면 스스로 나간 것과 같다: 맡은 것과 총사령관의 일이 남은 사람에게 간다. 옮긴 사람은 혼자다.
+#[test]
+fn who_moves_away_leaves_all_to_the_partner() {
+    let mut room = open("three", None);
+    let [mut ann, mut ben, mut bob] = shared(&mut room);
+    take(&mut room, &ben, "b");
+    assert_eq!(ben.error(), Some((ErrorCode::FactionTaken, false)));
+    let token = ann.token.clone();
+    take(&mut room, &ann, "c");
+    assert_eq!(ann.at(), ("three", "c"));
+    assert_eq!(ann.seat, 1);
+    assert!(ann.charges.is_none(), "혼자 맡은 나라에는 표가 없다");
+    assert_eq!(ann.token, token);
+    assert_eq!(table(&mut ben), (vec![("ben".into(), true)], 2, 2));
+    assert_eq!(
+        bob.status().host,
+        Some(Place::first(FactionId::from_index(2)))
+    );
+    let a = room.info().borrow().factions[0].clone();
+    assert_eq!((a.player, a.missing), (Some("ben".into()), vec![]));
+
+    // 앞 나라의 토큰은 이제 거기서 아무것도 아니다. 다시 함께하려면 나갔다가 청한다.
+    let mut back = Person::come_back(&mut room, 4, &ann, "a");
+    assert_eq!(back.error(), Some((ErrorCode::FactionTaken, true)));
+    handle(&mut room, Event::Quit { client: ann.id });
+    let mut ann = Person::ask(&mut room, 5, "ann", "a");
+    accept(&mut room, &mut ben);
+    let both = people([("ann", true), ("ben", true)]);
+    assert_eq!(table(&mut ann), (both, 2, 2));
+    start(&mut room, &ann);
+    room.tick().unwrap();
+}
+
+/// 두 번 새로 고친 다음에 옮겨도, 떠난 나라에는 옛 토큰으로 묻지 않고 들어오지 못한다.
+#[test]
+fn who_moved_away_left_no_token_behind() {
+    let mut room = open("three", None);
+    let [first, _ben, _bob] = shared(&mut room);
+    handle(&mut room, Event::Leave { client: first.id });
+    let second = Person::come_back(&mut room, 4, &first, "a");
+    handle(&mut room, Event::Leave { client: second.id });
+    let mut third = Person::come_back(&mut room, 5, &second, "a");
+    take(&mut room, &third, "c");
+    assert_eq!(third.at(), ("three", "c"));
+    let mut old = Person::come_back(&mut room, 6, &first, "a");
+    assert_eq!(old.error(), Some((ErrorCode::FactionTaken, true)));
+}
+
+/// 혼자 맡던 사람이 옮기면 거기서 기다리던 청은 돌려보낸다. 옮긴 나라에 남은 토큰으로는 묻지 않고 들어오지 못한다.
+#[test]
+fn who_moves_answers_nobody_and_owns_the_new_nation() {
+    let mut room = open("three", None);
+    let ann = Person::hello(&mut room, 1, "ann", "a", None);
+    let cal = Person::hello(&mut room, 2, "cal", "c", None);
+    let mut ben = Person::ask(&mut room, 3, "ben", "a");
+    handle(&mut room, Event::Leave { client: cal.id });
+    take(&mut room, &ann, "c");
+    assert_eq!(ben.error(), Some((ErrorCode::JoinRefused, true)));
+    let mut cal = Person::come_back(&mut room, 4, &cal, "c");
+    assert_eq!(cal.error(), Some((ErrorCode::FactionTaken, true)));
+    // 떠난 나라에는 아무 자취가 없다.
+    let a = room.info().borrow().factions[0].clone();
+    assert_eq!((a.player, a.away), (None, None));
+}
+
+/// 지도를 정해 연 방에도 함께 앉는다. 하나가 새로 고치는 사이에는 남이 다른 지도로 열지 못한다.
+#[test]
+fn a_hello_with_a_map_may_ask_to_sit_beside() {
+    let mut room = open("three", None);
+    let mut ann = Person::hello(&mut room, 1, "ann", "x", Some("two"));
+    let mut ben = Person::enter(&mut room, 2, "ben", "x", Some("two"), "", true);
+    accept(&mut room, &mut ann);
+    assert_eq!(ben.at(), ("two", "x"));
+    assert_eq!(ben.seat, 2);
+    handle(&mut room, Event::Leave { client: ann.id });
+    let mut eve = Person::hello(&mut room, 3, "eve", "a", Some("one"));
+    assert_eq!(eve.error(), Some((ErrorCode::WrongScenario, true)));
+    let mut ann = Person::come_back(&mut room, 4, &ann, "x");
+    assert_eq!(ann.at(), ("two", "x"));
+    assert_eq!(ann.seat, 1);
+
+    // 둘 다 끊긴 사이에는 연다. 그러면 앞의 둘은 새 지도에 자리가 없다.
+    for client in [ann.id, ben.id] {
+        handle(&mut room, Event::Leave { client });
+    }
+    let mut eve = Person::hello(&mut room, 5, "eve", "a", Some("one"));
+    assert_eq!(eve.at(), ("one", "a"));
+    assert!(eve.charges.is_none());
+    let mut ann = Person::come_back(&mut room, 6, &ann, "x");
+    assert_eq!(ann.error(), Some((ErrorCode::UnknownFaction, true)));
+}
+
+/// 지도를 바꾼 대기실에서 서버가 꺼지면 그 지도의 빈 대기실이, 시작한 판에서 꺼지면 나눠 맡은 그대로의 판이 돌아온다.
+#[test]
+fn a_restart_keeps_the_map_and_who_shares_it() {
+    let dir = match_dir();
+    let mut room = open("three", Some(dir.path()));
+    let [ann, _ben, _bob] = shared(&mut room);
+    pick(&mut room, &ann, "two");
+    give_works(&mut room, &ann);
+    drop(room);
+
+    let mut room = open("three", Some(dir.path()));
+    let info = room.info().borrow().clone();
+    assert_eq!((&*info.scenario, info.phase), ("two", Phase::Lobby));
+    assert!(info.factions.iter().all(|f| f.missing.is_empty()));
+    let mut ann = Person::hello(&mut room, 1, "ann", "x", None);
+    assert!(ann.charges.is_none());
+    let _ben = Person::ask(&mut room, 2, "ben", "x");
+    accept(&mut room, &mut ann);
+    pick(&mut room, &ann, "three");
+    give_works(&mut room, &ann);
+    start(&mut room, &ann);
+    room.tick().unwrap();
+    room.shutdown().unwrap();
+    drop(room);
+
+    let mut room = open("two", Some(dir.path()));
+    let info = room.info().borrow().clone();
+    assert_eq!((&*info.scenario, info.phase), ("three", Phase::Running));
+    let mut ben = Person::hello(&mut room, 1, "ben", "c", None);
+    assert_eq!(ben.at, None);
+    assert!(ben.error().is_some());
+    let mut ben = Person::hello(&mut room, 2, "ben", "a", None);
+    assert_eq!(ben.at(), ("three", "a"));
+    assert_eq!(ben.seat, 2);
+    assert_eq!(table(&mut ben).2, 2);
 }

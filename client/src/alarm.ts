@@ -137,7 +137,7 @@ export function heldLands(store: Store, front: Mission | undefined): Held[] {
   const better = (a: number, b: number) => worth(b) - worth(a) || Number(!!st.provinces[b].name) - Number(!!st.provinces[a].name) || a - b;
   // One that finds no way there, or has nobody to send, is not at it.
   const stuck = [Wait.NO_PATH, Wait.NO_DIVISIONS];
-  const at = new Set(store.armies.filter((a) => a.running && !stuck.includes(a.wait) && a.destination === undefined && a.queue[0]?.kind !== MissionKind.FRONT).flatMap((a) => a.queue[0]?.targets ?? []));
+  const at = new Set(store.nation.armies.filter((a) => a.running && !stuck.includes(a.wait) && a.destination === undefined && a.queue[0]?.kind !== MissionKind.FRONT).flatMap((a) => a.queue[0]?.targets ?? []));
   const out: Held[] = [];
   for (const first of left) {
     const piece = new Set([first]);

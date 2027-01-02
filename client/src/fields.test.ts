@@ -184,7 +184,7 @@ describe("the store takes every field of", () => {
       const store = new Store();
       store.snapshot(view, m);
       const { list, standings, works, held, receivers } = store.production;
-      return [store.supply, store.fleets, store.chases, store.escorts, store.brokenEscorts, store.landedEscorts, store.works, store.armies, store.divisions, list, standings, [...works], [...held], receivers];
+      return [store.supply, store.fleets, store.othersFleets, store.partings, store.chases, store.escorts, store.brokenEscorts, store.landedEscorts, store.works, store.armies, store.divisions, list, standings, [...works], [...held], receivers];
     };
     expect(unnoticed(StaffPlanSchema, take, plan)).toEqual([]);
   });
@@ -235,13 +235,17 @@ describe("the check of the fields", () => {
       "Welcome.status.pauseCause",
       "Welcome.status.turnedBy.factionId",
       "Welcome.status.turnedBy.name",
+      "Welcome.status.turnedBy.seat",
       "Welcome.status.speedBy.factionId",
       "Welcome.status.speedBy.name",
+      "Welcome.status.speedBy.seat",
       "Welcome.status.newcomer",
       "Welcome.status.scenario",
+      "Welcome.status.hostSeat",
       "Welcome.matchKey",
       "Welcome.keptPlans.serial",
       "Welcome.keptPlans.plans",
+      "Welcome.seat",
     ]);
   });
 });

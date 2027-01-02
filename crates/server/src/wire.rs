@@ -5,12 +5,13 @@
 
 use proto::convert::{delta_message, faction_number, snapshot_message};
 use proto::pb;
-use sim::{Defeat, DefeatCause, FactionId, RejectReason};
+use sim::{ArmyId, CorpsRef, Defeat, DefeatCause, DivisionId, FactionId, Order, RejectReason};
 
+use crate::crew::{Handed, Place, SeatId};
 use crate::film::Watched;
 use crate::message::{
-    Absence, ErrorCode, ErrorMessage, MatchResult, Outgoing, Pause, Person, Phase, PlayerInfo,
-    Status,
+    Absence, Charges, ErrorCode, ErrorMessage, HandedOver, JoinRequest, MatchResult, Outgoing,
+    Pause, Person, Phase, PlayerInfo, SeatInfo, Status,
 };
 
 /// 방의 메시지 하나를 와이어 메시지로. `Welcome`에는 그 지도의 정적 데이터를 붙인다.
@@ -19,7 +20,7 @@ pub fn server_message(message: &Outgoing) -> pb::ServerMessage {
     let msg = match message {
         Outgoing::Welcome {
             map,
-            faction,
+            place: Place { faction, seat },
             token,
             status,
             match_key,
@@ -27,17 +28,12 @@ pub fn server_message(message: &Outgoing) -> pb::ServerMessage {
             kept_plans,
         } => Msg::Welcome(pb::Welcome {
             faction_id: u32::from(faction.get()),
+            seat: u32::from(seat.get()),
             session_token: token.clone(),
             r#static: Some(map.static_data.clone()),
             status: Some(status_message(status)),
             match_key: match_key.clone(),
-            pending_commands: pending_commands
-                .iter()
-                .map(|order| pb::Command {
-                    client_seq: 0,
-                    cmd: Some(proto::convert::order_message(order)),
-                })
-                .collect(),
+            pending_commands: pending_messages(pending_commands),
             kept_plans: kept_plans.as_ref().map(|kept| pb::KeepPlans {
                 serial: kept.serial,
                 plans: kept.plans.to_vec(),
@@ -54,6 +50,15 @@ pub fn server_message(message: &Outgoing) -> pb::ServerMessage {
             apply_tick,
         } => Msg::CommandResult(command_result_message(*seq, *result, *apply_tick)),
         Outgoing::Status(status) => Msg::MatchStatus(status_message(status)),
+        Outgoing::Charges(charges) => Msg::Charges(charges_message(charges)),
+        Outgoing::PartnerPlans { seat, plans } => Msg::PartnerPlans(pb::PartnerPlans {
+            seat: u32::from(seat.get()),
+            plans: plans.to_vec(),
+        }),
+        Outgoing::JoinRequests(requests) => Msg::JoinRequests(pb::JoinRequests {
+            requests: requests.iter().map(request_message).collect(),
+        }),
+        Outgoing::HandedOver(handed) => Msg::HandedOver(handed_over_message(handed)),
         Outgoing::Error(error) => Msg::Error(error_message(error)),
     };
     pb::ServerMessage { msg: Some(msg) }
@@ -73,6 +78,118 @@ pub fn replay_frame(watched: &Watched) -> Option<pb::ReplayFrame> {
         broken,
         view,
     })
+}
+
+/// 접수했고 아직 적용하지 않은 명령들.
+fn pending_messages(orders: &[Order]) -> Vec<pb::Command> {
+    let message = |order| pb::Command {
+        client_seq: 0,
+        cmd: Some(proto::convert::order_message(order)),
+    };
+    orders.iter().map(message).collect()
+}
+
+fn charges_message(charges: &Charges) -> pb::Charges {
+    let Charges {
+        tick,
+        seats,
+        commander,
+        personnel,
+        acting_commander,
+        acting_personnel,
+        works,
+        corps,
+        divisions,
+        pending_commands,
+    } = charges;
+    let number = |seat: &SeatId| u32::from(seat.get());
+    let seat = |info: &SeatInfo| {
+        let SeatInfo {
+            seat,
+            name,
+            present,
+        } = info;
+        pb::Seat {
+            seat: number(seat),
+            name: name.clone(),
+            present: *present,
+        }
+    };
+    let corps = corps
+        .iter()
+        .map(|(CorpsRef { id, founded }, seat)| pb::CorpsCharge {
+            corps: Some(corps_number(*id, *founded)),
+            seat: number(seat),
+        });
+    let divisions = divisions.iter().map(|(id, seat)| pb::DivisionCharge {
+        division_id: id.0,
+        seat: number(seat),
+    });
+    pb::Charges {
+        tick: *tick,
+        seats: seats.iter().map(seat).collect(),
+        commander: number(commander),
+        personnel: personnel.as_ref().map_or(0, number),
+        acting_commander: number(acting_commander),
+        acting_personnel: number(acting_personnel),
+        works: number(works),
+        corps: corps.collect(),
+        divisions: divisions.collect(),
+        pending_commands: pending_messages(pending_commands),
+    }
+}
+
+fn corps_number(id: ArmyId, founded: u64) -> pb::CorpsNumber {
+    let army_id = id.0;
+    pb::CorpsNumber { army_id, founded }
+}
+
+fn request_message(asked: &JoinRequest) -> pb::JoinRequest {
+    let JoinRequest { request, name } = asked;
+    pb::JoinRequest {
+        request: *request,
+        name: name.clone(),
+    }
+}
+
+fn handed_over_message(handed: &HandedOver) -> pb::HandedOver {
+    let HandedOver {
+        by,
+        from,
+        to,
+        what: Handed {
+            corps,
+            divisions,
+            works,
+        },
+        away,
+    } = handed;
+    pb::HandedOver {
+        by: u32::from(by.get()),
+        from: u32::from(from.get()),
+        to: u32::from(to.get()),
+        what: Some(pb::Handed {
+            corps: corps.iter().map(|&(id, at)| corps_number(id, at)).collect(),
+            divisions: divisions.iter().map(|id| id.0).collect(),
+            works: *works,
+        }),
+        away: *away,
+    }
+}
+
+/// 클라이언트가 넘기겠다고 적은 것.
+pub fn handed_from_message(message: &pb::Handed) -> Handed {
+    let pb::Handed {
+        corps,
+        divisions,
+        works,
+    } = message;
+    let corps = corps.iter();
+    Handed {
+        corps: corps.map(|c| (ArmyId(c.army_id), c.founded)).collect(),
+        divisions: divisions.iter().copied().map(DivisionId).collect(),
+        works: *works,
+    }
 }
 
 fn status_message(status: &Status) -> pb::MatchStatus {
@@ -114,7 +231,8 @@ fn status_message(status: &Status) -> pb::MatchStatus {
         speed_by: speed_by.as_ref().map(person_message),
         newcomer: *newcomer,
         tick: *tick,
-        host_faction: faction_number(*host),
+        host_faction: faction_number(host.map(|host| host.faction)),
+        host_seat: host.map_or(0, |host| u32::from(host.seat.get())),
         players: players.iter().map(player_message).collect(),
         defeats: defeats
             .iter()
@@ -138,13 +256,14 @@ fn status_message(status: &Status) -> pb::MatchStatus {
 
 fn player_message(player: &PlayerInfo) -> pb::Player {
     let PlayerInfo {
-        faction,
+        place: Place { faction, seat },
         name,
         absence,
         reading,
     } = player;
     pb::Player {
         faction_id: u32::from(faction.get()),
+        seat: u32::from(seat.get()),
         name: name.clone(),
         absence: i32::from(match absence {
             None => pb::Absence::Unspecified,
@@ -156,9 +275,13 @@ fn player_message(player: &PlayerInfo) -> pb::Player {
 }
 
 fn person_message(person: &Person) -> pb::Person {
-    let Person { faction, name } = person;
+    let Person {
+        place: Place { faction, seat },
+        name,
+    } = person;
     pb::Person {
         faction_id: u32::from(faction.get()),
+        seat: u32::from(seat.get()),
         name: name.clone(),
     }
 }
@@ -224,6 +347,7 @@ fn reject_reason(reason: RejectReason) -> pb::RejectReason {
         RejectReason::SendsFull => pb::RejectReason::SendsFull,
         RejectReason::UnknownSend => pb::RejectReason::UnknownSend,
         RejectReason::Stale => pb::RejectReason::Stale,
+        RejectReason::NotYourCharge => pb::RejectReason::NotYourCharge,
     }
 }
 
@@ -248,6 +372,8 @@ pub fn error_message(error: &ErrorMessage) -> pb::Error {
         ErrorCode::TooManyPlayers => pb::ErrorCode::TooManyPlayers,
         ErrorCode::SlowConsumer => pb::ErrorCode::SlowConsumer,
         ErrorCode::ServerShutdown => pb::ErrorCode::ServerShutdown,
+        ErrorCode::JoinRefused => pb::ErrorCode::JoinRefused,
+        ErrorCode::NotYourCharge => pb::ErrorCode::NotYourCharge,
     };
     pb::Error {
         code: i32::from(code),

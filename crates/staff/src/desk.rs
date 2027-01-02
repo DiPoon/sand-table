@@ -37,6 +37,9 @@ pub(crate) struct Desk {
     pub hubs: Vec<u8>,
     /// 우리 해안에 온 적의 사단.
     pub(crate) landings: Landings,
+    /// 같은 나라의 다른 사람이 맡은 사단들이 지키러 간 칸. 바다로 온 적이 어디로 올지는 나라가 어디를 지키는지에 달렸다: 이것이 없으면
+    /// 두 사람이 같은 배를 다른 해안으로 본다. 혼자 맡은 나라면 비어 있다.
+    pub beside: Vec<ProvinceId>,
     /// 시야 안의 적 사단.
     pub enemies: Vec<Enemy>,
     /// 우리 사단. 번호 순이다.
@@ -119,6 +122,7 @@ impl Desk {
             factories: Vec::new(),
             hubs: Vec::new(),
             landings: Landings::new(),
+            beside: Vec::new(),
             enemies: Vec::new(),
             divisions: Vec::new(),
             armies: Vec::new(),

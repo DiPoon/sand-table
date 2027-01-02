@@ -238,6 +238,8 @@ pub enum Refusal {
     NotYourDivision,
     /// 사단이 후퇴 중이다.
     DivisionRetreating,
+    /// 같은 나라를 함께 맡은 다른 사람의 것이다.
+    NotYourCharge,
     /// 지도에 없는 칸이다.
     UnknownProvince,
     /// 땅으로 이어져 있지 않다.

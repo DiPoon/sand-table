@@ -40,6 +40,7 @@ impl Desk {
                     self.call_back(division);
                 }
                 self.recall_from_escort(map, pathfinder, division)?;
+                // 군함을 잃고 기다리던 사단도 여기서 군단으로 돌아간다: `recall_ship`이 기다림을 지운다.
                 self.recall_ship(division);
                 Ok(())
             }
@@ -52,7 +53,11 @@ impl Desk {
                 self.leave_gathering(&[division]);
                 Ok(())
             }
-            Order::Assign { divisions, to } => self.assign(map, divisions, *to),
+            Order::Assign { divisions, to } => {
+                self.assign(map, divisions, *to)?;
+                self.rouse(|_, d| divisions.contains(&d.id));
+                Ok(())
+            }
             Order::DissolveCorps { army } => self.dissolve(*army),
             Order::AssignShips { ships, fleet } => self.assign_ships(map, ships, *fleet),
             &Order::MoveFleet { fleet, destination } => {
@@ -73,6 +78,16 @@ impl Desk {
                 let mut armies = self.armies.clone();
                 self.register(map, &mut armies, order)?;
                 self.adopt(map, armies, order);
+                if let Order::Start { army }
+                | Order::MoveArmy { army, .. }
+                | Order::MoveArmyNext { army, .. } = *order
+                {
+                    self.rouse(|desk, d| {
+                        let corps = d.corps.and_then(|id| find(&desk.armies, id));
+                        let corps = corps.map(|i| &desk.armies[i]);
+                        corps.is_some_and(|a| a.id == army || a.parent == Some(army))
+                    });
+                }
                 Ok(())
             }
         }

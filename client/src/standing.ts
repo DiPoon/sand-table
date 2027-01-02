@@ -96,7 +96,25 @@ function escorted(store: Store, army: Army): (Standing & { all: boolean }) | nul
   return { short: e.sailing ? S.standing.escorted(some) : S.standing.assembling(some), text, waits: false, all: !some };
 }
 
+/** Whether divisions of a corps are on their way. Those whose warships were given away stand, though the server has yet to hear it. */
+const walks = (store: Store, army: Army) => store.divisions.some((d) => d.own && d.army === army.id && !d.retreating && !d.unguarded && d.path.length > 0);
+
+/** What is known of a corps that somebody else leads: their plan, and not what its divisions were told one by one. */
+function ofOthers(store: Store, army: Army, plans: readonly Army[]): Standing {
+  const { wait, destination } = army;
+  if (army.unknown) return { short: "", text: "", waits: false };
+  const kind = destination === undefined ? army.queue[0]?.kind : undefined;
+  // At length it would say what to press, which is not for this player to do.
+  if (wait !== Wait.UNSPECIFIED) return { short: S.standing.short[wait], text: S.standing.short[wait], waits: true };
+  if (destination !== undefined) return { short: S.standing.gathering, text: S.standing.gathering, waits: false };
+  if (kind !== undefined) return { short: S.mission[kind], text: S.running, waits: false };
+  const parent = plans.find((a) => a.id === army.parent);
+  const short = parent && independent(parent) ? S.followsField : walks(store, army) ? S.roster.doing.moving : S.holding;
+  return { short, text: short, waits: false };
+}
+
 export function standing(store: Store, army: Army, plans: readonly Army[]): Standing {
+  if (store.holderOf(army)) return ofOthers(store, army, plans);
   const { urgent, ...own } = withoutConvoy(store, army, plans);
   const convoy = escorted(store, army);
   if (!convoy) return own;
@@ -177,5 +195,7 @@ function atWork(store: Store, army: Army, plans: readonly Army[], cut = 0, remed
   }
   if (afloat.length) return { short: sailing, text: sailing, waits: false };
   if (sent.some((d) => store.attacks(d))) return { short: S.roster.doing.fighting, text: S.roster.doing.fighting, waits: false };
+  // The card of a partner says the same of it.
+  if (store.charge && short === S.holding && walks(store, army)) return { short: S.roster.doing.moving, text: S.roster.doing.moving, waits: false };
   return { short, text: short, waits: false };
 }

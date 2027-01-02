@@ -14,5 +14,6 @@ testdata/reference/persist/** binary
 testdata/reference/area/*.bin binary
 # A recorded session with the staff (protobuf bytes).
 testdata/reference/staff-client/session.bin binary
+testdata/staff-22/*.bin binary
 # cmd.exe misreads a batch file with LF: it is CRLF in every checkout.
 windows/*.cmd text eol=crlf

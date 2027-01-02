@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { S } from "./strings";
-import { type MatchInfo, noRoom } from "./ui/join";
+import { forsaken, type MatchInfo, noRoom } from "./ui/join";
 
 const [mine, free, led] = [{ taken: true, player: "민수" }, { taken: false }, { taken: true, opponent: true }];
 const lost = { taken: false, away: "민수" };
@@ -35,5 +35,13 @@ describe("one who finds no nation left", () => {
     expect(noRoom(match("RUNNING", lost, led), full, ["민수"]), "theirs as well").toEqual(none);
     expect(noRoom({ ...match("RUNNING", lost, led), host: undefined }, full, ["영희"]), "no host to ask").toEqual(away);
     expect(noRoom(match("RUNNING", lost, free), full, ["영희"])).toEqual(over);
+  });
+
+  it("hears of all whose seats one nation is, and keeps it for any of them", () => {
+    const both = { ...lost, missing: ["영희"] };
+    expect(noRoom(match("RUNNING", both, led), none, ["철수"])).toEqual({ kind: "away", text: S.noRoom.away(["민수", "영희"]) });
+    expect(noRoom(match("RUNNING", both, led), none, ["영희"]), "it is theirs").toEqual(none);
+    expect(forsaken(match("RUNNING", both, led), ["민수"]), "the other may come back").toBe(false);
+    expect(forsaken(match("RUNNING", lost, led), ["민수"])).toBe(true);
   });
 });

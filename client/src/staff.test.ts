@@ -249,6 +249,7 @@ it("leaves the list off where what the server kept cannot be read, as after an u
   expect(await back(new Uint8Array(plans))).toEqual({ forgotten: undefined, on: 9 });
   // The number of the form comes after four bytes of a mark.
   const older = new Uint8Array(plans);
-  new DataView(older.buffer).setUint32(4, new DataView(older.buffer).getUint32(4, true) - 1, true);
+  // The one right before is still read (ALONE in crates/staff/src/codec.rs).
+  new DataView(older.buffer).setUint32(4, new DataView(older.buffer).getUint32(4, true) - 2, true);
   expect(await back(older)).toEqual({ forgotten: expect.stringContaining("format"), on: 3 });
 });

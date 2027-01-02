@@ -21,6 +21,7 @@
 //! 방 안이 모두 동기 코드라 읽기 쉽지만, 세션이 넣는 일에 상한(역압)을 두려면 동기와 비동기
 //! 양쪽에서 기다릴 수 있는 채널이 따로 필요하다.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::crew::Place;
 use crate::room::{Event, Info, Room};
 use crate::seat;
 
@@ -53,6 +55,20 @@ const NEWCOMER_GONE: Duration = Duration::from_secs(6);
 
 /// 기다린다는 말을 방에 전하는 간격. 누가 쏟아 물어도 방은 이만큼에 한 번만 깬다.
 const KNOCK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// 무엇마다 언제까지 기다리는가. 기다리기 시작할 때 한 번 정하고, 그동안의 틱마다 미루지 않는다. 더 기다리지 않는 것은 빠진다.
+fn keep_waiting<K: Ord>(waits: &mut BTreeMap<K, Instant>, now: Vec<K>) {
+    let ends = now.into_iter().map(|key| {
+        let end = waits.get(&key).copied();
+        (key, end.unwrap_or_else(|| Instant::now() + RETURN_WAIT))
+    });
+    *waits = ends.collect();
+}
+
+/// 가장 먼저 끝나는 기다림.
+fn first_end<K: Copy + Ord>(waits: &BTreeMap<K, Instant>) -> Option<(Instant, K)> {
+    waits.iter().map(|(&key, &end)| (end, key)).min()
+}
 
 /// 세션이 방에 말하는 통로. 복제해서 세션마다 하나씩 쥔다.
 #[derive(Debug, Clone)]
@@ -138,26 +154,19 @@ async fn run(
     let mut next_tick = Instant::now();
     let mut handled = 0; // 지난 틱 뒤로 처리한 일의 수
     let mut failure = None;
-    // 진영마다, 나간 사람을 언제까지 기다리는가.
-    let mut waits: Vec<Option<Instant>> = vec![None; room.world().factions.len()];
+    // 나간 사람을 언제까지 기다리는가.
+    let mut waits: BTreeMap<Place, Instant> = BTreeMap::new();
+    // 답할 사람이 없어진 나라의 청을 언제까지 두는가.
+    let mut unanswered: BTreeMap<FactionId, Instant> = BTreeMap::new();
     // 들어올 자리가 없어 기다리는 사람을 언제까지 있는 것으로 보는가.
     let mut newcomer_until: Option<Instant> = None;
     loop {
         // 막 시작했거나 복구한 판의 상대를 앉힌다. 끊긴 상대도 다시 앉힌다.
         seat::fill(&mut room, &seats);
         room.settle();
-        // 지도가 바뀌면 나라의 수도 바뀐다. 그때는 기다리는 사람이 없다.
-        waits.resize(room.world().factions.len(), None);
-        // 기다리기 시작할 때 한 번 정하고, 그동안의 틱마다 미루지 않는다.
-        for (index, wait) in waits.iter_mut().enumerate() {
-            *wait = room
-                .awaits_return(FactionId::from_index(index))
-                .then(|| wait.unwrap_or_else(|| Instant::now() + RETURN_WAIT));
-        }
-        let ends = waits.iter().enumerate();
-        let first_end = ends
-            .filter_map(|(index, wait)| Some(((*wait)?, index)))
-            .min();
+        keep_waiting(&mut waits, room.awaited());
+        keep_waiting(&mut unanswered, room.unanswered());
+        let (returns, answers) = (first_end(&waits), first_end(&unanswered));
         let running = room.is_running();
         let tick_first = running && handled >= MOST_BETWEEN_TICKS && Instant::now() >= next_tick;
         tokio::select! {
@@ -195,9 +204,14 @@ async fn run(
                 }
             }
             // 틱보다 먼저 본다. 틱이 늘 늦는 판도 제때 멈춘다.
-            () = tokio::time::sleep_until(first_end.map_or(next_tick, |(end, _)| end)), if first_end.is_some() => {
-                if let Some((_, index)) = first_end {
-                    room.stop_awaiting(FactionId::from_index(index));
+            () = tokio::time::sleep_until(returns.map_or(next_tick, |(end, _)| end)), if returns.is_some() => {
+                if let Some((_, place)) = returns {
+                    room.stop_awaiting(place);
+                }
+            }
+            () = tokio::time::sleep_until(answers.map_or(next_tick, |(end, _)| end)), if answers.is_some() => {
+                if let Some((_, faction)) = answers {
+                    room.turn_away_unanswered(faction);
                 }
             }
             // 핸들이 모두 사라지면 오류가 오고, 그때는 이 갈래를 건너뛴다. 끝내는 것은 위의 `events`가 한다.
@@ -245,7 +259,7 @@ mod tests {
 
     use super::*;
     use crate::maps::Maps;
-    use crate::message::{ErrorMessage, Outgoing, Pause, Status};
+    use crate::message::{ErrorCode, ErrorMessage, Outgoing, Pause, Status};
     use crate::outbox::{self, OUTBOX_CAPACITY};
     use crate::room::{ClientId, RoomConfig};
 
@@ -297,6 +311,7 @@ mod tests {
                 name: faction.into(),
                 faction: faction.into(),
                 token: String::new(),
+                beside: false,
                 scenario: None,
                 outbox,
                 dropped,
@@ -392,6 +407,7 @@ mod tests {
                 name: name.into(),
                 faction: faction.into(),
                 token: String::new(),
+                beside: false,
                 scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
@@ -469,6 +485,7 @@ mod tests {
                 name: faction.into(),
                 faction: faction.into(),
                 token: String::new(),
+                beside: false,
                 scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,
@@ -496,6 +513,47 @@ mod tests {
         task.abort();
     }
 
+    /// 대기실에서 답할 사람이 새로 고치는 동안 청은 남고, 3초가 지나도 아무도 없으면 돌려보낸다.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_waits_three_seconds_for_who_answers() {
+        let hour = Duration::from_secs(3600);
+        let (handle, task) = spawn(open(None, hour), std::future::pending());
+        let join = async |client, name: &str, beside| {
+            let (outbox, queue) = outbox::channel(OUTBOX_CAPACITY);
+            let event = Event::Join {
+                client,
+                name: name.into(),
+                faction: "azure".into(),
+                token: String::new(),
+                beside,
+                scenario: None,
+                outbox,
+                dropped: oneshot::channel().0,
+            };
+            assert!(handle.send(event).await);
+            queue
+        };
+        let _first = join(HOST, "ann", false).await;
+        let mut asked = join(GUEST, "ben", true).await;
+        let heard = |queue: &mut outbox::Queue| match queue.try_recv() {
+            Ok(Outgoing::Error(error)) => Some(error.code),
+            _ => None,
+        };
+        assert!(handle.send(Event::Leave { client: HOST }).await);
+        tokio::time::sleep(Duration::from_millis(2900)).await;
+        assert_eq!(heard(&mut asked), None);
+        let _again = join(ClientId(3), "ann", false).await;
+        tokio::time::sleep(Duration::from_millis(5000)).await;
+        assert_eq!(heard(&mut asked), None, "돌아왔으니 답할 수 있다");
+        let client = ClientId(3);
+        assert!(handle.send(Event::Leave { client }).await);
+        tokio::time::sleep(Duration::from_millis(2900)).await;
+        assert_eq!(heard(&mut asked), None, "새로 기다린다");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(heard(&mut asked), Some(ErrorCode::JoinRefused));
+        task.abort();
+    }
+
     /// 들어올 자리가 없는 사람이 거듭 말하는 동안 있는 것으로 보고, 6초 동안 말이 없으면 떠난 것으로 본다. 쏟아 말해도
     /// 방이 내보내는 것은 바뀔 때의 상태 하나씩이다.
     #[tokio::test(start_paused = true)]
@@ -508,6 +566,7 @@ mod tests {
             name: "a".into(),
             faction: "azure".into(),
             token: String::new(),
+            beside: false,
             scenario: None,
             outbox,
             dropped: oneshot::channel().0,
@@ -579,6 +638,7 @@ mod tests {
                 name: "a".into(),
                 faction: "azure".into(),
                 token: String::new(),
+                beside: false,
                 scenario: None,
                 outbox,
                 dropped: oneshot::channel().0,

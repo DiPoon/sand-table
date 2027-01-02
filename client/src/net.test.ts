@@ -136,7 +136,7 @@ describe("Session", () => {
     const ws = FakeSocket.all[0];
     ws.open();
     const h = hello(ws);
-    expect(h.protocolVersion).toBe(22);
+    expect(h.protocolVersion).toBe(23);
     expect(h.faction).toBe("azure");
     expect(h.sessionToken).toBe("");
     welcomeAndSnapshot(ws, "tok1", 5n);
@@ -331,6 +331,48 @@ describe("Session", () => {
     expect(fatal).toEqual([]);
     vi.advanceTimersByTime(2000);
     expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it("does not ask to lead a nation together once its player has moved to another", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    welcomeAndSnapshot(ws, "tok1", 5n);
+    const seats = ["alice", "bob"].map((name, i) => ({ seat: i + 1, name, present: true }));
+    ws.deliver({ msg: { case: "charges", value: { tick: 5n, seats, commander: 1, actingCommander: 1, actingPersonnel: 1, works: 1 } } });
+    const factions = [{ id: 1, key: "other" }];
+    ws.deliver({ msg: { case: "welcome", value: { factionId: 1, seat: 1, sessionToken: "tok1", matchKey: "m1", static: { factions } } } });
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[1];
+    back.open();
+    expect(hello(back)).toMatchObject({ faction: "other", beside: false });
+  });
+
+  it("says that it waits to be let in, once a server that was started again holds it for the other", () => {
+    const ws = FakeSocket.all[0];
+    ws.open();
+    welcomeAndSnapshot(ws, "tok1", 5n);
+    vi.advanceTimersByTime(1000);
+    expect(session.asking, "the match is joined").toBe(false);
+    const seats = ["alice", "bob"].map((name, i) => ({ seat: i + 1, name, present: true }));
+    ws.deliver({ msg: { case: "charges", value: { tick: 5n, seats, commander: 1, actingCommander: 1, actingPersonnel: 1, works: 1 } } });
+    ws.drop();
+    vi.advanceTimersByTime(2000);
+    const back = FakeSocket.all[1];
+    back.open();
+    expect(hello(back).beside).toBe(true);
+    expect(session.asking).toBe(false);
+    vi.advanceTimersByTime(1000);
+    expect([session.asking, states.at(-1)]).toEqual([true, "connecting"]);
+    back.drop();
+    expect(session.asking, "the server is gone").toBe(false);
+    vi.advanceTimersByTime(2000);
+    const again = FakeSocket.all[2];
+    again.open();
+    vi.advanceTimersByTime(1000);
+    expect(session.asking).toBe(true);
+    welcomeAndSnapshot(again, "tok2", 5n);
+    expect([session.asking, session.state]).toEqual([false, "open"]);
   });
 
   it("numbers commands", () => {

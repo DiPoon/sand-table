@@ -5,9 +5,10 @@
 
 use std::sync::Arc;
 
-use sim::{Defeat, FactionId, Outcome, RejectReason};
+use sim::{CorpsRef, Defeat, DivisionId, FactionId, Order, Outcome, RejectReason};
 use view::{Delta, View};
 
+use crate::crew::{Handed, Place, SeatId};
 use crate::maps::Map;
 use crate::shelf::Kept;
 
@@ -62,6 +63,10 @@ pub enum ErrorCode {
     SlowConsumer,
     /// 서버가 멈춘다.
     ServerShutdown,
+    /// 함께 앉기를 청했는데 받아 주지 않았다.
+    JoinRefused,
+    /// 제 것이 아닌 것을 넘기려 했다.
+    NotYourCharge,
 }
 
 /// 오류 메시지.
@@ -78,8 +83,8 @@ pub struct ErrorMessage {
 /// 참가자 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerInfo {
-    /// 잡은 진영.
-    pub faction: FactionId,
+    /// 앉은 자리.
+    pub place: Place,
     /// 이름.
     pub name: String,
     /// 자리에 없으면 어떻게 없는가.
@@ -100,8 +105,8 @@ pub enum Absence {
 /// 무엇을 한 사람. 그때의 이름을 적어 둔다: 그 뒤에 나가거나 그 자리에 다른 사람이 앉을 수 있다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
-    /// 그때 잡고 있던 진영.
-    pub faction: FactionId,
+    /// 그때 앉아 있던 자리.
+    pub place: Place,
     /// 이름.
     pub name: String,
 }
@@ -137,9 +142,9 @@ pub struct Status {
     pub speed_by: Option<Person>,
     /// 지금 틱.
     pub tick: u64,
-    /// 호스트의 진영. 아무도 없으면 `None`이다.
-    pub host: Option<FactionId>,
-    /// 참가자. 진영 번호 순. 시작한 판에서는 연결이 끊긴 사람도 남아 있다. 상대는 들지 않는다.
+    /// 호스트의 자리. 아무도 없으면 `None`이다.
+    pub host: Option<Place>,
+    /// 참가자. 진영 번호 순이고, 한 진영 안에서는 자리 순이다. 시작한 판에서는 연결이 끊긴 사람도 남아 있다. 상대는 들지 않는다.
     pub players: Vec<PlayerInfo>,
     /// 대기실에서: 시작할 때 비어 있는 진영을 상대가 맡는가.
     pub fill: bool,
@@ -166,6 +171,66 @@ pub struct MatchResult {
     pub stopped: bool,
 }
 
+/// 한 나라를 여럿이 맡을 때, 누가 무엇을 맡았는가(party-plan.md §5.3). 그 나라 사람에게만 보낸다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charges {
+    /// 어느 틱의 표인가. 마지막으로 보낸 뷰보다 뒤의 틱이면 곧이어 보낼 델타의 것이다.
+    pub tick: u64,
+    /// 자리. 번호 순.
+    pub seats: Vec<SeatInfo>,
+    /// 총사령관.
+    pub commander: SeatId,
+    /// 총사령관이 임명한 인사참모.
+    pub personnel: Option<SeatId>,
+    /// 지금 총사령관의 일을 하는 사람.
+    pub acting_commander: SeatId,
+    /// 지금 누가 무엇을 맡을지 정하는 사람.
+    pub acting_personnel: SeatId,
+    /// 생산과 보급을 맡은 사람.
+    pub works: SeatId,
+    /// 군단마다 맡은 사람.
+    pub corps: Vec<(CorpsRef, SeatId)>,
+    /// 군단에 들지 않은 사단마다 맡은 사람.
+    pub divisions: Vec<(DivisionId, SeatId)>,
+    /// 접수한 뒤 아직 틱에 반영하지 않은 이 나라의 명령 전부. 접수한 차례다.
+    pub pending_commands: Vec<Order>,
+}
+
+/// 한 나라의 자리 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeatInfo {
+    /// 번호.
+    pub seat: SeatId,
+    /// 지금 앉았거나 마지막으로 앉은 사람의 이름.
+    pub name: String,
+    /// 지금 앉아 있는가.
+    pub present: bool,
+}
+
+/// 함께 앉겠다고 청한 사람.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinRequest {
+    /// 청의 번호.
+    pub request: u32,
+    /// 이름.
+    pub name: String,
+}
+
+/// 맡은 것이 넘어갔다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedOver {
+    /// 누가 넘겼는가. 가진 사람이거나, 나눠 주는 사람이다.
+    pub by: SeatId,
+    /// 누구의 것이었는가.
+    pub from: SeatId,
+    /// 누가 받았는가.
+    pub to: SeatId,
+    /// 무엇이 넘어갔는가.
+    pub what: Handed,
+    /// 받는 이가 자리를 비운 동안의 일인가. 돌아온 사람에게 보내는 것만 참이다.
+    pub away: bool,
+}
+
 /// 방이 세션 하나에 보내는 것.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outgoing {
@@ -173,8 +238,8 @@ pub enum Outgoing {
     Welcome {
         /// 이 판의 지도. 세션이 그 정적 데이터를 붙여 보낸다.
         map: Arc<Map>,
-        /// 잡은 진영.
-        faction: FactionId,
+        /// 앉은 자리.
+        place: Place,
         /// 다시 접속할 때 쓰는 토큰.
         token: String,
         /// 방의 상태.
@@ -183,7 +248,7 @@ pub enum Outgoing {
         match_key: String,
         /// 접수한 뒤 아직 틱에 반영하지 않은 자기 진영의 명령 전부. 접수한 차례다.
         pending_commands: Vec<sim::Order>,
-        /// 이 판에서 이 진영이 마지막으로 맡긴 계획.
+        /// 이 판에서 이 자리가 마지막으로 맡긴 계획.
         kept_plans: Option<Kept>,
     },
     /// 보이는 것 전체. 접속 직후에, 그리고 보이는 것의 범위가 달라질 때.
@@ -206,6 +271,19 @@ pub enum Outgoing {
     },
     /// 방의 상태.
     Status(Status),
+    /// 누가 무엇을 맡았는가.
+    Charges(Charges),
+    /// 같은 나라를 맡은 다른 사람이 마지막으로 맡긴 계획. 서버는 읽지 않는다.
+    PartnerPlans {
+        /// 그 사람의 자리.
+        seat: SeatId,
+        /// 계획.
+        plans: Arc<[u8]>,
+    },
+    /// 함께 앉겠다고 청하고 기다리는 사람들. 받을지 정하는 사람에게만 보낸다.
+    JoinRequests(Vec<JoinRequest>),
+    /// 맡은 것이 넘어갔다.
+    HandedOver(HandedOver),
     /// 오류.
     Error(ErrorMessage),
 }

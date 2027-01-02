@@ -30,7 +30,7 @@ import { StaffThread } from "./staff-link";
 import { metered, timed } from "./perf";
 import type { Store } from "./store";
 
-export const PROTOCOL_VERSION = 22;
+export const PROTOCOL_VERSION = 23;
 export const RETRY_MS = 2000;
 
 /** The oneof of ClientMessage, e.g. {case: "setPause", value: {paused: true}}. */
@@ -106,6 +106,10 @@ export interface JoinInfo {
   matchId: string;
   faction: string; // faction key
   playerName: string;
+  /** Ask whoever leads the nation already to lead it together. */
+  beside?: boolean;
+  /** Who is asked, by name, for the screen to say so. */
+  askedOf?: string;
   /** The map to open the match on, for one who opens it. The server takes them in nowhere else while it is another one. */
   scenario?: string;
 }
@@ -136,7 +140,7 @@ export function loadSession(storage: SessionStorageLike): SavedSession | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as Partial<SavedSession>;
     if (typeof s.matchId !== "string" || typeof s.faction !== "string" || typeof s.playerName !== "string") return null;
-    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "" };
+    return { matchId: s.matchId, faction: s.faction, playerName: s.playerName, token: s.token ?? "", ...(s.beside === true && { beside: true }), ...(typeof s.askedOf === "string" && { askedOf: s.askedOf }) };
   } catch {
     return null;
   }
@@ -165,7 +169,7 @@ function loadDecided(storage: SessionStorageLike): Decided | null {
 export type ConnState = "connecting" | "open" | "closed";
 
 export interface SessionEvents {
-  /** Connection state changed. "closed" also when the server was silent for too long. */
+  /** Connection state changed, or `asking` did. "closed" also when the server was silent for too long. */
   state?(s: ConnState): void;
   commandResult?(r: CommandResult): void;
   /** A non-fatal error; the connection stays open. */
@@ -251,6 +255,8 @@ export class Session {
   private seen: Seen | null = null;
   readonly measured: Measured = { answers: [], shown: [], draws: [], marches: 0, refused: {} };
   state: ConnState = "closed";
+  /** Whether the server waits for who leads the nation to let us in: on first joining, and after it has forgotten us. */
+  asking = false;
 
   constructor(
     private readonly store: Store,
@@ -393,7 +399,10 @@ export class Session {
     switch (t.kind) {
       case "state":
         this.wired = t.state === "open" || t.wired;
-        this.setState(t.state);
+        this.setState(t.state, false);
+        break;
+      case "asking":
+        this.setState(this.state, true);
         break;
       case "message": {
         if (t.answered !== undefined) note(this.measured.answers, t.answered);
@@ -484,6 +493,21 @@ export class Session {
         if (plan) s.planned(plan); // of a corps that is not dissolved after all
         this.events.commandResult?.(m.msg.value);
         break;
+      case "charges": {
+        s.setCharges(m.msg.value);
+        if (plan && s.settled) s.planned(plan);
+        // Should the token be of no use when this tab comes back, as after a new start of the server, the other may have come first.
+        const saved = loadSession(this.opts.storage);
+        const other = m.msg.value.seats.find((p) => p.seat !== s.seat);
+        if (saved && (!!other !== !!saved.beside || other?.name !== saved.askedOf)) saveSession(this.opts.storage, { ...saved, beside: !!other, askedOf: other?.name });
+        break;
+      }
+      case "partnerPlans":
+        if (plan && s.settled) s.planned(plan);
+        break;
+      case "joinRequests":
+        s.setRequests(m.msg.value);
+        break;
       case "error":
         if (m.msg.value.fatal) this.fatalError = m.msg.value; // the line stops next
         else this.events.error?.(m.msg.value);
@@ -492,9 +516,10 @@ export class Session {
     this.events.message?.(m);
   }
 
-  private setState(s: ConnState) {
-    if (this.state === s) return;
+  private setState(s: ConnState, asking = false) {
+    if (this.state === s && this.asking === asking) return;
     this.state = s;
+    this.asking = asking;
     this.events.state?.(s);
   }
 

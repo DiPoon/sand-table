@@ -11,6 +11,7 @@ import { type ProductionList, type Store, switchable, tearsDown, type Work } fro
 import { S } from "../strings";
 import { type BuildTool, type Job, moved, type Row, standard, switched, type WorksCommand } from "../works";
 import { el, setText, whole } from "./dom";
+import { HolderList } from "./party";
 
 export interface WorksActions {
   tool(tool: BuildTool | null): void;
@@ -28,6 +29,8 @@ export interface WorksActions {
   /** Take the brush or the eraser for the seas, and set how wide it goes, from 1. */
   brush(erase: boolean): void;
   brushSize(size: number): void;
+  /** Have somebody else who leads the nation build, raise and supply. */
+  give(seat: number): void;
 }
 
 const TOOLS: BuildTool[] = ["factory", "hub", "rail", "raise", "waters"];
@@ -112,6 +115,7 @@ export function jobStatus(store: Store, job: Job): { text: string; urgent: boole
   }
   if (job.works.some((w) => w.id < 0)) return { text: S.pending, urgent: false };
   if (first.paused) {
+    if (store.worksHolder()) return { text: S.work.paused, urgent: false }; // for reasons of their own
     if (!store.production.held.has(first.id)) return { text: S.work.paused, urgent: false };
     if (heldWhileGathering(store, job)) return { text: S.work.heldWhileGathering, urgent: false };
     // Where products are gathered first, that is what holds it, unless the line of the stock stands above its own and is not full yet.
@@ -252,6 +256,9 @@ export class WorksPanel {
   private readonly size: HTMLSelectElement;
   /** How many seas are closed to supplies. */
   private readonly closed: HTMLElement;
+  private readonly holder: HolderList;
+  /** That somebody else builds and supplies: their list is not known here. */
+  private readonly others: HTMLElement;
   private store: Store | null = null;
   private shown: Row[] = [];
   /** Lines whose works are listed. Those of the list itself are folded at first: there can be many. */
@@ -263,6 +270,8 @@ export class WorksPanel {
     this.root = el("aside", "works", parent);
     this.root.hidden = true;
     this.root.setAttribute("aria-label", S.work.title);
+    this.holder = new HolderList(this.root);
+    this.others = el("p", "works-others muted", this.root);
     const tools = el("div", "build-tools", this.root);
     tools.setAttribute("role", "group");
     tools.setAttribute("aria-label", S.work.tools);
@@ -537,6 +546,11 @@ export class WorksPanel {
     this.store = store;
     this.root.hidden = !visible || !store.joined;
     if (this.root.hidden) return;
+    const holder = store.worksHolder();
+    this.holder.update(store, [holder], (seat) => this.actions.give(seat));
+    this.root.classList.toggle("of-another", holder !== null); // of all else here nothing is known, or there to be pressed
+    this.others.hidden = !holder;
+    if (holder) return setText(this.others, S.charge.works(holder.name));
     this.brushes.hidden = tool !== "waters";
     this.paint.setAttribute("aria-pressed", String(!brush.erasing));
     this.erase.setAttribute("aria-pressed", String(brush.erasing));

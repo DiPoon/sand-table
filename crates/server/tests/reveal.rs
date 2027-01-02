@@ -82,6 +82,7 @@ impl Person {
             name: faction.into(),
             faction: faction.into(),
             token: token.into(),
+            beside: false,
             scenario: None,
             outbox,
             dropped,
@@ -119,6 +120,10 @@ impl Person {
                 Outgoing::Status(status) => self.status = Some(status),
                 Outgoing::Error(e) => self.errors.push(e.code),
                 Outgoing::CommandResult { .. } => {}
+                Outgoing::Charges(_)
+                | Outgoing::PartnerPlans { .. }
+                | Outgoing::JoinRequests(_)
+                | Outgoing::HandedOver(_) => unreachable!("everybody leads a faction alone"),
             }
         }
     }
