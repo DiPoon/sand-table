@@ -169,7 +169,7 @@ impl Person {
                     self.requests = asking.iter().map(|a| a.request).collect();
                 }
                 Outgoing::PartnerPlans { .. } => self.partner_plans += 1,
-                Outgoing::HandedOver(_) => self.handed += 1,
+                Outgoing::HandedOver { .. } => self.handed += 1,
                 Outgoing::Delta(_) | Outgoing::CommandResult { .. } => {}
             }
         }

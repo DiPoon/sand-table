@@ -1460,6 +1460,7 @@ export const S = {
   coastHint: "생산 시설이나 허브가 크거나 그 땅에 하나뿐인 항구가 값진 항구이고, 사단이 여기에 먼저 섭니다. 국경이 있는 땅에서는 사단의 15%까지만 항구에 서고 나머지는 국경에 섭니다. 적이 오면 값진 항구에 하나씩 남기고, 내린 적을 먼저, 그다음 앞바다의 적을 가까운 사단부터 막습니다.",
   progress: (have: number, total: number) => `${have}/${total}칸 확보`,
   noTasks: "등록된 명령 없음",
+  tasksKept: (holder: string) => `넘긴 작전이 있으면 ${subject(holder)} 돌아올 때 이어집니다`,
   pending: "적용 대기",
   waiting: "선행 명령 대기",
   running: "실행 중",

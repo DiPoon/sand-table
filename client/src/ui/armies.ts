@@ -672,7 +672,7 @@ export class ArmyBar {
   private showOrders(store: Store, army: Army, plans: Army[], editing: number) {
     const { queue, destination } = army;
     const { text, waits } = standing(store, army, plans);
-    const theirs = store.holderOf(army) !== null;
+    const holder = store.holderOf(army), theirs = holder !== null;
     const actual = store.army(army.id)!;
     const max = store.static!.maxQueued;
     // Always two lines: another would change the size of the map, and move what lies on it.
@@ -704,7 +704,8 @@ export class ArmyBar {
     if (this.summary.title !== whole) this.summary.title = whole;
     if (waits) el("span", "army-wait", line, text);
     else if (army.unknown) line.append(""); // what it is to do has not been heard yet
-    else if (destination === undefined && !queue.length) el("span", "muted", line, S.noTasks);
+    // The server keeps what was given to somebody until they have read it, which is not to be seen from here.
+    else if (destination === undefined && !queue.length) el("span", "muted", line, holder && !holder.present ? S.tasksKept(holder.name) : S.noTasks);
 
     // Do not rebind a button under the pointer to another order between
     // pointerdown and click, even if the queue length is unchanged.

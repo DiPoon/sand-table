@@ -583,7 +583,7 @@ fn a_seat_left_in_a_running_match_is_kept_for_who_left_it() {
                 ..
             }
         ));
-        let others = |m: &Outgoing| matches!(m, Outgoing::HandedOver(_));
+        let others = |m: &Outgoing| matches!(m, Outgoing::HandedOver { .. });
         assert!(!got.iter().any(others), "앞 사람이 겪은 일이다: {got:?}");
         let blank =
             |m: &Outgoing| matches!(m, Outgoing::PartnerPlans { plans, .. } if plans.is_empty());
@@ -985,7 +985,7 @@ fn what_a_tick_makes_is_told_before_it_is_seen() {
         Outgoing::Charges(_)
             | Outgoing::PartnerPlans { .. }
             | Outgoing::JoinRequests(_)
-            | Outgoing::HandedOver(_)
+            | Outgoing::HandedOver { .. }
     )));
 }
 
@@ -1014,7 +1014,12 @@ fn what_one_has_can_be_given_and_only_the_dealer_takes() {
     let mut room = open(None);
     let [mut first, mut second] = playing(&mut room);
     let got = second.got();
-    let [.., Outgoing::Charges(charges), Outgoing::HandedOver(news)] = &got[..] else {
+    let [
+        ..,
+        Outgoing::Charges(charges),
+        Outgoing::HandedOver { news, .. },
+    ] = &got[..]
+    else {
         panic!("{got:?}")
     };
     assert_eq!(holders(charges).0, [(A, 1), (B, 2)]);
@@ -1054,7 +1059,8 @@ fn what_one_has_can_be_given_and_only_the_dealer_takes() {
         what: corps(&[old(B)]),
         away: false,
     };
-    assert!(second.got().contains(&Outgoing::HandedOver(taken)));
+    let told = |m: &Outgoing| matches!(m, Outgoing::HandedOver { news, .. } if *news == taken);
+    assert!(second.got().iter().any(told));
     // 없는 자리와 이미 그 사람의 것은 아무 일도 아니다.
     first.got();
     hand(&mut room, &first, &corps(&[old(B)]), 3);
@@ -1202,10 +1208,10 @@ fn what_was_taken_while_one_was_away_is_told_on_return() {
         what: corps(&[old(B)]),
         away: true,
     };
-    let told = |m: &&Outgoing| matches!(m, Outgoing::HandedOver(_));
+    let told = |m: &&Outgoing| matches!(m, Outgoing::HandedOver { .. });
     assert_eq!(
         got.iter().filter(told).collect::<Vec<_>>(),
-        [&Outgoing::HandedOver(lost)]
+        [&Outgoing::HandedOver { news: lost, nth: 1 }]
     );
     assert!(room.is_running());
     // 한 번만 듣는다.
@@ -1213,6 +1219,162 @@ fn what_was_taken_while_one_was_away_is_told_on_return() {
     press(&mut room, Event::Leave { client: back.id });
     let mut back = walk_in(&mut room, 8, "ben", &again);
     assert!(!back.got().iter().any(|m| told(&m)));
+}
+
+/// 넘어갔다는 소식, 표에서 A와 B를 맡은 사람, 친구의 계획. 온 차례대로다.
+#[derive(Debug, PartialEq, Eq)]
+enum Heard {
+    Handed(Vec<ArmyId>),
+    Table(u8, u8),
+    Plans(Vec<u8>),
+    Snapshot,
+}
+
+fn heard(client: &mut Client) -> Vec<Heard> {
+    let of = |message| match message {
+        Outgoing::HandedOver { news, .. } => {
+            Some(Heard::Handed(news.what.corps.iter().map(|c| c.0).collect()))
+        }
+        Outgoing::Charges(charges) => {
+            let corps = holders(&charges).0;
+            let whose = |army| corps.iter().find(|c| c.0 == army).map_or(0, |c| c.1);
+            Some(Heard::Table(whose(A), whose(B)))
+        }
+        Outgoing::PartnerPlans { plans, .. } => Some(Heard::Plans(plans.to_vec())),
+        Outgoing::Snapshot { .. } => Some(Heard::Snapshot),
+        _ => None,
+    };
+    client.got().into_iter().filter_map(of).collect()
+}
+
+fn plan(serial: u32) -> Kept {
+    let number = u8::try_from(serial).unwrap();
+    Kept {
+        serial,
+        plans: [number].into(),
+    }
+}
+
+/// 끊겼다가 제 토큰으로 돌아온다.
+fn return_as(room: &mut Room, client: &Client, id: u64, name: &str) -> Client {
+    let token = client.token.clone();
+    press(room, Event::Leave { client: client.id });
+    walk_in(room, id, name, &token)
+}
+
+/// 넘겨받은 것은 그것을 읽고 난 계획을 맡길 때까지, 돌아올 때마다 넘어오기 전의 표에서 시작해 하나씩 다시 들려준다(이슈 #352).
+/// 읽기 전에 보낸 계획이 엇갈려 닿은 것으로는 읽었다고 치지 않는다.
+#[test]
+fn what_was_handed_over_is_told_again_until_it_is_in_the_plans() {
+    use Heard::{Handed, Plans, Snapshot, Table};
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room); // B가 넘어갔다
+    press(&mut room, keep(&first, &plan(1)));
+    hand(&mut room, &first, &corps(&[old(A)]), 2);
+    press(&mut room, keep(&first, &plan(2)));
+    second.got();
+    press(&mut room, keep(&second, &plan(1)));
+
+    let mut second = return_as(&mut room, &second, 7, "ben");
+    let all = [
+        Table(1, 1),
+        Plans(vec![2]),
+        Snapshot,
+        Plans(vec![]),
+        Table(1, 2),
+        Handed(vec![B]),
+        Plans(vec![1]),
+        Table(2, 2),
+        Handed(vec![A]),
+        Plans(vec![2]),
+    ];
+    let now = heard(&mut second);
+    // B의 소식 뒤에 지금의 계획도 간다.
+    assert_eq!(now[..6], all[..6]);
+    assert_eq!(now[now.len() - 4..], all[6..]);
+
+    // 첫째 것만 읽고 맡겼다.
+    let (client, nth) = (second.id, 1);
+    press(&mut room, Event::HeardHandOver { client, nth });
+    press(&mut room, keep(&second, &plan(2)));
+    let mut second = return_as(&mut room, &second, 8, "ben");
+    let again = heard(&mut second);
+    assert_eq!(again[..3], [Table(1, 2), Plans(vec![2]), Snapshot]);
+    assert_eq!(again[3..], all[6..]);
+
+    let client = second.id;
+    press(&mut room, Event::HeardHandOver { client, nth });
+    press(&mut room, keep(&second, &plan(3)));
+    let mut second = return_as(&mut room, &second, 9, "ben");
+    let none = [Table(2, 2), Plans(vec![2]), Snapshot];
+    assert_eq!(heard(&mut second), none);
+}
+
+/// 넘어간 표는 그 앞에 맡긴 넘긴 사람의 계획보다 먼저 가지 않는다. 받는 쪽은 그 계획에서 작전을 옮겨 온다.
+#[test]
+fn the_table_does_not_overtake_the_plans_it_is_about() {
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room);
+    second.got();
+    // 둘째가 읽지 않는 사이에 표가 한 번 바뀌고, 새 계획이 그 뒤에 선다.
+    let first = return_as(&mut room, &first, 7, "ann");
+    press(&mut room, keep(&first, &plan(5)));
+    hand(&mut room, &first, &corps(&[old(A)]), 2);
+    let got = heard(&mut second);
+    let plans = got.iter().position(|m| *m == Heard::Plans(vec![5]));
+    let table = got.iter().position(|m| *m == Heard::Table(2, 2));
+    assert!(plans.unwrap() < table.unwrap(), "{got:?}");
+}
+
+/// 새 판에서는 앞 판에 넘겨받은 것을 말하지 않는다.
+#[test]
+fn what_was_handed_over_ends_with_the_match() {
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room);
+    press(&mut room, Event::Rematch { client: first.id });
+    room.rematch().unwrap();
+    room.settle();
+    second.got();
+    let mut second = return_as(&mut room, &second, 8, "ben");
+    let got = heard(&mut second);
+    assert!(got.contains(&Heard::Snapshot));
+    assert!(
+        !got.iter().any(|m| matches!(m, Heard::Handed(_))),
+        "{got:?}"
+    );
+}
+
+/// 떠난 사람이 읽지 못한 것을 그 자리에 새로 앉은 사람에게 말하지 않는다. 그사이에 없어진 군단은 이어받는 사람에게도 가지 않는다.
+#[test]
+fn who_gets_a_seat_hears_nothing_of_what_was_handed_to_another() {
+    let mut room = open(None);
+    let [mut first, mut second] = playing(&mut room);
+    let gone = Order::DissolveCorps { army: old(B) };
+    assert_eq!(order(&mut room, &mut second, gone), Ok(()));
+    press(
+        &mut room,
+        Event::SetPause {
+            client: first.id,
+            paused: false,
+        },
+    );
+    tick(&mut room);
+    press(&mut room, Event::Leave { client: second.id });
+    press_all_lost(&mut room);
+    let divisions = BTreeSet::from([IN_B]);
+    let rest = Handed {
+        divisions,
+        ..Handed::default()
+    };
+    hand(&mut room, &first, &rest, 1);
+    first.got();
+    let mut third = let_in(&mut room, &mut first, 9, "cid");
+    let got = heard(&mut third);
+    assert!(got.contains(&Heard::Snapshot));
+    assert!(
+        !got.iter().any(|m| matches!(m, Heard::Handed(_))),
+        "{got:?}"
+    );
 }
 
 /// 나라에 아무도 없으면 누구나 앉는다. 그 이름의 자리가 있으면 그 자리, 없으면 총사령관의 자리이고, 그 뒤로 남은 토큰은 듣지
@@ -1257,7 +1419,7 @@ fn who_finds_a_nation_empty_owns_it() {
     let mut eve = walk_in(&mut room, 5, "eve", "");
     let got = eve.got();
     assert!(matches!(&got[0], Outgoing::Welcome { place: at, .. } if *at == place(1)));
-    assert!(!got.iter().any(|m| matches!(m, Outgoing::HandedOver(_))));
+    assert!(!got.iter().any(|m| matches!(m, Outgoing::HandedOver { .. })));
     let mut ben = walk_in(&mut room, 6, "ben", &theirs);
     assert_eq!(ben.error(), Some(ErrorCode::FactionTaken));
 }
@@ -1993,4 +2155,201 @@ fn two_against_two() {
         (&status.factions[1].player, &status.factions[1].partners[..]),
         (&Some("cid".into()), &["dot".to_string()][..])
     );
+}
+
+/// 친구가 군단을 받았다가 스스로 나가 자리가 없어진 뒤에, 그 군단을 돌려받은 사람이 끊겼다 돌아온다. 대기실에서도, 시작한 뒤에도
+/// 제자리이고 모두 제 것이다.
+#[test]
+fn who_got_it_back_from_one_who_left_can_reload() {
+    for started in [false, true] {
+        let mut room = open(None);
+        let [first, second] = lobby(&mut room);
+        hand(&mut room, &first, &corps(&[old(B)]), 2);
+        press(&mut room, Event::Quit { client: second.id });
+        if started {
+            press(&mut room, Event::Start { client: first.id });
+        }
+        let mut first = first;
+        first.got();
+        for id in [5, 6] {
+            first = return_as(&mut room, &first, id, "ann");
+            let got = first.got();
+            assert!(
+                matches!(&got[0], Outgoing::Welcome { place: at, .. } if *at == place(1)),
+                "started {started}"
+            );
+            // 마지막 표는 지금의 것이고, 떠난 사람의 자리는 넘어오기 전의 표에만 있다.
+            let tables = got.iter().filter_map(|m| match m {
+                Outgoing::Charges(charges) => Some((names(charges).len(), holders(charges).0)),
+                _ => None,
+            });
+            let tables: Vec<_> = tables.collect();
+            let (before, now) = (vec![(A, 1), (B, 2)], vec![(A, 1), (B, 1)]);
+            assert_eq!(tables, [(2, before), (1, now)], "started {started}");
+        }
+        if started {
+            let gone = Order::DissolveCorps { army: old(B) };
+            assert_eq!(order(&mut room, &mut first, gone), Ok(()));
+        }
+    }
+}
+
+/// 읽은 사람이 새로 맡길 계획이 없어도, 그 접속이 한동안 살아 있었으면 다시 들어올 때 같은 소식을 또 듣지 않는다.
+#[test]
+fn what_was_read_long_ago_is_not_told_again() {
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room);
+    let works = Handed {
+        works: true,
+        ..Handed::default()
+    };
+    hand(&mut room, &first, &works, 2);
+    let told = |client: &mut Client| {
+        let got = heard(client);
+        got.iter().filter(|m| matches!(m, Heard::Handed(_))).count()
+    };
+    assert_eq!(told(&mut second), 2);
+    for (id, answers, again) in [(7, 1, 2), (8, 11, 0), (9, 0, 0)] {
+        for _ in 0..answers {
+            let (client, nth) = (second.id, 2);
+            press(&mut room, Event::HeardHandOver { client, nth });
+        }
+        second = return_as(&mut room, &second, id, "ben");
+        assert_eq!(told(&mut second), again, "{answers}");
+    }
+}
+
+/// 되풀이할 수 있는 무작위 수(splitmix64). 검사에서만 쓴다.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        usize::try_from((z ^ (z >> 31)) % u64::try_from(sides).unwrap()).unwrap()
+    }
+}
+
+/// 몇 사람이 들어오고, 청하고, 받고, 넘기고, 계획을 맡기고, 나가고, 끊기고, 돌아오고, 나라를 옮기고, 새 판을 연다. 어떤 차례로 섞여도
+/// 방은 죽지 않고, 앉아 있는 사람이 마지막으로 들은 표는 새로 들어온 사람이 듣는 지금의 표와 같다.
+#[test]
+fn whatever_order_it_comes_in_the_room_lives() {
+    const NAMES: [&str; 4] = ["ann", "ben", "cid", "dan"];
+    for seed in 0..400 {
+        let mut dice = Dice(seed);
+        let mut room = open(None);
+        let mut people: [Option<Client>; 4] = Default::default();
+        let mut tokens = [const { String::new() }; 4];
+        let mut tables: [Option<Charges>; 4] = Default::default();
+        let mut did = Vec::new();
+        for id in 1..=150 {
+            let who = dice.roll(NAMES.len());
+            let what = dice.roll(13);
+            did.push((who, what));
+            let Some(client) = people[who].as_ref().map(|c| c.id) else {
+                let faction = ["f1", "f1", "f1", "f2"][dice.roll(4)];
+                let token = if what < 9 { &tokens[who] } else { "" };
+                let (name, beside) = (NAMES[who], true);
+                let asks = Hello {
+                    id,
+                    name,
+                    faction,
+                    token,
+                    beside,
+                };
+                people[who] = Some(hello(&mut room, &asks));
+                continue;
+            };
+            match what {
+                0 => press(&mut room, Event::Quit { client }),
+                1 | 2 => press(&mut room, Event::Leave { client }),
+                3 | 4 => {
+                    for request in 0..40 {
+                        let accept = what == 3 || request % 2 == 0;
+                        press(
+                            &mut room,
+                            Event::AnswerJoin {
+                                client,
+                                request,
+                                accept,
+                            },
+                        );
+                    }
+                }
+                5..=7 => {
+                    let mut some = corps(&[[old(A)], [old(B)]][dice.roll(2)]);
+                    some.works = dice.roll(2) == 0;
+                    if dice.roll(3) == 0 {
+                        some.divisions.insert(LOOSE);
+                    }
+                    let to = seat(u8::try_from(1 + dice.roll(3)).unwrap());
+                    press(
+                        &mut room,
+                        Event::HandOver {
+                            client,
+                            what: some,
+                            to,
+                        },
+                    );
+                }
+                8 => {
+                    let nth = u32::try_from(dice.roll(4)).unwrap();
+                    press(&mut room, Event::HeardHandOver { client, nth });
+                }
+                9 => {
+                    let plans = plan(u32::try_from(1 + dice.roll(200)).unwrap());
+                    press(&mut room, keep(people[who].as_ref().unwrap(), &plans));
+                }
+                10 => press(&mut room, Event::Start { client }),
+                11 => {
+                    let faction = ["f1", "f2"][dice.roll(2)].into();
+                    press(&mut room, Event::TakeFaction { client, faction });
+                }
+                _ if dice.roll(3) == 0 => press(&mut room, Event::Rematch { client }),
+                _ => press_all_lost(&mut room),
+            }
+            if room.rematch_wanted() {
+                room.rematch().unwrap();
+                room.settle();
+            } else if room.is_running() && dice.roll(3) == 0 {
+                tick(&mut room);
+            }
+            for faction in room.unanswered() {
+                room.turn_away_unanswered(faction);
+            }
+            for i in 0..NAMES.len() {
+                let Some(client) = &mut people[i] else {
+                    continue;
+                };
+                for message in client.got() {
+                    match message {
+                        Outgoing::Welcome { .. } => tables[i] = None,
+                        Outgoing::Charges(charges) => tables[i] = Some(charges),
+                        _ => {}
+                    }
+                }
+                tokens[i].clone_from(&client.token);
+                if client.is_closed() {
+                    people[i] = None;
+                    tables[i] = None;
+                }
+            }
+        }
+        // 첫 나라의 사람들이 들은 마지막 표는 서로 같다.
+        let mut last = (0..NAMES.len()).filter_map(|i| {
+            let token = &people[i].as_ref()?.token;
+            let here = room.info().borrow().factions[0].clone();
+            let seated = here.player.iter().chain(&here.partners);
+            let seated = !token.is_empty() && seated.into_iter().any(|name| name == NAMES[i]);
+            seated.then(|| tables[i].clone()).flatten()
+        });
+        if let Some(first) = last.next() {
+            for other in last {
+                assert_eq!(holders(&first), holders(&other), "{seed}: {did:?}");
+                assert_eq!(names(&first), names(&other), "{seed}: {did:?}");
+            }
+        }
+    }
 }

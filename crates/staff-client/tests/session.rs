@@ -26,8 +26,8 @@ use server::room::{ClientId, Event, Room, RoomConfig};
 use server::shelf::Kept;
 use server::wire::server_message;
 use sim::testkit::reference::REGENERATE;
-use sim::testkit::{add_army, add_division, grid};
-use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, World};
+use sim::testkit::{add_army, add_division, flood, grid, warship, without_products};
+use sim::{ArmyId, DivisionId, FactionId, Membership, ProvinceId, UnitTypeId, World};
 use staff::{Army, CancelStage, Change, Line, Map, Order, ProductionList, Task};
 use staff_client::{Error, Session};
 use tokio::sync::oneshot;
@@ -86,6 +86,10 @@ struct Player {
     refused: usize,
     /// 서버가 준 토큰.
     token: String,
+    name: String,
+    faction: String,
+    /// 이 접속이 받은 `HandedOver`의 수.
+    handed: u32,
 }
 
 impl Player {
@@ -121,6 +125,9 @@ impl Player {
             tape: Tape::default(),
             refused: 0,
             token: String::new(),
+            name: name.into(),
+            faction: faction.into(),
+            handed: 0,
         }
     }
 
@@ -141,8 +148,8 @@ impl Player {
         let (dropped, _dropped) = oneshot::channel();
         room.handle(Event::Join {
             client: ClientId(id),
-            name: "f1".into(),
-            faction: "f1".into(),
+            name: self.name.clone(),
+            faction: self.faction.as_str().into(),
             token,
             beside: false,
             scenario: None,
@@ -159,6 +166,9 @@ impl Player {
             tape: Tape::default(),
             refused: self.refused,
             token: String::new(),
+            name: self.name.clone(),
+            faction: self.faction.clone(),
+            handed: 0,
         };
     }
 
@@ -174,6 +184,7 @@ impl Player {
                 let rejected = i32::from(pb::CommandStatus::Rejected);
                 self.refused += usize::from(result.status == rejected);
             }
+            Some(pb::server_message::Msg::HandedOver(_)) => self.handed += 1,
             _ => {}
         }
         Some(message.encode_to_vec())
@@ -230,6 +241,10 @@ impl Player {
             Change::Decisions => 2,
         };
         self.tape.note(Call::Keep, code, &plans);
+        if self.handed > 0 {
+            let (client, nth) = (self.id, self.handed);
+            room.handle(Event::HeardHandOver { client, nth });
+        }
         if change != Change::Nothing {
             let plans = plans.into();
             room.handle(Event::Keep {
@@ -1403,6 +1418,258 @@ fn what_a_partner_planned_goes_with_the_corps_when_the_seat_changes_hands() {
         react(&mut third, &mut room);
         assert_eq!(shown(first, army).0, 0, "quit: {quit}");
         assert_eq!(shown(&mut third, army).0, 0, "quit: {quit}");
+    }
+}
+
+/// 작전을 걸어 둔 군단과 호위를 넘기는 판.
+struct Board {
+    world: World,
+    /// 넘기는 나라의 칸 번호.
+    side: usize,
+    /// 건널 사단, 지킬 군함, 가려는 땅.
+    escort: Option<(Vec<DivisionId>, Vec<DivisionId>, ProvinceId)>,
+    /// 배가 떠난 뒤에 넘긴다.
+    sailing: bool,
+}
+
+impl Board {
+    fn data(scenario: &str, side: usize) -> Self {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let world = data::load(&dir, scenario).unwrap();
+        let escort = None;
+        Self {
+            world,
+            side,
+            escort,
+            sailing: false,
+        }
+    }
+
+    /// 한 줄로 이어진 지도: 우리 땅 0~2, 바다 3~8, 건너편 9~11. 군단 하나가 건너편에서 적과 맞서고, 군단에 들지 않은 사단 둘이
+    /// 군함과 함께 그리로 건넌다.
+    fn sea(sailing: bool) -> Self {
+        let mut world = grid(12, 1, 2, 0);
+        without_products(&mut world);
+        world.initial_control.fill(Some(FactionId::from_index(0)));
+        for at in [10, 11] {
+            world.initial_control[at] = Some(FactionId::from_index(1));
+        }
+        for at in 3..=8 {
+            flood(&mut world, at, &[at - 1, at + 1]);
+        }
+        world.unit_types.push(warship());
+        let corps = add_army(&mut world, 0, "A");
+        add_division(&mut world, 0, 9, Some(corps));
+        for at in [1, 1, 3] {
+            add_division(&mut world, 0, at, None);
+        }
+        world.initial_divisions.last_mut().unwrap().unit_type = UnitTypeId(1);
+        for at in [10, 11] {
+            add_division(&mut world, 1, at, None);
+        }
+        add_division(&mut world, 0, 0, None); // 땅에 사단이 없으면 진다
+        let troops = vec![DivisionId(2), DivisionId(3)];
+        let escort = Some((troops, vec![DivisionId(4)], p(9)));
+        Self {
+            world,
+            side: 0,
+            escort,
+            sailing,
+        }
+    }
+
+    /// 적과 맞닿은 우리 칸 하나.
+    fn border(&self) -> ProvinceId {
+        let us = Some(FactionId::from_index(self.side));
+        let held = &self.world.initial_control;
+        let faces = |at: usize| {
+            let mut next = self.world.provinces[at].edges.iter();
+            held[at] == us && next.any(|e| held[e.to.index()].is_some_and(|f| Some(f) != us))
+        };
+        ProvinceId::from_index((0..held.len()).find(|&at| faces(at)).unwrap())
+    }
+
+    /// 둘이 앉고, 첫 사람이 군단마다 전선과 그다음에 할 점령을, 있으면 호위도 걸었다. 걸린 지 얼마 되지 않았거나, 배가 막 떠났다.
+    fn play(&self) -> (Room, [Player; 2]) {
+        let mut room = open(self.world.clone(), None);
+        let key = &self.world.factions[self.side].key;
+        let mut first = Player::enter_as(&mut room, 1, "ann", key, false);
+        let second = Player::enter_as(&mut room, 2, "ben", key, true);
+        let client = first.id;
+        room.handle(Event::AnswerJoin {
+            client,
+            request: 1,
+            accept: true,
+        });
+        room.handle(Event::Start { client });
+        room.settle();
+        first.catch_up();
+        let plan = pb::StaffPlan::decode(&first.session.plan()[..]).unwrap();
+        for army in plan.armies {
+            let army = ArmyId(army.id);
+            let queue = Order::Queue {
+                army,
+                order_id: 1,
+                task: Task::Front(self.border()),
+            };
+            first.order(&queue).unwrap();
+            let next = Order::Queue {
+                army,
+                order_id: 2,
+                task: Task::Occupy(vec![self.border()]),
+            };
+            first.order(&next).unwrap();
+            first.order(&Order::Start { army }).unwrap();
+        }
+        if let Some((troops, ships, to)) = self.escort.clone() {
+            first.order(&Order::Escort { ships, troops, to }).unwrap();
+        }
+        first.send(&mut room);
+        let mut players = [first, second];
+        pass(&mut room, &mut players);
+        for _ in 0..40 {
+            if self.sailing == has_sailed(&mut players[0]) {
+                break;
+            }
+            pass(&mut room, &mut players);
+        }
+        assert_eq!(has_sailed(&mut players[0]), self.sailing);
+        (room, players)
+    }
+
+    /// 첫 사람이 맡은 것 모두나 일부.
+    fn load(&self, room: &Room, part: bool) -> Handed {
+        let us = FactionId::from_index(self.side);
+        let own = || room.state().divisions.iter().filter(|d| d.faction == us);
+        let corps = room.state().armies.iter();
+        let corps = corps.filter(|a| a.faction == us && !a.vacant);
+        let corps = corps.map(|a| (a.id, a.founded));
+        let loose = own().filter(|d| d.army.is_none()).map(|d| d.id);
+        if !part {
+            return Handed {
+                corps: corps.collect(),
+                divisions: loose.collect(),
+                works: true,
+            };
+        }
+        // 호위가 있으면 그것만, 아니면 군단을 하나 걸러 하나씩.
+        let corps = if self.escort.is_some() {
+            Default::default()
+        } else {
+            corps.step_by(2).collect()
+        };
+        Handed {
+            corps,
+            divisions: loose.collect(),
+            works: false,
+        }
+    }
+}
+
+/// 이 사람이 아는 호위 가운데 떠난 것이 있는가.
+fn has_sailed(player: &mut Player) -> bool {
+    let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+    plan.escorts.iter().any(|e| e.sailing)
+}
+
+fn boards() -> [(&'static str, Board); 5] {
+    [
+        ("sea", Board::sea(false)),
+        ("at sea", Board::sea(true)),
+        ("sample", Board::data("sample", 0)),
+        ("duel", Board::data("duel", 0)),
+        ("north-africa", Board::data("north-africa", 1)),
+    ]
+}
+
+/// 나라에 걸려 있는 작전과 호위의 수. 이 사람이 아는 대로다.
+fn under_way(player: &mut Player) -> (usize, usize) {
+    let plan = pb::StaffPlan::decode(&player.session.plan()[..]).unwrap();
+    let orders = plan.armies.iter().map(|a| a.queue.len()).sum();
+    (orders, plan.escorts.len())
+}
+
+fn hand_over(room: &mut Room, by: &Player, what: Handed, to: u8) {
+    let (client, to) = (by.id, SeatId::new(to).unwrap());
+    room.handle(Event::HandOver { client, what, to });
+    room.settle();
+}
+
+/// 넘겨받은 사람이 그것을 읽기 전에 끊겨도 작전과 호위는 사라지지 않는다(이슈 #352). 돌아온 사람이 이어 가고, 그 뒤의 판은 바로
+/// 읽었을 때와 같다.
+#[test]
+fn what_was_handed_over_outlives_the_connection_of_who_did_not_read_it() {
+    for (name, board) in boards() {
+        for (part, paused) in [(false, true), (true, true), (false, false), (true, false)] {
+            let what = format!("{name}, part {part}, paused {paused}");
+            let mut ends = Vec::new();
+            for lost in [false, true] {
+                let (mut room, mut players) = board.play();
+                if paused {
+                    pause(&mut room, &mut players);
+                }
+                let before = under_way(&mut players[0]);
+                assert!(before.0 > 0 && (before.1 > 0) == board.escort.is_some());
+                let load = board.load(&room, part);
+                hand_over(&mut room, &players[0], load, 2);
+                react(&mut players[0], &mut room);
+                if lost {
+                    if !paused {
+                        for _ in 0..2 {
+                            room.tick().unwrap();
+                            room.settle();
+                            react(&mut players[0], &mut room);
+                        }
+                    }
+                    players[1].come_back(&mut room, 3);
+                }
+                react(&mut players[1], &mut room);
+                react(&mut players[0], &mut room);
+                let after = [0, 1].map(|i| under_way(&mut players[i]));
+                assert_eq!(after, [before; 2], "{what}, lost {lost}");
+                for _ in 0..20 {
+                    pass(&mut room, &mut players);
+                }
+                // 한 번 맡긴 뒤에는 서버가 쥐고 있지 않다. 다시 접속하면 지금의 표가 첫 표다.
+                let now = under_way(&mut players[1]);
+                players[1].come_back(&mut room, 4);
+                react(&mut players[1], &mut room);
+                assert_eq!(players[1].handed, 0, "{what}, lost {lost}");
+                assert_eq!(under_way(&mut players[1]), now, "{what}, lost {lost}");
+                assert_eq!(players.each_ref().map(|p| p.refused), [0, 0], "{what}");
+                ends.push(room.state().hash());
+            }
+            if paused {
+                assert_eq!(ends[0], ends[1], "{what}");
+            }
+        }
+    }
+}
+
+/// 읽기 전에 끊긴 사람을 기다리지 않고 준 사람이 도로 이어받아도 작전은 그대로다. 준 사람마저 그것을 읽기 전에 끊겨도 그렇다.
+#[test]
+fn what_nobody_read_comes_back_to_who_gave_it() {
+    for (name, board) in boards() {
+        for (part, lost) in [(false, false), (true, false), (false, true), (true, true)] {
+            let what = format!("{name}, part {part}, lost {lost}");
+            let (mut room, mut players) = board.play();
+            let before = under_way(&mut players[0]);
+            let load = board.load(&room, part);
+            hand_over(&mut room, &players[0], load.clone(), 2);
+            react(&mut players[0], &mut room);
+            let client = players[1].id;
+            room.handle(Event::Leave { client });
+            hand_over(&mut room, &players[0], load, 1);
+            if lost {
+                players[0].come_back(&mut room, 3);
+            }
+            react(&mut players[0], &mut room);
+            assert_eq!(under_way(&mut players[0]), before, "{what}");
+            // 저장된 계획에도 있다.
+            players[0].come_back(&mut room, 4);
+            react(&mut players[0], &mut room);
+            assert_eq!(under_way(&mut players[0]), before, "{what}");
+        }
     }
 }
 

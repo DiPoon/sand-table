@@ -115,6 +115,14 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
+    /// 접속에 보낸 [`Outgoing::HandedOver`]가 `nth`번째 것까지 클라이언트에 닿았다. 그 뒤로 접속이 살아 있는 동안 1초쯤마다
+    /// 같은 말이 다시 온다.
+    HeardHandOver {
+        /// 접속.
+        client: ClientId,
+        /// 마지막으로 닿은 것의 번호.
+        nth: u32,
+    },
     /// 연결은 닫히지 않았는데 한동안 소식이 없거나(`quiet`), 다시 소식이 왔다.
     Quiet {
         /// 접속.
@@ -1051,7 +1059,8 @@ impl Room {
     }
 
     fn player_mut(&mut self, place: Place) -> Option<&mut Player> {
-        self.seat_mut(place).player.as_mut()
+        let nation = self.nations.get_mut(place.faction.index())?;
+        nation.seats.get_mut(place.seat.index())?.player.as_mut()
     }
 
     /// 자리마다, 비었든 찼든. 진영 번호 순이고, 한 진영 안에서는 자리 순이다.
@@ -1229,7 +1238,9 @@ impl Room {
 
     /// 이 자리의 사람이 돌아오기를 그만 기다린다. 이제 끊긴 사람이다.
     pub fn stop_awaiting(&mut self, place: Place) {
-        let Some(departed) = &mut self.seat_mut(place).departed else {
+        let nation = self.nations.get_mut(place.faction.index());
+        let seat = nation.and_then(|nation| nation.seats.get_mut(place.seat.index()));
+        let Some(departed) = seat.and_then(|seat| seat.departed.as_mut()) else {
             return;
         };
         departed.awaited = false;
@@ -1421,6 +1432,21 @@ impl Room {
                     && let Some(player) = self.player_mut(place)
                 {
                     player.came_with.clear();
+                }
+            }
+            Event::HeardHandOver { client, nth } => {
+                if let Some(place) = self.find(client)
+                    && let Some(player) = self.player_mut(place)
+                {
+                    player.heard = nth;
+                    let unread = &mut self.seat_mut(place).unread;
+                    for reached in unread
+                        .iter_mut()
+                        .filter(|u| u.nth.is_some_and(|n| n <= nth))
+                    {
+                        reached.answers += 1;
+                    }
+                    unread.retain(|unread| !unread.is_settled());
                 }
             }
             Event::Quiet { client, quiet } => {
@@ -1649,6 +1675,8 @@ impl Room {
             last_view: Arc::new(view.clone()),
             told: 0,
             asked: Vec::new(),
+            news: 0,
+            heard: 0,
             outbox,
             dropped: Some(dropped),
         });
@@ -1895,7 +1923,12 @@ impl Room {
             shelf.put(File::Plans(place), kept.clone());
         }
         let plans = Arc::clone(&kept.plans);
-        self.seat_mut(place).kept = Some(kept);
+        let seat = self.seat_mut(place);
+        seat.kept = Some(kept);
+        // 닿은 뒤에 맡긴 계획에는 넘겨받은 것이 들어 있다.
+        let heard = seat.player.as_ref().map_or(0, |player| player.heard);
+        seat.unread
+            .retain(|unread| unread.nth.is_none_or(|nth| nth > heard));
         for partner in self.seated(place.faction) {
             if partner != place {
                 let (seat, plans) = (place.seat, Arc::clone(&plans));
@@ -1996,6 +2029,7 @@ impl Room {
         self.introduce_partners(place);
         let whole = self.revealed;
         self.send(place, Outgoing::Snapshot { view, whole });
+        self.tell_unread(place);
     }
 
     /// 접수한 뒤 아직 틱에 반영하지 않은 이 진영의 명령. 접수한 차례다.

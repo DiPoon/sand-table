@@ -4,7 +4,7 @@
 
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { MissionKind } from "../src/gen/sandtable/v1/staff_pb";
-import { arrive, focus, join, redrawn, resume } from "./army-match";
+import { arrive, clickCell, focus, join, redrawn, resume } from "./army-match";
 import { url } from "./ports";
 
 test.skip(!!process.env.SANDTABLE_URL, "needs a fresh match on its own server");
@@ -75,7 +75,7 @@ async function moves(page: Page, name: string) {
         return [...document.querySelectorAll(".topbar, .topbar *, canvas.map, .mapbar > :not(.newcomer), .armybar, .armybar *")].map((e) => e.getBoundingClientRect()).map(({ x, y, width, height }) => `${x} ${y} ${width} ${height}`);
       };
       const box = rows.getBoundingClientRect();
-      const under = [...document.querySelectorAll("button, select, .standstill, .legend, .works")].filter((e) => {
+      const under = [...document.querySelectorAll("button, select, .standstill, .legend, .works, .panel")].filter((e) => {
         const o = e.getBoundingClientRect();
         return !rows.contains(e) && o.width > 0 && o.left < box.right && box.left < o.right && o.top < box.bottom && box.top < o.bottom;
       }).map((e) => e.className || e.textContent);
@@ -119,9 +119,46 @@ async function filled(browser: Browser, a: Page) {
   await expect(c.locator(".join-message")).toHaveText("고르던 나라에는 서연이 들어갔습니다. 다른 나라를 고르세요.", { timeout: 15_000 });
   await expect(c.locator('.faction[aria-checked="true"]'), "the one way left is to their opponent, and not picked for them").toHaveCount(0);
   await shot(c, "filled");
+  const e = await open(browser);
+  await come(e, "하나");
+  await expect(e.locator('.faction[aria-checked="true"]'), "the only way in, for one who came for nobody").toContainText("지수");
   await d.getByRole("button", { name: "나가기", exact: true }).click();
   await expect(c.locator(".join-message"), "there is room again").toBeEmpty({ timeout: 15_000 });
-  for (const page of [c, d]) await page.context().close();
+  await expect(e.locator('.faction[aria-checked="true"]'), "there are two ways now, and they have picked neither").toHaveCount(0);
+  await e.locator(".faction", { hasText: "지수" }).click();
+  await e.waitForTimeout(3000); // the list is read again in between
+  await expect(e.locator('.faction[aria-checked="true"]'), "what they did pick stays").toContainText("지수");
+  for (const page of [c, d, e]) await page.context().close();
+}
+
+/** The longest row there is, by its names: the seat of one who is lost would go to another. */
+async function longest(browser: Browser, a: Page) {
+  // Other names than those who were turned down just before: they are not heard again so soon.
+  const [c, d] = [await open(browser), await open(browser)];
+  await come(c, "갸냐댜랴먀뱌샤야쟈챠캬탸");
+  await c.locator(".faction", { hasText: "민수" }).click();
+  await asks(c).click();
+  await asks(a).click();
+  await c.waitForFunction(() => window.sandtable?.store.joined);
+  await c.context().close();
+  await come(d, "혀겨녀뎌려며벼셔여져쳐켜");
+  await d.locator(".faction", { hasText: "민수" }).click({ timeout: 15_000 });
+  await asks(d).click();
+  await expect(row(a)).toContainText("받으면 자리를 비운 갸냐댜랴먀뱌샤야쟈챠캬탸의 자리에 앉습니다");
+  await moves(a, "자리");
+  const own = await a.evaluate(() => window.sandtable.store.divisions.find((d) => d.own)!.province);
+  await clickCell(a, own);
+  await expect(a.locator(".panel")).toBeVisible();
+  await moves(a, "자리-부대");
+  await a.getByRole("button", { name: "경제", exact: true }).click();
+  await expect(a.locator(".works")).toBeVisible();
+  await moves(a, "자리-부대-경제");
+  await a.keyboard.press("Escape");
+  await expect(a.locator(".panel")).toBeHidden();
+  await moves(a, "자리-경제");
+  await a.getByRole("button", { name: "정치", exact: true }).click();
+  await a.getByRole("button", { name: "거절" }).click();
+  await d.context().close();
 }
 
 test("a friend who comes late is let in, and the match goes on", async ({ browser }) => {
@@ -322,6 +359,7 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
       await a.getByRole("button", { name: "거절" }).click();
       for (const page of [c, d]) await page.context().close();
       if (more) await filled(browser, a);
+      if (map === "대칭 지도") await longest(browser, a);
       await a.locator(".renew").click();
       await a.getByRole("button", { name: "새 판을 엽니다" }).click();
       await expect(a.locator(".lobby")).toBeVisible();
