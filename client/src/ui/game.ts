@@ -2743,10 +2743,11 @@ export class Game {
     this.party.update(this.store);
     this.party.root.hidden ||= this.lost || status?.phase !== MatchPhase.RUNNING; // the lobby has them too
     // A server that was started again has forgotten the player, and waits for the other to let them in. It is there.
-    const asking = this.session.asking || (this.newcomes && this.store.token === "");
+    const { letIn } = this.session;
+    const asking = this.session.asking || letIn || (this.newcomes && this.store.token === "");
     this.banner.hidden = !this.lost || asking;
     this.awaited.hidden = !asking;
-    setText(this.awaitedOf, S.asking.wait(this.whoAnswers() ?? this.join.askedOf ?? ""));
+    setText(this.awaitedOf, letIn ? S.asking.letIn : S.asking.wait(this.whoAnswers() ?? this.join.askedOf ?? ""));
     const why = standstill(status, this.store);
     this.stopped.hidden = this.lost || why?.kind !== "unattended";
     const text = why && why.kind !== "unattended" ? this.standstillText(why) : "";

@@ -180,7 +180,7 @@ function loadDecided(storage: SessionStorageLike): Decided | null {
 export type ConnState = "connecting" | "open" | "closed";
 
 export interface SessionEvents {
-  /** Connection state changed, or `asking` did. "closed" also when the server was silent for too long. */
+  /** Connection state changed, or `asking` or `letIn` did. "closed" also when the server was silent for too long. */
   state?(s: ConnState): void;
   commandResult?(r: CommandResult): void;
   /** A non-fatal error; the connection stays open. */
@@ -268,6 +268,8 @@ export class Session {
   state: ConnState = "closed";
   /** Whether the server waits for who leads the nation to let us in: on first joining, and after it has forgotten us. */
   asking = false;
+  /** They let us in, and the match is yet to show. */
+  letIn = false;
 
   constructor(
     private readonly store: Store,
@@ -415,6 +417,9 @@ export class Session {
       case "asking":
         this.setState(this.state, true);
         break;
+      case "letIn":
+        if (this.state !== "open") this.setState(this.state, false, true);
+        break;
       case "message": {
         if (t.answered !== undefined) note(this.measured.answers, t.answered);
         this.measured.marches = t.marches;
@@ -535,10 +540,11 @@ export class Session {
     this.events.message?.(m);
   }
 
-  private setState(s: ConnState, asking = false) {
-    if (this.state === s && this.asking === asking) return;
+  private setState(s: ConnState, asking = false, letIn = false) {
+    if (this.state === s && this.asking === asking && this.letIn === letIn) return;
     this.state = s;
     this.asking = asking;
+    this.letIn = letIn;
     this.events.state?.(s);
   }
 

@@ -325,7 +325,7 @@ impl Crew {
     }
 
     /// `what` 가운데 지금 `holder`가 맡고 있는 것.
-    fn held_of(&self, what: &Handed, holder: SeatId) -> Handed {
+    pub(crate) fn held_of(&self, what: &Handed, holder: SeatId) -> Handed {
         let all = self.all_of(holder);
         Handed {
             corps: what.corps.intersection(&all.corps).copied().collect(),

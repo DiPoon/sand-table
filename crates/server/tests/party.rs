@@ -8,6 +8,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::match_dir;
@@ -2515,6 +2516,38 @@ fn only_what_was_read_is_let_go() {
         second = return_as(&mut room, &second, id, "ben");
         assert_eq!(told(&mut second), again, "{id}");
     }
+}
+
+/// 읽었다고 하지 않는 접속이라도, 넘겨받고 해체한 군단의 것은 쥐고 있지 않는다. 돌아와도 듣지 않는다.
+#[test]
+fn what_is_gone_is_not_kept_for_who_never_read_it() {
+    let mut room = open(None);
+    let [first, mut second] = playing(&mut room);
+    let Kept { serial, plans } = plan(1);
+    let held = Arc::downgrade(&plans);
+    press(&mut room, keep(&first, &Kept { serial, plans }));
+    hand(&mut room, &first, &corps(&[old(A)]), 2);
+    press(&mut room, keep(&first, &plan(2)));
+    second.got();
+    assert!(held.upgrade().is_some(), "아직 읽지 않았다");
+    let gone = Order::DissolveCorps { army: old(A) };
+    assert_eq!(order(&mut room, &mut second, gone), Ok(()));
+    tick(&mut room);
+    let works = Handed {
+        works: true,
+        ..Handed::default()
+    };
+    hand(&mut room, &first, &works, 2);
+    second.got();
+    assert!(held.upgrade().is_none(), "다음 것을 받을 때 잊는다");
+
+    let gone = Order::DissolveCorps { army: old(B) };
+    assert_eq!(order(&mut room, &mut second, gone), Ok(()));
+    tick(&mut room);
+    let mut second = return_as(&mut room, &second, 7, "ben");
+    let mut got = heard(&mut second);
+    got.retain(|m| matches!(m, Heard::Handed(_)));
+    assert_eq!(got, [Heard::Handed(vec![])], "생산만 듣는다");
 }
 
 /// 되풀이할 수 있는 무작위 수(splitmix64). 검사에서만 쓴다.

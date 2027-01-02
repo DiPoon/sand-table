@@ -92,6 +92,8 @@ export type Told =
   | { kind: "state"; state: ConnState; wired: boolean; generation: number }
   /** The server is there, and holds this connection open until who leads the nation answers whether they let us in. */
   | { kind: "asking" }
+  /** They let us in. The match shows once the staff has loaded: on a slow connection that is a while yet. */
+  | { kind: "letIn" }
   /**
    * A message of the server for the page: any but the results of the staff's own marches. With a
    * view, the plan the staff made of it. `at` is when it came in (ms since the epoch), `answered`
@@ -220,12 +222,16 @@ export class Line implements LinePort {
   private asked = false;
   /** The server let us in on this connection. */
   private seated = false;
+  /** Who leads the nation has to let us in: we are new to it, or the server says that it waits for them. */
+  private asks = false;
   /** Until then the one who took the faction may be ourselves ({@link DOUBT_MS}). */
   private doubtUntil = -Infinity;
   private seq = LINE_SEQ;
   /** When the staff last failed. */
   private staffFailed = -Infinity;
   private staffBroken = false;
+  /** The last time it failed it had not even started. */
+  private neverStarted = false;
   /**
    * Marches and halts of the staff whose results are still to come, with the tick they were to be
    * applied in, -1 until accepted, and what they are. Nobody asked for them one by one.
@@ -600,7 +606,10 @@ export class Line implements LinePort {
     if (this.staffBroken) return;
     console.error("the staff stopped:", error);
     const now = Date.now();
-    if (now - this.staffFailed < STAFF_TRIAL_MS) {
+    // On a slow connection it takes longer than that to find out that its file does not come.
+    const again = now - this.staffFailed < STAFF_TRIAL_MS || (!ran && this.neverStarted);
+    this.neverStarted = !ran;
+    if (again) {
       // What is kept may be what makes it fail: a reload starts over with an empty plan. A staff
       // that never started has not read it.
       if (ran) this.keep(new Uint8Array(), true);
@@ -667,6 +676,7 @@ export class Line implements LinePort {
     if (this.asked && !this.token) this.doubtUntil = Date.now() + DOUBT_MS;
     this.asked = false;
     this.seated = false;
+    this.asks = this.beside && !this.token;
     this.fatalError = null;
     this.generation++;
     this.setState("connecting");
@@ -715,7 +725,10 @@ export class Line implements LinePort {
     if (msg.case === "alive") {
       if (this.seated) return;
       this.expect(this.joinMs); // who leads the nation has yet to answer whether they let us in
-      if (this.beside) this.tell({ kind: "asking" });
+      if (this.beside) {
+        this.asks = true;
+        this.tell({ kind: "asking" });
+      }
       return;
     }
     if (msg.case === "snapshot" && !this.listening) {
@@ -731,6 +744,7 @@ export class Line implements LinePort {
     if (msg.case === "commandResult") return this.result(msg.value, bytes, at);
     if (msg.case === "matchStatus") this.follow(msg.value);
     if (msg.case === "welcome") {
+      if (!this.seated && this.asks) this.tell({ kind: "letIn" });
       this.seated = true;
       this.doubtUntil = -Infinity;
       this.match = msg.value.matchKey;

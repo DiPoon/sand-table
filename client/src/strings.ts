@@ -143,6 +143,7 @@ export const S = {
   },
   asking: {
     wait: (name: string) => `${subject(name || "그 나라의 사람")} 받아 주기를 기다립니다`,
+    letIn: "함께 맡게 됐습니다. 판을 불러오는 중입니다…",
     stop: "그만두기",
   },
   // The title, which the join screen opens with

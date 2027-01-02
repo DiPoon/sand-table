@@ -461,6 +461,22 @@ impl Room {
         if let Some(taker) = seats.get_mut(news.to.index()) {
             taker.unread.extend(moved);
         }
+        let seat = news.to;
+        self.forget_gone(Place { faction, seat });
+    }
+
+    /// 곁에 둔 것 가운데 이 사람이 이제 맡고 있지 않은 것을 잊는다: 군단이 해체됐거나, 사단이 전멸했거나 군단에 들었다. 다시
+    /// 들려줘도 표에서 옮겨 올 것이 없다([`Crew::before`]). 읽었다고 하지 않는 접속에 끝없이 쌓이지 않게 한다: 남는 것은
+    /// 아무리 많아도 지금 맡은 것의 수만큼이다.
+    fn forget_gone(&mut self, place: Place) {
+        let nation = &mut self.nations[place.faction.index()];
+        let Some(seat) = nation.seats.get_mut(place.seat.index()) else {
+            return;
+        };
+        for unread in &mut seat.unread {
+            unread.news.what = nation.crew.held_of(&unread.news.what, place.seat);
+        }
+        seat.unread.retain(|unread| !unread.news.what.is_empty());
     }
 
     /// 넘겨받은 것 가운데 이 접속에 아직 말하지 않은 것을 하나씩 들려준다: 넘긴 사람의 그때 계획, 그것까지 넘어간 표, 넘어갔다는
@@ -769,6 +785,7 @@ impl Room {
     /// 끊기기 전에 넘겨받고 읽지 못한 것이 있으면 그것이 넘어오기 전의 표를 준다. 첫 스냅샷 뒤에 [`Room::tell_unread`]가 차례대로
     /// 이어 들려준다.
     pub(super) fn introduce_partners(&mut self, place: Place) {
+        self.forget_gone(place);
         for unread in &mut self.seat_mut(place).unread {
             unread.number = None; // 앞의 접속에 말한 것이다
         }
