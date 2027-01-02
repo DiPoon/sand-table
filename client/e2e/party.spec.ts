@@ -266,6 +266,13 @@ test("two lead one nation, from the first page to coming back", async ({ browser
     await expect(list.locator("option", { hasText: "영희 · 끊김" }), "nothing goes to who is away").toBeDisabled();
     await expect(list.locator("option", { hasText: "민수" })).toBeEnabled();
     await a.keyboard.press("Escape");
+    // What they were given and have not read is not seen from here, so it does not say that there is none.
+    await card(a, 3).click();
+    const said = a.locator(".armybar .summary-line");
+    await expect(said).toHaveText("넘긴 작전이 있으면 영희가 돌아올 때 이어집니다");
+    expect(await said.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    await shot(a, "kept-for-them");
+    await a.keyboard.press("Escape");
     await row.getByRole("button", { name: "영희의 군단 이어받기" }).click();
     await expect(a.locator(".army-holder")).toHaveCount(0);
     await expect(row).toHaveCount(0);

@@ -35,7 +35,8 @@ impl Room {
     pub(super) fn acting_commander(&self, faction: FactionId) -> SeatId {
         let nation = &self.nations[faction.index()];
         let commander = nation.crew.commander;
-        if self.is_here(&nation.seats[commander.index()]) {
+        let seat = nation.seats.get(commander.index());
+        if seat.is_some_and(|seat| self.is_here(seat)) {
             return commander;
         }
         let seats = nation.seats.iter().enumerate();
@@ -48,7 +49,10 @@ impl Room {
     pub(super) fn acting_personnel(&self, faction: FactionId) -> SeatId {
         let nation = &self.nations[faction.index()];
         let named = nation.crew.personnel;
-        let here = named.filter(|seat| self.is_here(&nation.seats[seat.index()]));
+        let here = named.filter(|seat| {
+            let seat = nation.seats.get(seat.index());
+            seat.is_some_and(|seat| self.is_here(seat))
+        });
         here.unwrap_or_else(|| self.acting_commander(faction))
     }
 
@@ -186,7 +190,9 @@ impl Room {
 
     /// 답할 사람이 다 떠난 나라에서 기다리던 청을 돌려보낸다. 이제 그 나라에는 청하지 않고 앉을 수 있다.
     pub fn turn_away_unanswered(&mut self, faction: FactionId) {
-        let nation = &mut self.nations[faction.index()];
+        let Some(nation) = self.nations.get_mut(faction.index()) else {
+            return; // 그사이에 지도가 바뀌었다
+        };
         if !nation.is_deserted() {
             return;
         }
@@ -353,8 +359,8 @@ impl Room {
                 what,
                 away: false,
             };
-            let giver = &mut self.nations[index].seats[from.index()];
-            if giver.player.is_none() {
+            let giver = self.nations[index].seats.get_mut(from.index());
+            if let Some(giver) = giver.filter(|giver| giver.player.is_none()) {
                 giver.missed.push(HandedOver {
                     away: true,
                     ..news.clone()
@@ -431,7 +437,9 @@ impl Room {
     /// 그 앞 사람의 계획째로 옮긴다.
     fn set_aside(&mut self, faction: FactionId, news: &HandedOver) {
         let seats = &mut self.nations[faction.index()].seats;
-        let giver = &mut seats[news.from.index()];
+        let Some(giver) = seats.get_mut(news.from.index()) else {
+            return;
+        };
         let mut rest = news.what.clone();
         let mut moved = Vec::new();
         for unread in &mut giver.unread {
@@ -452,9 +460,12 @@ impl Room {
             },
             plans,
             nth: None,
+            answers: 0,
         });
         // 주는 사람의 것에서 떼어 왔으므로, 거듭 주고받아도 하나는 한 사람의 곁에만 있다.
-        seats[news.to.index()].unread.extend(moved);
+        if let Some(taker) = seats.get_mut(news.to.index()) {
+            taker.unread.extend(moved);
+        }
     }
 
     /// 넘겨받은 것 가운데 이 접속에 아직 말하지 않은 것을 하나씩 들려준다: 넘긴 사람의 그때 계획, 그것까지 넘어간 표, 넘어갔다는
@@ -472,7 +483,9 @@ impl Room {
         }
         for (i, Unread { news, plans, .. }) in unread.into_iter().enumerate() {
             let from = news.from;
-            let now = self.nations[faction.index()].seats[from.index()].plans();
+            // 넘긴 사람이 그사이에 나가 자리가 없어졌을 수 있다. 그러면 지금의 계획은 없다.
+            let giver = self.nations[faction.index()].seats.get(from.index());
+            let now = giver.map_or_else(|| Arc::from([]), Seat::plans);
             let old = now != plans;
             if old {
                 self.send(place, Outgoing::PartnerPlans { seat: from, plans });
@@ -763,11 +776,13 @@ impl Room {
     pub(super) fn introduce_partners(&mut self, place: Place) {
         for unread in &mut self.seat_mut(place).unread {
             unread.nth = None; // 앞의 접속에 말한 것이다
+            unread.answers = 0;
         }
         let before = self.tables_before(place, &self.seat_at(place).unread);
         let nation = &self.nations[place.faction.index()];
         let version = nation.version;
-        if nation.seats.len() > 1 {
+        // 혼자 남았어도, 떠난 사람에게서 받고 읽지 못한 것이 있으면 그 앞의 표부터 말한다.
+        if nation.seats.len() > 1 || !before.is_empty() {
             let others = nation.seats.iter().enumerate();
             let others = others.map(|(i, seat)| (SeatId::from_index(i), seat));
             let others = others.filter(|&(seat, _)| seat != place.seat);
@@ -823,9 +838,20 @@ impl Room {
             name: seat.name.clone(),
             present: seat.player.is_some(),
         };
+        let mut seats: Vec<_> = seats.filter(|(_, seat)| seat.used).map(info).collect();
+        // 넘어오기 전의 표에는 이제 없는 자리가 있을 수 있다. 받는 쪽의 참모는 적힌 자리의 계획만 본다.
+        for seat in crew.holders() {
+            if seats.iter().all(|info| info.seat != seat) {
+                seats.push(SeatInfo {
+                    seat,
+                    name: String::new(),
+                    present: false,
+                });
+            }
+        }
         Charges {
             tick: self.state.tick,
-            seats: seats.filter(|(_, seat)| seat.used).map(info).collect(),
+            seats,
             commander: crew.commander,
             personnel: crew.personnel,
             acting_commander: self.acting_commander(faction),

@@ -115,7 +115,8 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
-    /// 접속에 보낸 [`Outgoing::HandedOver`]가 `nth`번째 것까지 클라이언트에 닿았다. 같은 말이 여러 번 올 수 있다.
+    /// 접속에 보낸 [`Outgoing::HandedOver`]가 `nth`번째 것까지 클라이언트에 닿았다. 그 뒤로 접속이 살아 있는 동안 1초쯤마다
+    /// 같은 말이 다시 온다.
     HeardHandOver {
         /// 접속.
         client: ClientId,
@@ -1072,7 +1073,8 @@ impl Room {
     }
 
     fn player_mut(&mut self, place: Place) -> Option<&mut Player> {
-        self.seat_mut(place).player.as_mut()
+        let nation = self.nations.get_mut(place.faction.index())?;
+        nation.seats.get_mut(place.seat.index())?.player.as_mut()
     }
 
     /// 자리마다, 비었든 찼든. 진영 번호 순이고, 한 진영 안에서는 자리 순이다.
@@ -1250,7 +1252,9 @@ impl Room {
 
     /// 이 자리의 사람이 돌아오기를 그만 기다린다. 이제 끊긴 사람이다.
     pub fn stop_awaiting(&mut self, place: Place) {
-        let Some(departed) = &mut self.seat_mut(place).departed else {
+        let nation = self.nations.get_mut(place.faction.index());
+        let seat = nation.and_then(|nation| nation.seats.get_mut(place.seat.index()));
+        let Some(departed) = seat.and_then(|seat| seat.departed.as_mut()) else {
             return;
         };
         departed.awaited = false;
@@ -1454,6 +1458,14 @@ impl Room {
                     && let Some(player) = self.player_mut(place)
                 {
                     player.heard = nth;
+                    let unread = &mut self.seat_mut(place).unread;
+                    for reached in unread
+                        .iter_mut()
+                        .filter(|u| u.nth.is_some_and(|n| n <= nth))
+                    {
+                        reached.answers += 1;
+                    }
+                    unread.retain(|unread| !unread.is_settled());
                 }
             }
             Event::Quiet { client, quiet } => {
