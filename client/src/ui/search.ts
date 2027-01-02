@@ -94,6 +94,11 @@ export class Call {
     document.title = this.title;
   }
 
+  /** It is about something else by now: no reason for another sound. */
+  retitle(text: string) {
+    if (document.title !== this.title) document.title = text;
+  }
+
   ring(text: string) {
     if (!document.hidden) return;
     document.title = text;

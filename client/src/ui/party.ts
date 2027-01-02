@@ -138,8 +138,15 @@ export function rowsOf(store: Store): PartyRow[] {
     const seat = seatOf(name);
     return seat && charge && S.charge.returns(name, !isNothing(charge.allOf(seat.seat)));
   };
+  // The seat that somebody new gets is that of who is away, if there is one (Room::free_seat). In a match that runs it is not given
+  // while anything is left to them.
+  const given = charge?.others.find((p) => !p.present && p.name && (!running || isNothing(charge.allOf(p.seat))));
+  const asks = (name: string) => {
+    const place = nation?.name || nation?.key || "?";
+    return given ? S.charge.asksForSeat(name, place, given.name) : S.charge.asks(name, place);
+  };
   const rows = requests.map(({ request, name }): PartyRow => ({
-    key: `request ${request}`, text: claims(name) ?? S.charge.asks(name, nation?.name || nation?.key || "?"),
+    key: `request ${request}`, text: claims(name) ?? asks(name),
     buttons: [
       { label: seatOf(name) ? S.charge.giveBack : S.charge.accept, primary: true, act: (actions) => actions.answer(request, true) },
       { label: S.charge.refuse, act: (actions) => actions.answer(request, false) },

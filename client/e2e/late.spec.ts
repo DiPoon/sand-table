@@ -94,6 +94,36 @@ async function moves(page: Page, name: string) {
   await page.setViewportSize({ width: 1280, height: 760 });
 }
 
+/** Two ask for the nation of `a`, whose match has another one led by an opponent, and one of them is let in. */
+async function filled(browser: Browser, a: Page) {
+  const [c, d] = [await open(browser), await open(browser)];
+  const title = await a.title();
+  await hide(a, true);
+  for (const [page, name] of [[c, "영희"], [d, "서연"]] as const) {
+    await come(page, name);
+    await page.locator(".faction", { hasText: "민수" }).click();
+    await asks(page).click();
+    await expect(a).toHaveTitle(`${name}${name === "영희" ? "가" : "이"} 들어오기를 청합니다`);
+  }
+  await d.getByRole("button", { name: "그만두기" }).click();
+  await expect(a, "of who still asks").toHaveTitle("영희가 들어오기를 청합니다");
+  await c.getByRole("button", { name: "그만두기" }).click();
+  await expect(a).toHaveTitle(title);
+  await hide(a, false);
+
+  await c.locator(".faction", { hasText: "민수" }).click();
+  await d.locator(".faction", { hasText: "민수" }).click();
+  await asks(d).click();
+  await asks(a).click();
+  await d.waitForFunction(() => window.sandtable?.store.joined);
+  await expect(c.locator(".join-message")).toHaveText("고르던 나라에는 서연이 들어갔습니다. 다른 나라를 고르세요.", { timeout: 15_000 });
+  await expect(c.locator('.faction[aria-checked="true"]'), "the one way left is to their opponent, and not picked for them").toHaveCount(0);
+  await shot(c, "filled");
+  await d.getByRole("button", { name: "나가기", exact: true }).click();
+  await expect(c.locator(".join-message"), "there is room again").toBeEmpty({ timeout: 15_000 });
+  for (const page of [c, d]) await page.context().close();
+}
+
 test("a friend who comes late is let in, and the match goes on", async ({ browser }) => {
   const a = await open(browser);
   const b = await open(browser);
@@ -219,7 +249,8 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
     await expect(c.locator(".faction", { hasText: "민수" }), "the corps is there for who had it").toBeDisabled();
     await a.getByRole("button", { name: "서연의 군단 이어받기" }).click();
     await asks(c).click({ timeout: 15_000 });
-    await expect(row(a)).toContainText("지수가 프랑스를 함께 맡고 싶어 합니다");
+    await expect(row(a), "whose seat it is").toContainText("지수가 프랑스를 함께 맡고 싶어 합니다. 받으면 자리를 비운 서연의 자리에 앉습니다");
+    await shot(a, "asks-for-seat");
     await asks(a).click();
     await c.waitForFunction(() => window.sandtable?.store.joined);
     await expect(a.locator(".standstill"), "nobody waits for them now").toContainText("서연(프랑스)의 연결이 끊겨 판을 멈췄습니다. 재개를 누르면 이어집니다.");
@@ -228,7 +259,8 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
     await expect(b.locator(".join-message")).toHaveText("자리를 비운 사이 지수가 내 자리에 들어왔습니다.");
     await shot(b, "place-lost");
     await c.getByRole("button", { name: "나가기", exact: true }).click();
-    await asks(b).click({ timeout: 15_000 });
+    await expect(b.locator(".join-message"), "there is room again").toBeEmpty({ timeout: 15_000 });
+    await asks(b).click();
     await expect(row(a)).toContainText("서연이 프랑스를 함께 맡고 싶어 합니다");
     await asks(a).click();
     await b.waitForFunction(() => window.sandtable?.store.joined);
@@ -289,6 +321,7 @@ test("a friend who comes late is let in, and the match goes on", async ({ browse
       expect(await next, "nor does a double click answer the one after").toEqual([false, true]);
       await a.getByRole("button", { name: "거절" }).click();
       for (const page of [c, d]) await page.context().close();
+      if (more) await filled(browser, a);
       await a.locator(".renew").click();
       await a.getByRole("button", { name: "새 판을 엽니다" }).click();
       await expect(a.locator(".lobby")).toBeVisible();

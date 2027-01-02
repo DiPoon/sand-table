@@ -753,7 +753,11 @@ export class Game {
     this.calledFor = this.store.requests.map((r) => r.request);
     const fresh = this.store.requests.find((r) => !before.includes(r.request));
     if (fresh) this.call.ring(S.charge.asksTitle(fresh.name));
-    else if (before.length && !this.calledFor.length) this.call.hush();
+    else if (before.length) {
+      const last = this.store.requests.at(-1);
+      if (last) this.call.retitle(S.charge.asksTitle(last.name)); // whom it named may have given up
+      else this.call.hush();
+    }
   }
 
   /** Now, or when the player is back from another tab: what is up for some seconds would be gone by then. */

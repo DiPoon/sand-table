@@ -167,6 +167,20 @@ describe("the rows above the map", () => {
     expect(texts(store)).toEqual([S.charge.asks("철수", "청국"), S.charge.away("영희")]);
   });
 
+  it("say whose seat somebody new gets, if it is that of one who is away", () => {
+    const seats = NAMES.map((name, i) => ({ seat: i + 1, name, present: i === 0 }));
+    const all = { corps: [1, 2].map((armyId) => ({ corps: { armyId, founded: 0n }, seat: 1 })), divisions: [] };
+    const store = makeStore(1, table({ seats, ...all }));
+    store.requests = [{ request: 4, name: "철수" }];
+    expect(texts(store)).toEqual([S.charge.asksForSeat("철수", "청국", "영희")]);
+    expect(rowsOf(store)[0].buttons.map((b) => b.label)).toEqual([S.charge.accept, S.charge.refuse]);
+    // In the lobby it is given whatever they had.
+    const lobby = makeStore(1, table({ seats }));
+    lobby.status = { ...lobby.status!, phase: MatchPhase.LOBBY };
+    lobby.requests = store.requests;
+    expect(texts(lobby)).toEqual([S.charge.asksForSeat("철수", "청국", "영희")]);
+  });
+
   it("offer what is left by one who is away only to who deals things out", () => {
     const seats = (away: number) => NAMES.map((name, i) => ({ seat: i + 1, name, present: i + 1 !== away }));
     expect(texts(makeStore(1, table({ seats: seats(2) })))).toEqual([S.charge.away("영희")]);

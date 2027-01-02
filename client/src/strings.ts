@@ -1742,6 +1742,8 @@ export const S = {
     share: "맡을 군단",
     shareHint: "군단마다 맡을 사람을 고르세요. 시작한 뒤에도 바꿀 수 있습니다.",
     asks: (name: string, nation: string) => `${subject(name)} ${object(nation)} 함께 맡고 싶어 합니다`,
+    /** The same, where there is no seat for them but that of `lost`, who is away. */
+    asksForSeat: (name: string, nation: string, lost: string) => `${subject(name)} ${object(nation)} 함께 맡고 싶어 합니다. 받으면 자리를 비운 ${lost}의 자리에 앉습니다`,
     /** The title of the page, for who is in another tab. */
     asksTitle: (name: string) => `${subject(name)} 들어오기를 청합니다`,
     /** Somebody with the name of one who is away. `has`: something is left to them. */
