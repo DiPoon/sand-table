@@ -183,7 +183,8 @@ test("Europe is easy to read and cheap to draw", async ({ page, context }) => {
     const late = await context.newPage();
     await late.goto("/");
     const germany = late.locator('.faction[data-key="germany"]');
-    await expect(germany).toBeDisabled();
+    await expect(germany.locator(".faction-state")).toHaveText("함께 맡기"); // and by whom (late.spec.ts)
+    await expect(germany.locator(".faction-people")).not.toBeEmpty();
     await germany.hover({ force: true });
     await expect(late.locator(".join-caption")).toContainText("독일 · 땅");
     await late.close();

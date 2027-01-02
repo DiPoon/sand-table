@@ -702,6 +702,23 @@ fn a_beaten_nation_and_a_finished_match_take_nobody_new() {
     assert!(slot(&room).shares);
 }
 
+/// 거절당했어도 그 뒤에 앉은 사람은, 나갔다 오면 바로 다시 청할 수 있다.
+#[test]
+fn who_was_let_in_after_all_is_not_held_to_an_old_refusal() {
+    let mut room = open(None);
+    let [mut first, mut second] = playing(&mut room);
+    second.got();
+    press(&mut room, Event::Leave { client: second.id });
+    ask(&mut room, 3, "ben");
+    answer(&mut room, &first, 2, false);
+    // 청하는 것과 따로, 토큰으로는 바로 돌아온다.
+    let second = walk_in(&mut room, 4, "ben", &second.token);
+    press(&mut room, Event::Quit { client: second.id });
+    first.got();
+    ask(&mut room, 5, "ben");
+    assert_eq!(requests(&first.got()), [(3, "ben".into())]);
+}
+
 /// 흐르는 판에서 거절당한 사람은 루프가 됐다고 할 때까지 그 이름으로 다시 청하지 못한다. 다른 이름과 대기실은 그대로다.
 #[test]
 fn who_was_turned_down_waits_before_asking_again() {
@@ -712,22 +729,25 @@ fn who_was_turned_down_waits_before_asking_again() {
     first.got();
     ask(&mut room, 3, "ben");
     assert_eq!(requests(&first.got()), [(2, "ben".into())]);
-    press(&mut room, Event::Start { client: first.id });
     answer(&mut room, &first, 2, false);
+    press(&mut room, Event::Start { client: first.id });
+    ask(&mut room, 7, "ben");
+    assert_eq!(requests(&first.got()), [(3, "ben".into())], "대기실의 거절");
+    answer(&mut room, &first, 3, false);
     first.got();
 
     let again = ask(&mut room, 4, "ben").error();
     assert_eq!(again, Some(ErrorCode::JoinRefused));
     assert_eq!(requests(&first.got()), []);
     ask(&mut room, 5, "eve");
-    assert_eq!(requests(&first.got()), [(3, "eve".into())]);
+    assert_eq!(requests(&first.got()), [(4, "eve".into())]);
     for request in room.declined() {
         room.forgive(request);
     }
     ask(&mut room, 6, "ben");
     assert_eq!(requests(&first.got()).len(), 2);
     // 새 판에서는 앞 판의 거절을 잊는다.
-    answer(&mut room, &first, 4, false);
+    answer(&mut room, &first, 5, false);
     press(&mut room, Event::Rematch { client: first.id });
     room.rematch().unwrap();
     assert!(room.declined().is_empty());

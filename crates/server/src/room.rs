@@ -1502,6 +1502,9 @@ impl Room {
                 self.seat_mut(only).departed = None;
             }
         }
+        // 받아 준 사람이다. 전의 거절로 막지 않는다.
+        let declined = &mut self.nations[faction].declined;
+        declined.retain(|(_, declined)| *declined != name);
         let seat = self.seat_mut(place);
         seat.used = true;
         seat.quit = false;

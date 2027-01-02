@@ -71,7 +71,7 @@ impl Room {
             asking, declined, ..
         } = &mut self.nations[faction.index()];
         // 지휘하는 사람을 거듭 부르지 못하게 한다. 이름을 바꾸면 지나가므로, 막는 것이 아니라 줄이는 것이다.
-        if self.phase == Phase::Running && declined.iter().any(|(_, name)| *name == caller.name) {
+        if declined.iter().any(|(_, name)| *name == caller.name) {
             let why = "the request was turned down a moment ago";
             caller.refuse(ErrorCode::JoinRefused, why);
             return;
@@ -169,8 +169,10 @@ impl Room {
         }
         let Asking { caller, .. } = self.nations[faction.index()].asking.remove(at);
         if !accept {
-            let declined = &mut self.nations[faction.index()].declined;
-            declined.push((request, caller.name.clone()));
+            if self.phase == Phase::Running {
+                let declined = &mut self.nations[faction.index()].declined;
+                declined.push((request, caller.name.clone()));
+            }
             caller.refuse(ErrorCode::JoinRefused, "the request was turned down");
             return;
         }
