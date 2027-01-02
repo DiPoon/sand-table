@@ -14,7 +14,7 @@ use common::match_dir;
 use persist::{CommandLog, Header, LOG_FILE};
 use server::crew::{Handed, Place, SeatId};
 use server::maps::{Map, Maps};
-use server::message::{Charges, ErrorCode, Outgoing, Phase, Status};
+use server::message::{Charges, ErrorCode, Outgoing, Pause, Phase, Status};
 use server::outbox::{self, OUTBOX_CAPACITY, Queue};
 use server::room::{ClientId, Event, Room, RoomConfig};
 use server::seat::SEAT_CAPACITY;
@@ -85,6 +85,8 @@ struct Person {
     requests: Vec<u32>,
     /// 마지막 `Welcome` 뒤에 온 친구의 계획의 수.
     partner_plans: usize,
+    /// 마지막 `Welcome` 뒤에 들은, 무엇이 넘어갔다는 알림의 수.
+    handed: usize,
     /// 마지막 `Welcome`이 돌려준 계획.
     kept: Option<Kept>,
     welcomes: usize,
@@ -142,6 +144,7 @@ impl Person {
             charges: None,
             requests: Vec::new(),
             partner_plans: 0,
+            handed: 0,
             kept: None,
             welcomes: 0,
             provinces: None,
@@ -175,6 +178,7 @@ impl Person {
                     self.charges = None;
                     self.requests.clear();
                     self.partner_plans = 0;
+                    self.handed = 0;
                     self.kept = kept_plans;
                     self.token = token;
                     self.status = Some(status);
@@ -189,7 +193,8 @@ impl Person {
                     self.requests = asking.iter().map(|a| a.request).collect();
                 }
                 Outgoing::PartnerPlans { .. } => self.partner_plans += 1,
-                Outgoing::Delta(_) | Outgoing::CommandResult { .. } | Outgoing::HandedOver(_) => {}
+                Outgoing::HandedOver(_) => self.handed += 1,
+                Outgoing::Delta(_) | Outgoing::CommandResult { .. } => {}
             }
         }
     }
@@ -924,6 +929,115 @@ fn who_moves_answers_nobody_and_owns_the_new_nation() {
     // 떠난 나라에는 아무 자취가 없다.
     let a = room.info().borrow().factions[0].clone();
     assert_eq!((a.player, a.away), (None, None));
+}
+
+/// 먼저 앉은 사람이 나가 둘째 자리만 남은 나라도 누가 맡은 나라다. 옮겨 앉지 못한다.
+#[test]
+fn a_nation_led_from_its_second_seat_is_taken() {
+    for quit in [true, false] {
+        let mut room = open("three", None);
+        let [ann, mut ben, mut bob] = shared(&mut room);
+        let client = ann.id;
+        let event = if quit {
+            Event::Quit { client }
+        } else {
+            Event::Leave { client }
+        };
+        handle(&mut room, event);
+        take(&mut room, &bob, "a");
+        assert_eq!(bob.error(), Some((ErrorCode::FactionTaken, false)));
+        assert_eq!(bob.at(), ("three", "b"));
+        assert_eq!(ben.at(), ("three", "a"));
+        assert_eq!(ben.seat, 2);
+    }
+}
+
+/// 지도를 바꾸면 사람마다 적힌 나라도 새 지도의 번호가 된다. 판을 멈춘 까닭에 그 사람의 이름이 나온다.
+#[test]
+fn who_is_quiet_is_named_in_the_new_nation() {
+    let mut room = open("three", None);
+    let cal = Person::hello(&mut room, 1, "cal", "c", None);
+    let mut bob = Person::hello(&mut room, 2, "bob", "b", None);
+    pick(&mut room, &cal, "two");
+    assert_eq!(bob.at(), ("two", "b"));
+    let (client, quiet) = (cal.id, true);
+    handle(&mut room, Event::Quiet { client, quiet });
+    start(&mut room, &cal);
+    let Some(Pause::Lost(person)) = bob.status().paused.clone() else {
+        panic!("{:?}", bob.status());
+    };
+    assert_eq!(person.place, Place::first(FactionId::from_index(0)));
+    assert_eq!(person.name, "cal");
+}
+
+/// 총사령관이 옮겨 간 것을, 전에 그 자리에 앉았다 끊긴 사람이 제 일을 넘긴 것으로 적지 않는다. 그 사람이 돌아와도 총사령관은
+/// 남은 사람이다.
+#[test]
+fn who_sat_there_before_does_not_take_the_command_of_who_moved() {
+    let mut room = open("three", None);
+    let eve = Person::hello(&mut room, 1, "eve", "a", None);
+    handle(&mut room, Event::Leave { client: eve.id });
+    let mut ann = Person::hello(&mut room, 2, "ann", "a", None);
+    let mut ben = Person::ask(&mut room, 3, "ben", "a");
+    accept(&mut room, &mut ann);
+    take(&mut room, &ann, "c");
+    let mut eve = Person::ask(&mut room, 4, "eve", "a");
+    accept(&mut room, &mut ben);
+    assert_eq!(table(&mut eve).1, ben.seat);
+}
+
+/// 모두 끊긴 나라로 옮겨 앉은 사람은, 그 자리에서 전에 넘어간 것을 제 일처럼 듣지 않는다.
+#[test]
+fn who_moves_to_an_abandoned_nation_is_not_told_of_the_past() {
+    let mut room = open("three", None);
+    let [ann, ben, mut bob] = shared(&mut room);
+    handle(&mut room, Event::Leave { client: ann.id });
+    give_works(&mut room, &ben);
+    handle(&mut room, Event::Leave { client: ben.id });
+    take(&mut room, &bob, "a");
+    assert_eq!(bob.at(), ("three", "a"));
+    assert_eq!((bob.seat, bob.handed), (1, 0));
+}
+
+/// 거기 적힌 이름은 그 사람의 것이 되고, 서버가 갑자기 죽었다 살아나도 그렇다.
+#[test]
+fn who_moves_to_an_abandoned_nation_is_written_down() {
+    let dir = match_dir();
+    let mut room = open("three", Some(dir.path()));
+    let [ann, ben, bob] = shared(&mut room);
+    for client in [ann.id, ben.id] {
+        handle(&mut room, Event::Leave { client });
+    }
+    take(&mut room, &bob, "a");
+    start(&mut room, &bob);
+    for _ in 0..4 {
+        room.tick().unwrap(); // 기록이 디스크에 닿을 때까지
+    }
+    drop(room);
+
+    let mut room = open("three", Some(dir.path()));
+    let mut ben = Person::hello(&mut room, 1, "ben", "a", None);
+    assert_eq!(ben.seat, 2);
+    assert_eq!(table(&mut ben).0, people([("bob", false), ("ben", true)]));
+}
+
+/// 지도를 바꾸고 아무것도 나누지 않은 채 시작해도, 서버가 죽었다 살아나면 저마다 제자리로 돌아온다.
+#[test]
+fn a_new_map_started_at_once_remembers_who_shares() {
+    let dir = match_dir();
+    let mut room = open("three", Some(dir.path()));
+    let [ann, _ben, _bob] = shared(&mut room);
+    pick(&mut room, &ann, "two");
+    start(&mut room, &ann);
+    for _ in 0..4 {
+        room.tick().unwrap(); // 기록이 디스크에 닿을 때까지
+    }
+    drop(room);
+
+    let mut room = open("three", Some(dir.path()));
+    let mut ben = Person::hello(&mut room, 1, "ben", "x", None);
+    assert_eq!(ben.at(), ("two", "x"));
+    assert_eq!(ben.seat, 2);
 }
 
 /// 지도를 정해 연 방에도 함께 앉는다. 하나가 새로 고치는 사이에는 남이 다른 지도로 열지 못한다.

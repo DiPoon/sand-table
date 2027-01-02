@@ -56,6 +56,8 @@ export class Lobby {
   private readonly note: HTMLElement;
   /** The map was changed while this page was in the lobby. */
   private moved = false;
+  /** And what several had dealt out among them went with the old one. */
+  private undealt = false;
   /** Why the last press did nothing, and what it was about: once that is another, it is no longer true. */
   private refusal = "";
   private about = "";
@@ -132,7 +134,8 @@ export class Lobby {
   }
 
   /** A snapshot came. `same`: of the match that was there before, so that what was asked for on the last connection may be lost. */
-  arrived(scenario: string, same: boolean) {
+  arrived(scenario: string, same: boolean, shared: boolean) {
+    if (!same) this.undealt = shared;
     if (same || scenario === this.coming) this.coming = "";
   }
 
@@ -163,7 +166,7 @@ export class Lobby {
     this.about = about;
     const nation = st!.faction(factionId);
     const map = S.maps[status!.scenario] ?? status!.scenario;
-    const news = this.moved ? S.map.changed(map, nation?.name || nation?.key || "", timeLimit ? lasts(timeLimit) : "") : "";
+    const news = this.moved ? S.map.changed(map, nation?.name || nation?.key || "", timeLimit ? lasts(timeLimit) : "", this.undealt && !!store.charge) : "";
     const text = this.refusal || news;
     if (this.note.textContent !== text) this.note.textContent = text;
     this.note.classList.toggle("error", !!this.refusal);

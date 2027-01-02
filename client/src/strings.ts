@@ -125,6 +125,8 @@ export const S = {
     limitBack: (lasts: string) => `제한 시간은 이 지도의 처음 값(${lasts})으로 돌아갔습니다.`,
     /** Of a match that nobody is in. */
     goOn: "이어서 하기",
+    /** To one who was away while the map was changed, and whom a partner took along to another nation. */
+    movedSeat: (nation: string) => `지도가 바뀌어 내 자리는 이제 ${nation}입니다. 함께 맡기를 누르면 돌아갑니다.`,
     drop: "그만두고 처음으로",
     dropAsk: "하던 판을 그만두시겠습니까?",
     /** Where it was not played in this browser. */
@@ -162,7 +164,7 @@ export const S = {
     nations: (n: number) => `나라 ${n}곳`,
     hostOnly: "지도는 호스트만 바꿀 수 있습니다",
     /** To everybody in the lobby: the nation may be another one now, and how long it lasts is as the map has it. */
-    changed: (map: string, nation: string, lasts: string) => `지도가 바뀌었습니다: ${map}. 내 나라는 ${nation}입니다. 제한 시간은 ${lasts ? `${lasts}입니다` : "없습니다"}.`,
+    changed: (map: string, nation: string, lasts: string, shared: boolean) => `지도가 바뀌었습니다: ${map}. 내 나라는 ${nation}입니다. 제한 시간은 ${lasts ? `${lasts}입니다` : "없습니다"}.${shared ? " 맡을 군단은 다시 나누세요." : ""}`,
     /** To the host, when some maps have fewer nations than are led. `shared`: some by several people. */
     tooFew: (nations: number, shared: boolean) => `대기실에 ${shared ? `사람이 앉은 나라가 ${nations}곳` : `${nations}명이`} 있어, 나라가 그보다 적은 지도는 고를 수 없습니다.`,
   },

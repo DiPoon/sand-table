@@ -70,6 +70,11 @@ describe("who leads what", () => {
     expect(note(1)).toContain("1개");
     expect(note(2)).toBe("");
     expect(splitNote(store, (d) => [10, 11].includes(d.id))).toBe("");
+    // With one warship of two the division goes on, on whichever side the other is.
+    store.escorts = [{ ...convoy, ships: [10, 9] }];
+    const giving = (...ids: number[]) => splitNote(store, (d) => ids.includes(d.id));
+    expect([giving(10), giving(9), giving(10, 11)]).toEqual(["", "", ""]);
+    expect([giving(10, 9), giving(11)].every((text) => text.includes("1개"))).toBe(true);
     store.escorts = [{ ...convoy, sailing: true }];
     expect(note(1)).toBe("");
     const left = { ...division(store, 11), unguarded: true };

@@ -324,8 +324,12 @@ impl Staff {
     ) -> (Self, Vec<ArmyId>) {
         let seen = charge.narrow(view);
         let (mut staff, gone) = Self::begin(map, faction, &seen, pending, plans, beside);
-        let parted = plans.map(|plans| charge.parted_escorts(view, &plans.fleets.escorts));
-        if let Some(parted) = parted.filter(|parted| !parted.is_empty()) {
+        let Some(plans) = plans else {
+            return (staff, gone);
+        };
+        let (parted, given) = charge.parted_escorts(view, &plans.fleets.escorts);
+        staff.desk.fleets.leave_escort(&given);
+        if !parted.is_empty() {
             for escort in &parted {
                 staff.desk.fleets.leave_escort(&escort.ships);
                 staff.desk.fleets.leave_escort(&escort.troops);
