@@ -66,6 +66,8 @@ test("three lead one nation: one commands, one deals out, and who is lost stops 
     if (await paused(a)) await resume(a);
     await expect(a.locator(".topbar .player")).toContainText(["민수호스트 · 수진"]);
     await expect(chip(a), "two are named as ever").toHaveCount(0);
+    const named = await a.locator(".topbar .player.self").evaluate((e) => [e.tagName, e.className, e.textContent, [...e.children].map((c) => `${c.tagName} ${c.className}`)]);
+    expect(named).toEqual(["SPAN", "player self", "민수호스트 · 수진", ["SPAN swatch", "SPAN tag"]]);
     two = await bar(a);
     await come(c, "영희");
     await accept(a).click();
@@ -133,6 +135,7 @@ test("three lead one nation: one commands, one deals out, and who is lost stops 
     await c.goto("/");
     await expect(c.locator(".banner.asking"), "they ask anew, and which of the two answers is not theirs to know").toContainText("그 나라의 사람이 받아 주기를 기다립니다");
     await expect(row(b, "영희가 프랑스를 함께 맡고 싶어 합니다")).toBeVisible();
+    await expect(c.locator(".banner.asking")).toBeVisible();
     await shot(c, "removed");
     await row(b, "영희가").getByRole("button", { name: "거절" }).click();
     await expect(c.locator(".join-message")).not.toBeEmpty();

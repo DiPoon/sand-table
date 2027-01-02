@@ -423,10 +423,6 @@ impl Room {
         }
         let place = Place { faction, seat };
         tracing::info!(name = %self.seat_at(place).name, "removed from the faction");
-        // 그 자리의 차례는 이제 이름으로만 찾는다. 다음에 앉는 사람의 것이 되지 않게 한다.
-        for turn in self.turns.iter_mut().filter(|t| t.place == Some(place)) {
-            turn.place = None;
-        }
         self.clear_seat(place, by);
         self.status_dirty = true;
     }

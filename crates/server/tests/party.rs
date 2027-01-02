@@ -2229,6 +2229,16 @@ fn a_nation_of_three_plays_on_until_nobody_is_left() {
     for silent in [false, true] {
         let mut room = open(None);
         let people = three(&mut room);
+        // 상대가 남아 있어도 그렇다.
+        let (id, name, faction, token, beside) = (9, "foe", "f2", "", false);
+        let foe = Hello {
+            id,
+            name,
+            faction,
+            token,
+            beside,
+        };
+        let _foe = hello(&mut room, &foe);
         for (i, client) in people.iter().map(|c| c.id).enumerate() {
             assert!(room.is_running(), "{i}, silent {silent}");
             if silent {
@@ -2305,6 +2315,7 @@ fn the_commander_names_who_deals_out() {
     // 총사령관이 아닌 사람, 빈 자리, 저 자신은 임명하지 못한다.
     first.got();
     appoint(&mut room, &second, Some(2));
+    appoint(&mut room, &second, Some(3));
     appoint(&mut room, &first, Some(4));
     appoint(&mut room, &first, Some(1));
     assert_eq!(first.got(), []);
