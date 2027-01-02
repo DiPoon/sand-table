@@ -632,6 +632,14 @@ mod tests {
         }
     }
 
+    /// 방의 요약이 `seen`이 될 때까지 기다려, 그때의 요약을 돌려준다. 그사이의 요약을 놓치지 않고, 시간을 재지 않는다.
+    async fn until(handle: &RoomHandle, seen: impl Fn(&Info) -> bool) -> Info {
+        let mut info = handle.info.clone();
+        let wait = info.wait_for(|info| seen(info));
+        let found = tokio::time::timeout(Duration::from_secs(60), wait).await;
+        found.unwrap().unwrap().clone()
+    }
+
     fn drain(queue: &mut outbox::Queue) -> Vec<Outgoing> {
         let mut got = Vec::new();
         while let Ok(message) = queue.try_recv() {
@@ -700,17 +708,12 @@ mod tests {
         let room = search_room(&["first"], Duration::from_secs(3600));
         let (handle, task) = spawn(room, std::future::pending());
         let _host = press(&handle, HOST, String::new(), true).await;
+        // `Welcome`은 요약보다 먼저 온다. 기다리지 않으면 누르기 전의 지도를 보고 벌써 돌아갔다고 여긴다.
+        until(&handle, |info| info.scenario == "sample" && info.searching).await;
         assert!(handle.send(Event::Leave { client: HOST }).await);
         // 방이 제 일로 바뀌기를 기다린다: 여기서 말을 걸면 그 말이 지도를 바꾸게 할 수 있다.
-        let back = async {
-            while handle.info().scenario != "first" {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(60), back)
-            .await
-            .unwrap();
-        assert!(!handle.info().searching);
+        let back = until(&handle, |info| info.scenario == "first").await;
+        assert!(!back.searching);
         task.abort();
     }
 
@@ -749,15 +752,8 @@ mod tests {
         assert!(handle.send(Event::Leave { client: HOST }).await);
         let left = Instant::now();
         assert!(handle.send(Event::Quit { client: GUEST }).await);
-        let back = async {
-            while handle.info().scenario != "first" {
-                assert_eq!(handle.info().phase, Phase::Ended);
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(60), back)
-            .await
-            .unwrap();
+        let next = until(&handle, |info| info.phase != Phase::Ended).await;
+        assert_eq!(next.scenario, "first");
         assert!(left.elapsed() > RETURN_WAIT - Duration::from_millis(100));
         task.abort();
     }
