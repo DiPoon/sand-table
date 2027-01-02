@@ -39,6 +39,8 @@ export interface Answer {
   forgotten?: string;
   /** On joining again: how many divisions sent somewhere go only as far as the server has their way. */
   short?: number;
+  /** The number of the last HandedOver that the staff has gone by, for the server to hear of after the plans. */
+  read?: number;
   /** The staff could not follow, and answers no more. */
   error?: string;
   /** With an error: the staff never started (its file or its thread), so what was kept is not to blame. */
@@ -89,6 +91,7 @@ export function answer(staff: Staff, request: Request): Answer {
     out.plan = staff.plan();
     out.keep = staff.keep();
   }
+  if (request.message) out.read = staff.readHandedOver() || undefined;
   return out;
 }
 

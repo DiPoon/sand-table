@@ -979,8 +979,7 @@ async fn plans_are_kept_over_the_wire() {
     assert_eq!(b.errors, [(pb::ErrorCode::BadMessage, true)]);
 }
 
-/// 넘겨받은 것을 읽고 계획을 맡긴 사람은 돌아와서 다시 듣지 않는다. 읽은 것을 알리는 것은 pong이라 클라이언트는 아무 말도 하지
-/// 않는다. 잇달아 온 둘에 pong이 하나만 가도 그렇다.
+/// 넘겨받은 것을 읽었다고 한 사람은 돌아와서 다시 듣지 않는다. 그 말을 하기 전에는 접속이 살아 있어도, 계획을 맡겨도 다시 듣는다.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_handed_over_is_known_to_be_read() {
     use pb::client_message::Msg;
@@ -1019,14 +1018,21 @@ async fn what_was_handed_over_is_known_to_be_read() {
         ann.send(client_message(give)).await;
     }
     ben.pump("both", |p| p.handed == 2).await;
-    let alive = ben.alive;
-    ben.pump("alive", |p| p.alive > alive).await; // 그동안 pong이 나간다
+    // 참모가 아직 서지 않은 화면은 살아 있어도 읽은 것이 아니다.
     ben.send(keep(1, 1)).await;
-    ben.pump("alive still", |p| p.alive > alive + 1).await;
+    let alive = ben.alive;
+    ben.pump("alive", |p| p.alive > alive + 2).await;
     let mut back = Player::dial_with(&server.url(), hello("ben", &ben.token)).await;
-    back.pump("alive", |p| p.alive >= 1).await;
+    back.pump("both again", |p| p.handed == 2).await;
     assert_eq!(back.kept.as_ref().unwrap().serial, 1);
-    assert_eq!(back.handed, 0);
+
+    let read = Msg::ReadHandedOver(pb::ReadHandedOver { number: 2 });
+    back.send(client_message(read)).await;
+    let alive = back.alive;
+    back.pump("alive", |p| p.alive > alive + 1).await;
+    let mut last = Player::dial_with(&server.url(), hello("ben", &back.token)).await;
+    last.pump("alive", |p| p.alive >= 1).await;
+    assert_eq!(last.handed, 0);
 }
 
 /// `Welcome`을 읽은 접속은 앞의 토큰을 듣지 않게 하고, 읽지 못한 접속은 듣게 둔다. 알리는 것은 pong이라 클라이언트는

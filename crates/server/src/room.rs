@@ -115,13 +115,13 @@ pub enum Event {
         /// 접속.
         client: ClientId,
     },
-    /// 접속에 보낸 [`Outgoing::HandedOver`]가 `nth`번째 것까지 클라이언트에 닿았다. 그 뒤로 접속이 살아 있는 동안 1초쯤마다
-    /// 같은 말이 다시 온다.
-    HeardHandOver {
+    /// 접속에 보낸 [`Outgoing::HandedOver`]를 `number`번째 것까지 받는 쪽의 참모가 읽었다. 넘겨받은 작전은 이 앞에 맡긴 계획에
+    /// 들어 있다.
+    ReadHandedOver {
         /// 접속.
         client: ClientId,
         /// 마지막으로 닿은 것의 번호.
-        nth: u32,
+        number: u32,
     },
     /// 연결은 닫히지 않았는데 한동안 소식이 없거나(`quiet`), 다시 소식이 왔다.
     Quiet {
@@ -1434,19 +1434,10 @@ impl Room {
                     player.came_with.clear();
                 }
             }
-            Event::HeardHandOver { client, nth } => {
-                if let Some(place) = self.find(client)
-                    && let Some(player) = self.player_mut(place)
-                {
-                    player.heard = nth;
+            Event::ReadHandedOver { client, number } => {
+                if let Some(place) = self.find(client) {
                     let unread = &mut self.seat_mut(place).unread;
-                    for reached in unread
-                        .iter_mut()
-                        .filter(|u| u.nth.is_some_and(|n| n <= nth))
-                    {
-                        reached.answers += 1;
-                    }
-                    unread.retain(|unread| !unread.is_settled());
+                    unread.retain(|unread| unread.number.is_none_or(|at| at > number));
                 }
             }
             Event::Quiet { client, quiet } => {
@@ -1676,7 +1667,6 @@ impl Room {
             told: 0,
             asked: Vec::new(),
             news: 0,
-            heard: 0,
             outbox,
             dropped: Some(dropped),
         });
@@ -1925,10 +1915,6 @@ impl Room {
         let plans = Arc::clone(&kept.plans);
         let seat = self.seat_mut(place);
         seat.kept = Some(kept);
-        // 닿은 뒤에 맡긴 계획에는 넘겨받은 것이 들어 있다.
-        let heard = seat.player.as_ref().map_or(0, |player| player.heard);
-        seat.unread
-            .retain(|unread| unread.nth.is_none_or(|nth| nth > heard));
         for partner in self.seated(place.faction) {
             if partner != place {
                 let (seat, plans) = (place.seat, Arc::clone(&plans));

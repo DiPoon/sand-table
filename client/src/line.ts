@@ -585,6 +585,10 @@ export class Line implements LinePort {
       }
     }
     if (keep && posting !== undefined) this.keep(keep.plans, keep.decided);
+    if (answer.read) {
+      this.keepNow(); // the server lets go of what it held for this player: their plans have it
+      this.sendMsg({ case: "readHandedOver", value: { number: answer.read } });
+    }
     return { plan: answer.plan, unsent };
   }
 

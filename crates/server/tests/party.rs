@@ -1211,7 +1211,10 @@ fn what_was_taken_while_one_was_away_is_told_on_return() {
     let told = |m: &&Outgoing| matches!(m, Outgoing::HandedOver { .. });
     assert_eq!(
         got.iter().filter(told).collect::<Vec<_>>(),
-        [&Outgoing::HandedOver { news: lost, nth: 1 }]
+        [&Outgoing::HandedOver {
+            news: lost,
+            number: 1
+        }]
     );
     assert!(room.is_running());
     // 한 번만 듣는다.
@@ -1294,17 +1297,17 @@ fn what_was_handed_over_is_told_again_until_it_is_in_the_plans() {
     assert_eq!(now[now.len() - 4..], all[6..]);
 
     // 첫째 것만 읽고 맡겼다.
-    let (client, nth) = (second.id, 1);
-    press(&mut room, Event::HeardHandOver { client, nth });
+    let (client, number) = (second.id, 1);
     press(&mut room, keep(&second, &plan(2)));
+    press(&mut room, Event::ReadHandedOver { client, number });
     let mut second = return_as(&mut room, &second, 8, "ben");
     let again = heard(&mut second);
     assert_eq!(again[..3], [Table(1, 2), Plans(vec![2]), Snapshot]);
     assert_eq!(again[3..], all[6..]);
 
     let client = second.id;
-    press(&mut room, Event::HeardHandOver { client, nth });
     press(&mut room, keep(&second, &plan(3)));
+    press(&mut room, Event::ReadHandedOver { client, number });
     let mut second = return_as(&mut room, &second, 9, "ben");
     let none = [Table(2, 2), Plans(vec![2]), Snapshot];
     assert_eq!(heard(&mut second), none);
@@ -2194,9 +2197,28 @@ fn who_got_it_back_from_one_who_left_can_reload() {
     }
 }
 
-/// 읽은 사람이 새로 맡길 계획이 없어도, 그 접속이 한동안 살아 있었으면 다시 들어올 때 같은 소식을 또 듣지 않는다.
+/// 넘어간 표를 받는 쪽이 읽기 전에 틱이 표를 또 바꿔도, 넘어간 표는 그대로 먼저 간다. 틱의 표는 아직 오지 않은 뷰의 것이라 받는
+/// 쪽의 참모가 그것으로는 작전을 옮겨 오지 못한다.
 #[test]
-fn what_was_read_long_ago_is_not_told_again() {
+fn the_next_tick_does_not_replace_the_table_of_what_was_handed_over() {
+    let mut room = open(None);
+    let [mut first, mut second] = playing(&mut room);
+    let gone = Order::DissolveCorps { army: old(A) };
+    assert_eq!(order(&mut room, &mut first, gone), Ok(()));
+    second.got();
+    hand(&mut room, &first, &corps(&[old(B)]), 1);
+    hand(&mut room, &first, &corps(&[old(B)]), 2);
+    tick(&mut room);
+    let got = heard(&mut second);
+    let handed = got.iter().rposition(|m| matches!(m, Heard::Handed(_)));
+    let before = &got[..handed.unwrap()];
+    assert!(before.contains(&Heard::Table(1, 2)), "{got:?}");
+    assert!(got.contains(&Heard::Table(0, 2)), "{got:?}");
+}
+
+/// 읽었다고 하기 전에는 계획을 몇 번을 맡겨도 다시 들려주고, 읽었으면 맡긴 것이 없어도 다시 말하지 않는다.
+#[test]
+fn only_what_was_read_is_let_go() {
     let mut room = open(None);
     let [first, mut second] = playing(&mut room);
     let works = Handed {
@@ -2209,13 +2231,21 @@ fn what_was_read_long_ago_is_not_told_again() {
         got.iter().filter(|m| matches!(m, Heard::Handed(_))).count()
     };
     assert_eq!(told(&mut second), 2);
-    for (id, answers, again) in [(7, 1, 2), (8, 11, 0), (9, 0, 0)] {
-        for _ in 0..answers {
-            let (client, nth) = (second.id, 2);
-            press(&mut room, Event::HeardHandOver { client, nth });
+    for (id, kept, read, again) in [
+        (7, true, 0, 2),
+        (8, false, 1, 1),
+        (9, false, 1, 0),
+        (10, false, 0, 0),
+    ] {
+        if kept {
+            press(&mut room, keep(&second, &plan(1)));
+        }
+        if read > 0 {
+            let (client, number) = (second.id, read);
+            press(&mut room, Event::ReadHandedOver { client, number });
         }
         second = return_as(&mut room, &second, id, "ben");
-        assert_eq!(told(&mut second), again, "{answers}");
+        assert_eq!(told(&mut second), again, "{id}");
     }
 }
 
@@ -2295,8 +2325,8 @@ fn whatever_order_it_comes_in_the_room_lives() {
                     );
                 }
                 8 => {
-                    let nth = u32::try_from(dice.roll(4)).unwrap();
-                    press(&mut room, Event::HeardHandOver { client, nth });
+                    let number = u32::try_from(dice.roll(4)).unwrap();
+                    press(&mut room, Event::ReadHandedOver { client, number });
                 }
                 9 => {
                     let plans = plan(u32::try_from(1 + dice.roll(200)).unwrap());

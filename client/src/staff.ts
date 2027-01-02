@@ -22,6 +22,7 @@ interface Exports {
   keep(): number;
   forgotten(): number;
   short(): number;
+  read_handed_over(): number;
   chart(): number;
   designate(): number;
   route(): number;
@@ -103,6 +104,11 @@ export class Staff {
   /** How many divisions sent somewhere go, since the last Snapshot, only as far as the server has their way. Says it once. */
   short(): number {
     return this.wasm.short();
+  }
+
+  /** The number of the last HandedOver, once what came over is in the plans of keep(), or 0. Says it once: for the server, after those plans. */
+  readHandedOver(): number {
+    return this.wasm.read_handed_over();
   }
 
   /** Takes the map (StaticData) that designate() is about. It needs no connection. */
