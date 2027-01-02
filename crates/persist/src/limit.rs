@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sim::World;
 
@@ -17,30 +17,27 @@ use crate::log::Record;
 /// 고른 제한 시간을 적어 두는 파일. 틱의 수를 십진수로 적고, 0은 제한이 없다는 뜻이다.
 const LIMIT_FILE: &str = "time-limit";
 
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> PersistError {
-    let path: PathBuf = path.to_path_buf();
-    move |source| PersistError::Io { path, source }
-}
-
 /// 대기실에서 고른 제한 시간을 파일에 적는다. 첫 틱을 돌리기 전에 부른다. 디스크에 닿은 뒤에 돌아온다.
 pub fn write_time_limit(dir: &Path, limit: Option<u64>) -> Result<(), PersistError> {
     let text = format!("{}\n", limit.unwrap_or(0));
     replace_file(&dir.join(LIMIT_FILE), text.as_bytes())
 }
 
-/// 파일에 적어 둔 제한 시간. 파일이 없으면 바깥의 `None`이고, 제한이 없다고 적었으면 안의 `None`이다.
-fn read_time_limit(dir: &Path) -> Result<Option<Option<u64>>, PersistError> {
+/// 파일에 적어 둔 제한 시간. 파일이 없거나 읽을 수 없으면 바깥의 `None`이고, 제한이 없다고 적었으면 안의 `None`이다.
+fn read_time_limit(dir: &Path) -> Option<Option<u64>> {
     let path = dir.join(LIMIT_FILE);
     let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io(&path)(e)),
+        Err(e) if e.kind() == ErrorKind::NotFound => return None,
+        read => read.map_err(|e| e.to_string()),
     };
-    let ticks: u64 = text
-        .trim()
-        .parse()
-        .map_err(|_| PersistError::TimeLimit(path))?;
-    Ok(Some((ticks != 0).then_some(ticks)))
+    let ticks = text.and_then(|text| text.trim().parse::<u64>().map_err(|e| e.to_string()));
+    match ticks {
+        Ok(ticks) => Some((ticks != 0).then_some(ticks)),
+        Err(error) => {
+            tracing::warn!(path = %path.display(), error, "the time limit of the match was not read");
+            None
+        }
+    }
 }
 
 /// 판의 제한 시간을 어디에서 알았는가([`settle_time_limit`]).
@@ -57,30 +54,26 @@ pub enum LimitFrom {
 
 /// 이 판의 제한 시간을 정해 `world`에 넣고, 어디에서 알았는지 돌려준다.
 ///
-/// 로그에 적힌 것이 기준이다. 파일은 첫 틱 전까지만 쓰는 것이라, 로그와 다르면 누가 고쳤거나 다른 판의 것이다.
-/// 짐작하지 않고 오류를 돌려준다. `LIMIT`이 없는 로그는 시작하지 않은 판이거나 그 레코드가 생기기 전의 판이다.
+/// 로그에 적힌 것이 기준이다. 파일은 첫 틱 전까지만 쓰는 것이라, 로그와 다르거나 읽을 수 없으면 경고만 남긴다: 곁의 파일
+/// 하나가 깨졌다고 하던 판을 열지 못하면 안 된다. `LIMIT`이 없는 로그는 시작하지 않은 판이거나 그 레코드가 생기기 전의 판이다.
 /// 로그 안의 `LIMIT`끼리 다른 것은 [`crate::replay()`]가 본다.
-pub fn settle_time_limit(
-    dir: &Path,
-    records: &[Record],
-    world: &mut World,
-) -> Result<LimitFrom, PersistError> {
+pub fn settle_time_limit(dir: &Path, records: &[Record], world: &mut World) -> LimitFrom {
     let recorded = records.iter().find_map(|r| match r {
         Record::Limit { limit, .. } => Some(*limit),
         _ => None,
     });
-    let (limit, from) = match (recorded, read_time_limit(dir)?) {
-        (Some(log), Some(file)) if file != log => {
-            return Err(PersistError::OtherTimeLimit {
-                path: dir.join(LIMIT_FILE),
-                file: file.unwrap_or(0),
-                log: log.unwrap_or(0),
-            });
-        }
+    let file = read_time_limit(dir);
+    if let (Some(log), Some(file)) = (recorded, file)
+        && file != log
+    {
+        let (file, log) = (file.unwrap_or(0), log.unwrap_or(0));
+        tracing::warn!(dir = %dir.display(), file, log, "the time-limit file is not what the match was played with");
+    }
+    let (limit, from) = match (recorded, file) {
         (Some(log), _) => (log, LimitFrom::Log),
         (None, Some(file)) => (file, LimitFrom::File),
-        (None, None) => return Ok(LimitFrom::Scenario),
+        (None, None) => return LimitFrom::Scenario,
     };
     world.time_limit = limit;
-    Ok(from)
+    from
 }

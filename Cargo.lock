@@ -880,6 +880,7 @@ dependencies = [
  "sim",
  "tempfile",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

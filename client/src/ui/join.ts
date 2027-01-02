@@ -170,8 +170,12 @@ export class JoinScreen {
   private choice = "";
   /** The same if somebody leads it, and it was so when it was chosen: they are to be asked. Else "". */
   private asking = "";
+  /** Who was in each nation when it was shown last, by its key. */
+  private people = new Map<string, string[]>();
   /** The message asks for a nation to be picked again. It is about the map that was there then. */
   private again = false;
+  /** What the message says of who came into this nation. It holds until there is room in it again. */
+  private cameIn = { key: "", text: "" };
   /** The nation that this browser played in the match that is there, or "". */
   private own = "";
   /** The nation somebody is in where a seat beside them is theirs, or "". */
@@ -504,6 +508,11 @@ export class JoinScreen {
     const host = info.phase !== "LOBBY" && info.host && mine.includes(info.host) ? undefined : info.host; // who is waited for, and is back
     this.status.textContent = sought ? S.title.sought : free ? S.title.map(map, info.factions.length) : S.title.match(host, map, phase, info.tick);
     // What was picked here does not go without a word.
+    const { cameIn } = this;
+    if (cameIn.text && this.message.textContent === cameIn.text && info.factions.some((f) => f.key === cameIn.key && (!f.taken || asksFor(f, mine)))) {
+      this.message.textContent = "";
+      this.again = false;
+    }
     const news = comes && picked && info.host ? [S.title.first(info.host)] : [];
     // Update the buttons in place: replacing them on every refresh would lose
     // a click that spans the refresh, and the keyboard focus.
@@ -527,21 +536,33 @@ export class JoinScreen {
     const gone = back ? undefined : held;
     if (gone) {
       this.choice = "";
-      if (gone.player) news.push(S.title.gone(gone.player));
+      // Who was there already did not just come, and with nobody new the lines above say why it cannot be had.
+      const before = this.people.get(gone.key) ?? [];
+      const came = gone.player ? peopleIn(gone).filter((name) => !before.includes(name)) : [];
+      if (came.length) news.push(S.title.gone(came, info.factions.some((f) => !f.taken || asksFor(f, mine))));
       this.again = true;
     }
+    this.people = new Map(info.factions.map((f) => [f.key, f.player ? peopleIn(f) : []]));
     if (news.length) this.message.textContent = news.join(" ");
+    if (gone && news.length) this.cameIn = { key: gone.key, text: news.join(" ") };
     this.own = this.way === "guest" ? ownSeat(localStorage, info, mine) : "";
     this.beside = this.way === "guest" ? (info.factions.find((f) => f.taken && !f.opponent && seatIn(f, mine))?.key ?? "") : "";
     this.choice ||= this.own || this.beside;
-    // The one way into a match that runs is picked, so that the button says what it does.
-    if (!this.choice && phase === MatchPhase.RUNNING && info.factions.every((f) => f.taken)) {
+    // The one way into a match that runs is picked, so that the button says what it does. Not for one who came for another nation
+    // and is to pick again: this one may be led by their opponent.
+    if (!this.choice && !this.again && phase === MatchPhase.RUNNING && info.factions.every((f) => f.taken)) {
       const ways = info.factions.filter((f) => asksFor(f, mine));
       if (ways.length === 1) this.choice = ways[0].key;
     }
     if (this.beside && this.message.textContent === S.error[ErrorCode.UNKNOWN_FACTION]) {
       const there = info.factions.find((f) => f.key === this.beside)!;
       this.message.textContent = S.title.movedSeat(there.name || there.key);
+    }
+    if (this.message.textContent === S.error[ErrorCode.FACTION_TAKEN]) {
+      const last = info.factions.find((f) => f.key === playedHere(localStorage, info) && f.player);
+      const known = [...playedWith(localStorage, info), ...mine];
+      const came = last ? peopleIn(last).filter((name) => !known.includes(name)) : [];
+      if (last && came.length) this.cameIn = { key: last.key, text: (this.message.textContent = S.title.seatGiven(came)) };
     }
     this.room = sought ? { kind: "", text: "" } : noRoom(info, this.room, mine);
     this.full.hidden = !this.room.kind;

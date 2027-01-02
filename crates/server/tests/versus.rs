@@ -576,8 +576,6 @@ fn restarted(dir: &Path, before: Before, spoil: impl FnOnce(&Path)) -> (Room, Pe
     spoil(dir);
     let mut room = Room::open(config()).unwrap();
     assert_eq!(at(&room), is_at("duel", Phase::Running, 0, false));
-    let versus = dir.join("versus").exists();
-    assert_eq!(room.info().borrow().fill, versus, "대전은 켜고 시작했다");
     let a = Person::back(&mut room, 3, "p1", "f1", &a.token);
     let b = Person::back(&mut room, 4, "p2", "f2", &b.token);
     assert_eq!((a.errors.len(), b.errors.len()), (0, 0));
@@ -606,6 +604,7 @@ fn a_restarted_server_knows_that_the_match_is_a_versus_match() {
         let (mut room, a, b) = restarted(home.path(), before, |_| ());
         for (index, faction) in ["f1", "f2"].into_iter().enumerate() {
             assert!(!is_shared(&room, index));
+            assert!(room.info().borrow().fill, "대전은 켜고 시작했다");
             let mut c = Person::ask(&mut room, 5, "c", faction);
             assert_eq!(c.error(), Some((ErrorCode::FactionTaken, true)));
         }
@@ -638,20 +637,32 @@ fn a_time_limit_that_was_not_written_down_is_that_of_the_map() {
     room.shutdown().unwrap();
 }
 
-/// 대전인지를 적지 않던 때의 디렉토리는 그대로 열리고, 대전이 아닌 판이다.
+/// 대전인지를 적지 않던 때의 디렉토리도, 그 파일이 깨진 디렉토리도 그대로 열리고, 대전이 아닌 판이다.
 #[test]
 fn a_match_from_before_it_was_written_down_is_not_a_versus_match() {
-    let home = match_dir();
-    let forget = |dir: &Path| std::fs::remove_file(dir.join("versus")).unwrap();
-    let (mut room, a, b) = restarted(home.path(), ("first", None, true), forget);
-    assert!(is_shared(&room, 0));
-    assert_eq!(Person::ask(&mut room, 5, "c", "f1").error(), None);
-    play_out(&mut room);
-    for who in [&a, &b] {
-        handle(&mut room, Event::Quit { client: who.id });
+    let brokens = [
+        &b""[..],
+        br#"{"scenario":"first""#,
+        br#"{"scenario":"first"}"#,
+        b"\xff\xfe",
+    ];
+    for broken in std::iter::once(None).chain(brokens.map(Some)) {
+        let home = match_dir();
+        let spoil = |dir: &Path| match broken {
+            None => std::fs::remove_file(dir.join("versus")).unwrap(),
+            Some(broken) => std::fs::write(dir.join("versus"), broken).unwrap(),
+        };
+        let (mut room, a, b) = restarted(home.path(), ("first", None, true), spoil);
+        assert!(!room.info().borrow().fill);
+        assert!(is_shared(&room, 0));
+        assert_eq!(Person::ask(&mut room, 5, "c", "f1").error(), None);
+        play_out(&mut room);
+        for who in [&a, &b] {
+            handle(&mut room, Event::Quit { client: who.id });
+        }
+        assert_eq!(at(&room), is_at("duel", Phase::Ended, 0, false));
+        room.shutdown().unwrap();
     }
-    assert_eq!(at(&room), is_at("duel", Phase::Ended, 0, false));
-    room.shutdown().unwrap();
 }
 
 /// 대전이 첫 틱 전에 꺼졌거나 다시 하기로 연 보통 판에는 대전이었다는 것이 남지 않는다.

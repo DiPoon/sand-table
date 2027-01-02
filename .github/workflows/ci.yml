@@ -35,7 +35,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # On some days the tests alone take more than 17 minutes on Windows, and the
+    # cache is still to be saved after them.
+    timeout-minutes: 30
     steps:
       - name: Keep line endings as committed
         if: runner.os == 'Windows'

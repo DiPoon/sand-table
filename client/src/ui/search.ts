@@ -75,22 +75,41 @@ export class Search {
 /** Calls a player back who is in another tab: by the title of this one, and by a sound. */
 export class Call {
   private readonly title = document.title;
-  private readonly audio: AudioContext | null;
+  private audio: AudioContext | null;
   private readonly seen = () => {
     if (!document.hidden) document.title = this.title;
   };
 
-  /** `sound`: it is made while a button is being pressed. The browser lets no page make a sound that nobody asked for. */
+  /**
+   * `sound`: it is made while a button is being pressed, and a sound is to come soon. The browser lets no page make a sound that
+   * nobody asked for. Without it the sound is made ready at the first call, which works in most browsers once the page was pressed.
+   */
   constructor(sound: boolean) {
     this.audio = sound && typeof AudioContext !== "undefined" ? new AudioContext() : null;
     document.addEventListener("visibilitychange", this.seen);
   }
 
+  /** What it called for is over. */
+  hush() {
+    document.title = this.title;
+  }
+
+  /** It is about something else by now: no reason for another sound. */
+  retitle(text: string) {
+    if (document.title !== this.title) document.title = text;
+  }
+
   ring(text: string) {
     if (!document.hidden) return;
     document.title = text;
-    const { audio } = this;
-    if (audio?.state !== "running") return;
+    if (typeof AudioContext === "undefined") return;
+    const audio = (this.audio ??= new AudioContext());
+    if (audio.state === "running") this.sound(audio);
+    // Where no sound is allowed this waits, perhaps for good. Late it is of no use.
+    else void audio.resume().then(() => document.hidden && document.title === text && this.sound(audio), () => {});
+  }
+
+  private sound(audio: AudioContext) {
     [660, 880].forEach((pitch, i) => {
       const at = audio.currentTime + 0.18 * i;
       const tone = audio.createOscillator();

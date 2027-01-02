@@ -178,7 +178,7 @@ impl Storage {
         // 로그만 없어진 자리에서도 넣는다: 새로 시작하는 판이 다음에 열 때와 같은 틱에 끝나게.
         let set_limit = |records: &[Record], engine: &mut Engine| {
             let mut world = engine.world().clone();
-            let from = settle_time_limit(dir, records, &mut world)?;
+            let from = settle_time_limit(dir, records, &mut world);
             if world != *engine.world() {
                 *engine = Engine::new(world);
             }
@@ -395,14 +395,33 @@ impl Storage {
         replace_file(&path, lines.as_bytes())
     }
 
-    /// 적어 둔 진영의 키. 상대가 생기기 전의 판이라 파일이 없으면 비어 있다.
-    pub fn opponents(&self) -> Result<Vec<String>, PersistError> {
-        let path = self.dir.join(OPPONENTS_FILE);
-        if !exists(&path)? {
-            return Ok(Vec::new());
-        }
-        let lines = std::fs::read_to_string(&path).map_err(io(&path))?;
-        Ok(lines.lines().map(str::to_owned).collect())
+    /// 적어 둔 진영의 키. 상대가 생기기 전의 판이라 파일이 없거나, 읽을 수 없으면 비어 있다.
+    pub fn opponents(&self) -> Vec<String> {
+        let lines = self.read_setting(OPPONENTS_FILE, |bytes| {
+            String::from_utf8(bytes).map_err(|e| e.to_string())
+        });
+        let lines = lines.unwrap_or_default();
+        lines.lines().map(str::to_owned).collect()
+    }
+
+    /// 판의 설정을 적어 둔 파일을 `parse`로 읽는다. 없거나 읽을 수 없으면 `None`이고, 읽을 수 없으면 경고를 남긴다.
+    ///
+    /// 판은 로그와 스냅샷으로 온전하다. 곁의 파일 하나가 깨졌다고 하던 판을 열지 못하면 안 된다.
+    fn read_setting<T>(
+        &self,
+        name: &str,
+        parse: impl FnOnce(Vec<u8>) -> Result<T, String>,
+    ) -> Option<T> {
+        let path = self.dir.join(name);
+        let read = match std::fs::read(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return None,
+            Err(e) => Err(e.to_string()),
+            Ok(bytes) => parse(bytes),
+        };
+        read.inspect_err(|error| {
+            tracing::warn!(path = %path.display(), error, "a file of the match was not read, so it goes on without it");
+        })
+        .ok()
     }
 
     /// 대전으로 시작한 판이면 누르기 전의 방을 적어 둔다. 아니면 `None`이고, 남은 파일을 지운다: 대전이 첫 틱을 적기 전에
@@ -420,15 +439,11 @@ impl Storage {
         Ok(())
     }
 
-    /// 대전으로 시작한 판이면 누르기 전의 방. 보통 판이나, 이 파일이 생기기 전의 판이면 `None`이다.
-    pub fn versus(&self) -> Result<Option<BeforeVersus>, PersistError> {
-        let path = self.dir.join(VERSUS_FILE);
-        if !exists(&path)? {
-            return Ok(None);
-        }
-        let text = std::fs::read(&path).map_err(io(&path))?;
-        let before = serde_json::from_slice(&text);
-        before.map(Some).map_err(|e| io(&path)(e.into()))
+    /// 대전으로 시작한 판이면 누르기 전의 방. 보통 판이나, 이 파일이 생기기 전의 판이거나, 읽을 수 없으면 `None`이다.
+    pub fn versus(&self) -> Option<BeforeVersus> {
+        self.read_setting(VERSUS_FILE, |bytes| {
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+        })
     }
 
     /// 한 틱의 명령을 그 틱을 돌리기 **전에** 적는다(write-ahead). 명령이 없으면 쓰지 않는다.

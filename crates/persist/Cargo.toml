@@ -11,6 +11,7 @@ publish.workspace = true
 sim = { workspace = true }
 crc32c = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 sim = { workspace = true, features = ["testkit"] }

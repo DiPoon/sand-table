@@ -1968,32 +1968,21 @@ fn the_picked_time_limit_outlives_the_server() {
     }
 }
 
-/// 적어 둔 것을 읽을 수 없으면 짐작하지 않고 열지 않는다.
+/// 따로 적어 둔 것을 읽을 수 없어도 판은 열린다. 로그에 적힌 것이 기준이고, 로그에도 없으면 시나리오의 것이다.
 #[test]
-fn a_damaged_time_limit_stops_the_room_from_opening() {
-    let dir = match_dir();
-    let mut room = timed_room(Some(dir.path().to_path_buf()), None);
-    let _a = run_ticks(&mut room, 2);
-    room.shutdown().unwrap();
-    std::fs::write(dir.path().join("time-limit"), "soon").unwrap();
-    let error = persist::verify_dir(world_of(None), dir.path()).unwrap_err();
-    assert!(
-        matches!(error, persist::PersistError::TimeLimit(_)),
-        "{error}"
-    );
-    let opened = Room::open(RoomConfig {
-        fill: false,
-        search: Duration::ZERO,
-        id: "m".into(),
-        maps: Maps::only(world_of(None), Vec::new()),
-        seed: 1,
-        dir: Some(dir.path().to_path_buf()),
-        hash_interval: 2,
-        snapshot_interval: 4,
-        speeds: vec![Duration::from_secs(3600)],
-    });
-    let error = opened.err().unwrap().to_string();
-    assert!(error.contains("time-limit"), "{error}");
+fn a_damaged_time_limit_does_not_keep_the_room_from_opening() {
+    for broken in [&b""[..], b"soon", b"\xff\xfe"] {
+        let dir = recorded_match(Some(9), 4);
+        let file = dir.path().join("time-limit");
+        std::fs::write(&file, broken).unwrap();
+        let (checked, opened) = check_and_open(dir.path());
+        assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+        assert_eq!(opened.unwrap().world().time_limit, Some(9));
+        forget_the_limit(dir.path());
+        let (checked, opened) = check_and_open(dir.path());
+        assert_eq!(checked.unwrap().limit_from, LimitFrom::Scenario);
+        assert_eq!(opened.unwrap().world().time_limit, None);
+    }
 }
 
 /// 제한 시간이 없는 샘플 판에서 호스트가 `picked`를 고르고 `ticks`틱을 둔 다음 서버를 내린 기록.
@@ -2060,7 +2049,7 @@ fn forget_the_limit(dir: &Path) {
     old.sync().unwrap();
 }
 
-/// 따로 적어 둔 제한 시간을 고쳐도 끝난 판이 다시 열리지 않는다. 기록과 어긋난다고 말하고 멈춘다.
+/// 따로 적어 둔 제한 시간을 고쳐도 끝난 판이 다시 열리지 않는다. 기록의 값이 기준이다.
 #[test]
 fn a_changed_time_limit_does_not_bring_a_finished_match_back() {
     let dir = recorded_match(Some(5), 5);
@@ -2070,7 +2059,14 @@ fn a_changed_time_limit_does_not_bring_a_finished_match_back() {
     assert_eq!(phase(&opened.unwrap()), Phase::Ended);
 
     std::fs::write(&file, "7\n").unwrap();
-    assert_refused(dir.path(), &["time-limit", "says 7 ticks", "says 5"]);
+    let (checked, opened) = check_and_open(dir.path());
+    assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
+    let room = opened.unwrap();
+    assert_eq!(
+        (room.world().time_limit, phase(&room)),
+        (Some(5), Phase::Ended)
+    );
+    drop(room);
 
     // 파일이 없어도 기록만으로 그 값이다.
     std::fs::remove_file(&file).unwrap();
@@ -2106,7 +2102,10 @@ fn a_log_from_before_time_limits_were_recorded_goes_on_and_gets_one() {
         assert_eq!(checked.unwrap().limit_from, LimitFrom::Log);
         assert_eq!(opened.unwrap().world().time_limit, picked);
         std::fs::write(dir.path().join("time-limit"), "6").unwrap();
-        assert_refused(dir.path(), &["says 6 ticks"]);
+        assert_eq!(
+            check_and_open(dir.path()).1.unwrap().world().time_limit,
+            picked
+        );
     }
 }
 
@@ -2287,11 +2286,8 @@ fn a_log_that_is_refused_is_not_written_to() {
     other.rules.economy.repair_cost += 1;
     let none = || world_of(None);
     type Spoil = fn(&Path);
-    let cases: [(&str, World, Spoil); 4] = [
+    let cases: [(&str, World, Spoil); 3] = [
         ("with different data", other, |_| {}),
-        ("says 7 ticks", none(), |dir| {
-            std::fs::write(dir.join("time-limit"), "7").unwrap();
-        }),
         ("state hash mismatch", none(), |dir| {
             let mut log = CommandLog::open(&dir.join(LOG_FILE)).unwrap().log;
             let hash = sim::Hash([7; 32]);

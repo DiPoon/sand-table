@@ -123,7 +123,8 @@ export const S = {
     back: "처음으로",
     /** To one who was picking a match of their own when somebody else opened one. */
     first: (host: string) => `${subject(host)} 먼저 판을 열었습니다. 제한 시간과 빈 나라는 그 판의 것을 따릅니다.`,
-    gone: (player: string) => `고르던 나라에는 ${subject(player)} 들어갔습니다. 다른 나라를 고르세요.`,
+    /** `others`: another nation can be picked. */
+    gone: (players: string[], others: boolean) => `고르던 나라에는 ${subject(players.join(", "))} 들어갔습니다.${others ? " 다른 나라를 고르세요." : ""}`,
     /** To one whose own nation that is: they led it together. */
     partnerBack: (player: string) => `${subject(player)} 먼저 돌아왔습니다. 내 자리로 돌아가려면 함께 맡기를 누르세요.`,
     /** To one who had picked a nation, when the match turns out to be on another map. `again`: it has no such nation. */
@@ -135,6 +136,8 @@ export const S = {
     goOn: "이어서 하기",
     /** To one who was away while the map was changed, and whom a partner took along to another nation. */
     movedSeat: (nation: string) => `지도가 바뀌어 내 자리는 이제 ${nation}입니다. 함께 맡기를 누르면 돌아갑니다.`,
+    /** To one who was away for so long that their own place was given to others. */
+    seatGiven: (players: string[]) => `자리를 비운 사이 ${subject(players.join(", "))} 내 자리에 들어왔습니다.`,
     drop: "그만두고 처음으로",
     dropAsk: "하던 판을 그만두시겠습니까?",
     /** Where it was not played in this browser. */
@@ -328,7 +331,7 @@ export const S = {
   /** Beside that button. Who it is, nobody knows before they have joined. */
   renewNewcomer: "누군가 들어오려고 기다립니다. 새\u00a0판을 열면 들어올 수 있습니다.",
   /** As `renewNewcomer`, where they can come into this match too. */
-  newcomerMayAsk: "누군가 들어오려고 기다립니다. 함께 맡기를 청하면 받아 줄 수 있습니다. 나라를 따로 맡게 하려면 새\u00a0판을 여세요.",
+  newcomerMayAsk: "누군가 들어오려고 기다립니다. 그 사람이 함께 맡기를 청하면 받아 줄 수 있습니다. 나라를 따로 맡게 하려면 새\u00a0판을 여세요.",
   renewYes: "새 판을 엽니다",
   renewNo: "이 판을 계속합니다",
   surrender: "항복",
@@ -1685,6 +1688,8 @@ export const S = {
     who: (name: string, nation: string) => (nation ? `${name}(${nation})` : name),
     paused: (who: string) => `${subject(who)} 판을 멈췄습니다.`,
     lost: (who: string) => `${who}의 연결이 끊겨 판을 멈췄습니다. 기다리거나, 재개를 눌러 이어 갈 수 있습니다.`,
+    /** They are not waited for any more: somebody else has their place, or they have taken another. */
+    replaced: (who: string) => `${who}의 연결이 끊겨 판을 멈췄습니다. 재개를 누르면 이어집니다.`,
     /** The connection is open: the computer may have frozen, or the line is slow. */
     silent: (who: string) => `${who}의 응답이 없어 판을 멈췄습니다. 기다리거나, 재개를 눌러 이어 갈 수 있습니다.`,
     returned: (who: string) => `${subject(who)} 돌아왔습니다. 재개를 누르면 이어집니다.`,
@@ -1737,6 +1742,10 @@ export const S = {
     share: "맡을 군단",
     shareHint: "군단마다 맡을 사람을 고르세요. 시작한 뒤에도 바꿀 수 있습니다.",
     asks: (name: string, nation: string) => `${subject(name)} ${object(nation)} 함께 맡고 싶어 합니다`,
+    /** The same, where there is no seat for them but that of `lost`, who is away. */
+    asksForSeat: (name: string, nation: string, lost: string) => `${subject(name)} ${object(nation)} 함께 맡고 싶어 합니다. 받으면 자리를 비운 ${lost}의 자리에 앉습니다`,
+    /** The title of the page, for who is in another tab. */
+    asksTitle: (name: string) => `${subject(name)} 들어오기를 청합니다`,
     /** Somebody with the name of one who is away. `has`: something is left to them. */
     returns: (name: string, has: boolean) => `${name}의 이름으로 다시 들어오려는 사람이 있습니다. 받으면 ${name}의 자리에 앉${has ? "고, 맡았던 것을 그대로 가집니다" : "습니다"}`,
     giveBack: "받기",

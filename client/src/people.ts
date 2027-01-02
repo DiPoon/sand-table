@@ -21,8 +21,9 @@ export type Standstill =
   | { kind: "paused"; who: Person }
   /** The server stopped it, with nobody there. */
   | { kind: "unattended" }
-  /** The server stopped it, as this one was lost. `now` says how it is with them by now. */
-  | { kind: "lost"; who: Person; now: "gone" | "silent" | "back" }
+  /** The server stopped it, as this one was lost. `now` says how it is with them by now: "replaced" if they are
+   * not among the players any more, as somebody else has their place or they have taken another. */
+  | { kind: "lost"; who: Person; now: "gone" | "replaced" | "silent" | "back" }
   /** The same, and they are back, but these are away. */
   | { kind: "others lost"; who: Person; missing: Person[] }
   /** The same, of this player. */
@@ -109,7 +110,7 @@ export function standstill(status: Status | null, me: Place): Standstill | null 
     const missing = status.players.filter((p) => !isThere(p) && !beaten(p)).map(personOf);
     if (missing.length) return { kind: "others lost", who: turnedBy, missing };
   }
-  return { kind: "lost", who: turnedBy, now: !player || player.absence === Absence.GONE ? "gone" : isThere(player) ? "back" : "silent" };
+  return { kind: "lost", who: turnedBy, now: !player ? "replaced" : player.absence === Absence.GONE ? "gone" : isThere(player) ? "back" : "silent" };
 }
 
 /** The notice of that news. `who` is its person, as the screen names them. */
